@@ -77,7 +77,7 @@ function OverviewTab({ detail }: { detail: AdminUserDetail }) {
     <section>
       <Surface variant="card" padding="md">
         <Text as="h2" variant="label" className="mb-3">Account</Text>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <Detail label="User id" value={<span className="font-mono text-xs">{detail.profile.id}</span>} />
           <Detail
             label="Type"
@@ -420,7 +420,7 @@ export default async function AdminUserDetailPage({
         </div>
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label="Credits left"
           value={detail.profile.credits}
@@ -447,14 +447,14 @@ export default async function AdminUserDetailPage({
         />
       </section>
 
-      <nav aria-label="Sections of this person" className="mb-6 mt-6 flex gap-1 overflow-x-auto border-b border-[var(--ui-border-subtle)]">
+      <nav aria-label="Sections of this person" className="mb-6 mt-6 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--ui-border-subtle)]">
         {TABS.map((entry) => (
           <Link
             key={entry.value}
             href={entry.value === 'overview' ? `/admin/users/${userId}` : `/admin/users/${userId}?tab=${entry.value}`}
             aria-current={entry.value === tab ? 'page' : undefined}
             className={clsx(
-              'ui-focus-ring -mb-px whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-semibold',
+              'ui-focus-ring whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-semibold',
               entry.value === tab
                 ? 'border-[var(--ui-primary)] text-[var(--ui-text-primary)]'
                 : 'border-transparent text-[var(--ui-text-muted)] hover:text-[var(--ui-text-secondary)]',

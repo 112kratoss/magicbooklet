@@ -53,7 +53,7 @@ function FailureGroups({
           });
           return (
             <tr key={`${group.model}-${group.reason}`} className="hover:bg-[var(--ui-surface-2)]">
-              <Td>
+              <Td className="min-w-[220px]">
                 <Link href={`/admin/generations?${query}`} className="line-clamp-3 max-w-[520px] break-words text-[var(--ui-text-primary)] underline">
                   {reasonText(group.reason)}
                 </Link>

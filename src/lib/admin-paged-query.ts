@@ -10,6 +10,8 @@
  * 416 and no body, which supabase-js surfaces as an error with an unparseable
  * message and a null count — so a naive `if (error) throw` turns it into a 500.
  *
+ * A start exactly at the total is not an error to it: the page is just empty.
+ *
  * That is not only a hand-edited-URL problem. An operator sitting on page 2 of
  * the moderation history or the payout queue whose rows are resolved away
  * before they refresh lands on exactly this response. The console's answer is
@@ -52,7 +54,7 @@ export async function runPagedQuery<T>(
   if (requested.status !== RANGE_NOT_SATISFIABLE) {
     if (requested.error) throw requested.error;
     const rows = requested.data ?? [];
-    return { rows, total: requested.count ?? rows.length, offset };
+    if (rows.length > 0 || offset === 0) return { rows, total: requested.count ?? rows.length, offset };
   }
 
   // Past the last row: fall back to the first page, which also recovers the

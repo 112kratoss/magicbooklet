@@ -1,11 +1,14 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { EyeOff, RotateCcw, ShieldOff } from 'lucide-react';
 import clsx from 'clsx';
 
 import { Text } from '@/components/DesignSystem';
+
+import { useAdminNotice } from '../../AdminNotice';
+import { ROW_BUTTON } from '../AdminUi';
 
 type Action = 'hide' | 'take_down' | 'restore';
 
@@ -140,7 +143,7 @@ export function PostModerationControls({
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<string | null>(null);
+  const say = useAdminNotice();
 
   /**
    * Held across retries of an uncertain submit so a dropped connection cannot
@@ -156,7 +159,6 @@ export function PostModerationControls({
   function choose(action: Action) {
     setSelected((current) => (current === action ? null : action));
     setError(null);
-    setResult(null);
   }
 
   async function submit() {
@@ -164,7 +166,6 @@ export function PostModerationControls({
 
     setSubmitting(true);
     setError(null);
-    setResult(null);
 
     try {
       const response = await fetch('/api/admin/moderation/posts', {
@@ -188,7 +189,7 @@ export function PostModerationControls({
         return;
       }
 
-      setResult(describeOutcome(payload));
+      say({ text: describeOutcome(payload) });
       setSubmissionId(crypto.randomUUID());
       setSelected(null);
       setReason('');
@@ -208,9 +209,15 @@ export function PostModerationControls({
 
   const config = selected ? ACTIONS[selected] : null;
 
+  // The open form is wider than the buttons above it, past the edge of a narrow window's table.
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected) formRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [selected]);
+
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex gap-1.5">
         {offered.map((action) => {
           const { label, Icon, danger } = ACTIONS[action];
           return (
@@ -220,7 +227,7 @@ export function PostModerationControls({
               aria-pressed={selected === action}
               onClick={() => choose(action)}
               className={clsx(
-                'ui-button ui-focus-ring inline-flex items-center gap-1 whitespace-nowrap',
+                ROW_BUTTON,
                 selected === action ? 'ui-button-primary' : 'ui-button-secondary',
                 danger && selected !== action && 'text-[var(--ui-accent-danger)]',
               )}
@@ -233,7 +240,7 @@ export function PostModerationControls({
       </div>
 
       {config ? (
-        <div className="w-[320px] rounded-xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] p-3">
+        <div ref={formRef} className="w-[320px] rounded-xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] p-3">
           <Text
             variant="caption"
             className={clsx('block', config.danger && 'font-semibold text-[var(--ui-accent-danger)]')}
@@ -245,6 +252,7 @@ export function PostModerationControls({
             <Text as="span" variant="label">Reason (required)</Text>
           </label>
           <textarea
+            autoFocus
             id={`${fieldId}-reason`}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
@@ -282,9 +290,6 @@ export function PostModerationControls({
 
       {error ? (
         <p role="alert" className="w-[320px] text-xs font-semibold text-[var(--ui-accent-danger)]">{error}</p>
-      ) : null}
-      {result ? (
-        <p role="status" className="w-[320px] text-xs font-semibold text-[#5ee9a4]">{result}</p>
       ) : null}
     </div>
   );

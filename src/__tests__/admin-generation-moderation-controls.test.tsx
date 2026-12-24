@@ -7,10 +7,11 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: refreshMock }),
 }));
 
+import { AdminNoticeHost } from '@/app/admin/AdminNotice';
 import {
   describeCreationOutcome,
   GenerationModerationControls,
-} from '@/app/admin/(console)/users/[userId]/GenerationModerationControls';
+} from '@/app/admin/(console)/generations/GenerationModerationControls';
 
 const GENERATION_ID = '11111111-0000-4000-8000-000000000001';
 const FIRST_KEY = '22222222-0000-4000-8000-000000000002';
@@ -46,11 +47,11 @@ describe('GenerationModerationControls', () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(true, { status: 'applied', action: 'remove', hiddenPostIds: ['a', 'b'] }));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />);
+    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />, { wrapper: AdminNoticeHost });
     confirm('Remove', 'Reason for removing', 'Confirm removal');
 
     expect(await screen.findByRole('status')).toHaveTextContent('Creation removed. 2 posts that held it were hidden.');
-    expect(screen.getByRole('link', { name: 'Hidden posts' })).toHaveAttribute('href', '/admin/content?posts=hidden');
+    expect(screen.getByRole('link', { name: 'Hidden posts' })).toHaveAttribute('href', '/admin/posts?state=hidden');
     expect(sent(fetchMock)).toMatchObject({ generationId: GENERATION_ID, action: 'remove', idempotencyKey: FIRST_KEY });
     expect(refreshMock).toHaveBeenCalledOnce();
   });
@@ -61,7 +62,7 @@ describe('GenerationModerationControls', () => {
       .mockResolvedValueOnce(answer(true, { status: 'already_applied', action: 'remove', hiddenPostIds: ['c'] }));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />);
+    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />, { wrapper: AdminNoticeHost });
     confirm('Remove', 'Reason for removing', 'Confirm removal');
     expect(await screen.findByRole('alert')).toHaveTextContent('Press the button again to finish.');
     expect(refreshMock).not.toHaveBeenCalled();
@@ -84,7 +85,7 @@ describe('GenerationModerationControls', () => {
     const keys = ['44444444-0000-4000-8000-000000000004', '55555555-0000-4000-8000-000000000005', '66666666-0000-4000-8000-000000000006'] as const;
     vi.mocked(globalThis.crypto.randomUUID).mockReturnValueOnce(FIRST_KEY).mockReturnValueOnce(keys[0]).mockReturnValueOnce(keys[1]).mockReturnValue(keys[2]);
 
-    const { rerender } = render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />);
+    const { rerender } = render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />, { wrapper: AdminNoticeHost });
     confirm('Remove', 'Reason for removing', 'Confirm removal');
     await screen.findByRole('alert');
     // The removal stood; another row's action refreshes the page and this row now offers Restore.
@@ -104,7 +105,7 @@ describe('GenerationModerationControls', () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(true, { status: 'applied', action: null, hiddenPostIds: ['a'] }));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved />);
+    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved />, { wrapper: AdminNoticeHost });
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Hide its posts' }));
     fireEvent.change(screen.getByLabelText('Reason for hiding its posts'), { target: { value: 'Depicts a real person.' } });
@@ -121,7 +122,7 @@ describe('GenerationModerationControls', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved />);
+    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved />, { wrapper: AdminNoticeHost });
     confirm('Restore', 'Reason for restoring', 'Confirm restore');
 
     expect(await screen.findByRole('status')).toHaveTextContent(

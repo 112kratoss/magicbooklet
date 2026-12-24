@@ -4,7 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CREDIT_UNLOCK_ORDER_PREFIXES, collectAdminRevenueReport } from '@/lib/admin-revenue-service';
+import {
+  CREDIT_UNLOCK_ORDER_PREFIXES,
+  collectAdminRevenueReport,
+  type AdminRevenueOrderView,
+} from '@/lib/admin-revenue-service';
 
 type TableRows = Record<string, Array<Record<string, unknown>>>;
 
@@ -340,7 +344,54 @@ describe('admin revenue report', () => {
     expect(marketplace?.succeededCount).toBe(0);
     expect(marketplace?.freeCount).toBe(1);
     expect(marketplace?.totalsByCurrency).toEqual([]);
-    // Still listed among the orders, so an operator can see one happened.
-    expect(report.orderTotal).toBe(4);
+  });
+
+  it('lists the money orders unless the unlocks are asked for', async () => {
+    // Some 150 free unlocks a month were listed as "$0.00 Paid" and buried the few real sales.
+    const client = () => createClient({
+      transactions: [
+        { id: 'web-paid', status: 'success', amount: 41500, credits: 500, created_at: '2026-07-20T00:00:00.000Z' },
+        { id: 'web-unpaid', status: 'created', amount: 41500, credits: 500, created_at: '2026-07-21T00:00:00.000Z' },
+      ],
+      mobile_store_transactions: [
+        { id: 'store', status: 'active', amount_subunits: 830000, currency: 'INR', credits: 5000, created_at: '2026-07-22T00:00:00.000Z' },
+      ],
+      marketplace_orders: [
+        { id: 'asset-credits', status: 'paid', amount_subunits: 300, currency: 'USD', created_at: '2026-07-23T00:00:00.000Z', razorpay_order_id: 'credits_asset_a_u' },
+      ],
+      post_resource_bundle_orders: [
+        { id: 'bundle-free', status: 'paid', amount_subunits: 0, currency: 'USD', created_at: '2026-07-24T00:00:00.000Z', razorpay_order_id: 'free_1' },
+        { id: 'bundle-paid', status: 'paid', amount_subunits: 499, currency: 'USD', created_at: '2026-07-25T00:00:00.000Z', razorpay_order_id: 'order_1' },
+        { id: 'bundle-failed', status: 'failed', amount_subunits: 499, currency: 'USD', created_at: '2026-07-26T00:00:00.000Z', razorpay_order_id: 'order_2' },
+      ],
+      creator_resource_wallets: [],
+    });
+    const listed = async (orderView?: AdminRevenueOrderView) => {
+      const report = await collectAdminRevenueReport(client(), { now: NOW, orderView });
+      const ids = report.recentOrders.map((order) => order.id);
+      expect(report.orderTotal).toBe(ids.length);
+      return ids;
+    };
+
+    expect(await listed()).toEqual(['bundle-failed', 'bundle-paid', 'store', 'web-unpaid', 'web-paid']);
+    expect(await listed('paid')).toEqual(['bundle-paid', 'store', 'web-paid']);
+    expect(await listed('unpaid')).toEqual(['bundle-failed', 'web-unpaid']);
+    expect(await listed('unlocks')).toEqual(['bundle-free', 'asset-credits']);
+    expect(await listed('all')).toHaveLength(7);
+  });
+
+  it('shows the first page of a view the asked-for page is past the end of', async () => {
+    const report = await collectAdminRevenueReport(createClient({
+      transactions: [{ id: 'only', status: 'success', amount: 41500, credits: 500, created_at: '2026-07-20T00:00:00.000Z' }],
+      mobile_store_transactions: [],
+      marketplace_orders: [],
+      post_resource_bundle_orders: [
+        { id: 'free', status: 'paid', amount_subunits: 0, currency: 'USD', created_at: '2026-07-24T00:00:00.000Z' },
+      ],
+      creator_resource_wallets: [],
+    }), { now: NOW, orderOffset: 60, orderPageSize: 60 });
+
+    expect(report.orderOffset).toBe(0);
+    expect(report.recentOrders.map((order) => order.id)).toEqual(['only']);
   });
 });

@@ -66,6 +66,13 @@ const SOURCES = {
     action: 'disable_code', reviewer_id: 'r1', reason: 'Repeated self-invites.',
     created_at: '2026-08-18T06:00:00.000Z',
   }],
+  admin_media_views: [{
+    id: 'v1', reviewer_id: 'r1', subject_type: 'generation', subject_id: 'abcdef12-0000-4000-8000-000000000001',
+    owner_user_id: 'u2', created_at: '2026-08-18T13:00:00.000Z',
+  }, {
+    id: 'v2', reviewer_id: 'r1', subject_type: 'post', subject_id: 'fedcba21-0000-4000-8000-000000000002',
+    owner_user_id: null, created_at: '2026-08-10T13:00:00.000Z',
+  }],
 };
 
 describe('collectAdminActivity', () => {
@@ -180,6 +187,48 @@ describe('collectAdminActivity', () => {
     const feed = await collectAdminActivity(client({ ...SOURCES, admin_credit_adjustments: many }));
 
     expect(feed.truncated).toBe(true);
+  });
+
+  it('lists one type of action on its own', async () => {
+    const feed = await collectAdminActivity(client(SOURCES), { kind: 'post-moderation' });
+
+    expect(feed.entries.map((entry) => entry.id)).toEqual(['post-action-pa1', 'post-report-p1']);
+    expect(feed.total).toBe(2);
+  });
+
+  it('lists what was done since a moment', async () => {
+    const feed = await collectAdminActivity(client(SOURCES), { since: '2026-08-18T10:30:00.000Z' });
+
+    expect(feed.entries.map((entry) => entry.id)).toEqual(['sanction-s1', 'post-action-pa1', 'post-report-p1']);
+  });
+
+  // The console promises that opening something private is recorded, so the
+  // record has to be readable; among the decisions it would bury them.
+  it('keeps private media opened out of the decisions, and lists it when asked', async () => {
+    const decisions = await collectAdminActivity(client(SOURCES));
+    expect(decisions.entries.some((entry) => entry.kind === 'media-view')).toBe(false);
+
+    const looks = await collectAdminActivity(client(SOURCES), { kind: 'media-view' });
+    expect(looks.entries).toMatchObject([
+      { action: 'opened a private generation', summary: 'Generation abcdef12…', subjectUserId: 'u2', reviewerId: 'r1' },
+      { action: 'opened a private post', summary: 'Post fedcba21…', subjectUserId: null },
+    ]);
+  });
+
+  it('flags a capped source only where what it left out would be listed', async () => {
+    const many = Array.from({ length: 250 }, (_, index) => ({
+      id: `c${index}`, user_id: 'u1', reviewer_id: 'r1',
+      credits_delta: 1, promotional_credits_delta: 0, reason: 'bulk',
+      created_at: new Date(Date.UTC(2026, 7, 18, 10) - index * 60 * 60_000).toISOString(),
+    }));
+    const sources = { ...SOURCES, admin_credit_adjustments: many };
+
+    // Every row read is inside the month, so there may be more behind the cap.
+    expect((await collectAdminActivity(client(sources), { since: '2026-08-01T00:00:00.000Z' })).truncated).toBe(true);
+    // The oldest row read is older than the window: the window is complete.
+    expect((await collectAdminActivity(client(sources), { since: '2026-08-17T00:00:00.000Z' })).truncated).toBe(false);
+    // Another type's list is not short of anything.
+    expect((await collectAdminActivity(client(sources), { kind: 'payout' })).truncated).toBe(false);
   });
 
   it('surfaces a query failure instead of reporting a partial log as complete', async () => {

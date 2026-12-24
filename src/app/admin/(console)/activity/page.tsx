@@ -128,17 +128,22 @@ export default async function AdminActivityPage({
                 </tr>
                 {/* Full width, for the same reason the moderation history gives
                     the rationale its own row: it is the field that answers the
-                    question this page exists for. */}
+                    question this page exists for. Opening private media asks
+                    for none, so its row only closes the entry. */}
                 <tr>
                   <td
                     colSpan={6}
                     className="border-b border-[var(--ui-border-subtle)] px-4 pb-3 text-sm text-[var(--ui-text-secondary)]"
                   >
-                    <span className="text-xs font-bold uppercase tracking-[0.08em] text-[var(--ui-text-faint)]">
-                      Rationale
-                    </span>{' '}
-                    {entry.rationale ?? (
-                      <span className="italic text-[var(--ui-text-faint)]">No note recorded</span>
+                    {entry.kind === 'media-view' ? null : (
+                      <>
+                        <span className="text-xs font-bold uppercase tracking-[0.08em] text-[var(--ui-text-faint)]">
+                          Rationale
+                        </span>{' '}
+                        {entry.rationale ?? (
+                          <span className="italic text-[var(--ui-text-faint)]">No note recorded</span>
+                        )}
+                      </>
                     )}
                   </td>
                 </tr>

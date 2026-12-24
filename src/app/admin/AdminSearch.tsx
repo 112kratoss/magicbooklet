@@ -16,10 +16,15 @@ const GROUPS: Array<{ key: keyof AdminSearchAnswer; label: string }> = [
 
 const MIN_LETTERS = 2;
 const TYPING_PAUSE_MS = 250;
+const LIST_ID = 'admin-search-results';
 
 type Answer = { term: string; hits: AdminSearchAnswer | null; error: string | null };
 
-function SearchDialog({ onClose }: { onClose: () => void }) {
+function optionId(hit: AdminSearchHit): string {
+  return `admin-search-${hit.id}`;
+}
+
+function SearchDialog({ onClosed }: { onClosed: () => void }) {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [term, setTerm] = useState('');
@@ -30,7 +35,9 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog && !dialog.open && typeof dialog.showModal === 'function') dialog.showModal();
+    if (!dialog || dialog.open) return;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
   }, []);
 
   useEffect(() => {
@@ -61,22 +68,37 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     };
   }, [asks, wanted]);
 
-  // The last answer stays up while the next is on its way; it is only acted on when it is for these words.
+  // The last answer stays up while the next is on its way, but Enter waits for
+  // the one that is for these words.
+  const waiting = asks && answer?.term !== wanted;
   const hits = asks ? answer?.hits ?? null : null;
   const flat: AdminSearchHit[] = hits ? GROUPS.flatMap((group) => hits[group.key]) : [];
-  const waiting = asks && answer?.term !== wanted;
+  const active = flat[selected];
+
+  function close() {
+    const dialog = dialogRef.current;
+    if (dialog?.open && typeof dialog.close === 'function') dialog.close();
+    else onClosed();
+  }
 
   function open(hit: AdminSearchHit) {
-    onClose();
+    close();
     router.push(hit.href);
+  }
+
+  function move(step: number) {
+    if (flat.length === 0) return;
+    const next = (selected + step + flat.length) % flat.length;
+    setSelected(next);
+    document.getElementById(optionId(flat[next]))?.scrollIntoView?.({ block: 'nearest' });
   }
 
   return (
     <dialog
       ref={dialogRef}
       aria-label="Search the console"
-      onClose={onClose}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      onClose={onClosed}
+      onClick={(event) => { if (event.target === event.currentTarget) close(); }}
       className="mx-auto mb-auto mt-[12vh] w-[min(620px,calc(100vw-32px))] rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-bg-app)] p-0 text-[var(--ui-text-primary)] backdrop:bg-black/60"
     >
       <div className="flex items-center gap-2.5 border-b border-[var(--ui-border-subtle)] px-4">
@@ -86,65 +108,76 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
         <input
           autoFocus
           type="text"
+          role="combobox"
+          aria-label="Search people, posts and generations"
+          aria-autocomplete="list"
+          aria-expanded={flat.length > 0}
+          aria-controls={flat.length > 0 ? LIST_ID : undefined}
+          aria-activedescendant={active ? optionId(active) : undefined}
           value={term}
           onChange={(event) => setTerm(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault();
-              if (flat.length > 0) {
-                setSelected((current) => (current + (event.key === 'ArrowDown' ? 1 : flat.length - 1)) % flat.length);
-              }
-            } else if (event.key === 'Enter' && !waiting && flat[selected]) {
+              move(event.key === 'ArrowDown' ? 1 : -1);
+            } else if (event.key === 'Enter' && !waiting && active) {
               event.preventDefault();
-              open(flat[selected]);
+              open(active);
             }
           }}
           placeholder="Name, username, email, post title or any ID"
-          aria-label="Search people, posts and generations"
-          aria-controls="admin-search-results"
           autoComplete="off"
           spellCheck={false}
           className="h-14 w-full bg-transparent text-base text-[var(--ui-text-primary)] outline-none placeholder:text-[var(--ui-text-faint)]"
         />
       </div>
 
-      <div id="admin-search-results" aria-live="polite" className="max-h-[56vh] overflow-y-auto p-2">
-        {asks && answer?.error && !waiting ? (
-          <p role="alert" className="px-3 py-6 text-center text-sm text-[var(--ui-text-secondary)]">{answer.error}</p>
-        ) : null}
-        {hits && flat.length === 0 && !waiting ? (
-          <p className="px-3 py-6 text-center text-sm text-[var(--ui-text-muted)]">Nothing found for “{answer?.term}”.</p>
-        ) : null}
-        {!asks ? (
-          <p className="px-3 py-6 text-center text-sm text-[var(--ui-text-muted)]">Type at least two letters.</p>
-        ) : null}
-        {hits ? GROUPS.map((group) => (hits[group.key].length > 0 ? (
-          <section key={group.key} className="pb-1">
-            <h2 className="px-3 pb-1 pt-2 text-xs font-semibold text-[var(--ui-text-muted)]">{group.label}</h2>
-            <ul>
-              {hits[group.key].map((hit) => {
-                const index = flat.indexOf(hit);
-                return (
-                  <li key={hit.id}>
-                    <button
-                      type="button"
+      <div className="max-h-[56vh] overflow-y-auto p-2">
+        <div role="status" className={clsx(flat.length > 0 && 'sr-only')}>
+          {!asks ? (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ui-text-muted)]">Type at least two letters.</p>
+          ) : waiting && !hits ? (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ui-text-muted)]">Searching…</p>
+          ) : !waiting && answer?.error ? (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ui-text-secondary)]">{answer.error}</p>
+          ) : !waiting && flat.length === 0 ? (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ui-text-muted)]">Nothing found for “{wanted}”.</p>
+          ) : flat.length > 0 ? (
+            `${flat.length} result${flat.length === 1 ? '' : 's'}`
+          ) : null}
+        </div>
+
+        {flat.length > 0 && hits ? (
+          <div role="listbox" id={LIST_ID} aria-label="Results">
+            {GROUPS.filter((group) => hits[group.key].length > 0).map((group) => (
+              <div key={group.key} role="group" aria-label={group.label} className="pb-1">
+                <div aria-hidden className="px-3 pb-1 pt-2 text-xs font-semibold text-[var(--ui-text-muted)]">{group.label}</div>
+                {hits[group.key].map((hit) => {
+                  const index = flat.indexOf(hit);
+                  return (
+                    <div
+                      key={hit.id}
+                      id={optionId(hit)}
+                      role="option"
+                      aria-selected={index === selected}
+                      // The field keeps the focus, and with it the arrow keys.
+                      onMouseDown={(event) => event.preventDefault()}
                       onClick={() => open(hit)}
                       onMouseMove={() => { if (index !== selected) setSelected(index); }}
-                      aria-current={index === selected ? 'true' : undefined}
                       className={clsx(
-                        'ui-focus-ring flex w-full items-baseline justify-between gap-4 rounded-xl px-3 py-2.5 text-left',
+                        'flex cursor-pointer items-baseline justify-between gap-4 rounded-xl px-3 py-2.5',
                         index === selected && 'bg-[var(--ui-surface-3)]',
                       )}
                     >
                       <span className="min-w-0 truncate text-sm font-semibold">{hit.title}</span>
-                      <span className="shrink-0 truncate text-xs text-[var(--ui-text-muted)]">{hit.detail}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ) : null)) : null}
+                      <span className="max-w-[60%] shrink-0 truncate text-xs text-[var(--ui-text-muted)]">{hit.detail}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </dialog>
   );
@@ -170,13 +203,15 @@ export function AdminSearch() {
       <button
         type="button"
         onClick={() => setIsOpen(true)}
+        aria-haspopup="dialog"
+        aria-keyshortcuts="Meta+K Control+K"
         className="ui-focus-ring flex w-full items-center gap-2.5 rounded-xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-3 py-2.5 text-sm text-[var(--ui-text-muted)] hover:text-[var(--ui-text-secondary)]"
       >
         <Search className="h-4 w-4 shrink-0" aria-hidden />
         <span className="flex-1 text-left">Search</span>
-        <kbd className="hidden font-sans text-xs lg:inline">⌘K</kbd>
+        <kbd className="hidden font-sans text-xs lg:inline" aria-hidden>⌘K</kbd>
       </button>
-      {isOpen ? <SearchDialog onClose={() => setIsOpen(false)} /> : null}
+      {isOpen ? <SearchDialog onClosed={() => setIsOpen(false)} /> : null}
     </>
   );
 }

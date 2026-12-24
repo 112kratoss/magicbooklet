@@ -1,21 +1,24 @@
 import Link from 'next/link';
 
+import { Text } from '@/components/DesignSystem';
 import type { AdminPerson } from '@/lib/admin-people';
 import type { AdminPostRow } from '@/lib/admin-posts-service';
 
 import {
   DataTable,
+  DateCell,
   NO_PUBLIC_POST_PAGE,
   PersonLink,
   StatusBadge,
   Td,
   adminPublicPostHref,
-  formatTimestamp,
 } from '../AdminUi';
 import { MediaThumb } from '../MediaThumb';
 import { PostModerationControls } from './PostModerationControls';
 
 const VISIBILITY_LABELS: Record<string, string> = { public: 'public', unlisted: 'link only', private: 'private' };
+
+const counted = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 
 /** Posts as rows, on the Posts page and on a person's own. */
 export function PostsTable({
@@ -27,7 +30,7 @@ export function PostsTable({
   people?: Map<string, AdminPerson>;
 }) {
   return (
-    <DataTable columns={['', 'Title', 'Posted', 'State', 'Views', 'Saves', 'Comments', 'Reports', ...(people ? ['By'] : []), 'Moderation']}>
+    <DataTable columns={['', 'Title', 'Posted', 'State', 'Views', 'Reports', ...(people ? ['By'] : []), 'Moderation']}>
       {posts.map((post) => {
         const href = post.archivedAt ? null : adminPublicPostHref(post);
         return (
@@ -44,7 +47,7 @@ export function PostsTable({
                 <span title={post.archivedAt ? 'Its creator took it down.' : NO_PUBLIC_POST_PAGE}>{post.title || 'Untitled'}</span>
               )}
             </Td>
-            <Td className="whitespace-nowrap">{formatTimestamp(post.createdAt)}</Td>
+            <Td><DateCell value={post.createdAt} /></Td>
             <Td>
               <div className="flex flex-wrap items-center gap-1.5">
                 <StatusBadge status={VISIBILITY_LABELS[post.visibility] ?? post.visibility} />
@@ -55,11 +58,14 @@ export function PostsTable({
                 {post.isNsfw ? <StatusBadge status="18+" tone="warning" /> : null}
               </div>
             </Td>
-            <Td>{post.viewCount.toLocaleString()}</Td>
-            <Td>{post.saveCount.toLocaleString()}</Td>
-            <Td>{post.commentCount.toLocaleString()}</Td>
-            <Td className={post.reportCount > 0 ? 'font-bold text-[var(--ui-accent-danger)]' : undefined}>
-              {post.reportCount}
+            <Td>
+              {post.viewCount.toLocaleString()}
+              <Text as="span" variant="caption" className="block whitespace-nowrap">
+                {counted(post.saveCount, 'save')} · {counted(post.commentCount, 'comment')}
+              </Text>
+            </Td>
+            <Td>
+              {post.reportCount > 0 ? <span className="font-bold text-[var(--ui-accent-danger)]">{post.reportCount}</span> : '0'}
             </Td>
             {people ? <Td><PersonLink userId={post.userId} person={people.get(post.userId)} /></Td> : null}
             <Td>

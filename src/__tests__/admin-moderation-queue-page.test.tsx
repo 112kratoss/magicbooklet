@@ -27,6 +27,7 @@ vi.mock('next/link', () => ({
 }));
 
 import AdminModerationPage from '@/app/admin/(console)/moderation/page';
+import { AdminNoticeHost } from '@/app/admin/AdminNotice';
 import { SubjectReportActions } from '@/app/admin/(console)/moderation/ModerationActions';
 
 const TEMPLATE_REPORT_ID = '20000000-0000-4000-8000-000000000002';
@@ -115,6 +116,32 @@ function queue() {
     ],
     openCount: 2,
     oldestOpenAt: '2026-10-15T02:00:00.000Z',
+    generations: new Map(),
+    postThumbs: new Map(),
+    people: new Map([[CREATOR_ID, { id: CREATOR_ID, displayName: 'Mira', username: 'mira' }]]),
+  };
+}
+
+const GENERATION_ID = 'a1000000-0000-4000-8000-00000000000a';
+
+function reportedGeneration(overrides: Record<string, unknown> = {}) {
+  return {
+    id: GENERATION_ID,
+    userId: CREATOR_ID,
+    status: 'succeeded',
+    model: 'Nano Banana',
+    medium: 'image',
+    cost: 8,
+    refunded: false,
+    title: null,
+    prompt: null,
+    errorMessage: null,
+    createdAt: '2026-10-14T20:00:00.000Z',
+    onShow: false,
+    archivedAt: null,
+    removedAt: null,
+    thumb: { state: 'covered', kind: 'image', url: null, blur: 'data:image/png;base64,AAAA' },
+    ...overrides,
   };
 }
 
@@ -140,6 +167,7 @@ describe('admin moderation queue page', () => {
     expect(html).toContain('Turns a selfie into a neon poster.');
     expect(html).toContain('href="/templates/neon-portrait"');
     expect(html).toContain(`href="/admin/users/${CREATOR_ID}"`);
+    expect(html).toContain('>Mira<');
     expect(html).toContain('Created by');
     expect(html).toContain('stolen content');
     // Resolving a template report is the take-down; a comment report keeps its own control.
@@ -181,6 +209,75 @@ describe('admin moderation queue page', () => {
     expect(html).toContain('No public page');
   });
 
+  // Two generation reports sat open for a week showing an id and nothing else.
+  it('shows what a generation report is about, covered, with its maker and the way to remove it', async () => {
+    collectAdminModerationQueueMock.mockResolvedValue({
+      ...queue(),
+      subjectReports: [subjectReport({
+        id: 'b2000000-0000-4000-8000-00000000000b',
+        targetType: 'generation',
+        generationId: GENERATION_ID,
+        reason: 'sexual_content',
+        sourceSurface: 'studio',
+      })],
+      generations: new Map([[GENERATION_ID, reportedGeneration()]]),
+    });
+
+    const html = visibleText(await renderPageToHtml(await AdminModerationPage()));
+
+    expect(html).toContain('aria-label="Open Image from Nano Banana. Not on show, so opening it is recorded"');
+    expect(html).toContain('src="data:image/png;base64,AAAA"');
+    expect(html).toContain(`href="/admin/users/${CREATOR_ID}" title="@mira"`);
+    expect(html).toContain('with Nano Banana, 15 Oct 2026, 01:30 IST');
+    expect(html).toContain('>Remove<');
+  });
+
+  it('says so when the reported generation is gone, or already removed', async () => {
+    const report = (id: string, generationId: string) => subjectReport({
+      id, targetType: 'generation', generationId, reason: 'spam', sourceSurface: 'studio',
+    });
+    collectAdminModerationQueueMock.mockResolvedValue({
+      ...queue(),
+      subjectReports: [
+        report('b3000000-0000-4000-8000-00000000000b', 'a9000000-0000-4000-8000-00000000000a'),
+        report('b4000000-0000-4000-8000-00000000000b', GENERATION_ID),
+      ],
+      generations: new Map([[GENERATION_ID, reportedGeneration({ removedAt: '2026-10-15T00:00:00.000Z' })]]),
+    });
+
+    const html = visibleText(await renderPageToHtml(await AdminModerationPage()));
+
+    expect(html).toContain('The reported generation has since been deleted.');
+    expect(html).toContain('>removed<');
+    expect(html).toContain('>Restore<');
+  });
+
+  it('shows a reported post’s picture and names its author', async () => {
+    const postId = 'c1000000-0000-4000-8000-00000000000c';
+    collectAdminModerationQueueMock.mockResolvedValue({
+      ...queue(),
+      subjectReports: [],
+      postReports: [{
+        id: 'c2000000-0000-4000-8000-00000000000c',
+        postId,
+        bundleId: null,
+        reporterUserId: REPORTER_ID,
+        reason: 'violence',
+        details: null,
+        status: 'open',
+        createdAt: '2026-10-15T02:00:00.000Z',
+        post: { id: postId, userId: CREATOR_ID, title: 'Kung fu cats', visibility: 'public', reviewStatus: 'visible', reportCount: 1 },
+      }],
+      postThumbs: new Map([[postId, { state: 'shown', kind: 'video', url: 'https://media.example/cats.webp', blur: null }]]),
+    });
+
+    const html = visibleText(await renderPageToHtml(await AdminModerationPage()));
+
+    expect(html).toContain('aria-label="Open Kung fu cats"');
+    expect(html).toContain('src="https://media.example/cats.webp"');
+    expect(html).toContain('>Mira<');
+  });
+
   it('takes the template down from the queue and says what that did', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
@@ -193,7 +290,7 @@ describe('admin moderation queue page', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<SubjectReportActions reportId={TEMPLATE_REPORT_ID} targetType="template" />);
+    render(<SubjectReportActions reportId={TEMPLATE_REPORT_ID} targetType="template" />, { wrapper: AdminNoticeHost });
     fireEvent.change(screen.getByLabelText('Resolution note (required)'), {
       target: { value: 'Stolen demo media under policy 3.1.' },
     });
@@ -221,7 +318,7 @@ describe('admin moderation queue page', () => {
       json: async () => ({ status: 'resolved', targetType: 'template', templateDisabled: false, resolvedReportCount: 1 }),
     })));
 
-    render(<SubjectReportActions reportId={TEMPLATE_REPORT_ID} targetType="template" />);
+    render(<SubjectReportActions reportId={TEMPLATE_REPORT_ID} targetType="template" />, { wrapper: AdminNoticeHost });
     fireEvent.change(screen.getByLabelText('Resolution note (required)'), {
       target: { value: 'The creator disabled it first.' },
     });

@@ -8,7 +8,10 @@ import { collectAdminOverview } from '@/lib/admin-overview-service';
 import { collectAdminRevenueReport } from '@/lib/admin-revenue-service';
 import { collectAdminSystemSnapshot } from '@/lib/admin-system-service';
 import { collectAdminActivity } from '@/lib/admin-activity-service';
-import { collectAdminContentSnapshot } from '@/lib/admin-content-service';
+import { listAdminFailureGroups, listAdminGenerations, listAdminModelCounts } from '@/lib/admin-generations-service';
+import { openAdminMedia } from '@/lib/admin-media-service';
+import { listAdminPosts } from '@/lib/admin-posts-service';
+import { searchAdminConsole } from '@/lib/admin-search-service';
 import { getAdminUserDetail, searchAdminUsers } from '@/lib/admin-users-service';
 import { collectBackendHealth } from '@/lib/backend-health';
 
@@ -87,6 +90,8 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     owner = result.data.user!.id;
   });
   afterEach(async () => {
+    // Its reviewer is kept by the table's own rule, so the rows go before the account does.
+    await db.query('delete from public.admin_media_views where reviewer_id=$1', [owner]);
     await db.query('delete from public.transactions where id=any($1::uuid[])', [transactionIds]);
     await db.query('delete from public.backend_job_runs where id=any($1::uuid[])', [jobIds]);
     await db.query('delete from public.generation_model_catalog_releases where id=any($1::uuid[])', [catalogIds]);
@@ -236,43 +241,157 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     await anon.auth.signOut();
   });
 
-  it('pages equal-timestamp content without duplicates and recovers an out-of-range page', async () => {
-    for (const visibility of ['public', 'private', 'public']) {
-      const id = randomUUID(); postIds.push(id);
-      await db.query("insert into public.posts(id,user_id,visibility,category,source_kind,post_format,review_status,body,created_at) values($1,$2,$3,'image','magicbooklet','text','visible','Local collector fixture',$4)", [id, owner, visibility, now]);
-    }
-    const first = await collectAdminContentSnapshot(admin, { now, limit: 2 });
-    const second = await collectAdminContentSnapshot(admin, { now, limit: 2, postOffset: 2 });
-    expect(first.pageTotals.posts).toBe(3);
-    expect([...first.posts, ...second.posts].map(row => row.id)).toEqual([...postIds].sort().reverse());
+  type PostFixture = { visibility?: string; reviewStatus?: string; title?: string; body?: string; archived?: boolean; format?: 'text' | 'media' };
+  const insertPost = async (fixture: PostFixture = {}) => {
+    const id = randomUUID(); postIds.push(id);
+    await db.query("insert into public.posts(id,user_id,visibility,category,source_kind,post_format,review_status,title,body,archived_at,created_at,showcase_asset_path) values($1,$2,$3,'image','magicbooklet',$9,$4,$5,$6,$7,$8,$10)", [
+      id, owner, fixture.visibility ?? 'public', fixture.reviewStatus ?? 'visible', fixture.title ?? null, fixture.body ?? 'Local collector fixture', fixture.archived ? now : null, now, fixture.format ?? 'text',
+      fixture.format === 'media' ? `showcase/${id}/first.mp4` : null,
+    ]);
+    return id;
+  };
+  type GenerationFixture = { status?: string; isPublic?: boolean | null; archived?: boolean; removed?: boolean; prompt?: string; error?: string; model?: string; daysOld?: number };
+  const insertGeneration = async (fixture: GenerationFixture = {}) => {
+    const id = randomUUID(); generationIds.push(id);
+    await db.query("insert into public.generations(id,user_id,status,model,category,is_public,archived_at,moderation_removed_at,prompt,error_message,created_at) values($1,$2,$3,$4,'image',$5,$6,$7,$8,$9,$10)", [
+      id, owner, fixture.status ?? 'succeeded', fixture.model ?? 'audit-inert', fixture.isPublic === undefined ? false : fixture.isPublic,
+      fixture.archived ? now : null, fixture.removed ? now : null, fixture.prompt ?? null, fixture.error ?? null, new Date(now.getTime() - (fixture.daysOld ?? 0) * 86400_000),
+    ]);
+    return id;
+  };
+  const ids = (rows: Array<{ id: string }>) => rows.map(row => row.id);
+
+  it('pages equal-timestamp posts without duplicates and recovers an out-of-range page', async () => {
+    const mine = { userIds: [owner] };
+    for (const visibility of ['public', 'private', 'public']) await insertPost({ visibility });
+    const first = await listAdminPosts(admin, { ...mine, limit: 2 });
+    const second = await listAdminPosts(admin, { ...mine, limit: 2, offset: 2 });
+    expect(first.total).toBe(3);
+    expect(ids([...first.posts, ...second.posts])).toEqual([...postIds].sort().reverse());
     // Private is the creator's choice; hidden is moderation's, and a private post is not hidden.
-    expect(first.totals.privatePosts).toBe(1);
-    expect(first.totals.hiddenPosts).toBe(0);
-    expect((await collectAdminContentSnapshot(admin, { now, postFilter: 'private' })).posts.map(row => row.id)).toEqual([postIds[1]]);
-    expect((await collectAdminContentSnapshot(admin, { now, postFilter: 'hidden' })).posts).toEqual([]);
-    const recovered = await collectAdminContentSnapshot(admin, { now, limit: 2, postOffset: 999 });
-    expect(recovered.pageOffsets.posts).toBe(0);
-    expect(recovered.posts.map(row => row.id)).toEqual(first.posts.map(row => row.id));
-    const hiddenId = randomUUID(); postIds.push(hiddenId);
-    await db.query("insert into public.posts(id,user_id,visibility,category,source_kind,post_format,review_status,body,created_at) values($1,$2,'public','image','magicbooklet','text','hidden','Local collector fixture',$3)", [hiddenId, owner, now]);
-    const hidden = await collectAdminContentSnapshot(admin, { now, postFilter: 'hidden' });
-    expect(hidden.posts.map(row => row.id)).toEqual([hiddenId]);
-    expect(hidden.totals.hiddenPosts).toBe(1);
-    expect(hidden.totals.privatePosts).toBe(1);
+    expect(ids((await listAdminPosts(admin, { ...mine, state: 'private' })).posts)).toEqual([postIds[1]]);
+    expect((await listAdminPosts(admin, { ...mine, state: 'hidden' })).posts).toEqual([]);
+    // PostgREST refuses a start past the total with a 416 and answers one exactly at it with an
+    // empty page: the last row of a page two that was acted on leaves the operator at the second.
+    for (const offset of [999, 3]) {
+      const recovered = await listAdminPosts(admin, { ...mine, limit: 2, offset });
+      expect(recovered.offset).toBe(0);
+      expect(recovered.total).toBe(3);
+      expect(ids(recovered.posts)).toEqual(ids(first.posts));
+    }
+    const hiddenId = await insertPost({ reviewStatus: 'hidden' });
+    expect(ids((await listAdminPosts(admin, { ...mine, state: 'hidden' })).posts)).toEqual([hiddenId]);
+    const archivedId = await insertPost({ archived: true });
+    expect(ids((await listAdminPosts(admin, { ...mine, state: 'archived' })).posts)).toEqual([archivedId]);
+    expect(ids((await listAdminPosts(admin, { ...mine, state: 'public' })).posts)).not.toContain(archivedId);
   });
 
-  it('filters pending/processing generations and excludes older failures from daily counters', async () => {
-    for (const status of ['pending', 'processing', 'waiting', 'failed', 'succeeded', 'failed']) {
-      const id = randomUUID(); generationIds.push(id);
-      await db.query("insert into public.generations(id,user_id,status,model,category,created_at) values($1,$2,$3,'audit-inert','image',$4)", [id, owner, status, generationIds.length === 6 ? new Date(now.getTime() - 2 * 86400_000) : now]);
+  it('finds a post by the letters typed, and one that is not on show by its title alone', async () => {
+    const mine = { userIds: [owner] };
+    const marked = await insertPost({ title: '50% off, "soon" (v2) \\ a_b', body: 'Open words' });
+    const plain = await insertPost({ title: '50 off soon v2 axb', body: 'Other words' });
+    const kept = await insertPost({ visibility: 'private', title: 'Quiet title', body: 'Kept words' });
+    await insertPost({ archived: true, title: 'Gone title', body: 'Kept words' });
+    const find = async (term: string) => ids((await listAdminPosts(admin, { ...mine, term })).posts);
+    expect(await find('50% off, "soon" (v2) \\ a_b')).toEqual([marked]);
+    expect(await find('a_b')).toEqual([marked]);
+    expect(await find('),visibility.eq.private')).toEqual([]);
+    expect((await find('words')).sort()).toEqual([marked, plain].sort());
+    expect(await find('Kept words')).toEqual([]);
+    expect(await find('Quiet title')).toEqual([kept]);
+    expect(await find(kept)).toEqual([kept]);
+  });
+
+  it('draws a post by its first item, and one that is not on show without its picture', async () => {
+    const shown = await insertPost({ format: 'media' });
+    const kept = await insertPost({ format: 'media', visibility: 'private' });
+    for (const [postId, folder] of [[shown, 'showcase'], [kept, 'private-posts']]) {
+      await db.query("insert into public.post_media(post_id,media_kind,storage_path,preview_storage_path,sort_order) values($1,'image',$2,$3,1),($1,'video',$4,$5,0)", [
+        postId, `${folder}/${postId}/second.png`, `${folder}/${postId}/second.webp`, `${folder}/${postId}/first.mp4`, `${folder}/${postId}/first.webp`,
+      ]);
     }
-    const processing = await collectAdminContentSnapshot(admin, { now, generationFilter: 'processing' });
-    expect(processing.generations.map(row => row.id).sort()).toEqual(generationIds.slice(0, 2).sort());
-    expect(processing.totals.generations24h).toBe(5);
-    expect(processing.totals.failedGenerations24h).toBe(1);
+    const posts = (await listAdminPosts(admin, { userIds: [owner] })).posts;
+    const thumb = (id: string) => posts.find(row => row.id === id)!.thumb;
+    expect(thumb(shown)).toMatchObject({ state: 'shown', kind: 'video' });
+    expect(thumb(shown).url).toContain(`/showcase/${shown}/first.webp`);
+    expect(thumb(kept)).toEqual({ state: 'covered', kind: 'video', url: null, blur: null });
+  });
+
+  it('lists every running generation and excludes older failures from daily counters', async () => {
+    const before = await snapshot();
+    for (const status of ['pending', 'processing', 'waiting', 'failed', 'succeeded']) await insertGeneration({ status });
+    await insertGeneration({ status: 'failed', daysOld: 2 });
+    const running = await listAdminGenerations(admin, { userIds: [owner], status: 'running' });
+    expect(ids(running.generations).sort()).toEqual(generationIds.slice(0, 3).sort());
     const overview = await snapshot();
-    expect(overview.counters.generations24h).toBe(5);
-    expect(overview.counters.failedGenerations24h).toBe(1);
+    expect(overview.counters.generations24h).toBe(before.counters.generations24h + 5);
+    expect(overview.counters.failedGenerations24h).toBe(before.counters.failedGenerations24h + 1);
+  });
+
+  it('reads who can see a generation from every flag, and never finds a kept one by its prompt', async () => {
+    const mine = { userIds: [owner] };
+    const shown = await insertGeneration({ isPublic: true, prompt: 'A fox in snow' });
+    const kept = await insertGeneration({ isPublic: false, prompt: 'A fox at night' });
+    // The column may be null, which nobody can see either.
+    const unset = await insertGeneration({ isPublic: null, prompt: 'A fox at noon' });
+    const archived = await insertGeneration({ isPublic: true, archived: true, prompt: 'A fox at dawn' });
+    const removed = await insertGeneration({ removed: true, prompt: 'A fox at dusk' });
+    const reach = async (value: 'public' | 'private' | 'removed') => ids((await listAdminGenerations(admin, { ...mine, reach: value })).generations).sort();
+    expect(await reach('public')).toEqual([shown]);
+    expect(await reach('private')).toEqual([kept, unset, archived].sort());
+    expect(await reach('removed')).toEqual([removed]);
+    const found = await listAdminGenerations(admin, { ...mine, term: 'fox' });
+    expect(found.generations.map(row => [row.id, row.prompt])).toEqual([[shown, 'A fox in snow']]);
+    const all = await listAdminGenerations(admin, mine);
+    expect(all.generations.filter(row => row.id !== shown).map(row => [row.prompt, row.thumb.state])).toEqual(Array(4).fill([null, 'covered']));
+  });
+
+  it('counts a failure reason and lists exactly the runs it counted', async () => {
+    const model = 'audit-inert-' + randomUUID();
+    const long = 'The provider said no. '.repeat(20);
+    const errors = [
+      `Task ${randomUUID()} took 31 seconds: 100% of a_b`, `Task ${randomUUID()} took 7 seconds: 100% of a_b`,
+      'Task done: 100% of a_b', long, long + 'And more.', null, '',
+    ];
+    for (const error of errors) await insertGeneration({ status: 'failed', model, error: error ?? undefined });
+    await insertGeneration({ model });
+    const { groups } = await listAdminFailureGroups(admin, { since: new Date(now.getTime() - 60_000).toISOString(), limit: 25 });
+    const mine = groups.filter(group => group.model === model);
+    expect(mine.map(group => group.failed).sort()).toEqual([1, 2, 2, 2]);
+    for (const group of mine) {
+      const listed = await listAdminGenerations(admin, { status: 'failed', model, reason: group.reason });
+      expect([group.reason, listed.total]).toEqual([group.reason, group.failed]);
+    }
+    expect((await listAdminModelCounts(admin, undefined, [owner])).find(row => row.model === model)).toEqual({ model, total: 8, failed: 7 });
+  });
+
+  it('writes the look at something kept from others before answering with it, and at nothing else', async () => {
+    const kept = await insertGeneration({ prompt: 'A fox at night' });
+    const shown = await insertGeneration({ isPublic: true, prompt: 'A fox in snow' });
+    const post = await insertPost({ visibility: 'private', body: 'Kept words' });
+    const views = async () => (await db.query('select subject_type,subject_id,owner_user_id from public.admin_media_views where reviewer_id=$1 order by created_at', [owner])).rows;
+    expect(await openAdminMedia(admin, { subject: 'generation', id: shown, reviewerId: owner })).toMatchObject({ recorded: false, text: 'A fox in snow', media: [] });
+    expect(await openAdminMedia(admin, { subject: 'generation', id: randomUUID(), reviewerId: owner })).toBeNull();
+    expect(await views()).toEqual([]);
+    expect(await openAdminMedia(admin, { subject: 'generation', id: kept, reviewerId: owner })).toMatchObject({ recorded: true, text: 'A fox at night', ownerUserId: owner });
+    expect(await openAdminMedia(admin, { subject: 'post', id: post, reviewerId: owner })).toMatchObject({ recorded: true, text: 'Kept words' });
+    expect(await views()).toEqual([
+      { subject_type: 'generation', subject_id: kept, owner_user_id: owner },
+      { subject_type: 'post', subject_id: post, owner_user_id: owner },
+    ]);
+    // An unknown operator cannot be recorded, so nothing is opened.
+    await expect(openAdminMedia(admin, { subject: 'generation', id: kept, reviewerId: randomUUID() })).rejects.toMatchObject({ code: '23503' });
+    const listed = (await collectAdminActivity(admin, { kind: 'media-view' })).entries.filter(row => row.reviewerId === owner);
+    expect(listed).toHaveLength(2);
+    expect((await collectAdminActivity(admin)).entries.filter(row => row.reviewerId === owner)).toEqual([]);
+  });
+
+  it('finds a person, a post and a generation from any page by an id', async () => {
+    const post = await insertPost({ title: 'Kung fu cats' });
+    const generation = await insertGeneration();
+    expect((await searchAdminConsole(admin, owner)).people.map(hit => hit.href)).toEqual([`/admin/users/${owner}`]);
+    expect((await searchAdminConsole(admin, post)).posts.map(hit => [hit.title, hit.href])).toEqual([['Kung fu cats', `/admin/posts?q=${post}`]]);
+    expect((await searchAdminConsole(admin, generation)).generations.map(hit => hit.href)).toEqual([`/admin/generations?q=${generation}`]);
   });
 
   it('scopes a user search/detail and omits the mirrored mobile web ledger entry', async () => {
@@ -307,10 +426,16 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
   });
 
   it('does not expose private collector tables to an anonymous API client', async () => {
-    for (const table of ['admin_credit_adjustments', 'admin_sessions', 'backend_job_runs', 'contact_messages']) {
+    for (const table of ['admin_credit_adjustments', 'admin_media_views', 'admin_sessions', 'backend_job_runs', 'contact_messages']) {
       const result = await anon.from(table).select('*').limit(1);
       expect(result.error).not.toBeNull();
       expect(result.data ?? []).toEqual([]);
+    }
+  });
+
+  it('denies the console’s lists of people and failures to an anonymous API client', async () => {
+    for (const name of ['admin_list_users', 'admin_generation_model_counts', 'admin_generation_failure_groups']) {
+      expect((await anon.rpc(name)).error).not.toBeNull();
     }
   });
 
@@ -353,9 +478,9 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     ['mobile purchases', '/rest/v1/mobile_store_transactions', ''],
     ['credit grants', '/rest/v1/credit_grants', ''],
     ['creator wallet', '/rest/v1/creator_resource_wallets', ''],
-    ['moderation count', '/rest/v1/moderation_reports', ''],
+    ['row of the Users list', '/rest/v1/rpc/admin_list_users', ''],
+    ['post count', '/rest/v1/posts', ''],
     ['recent generation count', '/rest/v1/generations', 'created_at'],
-    ['recent generation list', '/rest/v1/generations', 'limit'],
     ['follower count', '/rest/v1/follows', 'following_id'],
     ['following count', '/rest/v1/follows', 'follower_id'],
   ])('rejects a user detail when its %s read fails', async (_label, pathname, parameter) => {
@@ -391,10 +516,13 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
   it.each([
     { label: 'overview population', pathname: '/rest/v1/rpc/admin_user_population_counts', collect: collectAdminOverview },
     { label: 'revenue rail', pathname: '/rest/v1/mobile_store_transactions', collect: collectAdminRevenueReport },
-    { label: 'content totals', pathname: '/rest/v1/posts', collect: collectAdminContentSnapshot },
+    { label: 'post list', pathname: '/rest/v1/posts', collect: listAdminPosts },
+    { label: 'generation list', pathname: '/rest/v1/generations', collect: listAdminGenerations },
+    { label: 'model count', pathname: '/rest/v1/rpc/admin_generation_model_counts', collect: listAdminModelCounts },
+    { label: 'failure group', pathname: '/rest/v1/rpc/admin_generation_failure_groups', collect: listAdminFailureGroups },
     { label: 'system catalog entries', pathname: '/rest/v1/generation_model_catalog_entries', collect: collectAdminSystemSnapshot },
     { label: 'activity source', pathname: '/rest/v1/admin_user_sanctions', collect: collectAdminActivity },
-    { label: 'user search', pathname: '/rest/v1/rpc/admin_search_users', collect: searchAdminUsers },
+    { label: 'user search', pathname: '/rest/v1/rpc/admin_list_users', collect: searchAdminUsers },
   ])('surfaces a partial $label failure instead of an empty collector result', async ({ pathname, collect }) => {
     const config = JSON.parse(readFileSync(configPath!, 'utf8'));
     const failing = createClient(config.API_URL, config.SERVICE_ROLE_KEY, {

@@ -75,7 +75,7 @@ export default async function AdminOverviewPage() {
         description="Platform counters and the live backend health, cost, and alert panels."
       />
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label="Registered users"
           value={counters.totalUsers}
@@ -100,7 +100,7 @@ export default async function AdminOverviewPage() {
         />
       </section>
 
-      <section className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label="Open reports"
           value={counters.openModerationReports}

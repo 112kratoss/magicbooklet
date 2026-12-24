@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { logBackendError } from '@/lib/backend-logger';
 import { resolveOwnedStoredMediaUrlMap } from '@/lib/owned-media-url-batch';
 import { PRIVATE_POST_MEDIA_BUCKET, postMediaStorageBucket } from '@/lib/post-media-storage';
 import { thumbhashDataUrl } from '@/lib/thumbhash-data-url';
@@ -20,8 +21,9 @@ import { thumbhashDataUrl } from '@/lib/thumbhash-data-url';
 export type AdminMediaKind = 'image' | 'video' | 'audio';
 
 export type AdminThumb = {
-  /** `shown`: public, drawn. `covered`: private, a blur at most. `none`: nothing was made. */
-  state: 'shown' | 'covered' | 'none';
+  /** `shown`: on show to everyone, drawn. `covered`: a blur at most, until it is opened. */
+  state: 'shown' | 'covered';
+  /** Null when there is no file: a run that failed, a post of text alone. */
   kind: AdminMediaKind | null;
   url: string | null;
   /** A data URL. */
@@ -33,7 +35,7 @@ const THUMB_URL_SECONDS = 30 * 60;
 const OPENED_URL_SECONDS = 15 * 60;
 
 export const GENERATION_MEDIA_COLUMNS =
-  'id, user_id, status, category, is_public, moderation_removed_at, preview_url, preview_thumbhash, output_url';
+  'id, user_id, status, category, is_public, archived_at, moderation_removed_at, preview_url, preview_thumbhash, output_url';
 
 type Row = Record<string, unknown>;
 
@@ -47,7 +49,7 @@ function mediaKind(value: unknown): AdminMediaKind | null {
 
 /** On show to everyone: a creation is public only while a visible public post holds it. */
 export function isGenerationOnShow(row: Row): boolean {
-  return row.is_public === true && !row.moderation_removed_at;
+  return row.is_public === true && !row.archived_at && !row.moderation_removed_at;
 }
 
 /** On show to anyone with its address, unblurred. */
@@ -62,6 +64,9 @@ export function isPostOnShow(row: Row): boolean {
 function generationThumbSource(row: Row): string | null {
   return text(row.preview_url) ?? (row.category === 'image' ? text(row.output_url) : null);
 }
+
+/** For a row whose creation or post could not be read: nothing is assumed to be public. */
+export const UNREAD_THUMB: AdminThumb = { state: 'covered', kind: null, url: null, blur: null };
 
 /**
  * Signs creations' stored files. A file sits in the folder of whoever made it,
@@ -100,8 +105,8 @@ export async function buildGenerationThumbs(
     const shown = isGenerationOnShow(row);
     const made = Boolean(source ?? text(row.output_url));
     return [String(row.id), {
-      state: !made ? 'none' : shown ? 'shown' : 'covered',
-      kind: mediaKind(row.category),
+      state: shown ? 'shown' : 'covered',
+      kind: made ? mediaKind(row.category) : null,
       url: shown && source ? urls.get(source) ?? null : null,
       blur: made ? thumbhashDataUrl(text(row.preview_thumbhash)) : null,
     } satisfies AdminThumb];
@@ -168,14 +173,19 @@ export async function buildPostThumbs(client: SupabaseClient, rows: Row[]): Prom
     client,
     rows.filter(isPostOnShow).map((row) => sourceOf(firstItems.get(String(row.id)))),
     THUMB_URL_SECONDS,
-  );
+  ).catch((error: unknown) => {
+    // The list and the moderation queue are worth more than their pictures:
+    // each falls back to its blur, as a creation's does.
+    logBackendError('admin_post_thumbs_unsigned', { error });
+    return new Map<string, string>();
+  });
 
   return new Map(rows.map((row) => {
     const item = firstItems.get(String(row.id));
     const shown = isPostOnShow(row);
     const source = sourceOf(item);
     return [String(row.id), {
-      state: !item ? 'none' : shown ? 'shown' : 'covered',
+      state: shown ? 'shown' : 'covered',
       kind: mediaKind(item?.media_kind),
       url: shown && source ? urls.get(source) ?? null : null,
       blur: item ? thumbhashDataUrl(text(item.preview_thumbhash)) : null,
@@ -201,6 +211,8 @@ export type AdminOpenedMedia = {
   text: string | null;
   model: string | null;
   status: string | null;
+  /** Why a run failed. */
+  errorMessage: string | null;
   createdAt: string | null;
   /** True when this look was written to the record: the thing is not on show to everyone. */
   recorded: boolean;
@@ -226,7 +238,7 @@ async function recordView(
 async function openGeneration(client: SupabaseClient, id: string, reviewerId: string): Promise<AdminOpenedMedia | null> {
   const { data, error } = await client
     .from('generations')
-    .select(`${GENERATION_MEDIA_COLUMNS}, title, prompt, model, display_url, created_at`)
+    .select(`${GENERATION_MEDIA_COLUMNS}, title, prompt, model, error_message, display_url, created_at`)
     .eq('id', id)
     .maybeSingle();
   if (error) throw error;
@@ -253,6 +265,7 @@ async function openGeneration(client: SupabaseClient, id: string, reviewerId: st
     text: text(row.prompt),
     model: text(row.model),
     status: text(row.status),
+    errorMessage: text(row.error_message),
     createdAt: text(row.created_at),
     recorded,
     media: url ? [{ kind, url, poster: poster ? urls.get(poster) ?? null : null }] : [],
@@ -296,6 +309,7 @@ async function openPost(client: SupabaseClient, id: string, reviewerId: string):
     text: text(row.body) ?? text(row.description),
     model: text(row.source_tool),
     status: text(row.visibility),
+    errorMessage: null,
     createdAt: text(row.created_at),
     recorded,
     media: items.flatMap((item) => {

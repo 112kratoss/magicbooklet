@@ -92,7 +92,7 @@ export default async function AdminModerationPage() {
         }
       />
 
-      <section className="grid gap-3 sm:grid-cols-3">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <StatCard
           label="Open reports"
           value={queue.openCount}
@@ -129,46 +129,50 @@ export default async function AdminModerationPage() {
                       size="lg"
                     />
                   ) : null}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge status={report.reason} tone="warning" />
-                      <StatusBadge status={report.status} />
-                      <Text as="span" variant="caption">{formatRelative(report.createdAt)}</Text>
+                  <div className="min-w-[240px] flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge status={report.reason} tone="warning" />
+                          <StatusBadge status={report.status} />
+                          <Text as="span" variant="caption">{formatRelative(report.createdAt)}</Text>
+                        </div>
+                        <Text as="p" variant="label" className="mt-2 truncate">
+                          {report.post?.title || 'Untitled post'}
+                        </Text>
+                      </div>
+                      {report.post && adminPublicPostHref(report.post) ? (
+                        <Link
+                          href={adminPostHref(report.postId)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ui-button ui-button-secondary ui-focus-ring shrink-0"
+                        >
+                          View post
+                          <ExternalLink className="h-4 w-4" aria-hidden />
+                        </Link>
+                      ) : null}
                     </div>
-                    <Text as="p" variant="label" className="mt-2 truncate">
-                      {report.post?.title || 'Untitled post'}
-                    </Text>
+
+                    {report.details ? (
+                      <blockquote className="mt-3 rounded-xl border-l-2 border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-3 py-2">
+                        <Text variant="bodySm">{report.details}</Text>
+                      </blockquote>
+                    ) : null}
+
+                    <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      <Field label="Author">
+                        <PersonLink userId={report.post?.userId} person={report.post ? queue.people.get(report.post.userId) : null} />
+                      </Field>
+                      <Field label="Visibility">{report.post?.visibility ?? '—'}</Field>
+                      <Field label="Review status">{report.post?.reviewStatus ?? '—'}</Field>
+                      <Field label="Report count">{report.post?.reportCount ?? '—'}</Field>
+                      <Field label="Reported at">{formatTimestamp(report.createdAt)}</Field>
+                      <Field label="Bundle">{report.bundleId ? shortId(report.bundleId) : '—'}</Field>
+                      <Field label="Report id"><span className="font-mono text-xs">{shortId(report.id)}</span></Field>
+                      <Field label="Post id"><span className="font-mono text-xs">{shortId(report.postId)}</span></Field>
+                    </div>
                   </div>
-                  {report.post && adminPublicPostHref(report.post) ? (
-                    <Link
-                      href={adminPostHref(report.postId)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="ui-button ui-button-secondary ui-focus-ring shrink-0"
-                    >
-                      View post
-                      <ExternalLink className="h-4 w-4" aria-hidden />
-                    </Link>
-                  ) : null}
-                </div>
-
-                {report.details ? (
-                  <blockquote className="mt-3 rounded-xl border-l-2 border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-3 py-2">
-                    <Text variant="bodySm">{report.details}</Text>
-                  </blockquote>
-                ) : null}
-
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label="Report id"><span className="font-mono text-xs">{shortId(report.id)}</span></Field>
-                  <Field label="Post id"><span className="font-mono text-xs">{shortId(report.postId)}</span></Field>
-                  <Field label="Author">
-                    <PersonLink userId={report.post?.userId} person={report.post ? queue.people.get(report.post.userId) : null} />
-                  </Field>
-                  <Field label="Visibility">{report.post?.visibility ?? '—'}</Field>
-                  <Field label="Review status">{report.post?.reviewStatus ?? '—'}</Field>
-                  <Field label="Report count">{report.post?.reportCount ?? '—'}</Field>
-                  <Field label="Bundle">{report.bundleId ? shortId(report.bundleId) : '—'}</Field>
-                  <Field label="Reported at">{formatTimestamp(report.createdAt)}</Field>
                 </div>
 
                 <PostReportActions reportId={report.id} />

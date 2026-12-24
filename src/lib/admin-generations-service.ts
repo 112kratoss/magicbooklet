@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { UUID_PATTERN } from '@/lib/admin-filter-params';
 import {
   GENERATION_MEDIA_COLUMNS,
+  UNREAD_THUMB,
   buildGenerationThumbs,
   isGenerationOnShow,
   type AdminThumb,
@@ -37,6 +38,9 @@ const STATUS_VALUES: Record<AdminGenerationStatus, string[]> = {
 
 const MAX_LIMIT = 100;
 
+/** Where `admin_generation_failure_groups` cuts a reason. */
+export const FAILURE_REASON_LENGTH = 200;
+
 export type AdminGenerationFilters = {
   /** The person's own id and the guests linked to it; left out, everyone's. */
   userIds?: string[];
@@ -65,6 +69,8 @@ export type AdminGenerationRow = {
   errorMessage: string | null;
   createdAt: string;
   onShow: boolean;
+  /** Set when its creator put it away, and by a removal. */
+  archivedAt: string | null;
   /** Set when an operator removed it; the creator cannot undo that. */
   removedAt: string | null;
   thumb: AdminThumb;
@@ -75,6 +81,9 @@ export type AdminGenerationList = {
   total: number;
   offset: number;
 };
+
+/** `isGenerationOnShow`, for inside an `or` list. */
+const ON_SHOW = 'is_public.is.true,archived_at.is.null,moderation_removed_at.is.null';
 
 const LIST_COLUMNS =
   `${GENERATION_MEDIA_COLUMNS}, model, creation_mode, cost, refunded, title, prompt, error_message, created_at` as const;
@@ -100,17 +109,20 @@ async function toGenerationRows(
       errorMessage: (row.error_message as string | null) || null,
       createdAt: String(row.created_at ?? ''),
       onShow,
+      archivedAt: (row.archived_at as string | null) ?? null,
       removedAt: (row.moderation_removed_at as string | null) ?? null,
-      thumb: thumbs.get(id) ?? { state: 'none', kind: null, url: null, blur: null },
+      thumb: thumbs.get(id) ?? UNREAD_THUMB,
     };
   });
 }
 
 /** What `[n]` and `[id]` stand for in a failure group's reason is anything at all. */
 export function failureReasonPattern(reason: string): string {
-  const pattern = escapeLike(reason).replace(/\[(?:n|id)\]/g, '%');
-  // The group's reason is cut at 200 characters, so a full one has more to it.
-  return reason.length >= 200 ? `${pattern}%` : pattern;
+  // The group's reason is cut at 200 characters, so a full one has more to it,
+  // and may end inside one of the two marks.
+  const cut = reason.length >= FAILURE_REASON_LENGTH;
+  const pattern = escapeLike(cut ? reason.replace(/\[(?:n|id?)?$/, '') : reason).replace(/\[(?:n|id)\]/g, '%');
+  return cut ? `${pattern}%` : pattern;
 }
 
 export async function listAdminGenerations(
@@ -133,7 +145,9 @@ export async function listAdminGenerations(
     if (options.medium === 'motion') query = query.eq('creation_mode', 'motion');
     else if (options.medium) query = query.eq('category', options.medium).is('creation_mode', null);
     if (options.reach === 'removed') query = query.not('moderation_removed_at', 'is', null);
-    else if (options.reach) query = query.is('moderation_removed_at', null).eq('is_public', options.reach === 'public');
+    else if (options.reach === 'public') query = query.is('moderation_removed_at', null).is('archived_at', null).eq('is_public', true);
+    // `is_public` may be null, which is private too and which `eq` would skip.
+    else if (options.reach === 'private') query = query.is('moderation_removed_at', null).or('is_public.not.is.true,archived_at.not.is.null');
     if (options.model) query = query.eq('model', options.model);
     if (options.since) query = query.gte('created_at', options.since);
     if (options.reason === '') query = query.or('error_message.is.null,error_message.eq.""');
@@ -148,8 +162,8 @@ export async function listAdminGenerations(
       query = query.or([
         `model.ilike.${value}`,
         `error_message.ilike.${value}`,
-        `and(is_public.is.true,title.ilike.${value})`,
-        `and(is_public.is.true,prompt.ilike.${value})`,
+        `and(${ON_SHOW},title.ilike.${value})`,
+        `and(${ON_SHOW},prompt.ilike.${value})`,
       ].join(','));
     }
 

@@ -25,13 +25,13 @@ import { createServiceClient } from '@/lib/server-helpers';
 
 import {
   DataTable,
+  DateCell,
   EmptyState,
   PageHeader,
   Pagination,
   StatusBadge,
   Td,
   formatRelative,
-  formatTimestamp,
   parseOffset,
 } from '../AdminUi';
 import { FilterBar } from '../FilterBar';
@@ -45,6 +45,9 @@ const KIND_NOUNS: Record<AdminUserKind, string> = {
   guests: 'guests',
   all: 'users',
 };
+
+/** Read off the welcome credits: where they were claimed is where the person started. */
+const JOINED_ON_NOTES = { app: 'on the app', web: 'on the web', unknown: '' } as const;
 
 type UsersParams = Partial<Record<
   'q' | 'offset' | 'kind' | 'activity' | 'money' | 'state' | 'from' | 'joined' | 'sort', string
@@ -191,10 +194,10 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
       {users.length === 0 ? (
         <EmptyState message={filtered ? `No ${KIND_NOUNS[kind]} match these filters.` : `No ${KIND_NOUNS[kind]} yet.`} />
       ) : (
-        <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits spent', 'Started on', 'Last active', 'Joined']}>
+        <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits spent', 'Last active', 'Joined']}>
           {users.map((user) => (
             <tr key={user.id} className="hover:bg-[var(--ui-surface-2)]">
-              <Td>
+              <Td className="min-w-[180px]">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <Link href={`/admin/users/${user.id}`} className="font-semibold text-[var(--ui-text-primary)] underline">
                     {user.displayName || (user.isGuest ? 'Guest' : 'No name set')}
@@ -226,9 +229,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
               </Td>
               <Td>{user.credits.toLocaleString()}</Td>
               <Td>{user.creationCreditsSpent.toLocaleString()}</Td>
-              <Td>{user.joinedOn === 'app' ? 'App' : user.joinedOn === 'web' ? 'Web' : '—'}</Td>
               <Td className="whitespace-nowrap">{formatRelative(user.lastActiveAt)}</Td>
-              <Td className="whitespace-nowrap">{formatTimestamp(user.createdAt)}</Td>
+              <Td><DateCell value={user.createdAt} note={JOINED_ON_NOTES[user.joinedOn ?? 'unknown']} /></Td>
             </tr>
           ))}
         </DataTable>

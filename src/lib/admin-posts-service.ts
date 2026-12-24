@@ -3,7 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { UUID_PATTERN } from '@/lib/admin-filter-params';
-import { POST_STATE_COLUMNS, buildPostThumbs, type AdminThumb } from '@/lib/admin-media-service';
+import { POST_STATE_COLUMNS, UNREAD_THUMB, buildPostThumbs, type AdminThumb } from '@/lib/admin-media-service';
 import { runPagedQuery } from '@/lib/admin-paged-query';
 import { containsFilterValue } from '@/lib/admin-postgrest-text';
 
@@ -34,6 +34,9 @@ const SORT_COLUMNS: Record<Exclude<AdminPostSort, 'newest'>, string> = {
 };
 
 const MAX_LIMIT = 100;
+
+/** `isPostOnShow`, for inside an `or` list. */
+const ON_SHOW = 'visibility.in.(public,unlisted),review_status.eq.visible,archived_at.is.null,tombstoned_at.is.null,is_nsfw.not.is.true';
 
 export type AdminPostFilters = {
   /** The person's own id and the guests linked to it; left out, everyone's. */
@@ -99,11 +102,12 @@ export async function listAdminPosts(
       query = query.or(`id.eq.${term},user_id.eq.${term},generation_id.eq.${term}`);
     } else if (term) {
       const value = containsFilterValue(term);
-      // A private post is found by the title its row shows, not by words the page keeps back.
+      // One that is not on show is found by the title its row prints, not by
+      // words the page keeps back until it is opened.
       query = query.or([
         `title.ilike.${value}`,
-        `and(visibility.neq.private,description.ilike.${value})`,
-        `and(visibility.neq.private,body.ilike.${value})`,
+        `and(${ON_SHOW},description.ilike.${value})`,
+        `and(${ON_SHOW},body.ilike.${value})`,
       ].join(','));
     }
 
@@ -141,7 +145,7 @@ export async function listAdminPosts(
         viewCount: Number(row.view_count ?? 0),
         commentCount: Number(row.comment_count ?? 0),
         createdAt: String(row.created_at ?? ''),
-        thumb: thumbs.get(id) ?? { state: 'none', kind: null, url: null, blur: null },
+        thumb: thumbs.get(id) ?? UNREAD_THUMB,
       };
     }),
   };

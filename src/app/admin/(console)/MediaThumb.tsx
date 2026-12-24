@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, EyeOff, FileText, Image as ImageIcon, Loader2, Play, X } from 'lucide-react';
+import { AudioLines, EyeOff, FileText, Image as ImageIcon, ImageOff, Loader2, Play, X } from 'lucide-react';
 import clsx from 'clsx';
 
 import { Text } from '@/components/DesignSystem';
@@ -14,35 +14,54 @@ type Opened = AdminOpenedMedia & { owner: AdminPerson | null };
 
 const KIND_ICONS = { image: ImageIcon, video: Play, audio: AudioLines } as const;
 
+/** Why there is nothing to look at, when there is nothing. A post of text alone needs no reason. */
+function missingFileNote(opened: Opened): string | null {
+  if (opened.media.length > 0) return null;
+  if (opened.subject === 'post') return opened.text ? null : 'This post has no file and no text.';
+  if (opened.status === 'failed') return 'This run failed, so it made no file.';
+  if (opened.status === 'succeeded' || opened.status === 'completed') return 'Its file was deleted or taken down.';
+  return 'It is still being made.';
+}
+
 function OpenedMedia({ opened, label }: { opened: Opened; label: string }) {
+  const note = missingFileNote(opened);
   return (
     <>
-      {opened.media.length === 0 ? (
+      {note ? (
         <Text variant="bodySm" className="rounded-xl border border-dashed border-[var(--ui-border-subtle)] px-4 py-8 text-center">
-          There is no file to show. It failed, was deleted, or was taken down.
+          {note}
         </Text>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {opened.media.map((item, index) => (
-            <div key={item.url} className="flex justify-center rounded-xl bg-black/40">
-              {item.kind === 'image' ? (
-                // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed address
-                <img src={item.url} alt={`${label}, item ${index + 1}`} className="max-h-[62vh] max-w-full rounded-xl object-contain" />
-              ) : item.kind === 'video' ? (
-                <video src={item.url} poster={item.poster ?? undefined} controls playsInline preload="metadata" className="max-h-[62vh] max-w-full rounded-xl" />
-              ) : (
-                <audio src={item.url} controls className="m-4 w-full" />
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      ) : null}
+      <div className="flex flex-col gap-3">
+        {opened.media.map((item, index) => (
+          <div key={item.url} className="flex justify-center rounded-xl bg-black/40">
+            {item.kind === 'image' ? (
+              // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed address
+              <img src={item.url} alt={`${label}, item ${index + 1}`} className="max-h-[62vh] max-w-full rounded-xl object-contain" />
+            ) : item.kind === 'video' ? (
+              <video src={item.url} poster={item.poster ?? undefined} controls playsInline preload="metadata" className="max-h-[62vh] max-w-full rounded-xl" />
+            ) : (
+              <audio src={item.url} controls className="m-4 w-full" />
+            )}
+          </div>
+        ))}
+      </div>
 
-      {opened.title ? <Text as="p" variant="label" className="mt-4">{opened.title}</Text> : null}
+      {opened.title && opened.title !== label ? <Text as="p" variant="label" className="mt-4">{opened.title}</Text> : null}
+      {opened.errorMessage ? (
+        <div className="mt-3">
+          <Text as="span" variant="caption">Why it failed</Text>
+          <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--ui-text-secondary)]">{opened.errorMessage}</p>
+        </div>
+      ) : null}
       {opened.text ? (
         <div className="mt-3">
           <Text as="span" variant="caption">{opened.subject === 'generation' ? 'Prompt' : 'Text'}</Text>
-          <p className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--ui-surface-inset)] px-3 py-2 text-sm text-[var(--ui-text-secondary)]">
+          {/* Scrolls by itself, so the keyboard has to be able to reach it. */}
+          <p
+            tabIndex={0}
+            className="ui-focus-ring mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--ui-surface-inset)] px-3 py-2 text-sm text-[var(--ui-text-secondary)]"
+          >
             {opened.text}
           </p>
         </div>
@@ -62,7 +81,7 @@ function OpenedMedia({ opened, label }: { opened: Opened; label: string }) {
       </div>
       {opened.recorded ? (
         <Text variant="caption" className="mt-3 block">
-          This is private. Opening it was recorded in Operator activity.
+          Not on show to everyone, so opening it was recorded in Operator activity.
         </Text>
       ) : null}
     </>
@@ -72,9 +91,11 @@ function OpenedMedia({ opened, label }: { opened: Opened; label: string }) {
 /**
  * A creation's or post's picture in a console list, and the way to open it.
  *
- * A private one is drawn as its stored blur under a closed eye: the page holds
- * neither its address nor its prompt. Pressing it asks the server, which records
- * the look first. Closing drops what was opened from the page again.
+ * One that is not on show is drawn as its stored blur under a closed eye: the
+ * page holds neither its address nor its prompt. Pressing it asks the server,
+ * which records the look first. Closing drops what was opened from the page
+ * again. A failed run and a post of text have no picture and open the same way,
+ * to their prompt or their words.
  */
 export function MediaThumb({
   subject,
@@ -86,7 +107,7 @@ export function MediaThumb({
   subject: AdminMediaSubject;
   id: string;
   thumb: AdminThumb;
-  /** Names it for a screen reader: "Generation by Mira". */
+  /** Names it, for the dialog's heading and a screen reader: "Image from Nano Banana". */
   label: string;
   size?: 'sm' | 'lg';
 }) {
@@ -99,7 +120,10 @@ export function MediaThumb({
   useEffect(() => {
     if (!isOpen) return undefined;
     const dialog = dialogRef.current;
-    if (dialog && !dialog.open && typeof dialog.showModal === 'function') dialog.showModal();
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+    }
     const controller = new AbortController();
     void (async () => {
       try {
@@ -120,47 +144,50 @@ export function MediaThumb({
     return () => controller.abort();
   }, [isOpen, attempt, subject, id]);
 
-  function close() {
+  function forget() {
     setIsOpen(false);
     setOpened(null);
     setError(null);
   }
 
-  const box = size === 'lg' ? 'h-40 w-40 rounded-2xl' : 'h-14 w-14 rounded-xl';
-  const Icon = thumb.kind ? KIND_ICONS[thumb.kind] : FileText;
-
-  if (thumb.state === 'none') {
-    return (
-      <span className={clsx('flex shrink-0 items-center justify-center border border-dashed border-[var(--ui-border-subtle)] text-[var(--ui-text-faint)]', box)}>
-        <Icon className="h-4 w-4" aria-hidden />
-        <span className="sr-only">No picture</span>
-      </span>
-    );
+  /** The dialog's own close puts the focus back on the picture; its `close` event then forgets what it held. */
+  function close() {
+    const dialog = dialogRef.current;
+    if (dialog?.open && typeof dialog.close === 'function') dialog.close();
+    else forget();
   }
 
+  const box = size === 'lg' ? 'h-40 w-40 rounded-2xl' : 'h-14 w-14 rounded-xl';
+  const iconSize = size === 'lg' ? 'h-6 w-6' : 'h-4 w-4';
   const covered = thumb.state === 'covered';
   const picture = thumb.url ?? thumb.blur;
+  const Icon = thumb.kind ? KIND_ICONS[thumb.kind] : subject === 'post' ? FileText : ImageOff;
 
   return (
     <>
       <button
         type="button"
         onClick={() => setIsOpen(true)}
-        aria-label={covered ? `Open ${label}. It is private, and opening it is recorded` : `Open ${label}`}
-        title={covered ? 'Private. Opening it is recorded.' : 'Open'}
-        className={clsx('ui-focus-ring relative block shrink-0 overflow-hidden border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-2)]', box)}
+        aria-haspopup="dialog"
+        aria-label={covered ? `Open ${label}. Not on show, so opening it is recorded` : `Open ${label}`}
+        title={covered ? 'Not on show. Opening it is recorded.' : 'Open'}
+        className={clsx(
+          'ui-focus-ring relative block shrink-0 overflow-hidden border bg-[var(--ui-surface-2)] text-[var(--ui-text-faint)]',
+          thumb.kind ? 'border-[var(--ui-border-subtle)]' : 'border-dashed border-[var(--ui-border-default)]',
+          box,
+        )}
       >
         {picture ? (
           // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed address, or a data URL
           <img src={picture} alt="" loading="lazy" className="h-full w-full object-cover" />
         ) : null}
-        {covered ? (
+        {thumb.kind && covered ? (
           <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
-            <EyeOff className={size === 'lg' ? 'h-6 w-6' : 'h-4 w-4'} aria-hidden />
+            <EyeOff className={iconSize} aria-hidden />
           </span>
         ) : thumb.kind !== 'image' || !picture ? (
-          <span className="absolute inset-0 flex items-center justify-center text-white drop-shadow">
-            <Icon className={size === 'lg' ? 'h-6 w-6' : 'h-4 w-4'} aria-hidden />
+          <span className={clsx('absolute inset-0 flex items-center justify-center', picture && 'text-white drop-shadow')}>
+            <Icon className={iconSize} aria-hidden />
           </span>
         ) : null}
       </button>
@@ -169,14 +196,14 @@ export function MediaThumb({
         <dialog
           ref={dialogRef}
           aria-label={label}
-          onClose={close}
+          onClose={forget}
           onClick={(event) => { if (event.target === event.currentTarget) close(); }}
           className="m-auto w-[min(760px,calc(100vw-32px))] rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-bg-app)] p-0 text-left text-[var(--ui-text-primary)] backdrop:bg-black/70"
         >
           <div className="p-5">
             <div className="mb-3 flex items-center justify-between gap-3">
-              <Text as="h2" variant="cardTitle">{label}</Text>
-              <button type="button" onClick={close} className="ui-button ui-button-ghost ui-focus-ring">
+              <Text as="h2" variant="cardTitle" className="min-w-0 break-words">{label}</Text>
+              <button type="button" onClick={close} className="ui-button ui-button-ghost ui-focus-ring shrink-0">
                 <X className="h-4 w-4" aria-hidden />
                 Close
               </button>

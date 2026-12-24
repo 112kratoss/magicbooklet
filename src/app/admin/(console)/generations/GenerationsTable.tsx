@@ -2,7 +2,7 @@ import { Text } from '@/components/DesignSystem';
 import type { AdminGenerationMedium, AdminGenerationRow } from '@/lib/admin-generations-service';
 import type { AdminPerson } from '@/lib/admin-people';
 
-import { DataTable, PersonLink, StatusBadge, Td, formatTimestamp } from '../AdminUi';
+import { DataTable, DateCell, PersonLink, StatusBadge, Td } from '../AdminUi';
 import { MediaThumb } from '../MediaThumb';
 import { GenerationModerationControls } from './GenerationModerationControls';
 
@@ -39,13 +39,14 @@ export function GenerationsTable({
                 label={`${medium ?? 'Generation'} from ${generation.model ?? 'an unknown model'}`}
               />
             </Td>
-            <Td className="whitespace-nowrap">{formatTimestamp(generation.createdAt)}</Td>
+            <Td><DateCell value={generation.createdAt} /></Td>
             <Td>{medium ?? '—'}</Td>
             <Td>{generation.model ?? '—'}</Td>
             <Td>
               <div className="flex flex-wrap items-center gap-1.5">
                 <StatusBadge status={RUNNING.has(generation.status) ? 'running' : generation.status} tone={RUNNING.has(generation.status) ? 'warning' : undefined} />
-                {generation.removedAt ? <StatusBadge status="removed" tone="danger" /> : null}
+                {generation.removedAt ? <StatusBadge status="removed" tone="danger" />
+                  : generation.archivedAt ? <StatusBadge status="archived" tone="neutral" /> : null}
               </div>
             </Td>
             <Td>
@@ -53,13 +54,13 @@ export function GenerationsTable({
               {generation.refunded ? <Text as="span" variant="caption" className="block">Refunded</Text> : null}
             </Td>
             <Td>
-              <div className="max-w-[360px] break-words">
+              <div className="min-w-[180px] max-w-[360px] break-words">
                 {generation.errorMessage && generation.status === 'failed' ? (
                   <span className="line-clamp-4" title={generation.errorMessage}>{generation.errorMessage}</span>
                 ) : generation.prompt ? (
                   <span className="line-clamp-2" title={generation.prompt}>{generation.prompt}</span>
                 ) : (
-                  <Text as="span" variant="caption">{generation.onShow ? 'No prompt' : 'Private'}</Text>
+                  <Text as="span" variant="caption">{generation.onShow ? 'No prompt' : 'Private. Open it to read the prompt.'}</Text>
                 )}
               </div>
             </Td>

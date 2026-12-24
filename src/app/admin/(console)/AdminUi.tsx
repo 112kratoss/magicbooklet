@@ -9,6 +9,13 @@ import type { AdminPerson } from '@/lib/admin-people';
 
 export type AdminStatusTone = 'ok' | 'warning' | 'danger' | 'neutral';
 
+/**
+ * A button inside a table row. The full-size one makes every row as tall as its
+ * buttons; a finger still gets 44 px. Important, because `.ui-button` sits
+ * outside the utilities layer and would win otherwise.
+ */
+export const ROW_BUTTON = 'ui-button ui-focus-ring min-h-8! gap-1.5! whitespace-nowrap px-3! py-1! text-xs! pointer-coarse:min-h-11!';
+
 const TONE_CLASSES: Record<AdminStatusTone, string> = {
   ok: 'text-[#5ee9a4] bg-[rgba(94,233,164,0.12)]',
   warning: 'text-[#ffc46b] bg-[rgba(255,196,107,0.12)]',
@@ -77,7 +84,7 @@ export function StatusBadge({ status, tone }: { status: string; tone?: AdminStat
   return (
     <span
       className={clsx(
-        'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold capitalize',
+        'inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold capitalize',
         TONE_CLASSES[tone ?? statusTone(status)],
       )}
     >
@@ -188,7 +195,7 @@ export function DataTable({
               <th
                 key={column || `untitled-${index}`}
                 scope="col"
-                className="whitespace-nowrap px-4 py-3 text-xs font-bold uppercase tracking-[0.08em] text-[var(--ui-text-faint)]"
+                className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.06em] text-[var(--ui-text-faint)] first:pl-4 last:pr-4"
               >
                 {column}
               </th>
@@ -221,7 +228,7 @@ export function Td({
   return (
     <td
       className={clsx(
-        'border-b border-[var(--ui-border-subtle)] px-4 py-3 align-middle text-sm text-[var(--ui-text-secondary)]',
+        'border-b border-[var(--ui-border-subtle)] px-3 py-3 align-middle text-sm text-[var(--ui-text-secondary)] first:pl-4 last:pr-4',
         mono && 'font-mono text-[12px] text-[var(--ui-text-muted)]',
         className,
       )}
@@ -340,11 +347,10 @@ export function Pagination({
   );
 }
 
-const DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'Asia/Kolkata',
-});
+const TIME_ZONE = 'Asia/Kolkata';
+const DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: TIME_ZONE });
+const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: TIME_ZONE });
+const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: TIME_ZONE });
 
 /**
  * Always India time, where the operator is (owner, 2026-12-25), whatever zone
@@ -356,6 +362,18 @@ export function formatTimestamp(value: string | null | undefined): string {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return '—';
   return `${DATE_TIME_FORMAT.format(parsed)} IST`;
+}
+
+/** A moment in a table: the date over the time, half as wide as `formatTimestamp`'s one line. */
+export function DateCell({ value, note }: { value: string | null | undefined; /** In place of the time. */ note?: string }) {
+  const parsed = value ? new Date(value) : null;
+  if (!parsed || Number.isNaN(parsed.getTime())) return <span>—</span>;
+  return (
+    <time dateTime={parsed.toISOString()} title={formatTimestamp(value)} className="block whitespace-nowrap">
+      {DATE_FORMAT.format(parsed)}
+      <Text as="span" variant="caption" className="block">{note ?? `${TIME_FORMAT.format(parsed)} IST`}</Text>
+    </time>
+  );
 }
 
 export function formatRelative(value: string | null | undefined, now = new Date()): string {

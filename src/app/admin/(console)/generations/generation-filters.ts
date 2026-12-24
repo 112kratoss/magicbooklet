@@ -2,6 +2,7 @@ import {
   ADMIN_WINDOWS,
   ADMIN_WINDOW_LABELS,
   adminWindowSince,
+  firstParam,
   pickParam,
   presentParams,
   textParam,
@@ -11,6 +12,7 @@ import {
   ADMIN_GENERATION_MEDIUMS,
   ADMIN_GENERATION_REACHES,
   ADMIN_GENERATION_STATUSES,
+  FAILURE_REASON_LENGTH,
   type AdminGenerationFilters,
   type AdminModelCount,
 } from '@/lib/admin-generations-service';
@@ -38,7 +40,7 @@ export function readGenerationFilters(params: GenerationFilterParams): {
   const when = pickParam(params.when, ADMIN_WINDOWS);
   const model = textParam(params.model, 120);
   // Not trimmed: a reason is matched as it was stored.
-  const reason = (params.reason ?? '').slice(0, 200);
+  const reason = (firstParam(params.reason) ?? '').slice(0, FAILURE_REASON_LENGTH);
 
   return {
     filters: {

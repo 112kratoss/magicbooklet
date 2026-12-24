@@ -62,6 +62,17 @@ describe('runPagedQuery', () => {
       .rejects.toThrow(/boom/);
   });
 
+  // PostgREST answers a start exactly at the total with an empty page and no error: the last row
+  // of page two was acted on, and the operator was left looking at "Showing 26-25 of 25".
+  it('falls back to the first page when the offset is exactly at the last row', async () => {
+    const build = vi.fn()
+      .mockResolvedValueOnce(response({ data: [], count: 25, status: 200 }))
+      .mockResolvedValueOnce(response({ data: [{ id: 'a' }], count: 25, status: 206 }));
+
+    expect(await runPagedQuery(build, { offset: 25, pageSize: 25 })).toEqual({ rows: [{ id: 'a' }], total: 25, offset: 0 });
+    expect(build).toHaveBeenLastCalledWith(0, 24);
+  });
+
   it('treats an empty table as an empty first page, not an out-of-range request', async () => {
     const build = vi.fn().mockResolvedValue(response({ data: [], count: 0, status: 200 }));
 
