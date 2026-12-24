@@ -93,6 +93,18 @@ describe('U2: a long vehicle seen from the side by a camera that looks down a li
   });
 });
 
+describe('a thing seen from above with its middle in the picture', () => {
+  // Last check of the fixes: the share of its length a long thing was given across the picture
+  // was applied here too, where nothing had been wrong, and to every kind of long thing. A car
+  // across an overhead picture became an extreme wide shot. It is sized here as it always was.
+  it('is sized as it was before this branch: a car across the picture is a medium shot', () => {
+    const doc = ok([thing('car', 'vehicle.sedan', 0, 0, 90), camera({ x: 0, y: 8, z: 0, panDeg: 0, tiltDeg: -90, focalLengthMm: 35 })]);
+    const seen = sample(doc, 'car');
+    expect(seen.inFrame).toBe(true);
+    expect(seen.size).toBe('MS');
+  });
+});
+
 describe('R4: a rider that has marks of its own, moved, turned or sized after what it rides has moved', () => {
   const marked = ok([
     thing('car', 'vehicle.sedan', 0, 0),

@@ -246,8 +246,17 @@ interface Box {
  * 1.5 and 1.08, an aircraft's body 1.4 and 1.35, a sedan 0.9 and 0.22.
  */
 const LONG_INSIDE_SHARE = 0.09;
-/** A long thing's width, as a share of its footprint, where its length runs across the picture. */
-const LONG_WIDTH_SHARE = 0.2;
+/**
+ * A long thing's width as a share of its footprint, for the part of it that shows where its
+ * length runs across the picture. A bus is drawn 0.21 of its footprint either side, a truck 0.16
+ * and a train car 0.13; a car, a van or an animal about 0.4; and what flies is as wide as it is
+ * long, wings and rotor.
+ */
+function widthShare(assetId: string): number {
+  const { motion, footprint } = assetSpec(assetId);
+  if (motion === 'flying') return 1;
+  return footprint >= 6 ? 0.2 : 0.4;
+}
 
 /** Longer than it is wide: its footprint is half its length, along the way it faces. */
 function hasLength(assetId: string): boolean {
@@ -424,17 +433,20 @@ function subjectView(camera: CameraState, aspect: number, entity: Entity, positi
   const upright = (at: V3, steps: number) => uprightView(lens, at, { x: at.x, y: at.y + h, z: at.z }, steps);
   // Seen from above, height says little: how far its footprint reaches across the frame's
   // vertical, around `at`. Nothing where the camera looks along the ground, or where an end of
-  // that reach is behind the lens. A long thing's footprint is half its length, along the way it
-  // faces: across the picture's vertical it reaches that far only where it lies along it, and
-  // seen from its side it reaches its width, which is a small share of that.
+  // that reach is behind the lens. `share` is how much of the footprint to lay there: all of it
+  // for a middle that is in the picture, as it always was.
   const uh = Math.hypot(lens.basis.up.x, lens.basis.up.z);
   const footprint = assetSpec(entity.assetId).footprint * entity.transform.scale;
   const long = hasLength(entity.assetId);
   const forward = { x: -Math.sin(heading), z: -Math.cos(heading) };
-  const alongPicture = long && uh > 0 ? Math.max(LONG_WIDTH_SHARE, Math.abs((lens.basis.up.x * forward.x + lens.basis.up.z * forward.z) / uh)) : 1;
-  const lengthways = (at: V3): number => {
+  // For the part of a long thing that shows with its middle out of the picture. Its footprint is
+  // half its length, along the way it faces: across the picture's vertical it reaches that far
+  // only where it lies along it, and seen from its side it reaches its width. Laid there whole,
+  // an end of that false reach came almost to the lens of a camera beside the vehicle.
+  const alongPicture = long && uh > 0 ? Math.max(widthShare(entity.assetId), Math.abs((lens.basis.up.x * forward.x + lens.basis.up.z * forward.z) / uh)) : 1;
+  const lengthways = (at: V3, share = 1): number => {
     if (uh <= 0.3) return 0;
-    const reach = footprint * alongPicture;
+    const reach = footprint * share;
     const ux = (lens.basis.up.x / uh) * reach;
     const uz = (lens.basis.up.z / uh) * reach;
     const y = at.y + h / 2;
@@ -485,7 +497,7 @@ function subjectView(camera: CameraState, aspect: number, entity: Entity, positi
         const at = lens.toWorld(corner);
         const foot = { x: at.x, y: position.y, z: at.z };
         const whole = upright(foot, 1);
-        shown = Math.max(shown, whole.ahead ? whole.fill : 0, lengthways(foot));
+        shown = Math.max(shown, whole.ahead ? whole.fill : 0, lengthways(foot, alongPicture));
       }
     }
     if (seen > 0) {
