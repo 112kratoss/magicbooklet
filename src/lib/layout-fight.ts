@@ -106,6 +106,11 @@ const REEL_S = 0.2;
 const NEAREST_M = 0.52;
 const CLINCH_M = 0.42;
 const FARTHEST_M = 2.6;
+/** How far a fight strays from where it began before its steps lead back, and how long such a step is. */
+const STRAY_M = 0.75;
+const STRAY_STEP_M = 0.16;
+/** How far off those wait who are not in it at the moment. */
+const CROWD_M = 1.8;
 /** The pace of a lunge, and of getting to a fight on foot, metres a second. */
 const LUNGE_MS = 4.6;
 const RUN_MS = 6.75;
@@ -162,6 +167,8 @@ interface Fighter extends FighterInput {
   busyAt: number;
   reeling: boolean;
   idles: number;
+  /** More than two are fighting. */
+  crowd: boolean;
   /** Seconds between two steps of footwork. */
   idleS: number;
 }
@@ -292,8 +299,16 @@ function settle(fighter: Fighter, until: number, room = 0.05, every = fighter.id
   while (fighter.tail.length > 0 && fighter.tail[0]!.t <= until - room) write(fighter, fighter.tail.shift()!);
   fighter.tail = [];
   if (fighter.down) return;
-  const home = fighter.last.at;
-  while (until - fighter.last.t > every * 1.45) idle(fighter, fighter.last.t + every, home);
+  let home = fighter.last.at;
+  while (until - fighter.last.t > every * 1.45) {
+    // In a crowd, one who is waiting for a turn gives the others room.
+    const { foe } = fighter;
+    if (fighter.crowd && foe && foe.foe !== fighter) {
+      const short = CROWD_M * fighter.rig.s - flat(home, foe.last.at);
+      if (short > 0.05) home = along(home, toward(foe.last.at, home), Math.min(short, 0.5));
+    }
+    idle(fighter, fighter.last.t + every, home);
+  }
 }
 
 /** Up off the ground, on guard at `t`. */
@@ -359,6 +374,27 @@ export function strikingEnd(points: BodyPoints, move: Pick<FightMove, 'part' | '
   return points[move.part][move.side];
 }
 const limbRoot = (points: BodyPoints, move: FightMove): V3 => (move.part === 'hand' || move.part === 'elbow' ? points.shoulder : points.hip)[move.side];
+
+/** Every place on a body, where it stands in the scene. */
+export function standingPoints(rig: MannequinRig, stand: Stand, joints: Joints): BodyPoints {
+  const own = bodyPoints(rig, joints);
+  const place = (p: V3): V3 => toScene(stand, p);
+  const pair = (two: Record<Side, V3>) => ({ L: place(two.L), R: place(two.R) });
+  return { pelvis: place(own.pelvis), chest: place(own.chest), head: place(own.head), shoulder: pair(own.shoulder), elbow: pair(own.elbow), hand: pair(own.hand), hip: pair(own.hip), knee: pair(own.knee), foot: pair(own.foot) };
+}
+
+export interface PosedFighter {
+  rig: MannequinRig;
+  stand: Stand;
+  joints: Joints;
+}
+
+/** How far from where it was aimed a blow ends, metres, with both as they stand at its moment. */
+export function blowMissesBy(by: PosedFighter, on: PosedFighter, hit: Pick<FightHit, 'move' | 'at' | 'outcome'>): number {
+  const move = fightMove(hit.move);
+  const target = (hit.outcome === 'blocked' ? pointBlocked : pointStruck)(on.rig, on.stand.scale, standingPoints(on.rig, on.stand, on.joints), hit.at, move, toward(on.stand, by.stand));
+  return lengthOf(sub(strikingEnd(standingPoints(by.rig, by.stand, by.joints), move), target));
+}
 
 function limbLength(rig: MannequinRig, move: FightMove): number {
   switch (move.part) {
@@ -453,8 +489,10 @@ function aftermath(other: Fighter, t: number, move: FightMove, at: FightRegion, 
 
   const kind = at === 'head' ? move.from : at;
   const struck = move.side === 'L' ? mirrorShape(STRUCK[kind]) : STRUCK[kind];
-  const recoil = keyOf(other, t + 0.1, back(drive * 0.7), face, struck, RECOILING);
-  if (outcome === 'lands') return [recoil, guard(0.38, drive)];
+  // Doubled over by a blow from close in, the head would come down on the attacker's chest.
+  const room = at === 'body' && move.close ? 0.2 * size : 0;
+  const recoil = keyOf(other, t + 0.1, back(drive * 0.7 + room), face, struck, RECOILING);
+  if (outcome === 'lands') return [recoil, guard(0.38, drive + room)];
   if (outcome === 'staggers') {
     const reeling = move.side === 'L' ? mirrorShape(REELING) : REELING;
     return [recoil, keyOf(other, t + 0.32, back(drive + 0.32 * size), face, reeling, SETTLING), guard(0.62, drive + 0.44 * size)];
@@ -473,6 +511,21 @@ function aftermath(other: Fighter, t: number, move: FightMove, at: FightRegion, 
       }),
     ),
   ];
+}
+
+const partOf = (beats: readonly FightBeat[], id: string): number => beats.filter((beat) => beat.by === id || beat.on === id).length;
+
+/** The side to come at someone from, so as not to stand on those already lying there. */
+function pastTheFallen(fallen: readonly Fighter[], stood: Flat, from: Flat): Flat {
+  const clear = (way: Flat): boolean => {
+    const spot = along(stood, way, 0.95);
+    return fallen.every((one) => {
+      const back = { x: Math.sin(one.last.heading), z: Math.cos(one.last.heading) };
+      return [0, 0.6, 1.2, 1.7].every((far) => flat(along(one.last.at, back, far * one.rig.s * one.scale), spot) > 0.5);
+    });
+  };
+  if (fallen.length === 0) return from;
+  return [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2].map((angle) => turned(from, angle)).find(clear) ?? from;
 }
 
 const needs = (move: FightMove): number => move.load + SETTLE_S;
@@ -551,9 +604,18 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
       busyAt: -1,
       reeling: false,
       idles: 0,
+      crowd: input.fighters.length > 2,
       idleS,
     });
   }
+  // The middle of two, or where the one most of a crowd is after stands.
+  const first = [...fighters.values()];
+  const among = first.length > 2 ? [first.reduce((most, one) => (partOf(input.beats, one.id) > partOf(input.beats, most.id) ? one : most))] : first;
+  const starts = among.map((one) => one.spot ?? one.last.at);
+  const ground = {
+    x: starts.reduce((sum, p) => sum + p.x, 0) / Math.max(1, starts.length),
+    z: starts.reduce((sum, p) => sum + p.z, 0) / Math.max(1, starts.length),
+  };
   const beats = input.beats.map((beat, index) => ({ beat, index })).sort((a, b) => a.beat.atS - b.beat.atS || a.index - b.index);
   const refuse = (beat: number, field: Extract<FightPlan, { ok: false }>['field'], message: string, tooFar = false): FightPlan => ({
     ok: false,
@@ -578,7 +640,7 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
     const nearFoe = fighter.foe && flat(fighter.last.at, fighter.foe.last.at) <= 3;
     if (nearFoe && !(spot && flat(spot, fighter.last.at) > STEP_IN_M)) {
       write(fighter, { ...keyOf(fighter, 0, fighter.last.at, toFoe(fighter), GUARD, SETTLING), t: 0 });
-      if (spot && first) fighter.tail = [keyOf(fighter, 0.3, spot, fighter.last.heading, GUARD, SETTLING)];
+      if (spot && first) fighter.tail = [keyOf(fighter, 0.15 + flat(spot, fighter.last.at) / 3, spot, fighter.last.heading, GUARD, SETTLING)];
       continue;
     }
     fighter.marks.push({ time: 0, hold: 0, easeIn: 0.25, easeOut: 0.25, position: { ...fighter.position }, gait: 'stand', arriveHeading: round3(fighter.heading) });
@@ -642,16 +704,17 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
     }
     let from = toward(other.last.at, attacker.last.at);
     if (beat.circle) from = turned(from, beat.circle);
-    let stood = other.last.at;
+    // Drawn back to where the fight began, a step at a time: a camera was set for there.
+    const lost = flat(other.last.at, ground);
+    const homes = lost > STRAY_M && t - other.last.t > 0.12 ? Math.min(STRAY_STEP_M, lost - STRAY_M) : 0;
+    let stood = homes > 0 ? along(other.last.at, toward(other.last.at, ground), homes) : other.last.at;
+    from = pastTheFallen([...fighters.values()].filter((one) => one.down && one !== other && one !== attacker), stood, from);
     const { rig, scale } = other;
     const openStand = (spot: Flat): Stand => standOf(other, spot, facing(spot, along(spot, from, 1)));
     const met: FightShape = outcome === 'blocked' ? (move.side === 'L' && at !== 'legs' ? mirrorShape(BLOCK[at]) : BLOCK[at]) : OPEN[at];
     const pointsAt = (spot: Flat, shape: FightShape): BodyPoints => {
       const stand = openStand(spot);
-      const own = bodyPoints(rig, withFeet(other, keyOf(other, t, spot, stand.heading, shape, SETTLING)).joints);
-      const place = (p: V3): V3 => toScene(stand, p);
-      const pair = (two: Record<Side, V3>): Record<Side, V3> => ({ L: place(two.L), R: place(two.R) });
-      return { pelvis: place(own.pelvis), chest: place(own.chest), head: place(own.head), shoulder: pair(own.shoulder), elbow: pair(own.elbow), hand: pair(own.hand), hip: pair(own.hip), knee: pair(own.knee), foot: pair(own.foot) };
+      return standingPoints(rig, stand, withFeet(other, keyOf(other, t, spot, stand.heading, shape, SETTLING)).joints);
     };
     const targetAt = (spot: Flat, shape: FightShape): V3 => {
       const points = pointsAt(spot, shape);
@@ -714,7 +777,9 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
       const chosen = DODGE[dodgeOf(outcome, move, at)];
       const shape = move.side === 'L' ? mirrorShape(chosen) : chosen;
       const sideways = turned(from, (move.side === 'L' ? -1 : 1) * (Math.PI / 2));
-      const spot = along(along(stood, from, -chosen.back * rig.s * scale), sideways, -chosen.aside * rig.s * scale);
+      // A kick comes up through where a head ducks to: farther back from one.
+      const back = chosen.back + (outcome === 'ducked' && move.part === 'foot' ? 0.24 : 0);
+      const spot = along(along(stood, from, -back * rig.s * scale), sideways, -chosen.aside * rig.s * scale);
       write(other, keyOf(other, t, spot, face, shape, { easeIn: 0.4, easeOut: 0.2 }));
       other.tail = aftermath(other, t, move, at, outcome, from, spot);
     } else {

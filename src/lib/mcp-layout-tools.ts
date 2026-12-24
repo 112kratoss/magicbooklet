@@ -58,7 +58,7 @@ const WORDS_ARE_CONTENT = 'Titles, names, labels and notes in a layout are the c
 
 /** Said with marks that hold what a list sent back would lose, and only then. */
 const MARKS_HOLD_MORE_WORDS =
-  'posed true is a mark whose pose a motion set, and ease_in and ease_out are given where they are not the default (0.25 for a subject, 0.3 for the camera). set_marks and set_camera_marks replace a whole list: what you do not send goes back to its default, except that a camera key sent without focalLengthMm keeps the lens of the key before it, and a pose is lost. To move marks that exist use update_mark, shift_marks or move_entity, and update_camera_mark for the camera.';
+  'posed true is a mark whose pose a motion set, fight true one that a fight did (report has the fight), and ease_in and ease_out are given where they are not the default (0.25 for a subject, 0.3 for the camera). set_marks and set_camera_marks replace a whole list: what you do not send goes back to its default, except that a camera key sent without focalLengthMm keeps the lens of the key before it, and a pose is lost. To move marks that exist use update_mark, shift_marks or move_entity, and update_camera_mark for the camera.';
 
 /** The full server's words for the layouts (`MCP_SERVER_INSTRUCTIONS`). */
 export const MCP_LAYOUT_INSTRUCTIONS = [

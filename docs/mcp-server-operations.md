@@ -920,6 +920,14 @@ order by created_at desc;
   leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
   under 6,000 characters. Where that is not enough the PROBLEMS line gives fewer messages and says
   that the list has the rest, so that the WARNINGS line, the last, is not cut.
+- **A fight is told move by move.** Where a shot has one (`perform_fight`, or a routine of kind
+  `fight`) the report has a FIGHT line and the answer the same as `hits`: the second, who at whom,
+  the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
+  `hits_per_second`. A long fight's line gives its first moves and says how many are left; `hits`
+  has up to 120. `blow_misses` is the problem that says somebody's marks were changed after the
+  fight was set, so that a blow no longer reaches. A ready-made fight has two moves a second
+  unless `hitsPerSecond` says otherwise, and fewer past 30 s, where a track's 200 marks are the
+  limit.
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
   drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and

@@ -65,6 +65,7 @@ import {
   type LayoutShot as Shot,
 } from './layout-doc-limits';
 import { planFight, type FightMark } from './layout-fight';
+import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
@@ -509,6 +510,97 @@ const fighterOf = (entity: Entity) => ({
 /** A mark of a fight, as a mark of the document. */
 const fromFight = (mark: FightMark): LayoutActorMark => ({ ...mark, id: '' });
 
+/** The options of a fight that both ways of staging one take. */
+const routineOf = (op: { style?: string; ending?: string; hitsPerSecond?: number; seed?: number }, shot: Shot): Omit<FightRoutine, 'fighters'> => ({
+  durationS: shot.duration,
+  seed: routineSeed(op),
+  mostMarks: LIMITS.marksPerTrack,
+  ...given({ style: op.style, ending: op.ending, pace: op.hitsPerSecond }),
+});
+
+function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: FightRoutine, people: readonly Entity[]): void {
+  const plan = planFightRoutine(routine);
+  if (!plan.ok) {
+    if (plan.reason === 'too_many') throw new ApplyError(plan.message, 'hitsPerSecond');
+    throw new ApplyError(`these people have no time to fight before the shot ends at ${shot.duration} s: ${plan.message}`, 'shotId');
+  }
+  for (const entity of people) setTrack(scene, take, entity, plan.marks.get(entity.id)!.map(fromFight));
+}
+
+/** Half of how far apart two start, metres; and how far from a hero the others do. */
+const FIGHT_HALF_M = 0.6;
+const FIGHT_RING_M = 1.9;
+
+/** People made for a fight: two facing each other across the way it faces, or a hero with the others round them. */
+function stageFight(
+  doc: LayoutDoc,
+  scene: Scene,
+  take: BlockingTake,
+  shot: Shot,
+  op: Extract<LayoutOp, { op: 'stage_routine' }>,
+  origin: { x: number; z: number; heading: number },
+): void {
+  const place = (right: number, front: number) => ({
+    x: origin.x + right * Math.cos(origin.heading) - front * Math.sin(origin.heading),
+    z: origin.z - right * Math.sin(origin.heading) - front * Math.cos(origin.heading),
+  });
+  const two = op.performers === 2;
+  const people = Array.from({ length: op.performers }, (_, i): Entity => {
+    const id = `${op.idPrefix}-${i + 1}`;
+    if (id.length > LIMITS.idLength) throw new ApplyError(`id "${id}" is too long`, 'idPrefix');
+    requireFreeId(doc, id, 'idPrefix');
+    const round = ((i - 1) / (op.performers - 1)) * 2 * Math.PI;
+    const at = two ? place(i === 0 ? -FIGHT_HALF_M : FIGHT_HALF_M, 0) : i === 0 ? place(0, 0) : place(Math.cos(round) * FIGHT_RING_M, Math.sin(round) * FIGHT_RING_M);
+    const faces = two ? place(0, 0) : i === 0 ? place(FIGHT_RING_M, 0) : place(0, 0);
+    const own = two ? `Fighter ${'AB'[i]}` : i === 0 ? 'Hero' : `Attacker ${i}`;
+    const text = op.labels?.[i] ?? (two || i === 0 ? own.toUpperCase() : undefined);
+    const color = i === 0 ? DEFAULT_LABEL_COLOR : two ? '#e5484d' : ROUTINE_LABEL_COLOR;
+    return {
+      id,
+      assetId: (two ? i === 0 : i === 0 || i % 2 === 1) ? 'person.man' : 'person.woman',
+      name: own,
+      transform: { position: { x: at.x, y: 0, z: at.z }, rotationY: Math.atan2(at.x - faces.x, at.z - faces.z), scale: 1 },
+      ...(text ? { label: { text: text.slice(0, LIMITS.labelLength), color } } : {}),
+    };
+  });
+  for (const entity of people) addEntityToScene(scene, entity);
+  writeFight(scene, take, shot, { ...routineOf(op, shot), fighters: people.map(fighterOf) }, people);
+}
+
+/**
+ * People of the scene, given a fight. Those near each other fight where they stand. From farther
+ * off they run to the middle of them all, and the fight begins when they are there.
+ */
+function choreographFight(
+  scene: Scene,
+  take: BlockingTake,
+  shot: Shot,
+  op: Extract<LayoutOp, { op: 'choreograph_entities' }>,
+  people: readonly Entity[],
+): void {
+  const at = people.map((entity) => entity.transform.position);
+  const middle = { x: at.reduce((sum, p) => sum + p.x, 0) / at.length, z: at.reduce((sum, p) => sum + p.z, 0) / at.length };
+  const two = people.length === 2;
+  const spots = at.map((p, i) => {
+    const far = Math.hypot(p.x - middle.x, p.z - middle.z);
+    // One who stands on the middle itself has no side of it: they are given one.
+    const way = far > 0.05 ? { x: (p.x - middle.x) / far, z: (p.z - middle.z) / far } : { x: Math.cos(i * 2.4), z: Math.sin(i * 2.4) };
+    const out = two ? FIGHT_HALF_M : i === 0 ? 0 : FIGHT_RING_M;
+    return { x: middle.x + way.x * out, z: middle.z + way.z * out };
+  });
+  const away = at.map((p, i) => Math.hypot(p.x - spots[i]!.x, p.z - spots[i]!.z));
+  const farthest = Math.max(...away);
+  // Three quarters of a run, and a moment to stop in.
+  const startS = farthest <= 1 ? 0 : Math.max(...away.map((far, i) => far / (layoutRunSpeed(people[i]!.assetId) * 0.7))) + 0.3;
+  if (startS > shot.duration - 1) {
+    throw new ApplyError(
+      `"${people[away.indexOf(farthest)]!.id}" is too far from the fight (${Math.round(farthest)} m) to reach it before the shot ends at ${shot.duration} s; move it closer or lengthen the shot`,
+      'entityIds',
+    );
+  }
+  writeFight(scene, take, shot, { ...routineOf(op, shot), startS, fighters: people.map((entity, i) => ({ ...fighterOf(entity), spot: spots[i]! })) }, people);
+}
+
 /** The marks of a generated performance that fall inside the shot: a generator may run a beat past its end. */
 function withinShot(marks: ActorMark[], shot: Shot): ActorMark[] {
   return marks.filter((mark) => mark.time <= shot.duration + SAME_TIME);
@@ -691,7 +783,9 @@ function checkRoutineOptions(
   kind: 'dance' | 'fight' | 'chase',
   style: string | undefined,
   ending: string | undefined,
+  hitsPerSecond: number | undefined,
 ): void {
+  if (hitsPerSecond !== undefined && kind !== 'fight') throw new ApplyError('hitsPerSecond is for a fight', 'hitsPerSecond');
   const styles = choreoStyles(kind).map((choice) => choice.id);
   if (style !== undefined && !styles.includes(style)) {
     throw new ApplyError(`unknown ${kind} style "${style}" (one of: ${styles.join(', ')})`, 'style');
@@ -1063,13 +1157,18 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const origin = { x: op.x, z: op.z, heading: toRad(op.headingDeg ?? 0) };
       let specs: ChoreoEntitySpec[];
       if (op.kind === 'car_chase') {
+        if (op.hitsPerSecond !== undefined) throw new ApplyError('hitsPerSecond is for a fight', 'hitsPerSecond');
         const style = op.style ?? 'straight';
         if (style !== 'straight' && style !== 'weaving') {
           throw new ApplyError('car_chase style is "straight" or "weaving"', 'style');
         }
         specs = generateSequence({ type: 'carChase', count: op.performers, style, origin, duration: shot.duration });
       } else {
-        checkRoutineOptions(op.kind, op.style, op.ending);
+        checkRoutineOptions(op.kind, op.style, op.ending, op.hitsPerSecond);
+        if (op.kind === 'fight') {
+          stageFight(doc, scene, take, shot, op, origin);
+          return;
+        }
         specs = buildRoutine(
           {
             kind: op.kind,
@@ -1095,7 +1194,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     }
     case 'choreograph_entities': {
       const { scene, shot, take } = findShot(doc, op.shotId);
-      checkRoutineOptions(op.kind, op.style, op.ending);
+      checkRoutineOptions(op.kind, op.style, op.ending, op.hitsPerSecond);
       const people = op.entityIds.map((entityId) => {
         const entity = entityInScene(scene, entityId, 'entityIds');
         if (!isPerson(entity))
@@ -1107,6 +1206,10 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const minimum = op.kind === 'dance' ? 1 : 2;
       if (people.length < minimum || people.length > LIMITS.performers[op.kind]) {
         throw new ApplyError(`a ${op.kind} takes ${minimum} to ${LIMITS.performers[op.kind]} people`, 'entityIds');
+      }
+      if (op.kind === 'fight') {
+        choreographFight(scene, take, shot, op, people);
+        return;
       }
       const centreX = people.reduce((sum, entity) => sum + entity.transform.position.x, 0) / people.length;
       const centreZ = people.reduce((sum, entity) => sum + entity.transform.position.z, 0) / people.length;

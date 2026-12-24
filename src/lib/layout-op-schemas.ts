@@ -42,6 +42,7 @@ import {
   isLayoutPlainText,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS, type FightMoveId } from './layout-fight-moves';
+import { FIGHT_PACE } from './layout-fight-routine';
 
 /* ------------------------------------- building blocks ------------------------------------- */
 
@@ -154,6 +155,9 @@ const fightBeat = z.strictObject({
   at: z.enum(FIGHT_REGIONS).optional(),
   outcome: z.enum(FIGHT_OUTCOMES).optional(),
 });
+
+/** How fast a ready-made fight is. */
+const fightPace = num(FIGHT_PACE.least, FIGHT_PACE.most);
 
 const routineKind = z.enum(['dance', 'fight', 'chase', 'car_chase']);
 
@@ -296,6 +300,7 @@ export const LAYOUT_OPS = {
     canon: z.boolean().optional(),
     mirror: z.boolean().optional(),
     formationChange: z.boolean().optional(),
+    hitsPerSecond: fightPace.optional(),
     seed: seed.optional(),
     labels: z.array(plainText(LIMITS.labelLength)).max(LIMITS.entitiesPerScene).optional(),
   }),
@@ -307,6 +312,7 @@ export const LAYOUT_OPS = {
     style: z.string().max(32).optional(),
     ending: z.string().max(32).optional(),
     bpm: num(60, 200).optional(),
+    hitsPerSecond: fightPace.optional(),
     seed: seed.optional(),
   }),
   perform_fight: z.strictObject({

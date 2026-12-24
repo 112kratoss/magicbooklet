@@ -305,8 +305,9 @@ export const DODGE: Record<'slip' | 'sway' | 'hollow' | 'hop' | 'duck', FightSha
   slip: { drop: 0.16, lean: 0.22, side: 0.6, twist: 0.1, nod: 0.1, hands: { L: [-0.02, 1.36, -0.4], R: [0.24, 1.26, -0.28] }, back: 0.02, aside: 0.16 },
   sway: { drop: 0.1, lean: -0.42, twist: -0.3, nod: 0.25, hands: { L: [-0.12, 1.36, -0.24], R: [0.12, 1.32, -0.12] }, back: 0.34, aside: 0 },
   hollow: { drop: 0.12, lean: 0.42, twist: -0.1, nod: -0.1, hands: { L: [-0.16, 1.1, -0.56], R: [0.18, 1.08, -0.5] }, back: 0.44, aside: 0 },
-  hop: { drop: -0.34, lean: 0.24, twist: -0.1, hands: { L: [-0.34, 1.62, -0.34], R: [0.36, 1.58, -0.26] }, feet: { L: [-0.13, 0.46, 0.02], R: [0.14, 0.5, 0.12] }, back: 0.05, aside: 0 },
-  duck: { drop: 0.44, lean: 0.5, twist: -0.2, nod: -0.25, hands: { L: [-0.1, 0.98, -0.56], R: [0.12, 0.94, -0.44] }, back: 0.05, aside: 0 },
+  hop: { drop: -0.22, lean: 0.24, twist: -0.1, hands: { L: [-0.34, 1.62, -0.34], R: [0.36, 1.58, -0.26] }, feet: { L: [-0.13, 0.36, 0.04], R: [0.14, 0.4, 0.14] }, back: 0.05, aside: 0 },
+  // Down and back: the fist comes home over where the head was.
+  duck: { drop: 0.46, lean: 0.42, twist: -0.2, nod: -0.25, hands: { L: [-0.1, 0.98, -0.52], R: [0.12, 0.94, -0.4] }, back: 0.3, aside: 0 },
 };
 
 /** The moment after a blow lands, by where and from which side. Written for a blow to its left side. */

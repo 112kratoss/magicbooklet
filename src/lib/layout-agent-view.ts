@@ -14,7 +14,7 @@
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
-import { LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem } from './layout-shot-report';
+import { LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
 
 /**
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
@@ -28,6 +28,8 @@ export const LAYOUT_VIEW_MARKS_INLINE = 120;
 export const LAYOUT_VIEW_MARKS_CHARACTERS = 36_000;
 /** Past this many characters a view with no scene asked for gives the first scene whole and counts the rest. */
 export const LAYOUT_VIEW_CHARACTERS = 60_000;
+/** Moves of a fight one report lists. Its text says how many there are. */
+export const LAYOUT_HITS_PER_REPORT = 120;
 /** Shots one answer reports on. */
 export const LAYOUT_REPORTS_PER_ANSWER = 4;
 /**
@@ -64,7 +66,7 @@ const MOUNTED_KEYS_WORDS =
 class MarkBudget {
   private left = LAYOUT_VIEW_MARKS_CHARACTERS;
   omitted = 0;
-  /** Whether any mark given has a pose, or easing of its own. */
+  /** Whether any mark given has a pose, a fight's or its own, or easing of its own. */
   holdMore = false;
 
   take(marks: View[]): View[] {
@@ -79,7 +81,7 @@ class MarkBudget {
       }
       this.left -= size;
       taken.push(mark);
-      if ('posed' in mark || 'ease_in' in mark || 'ease_out' in mark) this.holdMore = true;
+      if ('posed' in mark || 'fight' in mark || 'ease_in' in mark || 'ease_out' in mark) this.holdMore = true;
     }
     return taken;
   }
@@ -122,12 +124,18 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                     x: metres(mark.position.x),
                     ...(mark.position.y !== 0 ? { y: metres(mark.position.y) } : {}),
                     z: metres(mark.position.z),
-                    gait: mark.gait,
-                    ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
-                    ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
-                    ...viaOf(mark.via),
-                    ...easeOf(mark, DEFAULT_EASE.mark),
-                    ...(mark.joints ? { posed: true } : {}),
+                    // A fight's own steps: how they are posed, turned and eased is the fight's, and
+                    // there are five a second of them.
+                    ...(mark.keepFacing
+                      ? { fight: true }
+                      : {
+                          gait: mark.gait,
+                          ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
+                          ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
+                          ...viaOf(mark.via),
+                          ...easeOf(mark, DEFAULT_EASE.mark),
+                          ...(mark.joints ? { posed: true } : {}),
+                        }),
                   })),
                 ),
               }
@@ -282,6 +290,9 @@ export interface LayoutAgentReport {
   problems: LayoutAgentProblem[];
   /** What the text calls WARNINGS: advice. */
   warnings: LayoutAgentProblem[];
+  /** The moves of a fight in time order, where the shot has one: at most LAYOUT_HITS_PER_REPORT. */
+  hits?: LayoutShotHit[];
+  hits_per_second?: number;
   /** The ids of the labelled subjects the text had no room for, when there are any. */
   not_shown?: string[];
 }
@@ -321,6 +332,7 @@ export function reportShots(
       report: text,
       problems: saidOf(problems),
       warnings: saidOf(warnings),
+      ...(report.hits.length ? { hits: report.hits.slice(0, LAYOUT_HITS_PER_REPORT), hits_per_second: report.hitsPerSecond } : {}),
       ...(notShown.length ? { not_shown: notShown } : {}),
     });
   }

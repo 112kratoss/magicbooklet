@@ -102,6 +102,17 @@ describe('perform_fight', () => {
     }
   });
 
+  it('keeps the head of a fighter who ducked clear of the fist or the foot until it is back', () => {
+    for (const move of FIGHT_MOVE_IDS.filter((id) => fightMove(id).at.includes('head'))) {
+      const seen = measureFight(staged([person('red', -0.6), person('blue', 0.6), fight([{ atS: 1.2, by: 'red', on: 'blue', move, at: 'head', outcome: 'ducked' }])]));
+      for (const t of moments(0.5, 0.02).map((after) => 1.1 + after)) {
+        const now = seen.at(t);
+        const end = now.get('red')!.points[fightMove(move).part][fightMove(move).side];
+        expect(lengthOf(sub(end, now.get('blue')!.points.head)), `${move} at ${t}`).toBeGreaterThan(mannequinRig('person.man').headR);
+      }
+    }
+  });
+
   it('holds two blows a second: every one arrives, nobody turns away, and the figures stay whole', () => {
     const doc = staged([...pair(), fight([...FAST, FINISH])]);
     expect(validateLayoutDoc(doc)).toEqual([]);
