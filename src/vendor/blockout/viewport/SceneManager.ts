@@ -18,7 +18,6 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { ViewHelper } from 'three/addons/helpers/ViewHelper.js'
 import { ShotEvaluator } from '../engine/evaluate'
-import { GAITS } from '../engine/gaits'
 import { ASPECT_RATIOS } from '../engine/camera'
 import { entityHeight } from '../engine/assets'
 import { headingOf } from '../engine/path'
@@ -33,6 +32,7 @@ import {
   type ViewportHostState
 } from '@/lib/layout-view-host'
 import { entityLabelKey, entityVisualKey, environmentKey, overlayKey } from '@/lib/layout-view-diff'
+import { aimShotCamera, followParents, poseStandIns, trackedEntityIds } from '@/lib/layout-scene-pose'
 import { createViewGlide, VIEW_DAMPING_AT_60, type ViewGlide } from '@/lib/layout-view-glide'
 import {
   configureRenderer,
@@ -45,7 +45,6 @@ import {
 import { isClick, makeUnpickable } from '@/lib/layout-view-picking'
 import { buildAsset, markMesh, labelSprite, type BuiltAsset } from './builders'
 
-const RAD2DEG = 180 / Math.PI
 /** Farther from the held thing than this, a point on its level is the horizon's and no place to move it to. */
 const MODAL_REACH_M = 200
 /** The sizes a held subject is drawn between: the layout's own limits (layout-doc-limits.ts). */
@@ -1545,57 +1544,18 @@ export class SceneManager {
     if (!this.evaluator || !this.shot) return
     const state = this.evaluator.evaluate(t)
 
-    for (const es of state.entities) {
-      const visual = this.visuals.get(es.entityId)
-      if (!visual) continue
-      // An active gizmo drag owns this object's transform — re-applying the
-      // evaluator pose every frame would freeze the drag in place. Same for
-      // every member of a live group drag.
-      if (this.holding && this.dragStart?.has(es.entityId)) continue
-      if (this.transform.dragging && this.transform.object === visual.root) continue
-      visual.root.position.set(es.position.x, es.position.y, es.position.z)
-      // Static entities keep their authored Y (a lamp stays on its table);
-      // tracked and MARRIED entities take the evaluator's Y (a rider keeps
-      // its height offset on a moving vehicle).
-      if (!this.entityHasTrack(es.entityId) && !visual.entity.attachedTo) {
-        visual.root.position.y = visual.entity.transform.position.y
-      }
-      visual.root.rotation.y = es.heading
-      // Stage-level pose (params.pose: a person sits on the bus without any
-      // marks) and manual joint offsets (params.joint_*: fight/dance poses).
-      const params = visual.entity.params
-      let gait = es.gait
-      if (!this.entityHasTrack(es.entityId) && typeof params?.pose === 'string') {
-        gait = params.pose as typeof es.gait
-      }
-      let overrides: Record<string, number> | undefined
-      if (params) {
-        for (const key of Object.keys(params)) {
-          const v = params[key]
-          if (key.startsWith('joint_') && typeof v === 'number' && v !== 0) {
-            (overrides ??= {})[key.slice(6)] = v
-          }
-        }
-      }
-      // Mark-keyframed joints (pose-per-mark choreography, interpolated by
-      // the evaluator) layer additively on the entity's static pose offsets.
-      if (es.joints) {
-        for (const [key, v] of Object.entries(es.joints)) {
-          if (v === 0) continue
-          ;(overrides ??= {})[key] = (overrides?.[key] ?? 0) + v
-        }
-      }
-      const stride = GAITS[gait].strideLength * Math.max(visual.entity.transform.scale, 0.2)
-      const phase = stride > 0 ? (es.distanceTravelled / stride) % 1 : 0
-      visual.built.animate?.({
-        gait,
-        phase,
-        speed: es.speed,
-        distance: es.distanceTravelled,
-        time: t,
-        overrides
-      })
-    }
+    // An active gizmo drag owns this object's transform: re-applying the
+    // evaluator pose every frame would freeze the drag in place. Same for
+    // every member of a live group drag.
+    const tracked = trackedEntityIds(this.docScene, this.shot)
+    const adjusted = ({ entity }: { entity: Entity }): boolean => this.holding && !!this.dragStart?.has(entity.id)
+    poseStandIns(
+      this.visuals,
+      state,
+      t,
+      tracked,
+      (visual) => adjusted(visual) || (this.transform.dragging && this.transform.object === visual.root)
+    )
 
     // Live group drag: the other members of a multi-selection follow the
     // anchor rigidly while the gizmo moves it.
@@ -1618,37 +1578,11 @@ export class SceneManager {
       }
     }
 
-    // Marriage live-follow: attached entities ride their parent's CURRENT
-    // visual (covers gizmo drags before commit; matches the evaluator at
-    // rest). Three passes settle rider-on-cart-on-truck chains.
-    for (let pass = 0; pass < 3; pass++) {
-      for (const visual of this.visuals.values()) {
-        const e = visual.entity
-        if (!e.attachedTo || !e.attachedLocal) continue
-        if (this.entityHasTrack(e.id)) continue
-        if (this.holding && this.dragStart?.has(e.id)) continue // being adjusted
-        const parent = this.visuals.get(e.attachedTo)
-        if (!parent) continue
-        const h = parent.root.rotation.y
-        const cos = Math.cos(h)
-        const sin = Math.sin(h)
-        const l = e.attachedLocal
-        visual.root.position.set(
-          parent.root.position.x + l.x * cos + l.z * sin,
-          parent.root.position.y + l.y,
-          parent.root.position.z - l.x * sin + l.z * cos
-        )
-        visual.root.rotation.y = h + l.rotY
-      }
-    }
+    // Attached entities ride their parent's CURRENT visual, but for one that is
+    // being adjusted.
+    followParents(this.visuals, tracked, adjusted)
 
-    // Shot camera
-    const c = state.camera
-    this.shotCam.position.set(c.position.x, c.position.y, c.position.z)
-    this.shotCam.rotation.set(c.tilt, c.pan, c.roll, 'YXZ')
-    this.shotCam.fov = c.vfov * RAD2DEG
-    this.shotCam.aspect = ASPECT_RATIOS[this.shot.aspect]
-    this.shotCam.updateProjectionMatrix()
+    aimShotCamera(this.shotCam, state.camera, this.shot)
 
     // Camera body visual follows the shot camera — unless the user is
     // dragging it (the drag commits to a camera mark on release).
@@ -1656,11 +1590,6 @@ export class SceneManager {
       this.cameraBody.position.copy(this.shotCam.position)
       this.cameraBody.rotation.copy(this.shotCam.rotation)
     }
-  }
-
-  private entityHasTrack(entityId: string): boolean {
-    const take = this.docScene?.blocking.find((b) => b.id === this.shot?.blockingTakeId)
-    return !!take?.tracks.some((tr) => tr.entityId === entityId && tr.marks.length > 0)
   }
 
   private loop = (): void => {
