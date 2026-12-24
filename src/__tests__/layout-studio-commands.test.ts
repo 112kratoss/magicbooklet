@@ -24,9 +24,18 @@ const studio = (selection: ViewSelection = null) => {
   };
   controller.attachView(view);
   const begun: string[] = [];
-  const modal = { begin: vi.fn((kind: string) => (begun.push(kind), true)) } as unknown as LayoutStudioModal;
+  /** What the last hold was told to do when the creator puts it back. */
+  const held: { putBack?: () => void; takes: boolean } = { takes: true };
+  const modal = {
+    begin: vi.fn((kind: string, onPutBack?: () => void) => {
+      if (!held.takes) return false;
+      begun.push(kind);
+      held.putBack = onPutBack;
+      return true;
+    }),
+  } as unknown as LayoutStudioModal;
   const entity = (id: string) => sceneOf(store.getState())!.entities.find((candidate) => candidate.id === id)!;
-  return { store, controller, view, modal, begun, entity };
+  return { store, controller, view, modal, begun, held, entity };
 };
 
 describe("Layout Studio's commands", () => {
@@ -93,6 +102,27 @@ describe("Layout Studio's commands", () => {
     expect(selection).toEqual({ kind: 'entity', entityId: 'man-1' });
     expect(entity('man-1').transform.position).toEqual(entity('kenji').transform.position);
     expect(begun).toEqual(['move']);
+  });
+
+  it('takes the copy out again when the hold is put back, so none is left standing inside its original', () => {
+    const { store, controller, modal, held } = studio({ kind: 'entity', entityId: 'kenji' });
+    const before = sceneOf(store.getState())!.entities.length;
+    runLayoutStudioEdit({ store, controller, modal }, { kind: 'duplicateAndHold' });
+    expect(sceneOf(store.getState())!.entities).toHaveLength(before + 1);
+    held.putBack!();
+    expect(sceneOf(store.getState())!.entities).toHaveLength(before);
+    // And the original is the selection again.
+    expect(store.getState().selection).toEqual({ kind: 'entity', entityId: 'kenji' });
+  });
+
+  it('steps the copy aside where nothing could take hold of it', () => {
+    const { store, controller, modal, held, entity } = studio({ kind: 'entity', entityId: 'kenji' });
+    held.takes = false;
+    const before = sceneOf(store.getState())!.entities.length;
+    runLayoutStudioEdit({ store, controller, modal }, { kind: 'duplicateAndHold' });
+    expect(sceneOf(store.getState())!.entities).toHaveLength(before + 1);
+    expect(entity('man-1').transform.position.x).toBeCloseTo(entity('kenji').transform.position.x + 0.8, 6);
+    expect(store.getState().selection).toEqual({ kind: 'entity', entityId: 'man-1' });
   });
 
   it('holds nothing on Shift+D with nothing to copy', () => {

@@ -115,6 +115,12 @@ export interface LayoutStudioController {
   moveEntity(entityId: string, to: { x?: number; y?: number; z?: number; headingDeg?: number; scale?: number }, live?: boolean): void;
   snapToGround(): void;
   addMarkHere(): void;
+  /**
+   * I: a key of what is selected, as it is at the playhead. A subject gets a mark where the shot
+   * has it then, and the camera a key of its own place, aim and lens then (the panel's "Put the
+   * camera where this view is" is `setCameraHere`). A moment that has one already is left alone.
+   */
+  insertKey(): void;
   updateMark(entityId: string, markId: string, patch: LayoutMarkPatch, live?: boolean): void;
   removeMark(entityId: string, markId: string): void;
   applyMotion(presetId: string, presetName: string): void;
@@ -439,7 +445,15 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           // A hold does one thing. Sized, a group's other members are moved toward its anchor or
           // away from it as well, and that is still a resize.
           const resized = gesture.moves.some(sized);
-          for (const move of gesture.moves) {
+          // A vehicle before what rides it. A rider's move re-seats it against where its vehicle
+          // stands, so written first it is seated against the old place and then carried on again.
+          const inBatch = new Set(gesture.moves.map((move) => move.entityId));
+          const rides = (id: string, seen = 0): number => {
+            const on = entity(id)?.attachedTo;
+            return on !== undefined && inBatch.has(on) && seen < 8 ? 1 + rides(on, seen + 1) : 0;
+          };
+          const ordered = [...gesture.moves].sort((a, b) => rides(a.entityId) - rides(b.entityId));
+          for (const move of ordered) {
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
             const from = moved.transform;
@@ -626,10 +640,41 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const entityId = selectionSubjectIds(state.selection).find((id) => !isKit(id));
       if (!entityId) return say(EDITS.nothingSelected, 'refused');
       const time = frameTime();
+      // A mark added at a time that has one takes its place: the way there, the wait and the pose
+      // the creator gave it would be lost to a plain walk. It is left, and said.
+      const marks = takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks ?? [];
+      if (marks.some((mark) => Math.abs(mark.time - time) < 0.5 / open.fps)) return say(EDITS.markAlreadyHere(name(entityId)), 'refused');
       const at = new ShotEvaluator(current, open).evaluate(time).entities.find((candidate) => candidate.entityId === entityId);
       const from = at?.position ?? entity(entityId)!.transform.position;
       commit(EDITS.markAdded(name(entityId)), [
         { op: 'add_mark', shotId: open.id, entityId, mark: { time, x: round(from.x), z: round(from.z), ...(from.y > 0 ? { y: round(from.y) } : {}), gait: 'walk' } },
+      ]);
+    },
+    insertKey() {
+      const state = store.getState();
+      const open = shot();
+      const current = scene();
+      if (!open || !current) return;
+      if (!selectionIsCamera(state.selection)) return controller.addMarkHere();
+      const time = frameTime();
+      if (open.camera.marks.some((key) => Math.abs(key.time - time) < 0.5 / open.fps)) return say(EDITS.cameraKeyAlreadyHere, 'refused');
+      // The shot's own camera as it is at this moment, not the free view's: a key to move it from.
+      const camera = new ShotEvaluator(current, open).evaluate(time).camera;
+      commit(EDITS.cameraKeyAdded, [
+        {
+          op: 'add_camera_mark',
+          shotId: open.id,
+          mark: {
+            time,
+            x: round(camera.position.x),
+            y: Math.max(0.1, round(camera.position.y)),
+            z: round(camera.position.z),
+            panDeg: degrees(camera.pan),
+            tiltDeg: Math.min(90, Math.max(-90, degrees(camera.tilt))),
+            ...(camera.roll ? { rollDeg: Math.min(90, Math.max(-90, degrees(camera.roll))) } : {}),
+            focalLengthMm: round(camera.focalLength),
+          },
+        },
       ]);
     },
     updateMark(entityId, markId, patch, isLive) {

@@ -161,6 +161,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       };
       let timer = 0;
       const stop = () => {
+        window.removeEventListener('mousedown', swallow, true);
         window.removeEventListener('click', swallow, true);
         window.removeEventListener('contextmenu', swallow, true);
         window.removeEventListener('pointerup', released, true);
@@ -173,6 +174,9 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
         window.clearTimeout(timer);
         timer = window.setTimeout(stop, 400);
       };
+      // The mouse's own press too, where the browser still sends one: it is what would put the
+      // caret in a field the press landed on, and the next key would then be typed into it.
+      window.addEventListener('mousedown', swallow, true);
       window.addEventListener('click', swallow, true);
       window.addEventListener('contextmenu', swallow, true);
       window.addEventListener('pointerup', released, true);
@@ -191,8 +195,12 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       if (event.button === 0) modal.confirm();
       else modal.cancel();
     };
+    // A window that is left takes its hold with it: the press that comes back to it would keep a
+    // move to wherever it landed.
+    const onWindowLeft = () => modal?.cancel();
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerdown', onPressWhileHeld, true);
+    window.addEventListener('blur', onWindowLeft);
     view.setGizmoMode(store.getState().gizmo);
     const unsubscribeGizmo = store.subscribe((state, previous) => {
       if (state.gizmo !== previous.gizmo) view.setGizmoMode(state.gizmo);
@@ -278,6 +286,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       unsubscribeDeliver();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPressWhileHeld, true);
+      window.removeEventListener('blur', onWindowLeft);
       stopSwallowing?.();
       // A view that is gone holds nothing.
       modal?.attachView(null);

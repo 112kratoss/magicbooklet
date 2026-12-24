@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import { createLayoutStudioController, nextEntityId, subjectName, type LayoutStudioViewPort } from '@/lib/layout-studio-controller';
 import { sceneOf, shotOf, takeOf } from '@/lib/layout-view-host';
@@ -476,6 +477,66 @@ describe("the controller's part in a held transform and its keys", () => {
     without.scenes[0].entities = without.scenes[0].entities.filter((candidate) => candidate.id !== 'kenji');
     controller.takeDocument(without, 'Updated', {});
     expect(store.getState().hidden).toEqual(['amara']);
+  });
+
+  it("keys the camera where it is on I, not where the view is, and leaves a moment that has a key alone", () => {
+    const { store, controller } = studio();
+    store.setState({ selection: { kind: 'camera' }, time: 1 });
+    const keys = () => shotOf(store.getState())!.camera.marks;
+    const before = keys().length;
+    controller.insertKey();
+    expect(store.getState().notice?.text).toBe('Added a camera key');
+    expect(keys()).toHaveLength(before + 1);
+    const added = keys().find((key) => Math.abs(key.time - 1) < 1e-6)!;
+    // The fake view stands at (3, 1.6, 4): a key put "where this view is" would be there.
+    expect([added.position.x, added.position.z]).not.toEqual([3, 4]);
+    // The shot plays as it did: the key is of the camera's own place at that moment.
+    controller.undo();
+    const was = new ShotEvaluator(sceneOf(store.getState())!, shotOf(store.getState())!).evaluate(1).camera.position;
+    controller.redo();
+    expect(added.position.x).toBeCloseTo(was.x, 4);
+    expect(added.position.y).toBeCloseTo(was.y, 4);
+    expect(added.position.z).toBeCloseTo(was.z, 4);
+
+    const doc = store.getState().doc;
+    controller.insertKey();
+    expect(store.getState().doc).toBe(doc);
+    expect(store.getState().notice).toMatchObject({ text: 'The camera has a key at this moment already.', tone: 'refused' });
+  });
+
+  it('leaves a mark that stands at the playhead as it is: its wait and the way there are not lost to a plain walk', () => {
+    const { store, controller, marks } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'car' }, time: 0 });
+    const before = marks('car');
+    expect(before[0].hold).toBeGreaterThan(0);
+    for (const add of [() => controller.insertKey(), () => controller.addMarkHere()]) {
+      add();
+      expect(marks('car')).toEqual(before);
+      expect(store.getState().notice).toMatchObject({ text: 'Sedan has a mark at this moment already.', tone: 'refused' });
+    }
+    // Between two marks it adds one.
+    store.setState({ time: 2 });
+    controller.insertKey();
+    expect(marks('car')).toHaveLength(before.length + 1);
+  });
+
+  it('moves a vehicle and its rider together once: the rider is not carried on a second time', () => {
+    const { store, controller, entity } = studio();
+    expect(controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }])).toBe(true);
+    const seat = entity('kenji').attachedLocal;
+    const carWas = entity('car').transform.position.x;
+    // The rider first, as a selection made in the scene's own order has them.
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'kenji', dx: 2, dy: 0, dz: 0, dRotationY: 0 },
+        { entityId: 'car', dx: 2, dy: 0, dz: 0, dRotationY: 0 },
+      ],
+    });
+    expect(entity('car').transform.position.x).toBeCloseTo(carWas + 2, 6);
+    expect(entity('kenji').attachedLocal?.x).toBeCloseTo(seat!.x, 6);
+    expect(entity('kenji').attachedLocal?.z).toBeCloseTo(seat!.z, 6);
+    expect(store.getState().notice?.text).toBe('Moved 2 things');
   });
 
   it('duplicates every selected subject, each under an id of its own, and selects the copies', () => {

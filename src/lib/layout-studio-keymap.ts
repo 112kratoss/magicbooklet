@@ -55,6 +55,14 @@ const VIEW_STEP_DEG = 15;
 /** What + does to the view's distance from its centre; − does the opposite. */
 const VIEW_ZOOM_IN = 0.8;
 
+/**
+ * Whether a key held down goes on doing this. Stepping, turning and undoing do. Nothing else does:
+ * a held X would remove a mark and then its subject, and a held D would fill the scene with copies.
+ */
+export function layoutCommandRepeats(command: LayoutStudioCommand): boolean {
+  return ['stepFrames', 'stepSeconds', 'jumpKey', 'orbit', 'zoom', 'undo', 'redo'].includes(command.kind);
+}
+
 export interface LayoutStudioKey {
   key: string;
   /** The physical key (`KeyboardEvent.code`): what tells the number pad from the top row, and a letter under Alt. */

@@ -138,10 +138,21 @@ export function runLayoutStudioEdit(
     case 'duplicate':
       controller.duplicateSelected();
       return;
-    case 'duplicateAndHold':
-      // The copy stands where its original does, and is the pointer's at once.
-      if (controller.duplicateSelected({ inPlace: true })) modal?.begin('move');
+    case 'duplicateAndHold': {
+      // The copy stands where its original does, and is the pointer's at once. Put back, it is
+      // taken out again: left there it would stand inside its original, unseen, in every clip.
+      const original = state.selection;
+      const takeOut = (): void => {
+        controller.undo();
+        store.setState({ selection: original });
+      };
+      if (!controller.duplicateSelected({ inPlace: true })) return;
+      if (modal?.begin('move', takeOut)) return;
+      // Nothing could take hold of it (the camera's view, the assistant answering): a step aside, then.
+      takeOut();
+      controller.duplicateSelected();
       return;
+    }
     case 'hold':
       modal?.begin(command.transform);
       return;
@@ -152,7 +163,7 @@ export function runLayoutStudioEdit(
       controller.clearTransform(command.what);
       return;
     case 'insertKey':
-      controller.addMarkHere();
+      controller.insertKey();
       return;
     case 'view':
       // Through the shot's camera there is no side to look from: the free view comes back first.

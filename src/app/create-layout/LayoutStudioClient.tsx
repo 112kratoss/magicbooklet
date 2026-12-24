@@ -24,7 +24,7 @@ import {
   type LayoutEntryPlace,
 } from '@/lib/layout-studio-entry-state';
 import { isLayoutStudioPageCommand, isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
-import { layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
+import { layoutCommandRepeats, layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
   SAMPLE_LAYOUT_SCENE_ID,
@@ -398,14 +398,20 @@ export default function LayoutStudioClient({
         field.select?.();
         return true;
       };
-      if (!find()) window.setTimeout(find, 50);
+      // The step that draws the field may not be on the page yet: asked again on each of the
+      // next frames, so a letter typed straight after the key is typed into the field.
+      let tries = 0;
+      const again = (): void => {
+        if (!find() && ++tries < 30) window.requestAnimationFrame(again);
+      };
+      if (!find()) window.requestAnimationFrame(again);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !layoutStudioHearsKey(event.target, root)) return;
       // A held transform hears every key first: its axis letters and its digits are other
       // things' keys, and none of them may remove, play or change step under the hand.
       if (studio.modal.active) {
-        if (studio.modal.key(event)) event.preventDefault();
+        if (studio.modal.key({ key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, repeat: event.repeat })) event.preventDefault();
         return;
       }
       const command = layoutStudioCommandFor(
@@ -422,6 +428,8 @@ export default function LayoutStudioClient({
       );
       if (!command) return;
       event.preventDefault();
+      // A key held down steps and turns on; it removes, copies and hides once.
+      if (event.repeat && !layoutCommandRepeats(command)) return;
       if (isLayoutStudioPageCommand(command)) {
         if (command.kind === 'openHelp') setHelpOpen(true);
         else if (command.kind === 'saveNow') void studio.saves.flush();

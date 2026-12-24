@@ -24,7 +24,8 @@ export interface LayoutModalView {
   beginModal(): { target: 'subjects' | 'camera' } | null;
   modalSample(clientX: number, clientY: number): LayoutModalSample;
   modalPivot(): { x: number; y: number } | null;
-  previewModal(delta: LayoutModalDelta): void;
+  /** Draws the selection this far on. Answers the size it could draw, where the layout's limits held it short of the one asked for. */
+  previewModal(delta: LayoutModalDelta): number | void;
   endModal(commit: boolean): void;
 }
 
@@ -50,9 +51,10 @@ export interface LayoutStudioModal {
   /**
    * Takes hold of the selection, from where the pointer was last heard of. Where it never was the
    * hold starts from the held thing itself, and a typed number still says how far. False where
-   * there is nothing to hold.
+   * there is nothing to hold. `onPutBack` runs when the creator puts the hold back (Esc, the right
+   * button, the window left), after the view has: not when the layout changed under it.
    */
-  begin(kind: LayoutModalKind): boolean;
+  begin(kind: LayoutModalKind, onPutBack?: () => void): boolean;
   /** A key pressed while something is held. True when the key was the hold's and nothing else may act on it. */
   key(key: LayoutModalKey): boolean;
   /** The pointer moved, over the view or, while something is held, anywhere on the page. */
@@ -73,25 +75,36 @@ export function createLayoutStudioModal(store: LayoutStudioStore, say: (text: st
   let view: LayoutModalView | null = null;
   /** Where the pointer was last heard of. */
   let last: { clientX: number; clientY: number } | null = null;
-  let held: { state: LayoutModalState; start: LayoutModalSample; now: LayoutModalSample; snap: boolean; fine: boolean; seen: boolean } | null = null;
+  let held: {
+    state: LayoutModalState;
+    start: LayoutModalSample;
+    now: LayoutModalSample;
+    snap: boolean;
+    fine: boolean;
+    seen: boolean;
+    onPutBack?: () => void;
+  } | null = null;
 
   const show = (): void => {
     if (!held || !view) return;
     const pivot = view.modalPivot() ?? held.start.screen;
     const delta = modalDelta(held.state, { start: held.start, now: held.now, pivot, snap: held.snap, fine: held.fine });
-    view.previewModal(delta);
-    const { axis, values } = modalFigures(held.state, delta);
+    const drawn = view.previewModal(delta);
+    // The figure is of what was drawn: a size the layout's limits held short reads as it is.
+    const { axis, values } = modalFigures(held.state, typeof drawn === 'number' ? { ...delta, scale: drawn } : delta);
     store.setState({ modal: { kind: held.state.kind, axis, typed: held.state.typed, values } });
   };
 
-  const end = (commit: boolean): void => {
+  const end = (commit: boolean, byHand = true): void => {
     if (!held) return;
+    const { onPutBack } = held;
     held = null;
     // The readout goes first: the view's report of a confirmed hold is an edit, and the studio
     // that takes it is no longer holding anything.
     store.setState({ modal: null });
     if (!commit) say(LAYOUT_STUDIO_WORDS.hold.cancelled);
     view?.endModal(commit);
+    if (!commit && byHand) onPutBack?.();
   };
 
   // A hold is of one selection in one document, as it stood when the hold began. Where either
@@ -99,14 +112,14 @@ export function createLayoutStudioModal(store: LayoutStudioStore, say: (text: st
   // something other than the hand that holds) everything is put back: kept, it would write how far
   // the old layout's subject went onto the new one's.
   store.subscribe((state, previous) => {
-    if (held && HELD_OVER.some((key) => state[key] !== previous[key])) end(false);
+    if (held && HELD_OVER.some((key) => state[key] !== previous[key])) end(false, false);
   });
 
   return {
     get active() {
       return held !== null;
     },
-    begin(kind) {
+    begin(kind, onPutBack) {
       if (held || !view) return false;
       // The assistant's answer is a change to exactly the layout it was asked about: nothing is
       // edited until it is back, and a hold that could not be kept is not begun.
@@ -125,7 +138,7 @@ export function createLayoutStudioModal(store: LayoutStudioStore, say: (text: st
       // With no pointer over the view the hold starts a little off the held thing, so a turn and a
       // size have a direction and a reach to measure from.
       const start = at ? view.modalSample(at.clientX, at.clientY) : { ground: null, height: null, screen: { x: pivot.x + 80, y: pivot.y } };
-      held = { state, start, now: start, snap: false, fine: false, seen: at !== null };
+      held = { state, start, now: start, snap: false, fine: false, seen: at !== null, onPutBack };
       store.setState({ modal: { kind: state.kind, axis: null, typed: '', values: modalFigures(state, NO_MODAL_DELTA).values } });
       say(LAYOUT_STUDIO_WORDS.hold.began[state.kind]);
       return true;

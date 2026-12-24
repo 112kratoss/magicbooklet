@@ -672,16 +672,39 @@ test.describe('Layout Studio', () => {
     await expect(hold).toHaveCount(0);
     expect((await kenji()).position).toEqual(moved.position);
 
-    // Shift+D leaves a copy where he stands and hands it to the pointer at once.
+    // Shift+D leaves a copy where he stands and hands it to the pointer at once. Put back, the
+    // copy is taken out again, and he is the selection as before: none is left standing in him.
+    const copy = page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'Man' });
     await page.keyboard.press('Shift+D');
     await expect(hold).toHaveAttribute('data-layout-studio-hold', 'move');
     expect(await selection()).toEqual({ kind: 'entity', entityId: 'man-1' });
+    await expect(copy).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'Man' })).toBeVisible();
-
-    // Each kept hold is one step of Undo, and the copy another.
+    await expect(copy).toHaveCount(0);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+    // Kept, it is one step of Undo for the copy and the move together... the copy, then the move.
+    await page.keyboard.press('Shift+D');
+    await page.keyboard.press('x');
+    await page.keyboard.type('1');
+    await page.keyboard.press('Enter');
+    await expect(copy).toBeVisible();
     await page.keyboard.press('ControlOrMeta+z');
-    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'Man' })).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(copy).toHaveCount(0);
+
+    // A press that keeps a hold over a field does not put the caret in it: the next key is a key.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const nameField = page.getByLabel('Name', { exact: true });
+    const field = (await nameField.boundingBox())!;
+    await page.keyboard.press('g');
+    await page.keyboard.press('x');
+    await page.keyboard.type('1');
+    await page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
+    await expect(hold).toHaveCount(0);
+    await expect(nameField).not.toBeFocused();
+    await page.keyboard.press('ControlOrMeta+z');
+
+    // Each kept hold is one step of Undo.
     await page.keyboard.press('ControlOrMeta+z');
     expect((await kenji()).scale).toBe(1);
     await page.keyboard.press('ControlOrMeta+z');
@@ -689,15 +712,18 @@ test.describe('Layout Studio', () => {
 
     // A hold begun from his row, the pointer still on it and off the view: it starts from there,
     // so a little move of the pointer is a little move of his, not the way from the view to the row.
+    // A turn, which is measured on the page alone: a little way down the row is a few degrees,
+    // not none (the pointer is heard off the view) and not the angle from the view to the row.
     await page.keyboard.press('Alt+a');
     const row = page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' });
     await row.click();
     const on = (await row.boundingBox())!;
-    await page.keyboard.press('g');
-    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'move');
-    await page.mouse.move(on.x + on.width / 2 + 6, on.y + on.height / 2 + 6, { steps: 2 });
-    const nudged = await drawn();
-    expect(Math.hypot(nudged.x - start.position.x, nudged.z - start.position.z)).toBeLessThan(1.5);
+    await page.keyboard.press('r');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'turn');
+    await page.mouse.move(on.x + on.width / 2, on.y + on.height / 2 + 14, { steps: 2 });
+    const turned = Math.abs(parseFloat((await hold.locator('[data-layout-studio-hold-value]').innerText()).replace('−', '-')));
+    expect(turned).toBeGreaterThan(0);
+    expect(turned).toBeLessThan(15);
     await page.keyboard.press('Escape');
     expect(await kenji()).toEqual(start);
     expect(pageErrors).toEqual([]);

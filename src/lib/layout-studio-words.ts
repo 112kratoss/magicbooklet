@@ -615,6 +615,9 @@ export const LAYOUT_STUDIO_EDITS = {
   coloured: (name: string) => `Changed the colour of ${name}`,
   setChanged: 'Changed the set',
   markAdded: (name: string) => `Added a mark for ${name}`,
+  /** I, or "Add a mark here", at a moment that has one: it is left as it is, with how they get there and how long they wait. */
+  markAlreadyHere: (name: string) => `${name} has a mark at this moment already.`,
+  cameraKeyAlreadyHere: 'The camera has a key at this moment already.',
   markChanged: (name: string) => `Changed a mark of ${name}`,
   markRemoved: (name: string) => `Removed a mark of ${name}`,
   motionApplied: (motion: string, name: string) => `${name}: ${motion}`,

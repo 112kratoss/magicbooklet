@@ -225,6 +225,38 @@ describe("the studio's held transform", () => {
     expect(modal.active).toBe(true);
   });
 
+  it("runs what it was given when the creator puts it back, and not when the layout changed under it", () => {
+    const first = session();
+    const putBack = vi.fn();
+    first.modal.begin('move', putBack);
+    first.modal.key(plain('Escape'));
+    expect(putBack).toHaveBeenCalledTimes(1);
+    // The view was put back before it ran: what it undoes is drawn from the document.
+    expect(first.ended).toEqual([false]);
+
+    const second = session();
+    const other = vi.fn();
+    second.modal.begin('move', other);
+    second.store.setState({ selection: null });
+    expect(second.ended).toEqual([false]);
+    expect(other).not.toHaveBeenCalled();
+
+    const third = session();
+    const kept = vi.fn();
+    third.modal.begin('move', kept);
+    third.modal.confirm();
+    expect(kept).not.toHaveBeenCalled();
+  });
+
+  it("shows the size that was drawn, where the layout's limits held it short of the one typed", () => {
+    const { modal, store, view } = session();
+    // A subject already at twice its size: the view can draw it at 4 at most, which is twice again.
+    view.previewModal = () => 2;
+    modal.begin('size');
+    modal.key(plain('3'));
+    expect(store.getState().modal).toMatchObject({ typed: '3', values: [{ axis: null, text: '× 2' }] });
+  });
+
   it('does not begin a second hold over the first', () => {
     const { modal, view } = session();
     expect(modal.begin('move')).toBe(true);

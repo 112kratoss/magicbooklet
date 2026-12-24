@@ -922,7 +922,10 @@ export class SceneManager {
     // with a camera is the second guard against upstream issue 8.
     down.camera = this.freeCam
     const meshes: THREE.Object3D[] = []
-    for (const v of this.visuals.values()) meshes.push(v.root)
+    // Not on what the free view has out of sight: a thing put down where a
+    // hidden table stands would be left in the air.
+    const hidden = this.currentState().hidden
+    for (const [id, v] of this.visuals) if (!hidden.includes(id)) meshes.push(v.root)
     const hits = down.intersectObjects(meshes, true).filter((h) => !(h.object instanceof THREE.Sprite))
     return hits.length > 0 ? Math.max(0, hits[0]!.point.y) : 0
   }
@@ -1183,7 +1186,7 @@ export class SceneManager {
       // with a camera is the second guard against upstream issue 8.
       down.camera = this.freeCam
       const others: THREE.Object3D[] = []
-      for (const [otherId, v] of this.visuals) if (otherId !== id) others.push(v.root)
+      for (const [otherId, v] of this.visuals) if (otherId !== id && !s.hidden.includes(otherId)) others.push(v.root)
       const hits = down
         .intersectObjects(others, true)
         .filter((h) => !(h.object instanceof THREE.Sprite))
@@ -1201,10 +1204,6 @@ export class SceneManager {
   /** A gizmo drag or a held transform has the selection: the shot's own pose is not applied to it. */
   private get holding(): boolean {
     return this.transform.dragging || this.modal !== null
-  }
-
-  get modalActive(): boolean {
-    return this.modal !== null
   }
 
   /**
@@ -1282,10 +1281,13 @@ export class SceneManager {
   /**
    * Draws the held selection this far from where the hold began. A group is
    * carried round its anchor, as a gizmo drag carries it, and sized about it.
+   * Answers the size the anchor was drawn at, as a ratio of what it was: the
+   * layout's limits may have held it short of the one asked for.
    */
-  previewModal(delta: { dx: number; dy: number; dz: number; dRotationY: number; scale: number }): void {
+  previewModal(delta: { dx: number; dy: number; dz: number; dRotationY: number; scale: number }): number | undefined {
     const modal = this.modal
-    if (!modal) return
+    if (!modal) return undefined
+    let drawn: number | undefined
     if (modal.cameraStart) {
       const start = modal.cameraStart
       this.cameraBody.position.set(start.pos.x + delta.dx, Math.max(0.1, start.pos.y + delta.dy), start.pos.z + delta.dz)
@@ -1293,7 +1295,7 @@ export class SceneManager {
       this.cameraBody.rotation.y = start.rotation.y + delta.dRotationY
     } else if (this.dragStart && this.dragAnchorId) {
       const anchor = this.dragStart.get(this.dragAnchorId)
-      if (!anchor) return
+      if (!anchor) return undefined
       const cos = Math.cos(delta.dRotationY)
       const sin = Math.sin(delta.dRotationY)
       for (const [id, start] of this.dragStart) {
@@ -1309,6 +1311,7 @@ export class SceneManager {
         )
         visual.root.rotation.y = start.rotY + delta.dRotationY
         visual.root.scale.setScalar(size)
+        if (id === this.dragAnchorId) drawn = was > 0 ? size / was : 1
       }
     }
     // The boxes are fitted after a frame is drawn, which is a frame late for a
@@ -1317,6 +1320,7 @@ export class SceneManager {
     if (held) this.selectionBox.setFromObject(held)
     for (const box of this.extraSelectionBoxes) box.update()
     this.requestRender()
+    return drawn
   }
 
   /**

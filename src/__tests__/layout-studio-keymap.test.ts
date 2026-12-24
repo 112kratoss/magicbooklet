@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { layoutStudioCommandFor, layoutStudioKeyTargetOf, type LayoutStudioKey } from '@/lib/layout-studio-keymap';
+import { layoutCommandRepeats, layoutStudioCommandFor, layoutStudioKeyTargetOf, type LayoutStudioKey } from '@/lib/layout-studio-keymap';
 
 const press = (key: string, more: Partial<LayoutStudioKey> = {}): LayoutStudioKey => ({
   key,
@@ -140,6 +140,18 @@ describe("Layout Studio's keys", () => {
     for (const key of ['g', 'r', 'm', '1', 'Delete', 'Backspace', 'Escape']) expect(layoutStudioCommandFor(press(key), inField)).toBeNull();
     expect(layoutStudioCommandFor(press('z', { metaKey: true }), inField)).toBeNull();
     expect(layoutStudioCommandFor(press('d', { ctrlKey: true }), inField)).toBeNull();
+  });
+
+  it('lets a held key step, turn and undo on, and remove, copy or hide once', () => {
+    const repeats = (key: string, more: Partial<LayoutStudioKey> = {}) => layoutCommandRepeats(layoutStudioCommandFor(press(key, more), onView)!);
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', '=', '-']) expect(repeats(key), key).toBe(true);
+    expect(repeats('ArrowRight', { shiftKey: true })).toBe(true);
+    expect(repeats('4', { code: 'Numpad4' })).toBe(true);
+    expect(repeats('z', { metaKey: true })).toBe(true);
+    // A held X would take a mark and then its subject; a held D would fill the scene.
+    for (const key of ['x', 'Delete', 'Backspace', 'h', 'a', 'i', 'g', 's', 'm', ' ', '1', 'c', '.']) expect(repeats(key), key).toBe(false);
+    expect(repeats('d', { ctrlKey: true })).toBe(false);
+    expect(repeats('D', { shiftKey: true })).toBe(false);
   });
 
   it('does nothing for a key it has no use for', () => {
