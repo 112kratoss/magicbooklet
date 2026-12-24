@@ -117,7 +117,7 @@ export async function loadCreationRemovalHides(
       const rows = (data ?? []) as HideActionRow[];
       for (const row of rows) {
         const held = latest.get(row.post_id);
-        // Newest first, as the restore's own "most recent removal" reads them (created_at, then id).
+        // Newest first, in the order the restore itself reads a post's audit rows (created_at, then id).
         const isNewer = !held
           || (row.created_at ?? '') > (held.created_at ?? '')
           || ((row.created_at ?? '') === (held.created_at ?? '') && row.id > held.id);
