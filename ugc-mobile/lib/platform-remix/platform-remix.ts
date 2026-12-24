@@ -33,7 +33,7 @@ export interface RemixLinkTarget {
  * The name is still decided by where the link goes, never by the tool a post says it was made
  * with. A host is a platform's only where it is listed here: the domain itself, its "www" and its
  * "app", and the hosts named one by one. No other name under a domain counts, so a platform that
- * hands out names to its users (and Adobe, Google and OpenAI, whose domains hold much else) lends
+ * hands out names to its users (and adobe.com and chatgpt.com, which hold much else) lends
  * its name to none of them, and a look-alike ("higgsfield.xyz", "higgsfield.ai.evil.example") reads
  * as the host it is.
  *
