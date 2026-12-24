@@ -4,13 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
+import ffmpegStatic from 'ffmpeg-static';
 
 import { LayoutClipPainter, layoutClipEncoderArgs, scriptOfShot } from '../../src/lib/layout-clip-render';
 import { createLayoutDoc } from '../../src/lib/layout-doc';
 import type { LayoutDoc } from '../../src/lib/layout-doc-limits';
 import { applyLayoutOps } from '../../src/lib/layout-ops';
-import { getFfmpegPath } from '../../src/lib/video-poster';
-import { probeVideoFile } from '../../src/lib/video-rendition';
 
 import { askStudio, studioHandle } from './support/layout-studio-handle';
 
@@ -22,6 +21,8 @@ import { askStudio, studioHandle } from './support/layout-studio-handle';
 // LAYOUT_CLIP_PROOF_DIR a folder that keeps both clips of each and the numbers, for a build's record.
 const EXTRA_DOCS = process.env.LAYOUT_CLIP_PROOF_DOCS;
 const KEEP_DIR = process.env.LAYOUT_CLIP_PROOF_DIR;
+
+const FFMPEG = process.env.FFMPEG_PATH ?? ffmpegStatic!;
 
 /** The mean difference of a frame of the two files, of 255: two encoders, and two ways of rounding an edge. */
 const FRAME_ERROR = 2;
@@ -44,7 +45,7 @@ function walk(): LayoutDoc {
 async function serverClip(doc: LayoutDoc, shotId: string, file: string) {
   const { plan, frames } = scriptOfShot(doc, shotId);
   const painter = new LayoutClipPainter(doc, plan);
-  const encoder = spawn(getFfmpegPath(), layoutClipEncoderArgs(plan, file), { stdio: ['pipe', 'ignore', 'inherit'] });
+  const encoder = spawn(FFMPEG, layoutClipEncoderArgs(plan, file), { stdio: ['pipe', 'ignore', 'inherit'] });
   const closed = once(encoder, 'close');
   for (const frame of frames) if (!encoder.stdin.write(painter.draw(frame))) await once(encoder.stdin, 'drain');
   encoder.stdin.end();
@@ -77,7 +78,7 @@ async function studioClip(page: Page, doc: LayoutDoc, sceneId: string, shotId: s
 /** Each frame of a file in turn, three bytes a pixel, held one at a time: a clip's are a gigabyte together. */
 async function* framesOf(file: string, size: number): AsyncGenerator<Buffer> {
   const exact = 'scale=out_range=full:flags=accurate_rnd+full_chroma_int+full_chroma_inp+bicubic';
-  const decoder = spawn(getFfmpegPath(), ['-v', 'error', '-i', file, '-vf', exact, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-fps_mode', 'passthrough', 'pipe:1'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const decoder = spawn(FFMPEG, ['-v', 'error', '-i', file, '-vf', exact, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-fps_mode', 'passthrough', 'pipe:1'], { stdio: ['ignore', 'pipe', 'inherit'] });
   let held: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of decoder.stdout as AsyncIterable<Buffer>) {
@@ -97,10 +98,16 @@ function apart(one: Buffer, other: Buffer): number {
   return total / one.length;
 }
 
-/** When each frame of a file is shown, in seconds. */
-function timesOf(file: string): number[] {
-  const { stderr } = spawnSync(getFfmpegPath(), ['-hide_banner', '-i', file, '-vf', 'showinfo', '-f', 'null', '-'], { maxBuffer: 1 << 28 });
-  return [...String(stderr).matchAll(/pts_time:\s*([\d.]+)/gu)].map((match) => Number(match[1]));
+/** What a file says of itself, and when each of its frames is shown, in seconds. */
+function readFile(file: string) {
+  const said = String(spawnSync(FFMPEG, ['-hide_banner', '-i', file, '-vf', 'showinfo', '-f', 'null', '-'], { maxBuffer: 1 << 28 }).stderr);
+  const [, codec, pixels, size] = /Video: (\w+)[^\n]*?, (yuv\w+)[^\n]*?, (\d+x\d+)/u.exec(said) ?? [];
+  const [, hours, minutes, seconds] = /Duration: (\d+):(\d+):([\d.]+)/u.exec(said) ?? [];
+  return {
+    facts: { codec, pixels, size, rate: /([\d.]+) fps/u.exec(said)?.[1], sound: said.includes('Audio:') },
+    durationS: Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds),
+    times: [...said.matchAll(/pts_time:\s*([\d.]+)/gu)].map((match) => Number(match[1])),
+  };
 }
 
 test('a clip made on the server is the clip the studio makes, frame for frame', async ({ page }, info) => {
@@ -128,14 +135,13 @@ test('a clip made on the server is the clip the studio makes, frame for frame', 
     }
     fs.writeFileSync(theirs, studio);
 
-    const [server, wanted] = [await probeVideoFile(ours), await probeVideoFile(theirs)];
-    const facts = ({ width, height, videoCodec, pixelFormat, frameRate, audioCodec }: typeof server) => ({ width, height, videoCodec, pixelFormat, frameRate, audioCodec });
-    expect(facts(server), name).toEqual(facts(wanted));
-    expect(Math.abs(server.durationSeconds! - wanted.durationSeconds!), name).toBeLessThan(1 / plan.fps);
-    const [shown, wantedAt] = [timesOf(ours), timesOf(theirs)];
-    expect(shown, name).toHaveLength(plan.frameCount);
-    expect(wantedAt, name).toHaveLength(plan.frameCount);
-    expect(Math.max(...shown.map((time, index) => Math.abs(time - wantedAt[index]!))), name).toBeLessThan(0.002);
+    const [server, wanted] = [readFile(ours), readFile(theirs)];
+    expect(server.facts, name).toEqual({ codec: 'h264', pixels: 'yuv420p', size: `${plan.width}x${plan.height}`, rate: String(plan.fps), sound: false });
+    expect(server.facts, name).toEqual(wanted.facts);
+    expect(Math.abs(server.durationS - wanted.durationS), name).toBeLessThan(1 / plan.fps);
+    expect(server.times, name).toHaveLength(plan.frameCount);
+    expect(wanted.times, name).toHaveLength(plan.frameCount);
+    expect(Math.max(...server.times.map((time, index) => Math.abs(time - wanted.times[index]!))), name).toBeLessThan(0.002);
 
     const size = plan.width * plan.height * 3;
     const other = framesOf(theirs, size);
