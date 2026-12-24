@@ -3248,7 +3248,8 @@ export async function startVideoGeneration(params: {
     || model === 'wan-3.0'
     || model === 'wan-3.0-prime'
     || model === 'happywan'
-    || model === 'happywan-prime';
+    || model === 'happywan-prime'
+    || model === 'magi-2';
   const resolvedReferenceImageUrls = normalizedReferences.length > 0
     ? await resolveMediaUrls(
         supabase,
@@ -3544,13 +3545,16 @@ export async function startVideoGeneration(params: {
   // 45 s inside its 90 (docs/model-api-references/happywan.md), so only the count caps apply.
   const isWan3 = model === 'wan-3.0' || model === 'wan-3.0-prime';
   const isWan3Body = isWan3 || model === 'happywan' || model === 'happywan-prime';
-  if (isWan3Body && resolvedReferenceVideoUrls.length > videoInputLimits.videos) {
+  // magi-2/reference-to-video is an endpoint of its own with no frame field, "up to 10 images,
+  // 5 videos and 5 audio clips" (docs/model-api-references/magi-2.md): the same three refusals.
+  const takesClipsApartFromFrames = isWan3Body || model === 'magi-2';
+  if (takesClipsApartFromFrames && resolvedReferenceVideoUrls.length > videoInputLimits.videos) {
     throw new GenerationServiceError(
       `${selectedModel.displayName} supports up to ${videoInputLimits.videos} reference videos per run.`,
       400
     );
   }
-  if (isWan3Body && resolvedReferenceAudioUrls.length > videoInputLimits.audios) {
+  if (takesClipsApartFromFrames && resolvedReferenceAudioUrls.length > videoInputLimits.audios) {
     throw new GenerationServiceError(
       `${selectedModel.displayName} supports up to ${videoInputLimits.audios} reference audio files per run.`,
       400
@@ -3564,7 +3568,7 @@ export async function startVideoGeneration(params: {
       400
     );
   }
-  if ((isWan3Body || model === 'gemini-omni-1.1-flash')
+  if ((takesClipsApartFromFrames || model === 'gemini-omni-1.1-flash')
     && frameImageUrls.length > 0
     && (resolvedReferenceVideoUrls.length > 0 || resolvedReferenceAudioUrls.length > 0)) {
     throw new GenerationServiceError(
@@ -3937,6 +3941,32 @@ export async function startVideoGeneration(params: {
       };
       if (providerReferenceImageUrls.length > 0) input.reference_images = providerReferenceImageUrls;
       body = { model: providerModelId, input };
+    } else if (selectedModel.provider === 'magi') {
+      // docs/model-api-references/magi-2.md (2026-12-24): text, a start frame with an optional end
+      // frame, or references, each an endpoint of its own. image-to-video names no `aspect_ratio`,
+      // since the clip takes its first frame's shape. `duration` is always a whole number of
+      // seconds, so the quote is the bill; sound on or off costs the same; `seed` is left to Kie.
+      const usesReferences = providerReferenceImageUrls.length > 0
+        || resolvedReferenceVideoUrls.length > 0
+        || resolvedReferenceAudioUrls.length > 0;
+      const magiVariant = usesReferences ? 'reference' : (frameImageUrls.length > 0 ? 'image' : 'text');
+      providerModelId = resolveProviderModelId(runtimeConfig, magiVariant, `magi-2/${magiVariant}-to-video`);
+      const input: Record<string, unknown> = {
+        prompt: compiledPrompt,
+        duration,
+        resolution,
+        generate_audio: soundEnabled,
+      };
+      if (magiVariant === 'image') {
+        input.first_frame_url = frameImageUrls[0];
+        if (frameImageUrls[1]) input.last_frame_url = frameImageUrls[1];
+      } else {
+        input.aspect_ratio = aspectRatio;
+      }
+      if (providerReferenceImageUrls.length > 0) input.reference_image_urls = providerReferenceImageUrls;
+      if (resolvedReferenceVideoUrls.length > 0) input.reference_video_urls = resolvedReferenceVideoUrls;
+      if (resolvedReferenceAudioUrls.length > 0) input.reference_audio_urls = resolvedReferenceAudioUrls;
+      body = { model: providerModelId, input };
     } else if (selectedModel.provider === 'minimax') {
       const usesReferences = providerReferenceImageUrls.length > 0
         || resolvedReferenceVideoUrls.length > 0
@@ -4024,9 +4054,9 @@ export async function startVideoGeneration(params: {
           duration,
           generate_audio: soundEnabled,
           web_search: false,
-          // Still listed for 2.5, 2.6 and 2.5 Flash; `deprecated: true` for Seedance 2 and
-          // Fast, and gone from Mini's spec, so only those three are sent it.
-          ...(model === 'seedance-2-5' || model === 'seedance-2-6' || model === 'seedance-2-5-flash'
+          // Still listed for 2.5, 2.6, 2.5 Flash and 2.6 Flash; `deprecated: true` for Seedance 2
+          // and Fast, and gone from Mini's spec, so only those four are sent it.
+          ...(model === 'seedance-2-5' || model === 'seedance-2-6' || model === 'seedance-2-5-flash' || model === 'seedance-2-6-flash'
             ? { return_last_frame: false }
             : {}),
           ...(isSeedancePreview ? { draft: true } : {}),

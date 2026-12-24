@@ -24,7 +24,7 @@ Zero-cost probes on 2026-12-16 (`input: {}`): text-to-video answered 422 "prompt
 image-to-video 422 "first_frame_url is required" (live, no task created), and
 `kling-4.5-preview/bogus` 422 "The model name you specified is not supported". On 2026-12-24
 `kling-4.5-preview/draft-to-video` answered 422 "draft_task_id is required" (live, no task
-created; Kie's balance did not move).
+created).
 
 There is no reference-picture, clip, element or voice endpoint: the app offers text, a start
 frame, and a start frame with an end frame.
