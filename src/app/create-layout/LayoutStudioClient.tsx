@@ -20,6 +20,8 @@ import {
   forgetLayoutCreateKey,
   keepLayoutCreateKey,
   keepLayoutMadeUnderKey,
+  keepLayoutShownUnderGuard,
+  LAYOUT_LEAVE_GUARD_KEY,
   readLayoutCreateKey,
   storedLayoutEntryState,
   withLayoutCreateMark,
@@ -187,6 +189,9 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
       // question may have left under this one, still saying "new".
       if (entryCreateKey) keepLayoutMadeUnderKey(place, entryCreateKey, id);
       entryCreateKey = null;
+      // And every time the address is written on the leave question's entry: a layout first
+      // stored, or kept as a copy, while leaving was being asked about.
+      keepLayoutShownUnderGuard(place, id);
       forgetLayoutCreateKey(place);
       onStored?.(id);
       window.history.replaceState(storedLayoutEntryState(window.history.state), '', layoutStudioAddress({ kind: 'layout', id }));
@@ -271,7 +276,7 @@ export default function LayoutStudioClient({
   const { leave } = useLeaveGuard({
     isDirty: needsAnAnswer || drawing,
     question: drawing && !needsAnAnswer ? LAYOUT_STUDIO_WORDS.leave.duringExport : LAYOUT_STUDIO_WORDS.leave.unsaved,
-    historyKey: 'layoutStudioLeaveGuard',
+    historyKey: LAYOUT_LEAVE_GUARD_KEY,
   });
   // A way out that is no link's own click. Asked about if the page is guarded now; else it steps
   // off the guard's entry, where there is one, and goes.

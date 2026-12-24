@@ -206,6 +206,12 @@ describe('which studio an address belongs to', () => {
     expect(layoutStudioInstanceFor(stored, blank, layout('y')).key).not.toBe(stored.key);
     // What the entry made says nothing where no studio is mounted.
     expect(layoutStudioInstanceFor(null, blank, layout('x'))).toMatchObject({ shows: blank, was: null });
+
+    // The same for a layout kept as a copy under a leave question: the entry under it names the
+    // original, and is known for the copy's.
+    const copied = layoutStudioInstanceFor(layoutStudioInstanceStored(first(layout('a')), 'b'), layout('b'));
+    expect(layoutStudioInstanceFor(copied, layout('a'), layout('b'))).toBe(copied);
+    expect(layoutStudioInstanceFor(copied, layout('a')).key).not.toBe(copied.key);
   });
 
   it('stays the same studio when the layout it shows is kept as a copy under another id', () => {

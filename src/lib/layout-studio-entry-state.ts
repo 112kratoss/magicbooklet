@@ -106,12 +106,48 @@ export function keepLayoutMadeUnderKey(place: Pick<LayoutEntryPlace, 'storage'>,
   }
 }
 
-/** The id of the layout this entry's create key made, where this tab stored it. */
-export function readLayoutMadeOnEntry(place: LayoutEntryPlace): string | null {
-  const createKey = readLayoutCreateKey(place);
-  if (!createKey || !place.storage) return null;
+/**
+ * The marks the leave question keeps on the studio's two entries (`use-leave-guard.ts`, which is
+ * given the first as its `historyKey` and adds `Page` for the second): its own entry, on top
+ * while leaving would lose work, and the page's entry under it. Both hold the question's id.
+ */
+export const LAYOUT_LEAVE_GUARD_KEY = 'layoutStudioLeaveGuard';
+const LEAVE_GUARD_PAGE_KEY = `${LAYOUT_LEAVE_GUARD_KEY}Page`;
+
+const shownUnderGuard = (guardId: string): string => `layoutStudioGuardShows:${guardId}`;
+const markOn = (state: unknown, name: string): string | null => {
+  const value = fields(state)[name];
+  return typeof value === 'string' && value !== '' ? value : null;
+};
+
+/**
+ * Called as a layout's address is written on the entry the page is on. Where that entry is the
+ * leave question's, the page's own entry under it keeps the address it had: "new" for a layout
+ * first stored, the original's for a layout kept as a copy. So the layout is kept by the
+ * question's id, which that entry carries too.
+ */
+export function keepLayoutShownUnderGuard(place: LayoutEntryPlace, layoutId: string): void {
+  const guardId = markOn(place.state, LAYOUT_LEAVE_GUARD_KEY);
+  if (!guardId || !place.storage) return;
   try {
-    return place.storage.getItem(madeUnder(createKey)) || null;
+    place.storage.setItem(shownUnderGuard(guardId), layoutId);
+  } catch {
+    // Not kept: the entry is then taken at its address, as it was before this was kept at all.
+  }
+}
+
+/**
+ * The id of the layout the studio of this entry shows, where the entry's own address does not
+ * say it: the layout its create key made, or the one written on the leave question's entry over
+ * it. Null for every other entry, and wherever this tab kept neither.
+ */
+export function readLayoutShownFromEntry(place: LayoutEntryPlace): string | null {
+  if (!place.storage) return null;
+  const createKey = readLayoutCreateKey(place);
+  const guardId = markOn(place.state, LEAVE_GUARD_PAGE_KEY);
+  try {
+    // The question's record first: it is the later one where a layout was made and then copied.
+    return (guardId && place.storage.getItem(shownUnderGuard(guardId))) || (createKey && place.storage.getItem(madeUnder(createKey))) || null;
   } catch {
     return null;
   }

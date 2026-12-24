@@ -7,8 +7,9 @@ import {
   forgetLayoutCreateKey,
   keepLayoutCreateKey,
   keepLayoutMadeUnderKey,
+  keepLayoutShownUnderGuard,
   readLayoutCreateKey,
-  readLayoutMadeOnEntry,
+  readLayoutShownFromEntry,
   readLayoutCreateMark,
   storedLayoutEntryState,
   withLayoutCreateMark,
@@ -174,21 +175,21 @@ describe('a new layout that the page is opened on again before its first save wa
     // The entry the new layout was opened on keeps its key, by its mark and under its own name.
     const under: LayoutEntryPlace = { state: withLayoutCreateMark({ __NA: true }, 'key-1'), entryKey: 'entry-1', storage };
     keepLayoutCreateKey(under, 'key-1');
-    expect(readLayoutMadeOnEntry(under)).toBeNull();
+    expect(readLayoutShownFromEntry(under)).toBeNull();
     // Stored from the entry on top of it, as layout-7.
     const onTop: LayoutEntryPlace = { state: withLayoutCreateMark({ layoutStudioLeaveGuard: 'g1' }, 'key-1'), entryKey: 'entry-2', storage };
     keepLayoutMadeUnderKey(onTop, 'key-1', 'layout-7');
     forgetLayoutCreateKey(onTop);
-    expect(readLayoutMadeOnEntry(under)).toBe('layout-7');
+    expect(readLayoutShownFromEntry(under)).toBe('layout-7');
     // Also once its state was rewritten without the mark: the entry's own name still has the key.
-    expect(readLayoutMadeOnEntry({ ...under, state: { __NA: true } })).toBe('layout-7');
+    expect(readLayoutShownFromEntry({ ...under, state: { __NA: true } })).toBe('layout-7');
     // An entry with no key, or with the key of a layout this tab has not stored, names none.
-    expect(readLayoutMadeOnEntry({ state: { __NA: true }, entryKey: 'entry-3', storage })).toBeNull();
-    expect(readLayoutMadeOnEntry({ state: withLayoutCreateMark(null, 'key-2'), entryKey: 'entry-4', storage })).toBeNull();
+    expect(readLayoutShownFromEntry({ state: { __NA: true }, entryKey: 'entry-3', storage })).toBeNull();
+    expect(readLayoutShownFromEntry({ state: withLayoutCreateMark(null, 'key-2'), entryKey: 'entry-4', storage })).toBeNull();
     // No storage, or storage that throws, names none and breaks nothing.
     const bare: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-1'), entryKey: null, storage: null };
     expect(() => keepLayoutMadeUnderKey(bare, 'key-1', 'layout-7')).not.toThrow();
-    expect(readLayoutMadeOnEntry(bare)).toBeNull();
+    expect(readLayoutShownFromEntry(bare)).toBeNull();
     const broken = {
       getItem: () => {
         throw new Error('denied');
@@ -202,7 +203,38 @@ describe('a new layout that the page is opened on again before its first save wa
     };
     const denied: LayoutEntryPlace = { state: withLayoutCreateMark(null, 'key-1'), entryKey: 'entry-1', storage: broken };
     expect(() => keepLayoutMadeUnderKey(denied, 'key-1', 'layout-7')).not.toThrow();
-    expect(readLayoutMadeOnEntry(denied)).toBeNull();
+    expect(readLayoutShownFromEntry(denied)).toBeNull();
+  });
+
+  it('says which layout the studio of an entry shows once it was kept as a copy under a leave question', () => {
+    const kept = new Map<string, string>();
+    const storage = {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    };
+    // The page's entry, which names the original, and the question's entry over it.
+    const under: LayoutEntryPlace = { state: { __NA: true, layoutStudioLeaveGuardPage: 'g1' }, entryKey: 'entry-1', storage };
+    const onTop: LayoutEntryPlace = { state: { __NA: true, layoutStudioLeaveGuard: 'g1' }, entryKey: 'entry-2', storage };
+    expect(readLayoutShownFromEntry(under)).toBeNull();
+    // The copy's address is written on the question's entry.
+    keepLayoutShownUnderGuard(onTop, 'layout-copy');
+    expect(readLayoutShownFromEntry(under)).toBe('layout-copy');
+    // The page's entry under another question, or under none, says nothing.
+    expect(readLayoutShownFromEntry({ ...under, state: { __NA: true, layoutStudioLeaveGuardPage: 'g2' } })).toBeNull();
+    expect(readLayoutShownFromEntry({ ...under, state: { __NA: true } })).toBeNull();
+    // An address written on an entry that is no question's keeps nothing.
+    keepLayoutShownUnderGuard({ state: { __NA: true }, entryKey: 'entry-3', storage }, 'layout-other');
+    expect([...kept.values()]).toEqual(['layout-copy']);
+    // A new layout first stored and then kept as a copy, both under one question: the copy.
+    const first: LayoutEntryPlace = { state: withLayoutCreateMark({ layoutStudioLeaveGuardPage: 'g3' }, 'key-1'), entryKey: 'entry-4', storage };
+    keepLayoutMadeUnderKey(first, 'key-1', 'layout-7');
+    expect(readLayoutShownFromEntry(first)).toBe('layout-7');
+    keepLayoutShownUnderGuard({ state: { layoutStudioLeaveGuard: 'g3' }, entryKey: 'entry-5', storage }, 'layout-7-copy');
+    expect(readLayoutShownFromEntry(first)).toBe('layout-7-copy');
+    // No storage: nothing kept, nothing read, nothing thrown.
+    expect(() => keepLayoutShownUnderGuard({ ...onTop, storage: null }, 'layout-copy')).not.toThrow();
+    expect(readLayoutShownFromEntry({ ...under, storage: null })).toBeNull();
   });
 
   it('opens the layout the first create made, which holds the work, in place of starting another', async () => {

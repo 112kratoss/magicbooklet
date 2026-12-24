@@ -506,5 +506,18 @@ test.describe("Layout Studio's list of layouts", () => {
     await expect(rows(page)).toHaveCount(1, { timeout: 15_000 });
     await expect(question).toHaveCount(0);
     expect(server.stored.size).toBe(1);
+
+    // Forward from the list, onto the entry that said "new" and then the one that named the
+    // layout: each opens that layout as it was stored, the first taking its address as it does,
+    // and no second layout is made.
+    for (const entry of ['the page’s own', 'the leave question’s']) {
+      await page.goForward();
+      await expect(page, entry).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
+      await expect(studioReady(page)).toBeVisible(COLD_PAGE);
+      await expect(outline.getByRole('button', { name: 'GUEST' })).toBeVisible({ timeout: 15_000 });
+      await expect(outline.getByRole('button', { name: 'CHEF' })).toBeVisible();
+      expect(await askStudio(page, (studio) => studio.state().layoutId)).toBe('e2e-layout-1');
+    }
+    expect(server.stored.size).toBe(1);
   });
 });

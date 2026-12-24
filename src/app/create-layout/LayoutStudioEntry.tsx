@@ -7,7 +7,7 @@ import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
 import { layoutStudioInstanceFor, layoutStudioInstanceStored, readLayoutStudioOpen, type LayoutStudioInstance, type LayoutStudioOpen } from '@/lib/layout-list';
-import { currentLayoutEntryPlace, readLayoutMadeOnEntry } from '@/lib/layout-studio-entry-state';
+import { currentLayoutEntryPlace, readLayoutShownFromEntry } from '@/lib/layout-studio-entry-state';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
 import LayoutList from './LayoutList';
@@ -52,15 +52,16 @@ function nextInstance(mounted: LayoutStudioInstance | null, told: { instance: La
 }
 
 /**
- * The layout the history entry the page is on is known to have made, for an address that asks for
- * a new one. Read only while a studio is mounted, which no server render has: the entry a new
- * layout was opened on can be left under a leave question's, still saying "new" once the layout
- * is stored (`layoutStudioInstanceFor`). Back onto it has already made it the browser's entry by
- * the time the page is drawn for it; a link is drawn first, with no studio's key on the entry.
+ * The layout the studio of the history entry the page is on shows, where the entry's address says
+ * something else. Read only while a studio is mounted, which no server render has. The page's own
+ * entry under a leave question keeps its address when a layout's address is written on the
+ * question's entry: "new" once a new layout is stored, the original's once a layout is kept as a
+ * copy (`layoutStudioInstanceFor`). Back onto it has made it the browser's entry by the time the
+ * page is drawn for it; a link is drawn first, on an entry with no such record.
  */
-function madeOnThisEntry(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen | null): LayoutStudioOpen | null {
-  if (!mounted || open?.kind !== 'new' || typeof window === 'undefined') return null;
-  const id = readLayoutMadeOnEntry(currentLayoutEntryPlace());
+function shownOnThisEntry(mounted: LayoutStudioInstance | null): LayoutStudioOpen | null {
+  if (!mounted || typeof window === 'undefined') return null;
+  const id = readLayoutShownFromEntry(currentLayoutEntryPlace());
   return id ? { kind: 'layout', id } : null;
 }
 
@@ -80,8 +81,10 @@ function madeOnThisEntry(mounted: LayoutStudioInstance | null, open: LayoutStudi
 export default function LayoutStudioEntry({ agentConnected = false }: { agentConnected?: boolean }) {
   const open = readLayoutStudioOpen(useSearchParams());
   const [mounted, tell] = useReducer(nextInstance, null);
-  // The instance for this address, kept in state so the next address is judged against it.
-  const instance = open ? layoutStudioInstanceFor(mounted, open, madeOnThisEntry(mounted, open)) : mounted;
+  // The instance for this address, kept in state so the next address is judged against it. None
+  // while the list is up: the studio is gone then, and what an entry is known to show is judged
+  // against a studio that is on the page (`shownOnThisEntry`), never one remembered from before.
+  const instance = open ? layoutStudioInstanceFor(mounted, open, shownOnThisEntry(mounted)) : null;
   if (instance !== mounted) tell({ instance });
   // Read once by the studio, as it is made: `tell` is the same function for the page's life.
   const stored = (id: string) => tell({ stored: id });

@@ -165,11 +165,13 @@ const sameOpen = (a: LayoutStudioOpen, b: LayoutStudioOpen): boolean =>
 /**
  * The instance for what the address asks for now: the one mounted if it is that one's, else a new one.
  *
- * `entryShows` is the layout the history entry the page is on is known to have made, where it is
- * an entry a new layout was opened on (`readLayoutMadeOnEntry`). Such an entry goes on saying
- * "new" when the layout was first stored from the leave question's entry on top of it, and Back
- * with unsaved work steps onto it before the question is asked: it is the mounted studio's own
- * entry, and taken for another layout's it had the studio made again, without the work.
+ * `entryShows` is the layout the studio of the history entry the page is on shows, where the
+ * entry's address says something else (`readLayoutShownFromEntry`). The page's entry under a
+ * leave question keeps its address when a layout's address is written on the question's entry:
+ * it goes on saying "new" once the layout is first stored, and goes on naming the original once
+ * the layout is kept as a copy. Back with unsaved work steps onto it before the question is
+ * asked: it is the mounted studio's own entry, and taken for another layout's it had the studio
+ * made again, without the work.
  */
 export function layoutStudioInstanceFor(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen, entryShows: LayoutStudioOpen | null = null): LayoutStudioInstance {
   if (mounted && sameOpen(mounted.shows, open)) return mounted.was ? { ...mounted, was: null } : mounted;

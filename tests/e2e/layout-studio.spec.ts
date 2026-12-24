@@ -907,6 +907,171 @@ test.describe('Layout Studio', () => {
     expect((await kenji()).x).toBeCloseTo(start.x, 2);
   });
 
+  // Four fixes of the feature review (2026-12-24) that were live with no browser check of their own.
+
+  test('the box round a selected subject is drawn where the subject is after a jump of the playhead', async ({ page }) => {
+    await openStudio(page);
+    const canvas = page.locator('canvas[data-layout-studio-canvas]');
+    const amara = async () => (await askStudio(page, (studio) => studio.subject('amara')))!;
+    const frames = () => askStudio(page, (studio) => studio.counts().frames);
+    const atRest = () => expect.poll(() => askStudio(page, (studio) => studio.atRest()), { timeout: 15_000 }).toBe(true);
+    /** The view as it was last drawn: a picture of the page, which asks the view for nothing. */
+    const drawn = async () => (await canvas.screenshot()).toString('base64');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'AMARA' }).click();
+    // The pointer off the view from here on: over it, a move lights the gizmo and asks for a frame.
+    await page.mouse.move(4, 4);
+    await atRest();
+    const stood = await amara();
+
+    // To the shot's last moment, where her walk has taken her across the picture. One frame is
+    // drawn for it, the one the box used to be a frame behind in: fitted after a frame was drawn,
+    // it stayed where she had stood until something else asked for another.
+    const before = await frames();
+    await page.keyboard.press('End');
+    await atRest();
+    expect((await frames()) - before).toBe(1);
+    const stands = await amara();
+    const box = (await canvas.boundingBox())!;
+    /** A subject's place in the picture: her feet, and a metre of her height in pixels there. */
+    const placeOf = (subject: typeof stands) => ({ x: subject.page.x - box.x, y: subject.page.y - box.y, metre: Math.abs(subject.page.y - subject.body.y) });
+    const [was, is] = [placeOf(stood), placeOf(stands)];
+    // Where she is now is in the picture, whole, and well away from where she stood.
+    expect(is.x).toBeGreaterThan(is.metre);
+    expect(is.x).toBeLessThan(box.width - is.metre);
+    expect(is.y).toBeGreaterThan(2.1 * is.metre);
+    expect(is.y).toBeLessThan(box.height - 0.4 * is.metre);
+    expect(Math.hypot(is.x - was.x, is.y - was.y)).toBeGreaterThan(3 * is.metre);
+    const selected = await drawn();
+    // Still that one frame: nothing drew the box again between the jump and the picture.
+    expect((await frames()) - before).toBe(1);
+    // The same moment with nothing selected: the box is in the first picture and not in this one.
+    await page.keyboard.press('Alt+a');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+    await atRest();
+    const plain = await drawn();
+
+    const boxLines = await page.evaluate(
+      async ({ selected, plain, at, canvasWidth }) => {
+        const pixels = async (png: string) => {
+          const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+          context.drawImage(bitmap, 0, 0);
+          return { data: context.getImageData(0, 0, bitmap.width, bitmap.height).data, width: bitmap.width, height: bitmap.height };
+        };
+        const [a, b] = [await pixels(selected), await pixels(plain)];
+        const scale = a.width / canvasWidth;
+        // The box's own colour (0xf5a524) and its softened edges.
+        const amber = (data: Uint8ClampedArray, index: number): boolean => {
+          const [r, g, blue] = [data[index]!, data[index + 1]!, data[index + 2]!];
+          return r >= 150 && g >= 100 && g <= 190 && blue <= 90 && r - g >= 30 && r - blue >= 90;
+        };
+        // Round her: from over her head to under her feet, a metre either side.
+        const [top, bottom] = [Math.round((at.y - 2.1 * at.metre) * scale), Math.round((at.y + 0.4 * at.metre) * scale)];
+        const [left, right] = [Math.round((at.x - at.metre) * scale), Math.round((at.x + at.metre) * scale)];
+        let roundHer = 0;
+        for (let row = Math.max(0, top); row <= Math.min(a.height - 1, bottom); row++) {
+          for (let column = Math.max(0, left); column <= Math.min(a.width - 1, right); column++) {
+            const index = (row * a.width + column) * 4;
+            // Amber the selection brought: in the picture with her selected and not in the other.
+            if (amber(a.data, index) && !amber(b.data, index)) roundHer++;
+          }
+        }
+        return roundHer;
+      },
+      { selected, plain, at: is, canvasWidth: box.width },
+    );
+    // Round her, where she is: the box's edges. Left where she stood, there was none of it here.
+    expect(boxLines).toBeGreaterThan(60);
+  });
+
+  test('a press on a mark in the lane puts the mark tool down', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => askStudio(page, (studio) => studio.state() as unknown as { tool: { kind: string } | null; selection: unknown; time: number });
+    const marks = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as { scenes: { blocking: { tracks: { entityId: string; marks: unknown[] }[] }[] }[] };
+        return doc.scenes[0]!.blocking[0]!.tracks.find((track) => track.entityId === 'amara')!.marks.length;
+      });
+    await page.keyboard.press('2');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'AMARA' }).click();
+    const tool = page.getByRole('button', { name: 'Place marks by clicking the ground' });
+    await tool.click();
+    expect((await state()).tool).toEqual({ kind: 'mark' });
+    const before = await marks();
+
+    // A mark on the lane is picked to be worked on. Left up, the tool had a mark for its
+    // selection, which it cannot mark, and its next press on the ground did nothing.
+    const lane = page.getByRole('group', { name: 'Marks of AMARA' });
+    await lane.getByRole('button', { name: 'Mark at 5 s' }).click();
+    expect(await state()).toMatchObject({ tool: null, selection: { kind: 'mark', entityId: 'amara' }, time: 5 });
+    await expect(page.locator('[data-layout-studio-armed]')).toHaveCount(0);
+    // A press on the ground is then a press on the ground: no mark is dropped.
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.8);
+    expect(await marks()).toBe(before);
+
+    // Taken up again from a selected mark, the tool is its subject's.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'AMARA' }).click();
+    await lane.getByRole('button', { name: 'Mark at 5 s' }).click();
+    await tool.click();
+    expect(await state()).toMatchObject({ tool: { kind: 'mark' }, selection: { kind: 'entity', entityId: 'amara' } });
+  });
+
+  test("Enter that accepts an input method's text stays in Name, and the Enter after it names the subject", async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    await outline.getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('');
+    // An input method at work: letters held as a composition until a conversion is accepted.
+    const input = await page.context().newCDPSession(page);
+    await input.send('Input.imeSetComposition', { text: 'けんじ', selectionStart: 3, selectionEnd: 3 });
+    await expect(name).toHaveValue('けんじ');
+    // The Enter that accepts the conversion. It left the field: the name was saved as it stood,
+    // and the next letters went to the studio's keys.
+    await page.keyboard.press('Enter');
+    await expect(name).toBeFocused();
+    await expect(outline.getByRole('button', { name: 'KENJI' })).toBeVisible();
+    expect((await askStudio(page, (studio) => studio.state())).saveState).toBe('local');
+    // Accepted, and typed on: still the field's.
+    await input.send('Input.insertText', { text: '健二' });
+    await page.keyboard.type(' K');
+    await expect(name).toHaveValue('健二 K');
+    await expect(name).toBeFocused();
+    // The Enter after it is the field's own: the subject is named.
+    await page.keyboard.press('Enter');
+    await expect(outline.getByRole('button', { name: '健二 K' })).toBeVisible();
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Named 健二 K');
+  });
+
+  test('Save now sends a save that failed again', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    // The server is down for the first create.
+    let down = 1;
+    await page.route(/\/api\/layouts$/, async (route) => {
+      if (route.request().method() !== 'POST' || down === 0) return route.fallback();
+      down -= 1;
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' }) });
+    });
+    await openStudio(page);
+    const save = page.locator('[data-layout-studio-save]');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('DRIVER');
+    await page.getByLabel('Name', { exact: true }).press('Enter');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+    expect(server.calls).toEqual([]);
+
+    // Ctrl/Cmd+S, with the focus on the view. It sent only what was unsaved, and a save that
+    // failed is not that: the key did nothing until something else was changed.
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(['POST /api/layouts']);
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
+  });
+
   test('draws nothing while nothing changes', async ({ page }) => {
     await openStudio(page);
     const frames = () => askStudio(page, (studio) => studio.counts().frames);
@@ -1118,6 +1283,58 @@ test.describe('Layout Studio', () => {
     await expect(outline.getByRole('button', { name: 'MINE STILL' })).toBeVisible();
     await expect(saved).toHaveText('Saved');
     await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  // The same fault as a new layout first stored under the leave question (layout-studio-library.spec.ts),
+  // by another road: the copy's address is written on the question's entry, and the page's own
+  // entry under it goes on naming the original. Back with unsaved work stepped onto that entry,
+  // and the page opened the original there: the copy's studio went, and its work with it.
+  test('a layout kept as a copy while the leave question is up is asked about at Back, and keeps its work on a no', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    // Saves the server does not answer, when the test says so.
+    let down = false;
+    await page.route(/\/api\/layouts\/[^/?]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH' || !down) return route.fallback();
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' }) });
+    });
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const save = page.locator('[data-layout-studio-save]');
+    const rename = async (from: string, to: string) => {
+      const row = outline.getByRole('button', { name: from });
+      if ((await row.getAttribute('aria-pressed')) !== 'true') await row.click();
+      await page.getByLabel('Name', { exact: true }).fill(to);
+      await page.getByLabel('Name', { exact: true }).press('Enter');
+      await expect(outline.getByRole('button', { name: to })).toBeVisible();
+    };
+    await rename('KENJI', 'ONE');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-1$/);
+
+    // Changed somewhere else: a choice to make, and leaving is asked about from here on.
+    server.conflictNext = true;
+    await rename('ONE', 'MINE');
+    const conflict = page.locator('[data-layout-studio-conflict]');
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await conflict.getByRole('button', { name: 'Keep mine as a copy' }).click();
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+
+    // A later change to the copy that cannot be stored, and Back.
+    down = true;
+    await rename('MINE', 'LATER');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+    const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Leave without saving?' });
+    await page.goBack();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(question).toHaveCount(0);
+    // The copy's studio, on the copy's address, with what was not stored still in it.
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+    await expect(outline.getByRole('button', { name: 'LATER' })).toBeVisible();
+    expect(await askStudio(page, (studio) => studio.state().layoutId)).toBe('e2e-layout-2');
+    await expect(page.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   test('opens a stored layout by the id in the address, and says when there is none', async ({ page }) => {
