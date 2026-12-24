@@ -79,7 +79,7 @@ describe('the notes a message is sent with', () => {
   });
 
   it('are not sent for a word that only begins or ends alike', () => {
-    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Mets la lampe dans le coin']) {
+    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'ライトを追加して', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Mets la lampe dans le coin']) {
       expect(chosenFor(message), message).toEqual([]);
     }
   });

@@ -52,16 +52,16 @@ export const LAYOUT_OP_GROUP_LIMITS = {
 
 /* Spanish, Portuguese, French, German, Italian, Indonesian, Turkish and Hindi in Latin letters; then other scripts. */
 const FIGHTS_ABROAD = [
-  'pelea', 'peleen', 'lucha', 'luta', 'lute', 'briga', 'brigu', 'combat', 'se battre', 'se battent', 'bagarr', 'kampf', 'kämpf', 'prügel', 'lottare', 'lottano', 'kelahi', 'berkelahi', 'kavga', 'dövüş', 'ladai', 'ladao', 'lade', 'ladne', 'ladte',
-  'लड़', 'മല്ല', 'തല്ല', 'അടി', 'சண்டை', 'قاتل', 'تعارك', 'драк', 'дерут', 'подер', 'сража', '戦', '闘', '喧嘩', 'けんか', '打架', '打斗', '战斗', '戰鬥', '싸우', '싸움',
+  'pelea', 'peleen', 'lucha', 'luta', 'lute', 'briga', 'brigu', 'combat', 'se battre', 'se battent', 'bagarr', 'kampf', 'kämpf', 'prügel', 'lottare', 'lottano', 'kelahi', 'berkelahi', 'kavga', 'dövüş', 'ladai', 'ladao', 'ladein', 'ladne', 'ladte',
+  'लड़', 'മല്ല', 'തല്ല', 'അടിക്ക', 'അടിപിടി', 'சண்டை', 'قاتل', 'تعارك', 'драк', 'дерут', 'подер', 'сража', '戦', '闘', '喧嘩', 'けんか', '打架', '打斗', '战斗', '戰鬥', '싸우', '싸움',
 ];
 const DANCES_AND_CHASES_ABROAD = [
-  'baila', 'baile', 'dança', 'dance', 'danse', 'tanz', 'tänz', 'balla', 'menari', 'tarian', 'dans et', 'naach', 'nach', 'persig', 'persegu', 'poursui', 'verfolg', 'insegu', 'kejar', 'mengejar', 'kovala', 'peecha',
-  'नाच', 'नृत्य', 'पीछा', 'നൃത്ത', 'ഡാൻസ്', 'ഓടിക്ക', 'நடன', 'رقص', 'طارد', 'танц', 'погон', 'гон', '踊', 'ダンス', '追い', '跳舞', '追', '춤', '추격',
+  'baila', 'baile', 'dança', 'dance', 'danse', 'tanz', 'tänz', 'balla', 'menari', 'tarian', 'dans et', 'naach', 'nacho', 'persig', 'persegu', 'poursui', 'verfolg', 'insegu', 'kejar', 'mengejar', 'kovala', 'peecha',
+  'नाच', 'नृत्य', 'पीछा', 'നൃത്ത', 'ഡാൻസ്', 'ഓടിക്ക', 'நடன', 'رقص', 'طارد', 'танц', 'погон', 'гоня', 'гонк', '踊', 'ダンス', '追い', '追跡', '追逐', '追赶', '追趕', '跳舞', '춤', '추격',
 ];
 const BLOWS_ABROAD = [
   'golpe', 'puñet', 'patada', 'soco', 'chute', 'chuta', 'frapp', 'coup de', 'schlag', 'schläg', 'tritt', 'pugn', 'calci', 'pukul', 'tinju', 'tendang', 'yumruk', 'tekme', 'maaro', 'maarta', 'maarti', 'ghoonsa',
-  'मार', 'घूंसा', 'घूँसा', 'ഇടി', 'ചവിട്ട', 'ضرب', 'يضرب', 'لكمة', 'ركل', 'удар', 'бьет', 'бьёт', 'пина', '殴', '蹴', 'パンチ', 'キック', 'フック', '倒し', '拳', '踢', '때리', '때려', '주먹',
+  'मार', 'घूंसा', 'घूँसा', 'ഇടിക്ക', 'ചവിട്ട', 'ضرب', 'يضرب', 'لكمة', 'ركل', 'удар', 'бьет', 'бьёт', 'пина', '殴', '蹴', 'パンチ', 'キック', 'フック', '倒し', '拳', '踢', '때리', '때려', '주먹',
 ];
 
 export const LAYOUT_OP_GROUPS = {
