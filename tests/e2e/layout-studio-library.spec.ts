@@ -350,7 +350,9 @@ test.describe("Layout Studio's list of layouts", () => {
     // A sign only the page's script gives, before the press: the link is in the server's HTML.
     await expect(page.getByRole('heading', { name: 'No layouts yet' })).toBeVisible(COLD_PAGE);
     await page.getByRole('group', { name: 'New layout' }).getByRole('link', { name: 'Blank layout' }).click();
-    await expect(page).toHaveURL(/\/create-layout\?new=blank$/);
+    // The studio's code may be compiled for the first time by this press: the address changes
+    // only once that is done, which a runner's first visit has taken longer than the usual wait.
+    await expect(page).toHaveURL(/\/create-layout\?new=blank$/, COLD_PAGE);
     await expect(studioReady(page)).toBeVisible(COLD_PAGE);
 
     // The first change, and its create held on the server: the page says Saving, and is reloaded.
