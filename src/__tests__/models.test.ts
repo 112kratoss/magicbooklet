@@ -437,21 +437,22 @@ describe('Model Pricing', () => {
             expect(isValidVideoDuration('ltx-2.5-pro', 12)).toBe(false);
         });
 
-        it('prices Kling 4.5 Preview per second of output at the rates pinned on 2026-12-16', () => {
-            // docs/model-api-references/kling-4-5-preview.md: 8.8 credits/s at 480p, 35.4 at 1080p,
-            // text and frames alike; 3–45 s in whole seconds.
-            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 5 })).toBe(44);
-            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 5 })).toBe(177);
-            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 3 })).toBe(27);
-            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 45 })).toBe(1593);
-            // 25 × 8.8 is 220.00000000000003 in floating point: the exact product, rounded up, is
-            // what every length costs (review of #1104, finding 1). Tenths of a credit stay whole.
+        it("prices Kling 4.5 Preview per second of output at Kie's rates of 2026-12-24", () => {
+            // docs/model-api-references/kling-4-5-preview.md: 11.8 credits/s at 480p, 44.2 at 1080p,
+            // text and frames alike; 3–45 s in whole seconds. (8.8 / 35.4 while Kie's offer ran.)
+            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 5 })).toBe(59);
+            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 5 })).toBe(221);
+            expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: 3 })).toBe(36);
+            expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: 45 })).toBe(1989);
+            // Every length costs the exact product rounded up, never a credit more where floating
+            // point lands a hair over a whole number (review of #1104, finding 1). Tenths of a
+            // credit stay whole.
             for (let seconds = 3; seconds <= 45; seconds += 1) {
-                expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: seconds })).toBe(Math.ceil((88 * seconds) / 10));
-                expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((354 * seconds) / 10));
+                expect(getVideoCost('kling-4.5-preview', { resolution: '480p', durationSeconds: seconds })).toBe(Math.ceil((118 * seconds) / 10));
+                expect(getVideoCost('kling-4.5-preview', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((442 * seconds) / 10));
             }
             // The lowest resolution and the 5-second default when the run names neither.
-            expect(getVideoCost('kling-4.5-preview', {})).toBe(44);
+            expect(getVideoCost('kling-4.5-preview', {})).toBe(59);
             expect(getVideoDurationRange('kling-4.5-preview')).toEqual({ min: 3, max: 45, default: 5 });
             expect(isValidVideoDuration('kling-4.5-preview', 45)).toBe(true);
             expect(isValidVideoDuration('kling-4.5-preview', 46)).toBe(false);
