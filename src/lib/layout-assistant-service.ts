@@ -153,7 +153,7 @@ function problemsOf(doc: LayoutDoc, shotId: string): LayoutAssistantProblem[] {
   try {
     const shot = doc.scenes.some((scene) => scene.shots.some((candidate) => candidate.id === shotId)) ? shotId : doc.scenes[0]!.shots[0]!.id;
     return reportShots(doc, [shot])
-      .flatMap((report) => report.problems.map((problem) => ({ shotId: report.shot_id, severity: problem.severity, message: problem.message })))
+      .flatMap((report) => [...report.problems, ...report.warnings].map((problem) => ({ shotId: report.shot_id, severity: problem.severity, message: problem.message })))
       .slice(0, LAYOUT_ASSISTANT_LIMITS.problems);
   } catch (error) {
     // The change is saved: a report that cannot be made must not turn its answer into a failure.

@@ -57,6 +57,7 @@ import {
 import {
   LAYOUT_KIT_IDS,
   LAYOUT_LIMITS as LIMITS,
+  layoutMovesByGait,
   type LayoutBlockingTake as BlockingTake,
   type LayoutDoc,
   type LayoutScene as Scene,
@@ -438,14 +439,25 @@ function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: Actor
   take.tracks.push(made);
 }
 
-function toActorMark(input: LayoutActorMarkInput): ActorMark {
+/**
+ * The gait a mark is stored with. A person or an animal has to be given one. For anything else the
+ * field means nothing, and a stored mark always has it, so one left out is the engine's own word
+ * for a thing under way ("a car walk just means drive", gaits.ts).
+ */
+function storedGait(input: LayoutActorMarkInput, entity: Entity, path: string): GaitId {
+  if (input.gait !== undefined) return input.gait;
+  if (!layoutMovesByGait(entity.assetId)) return 'walk';
+  throw new ApplyError(`"${entity.id}" is a person or an animal, and each of its marks needs a gait: how it gets there`, `${path}.gait`);
+}
+
+function toActorMark(input: LayoutActorMarkInput, entity: Entity, path: string): ActorMark {
   const mark = unnamed({
     time: input.time,
     hold: input.holdS ?? 0,
     easeIn: input.easeIn ?? 0.25,
     easeOut: input.easeOut ?? 0.25,
     position: { x: input.x, y: input.y ?? 0, z: input.z },
-    gait: input.gait,
+    gait: storedGait(input, entity, path),
   });
   if (input.faceHeadingDeg !== undefined) mark.arriveHeading = toRad(input.faceHeadingDeg);
   if (input.via && input.via.length > 0) mark.via = input.via.map((p) => ({ x: p.x, y: p.y ?? 0, z: p.z }));
@@ -868,7 +880,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const existing = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
       // A mark at a time that already has one takes its place, and its id.
       const replaced = existing.find((mark) => Math.abs(mark.time - op.mark.time) <= SAME_TIME);
-      const mark = toActorMark(op.mark);
+      const mark = toActorMark(op.mark, entity, 'mark');
       setTrack(scene, take, entity, [
         ...existing.filter((other) => other !== replaced),
         replaced ? { ...mark, id: replaced.id } : mark,
@@ -946,7 +958,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const times = op.marks.map((mark) => mark.time);
       checkMarkTimes(times, shot, 'marks');
       if (new Set(times).size !== times.length) throw new ApplyError('two marks share a time', 'marks');
-      setTrack(scene, take, entity, op.marks.map(toActorMark));
+      setTrack(scene, take, entity, op.marks.map((mark, index) => toActorMark(mark, entity, `marks.${index}`)));
       return;
     }
     case 'shift_marks': {
@@ -1522,7 +1534,7 @@ export function describeLayoutOp(op: LayoutOp): string {
     case 'attach_entity':
       return op.parentId ? `${op.entityId} rides ${op.parentId}` : `${op.entityId} rides nothing`;
     case 'add_mark':
-      return `Marked ${op.entityId} at ${op.mark.time}s (${op.mark.gait})`;
+      return `Marked ${op.entityId} at ${op.mark.time}s${op.mark.gait ? ` (${op.mark.gait})` : ''}`;
     case 'update_mark':
       return op.time !== undefined ? `Moved ${op.entityId}'s mark to ${op.time}s` : `Changed a mark of ${op.entityId}`;
     case 'remove_mark':

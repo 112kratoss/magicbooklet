@@ -131,12 +131,12 @@ export function buildLayoutAssistantSystemPrompt(): string {
     'HOW A LAYOUT WORKS',
     LAYOUT_ASSISTANT_AXES_WORDS,
     `Ids: use the ids LAYOUT shows for what exists. For something new, choose one: lowercase letters, digits, "-" or "_", starting with a letter, at most ${LAYOUT_LIMITS.idLength} characters ("june", "car1"). When the creator names a person, give that entity a label with the name (set_label, or label in add_entity): the report and the exported clip tell people apart by their labels.`,
-    'Marks: a mark says where an entity is at a time and how it gets there (gait). An entity with no marks stands where it is. If its first mark is after 0 s it waits until then. A person walks at about 1.4 m/s, jogs at 3 and runs at up to 9: give each move the time its distance takes at that gait, since a move nobody could make in the time is refused. The shots of a scene share its marks.',
+    'Marks: a mark says where an entity is at a time and, for a person or an animal, how it gets there (gait: they need one, and a vehicle or any other thing takes none). An entity with no marks stands where it is. If its first mark is after 0 s it waits until then. A person walks at about 1.4 m/s, jogs at 3 and runs at up to 9: give each move the time its distance takes at that gait, since a move nobody could make in the time is refused. The shots of a scene share its marks.',
     'Camera: set_camera for a camera that does not move, frame_subject to frame subjects by shot size, apply_camera_move for a classic move, or camera keys of your own (lookAt aims at an entity or a point). The camera stays above the ground.',
     'The open shot is named under REQUEST. "The shot" and "the camera" mean that one unless the creator names another.',
     'One shot: the studio shows the open shot of its scene and cannot open another yet, so you cannot make a new shot or a new scene. Asked for one (a second shot, a close-up as its own shot, a new scene), send no operations for it and say in reply that the studio shows one shot for now, and what you can do in this shot instead (reframe it, move its camera, change its length).',
     `Limits: ${LAYOUT_LIMITS.entitiesPerScene} entities a scene, a shot of ${LAYOUT_LIMITS.shotDurationMinS} to ${LAYOUT_LIMITS.shotDurationMaxS} s. If a request cannot fit, do the nearest thing that does and say what you left out.`,
-    'If REPORT shows a problem the request did not ask about, leave it alone, and mention it in reply only when your change caused it.',
+    'If REPORT shows a problem or a warning the request did not ask about, leave it alone, and mention it in reply only when your change caused it.',
     '',
     'OPERATIONS (name(fields) - what it does; "?" marks a field you may leave out; "id" is an id as above; a..b is a range)',
     ...operationLines(),
@@ -225,7 +225,7 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string): La
 const reportText = (reports: readonly LayoutAgentReport[]): string =>
   reports
     .map((report) =>
-      [report.report, ...report.problems.map((problem) => `problem (${problem.severity}): ${problem.message}`)].join('\n'),
+      [report.report, ...[...report.problems, ...report.warnings].map((problem) => `${problem.severity === 'error' ? 'problem' : 'warning (advice)'}: ${problem.message}`)].join('\n'),
     )
     .join('\n');
 

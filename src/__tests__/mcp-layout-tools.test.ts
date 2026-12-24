@@ -226,6 +226,94 @@ describe('list_layouts and get_layout', () => {
   });
 });
 
+describe('the first real shot: a street, two rows of cars and eight signs', () => {
+  // 2026-12-23: cars 21 to 62 m ahead on a street 30 m long, and a report that read "PROBLEMS:
+  // none" and stopped at six of fourteen subjects, with no way to ask for the rest.
+  const at = (entityId: string, assetId: string, x: number, z: number, label: string, y?: number) => ({
+    op: 'add_entity', sceneId: 'sc1', entityId, assetId, x, z, label, ...(y === undefined ? {} : { y }),
+  });
+  const signs = Array.from({ length: 8 }, (_, i) => at(`sign${i + 1}`, 'prim.cube', i * 1.2, i % 2 ? -10 : -13, `SIGN ${i + 1}`, 3));
+  const street = (placed = signs) => staged(
+    { op: 'set_environment', sceneId: 'sc1', kit: 'env.cityStreet', lighting: 'night' },
+    at('hero', 'vehicle.sedan', 1.9, 0, 'HERO'),
+    at('taxi', 'vehicle.sedan', 1.9, -21, 'TAXI'),
+    at('car1', 'vehicle.sedan', -1.9, -24, 'CAR 1'),
+    at('car2', 'vehicle.sedan', -2.6, -41, 'CAR 2'),
+    at('car3', 'vehicle.sedan', -1.9, -62, 'CAR 3'),
+    { op: 'add_mark', shotId: 'sh1', entityId: 'car1', mark: { time: 8, x: -1.9, z: 6 } },
+    at('hydrant', 'prop.fireHydrant', 6.5, -6, 'HYDRANT', 0.2),
+    ...placed,
+    { op: 'set_camera', shotId: 'sh1', mark: { x: -0.9, y: 0.74, z: 7.1, lookAt: { x: 1.15, y: 1.08, z: 0 }, focalLengthMm: 35 } },
+  );
+
+  it('gives the floor and the road of a set before anything is placed, in words and as data', async () => {
+    const found = await harness().call('list_layout_assets', { kind: 'sets', search: 'street' });
+    expect(found.text).toContain('env.cityStreet: City street (sets), floor x -15 to 15 and z -15 to 15 m, road along z, 8 m wide, centred on x 0');
+    expect(found.data.items.find((item: { id: string }) => item.id === 'env.cityStreet').road).toEqual({ runs_along: 'z', centre_x: 0, width_m: 8 });
+  });
+
+  it('says which cars stand off the floor, as advice', async () => {
+    const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
+    expect(read.data.reports[0].problems).toEqual([]);
+    expect(read.data.reports[0].warnings).toEqual([
+      { kind: 'off_floor', severity: 'warning', message: expect.stringMatching(/^off the floor of City street, .*: TAXI from 0s, .*CAR 1 from 0s, .*CAR 2 from 0s, .*CAR 3 from 0s/u) },
+    ]);
+    expect(read.text).toMatch(/PROBLEMS: none\nWARNINGS \(advice\): off the floor of City street/u);
+  });
+
+  it('names the subjects it leaves out and how to ask, and then gives the place in frame of each', async () => {
+    const { call } = harness({ doc: street() });
+    const read = await call('get_layout', { layout_id: LAYOUT });
+    const { report, not_shown: left } = read.data.reports[0] as { report: string; not_shown: string[] };
+    expect(left.length).toBeGreaterThan(0);
+    const line = report.split('\n').find((words) => words.startsWith('(+'))!;
+    expect(line).toBe(`(+${left.length} more labelled subjects: ${left.join(', ')}. get_layout with shot_id sh1 and report_on (up to 20 ids) gives theirs)`);
+
+    const asked = await call('get_layout', { layout_id: LAYOUT, shot_id: 'sh1', report_on: left });
+    const again = asked.data.reports[0] as { report: string; not_shown?: string[] };
+    expect(again).not.toHaveProperty('not_shown');
+    expect(again.report).not.toContain('more labelled');
+    for (const id of left) expect(again.report).toMatch(new RegExp(`\\[${id} [a-zA-Z.]+\\] in-frame \\d+%: t0 `, 'u'));
+    for (const id of ['hero', 'taxi']) expect(again.report).not.toContain(`[${id} `);
+    // What is wrong with the shot does not depend on whom was asked about.
+    expect(asked.data.reports[0].warnings).toEqual(read.data.reports[0].warnings);
+  });
+
+  it('keeps the advice whole in the text of a crowded shot with many problems: it gives fewer of those', async () => {
+    // The same street with its signs in a heap behind the camera, under long labels.
+    const heap = Array.from({ length: 8 }, (_, i) => at(`sign${i + 1}`, 'prim.cube', i === 7 ? 6 : i * 0.6, 12, `NEON SIGN NUMBER ${i + 1} OVER THE NOODLE BAR`));
+    const read = await harness({ doc: street(heap) }).call('get_layout', { layout_id: LAYOUT });
+    const { report, problems, warnings } = read.data.reports[0] as { report: string; problems: { message: string }[]; warnings: { message: string }[] };
+    expect(problems).toHaveLength(12);
+    expect(report.length).toBeLessThanOrEqual(shotReport.LAYOUT_REPORT_RENDER_LIMIT);
+    const lines = report.split('\n');
+    expect(lines.at(-1)).toBe(`WARNINGS (advice): ${warnings[0]!.message}`);
+    expect(warnings[0]!.message).toMatch(/^off the floor of City street, .*CAR 3 from 0s, as far as \(-1\.9, -62\)$/u);
+    // The first few problems, whole, and where the rest are.
+    const [, given, more] = /^PROBLEMS: (.*); and (\d+) more \(the problems list has the first 12\)$/u.exec(lines.at(-2)!)!;
+    const said = given!.split('; ');
+    expect(said).toEqual(problems.slice(0, said.length).map((problem) => problem.message));
+    expect(said.length).toBeGreaterThan(1);
+    expect(said.length + Number(more)).toBeGreaterThan(12);
+  });
+
+  it('gives twenty at once inside a bound, one with no label too, and refuses an id that is not in the shot', async () => {
+    const crowd = staged(...Array.from({ length: 40 }, (_, i) => at(`someone-with-a-long-id-${String(i).padStart(2, '0')}`, 'furniture.hospitalBed', i, i % 7, 'L'.repeat(38) + String(i).padStart(2, '0'))), { op: 'set_label', entityId: 'someone-with-a-long-id-00', label: null });
+    const { call } = harness({ doc: crowd });
+    const ids = Array.from({ length: 20 }, (_, i) => `someone-with-a-long-id-${String(i).padStart(2, '0')}`);
+    const asked = await call('get_layout', { layout_id: LAYOUT, report_on: ids });
+    const { report } = asked.data.reports[0] as { report: string };
+    for (const id of ids) expect(report).toContain(`[${id} `);
+    expect(report.length).toBeLessThanOrEqual(shotReport.LAYOUT_REPORT_ASKED_LIMIT);
+
+    const bad = await call('get_layout', { layout_id: LAYOUT, report_on: ['someone-with-a-long-id-01', 'nobody'] });
+    expect(bad).toMatchObject({ failed: true, data: { error: { code: 'INVALID_REQUEST' } } });
+    expect(bad.text).toMatch(/no report_on "nobody"/u);
+    const kit = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT, report_on: ['sc1-kit'] });
+    expect(kit.text).toMatch(/no report_on "sc1-kit"/u);
+  });
+});
+
 describe('create_layout', () => {
   it('makes one with its first operations, as the agent’s, under the key it was given', async () => {
     const { call, service, enforce, records } = harness();

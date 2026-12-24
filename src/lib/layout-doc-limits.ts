@@ -12,7 +12,7 @@
  */
 
 import { ACTION_PRESETS } from '@/vendor/blockout/engine/action-presets';
-import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
+import { ASSET_CATALOG, assetSpec } from '@/vendor/blockout/engine/assets';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
@@ -219,3 +219,9 @@ export function isLayoutPlainText(value: unknown, maxLength: number): value is s
 }
 
 export const LAYOUT_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+/** Whether a gait means anything for this: people and animals have one, everything else just moves. */
+export function layoutMovesByGait(assetId: string): boolean {
+  const { category } = assetSpec(assetId);
+  return category === 'people' || category === 'animals';
+}

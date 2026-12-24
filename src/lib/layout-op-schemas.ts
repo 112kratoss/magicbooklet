@@ -88,12 +88,20 @@ const cameraMarkId = z.string().regex(LAYOUT_CAMERA_MARK_ID_PATTERN, 'a camera m
 const point = z.strictObject({ x: coord, y: entityY.optional(), z: coord });
 const via = z.array(point).max(LIMITS.viaPointsPerMark);
 
+/**
+ * How a person or an animal gets to a mark. Optional here, because a schema of the mark alone does
+ * not know whose it is: `layout-ops.ts` refuses a person's or an animal's mark without one.
+ */
+const markGait = gait
+  .optional()
+  .describe('How a person or an animal gets there: required for them. Leave it out for a vehicle or any other thing, which simply moves.');
+
 const actorMark = z.strictObject({
   time,
   x: coord,
   z: coord,
   y: entityY.optional(),
-  gait,
+  gait: markGait,
   holdS: hold.optional(),
   faceHeadingDeg: heading.optional(),
   easeIn: ease.optional(),
@@ -224,7 +232,7 @@ export const LAYOUT_OPS = {
       x: coord.optional(),
       z: coord.optional(),
       y: entityY.optional(),
-      gait: gait.optional(),
+      gait: gait.optional().describe('For a person or an animal. Leave it out for a vehicle or any other thing.'),
       holdS: hold.optional(),
       /** null lets the entity keep the heading it arrived with. */
       faceHeadingDeg: z.union([heading, z.null()]).optional(),
@@ -397,7 +405,7 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   remove_entity: 'delete an entity, its marks and any camera aim on it; a camera that rode it stays where it was, on sticks',
   attach_entity: 'make an entity ride another (driver in a car); null detaches',
   add_mark:
-    'add one blocking mark (be at x,z at time, arriving with gait); replaces a mark at the same time. Shots of a scene share their marks, so the time must be inside every shot of the scene',
+    'add one blocking mark (be at x,z at time; a person or an animal arrives with gait); replaces a mark at the same time. Shots of a scene share their marks, so the time must be inside every shot of the scene',
   update_mark: 'change one mark by its id: its time, place, gait, hold, facing, easing or path; the id stays',
   remove_mark:
     "delete one mark by its id; the mark at 0 s is the entity's start, and removing it puts the start back where the entity stands",

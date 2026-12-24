@@ -14,7 +14,7 @@
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
-import { buildLayoutShotReport, renderLayoutReport, type LayoutProblem } from './layout-shot-report';
+import { LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem } from './layout-shot-report';
 
 /**
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
@@ -36,7 +36,6 @@ export const LAYOUT_REPORTS_PER_ANSWER = 4;
  * about an eighth of a second a report; one at every cap, several times that.
  */
 export const LAYOUT_REPORT_TIME_MS = 250;
-const PROBLEMS_PER_REPORT = 12;
 
 const DEGREES = 180 / Math.PI;
 const metres = (value: number): number => Math.round(value * 1000) / 1000 || 0;
@@ -267,9 +266,27 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string
 
 export interface LayoutAgentReport {
   shot_id: string;
-  /** What the camera sees, in plain text (`renderLayoutReport`). Holds names and labels. */
+  /** What the camera sees, in plain text (`renderLayoutShot`). Holds names and labels. */
   report: string;
-  problems: Pick<LayoutProblem, 'kind' | 'severity' | 'message'>[];
+  /** What the text calls PROBLEMS: what is wrong, and to be fixed. */
+  problems: LayoutAgentProblem[];
+  /** What the text calls WARNINGS: advice. */
+  warnings: LayoutAgentProblem[];
+  /** The ids of the labelled subjects the text had no room for, when there are any. */
+  not_shown?: string[];
+}
+
+export type LayoutAgentProblem = Pick<LayoutProblem, 'kind' | 'severity' | 'message'>;
+
+const saidOf = (found: readonly LayoutProblem[]): LayoutAgentProblem[] =>
+  found.slice(0, LAYOUT_PROBLEMS_PER_REPORT).map(({ kind, severity, message }) => ({ kind, severity, message }));
+
+export interface ReportShotsOptions {
+  now?: () => number;
+  /** Report on these subjects, labelled or not, and on no other. */
+  reportOn?: readonly string[];
+  /** How the reader asks for the subjects a shot's text leaves out (`renderLayoutShot`). */
+  askWords?: (shotId: string) => string;
 }
 
 /**
@@ -277,16 +294,24 @@ export interface LayoutAgentReport {
  * four, and fewer where they are slow to make (LAYOUT_REPORT_TIME_MS). Always the first ones asked
  * for, in order, so whoever asked can say which were left out.
  */
-export function reportShots(doc: LayoutDoc, shotIds: readonly string[], now: () => number = () => performance.now()): LayoutAgentReport[] {
+export function reportShots(
+  doc: LayoutDoc,
+  shotIds: readonly string[],
+  { now = () => performance.now(), reportOn, askWords }: ReportShotsOptions = {},
+): LayoutAgentReport[] {
   const began = now();
   const reports: LayoutAgentReport[] = [];
   for (const shotId of shotIds.slice(0, LAYOUT_REPORTS_PER_ANSWER)) {
     if (reports.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
-    const report = buildLayoutShotReport(doc, shotId);
+    const report = buildLayoutShotReport(doc, shotId, { includeUnlabelled: reportOn !== undefined });
+    const { text, notShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId) });
+    const { problems, warnings } = layoutProblemsAndWarnings(report);
     reports.push({
       shot_id: shotId,
-      report: renderLayoutReport(report),
-      problems: report.problems.slice(0, PROBLEMS_PER_REPORT).map(({ kind, severity, message }) => ({ kind, severity, message })),
+      report: text,
+      problems: saidOf(problems),
+      warnings: saidOf(warnings),
+      ...(notShown.length ? { not_shown: notShown } : {}),
     });
   }
   return reports;

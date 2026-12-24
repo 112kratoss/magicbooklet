@@ -12,13 +12,15 @@ import {
   describeLayoutOperations,
   layoutCatalogueOverview,
   searchLayoutCatalogue,
+  type LayoutCatalogueItem,
 } from '@/lib/layout-agent-catalogue';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import { LAYOUT_CREATOR_WORDS, layoutIds, reportShots, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
-import { LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
+import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { LAYOUT_OP_NAMES, type LayoutOp, type LayoutOpName } from '@/lib/layout-op-schemas';
 import type { LayoutServiceResult } from '@/lib/layout-project-service';
+import { LAYOUT_SET_FLOORS, layoutFloorWords } from '@/lib/layout-set-floors';
 import {
   LAYOUT_EXPORT_REQUEST_LIMITS,
   LAYOUT_STORAGE_LIMITS,
@@ -180,13 +182,19 @@ function operationsRefusal(errors: Extract<LayoutOpsResult, { kind: 'operations'
   );
 }
 
+/** Subjects one report may be asked to be of; a report on that many still fits its limit. */
+const REPORT_ON_MAX = 20;
+
+/** The end of the line that names the subjects a report left out. */
+const askForSubjects = (shotId: string): string => `get_layout with shot_id ${shotId} and report_on (up to ${REPORT_ON_MAX} ids) gives theirs`;
+
 /**
  * The reports of these shots, or none. A layout that was saved is saved whatever happens to its
  * report, so a report that fails is logged and left out, and never fails the call that wrote.
  */
-function reportsOf(doc: LayoutDoc, shotIds: readonly string[]): LayoutAgentReport[] | null {
+function reportsOf(doc: LayoutDoc, shotIds: readonly string[], reportOn?: readonly string[]): LayoutAgentReport[] | null {
   try {
-    return reportShots(doc, shotIds);
+    return reportShots(doc, shotIds, { reportOn, askWords: askForSubjects });
   } catch (error) {
     logBackendError('mcp_layout_report_failed', { error });
     return null;
@@ -243,13 +251,23 @@ function versionConflict(
 
 // ---------------------------------------------------------------------------------------------
 
+/** An item in words, for a client that reads no structured answer: of a set, its floor and road too. */
+function itemWords({ kind, id, name, does }: LayoutCatalogueItem): string {
+  const line = `${id}: ${typeof does === 'string' ? does : name} (${kind})`;
+  if (kind !== 'sets') return line;
+  const floor = LAYOUT_SET_FLOORS[id];
+  if (!floor) return `${line}, no floor`;
+  const { road } = floor;
+  return `${line}, floor ${layoutFloorWords(floor)} m${road ? `, road along ${road.along}, ${road.width} m wide, centred on ${road.along === 'z' ? 'x' : 'z'} ${road.centre}` : ''}`;
+}
+
 const listLayoutAssetsTool = defineTool({
   name: 'list_layout_assets',
   title: 'Look up what a layout can hold',
   description: [
     'Look up what a 3D layout can hold and how to say it, for create_layout and edit_layout: people, animals, vehicles, furniture, props and shapes to place, sets, motions people perform, actions things follow, camera moves, and the operations themselves.',
     'Call it with nothing for an overview: how much there is of each kind, and whole the short lists (gaits, rigs, lenses\' sensors, framings, routines, limits).',
-    'Then search by words, in one kind or in all. With operations it gives those operations\' fields: ask before you first use one, since a field it does not have is refused.',
+    'Then search by words, in one kind or in all. A set gives its floor and road in metres. With operations it gives those operations\' fields: ask before you first use one, since a field it does not have is refused.',
     'Reads only, and spends no credits.',
   ].join(' '),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -290,7 +308,7 @@ const listLayoutAssetsTool = defineTool({
     return toolSuccess(
       [
         `${found.total} match${found.total === 1 ? 'es' : ''}${nextCursor ? `, ${found.items.length} here; next_cursor ${nextCursor} for more` : ''}.`,
-        ...found.items.map(({ kind: itemKind, id, name, does }) => `${id}: ${typeof does === 'string' ? does : name} (${itemKind})`),
+        ...found.items.map(itemWords),
       ].join('\n'),
       { items: found.items, total: found.total, next_cursor: nextCursor },
     );
@@ -430,7 +448,7 @@ const getLayoutTool = defineTool({
   name: 'get_layout',
   title: 'Read a layout',
   description: [
-    'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, and any problem such as someone moving impossibly fast).',
+    'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, the PROBLEMS to fix and the WARNINGS, which are advice).',
     'Call it before you change a layout you did not just make or edit, and again after LAYOUT_VERSION_CONFLICT.',
     'A layout with few marks is given with all of them. For a larger one name the entities or shots in marks_of; scene_id gives one scene alone.',
     `The report is text: this server draws nothing, so the person opens studio_url to look. ${WORDS_ARE_CONTENT}`,
@@ -443,8 +461,10 @@ const getLayoutTool = defineTool({
     shot_id: z.string().max(LAYOUT_LIMITS.idLength).optional().describe('The shot to report on (default: the first).'),
     marks_of: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(20).optional()
       .describe('Entity ids, for their marks, and shot ids, for their camera keys.'),
+    report_on: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(REPORT_ON_MAX).optional()
+      .describe('Subject ids to report on alone, labelled or not, such as not_shown.'),
   }),
-  async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf }, context) {
+  async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf, report_on: reportOn }, context) {
     const limited = await refuseOverLimit(context, AGENT_LAYOUT_READ_RATE_LIMIT);
     if (limited) return limited;
     const read = await context.services.readLayoutProject({ supabase: context.createUserSupabase(), userId: context.userId, projectId: layoutId });
@@ -457,12 +477,16 @@ const getLayoutTool = defineTool({
       ...(shotId && !ids.shots.has(shotId) ? [`shot_id ${JSON.stringify(shotId)}`] : []),
       ...(marksOf ?? []).filter((id) => !ids.entities.has(id) && !ids.shots.has(id)).map((id) => `marks_of ${JSON.stringify(id)}`),
     ];
-    if (unknown.length > 0) {
-      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `This layout has no ${unknown.join(', ')}. Call get_layout with the layout_id alone for its ids.`, { layout_id: layoutId, doc_version: layout.docVersion });
-    }
-    const view = viewLayout(doc, { sceneId, marksOf });
+    const refuseIds = (words: string) =>
+      toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${words}. Call get_layout with the layout_id alone for its ids.`, { layout_id: layoutId, doc_version: layout.docVersion });
+    if (unknown.length > 0) return refuseIds(`This layout has no ${unknown.join(', ')}`);
     const reported = shotId ?? (sceneId ? doc.scenes.find((scene) => scene.id === sceneId)! : doc.scenes[0]!).shots[0]!.id;
-    const reports = reportsOf(doc, [reported]);
+    const filmed = doc.scenes.find((scene) => scene.shots.some((shot) => shot.id === reported))!;
+    const subjects = new Set(filmed.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId)).map((entity) => entity.id));
+    const notFilmed = (reportOn ?? []).filter((id) => !subjects.has(id)).map((id) => `report_on ${JSON.stringify(id)}`);
+    if (notFilmed.length > 0) return refuseIds(`The scene of shot ${reported} has no ${notFilmed.join(', ')}`);
+    const view = viewLayout(doc, { sceneId, marksOf });
+    const reports = reportsOf(doc, [reported], reportOn);
     const notes = [
       view.marksOnRequest ? 'It has many marks: name entities or shots in marks_of for theirs.' : '',
       view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.` : '',
@@ -489,7 +513,7 @@ const editLayoutTool = defineTool({
   description: [
     'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks to be at and motions to perform, dress the set, make shots and move the camera. It spends no credits.',
     'Send the doc_version your last answer gave. If the layout has moved on since, nothing is written and the answer is LAYOUT_VERSION_CONFLICT: get_layout, then work your change out again.',
-    'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done. A refusal names the operation and why.',
+    'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done; a warning is advice. A refusal names the operation and why.',
     'If an answer is lost, send the same call again: an edit is never applied twice. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page takes your change within seconds while it is in front, as one step they can undo, and asks them to choose if they have unsaved work: tell them. Ask before you clear or replace what they staged themselves.',
     LAYOUT_AXES_WORDS,
   ].join(' '),

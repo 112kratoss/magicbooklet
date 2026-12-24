@@ -28,6 +28,7 @@ import {
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
+import { LAYOUT_SET_FLOORS } from './layout-set-floors';
 import { libraryGroupOf } from './layout-studio-library';
 
 /** The kinds of thing to look up, in the order an agent staging a scene wants them. */
@@ -52,6 +53,17 @@ type Entry = { item: LayoutCatalogueItem; words: string };
 
 let entries: Entry[] | null = null;
 
+/** A set's floor, and a street's road, in metres on the layout's axes; `floor_m` null is a set with no floor. */
+function setMeasures(assetId: string) {
+  const floor = LAYOUT_SET_FLOORS[assetId];
+  if (!floor) return { floor_m: null };
+  const { x, z, road } = floor;
+  return {
+    floor_m: { x, z },
+    ...(road ? { road: { runs_along: road.along, [road.along === 'z' ? 'centre_x' : 'centre_z']: road.centre, width_m: road.width } } : {}),
+  };
+}
+
 /** Every item with the text a search reads, in the kinds' order; built on the first question. */
 function catalogue(): Entry[] {
   if (entries) return entries;
@@ -61,7 +73,7 @@ function catalogue(): Entry[] {
   };
   for (const asset of ASSET_CATALOG) {
     const kind = libraryGroupOf(asset);
-    if (kind === 'sets') add({ kind, id: asset.id, name: asset.name }, 'set environment');
+    if (kind === 'sets') add({ kind, id: asset.id, name: asset.name, ...setMeasures(asset.id) }, 'set environment');
     else if (kind) add({ kind, id: asset.id, name: asset.name, height_m: asset.height }, asset.promptNoun);
   }
   for (const preset of MOTION_PRESETS) {
@@ -158,7 +170,7 @@ const REPLACES_NOTE = 'It replaces the whole list. What you do not send goes bac
 const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   create_scene: ['You choose sceneId and shotId: lowercase letters, digits, "-" or "_", starting with a letter.'],
   create_shot: ['You choose shotId. Without durationS a shot is 8 s; it must be at least as long as the scene\'s last mark.'],
-  set_environment: ['kit is an id of kind sets, or "none".'],
+  set_environment: ['kit is an id of kind sets, or "none". The set stands at x 0, z 0.'],
   add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.'],
   add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
