@@ -243,10 +243,11 @@ export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<str
 /**
  * The shots a batch changed, the ones it names first and then the other shots of the scenes it
  * changed (shots of a scene film the same people), as the document has them after it. A subject
- * that was removed is in no scene any more, so every scene's shots count for it. For a batch that
- * names none, the first shot.
+ * that was removed is in no scene any more: its scene is the one `before`, the document the batch
+ * was applied to, has it in. Without that document, or for a removal it does not explain, every
+ * scene's shots count. For a batch that names none, the first shot.
  */
-export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string[] {
+export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
   const named = new Set<string>();
   for (const op of ops) {
     for (const [key, value] of Object.entries(op)) {
@@ -256,9 +257,18 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string
     }
   }
   // What a batch took away is in no scene of the document after it, so its scene cannot be told
-  // from that document: a removed subject may have stood in any of them, and every scene counts.
+  // from that document. The document from before says where it stood, and the batch itself names
+  // the scene of what it placed and took away again. A removal neither explains may have been in
+  // any scene, and every scene counts.
   const there = new Set(doc.scenes.flatMap((scene) => scene.entities.map((entity) => entity.id)));
-  const tookAway = ops.some((op) => op.op === 'remove_entity' && !there.has(op.entityId));
+  const placed = new Set(ops.flatMap((op) => (op.op === 'add_entity' ? [op.entityId] : [])));
+  let tookAway = false;
+  for (const op of ops) {
+    if (op.op !== 'remove_entity' || there.has(op.entityId)) continue;
+    const stoodIn = before?.scenes.find((scene) => scene.entities.some((entity) => entity.id === op.entityId));
+    if (stoodIn) named.add(stoodIn.id);
+    else if (!before || !placed.has(op.entityId)) tookAway = true;
+  }
   // A routine names only the shot it is staged in, and puts its people into the whole scene.
   const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' ? [op.shotId] : [])));
   const direct: string[] = [];

@@ -71,6 +71,39 @@ export async function countAgentPublicPublishesSince(
 }
 
 /**
+ * What a successful `request_layout_export` records in the row's `code` column: whether it asked
+ * for a clip or was answered with a request made before, so the day's limit counts requests.
+ */
+export const AGENT_LAYOUT_EXPORT_RECORD_CODES = {
+  /** A new request: what the day's limit counts. */
+  REQUESTED: 'EXPORT_REQUESTED',
+  /** The repeat of a request, or a clip that was already asked for and is still open. */
+  ALREADY_REQUESTED: 'EXPORT_ALREADY_REQUESTED',
+} as const;
+
+/**
+ * How many layout clips agents asked for, for the account, since `since` (the day's start). The
+ * function that makes a request counts the day in its own table, whose rows go with their layout
+ * when it is deleted; this count is of rows nothing takes away. Written behind the answer, as
+ * every row here is, so it is a guard against a loop and not an exact quota.
+ */
+export async function countAgentLayoutExportRequestsSince(
+  admin: SupabaseClient,
+  { userId, since }: { userId: string; since: Date },
+): Promise<number> {
+  const { count, error } = await admin
+    .from(AGENT_TOOL_CALLS_TABLE)
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .eq('tool', 'request_layout_export')
+    .eq('ok', true)
+    .eq('code', AGENT_LAYOUT_EXPORT_RECORD_CODES.REQUESTED)
+    .gte('created_at', since.toISOString());
+  if (error) throw error;
+  return count ?? 0;
+}
+
+/**
  * The most rows one API response carries (`max_rows` in supabase/config.toml). A larger `.limit()`
  * is cut silently, so the day's sum is read in ordered pages (PR 1050's review: one read of
  * "up to 5,000" summed an arbitrary 1,000 rows, and the prompt enhancer's own limit lets an

@@ -44,6 +44,7 @@ import {
 } from '@/lib/agent-upload-publish-request';
 import {
   AGENT_PUBLISH_RECORD_CODES,
+  countAgentLayoutExportRequestsSince,
   countAgentPublicPublishesSince,
   hasOtherAgentChangedLayoutsSince,
   nextUtcMidnight,
@@ -279,6 +280,8 @@ export type McpToolServices = {
   editLayoutWithOps: typeof editLayoutWithOps;
   /** Clips of a layout an agent asks for and an open studio draws (`layout-export-request-service.ts`). */
   requestLayoutExport: typeof requestLayoutExport;
+  /** The day's clips agents asked for, for the account: the count a deleted layout takes nothing from. */
+  countAgentLayoutExportRequestsSince: typeof countAgentLayoutExportRequestsSince;
   readLayoutExportRequest: typeof readLayoutExportRequest;
   readRequestedLayoutClip: typeof readRequestedLayoutClip;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
@@ -409,6 +412,7 @@ export function defaultMcpToolServices(): McpToolServices {
     createLayoutFromOps,
     editLayoutWithOps,
     requestLayoutExport,
+    countAgentLayoutExportRequestsSince,
     readLayoutExportRequest,
     readRequestedLayoutClip,
     isOwnOrLinkedAccountId,

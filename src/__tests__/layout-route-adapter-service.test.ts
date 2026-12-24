@@ -395,6 +395,8 @@ describe('recording an export twice (review of 1131, nit 4)', () => {
         media_upload_intents: () => ({
           data: [{ storage_path: `${USER}/layout/clip.mp4`, kind: 'video', content_type: 'video/mp4', declared_bytes: 250_000, storage_cleared_at: null }],
         }),
+        // The clip was sent, not only signed for.
+        upload_byte_reservations: () => ({ data: [{ storage_path: `${USER}/layout/clip.mp4`, finalization_status: 'finalized', released_at: null }] }),
       },
     });
     const { exports } = setup({

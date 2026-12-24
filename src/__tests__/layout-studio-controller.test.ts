@@ -562,6 +562,30 @@ describe("the controller's part in a held transform and its keys", () => {
     }
   });
 
+  it('moves a rider by as far as the hand moved it, once its vehicle has been somewhere without it', () => {
+    const { store, controller, entity } = studio();
+    controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);
+    const seat = entity('kenji').attachedLocal!;
+    const carHeading = entity('car').transform.rotationY;
+    const alongSeat = (dx: number, dz: number) => ({ x: dx * Math.cos(carHeading) - dz * Math.sin(carHeading), z: dx * Math.sin(carHeading) + dz * Math.cos(carHeading) });
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'car', dx: 6, dy: 0, dz: 0, dRotationY: 0 }] });
+    // The rider alone, 0.3 m: its seat moves 0.3 m. Written from the place it was stored at
+    // before the car left, it was seated 6 m behind the car.
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0.3, dy: 0, dz: 0, dRotationY: 0 }] });
+    expect(entity('kenji').attachedLocal!.x - seat.x).toBeCloseTo(alongSeat(0.3, 0).x, 6);
+    expect(entity('kenji').attachedLocal!.z - seat.z).toBeCloseTo(alongSeat(0.3, 0).z, 6);
+
+    // And in a layout stored with its rider left behind, which no edit has put right yet.
+    const stale = JSON.parse(JSON.stringify(store.getState().doc)) as NonNullable<ReturnType<typeof store.getState>['doc']>;
+    const car = stale.scenes[0]!.entities.find((candidate) => candidate.id === 'car')!;
+    car.transform.position.x += 9;
+    store.setState({ doc: stale });
+    const left = entity('kenji').attachedLocal!;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0.2, dy: 0, dz: 0, dRotationY: 0 }] });
+    expect(entity('kenji').attachedLocal!.x - left.x).toBeCloseTo(alongSeat(0.2, 0).x, 6);
+    expect(entity('kenji').attachedLocal!.z - left.z).toBeCloseTo(alongSeat(0.2, 0).z, 6);
+  });
+
   it('takes the last step back as if it had not been made: nothing is left to redo', () => {
     const { store, controller, entity } = studio();
     const before = store.getState().doc;

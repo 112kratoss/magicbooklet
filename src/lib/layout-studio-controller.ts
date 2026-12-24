@@ -12,7 +12,7 @@ import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/type
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
-import { applyLayoutOps } from './layout-ops';
+import { applyLayoutOps, layoutEntityPlace } from './layout-ops';
 import {
   amendLayoutEdit,
   EMPTY_LAYOUT_HISTORY,
@@ -535,7 +535,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
             if (moved.attachedTo !== undefined && inBatch.has(moved.attachedTo)) continue;
-            const from = moved.transform;
+            // From where it is placed: for a rider that is its seat, which is where the view drew
+            // it and the hand took hold of it, whatever a layout stored long ago says of it.
+            const current = scene();
+            const from = current ? layoutEntityPlace(current, moved) : moved.transform;
             ops.push({
               op: 'move_entity',
               entityId: moved.id,
@@ -544,7 +547,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
               ...(move.dy !== 0 ? { y: Math.max(0, round(from.position.y + move.dy)) } : {}),
               ...(move.dRotationY !== 0 ? { headingDeg: degrees(from.rotationY + move.dRotationY) } : {}),
               // Held to the layout's sizes: a hold that went past one ends at it.
-              ...(sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(from.scale * move.scale!))) } : {}),
+              ...(sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(moved.transform.scale * move.scale!))) } : {}),
             });
           }
           // A drag that moved nothing writes nothing; a kit that was grabbed goes back.

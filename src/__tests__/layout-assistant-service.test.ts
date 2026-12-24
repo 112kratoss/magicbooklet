@@ -45,13 +45,14 @@ function storage(version = 4, doc: LayoutDoc = buildSampleLayout()) {
   const readLayoutProject = vi.fn(async () => ({ ok: true as const, status: 200 as const, body: { layout: project() } }));
   const editLayoutWithOps = vi.fn(async ({ docVersion, ops, actor }: { docVersion: number; ops: readonly unknown[]; actor: string }): Promise<LayoutOpsResult> => {
     if (docVersion !== state.version) return { ok: false, kind: 'conflict', layout: project(), lastChange: null };
-    const applied = applyLayoutOps(state.doc, ops);
+    const before = state.doc;
+    const applied = applyLayoutOps(before, ops);
     if (!applied.ok) return { ok: false, kind: 'operations', errors: applied.errors };
     state.doc = applied.doc;
     state.version++;
     state.edits.push({ actor, docVersion, ops: [...ops] });
     remember();
-    return { ok: true, layout: project(), applied: applied.progress, replayed: false };
+    return { ok: true, layout: project(), before, applied: applied.progress, replayed: false };
   });
   // The history: the document each version held. The real rule is asked of it (`findLandedLayoutBatch`
   // reads one revision by its version), so what the service is told is what the real one would say.
@@ -1174,5 +1175,78 @@ describe('a long conversation', () => {
     // The newest turn is still there; the oldest is not.
     expect(user).toContain('you: 7🎬');
     expect(user).not.toContain('creator: 0🎬');
+  });
+});
+
+// Left open by the review of the whole feature (2026-12-24): where something throws after the
+// change was saved, the hold was given back without the history being asked whether it had landed.
+describe('a message that fails after its change was saved', () => {
+  /** The ledger does not answer the first settle, and the pause before the second one throws. */
+  const failsAfterTheSave = (dependencies: LayoutAssistantServiceDependencies, usage: LayoutAssistantUsage): void => {
+    const settle = usage.settle;
+    let settles = 0;
+    usage.settle = vi.fn(async (...input: Parameters<typeof settle>) => {
+      if (++settles === 1) throw new Error('the ledger did not answer');
+      return settle(...input);
+    });
+    let pauses = 0;
+    dependencies.wait = vi.fn(async () => {
+      if (++pauses === 1) throw new Error('the pause was cut short');
+    });
+  };
+
+  it('is told and charged as applied where the history holds the change', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    failsAfterTheSave(dependencies, credits.usage);
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    expect(result.body).toMatchObject({ outcome: 'applied', reply: 'Done.', docVersion: 5, applied: ['Moved kenji'], charge: { credits: 3 } });
+    expect(result.body.layout).toMatchObject({ docVersion: 5 });
+    // Applied once, charged once, and nothing given back: given back, the change was free, and the
+    // page was told to send the message again.
+    expect(layouts.state.edits).toHaveLength(1);
+    expect(layouts.findLandedLayoutBatch).toHaveBeenCalledTimes(1);
+    expect(credits.state.kept).toEqual([3]);
+    expect(credits.state.released).toEqual([]);
+    expect(result).not.toHaveProperty('unpaidAsk');
+    // A repeat of the message is answered from the ledger with what the first one did.
+    const again = await message({ body: { message: 'Move Kenji next to Amara.', docVersion: 4, shotId: 'shot-1' }, dependencies });
+    expect(again).toMatchObject({ ok: true, body: { outcome: 'applied', docVersion: 5, replayed: true } });
+    expect(layouts.state.edits).toHaveLength(1);
+  });
+
+  it('gives the hold back, and says it cannot tell, where the history does not hold the change or cannot be read', async () => {
+    for (const state of ['absent', 'unknown'] as const) {
+      const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+      failsAfterTheSave(dependencies, credits.usage);
+      dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state })) as never;
+      expect(await message({ dependencies }), state).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' }, unpaidAsk: true });
+      expect(credits.state.released, state).toEqual(['the message failed']);
+      expect(credits.state.kept, state).toEqual([]);
+    }
+  });
+
+  it('asks the history nothing where no change was sent to be saved', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'She is two metres from him.', ops: [] })]);
+    failsAfterTheSave(dependencies, credits.usage);
+    expect(await message({ dependencies })).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
+    expect(layouts.findLandedLayoutBatch).not.toHaveBeenCalled();
+    expect(credits.state.released).toEqual(['the message failed']);
+  });
+
+  it('leaves the hold where it is, and says it cannot tell, where the change landed and the message fails a second time', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    // Every pause throws: the settle is never heard, by the first pass or by the one after it.
+    credits.usage.settle = vi.fn(async () => {
+      throw new Error('the ledger did not answer');
+    });
+    dependencies.wait = vi.fn(async () => {
+      throw new Error('the pause was cut short');
+    });
+    const result = await message({ dependencies });
+    expect(result).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
+    // Not given back by this message: the change is saved. The sweep of pending charges has it.
+    expect(credits.state.released).toEqual([]);
+    expect(result).not.toHaveProperty('unpaidAsk');
   });
 });

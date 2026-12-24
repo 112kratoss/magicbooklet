@@ -417,6 +417,21 @@ describe('edit_layout', () => {
     expect(records[0]).toMatchObject({ tool: 'edit_layout', outcome: 'ok', costCredits: null });
   });
 
+  it('reports on the scene a removal changed, which the layout after it no longer names', async () => {
+    // Five shots of the first scene, then the scene the car stood in. A report holds four shots:
+    // with every scene counted for a removal, the first scene's filled it and this one fell off.
+    const doc = staged(
+      place,
+      camera,
+      ...Array.from({ length: 4 }, (_, i) => ({ op: 'create_shot', sceneId: 'sc1', shotId: `x${i}` })),
+      { op: 'create_scene', sceneId: 'sc2', shotId: 'night' },
+      { op: 'add_entity', sceneId: 'sc2', entityId: 'car', assetId: 'vehicle.sedan', x: 0, z: 0, label: 'Car' },
+    );
+    const { data } = await harness({ doc }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'remove_entity', entityId: 'car' }] });
+    expect(data.reports.map((report: { shot_id: string }) => report.shot_id)).toEqual(['night']);
+    expect(data).not.toHaveProperty('left_out');
+  });
+
   it('names the shots it touched and did not report on, in words and as data', async () => {
     const doc = staged(place, camera, ...Array.from({ length: 5 }, (_, i) => ({ op: 'create_shot', sceneId: 'sc1', shotId: `x${i}` })));
     const { data, text } = await harness({ doc }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [move] });
@@ -562,6 +577,27 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(text).toContain(`ask the person to open ${STUDIO}`);
     expect(service.rpcCalls[0]!.args).toMatchObject({ p_user_id: USER, p_client_id: 'client-claude', p_request_key: KEY });
     expect(records).toEqual([expect.objectContaining({ tool: 'request_layout_export', outcome: 'ok' })]);
+  });
+
+  // The day's limit is also held by the audit of agents, which a deleted layout takes nothing
+  // from: so a request says in its audit row whether it asked for a clip or repeated one.
+  it('records whether it asked for a new clip, and is held to the day by what agents have asked for', async () => {
+    const asked = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) } });
+    await asked.call('request_layout_export', { layout_id: LAYOUT });
+    expect(asked.records[0]).toMatchObject({ outcome: 'ok', code: 'EXPORT_REQUESTED' });
+    const repeated = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row(), replayed: true } }) } });
+    await repeated.call('request_layout_export', { layout_id: LAYOUT });
+    expect(repeated.records[0]).toMatchObject({ outcome: 'ok', code: 'EXPORT_ALREADY_REQUESTED' });
+
+    // Twenty asked for today, by the audit; the table holds none of them (their layout is gone).
+    const spent = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) } });
+    const count = vi.fn(async () => 20);
+    Object.assign(spent.context.services, { countAgentLayoutExportRequestsSince: count });
+    const { data } = await spent.call('request_layout_export', { layout_id: LAYOUT });
+    expect(data.error).toMatchObject({ code: 'RATE_LIMITED', limit: 20, reset_at: '2026-12-23T00:00:00.000Z', studio_url: STUDIO });
+    expect(count).toHaveBeenCalledWith(expect.anything(), { userId: USER, since: new Date('2026-12-22T00:00:00.000Z') });
+    expect(spent.service.rpcCalls).toEqual([]);
+    expect(spent.records[0]).toMatchObject({ outcome: 'error', code: 'RATE_LIMITED' });
   });
 
   it('is refused with what to do instead', async () => {

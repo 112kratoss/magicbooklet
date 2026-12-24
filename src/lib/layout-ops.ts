@@ -733,6 +733,57 @@ function seatOn(parent: Entity, rider: Entity): NonNullable<Entity['attachedLoca
   };
 }
 
+/**
+ * Where an entity is placed. For what rides something that is where its seat is: the place of
+ * what it rides, and its seat on that, all the way down to what rides nothing. Its own stored
+ * place says the same only while nothing under it has been moved without it, so whoever moves a
+ * rider, or reads where one stands, asks here.
+ */
+export function layoutEntityPlace(scene: Pick<Scene, 'entities'>, entity: Entity): { position: V3; rotationY: number } {
+  const seats: NonNullable<Entity['attachedLocal']>[] = [];
+  let under = entity;
+  for (let hops = 0; under.attachedTo !== undefined && under.attachedLocal && hops <= scene.entities.length; hops++) {
+    const parent = scene.entities.find((candidate) => candidate.id === under.attachedTo);
+    if (!parent) break;
+    seats.push(under.attachedLocal);
+    under = parent;
+  }
+  let { x, y, z } = under.transform.position;
+  let heading = under.transform.rotationY;
+  for (const seat of seats.reverse()) {
+    const cos = Math.cos(heading);
+    const sin = Math.sin(heading);
+    // The engine's own reading of a seat (`resolveMarriages`), and `seatOn` the other way.
+    [x, y, z] = [x + seat.x * cos + seat.z * sin, Math.max(LIMITS.entityYMinM, y + seat.y), z - seat.x * sin + seat.z * cos];
+    heading += seat.rotY;
+  }
+  return { position: { x, y, z }, rotationY: heading };
+}
+
+/** Nearer than this, a stored place and the seat's are the same place. */
+const SAME_PLACE = 1e-9;
+
+/**
+ * Puts every rider's stored place where its seat is. A place that already says so is left as it
+ * is, to the last bit, so a layout whose riders were never left behind is not rewritten.
+ */
+function settleRiders(scene: Scene): void {
+  for (const entity of scene.entities) {
+    if (entity.attachedTo === undefined || !entity.attachedLocal) continue;
+    const seat = layoutEntityPlace(scene, entity);
+    const stored = entity.transform;
+    const apart = Math.max(
+      Math.abs(stored.position.x - seat.position.x),
+      Math.abs(stored.position.y - seat.position.y),
+      Math.abs(stored.position.z - seat.position.z),
+      Math.abs(stored.rotationY - seat.rotationY),
+    );
+    if (apart <= SAME_PLACE) continue;
+    stored.position = seat.position;
+    stored.rotationY = seat.rotationY;
+  }
+}
+
 /** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
 function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | void {
   switch (op.op) {
@@ -829,6 +880,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         const parent = scene.entities.find((candidate) => candidate.id === entity.attachedTo);
         if (parent) entity.attachedLocal = seatOn(parent, entity);
       }
+      // And what rides it goes with it, seat and all: a rider left where it was stored would be
+      // moved, marked or seated elsewhere from a place it no longer sits at.
+      settleRiders(scene);
       return;
     }
     case 'set_label': {
@@ -1492,6 +1546,9 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
   if (errors.length > 0) return { ok: false, errors };
 
   const next = cloneLayoutData(doc);
+  // A layout stored before riders went with their vehicles can hold one left behind. Every
+  // operation reads a subject's place as stored, so it is put right before the first of them.
+  for (const scene of next.scenes) settleRiders(scene);
   const motion = new BatchMotion();
   const written = new WrittenBy(next);
   const said: (string | undefined)[] = [];

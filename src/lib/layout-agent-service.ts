@@ -37,6 +37,11 @@ export type LayoutOpsResult =
   | {
       ok: true;
       layout: LayoutProject;
+      /**
+       * The document the batch was applied to: what an operation took away is in no scene of the
+       * layout after it, and this says where it stood (`shotsTouchedBy`).
+       */
+      before: LayoutDoc;
       /** What each operation did, a short line each, in order. They repeat labels and names. */
       applied: string[];
       /** This call had already landed: nothing was written now. */
@@ -77,13 +82,14 @@ export async function createLayoutFromOps({
   ops?: readonly unknown[];
   actor: Author;
 }): Promise<LayoutOpsResult> {
-  const applied = applyLayoutOps(createLayoutDoc(), ops ?? [], { onInternalError });
+  const before = createLayoutDoc();
+  const applied = applyLayoutOps(before, ops ?? [], { onInternalError });
   if (!applied.ok) return { ok: false, kind: 'operations', errors: applied.errors };
   const created = await createLayoutProject({ serviceClient, userId, input: { title, doc: applied.doc, createKey }, actor });
   if (!created.ok) return refusedBy(created);
   const replayed = created.body.replayed === true;
   // A repeat is answered with the layout as it is stored, which this batch may not describe.
-  return { ok: true, layout: created.body.layout, applied: replayed ? [] : applied.progress, replayed };
+  return { ok: true, layout: created.body.layout, before, applied: replayed ? [] : applied.progress, replayed };
 }
 
 /** The document as the history has it at a version, or null when no revision holds that version. */
@@ -230,6 +236,7 @@ export async function editLayoutWithOps({
   return {
     ok: true,
     layout: { ...saved.body.layout, doc: title === undefined ? applied.doc : { ...applied.doc, name: saved.body.layout.title } },
+    before: base,
     applied: applied.progress,
     replayed: saved.body.replayed === true,
   };
