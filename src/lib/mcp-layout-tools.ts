@@ -79,10 +79,17 @@ const LAYOUT_ID = z.uuid().describe('The layout_id create_layout or list_layouts
 const CREATE_KEY = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/u, 'a UUID');
 const PLAIN = (max: number) => z.string().trim().refine((value) => isLayoutPlainText(value, max), `1 to ${max} characters of plain text`);
 const TITLE = PLAIN(LAYOUT_LIMITS.nameLength);
-/** An operation as the tool list has it: its name, and fields the server's own parser judges. */
-const OPERATIONS = z
-  .array(z.looseObject({ op: z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]]) }))
-  .max(LAYOUT_LIMITS.opsPerBatch);
+/**
+ * An operation's name. Every connected agent carries the tool list in every conversation, so the
+ * names are written out in it once, in `edit_layout`; the other tools take a word, held to the same
+ * names here, and are refused with all of them.
+ */
+const OP_NAME = z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]]);
+const OP_NAME_ELSEWHERE = z
+  .string()
+  .refine((name): name is LayoutOpName => (LAYOUT_OP_NAMES as readonly string[]).includes(name), `not an operation (they are: ${LAYOUT_OP_NAMES.join(', ')})`);
+/** Operations as the tool list has them: a name, and fields the server's own parser judges. */
+const operations = <Name extends z.ZodType<LayoutOpName>>(name: Name) => z.array(z.looseObject({ op: name })).max(LAYOUT_LIMITS.opsPerBatch);
 const OPERATIONS_WORDS = `Operations in order, at most ${LAYOUT_LIMITS.opsPerBatch}, each {op, ...its fields}. Get an operation's fields from list_layout_assets with operations before you first use it.`;
 
 type Limit = typeof AGENT_LAYOUT_READ_RATE_LIMIT | typeof AGENT_LAYOUT_WRITE_RATE_LIMIT;
@@ -274,8 +281,8 @@ const listLayoutAssetsTool = defineTool({
   inputSchema: z.object({
     kind: z.enum(LAYOUT_CATALOGUE_KINDS).optional().describe('Only this kind.'),
     search: z.string().max(100).optional().describe('Words an item must all have: "sofa", "orbit", "car".'),
-    operations: z.array(z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]])).min(1).max(10).optional()
-      .describe('Up to 10 operations to give the fields of. kind and search are then not read.'),
+    operations: z.array(OP_NAME_ELSEWHERE).min(1).max(10).optional()
+      .describe('Up to 10 operations, by the names edit_layout lists, to give the fields of. kind and search are then not read.'),
     limit: z.int().min(1).max(100).optional().describe('Items per page (default 40).'),
     cursor: z.string().regex(/^\d{1,4}$/u).optional().describe('next_cursor from the previous page.'),
   }),
@@ -396,7 +403,7 @@ const createLayoutTool = defineTool({
     idempotency_key: CREATE_KEY.optional()
       .describe('Leave it out unless you can make a random UUID of your own. Only to retry this exact call: send one with the first call and the same one with its retry, never with another layout.'),
     title: TITLE.optional().describe(`What to call it, at most ${LAYOUT_LIMITS.nameLength} characters.`),
-    ops: OPERATIONS.optional().describe(OPERATIONS_WORDS),
+    ops: operations(OP_NAME_ELSEWHERE).optional().describe('Operations as edit_layout takes them.'),
   }),
   async handle({ idempotency_key: createKey, title, ops }, context) {
     const limited = await refuseOverLimit(context, AGENT_LAYOUT_WRITE_RATE_LIMIT);
@@ -521,7 +528,7 @@ const editLayoutTool = defineTool({
   inputSchema: z.strictObject({
     layout_id: LAYOUT_ID,
     doc_version: z.int().min(1).max(2 ** 31 - 1).describe('The doc_version your last answer about this layout gave.'),
-    ops: OPERATIONS.optional().describe(OPERATIONS_WORDS),
+    ops: operations(OP_NAME).optional().describe(OPERATIONS_WORDS),
     title: TITLE.optional().describe('A new title for the layout.'),
   }),
   async handle({ layout_id: layoutId, doc_version: docVersion, ops = [], title }, context) {

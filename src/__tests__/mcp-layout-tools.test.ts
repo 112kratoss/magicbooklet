@@ -146,6 +146,26 @@ describe('the layout tools an agent is offered', () => {
     expect(edit.inputSchema.safeParse({ ...args, ops: Array.from({ length: 81 }, () => walk) }).success).toBe(false);
     expect(edit.inputSchema.safeParse({ ...args, docVersion: 4 }).success).toBe(false);
   });
+
+  it('write the names of the operations once, and have room for fifty more', () => {
+    const listed = JSON.stringify(MCP_LAYOUT_TOOLS.map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }) })));
+    for (const op of LAYOUT_OP_NAMES) expect(listed.split(`"${op}"`), op).toHaveLength(2);
+    const each = LAYOUT_OP_NAMES.join('').length / LAYOUT_OP_NAMES.length + '"",'.length;
+    expect(listed.length + 50 * each).toBeLessThan(12_000);
+  });
+
+  it('hold a name to the same operations wherever one is given, and refuse another with all of them', () => {
+    const tool = (name: string) => MCP_LAYOUT_TOOLS.find((one) => one.name === name)!.inputSchema;
+    for (const op of LAYOUT_OP_NAMES) {
+      expect(tool('create_layout').safeParse({ ops: [{ op, anything: 1 }] }).success, op).toBe(true);
+      expect(tool('list_layout_assets').safeParse({ operations: [op] }).success, op).toBe(true);
+    }
+    for (const [name, args] of [['create_layout', { ops: [{ op: 'run_code' }] }], ['list_layout_assets', { operations: ['run_code'] }], ['create_layout', { ops: [{}] }]] as const) {
+      const refused = tool(name).safeParse(args);
+      expect(refused.success, name).toBe(false);
+      if (JSON.stringify(args).includes('run_code')) expect(refused.error!.issues[0]!.message).toContain(LAYOUT_OP_NAMES.join(', '));
+    }
+  });
 });
 
 describe('list_layout_assets', () => {
