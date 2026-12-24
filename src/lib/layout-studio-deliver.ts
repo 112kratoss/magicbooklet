@@ -217,7 +217,7 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
         phase: 'ready',
         storing: 'idle',
         storeProblem: null,
-        exportId: null,
+        exportId: null, exportLayoutId: null,
         clip: {
           url: urls.create(outcome.clip),
           firstFrameUrl: outcome.firstFrame ? urls.create(outcome.firstFrame) : null,
@@ -335,7 +335,7 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       storing = stop;
       // Another export has begun, or the clip was let go: this one is sent and recorded no further.
       const replaced = (): boolean => stop.signal.aborted || store.getState().deliver.clip !== clip;
-      set({ storing: 'storing', storeProblem: null, exportId: null });
+      set({ storing: 'storing', storeProblem: null, exportId: null, exportLayoutId: null });
       const failed = (storeProblem: LayoutDeliverState['storeProblem'] = null): void => {
         if (!replaced()) set({ storing: 'failed', storeProblem });
       };
@@ -357,9 +357,10 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
         // the same document, and an edit is another document.
         const state = store.getState();
         if (state.doc !== clip.doc || state.layoutId === null) return void failed();
+        const recordedFor = state.layoutId;
         const exported = (exportId: string): void => {
           files.recordUnanswered = false;
-          set({ storing: 'stored', exportId });
+          set({ storing: 'stored', exportId, exportLayoutId: recordedFor });
         };
         if (files.recordUnanswered) {
           const found = await api.findExport(state.layoutId, files.sent.clip);

@@ -188,3 +188,6 @@ export const STUDIO_MARK_GLYPH_STYLE: CSSProperties = {
   transform: 'rotate(45deg)',
   backgroundColor: 'currentColor',
 };
+
+/** The bar's title: as wide as its name up to a third of the bar, then cut short, so the controls beside it stay in the bar. */
+export const STUDIO_TITLE_STYLE: CSSProperties = { flex: '0 1 auto', maxWidth: 'min(22rem, 34%)' };

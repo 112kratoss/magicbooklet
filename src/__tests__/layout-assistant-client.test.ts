@@ -27,6 +27,13 @@ describe('the studio\'s call to the layout assistant', () => {
     expect(JSON.parse(init!.body as string)).toEqual(REQUEST);
   });
 
+  it('gives up on an answer that never comes, as unreachable, which keeps the key for the retry', async () => {
+    const { fetchImpl, send } = client(new DOMException('The operation timed out.', 'TimeoutError'));
+    expect(await send('layout-1', REQUEST, KEY)).toEqual({ ok: false, reason: 'unreachable' });
+    // The deadline is the request's own: without one a dead connection holds the studio's edits.
+    expect(fetchImpl.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('asks nothing under a key that is not one', async () => {
     const { fetchImpl, send } = client(json({}));
     expect(await send('layout-1', REQUEST, 'not-a-key')).toEqual({ ok: false, reason: 'refused' });

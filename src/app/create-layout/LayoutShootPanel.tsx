@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { LAYOUT_ASPECT_IDS, LAYOUT_GAIT_IDS, LAYOUT_SHOT_SIZE_IDS, LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { layoutMarkToolSelection } from '@/lib/layout-studio-commands';
 import { subjectName } from '@/lib/layout-studio-controller';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
@@ -207,17 +208,7 @@ export default function LayoutShootPanel() {
                 variant={markTool ? 'accent' : 'secondary'}
                 ariaLabel={words.markTool}
                 onClick={() => {
-                  const state = store.getState();
-                  const held = state.selection;
-                  store.setState({
-                    tool: markTool ? null : { kind: 'mark' },
-                    selection:
-                      held?.kind === 'mark'
-                        ? held.entityId === CAMERA_LANE_ID
-                          ? { kind: 'camera' }
-                          : { kind: 'entity', entityId: held.entityId }
-                        : held,
-                  });
+                  store.setState(markTool ? { tool: null } : { tool: { kind: 'mark' }, selection: layoutMarkToolSelection(store.getState()) });
                 }}
               >
                 {words.markTool}

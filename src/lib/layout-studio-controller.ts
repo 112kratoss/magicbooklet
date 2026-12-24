@@ -85,6 +85,12 @@ export interface LayoutStudioController {
   redo(): void;
   /** Takes the last step back as if it had never been made: nothing of it is left to redo. */
   takeBack(): void;
+  /**
+   * The next step, where it is made from the layout as the last one left it, is part of that one:
+   * a copy and the move that takes it out of its original are one step of Undo, or a single Undo
+   * would leave the copy standing inside its original.
+   */
+  joinNext(): void;
   /** Goes to a step. False, with the step as it was, while a clip is being drawn. */
   enterMode(mode: LayoutStudioState['mode']): boolean;
   /** Says something in the studio's one live region that is not an edit: an export finished. */
@@ -283,8 +289,16 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     return true;
   };
 
-  const commit = (label: string, ops: LayoutOp[]): boolean => {
+  // The document the last step left and the subjects it made, while the move of those subjects
+  // is to be part of it (`joinNext`). Any other step, and any move of something else, ends it.
+  let joining: { doc: LayoutDoc; ids: ReadonlySet<string> } | null = null;
+
+  const commit = (label: string, ops: LayoutOp[], more: { moved?: readonly string[] } = {}): boolean => {
     liveEdit = null;
+    // Whatever comes next, it is the one step that could have joined: a copy kept where it stood
+    // and something else moved afterwards are two steps.
+    const waiting = joining;
+    joining = null;
     if (held()) return false;
     const before = store.getState().doc;
     if (!before || ops.length === 0) return false;
@@ -292,13 +306,19 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     if (!after) return false;
     // An edit that changes nothing (the colour it already has) is no undo step and no save.
     if (sameLayoutData(before, after)) return true;
-    history = recordLayoutEdit(history, { label, before, after });
+    const last = history.past[history.past.length - 1];
+    // Only a move of the copies themselves, made from the layout as the copy left it, joins the
+    // step before it: anything else is a step of its own.
+    const joins =
+      waiting !== null && waiting.doc === before && last?.after === before && more.moved !== undefined && more.moved.length > 0 && more.moved.every((id) => waiting.ids.has(id));
+    history = joins ? amendLayoutEdit(history, after, last!.label) : recordLayoutEdit(history, { label, before, after });
     store.setState(changed(after));
     say(label, 'done');
     return true;
   };
 
   const live = (key: string, label: string, ops: LayoutOp[]): boolean => {
+    joining = null;
     if (held()) return false;
     const current = store.getState().doc;
     if (!current || ops.length === 0) return false;
@@ -350,7 +370,36 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     const own = new ShotEvaluator(current, plain).evaluate(time).camera;
     const mounted = open.camera.rig === 'carMount' && open.camera.mountEntityId !== undefined;
     const heading = mounted ? (full.entities.find((candidate) => candidate.entityId === open.camera.mountEntityId)?.heading ?? 0) : 0;
-    return { own, full: full.camera, heading };
+    // As filmed but for the aim lock: where the keys alone would point the camera from its
+    // vehicle. A lock's aim says nothing of how the vehicle turns a key's aim.
+    const unlocked = open.camera.trackEntityId === undefined ? full.camera : new ShotEvaluator(current, { ...open, camera: { ...open.camera, trackEntityId: undefined } }).evaluate(time).camera;
+    return { own, full: full.camera, unlocked, heading, mounted };
+  };
+  /**
+   * A place and an aim in the world as a key of this shot's camera holds them at `time`. On a
+   * vehicle a key is an offset from the vehicle, turned with it, so what the view gives (where it
+   * stands, or where a mark was dropped) is first brought into that: the keys' own figure at this
+   * moment, moved by as far as the place asked for is from where the shot films.
+   */
+  const asCameraKey = <Pose extends { x: number; y: number; z: number; pan: number; tilt: number }>(time: number, world: Pose): Pose => {
+    const at = cameraAt(time);
+    if (!at?.mounted) return world;
+    const { own, full, unlocked, heading } = at;
+    const by = { x: world.x - full.position.x, y: world.y - full.position.y, z: world.z - full.position.z };
+    const cos = Math.cos(heading);
+    const sin = Math.sin(heading);
+    return {
+      ...world,
+      x: own.position.x + by.x * cos - by.z * sin,
+      y: own.position.y + by.y,
+      z: own.position.z + by.x * sin + by.z * cos,
+      // The aim asked for, less what the vehicle and the rig add to a key's own: read without the
+      // aim lock, which overrides a key's aim and would leave a meaningless one stored under it.
+      pan: own.pan + world.pan - unlocked.pan,
+      // Held to straight up and down, which a rig's shake alone can take a view from above past:
+      // the layout turns down a tilt beyond it.
+      tilt: Math.min(Math.PI / 2, Math.max(-Math.PI / 2, own.tilt + world.tilt - unlocked.tilt)),
+    };
   };
   const frameTime = (): number => {
     const state = store.getState();
@@ -367,7 +416,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       say(EDITS.needsView, 'refused');
       return false;
     }
-    const pose = view.viewPose();
+    const pose = asCameraKey(frameTime(), view.viewPose());
     return commit(label, [
       {
         op: 'add_camera_mark',
@@ -393,6 +442,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     undo() {
       liveEdit = null;
+      joining = null;
       if (held()) return;
       const step = undoLayoutEdit(history);
       if (!step) return;
@@ -400,8 +450,13 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
       say(EDITS.undid(step.entry.label), 'done');
     },
+    joinNext() {
+      const last = history.past[history.past.length - 1];
+      joining = last ? { doc: last.after, ids: new Set(selectionSubjectIds(store.getState().selection)) } : null;
+    },
     takeBack() {
       liveEdit = null;
+      joining = null;
       if (held()) return;
       const step = undoLayoutEdit(history);
       if (!step) return;
@@ -410,6 +465,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     redo() {
       liveEdit = null;
+      joining = null;
       if (held()) return;
       const step = redoLayoutEdit(history);
       if (!step) return;
@@ -493,11 +549,17 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           }
           // A drag that moved nothing writes nothing; a kit that was grabbed goes back.
           const real = ops.filter((op) => Object.keys(op).length > 2);
-          if (real.length === 0) return view?.revertToDocument();
+          if (real.length === 0) {
+            // A hold kept where it began: the copy it was holding is a step by itself.
+            joining = null;
+            return view?.revertToDocument();
+          }
           const first = (real[0] as { entityId: string }).entityId;
           const one = resized ? EDITS.resized(name(first)) : turnedOnly ? EDITS.turned(name(first)) : EDITS.moved(name(first));
           const before = store.getState().doc;
-          const written = commit(real.length > 1 ? (resized ? EDITS.resizedSeveral(real.length) : EDITS.movedSeveral(real.length)) : one, real);
+          const written = commit(real.length > 1 ? (resized ? EDITS.resizedSeveral(real.length) : EDITS.movedSeveral(real.length)) : one, real, {
+            moved: gesture.moves.map((move) => move.entityId),
+          });
           // The view drew the subjects where the hand left them. Where that did not become the
           // layout (the assistant is answering, a clip is being drawn, or it rounds to what the
           // layout already holds) they go back: a size the view kept would be drawn into a clip.
@@ -515,24 +577,27 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
             },
           ]);
           return;
-        case 'cameraMarkDropped':
+        case 'cameraMarkDropped': {
           if (!open) return;
+          const at = snapToFrame(gesture.time, open.fps, open.duration);
+          const dropped = asCameraKey(at, gesture);
           commit(EDITS.cameraKeyAdded, [
             {
               op: 'add_camera_mark',
               shotId: open.id,
               mark: {
-                time: snapToFrame(gesture.time, open.fps, open.duration),
-                x: round(gesture.x),
-                y: round(gesture.y),
-                z: round(gesture.z),
-                panDeg: degrees(gesture.pan),
-                tiltDeg: degrees(gesture.tilt),
+                time: at,
+                x: round(dropped.x),
+                y: round(dropped.y),
+                z: round(dropped.z),
+                panDeg: degrees(dropped.pan),
+                tiltDeg: degrees(dropped.tilt),
                 focalLengthMm: round(gesture.focalLength),
               },
             },
           ]);
           return;
+        }
         case 'cameraMoved': {
           if (!open) return;
           // The hand moved the camera's body, which is drawn where the shot has the camera: on its
@@ -754,7 +819,13 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const open = shot();
       const subjectId = subject();
       if (!open || !subjectId) return say(EDITS.needsSubject, 'refused');
-      commit(EDITS.framed(SHOT_SIZES[size].name, name(subjectId)), [{ op: 'frame_subject', shotId: open.id, subjectIds: [subjectId], size }]);
+      const followed = open.camera.trackEntityId;
+      const framed = commit(EDITS.framed(SHOT_SIZES[size].name, name(subjectId)), [{ op: 'frame_subject', shotId: open.id, subjectIds: [subjectId], size }]);
+      // A framing can let go of the aim a camera move had locked on someone (a close size, or a
+      // framing of somebody else), and the studio has no control that shows it: said, then.
+      if (framed && followed !== undefined && shot()?.camera.trackEntityId === undefined) {
+        say(EDITS.framedAndLetGo(SHOT_SIZES[size].name, name(subjectId), name(followed)), 'done');
+      }
     },
     setLens(focalLengthMm, isLive) {
       const open = shot();

@@ -586,6 +586,33 @@ test.describe('Layout Studio', () => {
     expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
   });
 
+  test("a press through the shot's camera picks the subject it lands on, and a press on the corner preview is not the scene's", async ({ page }) => {
+    await openStudio(page);
+    const selection = () => askStudio(page, (studio) => studio.state().selection);
+    const amara = () => askStudio(page, (studio) => studio.subject('amara')!);
+    const canvas = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+
+    // The corner preview, lower right in the free view. A press on it reached the orientation
+    // helper, which is not drawn while the preview is, and swung the view round to an axis.
+    const drawnBefore = (await amara()).page;
+    await page.mouse.click(canvas.x + canvas.width - 14 - 60, canvas.y + canvas.height - 14 - 34);
+    await page.waitForTimeout(700);
+    const drawnAfter = (await amara()).page;
+    expect(drawnAfter.x).toBeCloseTo(drawnBefore.x, 0);
+    expect(drawnAfter.y).toBeCloseTo(drawnBefore.y, 0);
+    expect(await selection()).toBeNull();
+
+    // Through the camera. Its own body stands exactly where it is and was the nearest thing under
+    // almost every press, so the press picked the camera; and the press was measured on the whole
+    // canvas, where the picture is letterboxed.
+    await page.keyboard.press('c');
+    await expect.poll(() => askStudio(page, (studio) => studio.state().lookThrough)).toBe(true);
+    const seen = (await amara()).body;
+    await page.mouse.click(seen.x, seen.y);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'amara' });
+    await saveEvidence(page, '07b-picked-through-the-camera');
+  });
+
   test('G, R and S take hold of the selection: the pointer leads, an axis and a number narrow it, and it is kept or put back', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -1018,6 +1045,9 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Street crossing (copy)');
     expect(server.stored.get('e2e-layout-1')!.title).toBe('Changed elsewhere');
     await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    // And it is the same studio, with its steps still to undo: the copy's address once made a new
+    // one, opened from the server with nothing to take back.
+    await expect(page.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-disabled', 'true');
     // The copy's own next save keeps its name: the server names a layout after its document, and
     // the copy's document is sent under the copy's name.
     await rename('MINE TOO', 'MINE STILL');

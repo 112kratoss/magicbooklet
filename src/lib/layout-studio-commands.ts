@@ -8,7 +8,7 @@ import type { LayoutStudioModal } from './layout-studio-modal';
 import { clampToShot, layoutExportIsDrawing, shotDuration, shotFps, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame, stepFrames } from './layout-studio-timeline-math';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
-import { isKitAsset, sceneOf, selectedEntityIds, selectionIsCamera, selectionSubjectIds, shotOf, takeOf, type ViewSelection } from './layout-view-host';
+import { CAMERA_LANE_ID, isKitAsset, sceneOf, selectedEntityIds, selectionIsCamera, selectionSubjectIds, shotOf, takeOf, type ViewSelection } from './layout-view-host';
 
 export type LayoutStudioTransportCommand = Extract<
   LayoutStudioCommand,
@@ -20,6 +20,24 @@ export type LayoutStudioEditCommand = Exclude<LayoutStudioCommand, LayoutStudioT
 
 export function isLayoutStudioTransportCommand(command: LayoutStudioCommand): command is LayoutStudioTransportCommand {
   return ['togglePlay', 'stepFrames', 'stepSeconds', 'toStart', 'toEnd', 'toggleCameraView', 'jumpKey'].includes(command.kind);
+}
+
+/**
+ * What the mark tool marks. The view drops a mark for a subject or for the camera, so with a mark
+ * selected, or several subjects, a press on the ground did nothing and nothing said why: a mark
+ * stands for the subject or the camera it belongs to, and a group for its first subject. Read as
+ * the tool is taken up, and only then: put down, the selection is left as it is.
+ */
+export function layoutMarkToolSelection(state: Pick<LayoutStudioState, 'doc' | 'sceneId' | 'selection'>): ViewSelection {
+  const { selection } = state;
+  if (selection?.kind === 'mark') return selection.entityId === CAMERA_LANE_ID ? { kind: 'camera' } : { kind: 'entity', entityId: selection.entityId };
+  if (selection?.kind === 'entities') {
+    // The first that can be marked, as the panel names it: the set can be in a group and has no marks.
+    const scene = sceneOf(state);
+    const first = selection.entityIds.find((id) => !isKitAsset(scene?.entities.find((entity) => entity.id === id)?.assetId));
+    return first === undefined ? null : { kind: 'entity', entityId: first };
+  }
+  return selection;
 }
 
 export function isLayoutStudioPageCommand(command: LayoutStudioCommand): command is LayoutStudioPageCommand {
@@ -148,6 +166,9 @@ export function runLayoutStudioEdit(
         store.setState({ selection: original });
       };
       if (!controller.duplicateSelected({ inPlace: true })) return;
+      // Kept, the move that takes the copy out of its original is the same step as the copy: one
+      // Undo takes both back, where two steps left the copy inside its original after the first.
+      controller.joinNext();
       if (modal?.begin('move', takeOut)) return;
       // Nothing could take hold of it (the camera's view, the assistant answering): a step aside, then.
       takeOut();
@@ -198,7 +219,7 @@ export function runLayoutStudioEdit(
       modal?.begin(command.gizmo === 'translate' ? 'move' : 'turn');
       return;
     case 'toggleMarkTool':
-      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot' });
+      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot', selection: layoutMarkToolSelection(state) });
       return;
     case 'mode':
       controller.enterMode(command.mode);
