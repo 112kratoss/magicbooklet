@@ -69,14 +69,18 @@ describe('the frames of a clip', () => {
     expect(alone('sh1', 0).equals(alone('sh2', 0))).toBe(false);
   });
 
-  it('are timed by a few of them, the first of which builds the models', () => {
+  it('are timed by a few of them, the first of which builds the models, with a turn for others after each', async () => {
     const doc = made(5);
     const times = [900, 40, 60, 50, 45];
     let clock = 0;
     let calls = 0;
     // Asked before and after each frame: the clock moves in between.
-    const ms = estimateLayoutClipMs(doc, 'sh1', 5, () => (calls++ % 2 ? (clock += times.shift()!) : clock));
+    let turns = 0;
+    const count = setInterval(() => turns++, 0);
+    const ms = await estimateLayoutClipMs(doc, 'sh1', 5, () => (calls++ % 2 ? (clock += times.shift()!) : clock));
+    clearInterval(count);
     expect(ms).toBeCloseTo(50 * 120 * 1.15, 5);
+    expect(turns).toBeGreaterThanOrEqual(3);
   });
 });
 

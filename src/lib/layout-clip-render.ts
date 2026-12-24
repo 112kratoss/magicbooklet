@@ -67,15 +67,19 @@ const ENCODER_SHARE = 1.15;
 /**
  * How long a shot's clip takes to make on this machine, in milliseconds, from a few of its frames
  * drawn now. The middle one of their times, so the first, which builds the models, does not count.
+ * Whoever else this process serves gets a turn after each: a frame of a full set can take a third of a second.
  */
-export function estimateLayoutClipMs(doc: LayoutDoc, shotId: string, probes = 5, now: () => number = () => performance.now()): number {
+export async function estimateLayoutClipMs(doc: LayoutDoc, shotId: string, probes = 5, now: () => number = () => performance.now()): Promise<number> {
   const { plan, frames } = scriptOfShot(doc, shotId);
   const painter = new LayoutClipPainter(doc, plan);
-  const took = Array.from({ length: probes }, (_, index) => {
+  const took: number[] = [];
+  for (let index = 0; index < probes; index++) {
     const began = now();
     painter.draw(frames[Math.floor(((index + 0.5) / probes) * frames.length)]!);
-    return now() - began;
-  }).sort((a, b) => a - b);
+    took.push(now() - began);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  took.sort((a, b) => a - b);
   return took[Math.floor(probes / 2)]! * frames.length * ENCODER_SHARE;
 }
 
