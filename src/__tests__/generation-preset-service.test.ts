@@ -264,6 +264,49 @@ describe('the preset routes\' service', () => {
   });
 });
 
+// The app asks someone about Meta and Sand AI at their first run on one of their models, by the
+// model's name (ugc-mobile/lib/ai-data-consent.ts). A preset never tells the app its model.
+describe('a preset on a maker the apps ask about on its own', () => {
+  const muse = manifest({
+    slug: 'on-muse',
+    model: { kind: 'video', id: 'muse-video-2.0' },
+    settings: { aspectRatio: '9:16', resolution: '720p', duration: 8, referenceMode: 'elements' },
+    boxes: [exampleBoxes[0]],
+    rules: {},
+  });
+  const seed = {
+    presets: [
+      presetRow({ id: 'p-muse', slug: 'on-muse', live_version_id: 'v-muse-1', available_mobile: true, sort_order: 1 }),
+      presetRow({ id: 'p-omni', slug: 'example-transition', live_version_id: 'v-omni-1', available_mobile: true, sort_order: 2 }),
+    ],
+    versions: [versionRow('v-muse-1', 'p-muse', 1, muse), versionRow('v-omni-1', 'p-omni', 1, omni)],
+  };
+
+  it('is offered on the web and not in the apps, whose list keeps the others', async () => {
+    const { client } = createClient(seed);
+    const slugs = async (platform: CatalogPlatform) => (
+      (await listPresetsForRoute({ client, platform, dependencies: { loadCatalog } })).presets.map((preset) => preset.slug)
+    );
+    expect(await slugs('web')).toEqual(['on-muse', 'example-transition']);
+    expect(await slugs('mobile')).toEqual(['example-transition']);
+  });
+
+  it('is refused to an app that opens, quotes or starts it by its address', async () => {
+    const { client } = createClient(seed);
+    const mobile = { platform: 'mobile' as const, userId: 'user-1' };
+    const notOffered = { status: 404, code: 'PRESET_NOT_FOUND' };
+    await expect(getPresetForRoute({ client, slug: 'on-muse', viewer: mobile, requestedVersion: null, dependencies: { loadCatalog } }))
+      .rejects.toMatchObject(notOffered);
+    await expect(quotePresetForRoute({ client, slug: 'on-muse', viewer: mobile, body: { version: 1, inputs: [] }, dependencies: { loadCatalog } }))
+      .rejects.toMatchObject(notOffered);
+    await expect(preparePresetStart({ client, slug: 'on-muse', viewer: mobile, body: { version: 1, inputs: [photo], expectedCostCredits: 48 }, dependencies: { loadCatalog } }))
+      .rejects.toMatchObject(notOffered);
+    // The same start on the web goes ahead.
+    expect(await preparePresetStart({ client, slug: 'on-muse', viewer: { platform: 'web', userId: 'user-1' }, body: { version: 1, inputs: [photo], expectedCostCredits: 48 }, dependencies: { loadCatalog } }))
+      .toMatchObject({ presetVersionId: 'v-muse-1', startBody: { modelId: 'muse-video-2.0' } });
+  });
+});
+
 describe('after a catalog release', () => {
   it('disables a live template the release fails, with the check\'s reason, and reads each live version whole', async () => {
     const { client, tables } = createClient(SEED);

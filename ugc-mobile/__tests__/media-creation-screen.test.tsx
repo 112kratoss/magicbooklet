@@ -138,7 +138,7 @@ function finishAnimations() {
 // (`__tests__/ai-data-consent.test.ts`). Here it answers yes unless a case says
 // otherwise, and the cases check that the screen asks before anything is sent.
 const aiDataConsentState = vi.hoisted(() => ({
-  ensure: vi.fn(async () => true),
+  ensure: vi.fn(async (_modelId?: string | null) => true),
 }));
 
 vi.mock('@/lib/ai-data-consent', () => ({
@@ -5026,6 +5026,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     });
 
     expect(aiDataConsentState.ensure).toHaveBeenCalledTimes(1);
+    // By its model, so a maker that joined after the person allowed sharing is asked about.
+    expect(aiDataConsentState.ensure).toHaveBeenCalledWith('nano-banana-2');
     expect(authState.api.startGeneration).not.toHaveBeenCalled();
     // Not even saved as an attempt: there is no request to check later.
     expect(draftStorage.setItem.mock.calls.map(([key]) => key))
@@ -5566,6 +5568,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(startGeneration).toHaveBeenCalledTimes(2);
     expect(startGeneration.mock.calls[1]?.[1]).toBe(firstKey);
     expect(startGeneration.mock.calls[1]?.[0]).toEqual(startGeneration.mock.calls[0]?.[0]);
+    // The replay asks by the saved run's model, as the run itself did.
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([['fallback-video-v2'], ['fallback-video-v2']]);
     expect(authState.api.getVideoGeneration).toHaveBeenCalledWith('unified-video-prediction');
     expect(draftStorage.removeItem).toHaveBeenCalledWith(attemptKey);
     vi.useRealTimers();

@@ -30,6 +30,10 @@ export default function AiDataSharingScreen() {
   const theme = useAppTheme();
   const consent = useAiDataConsent();
   const grantedOn = consent.grantedAt ? formatAiDataConsentDate(consent.grantedAt) : '';
+  // Makers the list above names that joined after this answer, which does not cover them.
+  const stillToAsk = consent.stillToAsk.length > 0
+    ? `${consent.stillToAsk.join(' and ')} joined later, so you’ll be asked before anything goes there. `
+    : '';
 
   return (
     <Screen>
@@ -60,7 +64,7 @@ export default function AiDataSharingScreen() {
           <AppText variant="cardTitle">{consent.grantedAt ? 'Allowed' : 'Not allowed'}</AppText>
           <AppText variant="bodySm" color="muted">
             {consent.grantedAt
-              ? `${grantedOn ? `You allowed this on ${grantedOn}. ` : ''}If you withdraw, nothing more is sent from this phone, and you’ll be asked again the next time you create.`
+              ? `${grantedOn ? `You allowed this on ${grantedOn}. ` : ''}${stillToAsk}If you withdraw, nothing more is sent from this phone, and you’ll be asked again the next time you create.`
               : 'Nothing is sent from this phone until you allow it. You’ll be asked the first time you create.'}
           </AppText>
         </View>

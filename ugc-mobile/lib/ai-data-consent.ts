@@ -27,13 +27,22 @@ import { showConfirmDialog } from '@/lib/dialog';
  */
 
 /**
- * Raise when what is sent, or who receives it, changes materially. A stored
- * answer from another version is ignored, so everyone is asked again.
+ * Which list of makers an answer was given to. Raise it with every maker added to
+ * `AI_MODEL_MAKERS`, and give that maker a line in `LATER_MAKERS`: an answer given to an
+ * earlier list still holds for the makers on it, and the new one is asked about on its own,
+ * the first time a run would go to it (owner, 2026-12-25: not everyone again).
  */
 // 2: PixVerse joined the makers (PixVerse V6, 2026-10-08).
 // 3: ShengShu (Vidu Q4) and Lightricks (LTX 2.5) joined them (2026-12-13).
 // 4: Anthropic joined them, for an Advanced Enhance written by Claude (2026-12-20).
-export const AI_DATA_CONSENT_VERSION = 4;
+// 5: Meta (Muse Video 2.0) and Sand AI (MAGI-2) joined them (2026-12-25), asked about one by one.
+export const AI_DATA_CONSENT_VERSION = 5;
+
+/**
+ * The oldest answer that still holds. Raise it to the current version only when what is sent,
+ * or why, changes: then every phone is asked again. Up to version 4 a new maker did that too.
+ */
+const OLDEST_ANSWER_THAT_HOLDS = 4;
 
 export const AI_DATA_CONSENT_STORAGE_KEY = 'magicbooklet.ai-data-consent.v1';
 
@@ -59,7 +68,30 @@ export const AI_MODEL_MAKERS = [
   'ShengShu',
   'Lightricks',
   'Anthropic',
+  'Meta',
+  'Sand AI',
 ] as const;
+
+/**
+ * The makers named after `OLDEST_ANSWER_THAT_HOLDS`, with the version that named each and the
+ * ids of its models. Someone who answered before that version is asked about the maker itself.
+ *
+ * The ids are matched by family, so a later Muse published without an app update is still
+ * recognised as Meta's. `src/__tests__/ai-data-recipients.test.ts` holds this to the maker of
+ * every model the apps are offered.
+ */
+const LATER_MAKERS = [
+  { maker: 'Meta', since: 5, modelIds: /^muse-/ },
+  { maker: 'Sand AI', since: 5, modelIds: /^magi-/ },
+] as const;
+
+export type LaterAiModelMaker = (typeof LATER_MAKERS)[number]['maker'];
+
+/** The later maker a run on this model goes to, or null when every answer that holds named it. */
+export function laterMakerOfModel(modelId: string | null | undefined): LaterAiModelMaker | null {
+  if (!modelId) return null;
+  return LATER_MAKERS.find((entry) => entry.modelIds.test(modelId))?.maker ?? null;
+}
 
 export function formatAiModelMakers(conjunction: 'or' | 'and' = 'or') {
   return `${AI_MODEL_MAKERS.slice(0, -1).join(', ')} ${conjunction} ${AI_MODEL_MAKERS[AI_MODEL_MAKERS.length - 1]}`;
@@ -75,6 +107,19 @@ export const AI_DATA_CONSENT_MESSAGE =
   + `${formatAiModelMakers('or')}. `
   + 'It’s sent only to make your result, and never with your name or email. '
   + 'You can change this in Settings → AI data sharing.';
+
+/** Put to someone whose answer came before this maker was named: the same four things, about it alone. */
+export function laterMakerConsentTitle(maker: LaterAiModelMaker) {
+  return `Share your prompts and media with ${maker}?`;
+}
+
+export function laterMakerConsentMessage(maker: LaterAiModelMaker) {
+  return `${maker} makes this model, and wasn’t on the list when you allowed sharing. `
+    + 'To create with it, Magic Booklet sends your prompt and any photos, videos or audio you add to Kie.ai, '
+    + `which runs our AI models, and to ${maker}. `
+    + 'It’s sent only to make your result, and never with your name or email. '
+    + 'You can change this in Settings → AI data sharing.';
+}
 
 /**
  * The same facts at more length, for Settings → AI data sharing. All of the
@@ -92,28 +137,53 @@ export const AI_DATA_RECIPIENTS =
 export const AI_DATA_USE =
   'Only to make the result you asked for. Your name, email and payment details are never sent.';
 
-type StoredAiDataConsent = { version: number; grantedAt: string };
+type StoredAiDataConsent = {
+  version: number;
+  grantedAt: string;
+  /** Makers named after that version and allowed since, each on its own question. */
+  also?: LaterAiModelMaker[];
+};
 
 export type AiDataConsentSnapshot = {
   /** False until the stored answer has been read, so a screen can wait rather than flash "not allowed". */
   hydrated: boolean;
   /** When permission was given on this phone, or null when it has not been. */
   grantedAt: string | null;
+  /** Makers named since that answer and not allowed yet: each is asked about before anything goes to it. */
+  stillToAsk: readonly LaterAiModelMaker[];
 };
 
 export function parseStoredAiDataConsent(raw: string | null): StoredAiDataConsent | null {
   if (!raw) return null;
   try {
-    const value = JSON.parse(raw) as Partial<StoredAiDataConsent> | null;
-    if (value?.version !== AI_DATA_CONSENT_VERSION) return null;
-    if (typeof value.grantedAt !== 'string' || Number.isNaN(Date.parse(value.grantedAt))) return null;
-    return { version: value.version, grantedAt: value.grantedAt };
+    const value = JSON.parse(raw) as Partial<Record<keyof StoredAiDataConsent, unknown>> | null;
+    const version = value?.version;
+    if (typeof version !== 'number' || !Number.isInteger(version)) return null;
+    if (version < OLDEST_ANSWER_THAT_HOLDS || version > AI_DATA_CONSENT_VERSION) return null;
+    if (typeof value?.grantedAt !== 'string' || Number.isNaN(Date.parse(value.grantedAt))) return null;
+    const stored = Array.isArray(value.also) ? value.also as unknown[] : [];
+    const also = LATER_MAKERS.map(({ maker }) => maker).filter((maker) => stored.includes(maker));
+    return { version, grantedAt: value.grantedAt, ...(also.length > 0 ? { also } : {}) };
   } catch {
     return null;
   }
 }
 
-let snapshot: AiDataConsentSnapshot = { hydrated: false, grantedAt: null };
+function snapshotOf(answer: StoredAiDataConsent | null): AiDataConsentSnapshot {
+  return {
+    hydrated: true,
+    grantedAt: answer?.grantedAt ?? null,
+    stillToAsk: answer
+      ? LATER_MAKERS.filter(({ maker, since }) => since > answer.version && !answer.also?.includes(maker)).map(({ maker }) => maker)
+      : [],
+  };
+}
+
+const NOT_READ_YET: AiDataConsentSnapshot = { hydrated: false, grantedAt: null, stillToAsk: [] };
+
+// The answer in force, and what screens read of it.
+let answer: StoredAiDataConsent | null = null;
+let snapshot: AiDataConsentSnapshot = NOT_READ_YET;
 let hydration: Promise<void> | null = null;
 let pendingRequest: Promise<boolean> | null = null;
 // Whether a creation screen has put the question in this run of the app.
@@ -122,9 +192,16 @@ let askedOnOpen = false;
 let answers = 0;
 const listeners = new Set<() => void>();
 
-function publish(next: AiDataConsentSnapshot) {
-  snapshot = next;
+function publish(next: StoredAiDataConsent | null) {
+  answer = next;
+  snapshot = snapshotOf(next);
   for (const listener of listeners) listener();
+}
+
+function store(next: StoredAiDataConsent) {
+  answers += 1;
+  publish(next);
+  return AsyncStorage.setItem(AI_DATA_CONSENT_STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
 }
 
 /** Reads the stored answer once. A failed read counts as no permission, so the person is asked. */
@@ -135,11 +212,7 @@ export function hydrateAiDataConsent() {
     .then((raw) => parseStoredAiDataConsent(raw))
     .catch(() => null)
     .then((stored) => {
-      if (answers !== answersBefore) {
-        publish({ ...snapshot, hydrated: true });
-        return;
-      }
-      publish({ hydrated: true, grantedAt: stored?.grantedAt ?? null });
+      publish(answers === answersBefore ? stored : answer);
     });
   return hydration;
 }
@@ -164,11 +237,14 @@ export function hasAiDataConsent() {
  * and the next launch asks again: that errs toward asking.
  */
 export function grantAiDataConsent(now: Date = new Date()) {
-  answers += 1;
-  const grantedAt = now.toISOString();
-  publish({ hydrated: true, grantedAt });
-  const stored: StoredAiDataConsent = { version: AI_DATA_CONSENT_VERSION, grantedAt };
-  return AsyncStorage.setItem(AI_DATA_CONSENT_STORAGE_KEY, JSON.stringify(stored)).catch(() => undefined);
+  return store({ version: AI_DATA_CONSENT_VERSION, grantedAt: now.toISOString() });
+}
+
+/** Adds one later maker to an answer that holds, whose version and date stay as they were. */
+function allowLaterMaker(maker: LaterAiModelMaker) {
+  // Withdrawn while the question was up: there is no answer left to add to.
+  if (!answer) return Promise.resolve();
+  return store({ ...answer, also: [...(answer.also ?? []), maker] });
 }
 
 /** Nothing more is sent until permission is given again, when the next request asks. */
@@ -176,14 +252,28 @@ export function withdrawAiDataConsent() {
   answers += 1;
   // Settings says "you’ll be asked again the next time you create".
   askedOnOpen = false;
-  publish({ hydrated: true, grantedAt: null });
+  publish(null);
   return AsyncStorage.removeItem(AI_DATA_CONSENT_STORAGE_KEY).catch(() => undefined);
+}
+
+function askToShare(title: string, message: string) {
+  return showConfirmDialog({ title, message, confirmLabel: 'Allow', cancelLabel: 'Don’t Allow' });
 }
 
 /**
  * The gate in front of every request that sends a prompt or media to an AI
  * service. Resolves true when permission was already given, or is given now;
  * anything else resolves false, and the caller sends nothing.
+ *
+ * A run passes the id of its model. When that model's maker was named after the
+ * person answered (`LATER_MAKERS`), they are asked about that maker alone, once.
+ * An enhance and a Seedance reference go to makers every answer that holds has
+ * named, so they pass none. Nor does a template, whose model the app is not told.
+ * The server offers the apps no preset on a later maker's model
+ * (`MAKERS_THE_APPS_ASK_ABOUT_ALONE` in `src/lib/ai-data-recipients.ts`), and the
+ * studio templates run on none. A creator's workflow template can hold any model:
+ * none is published (2026-12-25), and one with a later maker's step needs that
+ * step's model sent to the app before it is.
  *
  * Asked with the app's own dialog: the system alert on iOS, which shows over
  * the modal screens the create flow lives in. The buttons are the pair iOS uses
@@ -196,19 +286,21 @@ export function withdrawAiDataConsent() {
  * is stored, every step here settles in microtasks, before the next touch is
  * handled, so a caller's own in-flight guard still sees the second tap.
  */
-export function ensureAiDataConsent(): Promise<boolean> {
+export function ensureAiDataConsent(modelId?: string | null): Promise<boolean> {
   if (pendingRequest) return Promise.resolve(false);
   const request = (async () => {
     await hydrateAiDataConsent();
-    if (hasAiDataConsent()) return true;
-    const allowed = await showConfirmDialog({
-      title: AI_DATA_CONSENT_TITLE,
-      message: AI_DATA_CONSENT_MESSAGE,
-      confirmLabel: 'Allow',
-      cancelLabel: 'Don’t Allow',
-    });
-    if (allowed) await grantAiDataConsent();
-    return allowed;
+    if (!hasAiDataConsent()) {
+      // This question names every maker, the later ones too.
+      const allowed = await askToShare(AI_DATA_CONSENT_TITLE, AI_DATA_CONSENT_MESSAGE);
+      if (allowed) await grantAiDataConsent();
+      return allowed;
+    }
+    const maker = laterMakerOfModel(modelId);
+    if (!maker || !snapshot.stillToAsk.includes(maker)) return true;
+    const allowed = await askToShare(laterMakerConsentTitle(maker), laterMakerConsentMessage(maker));
+    if (allowed) await allowLaterMaker(maker);
+    return allowed && hasAiDataConsent();
   })();
   pendingRequest = request;
   void request.finally(() => {
@@ -232,7 +324,7 @@ export function askAiDataConsentOnOpen() {
   void ensureAiDataConsent();
 }
 
-/** Runs `send` only once permission is in hand. */
+/** Runs `send`, a template's start, only once permission is in hand. */
 export async function withAiDataConsent(send: () => void) {
   if (await ensureAiDataConsent()) send();
 }
@@ -254,7 +346,8 @@ export function useAiDataConsent(): AiDataConsentSnapshot {
 /** Test seam: the module holds process state, so a suite has to be able to reset it. */
 export function resetAiDataConsentForTests() {
   listeners.clear();
-  snapshot = { hydrated: false, grantedAt: null };
+  answer = null;
+  snapshot = NOT_READ_YET;
   hydration = null;
   pendingRequest = null;
   askedOnOpen = false;

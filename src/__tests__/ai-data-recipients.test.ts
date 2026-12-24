@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { ADVANCED_ENHANCER_MAKERS, AI_MODEL_MAKER_BY_MODEL_ID, AI_MODEL_MAKERS, PROMPT_ENHANCER_MAKERS } from '@/lib/ai-data-recipients';
+import {
+  ADVANCED_ENHANCER_MAKERS,
+  AI_MODEL_MAKER_BY_MODEL_ID,
+  AI_MODEL_MAKERS,
+  MAKERS_THE_APPS_ASK_ABOUT_ALONE,
+  PROMPT_ENHANCER_MAKERS,
+} from '@/lib/ai-data-recipients';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { IMAGE_MODELS, MOTION_MODELS, SOUND_EFFECT_MODELS, VIDEO_MODELS, VOICEOVER_MODELS } from '@/lib/models';
 
@@ -36,6 +42,15 @@ function mobileMakers() {
   return new Set([...list.matchAll(/'([^']+)'/g)].map((match) => match[1]));
 }
 
+/** The app's makers asked about on their own, with the rule that recognises their models. */
+function laterMakers() {
+  const source = readFileSync('ugc-mobile/lib/ai-data-consent.ts', 'utf8');
+  const list = source.match(/const LATER_MAKERS = \[([\s\S]*?)\] as const;/)?.[1];
+  if (!list) throw new Error('LATER_MAKERS not found in ugc-mobile/lib/ai-data-consent.ts');
+  return [...list.matchAll(/\{ maker: '([^']+)', since: (\d+), modelIds: \/(.+?)\/ \}/g)]
+    .map(([, maker, since, pattern]) => ({ maker, since: Number(since), modelIds: new RegExp(pattern) }));
+}
+
 describe('who receives a person’s prompts and media', () => {
   it.each(allModelIds)('%s names its maker', (id) => {
     expect(makerOf[id]).toBeTruthy();
@@ -55,6 +70,23 @@ describe('who receives a person’s prompts and media', () => {
   it('names exactly the makers the mobile app can send to, in the question it asks first', () => {
     const expected = new Set([...mobileModelIds.map((id) => makerOf[id]), ...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]);
     expect([...mobileMakers()].sort()).toEqual([...expected].sort());
+  });
+
+  it('asks about each later maker by exactly its own models, for someone who answered before it joined', () => {
+    // A model of Meta's the app did not recognise would go to Meta without the question; one of
+    // another maker's would put a question about a company that receives nothing.
+    const makers = laterMakers();
+    expect(new Set(makers.map(({ maker }) => maker))).toEqual(MAKERS_THE_APPS_ASK_ABOUT_ALONE);
+    const version = Number(/export const AI_DATA_CONSENT_VERSION = (\d+);/.exec(readFileSync('ugc-mobile/lib/ai-data-consent.ts', 'utf8'))?.[1]);
+    for (const { maker, since, modelIds } of makers) {
+      expect(since, maker).toBeLessThanOrEqual(version);
+      expect(mobileModelIds.filter((id) => modelIds.test(id)), maker).toEqual(mobileModelIds.filter((id) => makerOf[id] === maker));
+      expect(mobileModelIds.some((id) => makerOf[id] === maker), maker).toBe(true);
+    }
+    // Enhancing passes no model, so its writers' makers are ones every answer that holds has named.
+    for (const maker of [...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]) {
+      expect(MAKERS_THE_APPS_ASK_ABOUT_ALONE.has(maker), maker).toBe(false);
+    }
   });
 
   it('says the enhancer is GPT, and Gemini when GPT fails, as the app and the policy do', async () => {

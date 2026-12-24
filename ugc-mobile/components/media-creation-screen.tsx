@@ -3311,8 +3311,9 @@ function IdentityCreationScreen({
       return;
     }
     // Last, so the question comes only for a run that is ready to go, and a
-    // refusal leaves the draft exactly as it was.
-    if (!(await ensureAiDataConsent())) return;
+    // refusal leaves the draft exactly as it was. The model's id brings its own maker's
+    // question when that maker joined after the person allowed sharing.
+    if (!(await ensureAiDataConsent(currentCatalogModel.id))) return;
     setMessage(null);
     setRunFailure(null);
     setPromptMessage(null);
@@ -3343,8 +3344,16 @@ function IdentityCreationScreen({
   const checkPendingAttempt = async () => {
     const attempt = pendingAttempt;
     if (!attempt || activeGenerationRequestKeyRef.current || attempt.identityUserId !== identityUserId) return;
+    let request: CatalogGenerationRequest | null = null;
+    if (attempt.route === 'unified') {
+      try {
+        request = JSON.parse(attempt.requestJson) as CatalogGenerationRequest;
+      } catch {
+        request = null;
+      }
+    }
     // The replay sends the saved request again, and permission may have been withdrawn since.
-    if (!(await ensureAiDataConsent())) return;
+    if (!(await ensureAiDataConsent(request?.modelId))) return;
     setMessage(null);
     setRunFailure(null);
     setPromptMessage(null);
@@ -3358,14 +3367,6 @@ function IdentityCreationScreen({
     const attemptedAt = Date.parse(attempt.createdAt);
     setGenerationStartedAt(Number.isFinite(attemptedAt) ? attemptedAt : Date.now());
     setWorkspaceVisible(true);
-    let request: CatalogGenerationRequest | null = null;
-    if (attempt.route === 'unified') {
-      try {
-        request = JSON.parse(attempt.requestJson) as CatalogGenerationRequest;
-      } catch {
-        request = null;
-      }
-    }
     await runGenerationAttempt(attempt, { draft: latestDrafts.current[attempt.tool], request });
   };
 

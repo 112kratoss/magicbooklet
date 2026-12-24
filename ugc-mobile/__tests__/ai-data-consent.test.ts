@@ -35,6 +35,9 @@ import {
   grantAiDataConsent,
   hasAiDataConsent,
   hydrateAiDataConsent,
+  laterMakerConsentMessage,
+  laterMakerConsentTitle,
+  laterMakerOfModel,
   parseStoredAiDataConsent,
   resetAiDataConsentForTests,
   subscribeAiDataConsent,
@@ -43,6 +46,13 @@ import {
 } from '../lib/ai-data-consent';
 
 const STORED = JSON.stringify({ version: AI_DATA_CONSENT_VERSION, grantedAt: '2026-09-25T08:00:00.000Z' });
+// What a phone holds whose person allowed sharing before Meta and Sand AI joined (0.2.3, 2026-12-20).
+const BEFORE_META = JSON.stringify({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z' });
+
+/** What the app last wrote to the phone. */
+function lastStored() {
+  return JSON.parse(storage.setItem.mock.calls.at(-1)?.[1] ?? 'null') as unknown;
+}
 
 beforeEach(() => {
   resetAiDataConsentForTests();
@@ -96,19 +106,31 @@ describe('the stored answer', () => {
     expect(parseStoredAiDataConsent(null)).toBeNull();
   });
 
+  it('drops an answer older than the last time everyone was asked, and any it cannot read', () => {
+    const grantedAt = '2026-12-13T08:00:00.000Z';
+    for (const version of [1, 2, 3, 4.5, '4', null]) {
+      expect(parseStoredAiDataConsent(JSON.stringify({ version, grantedAt })), String(version)).toBeNull();
+    }
+    expect(parseStoredAiDataConsent(BEFORE_META)).toEqual({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z' });
+    // Only makers this build knows count as allowed since.
+    expect(parseStoredAiDataConsent(JSON.stringify({ version: 4, grantedAt, also: ['Meta', 'Somebody', 7] })))
+      .toEqual({ version: 4, grantedAt, also: ['Meta'] });
+    expect(parseStoredAiDataConsent(JSON.stringify({ version: 4, grantedAt, also: 'Meta' }))).toEqual({ version: 4, grantedAt });
+  });
+
   it('restores an answer given before', async () => {
     storage.getItem.mockResolvedValue(STORED);
     await hydrateAiDataConsent();
 
     expect(storage.getItem).toHaveBeenCalledWith(AI_DATA_CONSENT_STORAGE_KEY);
-    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: '2026-09-25T08:00:00.000Z' });
+    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: '2026-09-25T08:00:00.000Z', stillToAsk: [] });
   });
 
   it('treats a failed read as no permission, so the person is asked', async () => {
     storage.getItem.mockRejectedValue(new Error('disk'));
     await hydrateAiDataConsent();
 
-    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: null });
+    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: null, stillToAsk: [] });
   });
 
   it('keeps an answer given while the first read was still in flight', async () => {
@@ -207,6 +229,129 @@ describe('ensureAiDataConsent', () => {
 
     await expect(ensureAiDataConsent()).resolves.toBe(true);
     expect(hasAiDataConsent()).toBe(true);
+  });
+});
+
+// Owner, 2026-12-25: a new maker is not a reason to ask everyone again. Up to version 4 it was.
+describe('a maker that joined after someone allowed sharing', () => {
+  /** The question on opening is put without being awaited, so let it settle. */
+  async function settle() {
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  }
+
+  it('is recognised by its models, and no other model is', () => {
+    expect(laterMakerOfModel('muse-video-2.0')).toBe('Meta');
+    expect(laterMakerOfModel('magi-2')).toBe('Sand AI');
+    // A later Muse, published to phones with no app update.
+    expect(laterMakerOfModel('muse-video-3')).toBe('Meta');
+    for (const modelId of ['seedance-2-mini', 'nano-banana-2', 'kling-4.5-preview', 'imagine-muse-1', '', null, undefined]) {
+      expect(laterMakerOfModel(modelId), String(modelId)).toBeNull();
+    }
+  });
+
+  it('asks nothing of them on opening a creation screen, or for any other maker’s model', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+
+    askAiDataConsentOnOpen();
+    await settle();
+    await expect(ensureAiDataConsent('seedance-2-mini')).resolves.toBe(true);
+    // An enhance, a Seedance reference and a template name no model.
+    await expect(ensureAiDataConsent()).resolves.toBe(true);
+
+    expect(dialog.showConfirmDialog).not.toHaveBeenCalled();
+    expect(getAiDataConsentSnapshot()).toEqual({
+      hydrated: true,
+      grantedAt: '2026-12-21T08:00:00.000Z',
+      stillToAsk: ['Meta', 'Sand AI'],
+    });
+  });
+
+  it('asks about that maker alone at the first run on its model, then not again', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+    dialog.showConfirmDialog.mockResolvedValue(true);
+
+    await expect(ensureAiDataConsent('muse-video-2.0')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledWith({
+      title: laterMakerConsentTitle('Meta'),
+      message: laterMakerConsentMessage('Meta'),
+      confirmLabel: 'Allow',
+      cancelLabel: 'Don’t Allow',
+    });
+    // The first answer keeps its version and date: it never covered Sand AI.
+    expect(lastStored()).toEqual({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z', also: ['Meta'] });
+
+    await expect(ensureAiDataConsent('muse-video-2.0')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+
+    await expect(ensureAiDataConsent('magi-2')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenLastCalledWith(expect.objectContaining({ title: laterMakerConsentTitle('Sand AI') }));
+    expect(lastStored()).toMatchObject({ also: ['Meta', 'Sand AI'] });
+    expect(getAiDataConsentSnapshot().stillToAsk).toEqual([]);
+  });
+
+  it('remembers that answer after a restart', async () => {
+    storage.getItem.mockResolvedValue(JSON.stringify({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z', also: ['Meta'] }));
+
+    await expect(ensureAiDataConsent('muse-video-2.0')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).not.toHaveBeenCalled();
+    await expect(ensureAiDataConsent('magi-2')).resolves.toBe(false);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing there on Don’t Allow, keeps every other maker allowed, and asks again next time', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+
+    await expect(ensureAiDataConsent('muse-video-2.0')).resolves.toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(hasAiDataConsent()).toBe(true);
+    await expect(ensureAiDataConsent('seedance-2-mini')).resolves.toBe(true);
+
+    await expect(ensureAiDataConsent('muse-video-2.0')).resolves.toBe(false);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts one question, naming everyone, to someone who has not allowed sharing', async () => {
+    dialog.showConfirmDialog.mockResolvedValue(true);
+
+    await expect(ensureAiDataConsent('muse-video-2.0')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: AI_DATA_CONSENT_TITLE }));
+    expect(AI_DATA_CONSENT_MESSAGE).toContain('Meta');
+    expect(getAiDataConsentSnapshot().stillToAsk).toEqual([]);
+  });
+
+  it('sends nothing when sharing is withdrawn while the question is up', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+    let answerDialog!: (allowed: boolean) => void;
+    dialog.showConfirmDialog.mockReturnValue(new Promise((resolve) => { answerDialog = resolve; }));
+
+    const run = ensureAiDataConsent('muse-video-2.0');
+    await vi.waitFor(() => expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1));
+    await withdrawAiDataConsent();
+    answerDialog(true);
+
+    await expect(run).resolves.toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('says what is sent, to whom, why, what never goes, and where to change it', () => {
+    for (const maker of ['Meta', 'Sand AI'] as const) {
+      const message = laterMakerConsentMessage(maker);
+      for (const part of [
+        `${maker} makes this model`,
+        'your prompt and any photos, videos or audio you add',
+        'Kie.ai',
+        `and to ${maker}`,
+        'only to make your result',
+        'never with your name or email',
+        'Settings → AI data sharing',
+      ]) {
+        expect(message).toContain(part);
+      }
+      expect(laterMakerConsentTitle(maker).endsWith('?')).toBe(true);
+      expect(laterMakerConsentTitle(maker).length).toBeLessThanOrEqual(60);
+    }
   });
 });
 

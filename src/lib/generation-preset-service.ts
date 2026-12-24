@@ -2,6 +2,11 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import {
+  AI_MODEL_MAKER_BY_MODEL_ID,
+  MAKERS_THE_APPS_ASK_ABOUT_ALONE,
+  type AiModelMaker,
+} from '@/lib/ai-data-recipients';
 import { logBackendError } from '@/lib/backend-logger';
 import {
   GenerationStartIdempotencyError,
@@ -121,7 +126,16 @@ export function presetSamplePrice(
 }
 
 async function catalogFor(platform: CatalogPlatform, dependencies: PresetServiceDependencies) {
-  return loadUnifiedGenerationCatalog(dependencies.loadCatalog ?? loadPublishedGenerationModelCatalog, platform);
+  const snapshot = await loadUnifiedGenerationCatalog(dependencies.loadCatalog ?? loadPublishedGenerationModelCatalog, platform);
+  if (platform !== 'mobile') return snapshot;
+  // A preset's page never says which model it runs, and the apps ask about these makers by the
+  // model's name before a person's files go to them, so a preset on one is not offered there.
+  const makerOf: Partial<Record<string, AiModelMaker>> = AI_MODEL_MAKER_BY_MODEL_ID;
+  const models = snapshot.catalog.models.filter((model) => {
+    const maker = makerOf[model.id];
+    return !maker || !MAKERS_THE_APPS_ASK_ABOUT_ALONE.has(maker);
+  });
+  return { ...snapshot, catalog: { ...snapshot.catalog, models } };
 }
 
 function summaryOf(
@@ -140,7 +154,7 @@ function summaryOf(
   });
 }
 
-/** `GET /api/presets`: the templates live on the caller's platform, whose model that platform's catalog offers. */
+/** `GET /api/presets`: the templates live on the caller's platform, whose model that platform's catalog offers (`catalogFor`). */
 export async function listPresetsForRoute({
   client,
   platform,

@@ -50,7 +50,13 @@ Meta's API, no "limited-time", "until" or "% off" wording.
 
 - App id `muse-video-2.0`, provider `muse` (a branch of its own), maker Meta: **web only**
   (`WEB_ONLY_VIDEO_MODEL_IDS`) until an app update names Meta in the AI-data question, as LTX 2.5
-  was kept for Lightricks. The privacy policy names it "Muse Video, on the web".
+  was kept for Lightricks. The privacy policy named it "Muse Video, on the web".
+- **On the apps from release `muse-magi-mobile-20261225`** (`2026-12-25-muse-magi-mobile.json`,
+  pinned by `muse-magi-mobile-manifest.test.ts`): the apps name Meta from consent version 5
+  (`ugc-mobile/lib/ai-data-consent.ts`), `WEB_ONLY_VIDEO_MODEL_IDS` is empty, and the policy says
+  "Muse Video". Someone who allowed sharing before that is asked about Meta alone, at their first
+  run on it (`LATER_MAKERS`), and nobody else is asked again (owner, 2026-12-25). The release is
+  published only once that app update is out on both platforms.
 - Text, or up to **ten** reference pictures (Kie takes 20) sent as `reference_images`; the start
   rewrites each picture's @name to the `@ImageN` of its place (`src/lib/muse-video-prompt.ts`), so
   the prompt Kie reads names its pictures as Meta's grammar asks. A start frame is refused: a
