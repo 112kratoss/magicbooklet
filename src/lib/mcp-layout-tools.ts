@@ -87,9 +87,10 @@ const TITLE = PLAIN(LAYOUT_LIMITS.nameLength);
  * names here, and are refused with all of them.
  */
 const OP_NAME = z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]]);
+const NOT_AN_OPERATION = `not an operation (they are: ${LAYOUT_OP_NAMES.join(', ')})`;
 const OP_NAME_ELSEWHERE = z
-  .string()
-  .refine((name): name is LayoutOpName => (LAYOUT_OP_NAMES as readonly string[]).includes(name), `not an operation (they are: ${LAYOUT_OP_NAMES.join(', ')})`);
+  .string(NOT_AN_OPERATION)
+  .refine((name): name is LayoutOpName => (LAYOUT_OP_NAMES as readonly string[]).includes(name), NOT_AN_OPERATION);
 /** Operations as the tool list has them: a name, and fields the server's own parser judges. */
 const operations = <Name extends z.ZodType<LayoutOpName>>(name: Name) => z.array(z.looseObject({ op: name })).max(LAYOUT_LIMITS.opsPerBatch);
 const OPERATIONS_WORDS = `Operations in order, at most ${LAYOUT_LIMITS.opsPerBatch}, each {op, ...its fields}. Get an operation's fields from list_layout_assets with operations before you first use it.`;

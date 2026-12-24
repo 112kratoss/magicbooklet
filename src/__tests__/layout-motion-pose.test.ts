@@ -119,6 +119,8 @@ describe('a pose of the library in the drawing code’s signs', () => {
   });
 
   it('writes no -0, which a stored layout would give back as 0', () => {
+    // A crawl draws one knee up at a time, ahead of the hips and not behind them.
+    expect(drawnJoints({ torsoX: 1.3, hipLX: 0.2, hipRX: 0.9, kneeL: 0.3, kneeR: 1.6 }, 'crawl-fast-military')).toMatchObject({ hipLX: 0.2, hipRX: 0.9 });
     expect(Object.is(drawnJoints({ torsoX: 0 }).torsoX, 0)).toBe(true);
   });
 

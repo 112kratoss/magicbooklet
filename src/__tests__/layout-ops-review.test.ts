@@ -202,19 +202,30 @@ describe('what a batch may cost (finding 1)', () => {
     }
   });
 
+  it('lets somebody who was carried below the floor off, and their vehicle be removed', () => {
+    const people = [{ op: 'add_entity', sceneId: 'sc1', entityId: 'pickup', assetId: 'vehicle.pickup', x: 0, y: 20, z: 0 }, person('a', 0, 0)];
+    const low = run([...people, { op: 'attach_entity', entityId: 'a', parentId: 'pickup' }, { op: 'move_entity', entityId: 'pickup', y: 0 }]);
+    if (!low.ok) throw new Error(JSON.stringify(low.errors));
+    for (const op of [{ op: 'attach_entity', entityId: 'a', parentId: null }, { op: 'remove_entity', entityId: 'pickup' }]) {
+      const off = applyLayoutOps(low.doc, [op]);
+      if (!off.ok) throw new Error(JSON.stringify(off.errors));
+      expect(off.doc.scenes[0]!.entities.find((entity) => entity.id === 'a')!.transform.position.y).toBe(0);
+    }
+  });
+
   it('refuses more fights than a batch may set, whichever way they are asked for, at the first one over', () => {
     // 80 of them took 14.8 s on the dev Mac.
-    const people = [person('a', 0, 0), person('b', 1.2, 0)];
+    const people = [person('a', 0, 0), person('b', 1.2, 0), person('c', 20, 0), person('d', 21.2, 0)];
     const three = [
       { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'a', on: 'b', move: 'jab' }] },
       { op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'fight' },
       { op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: 'f', x: 9, z: 0 },
     ];
     const fights = [...three, ...three].slice(0, LAYOUT_LIMITS.fightsPerBatch);
-    fights[3] = { ...three[0]! };
+    fights[3] = { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'c', on: 'd', move: 'jab' }] };
     expect(run([...people, ...fights]).ok).toBe(true);
     expect(refused([...people, ...fights, three[1]!])).toEqual([
-      { index: 2 + LAYOUT_LIMITS.fightsPerBatch, op: 'choreograph_entities', message: 'one batch sets at most 4 fights; send the others in another batch' },
+      { index: 4 + LAYOUT_LIMITS.fightsPerBatch, op: 'choreograph_entities', message: 'one batch sets at most 4 fights; send the others in another batch' },
     ]);
     // Dances are not fights.
     expect(run([...people, ...Array.from({ length: 10 }, () => ({ op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'dance' }))]).ok).toBe(true);

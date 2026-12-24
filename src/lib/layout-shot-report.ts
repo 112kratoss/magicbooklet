@@ -584,6 +584,8 @@ const NAMED_PER_LINE = 6;
 const BLOW_REACHES_M = 0.15;
 /** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
 const FIGHTERS_MEET_M = 0.35;
+/** The longest one leg of a dive or a fall takes, seconds. */
+const GOES_DOWN_S = 0.6;
 
 export function buildLayoutShotReport(
   doc: LayoutDoc,
@@ -793,7 +795,9 @@ export function buildLayoutShotReport(
     const inTime = [...marks].sort((a, b) => a.time - b.time);
     const slides = inTime.findIndex((mark, index) => {
       const next = inTime[index + 1];
-      if (!mover || !next || mark.time >= shot.duration || !(liesAt(mark) || liesAt(next))) return false;
+      if (!mover || !next || mark.time >= shot.duration) return false;
+      // A leg that ends on the ground is a dive or a fall, which goes somewhere: only a slow one is a slide.
+      if (!liesAt(mark) && !(liesAt(next) && next.time - mark.time > GOES_DOWN_S)) return false;
       // Face down the whole way is how somebody swims.
       if (liesAt(mark) && liesAt(next) && Math.max(mark.joints!.bodyPitch!, next.joints!.bodyPitch!) < 0) return false;
       return Math.hypot(next.position.x - mark.position.x, next.position.z - mark.position.z) > LYING_TRAVEL_M * mover.transform.scale;
@@ -986,13 +990,22 @@ export function buildLayoutShotReport(
     entityCount: solid.length,
     hits,
     hitsPerSecond: round1(hits.length / shot.duration),
-    lines: Object.entries(opts.linesOf ?? LAYOUT_REPORT_LINES).flatMap(([group, linesOf]) => linesOf({ scene, shot, evaluator }).map((line) => ({ ...line, group }))),
+    lines: Object.entries(opts.linesOf ?? LAYOUT_REPORT_LINES).flatMap(([group, linesOf]) => linesFrom(group, linesOf, { scene, shot, evaluator })),
     broughtDown: broughtDown(
       scene.entities.filter((e) => fighting.has(e.id)).map((e) => ({ id: e.id, y: e.transform.position.y })),
       new Map(tracks.map((track) => [track.entityId, track.marks])),
     ),
     problems,
   };
+}
+
+/** A group's lines; where working them out fails, a line that says so: the rest of the report is true without them. */
+function linesFrom(group: string, linesOf: LayoutReportLines, shot: Parameters<LayoutReportLines>[0]): LayoutShotReport['lines'] {
+  try {
+    return linesOf(shot).map((line) => ({ ...line, group }));
+  } catch {
+    return [{ group, name: group.toUpperCase(), says: 'could not be worked out' }];
+  }
 }
 
 /** Every shot of the document (or of one scene). */
@@ -1037,6 +1050,8 @@ export interface RenderedLayoutShot {
   linesNotShown: string[];
 }
 
+/** Moves of a fight a text gives at least, and all it gives in a report on something else. */
+const LEAST_HITS = 8;
 /** The name the moves of a fight are asked for by, like a feature's line. */
 const FIGHT_LINE = 'FIGHT';
 /** Every name a report on this shot can be asked for, beside its subjects' ids. */
@@ -1055,6 +1070,8 @@ interface RenderPlan {
   hits: number;
   /** Lines of the features, from the first. */
   lines: number;
+  /** Whether the lines left out are named, or only counted. */
+  leftOutLines: boolean;
   problems: number;
   warnings: number;
 }
@@ -1064,18 +1081,23 @@ interface RenderPlan {
  * subjects goes first, then the features' lines, whole and from the last one (the first `linesToKeep`
  * after two more subjects), and a long fight is told by its first moves. Then the PROBLEMS line gives fewer messages, so that the WARNINGS line, which
  * comes last, is whole. Only a shot with the longest words and every kind of fault gets past that:
- * it stops naming whom it left out, then gives fewer warnings, then no subjects. A line that gives
+ * it stops naming whom and what it left out, then gives fewer warnings, then no subjects. A line that gives
  * fewer messages than its list says so, and no line is cut in two.
+ *
+ * A report on what somebody named (`asked`) starts with few moves of a fight, where that was not
+ * among it, and what was named goes last.
  */
-function* renderPlans(r: LayoutShotReport, everyone: boolean, linesToKeep: number): Generator<RenderPlan> {
+function* renderPlans(r: LayoutShotReport, asked: readonly string[] | undefined, linesToKeep: number): Generator<RenderPlan> {
+  const everyone = asked !== undefined;
   const { problems, warnings } = layoutProblemsAndWarnings(r);
   let plan: RenderPlan = {
     picks: 5,
     pos: true,
     subjects: Infinity,
     leftOutIds: true,
-    hits: r.hits.length,
+    hits: asked && !asked.includes(FIGHT_LINE) ? Math.min(r.hits.length, LEAST_HITS) : r.hits.length,
     lines: r.lines.length,
+    leftOutLines: true,
     problems: Math.min(problems.length, LAYOUT_PROBLEMS_PER_REPORT),
     warnings: Math.min(warnings.length, LAYOUT_PROBLEMS_PER_REPORT),
   };
@@ -1085,13 +1107,16 @@ function* renderPlans(r: LayoutShotReport, everyone: boolean, linesToKeep: numbe
   yield less({ picks: 3 });
   if (!everyone) yield less({ subjects: 6 });
   yield less({ picks: 2, ...(everyone ? {} : { subjects: 4 }) });
-  while (plan.lines > linesToKeep) yield less({ lines: plan.lines - 1 });
-  if (!everyone) yield less({ subjects: 2 });
-  while (plan.lines > 0) yield less({ lines: plan.lines - 1 });
-  while (plan.hits > 8) yield less({ hits: Math.max(8, plan.hits - 4) });
+  if (!everyone) {
+    while (plan.lines > linesToKeep) yield less({ lines: plan.lines - 1 });
+    yield less({ subjects: 2 });
+    while (plan.lines > 0) yield less({ lines: plan.lines - 1 });
+  }
+  while (plan.hits > LEAST_HITS) yield less({ hits: Math.max(LEAST_HITS, plan.hits - 4) });
   while (plan.problems > 1) yield less({ problems: plan.problems - 1 });
-  yield less({ leftOutIds: false });
+  yield less({ leftOutIds: false, leftOutLines: false });
   while (plan.warnings > 1) yield less({ warnings: plan.warnings - 1 });
+  while (plan.lines > 0) yield less({ lines: plan.lines - 1 });
   while (!everyone && plan.subjects > 0) yield less({ subjects: plan.subjects - 1 });
 }
 
@@ -1117,10 +1142,10 @@ export function renderLayoutShot(r: LayoutShotReport, { only, askWords, first = 
   let text = '';
   let shown = 0;
   let lines = 0;
-  for (const plan of renderPlans(report, only !== undefined, linesToKeep)) {
+  for (const plan of renderPlans(report, only, linesToKeep)) {
     shown = plan.subjects;
     lines = plan.lines;
-    text = renderShotWith(report, plan, askWords);
+    text = renderShotWith(report, plan, askWords, only !== undefined);
     if (text.length <= limit) break;
   }
   return {
@@ -1148,7 +1173,7 @@ function pickIndexes(n: number, picks: number): number[] {
   return Array.from({ length: picks }, (_, i) => Math.round((i * (n - 1)) / (picks - 1)));
 }
 
-function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string): string {
+function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string, asked = false): string {
   const idx = pickIndexes(r.times.length, plan.picks);
   const c = r.camera;
   const lines: string[] = [];
@@ -1179,7 +1204,7 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   if (r.hits.length) lines.push(hitsLine(r, plan.hits));
   for (const line of r.lines.slice(0, plan.lines)) lines.push(`${line.name}: ${line.says}`);
   const without = r.lines.slice(plan.lines).map((line) => line.name);
-  if (without.length) lines.push(`(left out: ${without.join(', ')}${askWords ? `. ${askWords}` : ''})`);
+  if (without.length) lines.push(`(left out: ${plan.leftOutLines ? without.join(', ') : `${without.length} lines`}${asked ? '. Too long for one report' : askWords ? `. ${askWords}` : ''})`);
   const { problems, warnings } = layoutProblemsAndWarnings(r);
   lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : 'none'}`);
   if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings, plan.warnings, 'warnings')}`);

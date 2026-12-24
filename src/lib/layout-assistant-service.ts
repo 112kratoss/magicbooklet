@@ -533,7 +533,7 @@ export async function answerLayoutAssistantMessage({
   };
 
   try {
-    type Round = Ended | { kind: 'refused'; raw: string; ops?: unknown[]; errors?: LayoutOpError[]; unreadable?: string } | { kind: 'asked'; groups: string[] } | { kind: 'stop'; refusal: Refusal };
+    type Round = Ended | { kind: 'refused'; raw: string; ops?: unknown[]; errors?: LayoutOpError[]; unreadable?: string } | { kind: 'asked'; raw: string; groups: string[] } | { kind: 'stop'; refusal: Refusal };
     /** One ask and what became of its answer. Null: no writer answered. */
     const round = async (order: readonly LayoutAssistantWriterId[], user: string): Promise<{ round: Round; writer: LayoutAssistantWriterId } | null> => {
       const answered = await askInOrder(order, user);
@@ -544,7 +544,7 @@ export async function answerLayoutAssistantMessage({
       if (answer.ops.length === 0) return { writer, round: { kind: 'answered', reply: answer.reply } };
       // Asked for the fields of operations the message only names: nothing beside it is applied.
       const named = layoutAssistantOpGroupsNamed(answer.ops);
-      if (named.asked) return { writer, round: { kind: 'asked', groups: named.groups } };
+      if (named.asked) return { writer, round: { kind: 'asked', raw: answered.text, groups: named.groups } };
       // What the assistant is not offered it may not send either: the studio could not show it.
       const withheld = answer.ops.flatMap((op, index): LayoutOpError[] => {
         const name = typeof op === 'object' && op !== null ? (op as { op?: unknown }).op : undefined;
@@ -592,21 +592,41 @@ export async function answerLayoutAssistantMessage({
     };
 
     let last = await round(LAYOUT_ASSISTANT_WRITERS, fitted.user);
-    // One second round, whichever it is for: the notes the first answer asked for, or its correction.
-    if (last?.round.kind === 'refused' || last?.round.kind === 'asked') {
-      const first = last.round;
+    // It may ask for notes once and be corrected once, in whichever order it needs them. The calls
+    // of a message are counted for all of its rounds together (`askInOrder`), so is their time.
+    let given: readonly string[] = groups;
+    let shown = false;
+    let corrected = false;
+    while (last?.round.kind === 'refused' || last?.round.kind === 'asked') {
+      const before: Extract<Round, { kind: 'refused' | 'asked' }> = last.round;
+      const again = before.kind === 'asked' && shown;
+      if (corrected && (before.kind === 'refused' || again)) break;
       // The notes of an operation sent without them come with its correction: its fields were a guess.
-      const wanted = first.kind === 'asked' ? first.groups : layoutAssistantOpGroupsNamed(first.ops ?? []).groups;
-      const missing = wanted.filter((group) => !groups.includes(group));
-      const noted = missing.length === 0 ? fitted : messageWith([...groups, ...missing]);
-      const second =
-        first.kind === 'asked'
-          ? noted && buildLayoutAssistantShownPrompt(noted.user, first.groups.length > 0)
-          : buildLayoutAssistantRepairPrompt({ userPrompt: (noted ?? fitted).user, previousAnswer: first.raw, errors: first.errors, unreadable: first.unreadable });
+      const wanted = before.kind === 'asked' ? before.groups : layoutAssistantOpGroupsNamed(before.ops ?? []).groups;
+      const missing = wanted.filter((group) => !given.includes(group));
+      const noted = missing.length === 0 ? messageWith(given) : messageWith([...given, ...missing]);
+      let next: string | null;
+      if (before.kind === 'asked' && !again) {
+        // Null: the notes it asked for do not fit beside the layout, and without them it could only guess.
+        next = noted && buildLayoutAssistantShownPrompt(noted.user, before.groups.length > 0);
+        shown = true;
+      } else {
+        next = buildLayoutAssistantRepairPrompt({
+          userPrompt: (noted ?? messageWith(given) ?? fitted).user,
+          previousAnswer: before.raw,
+          errors: before.kind === 'refused' ? before.errors : undefined,
+          unreadable: before.kind === 'refused' ? before.unreadable : 'It asked for the fields of more operations a second time.',
+          shown,
+        });
+        corrected = true;
+      }
+      if (noted !== null) given = [...given, ...missing];
+      if (next === null || layoutAssistantPromptBytes(system, next) > LAYOUT_ASSISTANT_LIMITS.promptBytes) break;
       // The writer that answered is asked again first.
-      const order = [last.writer, ...LAYOUT_ASSISTANT_WRITERS.filter((writer) => writer !== last!.writer)];
-      // Null: the notes it asked for do not fit beside the layout, and without them it could only guess.
-      if (second !== null && layoutAssistantPromptBytes(system, second) <= LAYOUT_ASSISTANT_LIMITS.promptBytes) last = (await round(order, second)) ?? last;
+      const { writer }: { writer: LayoutAssistantWriterId } = last;
+      const answered = await round([writer, ...LAYOUT_ASSISTANT_WRITERS.filter((other) => other !== writer)], next);
+      if (answered === null) break;
+      last = answered;
     }
 
     if (last === null) {

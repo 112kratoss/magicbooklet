@@ -665,6 +665,17 @@ describe('what comes after a fight', () => {
     expect(slid(child)).toEqual([]);
   });
 
+  it('does not let a second fight in one batch take the first away unsaid', () => {
+    const jab = (atS: number, by: string, on: string): Beat => ({ atS, by, on, move: 'jab' });
+    const people = [person('a', 0), person('b', 1.2), person('c', 20), person('d', 21.2)];
+    const error = refusal([...people, fight([jab(1.5, 'a', 'b'), jab(2.5, 'b', 'a')]), fight([jab(4, 'c', 'b')])]);
+    expect(error).toMatchObject({ index: 5, op: 'perform_fight', path: 'beats', message: '"b" fights in operation 5 already, and this would replace all of it: send every beat of the people who meet in one perform_fight' });
+    expect(describeLayoutOperations(['perform_fight'])[0]!.notes!.join(' ')).toContain("all of a person's beats go in one perform_fight");
+    // Two others in the same batch, and the same two in the next one, are no concern of it.
+    const doc = staged([...people, fight([jab(1.5, 'a', 'b')]), fight([jab(2, 'c', 'd')])]);
+    expect(buildLayoutShotReport(staged([fight([jab(4, 'a', 'b')])], doc), 'sh1').hits).toHaveLength(2);
+  });
+
   it('says of the marks that get somebody up that they follow from another', () => {
     const doc = staged([goes(10, -2)], floored());
     const marks = trackOf(doc);

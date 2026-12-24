@@ -48,7 +48,7 @@ describe('the ready-made foot chase', () => {
       expect(fastest).toBeLessThan(7.6);
       expect(fastest).toBeGreaterThan(3);
       expect(closest).toBeGreaterThan(1);
-      expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'impossible_speed')).toEqual([]);
+      expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind !== 'never_in_frame')).toEqual([]);
       expect(validateLayoutDoc(doc)).toEqual([]);
       for (const { marks } of doc.scenes[0]!.blocking[0]!.tracks) {
         expect(marks.length).toBeLessThanOrEqual(LAYOUT_LIMITS.marksPerTrack);
@@ -86,6 +86,22 @@ describe('the ready-made foot chase', () => {
       expect(apart(film.at(-1)![pursuer]!, film.at(-13)![pursuer]!)).toBeLessThan(0.05);
       expect(film.at(-1)![pursuer]!.joints!.torsoX).toBeLessThan(-0.5);
     }
+  });
+
+  it('runs away from somebody after them who stands in the way they face, on the floor they stand on', () => {
+    const person = (entityId: string, x: number, z: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, y: 2, z });
+    const ops = [person('a', 0, 0), person('b', 0.5, -3), { op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'chase', seed: 1 }];
+    const doc = staged(8, ops);
+    const film = frames(doc);
+    expect(Math.min(...film.map(([a, b]) => apart(a!, b!)))).toBeGreaterThan(1);
+    expect(film[Math.round(24 * 5)]![0]!.position.z).toBeGreaterThan(8);
+    expect(film[0]![0]!.position.y).toBe(2);
+    expect(film.at(-1)![0]!.position.y).toBe(2);
+    const result = applyLayoutOps(createLayoutDoc(), ops);
+    expect(result.ok && result.progress.at(-1)).toBe('Choreographed a chase for a, b: "a" runs away from the others, who stand in the way they faced');
+    // With nobody there, the way they face, and nothing is said.
+    const behind = applyLayoutOps(createLayoutDoc(), [person('a', 0, 0), person('b', 0.5, 3), ops[2]]);
+    expect(behind.ok && behind.progress.at(-1)).toBe('Choreographed a chase for a, b');
   });
 
   it('gives the same chase for a seed, and another for another', () => {

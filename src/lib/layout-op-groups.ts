@@ -25,6 +25,12 @@ export interface LayoutOpGroup {
   lists?: () => readonly string[];
   /** English words that mean them, in small letters; one that ends in * begins longer ones too ("punch*": punches, punching). */
   words: readonly string[];
+  /**
+   * How the commonest other languages begin the same words ("pelea" for pelea, pelean, pelear), in
+   * small letters; in a script that puts no spaces between words, the characters anywhere. None of
+   * this is sent to a model, so a word costs nothing: one left out costs a second round.
+   */
+  abroad?: readonly string[];
   /** What a layout that already uses them holds (`LAYOUT_FEATURES`). */
   features?: readonly LayoutFeatureName[];
 }
@@ -35,15 +41,28 @@ export const LAYOUT_OP_GROUP_LIMITS = {
   /** Bytes of one operation in full, and of a whole group with its lists. */
   operation: 1_500,
   group: 2_500,
-  /** Bytes of the groups a layout or the words of a message bring. */
-  chosen: 4_000,
   /**
-   * Bytes of all our text in a message whose language is not English, with every group that fits.
-   * Before there were groups every message had 22,497 (2026-12-24). A little over that is cheaper
-   * than a second round: 800 bytes are a hundredth of a Kie credit, and a round is about one.
+   * Bytes of the text every message has: what it had before there were groups (2026-12-24). It is
+   * the price of every message, so a new operation comes as an index line here and not in full.
    */
-  everything: 23_300,
+  fixed: 22_500,
+  /** Bytes of the groups one message brings, however many its layout uses or its words name. */
+  chosen: 4_000,
 } as const;
+
+/* Spanish, Portuguese, French, German, Italian, Indonesian, Turkish and Hindi in Latin letters; then other scripts. */
+const FIGHTS_ABROAD = [
+  'pelea', 'peleen', 'lucha', 'luta', 'lute', 'briga', 'brigu', 'combat', 'se battre', 'se battent', 'bagarr', 'kampf', 'kämpf', 'prügel', 'lottare', 'lottano', 'kelahi', 'berkelahi', 'kavga', 'dövüş', 'ladai', 'ladao', 'lade', 'ladne', 'ladte',
+  'लड़', 'മല്ല', 'തല്ല', 'അടി', 'சண்டை', 'قاتل', 'تعارك', 'драк', 'дерут', 'подер', 'сража', '戦', '闘', '喧嘩', 'けんか', '打架', '打斗', '战斗', '戰鬥', '싸우', '싸움',
+];
+const DANCES_AND_CHASES_ABROAD = [
+  'baila', 'baile', 'dança', 'dance', 'danse', 'tanz', 'tänz', 'balla', 'menari', 'tarian', 'dans et', 'naach', 'nach', 'persig', 'persegu', 'poursui', 'verfolg', 'insegu', 'kejar', 'mengejar', 'kovala', 'peecha',
+  'नाच', 'नृत्य', 'पीछा', 'നൃത്ത', 'ഡാൻസ്', 'ഓടിക്ക', 'நடன', 'رقص', 'طارد', 'танц', 'погон', 'гон', '踊', 'ダンス', '追い', '跳舞', '追', '춤', '추격',
+];
+const BLOWS_ABROAD = [
+  'golpe', 'puñet', 'patada', 'soco', 'chute', 'chuta', 'frapp', 'coup de', 'schlag', 'schläg', 'tritt', 'pugn', 'calci', 'pukul', 'tinju', 'tendang', 'yumruk', 'tekme', 'maaro', 'maarta', 'maarti', 'ghoonsa',
+  'मार', 'घूंसा', 'घूँसा', 'ഇടി', 'ചവിട്ട', 'ضرب', 'يضرب', 'لكمة', 'ركل', 'удар', 'бьет', 'бьёт', 'пина', '殴', '蹴', 'パンチ', 'キック', 'フック', '倒し', '拳', '踢', '때리', '때려', '주먹',
+];
 
 export const LAYOUT_OP_GROUPS = {
   routines: {
@@ -52,14 +71,16 @@ export const LAYOUT_OP_GROUPS = {
       choreograph_entities: 'the same for people who are there',
     },
     lists: () => [`routines (stage_routine, choreograph_entities): ${JSON.stringify(layoutCatalogueOverview().routines)}`],
-    words: ['danc*', 'routine*', 'choreo*', 'fight*', 'fought', 'brawl*', 'spar', 'sparring', 'martial', 'battle*', 'duel*', 'chas*', 'pursu*', 'escap*'],
+    words: ['danc*', 'routine*', 'choreo*', 'fight*', 'fought', 'brawl*', 'spar', 'sparring', 'martial', 'battle*', 'duel*', 'chas*', 'pursu*', 'escap*', 'waltz*', 'tango*', 'race', 'races', 'raced', 'racing', 'run away', 'runs away', 'ran away', 'running away', 'go after', 'goes after', 'went after', 'going after'],
+    abroad: [...FIGHTS_ABROAD, ...DANCES_AND_CHASES_ABROAD],
   },
   fight: {
     ops: { perform_fight: 'a fight told move by move: who strikes whom, when, how, and what comes of it' },
     words: [
       'fight*', 'fought', 'brawl*', 'spar', 'sparring', 'martial', 'battle*', 'duel*', 'punch*', 'kick*', 'jab*', 'uppercut*', 'elbow*', 'knee', 'knees', 'kneed', 'headbutt*', 'hit', 'hits', 'hitting', 'strike*', 'striking', 'struck', 'blow', 'blows',
-      'block', 'blocks', 'blocked', 'dodge*', 'dodging', 'duck', 'ducks', 'ducking', 'stagger*', 'knock*', 'sweep', 'sweeps', 'beat', 'beats', 'slap*', 'boxer*', 'boxing',
+      'block', 'blocks', 'blocked', 'dodge*', 'dodging', 'duck', 'ducks', 'ducking', 'stagger*', 'knock*', 'sweep', 'sweeps', 'beat', 'beats', 'slap*', 'box', 'boxer*', 'boxing', 'attack*', 'wrestl*', 'tackl*', 'shov*', 'hook', 'hooks', 'sword*',
     ],
+    abroad: [...FIGHTS_ABROAD, ...BLOWS_ABROAD],
     features: ['fight'],
   },
 } as const satisfies Readonly<Record<string, LayoutOpGroup>>;
@@ -72,31 +93,29 @@ export function layoutOpGroupOf(op: string, table: Table = LAYOUT_OP_GROUPS): st
   return Object.keys(table).find((name) => Object.prototype.hasOwnProperty.call(table[name]!.ops, op)) ?? null;
 }
 
-/*
- * A word list is English, and creators write in any language. So a message is only taken to have
- * said all it needs where it is clearly English: no letter beyond ASCII, and one of the words English
- * is full of and that no neighbour of it writes the same ("in" and "a" are half of Europe's).
- */
-const ENGLISH = /\b(?:the|and|with|from|his|her|their|them|then|this|that|these|it|its|make|move|into|when|while|should|please|she|they|who|which|more|slower|faster|closer|away|left|right|behind|front|between|another|towards?|across|around|shot|walks?|walking|turns?)\b/iu;
-const BEYOND_ASCII = /[^\p{ASCII}\p{P}\p{S}\p{Z}]/u;
-export const isClearlyEnglish = (message: string): boolean => !BEYOND_ASCII.test(message) && ENGLISH.test(message);
-
 function mentions(group: LayoutOpGroup, text: string): boolean {
   const said = group.words.map((word) => (word.endsWith('*') ? `${word.slice(0, -1)}[a-z]*` : word));
-  return new RegExp(`\\b(?:${said.join('|')})\\b`, 'iu').test(text);
+  if (new RegExp(`\\b(?:${said.join('|')})\\b`, 'iu').test(text)) return true;
+  // A letter with a mark can be written in two ways: both sides are put in one.
+  const written = text.normalize('NFC').toLowerCase();
+  return (group.abroad ?? []).some((stem) => {
+    const start = stem.normalize('NFC');
+    // A stem in Latin letters or Cyrillic begins a word; the other scripts join a word to what stands before it.
+    return /^[\p{Script=Latin}\p{Script=Cyrillic}]/u.test(start) ? new RegExp(`(?<!\\p{L})${start}`, 'u').test(written) : written.includes(start);
+  });
 }
 
 /**
- * The groups whose notes a message is sent with: those the open scene already uses, whatever the
- * language; those whose words are in the message or the last two turns; and, where the message is
- * not clearly English, every other one that fits. In that order, each while it fits.
+ * The groups whose notes a message is sent with: those its own words name, then those the last two
+ * turns name, then those the open scene uses, each while it fits (`chosen`). The rest are an index
+ * line each, in every language: a model that needs one asks for it (`show_operations`), which is a
+ * second round. Nothing is sent on the chance that a message in some language may need it.
  */
 export function chooseLayoutOpGroups({
   features,
   message,
   lastTurns,
   bytesOf,
-  fixedBytes,
   table = LAYOUT_OP_GROUPS,
 }: {
   /** The features of the open scene. */
@@ -105,23 +124,20 @@ export function chooseLayoutOpGroups({
   lastTurns: readonly string[];
   /** What a group's notes come to. */
   bytesOf: (group: string) => number;
-  /** What every message has. */
-  fixedBytes: number;
   table?: Table;
 }): string[] {
+  const names = Object.keys(table);
+  const wanted = [
+    ...names.filter((name) => mentions(table[name]!, message)),
+    ...names.filter((name) => mentions(table[name]!, lastTurns.join('\n'))),
+    ...names.filter((name) => table[name]!.features?.some((feature) => features.includes(feature))),
+  ];
   const chosen = new Set<string>();
   let used = 0;
-  const take = (names: readonly string[], room: number): void => {
-    for (const name of names) {
-      if (chosen.has(name) || used + bytesOf(name) > room) continue;
-      chosen.add(name);
-      used += bytesOf(name);
-    }
-  };
-  const names = Object.keys(table);
-  const said = [message, ...lastTurns].join('\n');
-  take(names.filter((name) => table[name]!.features?.some((feature) => features.includes(feature))), LAYOUT_OP_GROUP_LIMITS.chosen);
-  take(names.filter((name) => mentions(table[name]!, said)), LAYOUT_OP_GROUP_LIMITS.chosen);
-  if (!isClearlyEnglish(message)) take(names, Math.max(used, Math.min(LAYOUT_OP_GROUP_LIMITS.chosen, LAYOUT_OP_GROUP_LIMITS.everything - fixedBytes)));
+  for (const name of wanted) {
+    if (chosen.has(name) || used + bytesOf(name) > LAYOUT_OP_GROUP_LIMITS.chosen) continue;
+    chosen.add(name);
+    used += bytesOf(name);
+  }
   return names.filter((name) => chosen.has(name));
 }

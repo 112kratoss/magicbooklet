@@ -589,6 +589,19 @@ const fighterOf = (entity: Entity) => ({
 });
 
 /** A mark of a chase, as a mark of the document. */
+/** Somebody this near and this much ahead of the one who runs is run through, metres and the cosine of the angle. */
+const IN_THE_WAY = { m: 8, cos: 0.5 } as const;
+
+/** The way the first of a chase runs: the way they face, unless somebody who is after them stands there. */
+function awayFromPursuers([runner, ...pursuers]: readonly Entity[]): number {
+  const { position, rotationY } = runner!.transform;
+  const from = pursuers.map((one) => ({ x: one.transform.position.x - position.x, z: one.transform.position.z - position.z })).map((way) => ({ ...way, far: Math.hypot(way.x, way.z) }));
+  const ahead = ({ x, z, far }: (typeof from)[number]): boolean => far > 0.05 && far < IN_THE_WAY.m && (-x * Math.sin(rotationY) - z * Math.cos(rotationY)) / far > IN_THE_WAY.cos;
+  if (!from.some(ahead)) return rotationY;
+  const nearest = from.filter((way) => way.far > 0.05).reduce((least, way) => (way.far < least.far ? way : least));
+  return Math.atan2(nearest.x, nearest.z);
+}
+
 const fromChase = (mark: ChasePerformer['marks'][number]): LayoutActorMark => ({ ...mark, id: '' });
 
 /** A mark of a fight, as a mark of the document. */
@@ -1428,7 +1441,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }
       if (op.kind === 'chase') {
         // From where the one who runs is standing, the way they face; the rest join it from where they are.
-        const { position, rotationY } = people[0]!.transform;
+        const { position } = people[0]!.transform;
+        const rotationY = awayFromPursuers(people);
+        const faced = people[0]!.transform.rotationY;
         const chase = planFootChase({
           assetIds: people.map((entity) => entity.assetId),
           origin: { x: position.x, z: position.z, heading: rotationY },
@@ -1438,8 +1453,10 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         });
         people.forEach((entity, i) => {
           entity.transform.rotationY = chase[i]!.rotationY;
-          setTrack(scene, take, entity, joinRoutine(entity, chase[i]!.marks.map(fromChase), shot, op.kind));
+          const marks = chase[i]!.marks.map(fromChase).map((mark) => ({ ...mark, position: { ...mark.position, y: mark.position.y + position.y } }));
+          setTrack(scene, take, entity, joinRoutine(entity, marks, shot, op.kind));
         });
+        if (rotationY !== faced) return `${describeLayoutOp(op)}: "${people[0]!.id}" runs away from the others, who stand in the way they faced`;
         return;
       }
       const centreX = people.reduce((sum, entity) => sum + entity.transform.position.x, 0) / people.length;
@@ -1897,8 +1914,19 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
   const written = new WrittenBy(next);
   const said: (string | undefined)[] = [];
   let fights = 0;
+  /** Who has a fight told beat by beat in this batch already, and in which operation. */
+  const told = new Map<string, number>();
   for (let index = 0; index < ops.length; index++) {
     const op = ops[index]!;
+    if (op.op === 'perform_fight') {
+      const fighters = new Set(op.beats.flatMap((beat) => [beat.by, beat.on]));
+      const again = [...fighters].find((id) => told.has(id));
+      if (again !== undefined) {
+        const message = `"${again}" fights in operation ${told.get(again)! + 1} already, and this would replace all of it: send every beat of the people who meet in one perform_fight`;
+        return { ok: false, errors: [bounded({ index, op: op.op, path: 'beats', message })] };
+      }
+      for (const id of fighters) told.set(id, index);
+    }
     if (op.op === 'perform_fight' || ('kind' in op && op.kind === 'fight')) fights++;
     if (fights > LIMITS.fightsPerBatch) {
       return { ok: false, errors: [bounded({ index, op: op.op, message: `one batch sets at most ${LIMITS.fightsPerBatch} fights; send the others in another batch` })] };

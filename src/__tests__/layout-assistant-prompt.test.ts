@@ -70,10 +70,19 @@ describe('what the layout assistant\'s model is told, once', () => {
   });
 
   it('holds every id an operation can name, so nothing has to be looked up', () => {
+    // As a reader puts them together: after "prop.*", "phone" is prop.phone.
+    const ids = new Set(
+      system.split('\n').flatMap((line) => {
+        const [, start, names] = / ([a-zA-Z]+\.)\* (.+)$/u.exec(line) ?? [];
+        return start ? names!.split(' ').map((name) => start + name) : line.split(/[ :]/u);
+      }),
+    );
+    expect(system).toContain('"prop.* phone" is the id "prop.phone". Always send the whole id.');
+    expect(ids).toContain('prop.phone');
     for (const kind of ['people', 'animals', 'vehicles', 'furniture', 'props', 'shapes', 'sets', 'motions', 'actions', 'camera_moves'] as const) {
       const { items } = searchLayoutCatalogue({ kind, limit: 1_000, offset: 0 });
       expect(items.length).toBeGreaterThan(0);
-      const missing = items.filter((item) => !new RegExp(`(^|[ :])${item.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`, 'm').test(system));
+      const missing = items.filter((item) => !ids.has(item.id));
       expect(missing.map((item) => item.id), kind).toEqual([]);
     }
   });

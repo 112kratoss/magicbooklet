@@ -922,7 +922,8 @@ order by created_at desc;
   leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
   under 6,000 characters. A feature can give lines of its own (`layout-report-lines.ts`): each is
   whole or left out, the lines of what an edit has just set go after the others, those left out are named in the
-  text and in `lines_not_shown`, and `report_on` takes the name (`FIGHT` for every move of a fight).
+  text and in `lines_not_shown`, and `report_on` takes the name (`FIGHT` for as many moves of a fight as 6,000 characters hold). In such
+  a report the moves of a fight nobody asked for are cut to eight and what was asked for goes last.
   The order in which a report over its length gives things up is `renderPlans` in
   `layout-shot-report.ts`: detail of the subjects, subjects past the fourth, the features' lines from
   the last one, subjects past the second, the lines just set, moves of a fight past the eighth. Where that is not enough the PROBLEMS line gives fewer messages and says
@@ -930,12 +931,16 @@ order by created_at desc;
 - **The studio's assistant is told of an operation used now and then only when it may need it.**
   Its prompt is paid for with every message, so it has the everyday operations in full and the
   others as one line each. Their fields and lists come as NOTES at the top of a message, by group
-  (`LAYOUT_OP_GROUPS` in `layout-op-groups.ts`): the groups whose features the open scene uses, those
-  whose English words are in the request or the last two turns, and, where the request is not clearly
-  English, every group that fits. A model that needs others asks with `show_operations`, which the
-  service answers once, in place of the correction; an operation sent without its notes gets them with
-  its refusal. A message stays two rounds and four calls at most, and its price is worked out as
-  before. A new operation goes into every message unless it is named in a group.
+  (`LAYOUT_OP_GROUPS` in `layout-op-groups.ts`): the groups whose words are in the request, then those
+  of the last two turns, then those whose features the open scene uses, 4,000 bytes in all. The words
+  are English, with the beginnings of the same words in the commonest other languages (`abroad`), and
+  none of them is sent. A model that needs other notes asks with `show_operations`, which the service
+  answers once; an operation sent without its notes gets them with its refusal. Whatever it asked, its
+  answer may be corrected once: a message is three rounds and four calls at most, inside the same time
+  and hold. A round costs the creator about two credits, so a request in a language with no words here
+  costs that much more when it needs notes, and nothing more when it does not. The text every message
+  has is held to 22,500 bytes: a new operation goes into every message unless it is named in a group,
+  which then costs it one line.
   `npm run eval:layout-assistant` asks a real model whether it asks or guesses; it says what it would
   send, and spends provider credits only with `--confirm`.
 - **A fight is told move by move.** Where a shot has one (`perform_fight`, or a routine of kind
@@ -955,7 +960,9 @@ order by created_at desc;
   marks. A layout made before plays as it did; applying the motion again brings the new poses.
 - **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
   and the rest behind them, nobody faster than about 7.5 m/s. Until 2026-12-24 it ran away from the
-  heading. A shot under 3.5 s is run only, with no catch and no giving up.
+  heading. A shot under 3.5 s is run only, with no catch and no giving up. Of people already in the
+  scene the first runs the way they face, unless somebody after them stands there: then away from
+  them, and the edit's progress line says so.
 - **A fight leaves room for what comes next.** A fighter's footwork ends a second after their last
   beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
   ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
@@ -996,11 +1003,13 @@ order by created_at desc;
   it. So is a wider range of a number, which the line gives with the old one (`beyond: { scale:
   [0.25, 4] }`: a scale outside it is what uses the feature). More of a feature that has shipped is a
   new name, since open tabs know the old one. What a name cannot say is a raised cap on how many of
-  something there are: an open tab then plays the layout and refuses its edits. Two cases are not covered. A tab opened before the release that added the names asks
-  for nothing: once an agent sets a fight told beat by beat (`hit`, `keepFacing`, the joints
-  `bodyPitch` and `bodyLift`) in its layout, it must be reloaded by hand before it is edited or a
-  clip is exported from it. And with the server rolled back, layouts with something newer cannot be
-  edited, and a reload does not help, until it is rolled forward again.
+  something there are: an open tab then plays the layout and refuses its edits. Two cases are not
+  covered. A tab opened before the release that added the names asks for nothing: once an agent sets
+  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or one of the 101 ready-made motions
+  of 178 that store `bodyPitch` or `bodyLift` in its layout, it must be reloaded by hand before it is
+  edited or a clip is exported from it. And with the server rolled back, layouts with something newer cannot be
+  edited, and a reload does not help, until it is rolled forward again. A server that has the fight
+  but not the names knows every field above, so a roll back of the names alone harms no layout.
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
   drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and

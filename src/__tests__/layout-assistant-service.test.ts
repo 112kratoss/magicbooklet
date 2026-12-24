@@ -1104,7 +1104,7 @@ describe('an operation whose fields the message only names', () => {
   const show = (names: unknown) => ({ op: 'show_operations', names });
   const jab = { op: 'perform_fight', shotId: 'shot-1', beats: [{ atS: 1.5, by: 'kenji', on: 'amara', move: 'jab', outcome: 'lands' }] };
 
-  it('is given with them when the model asks, in place of the correction, and nothing sent beside the asking is applied', async () => {
+  it('is given with them when the model asks, and nothing sent beside the asking is applied', async () => {
     const { layouts, credits, models, dependencies } = world([
       says(TERRA, { reply: '', ops: [moveKenji, show(['perform_fight'])] }, 0.8),
       says(TERRA, { reply: 'Kenji lands a jab.', ops: [jab] }, 0.9),
@@ -1123,11 +1123,41 @@ describe('an operation whose fields the message only names', () => {
     expect(credits.state.kept).toEqual([6]);
   });
 
-  it('is asked for once: a second asking changes nothing and costs nothing', async () => {
-    const { layouts, credits, models, dependencies } = world([says(TERRA, { reply: 'x', ops: [show(['perform_fight'])] }), says(TERRA, { reply: 'x', ops: [show(['stage_routine'])] })]);
+  it('leaves the answer its one correction, before the notes or after them', async () => {
+    const early = { ...jab, beats: [{ ...jab.beats[0]!, atS: 0.1 }] };
+    const guess = { op: 'perform_fight', shotId: 'shot-1', hits: 3 };
+    for (const answers of [[show(['perform_fight']), early, jab], [moveNobody, show(['perform_fight']), jab]]) {
+      const { layouts, credits, models, dependencies } = world(answers.map((op) => says(TERRA, { reply: 'Kenji lands a jab.', ops: [op] }, 0.8)));
+      const result = await message({ dependencies });
+      if (!result.ok) throw new Error('refused');
+      expect(result.body).toMatchObject({ outcome: 'applied' });
+      expect(models.asked).toHaveLength(3);
+      expect(models.asked[2]!.user).toContain('perform_fight(');
+      expect(layouts.state.edits.at(-1)!.ops).toEqual([jab]);
+      // Three calls answered: 2.4 Kie credits at 3.
+      expect(credits.state.kept).toEqual([8]);
+    }
+    // One correction, and not a second.
+    const twice = world([show(['perform_fight']), early, guess, jab].map((op) => says(TERRA, { reply: 'x', ops: [op] })));
+    expect(await message({ dependencies: twice.dependencies })).toMatchObject({ ok: true, body: { outcome: 'not_applied', charge: { credits: 0 } } });
+    expect(twice.models.asked).toHaveLength(3);
+    expect(twice.models.asked[2]!.user).toContain('show_operations cannot be sent again.');
+  });
+
+  it('is found by a loose asking too', async () => {
+    for (const op of [{ op: 'show_operations', names: 'perform_fight, stage_routine' }, { op: 'show_operations', name: 'perform_fight' }, show(['fight'])]) {
+      const { models, dependencies } = world([says(TERRA, { reply: 'x', ops: [op] }), says(TERRA, { reply: 'Done.', ops: [jab] })]);
+      expect(await message({ dependencies })).toMatchObject({ ok: true, body: { outcome: 'applied' } });
+      expect(models.asked[1]!.user).toContain('perform_fight(shotId');
+    }
+  });
+
+  it('is asked for once: asked for again it is corrected, and one that only asks changes nothing and costs nothing', async () => {
+    const { layouts, credits, models, dependencies } = world([show(['perform_fight']), show(['stage_routine']), show(['stage_routine'])].map((op) => says(TERRA, { reply: 'x', ops: [op] })));
     const result = await message({ dependencies });
     expect(result).toMatchObject({ ok: true, body: { outcome: 'not_applied', charge: { credits: 0 } }, unpaidAsk: true });
-    expect(models.asked).toHaveLength(2);
+    expect(models.asked).toHaveLength(3);
+    expect(models.asked[2]!.user).toContain('IT WAS NOT APPLIED: It asked for the fields of more operations a second time.');
     expect(layouts.state.edits).toEqual([]);
     expect(credits.state).toMatchObject({ balance: 500, released: ['it asked for notes and did not answer with them'] });
   });

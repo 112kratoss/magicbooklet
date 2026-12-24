@@ -9,7 +9,7 @@
  * The catalogue rides in every request as ids, about 6,000 characters: with it there is no round of
  * looking things up. The operations used now and then are one line each there, and their fields come
  * as NOTES at the top of the messages that seem to need them (layout-op-groups.ts). A model that needs
- * notes it was not given asks for them once, in place of the correction: a message is two rounds at most.
+ * notes it was not given asks for them once, and is still corrected once: a message is three rounds at most.
  *
  * A model is told three kinds of text apart. Ours (this file). The creator's request, which may
  * only ask for changes to this layout. And everything else, which is data: the layout's titles,
@@ -102,10 +102,13 @@ export function layoutOpGroupText(name: string): string {
 
 const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
-const idsOf = (kind: LayoutCatalogueKind): string =>
-  searchLayoutCatalogue({ kind, limit: 1_000, offset: 0 })
-    .items.map((item) => item.id)
-    .join(' ');
+const idsOf = (kind: LayoutCatalogueKind): string[] => searchLayoutCatalogue({ kind, limit: 1_000, offset: 0 }).items.map((item) => item.id);
+
+/** Ids that all begin alike, the beginning written once: `prop.* phone laptop` for prop.phone and prop.laptop. */
+function shortIds(ids: readonly string[]): string {
+  const start = /^[a-zA-Z]+\./u.exec(ids[0] ?? '')?.[0];
+  return start && ids.every((id) => id.startsWith(start)) ? `${start}* ${ids.map((id) => id.slice(start.length)).join(' ')}` : ids.join(' ');
+}
 
 /** What an operation can name, as ids by kind, and the short lists whole. */
 function catalogueLines(): string[] {
@@ -116,12 +119,14 @@ function catalogueLines(): string[] {
     motions.set(category, [...(motions.get(category) ?? []), item.id]);
   }
   return [
-    ...(['people', 'animals', 'vehicles', 'furniture', 'props', 'shapes'] as const).map((kind) => `${kind} (add_entity assetId): ${idsOf(kind)}`),
-    `sets (set_environment kit, or "none"): ${idsOf('sets')}`,
+    'Where a list begins with a word and ".*", each id is that word, the dot and one of the names after it: "prop.* phone" is the id "prop.phone". Always send the whole id.',
+    'add_entity assetId:',
+    ...(['people', 'animals', 'vehicles', 'furniture', 'props', 'shapes'] as const).map((kind) => `  ${kind}: ${shortIds(idsOf(kind))}`),
+    `sets (set_environment kit, or "none"): ${shortIds(idsOf('sets'))}`,
     'motions (apply_motion_preset presetId, people only), by kind:',
     ...[...motions].map(([category, ids]) => `  ${category}: ${ids.join(' ')}`),
-    `actions (apply_action_preset presetId): ${idsOf('actions')}`,
-    `camera moves (apply_camera_move presetId): ${idsOf('camera_moves')}`,
+    `actions (apply_action_preset presetId): ${idsOf('actions').join(' ')}`,
+    `camera moves (apply_camera_move presetId): ${idsOf('camera_moves').join(' ')}`,
     `gaits: ${overview.words.gaits.join(' ')}. rigs: ${overview.words.rigs.join(' ')}. sensors: ${overview.words.sensors.join(' ')}. aspects: ${overview.words.aspects.join(' ')}. fps: ${overview.words.fps.join(' ')}. lighting: ${overview.words.lighting.join(' ')}.`,
     `frame_subject sizes: ${Object.entries(overview.framing.sizes).map(([id, name]) => `${id} (${name})`).join(', ')}. angles: ${overview.framing.angles.join(' ')}. heights: ${overview.framing.heights.join(' ')}.`,
   ];
@@ -285,23 +290,29 @@ export function layoutAssistantOpGroups(doc: LayoutDoc, { shotId, message, histo
     message,
     lastTurns: history.slice(-2).map((turn) => turn.text),
     bytesOf: (group) => bytesOf(layoutOpGroupText(group)),
-    fixedBytes: bytesOf(buildLayoutAssistantSystemPrompt()),
   });
 }
 
 /** The groups of the operations an answer names, in `show_operations` or by sending them: whatever it is, it may be anything. */
 export function layoutAssistantOpGroupsNamed(ops: readonly unknown[]): { asked: boolean; groups: string[] } {
   const names: unknown[] = [];
+  const groups = new Set<string>();
   let asked = false;
   for (const op of ops) {
     if (typeof op !== 'object' || op === null) continue;
-    const { op: name, names: wanted } = op as { op?: unknown; names?: unknown };
+    const { op: name, ...fields } = op as { op?: unknown; names?: unknown; name?: unknown };
     if (name === LAYOUT_ASSISTANT_SHOW_OP) {
       asked = true;
-      names.push(...(Array.isArray(wanted) ? wanted : [wanted]));
+      // A list, one name, names in one string, or the name of a group: what is meant is plain.
+      const wanted = [fields.names ?? fields.name].flat().flatMap((one) => (typeof one === 'string' ? one.split(/[\s,]+/u) : []));
+      names.push(...wanted);
+      for (const one of wanted) if (Object.prototype.hasOwnProperty.call(LAYOUT_OP_GROUPS, one)) groups.add(one);
     } else names.push(name);
   }
-  const groups = new Set(names.flatMap((name) => (typeof name === 'string' ? (layoutOpGroupOf(name) ?? []) : [])));
+  for (const name of names) {
+    const group = typeof name === 'string' ? layoutOpGroupOf(name) : null;
+    if (group !== null) groups.add(group);
+  }
   return { asked, groups: Object.keys(LAYOUT_OP_GROUPS).filter((group) => groups.has(group)) };
 }
 
@@ -357,9 +368,12 @@ export function buildLayoutAssistantRepairPrompt({
   previousAnswer,
   errors,
   unreadable,
+  shown = false,
 }: {
   userPrompt: string;
   previousAnswer: string;
+  /** Whether it has already asked for the fields of more operations. */
+  shown?: boolean;
   /** The parser's refusals of the batch; or */
   errors?: readonly LayoutOpError[];
   /** why the answer was not the JSON asked for. */
@@ -380,6 +394,7 @@ export function buildLayoutAssistantRepairPrompt({
       : 'IT WAS NOT APPLIED. Nothing changed. What was refused:',
     ...refusals,
     'Answer again in the same form, for the same REQUEST and the same LAYOUT, with every operation corrected. If it cannot be done, send no operations and say so in reply.',
+    ...(shown ? [`${LAYOUT_ASSISTANT_SHOW_OP} cannot be sent again.`] : []),
   ].join('\n');
 }
 
