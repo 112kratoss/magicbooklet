@@ -9,7 +9,7 @@ import { useNsfwPostRevealed } from '@/components/NsfwPostReveal';
 import PostViewCount from '@/components/PostViewCount';
 import PublicShareButton from '@/components/PublicShareButton';
 import { useOptimisticPostSave } from '@/components/useOptimisticPostSave';
-import { claimFreeRecipe } from '@/lib/free-recipe-claim-client';
+import { claimFreeRecipe, markFreeRecipeClaimed } from '@/lib/free-recipe-claim-client';
 import { formatCompactCount } from '@/lib/post-feed-presentation';
 import { postRecipeReadPath } from '@/lib/post-recipe-read';
 import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-server';
@@ -21,7 +21,7 @@ import { PLATFORM_REMIX_WORDS, type PlatformRemix } from '../../../../ugc-mobile
 import type { ViewCountLabels } from '../../../../ugc-mobile/lib/view-count/view-count';
 
 import PostRemixes from './PostRemixes';
-import { RECIPE_SECTION_ID, showRecipeJump } from './recipe-jump';
+import { RECIPE_ALL_ITEMS_LABEL, RECIPE_SECTION_ID, RECIPE_TAKEN_VERSION_LABEL, showRecipeJump } from './recipe-jump';
 import { useOpenShowcaseDetailComments, useShowcaseDetailCommentCount } from './ShowcaseDetailCommentCount';
 
 /** How long the claim of a free recipe, and then the read of it, are each waited for before the press says so. */
@@ -159,6 +159,9 @@ export default function ShowcaseDetailEngagementRow({
   // The press took the recipe: said until the link the button has become is used.
   const [takenNotice, setTakenNotice] = useState(false);
   const platformLinkRef = useRef<HTMLAnchorElement | null>(null);
+  // "Go to remix link" found the recipe without that link drawn (its own filter is on another
+  // picture, or the link is in the version the reader took): said under the row, with where it is.
+  const [linkNotShown, setLinkNotShown] = useState(false);
   // That press's button is gone with the take: the link in its place is owed the focus it had, once,
   // and only for a moment (the time it is owed until; 0 for none). Owed for good, a take that drew
   // no link on the picture in view gave the focus to another picture's link much later.
@@ -255,43 +258,61 @@ export default function ShowcaseDetailEngagementRow({
 
     setRemixError(null);
     setIsRemixing(true);
+    // The recipe as the reader now has it, or null where the read does not bring it as theirs. The
+    // server answers 200 with the recipe still locked when it could not look the claim up: that is
+    // not the recipe, and "The recipe is yours." stood beside "Free" (review of #1180).
+    const readTaken = async (accessToken: string): Promise<PostResourceBundleDetail | null> => {
+      try {
+        const response = await fetch(postRecipeReadPath(postId), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: takeDeadline(),
+        });
+        const read = await readJsonResponse(response) as { bundle?: PostResourceBundleDetail | null };
+        return response.ok && read.bundle && (read.bundle.viewerCanAccess || read.bundle.viewerIsOwner)
+          ? read.bundle
+          : null;
+      } catch (error) {
+        console.error('Failed to read the recipe of a post made elsewhere after taking it:', error);
+        return null;
+      }
+    };
+
+    // Whether the claim's own answer came. One that never did (a dropped connection, the 15 s
+    // deadline) may still have landed on the server: the read says, and the row never calls a
+    // recipe "failed" that may be theirs (fourth review of #1180).
+    let claimAnswered = true;
     try {
       await claimFreeRecipe(postId, session.access_token, { signal: takeDeadline() });
     } catch (error) {
       console.error('Failed to take the recipe of a post made elsewhere:', error);
-      // The server's reason, or the claim's own words for a request that never arrived.
-      setRemixError({
-        message: error instanceof Error && error.message ? error.message : 'Failed to get the free recipe.',
-        ofRecipeTake: true,
-      });
-      setIsRemixing(false);
-      return;
+      if ((error as { status?: number }).status !== undefined) {
+        // The server refused, and said why.
+        setRemixError({
+          message: error instanceof Error && error.message ? error.message : 'Failed to get the free recipe.',
+          ofRecipeTake: true,
+        });
+        setIsRemixing(false);
+        return;
+      }
+      claimAnswered = false;
     }
 
-    // The recipe is theirs from here on, whatever becomes of the read: a read that fails says so
-    // in its own words, never the browser's "Failed to fetch", and the next press takes nothing
-    // twice (the claim answers a recipe already had) and reads again (review of #1180).
-    try {
-      const response = await fetch(postRecipeReadPath(postId), {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        signal: takeDeadline(),
-      });
-      const read = await readJsonResponse(response) as { bundle?: PostResourceBundleDetail | null };
-      // The server answers 200 with the recipe still locked when it could not look the claim up:
-      // that is not the recipe, and "The recipe is yours." stood beside "Free" (review of #1180).
-      const taken = response.ok && read.bundle && (read.bundle.viewerCanAccess || read.bundle.viewerIsOwner)
-        ? read.bundle
-        : null;
-      if (!taken) throw new Error('The read of a recipe just taken did not bring it.');
+    // The recipe is theirs from here on where the claim answered, whatever becomes of the read: a
+    // read that fails says so in its own words, never the browser's "Failed to fetch", and the next
+    // press takes nothing twice (the claim answers a recipe already had) and reads again.
+    const taken = await readTaken(session.access_token);
+    if (taken) {
+      if (!claimAnswered) markFreeRecipeClaimed(postId);
       focusOwedUntilRef.current = Date.now() + TAKE_FOCUS_OWED_MS;
       onRecipeTaken?.(taken);
       setTakenNotice(true);
-    } catch (error) {
-      console.error('Failed to read the recipe of a post made elsewhere after taking it:', error);
-      setRemixError({ message: PLATFORM_REMIX_WORDS.recipeTakenUnread, ofRecipeTake: true });
-    } finally {
-      setIsRemixing(false);
+    } else {
+      setRemixError({
+        message: claimAnswered ? PLATFORM_REMIX_WORDS.recipeTakenUnread : PLATFORM_REMIX_WORDS.recipeTakeUnconfirmed,
+        ofRecipeTake: true,
+      });
     }
+    setIsRemixing(false);
   };
 
   // The link the post's Remix opens, for a viewer who has its recipe. (No mature post has one: the
@@ -321,6 +342,10 @@ export default function ShowcaseDetailEngagementRow({
   useEffect(() => {
     if (!hasPlatformRemix) setTakenNotice(false);
   }, [hasPlatformRemix]);
+  // Where the link is was said of one picture's link: it goes when the Remix is another.
+  useEffect(() => {
+    setLinkNotShown(false);
+  }, [platformLinkAddress]);
 
   // To the remix link itself, in the recipe: the press lands on it, ready to open. That link and
   // no other: found by its address among the recipe's remix links, where the first of them was
@@ -335,6 +360,8 @@ export default function ShowcaseDetailEngagementRow({
     const link = Array.from(
       document.getElementById(RECIPE_SECTION_ID)?.querySelectorAll<HTMLElement>('[data-recipe-remix-link]') ?? [],
     ).find((candidate) => candidate.getAttribute('href') === address);
+    // The reader lands on a recipe that does not show the link: said, with the two ways to it.
+    setLinkNotShown(!link);
     if (!link) return;
     event.preventDefault();
     link.scrollIntoView({ block: 'center' });
@@ -359,20 +386,34 @@ export default function ShowcaseDetailEngagementRow({
   // link · Free", the held "Remix" and "Remix on Higgsfield" are one width, with room for the
   // arrow, so nothing beside it moves when one becomes the other. Everything it can say is drawn
   // in the one cell, unseen but for what it says now, so the browser finds the widest as drawn
-  // (the longest by letters is not always it). Its words are never cut: a site's name shortened
-  // from the right loses the end that says whose site it is (third review of #1180). In a row too
-  // narrow for them they take a second line, inside the pill's own height.
+  // (the longest by letters is not always it).
+  //
+  // A site's name is drawn as one piece that never breaks, and is never cut. Cut from the right it
+  // loses the end that says whose site it is (third review of #1180); broken over two lines, the
+  // first can read as another site's ("Remix on kling.ai-", fourth review). So in a row too narrow
+  // for one line the break falls before the name, the two lines inside the pill's own height, and
+  // the rule says only names that fit one line of a 320 px phone (`SAID_HOST_ROOM`).
   const holdsPlatformWidth = (platformRemixLabels?.length ?? 0) > 0;
+  const siteAsOnePiece = (label: string) => (label.startsWith(PLATFORM_REMIX_WORDS.onPrefix)
+    ? (
+        <>
+          {PLATFORM_REMIX_WORDS.onPrefix}
+          <span className="inline-block whitespace-nowrap" data-platform-remix-site>
+            {label.slice(PLATFORM_REMIX_WORDS.onPrefix.length)}
+          </span>
+        </>
+      )
+    : label);
   const platformWords = (label: string) => {
-    const words = 'min-w-0 text-center [overflow-wrap:anywhere]';
+    const words = 'min-w-0 text-center';
     // One cell for them all, set here and not by a utility of its own: both stylesheets would carry it.
     const oneCell = { gridArea: '1 / 1' };
     return (
       <span className="grid min-w-0 items-center" data-platform-remix-words>
         {(platformRemixLabels ?? []).filter((choice) => choice !== label).map((choice) => (
-          <span key={choice} aria-hidden="true" className={`invisible ${words}`} style={oneCell}>{choice}</span>
+          <span key={choice} aria-hidden="true" className={`invisible ${words}`} style={oneCell}>{siteAsOnePiece(choice)}</span>
         ))}
-        <span className={words} style={oneCell}>{label}</span>
+        <span className={words} style={oneCell}>{siteAsOnePiece(label)}</span>
       </span>
     );
   };
@@ -398,7 +439,15 @@ export default function ShowcaseDetailEngagementRow({
   const shownError = remixError && (!remixError.ofRecipeTake || platformRemix?.kind === 'free-recipe')
     ? remixError.message
     : null;
-  const shownNotice = takenNotice && !shownError;
+  const statusWords = isRemixing && platformRemix?.kind === 'free-recipe'
+    ? PLATFORM_REMIX_WORDS.takingRecipe
+    : shownError
+      ? ''
+      : linkNotShown && platformLinkInRecipe
+        ? PLATFORM_REMIX_WORDS.linkNotShown(RECIPE_ALL_ITEMS_LABEL, RECIPE_TAKEN_VERSION_LABEL)
+        : takenNotice
+          ? PLATFORM_REMIX_WORDS.recipeTaken
+          : '';
 
   return (
     <div className="mt-6 border-y border-white/8 py-1 text-xs font-semibold text-zinc-400">
@@ -438,7 +487,7 @@ export default function ShowcaseDetailEngagementRow({
             title={platformRemix ? PLATFORM_REMIX_WORDS.withRecipeHint : undefined}
             // Told while the recipe is being taken: a spinner alone says nothing to a screen reader.
             aria-busy={isRemixing || undefined}
-            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-60 aria-disabled:opacity-60"
+            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-60 aria-disabled:cursor-wait aria-disabled:opacity-60"
           >
             {isRemixing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
             {platformRemix
@@ -458,9 +507,12 @@ export default function ShowcaseDetailEngagementRow({
             aria-label={PLATFORM_REMIX_WORDS.spoken(platformLink)}
             // The button says the platform's name; a mouse resting on it is shown the address.
             title={PLATFORM_REMIX_WORDS.opens(platformLink)}
-            // Used, by a press or a middle press: what the take was told has been heard.
+            // Used, by a press or a middle press: what the take was told has been heard. (Not a
+            // right press, which opens the menu to copy the link and is `auxclick` too.)
             onClick={() => setTakenNotice(false)}
-            onAuxClick={() => setTakenNotice(false)}
+            onAuxClick={(event) => {
+              if (event.button === 1) setTakenNotice(false);
+            }}
             data-platform-remix={platformLink.host}
             className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
           >
@@ -554,11 +606,13 @@ export default function ShowcaseDetailEngagementRow({
           {shownError}
         </p>
       ) : null}
-      {/* What a press that took the recipe did. The line is on the page before it has anything to
-          say, so a screen reader hears the words arrive, and they are the same on every picture. */}
+      {/* What a press on this Remix is doing or did: taking the recipe (a spinner alone tells a
+          screen reader nothing), the recipe taken, or where the link is. The line is on the page
+          before it has anything to say, so a screen reader hears the words arrive, and what it
+          says of a taken recipe is the same on every picture. */}
       {platformRemix ? (
-        <p role="status" className={shownNotice ? 'mt-1 pb-2 text-xs font-medium text-zinc-300' : 'sr-only'}>
-          {shownNotice ? PLATFORM_REMIX_WORDS.recipeTaken : ''}
+        <p role="status" className={statusWords ? 'mt-1 pb-2 text-xs font-medium text-zinc-300' : 'sr-only'}>
+          {statusWords}
         </p>
       ) : null}
     </div>

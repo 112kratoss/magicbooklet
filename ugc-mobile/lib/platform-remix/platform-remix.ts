@@ -92,14 +92,55 @@ const PLATFORM_OF_HOST: ReadonlyMap<string, { slug: string; name: string }> = ne
 const OWN_HOSTS: ReadonlySet<string> = new Set(own('magicbooklet.com'));
 
 /**
- * The longest host the button says. A host is said whole or not at all: cut short to fit a phone's
- * row it lost its end, which is the part that says whose site it is, and "Remix on
- * higgsfield.ai.remix-logi…" opened another domain (third review of #1180, when 40 characters were
- * said). 24 fit a 360 px row in one line; the page lets a wider-lettered one wrap, never cuts it.
- * A longer host is not said: its link stays in the recipe, and the button leads there. A listed
- * site is said by its name, whatever the length of its host.
+ * The room a host may take on the button, in the width of a digit. A host is said whole, on one
+ * line, or not at all:
+ *
+ * - cut short to fit a phone's row it lost its end, the part that says whose site it is, and
+ *   "Remix on higgsfield.ai.remix-logi…" opened another domain (third review of #1180, when 40
+ *   characters were said and the page cut them);
+ * - left to wrap, it broke at a hyphen or at the line's end: "Remix on kling.ai-" above
+ *   "app.example.com", and "…ww.co" above a lone "m" (fourth review, when 24 characters were said).
+ *
+ * So the page draws the name as one piece that never breaks, and this keeps to names that fit one
+ * line of the narrowest phone's row (208 px for the words at 320 px wide; 22 digits are about
+ * 185 px in the web's own letters, measured 2026-12-25, which leaves room for another typeface).
+ * Counted by the room each letter takes, since an m is three times an i. A wider host is not
+ * said: its link stays in the recipe, and the button leads there. A listed site is said by its
+ * name, whatever its host.
  */
-const LONGEST_SAID_HOST = 24;
+const SAID_HOST_ROOM = 22;
+
+/** The room a host's letters take, in the width of a digit. */
+function roomOf(host: string): number {
+  let room = 0;
+  for (const letter of host) {
+    room += 'mw'.includes(letter) ? 1.4 : 'ijl'.includes(letter) ? 0.45 : 'frt.-'.includes(letter) ? 0.7 : 1;
+  }
+  return room;
+}
+
+/** Whether `inner` stands in `host` as a name of its own: set off by a dot, a hyphen or the host's end on each side. */
+function standsIn(host: string, inner: string): boolean {
+  const edge = (letter: string | undefined) => letter === undefined || letter === '.' || letter === '-';
+  for (let at = host.indexOf(inner); at !== -1; at = host.indexOf(inner, at + 1)) {
+    if (edge(host[at - 1]) && edge(host[at + inner.length])) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a host that is no listed site's carries a listed site's host, or ours, inside it:
+ * "kling.ai-app.example.com", "higgsfield.ai.go.example", "user.higgsfield.ai". Said on a button
+ * it reads as that platform at a glance, and wholly so on the line a narrow row breaks it into
+ * (fourth review of #1180). It is not said. That takes in a name under a platform's own domain
+ * that the list does not hold: which of those are the platform's and which a customer's is what
+ * the list is for.
+ */
+function carriesKnownHost(host: string): boolean {
+  for (const known of PLATFORM_OF_HOST.keys()) if (standsIn(host, known)) return true;
+  for (const known of OWN_HOSTS) if (standsIn(host, known)) return true;
+  return false;
+}
 
 /**
  * An address the button will name: http or https, then a host of plain labels that ends in a
@@ -137,7 +178,7 @@ export function readRemixLinkTarget(value: string | null | undefined): RemixLink
   const host = NAMED_WEB_ADDRESS.exec(url)?.[1]?.toLowerCase();
   if (!host || OWN_HOSTS.has(host)) return null;
   const platform = PLATFORM_OF_HOST.get(host) ?? null;
-  if (!platform && host.length > LONGEST_SAID_HOST) return null;
+  if (!platform && (roomOf(host) > SAID_HOST_ROOM || carriesKnownHost(host))) return null;
   return { url, host, site: platform?.name ?? host, platform: platform?.slug ?? null };
 }
 
@@ -242,17 +283,16 @@ export function remixLinkOfPicture(
 
 /**
  * The remix link a viewer without the recipe was told of for a picture: read by the item's own
- * pictures alone, as `lockedPreview.itemPreviews` tells them (the card an item sits in is not told).
+ * pictures alone, as `lockedPreview.itemPreviews` tells them (the card an item sits in is not
+ * told). The picture's own before the whole post's, as everywhere else.
  */
 function remixLinkAsPreviewed(
   items: readonly RemixLinkRecipeItem[] | null | undefined,
   mediaKey?: string | null,
 ): RemixLinkRecipeItem | null {
-  return (items ?? []).find((item) => {
-    if (!isRemixLink(item)) return false;
-    const pictures = keysOf(item.scope);
-    return !mediaKey || pictures === null || pictures.includes(mediaKey);
-  }) ?? null;
+  const links = (items ?? []).filter(isRemixLink);
+  const own = mediaKey ? links.find((item) => keysOf(item.scope)?.includes(mediaKey)) : undefined;
+  return own ?? links.find((item) => keysOf(item.scope) === null) ?? (mediaKey ? null : links[0] ?? null);
 }
 
 /** Whether a recipe holds a remix link for the picture in view, from what everyone is told of its items. */
@@ -350,7 +390,7 @@ export function platformRemixOf(post: {
   // (an item's own pictures are wider than its card's, which no viewer without the recipe is
   // told): what was offered, and may have been paid for, is still led to (third review of #1180).
   const previewed = recipe.preview && previewHoldsRemixLink(recipe.preview, post.mediaKey)
-    ? remixLinkAsPreviewed(recipe.items, post.mediaKey)
+    ? remixLinkAsPreviewed(recipe.items, post.mediaKey) ?? remixLinkAsPreviewed(recipe.takenItems, post.mediaKey)
     : null;
   return previewed ? { kind: 'in-recipe', url: (previewed.externalUrl ?? '').trim() } : null;
 }
@@ -365,6 +405,12 @@ export function platformRemixLabel(remix: PlatformRemix | null, priceLabel?: str
 }
 
 export const PLATFORM_REMIX_WORDS = {
+  /**
+   * How the button's words begin once its link is known. What follows is the site, which a page
+   * draws as one piece that never breaks: a name broken over two lines can read, on the first,
+   * as another site's.
+   */
+  onPrefix: 'Remix on ',
   /** The button, once its link is known: "Remix on Higgsfield", or "Remix on someone.example.com". */
   on: (target: Pick<RemixLinkTarget, 'site'>) => `Remix on ${target.site}`,
   /**
@@ -391,6 +437,18 @@ export const PLATFORM_REMIX_WORDS = {
   inRecipe: 'Go to remix link',
   /** The button while a page cannot yet say whose the recipe is: drawn, and takes no press. */
   held: 'Remix',
+  /** Said while a press is taking the free recipe: a spinner alone tells a screen reader nothing. */
+  takingRecipe: 'Getting the recipe…',
+  /**
+   * The claim never answered, and the recipe could not be read to see whether it landed. Never
+   * "failed": the recipe may be theirs. The next press takes nothing twice.
+   */
+  recipeTakeUnconfirmed: 'Could not confirm the recipe was taken. Try again.',
+  /**
+   * The recipe has not drawn the link the button leads to: its own filter is on another picture,
+   * or the link is in the version the reader took. Named by the recipe's two controls.
+   */
+  linkNotShown: (allItems: string, takenVersion: string) => `The remix link is in the recipe: choose “${allItems}”, or “${takenVersion}” if the recipe has changed.`,
   /** Said once a press has taken the free recipe. That press opens nothing: the site is named first, and the next press goes there. */
   recipeTaken: 'The recipe is yours.',
   /** The recipe was taken and the page could not read it: the next press reads it again, and takes nothing twice. */

@@ -30,6 +30,14 @@ export async function claimFreeRecipe(
       { status: response?.status },
     );
   }
+  markFreeRecipeClaimed(postId);
+}
+
+/**
+ * A free recipe is the viewer's now: counted, and forgotten wherever the app kept it as not
+ * theirs. Also for a claim whose own answer never came and whose recipe a later read found taken.
+ */
+export function markFreeRecipeClaimed(postId: string) {
   trackProductEvent('recipe_unlock_succeeded', { method: 'free', post_id: postId });
   // A search Back would redraw from what it kept says the recipe is not the viewer's yet, and so
   // would a list of cards from its last read of their recipes.

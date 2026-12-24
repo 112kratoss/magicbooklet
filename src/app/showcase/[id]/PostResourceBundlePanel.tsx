@@ -75,6 +75,7 @@ import {
 } from '@/app/showcase/recipe-reading';
 import { forgetKeptSearchPages } from '@/lib/search-kept-pages';
 import { forgetViewerUnlockedRecipes } from '@/lib/viewer-unlocked-recipes';
+import { RECIPE_ALL_ITEMS_LABEL, RECIPE_TAKEN_VERSION_LABEL } from './recipe-jump';
 import RecipeMediaGallery from './RecipeMediaGallery';
 import {
   clearRazorpayCheckoutIntentKey,
@@ -518,7 +519,7 @@ export default function PostResourceBundlePanel({
               : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:text-white'
           }`}
         >
-          All items
+          {RECIPE_ALL_ITEMS_LABEL}
         </button>
         {selectableMedia.map((item, index) => {
           const mediaKey = item.mediaKey!;
@@ -1606,7 +1607,7 @@ export default function PostResourceBundlePanel({
                       : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  The version you unlocked
+                  {RECIPE_TAKEN_VERSION_LABEL}
                 </button>
               </div>
               <div className="mt-3 border-t border-amber-200/10 pt-3 text-xs leading-5 text-amber-50/75">

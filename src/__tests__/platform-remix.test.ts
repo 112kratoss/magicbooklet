@@ -65,7 +65,7 @@ describe('readRemixLinkTarget', () => {
       expect(readRemixLinkTarget(value), value).toBeNull();
     }
     // The host is the whole of it, however it begins.
-    expect(readRemixLinkTarget('https://higgsfield.ai.evil.test/x')?.host).toBe('higgsfield.ai.evil.test');
+    expect(readRemixLinkTarget('https://higgsfield.evil.test/x')?.host).toBe('higgsfield.evil.test');
   });
 
   it('names a site by a name: no bare number, no single word, no letters outside a to z', () => {
@@ -113,23 +113,50 @@ describe('readRemixLinkTarget', () => {
     expect(readRemixLinkTarget('https://lumalabs.ai/x')).toMatchObject({ site: 'Luma', platform: 'luma-dream-machine' });
   });
 
-  it('names a platform only for a host that is its own: never a look-alike, a deeper name or another ending', () => {
+  it('names a platform only for a host that is its own: never a look-alike or another ending', () => {
     for (const url of [
-      'https://higgsfield.ai.evil.test/x',
       'https://higgsfield.evil.example/x',
       'https://nothiggsfield.ai/x',
       'https://higgsfield.xyz/x',
-      'https://user.higgsfield.ai/x',
       'https://portfolio.adobe.com/x',
-      // An "app." is a platform's only where it is written down: these never existed (review of
-      // #1180), and a name nobody answers at is the one a stranger takes over.
-      'https://app.higgsfield.ai/x',
-      'https://app.midjourney.com/x',
-      'https://app.pika.art/x',
+      'https://klingai.example.com/x',
     ]) {
       const target = readRemixLinkTarget(url);
       expect(target?.platform, url).toBeNull();
       expect(target?.site, url).toBe(target?.host);
+    }
+  });
+
+  // Fourth review of #1180: a host is said whole, but on a narrow phone its words wrapped, and a
+  // hyphen or a full line is where they broke: "Remix on kling.ai-" stood on the first line and
+  // "app.example.com" on the second, so the line a reader sees first named a platform the link
+  // does not open. A host that is not a listed site's and carries a listed site's host inside it,
+  // set off by a dot or a hyphen, is not said at all: no layout can make it read as that platform.
+  // That takes in a name under a platform's own domain that is not written in the list (an "app."
+  // nobody answers at, a name the platform hands out): its link stays the recipe's.
+  it('says no host that carries a listed site\'s host inside it', () => {
+    for (const host of [
+      'kling.ai-app.example.com',
+      'higgsfield.ai.go.example',
+      'higgsfield.ai.evil.test',
+      'evil-kling.ai',
+      'my.suno.com.example.io',
+      'user.higgsfield.ai',
+      'app.higgsfield.ai',
+      'app.midjourney.com',
+      'app.pika.art',
+      // Our own site's too.
+      'magicbooklet.com.x.test',
+      'login-magicbooklet.com',
+    ]) {
+      expect(readRemixLinkTarget(`https://${host}/x`), host).toBeNull();
+    }
+    // Inside a longer word it is another name, and reads as the host it is.
+    expect(readRemixLinkTarget('https://nothiggsfield.ai/x')?.site).toBe('nothiggsfield.ai');
+    expect(readRemixLinkTarget('https://kling.aid.example/x')?.site).toBe('kling.aid.example');
+    // And every listed host is still its platform's.
+    for (const site of PLATFORM_SITES) {
+      for (const host of site.hosts) expect(readRemixLinkTarget(`https://${host}/x`)?.site, host).toBe(site.name);
     }
   });
 
@@ -150,8 +177,8 @@ describe('readRemixLinkTarget', () => {
   it('reads no link to Magic Booklet itself', () => {
     expect(readRemixLinkTarget('https://magicbooklet.com/showcase/abc')).toBeNull();
     expect(readRemixLinkTarget('https://www.magicbooklet.com/showcase/abc')).toBeNull();
-    // Another site that only begins like ours is the host it is.
-    expect(readRemixLinkTarget('https://magicbooklet.com.x.test/x')?.host).toBe('magicbooklet.com.x.test');
+    // Nor one at another site that begins like ours.
+    expect(readRemixLinkTarget('https://magicbooklet.com.x.test/x')).toBeNull();
   });
 
   it('calls each site by a name its tool goes by in the Made with catalog, and gives no host to two of them', () => {
@@ -228,21 +255,23 @@ describe('readRemixLinkTarget', () => {
   });
 
   // Third review of #1180: a host of up to 40 characters was said, and on a phone the pill cut it
-  // short from the right, which is the end that says whose site it is: "Remix on
-  // higgsfield.ai.remix-logi…" opened another domain. A host is said whole or not at all, so one
-  // that cannot fit a phone's row is not said: its link stays the recipe's, and the button leads there.
-  it('says no host too long to be drawn whole on a phone', () => {
-    const fits = 'higgsfield.ai.go.example';
-    expect(fits).toHaveLength(24);
-    expect(readRemixLinkTarget(`https://${fits}/x`)).toMatchObject({ host: fits, site: fits, platform: null });
-    for (const long of ['higgsfield.ai.remix-login.example.net', `${'a'.repeat(13)}.example.com`]) {
-      expect(long.length, long).toBeGreaterThan(24);
-      expect(readRemixLinkTarget(`https://${long}/x`), long).toBeNull();
+  // short from the right, which is the end that says whose site it is. Fourth review: said whole
+  // up to 24 characters, a wide-lettered one still took more than a line of a 320 px phone and
+  // broke inside ("…ww.co" and then "m" alone read as another ending). A host is said only if it
+  // fits one line there, by the room its letters take (an m takes three times an i), so the page
+  // never has to break or cut it; a longer one is not said, and the button leads to its link.
+  it('says no host too wide to be drawn on one line of a phone', () => {
+    for (const fits of ['someone.example.com', 'my-ai-studio.example.co', 'mwmwmwmwmwmw.com', '1234567890123456789.co',
+      // Narrow letters take less room: 28 characters that fit.
+      'little-title-list.example.io']) {
+      expect(readRemixLinkTarget(`https://${fits}/x`), fits).toMatchObject({ host: fits, site: fits, platform: null });
+    }
+    for (const wide of ['mwmwmwmwmwmwmwmw.com', 'wwwmmmwwwmmmwwwmmmww.com', 'a-very-long-studio-name.example.com',
+      `${'a'.repeat(30)}.example.com`]) {
+      expect(readRemixLinkTarget(`https://${wide}/x`), wide).toBeNull();
     }
     // A platform's own host is said by its name, however long the host.
-    const listed = 'dream-machine.lumalabs.ai';
-    expect(listed.length).toBeGreaterThan(24);
-    expect(readRemixLinkTarget(`https://${listed}/x`)?.site).toBe('Luma Dream Machine');
+    expect(readRemixLinkTarget('https://dream-machine.lumalabs.ai/x')?.site).toBe('Luma Dream Machine');
     // Every name the button can say for a listed site is short.
     for (const site of PLATFORM_SITES) expect(site.name.length, site.name).toBeLessThanOrEqual(24);
   });
@@ -448,6 +477,21 @@ describe('platformRemixOf', () => {
       .toEqual({ kind: 'in-recipe', url: 'https://higgsfield.ai/share/abc' });
     // Its own picture still opens it.
     expect(platformRemixOf({ madeElsewhere: true, recipe: had, mediaKey: 'media-1' })).toMatchObject({ kind: 'open', host: 'higgsfield.ai' });
+    // The link the picture was told of: its own before the whole post's, as everywhere else, and
+    // from the version the viewer took where the recipe as it stands has none (fourth review of
+    // #1180: the first link in the recipe was taken, and only the recipe as it stands was read).
+    const wholePostFirst = [
+      { type: 'remix_link', externalUrl: 'https://kling.ai/share/whole', scope: { kind: 'all' }, cardScope: { kind: 'media', mediaKeys: ['media-2'] } },
+      { type: 'remix_link', externalUrl: 'https://higgsfield.ai/share/three', scope: { kind: 'media', mediaKeys: ['media-3'] }, cardScope: { kind: 'media', mediaKeys: ['media-1'] } },
+    ];
+    const told = wholePostFirst.map(({ type, scope }) => ({ type, scope }));
+    expect(platformRemixOf({ madeElsewhere: true, recipe: { ...had, preview: told, items: wholePostFirst }, mediaKey: 'media-3' }))
+      .toEqual({ kind: 'in-recipe', url: 'https://higgsfield.ai/share/three' });
+    expect(platformRemixOf({
+      madeElsewhere: true,
+      recipe: { ...had, preview: told, items: [{ type: 'prompt' }], takenItems: wholePostFirst },
+      mediaKey: 'media-3',
+    })).toEqual({ kind: 'in-recipe', url: 'https://higgsfield.ai/share/three' });
     // A picture it was never offered on has none, as before.
     const perPicturePreview = [{ type: 'remix_link', scope: { kind: 'media', mediaKeys: ['media-1'] } }];
     expect(platformRemixOf({
@@ -532,6 +576,12 @@ describe('PLATFORM_REMIX_WORDS', () => {
     expect(PLATFORM_REMIX_WORDS.recipeTakenUnread).toBe('The recipe is yours, but it could not be opened here. Try again.');
     // Held for a moment by every state of the button: what it says while a read is out.
     expect(PLATFORM_REMIX_WORDS.held).toBe('Remix');
+    // Said while the recipe is being taken: a spinner alone tells a screen reader nothing.
+    expect(PLATFORM_REMIX_WORDS.takingRecipe).toBe('Getting the recipe…');
+    // A claim that never answered may have landed: never "failed" for a recipe that may be theirs.
+    expect(PLATFORM_REMIX_WORDS.recipeTakeUnconfirmed).toBe('Could not confirm the recipe was taken. Try again.');
+    // The button's words begin the same way whatever the site, and the site is drawn as one unit after them.
+    expect(PLATFORM_REMIX_WORDS.on({ site: 'Higgsfield' })).toBe(`${PLATFORM_REMIX_WORDS.onPrefix}Higgsfield`);
     // An action, where "Remix link in the recipe" read as a note.
     expect(PLATFORM_REMIX_WORDS.inRecipe).toBe('Go to remix link');
   });

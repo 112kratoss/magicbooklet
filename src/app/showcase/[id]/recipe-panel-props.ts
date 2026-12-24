@@ -172,7 +172,7 @@ export function getPlatformRemixOffer(post: PlatformRemixPost & {
  * read lands and the box never shrinks: on a paid recipe it lost about 20 px as "Remix link · 900
  * credits" left the list (third review of #1180). What cannot be known before the read is a link
  * to a site other than the tool's own: the box then grows by that name, which the rule keeps short
- * (a host over 24 characters is not said). Empty where the post has no such Remix.
+ * (a host too wide for one line of a phone is not said). Empty where the post has no such Remix.
  */
 export function getPlatformRemixLabels(post: PlatformRemixPost & {
   /** The post's pictures, by key; none where the page shows one picture or knows none. */
@@ -194,7 +194,9 @@ export function getPlatformRemixLabels(post: PlatformRemixPost & {
   const offered = PLATFORM_REMIX_WORDS.withRecipe(
     bundle.accessMode === 'free' ? 'Free' : formatRecipeCreditPrice(bundle.priceUsdCents),
   );
-  const likelySite = likelyRemixSiteOf(knownSourceToolSlug({ label: post.madeWith }) ?? post.madeWith);
+  // By the name the post stores first ("Magnific" is that site's own name), then by the tool it is
+  // a name of ("Runway ML" is Runway): asked by the tool first, "Magnific" held room for "Freepik".
+  const likelySite = likelyRemixSiteOf(post.madeWith) ?? likelyRemixSiteOf(knownSourceToolSlug({ label: post.madeWith }));
   return [...new Set([
     PLATFORM_REMIX_WORDS.held,
     offered,

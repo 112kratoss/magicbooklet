@@ -243,6 +243,11 @@ describe('getPlatformRemixLabels', () => {
     // By any name the catalog keeps for the tool: "Runway ML" is Runway.
     expect(getPlatformRemixLabels({ madeElsewhere: true, bundle: lockedBundle, mediaKeys: [], madeWith: 'Runway ML' }))
       .toContain('Remix on Runway');
+    // By the stored name first, where that is a site's own: asked by the tool first, a post made
+    // with Magnific held room for "Freepik" and the box grew 7 px at the read (fourth review of #1180).
+    const magnific = getPlatformRemixLabels({ madeElsewhere: true, bundle: lockedBundle, mediaKeys: [], madeWith: 'Magnific' });
+    expect(magnific).toContain('Remix on Magnific');
+    expect(magnific).not.toContain('Remix on Freepik');
   });
 
   it('lists what it says on each picture once the recipe is the viewer\'s', () => {
@@ -390,6 +395,8 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     // The line that will say what the press did is there before it has anything to say.
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
     fireEvent.click(take);
+    // And says the press is at work: a spinner alone tells a screen reader nothing (fourth review of #1180).
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Getting the recipe…'));
 
     await waitFor(() => expect(onRecipeTaken).toHaveBeenCalledWith(heldBundle));
     // Each request ends by itself if it never answers (third review of #1180: the read had a
@@ -437,6 +444,9 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     };
 
     const first = await taken();
+    // A right press opens the menu to copy the link, and is no use of it.
+    fireEvent(screen.getByRole('link', { name: /remix on higgsfield/i }), new MouseEvent('auxclick', { bubbles: true, button: 2 }));
+    expect(screen.getByRole('status')).toHaveTextContent('The recipe is yours.');
     fireEvent(screen.getByRole('link', { name: /remix on higgsfield/i }), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
     first.unmount();
@@ -464,6 +474,7 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     await waitFor(() => expect(take).toHaveAttribute('aria-disabled', 'true'));
     expect(take).not.toBeDisabled();
     expect(take).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('Getting the recipe…');
     fireEvent.click(take);
     answer({ ok: false, status: 409, json: async () => ({ error: 'This recipe is no longer offered.' }) } as Response);
 
@@ -589,8 +600,37 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     );
 
     // Not prevented: the browser's own jump to #recipe goes ahead, and no other picture's link is given the focus.
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
     expect(fireEvent.click(screen.getByRole('link', { name: 'Go to remix link' }))).toBe(true);
     expect(screen.getByRole('link', { name: 'Open remix for picture one' })).not.toHaveFocus();
+    // The reader lands on a recipe that does not show the link, so the row says where it is, by
+    // the recipe's own two controls (fourth review of #1180: it rang a recipe with no link in it).
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The remix link is in the recipe: choose “All items”, or “The version you unlocked” if the recipe has changed.',
+    );
+  });
+
+  // Fourth review of #1180: after the claim's deadline the row said "Failed to get the free recipe."
+  // though the claim may have landed. A claim whose answer never came is settled by the read.
+  it('finds out by the read when the claim never answers, and never calls a recipe that may be theirs failed', async () => {
+    const aborted = () => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    // It had landed: the read brings the recipe as theirs.
+    stubFetch([], aborted);
+    const onRecipeTaken = vi.fn();
+    const first = render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, onRecipeTaken })} />);
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    await waitFor(() => expect(onRecipeTaken).toHaveBeenCalledWith(heldBundle));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    first.unmount();
+    onRecipeTaken.mockClear();
+
+    // It had not, or the read cannot say: the outcome is not known, and the next press settles it.
+    stubFetch([() => ({ ok: true, status: 200, json: async () => ({ bundle: lockedBundle }) } as Response)], aborted);
+    render(<ShowcaseDetailEngagementRow {...rowProps({ ...freeOffer, onRecipeTaken })} />);
+    fireEvent.click(screen.getByRole('button', { name: FREE_NAME }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Could not confirm the recipe was taken\. Try again\.$/);
+    expect(onRecipeTaken).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: FREE_NAME })).not.toHaveAttribute('aria-disabled');
   });
 
   it('sends a signed-out viewer to sign in before taking the recipe', () => {
@@ -742,17 +782,27 @@ describe('the post page\'s Remix on the platform that made the post', () => {
   });
 
   // Third review of #1180: to keep a long name inside a phone's row the pill cut its words short,
-  // from the right, which on a site's name is the end that says whose it is. No word of the Remix
-  // is ever cut: in a row too narrow they wrap.
-  it('never cuts the words of the Remix short', () => {
-    const target = { kind: 'open' as const, url: 'https://higgsfield.ai.go.example/x', host: 'higgsfield.ai.go.example', site: 'higgsfield.ai.go.example', platform: null };
-    render(<ShowcaseDetailEngagementRow {...rowProps({ platformRemix: target, platformRemixLabels: ['Remix', 'Remix link · Free'] })} />);
+  // from the right, which on a site's name is the end that says whose it is. Fourth review: left to
+  // wrap, the name broke at a hyphen and its first line read as another site's. The name is one
+  // piece that never breaks and is never cut; the break in a narrow row falls before it.
+  it('draws the site\'s name as one piece, never cut and never broken', () => {
+    const host = 'my-ai-studio.example.co';
+    const target = { kind: 'open' as const, url: `https://${host}/x`, host, site: host, platform: null };
+    render(<ShowcaseDetailEngagementRow {...rowProps({ platformRemix: target, platformRemixLabels: ['Remix', 'Remix link · Free', 'Remix on Higgsfield'] })} />);
 
-    const link = screen.getByRole('link', { name: 'Remix on higgsfield.ai.go.example, outside Magic Booklet' });
-    for (const word of Array.from(link.querySelectorAll('span'))) {
-      expect(word.className).not.toMatch(/truncate|text-ellipsis|overflow-hidden|line-clamp|whitespace-nowrap/);
-    }
-    expect(link.className).not.toMatch(/truncate|text-ellipsis|overflow-hidden|line-clamp|whitespace-nowrap/);
+    const link = screen.getByRole('link', { name: `Remix on ${host}, outside Magic Booklet` });
+    const cuts = /truncate|text-ellipsis|overflow-hidden|line-clamp|overflow-wrap|break-all|break-words/;
+    expect(link.className).not.toMatch(cuts);
+    for (const word of Array.from(link.querySelectorAll('span'))) expect(word.className).not.toMatch(cuts);
+    // The shown name, whole, in a piece of its own that does not wrap; the words before it are outside it.
+    const shown = link.querySelector('[data-platform-remix-words] > span:not([aria-hidden])')!;
+    expect(shown).toHaveTextContent(`Remix on ${host}`);
+    const piece = shown.querySelector('[data-platform-remix-site]')!;
+    expect(piece).toHaveTextContent(new RegExp(`^${host.replace(/[.]/g, '\\.')}$`));
+    expect(piece.className).toContain('whitespace-nowrap');
+    // The room kept for the other things it can say holds their names the same way.
+    const kept = Array.from(link.querySelectorAll('[data-platform-remix-words] > span[aria-hidden] [data-platform-remix-site]'));
+    expect(kept.map((name) => name.textContent)).toEqual(['Higgsfield']);
   });
 
   it('starts no remix of ours from such a post, whatever the row is told', async () => {

@@ -1,5 +1,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
+import { readRemixLinkTarget } from '../../ugc-mobile/lib/platform-remix/platform-remix';
+
 import remixLinkPost from './fixtures/upload-post-recipe-remix-link.json';
 
 // Owner, 2026-12-24: a post of media made elsewhere has no creation of ours, so its post page drew no
@@ -15,8 +17,9 @@ import remixLinkPost from './fixtures/upload-post-recipe-remix-link.json';
 // link · Free"); every state of the Remix is one width, so Save does not move when the link arrives;
 // the focus goes to the link once, for the press that took the recipe.
 //
-// Third review of #1180: a site's name is never cut short (its end says whose site it is). A host
-// the button says fits a phone's row whole, and a longer one is not said at all.
+// Third review of #1180: a site's name is never cut short (its end says whose site it is). Fourth:
+// nor broken over two lines (the first then read as another site's). The name is drawn as one piece
+// on one line, on the narrowest phone too, and a host that cannot be is not said at all.
 //
 // The dev server answers the post's reads (support/supabase-server-stub.cjs). A signed-in reader's own
 // read of the recipe is answered here with the dev server's own answer to a visitor, given the access
@@ -361,14 +364,18 @@ test('a reader whose recipe holds a link the button will not name gets a Remix t
 
 // Third review of #1180: a site with no name of its own is called by its host, and to keep a long
 // one inside a phone's row the pill cut its words short from the right, the end that says whose site
-// it is: "Remix on higgsfield.ai.remix-logi…" opened another domain. A host the button says is drawn
-// whole, on the narrowest phones too, and one too long for that is not said.
+// it is: "Remix on higgsfield.ai.remix-logi…" opened another domain. Fourth review: left to wrap, it
+// broke at a hyphen ("Remix on kling.ai-" above "app.example.com") or at the line's end ("…ww.co"
+// above a lone "m"). A host the button says is drawn as one piece on one line, on the narrowest
+// phones too, and the rule says none that would not fit.
 for (const [what, host] of [
-  ['a look-alike of a platform', 'higgsfield.ai.go.example'],
-  ['wide letters', 'wwwmmmwwwmmmwwwmmmww.com'],
+  ['a name with hyphens', 'my-ai-studio.example.co'],
+  ['wide letters', 'mwmwmwmwmwmw.com'],
+  ['digits', '1234567890123456789.co'],
 ] as const) {
-  test(`a site's name is drawn whole on a phone, never cut short: ${what}`, async ({ page, context, baseURL }) => {
-    expect(host).toHaveLength(24);
+  test(`a site's name is drawn whole, on one line, on a phone: ${what}`, async ({ page, context, baseURL }) => {
+    // As wide a name as the rule says.
+    expect(readRemixLinkTarget(`https://${host}/project`)?.site).toBe(host);
     const resources = storedResources();
     resources.items[0].externalUrl = `https://${host}/project`;
     const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources };
@@ -383,29 +390,36 @@ for (const [what, host] of [
       await expect(remix).toBeVisible(COLD_PAGE);
       const words = shownWords(remix);
       await expect(words).toHaveText(`Remix on ${host}`);
-      // Every letter of it is on screen: nothing is clipped, ended with an ellipsis or pushed
-      // past the row. Where the row is too narrow for one line, the words take a second.
-      const drawn = await words.evaluate((element) => {
+      const name = words.locator('[data-platform-remix-site]');
+      await expect(name).toHaveText(host);
+      // The name is one piece on one line, every letter of it on screen inside the pill: not
+      // broken, clipped, ended with an ellipsis or pushed past the row.
+      const drawn = await name.evaluate((element) => {
         const range = document.createRange();
         range.selectNodeContents(element);
+        const lines = new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top)));
         const letters = range.getBoundingClientRect();
         const style = getComputedStyle(element);
         return {
+          lines: lines.size,
           left: letters.left,
           right: letters.right,
-          clipped: element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1,
+          clipped: element.scrollWidth > element.clientWidth + 1,
           cut: style.textOverflow === 'ellipsis' || style.overflowX === 'hidden' || style.overflowX === 'clip',
         };
       });
       const pill = (await remix.boundingBox())!;
       const row = (await postColumn(page).boundingBox())!;
       const pageWidth = await page.evaluate(() => document.documentElement.clientWidth);
+      expect(drawn.lines, `lines of the name at ${width}`).toBe(1);
       expect(drawn.clipped, `clipped at ${width}`).toBe(false);
       expect(drawn.cut, `cut at ${width}`).toBe(false);
-      expect(drawn.left, `words at ${width}`).toBeGreaterThanOrEqual(pill.x);
-      expect(drawn.right, `words at ${width}`).toBeLessThanOrEqual(pill.x + pill.width + 0.5);
+      expect(drawn.left, `name at ${width}`).toBeGreaterThanOrEqual(pill.x);
+      expect(drawn.right, `name at ${width}`).toBeLessThanOrEqual(pill.x + pill.width + 0.5);
       expect(pill.x, `pill at ${width}`).toBeGreaterThanOrEqual(row.x - 0.5);
       expect(pill.x + pill.width, `pill at ${width}`).toBeLessThanOrEqual(Math.min(pageWidth, row.x + row.width) + 0.5);
+      // Two lines at most ("Remix on", then the name), inside the pill's own height.
+      expect(pill.height, `pill's height at ${width}`).toBeLessThanOrEqual(45);
       // Its arrow is still drawn inside it.
       const arrow = (await remix.locator('svg').last().boundingBox())!;
       expect(arrow.x + arrow.width).toBeLessThanOrEqual(pill.x + pill.width);
@@ -413,22 +427,29 @@ for (const [what, host] of [
   });
 }
 
-test('a host too long to be drawn whole on a phone is not said: the Remix leads to its link in the recipe', async ({ page, context, baseURL }) => {
-  await page.setViewportSize({ width: 360, height: 780 });
-  const host = 'higgsfield.ai.remix-login.example.net';
-  const resources = storedResources();
-  resources.items[0].externalUrl = `https://${host}/project`;
-  const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources };
-  await signIn(context, baseURL!, READER);
-  await answerApi(page, { recipe: () => recipe });
+for (const [what, host] of [
+  ['a platform\'s host and a hyphen at its start', 'kling.ai-app.example.com'],
+  ['a platform\'s host and a dot at its start', 'higgsfield.ai.go.example'],
+  ['too wide for one line', 'wwwmmmwwwmmmwwwmmmww.com'],
+] as const) {
+  test(`a host that could read as another site's is not said, and the Remix leads to its link: ${what}`, async ({ page, context, baseURL }) => {
+    await page.setViewportSize({ width: 320, height: 780 });
+    expect(readRemixLinkTarget(`https://${host}/project`)).toBeNull();
+    const resources = storedResources();
+    resources.items[0].externalUrl = `https://${host}/project`;
+    const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources };
+    await signIn(context, baseURL!, READER);
+    await answerApi(page, { recipe: () => recipe });
 
-  await page.goto(PATH);
-  await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
-  await expect(postColumn(page).getByRole('link', { name: 'Go to remix link' })).toBeVisible(COLD_PAGE);
-  // No part of that host is on the Remix, at the start of which stands a platform's own.
-  await expect(postColumn(page).getByRole('link', { name: /^Remix on / })).toHaveCount(0);
-  await expect(postColumn(page).getByText('higgsfield.ai', { exact: false })).toHaveCount(0);
-});
+    await page.goto(PATH);
+    await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
+    await expect(postColumn(page).getByRole('link', { name: 'Go to remix link' })).toBeVisible(COLD_PAGE);
+    // No site is named on the Remix, and no part of that host is drawn in the row.
+    await expect(postColumn(page).getByRole('link', { name: /^Remix on / })).toHaveCount(0);
+    await expect(postColumn(page).locator('[data-platform-remix-site]:visible')).toHaveCount(0);
+    await expect(postColumn(page).getByText(host, { exact: false })).toHaveCount(0);
+  });
+}
 
 // Review of #1180: the creator's Remix is held, inert, for their own read of the recipe, and nothing
 // let it go when that read failed: a Remix at full colour that took no press stood in the row for good.
