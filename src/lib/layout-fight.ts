@@ -157,7 +157,7 @@ const TROT_MS = 2.8;
 /** How long a fighter stays on the move after their last beat: then they hold their guard, for whatever comes next. */
 const GUARDS_ON_S = 1;
 /** Two who stand on levels farther apart than this do not reach each other: the higher comes down to fight. */
-const STEP_DOWN_M = 0.3;
+export const STEP_DOWN_M = 0.3;
 /** The quiet between moves that footwork fills. */
 const IDLE_S = 0.42;
 /** How long a fighter takes from its guard into the wind-up of a move. */

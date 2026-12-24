@@ -933,8 +933,9 @@ order by created_at desc;
   beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
   ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
   standing (`getsUp` in `layout-fight.ts`), and one told to `lie` there lies as they fell; where there
-  is no time to get up the report says `slides_lying`. Those marks carry `fallen` and are never the
-  truth: every operation starts from the marks somebody gave (`givenMarks` in `layout-ops.ts`) and
+  is no time to get up the report says `slides_lying`, or `springs_up` where they stay in one place. A
+  mark of the fall itself cannot be given a standing gait: the refusal says from when one can be
+  added. The marks that are worked out carry `fallen` and are never the truth: every operation starts from the marks somebody gave (`givenMarks` in `layout-ops.ts`) and
   `setTrack` works the rest out again, so moving or removing the later mark leaves none behind. An
   agent sees them as `getting_up`, and changing one is refused with the mark it follows from.
 - **A fight is on one level**: whoever stands more than a step above the lowest of them comes down to

@@ -25,7 +25,7 @@ import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
 import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
-import { RISE_SECONDS, fightMove } from './layout-fight-moves';
+import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
@@ -182,7 +182,9 @@ export type LayoutProblemKind =
   | 'line_crossing'
   | 'rider_with_marks'
   | 'blow_misses'
-  | 'slides_lying';
+  | 'slides_lying'
+  /** Somebody who lies is on their feet at the next mark, with no time to get up. */
+  | 'springs_up';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -789,8 +791,27 @@ export function buildLayoutShotReport(
     const slides = inTime.findIndex((mark, index) => {
       const next = inTime[index + 1];
       if (!mover || !next || mark.time >= shot.duration || !(liesAt(mark) || liesAt(next))) return false;
-      return Math.hypot(next.position.x - mark.position.x, next.position.z - mark.position.z) > LYING_TRAVEL_M * mover.transform.scale;
+      // The whole of the way there, bends and height too.
+      const way = [mark.position, ...(next.via ?? []), next.position];
+      const far = way.slice(1).reduce((sum, at, nth) => sum + Math.hypot(at.x - way[nth]!.x, at.y - way[nth]!.y, at.z - way[nth]!.z), 0);
+      return far > LYING_TRAVEL_M * mover.transform.scale;
     });
+    // On their feet at the next mark with none that gets them up, and quicker than anybody gets up.
+    const springs = inTime.findIndex((mark, index) => {
+      const next = inTime[index + 1];
+      return next !== undefined && next.time <= shot.duration && liesAt(mark) && !liesAt(next) && !next.joints && next.time - mark.time - mark.hold < RISE_SECONDS - 0.1;
+    });
+    if (springs >= 0 && (slides < 0 || springs < slides)) {
+      const [from, to] = [inTime[springs]!, inTime[springs + 1]!];
+      problems.push({
+        kind: 'springs_up',
+        severity: 'error',
+        message: `${name(entityId)} springs up off the ground from ${round1(from.time)}s to ${round1(to.time)}s: getting up takes ${RISE_SECONDS} s and a step, so put the mark at ${round1(to.time)}s at least ${UP_AND_A_STEP_S} s after they lie still`,
+        entityIds: [entityId],
+        t: round3(from.time),
+      });
+      continue;
+    }
     if (slides < 0) continue;
     const [from, to] = [inTime[slides]!, inTime[slides + 1]!];
     problems.push({

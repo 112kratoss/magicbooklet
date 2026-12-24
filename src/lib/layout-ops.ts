@@ -64,8 +64,8 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
-import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, liesAt, LYING_TRAVEL_M, type FightMark } from './layout-fight';
-import { FALL_SECONDS, RISE_SECONDS } from './layout-fight-moves';
+import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
+import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
@@ -421,13 +421,15 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
  * down (`fallen`): every edit starts from these, and `setTrack` works the rest out again.
  */
 function givenMarks(marks: readonly LayoutActorMark[]): LayoutActorMark[] {
-  return marks.flatMap((mark): LayoutActorMark[] => {
+  return marks.flatMap((mark, index): LayoutActorMark[] => {
     if (mark.fallen === undefined) return [mark];
     if (mark.fallen === 'rises') return [];
     const given: LayoutActorMark = { ...mark, gait: 'lie' };
     delete given.fallen;
     delete given.joints;
     delete given.keepFacing;
+    // The way they lay is theirs from the fall, and not a heading somebody asked for.
+    if (given.arriveHeading === (marks[index - 1]?.arriveHeading ?? 0)) delete given.arriveHeading;
     return [given];
   });
 }
@@ -440,10 +442,26 @@ function namedMark(take: BlockingTake, entity: Entity, markId: string): LayoutAc
   const at = stored.findIndex((mark) => mark.id === markId);
   if (at < 0) throw new ApplyError(`"${entity.id}" has no mark "${markId}"`, 'markId');
   if (stored[at]!.fallen === 'rises') {
-    const next = stored.slice(at).find((mark) => mark.fallen !== 'rises')!;
-    throw new ApplyError(`"${markId}" is "${entity.id}" getting up off the ground in time for the mark at ${next.time} s, and is worked out from it: change or remove "${next.id}" instead`, 'markId');
+    // By who and when, which is what the studio shows of a mark; an agent finds it by its time.
+    const next = stored.slice(at).find((mark) => mark.fallen !== 'rises');
+    const who = entity.label?.text ?? entity.id;
+    throw new ApplyError(`"${who}" is getting up off the ground there${next ? `, in time for their mark at ${next.time} s: change or remove that one instead` : ''}`, 'markId');
   }
-  return givenMarks([stored[at]!])[0]!;
+  return givenMarks(stored).find((mark) => mark.id === markId)!;
+}
+
+const staysDown = (gait: GaitId | undefined): boolean => gait === 'lie' || gait === 'fall';
+
+/** A mark that is a part of a fall cannot have them standing: they would be on their feet in the middle of it. */
+function refuseSpringingUp(entity: Entity, marks: readonly LayoutActorMark[], current: LayoutActorMark, shot: Shot): never {
+  const from = marks.findIndex((mark) => mark.id === current.id);
+  const after = marks.slice(from).findIndex((mark) => !liesAt(mark));
+  const last = marks[after < 0 ? marks.length - 1 : from + after - 1]!;
+  const soonest = Math.ceil((last.time + last.hold + UP_AND_A_STEP_S) * 10 - 1e-6) / 10;
+  throw new ApplyError(
+    `"${entity.label?.text ?? entity.id}" is down on the ground at ${current.time} s: to get them up, add a mark at ${soonest} s or later with that gait${soonest > shot.duration ? ` (the shot ends at ${shot.duration} s: lengthen it first)` : ''}`,
+    'gait',
+  );
 }
 
 /**
@@ -461,8 +479,10 @@ function afterFalls(entity: Entity, marks: LayoutActorMark[]): LayoutActorMark[]
     // A fall and a getting up are written pose by pose: only a mark that is neither is for someone standing.
     const posed = mark.joints && lying && mark.time - lying.time <= RISE_SECONDS;
     if (lying && liesAt(lying) && !liesAt(mark) && !posed) {
-      const { x, z } = lying.position;
-      if ((mark.gait === 'lie' || mark.gait === 'fall') && !mark.joints && Math.hypot(mark.position.x - x, mark.position.z - z) <= LYING_TRAVEL_M * scale) {
+      const { x, y, z } = lying.position;
+      // There, and not up in the air or by way of somewhere else: for those they get up and go.
+      const there = !mark.via && Math.abs(mark.position.y - y) <= STEP_DOWN_M && Math.hypot(mark.position.x - x, mark.position.z - z) <= LYING_TRAVEL_M * scale;
+      if (staysDown(mark.gait) && !mark.joints && there) {
         done.push({ ...mark, gait: 'stand', arriveHeading: mark.arriveHeading ?? lying.arriveHeading ?? 0, keepFacing: true, joints: { ...lying.joints }, fallen: 'lies' });
         continue;
       }
@@ -501,8 +521,9 @@ function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: Layou
     }
   }
   if (started.length > LIMITS.marksPerTrack) {
+    const rising = started.filter((mark) => mark.fallen === 'rises').length;
     throw new ApplyError(
-      `"${entity.id}" would have ${started.length} marks; a track holds at most ${LIMITS.marksPerTrack}`,
+      `"${entity.id}" would have ${started.length} marks${rising > 0 ? `, ${rising} of them to get up off the ground` : ''}; a track holds at most ${LIMITS.marksPerTrack}`,
     );
   }
   if (track) {
@@ -1106,7 +1127,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       // How soon somebody has to get up goes with their size.
       if (op.scale !== undefined) {
         for (const take of scene.blocking) {
-          if (take.tracks.some((track) => track.entityId === entity.id && track.marks.some((mark) => mark.fallen))) setTrack(scene, take, entity, marksOf(take, entity));
+          if (take.tracks.some((track) => track.entityId === entity.id && track.marks.some((mark) => mark.fallen || liesAt(mark)))) setTrack(scene, take, entity, marksOf(take, entity));
         }
       }
       // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
@@ -1204,6 +1225,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const entity = subjectInScene(scene, op.entityId);
       const marks = marksOf(take, entity);
       const current = namedMark(take, entity, op.markId);
+      if (op.gait !== undefined && liesAt(current) && !staysDown(op.gait)) refuseSpringingUp(entity, marks, current, shot);
+      /** Told to lie where it lies already, a mark keeps the pose of the fall. */
+      const gait = liesAt(current) ? undefined : op.gait;
       const next: LayoutActorMark = { ...current, position: { ...current.position } };
       if (op.time !== undefined) {
         checkMarkTimes([op.time], shot, 'time');
@@ -1216,10 +1240,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.y !== undefined) next.position.y = op.y;
       if (op.z !== undefined) next.position.z = op.z;
       // A gait or a heading of its own is what the mark does from now on, footwork or not.
-      if (op.gait !== undefined || op.faceHeadingDeg === null) delete next.keepFacing;
-      if (op.gait !== undefined) next.gait = op.gait;
-      // Nor does it lie where a fight left it.
-      if (op.gait !== undefined && liesAt(next)) delete next.joints;
+      if (gait !== undefined || op.faceHeadingDeg === null) delete next.keepFacing;
+      if (gait !== undefined) next.gait = gait;
       if (op.holdS !== undefined) next.hold = op.holdS;
       if (op.easeIn !== undefined) next.easeIn = op.easeIn;
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;

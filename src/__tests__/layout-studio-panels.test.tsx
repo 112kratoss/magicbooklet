@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutHelpPanel from '@/app/create-layout/LayoutHelpPanel';
 import LayoutSceneOutline from '@/app/create-layout/LayoutSceneOutline';
+import { createLayoutDoc } from '@/lib/layout-doc';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { applyLayoutOps } from '@/lib/layout-ops';
 import { runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import LayoutTimeline from '@/app/create-layout/LayoutTimeline';
 import LayoutInspector from '@/app/create-layout/LayoutInspector';
@@ -481,6 +484,29 @@ describe("the layout studio's inspector", () => {
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('DRIVER');
     act(() => controller.undo());
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('KENJI');
+  });
+});
+
+describe("the layout studio's mark", () => {
+  it('of somebody told to lie where they fell reads Lie down, and Stand gets them up', () => {
+    const person = (entityId: string, x: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, z: 0, label: entityId });
+    const fell = applyLayoutOps(createLayoutDoc(), [person('a', 0), person('b', 1.2), { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 2, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' }] }]);
+    if (!fell.ok) throw new Error('refused');
+    const tracked = (doc: LayoutDoc) => doc.scenes[0]!.blocking[0]!.tracks.find((track) => track.entityId === 'a')!.marks;
+    const { x, z } = tracked(fell.doc).at(-1)!.position;
+    const lies = applyLayoutOps(fell.doc, [{ op: 'add_mark', shotId: 'sh1', entityId: 'a', mark: { time: 6, x, z, gait: 'lie' } }]);
+    if (!lies.ok) throw new Error('refused');
+    const markId = tracked(lies.doc).at(-1)!.id;
+    const { studio, show } = editing({ doc: lies.doc, sceneId: 'sc1', shotId: 'sh1', mode: 'shoot', selection: { kind: 'mark', entityId: 'a', markId } });
+    render(show(<LayoutShootPanel />));
+    const gait = document.querySelector('[data-layout-studio-mark] select') as HTMLSelectElement;
+    expect(gait.value).toBe('lie');
+    fireEvent.change(gait, { target: { value: 'stand' } });
+    const marks = tracked(studio.getState().doc as LayoutDoc);
+    expect(marks.at(-1)).toMatchObject({ id: markId, gait: 'stand' });
+    expect(marks.at(-1)!.joints).toBeUndefined();
+    expect(marks.some((mark) => mark.fallen === 'rises')).toBe(true);
+    expect(gait.value).toBe('stand');
   });
 });
 
