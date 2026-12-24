@@ -35,7 +35,7 @@ function walk(): LayoutDoc {
     { op: 'update_shot', shotId: 'sh1', durationS: 2 },
     { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: -3, z: 0, gait: 'run' }, { time: 2, x: 3, z: 0, gait: 'run' }] },
     { op: 'set_camera', shotId: 'sh1', mark: { x: -2, y: 1.6, z: 8, lookAt: { x: -2, y: 1, z: 0 }, focalLengthMm: 35 } },
-    { op: 'set_camera', shotId: 'sh1', mark: { time: 2, x: 1, y: 1.6, z: 5, lookAt: { x: 1.5, y: 1, z: 0 }, focalLengthMm: 35 } },
+    { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 2, x: 1, y: 1.6, z: 5, lookAt: { x: 1.5, y: 1, z: 0 }, focalLengthMm: 35 } },
   ]);
   if (!result.ok) throw new Error(JSON.stringify(result.errors));
   return result.doc;
