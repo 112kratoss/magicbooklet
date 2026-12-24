@@ -841,7 +841,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
-| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids) makes the report of those subjects alone. |
+| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
 | `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
@@ -912,14 +912,32 @@ order by created_at desc;
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
   connected agent would carry in every conversation. `edit_layout` names the 30 operations and
-  passes their fields through; the server's own parser judges them.
+  passes their fields through; the server's own parser judges them. The names are written once, in
+  `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
+  one with the whole list. A test keeps the seven tools under 12,000 characters.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
   that read "PROBLEMS: none". The report of a shot stays under 1,500 characters, so for a crowd it
   leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
-  under 6,000 characters. Where that is not enough the PROBLEMS line gives fewer messages and says
+  under 6,000 characters. A feature can give lines of its own (`layout-report-lines.ts`): each is
+  whole or left out, the lines of what an edit has just set go after the others, those left out are named in the
+  text and in `lines_not_shown`, and `report_on` takes the name (`FIGHT` for every move of a fight).
+  The order in which a report over its length gives things up is `renderPlans` in
+  `layout-shot-report.ts`: detail of the subjects, subjects past the fourth, the features' lines from
+  the last one, subjects past the second, the lines just set, moves of a fight past the eighth. Where that is not enough the PROBLEMS line gives fewer messages and says
   that the list has the rest, so that the WARNINGS line, the last, is not cut.
+- **The studio's assistant is told of an operation used now and then only when it may need it.**
+  Its prompt is paid for with every message, so it has the everyday operations in full and the
+  others as one line each. Their fields and lists come as NOTES at the top of a message, by group
+  (`LAYOUT_OP_GROUPS` in `layout-op-groups.ts`): the groups whose features the open scene uses, those
+  whose English words are in the request or the last two turns, and, where the request is not clearly
+  English, every group that fits. A model that needs others asks with `show_operations`, which the
+  service answers once, in place of the correction; an operation sent without its notes gets them with
+  its refusal. A message stays two rounds and four calls at most, and its price is worked out as
+  before. A new operation goes into every message unless it is named in a group.
+  `npm run eval:layout-assistant` asks a real model whether it asks or guesses; it says what it would
+  send, and spends provider credits only with `--confirm`.
 - **A fight is told move by move.** Where a shot has one (`perform_fight`, or a routine of kind
   `fight`) the report has a FIGHT line and the answer the same as `hits`: the second, who at whom,
   the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
@@ -959,9 +977,10 @@ order by created_at desc;
   reload ("Reload to open this layout"): it plays, edits and exports nothing of it. With unsaved
   work the usual choice comes first, so the copy can still be kept. A new field or value of the
   document is one line at the end of `LAYOUT_FEATURES`, and `layout-features.test.ts` fails without
-  it. More of a feature that has shipped is a new name, since open tabs know the old one. What a
-  name cannot say is a raised cap or a wider range: an open tab then plays the layout and refuses
-  its edits. Two cases are not covered. A tab opened before the release that added the names asks
+  it. So is a wider range of a number, which the line gives with the old one (`beyond: { scale:
+  [0.25, 4] }`: a scale outside it is what uses the feature). More of a feature that has shipped is a
+  new name, since open tabs know the old one. What a name cannot say is a raised cap on how many of
+  something there are: an open tab then plays the layout and refuses its edits. Two cases are not covered. A tab opened before the release that added the names asks
   for nothing: once an agent sets a fight told beat by beat (`hit`, `keepFacing`, the joints
   `bodyPitch` and `bodyLift`) in its layout, it must be reloaded by hand before it is edited or a
   clip is exported from it. And with the server rolled back, layouts with something newer cannot be
