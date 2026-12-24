@@ -51,7 +51,10 @@ export interface PictureRequest {
   samples?: number;
   /** Draws the ground at height 0 where nothing else is: a paler sky, a horizon and a line each metre. */
   floor?: boolean;
-  /** Only what is drawn at or below this height, metres, of the subjects it is asked for: a set with its ceiling off. */
+  /**
+   * Leaves out the parts of these subjects that hang wholly above a height, metres: a set seen from
+   * above with its ceiling off. A wall reaches the floor, so its top stays and draws the room.
+   */
   cutAbove?: { height: number; ids: ReadonlySet<string> };
 }
 
@@ -171,6 +174,7 @@ interface Run {
   rank: number;
 }
 
+/** Numbers kept for a corner, both before it is put on the page and after. */
 const FIELDS = 5;
 
 type Drawable = THREE.Mesh | THREE.Line | THREE.Points;
@@ -204,6 +208,7 @@ class RunMaker {
   private readonly viewAll: THREE.Matrix4;
   private readonly frustum = new THREE.Frustum();
   private readonly sphere = new THREE.Sphere();
+  private readonly bounds = new THREE.Box3();
   private readonly perspective: boolean;
 
   constructor(
@@ -244,6 +249,10 @@ class RunMaker {
       this.sphere.copy(geometry.boundingSphere).applyMatrix4(this.model);
       if (!this.frustum.intersectsSphere(this.sphere)) return;
     }
+    if (cut !== null) {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      if (geometry.boundingBox && this.bounds.copy(geometry.boundingBox).applyMatrix4(this.model).min.y > cut) return;
+    }
     const kind = (object as THREE.Mesh).isMesh ? 'triangles' : (object as THREE.Line).isLine ? 'lines' : 'points';
     const index = geometry.getIndex();
     const count = index ? index.count : geometry.getAttribute('position').count;
@@ -256,7 +265,7 @@ class RunMaker {
       if (!material || !material.visible || material.opacity <= 0) continue;
       const first = Math.max(from, part.start);
       const last = Math.min(to, part.start + part.count);
-      if (last > first) this.addPart(object, geometry, kind, material, first, last, owner, cut, tint);
+      if (last > first) this.addPart(object, geometry, kind, material, first, last, owner, tint);
     }
   }
 
@@ -268,7 +277,6 @@ class RunMaker {
     first: number,
     last: number,
     owner: number,
-    cut: number | null,
     tint: THREE.Color | null,
   ): void {
     const positions = geometry.getAttribute('position');
@@ -279,31 +287,29 @@ class RunMaker {
     this.toClip.multiplyMatrices(this.viewAll, this.model);
     this.turn.getNormalMatrix(this.model);
     const clip = this.toClip.elements;
-    const world = this.model.elements;
 
     // A triangle's normal is its own where the geometry has none, so its corners are its own too.
     const vertexOf = (place: number): number => (index ? index.getX(place) : place);
     const shared = !eachFlat;
     const vertices = shared ? positions.count : last - first;
-    // Clip space (x, y, z, w), the light on it 0..1, and its height.
-    const seen = new Float32Array(vertices * 6);
+    // Clip space (x, y, z, w) and the light on it, 0..1.
+    const seen = new Float32Array(vertices * FIELDS);
     const place = (into: number, vertex: number): void => {
       const x = positions.getX(vertex);
       const y = positions.getY(vertex);
       const z = positions.getZ(vertex);
-      const at = into * 6;
+      const at = into * FIELDS;
       seen[at] = clip[0]! * x + clip[4]! * y + clip[8]! * z + clip[12]!;
       seen[at + 1] = clip[1]! * x + clip[5]! * y + clip[9]! * z + clip[13]!;
       seen[at + 2] = clip[2]! * x + clip[6]! * y + clip[10]! * z + clip[14]!;
       seen[at + 3] = clip[3]! * x + clip[7]! * y + clip[11]! * z + clip[15]!;
-      seen[at + 5] = world[1]! * x + world[5]! * y + world[9]! * z + world[13]!;
     };
     if (shared) {
       for (let vertex = 0; vertex < vertices; vertex++) {
         place(vertex, vertex);
         if (lit && normals) {
           this.normal.fromBufferAttribute(normals, vertex).applyMatrix3(this.turn).normalize();
-          seen[vertex * 6 + 4] = this.lightOn(this.normal);
+          seen[vertex * FIELDS + 4] = this.lightOn(this.normal);
         }
       }
     } else {
@@ -320,7 +326,7 @@ class RunMaker {
         c.fromBufferAttribute(positions, k).applyMatrix4(this.model);
         this.normal.crossVectors(c.sub(b), a.sub(b)).normalize();
         const level = this.lightOn(this.normal);
-        seen[at * 6 + 4] = seen[(at + 1) * 6 + 4] = seen[(at + 2) * 6 + 4] = level;
+        for (let corner = 0; corner < 3; corner++) seen[(at + corner) * FIELDS + 4] = level;
       }
     }
 
@@ -362,14 +368,13 @@ class RunMaker {
         const position = at + corner < last ? at + corner : first;
         local.push(shared ? vertexOf(position) : position - first);
       }
-      if (cut !== null && local.every((vertex) => seen[vertex * 6 + 5]! > cut)) continue;
       const whole = local.every((vertex) => this.inFront(seen, vertex));
       const colour = colourOf(...local.map((vertex) => (shared ? vertex : vertexOf(first + vertex))));
       if (whole) {
         for (const vertex of local) {
           let kept = cache ? cache[vertex]! : -1;
           if (kept < 0) {
-            const base = vertex * 6;
+            const base = vertex * FIELDS;
             kept = keep(seen[base]!, seen[base + 1]!, seen[base + 2]!, seen[base + 3]!, seen[base + 4]!);
             if (cache) cache[vertex] = kept;
           }
@@ -381,8 +386,8 @@ class RunMaker {
       // Cut at the near plane, a corner between each pair that straddles it.
       const cutCorners: number[][] = [];
       for (let corner = 0; corner < span; corner++) {
-        const here = local[corner]! * 6;
-        const next = local[(corner + 1) % span]! * 6;
+        const here = local[corner]! * FIELDS;
+        const next = local[(corner + 1) % span]! * FIELDS;
         const hereIn = this.nearSide(seen, here);
         const nextIn = this.nearSide(seen, next);
         if (hereIn >= 0) cutCorners.push([0, 1, 2, 3, 4].map((field) => seen[here + field]!));
@@ -427,7 +432,7 @@ class RunMaker {
   }
 
   private inFront(seen: Float32Array, vertex: number): boolean {
-    return this.nearSide(seen, vertex * 6) >= 0;
+    return this.nearSide(seen, vertex * FIELDS) >= 0;
   }
 
   /** The light on a surface that faces this way, as a share of the most there can be. */

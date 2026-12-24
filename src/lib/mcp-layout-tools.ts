@@ -21,6 +21,7 @@ import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { layoutOpGroupOf } from '@/lib/layout-op-groups';
 import { LAYOUT_OP_NAMES, type LayoutOp, type LayoutOpName } from '@/lib/layout-op-schemas';
+import type { LayoutPictureRequest } from '@/lib/layout-pictures';
 import type { LayoutServiceResult } from '@/lib/layout-project-service';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from '@/lib/layout-set-floors';
 import {
@@ -46,10 +47,11 @@ import { LAYOUT_DOCUMENTED_MODEL_IDS, layoutGrammarForModel, layoutRoleLines } f
  *
  * Two things are kept out of the tool list on purpose. The fields of the 30 operations are 18 KB
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
- * names the operations and `list_layout_assets` gives the fields of the ones asked for. And no
- * tool answers a picture: this server draws nothing, so an agent reads the shot report instead,
- * and the person opens the studio to look. A clip is drawn there too: `request_layout_export` asks
- * for one, a studio the person has open makes it, and `get_layout_export` hands it over as an input.
+ * names the operations and `list_layout_assets` gives the fields of the ones asked for. And how
+ * large a picture is: `get_layout` and `edit_layout` answer one only when it is asked for
+ * (`layout-pictures.ts`, drawn here from the studio's own models). A clip is drawn elsewhere:
+ * `request_layout_export` asks for one, a studio the person has open makes it, and
+ * `get_layout_export` hands it over as an input.
  */
 
 /** How the layout tools place things, as the engine has it (`headingOf(dir) = atan2(-x, -z)`). */
@@ -226,6 +228,31 @@ function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly stri
     ...reports.map((report) => report.report),
     unreportedWords(reports, shotIds),
   ].filter(Boolean).join('\n');
+}
+
+/** Said where a picture was asked for and could not be made: the call did what it does all the same. */
+const NO_PICTURE_WORDS = 'The picture could not be drawn this time. Everything else in this answer stands; get_layout with pictures may give it.';
+
+/**
+ * The answer with the picture that was asked for, if one was: the image beside the text, and what it
+ * shows in both halves. A picture is a courtesy to an answer that is already made, so one that fails
+ * is logged, left out and said to be, and never fails the call.
+ */
+async function withPictures(answer: CallToolResult, doc: LayoutDoc, request: LayoutPictureRequest | null, context: McpToolContext): Promise<CallToolResult> {
+  if (!request) return answer;
+  const said = (words: string, picture: Record<string, unknown>): CallToolResult => ({
+    ...answer,
+    content: [...answer.content, { type: 'text', text: words }],
+    structuredContent: { ...answer.structuredContent, picture },
+  });
+  try {
+    const { image, words, drawn, notDrawn, hidden } = await context.services.drawLayoutPictures(doc, request);
+    const answered = said(words, { about: words, drawn, ...(notDrawn.length ? { not_drawn: notDrawn } : {}), hidden });
+    return { ...answered, content: [...answered.content, image] };
+  } catch (error) {
+    logBackendError('mcp_layout_picture_failed', { error });
+    return said(NO_PICTURE_WORDS, { about: NO_PICTURE_WORDS });
+  }
 }
 
 const CHANGED_BY = { user: 'creator', assistant: 'assistant', agent: 'agent' } as const;
@@ -467,7 +494,7 @@ const getLayoutTool = defineTool({
     'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, the PROBLEMS to fix and the WARNINGS, which are advice).',
     'Call it before you change a layout you did not just make or edit, and again after LAYOUT_VERSION_CONFLICT.',
     'A layout with few marks is given with all of them. For a larger one name the entities or shots in marks_of; scene_id gives one scene alone.',
-    `The report is text: this server draws nothing, so the person opens studio_url to look. ${WORDS_ARE_CONTENT}`,
+    `Ask for pictures and look before you call a shot right. ${WORDS_ARE_CONTENT}`,
     'Reads only, and spends no credits.',
   ].join(' '),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -479,8 +506,16 @@ const getLayoutTool = defineTool({
       .describe('Entity ids, for their marks, and shot ids, for their camera keys.'),
     report_on: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(REPORT_ON_MAX).optional()
       .describe('Subject ids to report on alone, labelled or not, such as not_shown; or a line by its name, such as FIGHT or lines_not_shown.'),
+    pictures: z.enum(['shot', 'above', 'all']).optional()
+      .describe('Draw it: shot is six frames through its camera, above its plan, all the start and end of every shot.'),
+    pictures_at: z.array(z.number()).max(6).optional().describe('Seconds to draw, for shot.'),
   }),
-  async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf, report_on: reportOn }, context) {
+  async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf, report_on: reportOn, pictures, pictures_at: moments }, context) {
+    // An empty list names no moment, so it asks for none in particular.
+    const picturesAt = moments?.length ? moments : undefined;
+    if (picturesAt && pictures !== undefined && pictures !== 'shot') {
+      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `pictures_at is for pictures shot, not ${pictures}. Leave it out, or send pictures shot with the shot_id.`, { layout_id: layoutId });
+    }
     const limited = await refuseOverLimit(context, AGENT_LAYOUT_READ_RATE_LIMIT);
     if (limited) return limited;
     const read = await context.services.readLayoutProject({ supabase: context.createUserSupabase(), userId: context.userId, projectId: layoutId });
@@ -503,6 +538,19 @@ const getLayoutTool = defineTool({
     const lines = others.length > 0 ? reportLineNamesOf(doc, reported) : [];
     const notFilmed = others.filter((name) => !lines.includes(name)).map((id) => `report_on ${JSON.stringify(id)}`);
     if (notFilmed.length > 0) return refuseIds(`The scene of shot ${reported} has no ${notFilmed.join(', ')}${lines.length > 0 ? ` (its report's lines are ${lines.join(', ')})` : ''}`);
+    const { duration } = filmed.shots.find((shot) => shot.id === reported)!;
+    const outside = (picturesAt ?? []).filter((time) => time < 0 || time > duration);
+    if (outside.length > 0) {
+      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `pictures_at ${outside.join(', ')} is outside shot ${reported}: send seconds from 0 to ${duration}.`, { layout_id: layoutId, doc_version: layout.docVersion });
+    }
+    const drawing: LayoutPictureRequest | null =
+      pictures === 'all'
+        ? { kind: 'shots', shotIds: (sceneId ? [doc.scenes.find((scene) => scene.id === sceneId)!] : doc.scenes).flatMap((scene) => scene.shots.map((shot) => shot.id)) }
+        : pictures === 'above'
+          ? { kind: 'above', shotId: reported }
+          : pictures === 'shot' || picturesAt
+            ? { kind: 'shot', shotId: reported, ...(picturesAt ? { at: [...picturesAt].sort((a, b) => a - b) } : {}) }
+            : null;
     const view = viewLayout(doc, { sceneId, marksOf });
     const reports = reportsOf(doc, [reported], { reportOn });
     const notes = [
@@ -510,7 +558,7 @@ const getLayoutTool = defineTool({
       view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.` : '',
       view.scenesShortened.length > 0 ? `It is large, so ${view.scenesShortened.join(', ')} ${view.scenesShortened.length === 1 ? 'is' : 'are'} only counted: ask for one with scene_id.` : '',
     ].filter(Boolean);
-    return toolSuccess(
+    const answer = toolSuccess(
       [`Layout ${layoutId} is at doc_version ${layout.docVersion}.`, ...notes, outline(view.scenes), view.marksHoldMore ? MARKS_HOLD_MORE_WORDS : '', reportWords(reports, [reported])].filter(Boolean).join('\n'),
       {
         ...layoutFacts(layout, context),
@@ -522,6 +570,7 @@ const getLayoutTool = defineTool({
         untrusted_fields: [...LAYOUT_CREATOR_WORDS],
       },
     );
+    return withPictures(answer, doc, drawing, context);
   },
 });
 
@@ -541,8 +590,9 @@ const editLayoutTool = defineTool({
     doc_version: z.int().min(1).max(2 ** 31 - 1).describe('The doc_version your last answer about this layout gave.'),
     ops: operations(OP_NAME).optional().describe(OPERATIONS_WORDS),
     title: TITLE.optional().describe('A new title for the layout.'),
+    pictures: z.boolean().optional().describe('True to also see the shots you changed.'),
   }),
-  async handle({ layout_id: layoutId, doc_version: docVersion, ops = [], title }, context) {
+  async handle({ layout_id: layoutId, doc_version: docVersion, ops = [], title, pictures }, context) {
     if (ops.length === 0 && title === undefined) {
       return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, 'Give ops, a title, or both.', { layout_id: layoutId });
     }
@@ -561,15 +611,17 @@ const editLayoutTool = defineTool({
     });
     if (!result.ok) return refusalOf(result, ops as LayoutOp[], docVersion, layoutId);
     const { layout } = result;
-    return writtenLayout(
+    const touched = shotsTouchedBy(ops as LayoutOp[], layout.doc, result.before);
+    const answer = writtenLayout(
       result,
-      shotsTouchedBy(ops as LayoutOp[], layout.doc, result.before),
+      touched,
       result.replayed
         ? `This edit had already landed: layout ${layoutId} is at doc_version ${layout.docVersion}. Nothing was written again.`
         : `Layout ${layoutId} is at doc_version ${layout.docVersion}, with ${ops.length} operation${ops.length === 1 ? '' : 's'} applied${title === undefined ? '' : ' and a new title'}. No credits were spent.`,
       context,
       ops as LayoutOp[],
     );
+    return withPictures(answer, layout.doc, pictures ? { kind: 'shots', shotIds: touched } : null, context);
   },
 });
 

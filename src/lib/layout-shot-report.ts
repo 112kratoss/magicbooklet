@@ -12,7 +12,7 @@
  * marks (`hits`), and says when one no longer reaches because somebody's marks were changed since.
  *
  * What it cannot tell: whether one thing hides another (a car in front of a person still counts
- * the person as in frame), what a face is doing, light and focus, the limbs of a motion preset
+ * the person as in frame; a picture of the shot can tell, layout-pictures.ts), what a face is doing, light and focus, the limbs of a motion preset
  * (it follows the root), and the walls of an environment kit, which is one entity to it: of a set
  * it knows only how far the floor goes (layout-set-floors.ts).
  */

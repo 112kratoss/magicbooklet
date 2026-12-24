@@ -173,11 +173,19 @@ const MAY_IMPORT_THREE = new Set([
   'app/create-layout/LayoutViewport.tsx',
   'lib/layout-picture-raster.ts',
   'lib/layout-picture-stage.ts',
+  'lib/layout-pictures.ts',
   'lib/layout-view-looks.ts',
   'lib/layout-view-stills.ts',
   'vendor/blockout/viewport/SceneManager.ts',
   'vendor/blockout/viewport/builders.ts',
 ]);
+
+/**
+ * The one way into the drawing code from outside the studio: the agents' MCP server loads a
+ * layout's picture when it is asked for one. The module is `server-only`, so no page can hold it.
+ */
+const PICTURES = 'lib/layout-pictures.ts';
+const PICTURES_DOOR = `lib/mcp-server-service.ts -> import() -> ${PICTURES} -> three`;
 
 describe("the layout studio's lazy boundary", () => {
   const beforeTheBoundary = staticClosure([
@@ -270,7 +278,10 @@ describe("the layout studio's lazy boundary", () => {
   });
 
   it('lets nothing outside the studio pull the viewport, three.js or the studio into its bundle', () => {
-    expect(boundaryOffenders(sourcesUnder(SRC))).toEqual([]);
+    // But for the server's own door, which is one import() of a module no client may import.
+    expect(boundaryOffenders(sourcesUnder(SRC))).toEqual([PICTURES_DOOR]);
+    expect(importsOf(path.join(SRC, PICTURES)).runtime).toContain('server-only');
+    expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).not.toContain('@/lib/layout-pictures');
   });
 
   it('would catch each way in: a direct import, one through other files, and a dynamic one', () => {
@@ -289,7 +300,7 @@ describe("the layout studio's lazy boundary", () => {
     const caught = (kind: 'runtime' | 'dynamic', specifier: string, chain: string): void => {
       const offenders = boundaryOffenders(all, withImport(page, kind, specifier));
       expect(offenders, specifier).toContain(chain);
-      expect(offenders.filter((offender) => !offender.endsWith(chain)), specifier).toEqual([]);
+      expect(offenders.filter((offender) => !offender.endsWith(chain) && offender !== PICTURES_DOOR), specifier).toEqual([]);
     };
 
     // The studio's page component, for one function it exports.
@@ -313,7 +324,7 @@ describe("the layout studio's lazy boundary", () => {
     expect(through.length).toBeGreaterThan(20);
 
     // And a light file of the studio's is nobody's offence: the words, the store's types.
-    expect(boundaryOffenders(all, withImport(page, 'runtime', '@/lib/layout-studio-words'))).toEqual([]);
+    expect(boundaryOffenders(all, withImport(page, 'runtime', '@/lib/layout-studio-words'))).toEqual([PICTURES_DOOR]);
   });
 
   it('imports the viewport at run time only where the list says', () => {

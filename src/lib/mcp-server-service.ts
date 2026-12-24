@@ -68,6 +68,7 @@ import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { createGenerationModelQuote } from '@/lib/generation-model-quote-service';
 import { createLayoutFromOps, editLayoutWithOps } from '@/lib/layout-agent-service';
+import type { drawLayoutPictures } from '@/lib/layout-pictures';
 import { readLayoutExportRequest, readRequestedLayoutClip, requestLayoutExport } from '@/lib/layout-export-request-service';
 import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-service';
 import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
@@ -279,6 +280,8 @@ export type McpToolServices = {
   readLayoutProject: typeof readLayoutProject;
   createLayoutFromOps: typeof createLayoutFromOps;
   editLayoutWithOps: typeof editLayoutWithOps;
+  /** A layout's shots drawn for the answer; loaded when first asked for, since it brings three.js. */
+  drawLayoutPictures: typeof drawLayoutPictures;
   /** Clips of a layout an agent asks for and an open studio draws (`layout-export-request-service.ts`). */
   requestLayoutExport: typeof requestLayoutExport;
   /** The day's clips agents asked for, for the account: the count a deleted layout takes nothing from. */
@@ -412,6 +415,7 @@ export function defaultMcpToolServices(): McpToolServices {
     readLayoutProject,
     createLayoutFromOps,
     editLayoutWithOps,
+    drawLayoutPictures: async (...asked) => (await import('@/lib/layout-pictures')).drawLayoutPictures(...asked),
     requestLayoutExport,
     countAgentLayoutExportRequestsSince,
     readLayoutExportRequest,
