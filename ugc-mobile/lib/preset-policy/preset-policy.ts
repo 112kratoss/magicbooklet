@@ -13,6 +13,7 @@
  * stays free of React Native, Expo and Node imports.
  */
 
+import { isAiMakerName } from '../model-catalog/protocol';
 import { remixInputSlotAction } from '../remix-input-slots/remix-input-slots';
 
 export type PresetBoxKind = 'image' | 'video' | 'audio';
@@ -73,6 +74,11 @@ export interface PresetSummary {
   price: PresetPrice | null;
   /** A staged version shown to one of its testers, not to everyone. */
   staged: boolean;
+  /**
+   * To the apps: who makes the model it runs on, when the app must ask a person about that company
+   * by name first (`lib/ai-data-consent.ts`). The page still never says which model it is.
+   */
+  aiMaker?: string;
 }
 
 /** `GET /api/presets?platform=web|mobile`. */
@@ -333,6 +339,7 @@ export function readPresetSummary(value: unknown): PresetSummary | null {
     boxes,
     price: readPrice(value.price),
     staged: value.staged === true,
+    ...(isAiMakerName(value.aiMaker) ? { aiMaker: value.aiMaker } : {}),
   };
 }
 

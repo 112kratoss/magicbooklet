@@ -756,6 +756,24 @@ describe('mobile api client caching', () => {
     expect(init.signal?.aborted).toBe(true);
   });
 
+  // Without it the server starts no run on a maker the app asks about alone (app-model-maker-consent.ts).
+  it('names who makes the model on a run the person allowed, and on nothing else', async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken: async () => 'token-1',
+      fetcher: fetcher as unknown as typeof fetch,
+      clientInfo: { appVersion: '0.2.3', apiVersion: 1, catalogSchemaVersion: 3 },
+    });
+    const body = { kind: 'video', modelId: 'magi-2', catalogRevision: 'catalog-1', settings: {}, prompt: 'A reveal', inputs: [] } as never;
+    await api.startGeneration!(body, 'video:1', 'Sand AI');
+    await api.startPresetRun('on-magi', {} as never, 'preset:1', 'Sand AI');
+    await api.startGeneration!(body, 'video:2');
+
+    const named = fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-magicbooklet-ai-maker'));
+    expect(named).toEqual(['Sand%20AI', 'Sand%20AI', null]);
+  });
+
   it('gives a start two minutes before calling it unconfirmed, and every other request the client timeout', async () => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];

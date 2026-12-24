@@ -338,7 +338,7 @@ export function PresetScreen({
     };
     let answer: unknown;
     try {
-      answer = await api.startPresetRun(attempt.slug, JSON.parse(attempt.requestJson) as ReturnType<typeof presetStartBody>, attempt.idempotencyKey);
+      answer = await api.startPresetRun(attempt.slug, JSON.parse(attempt.requestJson) as ReturnType<typeof presetStartBody>, attempt.idempotencyKey, preset.aiMaker);
     } catch (error) {
       const outcome = presetStartFailureOutcome({
         status: error instanceof ApiError ? error.status : 0,
@@ -425,14 +425,15 @@ export function PresetScreen({
 
   const checkAgain = useCallback(() => {
     if (pending) {
-      void send(pending, { replay: true });
+      // Sent again, so asked again if sharing was withdrawn since.
+      void withAiDataConsent(() => void send(pending, { replay: true }), preset.aiMaker);
       return;
     }
     if (run.phase === 'background') {
       setRun({ phase: 'running', queued: false, cost: null, generationId: run.generationId, statusPath: run.statusPath, predictionId: run.predictionId });
       void follow(run.statusPath, run.predictionId, run.generationId);
     }
-  }, [follow, pending, run, send]);
+  }, [follow, pending, preset.aiMaker, run, send]);
 
   const start = useCallback(async () => {
     if (!identityUserId || !generate.enabled || generate.held || generate.startPrice === null) return;
@@ -561,7 +562,7 @@ export function PresetScreen({
             loading={run.phase === 'uploading' || run.phase === 'starting'}
             disabled={!generate.enabled}
             icon={generate.held ? RefreshCw : Upload}
-            onPress={generate.held ? checkAgain : () => void withAiDataConsent(() => void start())}
+            onPress={generate.held ? checkAgain : () => void withAiDataConsent(() => void start(), preset.aiMaker)}
           />
         ) : (
           <PrimaryButton

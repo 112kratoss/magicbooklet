@@ -6,6 +6,7 @@ import {
   CLIENT_RENDERED_INPUT_SLOT_KINDS,
   CLIENT_RENDERED_INPUT_SLOT_ROLES,
   catalogConditionsMatch as sharedCatalogConditionsMatch,
+  isAiMakerName,
   modeGatedSettingValues,
 } from './model-catalog/protocol';
 
@@ -107,6 +108,12 @@ export interface CatalogInputConstraint {
 
 export interface GenerationModelDescriptor {
   id: string;
+  /**
+   * The company that makes it, which receives a run's prompt and files. The server says it, so a
+   * model from a company this build has never heard of is asked about by name, with no app update
+   * (`ai-data-consent.ts`). Absent from an answer kept since before 2026-12-25.
+   */
+  maker?: string;
   kind: GenerationModelKind;
   displayName: string;
   description: string;
@@ -615,6 +622,7 @@ function parseModel(
       outputFormat: capabilities.outputFormat as boolean,
     },
     inputs: inputs ?? deriveLegacyInputsFromInputModes([]),
+    ...(isAiMakerName(value.maker) ? { maker: value.maker } : {}),
   };
 
   if (schemaVersion === 1) return descriptor;

@@ -1,4 +1,5 @@
 import 'server-only';
+import { aiMakerForApps } from './app-model-maker-consent';
 import {
   buildGenerationModelCatalog,
   projectGenerationModelDescriptor,
@@ -139,6 +140,18 @@ export async function readModelCatalogPage(input: {
       })) as ModelCatalogSummary[],
   );
 }
+/**
+ * The apps ask before a prompt goes to a company, by its name, so each model they read says who
+ * makes it. Not part of a release: it is a fact of the model this build knows for every id, and
+ * a model from a maker the app has never heard of then needs no app update.
+ */
+function withMaker<T extends { id: string }>(
+  model: T,
+  platform: ModelCatalogPlatform,
+): T & { maker?: string } {
+  const maker = platform === 'mobile' ? aiMakerForApps(model.id) : null;
+  return maker ? { ...model, maker } : model;
+}
 export async function readModelCatalogDetails(
   revision: string,
   ids: string[],
@@ -152,7 +165,9 @@ export async function readModelCatalogDetails(
         'Refresh the model catalog.',
         404,
       );
-    return code.models.filter((m) => ids.includes(m.id));
+    return code.models
+      .filter((m) => ids.includes(m.id))
+      .map((m) => withMaker(m, platform));
   }
   return cached(
     `details:${platform}:${revision}:${ids.join(',')}`,
@@ -170,16 +185,19 @@ export async function readModelCatalogDetails(
         mobileEnabled?: boolean;
       }>;
       return rows.map((row) =>
-        projectGenerationModelDescriptor(
-          parsePublishedModelDescriptor(
-            row.descriptor,
-            row.modelId,
-            row.releaseSchemaVersion,
-            // The RPC only returns rows enabled for the requested platform;
-            // the descriptor still reports both flags truthfully.
-            { web: row.webEnabled === true, mobile: row.mobileEnabled === true },
+        withMaker(
+          projectGenerationModelDescriptor(
+            parsePublishedModelDescriptor(
+              row.descriptor,
+              row.modelId,
+              row.releaseSchemaVersion,
+              // The RPC only returns rows enabled for the requested platform;
+              // the descriptor still reports both flags truthfully.
+              { web: row.webEnabled === true, mobile: row.mobileEnabled === true },
+            ),
+            3,
           ),
-          3,
+          platform,
         ),
       );
     },

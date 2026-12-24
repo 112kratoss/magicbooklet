@@ -186,7 +186,11 @@ describe('kie-models-20261224 release', () => {
     const entry = entryFor(modelId);
     const { schemaVersion, ...publicDescriptor } = entry.publicDescriptor;
     expect(schemaVersion).toBe(2);
-    expect(publicDescriptor).toEqual(codeDescriptor(modelId));
+    // MAGI-2 shipped web-only in this release; release muse-magi-mobile-20261225 turned mobile on
+    // once the apps named Sand AI, so the code build differs there and only there.
+    expect(publicDescriptor).toEqual(modelId === 'magi-2'
+      ? { ...codeDescriptor(modelId), availability: { web: true, mobile: false } }
+      : codeDescriptor(modelId));
     const operation = operations.get(modelId)!;
     expect(entry.kind).toBe('video');
     expect(entry.adapterKey).toBe(operation.adapterKey);
@@ -220,14 +224,16 @@ describe('kie-models-20261224 release', () => {
     });
   });
 
-  it('puts Seedance 2.6 Flash on both, and keeps MAGI-2 on the web until the apps name Sand AI', () => {
+  it('put Seedance 2.6 Flash on both, and kept MAGI-2 on the web until the apps named Sand AI', () => {
+    // muse-magi-mobile-manifest.test.ts pins the release that turned MAGI-2 on for mobile, so the
+    // code's mobile build now lists both.
     for (const modelId of ADDED) {
       const mobile = modelId !== 'magi-2';
       const entry = entryFor(modelId);
       expect(entry.webEnabled, modelId).toBe(true);
       expect(entry.mobileEnabled, modelId).toBe(mobile);
       expect((entry.publicDescriptor as { availability: unknown }).availability, modelId).toEqual({ web: true, mobile });
-      expect(catalogs.mobile.models.map((model) => model.id).includes(modelId), modelId).toBe(mobile);
+      expect(catalogs.mobile.models.map((model) => model.id), modelId).toContain(modelId);
     }
   });
 

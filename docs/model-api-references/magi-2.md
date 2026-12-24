@@ -64,7 +64,9 @@ or "% off" wording. A run's total rounds up: 5 s is 88 credits, 8 s is 141, 30 s
 
 - App id `magi-2`, provider `magi` (a branch of its own), maker Sand AI: **web only**
   (`WEB_ONLY_VIDEO_MODEL_IDS`) until an app update names Sand AI in the AI-data question, as Muse
-  Video 2.0 is for Meta. The privacy policy names it "MAGI-2, on the web".
+  Video 2.0 is for Meta. The privacy policy named it "MAGI-2, on the web".
+- **On the apps from release `muse-magi-mobile-20261225`**, with Muse Video 2.0 and on the same
+  terms (`muse-video-2-0.md`): consent version 5 names Sand AI, and the policy says "MAGI-2".
 - Text; a start frame with an optional end frame; or up to 10 pictures, 5 clips and 5 tracks. 1080p,
   the six ratios, 4–30 s in whole seconds (default 5), always sent, so the quote is the bill. Sound
   on or off at one price. A frames run sends no ratio.

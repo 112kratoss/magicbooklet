@@ -669,24 +669,16 @@ export function applyCatalogModelDefaults(
   return { ...normalized, catalogSettings: getCatalogDraftSettings(normalized, model) };
 }
 
-/**
- * A draft on this model at its published defaults, or at `startingValues` where given (a guided
- * starter's pins). A value the model does not take falls back to its default as the draft is
- * normalized.
- */
+/** A draft on this model at its published defaults. */
 export function applyCatalogModelInitialDefaults(
   draft: CreationDraft,
   model: GenerationModelDescriptor,
   catalogRevision: string,
-  startingValues: Readonly<Record<string, CatalogPrimitive>> = {},
 ): CreationDraft {
-  const descriptorDefaults = Object.fromEntries(model.controls.map((control) => {
-    const value = Object.hasOwn(startingValues, control.key) ? startingValues[control.key] : control.defaultValue;
-    return [
-      draftKey(draft, control.key),
-      control.key === 'duration' && control.type === 'choice' ? Number(value) : value,
-    ];
-  }));
+  const descriptorDefaults = Object.fromEntries(model.controls.map((control) => [
+    draftKey(draft, control.key),
+    control.key === 'duration' && control.type === 'choice' ? Number(control.defaultValue) : control.defaultValue,
+  ]));
   return applyCatalogModelDefaults({
     ...draft,
     ...descriptorDefaults,
@@ -1585,33 +1577,20 @@ export interface CatalogDraftNormalization {
 }
 
 /**
- * A model and settings an untouched draft starts on in place of the catalog default (see
- * `GUIDED_CREATION_STARTERS`). Settings are written as the catalog writes them: a duration
- * choice is a string.
- */
-export interface CreationStarter {
-  modelId: string;
-  settings: Readonly<Record<string, CatalogPrimitive>>;
-}
-
-/**
  * What the create screen does to a draft each time a catalog arrives, as one pure step.
  *
- * An untouched draft takes the catalog's default model and that model's published defaults,
- * or the starter's model and settings when one is given; any other draft is reconciled
- * against its own model. Untouched is a new draft with nothing put in, or one saved on a model
+ * An untouched draft takes the catalog's default model and that model's published defaults, on
+ * a guided first creation too (owner, 2026-12-25: which model that is stays the server's to
+ * change); any other draft is reconciled against its own model. Untouched is a new draft with nothing put in, or one saved on a model
  * other than the default and still at that model's published defaults (isUntouchedSettledDraft),
  * as long as the creator has not picked a model in this screen. A remix restore compares the
  * live draft with baselines passed through this same step, so the screen's own normalization,
  * which lands while the source is still loading, never reads as an edit the creator made. A
  * draft that has to wait for details comes back as the same object.
  *
- * `missingIds` are the models the catalog says it does not carry: a starter among them gives
- * way to the default. `seededModelIds` are the models the screen itself put in a new draft: the
- * app's opening (APP_CREATOR_OPENINGS) and every starter it may have named
- * (`guidedCreationStarters`), so words typed into a new draft on one keep no model, and a draft
- * seeded with a starter the catalog has since dropped still moves to the next. `seededPrompt` is
- * the prompt the screen's entry link put in the draft: those words are not the creator's, so they
+ * `missingIds` are the models the catalog says it does not carry. `seededModelIds` are the
+ * models the screen itself put in a new draft, the app's opening (APP_CREATOR_OPENINGS), so words
+ * typed into a new draft on one keep no model. `seededPrompt` is the prompt the screen's entry link put in the draft: those words are not the creator's, so they
  * keep no model. `revisionUnconfirmed` says the catalog is the one the phone stored, while the
  * network is asked for the current revision: a new draft waits for that answer, as the web
  * creators' first pick does, so a stored revision from before a default changed never settles it.
@@ -1621,7 +1600,6 @@ export function normalizeCreationDraftForCatalog(
   catalog: GenerationModelCatalog,
   options: {
     modelSelectionTouched: boolean;
-    starter?: CreationStarter | null;
     missingIds?: readonly string[];
     seededModelIds?: readonly string[];
     seededPrompt?: string | null;
@@ -1630,12 +1608,9 @@ export function normalizeCreationDraftForCatalog(
 ): CatalogDraftNormalization {
   const fresh = !draft.catalogRevision && !options.modelSelectionTouched;
   if (fresh && options.revisionUnconfirmed) return { draft, warning: null, missingModel: false };
-  const starter = options.starter ?? null;
-  // The screen names its opening, or a starter's model, in its first draft, so words typed before
-  // the catalog settles the draft do not make that model the creator's pick: the starter, or the
-  // default, still applies, and keeps them.
-  const seeded = fresh
-    && (draft.model === starter?.modelId || (options.seededModelIds?.includes(draft.model) ?? false));
+  // The screen names its opening in its first draft, so words typed before the catalog settles
+  // the draft do not make that model the creator's pick: the default still applies, and keeps them.
+  const seeded = fresh && (options.seededModelIds?.includes(draft.model) ?? false);
   const linkWords = options.seededPrompt?.trim();
   const started = hasStartedCreationDraft(linkWords && draft.prompt.trim() === linkWords ? { ...draft, prompt: '' } : draft);
   const defaultId = catalog.defaults[draft.tool];
@@ -1647,21 +1622,6 @@ export function normalizeCreationDraftForCatalog(
     && isUsableCatalogModel(ownModel, draft.tool, catalog)
     && isUntouchedSettledDraft(draft, ownModel, started);
   const untouched = seeded || (fresh && !started) || settledUntouched;
-  if (untouched && starter) {
-    const starterModel = getCatalogModel(catalog, starter.modelId);
-    const starterGone = options.missingIds?.includes(starter.modelId) ?? false;
-    // Its details are still loading. The default would stick (the draft gets a revision), so wait. A draft
-    // that settled before does not: the screen stops asking for a starter's details once its draft has a
-    // revision, so it takes the default.
-    if (!starterModel && !starterGone && !settledUntouched) return { draft, warning: null, missingModel: false };
-    if (isUsableCatalogModel(starterModel, draft.tool, catalog)) {
-      return {
-        draft: applyCatalogModelInitialDefaults(draft, starterModel, catalog.revision, starter.settings),
-        warning: null,
-        missingModel: false,
-      };
-    }
-  }
   const fallback = defaultId ? getCatalogModel(catalog, defaultId) : null;
   if (fallback?.kind === draft.tool && untouched) {
     return {

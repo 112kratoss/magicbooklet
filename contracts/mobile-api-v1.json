@@ -4584,6 +4584,63 @@
         }
       },
       "responseVariants": {
+        "makerAskedAbout": {
+          "preset": {
+            "slug": "cosplay-transition",
+            "version": 3,
+            "name": "Cosplay transition",
+            "tagline": "Your face in any cosplay transition",
+            "description": null,
+            "outputKind": "video",
+            "aspectRatio": "9:16",
+            "demo": {
+              "before": [
+                {
+                  "kind": "image",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                  "posterUrl": null
+                },
+                {
+                  "kind": "video",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                  "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+                }
+              ],
+              "after": {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+              }
+            },
+            "boxes": [
+              {
+                "key": "photo",
+                "kind": "image",
+                "label": "Your photo",
+                "tip": "A clear head-and-shoulders photo, facing the camera.",
+                "required": true,
+                "minSeconds": null,
+                "maxSeconds": null
+              },
+              {
+                "key": "clip",
+                "kind": "video",
+                "label": "Transition video",
+                "tip": "Up to 30 seconds; the first 10 seconds are used.",
+                "required": true,
+                "minSeconds": 4,
+                "maxSeconds": 30
+              }
+            ],
+            "price": {
+              "credits": 168,
+              "followsLength": false,
+              "sampleSeconds": null
+            },
+            "staged": false,
+            "aiMaker": "Future Labs"
+          }
+        },
         "stagedForTester": {
           "preset": {
             "slug": "cosplay-transition",

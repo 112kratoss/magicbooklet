@@ -35,7 +35,7 @@ import {
   SegmentedControl,
 } from '@/components/ui';
 import { WhatsNewModelsStrip } from '@/components/whats-new-models-strip';
-import { ensureAiDataConsent } from '@/lib/ai-data-consent';
+import { aiMakerOfModel, ensureAiDataConsent } from '@/lib/ai-data-consent';
 import { ApiError } from '@/lib/api-client';
 import { acquireActivityLock } from '@/lib/app-activity';
 import { showConfirmDialog } from '@/lib/dialog';
@@ -117,7 +117,6 @@ import {
   type RefusedRunPrice,
 } from '@/lib/generation-model-draft';
 import { creatorLinkModelStep } from '@/lib/creator-link-model-view-model';
-import { guidedCreationStarter, guidedCreationStarters } from '@/lib/guided-creation-starter';
 import {
   getActiveCatalogInputSlots,
   getCatalogModel,
@@ -315,22 +314,16 @@ function isTool(value: unknown): value is CreatorToolId {
  */
 function screenCatalogOptions(kind: CreatorToolId, screen: {
   touched: boolean;
-  guided: boolean;
   initialTool: CreatorToolId;
   missingIds: readonly string[];
   linkPrompt: string | null;
   revisionUnconfirmed: boolean;
 }) {
-  const starterScreen = { guided: screen.guided, initialTool: screen.initialTool };
   return {
     modelSelectionTouched: screen.touched,
-    starter: guidedCreationStarter(kind, starterScreen, screen.missingIds),
     missingIds: screen.missingIds,
-    // The models this screen put in a new draft itself: its opening, and every starter it may have named.
-    seededModelIds: [
-      APP_CREATOR_OPENINGS[kind].modelId,
-      ...guidedCreationStarters(kind, starterScreen).map((starter) => starter.modelId),
-    ],
+    // The model this screen put in a new draft itself: its opening.
+    seededModelIds: [APP_CREATOR_OPENINGS[kind].modelId],
     seededPrompt: kind === screen.initialTool ? screen.linkPrompt : null,
     revisionUnconfirmed: screen.revisionUnconfirmed,
   };
@@ -1161,33 +1154,23 @@ function IdentityCreationScreen({
   const { user, identityUserId, isGuest, session, api, credits, updateCredits, refreshProfile, ensureGuestMergeTicket } = useAuth();
   const queryClient = useQueryClient();
   const [activeTool, setActiveTool] = useState<CreatorToolId>(isTool(initialTool) ? initialTool : 'image');
-  // A guided first creation names its starter's model from the outset, so the default is never
-  // quoted first; the catalog reconcile below applies the starter's settings. A remix restores
-  // its source's model instead, so a remix opened as guided takes no starter.
-  const guidedScreen = guided && !remixSource;
   // A prompt-only entry (a Recreate of a post with no source to restore) puts its words in its tool's draft.
   const linkPrompt = !remixSource && initialPrompt ? initialPrompt : null;
   // A model-only entry (search's catalog row) chooses its model in its tool's draft once, as the
-  // picker would; a remix restores its source's model and a guided creation names its starter's.
+  // picker would; a remix restores its source's model and a guided creation keeps to the default.
   const linkModel = !remixSource && !guided && initialModel ? initialModel : null;
   const [linkModelSettled, setLinkModelSettled] = useState(false);
-  // Every starter the guided draft may land on, in order: the catalog may have dropped the first.
-  const guidedStarterIds = guidedCreationStarters(initialTool, { guided: guidedScreen, initialTool }).map((starter) => starter.modelId);
-  const withGuidedStart = <T extends CreationDraft>(draft: T): T => {
-    const starter = guidedCreationStarter(draft.tool, { guided: guidedScreen, initialTool });
-    return starter ? { ...draft, model: starter.modelId } : draft;
-  };
   // Each tool opens on the default the app was built with, drawn from the first frame: the catalog
   // takes half a second or more to arrive (lib/app-creator-opening).
-  const [imageDraft, setImageDraft] = useState<ImageCreationDraft>(() => withGuidedStart({
+  const [imageDraft, setImageDraft] = useState<ImageCreationDraft>(() => ({
     ...createOpeningCreationDraft('image'),
     prompt: initialTool === 'image' ? initialPrompt ?? '' : '',
   }));
-  const [videoDraft, setVideoDraft] = useState<VideoCreationDraft>(() => withGuidedStart({
+  const [videoDraft, setVideoDraft] = useState<VideoCreationDraft>(() => ({
     ...createOpeningCreationDraft('video'),
     prompt: initialTool === 'video' ? initialPrompt ?? '' : '',
   }));
-  const [motionDraft, setMotionDraft] = useState<MotionCreationDraft>(() => withGuidedStart({
+  const [motionDraft, setMotionDraft] = useState<MotionCreationDraft>(() => ({
     ...createOpeningCreationDraft('motion'),
     prompt: initialTool === 'motion' ? initialPrompt ?? '' : '',
   }));
@@ -1351,21 +1334,16 @@ function IdentityCreationScreen({
   // A pick whose model's details are still loading, or failed to: the draft changes once they are in.
   const [modelPick, setModelPick] = useState<{ modelId: string; error: string | null } | null>(null);
   const modelPickRef = useRef<string | null>(null);
-  // The starter's details load whatever the drafts name, so the reconcile never waits on them for
-  // good, until the guided draft settles (a revision): a starter the catalog dropped then leaves
-  // the selected ids, where it would hold the creator "unavailable" through any catalog error.
-  const guidedDraft = initialTool === 'image' ? imageDraft : initialTool === 'motion' ? motionDraft : videoDraft;
-  const pinnedStarterIds = guidedDraft.catalogRevision ? [] : guidedStarterIds;
   const catalogQuery = useGenerationModelCatalog(api, {
     kind: activeTool,
     // The model a Remix tap's source was made on loads beside the start, so its name is on the
     // chip while the source loads and the restore finds its details in.
     selectedIds: [
-      imageDraft.model, videoDraft.model, motionDraft.model, ...pinnedStarterIds,
+      imageDraft.model, videoDraft.model, motionDraft.model,
       ...(remixLaunch?.modelId ? [remixLaunch.modelId] : []),
       // The link's model loads with the drafts' until it is chosen or dropped: once settled it is
       // a draft's model or no longer wanted, and a dropped one would hold the creator
-      // "unavailable" through any catalog error, as a dropped starter would.
+      // "unavailable" through any catalog error.
       ...(linkModel && !linkModelSettled ? [linkModel] : []),
     ],
     pickerOpen: modelPickerVisible,
@@ -1524,7 +1502,7 @@ function IdentityCreationScreen({
         // normalization is never saved as something the creator changed.
         const baseline = catalog
           ? normalizeCreationDraftForCatalog(remixBaseline.current[tool], catalog, screenCatalogOptions(tool, {
-              touched: false, guided: guidedScreen, initialTool, missingIds: catalogQuery.missingIds, linkPrompt, revisionUnconfirmed,
+              touched: false, initialTool, missingIds: catalogQuery.missingIds, linkPrompt, revisionUnconfirmed,
             })).draft
           : remixBaseline.current[tool];
         return [tool, Object.keys(saved[tool]).filter((key) => JSON.stringify((saved[tool] as unknown as Record<string, unknown>)[key]) !== JSON.stringify((baseline as unknown as Record<string, unknown>)[key]))];
@@ -1627,7 +1605,6 @@ function IdentityCreationScreen({
     ) => {
       const options = screenCatalogOptions(kind, {
         touched: modelSelectionTouched.current[kind] || draftReadAt.current[kind] === catalog.revision,
-        guided: guidedScreen,
         initialTool,
         missingIds: catalogQuery.missingIds,
         linkPrompt,
@@ -1654,7 +1631,7 @@ function IdentityCreationScreen({
     // assumes: a catalog settled before them (a stored one the network confirms unchanged) may
     // not change again this visit, and an untouched draft would keep a replaced default. A new
     // draft is read once the network confirms the revision, which a 304 does without a new catalog.
-  }, [catalog, catalogQuery.missingIds, guidedScreen, initialTool, linkPrompt, draftsHydrated, revisionUnconfirmed]);
+  }, [catalog, catalogQuery.missingIds, initialTool, linkPrompt, draftsHydrated, revisionUnconfirmed]);
 
   const rawDraft: CreationDraft = activeTool === 'image' ? imageDraft : activeTool === 'video' ? videoDraft : motionDraft;
   const currentCatalogModel = useMemo(
@@ -2053,7 +2030,6 @@ function IdentityCreationScreen({
       catalog,
       screenCatalogOptions(targetTool, {
         touched: modelSelectionTouched.current[targetTool] || draftReadAt.current[targetTool] === catalog.revision,
-        guided: guidedScreen,
         initialTool,
         missingIds: catalogQuery.missingIds,
         linkPrompt,
@@ -2160,7 +2136,7 @@ function IdentityCreationScreen({
       // is back, and marked resolved, before this cleanup runs.
       setIsRestoringRemix(false);
     };
-  }, [api, catalog, catalogQuery.missingIds, loadCatalogDetails, draftsHydrated, guidedScreen, initialTool, linkPrompt, queryClient, remixLaunch, remixSource?.generationId, remixSource?.postId, remixRetry, identityUserId, revisionUnconfirmed]);
+  }, [api, catalog, catalogQuery.missingIds, loadCatalogDetails, draftsHydrated, initialTool, linkPrompt, queryClient, remixLaunch, remixSource?.generationId, remixSource?.postId, remixRetry, identityUserId, revisionUnconfirmed]);
 
   // A resumed remix does not read its source again (above). Its session keeps the original it was
   // offered; one saved before sessions kept it does not say, so its source is asked once, for the
@@ -3131,7 +3107,9 @@ function IdentityCreationScreen({
     // Parsed back from what was saved, so a check replays the exact request the
     // server hashed under this key.
     const body = JSON.parse(attempt.requestJson) as never;
-    return api.startGeneration(body, attempt.idempotencyKey);
+    return attempt.aiMaker
+      ? api.startGeneration(body, attempt.idempotencyKey, attempt.aiMaker)
+      : api.startGeneration(body, attempt.idempotencyKey);
   };
 
   const runGenerationAttempt = async (
@@ -3311,8 +3289,10 @@ function IdentityCreationScreen({
       return;
     }
     // Last, so the question comes only for a run that is ready to go, and a
-    // refusal leaves the draft exactly as it was.
-    if (!(await ensureAiDataConsent())) return;
+    // refusal leaves the draft exactly as it was. The company that makes the model is asked
+    // about by name when the person's answer does not cover it.
+    const aiMaker = aiMakerOfModel(currentCatalogModel);
+    if (!(await ensureAiDataConsent(aiMaker))) return;
     setMessage(null);
     setRunFailure(null);
     setPromptMessage(null);
@@ -3335,6 +3315,7 @@ function IdentityCreationScreen({
       route,
       idempotencyKey: reusedKey ?? createMobileGenerationIdempotencyKey(currentDraft.tool),
       requestJson,
+      aiMaker,
       createdAt: reusedKey && pendingAttempt ? pendingAttempt.createdAt : new Date().toISOString(),
     }, { draft: currentDraft, request: unifiedRequest });
   };
@@ -3343,8 +3324,17 @@ function IdentityCreationScreen({
   const checkPendingAttempt = async () => {
     const attempt = pendingAttempt;
     if (!attempt || activeGenerationRequestKeyRef.current || attempt.identityUserId !== identityUserId) return;
+    let request: CatalogGenerationRequest | null = null;
+    if (attempt.route === 'unified') {
+      try {
+        request = JSON.parse(attempt.requestJson) as CatalogGenerationRequest;
+      } catch {
+        request = null;
+      }
+    }
     // The replay sends the saved request again, and permission may have been withdrawn since.
-    if (!(await ensureAiDataConsent())) return;
+    const aiMaker = attempt.aiMaker ?? aiMakerOfModel(request ? { id: request.modelId } : null);
+    if (!(await ensureAiDataConsent(aiMaker))) return;
     setMessage(null);
     setRunFailure(null);
     setPromptMessage(null);
@@ -3358,15 +3348,7 @@ function IdentityCreationScreen({
     const attemptedAt = Date.parse(attempt.createdAt);
     setGenerationStartedAt(Number.isFinite(attemptedAt) ? attemptedAt : Date.now());
     setWorkspaceVisible(true);
-    let request: CatalogGenerationRequest | null = null;
-    if (attempt.route === 'unified') {
-      try {
-        request = JSON.parse(attempt.requestJson) as CatalogGenerationRequest;
-      } catch {
-        request = null;
-      }
-    }
-    await runGenerationAttempt(attempt, { draft: latestDrafts.current[attempt.tool], request });
+    await runGenerationAttempt({ ...attempt, aiMaker }, { draft: latestDrafts.current[attempt.tool], request });
   };
 
   /** The explicit choice to run again while the last run may still exist. */
@@ -3427,7 +3409,7 @@ function IdentityCreationScreen({
     />
   ) : null;
   // New models in the Create tab only (D9), from the catalog pages this screen has read. A first
-  // creation, opened from onboarding, keeps to its starters: every model is new to its creator.
+  // creation, opened from onboarding, keeps to its example prompts: every model is new to its creator.
   const whatsNewStrip = insideTab && !guided ? (
     <WhatsNewModelsStrip models={catalogQuery.summaries} selectedModelId={rawDraft.model} pick={modelPick} onSelect={pickWhatsNewModel} />
   ) : null;
