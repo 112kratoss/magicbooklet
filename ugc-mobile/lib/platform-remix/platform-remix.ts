@@ -14,11 +14,67 @@
  * Shared with the web by relative import: no React Native, Expo or Node imports.
  */
 
-/** A remix link as the button opens it: the address as its creator wrote it, and the site it names. */
+/** A remix link as the button opens it. */
 export interface RemixLinkTarget {
+  /** The address, as its creator wrote it. */
   url: string;
+  /** The site it opens: the whole host, in small letters. */
   host: string;
+  /** What the button calls that site: a platform's name where the host is one of its own, else the host. */
+  site: string;
+  /** That platform's slug in the Made with catalog, for its tile; null for any other site. */
+  platform: string | null;
 }
+
+/**
+ * The platforms the button calls by name (owner, 2026-12-24: "dont forget to have the bets ui ux
+ * for our app"): "Remix on Higgsfield" where "Remix on higgsfield.ai" read like an address bar.
+ *
+ * The name is still decided by where the link goes, never by the tool a post says it was made
+ * with. A host is a platform's only where it is listed here: the domain itself, its "www" and its
+ * "app", and the hosts named one by one. No other name under a domain counts, so a platform that
+ * hands out names to its users (and Adobe, Google and OpenAI, whose domains hold much else) lends
+ * its name to none of them, and a look-alike ("higgsfield.xyz", "higgsfield.ai.evil.example") reads
+ * as the host it is.
+ *
+ * `slug` and `name` are the Made with catalog's (`FALLBACK_SOURCE_TOOLS`), so the byline's "Made
+ * with Kling AI" and the button's "Remix on Kling AI" say one name; `platform-remix.test.ts` holds
+ * them to it.
+ */
+export const PLATFORM_SITES: ReadonlyArray<{
+  slug: string;
+  name: string;
+  /** Domains whose own host, "www" and "app" are the platform's. */
+  domains?: readonly string[];
+  /** Hosts that are the platform's, named whole. */
+  hosts?: readonly string[];
+}> = [
+  { slug: 'higgsfield', name: 'Higgsfield', domains: ['higgsfield.ai'] },
+  { slug: 'midjourney', name: 'Midjourney', domains: ['midjourney.com'] },
+  { slug: 'runway', name: 'Runway', domains: ['runwayml.com'] },
+  { slug: 'kling', name: 'Kling AI', domains: ['kling.ai', 'klingai.com'] },
+  { slug: 'luma-dream-machine', name: 'Luma Dream Machine', domains: ['lumalabs.ai'], hosts: ['dream-machine.lumalabs.ai'] },
+  { slug: 'krea', name: 'Krea', domains: ['krea.ai'] },
+  { slug: 'suno', name: 'Suno', domains: ['suno.com'] },
+  { slug: 'ideogram', name: 'Ideogram', domains: ['ideogram.ai'] },
+  { slug: 'leonardo-ai', name: 'Leonardo.Ai', domains: ['leonardo.ai'] },
+  { slug: 'freepik', name: 'Freepik', domains: ['freepik.com'] },
+  { slug: 'pika', name: 'Pika', domains: ['pika.art'] },
+  { slug: 'capcut', name: 'CapCut', domains: ['capcut.com'] },
+  { slug: 'dreamina', name: 'Dreamina', hosts: ['dreamina.capcut.com'] },
+  { slug: 'adobe-firefly', name: 'Adobe Firefly', hosts: ['firefly.adobe.com'] },
+  { slug: 'sora', name: 'Sora', domains: ['sora.com'], hosts: ['sora.chatgpt.com'] },
+  { slug: 'openai-chatgpt', name: 'ChatGPT', hosts: ['chatgpt.com', 'www.chatgpt.com'] },
+  { slug: 'comfyui', name: 'ComfyUI', domains: ['comfy.org'], hosts: ['cloud.comfy.org'] },
+  { slug: 'elevenlabs', name: 'ElevenLabs', domains: ['elevenlabs.io'] },
+];
+
+const PLATFORM_OF_HOST: ReadonlyMap<string, { slug: string; name: string }> = new Map(
+  PLATFORM_SITES.flatMap((platform) => [
+    ...(platform.domains ?? []).flatMap((domain) => [domain, `www.${domain}`, `app.${domain}`]),
+    ...(platform.hosts ?? []),
+  ].map((host) => [host, platform] as const)),
+);
 
 /** The longest site name a button says. A longer one is left to the recipe's own link. */
 const LONGEST_HOST = 40;
@@ -56,7 +112,8 @@ export function readRemixLinkTarget(value: string | null | undefined): RemixLink
   if (!url) return null;
   const host = NAMED_WEB_ADDRESS.exec(url)?.[1]?.toLowerCase();
   if (!host || host.length > LONGEST_HOST) return null;
-  return { url, host };
+  const platform = PLATFORM_OF_HOST.get(host) ?? null;
+  return { url, host, site: platform?.name ?? host, platform: platform?.slug ?? null };
 }
 
 /** What this rule reads of a recipe's item. */
@@ -169,17 +226,24 @@ export function platformRemixOf(post: {
 }
 
 export const PLATFORM_REMIX_WORDS = {
-  /** The button, once its link is known: "Remix on higgsfield.ai". */
-  on: (host: string) => `Remix on ${host}`,
-  /** What a screen reader hears of it: the press leaves the app. */
-  spoken: (host: string) => `Remix on ${host}, outside Magic Booklet`,
+  /** The button, once its link is known: "Remix on Higgsfield", or "Remix on someone.example.com". */
+  on: (target: Pick<RemixLinkTarget, 'site'>) => `Remix on ${target.site}`,
+  /**
+   * What a screen reader hears of it: where the press goes, and that it leaves the app. The address
+   * is said too where the button says a platform's name.
+   */
+  spoken: (target: Pick<RemixLinkTarget, 'site' | 'host'>) => (target.site === target.host
+    ? `Remix on ${target.site}, outside Magic Booklet`
+    : `Remix on ${target.site}, at ${target.host}, outside Magic Booklet`),
+  /** What a mouse resting on the button is shown: the address it opens. */
+  opens: (target: Pick<RemixLinkTarget, 'host'>) => `Opens ${target.host} in a new tab`,
   /** The button where the recipe is the viewer's and its link is one the button does not open: it leads to the recipe. */
   inRecipe: 'Remix link in the recipe',
   /**
    * Said once a press has taken the free recipe. That press opens nothing: the site is named
    * first, and the next press goes there.
    */
-  recipeTaken: (host: string | null) => (host
-    ? `The recipe is yours. Remix on ${host} opens its link.`
+  recipeTaken: (target: Pick<RemixLinkTarget, 'site'> | null) => (target
+    ? `The recipe is yours. Remix on ${target.site} opens its link.`
     : 'The recipe is yours.'),
 } as const;

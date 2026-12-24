@@ -80,7 +80,7 @@ const heldBundle = {
 describe('getPlatformRemixOffer', () => {
   it('opens the recipe\'s remix link for a viewer who has the recipe, and for its creator', () => {
     expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: heldBundle })).toEqual({
-      remix: { kind: 'open', url: LINK, host: 'higgsfield.ai' },
+      remix: { kind: 'open', url: LINK, host: 'higgsfield.ai', site: 'Higgsfield', platform: 'higgsfield' },
       recipeRemix: null,
     });
     expect(getPlatformRemixOffer({
@@ -190,18 +190,40 @@ describe('the post page\'s Remix on the platform that made the post', () => {
   it('is a link that names the site and opens it in a new tab', () => {
     render(
       <ShowcaseDetailEngagementRow
-        {...rowProps({ platformRemix: { kind: 'open', url: LINK, host: 'higgsfield.ai' } })}
+        {...rowProps({ platformRemix: { kind: 'open', url: LINK, host: 'higgsfield.ai', site: 'Higgsfield', platform: 'higgsfield' } })}
       />,
     );
 
-    const remix = screen.getByRole('link', { name: 'Remix on higgsfield.ai, outside Magic Booklet' });
-    expect(remix).toHaveTextContent('Remix on higgsfield.ai');
+    const remix = screen.getByRole('link', { name: 'Remix on Higgsfield, at higgsfield.ai, outside Magic Booklet' });
+    expect(remix).toHaveTextContent('Remix on Higgsfield');
+    // A mouse resting on it is shown the address behind the name.
+    expect(remix).toHaveAttribute('title', 'Opens higgsfield.ai in a new tab');
     expect(remix).toHaveAttribute('href', LINK);
     expect(remix).toHaveAttribute('target', '_blank');
     // The page it opens is handed neither this window nor the address it came from.
     expect(remix).toHaveAttribute('rel', 'noopener noreferrer');
     // And it is the only Remix: the app's own has nothing to start from here.
     expect(screen.queryByRole('button', { name: /remix/i })).not.toBeInTheDocument();
+  });
+
+  it('calls a site it does not know by its host, with nothing more to say of the address', () => {
+    render(
+      <ShowcaseDetailEngagementRow
+        {...rowProps({
+          platformRemix: {
+            kind: 'open',
+            url: 'https://someone.example.com/project',
+            host: 'someone.example.com',
+            site: 'someone.example.com',
+            platform: null,
+          },
+        })}
+      />,
+    );
+
+    const remix = screen.getByRole('link', { name: 'Remix on someone.example.com, outside Magic Booklet' });
+    expect(remix).toHaveTextContent('Remix on someone.example.com');
+    expect(remix).toHaveAttribute('href', 'https://someone.example.com/project');
   });
 
   it('takes a free recipe at the press, then names the site: it opens nothing by itself', async () => {
@@ -236,12 +258,12 @@ describe('the post page\'s Remix on the platform that made the post', () => {
       <ShowcaseDetailEngagementRow
         {...props}
         recipeRemix={null}
-        platformRemix={{ kind: 'open', url: LINK, host: 'higgsfield.ai' }}
+        platformRemix={{ kind: 'open', url: LINK, host: 'higgsfield.ai', site: 'Higgsfield', platform: 'higgsfield' }}
       />,
     );
-    const remix = screen.getByRole('link', { name: 'Remix on higgsfield.ai, outside Magic Booklet' });
+    const remix = screen.getByRole('link', { name: 'Remix on Higgsfield, at higgsfield.ai, outside Magic Booklet' });
     expect(remix).toHaveFocus();
-    expect(screen.getByRole('status')).toHaveTextContent('The recipe is yours. Remix on higgsfield.ai opens its link.');
+    expect(screen.getByRole('status')).toHaveTextContent('The recipe is yours. Remix on Higgsfield opens its link.');
   });
 
   it('leads to the recipe where its link is one the button does not open, and says so after a recipe is taken', async () => {

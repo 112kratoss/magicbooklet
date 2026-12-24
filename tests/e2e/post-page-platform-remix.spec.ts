@@ -23,7 +23,9 @@ test.describe.configure({ timeout: 180_000 });
 const POST = remixLinkPost.post;
 const PATH = `/showcase/${POST.id}`;
 const LINK = remixLinkPost.bundle.resource_items[0].externalUrl;
+/** The site the link opens, and what the button calls it: the platform's own name. */
 const SITE = 'higgsfield.ai';
+const SITE_NAME = 'Higgsfield';
 
 /** The E2E user, who is not the post's creator. */
 const READER = { id: 'workflow-user', email: 'workflow-user@example.com', name: 'Workflow User' };
@@ -162,7 +164,7 @@ function postColumn(page: Page) {
 }
 
 function platformRemix(page: Page) {
-  return postColumn(page).getByRole('link', { name: `Remix on ${SITE}, outside Magic Booklet` });
+  return postColumn(page).getByRole('link', { name: `Remix on ${SITE_NAME}, at ${SITE}, outside Magic Booklet` });
 }
 
 
@@ -201,7 +203,8 @@ test('a reader who has the recipe gets a Remix that names the site and opens it 
   await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
   const remix = platformRemix(page);
   await expect(remix).toBeVisible(COLD_PAGE);
-  await expect(remix).toHaveText(`Remix on ${SITE}`);
+  await expect(remix).toHaveText(`Remix on ${SITE_NAME}`);
+  await expect(remix).toHaveAttribute('title', `Opens ${SITE} in a new tab`);
   await expect(remix).toHaveAttribute('href', LINK);
   await expect(remix).toHaveAttribute('rel', 'noopener noreferrer');
   // The only Remix in the row: the app's own has nothing to start from here.
@@ -254,7 +257,7 @@ test('a reader takes the free recipe from the Remix, which then names the site a
   await expect(remix).toHaveAttribute('href', LINK);
   // The picture's frame keeps a status of its own, so this one is found by its words.
   await expect(postColumn(page).getByRole('status').filter({ hasText: 'The recipe is yours' }))
-    .toHaveText(`The recipe is yours. Remix on ${SITE} opens its link.`);
+    .toHaveText(`The recipe is yours. Remix on ${SITE_NAME} opens its link.`);
   // The recipe under the post is theirs now too.
   await expect(page.locator('#recipe').getByText('Unlocked', { exact: true })).toBeVisible();
   // One claim, and no remix of ours: there is no creation to start one from.

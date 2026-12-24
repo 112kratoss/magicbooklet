@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { FALLBACK_SOURCE_TOOLS } from '@/lib/source-tools';
+
 import {
   PLATFORM_REMIX_WORDS,
+  PLATFORM_SITES,
   platformRemixOf,
   readRemixLinkTarget,
   remixLinkOfRecipe,
@@ -12,10 +15,14 @@ describe('readRemixLinkTarget', () => {
     expect(readRemixLinkTarget('https://higgsfield.ai/share/abc')).toEqual({
       url: 'https://higgsfield.ai/share/abc',
       host: 'higgsfield.ai',
+      site: 'Higgsfield',
+      platform: 'higgsfield',
     });
     expect(readRemixLinkTarget('  https://www.Midjourney.com/jobs/1?x=1#top  ')).toEqual({
       url: 'https://www.Midjourney.com/jobs/1?x=1#top',
       host: 'www.midjourney.com',
+      site: 'Midjourney',
+      platform: 'midjourney',
     });
     expect(readRemixLinkTarget('http://app.klingai.com')?.host).toBe('app.klingai.com');
     expect(readRemixLinkTarget('https://example.com:8443/x')?.host).toBe('example.com');
@@ -67,6 +74,61 @@ describe('readRemixLinkTarget', () => {
     expect(readRemixLinkTarget('https://xn--bcher-kva.example/x')?.host).toBe('xn--bcher-kva.example');
   });
 
+  // Owner, 2026-12-24: "dont forget to have the bets ui ux for our app". "Remix on higgsfield.ai"
+  // read like an address bar. A platform is called by its name, the one its Made with tile has,
+  // where the link's host is one of that platform's own. Still decided by where the link goes.
+  it('calls a platform by its name where the host is one of its own, and any other site by its host', () => {
+    const sites: Array<[string, string, string | null]> = [
+      ['https://higgsfield.ai/s/3IzrFFgIa2o', 'Higgsfield', 'higgsfield'],
+      ['https://www.higgsfield.ai/share/abc', 'Higgsfield', 'higgsfield'],
+      ['https://app.runwayml.com/video-tools/x', 'Runway', 'runway'],
+      ['https://kling.ai/share/x', 'Kling AI', 'kling'],
+      ['https://dream-machine.lumalabs.ai/share/x', 'Luma Dream Machine', 'luma-dream-machine'],
+      ['https://www.krea.ai/s/x', 'Krea', 'krea'],
+      ['https://suno.com/song/x', 'Suno', 'suno'],
+      ['https://ideogram.ai/g/x', 'Ideogram', 'ideogram'],
+      ['https://www.capcut.com/t/x', 'CapCut', 'capcut'],
+      ['https://dreamina.capcut.com/x', 'Dreamina', 'dreamina'],
+      ['https://firefly.adobe.com/x', 'Adobe Firefly', 'adobe-firefly'],
+      ['https://sora.chatgpt.com/p/x', 'Sora', 'sora'],
+      ['https://chatgpt.com/share/x', 'ChatGPT', 'openai-chatgpt'],
+      ['https://someone.example.com/project', 'someone.example.com', null],
+    ];
+    for (const [url, site, platform] of sites) {
+      expect(readRemixLinkTarget(url), url).toMatchObject({ site, platform });
+    }
+  });
+
+  it('names a platform only for a host that is its own: never a look-alike, a deeper name or another ending', () => {
+    for (const url of [
+      'https://higgsfield.ai.evil.example/x',
+      'https://higgsfield.evil.example/x',
+      'https://nothiggsfield.ai/x',
+      'https://higgsfield.xyz/x',
+      'https://user.higgsfield.ai/x',
+      'https://portfolio.adobe.com/x',
+      'https://evil.chatgpt.com/x',
+    ]) {
+      const target = readRemixLinkTarget(url);
+      expect(target?.platform, url).toBeNull();
+      expect(target?.site, url).toBe(target?.host);
+    }
+  });
+
+  it('calls each platform what its Made with tile calls it, and gives no host to two of them', () => {
+    const catalog = new Map(FALLBACK_SOURCE_TOOLS.map((tool) => [tool.slug, tool.label]));
+    for (const platform of PLATFORM_SITES) {
+      expect(catalog.get(platform.slug), platform.slug).toBe(platform.name);
+    }
+    const hosts = PLATFORM_SITES.flatMap((platform) => [
+      ...(platform.domains ?? []).flatMap((domain) => [domain, `www.${domain}`, `app.${domain}`]),
+      ...(platform.hosts ?? []),
+    ]);
+    expect(new Set(hosts).size).toBe(hosts.length);
+    // Every one is an address the button reads, under the longest name it says.
+    for (const host of hosts) expect(readRemixLinkTarget(`https://${host}/x`)?.host, host).toBe(host);
+  });
+
   // Review of #1180: with the "www." taken off, "https://www.github.io/x" read "github.io" and
   // "https://www.co.uk/x" read "co.uk". On a domain that hands out names under it, "www" is one
   // more customer's, so the button would name the platform and open that customer's page.
@@ -94,7 +156,7 @@ describe('remixLinkOfRecipe', () => {
       { type: 'remix_link', externalUrl: 'not a link' },
       { type: 'remix_link', externalUrl: 'https://higgsfield.ai/share/abc' },
       { type: 'remix_link', externalUrl: 'https://midjourney.com/jobs/1' },
-    ])).toEqual({ url: 'https://higgsfield.ai/share/abc', host: 'higgsfield.ai' });
+    ])).toMatchObject({ url: 'https://higgsfield.ai/share/abc', host: 'higgsfield.ai' });
   });
 
   // Review of #1180: the composer lets a remix link apply to chosen pictures, and the recipe's
@@ -146,6 +208,8 @@ describe('platformRemixOf', () => {
       kind: 'open',
       url: 'https://higgsfield.ai/share/abc',
       host: 'higgsfield.ai',
+      site: 'Higgsfield',
+      platform: 'higgsfield',
     });
     // Whatever it costs: they have it.
     expect(platformRemixOf({
@@ -209,10 +273,21 @@ describe('platformRemixOf', () => {
 });
 
 describe('PLATFORM_REMIX_WORDS', () => {
+  const higgsfield = { site: 'Higgsfield', host: 'higgsfield.ai' };
+  const other = { site: 'someone.example.com', host: 'someone.example.com' };
+
   it('names the site the button opens, and says it leaves Magic Booklet', () => {
-    expect(PLATFORM_REMIX_WORDS.on('higgsfield.ai')).toBe('Remix on higgsfield.ai');
-    expect(PLATFORM_REMIX_WORDS.spoken('higgsfield.ai')).toBe('Remix on higgsfield.ai, outside Magic Booklet');
-    expect(PLATFORM_REMIX_WORDS.recipeTaken('higgsfield.ai')).toBe('The recipe is yours. Remix on higgsfield.ai opens its link.');
+    expect(PLATFORM_REMIX_WORDS.on(higgsfield)).toBe('Remix on Higgsfield');
+    expect(PLATFORM_REMIX_WORDS.on(other)).toBe('Remix on someone.example.com');
+    // A screen reader hears the address too where the button says a name, and never twice.
+    expect(PLATFORM_REMIX_WORDS.spoken(higgsfield)).toBe('Remix on Higgsfield, at higgsfield.ai, outside Magic Booklet');
+    expect(PLATFORM_REMIX_WORDS.spoken(other)).toBe('Remix on someone.example.com, outside Magic Booklet');
+    // And a mouse resting on it is shown where it goes.
+    expect(PLATFORM_REMIX_WORDS.opens(higgsfield)).toBe('Opens higgsfield.ai in a new tab');
+  });
+
+  it('says what a press that took the free recipe did, and what the button is now', () => {
+    expect(PLATFORM_REMIX_WORDS.recipeTaken(higgsfield)).toBe('The recipe is yours. Remix on Higgsfield opens its link.');
     expect(PLATFORM_REMIX_WORDS.recipeTaken(null)).toBe('The recipe is yours.');
     expect(PLATFORM_REMIX_WORDS.inRecipe).toBe('Remix link in the recipe');
   });

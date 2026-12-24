@@ -327,12 +327,14 @@ export default function ShowcaseDetailEngagementRow({
             href={platformLink.url}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label={PLATFORM_REMIX_WORDS.spoken(platformLink.host)}
+            aria-label={PLATFORM_REMIX_WORDS.spoken(platformLink)}
+            // The button says the platform's name; a mouse resting on it is shown the address.
+            title={PLATFORM_REMIX_WORDS.opens(platformLink)}
             data-platform-remix={platformLink.host}
             className="ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
           >
             <Repeat2 className="h-4 w-4" aria-hidden="true" />
-            {PLATFORM_REMIX_WORDS.on(platformLink.host)}
+            {PLATFORM_REMIX_WORDS.on(platformLink)}
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         ) : platformLinkInRecipe && !remixHeld && !creatorsOpenRemixMark ? (
@@ -419,7 +421,7 @@ export default function ShowcaseDetailEngagementRow({
         </p>
       ) : recipeTaken ? (
         <p role="status" className="mt-1 pb-2 text-xs font-medium text-zinc-300">
-          {PLATFORM_REMIX_WORDS.recipeTaken(platformLink?.host ?? null)}
+          {PLATFORM_REMIX_WORDS.recipeTaken(platformLink)}
         </p>
       ) : null}
     </div>
