@@ -430,5 +430,5 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   apply_camera_move: 'a camera-move preset built around a subject over the whole shot (replaces camera keys)',
   aim_lock: 'keep the camera pointed at a subject whatever its keys say; null turns it off',
   frame_subject:
-    'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept only where it is on the one subject framed and the size is MS or wider, and is let go otherwise',
+    'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept only where it is on the one subject framed, the size is MS or EWS and the angle is not top_down, and is let go otherwise',
 };

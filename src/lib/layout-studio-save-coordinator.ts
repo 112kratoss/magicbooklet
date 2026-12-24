@@ -173,9 +173,10 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
   // The saves that were sent from one version and got no answer: any of them may have landed.
   // Kept until a save from that version is answered, so that what was changed since is not taken
   // for somebody else's change. More than one, because a save sent as the page was hidden goes
-  // without the older one being asked about first.
+  // without the older one being asked about first. Only a save that was really sent is listed:
+  // an autosave that stopped at an older one's second failure never left the page.
   let unanswered: { layoutId: string; docVersion: number; sent: Array<{ doc: LayoutDoc; title: string }> } | null = null;
-  const UNANSWERED_KEPT = 4;
+  const UNANSWERED_KEPT = 6;
 
   /**
    * A new layout gets its create's key at its first change, while the page is still on the entry
@@ -213,6 +214,12 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     const owed = layoutId !== null && unanswered && unanswered.layoutId === layoutId && unanswered.docVersion === sent.docVersion ? unanswered : null;
     // The saves from this version that got no answer, other than the one about to be sent.
     const others = owed ? owed.sent.filter((one) => one.doc !== doc || one.title !== sent.title) : [];
+    // What is open goes before them where it is itself one of those saves (the server answers it
+    // as stored if it is the one that landed, which asking about the others first would never
+    // find out), and as the page is left.
+    const openFirst = Boolean(sendOptions?.leaving) || (owed !== null && others.length < owed.sent.length);
+    /** What is open was sent and got no answer: it may have landed. */
+    let openLost = false;
     /**
      * Asks about the saves that got no answer, newest first, until the server takes one: it
      * answers a save it already holds as stored, and stores one that never arrived. The version
@@ -240,12 +247,15 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       fromVersion = from;
       if (from !== sent.docVersion) store.setState({ docVersion: from });
     };
-    const sendOpen = (): Promise<LayoutSaveAnswer> =>
-      layoutId === null
+    const sendOpen = async (): Promise<LayoutSaveAnswer> => {
+      const answered = await (layoutId === null
         ? api.create({ title: sent.title, doc: named(doc, sent.title) }, { ...sendOptions, idempotencyKey: createKey ?? undefined })
-        : api.save(layoutId, { docVersion: fromVersion, doc: named(doc, sent.title) }, sendOptions);
+        : api.save(layoutId, { docVersion: fromVersion, doc: named(doc, sent.title) }, sendOptions));
+      openLost = !answered.ok && answered.reason === 'failed';
+      return answered;
+    };
 
-    if (layoutId !== null && others.length > 0 && !sendOptions?.leaving) {
+    if (layoutId !== null && others.length > 0 && !openFirst) {
       // A save from this version got no answer, and the layout has been changed since. If it
       // landed, a save of what is open now would be answered as a conflict with the creator's own
       // work. So it is asked about first, and the next save is made from where that leaves it.
@@ -254,13 +264,17 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       else answer = first.answer;
     }
     answer ??= await sendOpen();
-    if (layoutId !== null && others.length > 0 && sendOptions?.leaving && !answer.ok && answer.reason === 'conflict') {
+    if (layoutId !== null && others.length > 0 && openFirst && !answer.ok && answer.reason === 'conflict') {
       // As the page is left what is open goes first: of a page that is closing only the request
       // begun now outlives it, and that one has to carry the newest work. But "left" is also a
       // tab put behind another, and a page left inside the app, whose script lives on: there a
       // conflict may be with the creator's own earlier save, which is asked about now.
       const first = await settleOwed(layoutId);
-      if ('from' in first && first.from !== sent.docVersion) {
+      if ('answer' in first) {
+        // Still a conflict, or no answer to the question: then that, and not a conflict nobody
+        // has confirmed, is how this save ended, and the saves stay to be asked about.
+        answer = first.answer;
+      } else if (first.from !== sent.docVersion) {
         settled(first.from);
         answer = await sendOpen();
       }
@@ -303,12 +317,16 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     // Nothing is known of a save that was not answered: it may have landed.
     // Kept under the version it was sent from, which after an older one was settled is one on
     // from the version the store held when this began; beside any other from that version.
-    if (answer.reason === 'failed' && layoutId !== null) {
+    if (openLost && layoutId !== null) {
       const same = unanswered !== null && unanswered.layoutId === layoutId && unanswered.docVersion === fromVersion ? unanswered.sent : [];
-      const known = same.some((one) => one.doc === doc && one.title === sent.title);
-      unanswered = { layoutId, docVersion: fromVersion, sent: (known ? same : [...same, { doc, title: sent.title }]).slice(-UNANSWERED_KEPT) };
+      const all = same.some((one) => one.doc === doc && one.title === sent.title) ? same : [...same, { doc, title: sent.title }];
+      // Past the most that are kept, the oldest stays (sent while the network still worked, it
+      // is the likeliest to have landed) with the newest.
+      unanswered = { layoutId, docVersion: fromVersion, sent: all.length > UNANSWERED_KEPT ? [all[0]!, ...all.slice(1 - UNANSWERED_KEPT)] : all };
     }
-    if (answer.reason !== 'failed') unanswered = null;
+    // A conflict or a layout that is gone settles what became of them. A save that was turned
+    // down says nothing of the others: they stay, unless they were asked about before it.
+    if (answer.reason !== 'failed' && answer.reason !== 'refused') unanswered = null;
     if (disposed) return;
     if (answer.reason === 'conflict') {
       cancelTimer();

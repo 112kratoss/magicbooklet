@@ -610,9 +610,17 @@ describe('answers that were lost, and writers that came between', () => {
   // already holds sent again from one behind is answered as stored, and anything else is a conflict.
   const aServer = (version: number) => {
     const text = (doc: unknown) => JSON.stringify(doc);
-    const server = { version, doc: '', lose: 0, down: false };
+    // `downAfter`: the network drops once that many more requests have been answered.
+    // `refuse`: that many requests are turned down as they come, whatever they hold.
+    const server = { version, doc: '', lose: 0, down: false, downAfter: -1, refuse: 0 };
     const save: LayoutStudioApi['save'] = async (_id, input) => {
+      if (server.downAfter === 0) {
+        server.down = true;
+        server.downAfter = -1;
+      }
       if (server.down) return lost;
+      if (server.downAfter > 0) server.downAfter--;
+      if (server.refuse-- > 0) return { ok: false, reason: 'refused', code: 'LAYOUT_TOO_LARGE', message: 'Too large' };
       const answered = (answer: LayoutSaveAnswer): LayoutSaveAnswer => (server.lose-- > 0 ? lost : answer);
       if (input.docVersion === server.version) {
         server.version++;
@@ -661,6 +669,83 @@ describe('answers that were lost, and writers that came between', () => {
     await saves.flush({ leaving: true });
     expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
     // C: the two that got no answer are asked about, and the one the layout holds is found.
+    controller.setLabel('kenji', 'C');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('keeps hold of the save that landed through an outage of many autosaves', async () => {
+    // Check of the sweep's fix: an autosave that was never sent (the older one got no answer
+    // again) was listed as sent, and four of them pushed the one that had landed off the list.
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    server.down = true;
+    for (const label of ['B', 'C', 'D', 'E']) {
+      controller.setLabel('kenji', label);
+      await wait();
+    }
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    server.down = false;
+    controller.setLabel('kenji', 'F');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('asks first about what is open when that is itself a save that got no answer', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    // A never reaches the server; B, sent as the tab is hidden, lands as 6 and its answer is lost.
+    server.down = true;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    server.down = false;
+    server.lose = 1;
+    controller.setLabel('kenji', 'B');
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    // "Save again" with nothing changed: asked about A first, the answer was a conflict with
+    // the creator's own B, which the layout holds.
+    await saves.retry();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 6 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('stays a save to try again when the network drops between a hidden tab’s save and the check of an earlier one', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // B is answered (a conflict, with A), and the question about A is not.
+    controller.setLabel('kenji', 'B');
+    server.downAfter = 1;
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    server.down = false;
+    await saves.retry();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('still knows its own earlier save after a hidden tab’s save was turned down', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // B, sent first as the tab is hidden, is turned down: that says nothing of A.
+    controller.setLabel('kenji', 'B');
+    server.refuse = 1;
+    await saves.flush({ leaving: true });
     controller.setLabel('kenji', 'C');
     await wait();
     expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });

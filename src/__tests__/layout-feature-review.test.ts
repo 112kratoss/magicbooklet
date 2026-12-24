@@ -24,7 +24,7 @@ const problemsOf = (doc: LayoutDoc, kind: string, entityId?: string) =>
   buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === kind && (entityId === undefined || problem.entityIds?.includes(entityId)));
 
 describe('a framing', () => {
-  it('lets go of an aim lock on somebody else and under a close size, and keeps one on its own subject from a medium shot outwards', () => {
+  it('lets go of an aim lock wherever the lock would aim somewhere else than the framing does', () => {
     const orbiting = ok([person('amara', 0, 5), person('kenji', 5.6, -1), { op: 'apply_camera_move', shotId: 'sh1', presetId: 'orbit-90-right', subjectId: 'amara' }]);
     expect(shotOf(orbiting).camera.trackEntityId).toBe('amara');
 
@@ -34,9 +34,20 @@ describe('a framing', () => {
     expect(problemsOf(framed, 'never_in_frame', 'kenji')).toEqual([]);
 
     // On the subject framed, at a medium shot: the camera goes on turning with her as she walks.
-    // Let go there, one fixed key was left looking at where she stood at 0 s.
+    // Let go there, one fixed key was left looking at where she stood at 0 s. A medium shot aims
+    // where the lock does, and an extreme wide one shows too much for the difference to count.
     expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'] }], orbiting)).camera.trackEntityId).toBe('amara');
-    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'WS' }], orbiting)).camera.trackEntityId).toBe('amara');
+    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'EWS' }], orbiting)).camera.trackEntityId).toBe('amara');
+    // A full shot and a wide one aim at her middle. Under the lock they were tilted up at four
+    // fifths of her height: the full shot began at her shins, with air above her head.
+    for (const size of ['FS', 'WS']) {
+      const whole = ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size }], orbiting);
+      expect(shotOf(whole).camera.trackEntityId).toBeUndefined();
+      expect(Math.abs(new ShotEvaluator(whole.scenes[0]!, shotOf(whole)).evaluate(0).camera.tilt)).toBeLessThan(0.02);
+    }
+    // From straight above the lock would turn the picture: its pan is the way from the camera to
+    // her, a centimetre long, which flips as she walks under it.
+    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], angle: 'top_down' }], orbiting)).camera.trackEntityId).toBeUndefined();
     // Under a close size it is let go: a lock aims at four fifths of her height whatever the
     // size, and a close-up taken under it was of her chest, with her face above the picture.
     const close = ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'CU' }], orbiting);
