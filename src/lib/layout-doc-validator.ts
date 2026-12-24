@@ -368,7 +368,7 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
       markPath,
       '',
       ['id', 'time', 'hold', 'easeIn', 'easeOut', 'position', 'gait'],
-      ['via', 'arriveHeading', 'joints', 'keepFacing', 'hit'],
+      ['via', 'arriveHeading', 'joints', 'keepFacing', 'hit', 'fallen'],
     );
     const idMatch = typeof mark.id === 'string' ? LAYOUT_ACTOR_MARK_ID_PATTERN.exec(mark.id) : null;
     if (!idMatch || idMatch[1] !== entity.id) {
@@ -387,6 +387,7 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
     issues.oneOf(mark.gait, markPath, '.gait', LAYOUT_GAIT_IDS);
     if (mark.arriveHeading !== undefined) angle(issues, mark.arriveHeading, markPath, '.arriveHeading');
     if (mark.keepFacing !== undefined && mark.keepFacing !== true) issues.add(`${markPath}.keepFacing`, 'is true or left out');
+    if (mark.fallen !== undefined) issues.oneOf(mark.fallen, markPath, '.fallen', ['rises', 'lies']);
     if (mark.hit !== undefined) checkHit(issues, mark.hit, markPath, entity.id, entities);
 
     const via: { x: number; y: number; z: number }[] = [];

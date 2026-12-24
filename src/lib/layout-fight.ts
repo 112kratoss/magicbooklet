@@ -461,16 +461,19 @@ export const liesAt = (mark: Pick<ActorMark, 'joints'>): boolean => Math.abs(mar
 
 /**
  * The marks that get somebody from the ground to their feet before a mark that has them standing:
- * as late as leaves them time to walk there, or at once where there is little. None where there is
- * no time to get up at all.
+ * as late as leaves them time to go there, however they go, or at once where there is little. None
+ * where there is no time to get up at all.
  */
 export function getsUp(who: Pick<FighterInput, 'id' | 'assetId' | 'scale'>, lying: ActorMark, next: ActorMark): Omit<ActorMark, 'id'>[] {
   const down = lying.time + lying.hold;
   const spec = GAITS[next.gait];
-  const far = Math.hypot(next.position.x - lying.position.x, next.position.y - lying.position.y, next.position.z - lying.position.z);
+  const way = [lying.position, ...(next.via ?? []), next.position];
+  const far = way.slice(1).reduce((sum, to, nth) => sum + lengthOf(sub(to, way[nth]!)), 0);
   const pace = (spec.travels ? spec.maxSpeed * 0.75 : WALK_MS) * assetSpec(who.assetId).speedScale * fightPace(who.scale);
-  const starts = Math.max(down, next.time - far / pace - RISE_SECONDS);
-  if (starts + RISE_SECONDS > next.time - (far > 0.05 ? 0.3 : 0) + 1e-6) return [];
+  // A way too short to take that long is a step, and there is a moment for one however quick they are.
+  const starts = Math.max(down, next.time - Math.max(far / pace, 0.3) - RISE_SECONDS);
+  const left = next.time - starts - RISE_SECONDS;
+  if (left < (far > 0.05 ? 0.3 : 0) - 1e-6) return [];
   const heading = lying.arriveHeading ?? 0;
   const at = { x: lying.position.x, z: lying.position.z };
   // A motion holds somebody a little above the floor they lie on: they stand up on the floor itself.
@@ -482,8 +485,8 @@ export function getsUp(who: Pick<FighterInput, 'id' | 'assetId' | 'scale'>, lyin
   for (const step of face ? RISE.filter((one) => one.shape) : RISE) riseStep(fighter, step, starts, at);
   const { joints: _guard, ...up } = fighter.marks.at(-1)!;
   // On their feet with their hands down: whatever comes next is not part of the fight.
-  const stands = { ...up, time: round3(starts + RISE_SECONDS) };
-  return [...stays, ...fighter.marks, stands].map(({ hit: _hit, id: _id, ...mark }: FightMark & { id?: string }) => mark);
+  const stands = left > 0.05 ? [{ ...up, time: round3(starts + RISE_SECONDS) }] : [];
+  return [...stays, ...fighter.marks, ...stands].map(({ hit: _hit, id: _id, ...mark }: FightMark & { id?: string }) => mark);
 }
 
 /* --------------------------------------------- the blow --------------------------------------------- */
@@ -818,11 +821,36 @@ const MOST_TRIES = 60;
 const upToHundredth = (value: number): number => Math.ceil(value * 100 - 1e-6) / 100;
 
 /**
- * A fight somebody else wrote: its marks, or everything that keeps it from being played. Of beats
- * that come too early each one is told, with a time; sent again with all of those times, the
- * fight plays, because that is what was tried here.
+ * A fight somebody else wrote: its marks, or everything that keeps it from being played.
+ *
+ * Whoever stands higher than the rest comes down to them first. Coming down never costs a fight its
+ * beats: those who have no time for it before theirs are down there from the start.
  */
 export function directFight(input: FightInput, mostMarks: number): DirectedFight {
+  const walked = directOn(input, mostMarks);
+  if (walked.ok) return walked;
+  const level = new Map(groupsOf(input.fighters, input.beats).flatMap((group) => fightLevels(group.map((one) => one.position.y)).map((y, nth) => [group[nth]!.id, y] as const)));
+  const above = input.fighters.filter((one) => level.get(one.id) !== one.position.y).map((one) => one.id);
+  if (above.length === 0) return walked;
+  const plan = (down: ReadonlySet<string>) =>
+    directOn({ ...input, fighters: input.fighters.map((one) => (down.has(one.id) ? { ...one, position: { ...one.position, y: level.get(one.id)! } } : one)) }, mostMarks);
+  const down = new Set(above);
+  let best = plan(down);
+  if (!best.ok) return best;
+  for (const id of above.length > 1 ? above : []) {
+    down.delete(id);
+    const without = plan(down);
+    if (without.ok) best = without;
+    else down.add(id);
+  }
+  return best;
+}
+
+/**
+ * That fight with everyone where they stand. Of beats that come too early each one is told, with a
+ * time; sent again with all of those times, the fight plays, because that is what was tried here.
+ */
+function directOn(input: FightInput, mostMarks: number): DirectedFight {
   const { beats, durationS } = input;
   const people = new Map(input.fighters.map((one) => [one.id, one]));
   // As they are tried: a beat with something wrong with it as it would be put right, so that what
@@ -889,7 +917,9 @@ export function directFight(input: FightInput, mostMarks: number): DirectedFight
     const like = alike(tries[index]!);
     tries.forEach((beat, other) => {
       if (out.has(other) || alike(beat) !== like) return;
-      wrong[other]!.push({ path: `beats.${other}.${plan.field}`, message: outOfReach(beat, plan.instead ?? []) });
+      // One word for a field, and the last: what is told here is where to aim it instead.
+      const path = `beats.${other}.${plan.field}`;
+      wrong[other] = [...wrong[other]!.filter((fault) => fault.path !== path), { path, message: outOfReach(beat, plan.instead ?? []) }];
       if (first) Object.assign(beat, first);
       else out.add(other);
     });
@@ -979,8 +1009,37 @@ export function fightLevels(heights: readonly number[]): number[] {
   return heights.map((y) => (y - lowest > STEP_DOWN_M ? lowest : y));
 }
 
+/** Somebody a fight has lower than they were placed, and whether they are down there from the start of the shot. */
+export interface BroughtDown {
+  id: string;
+  fromY: number;
+  toY: number;
+  fromStart: boolean;
+}
+
+/** Whom a fight brings down to the others' level, read from its marks: a fight nobody asked to leave the roof says that it did. */
+export function broughtDown(people: readonly { id: string; y: number }[], tracks: ReadonlyMap<string, readonly FightMark[]>): BroughtDown[] {
+  const first = new Map<string, number>();
+  for (const [by, marks] of tracks) {
+    for (const { hit, time } of marks) if (hit) for (const id of [by, hit.on]) first.set(id, Math.min(first.get(id) ?? Infinity, time));
+  }
+  return people.flatMap(({ id, y }): BroughtDown[] => {
+    const marks = tracks.get(id) ?? [];
+    const there = marks.findLast((mark) => mark.time <= (first.get(id) ?? -1) + 1e-6);
+    if (!there || y - there.position.y <= STEP_DOWN_M) return [];
+    return [{ id, fromY: y, toY: there.position.y, fromStart: y - marks[0]!.position.y > STEP_DOWN_M }];
+  });
+}
+
+/** That, in words: empty where everyone fights where they stand. */
+export function broughtDownInWords(down: readonly BroughtDown[]): string {
+  if (down.length === 0) return '';
+  const each = down.map((one) => `"${one.id}" comes down from y ${metres(one.fromY)} to y ${metres(one.toY)}${one.fromStart ? ', and is there from 0 s for want of time' : ''}`);
+  return `a fight is on the level of the lowest in it: ${each.join('; ')}`;
+}
+
 /** Fighters by the fight they are in: two pairs in one shot are two fights, each with a place of its own. */
-function groupsOf(everyone: readonly Fighter[], beats: readonly FightBeat[]): Fighter[][] {
+function groupsOf<One extends { id: string }>(everyone: readonly One[], beats: readonly FightBeat[]): One[][] {
   const groups = new Map(everyone.map((one) => [one.id, new Set([one])]));
   for (const { by, on } of beats) {
     const [a, b] = [groups.get(by)!, groups.get(on)!];
@@ -1072,7 +1131,12 @@ function planWith(input: FightInput, idleS: number, detail: Detail): FightPlan {
     const first = beats.find(({ beat }) => beat.by === fighter.id || beat.on === fighter.id);
     if (!first) continue;
     const spare = (first.beat.by === fighter.id ? takes(fightMove(first.beat.move)) : 0) + 0.12;
-    const late = travel(fighter, spot, first.beat.atS - spare);
+    const by = first.beat.atS - spare;
+    // One who only has to come down is down as soon as they are quick: by the first beat the other
+    // may be somewhere else, and the way there is an approach like any before a beat.
+    const far = Math.hypot(flat(fighter.last.at, spot), fighter.y - fighter.level);
+    const down = fighter.spot ? by : Math.min(by, fighter.last.t + far / (TROT_MS * swiftness(fighter)) + 0.3);
+    const late = travel(fighter, spot, down);
     if (late) return refuse(first.index, 'atS', `"${fighter.id}" is ${late.far.toFixed(1)} m from the fight`, late.soonest + spare);
   }
 

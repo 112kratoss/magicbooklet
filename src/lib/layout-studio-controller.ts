@@ -786,7 +786,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       // A mark added at a time that has one takes its place: the way there, the wait and the pose
       // the creator gave it would be lost to a plain walk. It is left, and said.
       const marks = takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks ?? [];
-      if (marks.some((mark) => Math.abs(mark.time - time) < 0.5 / open.fps)) return say(EDITS.markAlreadyHere(name(entityId)), 'refused');
+      if (marks.some((mark) => mark.fallen !== 'rises' && Math.abs(mark.time - time) < 0.5 / open.fps)) return say(EDITS.markAlreadyHere(name(entityId)), 'refused');
       const at = new ShotEvaluator(current, open).evaluate(time).entities.find((candidate) => candidate.entityId === entityId);
       const from = at?.position ?? entity(entityId)!.transform.position;
       commit(EDITS.markAdded(name(entityId)), [

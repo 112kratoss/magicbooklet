@@ -33,7 +33,7 @@ export interface LayoutFeature {
  */
 export const LAYOUT_FEATURES = {
   /** A fight told beat by beat (layout-fight.ts). */
-  fight: { keys: ['hit'] },
+  fight: { keys: ['hit', 'fallen'] },
   /** Steps taken without turning to where they lead: a fight's, a foot chase's. */
   footwork: { keys: ['keepFacing'] },
   /** A body tipped, raised or lowered whole: a fall, a squat, a seat, a leap (layout-motion-pose.ts). */

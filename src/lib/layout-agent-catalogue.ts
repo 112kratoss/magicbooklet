@@ -186,9 +186,9 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   choreograph_entities: ['style and ending come from the overview\'s routines.', FIGHT_NOTE],
   perform_fight: [
     `atS is the moment of contact, not the start of the move. outcome is lands unless you say. Without at a move goes to ${USUAL_PLACES}.`,
-    'Any two beats with the same fighter in them: 0.5 s apart is enough, 0.7 s after one of their own high, side, roundhouse or spinning kicks or low_sweep, or after they staggered, ducked or dodged; 2.2 s after they are knocked_down, which they get up from only for a later beat. The first beat: from 0.5 s. Place them 1 to 2 m apart; one who stands farther runs in first. Two pairs in one shot fight each in its own place.',
+    'Any two beats with the same fighter in them: 0.5 s apart is enough, 0.7 s after one of their own high, side, roundhouse or spinning kicks or low_sweep, or after they staggered, ducked or dodged; 2.2 s after they are knocked_down, which they get up from only for a later beat. The first beat: from 0.5 s. Place them 1 to 2 m apart: one farther off runs in first, one higher up comes down. Two pairs fight each in its own place.',
     'A child reaches a grown person thus: the head with jab, hook or uppercut, the body with those or cross, the legs with roundhouse_kick or low_sweep.',
-    'It replaces the whole fight of everyone named: to change one beat send them all, as FIGHT in the report lists them.',
+    'It replaces the whole fight of everyone named, so all of a person\'s beats go in one perform_fight: to change one send them all, as the report\'s FIGHT lists them.',
   ],
   set_camera: [AIM_NOTE],
   add_camera_mark: [AIM_NOTE],

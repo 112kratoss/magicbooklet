@@ -41,6 +41,9 @@ export interface MannequinRig {
 /** Those drawn with the proportions below. One drawn otherwise needs lengths of its own here first, or their blows end beside whoever they are aimed at. */
 const DRAWN_ALIKE: ReadonlySet<string> = new Set(['person.man', 'person.woman', 'person.child', 'person.elderly']);
 
+/** Whether a person's lengths are known. One kept from a version with more people may have none here. */
+export const hasMannequinRig = (assetId: string): boolean => DRAWN_ALIKE.has(assetId);
+
 /** The skeleton of a person of the catalogue, at scale 1. */
 export function mannequinRig(assetId: string): MannequinRig {
   if (!DRAWN_ALIKE.has(assetId)) throw new Error(`no skeleton is known for "${assetId}": give mannequinRig its lengths, as builders.ts draws it`);

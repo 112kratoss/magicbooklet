@@ -128,7 +128,11 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                     z: metres(mark.position.z),
                     // A fight's own steps: how they are posed, turned and eased is the fight's, and
                     // there are five a second of them.
-                    ...(mark.keepFacing
+                    ...(mark.fallen === 'rises'
+                      ? { getting_up: true }
+                      : mark.fallen === 'lies'
+                      ? { gait: 'lie' }
+                      : mark.keepFacing
                       ? { fight: true }
                       : {
                           gait: mark.gait,
