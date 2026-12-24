@@ -11,7 +11,7 @@ import { mulberry32 } from '@/vendor/blockout/engine/random';
 
 import { easedProgress } from '@/vendor/blockout/engine/easing';
 
-import { freshClock, planFight, readyAfter, spend, type FightBeat, type FightClock, type FightMark, type FightPlan, type FighterInput } from './layout-fight';
+import { freshClock, planFight, readyAfter, spend, tooUnequal, type FightBeat, type FightClock, type FightMark, type FightPlan, type FighterInput } from './layout-fight';
 import { FALL_SECONDS, FIGHT_MOVES, MEETS_S, canDuck, comesOut, fightMove, recovers, takes, type FightMoveId, type FightOutcome, type FightRegion } from './layout-fight-moves';
 
 export const FIGHT_PACE = { least: 0.5, usual: 2, most: 2.5 } as const;
@@ -147,7 +147,7 @@ function reachOf(fighters: readonly FighterInput[]) {
     const key = `${bodies[by]} ${bodies[on]} ${move} ${at}`;
     let reaches = known.get(key);
     if (reaches === undefined) {
-      const near = [by, on].map((who, nth): FighterInput => ({ ...fighters[who]!, id: `${nth}`, position: { x: nth * 1.2, y: fighters[who]!.position.y, z: 0 }, spot: undefined }));
+      const near = [by, on].map((who, nth): FighterInput => ({ ...fighters[who]!, id: `${nth}`, position: { x: nth * 1.2 * Math.max(fighters[by]!.scale, fighters[on]!.scale), y: fighters[who]!.position.y, z: 0 }, spot: undefined }));
       reaches = (['lands', 'blocked'] as const).every((outcome) => planFight({ fighters: near, beats: [{ atS: 1, by: '0', on: '1', move, at, outcome }], durationS: 2 }).ok);
       known.set(key, reaches);
     }
@@ -218,15 +218,16 @@ export type RoutinePlan =
       /** Moves a second, where that is clearly fewer than were asked for: some did not fit, and were left out. */
       slower?: number;
     })
-  | { ok: false; reason: 'too_far' | 'too_many'; message: string };
+  | { ok: false; reason: 'too_far' | 'too_many' | 'unequal'; message: string };
 
 /** Nearer than this two people are in each other, metres; the shot report says so a little sooner than they touch. */
 const APART_M = 0.4;
 const LOOKS_EVERY_S = 0.05;
 
-/** How many moments two of a fight stand in each other. */
-function momentsTooNear(marks: ReadonlyMap<string, readonly FightMark[]>, durationS: number): number {
+/** How many moments two of a fight stand in each other, once it has begun: whoever runs in crosses the others' way whatever the seed. */
+function momentsTooNear(marks: ReadonlyMap<string, readonly FightMark[]>, scales: readonly number[], durationS: number): number {
   const looks = Math.floor(durationS / LOOKS_EVERY_S);
+  const begins = Math.min(...[...marks.values()].flatMap((track) => track.find((mark) => mark.hit)?.time ?? []));
   const paths = [...marks.values()].map((track) => {
     let k = 0;
     return Array.from({ length: looks + 1 }, (_, look) => {
@@ -241,32 +242,37 @@ function momentsTooNear(marks: ReadonlyMap<string, readonly FightMark[]>, durati
   let near = 0;
   for (let a = 0; a < paths.length; a++) {
     for (let b = a + 1; b < paths.length; b++) {
-      for (let look = 0; look <= looks; look++) {
-        if (Math.hypot(paths[a]![look]!.x - paths[b]![look]!.x, paths[a]![look]!.z - paths[b]![look]!.z) < APART_M) near++;
+      const apart = (APART_M * (scales[a]! + scales[b]!)) / 2;
+      for (let look = Math.ceil(begins / LOOKS_EVERY_S); look <= looks; look++) {
+        if (Math.hypot(paths[a]![look]!.x - paths[b]![look]!.x, paths[a]![look]!.z - paths[b]![look]!.z) < apart) near++;
       }
     }
   }
   return near;
 }
 
-/** Fights tried for one of more than two, until nobody walks into anybody. */
+/** Fights tried for one of more than two, until nobody walks into anybody: so many, and no more once so many moves have been worked out. */
 const CROWD_TRIES = 6;
+const CROWD_BEATS = 120;
 
 export function planFightRoutine(routine: FightRoutine): RoutinePlan {
   const reaches = reachOf(routine.fighters);
   if (routine.fighters.length === 2) return planOnce(routine, reaches);
   let best: { plan: Extract<RoutinePlan, { ok: true }>; near: number } | null = null;
-  for (let nth = 0; nth < CROWD_TRIES; nth++) {
-    const plan = planOnce({ ...routine, seed: routine.seed + nth * 7919 }, reaches);
+  for (let nth = 0, worked = 0; nth < CROWD_TRIES; nth++) {
+    if (best && worked + best.plan.played > CROWD_BEATS) break;
+    // The next is as long and as crowded, so it starts from what this one had to give up.
+    const plan = planOnce({ ...routine, seed: routine.seed + nth * 7919 }, reaches, best?.plan.spared);
     if (!plan.ok) return best?.plan ?? plan;
-    const near = momentsTooNear(plan.marks, routine.durationS);
+    const near = momentsTooNear(plan.marks, routine.fighters.map((one) => one.scale), routine.durationS);
     if (!best || near < best.near) best = { plan, near };
     if (near === 0) break;
+    worked += plan.played;
   }
   return best!.plan;
 }
 
-function planOnce(routine: FightRoutine, reaches: Reaches): RoutinePlan {
+function planOnce(routine: FightRoutine, reaches: Reaches, spared = 0): RoutinePlan {
   const { durationS, fighters, mostMarks } = routine;
   const start = routine.startS ?? 0;
   const falls = routine.ending !== 'sparring' && routine.style !== 'sparring';
@@ -281,12 +287,16 @@ function planOnce(routine: FightRoutine, reaches: Reaches): RoutinePlan {
   let count = Math.max(1, Math.min(asked, fits, room));
   for (;;) {
     // What two people cannot do between them, or in the time they have, is left out: the rest plays.
-    const plan = planFight({ fighters, beats: beatsOf(routine, count, first, last, reaches), durationS, lenient: true }, mostMarks);
+    const plan = planFight({ fighters, beats: beatsOf(routine, count, first, last, reaches), durationS, lenient: true }, mostMarks, spared);
     if (!plan.ok) return { ok: false, reason: 'too_far', message: plan.message };
-    if (plan.played === 0) return { ok: false, reason: 'too_far', message: 'none of their moves reaches or fits' };
+    if (plan.played === 0) {
+      const unequal = fighters.slice(1).map((one) => tooUnequal(fighters[0]!, one)).find(Boolean);
+      return { ok: false, reason: unequal ? 'unequal' : 'too_far', message: unequal?.message ?? 'none of their moves reaches or fits' };
+    }
     const fullest = Math.max(...[...plan.marks.values()].map((marks) => marks.length));
     if (count > 1 && fullest > mostMarks) {
       count = Math.max(1, Math.min(count - 1, Math.floor((count * mostMarks) / fullest)));
+      spared = plan.spared;
       continue;
     }
     const slow = plan.played / (durationS - start) < (routine.pace ?? FIGHT_PACE.usual) * 0.85;

@@ -145,7 +145,7 @@ export const LAYOUT_LIMITS = {
   performers: { dance: 40, fight: 8, chase: 6, car_chase: 12 },
   /** Beats one fight may be directed in: two a second for half a minute. */
   fightBeats: 60,
-  /** Fights one batch may set, of any kind: the longest, for eight people, takes about a tenth of a second to work out. */
+  /** Fights one batch may set, of any kind: the longest, for eight people, takes about a tenth of a second to work out on a developer's Mac, and three times that on a CI runner. */
   fightsPerBatch: 4,
   /** How many problems the validator lists before it stops reading a document. */
   issues: 40,

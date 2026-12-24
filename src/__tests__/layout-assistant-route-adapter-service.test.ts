@@ -432,6 +432,6 @@ describe('the document an answer carries', () => {
     const body = { outcome: 'applied', reply: 'Done.', docVersion: 2, layout: { id: PROJECT, title: 'T', doc } };
     const { route } = setup({ answerLayoutAssistantMessage: vi.fn(async () => ({ ok: true, status: 200, body })) as never });
     const response = await route.POST(request({ message: 'Fight.', docVersion: 1, shotId: 'sh1', history: [] }), context);
-    expect(await response.json()).toEqual({ ...body, layout: { ...body.layout, features: ['fight'] } });
+    expect(await response.json()).toEqual({ ...body, layout: { ...body.layout, features: ['footwork'] } });
   });
 });

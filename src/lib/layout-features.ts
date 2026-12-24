@@ -17,6 +17,8 @@ export interface LayoutFeature {
   keys?: readonly string[];
   /** The values it added to fields the document already had: `{ assetId: ['prop.flame'] }`. */
   values?: Readonly<Record<string, readonly string[]>>;
+  /** The numbers it let a field go beyond, where that was new: `{ scale: [0.25, 4] }` is a scale under 0.25 or over 4. */
+  beyond?: Readonly<Record<string, readonly [least: number, most: number]>>;
 }
 
 /**
@@ -31,7 +33,11 @@ export interface LayoutFeature {
  */
 export const LAYOUT_FEATURES = {
   /** A fight told beat by beat (layout-fight.ts). */
-  fight: { keys: ['hit', 'keepFacing', 'bodyPitch', 'bodyLift'] },
+  fight: { keys: ['hit'] },
+  /** Steps taken without turning to where they lead: a fight's, a foot chase's. */
+  footwork: { keys: ['keepFacing'] },
+  /** A body tipped, raised or lowered whole: a fall, a squat, a seat, a leap (layout-motion-pose.ts). */
+  groundedPoses: { keys: ['bodyPitch', 'bodyLift'] },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 type Registry = Readonly<Record<string, LayoutFeature>>;
@@ -52,6 +58,8 @@ export function layoutFeaturesOf(doc: unknown, registry: Registry = LAYOUT_FEATU
     }
   }
 
+  const beyond = Object.entries(registry).flatMap(([name, feature]) => Object.entries(feature.beyond ?? {}).map(([key, [least, most]]) => ({ name, key, least, most })));
+
   const used = new Set<string>();
   const look = (value: unknown): void => {
     if (typeof value !== 'object' || value === null) return;
@@ -66,6 +74,9 @@ export function layoutFeaturesOf(doc: unknown, registry: Registry = LAYOUT_FEATU
         for (const one of Array.isArray(held) ? held : [held]) {
           if (typeof one === 'string') for (const name of named.get(one) ?? []) used.add(name);
         }
+      }
+      if (typeof held === 'number') {
+        for (const one of beyond) if (one.key === key && (held < one.least || held > one.most)) used.add(one.name);
       }
       look(held);
     }

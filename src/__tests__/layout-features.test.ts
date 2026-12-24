@@ -12,6 +12,7 @@ import {
   LAYOUT_GAIT_IDS,
   LAYOUT_JOINT_KEYS,
   LAYOUT_LIGHTING_IDS,
+  LAYOUT_LIMITS,
   LAYOUT_RIG_IDS,
   LAYOUT_SENSOR_IDS,
   type LayoutDoc,
@@ -39,7 +40,7 @@ function fightDoc(): LayoutDoc {
 
 describe('the features a layout uses', () => {
   it('names a fight told beat by beat, and nothing in a layout from before there was one', () => {
-    expect(layoutFeaturesOf(fightDoc())).toEqual(['fight']);
+    expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses']);
     expect(layoutFeaturesOf(savedFight)).toEqual([]);
     expect(layoutFeaturesOf(buildSampleLayout())).toEqual([]);
     expect(layoutFeaturesOf(createLayoutDoc())).toEqual([]);
@@ -55,11 +56,27 @@ describe('the features a layout uses', () => {
     expect(layoutFeaturesOf([{ mood: 1 }, { assetId: 'fx.smoke' }, { mood: 2 }], registry)).toEqual(['smoke', 'mood']);
   });
 
+  it('names a motion that puts a body on the floor by that, and not as a fight', () => {
+    const applied = applyLayoutOps(createLayoutDoc(), [
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: 0, z: 0 },
+      { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'sit-down' },
+    ]);
+    if (!applied.ok) throw new Error(JSON.stringify(applied));
+    expect(layoutFeaturesOf(applied.doc)).toEqual(['groundedPoses']);
+  });
+
+  it('names a number beyond what a field could hold before, and none within it', () => {
+    const registry = { realSizes: { beyond: { scale: [0.25, 4] as const } } };
+    const sized = (scale: number) => layoutFeaturesOf({ scenes: [{ entities: [{ transform: { scale } }] }] }, registry);
+    expect([0.25, 1, 4].map(sized)).toEqual([[], [], []]);
+    expect([0.17, 56].map(sized)).toEqual([['realSizes'], ['realSizes']]);
+  });
+
   it('are named beside the document in an answer, which the document itself never holds', () => {
     const doc = fightDoc();
     const before = JSON.stringify(doc);
     const body = { layout: { id: 'layout-1', doc }, replayed: true };
-    expect(withLayoutFeatures(body)).toEqual({ layout: { id: 'layout-1', doc, features: ['fight'] }, replayed: true });
+    expect(withLayoutFeatures(body)).toEqual({ layout: { id: 'layout-1', doc, features: ['fight', 'footwork', 'groundedPoses'] }, replayed: true });
     expect(JSON.stringify(doc)).toBe(before);
     expect(body.layout).not.toHaveProperty('features');
     for (const other of [{ layouts: [] }, { layout: null }, { layout: { id: 'layout-1', docVersion: 2 } }, { error: 'No.' }]) expect(withLayoutFeatures(other)).toBe(other);
@@ -156,11 +173,18 @@ describe('a field or a value new to the document is a feature with a name', () =
     expect(problems).toEqual([]);
   });
 
+  it('every number a field may now hold that it could not before', () => {
+    const { scale } = vocabulary.numbers;
+    const named = Object.values(FEATURES).some((feature) => feature.beyond?.scale);
+    const wider = LAYOUT_LIMITS.scaleMin < scale[0]! || LAYOUT_LIMITS.scaleMax > scale[1]!;
+    expect(wider && !named ? 'a scale may go beyond 0.25 to 4: name it in LAYOUT_FEATURES: { beyond: { scale: [0.25, 4] } }' : null).toBeNull();
+  });
+
   it('and no name is given to what every layout may already hold, which would ask old pages to reload for nothing', () => {
     const old = new Set([...vocabulary.joints, ...vocabulary.objects.filter((object) => !object.required.includes('outcome')).flatMap((object) => [...object.required, ...object.optional])]);
     expect([...keysNamed].filter((key) => old.has(key))).toEqual([]);
     for (const [name, feature] of Object.entries(FEATURES)) {
-      expect((feature.keys ?? []).length + Object.keys(feature.values ?? {}).length, name).toBeGreaterThan(0);
+      expect((feature.keys ?? []).length + Object.keys(feature.values ?? {}).length + Object.keys(feature.beyond ?? {}).length, name).toBeGreaterThan(0);
       for (const [field, values] of Object.entries(feature.values ?? {})) {
         const held = (vocabulary.values as Record<string, string[]>)[field] ?? [];
         expect(values.filter((value) => held.includes(value)), name).toEqual([]);

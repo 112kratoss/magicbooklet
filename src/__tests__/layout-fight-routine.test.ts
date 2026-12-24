@@ -1,11 +1,12 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { reportShots, viewLayout } from '@/lib/layout-agent-view';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_LIMITS, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
-import { FIGHT_PACE } from '@/lib/layout-fight-routine';
+import * as fights from '@/lib/layout-fight';
+import { FIGHT_PACE, planFightRoutine } from '@/lib/layout-fight-routine';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { LAYOUT_REPORT_RENDER_LIMIT, buildLayoutShotReport, renderLayoutShot } from '@/lib/layout-shot-report';
 
@@ -292,5 +293,26 @@ describe('a fight in the shot report', () => {
         message: expect.stringMatching(/^the jab of red at 0\.8s ends [\d.]+ m from blue, and 2 more of theirs miss: their marks were changed after the fight was set, so set it again, with all of their beats in one perform_fight$/u),
       }),
     ]);
+  });
+});
+
+describe('what a ready-made fight costs to make up', () => {
+  it('is bounded by its moves, for eight people who run in from all over: the run-in is nobody standing in anybody', () => {
+    const people = Array.from({ length: 8 }, (_, i) => ({
+      id: `p${i}`,
+      assetId: i % 2 ? 'person.woman' : 'person.man',
+      scale: 1,
+      position: { x: (i % 4) * 5, y: 0, z: Math.floor(i / 4) * 5 },
+      heading: 0,
+      spot: { x: 7 + (i ? Math.cos(i) * 1.9 : 0), z: 3 + (i ? Math.sin(i) * 1.9 : 0) },
+    }));
+    for (const seed of [1, 2, 3]) {
+      const whole = vi.spyOn(fights, 'planFight');
+      expect(planFightRoutine({ fighters: people, durationS: 60, seed, startS: 3, mostMarks: 200 }).ok).toBe(true);
+      const worked = whole.mock.calls.reduce((sum, [input]) => sum + (input.beats.length > 1 ? input.beats.length : 0), 0);
+      whole.mockRestore();
+      expect(worked).toBeGreaterThan(0);
+      expect(worked).toBeLessThanOrEqual(180);
+    }
   });
 });

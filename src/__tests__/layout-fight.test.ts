@@ -5,6 +5,7 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_LIMITS, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import { describeLayoutOperations } from '@/lib/layout-agent-catalogue';
+import { directFight } from '@/lib/layout-fight';
 import { FIGHT_MOVES, FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove, type FightMoveId } from '@/lib/layout-fight-moves';
 import { applyLayoutOps, type LayoutOpError } from '@/lib/layout-ops';
 import { lengthOf, mannequinRig, sub } from '@/lib/layout-mannequin';
@@ -433,5 +434,94 @@ describe('a fight longer than its tracks', () => {
     expect(ends(staged([fight([{ atS: 1, by: 'red', on: 'blue', move: 'jab' }])], shorter))).toBeLessThanOrEqual(4);
     const late = applyLayoutOps(shorter, [fight([{ atS: 5, by: 'red', on: 'blue', move: 'jab' }])]);
     expect(late.ok ? '' : late.errors[0]!.message).toMatch(/past the end of shot "sh2"/u);
+  });
+});
+
+describe('two fights in one perform_fight', () => {
+  const pairs = (gap: number) => [person('red', -0.6), person('blue', 0.6), person('x', gap - 0.6), person('y', gap + 0.6)];
+  const turns = (count: number): Beat[] =>
+    Array.from({ length: count }, (_, i): Beat[] => [
+      { atS: 1 + i * 0.6, by: i % 2 ? 'blue' : 'red', on: i % 2 ? 'red' : 'blue', move: 'jab' },
+      { atS: 1.2 + i * 0.6, by: i % 2 ? 'y' : 'x', on: i % 2 ? 'x' : 'y', move: 'cross' },
+    ]).flat();
+
+  it.each([[4, 1], [4, 28], [15, 1], [15, 28]])('%i m apart, %i beats each: each pair stays where it began', (gap, count) => {
+    const doc = staged([lasting(20), ...pairs(gap), fight(turns(count))]);
+    for (const { entityId, marks } of doc.scenes[0]!.blocking[0]!.tracks) {
+      const middle = entityId === 'x' || entityId === 'y' ? gap : 0;
+      for (const { position, time } of marks) expect(Math.hypot(position.x - middle, position.z), `${entityId} at ${time} s`).toBeLessThan(1.5);
+    }
+    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'overlap')).toEqual([]);
+  });
+
+  it('is one fight again where one of a pair turns on the other pair', () => {
+    const doc = staged([lasting(12), ...pairs(4), fight([...turns(2), { atS: 5, by: 'red', on: 'x', move: 'cross' }])]);
+    const { hits, missedBy } = measureFight(doc);
+    expect(hits).toHaveLength(5);
+    expect(Math.max(...hits.map(missedBy))).toBeLessThan(0.02);
+  });
+});
+
+describe('the time a refusal gives', () => {
+  const PEOPLE = ['man', 'woman', 'child', 'elderly'];
+
+  it.each(PEOPLE)('is taken when it is used: a %s who runs in at anyone, with every move, in a fight of three', (who) => {
+    const again: string[] = [];
+    for (const other of PEOPLE) {
+      for (const move of FIGHT_MOVE_IDS) {
+        for (const at of fightMove(move).at) {
+          for (const far of [2.6, 9]) {
+            const people = [person('a', far, 0, { assetId: `person.${who}` }), person('b', 0, 0, { assetId: `person.${other}` }), person('c', 0, 1.3)];
+            const beats: Beat[] = [{ atS: 0.3, by: 'a', on: 'b', move, at }, { atS: 14, by: 'c', on: 'b', move: 'jab', at: 'body' }];
+            const send = (these: Beat[]) => applyLayoutOps(createLayoutDoc(), [lasting(16), ...people, fight(these)]);
+            const first = send(beats);
+            if (first.ok || !first.errors.every((error) => error.path?.endsWith('.atS'))) continue;
+            const second = send(corrected(beats, first.errors));
+            if (!second.ok) again.push(`${move} at the ${at} of a ${other} from ${far} m: ${second.errors[0]!.message}`);
+          }
+        }
+      }
+    }
+    expect(again).toEqual([]);
+  });
+
+  it('is a plain number of hundredths', () => {
+    const beats = Array.from({ length: 16 }, (_, i): Beat => ({ atS: 0.3 + i * 0.1, by: i % 2 ? 'blue' : 'red', on: i % 2 ? 'red' : 'blue', move: 'hook' }));
+    for (const { message } of refusals([lasting(30), ...pair(), fight(beats)])) expect(message).toMatch(/can arrive at \d+(\.\d{1,2})? s at/u);
+  });
+});
+
+describe('fighters of other sizes', () => {
+  const sized = (scale: number, other = scale) => [person('a', -0.6 * Math.max(scale, other), 0, { scale }), person('b', 0.6 * Math.max(scale, other), 0, { scale: other })];
+
+  it.each([0.25, 0.5, 2, 4])('at a scale of %d every move reaches, and the fight is told clean', (scale) => {
+    const doc = staged([
+      lasting(40),
+      ...sized(scale),
+      fight(FIGHT_MOVE_IDS.flatMap((move, i): Beat[] => [{ atS: 1.5 + i * 2.6, by: 'a', on: 'b', move }])),
+    ]);
+    const { hits, missedBy } = measureFight(doc);
+    expect(hits).toHaveLength(FIGHT_MOVE_IDS.length);
+    expect(Math.max(...hits.map(missedBy))).toBeLessThan(0.02 * scale);
+    const { problems } = buildLayoutShotReport(doc, 'sh1');
+    expect(problems.filter((problem) => problem.kind !== 'never_in_frame')).toEqual([]);
+  });
+
+  it('fight at any size the engine itself is given, as they do at their own', () => {
+    for (const scale of [0.17, 11, 56]) {
+      const fighters = [-0.6, 0.6].map((x, i) => ({ id: 'ab'[i]!, assetId: 'person.man', scale, position: { x: x * scale, y: 0, z: 0 }, heading: 0 }));
+      for (const move of FIGHT_MOVE_IDS) {
+        for (const at of fightMove(move).at) expect(directFight({ fighters, beats: [{ atS: 1, by: 'a', on: 'b', move, at }], durationS: 6 }, 200).ok, `${move} at the ${at}, scale ${scale}`).toBe(true);
+      }
+    }
+  });
+
+  it('refuses two who are too unequal once, plainly, however the fight is asked for', () => {
+    const giant = sized(4, 1);
+    const beats: Beat[] = [{ atS: 1, by: 'b', on: 'a', move: 'jab' }];
+    const words = '"a" (7.1 m tall) and "b" (1.8 m) are too unequal to fight: one is at most 3 times the other\'s height';
+    expect(refusals([...giant, fight(beats)])).toEqual([expect.objectContaining({ path: 'beats.0.on', message: words })]);
+    expect(refusal([...giant, { op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'fight' }])).toMatchObject({ path: 'entityIds', message: expect.stringContaining(words) });
+    expect(applyLayoutOps(createLayoutDoc(), [...sized(2, 1), fight([{ atS: 1, by: 'a', on: 'b', move: 'front_kick' }])]).ok).toBe(true);
   });
 });

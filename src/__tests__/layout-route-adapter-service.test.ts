@@ -469,7 +469,7 @@ describe('the features a document uses are named beside it', () => {
       await collection.POST(request('', 'POST', {})),
       await restore.POST(request(`/${PROJECT}/history/${REVISION}/restore`, 'POST', { docVersion: 1 }), ofRevision),
     ]) {
-      expect(await response.json()).toEqual({ layout: { id: PROJECT, doc, features: ['fight'] } });
+      expect(await response.json()).toEqual({ layout: { id: PROJECT, doc, features: ['footwork'] } });
     }
     const saved = await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 1, doc }), ofProject);
     expect(await saved.json()).toEqual({ layout: { id: PROJECT } });

@@ -28,5 +28,6 @@
     "move": ["jab", "cross", "hook", "uppercut", "elbow", "knee", "front_kick", "push_kick", "high_kick", "side_kick", "roundhouse_kick", "spinning_back_kick", "low_sweep"],
     "at": ["head", "body", "legs"],
     "outcome": ["lands", "staggers", "knocks_down", "blocked", "dodged", "ducked"]
-  }
+  },
+  "numbers": { "scale": [0.25, 4] }
 }
