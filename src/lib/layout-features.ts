@@ -40,6 +40,7 @@ export const LAYOUT_FEATURES = {
   groundedPoses: { keys: ['bodyPitch', 'bodyLift'] },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
+export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;
 type Registry = Readonly<Record<string, LayoutFeature>>;
 
 /** The names of the features a document uses, in the registry's order. */

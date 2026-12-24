@@ -27,6 +27,7 @@ import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-l
 import { blowMissesBy, type FightHit, type PosedFighter } from './layout-fight';
 import { fightMove } from './layout-fight-moves';
 import { mannequinRig } from './layout-mannequin';
+import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -207,6 +208,8 @@ export interface LayoutShotReport {
   hits: LayoutShotHit[];
   /** How many of them there are for each second of the shot, to a tenth. */
   hitsPerSecond: number;
+  /** What the features in this shot say of themselves, a line each, by the group of operations that sets them. */
+  lines: (LayoutReportLine & { group: string })[];
   problems: LayoutProblem[];
 }
 
@@ -219,6 +222,8 @@ export interface LayoutReportOptions {
   cameraMoveRequested?: boolean;
   /** Also report unlabelled entities (not the kit) as subjects, named by id. The never-in-frame check stays on labelled ones. */
   includeUnlabelled?: boolean;
+  /** The features' own lines (`LAYOUT_REPORT_LINES`). */
+  linesOf?: Readonly<Record<string, LayoutReportLines>>;
 }
 
 /* -------------------------------- geometry --------------------------------- */
@@ -815,6 +820,7 @@ export function buildLayoutShotReport(
     entityCount: solid.length,
     hits,
     hitsPerSecond: round1(hits.length / shot.duration),
+    lines: Object.entries(opts.linesOf ?? LAYOUT_REPORT_LINES).flatMap(([group, linesOf]) => linesOf({ scene, shot, evaluator }).map((line) => ({ ...line, group }))),
     problems,
   };
 }
@@ -857,7 +863,14 @@ export interface RenderedLayoutShot {
   text: string;
   /** The ids of the labelled subjects the text leaves out, for want of room. */
   notShown: string[];
+  /** The names of the features' lines it leaves out. */
+  linesNotShown: string[];
 }
+
+/** The name the moves of a fight are asked for by, like a feature's line. */
+const FIGHT_LINE = 'FIGHT';
+/** Every name a report on this shot can be asked for, beside its subjects' ids. */
+export const layoutReportLineNames = (r: Pick<LayoutShotReport, 'lines' | 'hits'>): string[] => [...new Set([...(r.hits.length ? [FIGHT_LINE] : []), ...r.lines.map((line) => line.name)])];
 
 /** How much of a report one try at its text gives. */
 interface RenderPlan {
@@ -870,18 +883,21 @@ interface RenderPlan {
   leftOutIds: boolean;
   /** Moves of a fight. */
   hits: number;
+  /** Lines of the features, from the first. */
+  lines: number;
   problems: number;
   warnings: number;
 }
 
 /**
  * The plans to try in turn, each giving less than the one before, until the text fits. Detail of the
- * subjects goes first, then a long fight is told by its first moves. Then the PROBLEMS line gives fewer messages, so that the WARNINGS line, which
+ * subjects goes first, then the features' lines, whole and from the last one (the first `linesToKeep`
+ * after two more subjects), and a long fight is told by its first moves. Then the PROBLEMS line gives fewer messages, so that the WARNINGS line, which
  * comes last, is whole. Only a shot with the longest words and every kind of fault gets past that:
  * it stops naming whom it left out, then gives fewer warnings, then no subjects. A line that gives
  * fewer messages than its list says so, and no line is cut in two.
  */
-function* renderPlans(r: LayoutShotReport, everyone: boolean): Generator<RenderPlan> {
+function* renderPlans(r: LayoutShotReport, everyone: boolean, linesToKeep: number): Generator<RenderPlan> {
   const { problems, warnings } = layoutProblemsAndWarnings(r);
   let plan: RenderPlan = {
     picks: 5,
@@ -889,6 +905,7 @@ function* renderPlans(r: LayoutShotReport, everyone: boolean): Generator<RenderP
     subjects: Infinity,
     leftOutIds: true,
     hits: r.hits.length,
+    lines: r.lines.length,
     problems: Math.min(problems.length, LAYOUT_PROBLEMS_PER_REPORT),
     warnings: Math.min(warnings.length, LAYOUT_PROBLEMS_PER_REPORT),
   };
@@ -898,7 +915,9 @@ function* renderPlans(r: LayoutShotReport, everyone: boolean): Generator<RenderP
   yield less({ picks: 3 });
   if (!everyone) yield less({ subjects: 6 });
   yield less({ picks: 2, ...(everyone ? {} : { subjects: 4 }) });
+  while (plan.lines > linesToKeep) yield less({ lines: plan.lines - 1 });
   if (!everyone) yield less({ subjects: 2 });
+  while (plan.lines > 0) yield less({ lines: plan.lines - 1 });
   while (plan.hits > 8) yield less({ hits: Math.max(8, plan.hits - 4) });
   while (plan.problems > 1) yield less({ problems: plan.problems - 1 });
   yield less({ leftOutIds: false });
@@ -909,15 +928,28 @@ function* renderPlans(r: LayoutShotReport, everyone: boolean): Generator<RenderP
 /**
  * One shot's text, and whom it left out. With `only`, it is of those subjects and leaves none out
  * (the report must have been built with them: `includeUnlabelled` for one with no label).
+ * `only` may name features' lines too (`layoutReportLineNames`), which are then given whole, and none else.
  * `askWords` ends the line that names whom it left out: how this reader asks for them, if it can.
+ * `first`: the groups whose lines are the last to go, such as those an edit has just changed.
  */
-export function renderLayoutShot(r: LayoutShotReport, { only, askWords }: { only?: readonly string[]; askWords?: string } = {}): RenderedLayoutShot {
-  const report = only ? { ...r, subjects: r.subjects.filter((subject) => only.includes(subject.id)) } : r;
+export function renderLayoutShot(r: LayoutShotReport, { only, askWords, first = [] }: { only?: readonly string[]; askWords?: string; first?: readonly string[] } = {}): RenderedLayoutShot {
+  const report = {
+    ...r,
+    ...(only
+      ? {
+          subjects: r.subjects.filter((subject) => only.includes(subject.id)),
+          lines: r.lines.filter((line) => only.includes(line.name)).map((line) => ({ ...line, says: line.whole ?? line.says })),
+        }
+      : { lines: [...r.lines.filter((line) => first.includes(line.group)), ...r.lines.filter((line) => !first.includes(line.group))] }),
+  };
   const limit = only ? LAYOUT_REPORT_ASKED_LIMIT : LAYOUT_REPORT_RENDER_LIMIT;
+  const linesToKeep = report.lines.filter((line) => first.includes(line.group)).length;
   let text = '';
   let shown = 0;
-  for (const plan of renderPlans(report, only !== undefined)) {
+  let lines = 0;
+  for (const plan of renderPlans(report, only !== undefined, linesToKeep)) {
     shown = plan.subjects;
+    lines = plan.lines;
     text = renderShotWith(report, plan, askWords);
     if (text.length <= limit) break;
   }
@@ -925,6 +957,7 @@ export function renderLayoutShot(r: LayoutShotReport, { only, askWords }: { only
     // No layout the validator takes is known to need the cut: it is what makes the limit a limit.
     text: text.length <= limit ? text : `${text.slice(0, limit - 1)}…`,
     notShown: report.subjects.slice(shown).map((subject) => subject.id),
+    linesNotShown: report.lines.slice(lines).map((line) => line.name),
   };
 }
 
@@ -974,6 +1007,9 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   const left = r.subjects.slice(shown.length).map((s) => s.id);
   if (left.length) lines.push(`(+${left.length} more labelled subjects${plan.leftOutIds ? `: ${someIds(left)}` : ''}${askWords ? `. ${askWords}` : ''})`);
   if (r.hits.length) lines.push(hitsLine(r, plan.hits));
+  for (const line of r.lines.slice(0, plan.lines)) lines.push(`${line.name}: ${line.says}`);
+  const without = r.lines.slice(plan.lines).map((line) => line.name);
+  if (without.length) lines.push(`(left out: ${without.join(', ')}${askWords ? `. ${askWords}` : ''})`);
   const { problems, warnings } = layoutProblemsAndWarnings(r);
   lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : 'none'}`);
   if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings, plan.warnings, 'warnings')}`);

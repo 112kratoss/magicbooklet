@@ -30,6 +30,7 @@ const MODULES = [
   'layout-op-schemas.ts',
   'layout-ops.ts',
   'layout-projects.ts',
+  'layout-report-lines.ts',
   'layout-shot-report.ts',
 ];
 
