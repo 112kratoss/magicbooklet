@@ -1667,7 +1667,9 @@ export const VIDEO_MODELS = {
     // kling-4.5-preview/image-to-video, which takes the first frame's shape and no aspect_ratio.
     // Audio is always generated, so there is no sound toggle. Kie's `auto` shape and an omitted
     // duration are not offered: neither can be priced before the run. The rates are Kie's
-    // limited-time figures, pinned by the owner on 2026-12-16 until the offer ends.
+    // standing ones since its limited-time offer ended (11.8 / 44.2, re-read 2026-12-24; 8.8 /
+    // 35.4 while the offer ran). Kie's draft mode (`draft: true`, then
+    // kling-4.5-preview/draft-to-video) is not sent yet.
     'kling-4.5-preview': {
         id: 'kling-4.5-preview' as const,
         displayName: 'Kling 4.5 Preview',
@@ -1692,8 +1694,8 @@ export const VIDEO_MODELS = {
         modeOptions: [] as const,
         /** Credits per second of output, text and frames alike. */
         pricing: {
-            '480p': 8.8,
-            '1080p': 35.4,
+            '480p': 11.8,
+            '1080p': 44.2,
         },
     },
     // docs/model-api-references/pixverse-v7.md (read 2026-12-19): text on pixverse-v7/text-to-video,
