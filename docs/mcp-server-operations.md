@@ -924,10 +924,26 @@ order by created_at desc;
   `fight`) the report has a FIGHT line and the answer the same as `hits`: the second, who at whom,
   the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
   `hits_per_second`. A long fight's line gives its first moves and says how many are left; `hits`
-  has up to 120. `blow_misses` is the problem that says somebody's marks were changed after the
-  fight was set, so that a blow no longer reaches. A ready-made fight has two moves a second
-  unless `hitsPerSecond` says otherwise, and fewer past 30 s, where a track's 200 marks are the
-  limit.
+  has up to 120, and the line says so where there are more. `blow_misses` is the problem that says
+  somebody's marks were changed after the fight was set, so that a blow no longer reaches. A
+  ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
+  half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
+  Where people cannot keep the pace asked for, the edit's progress line says what it came to.
+- **A fight with beats that come too early is refused once, with all of them.** Each is an error of
+  its own (`beats.7.atS`) with the time it can come, and the times go together: sent again with
+  every one of them, the fight is taken, because the server tried it. A move has its own time to
+  recover (`recovers` and `gathers` in `layout-fight-moves.ts`); the operation's notes give the rule
+  in plain numbers, and `layout-fight.test.ts` holds the notes to the code. A fight with more in it
+  than a track holds is refused at `beats`, with how many of them fit. One batch sets at most four
+  fights (`fightsPerBatch`), so that no batch holds the server for long.
+- **After a release that adds a field to the layout document, an open studio tab must be reloaded,
+  and the release is rolled forward, not back.** The document's validator is strict: a page or a
+  server from before the field refuses every edit of a layout that has it ("is not a field of a
+  layout") and draws it wrongly. Nothing stored is lost. The fights told beat by beat (`hit`,
+  `keepFacing` and the joints `bodyPitch` and `bodyLift`) are such a release: a tab open since before
+  it must be reloaded once an agent sets a fight in its layout, before it is edited or a clip is
+  exported from it; and with the server rolled back, layouts with a new fight cannot be edited until
+  it is rolled forward again. The page does not ask for the reload itself.
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
   drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and
