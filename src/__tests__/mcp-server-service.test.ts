@@ -914,6 +914,46 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
     expect(startVideo).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { label: 'an empty handle', model: 'muse-video-2.0', inputs: [{ slot: 'imageReferences', handle: '' }, { slot: 'imageReferences', handle: '@mia' }] },
+    { label: 'a handle with spaces around it', model: 'muse-video-2.0', inputs: [{ slot: 'imageReferences', handle: ' @mia ' }] },
+    { label: 'a subject named without the @', model: 'kling-o3', inputs: [{ slot: 'subjectImages', handle: 'hero' }, { slot: 'subjectImages', handle: 'hero' }] },
+    { label: 'a start frame under a name nothing reads', model: 'seedance-2-5', inputs: [{ slot: 'startFrame', handle: 'Opening' }] },
+  ])('starts a run the start can read: $label', async ({ model, inputs }) => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const result = await tool('create_media').handle({
+      ...museRun(0),
+      model_id: model,
+      settings: model === 'kling-o3' ? { duration: 5, referenceMode: 'subjects' } : { duration: 5 },
+      prompt: 'She waits by the kerb.',
+      expected_cost_credits: 9_000,
+      inputs: inputs.map((input, index) => ({ ...input, kind: 'image' as const, url: `https://project.supabase.test/${index}.png` })),
+    }, context);
+    expect(text(result)).not.toContain('INVALID_REQUEST');
+    expect(startVideo).toHaveBeenCalledTimes(1);
+    const [[sent]] = startVideo.mock.calls as unknown as [[{
+      startImageUrl: string | null; elements: Array<{ handle: string }>; elementImageUrls: string[]; klingSubjects: Array<{ handle: string; images: unknown[] }>;
+    }]];
+    if (model === 'kling-o3') expect(sent.klingSubjects).toMatchObject([{ handle: 'hero', images: [{}, {}] }]);
+    else if (model === 'seedance-2-5') expect(sent.startImageUrl).toBe('https://project.supabase.test/0.png');
+    else {
+      expect(sent.elementImageUrls).toHaveLength(inputs.length);
+      expect(sent.elements.map((element) => element.handle)).toContain('@mia');
+    }
+  });
+
+  it('refuses the other two inputs a start would price and leave out', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const url = 'https://project.supabase.test/hero.png';
+    const refused = async (input: { slot: string; kind: 'image' | 'character'; url: string; handle?: string }) =>
+      structured(await tool('create_media').handle({ ...museRun(0), inputs: [input] }, context)).error;
+    expect(await refused({ slot: 'subjectImages', kind: 'image', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.handle': expect.any(String) } });
+    expect(await refused({ slot: 'characters', kind: 'character', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.asset_id': expect.any(String) } });
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
   it('gives slot keys, not mode keys, as its examples of a slot', () => {
     const slotKeys = new Set(codeCatalog.models.flatMap((model) => (model.inputModes ?? []).flatMap((mode) => mode.slots.map((slot) => slot.key))));
     const inputs = tool('create_media').inputSchema.shape.inputs as unknown as { unwrap(): { element: { shape: Record<string, z.ZodType> } } };

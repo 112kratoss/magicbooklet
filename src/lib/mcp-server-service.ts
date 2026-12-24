@@ -896,14 +896,22 @@ const CREATE_MEDIA_INPUT = z.object({
 
 /**
  * The inputs a start would price and leave out, or send without the name the prompt calls them by,
- * told to the agent before anything is held.
+ * told to the agent before anything is held. A handle is read as the start reads it, trimmed and an
+ * empty one as none, and only a reference picture is held to its form: the start puts a subject's
+ * right itself, and reads none on a frame.
  */
 function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Record<string, string> {
   return Object.fromEntries(inputs.flatMap((input, index): Array<[string, string]> => [
     ...(!input.url && ['image', 'video', 'audio'].includes(input.kind)
-      ? [[`inputs.${index}.url`, `A ${input.kind} is sent by its url, which this one has not.`] as [string, string]]
+      ? [[`inputs.${index}.url`, 'A picture, clip or track is sent by its url, and this input has none.'] as [string, string]]
       : []),
-    ...(input.handle !== undefined && !isValidElementHandle(input.handle)
+    ...(!input.asset_id && ['characters', 'preparedVoices'].includes(input.slot)
+      ? [[`inputs.${index}.asset_id`, 'A prepared voice or character is sent by its asset_id, and this input has none.'] as [string, string]]
+      : []),
+    ...(input.slot === 'subjectImages' && !input.handle?.trim()
+      ? [[`inputs.${index}.handle`, 'A subject\'s pictures are sent under its handle, the same on each, and this input has none.'] as [string, string]]
+      : []),
+    ...(input.slot === 'imageReferences' && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
       ? [[`inputs.${index}.handle`, 'A handle is @ and lowercase letters, digits or underscores, such as @red_coat.'] as [string, string]]
       : []),
   ]));
@@ -917,7 +925,7 @@ const createMediaTool = defineTool({
     'Requires expected_cost_credits, the cost quote_generation gave for this exact run, and charges at most that: when the price has changed the answer is COST_CHANGED with the fresh price and nothing is charged, so quote again and ask the person before confirming the new price.',
     'Returns a generation_id at once; the run continues in the background, so call get_generation with wait_seconds to wait for it.',
     'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. When the first call with a key is refused or answered COST_CHANGED it started nothing, so the changed call gets a new key. If no answer came, or the answer says a run may have started or is starting, there may be a run: repeat the call unchanged, every url in it as it was. If the repeat says the run is starting, wait half a minute and send it again, unchanged. If it is refused for another reason, wait two minutes, then look with list_creations for a run created since your first call, on its model and at its cost or less, and start another only if there is none, or it failed.',
-    'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or an asset_id; any other web URL is refused.',
+    'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or, for a prepared voice or character, its asset_id; any other web URL is refused.',
     'A staged file feeds a run here (inputs[]) or becomes a post as it is (publish_post.uploads[]); the run\'s own output is published with publish_post and its generation_id.',
     'A failed run refunds its credits by itself. INSUFFICIENT_CREDITS states the balance and the shortfall.',
     `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} credits per UTC day for a creator, all connected apps together: past that the answer is RATE_LIMITED with reset_at, and nothing is charged.`,
