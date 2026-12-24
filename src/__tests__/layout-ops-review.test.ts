@@ -94,6 +94,19 @@ describe('what a batch may cost (finding 1)', () => {
   // 0.2 s, where they took from 2.3 s to about two minutes before.
   const CEILING_MS = 2000;
 
+  /** The same with people of every kind and size: a fight works out what reaches between each two that differ. */
+  function mixedSceneAtTheCaps(): LayoutDoc {
+    const doc = sceneAtTheCaps();
+    const kinds = ['person.man', 'person.woman', 'person.child', 'person.elderly'];
+    doc.scenes[0]!.entities.forEach((entity, i) => {
+      if (!entity.id.startsWith('e')) return;
+      entity.assetId = kinds[i % kinds.length]!;
+      entity.transform.scale = 1 + (i % 8) * 0.07;
+    });
+    expect(validateLayoutDoc(doc)).toEqual([]);
+    return doc;
+  }
+
   it('aims 40 keys at 40 moving subjects with one reading of the scene, not 40', () => {
     const doc = sceneAtTheCaps();
     const { result, ms } = timed(() => run([aimAtEveryone], doc));
@@ -158,8 +171,25 @@ describe('what a batch may cost (finding 1)', () => {
         beats: Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_, i) => ({ atS: 0.5 + i * 0.1, by: `e${i % 8}`, on: `e${(i + 3) % 8}`, move: 'jab' })),
       })),
     ],
-  ])('holds the worst batch the caps allow to a fraction of a second: %s', (_what, ops) => {
-    const doc = sceneAtTheCaps();
+    [
+      'as many fights as a batch may set, between people who are all different, and a camera move with every operation left',
+      () => [
+        ...Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, (_, i) => ({ ...aFight(i + 1), entityIds: Array.from({ length: LAYOUT_LIMITS.performers.fight }, (_, k) => `e${i * 8 + k}`), style: 'martial-arts' })),
+        ...Array.from({ length: LAYOUT_LIMITS.opsPerBatch - LAYOUT_LIMITS.fightsPerBatch }, (_, i) => ({ op: 'apply_camera_move', shotId: 'sh1', presetId: 'slow-push-in', subjectId: `e${i % 40}` })),
+      ],
+      mixedSceneAtTheCaps,
+    ],
+    [
+      'fights told beat by beat, each beat out of reach or too early, between people who are all different',
+      () => Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, () => ({
+        op: 'perform_fight',
+        shotId: 'sh1',
+        beats: Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_, i) => ({ atS: 0.5 + i * 0.1, by: `e${i % 8}`, on: `e${(i + 1 + (i >> 3)) % 8 === i % 8 ? (i + 2) % 8 : (i + 1 + (i >> 3)) % 8}`, move: ['high_kick', 'elbow', 'side_kick', 'roundhouse_kick'][(i >> 2) % 4] })),
+      })),
+      mixedSceneAtTheCaps,
+    ],
+  ])('holds the worst batch the caps allow to a fraction of a second: %s', (_what, ops, scene = sceneAtTheCaps) => {
+    const doc = scene();
     const { result, ms } = timed(() => run(ops(), doc));
     expect(ms, `${Math.round(ms)} ms`).toBeLessThan(CEILING_MS);
     if (!result.ok && result.errors[0]!.op !== 'perform_fight') {

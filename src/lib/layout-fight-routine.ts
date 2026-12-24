@@ -11,7 +11,7 @@ import { mulberry32 } from '@/vendor/blockout/engine/random';
 
 import { easedProgress } from '@/vendor/blockout/engine/easing';
 
-import { freshClock, planFight, readyAfter, spend, tooUnequal, type FightBeat, type FightClock, type FightMark, type FightPlan, type FighterInput } from './layout-fight';
+import { blowReaches, fightLevels, freshClock, planFight, readyAfter, spend, tooUnequal, type FightBeat, type FightClock, type FightMark, type FightPlan, type FighterInput } from './layout-fight';
 import { FALL_SECONDS, FIGHT_MOVES, MEETS_S, canDuck, comesOut, fightMove, recovers, takes, type FightMoveId, type FightOutcome, type FightRegion } from './layout-fight-moves';
 
 export const FIGHT_PACE = { least: 0.5, usual: 2, most: 2.5 } as const;
@@ -142,13 +142,14 @@ function slotsOf(rng: Rng, people: number, count: number, finish: boolean): Slot
 function reachOf(fighters: readonly FighterInput[]) {
   // By what they are, not who: a crowd is mostly the same few bodies.
   const known = new Map<string, boolean>();
-  const bodies = fighters.map((one) => `${one.assetId} ${one.scale} ${one.position.y}`);
+  const levels = fightLevels(fighters.map((one) => one.position.y));
+  const bodies = fighters.map((one, nth) => `${one.assetId} ${one.scale} ${levels[nth]}`);
   return (by: number, on: number, move: FightMoveId, at: FightRegion): boolean => {
     const key = `${bodies[by]} ${bodies[on]} ${move} ${at}`;
     let reaches = known.get(key);
     if (reaches === undefined) {
-      const near = [by, on].map((who, nth): FighterInput => ({ ...fighters[who]!, id: `${nth}`, position: { x: nth * 1.2 * Math.max(fighters[by]!.scale, fighters[on]!.scale), y: fighters[who]!.position.y, z: 0 }, spot: undefined }));
-      reaches = (['lands', 'blocked'] as const).every((outcome) => planFight({ fighters: near, beats: [{ atS: 1, by: '0', on: '1', move, at, outcome }], durationS: 2 }).ok);
+      const [a, b] = [by, on].map((who) => ({ ...fighters[who]!, position: { ...fighters[who]!.position, y: levels[who]! } })) as [FighterInput, FighterInput];
+      reaches = (['lands', 'blocked'] as const).every((outcome) => blowReaches(a, b, { move, at }, outcome));
       known.set(key, reaches);
     }
     return reaches;

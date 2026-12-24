@@ -64,7 +64,8 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
-import { directFight, fightPace, type FightMark } from './layout-fight';
+import { directFight, fightLevels, fightPace, getsUp, liesAt, type FightMark } from './layout-fight';
+import { FALL_SECONDS, RISE_SECONDS } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
@@ -424,10 +425,24 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
  * blocking run longer than it did must end inside every shot of the scene, not only the one the
  * operation named: otherwise a shorter shot is left filming a walk it cannot finish.
  */
+/** With the marks that get somebody up, where they lie on the ground and are then told to be somewhere on their feet. */
+function onTheirFeet(entity: Entity, marks: ActorMark[]): ActorMark[] {
+  if (!marks.some(liesAt)) return marks;
+  const who = { id: entity.id, assetId: entity.assetId, scale: entity.transform.scale };
+  const inTime = [...marks].sort((a, b) => a.time - b.time);
+  return inTime.flatMap((mark, index) => {
+    const next = inTime[index + 1];
+    // A fall and a getting up are written pose by pose: only a mark that is neither is for someone standing.
+    const risen = next?.joints && next.time - mark.time <= RISE_SECONDS;
+    if (!next || !liesAt(mark) || liesAt(next) || risen) return [mark];
+    return [mark, ...getsUp(who, mark, next).map(unnamed)];
+  });
+}
+
 function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: ActorMark[]): void {
   const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
   if (marks.length === 0 && !track) return;
-  const started = withStartMark(entity, marks);
+  const started = onTheirFeet(entity, withStartMark(entity, marks));
   const end = started.reduce((latest, mark) => Math.max(latest, mark.time), 0);
   if (end > takeEnd(take) + SAME_TIME) {
     const short = scene.shots.find((shot) => shot.duration + 1e-9 < end);
@@ -594,7 +609,9 @@ function choreographFight(
     const out = (two ? FIGHT_HALF_M : i === 0 ? 0 : FIGHT_RING_M) * largest;
     return { x: middle.x + way.x * out, z: middle.z + way.z * out };
   });
-  const away = at.map((p, i) => Math.hypot(p.x - spots[i]!.x, p.z - spots[i]!.z));
+  // Down from wherever they stand, too: a fight is on one level.
+  const levels = fightLevels(at.map((p) => p.y));
+  const away = at.map((p, i) => Math.hypot(p.x - spots[i]!.x, p.z - spots[i]!.z, p.y - levels[i]!));
   const farthest = Math.max(...away);
   // Three quarters of a run, and a moment to stop in.
   const startS = farthest <= largest ? 0 : Math.max(...away.map((far, i) => far / (layoutRunSpeed(people[i]!.assetId) * fightPace(people[i]!.transform.scale) * 0.7))) + 0.3;
@@ -1250,8 +1267,17 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (people.size > LIMITS.performers.fight) {
         throw new ApplyError(`a fight takes at most ${LIMITS.performers.fight} people`, 'beats');
       }
+      // It ends before the shortest shot that films it does, or that shot is too short for it.
+      const short = scene.shots.reduce((least, one) => (one.duration < least.duration ? one : least));
+      const over = Math.max(...op.beats.map((beat) => beat.atS + (beat.outcome === 'knocks_down' ? FALL_SECONDS : 0)));
+      if (over > short.duration && over <= shot.duration) {
+        throw new ApplyError(
+          `shot "${short.id}" films the same scene and ends at ${short.duration} s, before this fight does: lengthen it to ${Math.ceil(over * 100 - 1e-6) / 100} s with update_shot first`,
+          'shotId',
+        );
+      }
       const plan = directFight(
-        { fighters: [...people.values()].map(fighterOf), beats: op.beats, durationS: shot.duration, filmedS: Math.min(...scene.shots.map((one) => one.duration)) },
+        { fighters: [...people.values()].map(fighterOf), beats: op.beats, durationS: shot.duration, filmedS: short.duration },
         LIMITS.marksPerTrack,
       );
       if (!plan.ok) throw new ApplyError(plan.faults[0]!.message, plan.faults[0]!.path, plan.faults.slice(1));
@@ -1302,7 +1328,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           const latest = Math.max(takeEnd(take), ...shot.camera.marks.map((mark) => mark.time));
           if (op.durationS + 1e-9 < latest) {
             throw new ApplyError(
-              `marks run to ${latest} s; move or shift them before making the shot ${op.durationS} s long`,
+              `marks run to ${latest} s; move or shift them before making the shot ${op.durationS} s long, or clear them with set_marks and no marks where they are to be set again`,
               'durationS',
             );
           }

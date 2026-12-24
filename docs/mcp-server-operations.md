@@ -929,18 +929,29 @@ order by created_at desc;
   ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
   half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
   Where people cannot keep the pace asked for, the edit's progress line says what it came to.
+- **A fight leaves room for what comes next.** A fighter's footwork ends a second after their last
+  beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
+  ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
+  standing (`getsUp` in `layout-fight.ts`, put in by `setTrack`); where there is no time for that the
+  report says `slides_lying`. A fight is on one level: whoever stands more than a step above the
+  lowest of them comes down to it first.
 - **Two pairs in one `perform_fight` are two fights.** Whoever is joined by a beat is one group, and
   each group keeps to the place it began in. Distances and speeds go with the fighters' scale, so
   people of any one size can fight; two whose heights differ more than three times are refused once
   (`beats.0.on`). A batch sets at most four fights (`fights_per_edit` in the overview's limits).
-- **A fight with beats that come too early is refused once, with all of them.** Each is an error of
-  its own (`beats.7.atS`) with the time it can come, and the times go together: sent again with
-  every one of them, the fight is taken, because the server tried it (where there was more to
-  change than its 60 tries, the first error says that another beat may be refused again). A move has its own time to
-  recover (`recovers` and `gathers` in `layout-fight-moves.ts`); the operation's notes give the rule
-  in plain numbers, and `layout-fight.test.ts` holds the notes to the code. A fight with more in it
-  than a track holds is refused at `beats`, with how many of them fit. One batch sets at most four
-  fights (`fightsPerBatch`), so that no batch holds the server for long.
+- **A blow that does not reach is refused with one that does** (a child has 9 of the 22 against a
+  man), tried between those two before it is named, and no slower than the one it stands in for. A
+  person `mannequinRig` has no lengths for is refused by it rather than fought with the wrong reach.
+- **A fight with beats that cannot be played is refused once, with all of them**: out of reach, a
+  wrong word and too early in one answer, the times worked out with the others put right. Each is
+  an error of its own (`beats.7.atS`) with the time it can come, and the times go together: sent
+  again with every one of them, the fight is taken, because the server tried it (where there was
+  more to change than its 60 tries, the first error says that another beat may be refused again).
+  A move has its own time to recover (`recovers` and `gathers` in `layout-fight-moves.ts`); the
+  operation's notes give the rule in plain numbers, and `layout-fight.test.ts` holds the notes to
+  the code. A fight with more in it than a track holds is refused at `beats`, with how many of
+  them fit. One batch sets at most four fights (`fightsPerBatch`), so that no batch holds the
+  server for long.
 - **After a release that adds a field to the layout document, an open studio tab must be reloaded,
   and the release is rolled forward, not back.** The document's validator is strict: a page or a
   server from before the field refuses every edit of a layout that has it ("is not a field of a
