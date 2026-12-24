@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { drawnPerson, type DrawnBody } from './fixtures/layout-drawn-body';
+import { LAYOUT_JOINT_KEYS } from '@/lib/layout-doc-limits';
 import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 
@@ -63,19 +64,28 @@ describe("the signs a pose's joints are drawn with", () => {
   const pose = drawnPerson('person.man');
   const moves: [string, string, (body: DrawnBody) => number][] = [
     ['shoulderRX', 'the arm goes ahead', (body) => body.hand.R.ahead],
+    ['shoulderLX', 'the arm goes ahead', (body) => body.hand.L.ahead],
     ['shoulderRZ', 'the arm goes across the body', (body) => -body.hand.R.right],
     ['shoulderLZ', 'the arm goes across the body', (body) => body.hand.L.right],
     ['elbowR', 'the forearm goes back', (body) => -body.hand.R.ahead],
+    ['elbowL', 'the forearm goes back', (body) => -body.hand.L.ahead],
     ['hipLX', 'the leg goes ahead', (body) => body.foot.L.ahead],
+    ['hipRX', 'the leg goes ahead', (body) => body.foot.R.ahead],
     ['hipRZ', 'the leg goes across the body', (body) => -body.foot.R.right],
     ['hipLZ', 'the leg goes across the body', (body) => body.foot.L.right],
     ['kneeL', 'the shin folds back', (body) => -body.foot.L.ahead],
+    ['kneeR', 'the shin folds back', (body) => -body.foot.R.ahead],
     ['torsoX', 'the back leans back', (body) => -body.head.ahead],
     ['torsoY', 'the chest turns to its left, the right shoulder ahead', (body) => body.shoulder.R.ahead],
     ['torsoZ', 'the body leans to its right', (body) => body.head.right],
     ['headX', 'the chin lifts', (body) => -body.head.ahead],
+    ['headY', 'the face turns to its left', (body) => -body.nose.right],
     ['headZ', 'the head tilts to its right', (body) => body.head.right],
   ];
+  it('looks at every joint a pose can carry', () => {
+    expect(moves.map(([joint]) => joint).sort()).toEqual([...LAYOUT_JOINT_KEYS].sort());
+  });
+
   it.each(moves)('%s above 0: %s', (joint, _says, measure) => {
     const rest = measure(pose({}));
     expect(measure(pose({ overrides: { [joint]: 0.4 } }))).toBeGreaterThan(rest + 0.02);

@@ -175,7 +175,7 @@ interface PersonJoints {
   elbowR: THREE.Group
   legLen: number
   scale: number
-  baseLean: number // constant forward lean (elderly)
+  baseLean: number // constant lean (elderly); above 0 is drawn leaning back
 }
 
 function buildPerson(assetId: string, params?: Record<string, number | string>): BuiltAsset {
@@ -416,8 +416,8 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.elbowR.rotation.x -= ov.elbowR ?? 0
     j.hipL.rotation.x += ov.hipLX ?? 0
     j.hipR.rotation.x += ov.hipRX ?? 0
-    // Leg abduction (out to the side); mirrored on the right like the arms so
-    // positive reads as "outward" on both legs.
+    // A leg to the side; mirrored on the right like the arms, so positive takes
+    // either leg across the body and negative out to its own side.
     j.hipL.rotation.z += ov.hipLZ ?? 0
     j.hipR.rotation.z -= ov.hipRZ ?? 0
     j.kneeL.rotation.x -= ov.kneeL ?? 0
