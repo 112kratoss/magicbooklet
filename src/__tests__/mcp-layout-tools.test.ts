@@ -790,7 +790,53 @@ describe('a clip of a layout, asked for and waited for', () => {
   });
   const STUDIO = `${SITE}/create-layout?id=${LAYOUT}`;
 
-  it('is asked for as the agent that asks, and says the studio must be open', async () => {
+  /** A request that is stored, and who then draws it. */
+  const asking = (drawer: Awaited<ReturnType<McpToolContext['services']['chooseLayoutClipDrawer']>>, answer: Record<string, unknown> = {}) => {
+    const h = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row(), ...answer } }) } });
+    const choose = vi.fn<McpToolContext['services']['chooseLayoutClipDrawer']>(async () => drawer);
+    const wake = vi.fn(() => true);
+    Object.assign(h.context.services, { chooseLayoutClipDrawer: choose, wakeLayoutClipDrawing: wake });
+    return { ...h, choose, wake };
+  };
+
+  it('is drawn by this server, which says so, and is woken for that one request', async () => {
+    const { call, choose, wake, context } = asking({ by: 'server', expectedSeconds: 21 });
+    const runAfterResponse = vi.fn();
+    context.runAfterResponse = runAfterResponse;
+    const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
+    expect(data).toMatchObject({ export_request_id: REQUEST, status: 'pending', drawn_by: 'server', studio_url: STUDIO });
+    expect(text).toMatch(/This server is drawing it, in about 21 s .*nothing needs to be open/u);
+    expect(text).not.toContain('ask the person to open');
+    expect(choose.mock.calls[0]![0]).toMatchObject({ shotId: 'sh1', doc: { scenes: expect.any(Array) } });
+    expect(wake).toHaveBeenCalledExactlyOnceWith({ requestId: REQUEST, runAfterResponse });
+  });
+
+  it('is an open studio’s where the server does not draw it, and says why', async () => {
+    for (const [why, words] of [['off', /^(?!.*This (shot|server has)).*ask the person to open/su], ['too_long', /This shot would take longer.*ask the person to open/su], ['day_used', /all the clips it draws in a UTC day.*ask the person to open/su]] as const) {
+      const { call, wake } = asking({ by: 'studio', why });
+      const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
+      expect(data.drawn_by, why).toBe('studio');
+      expect(text, why).toMatch(words);
+      expect(wake).not.toHaveBeenCalled();
+    }
+    // Nothing to queue the drawing on: nobody is told it has begun.
+    const unqueued = asking({ by: 'server', expectedSeconds: 3 });
+    unqueued.wake.mockReturnValue(false);
+    expect((await unqueued.call('request_layout_export', { layout_id: LAYOUT })).data.drawn_by).toBe('studio');
+  });
+
+  it('is drawn once however often its request is repeated', async () => {
+    const { call, choose, wake } = asking({ by: 'server', expectedSeconds: 3 }, { replayed: true });
+    const { data, text } = await call('request_layout_export', { layout_id: LAYOUT, idempotency_key: KEY });
+    expect(data).toMatchObject({ idempotent_replay: true });
+    expect(data).not.toHaveProperty('drawn_by');
+    expect(text).toContain('Its first answer said who draws it.');
+    expect(choose).not.toHaveBeenCalled();
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it('is asked for as the agent that asks, and says the studio must be open where no drawing can be woken', async () => {
+    // As in local development: no site address and no cron secret.
     const { call, service, records } = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) } });
     const { data, text } = await call('request_layout_export', { layout_id: LAYOUT, shot_id: 'sh1', idempotency_key: KEY });
     expect(data).toMatchObject({ export_request_id: REQUEST, layout_id: LAYOUT, doc_version: 4, shot_id: 'sh1', status: 'pending', settled: false, idempotent_replay: false, studio_url: STUDIO });
@@ -864,7 +910,7 @@ describe('a clip of a layout, asked for and waited for', () => {
     await once.wait();
     expect(once.sleep).not.toHaveBeenCalled();
     expect(LAYOUT_EXPORT_WAIT_MAX_SECONDS).toBe(MCP_GENERATION_WAIT_MAX_SECONDS);
-    expect((await waiting([{ status: 'claimed' }]).wait()).text).toMatch(/studio is making the clip/u);
+    expect((await waiting([{ status: 'claimed' }]).wait()).text).toMatch(/The clip is being made/u);
   });
 
   it('comes as an input create_media takes, with what the prompt opens with', async () => {

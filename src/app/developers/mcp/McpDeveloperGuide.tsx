@@ -69,8 +69,7 @@ const CAPABILITIES: Highlight[] = [
     wide: true,
     icon: Clapperboard,
     title: 'Stage a shot in 3D',
-    // The clip is drawn by the person's own open studio, so the page says where that is.
-    body: 'Before you make a video, it can block the shot in Layout Studio with grey stand-ins, a camera and a timeline, and give you a link to watch it move. With the studio open on your computer, it can have the shot’s clip made and use it as the reference for a video. Staging spends no credits, and a video from it is quoted first like any run.',
+    body: 'Before you make a video, it can block the shot in Layout Studio with grey stand-ins, a camera and a timeline, and give you a link to watch it move. It can then have the shot’s clip made and use it as the reference for a video. Staging spends no credits, and a video from it is quoted first like any run.',
   },
   {
     icon: Send,

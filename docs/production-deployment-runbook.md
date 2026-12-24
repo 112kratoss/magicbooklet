@@ -95,6 +95,11 @@ Optional alert delivery can be enabled with `BACKEND_ALERT_DELIVERY_URL`, plus o
 (`/api/mcp` and its posting-only form, `/api/mcp/posts`): `1` answers every call 503 with `Retry-After` before any token is
 read. Leave it unset; see `docs/mcp-server-operations.md`.
 
+`LAYOUT_SERVER_CLIPS_DISABLED` is the optional switch for the layout clips this server draws for an
+agent (`/api/cron/layout-export-draw`): `1` leaves every clip an agent asks for to the creator's own
+open Layout Studio, and the agent is told to have it opened. Leave it unset; see "The kill switch"
+in `docs/mcp-server-operations.md`.
+
 `PROMPT_ENHANCER_FALLBACK_DISABLED` is the optional kill switch for the prompt enhancer's second
 writer. Enhance asks GPT 6.1 Terra, on Kie's Responses endpoint (the first writer since 2026-12-17,
 when Kie's Gemini endpoint had failed for hours on four days in two weeks); when an ask fails on

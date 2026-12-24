@@ -7,6 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { findAgentOAuthClient } from '@/lib/agent-oauth-store';
 import { startOfUtcDay } from '@/lib/agent-tool-calls';
 import { logBackendError } from '@/lib/backend-logger';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { readLayoutExport } from '@/lib/layout-export-service';
 import { isLayoutRowId, readLayoutProject, type LayoutServiceResult } from '@/lib/layout-project-service';
 import {
@@ -21,12 +22,13 @@ import {
 import { createTemporaryMediaReadUrl } from '@/lib/temporary-media-read-url';
 
 /**
- * A layout clip an agent asks for (`layout_export_requests`). The server draws nothing: a request
- * waits ten minutes for an open Layout Studio that holds the layout as it was asked for, which
- * claims it, draws the shot as it draws a creator's own export, stores the clip the same way
- * (`layout-export-service.ts`) and finishes the request with the clip's record. One request a
- * layout at a time, a number a day for an account's agents together: counted by the function in
- * this table, and by the audit of agents too, since a deleted layout takes its requests with it.
+ * A layout clip an agent asks for (`layout_export_requests`). A request waits ten minutes for
+ * whoever draws it: this server, woken for it (`layout-export-draw-service.ts`), or an open Layout
+ * Studio that holds the layout as it was asked for. Either claims it, draws the shot as a creator's
+ * own export is drawn, stores the clip the same way (`layout-export-service.ts`) and finishes the
+ * request with the clip's record. One request a layout at a time, a number a day for an account's
+ * agents together: counted by the function in this table, and by the audit of agents too, since a
+ * deleted layout takes its requests with it.
  *
  * The studio hears of a request in its question where the layout is (`openLayoutExportRequest`,
  * a plain read), and the agent waits on `readLayoutExportRequest`. What has lapsed is settled in
@@ -81,8 +83,8 @@ const NOT_FOUND = {
 /* ------------------------------------------- the agent's side ------------------------------------------- */
 
 export type LayoutExportRequestResult =
-  /** `replayed`: the key had made it, or the same clip was already asked for and is still open. */
-  | { ok: true; request: LayoutExportRequestRecord; replayed: boolean }
+  /** `replayed`: the key had made it, or the same clip was already asked for and is still open. `doc`: the layout it was asked of. */
+  | { ok: true; request: LayoutExportRequestRecord; replayed: boolean; doc: LayoutDoc }
   | { ok: false; kind: 'noShot'; docVersion: number; shots: string[] }
   /** Another clip of this layout is still open: one at a time. */
   | { ok: false; kind: 'busy'; request: LayoutExportRequestRecord }
@@ -207,7 +209,7 @@ export async function requestLayoutExport({
       return { ok: false, kind: 'service', failure: failed('ask for the clip') };
     }
     if (answer.status === 'requested' && answer.request) {
-      return { ok: true, request: toRecord(answer.request), replayed: answer.replayed === true };
+      return { ok: true, request: toRecord(answer.request), replayed: answer.replayed === true, doc };
     }
     if (answer.status === 'busy' && answer.request) return { ok: false, kind: 'busy', request: toRecord(answer.request) };
     if (answer.status === 'key_reused') return { ok: false, kind: 'keyReused' };

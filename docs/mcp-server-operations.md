@@ -843,7 +843,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). `for_model` (a video model's id) adds `handoff`: the prompt for making the shot on that model, its settings and input slots, what does not fit, what words leave loose and what the layout does not say ("The handoff to a model", below). |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. `pictures: true` adds the start and end of each shot it changed. |
-| `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
+| `request_layout_export` | Asks for the clip of one shot of the layout as it is now. This server draws it (`drawn_by: "server"`), or, where the answer says so, a studio the person has open does (`"studio"`). One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
 
 - **They are the studio's own services.** The validator, the work a batch may cost, the byte
@@ -939,9 +939,30 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   picture can be asked for (`picture.retry_after_seconds`, `picture.reset_at`). To change it, change
   that constant and deploy: nothing in the database holds it, and a changed window starts a count
   afresh.
-- **A clip is drawn by the creator's own open studio** (`layout_export_requests`,
-  `layout-export-request-service.ts`; in the studio, `layout-studio-agent-export.ts`). A request is of
-  one shot of the version the layout is at. The studio hears of it in the question where the layout is,
+- **A clip is drawn by this server** (`layout-server-clip.ts`), so nothing has to be open. The request
+  is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
+  version the layout is at. Then who draws it is chosen, once, and the answer says which:
+  - Five of the clip's frames are drawn, and the whole is worked out from the middle one's time. Over
+    200 seconds, it is a studio's.
+  - The site's day is counted: 60 clips a UTC day for everybody together
+    (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
+    cannot be made, it is a studio's. The worst day is 60 drawings stopped at 240 seconds, four hours
+    of one processor: about 0.70 US dollars at Mumbai's rates of 2026-12-24.
+  - Otherwise the drawing is woken behind the answer, as a publish wakes the media repair
+    (`cron-route-wake.ts`): `/api/cron/layout-export-draw?request=<id>`, behind the cron's bearer, in a
+    function of its own with 300 seconds. Nothing schedules it.
+
+  The route draws the one request it is given (`layout-export-draw-service.ts`). It claims it with a
+  token of its own, as a studio does, so a clip is drawn once whoever comes first; says the claim again
+  every 45 seconds; draws every frame at the clip's full size (`layout-clip-render.ts`) into ffmpeg
+  (`layout-clip-make.ts`); stores the clip and its stills in the creator's own staging folder; and
+  finishes the request with the export's id. It stops at 240 seconds and keeps nothing of a clip that is
+  not whole: its claim then lapses after two minutes, and an open studio can take the request while it
+  is open. One log line says what came of it, `layout_clip_drawing`, with `outcome` (`drawn`, `taken`,
+  `out_of_time`, `lost`, `failed` and the like), `frames`, `bytes` and `elapsedMs`; the wake's own is
+  `layout_clip_drawing_wake`. `layout-studio-clip.spec.ts` holds its frames to the studio's.
+- **Or by the creator's own open studio**, for a clip this server does not draw
+  (`layout-studio-agent-export.ts`). The studio hears of it in the question where the layout is,
   claims it when it holds that version with nothing unsaved and its creator is not in the middle of
   something, draws and stores it as it does a creator's export, and finishes it with the export's id.
   The claim holds nothing. What the creator began while it was on its way is waited for, up to ten
@@ -954,7 +975,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   back. How a request ends (`error_code`): `stopped` by the person; `unsupported`, no encoder in that
   browser; `export_failed` or `store_failed`; `layout_changed` before it was drawn; `editor_busy`, the
   creator never let go of what they were doing in the studio that took it; `no_editor`,
-  nobody took it in ten minutes; `editor_gone`, a studio took it and went away. Each is answered with the
+  nobody took it in ten minutes; `editor_gone`, whoever took it went away. Each is answered with the
   next step, and with `studio_url` where the studio must be open. What has lapsed is settled by the next
   function that looks, so a request nobody asks about again keeps its last status:
 
@@ -1243,6 +1264,11 @@ Nothing else changes: the web and the app keep working, tokens stay valid, and t
 page keeps approving. Remove the variable and redeploy to switch the server back on. Use it
 when an agent is spending at a rate the rate limits do not stop, or when the OAuth server
 misbehaves; revoke the client (below) when the problem is one client.
+
+`LAYOUT_SERVER_CLIPS_DISABLED=1`, set the same way, switches off only the drawing of layout clips on
+this server ("Layouts", above): `request_layout_export` goes on answering, and every clip waits for the
+creator's own open studio, as before the server drew any. A drawing under way is finished. Use it when
+`layout_clip_drawing` lines show failures or times that grow, or to stop their cost.
 
 ## Reading the logs
 
