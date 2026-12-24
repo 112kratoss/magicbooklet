@@ -56,13 +56,12 @@ async function serverClip(doc: LayoutDoc, shotId: string, file: string) {
 /** The studio's own, made as it makes one for an agent; null where this browser has no encoder. */
 async function studioClip(page: Page, doc: LayoutDoc, sceneId: string, shotId: string): Promise<Buffer | null> {
   const made = await askStudio(page, async (studio, given) => {
-    const kept: File[] = [];
-    studio.deliver.useUploader(async (file) => `uploads/e2e-user/${kept.push(file)}-${file.name}`);
     studio.setState({ doc: given.doc, sceneId: given.sceneId, shotId: given.shotId, playing: false, selection: null });
     await studio.deliver.start(given.plan);
-    const { phase } = studio.state().deliver;
-    const clip = kept.find((file) => file.type === 'video/mp4');
-    if (!clip) return { phase, base64: null };
+    const { phase, clip: made } = studio.state().deliver;
+    if (phase !== 'ready' || !made) return { phase, base64: null };
+    // The very file its Download gives.
+    const clip = await (await fetch(made.url)).blob();
     const url = await new Promise<string>((resolve) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
