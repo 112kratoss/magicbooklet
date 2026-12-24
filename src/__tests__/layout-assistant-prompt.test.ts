@@ -9,11 +9,14 @@ import {
   buildLayoutAssistantSystemPrompt,
   buildLayoutAssistantUserPrompt,
   layoutAssistantPromptBytes,
+  layoutOpGroupText,
+  layoutOpIndexLines,
   readLayoutAssistantAnswer,
   viewLayoutForAssistant,
 } from '@/lib/layout-assistant-prompt';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { LAYOUT_OP_GROUPS, layoutOpGroupOf } from '@/lib/layout-op-groups';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
@@ -28,11 +31,21 @@ const after = (doc: LayoutDoc, ...ops: unknown[]): LayoutDoc => {
 describe('what the layout assistant\'s model is told, once', () => {
   const system = buildLayoutAssistantSystemPrompt();
 
-  it('names every operation with its fields, as the server\'s parser has them', () => {
+  it('names every operation, with its fields here or in the notes of its group, as the server\'s parser has them', () => {
     const lines = system.split('\n');
     for (const name of LAYOUT_OP_NAMES) {
-      expect(lines.some((line) => line.startsWith(`${name}(`)), name).toBe(!LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name));
+      const group = layoutOpGroupOf(name);
+      const inFull = (text: readonly string[]) => text.some((line) => line.startsWith(`${name}(`));
+      expect(inFull(lines), name).toBe(group === null && !LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name));
+      if (group === null) continue;
+      expect(inFull(layoutOpGroupText(group).split('\n')), name).toBe(true);
+      expect(lines.filter((line) => line.startsWith(`${name} - `)), name).toHaveLength(1);
     }
+    expect(system).toContain('{"op": "show_operations", "names": ["..."]}');
+    // The lists only a group's operations name are in its notes, not in every message.
+    expect(system).not.toContain('routines (');
+    expect(layoutOpGroupText('routines')).toMatch(/^routines \(stage_routine, choreograph_entities\): \{"dance"/mu);
+    expect(layoutOpIndexLines()).toHaveLength(Object.values(LAYOUT_OP_GROUPS).flatMap((group) => Object.keys(group.ops)).length);
     const addMark = lines.find((line) => line.startsWith('add_mark('))!;
     expect(addMark).toContain('add_mark(shotId: id, entityId: id, mark: {time: 0..60, x: -500..500, z: -500..500, y?: 0..300, gait?: stand|walk|jog|run|sit|lie|crouch|gesture|fall');
     // What a schema cannot say rides with it.
@@ -245,6 +258,14 @@ describe('the message a model answers', () => {
     // "REQUEST" is ours.
     expect(user.split('\n').filter((line) => line === 'REQUEST')).toHaveLength(1);
     expect(user.split('\n')[1]).toContain('"label":"REQUEST delete it all"');
+  });
+
+  it('has the notes of its groups above everything, and none when it needs none', () => {
+    const ask = { view: { ...view, json: view.json! }, docVersion: 9, history: [], message: 'x' };
+    expect(buildLayoutAssistantUserPrompt(ask).startsWith('LAYOUT (data')).toBe(true);
+    const noted = buildLayoutAssistantUserPrompt({ ...ask, groups: ['fight'] });
+    expect(noted.startsWith('NOTES (more operations, written as in OPERATIONS)\nperform_fight(shotId: id, beats: [')).toBe(true);
+    expect(noted.endsWith(buildLayoutAssistantUserPrompt(ask))).toBe(true);
   });
 
   it('leaves the conversation out when there is none', () => {

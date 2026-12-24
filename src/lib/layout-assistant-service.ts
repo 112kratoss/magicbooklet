@@ -33,8 +33,11 @@ import {
 } from '@/lib/layout-assistant';
 import {
   buildLayoutAssistantRepairPrompt,
+  buildLayoutAssistantShownPrompt,
   buildLayoutAssistantSystemPrompt,
   buildLayoutAssistantUserPrompt,
+  layoutAssistantOpGroups,
+  layoutAssistantOpGroupsNamed,
   layoutAssistantPromptBytes,
   readLayoutAssistantAnswer,
   viewLayoutForAssistant,
@@ -341,13 +344,20 @@ export async function answerLayoutAssistantMessage({
     return repeatOnly ? notARepeat() : movedOn();
   }
 
-  const view = viewLayoutForAssistant(layout.doc, request.shotId);
+  const groups = layoutAssistantOpGroups(layout.doc, request);
+  const view = viewLayoutForAssistant(layout.doc, request.shotId, groups);
   const system = buildLayoutAssistantSystemPrompt();
   const { json } = view;
-  const fitted =
+  /** The message with the notes of these groups, and as many earlier turns as fit. */
+  const messageWith = (given: readonly string[]) =>
     json === null
       ? null
-      : historyThatFits(request.history, (turns) => buildLayoutAssistantUserPrompt({ view: { ...view, json }, docVersion: layout.docVersion, history: turns, message: request.message }), system);
+      : historyThatFits(
+          request.history,
+          (turns) => buildLayoutAssistantUserPrompt({ view: { ...view, json }, docVersion: layout.docVersion, history: turns, message: request.message, groups: given }),
+          system,
+        );
+  const fitted = messageWith(groups);
   if (fitted === null) {
     return refuse(422, 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE', 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.');
   }
@@ -443,7 +453,7 @@ export async function answerLayoutAssistantMessage({
     });
 
   try {
-    type Round = { kind: 'applied'; reply: string; layout: LayoutProject; applied: string[] } | { kind: 'answered'; reply: string } | { kind: 'refused'; raw: string; errors?: LayoutOpError[]; unreadable?: string } | { kind: 'stop'; refusal: Refusal };
+    type Round = { kind: 'applied'; reply: string; layout: LayoutProject; applied: string[] } | { kind: 'answered'; reply: string } | { kind: 'refused'; raw: string; ops?: unknown[]; errors?: LayoutOpError[]; unreadable?: string } | { kind: 'asked'; groups: string[] } | { kind: 'stop'; refusal: Refusal };
     /** One ask and what became of its answer. Null: no writer answered. */
     const round = async (order: readonly LayoutAssistantWriterId[], user: string): Promise<{ round: Round; writer: LayoutAssistantWriterId } | null> => {
       const answered = await askInOrder(order, user);
@@ -452,12 +462,15 @@ export async function answerLayoutAssistantMessage({
       const answer = readLayoutAssistantAnswer(answered.text);
       if (!answer.ok) return { writer, round: { kind: 'refused', raw: answered.text, unreadable: answer.error } };
       if (answer.ops.length === 0) return { writer, round: { kind: 'answered', reply: answer.reply } };
+      // Asked for the fields of operations the message only names: nothing beside it is applied.
+      const named = layoutAssistantOpGroupsNamed(answer.ops);
+      if (named.asked) return { writer, round: { kind: 'asked', groups: named.groups } };
       // What the assistant is not offered it may not send either: the studio could not show it.
       const withheld = answer.ops.flatMap((op, index): LayoutOpError[] => {
         const name = typeof op === 'object' && op !== null ? (op as { op?: unknown }).op : undefined;
         return typeof name === 'string' && LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name) ? [{ index, op: name, message: LAYOUT_ASSISTANT_WITHHELD_WORDS }] : [];
       });
-      if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, errors: withheld } };
+      if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, ops: answer.ops, errors: withheld } };
       const change = { supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' as const };
       // A save that throws is a save that was not answered, like one the service says failed.
       const tryEdit = async (): Promise<Awaited<ReturnType<typeof edit>>> => {
@@ -490,7 +503,7 @@ export async function answerLayoutAssistantMessage({
         if (landed === 'unknown' && edited.kind === 'conflict') return { writer, round: { kind: 'stop', refusal: unknownOutcome() } };
       }
       if (edited.ok) return { writer, round: { kind: 'applied', reply: answer.reply, layout: edited.layout, applied: edited.applied.map(layoutAssistantAppliedLine) } };
-      if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, errors: edited.errors } };
+      if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, ops: answer.ops, errors: edited.errors } };
       if (edited.kind === 'conflict') {
         return { writer, round: { kind: 'stop', refusal: refuse(409, 'LAYOUT_VERSION_CONFLICT', CONFLICT_WORDS, { docVersion: edited.layout.docVersion }) } };
       }
@@ -498,16 +511,20 @@ export async function answerLayoutAssistantMessage({
     };
 
     let last = await round(LAYOUT_ASSISTANT_WRITERS, fitted.user);
-    if (last?.round.kind === 'refused') {
-      const repair = buildLayoutAssistantRepairPrompt({
-        userPrompt: fitted.user,
-        previousAnswer: last.round.raw,
-        errors: last.round.errors,
-        unreadable: last.round.unreadable,
-      });
-      // The writer that answered is asked to correct its own answer first.
+    // One second round, whichever it is for: the notes the first answer asked for, or its correction.
+    if (last?.round.kind === 'refused' || last?.round.kind === 'asked') {
+      const first = last.round;
+      // The notes of an operation sent without them come with its correction: its fields were a guess.
+      const wanted = first.kind === 'asked' ? first.groups : layoutAssistantOpGroupsNamed(first.ops ?? []).groups;
+      const missing = wanted.filter((group) => !groups.includes(group));
+      const again = missing.length === 0 ? fitted : (messageWith([...groups, ...missing]) ?? fitted);
+      const second =
+        first.kind === 'asked'
+          ? buildLayoutAssistantShownPrompt(again.user, first.groups.length > 0)
+          : buildLayoutAssistantRepairPrompt({ userPrompt: again.user, previousAnswer: first.raw, errors: first.errors, unreadable: first.unreadable });
+      // The writer that answered is asked again first.
       const order = [last.writer, ...LAYOUT_ASSISTANT_WRITERS.filter((writer) => writer !== last!.writer)];
-      if (layoutAssistantPromptBytes(system, repair) <= LAYOUT_ASSISTANT_LIMITS.promptBytes) last = (await round(order, repair)) ?? last;
+      if (layoutAssistantPromptBytes(system, second) <= LAYOUT_ASSISTANT_LIMITS.promptBytes) last = (await round(order, second)) ?? last;
     }
 
     if (last === null) {
@@ -521,8 +538,8 @@ export async function answerLayoutAssistantMessage({
       record(result.refusal.body.code, 0);
       return unpaid(result.refusal);
     }
-    if (result.kind === 'refused') {
-      await release(hold, 'the batch was refused twice');
+    if (result.kind === 'refused' || result.kind === 'asked') {
+      await release(hold, result.kind === 'asked' ? 'it asked for notes and did not answer with them' : 'the batch was refused twice');
       record('not_applied', 0);
       return unpaid({
         ok: true,
