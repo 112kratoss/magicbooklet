@@ -650,6 +650,8 @@ export function buildLayoutShotReport(
     const slides = inTime.findIndex((mark, index) => {
       const next = inTime[index + 1];
       if (!mover || !next || mark.time >= shot.duration || !(liesAt(mark) || liesAt(next))) return false;
+      // Face down the whole way is how somebody swims.
+      if (liesAt(mark) && liesAt(next) && Math.max(mark.joints!.bodyPitch!, next.joints!.bodyPitch!) < 0) return false;
       return Math.hypot(next.position.x - mark.position.x, next.position.z - mark.position.z) > LYING_TRAVEL_M * mover.transform.scale;
     });
     if (slides < 0) continue;

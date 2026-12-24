@@ -539,6 +539,18 @@ describe('what comes after a fight', () => {
     expect(hurried).toEqual([expect.objectContaining({ severity: 'error', entityIds: ['a'], message: expect.stringMatching(/^a slides along the ground from 2\.7s to 3\.4s: .* need 1 s to get up/u) })]);
   });
 
+  it('gets somebody up from their face too, and lets them swim', () => {
+    const lasts = lasting(20);
+    const moves = (presetId: string) => [lasts, person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId }];
+    const slides = (doc: LayoutDoc) => buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'slides_lying');
+    const seen = measureFight(staged([...moves('push-ups'), goes(17, 3)]));
+    expect(seen.at(13.5).get('a')!.points.head.y).toBeLessThan(1);
+    const up = seen.at(15.3).get('a')!;
+    expect(up.points.head.y).toBeGreaterThan(1.5);
+    expect(Math.min(up.points.foot.L.y, up.points.foot.R.y)).toBeLessThan(0.1);
+    for (const id of ['push-ups', 'swim-freestyle', 'trip-and-fall-flat', 'knocked-down']) expect(slides(staged(moves(id))), id).toEqual([]);
+  });
+
   it('is not told of a fall as sliding, whatever knocked them down', () => {
     for (const move of FIGHT_MOVE_IDS) {
       for (const scale of [1, 3]) {

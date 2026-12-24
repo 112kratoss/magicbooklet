@@ -455,6 +455,8 @@ function rise(fighter: Fighter, t: number): void {
 export const LYING_PITCH = 0.5;
 /** How far they go in one leg of a fall, metres at scale 1, and no farther: more is a body that slides. */
 export const LYING_TRAVEL_M = 1;
+/** The most a pose of the motion library holds a body above the floor, metres. */
+const LIES_ABOVE_M = 0.6;
 export const liesAt = (mark: Pick<ActorMark, 'joints'>): boolean => Math.abs(mark.joints?.bodyPitch ?? 0) > LYING_PITCH;
 
 /**
@@ -471,9 +473,13 @@ export function getsUp(who: Pick<FighterInput, 'id' | 'assetId' | 'scale'>, lyin
   if (starts + RISE_SECONDS > next.time - (far > 0.05 ? 0.3 : 0) + 1e-6) return [];
   const heading = lying.arriveHeading ?? 0;
   const at = { x: lying.position.x, z: lying.position.z };
-  const fighter = asFighter({ ...who, position: lying.position, heading });
+  // A motion holds somebody a little above the floor they lie on: they stand up on the floor itself.
+  const floor = Math.abs(next.position.y - lying.position.y) < LIES_ABOVE_M * who.scale ? next.position.y : lying.position.y;
+  const fighter = asFighter({ ...who, position: { ...lying.position, y: floor }, heading });
   const stays = starts > down + 0.05 ? [{ ...lying, time: round3(starts), hold: 0, hit: undefined }] : [];
-  for (const step of RISE) riseStep(fighter, step, starts, at);
+  // One who lies on their face pushes up into the crouch: sitting up is for one on their back.
+  const face = (lying.joints?.bodyPitch ?? 0) < 0;
+  for (const step of face ? RISE.filter((one) => one.shape) : RISE) riseStep(fighter, step, starts, at);
   const { joints: _guard, ...up } = fighter.marks.at(-1)!;
   // On their feet with their hands down: whatever comes next is not part of the fight.
   const stands = { ...up, time: round3(starts + RISE_SECONDS) };
