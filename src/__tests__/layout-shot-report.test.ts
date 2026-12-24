@@ -511,7 +511,7 @@ describe('the report as a whole', () => {
     expect(renderLayoutShot(huge, { only: ['EFFECTS'], askWords: 'ask' }).text).toContain('(left out: 1 lines. Too long for one report)');
   });
 
-  it('is given where a feature's lines fail, and says which', () => {
+  it('is given where the lines of a feature fail, and says which', () => {
     const report = buildLayoutShotReport(createLayoutDoc(), 'sh1', {
       linesOf: {
         bad: () => {
