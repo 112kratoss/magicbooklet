@@ -8,6 +8,9 @@ import {
   type AdminGenerationModerationAction,
   type AdminGenerationModerationResult,
 } from '@/lib/admin-generation-moderation-service';
+import { loadAdminGenerations, type AdminGenerationRow } from '@/lib/admin-generations-service';
+import { loadPostThumbs, type AdminThumb } from '@/lib/admin-media-service';
+import { loadAdminPeople, type AdminPerson } from '@/lib/admin-people';
 import {
   applyPostModerationAction,
   listOpenModerationReports,
@@ -39,6 +42,12 @@ import {
 export type AdminModerationQueue = ModerationQueueSnapshot & {
   openCount: number;
   oldestOpenAt: string | null;
+  /** The generations reports name, by id: a report holds an id and the reporter's words. */
+  generations: Map<string, AdminGenerationRow>;
+  /** The reported posts' pictures, by post id. */
+  postThumbs: Map<string, AdminThumb>;
+  /** Everyone the queue names, by id. */
+  people: Map<string, AdminPerson>;
 };
 
 export async function countOpenModerationReports(client: SupabaseClient): Promise<number> {
@@ -67,10 +76,26 @@ export async function collectAdminModerationQueue(
     ...snapshot.subjectReports.map((report) => report.createdAt),
   ].filter(Boolean).sort();
 
+  const present = (ids: Array<string | null | undefined>) => [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  const [generations, postThumbs] = await Promise.all([
+    loadAdminGenerations(client, present(snapshot.subjectReports.map((report) => report.generationId))),
+    loadPostThumbs(client, present(snapshot.postReports.map((report) => report.post?.id))),
+  ]);
+  const people = await loadAdminPeople(client, [
+    ...snapshot.postReports.map((report) => report.post?.userId),
+    ...snapshot.subjectReports.flatMap((report) => [
+      report.reportedUserId, report.comment?.authorUserId, report.template?.creatorUserId,
+    ]),
+    ...[...generations.values()].map((generation) => generation.userId),
+  ]);
+
   return {
     ...snapshot,
     openCount: snapshot.postReports.length + snapshot.subjectReports.length,
     oldestOpenAt: createdTimestamps[0] ?? null,
+    generations,
+    postThumbs,
+    people,
   };
 }
 

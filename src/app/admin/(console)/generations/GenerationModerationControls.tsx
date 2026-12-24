@@ -167,7 +167,7 @@ export function GenerationModerationControls({
           <p role="status" className="text-xs text-[var(--ui-text-primary)]">
             {outcome.text}
             {outcome.pointsToHiddenPosts ? (
-              <> <Link href="/admin/content?posts=hidden" className="underline">Hidden posts</Link></>
+              <> <Link href="/admin/posts?state=hidden" className="underline">Hidden posts</Link></>
             ) : null}
           </p>
         ) : null}

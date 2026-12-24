@@ -3,10 +3,15 @@ import Link from 'next/link';
 import { ExternalLink, History } from 'lucide-react';
 
 import { Surface, Text } from '@/components/DesignSystem';
+import type { AdminGenerationRow } from '@/lib/admin-generations-service';
 import { collectAdminModerationQueue } from '@/lib/admin-moderation-service';
+import type { AdminPerson } from '@/lib/admin-people';
 import { createServiceClient } from '@/lib/server-helpers';
 
-import { EmptyState, NO_PUBLIC_POST_PAGE, PageHeader, StatCard, StatusBadge, adminPostHref, adminPublicPostHref, formatRelative, formatTimestamp, shortId } from '../AdminUi';
+import { EmptyState, NO_PUBLIC_POST_PAGE, PageHeader, PersonLink, StatCard, StatusBadge, adminPostHref, adminPublicPostHref, formatRelative, formatTimestamp, shortId } from '../AdminUi';
+import { MediaThumb } from '../MediaThumb';
+import { GenerationModerationControls } from '../generations/GenerationModerationControls';
+import { MEDIUM_LABELS } from '../generations/GenerationsTable';
 import { PostReportActions, SubjectReportActions } from './ModerationActions';
 
 export const dynamic = 'force-dynamic';
@@ -28,6 +33,44 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div>
       <Text as="span" variant="caption" className="uppercase tracking-[0.08em]">{label}</Text>
       <div className="mt-0.5 text-sm text-[var(--ui-text-secondary)]">{children}</div>
+    </div>
+  );
+}
+
+function ReportedGeneration({
+  generation,
+  people,
+}: {
+  generation: AdminGenerationRow | undefined;
+  people: Map<string, AdminPerson>;
+}) {
+  if (!generation) {
+    return <Text variant="bodySm" className="mt-3">The reported generation has since been deleted.</Text>;
+  }
+  const medium = generation.medium ? MEDIUM_LABELS[generation.medium] : 'Generation';
+  return (
+    <div className="mt-3 flex flex-wrap items-start gap-4 rounded-xl border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-inset)] p-3">
+      <MediaThumb
+        subject="generation"
+        id={generation.id}
+        thumb={generation.thumb}
+        label={`${medium} from ${generation.model ?? 'an unknown model'}`}
+        size="lg"
+      />
+      <div className="min-w-0 flex-1 text-sm text-[var(--ui-text-secondary)]">
+        <div className="flex flex-wrap items-center gap-2">
+          <Text as="span" variant="label">{medium}</Text>
+          <StatusBadge status={generation.onShow ? 'public' : 'private'} />
+          {generation.removedAt ? <StatusBadge status="removed" tone="danger" /> : null}
+        </div>
+        <p className="mt-2">
+          Made by <PersonLink userId={generation.userId} person={generation.userId ? people.get(generation.userId) : null} />
+          {generation.model ? ` with ${generation.model}` : ''}, {formatTimestamp(generation.createdAt)}
+        </p>
+        <div className="mt-3">
+          <GenerationModerationControls generationId={generation.id} isRemoved={Boolean(generation.removedAt)} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -76,8 +119,17 @@ export default async function AdminModerationPage() {
           <div className="flex flex-col gap-3">
             {queue.postReports.map((report) => (
               <Surface key={report.id} variant="card" padding="md">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-start gap-4">
+                  {report.post && queue.postThumbs.has(report.post.id) ? (
+                    <MediaThumb
+                      subject="post"
+                      id={report.post.id}
+                      thumb={queue.postThumbs.get(report.post.id)!}
+                      label={report.post.title || 'Untitled post'}
+                      size="lg"
+                    />
+                  ) : null}
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge status={report.reason} tone="warning" />
                       <StatusBadge status={report.status} />
@@ -110,11 +162,7 @@ export default async function AdminModerationPage() {
                   <Field label="Report id"><span className="font-mono text-xs">{shortId(report.id)}</span></Field>
                   <Field label="Post id"><span className="font-mono text-xs">{shortId(report.postId)}</span></Field>
                   <Field label="Author">
-                    {report.post ? (
-                      <Link href={`/admin/users/${report.post.userId}`} className="font-mono text-xs underline">
-                        {shortId(report.post.userId)}
-                      </Link>
-                    ) : '—'}
+                    <PersonLink userId={report.post?.userId} person={report.post ? queue.people.get(report.post.userId) : null} />
                   </Field>
                   <Field label="Visibility">{report.post?.visibility ?? '—'}</Field>
                   <Field label="Review status">{report.post?.reviewStatus ?? '—'}</Field>
@@ -195,6 +243,18 @@ export default async function AdminModerationPage() {
                 ) : null}
 
                 {/*
+                  A report about a generation holds an id and the reporter's
+                  words. What it shows is the whole question, so the creation is
+                  here to open, with its maker and the way to remove it.
+                */}
+                {report.targetType === 'generation' ? (
+                  <ReportedGeneration
+                    generation={report.generationId ? queue.generations.get(report.generationId) : undefined}
+                    people={queue.people}
+                  />
+                ) : null}
+
+                {/*
                   A template's offence is in what its creator wrote and showed,
                   so its name and description sit inline and its page (the demo)
                   is one click away, as a comment's body is.
@@ -224,9 +284,10 @@ export default async function AdminModerationPage() {
                     <Text variant="caption" className="mt-1">
                       Created by{' '}
                       {report.template.creatorUserId ? (
-                        <Link href={`/admin/users/${report.template.creatorUserId}`} className="font-mono underline">
-                          {shortId(report.template.creatorUserId)}
-                        </Link>
+                        <PersonLink
+                          userId={report.template.creatorUserId}
+                          person={queue.people.get(report.template.creatorUserId)}
+                        />
                       ) : 'a deleted account'}
                     </Text>
                   </div>
@@ -235,21 +296,16 @@ export default async function AdminModerationPage() {
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <Field label="Report id"><span className="font-mono text-xs">{shortId(report.id)}</span></Field>
                   <Field label="Surface">{report.sourceSurface}</Field>
-                  <Field label="Reported user">
-                    {report.reportedUserId ? (
-                      <Link href={`/admin/users/${report.reportedUserId}`} className="font-mono text-xs underline">
-                        {shortId(report.reportedUserId)}
-                      </Link>
-                    ) : '—'}
-                  </Field>
-                  <Field label="Comment author">
-                    {report.comment?.authorUserId ? (
-                      <Link href={`/admin/users/${report.comment.authorUserId}`} className="font-mono text-xs underline">
-                        {shortId(report.comment.authorUserId)}
-                      </Link>
-                    ) : '—'}
-                  </Field>
-                  <Field label="Generation">{report.generationId ? shortId(report.generationId) : '—'}</Field>
+                  {report.reportedUserId ? (
+                    <Field label="Reported user">
+                      <PersonLink userId={report.reportedUserId} person={queue.people.get(report.reportedUserId)} />
+                    </Field>
+                  ) : null}
+                  {report.comment?.authorUserId ? (
+                    <Field label="Comment author">
+                      <PersonLink userId={report.comment.authorUserId} person={queue.people.get(report.comment.authorUserId)} />
+                    </Field>
+                  ) : null}
                   <Field label="Reported at">{formatTimestamp(report.createdAt)}</Field>
                 </div>
 

@@ -8,17 +8,19 @@ import {
   ScrollText,
   BadgeIndianRupee,
   Gift,
-  Images,
+  GalleryVerticalEnd,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
   Megaphone,
   ShieldAlert,
+  Sparkles,
   Users,
   Wallet,
 } from 'lucide-react';
 import clsx from 'clsx';
 
+import { AdminSearch } from '@/app/admin/AdminSearch';
 import { Text } from '@/components/DesignSystem';
 
 export type AdminNavBadges = {
@@ -33,10 +35,11 @@ const NAV_ITEMS = [
   { href: '/admin/support', label: 'Support', icon: LifeBuoy, badgeKey: 'support' as const },
   { href: '/admin/updates', label: 'Updates', icon: Megaphone },
   { href: '/admin/users', label: 'Users & credits', icon: Users },
+  { href: '/admin/generations', label: 'Generations', icon: Sparkles },
+  { href: '/admin/posts', label: 'Posts', icon: GalleryVerticalEnd },
   { href: '/admin/revenue', label: 'Revenue', icon: BadgeIndianRupee },
   { href: '/admin/payouts', label: 'Payouts', icon: Wallet },
   { href: '/admin/referrals', label: 'Referrals', icon: Gift },
-  { href: '/admin/content', label: 'Content', icon: Images },
   { href: '/admin/activity', label: 'Operator activity', icon: ScrollText },
   { href: '/admin/system', label: 'System', icon: Activity },
 ];
@@ -81,6 +84,10 @@ export function AdminShell({
               Admin
             </Text>
           </div>
+        </div>
+
+        <div className="px-3 pb-3">
+          <AdminSearch />
         </div>
 
         <nav aria-label="Admin sections" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col lg:overflow-visible lg:pb-4">

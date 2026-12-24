@@ -3,7 +3,13 @@ import Link from 'next/link';
 import clsx from 'clsx';
 
 import { Surface, Text } from '@/components/DesignSystem';
-import { collectAdminRevenueReport, type AdminRevenueWindow } from '@/lib/admin-revenue-service';
+import { pickParam } from '@/lib/admin-filter-params';
+import { loadAdminPeople } from '@/lib/admin-people';
+import {
+  ADMIN_REVENUE_ORDER_VIEWS,
+  collectAdminRevenueReport,
+  type AdminRevenueWindow,
+} from '@/lib/admin-revenue-service';
 import { formatTokenSubunitsAsUsd } from '@/lib/creator-payouts';
 import { createServiceClient } from '@/lib/server-helpers';
 
@@ -12,6 +18,7 @@ import {
   EmptyState,
   PageHeader,
   Pagination,
+  PersonLink,
   StatCard,
   StatusBadge,
   Td,
@@ -19,15 +26,22 @@ import {
   formatTimestamp,
   parseOffset,
   paymentStatusLabel,
-  shortId,
   statusTone,
 } from '../AdminUi';
+import { FilterBar } from '../FilterBar';
 
 export const dynamic = 'force-dynamic';
 
 const ORDER_PAGE_SIZE = 60;
 
 const WINDOWS: AdminRevenueWindow[] = [7, 30, 90];
+
+const RAIL_LABELS: Record<string, string> = {
+  'razorpay-credits': 'Credits (web)',
+  'mobile-iap': 'Credits (app)',
+  marketplace: 'Marketplace',
+  'resource-bundles': 'Post resources',
+};
 
 function parseWindow(value: string | undefined): AdminRevenueWindow {
   const parsed = Number(value);
@@ -37,17 +51,22 @@ function parseWindow(value: string | undefined): AdminRevenueWindow {
 export default async function AdminRevenuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ window?: string; orders?: string }>;
+  searchParams: Promise<{ window?: string; orders?: string; show?: string }>;
 }) {
   await requireAdminIdentity();
-  const { window, orders } = await searchParams;
+  const { window, orders, show } = await searchParams;
+  const orderView = pickParam(show, ADMIN_REVENUE_ORDER_VIEWS) ?? 'money';
   const windowDays = parseWindow(window);
   const orderOffset = parseOffset(orders, ORDER_PAGE_SIZE);
-  const report = await collectAdminRevenueReport(createServiceClient(), {
+  const client = createServiceClient();
+  const report = await collectAdminRevenueReport(client, {
     windowDays,
     orderOffset,
     orderPageSize: ORDER_PAGE_SIZE,
+    orderView,
   });
+  const people = await loadAdminPeople(client, report.recentOrders.map((order) => order.userId));
+  const keptView: Record<string, string> = orderView === 'money' ? {} : { show: orderView };
 
   const totalSucceeded = report.rails.reduce((total, rail) => total + rail.succeededCount, 0);
   const totalFree = report.rails.reduce((total, rail) => total + rail.freeCount, 0);
@@ -69,7 +88,7 @@ export default async function AdminRevenuePage({
             {WINDOWS.map((option) => (
               <Link
                 key={option}
-                href={`/admin/revenue?window=${option}`}
+                href={`/admin/revenue?${new URLSearchParams({ window: String(option), ...keptView })}`}
                 className={clsx(
                   'ui-button ui-focus-ring',
                   option === windowDays ? 'ui-button-primary' : 'ui-button-secondary',
@@ -172,22 +191,34 @@ export default async function AdminRevenuePage({
 
       <section className="mt-8">
         <Text as="h2" variant="cardTitle" className="mb-3">Recent orders</Text>
+        <FilterBar
+          action="/admin/revenue"
+          selects={[{
+            name: 'show',
+            label: 'Show',
+            value: orderView === 'money' ? '' : orderView,
+            options: [
+              { value: '', label: 'Money orders' },
+              { value: 'paid', label: 'Paid' },
+              { value: 'unpaid', label: 'Not paid' },
+              { value: 'unlocks', label: 'Free and credit unlocks' },
+              { value: 'all', label: 'Everything' },
+            ],
+          }]}
+          keep={{ window: String(windowDays) }}
+        />
         {report.recentOrders.length === 0 ? (
-          <EmptyState message={`No orders in the last ${windowDays} days.`} />
+          <EmptyState message={`No orders like this in the last ${windowDays} days.`} />
         ) : (
           <DataTable columns={['Date', 'Rail', 'Status', 'Amount', 'User', 'Reference']}>
             {report.recentOrders.map((order) => (
               <tr key={`${order.rail}-${order.id}`}>
                 <Td>{formatTimestamp(order.createdAt)}</Td>
-                <Td>{order.rail}</Td>
+                <Td>{RAIL_LABELS[order.rail] ?? order.rail}</Td>
                 <Td><StatusBadge status={paymentStatusLabel(order.status)} tone={statusTone(order.status)} /></Td>
                 <Td>{formatSubunits(order.amountSubunits, order.currency)}</Td>
                 <Td>
-                  {order.userId ? (
-                    <Link href={`/admin/users/${order.userId}`} className="font-mono text-xs underline">
-                      {shortId(order.userId)}
-                    </Link>
-                  ) : '—'}
+                  <PersonLink userId={order.userId} person={order.userId ? people.get(order.userId) : null} />
                 </Td>
                 <Td mono>{order.reference ?? '—'}</Td>
               </tr>
@@ -201,7 +232,7 @@ export default async function AdminRevenuePage({
           offset={report.orderOffset}
           pageSize={report.orderPageSize}
           total={report.orderTotal}
-          otherParams={{ window: String(windowDays) }}
+          otherParams={{ window: String(windowDays), ...keptView }}
           noun="orders"
         />
 

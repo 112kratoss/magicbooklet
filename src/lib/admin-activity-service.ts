@@ -19,15 +19,18 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 const PER_SOURCE_LIMIT = 250;
 
-export type AdminActivityKind =
-  | 'credit-adjustment'
-  | 'user-sanction'
-  | 'post-moderation'
-  | 'subject-moderation'
-  | 'generation-moderation'
-  | 'contact-triage'
-  | 'payout'
-  | 'referral-review';
+export const ADMIN_ACTIVITY_KINDS = [
+  'credit-adjustment',
+  'user-sanction',
+  'post-moderation',
+  'subject-moderation',
+  'generation-moderation',
+  'contact-triage',
+  'payout',
+  'referral-review',
+  'media-view',
+] as const;
+export type AdminActivityKind = (typeof ADMIN_ACTIVITY_KINDS)[number];
 
 export type AdminActivityEntry = {
   id: string;
@@ -80,7 +83,7 @@ function creditSummary(row: Record<string, unknown>): string {
 
 export async function collectAdminActivity(
   client: SupabaseClient,
-  options: { offset?: number; pageSize?: number } = {},
+  options: { offset?: number; pageSize?: number; kind?: AdminActivityKind; since?: string } = {},
 ): Promise<AdminActivityFeed> {
   const pageSize = Math.min(Math.max(options.pageSize ?? 50, 1), 200);
   const requestedOffset = Math.max(options.offset ?? 0, 0);
@@ -95,6 +98,7 @@ export async function collectAdminActivity(
     generations,
     contact,
     referralReviews,
+    mediaViews,
   ] = await Promise.all([
     client
       .from('admin_credit_adjustments')
@@ -150,6 +154,11 @@ export async function collectAdminActivity(
       .eq('source', 'operator')
       .order('created_at', { ascending: false })
       .limit(PER_SOURCE_LIMIT),
+    client
+      .from('admin_media_views')
+      .select('id, reviewer_id, subject_type, subject_id, owner_user_id, created_at')
+      .order('created_at', { ascending: false })
+      .limit(PER_SOURCE_LIMIT),
   ]);
 
   const creditRows = rows(credits);
@@ -161,8 +170,9 @@ export async function collectAdminActivity(
   const generationRows = rows(generations);
   const contactRows = rows(contact);
   const referralReviewRows = rows(referralReviews);
+  const mediaViewRows = rows(mediaViews);
 
-  const entries: AdminActivityEntry[] = [
+  const everything: AdminActivityEntry[] = [
     ...creditRows.map((row) => ({
       id: `credit-${row.id}`,
       kind: 'credit-adjustment' as const,
@@ -268,7 +278,26 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.reason as string | null) ?? null,
     })),
+    ...mediaViewRows.map((row) => ({
+      id: `media-view-${row.id}`,
+      kind: 'media-view' as const,
+      at: String(row.created_at ?? ''),
+      reviewerId: (row.reviewer_id as string | null) ?? null,
+      action: row.subject_type === 'post' ? 'opened a private post' : 'opened a private generation',
+      subjectUserId: (row.owner_user_id as string | null) ?? null,
+      summary: `${row.subject_type === 'post' ? 'Post' : 'Generation'} ${String(row.subject_id ?? '').slice(0, 8)}…`,
+      summaryUntil: null,
+      rationale: null,
+    })),
   ].sort((left, right) => right.at.localeCompare(left.at));
+
+  // Looks are many and decisions few, so opening private media is listed only
+  // when it is asked for; mixed in, a day's review would bury the decisions.
+  const since = options.since ? Date.parse(options.since) : null;
+  const entries = everything.filter((entry) => (
+    (options.kind ? entry.kind === options.kind : entry.kind !== 'media-view')
+    && (since === null || Date.parse(entry.at) >= since)
+  ));
 
   // Matches runPagedQuery's contract: an offset past the end shows the first
   // page rather than an empty table.
@@ -279,7 +308,7 @@ export async function collectAdminActivity(
     total: entries.length,
     offset,
     pageSize,
-    truncated: [
+    truncated: (options.kind === 'media-view' ? [mediaViewRows] : [
       creditRows,
       sanctionRows,
       postRows,
@@ -289,7 +318,7 @@ export async function collectAdminActivity(
       generationRows,
       contactRows,
       referralReviewRows,
-    ]
+    ])
       .some((source) => source.length >= PER_SOURCE_LIMIT),
   };
 }

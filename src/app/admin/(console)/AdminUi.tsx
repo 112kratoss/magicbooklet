@@ -5,6 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 import clsx from 'clsx';
 
 import { Surface, Text } from '@/components/DesignSystem';
+import type { AdminPerson } from '@/lib/admin-people';
 
 export type AdminStatusTone = 'ok' | 'warning' | 'danger' | 'neutral';
 
@@ -111,15 +112,18 @@ export function StatCard({
   hint,
   icon: Icon,
   tone = 'neutral',
+  href,
 }: {
   label: string;
   value: string | number;
   hint?: string;
   icon?: LucideIcon;
   tone?: AdminStatusTone;
+  /** Where the rows behind the figure are listed. */
+  href?: string;
 }) {
-  return (
-    <Surface variant="card" padding="md">
+  const card = (
+    <Surface variant="card" padding="md" className={href ? 'h-full transition-colors group-hover:border-[var(--ui-border-default)] group-hover:bg-[var(--ui-surface-2)]' : undefined}>
       <div className="flex items-center justify-between gap-3">
         <Text as="span" variant="caption" className="uppercase tracking-[0.1em]">{label}</Text>
         {Icon ? <Icon className="h-4 w-4 text-[var(--ui-text-faint)]" aria-hidden /> : null}
@@ -132,6 +136,28 @@ export function StatCard({
       </p>
       {hint ? <Text variant="caption" className="mt-1">{hint}</Text> : null}
     </Surface>
+  );
+  return href ? <Link href={href} className="ui-focus-ring group block rounded-2xl">{card}</Link> : card;
+}
+
+/** A person by name, linking to their page. The name comes from `loadAdminPeople`; without one the id stands in. */
+export function PersonLink({
+  userId,
+  person,
+}: {
+  userId: string | null | undefined;
+  person?: AdminPerson | null;
+}) {
+  if (!userId) return <span>—</span>;
+  const name = person?.displayName || (person?.username ? `@${person.username}` : null);
+  return (
+    <Link
+      href={`/admin/users/${userId}`}
+      title={person?.username ? `@${person.username}` : userId}
+      className={clsx('underline', name ? 'text-[var(--ui-text-primary)]' : 'font-mono text-xs')}
+    >
+      {name ?? shortId(userId)}
+    </Link>
   );
 }
 
@@ -147,6 +173,7 @@ export function DataTable({
   columns,
   children,
 }: {
+  /** Headings; an empty one is a column that needs none (a picture). */
   columns: string[];
   children: ReactNode;
 }) {
@@ -157,9 +184,9 @@ export function DataTable({
       <table className="w-full min-w-[640px] border-collapse text-left">
         <thead>
           <tr className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-surface-2)]">
-            {columns.map((column) => (
+            {columns.map((column, index) => (
               <th
-                key={column}
+                key={column || `untitled-${index}`}
                 scope="col"
                 className="whitespace-nowrap px-4 py-3 text-xs font-bold uppercase tracking-[0.08em] text-[var(--ui-text-faint)]"
               >
@@ -316,15 +343,19 @@ export function Pagination({
 const DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium',
   timeStyle: 'short',
-  timeZone: 'UTC',
+  timeZone: 'Asia/Kolkata',
 });
 
-/** Always rendered in UTC so operator screenshots in an incident agree. */
+/**
+ * Always India time, where the operator is (owner, 2026-12-25), whatever zone
+ * the server or the browser is in. Server logs and the database stay in UTC,
+ * five and a half hours behind.
+ */
 export function formatTimestamp(value: string | null | undefined): string {
   if (!value) return '—';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return '—';
-  return `${DATE_TIME_FORMAT.format(parsed)} UTC`;
+  return `${DATE_TIME_FORMAT.format(parsed)} IST`;
 }
 
 export function formatRelative(value: string | null | undefined, now = new Date()): string {
