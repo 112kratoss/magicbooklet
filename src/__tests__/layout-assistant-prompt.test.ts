@@ -15,7 +15,7 @@ import {
   viewLayoutForAssistant,
 } from '@/lib/layout-assistant-prompt';
 import { createLayoutDoc } from '@/lib/layout-doc';
-import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { LAYOUT_LIMITS, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { LAYOUT_OP_GROUPS, layoutOpGroupOf } from '@/lib/layout-op-groups';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -291,7 +291,11 @@ describe('the message a model answers', () => {
     expect(unreadable).toContain('IT WAS NOT APPLIED: It was not JSON. Nothing changed.');
     // However long the refused answer, what is sent back of it is bounded.
     const long = buildLayoutAssistantRepairPrompt({ userPrompt: 'u', previousAnswer: 'x'.repeat(50_000), unreadable: 'It was not JSON.' });
-    expect(long.length).toBeLessThan(7_000);
+    expect(long.length).toBeLessThan(9_000);
+    // And the longest fight there is goes back whole.
+    const beats = Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_, i) => ({ atS: 10.25 + i * 0.75, by: 'fighter-a', on: 'fighter-b', move: 'roundhouse_kick', at: 'body', outcome: 'staggers' }));
+    const fight = JSON.stringify({ reply: 'They fight.', operations: [{ op: 'perform_fight', shotId: 'sh1', beats }] });
+    expect(buildLayoutAssistantRepairPrompt({ userPrompt: 'u', previousAnswer: fight, errors: [] })).toContain(fight);
   });
 
   it('calls what the report found a problem or advice, as the report does, and names no tool it does not have', () => {
