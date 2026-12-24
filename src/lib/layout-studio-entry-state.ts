@@ -120,6 +120,11 @@ const markOn = (state: unknown, name: string): string | null => {
   return typeof value === 'string' && value !== '' ? value : null;
 };
 
+/** Whether the entry the page is on is the leave question's own, over the page's entry. */
+export function layoutEntryIsLeaveQuestions(place: Pick<LayoutEntryPlace, 'state'>): boolean {
+  return markOn(place.state, LAYOUT_LEAVE_GUARD_KEY) !== null;
+}
+
 /**
  * Called as a layout's address is written on the entry the page is on. Where that entry is the
  * leave question's, the page's own entry under it keeps the address it had: "new" for a layout

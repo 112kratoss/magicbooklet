@@ -1010,6 +1010,82 @@ test.describe('Layout Studio', () => {
     await expect(notice).toHaveText('Undid: Moved KENJI');
   });
 
+  // The check of those fixes (2026-12-24, late). A field writes as it loses the focus, and a press
+  // on the view takes the focus only after the gizmo has taken hold: the field's write met a held
+  // gizmo, was refused, and what had been typed was gone.
+  test('a name still in its field is kept when the next press is on the gizmo, and that press moves nothing', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        const entity = doc.scenes[0]!.entities.find((candidate) => candidate.id === 'kenji')!;
+        return { label: entity.label?.text ?? null, x: entity.transform.position.x };
+      });
+    const notice = page.locator('[data-layout-studio-notice]');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    expect((await kenji()).gizmo).toBe(true);
+    const placed = (await stored()).x;
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('BOSS');
+    await expect(name).toBeFocused();
+    // Straight from the field to the gizmo, no Enter: a press and a short carry. The name is
+    // written, and the press is spent on that: the handles under it are not yet drawn for the
+    // layout as it now is.
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y + 6, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => (await stored()).label).toBe('BOSS');
+    expect((await stored()).x).toBeCloseTo(placed, 6);
+    // The next press is the gizmo's, as any press on it is.
+    const { page: again } = await kenji();
+    await page.mouse.move(again.x, again.y);
+    await page.mouse.down();
+    await page.mouse.move(again.x + 60, again.y + 10, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(async () => (await stored()).x).not.toBeCloseTo(placed, 1);
+    await expect(notice).toHaveText('Moved BOSS');
+  });
+
+  // Ending a drag as the window is left switched the free view's own controls on again with the
+  // button still down, and they had heard that press too: the next move swung the view round.
+  test('a window left in the middle of a gizmo drag does not swing the view: the drag goes on and is kept at the release', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const amara = async () => (await askStudio(page, (studio) => studio.subject('amara')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        return doc.scenes[0]!.entities.find((entity) => entity.id === 'kenji')!.transform.position.x;
+      });
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    expect((await kenji()).gizmo).toBe(true);
+    const placed = await stored();
+    const stood = (await amara()).page;
+
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 60, at.y + 10, { steps: 6 });
+    // The window is left with the button down (another app comes to the front), and the hand
+    // moves on.
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.mouse.move(at.x + 140, at.y + 40, { steps: 8 });
+    // The view has not turned: someone the hand never touched is drawn where she was.
+    const now = (await amara()).page;
+    expect(Math.abs(now.x - stood.x)).toBeLessThan(2);
+    expect(Math.abs(now.y - stood.y)).toBeLessThan(2);
+    // Nothing is written under the hand, and the release keeps the move.
+    expect(await stored()).toBeCloseTo(placed, 6);
+    await page.mouse.up();
+    await expect.poll(stored).not.toBeCloseTo(placed, 1);
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Moved KENJI');
+  });
+
   // Four fixes of the feature review (2026-12-24) that were live with no browser check of their own.
 
   test('the box round a selected subject is drawn where the subject is after a jump of the playhead', async ({ page }) => {

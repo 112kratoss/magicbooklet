@@ -123,14 +123,15 @@ import {
 } from '@/lib/creator-layout-reference';
 import {
     addressNamesLayoutHandOff,
+    addressWithoutLayoutHandOff,
     forgetLayoutHandOffWaiting,
     keepLayoutHandOffWaiting,
-    readLayoutHandOffWaiting,
-    addressWithoutLayoutHandOff,
     LAYOUT_HAND_OFF_WORDS,
     layoutHandOffOpening,
     layoutHandOffStanding,
+    layoutHandOffStillWaiting,
     readLayoutHandOff,
+    readLayoutHandOffWaiting,
 } from '@/lib/layout-handoff-client';
 import { CreatorDoneLayout, CreatorDownloadButton, CreatorPostedNext, CreatorPublishPanel, useCreatorPublish } from '@/components/CreatorPublish';
 import { creatorCanvasFollowsRun, creatorCanvasPhase, creatorCanvasSettledStatus, creatorCanvasTitle } from '@/lib/creator-canvas-phase';
@@ -3829,7 +3830,11 @@ function VideoCreator({
         // and where it was still waiting to be marked as the layout, it goes on waiting.
         if (!addressNamesLayoutHandOff(window.location.search)) {
             const waiting = readLayoutHandOffWaiting(tabStorage(), layoutHandOffExportId);
-            if (waiting && referenceVideosRef.current.some((reference) => reference.id === waiting && reference.role !== 'layout')) setLayoutHandOffClipId(waiting);
+            // Only while no clip is the layout: one that got the mark since (a later hand-off, or
+            // by hand) keeps it, and this clip is an ordinary one.
+            const still = layoutHandOffStillWaiting(waiting, referenceVideosRef.current);
+            if (still) setLayoutHandOffClipId(still);
+            else if (waiting) forgetLayoutHandOffWaiting(tabStorage(), layoutHandOffExportId);
             return;
         }
         void takeLayoutHandOffEvent(layoutHandOffExportId, layoutHandOffLayoutId);

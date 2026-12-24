@@ -317,7 +317,6 @@ export class SceneManager {
     canvas.addEventListener('pointerup', this.onEveryButtonUp)
     canvas.addEventListener('pointercancel', this.endGizmoDrag)
     canvas.addEventListener('lostpointercapture', this.endGizmoDrag)
-    window.addEventListener('blur', this.endGizmoDrag)
     // Keys are not the view's: the studio's own key map hears them on its root
     // element, so a shortcut never fires from another part of the app.
 
@@ -415,7 +414,6 @@ export class SceneManager {
     this.canvas.removeEventListener('pointerup', this.onEveryButtonUp)
     this.canvas.removeEventListener('pointercancel', this.endGizmoDrag)
     this.canvas.removeEventListener('lostpointercapture', this.endGizmoDrag)
-    window.removeEventListener('blur', this.endGizmoDrag)
     this.transform.detach()
     this.controls.dispose()
     this.transform.dispose()
@@ -853,9 +851,15 @@ export class SceneManager {
    * the move is kept and reported as any drag's is. The gizmo puts its drag
    * down only on a release of the first button, so one let go under another
    * button (the browser tells that last release as the other button's), a
-   * touch the browser took away, a lost capture or a window left with the
-   * button down stood for ever: never kept, and `gizmoHeld` true until a whole
-   * new click on the view.
+   * touch the browser took away or a lost capture stood for ever: never kept,
+   * and `gizmoHeld` true until a whole new click on the view.
+   *
+   * Not on the window's `blur`: the button is still down then, and the free
+   * view's own controls heard that press too and wait in their turning state,
+   * kept still only by being switched off while the gizmo drags. A drag ended
+   * under a held button switched them on again, and the next move of the
+   * pointer swung the view round by the whole way from the press. A window
+   * left in mid-drag keeps its drag, which ends at the release.
    */
   private endGizmoDrag = (): void => {
     if (this.transform.dragging) this.transform.pointerUp(null)

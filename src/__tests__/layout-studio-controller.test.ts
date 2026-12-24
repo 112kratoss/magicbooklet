@@ -563,6 +563,42 @@ describe("the controller's part in a held transform and its keys", () => {
     }
   });
 
+  it('moves a rider that has marks of its own with the vehicle it was dragged with', () => {
+    // Check of the gap fixes (R5): every rider of a dragged vehicle was left out as carried. One
+    // with marks is at its marks, which the vehicle does not carry: it followed the hand and
+    // went back when the hand let go.
+    const { store, controller, entity, marks } = studio();
+    controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);
+    const at = entity('kenji').transform.position;
+    const walked = controller.commit('Marked', [
+      {
+        op: 'set_marks',
+        shotId: store.getState().shotId!,
+        entityId: 'kenji',
+        marks: [
+          { time: 0, x: at.x, z: at.z, gait: 'stand' },
+          { time: 2, x: at.x + 1, z: at.z, gait: 'walk' },
+        ],
+      },
+    ]);
+    expect(walked).toBe(true);
+    expect(marks('kenji').length).toBe(2);
+    const before = marks('kenji').map((mark) => mark.position.x);
+    const carWas = entity('car').transform.position.x;
+    const seat = entity('kenji').attachedLocal;
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'car', dx: 3, dy: 0, dz: 0, dRotationY: 0 },
+        { entityId: 'kenji', dx: 3, dy: 0, dz: 0, dRotationY: 0 },
+      ],
+    });
+    expect(entity('car').transform.position.x).toBeCloseTo(carWas + 3, 6);
+    marks('kenji').forEach((mark, i) => expect(mark.position.x).toBeCloseTo(before[i]! + 3, 6));
+    // His seat on the car is as it was: the car went the same three metres under it.
+    expect(entity('kenji').attachedLocal).toEqual(seat);
+  });
+
   it('moves a rider by as far as the hand moved it, once its vehicle has been somewhere without it', () => {
     const { store, controller, entity } = studio();
     controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);

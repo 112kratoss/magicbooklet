@@ -12,17 +12,18 @@ import { AGENT_CONNECTED_KEY, agentConnectedAfter } from '@/lib/agent-connected-
 import { createLayoutAgentExport, type LayoutAgentExport } from '@/lib/layout-studio-agent-export';
 import { createLayoutAgentFollower, type LayoutAgentFollower } from '@/lib/layout-studio-agent-follower';
 import { createLayoutStudioAssistant, layoutAssistantIsOffered, type LayoutStudioAssistant } from '@/lib/layout-studio-assistant';
-import { layoutStudioAddress, type LayoutStart, type LayoutStudioOpen } from '@/lib/layout-list';
+import { layoutLeaveReturnsToEntry, type LayoutStart, layoutStudioAddress, type LayoutStudioOpen } from '@/lib/layout-list';
 import { createLayoutSessionFetch, type LayoutSession, type LayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending';
 import {
   currentLayoutEntryPlace,
   forgetLayoutCreateKey,
-  keepLayoutCreateKey,
   forgetLayoutShownOnLeave,
+  keepLayoutCreateKey,
   keepLayoutMadeUnderKey,
   keepLayoutShownUnderGuard,
   LAYOUT_LEAVE_GUARD_KEY,
+  layoutEntryIsLeaveQuestions,
   readLayoutCreateKey,
   storedLayoutEntryState,
   withLayoutCreateMark,
@@ -93,7 +94,7 @@ export interface LayoutStudio {
   /** What a new layout began as, or null for a stored one. */
   start: LayoutStart | null;
   /** Leaving was chosen at the leave question: forgets what this studio's history entries were kept as showing. */
-  forgetEntries: () => void;
+  forgetEntries: (to: string | null) => void;
   /**
    * A new layout whose history entry carries a create key: it was changed here before, and its
    * first create may have landed. Asked about once, as the studio comes up.
@@ -165,6 +166,10 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
   let madeUnderKey: string | null = null;
   // The leave question's id a layout's address was last written under (`keepLayoutShownUnderGuard`).
   let shownUnderGuardId: string | null = null;
+  // What the page's own history entry asks for. What the studio was opened as, until a layout's
+  // address is written on that entry itself: a new layout first stored with no leave question
+  // up. Written on the question's entry, it leaves the page's own entry as it was.
+  let entryOpen: LayoutStudioOpen = open;
   const store = createLayoutStudioStore(
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
@@ -203,6 +208,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
       // And every time the address is written on the leave question's entry: a layout first
       // stored, or kept as a copy, while leaving was being asked about.
       shownUnderGuardId = keepLayoutShownUnderGuard(place, id) ?? shownUnderGuardId;
+      if (!layoutEntryIsLeaveQuestions(place)) entryOpen = { kind: 'layout', id };
       forgetLayoutCreateKey(place);
       onStored?.(id);
       window.history.replaceState(storedLayoutEntryState(window.history.state), '', layoutStudioAddress({ kind: 'layout', id }));
@@ -243,9 +249,14 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // is opened for no run: a message costs what it uses, which is not known before it is asked.
     onOutOfCredits: () => openCreditTopUp(null),
   });
-  // Leaving was chosen at the leave question: this studio's entries are taken at their addresses
-  // from here on, so the layout an address names is the one that opens there.
-  const forgetEntries = (): void => forgetLayoutShownOnLeave(entryPlace(), shownUnderGuardId, madeUnderKey);
+  // Leaving was chosen at the leave question, for the address this studio's own entry has now
+  // (`entryOpen`, which is not what the studio was opened as once a new layout was stored): the
+  // entry is taken at its address from here on, so the layout it names is the one that opens
+  // there. Not for any other way out (another page, the list, Back): the studio stays this
+  // entry's until the page it is left for is drawn.
+  const forgetEntries = (to: string | null): void => {
+    if (layoutLeaveReturnsToEntry(entryOpen, to)) forgetLayoutShownOnLeave(entryPlace(), shownUnderGuardId, madeUnderKey);
+  };
   return { store, controller, saves, deliver, follower, assistant, modal, agentExport, requests, openId, start, resume, forgetEntries };
 }
 

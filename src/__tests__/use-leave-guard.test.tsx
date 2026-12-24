@@ -32,7 +32,7 @@ function DraftPage({
 }: {
   guardBack?: boolean;
   historyKey?: string;
-  onLeave?: () => void;
+  onLeave?: (to: string | null) => void;
   question?: ConfirmationRequest;
 }) {
   const [draft, setDraft] = useState('');
@@ -199,6 +199,8 @@ describe('useLeaveGuard', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/drafts'));
     expect(back).toHaveBeenCalledTimes(2);
     expect(onLeave).toHaveBeenCalledTimes(1);
+    // Back names no address.
+    expect(onLeave).toHaveBeenCalledWith(null);
   });
 
   // Seen in Layout Studio (2026-12-24): a new layout first stored while the guard is up has its
@@ -274,6 +276,34 @@ describe('useLeaveGuard', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
+  it('goes up again when the page\'s own entry is reached with nothing holding the guard', async () => {
+    // Check of the gap fixes (R11). Two quick Backs: the first is answered with a Forward, the
+    // second lands on the entry before the page, and that Forward then lands on the page's own
+    // entry. Nothing held the guard by then, the handler returned, and a page with unsaved work
+    // had no question left for the next Back. jsdom aims two Backs of one task at the same
+    // entry, so the same arrival is made here by a jump two back and one forward.
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    await guardEntryAgain();
+    await traverse(-2);
+    await traverse(1);
+    // On the page's entry, its draft still here: the guard is over it again, and asks nothing
+    // for an arrival.
+    await guardEntryAgain();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    // And it asks at the next Back, as it did before.
+    await pressBack();
+    expect(await screen.findByRole('alertdialog', { name: 'Leave this draft?' })).toBeInTheDocument();
+    await guardEntryAgain();
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stay' }));
+    expect(screen.getByLabelText('Draft')).toHaveValue('A first line');
+  });
+
   it('asks before a link leaves, then steps off its entry before the router follows the link', async () => {
     const onLeave = vi.fn();
     const back = vi.spyOn(window.history, 'back');
@@ -293,6 +323,8 @@ describe('useLeaveGuard', () => {
     await waitFor(() => expect(routerMocks.push).toHaveBeenCalledWith('/showcase?tab=new'));
     expect(back.mock.invocationCallOrder[0]).toBeLessThan(routerMocks.push.mock.invocationCallOrder[0]);
     expect(onLeave).toHaveBeenCalledTimes(1);
+    // The page is told where the leave goes, where the guard knows: a link's own address.
+    expect(onLeave).toHaveBeenCalledWith('/showcase?tab=new');
   });
 
   // The layout's "Skip to content" (`#main-content`) is the first link a

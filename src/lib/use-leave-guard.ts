@@ -29,7 +29,9 @@
  *   closed tab still ask.
  * - `onLeave` (optional): runs when the person answers the question with a
  *   leave, as the page starts to go, for anything the page drops on its way
- *   out. It does not run for `leave()`.
+ *   out. It is told where the leave goes where the guard knows it, a link's
+ *   own address (path, search and fragment), and null for Back and for a way
+ *   out it was only handed to run. It does not run for `leave()`.
  *
  * Returns `leave(navigate)`, for the page's own ways out once its work is
  * safe or the person has already said to drop it (a save that moves on,
@@ -76,7 +78,7 @@ export interface LeaveGuardOptions {
   question: ConfirmationRequest;
   historyKey: string;
   guardBack?: boolean;
-  onLeave?: () => void;
+  onLeave?: (to: string | null) => void;
 }
 
 export interface LeaveGuard {
@@ -182,7 +184,7 @@ export function useLeaveGuard({
   // A Back was undone by a Forward onto the guard entry, and its question waits for that to land.
   const askOnGuardEntryRef = useRef(false);
   const askToLeave = useEffectEvent(() => askToConfirm(question));
-  const reportLeaving = useEffectEvent(() => onLeave?.());
+  const reportLeaving = useEffectEvent((to: string | null) => onLeave?.(to));
 
   // Every way out (a save, Skip for now, a confirmed link, a confirmed Back)
   // steps off the guard entry before it moves on: left under the next page,
@@ -217,7 +219,7 @@ export function useLeaveGuard({
 
     // A leave goes off the guard entry first, with the page's own
     // `beforeunload` quiet while the way out chosen starts.
-    const askThenLeave = (navigate: () => void) => {
+    const askThenLeave = (navigate: () => void, to: string | null = null) => {
       void askToLeave().then((confirmed) => {
         if (!confirmed) return;
 
@@ -228,7 +230,7 @@ export function useLeaveGuard({
           }, 0);
           navigate();
         });
-        reportLeaving();
+        reportLeaving(to);
       });
     };
 
@@ -272,7 +274,7 @@ export function useLeaveGuard({
       askThenLeave(() => {
         publishNavigationStartTo(href);
         router.push(href);
-      });
+      }, href);
     };
 
     const releaseWayOuts = holdWayOutsWith((navigate) => {
@@ -357,7 +359,7 @@ export function useLeaveGuard({
           allowDirtyNavigationRef.current = true;
           // Off the guard entry, then the Back that was asked for.
           leave(() => window.history.back(), { byBack: true });
-          reportLeaving();
+          reportLeaving(null);
         });
         return;
       }
@@ -365,7 +367,17 @@ export function useLeaveGuard({
         holdGuardEntry(guardId);
         return;
       }
-      if (!leaveGuardEntryRef.current) return;
+      if (!leaveGuardEntryRef.current) {
+        // The page's own entry, reached with nothing holding the guard and its work still
+        // unsaved: two Backs ran before the Forward the first was answered with, which then
+        // landed here, or a jump past the page came back onto it. The guard's entry is still the
+        // one after this, so the page goes back onto it (held there, below) with nothing asked:
+        // this is an arrival. Left here, the next Back went with no question.
+        if (isDirtyRef.current && readLeaveGuardId(event.state, pageKeyFor(historyKey)) === leaveGuardIdRef.current && leaveGuardIdRef.current) {
+          window.history.forward();
+        }
+        return;
+      }
       leaveGuardEntryRef.current = false;
       // Only Back onto the page's entry under the guard's is the guard's own.
       // Any other entry is a jump further, with nothing to ask or undo: away

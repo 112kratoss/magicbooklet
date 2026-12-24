@@ -99,7 +99,7 @@ describe('asking for a clip', () => {
       expect(service.tableCalls.map((call) => [call.table, call.filters])).toEqual([
         ['layout_export_requests', [['user_id', USER], ['created_at from', '2026-12-22T00:00:00.000Z']]],
         ['layout_export_requests', [['user_id', USER], ['request_key', expect.stringMatching(/^[0-9a-f-]{36}$/u)]]],
-        ['layout_export_requests', [['user_id', USER], ['project_id', LAYOUT], ['status', ['pending', 'claimed']], ['expires_at after', '2026-12-22T10:00:00.000Z']]],
+        ['layout_export_requests', [['user_id', USER], ['project_id', LAYOUT], ['status', ['pending', 'claimed']]]],
       ]);
     });
 
@@ -119,6 +119,29 @@ describe('asking for a clip', () => {
       const older = askAt(20, 3, [], [row({ doc_version: 3 })]);
       expect(await older.result).toEqual({ ok: false, kind: 'limit', limit: 20 });
       expect(older.service.rpcCalls).toEqual([]);
+    });
+
+    // Check of the gap fixes (R1). The function leaves a request alone while a studio's claim on
+    // it is fresh, whatever the clock and the layout do. Read as open only until `expires_at`
+    // and only at the layout's own version, such a request had its repeat told the day was spent
+    // while its clip was being drawn.
+    it('answers a clip a studio is drawing now, past the time it was to wait until', async () => {
+      const drawing = row({ status: 'claimed', claimed_at: '2026-12-22T09:59:30.000Z', expires_at: '2026-12-22T09:59:50.000Z' });
+      const { service, result } = askAt(20, 3, [], [drawing]);
+      expect(await result).toMatchObject({ ok: true, replayed: true, request: { id: REQUEST } });
+      expect(service.rpcCalls).toEqual([]);
+    });
+
+    it('says the layout is busy where a studio is drawing a clip of a version the layout has left', async () => {
+      const drawing = row({ status: 'claimed', claimed_at: '2026-12-22T09:59:30.000Z', doc_version: 3 });
+      expect(await askAt(20, 3, [], [drawing]).result).toMatchObject({ ok: false, kind: 'busy', request: { id: REQUEST } });
+    });
+
+    it('takes a claim that has lapsed, on a request past its time, for no open clip', async () => {
+      const lapsed = row({ status: 'claimed', claimed_at: '2026-12-22T09:50:00.000Z', expires_at: '2026-12-22T09:59:50.000Z' });
+      expect(await askAt(20, 3, [], [lapsed]).result).toEqual({ ok: false, kind: 'limit', limit: 20 });
+      // And a request that only waits is open until its time, as before.
+      expect(await askAt(20, 3, [], [row({ expires_at: '2026-12-22T09:59:50.000Z' })]).result).toEqual({ ok: false, kind: 'limit', limit: 20 });
     });
 
     it('still answers the repeat of a request, which the function knows by its key and writes nothing for', async () => {

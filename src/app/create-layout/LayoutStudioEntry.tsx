@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
-import { layoutStudioInstanceFor, layoutStudioInstanceStored, readLayoutStudioOpen, type LayoutStudioInstance, type LayoutStudioOpen } from '@/lib/layout-list';
+import { layoutEntryShowsFor, type LayoutStudioInstance, layoutStudioInstanceFor, layoutStudioInstanceStored, type LayoutStudioOpen, readLayoutStudioOpen } from '@/lib/layout-list';
 import { currentLayoutEntryPlace, readLayoutShownFromEntry } from '@/lib/layout-studio-entry-state';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
@@ -57,13 +57,14 @@ function nextInstance(mounted: LayoutStudioInstance | null, told: { instance: La
  * entry under a leave question keeps its address when a layout's address is written on the
  * question's entry: "new" once a new layout is stored, the original's once a layout is kept as a
  * copy (`layoutStudioInstanceFor`). Back onto it has made it the browser's entry by the time the
- * page is drawn for it. A leave that was chosen at the question takes the record away first
- * (`forgetLayoutShownOnLeave`), so an entry stepped onto on the way out is taken at its address.
+ * page is drawn for it. A link is drawn first, with the browser still on the entry being left:
+ * that entry's record is not the link's, and is not read as it (`layoutEntryShowsFor`). And a
+ * leave chosen at the question for this entry's own address, which the router does nothing for,
+ * takes the record away first (`forgetLayoutShownOnLeave`), so the entry is taken at its address.
  */
-function shownOnThisEntry(mounted: LayoutStudioInstance | null): LayoutStudioOpen | null {
+function shownOnThisEntry(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen): LayoutStudioOpen | null {
   if (!mounted || typeof window === 'undefined') return null;
-  const id = readLayoutShownFromEntry(currentLayoutEntryPlace());
-  return id ? { kind: 'layout', id } : null;
+  return layoutEntryShowsFor(open, window.location.search, readLayoutShownFromEntry(currentLayoutEntryPlace()));
 }
 
 /**
@@ -85,7 +86,7 @@ export default function LayoutStudioEntry({ agentConnected = false }: { agentCon
   // The instance for this address, kept in state so the next address is judged against it. None
   // while the list is up: the studio is gone then, and what an entry is known to show is judged
   // against a studio that is on the page (`shownOnThisEntry`), never one remembered from before.
-  const instance = open ? layoutStudioInstanceFor(mounted, open, shownOnThisEntry(mounted)) : null;
+  const instance = open ? layoutStudioInstanceFor(mounted, open, shownOnThisEntry(mounted, open)) : null;
   if (instance !== mounted) tell({ instance });
   // Read once by the studio, as it is made: `tell` is the same function for the page's life.
   const stored = (id: string) => tell({ stored: id });

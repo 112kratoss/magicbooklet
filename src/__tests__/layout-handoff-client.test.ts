@@ -5,6 +5,7 @@ import {
   addressNamesLayoutHandOff,
   forgetLayoutHandOffWaiting,
   keepLayoutHandOffWaiting,
+  layoutHandOffStillWaiting,
   readLayoutHandOffWaiting,
   addressWithoutLayoutHandOff,
   LAYOUT_HAND_OFF_WORDS,
@@ -221,5 +222,39 @@ describe('a handed-off clip that is on the page', () => {
     expect(LAYOUT_HAND_OFF_WORDS.notMarked('Kling 3.0')).toBe(
       'Your layout clip is in the reference videos, but this run on Kling 3.0 cannot be told to follow it. Pick a model that follows a layout and it is marked for you.',
     );
+  });
+});
+
+describe('a waiting hand-off clip, after a later hand-off', () => {
+  // Check of the gap fixes (R10). The record was kept per export and cleared only when its own
+  // clip was marked: Back to the entry of an older hand-off marked its clip at once, and the
+  // newer clip, which the run was to follow, lost the mark.
+  const tab = () => {
+    const kept = new Map<string, string>();
+    return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+  };
+
+  it('gives way: a tab has one hand-off waiting, the last one taken', () => {
+    const storage = tab();
+    keepLayoutHandOffWaiting(storage, 'export-1', 'clip-1');
+    keepLayoutHandOffWaiting(storage, 'export-2', 'clip-2');
+    expect(readLayoutHandOffWaiting(storage, 'export-1')).toBeNull();
+    expect(readLayoutHandOffWaiting(storage, 'export-2')).toBe('clip-2');
+    // Forgetting the older one, late, does not take the newer one's.
+    forgetLayoutHandOffWaiting(storage, 'export-1');
+    expect(readLayoutHandOffWaiting(storage, 'export-2')).toBe('clip-2');
+    forgetLayoutHandOffWaiting(storage, 'export-2');
+    expect(readLayoutHandOffWaiting(storage, 'export-2')).toBeNull();
+  });
+
+  it('waits on only while it is in the draft and no clip is the layout', () => {
+    const waits = [{ id: 'clip-1' }, { id: 'clip-9', role: 'reference' }];
+    expect(layoutHandOffStillWaiting('clip-1', waits)).toBe('clip-1');
+    // Another clip is the layout now: this one is an ordinary clip, to be marked by hand.
+    expect(layoutHandOffStillWaiting('clip-1', [{ id: 'clip-1' }, { id: 'clip-2', role: 'layout' }])).toBeNull();
+    // It was marked itself, or taken out of the draft, or nothing was kept.
+    expect(layoutHandOffStillWaiting('clip-1', [{ id: 'clip-1', role: 'layout' }])).toBeNull();
+    expect(layoutHandOffStillWaiting('clip-1', [{ id: 'clip-9' }])).toBeNull();
+    expect(layoutHandOffStillWaiting(null, waits)).toBeNull();
   });
 });

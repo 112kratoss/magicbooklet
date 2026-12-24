@@ -723,6 +723,10 @@ type Place = { position: V3; rotationY: number };
 const NO_MARKS: readonly ActorMark[] = [];
 
 /** An entity's own marks. Shots of a scene share one blocking, so there is one list to find. */
+export function layoutEntityHasMarks(scene: Pick<Scene, 'blocking'>, entityId: string): boolean {
+  return ownMarks(scene, entityId).length > 0;
+}
+
 function ownMarks(scene: Pick<Scene, 'blocking'>, entityId: string): readonly ActorMark[] {
   for (const take of scene.blocking) {
     const marks = take.tracks.find((track) => track.entityId === entityId)?.marks;
@@ -916,7 +920,12 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         }
       }
       // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
-      if (entity.attachedTo !== undefined) {
+      // Not one with marks of its own. It does not ride while it has them: it is at its marks,
+      // its stored place with them, and a move of it is a move of its walk. Its seat is where it
+      // goes back to once the marks are gone, and stays as it is: made again from the stored
+      // place it would be the way from the vehicle to the walk, and taken along with the walk it
+      // went twice when rider and vehicle were moved together.
+      if (entity.attachedTo !== undefined && !(entity.attachedLocal && ownMarks(scene, entity.id).length > 0)) {
         const parent = scene.entities.find((candidate) => candidate.id === entity.attachedTo);
         if (parent) entity.attachedLocal = seatOn(scene, parent, entity);
       }
@@ -1189,11 +1198,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       people.forEach((entity, i) => {
         const spec = specs[i];
         if (!spec) return;
+        const turned = spec.rotationY - entity.transform.rotationY;
         entity.transform.rotationY = spec.rotationY;
         // A rider is turned in its seat: the seat says how it is turned on what it rides, and
-        // is what it goes back to if its marks are taken away.
+        // is what it goes back to if its marks are taken away. Turned only: one that already had
+        // marks is stored where they are, and its seat is not made again from there.
         const ridden = entity.attachedTo === undefined ? undefined : scene.entities.find((candidate) => candidate.id === entity.attachedTo);
-        if (ridden && entity.attachedLocal) entity.attachedLocal = seatOn(scene, ridden, entity);
+        if (ridden && entity.attachedLocal) entity.attachedLocal = { ...entity.attachedLocal, rotY: entity.attachedLocal.rotY + turned };
         const routine = fitRoutine(entity, spec.marks.map(fromGenerated), shot);
         setTrack(scene, take, entity, joinRoutine(entity, routine, shot, op.kind));
       });

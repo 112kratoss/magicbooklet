@@ -33,6 +33,9 @@ import { createTemporaryMediaReadUrl } from '@/lib/temporary-media-read-url';
  * the database by whichever function looks next, so nothing runs on a clock.
  */
 
+/** An account has one open request a layout at most; a few are read in case a lapsed one stands beside it. */
+const OPEN_REQUESTS_READ = 5;
+
 type RequestRow = {
   id: string;
   project_id: string;
@@ -142,20 +145,26 @@ export async function requestLayoutExport({
       if ((known.data ?? []).length === 0) {
         // A repeat that carries no key is given a new one each time, so its key says nothing.
         // The function answers a clip that is still open before it counts; with rows gone it
-        // cannot be asked, so that answer is read here, and nothing is written or counted.
+        // cannot be asked, so that answer is read here, and nothing is written or counted. Open
+        // as the function has it (`settle_layout_export_request`): a request a studio claimed
+        // within the lease is left alone whatever the clock and the layout do, and any other
+        // until the time it waits until.
         const open = await serviceClient
           .from('layout_export_requests')
           .select('*')
           .eq('user_id', userId)
           .eq('project_id', projectId)
           .in('status', ['pending', 'claimed'])
-          .gt('expires_at', new Date(now).toISOString())
-          .limit(1);
+          .limit(OPEN_REQUESTS_READ);
         if (open.error) {
           logBackendError('failed_to_find_open_layout_export_request', { error: open.error });
           return { ok: false, kind: 'service', failure: failed('ask for the clip') };
         }
-        const waiting = (open.data ?? [])[0] as RequestRow | undefined;
+        const rows = (open.data ?? []) as Array<RequestRow & { claimed_at?: string | null }>;
+        const drawing = rows.find(
+          (row) => row.status === 'claimed' && typeof row.claimed_at === 'string' && Date.parse(row.claimed_at) > now - LAYOUT_EXPORT_REQUEST_LIMITS.leaseSeconds * 1000,
+        );
+        const waiting = drawing ?? rows.find((row) => Date.parse(row.expires_at) > now);
         if (!waiting) return { ok: false, kind: 'limit', limit: perDay };
         const read = await readLayoutProject({ supabase, userId, projectId });
         if (!read.ok) return { ok: false, kind: 'service', failure: read };
@@ -164,8 +173,9 @@ export async function requestLayoutExport({
         const wanted = shotId === undefined ? shots[0] : shots.find((id) => id === shotId);
         if (!wanted) return { ok: false, kind: 'noShot', docVersion, shots };
         // A request of a version the layout has left would be ended by the function, which would
-        // then count for a new one: the day is spent.
-        if (waiting.doc_version !== docVersion) return { ok: false, kind: 'limit', limit: perDay };
+        // then count for a new one: the day is spent. Not one a studio is drawing now: that one
+        // stands, and the layout is busy with it.
+        if (waiting.doc_version !== docVersion) return drawing ? { ok: false, kind: 'busy', request: toRecord(waiting) } : { ok: false, kind: 'limit', limit: perDay };
         return waiting.shot_id === wanted ? { ok: true, request: toRecord(waiting), replayed: true } : { ok: false, kind: 'busy', request: toRecord(waiting) };
       }
     }

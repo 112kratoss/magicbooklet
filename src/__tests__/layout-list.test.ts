@@ -6,7 +6,10 @@ import {
   checkLayoutTitle,
   LAYOUT_TITLE_MAX_LENGTH,
   layoutAge,
+  layoutEntryShowsFor,
+  layoutLeaveReturnsToEntry,
   layoutListIsFull,
+  type LayoutListPage,
   layoutStudioAddress,
   layoutStudioInstanceFor,
   layoutStudioInstanceStored,
@@ -14,7 +17,6 @@ import {
   readLayoutStudioOpen,
   withLayoutRenamed,
   withoutLayout,
-  type LayoutListPage,
 } from '@/lib/layout-list';
 
 const row = (id: string, more: Record<string, unknown> = {}) => ({
@@ -239,5 +241,50 @@ describe('which studio an address belongs to', () => {
     // A layout that is already stored has nothing to be told.
     const onA = first(layout('a'));
     expect(layoutStudioInstanceStored(onA, 'a')).toBe(onA);
+  });
+});
+
+describe('a leave that goes to the address the studio\'s own history entry has', () => {
+  // Check of the gap fixes (R9). The entry under a leave question keeps the address the studio
+  // was opened at, and the router does nothing for a push to the address it is already on: only
+  // then must the studio stop answering for that entry. For every other way out the studio stays
+  // as it is until the page it leaves for is drawn.
+  it('is a link to the layout the studio was opened on, or to the same kind of new layout', () => {
+    expect(layoutLeaveReturnsToEntry({ kind: 'layout', id: 'layout-o' }, '/create-layout?id=layout-o')).toBe(true);
+    expect(layoutLeaveReturnsToEntry({ kind: 'new', from: 'blank' }, '/create-layout?new=blank')).toBe(true);
+  });
+
+  it('is no other way out', () => {
+    const opened = { kind: 'new', from: 'blank' } as const;
+    // Another page, the list, another layout, another kind of new layout, Back.
+    expect(layoutLeaveReturnsToEntry(opened, '/templates')).toBe(false);
+    expect(layoutLeaveReturnsToEntry(opened, '/create-layout')).toBe(false);
+    expect(layoutLeaveReturnsToEntry(opened, '/create-layout?id=layout-o')).toBe(false);
+    expect(layoutLeaveReturnsToEntry(opened, '/create-layout?new=sample')).toBe(false);
+    expect(layoutLeaveReturnsToEntry(opened, null)).toBe(false);
+    expect(layoutLeaveReturnsToEntry({ kind: 'layout', id: 'layout-o' }, '/create-layout?id=layout-c')).toBe(false);
+    expect(layoutLeaveReturnsToEntry({ kind: 'layout', id: 'layout-o' }, '/create-video?layout=layout-o')).toBe(false);
+    expect(layoutLeaveReturnsToEntry({ kind: 'layout', id: 'layout-o' }, 'http://[bad')).toBe(false);
+  });
+});
+
+describe('what a history entry is known to show, when the page is drawn for an address', () => {
+  // Last check of the gap fixes (T2). The page is drawn for a link before the browser is on the
+  // link's entry: what was read then is the record of the entry being left, and with it the
+  // studio being left was kept under the address of the layout the link names.
+  it('counts only where the browser is on the entry the page is drawn for', () => {
+    // Back onto the page's own entry under a leave question: both say "new", and the record says
+    // which layout that studio shows.
+    expect(layoutEntryShowsFor({ kind: 'new', from: 'blank' }, '?new=blank', 'layout-x')).toEqual({ kind: 'layout', id: 'layout-x' });
+    expect(layoutEntryShowsFor({ kind: 'layout', id: 'layout-o' }, '?id=layout-o', 'layout-c')).toEqual({ kind: 'layout', id: 'layout-c' });
+  });
+
+  it('is nothing while the browser is still on another entry, and where nothing was kept', () => {
+    // Drawn for a link to another layout, the browser still on the entry being left.
+    expect(layoutEntryShowsFor({ kind: 'layout', id: 'layout-z' }, '?new=blank', 'layout-x')).toBeNull();
+    expect(layoutEntryShowsFor({ kind: 'layout', id: 'layout-z' }, '?id=layout-o', 'layout-c')).toBeNull();
+    expect(layoutEntryShowsFor({ kind: 'new', from: 'sample' }, '?new=blank', 'layout-x')).toBeNull();
+    expect(layoutEntryShowsFor({ kind: 'layout', id: 'layout-o' }, '', 'layout-c')).toBeNull();
+    expect(layoutEntryShowsFor({ kind: 'layout', id: 'layout-o' }, '?id=layout-o', null)).toBeNull();
   });
 });

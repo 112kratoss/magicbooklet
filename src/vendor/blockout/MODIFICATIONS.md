@@ -198,12 +198,15 @@ Also changed:
 - **A drag the gizmo leaves standing is ended.** three's `TransformControls`
   puts its drag down only on a `pointerup` whose button is the first. A drag
   let go under another button (the browser tells the last release as that
-  button's), a `pointercancel`, a lost capture or a window left with the button
-  down stood for ever: the move was never reported and `gizmoHeld` stayed true
-  until a whole new click on the view. The view now ends such a drag itself
-  (`endGizmoDrag`: on a `pointerup` that leaves no button down, on
-  `pointercancel`, `lostpointercapture` and the window's `blur`), where the
-  hand left it, and reports it as any other.
+  button's), a `pointercancel` or a lost capture stood for ever: the move was
+  never reported and `gizmoHeld` stayed true until a whole new click on the
+  view. The view now ends such a drag itself (`endGizmoDrag`: on a `pointerup`
+  that leaves no button down, on `pointercancel` and `lostpointercapture`),
+  where the hand left it, and reports it as any other. Not on the window's
+  `blur`: the button is still down then, the orbit controls heard the same
+  press and are only kept still by being switched off while the gizmo drags,
+  and a drag ended there swung the free view round at the next move of the
+  pointer. A window left in mid-drag keeps its drag, which ends at the release.
 - **The clock runs while the live view stands down.** `suspendLive` stopped
   the whole loop, the clock with it. Deliver shows the clip's own clean frames
   in place of the live view and plays the shot from the same clock, so the

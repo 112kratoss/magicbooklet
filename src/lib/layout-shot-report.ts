@@ -240,6 +240,15 @@ interface Box {
   y1: number;
 }
 
+/**
+ * How far to either side of a long thing's middle line is still inside it, as a share of its
+ * footprint (half its length): a bus is drawn 1.25 m either side and this is 0.54, a train car
+ * 1.5 and 1.08, an aircraft's body 1.4 and 1.35, a sedan 0.9 and 0.22.
+ */
+const LONG_INSIDE_SHARE = 0.09;
+/** A long thing's width, as a share of its footprint, where its length runs across the picture. */
+const LONG_WIDTH_SHARE = 0.2;
+
 /** Longer than it is wide: its footprint is half its length, along the way it faces. */
 function hasLength(assetId: string): boolean {
   const { motion } = assetSpec(assetId);
@@ -413,63 +422,75 @@ function subjectView(camera: CameraState, aspect: number, entity: Entity, positi
   // The camera's axes once for the subject, not once for each point of it.
   const lens = projectorOf(camera, aspect);
   const upright = (at: V3, steps: number) => uprightView(lens, at, { x: at.x, y: at.y + h, z: at.z }, steps);
+  // Seen from above, height says little: how far its footprint reaches across the frame's
+  // vertical, around `at`. Nothing where the camera looks along the ground, or where an end of
+  // that reach is behind the lens. A long thing's footprint is half its length, along the way it
+  // faces: across the picture's vertical it reaches that far only where it lies along it, and
+  // seen from its side it reaches its width, which is a small share of that.
+  const uh = Math.hypot(lens.basis.up.x, lens.basis.up.z);
+  const footprint = assetSpec(entity.assetId).footprint * entity.transform.scale;
+  const long = hasLength(entity.assetId);
+  const forward = { x: -Math.sin(heading), z: -Math.cos(heading) };
+  const alongPicture = long && uh > 0 ? Math.max(LONG_WIDTH_SHARE, Math.abs((lens.basis.up.x * forward.x + lens.basis.up.z * forward.z) / uh)) : 1;
+  const lengthways = (at: V3): number => {
+    if (uh <= 0.3) return 0;
+    const reach = footprint * alongPicture;
+    const ux = (lens.basis.up.x / uh) * reach;
+    const uz = (lens.basis.up.z / uh) * reach;
+    const y = at.y + h / 2;
+    const q1 = lens.project({ x: at.x + ux, y, z: at.z + uz });
+    const q2 = lens.project({ x: at.x - ux, y, z: at.z - uz });
+    return q1.depth >= NEAR && q2.depth >= NEAR ? Math.abs(q1.y - q2.y) : 0;
+  };
   const middle = upright(position, 12);
   let inFrame = middle.n > 0;
   let screen: { x: number; y: number } | undefined = inFrame ? { x: middle.sx / middle.n, y: middle.sy / middle.n } : undefined;
   let fill = middle.fill;
-  if (middle.ahead) {
-    // Seen from above, height says little: use the footprint across the frame's vertical too.
-    const basis = lens.basis;
-    const uh = Math.hypot(basis.up.x, basis.up.z);
-    if (uh > 0.3) {
-      const fp = assetSpec(entity.assetId).footprint * entity.transform.scale;
-      const mid = { x: position.x, y: position.y + h / 2, z: position.z };
-      const ux = (basis.up.x / uh) * fp;
-      const uz = (basis.up.z / uh) * fp;
-      const q1 = lens.project({ x: mid.x + ux, y: mid.y, z: mid.z + uz });
-      const q2 = lens.project({ x: mid.x - ux, y: mid.y, z: mid.z - uz });
-      if (q1.depth >= NEAR && q2.depth >= NEAR) fill = Math.max(fill, Math.abs(q1.y - q2.y));
-    }
-  }
+  if (middle.ahead) fill = Math.max(fill, lengthways(position));
   // A bus or a train car is many metres either side of its middle. With the middle out of the
-  // picture it is looked for as what it is, a long box: its two sides and the upright face down
-  // its middle, each cut to the picture. Points along it would miss a picture that falls between
-  // them, as a tight shot on a bus's side does. It is where the part that shows is, and as large
-  // as that part: its whole height where the showing part is nearest, never the height of a
-  // middle that is beside the lens and out of the picture.
-  if (!inFrame && hasLength(entity.assetId)) {
-    const box = boxOf(entity, position, heading);
-    const fx = -Math.sin(heading);
-    const fz = -Math.cos(heading);
-    let n = 0;
+  // picture it is looked for as three upright faces along its length, each cut to the picture:
+  // the one down its middle and one a little to either side of that. Points along it would miss
+  // a picture that falls between them, as a tight shot on a bus's side does. All three are
+  // inside the vehicle as it is drawn, whatever it is: the room a vehicle is given among other
+  // things (`boxOf`) is far wider than it is drawn, and a face out there stood in empty air in
+  // front of a camera that had the vehicle behind it. The two to the sides find a steep shot
+  // that ends on the near side before it reaches the middle. Along its length the faces reach as
+  // far as its footprint, which for some is longer than it is drawn (a train car by two metres,
+  // an aircraft by five): past a drawn end and inside the footprint, an empty picture is still
+  // told as in frame. It is where the part that shows is, and as large as that part: its whole
+  // height, and from above its length, where the showing part is, never those of a middle that
+  // is beside the lens.
+  if (!inFrame && long) {
+    let seen = 0;
     let sx = 0;
     let sy = 0;
     let shown = 0;
-    for (const across of [0, box.halfWidth, -box.halfWidth]) {
-      // Across the way it faces: its right, seen from above.
-      const ox = position.x - fz * across;
-      const oz = position.z + fx * across;
-      const front = { x: ox + fx * box.halfLength, z: oz + fz * box.halfLength };
-      const back = { x: ox - fx * box.halfLength, z: oz - fz * box.halfLength };
+    for (const aside of [0, LONG_INSIDE_SHARE * footprint, -LONG_INSIDE_SHARE * footprint]) {
+      // Aside is across the way it faces: its right, seen from above.
+      const ox = position.x - forward.z * aside;
+      const oz = position.z + forward.x * aside;
+      const front = { x: ox + forward.x * footprint, z: oz + forward.z * footprint };
+      const back = { x: ox - forward.x * footprint, z: oz - forward.z * footprint };
       const showing = faceInFrame(lens, [
-        { x: front.x, y: box.y0, z: front.z },
-        { x: back.x, y: box.y0, z: back.z },
-        { x: back.x, y: box.y1, z: back.z },
-        { x: front.x, y: box.y1, z: front.z },
+        { x: front.x, y: position.y, z: front.z },
+        { x: back.x, y: position.y, z: back.z },
+        { x: back.x, y: position.y + h, z: back.z },
+        { x: front.x, y: position.y + h, z: front.z },
       ]);
       for (const corner of showing) {
         const q = lens.onScreen(corner);
-        n++;
+        seen++;
         sx += q.x;
         sy += q.y;
         const at = lens.toWorld(corner);
-        const whole = upright({ x: at.x, y: position.y, z: at.z }, 1);
-        if (whole.ahead) shown = Math.max(shown, whole.fill);
+        const foot = { x: at.x, y: position.y, z: at.z };
+        const whole = upright(foot, 1);
+        shown = Math.max(shown, whole.ahead ? whole.fill : 0, lengthways(foot));
       }
     }
-    if (n > 0) {
+    if (seen > 0) {
       inFrame = true;
-      screen = { x: Math.min(1, Math.max(0, sx / n)), y: Math.min(1, Math.max(0, sy / n)) };
+      screen = { x: Math.min(1, Math.max(0, sx / seen)), y: Math.min(1, Math.max(0, sy / seen)) };
       fill = shown;
     }
   }

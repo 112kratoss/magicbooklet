@@ -167,17 +167,23 @@ export function addressNamesLayoutHandOff(search: string): boolean {
 }
 
 type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
-const waitingUnder = (exportId: string): string => `layoutHandOffWaits:${exportId}`;
+const WAITING_KEY = 'layoutHandOffWaits';
+/** The one record's two parts: an export's id and a clip's, neither of which holds a space. */
+const waitingRecord = (exportId: string, clipId: string): string => `${exportId} ${clipId}`;
 
 /**
- * The clip a hand-off brought is still to be marked as the layout: kept in the tab by the
+ * The clip a hand-off brought is still to be marked as the layout: kept in the tab with the
  * hand-off's export. What says a clip waits is the page's own memory, and Back to the creator
  * draws the page afresh, with the hand-off it was first opened with and nothing to take (the
  * address lost it). The clip is the saved draft's by then, under the id it was given.
+ *
+ * One record for the tab, the last hand-off taken: a later hand-off's clip is the layout or
+ * waits to be, and an older clip that waited no longer does. Kept one for each export, Back to
+ * an older hand-off's entry marked its clip at once and took the mark from the newer one.
  */
 export function keepLayoutHandOffWaiting(storage: TabStorage, exportId: string, clipId: string): void {
   try {
-    storage?.setItem(waitingUnder(exportId), clipId);
+    storage?.setItem(WAITING_KEY, waitingRecord(exportId, clipId));
   } catch {
     // Not kept: after Back the clip is then an ordinary one, to be marked by hand.
   }
@@ -186,19 +192,31 @@ export function keepLayoutHandOffWaiting(storage: TabStorage, exportId: string, 
 /** The clip of this hand-off that still waits to be marked, or null. */
 export function readLayoutHandOffWaiting(storage: TabStorage, exportId: string): string | null {
   try {
-    return storage?.getItem(waitingUnder(exportId)) || null;
+    const [kept, clipId] = (storage?.getItem(WAITING_KEY) ?? '').split(' ');
+    return kept === exportId && clipId ? clipId : null;
   } catch {
     return null;
   }
 }
 
-/** The clip was marked: it waits for nothing. */
+/** The clip was marked, or waits no longer: nothing is kept for this hand-off. Another's stays. */
 export function forgetLayoutHandOffWaiting(storage: TabStorage, exportId: string): void {
   try {
-    storage?.removeItem(waitingUnder(exportId));
+    if (readLayoutHandOffWaiting(storage, exportId) !== null) storage?.removeItem(WAITING_KEY);
   } catch {
     // Nothing was kept there.
   }
+}
+
+/**
+ * The clip that waited when the page was left, if it waits still: it is in the draft, and no clip
+ * is the layout. Where another clip has the mark by now (a later hand-off, or one marked by hand)
+ * this one is an ordinary clip, and marking it would take the mark from the one the run follows.
+ */
+export function layoutHandOffStillWaiting(waitingClipId: string | null, references: ReadonlyArray<{ id: string; role?: string | null }>): string | null {
+  if (!waitingClipId) return null;
+  if (references.some((reference) => reference.role === 'layout')) return null;
+  return references.some((reference) => reference.id === waitingClipId) ? waitingClipId : null;
 }
 
 /** The address with the hand-off taken out, once it has been read: a reload does not read it again. */

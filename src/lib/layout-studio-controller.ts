@@ -12,7 +12,7 @@ import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/type
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
-import { applyLayoutOps, layoutEntityPlace } from './layout-ops';
+import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
 import {
   amendLayoutEdit,
   EMPTY_LAYOUT_HISTORY,
@@ -557,14 +557,17 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           // What rides a vehicle that is moved with it is carried by the vehicle, seat and all. A
           // move of its own would seat it again from where it was last placed, which is not where
           // it sits once its vehicle has been anywhere: it would be carried on twice, or thrown off.
+          // Not one with marks of its own: it is at its marks, which no vehicle carries, and left
+          // out it stayed behind while the hand had taken both.
           const inBatch = new Set(gesture.moves.map((move) => move.entityId));
           for (const move of gesture.moves) {
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
-            if (moved.attachedTo !== undefined && inBatch.has(moved.attachedTo)) continue;
+            const current = scene();
+            const carried = moved.attachedTo !== undefined && inBatch.has(moved.attachedTo) && !(current && layoutEntityHasMarks(current, moved.id));
+            if (carried) continue;
             // From where it is placed: for a rider that is its seat, which is where the view drew
             // it and the hand took hold of it, whatever a layout stored long ago says of it.
-            const current = scene();
             const from = current ? layoutEntityPlace(current, moved) : moved.transform;
             ops.push({
               op: 'move_entity',
