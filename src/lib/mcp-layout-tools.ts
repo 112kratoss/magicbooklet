@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { AGENT_LAYOUT_EXPORT_RECORD_CODES, startOfUtcDay } from '@/lib/agent-tool-calls';
 import {
+  AGENT_LAYOUT_PICTURE_RATE_LIMIT,
   AGENT_LAYOUT_READ_RATE_LIMIT,
   AGENT_LAYOUT_WRITE_RATE_LIMIT,
   BackendRateLimitError,
@@ -16,7 +17,7 @@ import {
   type LayoutCatalogueItem,
 } from '@/lib/layout-agent-catalogue';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
-import { LAYOUT_CREATOR_WORDS, layoutIds, reportLineNamesOf, reportShots, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
+import { LAYOUT_CREATOR_WORDS, layoutIds, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { layoutOpGroupOf } from '@/lib/layout-op-groups';
@@ -233,10 +234,14 @@ function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly stri
 /** Said where a picture was asked for and could not be made: the call did what it does all the same. */
 const NO_PICTURE_WORDS = 'The picture could not be drawn this time. Everything else in this answer stands; get_layout with pictures may give it.';
 
+/** Said where an edit asked to see the shots it changed, and there are none. */
+const NOTHING_CHANGED_WORDS = 'No picture: this edit changed no shot that is still in the layout.';
+
 /**
  * The answer with the picture that was asked for, if one was: the image beside the text, and what it
  * shows in both halves. A picture is a courtesy to an answer that is already made, so one that fails
- * is logged, left out and said to be, and never fails the call.
+ * is logged, left out and said to be, and never fails the call; nor does one past the limit pictures
+ * have of their own.
  */
 async function withPictures(answer: CallToolResult, doc: LayoutDoc, request: LayoutPictureRequest | null, context: McpToolContext): Promise<CallToolResult> {
   if (!request) return answer;
@@ -245,11 +250,18 @@ async function withPictures(answer: CallToolResult, doc: LayoutDoc, request: Lay
     content: [...answer.content, { type: 'text', text: words }],
     structuredContent: { ...(answer.structuredContent as Record<string, unknown> | undefined), picture },
   });
+  if (request.kind === 'shots' && request.shotIds.length === 0) return said(NOTHING_CHANGED_WORDS, { about: NOTHING_CHANGED_WORDS });
   try {
-    const { image, words, drawn, notDrawn, hidden } = await context.services.drawLayoutPictures(doc, request);
-    const answered = said(words, { about: words, drawn, ...(notDrawn.length ? { not_drawn: notDrawn } : {}), hidden });
+    await context.services.enforceBackendRateLimit(context.createAdminSupabase(), { ...AGENT_LAYOUT_PICTURE_RATE_LIMIT, key: context.userId });
+    const { image, words, drawn, notDrawn, hidden, coarse } = await context.services.drawLayoutPictures(doc, request);
+    const answered = said(words, { about: words, drawn, ...(notDrawn.length ? { not_drawn: notDrawn } : {}), ...(coarse.length ? { coarse } : {}), hidden });
     return { ...answered, content: [...answered.content, image] };
   } catch (error) {
+    if (error instanceof BackendRateLimitError) {
+      const { resetAt } = error.state;
+      const words = `No picture: ${AGENT_LAYOUT_PICTURE_RATE_LIMIT.limit} answers with one are given a creator's agents in ten minutes, and they are used. Ask again in ${error.retryAfterSeconds} seconds (${resetAt}). Everything else in this answer stands.`;
+      return said(words, { about: words, retry_after_seconds: error.retryAfterSeconds, reset_at: resetAt });
+    }
     logBackendError('mcp_layout_picture_failed', { error });
     return said(NO_PICTURE_WORDS, { about: NO_PICTURE_WORDS });
   }
@@ -547,9 +559,9 @@ const getLayoutTool = defineTool({
       pictures === 'all'
         ? { kind: 'shots', shotIds: (sceneId ? [doc.scenes.find((scene) => scene.id === sceneId)!] : doc.scenes).flatMap((scene) => scene.shots.map((shot) => shot.id)) }
         : pictures === 'above'
-          ? { kind: 'above', shotId: reported }
+          ? { kind: 'above', shotId: reported, about: reportOn }
           : pictures === 'shot' || picturesAt
-            ? { kind: 'shot', shotId: reported, ...(picturesAt ? { at: [...picturesAt].sort((a, b) => a - b) } : {}) }
+            ? { kind: 'shot', shotId: reported, about: reportOn, ...(picturesAt ? { at: [...picturesAt].sort((a, b) => a - b) } : {}) }
             : null;
     const view = viewLayout(doc, { sceneId, marksOf });
     const reports = reportsOf(doc, [reported], { reportOn });
@@ -622,7 +634,7 @@ const editLayoutTool = defineTool({
       ops as LayoutOp[],
     );
     // A new title alone changes no shot, so there is nothing to look at.
-    return withPictures(answer, layout.doc, pictures && ops.length > 0 ? { kind: 'shots', shotIds: touched } : null, context);
+    return withPictures(answer, layout.doc, pictures && ops.length > 0 ? { kind: 'shots', shotIds: shotsChangedBy(ops as LayoutOp[], layout.doc, result.before) } : null, context);
   },
 });
 

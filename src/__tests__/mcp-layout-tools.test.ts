@@ -10,6 +10,7 @@ import { z } from 'zod';
 
 import { logBackendError } from '@/lib/backend-logger';
 import {
+  AGENT_LAYOUT_PICTURE_RATE_LIMIT,
   AGENT_LAYOUT_READ_RATE_LIMIT,
   AGENT_LAYOUT_WRITE_RATE_LIMIT,
   BackendRateLimitError,
@@ -224,8 +225,8 @@ describe('a picture in the answer', () => {
     expect(text).toMatch(/It is not the clip/u);
     expect(text).toContain('What the camera sees');
     expect(shown.structuredContent).toMatchObject({ picture: { drawn: expect.arrayContaining([{ shot_id: 'sh1', at_s: 8 }]) }, reports: expect.any(Array) });
-    // One read each, as without a picture.
-    expect(enforce).toHaveBeenCalledTimes(2);
+    // One read each, as without a picture, and the picture's own count beside the second.
+    expect(enforce.mock.calls.map(([, limit]) => limit.scope)).toEqual(['agent:layout-read', 'agent:layout-read', 'agent:layout-picture']);
   });
 
   it('draws the plan, chosen moments, and the start and end of every shot, and says what is hidden and by what', async () => {
@@ -238,7 +239,7 @@ describe('a picture in the answer', () => {
     expect(at.structuredContent).toMatchObject({
       picture: { drawn: [{ shot_id: 'sh2', at_s: 0.5 }, { shot_id: 'sh2', at_s: 3 }], hidden: [expect.objectContaining({ shot_id: 'sh2', entity_id: 'ana', behind: 'wall' })] },
     });
-    expect(JSON.stringify(at.content)).toMatch(/SEEN: ana is \d+% hidden by wall at/u);
+    expect(JSON.stringify(at.content)).toMatch(/SEEN, each at its worst moment drawn: ana is \d+% hidden by wall at/u);
 
     const all = await raw('get_layout', { layout_id: LAYOUT, pictures: 'all' });
     expect(all.structuredContent).toMatchObject({ picture: { drawn: [{ shot_id: 'sh1', at_s: 0 }, { shot_id: 'sh1', at_s: 8 }, { shot_id: 'sh2', at_s: 0 }, { shot_id: 'sh2', at_s: 4 }] } });
@@ -264,6 +265,42 @@ describe('a picture in the answer', () => {
     expect(saved.structuredContent).toMatchObject({ doc_version: 5, picture: { about: expect.stringMatching(/could not be drawn/u) } });
     expect(JSON.stringify(saved.content)).toMatch(/Everything else in this answer stands/u);
     expect(logBackendError).toHaveBeenCalledWith('mcp_layout_picture_failed', expect.anything());
+  });
+
+  it('has a limit of its own: past it the text is answered, the edit is saved, and the words say when to ask again', async () => {
+    expect(AGENT_LAYOUT_PICTURE_RATE_LIMIT).toEqual({ scope: 'agent:layout-picture', limit: 60, windowSeconds: 600 });
+    for (const [name, args] of [['get_layout', { layout_id: LAYOUT, pictures: 'shot' }], ['edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [walk], pictures: true }]] as const) {
+      const { raw, enforce, context } = harness();
+      const draw = vi.fn();
+      context.services.drawLayoutPictures = draw;
+      enforce.mockImplementation(async (_client, limit) => {
+        if (limit.scope === AGENT_LAYOUT_PICTURE_RATE_LIMIT.scope) throw new BackendRateLimitError({ allowed: false, limit: 60, remaining: 0, retryAfterSeconds: 42, resetAt: '2026-12-22T10:10:00Z' });
+      });
+      const result = await raw(name, args);
+      expect(result.isError, name).toBeFalsy();
+      expect(await pngOf(result), name).toBeNull();
+      expect(draw, name).not.toHaveBeenCalled();
+      expect(result.structuredContent, name).toMatchObject({ reports: expect.any(Array), picture: { retry_after_seconds: 42, reset_at: '2026-12-22T10:10:00Z' } });
+      expect(JSON.stringify(result.content), name).toMatch(/No picture: 60 answers with one .* Ask again in 42 seconds \(2026-12-22T10:10:00Z\)\. Everything else in this answer stands/u);
+      expect(enforce.mock.calls.at(-1)![1], name).toEqual({ ...AGENT_LAYOUT_PICTURE_RATE_LIMIT, key: USER });
+    }
+  });
+
+  it('looks for the subjects of report_on, labelled or not', async () => {
+    const half = { op: 'add_entity', sceneId: 'sc1', entityId: 'box', assetId: 'prim.cube', x: 0, z: -4 };
+    const doc = staged(place, { op: 'add_entity', sceneId: 'sc1', entityId: 'ben', assetId: 'person.man', x: 0, z: -2 }, half,
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: -9, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } });
+    const hidden = async (more: Record<string, unknown>) =>
+      ((await harness({ doc }).raw('get_layout', { layout_id: LAYOUT, pictures_at: [0], ...more })).structuredContent as { picture: { hidden: { entity_id: string }[] } }).picture.hidden.map((one) => one.entity_id);
+    expect(await hidden({})).not.toContain('ben');
+    expect(await hidden({ report_on: ['ben'] })).toContain('ben');
+  });
+
+  it('draws no shot after an edit that only took one away', async () => {
+    const result = await harness({ doc: two() }).raw('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'delete_shot', shotId: 'sh2' }], pictures: true });
+    expect(result.isError).toBeFalsy();
+    expect(await pngOf(result)).toBeNull();
+    expect(result.structuredContent).toMatchObject({ picture: { about: expect.stringMatching(/changed no shot that is still in the layout/u) } });
   });
 
   it('says nothing of a picture where an edit changed no shot', async () => {
