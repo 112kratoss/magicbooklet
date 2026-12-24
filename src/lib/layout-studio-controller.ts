@@ -85,6 +85,12 @@ export interface LayoutStudioController {
   redo(): void;
   /** Takes the last step back as if it had never been made: nothing of it is left to redo. */
   takeBack(): void;
+  /**
+   * The next step, where it is made from the layout as the last one left it, is part of that one:
+   * a copy and the move that takes it out of its original are one step of Undo, or a single Undo
+   * would leave the copy standing inside its original.
+   */
+  joinNext(): void;
   /** Goes to a step. False, with the step as it was, while a clip is being drawn. */
   enterMode(mode: LayoutStudioState['mode']): boolean;
   /** Says something in the studio's one live region that is not an edit: an export finished. */
@@ -283,7 +289,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     return true;
   };
 
-  const commit = (label: string, ops: LayoutOp[]): boolean => {
+  // The document the last step left, while the next step is to be part of it (`joinNext`).
+  let joining: LayoutDoc | null = null;
+
+  const commit = (label: string, ops: LayoutOp[], more: { mayJoin?: boolean } = {}): boolean => {
     liveEdit = null;
     if (held()) return false;
     const before = store.getState().doc;
@@ -292,7 +301,12 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     if (!after) return false;
     // An edit that changes nothing (the colour it already has) is no undo step and no save.
     if (sameLayoutData(before, after)) return true;
-    history = recordLayoutEdit(history, { label, before, after });
+    const last = history.past[history.past.length - 1];
+    // Only the move the view reports joins the step before it: anything else that comes first
+    // (the copy was kept where it stood, and then renamed) is a step of its own.
+    const joins = more.mayJoin === true && joining !== null && joining === before && last?.after === before;
+    history = joins ? amendLayoutEdit(history, after, last!.label) : recordLayoutEdit(history, { label, before, after });
+    joining = null;
     store.setState(changed(after));
     say(label, 'done');
     return true;
@@ -350,7 +364,29 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     const own = new ShotEvaluator(current, plain).evaluate(time).camera;
     const mounted = open.camera.rig === 'carMount' && open.camera.mountEntityId !== undefined;
     const heading = mounted ? (full.entities.find((candidate) => candidate.entityId === open.camera.mountEntityId)?.heading ?? 0) : 0;
-    return { own, full: full.camera, heading };
+    return { own, full: full.camera, heading, mounted };
+  };
+  /**
+   * A place and an aim in the world as a key of this shot's camera holds them at `time`. On a
+   * vehicle a key is an offset from the vehicle, turned with it, so what the view gives (where it
+   * stands, or where a mark was dropped) is first brought into that: the keys' own figure at this
+   * moment, moved by as far as the place asked for is from where the shot films.
+   */
+  const asCameraKey = <Pose extends { x: number; y: number; z: number; pan: number; tilt: number }>(time: number, world: Pose): Pose => {
+    const at = cameraAt(time);
+    if (!at?.mounted) return world;
+    const { own, full, heading } = at;
+    const by = { x: world.x - full.position.x, y: world.y - full.position.y, z: world.z - full.position.z };
+    const cos = Math.cos(heading);
+    const sin = Math.sin(heading);
+    return {
+      ...world,
+      x: own.position.x + by.x * cos - by.z * sin,
+      y: own.position.y + by.y,
+      z: own.position.z + by.x * sin + by.z * cos,
+      pan: own.pan + world.pan - full.pan,
+      tilt: own.tilt + world.tilt - full.tilt,
+    };
   };
   const frameTime = (): number => {
     const state = store.getState();
@@ -367,7 +403,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       say(EDITS.needsView, 'refused');
       return false;
     }
-    const pose = view.viewPose();
+    const pose = asCameraKey(frameTime(), view.viewPose());
     return commit(label, [
       {
         op: 'add_camera_mark',
@@ -399,6 +435,9 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       history = step.history;
       store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
       say(EDITS.undid(step.entry.label), 'done');
+    },
+    joinNext() {
+      joining = history.past[history.past.length - 1]?.after ?? null;
     },
     takeBack() {
       liveEdit = null;
@@ -497,7 +536,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           const first = (real[0] as { entityId: string }).entityId;
           const one = resized ? EDITS.resized(name(first)) : turnedOnly ? EDITS.turned(name(first)) : EDITS.moved(name(first));
           const before = store.getState().doc;
-          const written = commit(real.length > 1 ? (resized ? EDITS.resizedSeveral(real.length) : EDITS.movedSeveral(real.length)) : one, real);
+          const written = commit(real.length > 1 ? (resized ? EDITS.resizedSeveral(real.length) : EDITS.movedSeveral(real.length)) : one, real, { mayJoin: true });
           // The view drew the subjects where the hand left them. Where that did not become the
           // layout (the assistant is answering, a clip is being drawn, or it rounds to what the
           // layout already holds) they go back: a size the view kept would be drawn into a clip.
@@ -515,24 +554,27 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
             },
           ]);
           return;
-        case 'cameraMarkDropped':
+        case 'cameraMarkDropped': {
           if (!open) return;
+          const at = snapToFrame(gesture.time, open.fps, open.duration);
+          const dropped = asCameraKey(at, gesture);
           commit(EDITS.cameraKeyAdded, [
             {
               op: 'add_camera_mark',
               shotId: open.id,
               mark: {
-                time: snapToFrame(gesture.time, open.fps, open.duration),
-                x: round(gesture.x),
-                y: round(gesture.y),
-                z: round(gesture.z),
-                panDeg: degrees(gesture.pan),
-                tiltDeg: degrees(gesture.tilt),
+                time: at,
+                x: round(dropped.x),
+                y: round(dropped.y),
+                z: round(dropped.z),
+                panDeg: degrees(dropped.pan),
+                tiltDeg: degrees(dropped.tilt),
                 focalLengthMm: round(gesture.focalLength),
               },
             },
           ]);
           return;
+        }
         case 'cameraMoved': {
           if (!open) return;
           // The hand moved the camera's body, which is drawn where the shot has the camera: on its

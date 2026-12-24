@@ -155,6 +155,11 @@ export interface LayoutStudioState extends ViewportHostState {
   saveState: LayoutSaveState;
   /** Set with `failed`, and with `conflict` when the copy asked for could not be made. */
   saveProblem: LayoutSaveProblem | null;
+  /**
+   * A save failed and none has landed since. An edit turns `failed` back into `unsaved`, which
+   * says nothing of whether the next try will land, so leaving is asked about while this stands.
+   */
+  saveFailing: boolean;
   canUndo: boolean;
   canRedo: boolean;
   notice: LayoutStudioNotice | null;
@@ -198,6 +203,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     docVersion: 0,
     saveState: 'local',
     saveProblem: null,
+    saveFailing: false,
     canUndo: false,
     canRedo: false,
     notice: null,

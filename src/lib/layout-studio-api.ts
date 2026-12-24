@@ -267,7 +267,12 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
     async version(id, options) {
       let response: Response;
       try {
-        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}?view=version${options?.agent ? '&agent=1' : ''}`, { method: 'GET' });
+        // A deadline, as the claim has: the follower asks one question at a time, so one that
+        // never settled (a sleeping machine, a changed network) would end its following for good.
+        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}?view=version${options?.agent ? '&agent=1' : ''}`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS),
+        });
       } catch {
         return { ok: false, reason: 'failed' };
       }

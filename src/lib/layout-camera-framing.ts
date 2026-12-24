@@ -8,7 +8,7 @@
  * Named angles (front, three-quarter, side, back) and heights (eye, low, high) are ours.
  */
 
-import { entityHeight } from '@/vendor/blockout/engine/assets';
+import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject, verticalFov } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { headingOf } from '@/vendor/blockout/engine/path';
@@ -77,6 +77,15 @@ const ANGLE_TURN_DEG: Record<string, number> = {
  * Where the scene's entities and the shot's camera are at a moment. A caller that has already
  * worked the scene's movement out passes its own, so a framing does not work it out again.
  */
+/**
+ * How far outside a long subject's reach the camera is kept, and the sizes that show the whole of
+ * it. A person's reach is a rough standing room, wider than the body, and a close-up of a face is
+ * rightly inside it: only a subject that reaches further than a metre is stood clear of.
+ */
+const LONG_SUBJECT_REACH_M = 1;
+const CLEAR_OF_SUBJECT_M = 0.3;
+const WHOLE_SUBJECT_SIZES: ReadonlySet<ShotSizeId> = new Set(['EWS', 'WS', 'FS']);
+
 export type LayoutSceneReader = (t: number) => Pick<ShotState, 'entities' | 'camera'>;
 
 /** A camera's height kept to what a camera may have: `cameraYMinM` to `cameraYMaxM`. */
@@ -104,6 +113,8 @@ export function frameSubjectsPose(
       pos: evaluated?.position ?? entity.transform.position,
       heading: evaluated?.heading ?? entity.transform.rotationY,
       height: entityHeight(entity.assetId, entity.transform.scale, entity.params),
+      // How far the subject reaches from its centre on the ground (a car's half length).
+      reach: assetSpec(entity.assetId).footprint * entity.transform.scale,
     };
   });
   const focal = request.focalLengthMm ?? focalLengthAt(shot, t);
@@ -150,8 +161,10 @@ export function frameSubjectsPose(
     for (const subject of subjects) {
       span = Math.max(span, Math.hypot(subject.pos.x - mid.x, subject.pos.z - mid.z) * 2 + 2);
     }
-    const halfFov = Math.tan(verticalFov(sensor, focal, aspect) / 2);
-    let height = Math.max(4, span / 2 / halfFov + 1);
+    // The narrower way of the frame is the one a group has to fit: across it in 9:16, down it in 16:9.
+    const halfFov = Math.tan(verticalFov(sensor, focal, aspect) / 2) * Math.min(1, ASPECT_RATIOS[aspect]);
+    // And over the tallest of them, not inside it.
+    let height = Math.max(4, span / 2 / halfFov + 1, tallest + 2);
     let lens = focal;
     // A camera has a ceiling. Where the group is too wide to see from under it with this lens, a
     // wider lens is used from the ceiling (the tangent of half the view is in inverse proportion
@@ -218,6 +231,16 @@ export function frameSubjectsPose(
     span += 1.6;
     const halfHorizontal = Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect];
     distance = Math.max(distance, span / 2 / halfHorizontal, 1.5);
+  } else {
+    // The size is worked out from the subject's height alone, which for a long subject (a car, a
+    // bus) can be a place inside it. The camera stands clear of it; and a wide size, which is
+    // asked for to see the whole of it, also fits its length across the frame.
+    const reach = subjects[0]!.reach;
+    if (reach > LONG_SUBJECT_REACH_M) distance = Math.max(distance, reach + CLEAR_OF_SUBJECT_M);
+    if (WHOLE_SUBJECT_SIZES.has(size)) {
+      const halfHorizontal = Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect];
+      distance = Math.max(distance, reach / halfHorizontal + reach);
+    }
   }
   const facingLength = Math.hypot(fx, fz);
   if (facingLength < 1e-6) {

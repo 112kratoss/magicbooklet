@@ -194,6 +194,19 @@ describe('which studio an address belongs to', () => {
     expect(layoutStudioInstanceFor(caughtUp, layout('a')).key).not.toBe(fresh.key);
   });
 
+  it('stays the same studio when the layout it shows is kept as a copy under another id', () => {
+    // A conflict on layout a, "Keep mine as a copy": the copy is stored as b, and the address follows.
+    const onA = first(layout('a'));
+    const copied = layoutStudioInstanceStored(onA, 'b');
+    expect(copied).toEqual({ key: onA.key, shows: layout('b'), was: layout('a') });
+    // Until the router has heard, the address still names a: the same studio.
+    expect(layoutStudioInstanceFor(copied, layout('a'))).toBe(copied);
+    const caughtUp = layoutStudioInstanceFor(copied, layout('b'));
+    expect(caughtUp).toEqual({ key: onA.key, shows: layout('b'), was: null });
+    // Back to a's own entry is the original, opened afresh: another studio.
+    expect(layoutStudioInstanceFor(caughtUp, layout('a')).key).not.toBe(onA.key);
+  });
+
   it('gives every studio a key of its own, and takes a stored id only from the studio that is showing', () => {
     const keys = new Set<string>();
     let current = first(layout('a'));

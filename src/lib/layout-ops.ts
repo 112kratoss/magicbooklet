@@ -1322,9 +1322,18 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           return motion.cameraAt(scene, shot, t);
         },
       }));
-      const mark = storeWorldKey(motion, scene, shot, {
+      // A camera move may have locked the aim on a subject, and a locked aim overrides every
+      // key's pan and tilt: left on somebody else, this framing would move the camera and go on
+      // looking at them. It is let go unless it is the one subject framed.
+      const locked = shot.camera.trackEntityId;
+      if (locked !== undefined && !(op.subjectIds.length === 1 && op.subjectIds[0] === locked)) delete shot.camera.trackEntityId;
+      // The pose is where the camera stands in the world at `at`, so on a vehicle it is written as
+      // an offset from where the vehicle is then. A framing that replaces the keys is one key at
+      // the start that holds that offset: written from the vehicle's place at 0 s, it would be out
+      // by as far as the vehicle travels before `at`.
+      const stored = storeWorldKey(motion, scene, shot, {
         id: '',
-        time: op.mode === 'add_mark' ? at : 0,
+        time: at,
         hold: 0,
         easeIn: 0.3,
         easeOut: 0.3,
@@ -1334,6 +1343,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         roll: 0,
         focalLength: pose.focal,
       });
+      const mark = op.mode === 'add_mark' ? stored : { ...stored, time: 0 };
       if (op.mode === 'add_mark') placeCameraMark(shot, mark);
       else setCameraMarks(shot, [mark]);
       return;

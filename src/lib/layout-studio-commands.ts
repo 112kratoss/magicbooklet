@@ -8,7 +8,7 @@ import type { LayoutStudioModal } from './layout-studio-modal';
 import { clampToShot, layoutExportIsDrawing, shotDuration, shotFps, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame, stepFrames } from './layout-studio-timeline-math';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
-import { isKitAsset, sceneOf, selectedEntityIds, selectionIsCamera, selectionSubjectIds, shotOf, takeOf, type ViewSelection } from './layout-view-host';
+import { CAMERA_LANE_ID, isKitAsset, sceneOf, selectedEntityIds, selectionIsCamera, selectionSubjectIds, shotOf, takeOf, type ViewSelection } from './layout-view-host';
 
 export type LayoutStudioTransportCommand = Extract<
   LayoutStudioCommand,
@@ -20,6 +20,17 @@ export type LayoutStudioEditCommand = Exclude<LayoutStudioCommand, LayoutStudioT
 
 export function isLayoutStudioTransportCommand(command: LayoutStudioCommand): command is LayoutStudioTransportCommand {
   return ['togglePlay', 'stepFrames', 'stepSeconds', 'toStart', 'toEnd', 'toggleCameraView', 'jumpKey'].includes(command.kind);
+}
+
+/**
+ * What the mark tool marks. The view drops a mark for a subject or for the camera, so with a mark
+ * selected, or several subjects, a press on the ground did nothing and nothing said why: a mark
+ * stands for the subject or the camera it belongs to, and a group for its first subject.
+ */
+export function layoutMarkToolSelection(selection: ViewSelection): ViewSelection {
+  if (selection?.kind === 'mark') return selection.entityId === CAMERA_LANE_ID ? { kind: 'camera' } : { kind: 'entity', entityId: selection.entityId };
+  if (selection?.kind === 'entities') return selection.entityIds.length > 0 ? { kind: 'entity', entityId: selection.entityIds[0]! } : null;
+  return selection;
 }
 
 export function isLayoutStudioPageCommand(command: LayoutStudioCommand): command is LayoutStudioPageCommand {
@@ -148,6 +159,9 @@ export function runLayoutStudioEdit(
         store.setState({ selection: original });
       };
       if (!controller.duplicateSelected({ inPlace: true })) return;
+      // Kept, the move that takes the copy out of its original is the same step as the copy: one
+      // Undo takes both back, where two steps left the copy inside its original after the first.
+      controller.joinNext();
       if (modal?.begin('move', takeOut)) return;
       // Nothing could take hold of it (the camera's view, the assistant answering): a step aside, then.
       takeOut();
@@ -198,7 +212,7 @@ export function runLayoutStudioEdit(
       modal?.begin(command.gizmo === 'translate' ? 'move' : 'turn');
       return;
     case 'toggleMarkTool':
-      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot' });
+      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot', selection: layoutMarkToolSelection(state.selection) });
       return;
     case 'mode':
       controller.enterMode(command.mode);

@@ -157,7 +157,8 @@ export type LayoutProblemKind =
   | 'gait_speed'
   | 'vehicle_speed'
   | 'off_floor'
-  | 'line_crossing';
+  | 'line_crossing'
+  | 'rider_with_marks';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -277,6 +278,10 @@ function pointInBox(p: V3, box: Box): boolean {
   const across = dx * -f.z + dz * f.x;
   return Math.abs(along) <= box.halfLength && Math.abs(across) <= box.halfWidth;
 }
+
+/** Something a person sits or lies on: the furniture, and the props that are seats. */
+const SEAT_PROPS = new Set(['prop.bench', 'prop.hammock']);
+const isSeat = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'furniture' || SEAT_PROPS.has(entity.assetId);
 
 /** Is a related to b by riding (marriage chain or boarding marks)? */
 function riders(scene: Scene, shot: Shot): Set<string> {
@@ -427,6 +432,13 @@ export function buildLayoutShotReport(
   const solid = scene.entities.filter((e) => !isKit(e));
   const riding = riders(scene, shot);
   const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  // A rider with no marks of its own is carried for the whole shot: its speed is its vehicle's
+  // (the evaluator copies it), which says nothing of how fast its own kind can move.
+  const marked = new Set((scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? []).filter((track) => track.marks.length > 0).map((track) => track.entityId));
+  const carried = (e: Entity) => e.attachedTo !== undefined && !marked.has(e.id);
+  // A person and the seat they come to sit or lie on. Their boxes meet on the way to it, before
+  // the gait says so, and that is what sitting down is.
+  const seatedPairs = new Set<string>();
 
   const problems: LayoutProblem[] = [];
   const overlapSeen = new Map<string, number>();
@@ -495,7 +507,9 @@ export function buildLayoutShotReport(
           (travelled.get(e.id) ?? 0) + Math.hypot(s.position.x - prev.x, s.position.y - prev.y, s.position.z - prev.z),
         );
       lastPos.set(e.id, { ...s.position });
-      if (spec.motion === 'biped' || spec.motion === 'quadruped') {
+      if (carried(e)) {
+        // Judged as its vehicle is, by the vehicle's own entry.
+      } else if (spec.motion === 'biped' || spec.motion === 'quadruped') {
         const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor;
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
       } else if (!layoutMovesByGait(e.assetId)) {
@@ -510,20 +524,21 @@ export function buildLayoutShotReport(
         const a = solid[i]!,
           b = solid[j]!;
         const k = pairKey(a.id, b.id);
-        if (overlapSeen.has(k) || riding.has(k)) continue;
+        // A pair already told is not looked at again, but for the seat: the boxes of a person and
+        // their seat meet on the way to it, before the gait says they sit.
+        if (riding.has(k) || seatedPairs.has(k)) continue;
         const ba = boxes.get(a.id),
           bb = boxes.get(b.id);
         if (!ba || !bb) continue;
         const seated = (p: Entity, q: Entity) => {
           const g = states.get(p.id)?.gait;
-          return (
-            p.assetId.startsWith('person.') &&
-            (g === 'sit' || g === 'lie') &&
-            assetSpec(q.assetId).category === 'furniture'
-          );
+          return p.assetId.startsWith('person.') && (g === 'sit' || g === 'lie') && isSeat(q);
         };
-        if (seated(a, b) || seated(b, a)) continue;
-        if (boxesOverlap(ba, bb, 0.85)) overlapSeen.set(k, t);
+        if (seated(a, b) || seated(b, a)) {
+          if (boxesOverlap(ba, bb, 0.85)) seatedPairs.add(k);
+          continue;
+        }
+        if (!overlapSeen.has(k) && boxesOverlap(ba, bb, 0.85)) overlapSeen.set(k, t);
       }
     }
     for (const e of labelled) {
@@ -539,7 +554,19 @@ export function buildLayoutShotReport(
   }
 
   const name = (eid: string) => layoutProblemSubject(byId.get(eid), eid);
+  // A rider's own marks win over its ride from the first one on, and a subject with marks has
+  // one at 0 s: it follows them for the whole shot and is never carried, whatever the edit said.
+  for (const e of solid) {
+    if (e.attachedTo === undefined || !marked.has(e.id) || !byId.has(e.attachedTo)) continue;
+    problems.push({
+      kind: 'rider_with_marks',
+      severity: 'error',
+      message: `${name(e.id)} is set to ride ${name(e.attachedTo)} but has marks of its own, so it follows them and is not carried: clear its marks (set_marks with an empty list) for it to ride, or detach it (attach_entity with parentId null)`,
+      entityIds: [e.id, e.attachedTo],
+    });
+  }
   for (const [k, t] of overlapSeen) {
+    if (seatedPairs.has(k)) continue;
     const [a, b] = k.split('|') as [string, string];
     problems.push({
       kind: 'overlap',

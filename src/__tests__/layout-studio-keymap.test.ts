@@ -68,6 +68,12 @@ describe("Layout Studio's keys", () => {
     expect(layoutStudioCommandFor(press('ArrowUp'), onButton)).toBeNull();
     expect(layoutStudioCommandFor(press('ArrowDown'), onButton)).toBeNull();
     expect(layoutStudioCommandFor(press('ArrowDown'), { ...onView, media: true })).toBeNull();
+    // The clip's player plays, pauses and seeks with its own keys: taken, the clip went on and
+    // the shot played behind it.
+    for (const key of [' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+      expect(layoutStudioCommandFor(press(key), { ...onView, media: true }), key).toBeNull();
+      expect(layoutStudioCommandFor(press(key), onView), key).not.toBeNull();
+    }
     // ← and → stay the playhead's from a button, as they were.
     expect(layoutStudioCommandFor(press('ArrowLeft'), onButton)).toEqual({ kind: 'stepFrames', frames: -1 });
   });
