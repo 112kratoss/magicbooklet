@@ -3,16 +3,24 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 
-import { Button, SegmentedControl, StatusCallout, type SegmentedControlOption } from '@/components/DesignSystem';
+import { Button, SegmentedControl, StatusCallout, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { createViewportHost, layoutExportIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import { layoutClipSize } from '@/lib/layout-export-plan';
-import { shotOf, type LayoutCleanFrameSource, type ViewportGesture } from '@/lib/layout-view-host';
+import { isKitAsset, sceneOf, selectedEntityIds, shotOf, type LayoutCleanFrameSource, type ViewportGesture } from '@/lib/layout-view-host';
 import { createCleanFrameTarget, renderCleanFrame, type CleanFrameTarget } from '@/lib/layout-view-stills';
+import type { LayoutModalHud } from '@/lib/layout-studio-modal';
 import { SceneManager } from '@/vendor/blockout/viewport/SceneManager';
 
 import { LAYOUT_STUDIO_VIEW_CLASS } from './layout-studio-frame';
+import {
+  STUDIO_HOLD_FIGURE_STYLE,
+  STUDIO_HOLD_FIGURES_STYLE,
+  STUDIO_HOLD_READOUT_STYLE,
+  STUDIO_HOLD_TYPED_STYLE,
+  STUDIO_KEYS_LINE_STYLE,
+} from './layout-studio-styles';
 
 type WhichView = 'free' | 'camera';
 
@@ -24,6 +32,48 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
 ];
 
 /**
+ * What a transform held by the keyboard is doing and by how much, in the view's top right corner.
+ * Not a live region: it changes with every move of the pointer, and the edit is said once, when kept.
+ */
+function HoldReadout({ hold }: { hold: LayoutModalHud }) {
+  const words = LAYOUT_STUDIO_WORDS.hold;
+  const hint = hold.kind === 'move' ? words.moveHint : hold.kind === 'turn' ? words.turnHint : words.sizeHint;
+  return (
+    <div style={STUDIO_HOLD_READOUT_STYLE} data-layout-studio-hold={hold.kind} data-layout-studio-hold-axis={hold.axis ?? ''}>
+      <div style={STUDIO_HOLD_FIGURES_STYLE}>
+        <Text as="strong" variant="label">
+          {words.kinds[hold.kind]}
+        </Text>
+        {hold.values.map((value) => (
+          <span key={value.axis ?? 'all'} style={STUDIO_HOLD_FIGURE_STYLE} data-layout-studio-hold-value={value.axis ?? ''}>
+            <Text as="span" variant="code">
+              {value.axis ? `${words.axes[value.axis]} ` : ''}
+              {value.text}
+            </Text>
+          </span>
+        ))}
+        {hold.axis ? (
+          <Text as="span" variant="caption">
+            {words.along(words.axes[hold.axis])}
+          </Text>
+        ) : null}
+        {hold.typed !== '' ? (
+          <span className="text-xs font-semibold" style={STUDIO_HOLD_TYPED_STYLE}>
+            {words.typing(hold.typed)}
+          </span>
+        ) : null}
+      </div>
+      <Text as="span" variant="caption">
+        {hint}
+      </Text>
+      <Text as="span" variant="caption">
+        {words.hint}
+      </Text>
+    </div>
+  );
+}
+
+/**
  * The 3D view's place on the page. It makes one canvas and one SceneManager for as long as it is
  * mounted, and nothing about the studio's modes or panels ever remounts it: the manager is a plain
  * class that reads the store itself, so React has nothing to re-render here when the scene changes.
@@ -33,7 +83,7 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
  */
 export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode }) {
   const store = useLayoutStudioStore();
-  const { controller, deliver } = useLayoutStudioActions();
+  const { controller, deliver, modal } = useLayoutStudioActions();
   const wellRef = useRef<HTMLDivElement | null>(null);
   const descriptionId = useId();
   const [failed, setFailed] = useState(false);
@@ -41,6 +91,18 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
   const [canvasFocused, setCanvasFocused] = useState(false);
   const lookThrough = useLayoutStudio((state) => state.lookThrough);
   const delivering = useLayoutStudio((state) => state.mode === 'deliver');
+  const hold = useLayoutStudio((state) => state.modal);
+  // The keys for what is selected, where they can be used: the free view of a layout that can change.
+  const keysFor = useLayoutStudio((state) =>
+    state.readOnly || state.lookThrough || state.mode === 'deliver'
+      ? null
+      : state.selection?.kind === 'camera'
+        ? 'camera'
+        : // The set is the place: none of the keys moves, sizes or hides it.
+          selectedEntityIds(state.selection).some((id) => !isKitAsset(sceneOf(state)?.entities.find((entity) => entity.id === id)?.assetId))
+          ? 'subject'
+          : null,
+  );
 
   useEffect(() => {
     const well = wellRef.current;
@@ -81,6 +143,56 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
     }
 
     controller.attachView(view);
+    modal?.attachView(view);
+    // The pointer is heard wherever it is on the page: a hold begun from a key starts from where
+    // the pointer is then, which after a press on a row of the outline is not over the view.
+    const onPointerMove = (event: PointerEvent) => modal?.pointerMoved(event);
+    // A press while something is held ends the hold and does nothing else: the left button keeps
+    // it and the right one puts it back, wherever on the page it lands. Heard before the page's
+    // own listeners, and the click or the menu that would follow is stopped with it.
+    let stopSwallowing: (() => void) | null = null;
+    const swallowWhatFollows = () => {
+      const swallow = (after: Event) => {
+        after.preventDefault();
+        after.stopPropagation();
+        // The click was the press's last word. A menu is not: on a Mac, Ctrl with the left button
+        // brings the menu up at the press, and the release is still to come.
+        if (after.type === 'click') stop();
+      };
+      let timer = 0;
+      const stop = () => {
+        window.removeEventListener('click', swallow, true);
+        window.removeEventListener('contextmenu', swallow, true);
+        window.removeEventListener('pointerup', released, true);
+        window.removeEventListener('pointercancel', released, true);
+        window.clearTimeout(timer);
+        if (stopSwallowing === stop) stopSwallowing = null;
+      };
+      // A click follows its release at once from a mouse and a little later from a finger or a pen.
+      const released = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(stop, 400);
+      };
+      window.addEventListener('click', swallow, true);
+      window.addEventListener('contextmenu', swallow, true);
+      window.addEventListener('pointerup', released, true);
+      window.addEventListener('pointercancel', released, true);
+      // A release that never comes (a menu took it) must not leave the next click swallowed.
+      timer = window.setTimeout(stop, 2000);
+      stopSwallowing = stop;
+    };
+    const onPressWhileHeld = (event: PointerEvent) => {
+      // A new press is its own: whatever an earlier one was still waiting to swallow is let go.
+      stopSwallowing?.();
+      if (!modal?.active || event.button === 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      swallowWhatFollows();
+      if (event.button === 0) modal.confirm();
+      else modal.cancel();
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerdown', onPressWhileHeld, true);
     view.setGizmoMode(store.getState().gizmo);
     const unsubscribeGizmo = store.subscribe((state, previous) => {
       if (state.gizmo !== previous.gizmo) view.setGizmoMode(state.gizmo);
@@ -164,6 +276,11 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       removeTestHandle = null;
       unsubscribeGizmo();
       unsubscribeDeliver();
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerdown', onPressWhileHeld, true);
+      stopSwallowing?.();
+      // A view that is gone holds nothing.
+      modal?.attachView(null);
       // The export draws its frames with this view: with the view gone it has none to draw.
       deliver.attachFrames(null);
       // The controller asks the view where it is looking: a view that is gone is no longer its view.
@@ -203,7 +320,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       unmounted = true;
       takeDown();
     };
-  }, [store, controller, deliver, descriptionId, attempt]);
+  }, [store, controller, deliver, modal, descriptionId, attempt]);
 
   return (
     <div
@@ -250,6 +367,16 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
           />
         </div>
       )}
+      {hold && !failed ? (
+        <HoldReadout hold={hold} />
+      ) : keysFor && !failed ? (
+        // For the eye alone: Help lists every key, and reads them out.
+        <p aria-hidden style={STUDIO_KEYS_LINE_STYLE} data-layout-studio-keys={keysFor}>
+          <Text as="span" variant="caption">
+            {keysFor === 'camera' ? LAYOUT_STUDIO_WORDS.view.keysForCamera : LAYOUT_STUDIO_WORDS.view.keysForSubject}
+          </Text>
+        </p>
+      ) : null}
       {/* What the studio has to say over the view: a save that waits on a choice. */}
       {overlay}
     </div>

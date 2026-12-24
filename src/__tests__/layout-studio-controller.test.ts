@@ -15,6 +15,10 @@ const studio = () => {
     viewCenterOnGround: () => ({ x: 1, z: 2, heading: 0 }),
     viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: Math.PI / 2, tilt: 0, focalLength: 35 }),
     snapSelectionToGround: vi.fn(),
+    viewFrom: vi.fn(),
+    frameSelection: vi.fn(),
+    orbitBy: vi.fn(),
+    zoomBy: vi.fn(),
   };
   controller.attachView(view);
   const entity = (id: string) => sceneOf(store.getState())!.entities.find((candidate) => candidate.id === id)!;
@@ -384,5 +388,144 @@ describe('ids and names the controller gives', () => {
     const scene = sceneOf(sampleStudioStore().getState());
     expect(subjectName(scene, 'amara')).toBe('AMARA');
     expect(subjectName(scene, 'car')).toBe('Sedan');
+  });
+});
+
+describe("the controller's part in a held transform and its keys", () => {
+  it('writes a held size as the subject\'s own, held to the layout\'s limits, and calls it a resize', () => {
+    const { store, controller, entity } = studio();
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 1.5 }] });
+    expect(entity('kenji').transform.scale).toBe(1.5);
+    expect(store.getState().notice?.text).toBe('Resized KENJI');
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 100 }] });
+    expect(entity('kenji').transform.scale).toBe(4);
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 0.001 }] });
+    expect(entity('kenji').transform.scale).toBe(0.25);
+  });
+
+  it('writes a move, a turn and a size of one hold as one step', () => {
+    const { store, controller, entity } = studio();
+    const before = store.getState().doc;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 1, dy: 0, dz: -2, dRotationY: Math.PI / 2, scale: 2 }] });
+    expect(entity('kenji').transform).toMatchObject({ position: { x: 6.6, z: -3 }, scale: 2 });
+    // Whatever else went with it, a hold that sized is a resize.
+    expect(store.getState().notice?.text).toBe('Resized KENJI');
+    controller.undo();
+    expect(store.getState().doc).toBe(before);
+  });
+
+  it('says a size of several is a resize of several, and a size of 1 is no change', () => {
+    const { store, controller, view } = studio();
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 },
+        { entityId: 'amara', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 },
+      ],
+    });
+    expect(store.getState().notice?.text).toBe('Resized 2 things');
+    const doc = store.getState().doc;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 1 }] });
+    expect(store.getState().doc).toBe(doc);
+    expect(view.revertToDocument).toHaveBeenCalled();
+  });
+
+  it('calls a sized group a resize, though its other members were moved about its anchor as well', () => {
+    const { store, controller } = studio();
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 },
+        { entityId: 'amara', dx: -0.8, dy: 0, dz: 9, dRotationY: 0, scale: 2 },
+      ],
+    });
+    expect(store.getState().notice?.text).toBe('Resized 2 things');
+  });
+
+  it('puts the view back where a held size could not be written, so no clip is drawn of a size the layout does not hold', () => {
+    const { store, controller, view, entity } = studio();
+    store.setState({ assistantBusy: true });
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 }] });
+    expect(entity('kenji').transform.scale).toBe(1);
+    expect(store.getState().notice).toMatchObject({ tone: 'refused' });
+    expect(view.revertToDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a hidden subject that an undo took out of the layout, so the next of its kind is not born out of sight', () => {
+    const { store, controller } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.duplicateSelected();
+    store.setState({ hidden: ['man-1', 'amara'], selection: null });
+    controller.undo();
+    // The copy is gone and its id with it; a subject that is still there stays out of sight.
+    expect(store.getState().hidden).toEqual(['amara']);
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.duplicateSelected();
+    expect(store.getState().selection).toEqual({ kind: 'entity', entityId: 'man-1' });
+    expect(store.getState().hidden).toEqual(['amara']);
+    // An edit that removes nothing leaves the list the very one it was.
+    const hidden = store.getState().hidden;
+    controller.setLabel('kenji', 'K');
+    expect(store.getState().hidden).toBe(hidden);
+  });
+
+  it("forgets it for a document somebody else made that no longer holds the subject", () => {
+    const { store, controller } = studio();
+    store.setState({ hidden: ['kenji', 'amara'] });
+    const without = structuredClone(store.getState().doc!);
+    without.scenes[0].entities = without.scenes[0].entities.filter((candidate) => candidate.id !== 'kenji');
+    controller.takeDocument(without, 'Updated', {});
+    expect(store.getState().hidden).toEqual(['amara']);
+  });
+
+  it('duplicates every selected subject, each under an id of its own, and selects the copies', () => {
+    const { store, controller, entity } = studio();
+    store.setState({ selection: { kind: 'entities', entityIds: ['amara', 'kenji', 'city-street'] } });
+    const before = sceneOf(store.getState())!.entities.length;
+    expect(controller.duplicateSelected()).toBe(true);
+    const scene = sceneOf(store.getState())!;
+    // The set is not a subject: a selection that holds it copies the two that are.
+    expect(scene.entities).toHaveLength(before + 2);
+    expect(store.getState().selection).toEqual({ kind: 'entities', entityIds: ['woman-1', 'man-1'] });
+    expect(entity('woman-1').transform.position.x).toBeCloseTo(entity('amara').transform.position.x + 0.8, 6);
+    expect(store.getState().notice?.text).toBe('Duplicated 2 things');
+    expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
+    // One step of undo for the batch.
+    controller.undo();
+    expect(sceneOf(store.getState())!.entities).toHaveLength(before);
+  });
+
+  it('gives two copies of the same kind two ids', () => {
+    const { store, controller } = studio();
+    controller.duplicateSelected();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.duplicateSelected();
+    store.setState({ selection: { kind: 'entities', entityIds: ['kenji', 'man-1'] } });
+    controller.duplicateSelected();
+    const ids = sceneOf(store.getState())!.entities.map((entity) => entity.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(nextEntityId(store.getState().doc!, 'person.man', ['man-9'])).not.toBe('man-9');
+  });
+
+  it('puts a subject back to the middle, to facing 0 and to its own size', () => {
+    const { store, controller, entity } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.moveEntity('kenji', { scale: 2 });
+    controller.clearTransform('location');
+    expect(entity('kenji').transform.position).toEqual({ x: 0, y: 0, z: 0 });
+    controller.clearTransform('rotation');
+    expect(entity('kenji').transform.rotationY).toBe(0);
+    controller.clearTransform('size');
+    expect(entity('kenji').transform.scale).toBe(1);
+    expect(store.getState().notice?.text).toBe('Resized KENJI');
+    store.setState({ selection: null });
+    controller.clearTransform('location');
+    expect(store.getState().notice).toMatchObject({ tone: 'refused' });
+  });
+
+  it('sets a height from the panel', () => {
+    const { controller, entity } = studio();
+    controller.moveEntity('kenji', { y: 1.25 });
+    expect(entity('kenji').transform.position.y).toBe(1.25);
   });
 });

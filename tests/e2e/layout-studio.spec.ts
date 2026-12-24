@@ -586,6 +586,221 @@ test.describe('Layout Studio', () => {
     expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
   });
 
+  test('G, R and S take hold of the selection: the pointer leads, an axis and a number narrow it, and it is kept or put back', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await standInLayoutServer(page);
+    await openStudio(page);
+    type Transform = { position: { x: number; y: number; z: number }; rotationY: number; scale: number };
+    const kenji = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as { scenes: { entities: { id: string; transform: Transform }[] }[] };
+        return doc.scenes[0].entities.find((entity) => entity.id === 'kenji')!.transform;
+      });
+    const drawn = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const selection = () => askStudio(page, (studio) => studio.state().selection);
+    const hold = page.locator('[data-layout-studio-hold]');
+    const notice = page.locator('[data-layout-studio-notice]');
+    const start = await kenji();
+
+    await page.getByRole('button', { name: 'KENJI' }).click();
+    // The point fits the selection in the view, so everything below happens well inside it.
+    await page.keyboard.press('.');
+    let at = (await drawn()).page;
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    expect(Math.abs(at.x - (box.x + box.width / 2))).toBeLessThan(box.width / 4);
+
+    // G: he follows the pointer over the ground, and nothing is written until it is kept.
+    await page.mouse.move(at.x + 40, at.y + 40);
+    await page.keyboard.press('g');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'move');
+    await page.mouse.move(at.x - 60, at.y + 90, { steps: 4 });
+    const followed = await drawn();
+    expect(Math.hypot(followed.x - start.position.x, followed.z - start.position.z)).toBeGreaterThan(0.1);
+    expect(await kenji()).toEqual(start);
+    // X and a number: exactly two metres along it, wherever the pointer is.
+    await page.keyboard.press('x');
+    await page.keyboard.type('2');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold-axis', 'x');
+    await expect(hold).toContainText('X 2 m');
+    await saveEvidence(page, '07b-held-move');
+    await page.keyboard.press('Enter');
+    await expect(hold).toHaveCount(0);
+    await expect(notice).toHaveText('Moved KENJI');
+    const moved = await kenji();
+    expect(moved.position.x).toBeCloseTo(start.position.x + 2, 6);
+    expect(moved.position.z).toBe(start.position.z);
+
+    // R and a number, put back with Esc: nothing is changed, and he is still selected.
+    await page.keyboard.press('r');
+    await page.keyboard.type('90');
+    await expect(hold).toContainText('90°');
+    await page.keyboard.press('Escape');
+    await expect(hold).toHaveCount(0);
+    expect(await kenji()).toEqual(moved);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+
+    // S by the pointer, twice as far from him as it was, kept by a press that picks nothing.
+    await page.keyboard.press('.');
+    at = (await drawn()).page;
+    await page.mouse.move(at.x + 50, at.y);
+    await page.keyboard.press('s');
+    await page.mouse.move(at.x + 100, at.y, { steps: 4 });
+    // Twice as far, give or take the pixel a pointer's place is rounded to.
+    await expect(hold).toContainText(/× (1\.9\d|2|2\.0\d)(?!\d)/);
+    // A typed factor takes over from the pointer, which can then go anywhere.
+    await page.keyboard.type('2');
+    await expect(hold).toContainText('Typed 2');
+    // Kept by a press on a button of the bar, which is the hold's and not the button's: the step stays.
+    const shoot = (await page.getByRole('radio', { name: 'Shoot' }).boundingBox())!;
+    await page.mouse.click(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2);
+    await expect(hold).toHaveCount(0);
+    await expect(notice).toHaveText('Resized KENJI');
+    expect((await kenji()).scale).toBe(2);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+    expect((await askStudio(page, (studio) => studio.state().mode))).toBe('stage');
+    // The press after it is its own again.
+    await page.mouse.click(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2);
+    expect((await askStudio(page, (studio) => studio.state().mode))).toBe('shoot');
+    await page.keyboard.press('1');
+    await page.mouse.move(at.x + 100, at.y);
+
+    // The right button puts a hold back.
+    await page.keyboard.press('g');
+    await page.mouse.move(at.x + 160, at.y + 60, { steps: 3 });
+    await page.mouse.click(at.x + 160, at.y + 60, { button: 'right' });
+    await expect(hold).toHaveCount(0);
+    expect((await kenji()).position).toEqual(moved.position);
+
+    // Shift+D leaves a copy where he stands and hands it to the pointer at once.
+    await page.keyboard.press('Shift+D');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'move');
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'man-1' });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'Man' })).toBeVisible();
+
+    // Each kept hold is one step of Undo, and the copy another.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'Man' })).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect((await kenji()).scale).toBe(1);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await kenji()).toEqual(start);
+
+    // A hold begun from his row, the pointer still on it and off the view: it starts from there,
+    // so a little move of the pointer is a little move of his, not the way from the view to the row.
+    await page.keyboard.press('Alt+a');
+    const row = page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' });
+    await row.click();
+    const on = (await row.boundingBox())!;
+    await page.keyboard.press('g');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'move');
+    await page.mouse.move(on.x + on.width / 2 + 6, on.y + on.height / 2 + 6, { steps: 2 });
+    const nudged = await drawn();
+    expect(Math.hypot(nudged.x - start.position.x, nudged.z - start.position.z)).toBeLessThan(1.5);
+    await page.keyboard.press('Escape');
+    expect(await kenji()).toEqual(start);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('the number pad looks from the front and from the top, and A selects every subject', async ({ page }) => {
+    await openStudio(page);
+    const places = async () => {
+      const [amara, kenji] = await askStudio(page, (studio) => [studio.subject('amara')!.page, studio.subject('kenji')!.page]);
+      return { amara, kenji };
+    };
+    // The view turns about its centre, which is drawn at the middle of the canvas: Amara stands
+    // right of it and toward the viewer (x 4.8, z 8), Kenji right of it and a little away (x 5.6, z -1).
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+    // From the top, forward is up the page: she is drawn below the middle and he above it.
+    await page.keyboard.press('Numpad7');
+    let seen = await places();
+    expect(seen.amara.y).toBeGreaterThan(middle.y);
+    expect(seen.kenji.y).toBeLessThan(middle.y);
+    // From the front, right is the page's right: both stand right of the middle.
+    await page.keyboard.press('Numpad1');
+    seen = await places();
+    expect(seen.amara.x).toBeGreaterThan(middle.x);
+    expect(seen.kenji.x).toBeGreaterThan(middle.x);
+    // The pad's 9 goes round to the other side, as Ctrl+1 does: both are left of it.
+    await page.keyboard.press('Numpad9');
+    seen = await places();
+    expect(seen.amara.x).toBeLessThan(middle.x);
+    expect(seen.kenji.x).toBeLessThan(middle.x);
+    await page.keyboard.press('Numpad1');
+    await page.keyboard.press('Control+Numpad1');
+    expect((await places()).kenji.x).toBeCloseTo(seen.kenji.x, 0);
+    // From the right, toward the viewer is the page's left: she is left of the middle and he right of it.
+    await page.keyboard.press('Numpad3');
+    seen = await places();
+    expect(seen.amara.x).toBeLessThan(middle.x);
+    expect(seen.kenji.x).toBeGreaterThan(middle.x);
+    // A step of the pad's 6 turns the view, and + brings it closer: he is drawn farther from the middle.
+    const before = seen.kenji;
+    await page.keyboard.press('NumpadAdd');
+    seen = await places();
+    expect(Math.abs(seen.kenji.x - middle.x)).toBeGreaterThan(Math.abs(before.x - middle.x));
+    await page.keyboard.press('Numpad6');
+    expect((await places()).kenji.x).not.toBeCloseTo(seen.kenji.x, 0);
+
+    await page.keyboard.press('a');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toEqual({ kind: 'entities', entityIds: ['amara', 'kenji', 'car'] });
+    await page.keyboard.press('Alt+a');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+  });
+
+  test('H puts the selection out of sight in the free view alone, and the camera is held as a subject is', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const notice = page.locator('[data-layout-studio-notice]');
+    const frame = (look: 'editor' | 'flat') => askStudio(page, (studio, given) => studio.cleanFrame({ time: 0, width: 320, height: 180, look: given }), look);
+    const before = await frame('flat');
+
+    await outline.getByRole('button', { name: 'AMARA' }).click();
+    await expect(page.locator('[data-layout-studio-keys="subject"]')).toBeVisible();
+    await page.keyboard.press('h');
+    await expect(notice).toHaveText('Hidden in the free view. The camera still sees it.');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+    await expect(outline.locator('[data-layout-studio-eye="hidden"]')).toHaveCount(1);
+    await saveEvidence(page, '07c-hidden-in-free-view');
+    // The clip is of the layout, not of what the studio has put out of sight: the same frame, to the pixel.
+    expect((await frame('flat')).sha256).toBe(before.sha256);
+    // Nothing of it is an edit: the sample is still the sample, with nothing to save or undo.
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Sample layout');
+    await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Alt+h');
+    await expect(notice).toHaveText('Everything is shown again.');
+    await expect(outline.locator('[data-layout-studio-eye="hidden"]')).toHaveCount(0);
+
+    // The camera: G, an axis and a number move it, and the move is its key's.
+    type Key = { time: number; position: { x: number; y: number; z: number } };
+    const cameraKeys = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as { scenes: { shots: { camera: { marks: Key[] } }[] }[] };
+        return doc.scenes[0].shots[0].camera.marks.map((key) => ({ time: key.time, position: key.position }));
+      });
+    const keysBefore = await cameraKeys();
+    await outline.getByRole('button', { name: 'Camera' }).click();
+    await expect(page.locator('[data-layout-studio-keys="camera"]')).toBeVisible();
+    await page.keyboard.press('g');
+    await page.keyboard.press('y');
+    await page.keyboard.type('1');
+    await expect(page.locator('[data-layout-studio-hold]')).toContainText('Y 1 m');
+    await page.keyboard.press('Enter');
+    await expect(notice).toHaveText('Moved the camera');
+    const keysAfter = await cameraKeys();
+    expect(keysAfter[0].position.y).toBeCloseTo(keysBefore[0].position.y + 1, 6);
+    expect(keysAfter[0].position.x).toBeCloseTo(keysBefore[0].position.x, 6);
+    // S has nothing to size on a camera: it is a move, and Esc puts it back.
+    await page.keyboard.press('s');
+    await expect(page.locator('[data-layout-studio-hold]')).toHaveAttribute('data-layout-studio-hold', 'move');
+    await page.keyboard.press('Escape');
+    expect(await cameraKeys()).toEqual(keysAfter);
+  });
+
   test('draws nothing while nothing changes', async ({ page }) => {
     await openStudio(page);
     const frames = () => askStudio(page, (studio) => studio.counts().frames);

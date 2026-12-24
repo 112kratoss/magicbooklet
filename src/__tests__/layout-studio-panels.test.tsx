@@ -151,8 +151,48 @@ describe("the layout studio's transport commands", () => {
 describe("the layout studio's outline", () => {
   it('lists every subject by its label, and the camera', () => {
     render(inStudio(store(), <LayoutSceneOutline />));
-    const rows = within(document.querySelector('[data-layout-studio-outline]') as HTMLElement).getAllByRole('button');
+    const buttons = within(document.querySelector('[data-layout-studio-outline]') as HTMLElement).getAllByRole('button');
+    // A row, and beside every subject's an eye. The set and the camera have none.
+    const rows = buttons.filter((button) => !button.hasAttribute('data-layout-studio-eye'));
     expect(rows.map((row) => row.textContent)).toEqual(['City street', 'AMARA', 'KENJI', 'Sedan', 'Camera']);
+    expect(buttons.length - rows.length).toBe(3);
+  });
+
+  it('adds a row to the selection, or takes it out, on a press with Shift, Ctrl or Cmd', () => {
+    const studio = store();
+    render(inStudio(studio, <LayoutSceneOutline />));
+    fireEvent.click(screen.getByRole('button', { name: 'KENJI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'AMARA' }), { shiftKey: true });
+    expect(studio.getState().selection).toEqual({ kind: 'entities', entityIds: ['kenji', 'amara'] });
+    fireEvent.click(screen.getByRole('button', { name: 'Sedan' }), { metaKey: true });
+    expect(studio.getState().selection).toEqual({ kind: 'entities', entityIds: ['kenji', 'amara', 'car'] });
+    fireEvent.click(screen.getByRole('button', { name: 'KENJI' }), { ctrlKey: true });
+    expect(studio.getState().selection).toEqual({ kind: 'entities', entityIds: ['amara', 'car'] });
+    // A plain press is one subject again.
+    fireEvent.click(screen.getByRole('button', { name: 'KENJI' }));
+    expect(studio.getState().selection).toEqual({ kind: 'entity', entityId: 'kenji' });
+  });
+
+  it("puts a subject out of sight with its eye, lets it go, and brings it back by the eye or by its row", () => {
+    const studio = store();
+    render(inStudio(studio, <LayoutSceneOutline />));
+    const eyeOf = (name: string) =>
+      screen.getAllByRole('button').find((button) => button.hasAttribute('data-layout-studio-eye') && button.getAttribute('aria-describedby') === screen.getByText(name).id)!;
+    fireEvent.click(screen.getByRole('button', { name: 'KENJI' }));
+    expect(eyeOf('KENJI').getAttribute('aria-label')).toBe('Hide in the free view');
+    fireEvent.click(eyeOf('KENJI'));
+    expect(studio.getState()).toMatchObject({ hidden: ['kenji'], selection: null });
+    expect(eyeOf('KENJI').getAttribute('aria-label')).toBe('Show in the free view');
+    // Its name says what a press does: a pressed state beside it would read "Show, pressed".
+    expect(eyeOf('KENJI').hasAttribute('aria-pressed')).toBe(false);
+    // Not an edit of the layout.
+    expect(studio.getState()).toMatchObject({ canUndo: false, saveState: 'local' });
+    fireEvent.click(eyeOf('KENJI'));
+    expect(studio.getState().hidden).toEqual([]);
+    // Picked from the list, a hidden subject is one to work on: it comes back into sight.
+    fireEvent.click(eyeOf('AMARA'));
+    fireEvent.click(screen.getByRole('button', { name: 'AMARA' }));
+    expect(studio.getState()).toMatchObject({ hidden: [], selection: { kind: 'entity', entityId: 'amara' } });
   });
 
   it('selects from the list, which is how to select without a pointer on the canvas', () => {
@@ -531,6 +571,10 @@ describe("the layout studio's Shoot panel", () => {
       viewCenterOnGround: () => ({ x: 0, z: 0, heading: 0 }),
       viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: 0, tilt: 0, focalLength: 35 }),
       snapSelectionToGround: () => {},
+      viewFrom: () => {},
+      frameSelection: () => {},
+      orbitBy: () => {},
+      zoomBy: () => {},
     });
     for (const key of [...shotOf(studio.getState())!.camera.marks]) controller.removeMark('camera', key.id);
     act(() => studio.setState({ selection: null }));

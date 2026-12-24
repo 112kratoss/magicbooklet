@@ -106,8 +106,10 @@ describe("the studio's \"the creator is at work\"", () => {
     expect(body, 'creatorIsAtWork is in LayoutStudioClient.tsx').toBeTruthy();
     expect(body).toContain('return layoutFieldTakesTyping(document.activeElement);');
     expect(body).not.toMatch(/HTMLTextAreaElement|HTMLInputElement/);
-    // And it is what an agent's clip waits on.
-    expect(page).toContain('isBusy: () => creatorIsAtWork() || assistant.isAtWork(),');
+    // And it is what an agent's clip waits on, with a selection the keyboard is holding.
+    expect(page).toContain('isBusy: () => creatorIsAtWork() || modal.active || assistant.isAtWork(),');
+    // A document somebody else made is not put under a held selection either.
+    expect(page).toContain('isBusy: () => creatorIsMidGesture() || modal.active,');
   });
 });
 

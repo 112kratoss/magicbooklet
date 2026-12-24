@@ -23,7 +23,7 @@ import {
   withLayoutCreateMark,
   type LayoutEntryPlace,
 } from '@/lib/layout-studio-entry-state';
-import { isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
+import { isLayoutStudioPageCommand, isLayoutStudioTransportCommand, runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import { layoutFieldTakesTyping, layoutStudioCommandFor, layoutStudioHearsKey, layoutStudioKeyTargetOf } from '@/lib/layout-studio-keymap';
 import {
   buildSampleLayout,
@@ -35,10 +35,12 @@ import { createLayoutStudioApi } from '@/lib/layout-studio-api';
 import { useLayoutAssistantStart } from '@/lib/use-layout-assistant-start';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
+import { createLayoutStudioModal, type LayoutStudioModal } from '@/lib/layout-studio-modal';
 import { createLayoutSaveCoordinator, layoutLeavingNeedsAnAnswer, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import { createLayoutStudioStore, creatorExportIsDrawing, initialLayoutStudioState, type LayoutStudioStore } from '@/lib/layout-studio-store';
 import { holdForLeaveGuard, useLeaveGuard } from '@/lib/use-leave-guard';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
+import { selectionSubjectIds } from '@/lib/layout-view-host';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
 import { LAYOUT_STUDIO_FRAME_CLASS, LAYOUT_STUDIO_FRAME_STYLE, LAYOUT_STUDIO_SIDE_CLASS } from './layout-studio-frame';
@@ -76,6 +78,8 @@ export interface LayoutStudio {
   follower: LayoutAgentFollower;
   /** The chat assistant. */
   assistant: LayoutStudioAssistant;
+  /** The transform the keyboard holds: G, R or S, until it is kept or put back. */
+  modal: LayoutStudioModal;
   /** Makes the clips an agent asks for, which the follower hears of. */
   agentExport: LayoutAgentExport;
   /** Carries the session on the studio's requests, for the account it was opened by. */
@@ -163,6 +167,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
   const controller = createLayoutStudioController(store);
+  const modal = createLayoutStudioModal(store, (text, tone) => controller.announce(text, tone));
   const requests = createLayoutSessionFetch(session);
   const api = createLayoutStudioApi(requests.fetch);
   const saves = createLayoutSaveCoordinator({
@@ -175,7 +180,8 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
         by === 'assistant' ? LAYOUT_STUDIO_WORDS.assistant.changed : by === 'agent' ? LAYOUT_STUDIO_WORDS.updatedByAgent : LAYOUT_STUDIO_WORDS.updatedElsewhere,
         patch,
       ),
-    isBusy: creatorIsMidGesture,
+    // A selection held by the keyboard is under the hand as a drag is.
+    isBusy: () => creatorIsMidGesture() || modal.active,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not a new one. The page is told
     // first, so it knows this studio by the new address; and the address is written by a state
@@ -200,7 +206,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     api,
     deliver,
     // The assistant is the creator's work too: a message being answered, or its change still to be shown.
-    isBusy: () => creatorIsAtWork() || assistant.isAtWork(),
+    isBusy: () => creatorIsAtWork() || modal.active || assistant.isAtWork(),
     say: (outcome, askedBy) => controller.announce(agentWords[outcome](askedBy ?? agentWords.anAgent), outcome === 'failed' ? 'refused' : 'done'),
   });
   const follower = createLayoutAgentFollower({
@@ -222,7 +228,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // is opened for no run: a message costs what it uses, which is not known before it is asked.
     onOutOfCredits: () => openCreditTopUp(null),
   });
-  return { store, controller, saves, deliver, follower, assistant, agentExport, requests, openId, start, resume };
+  return { store, controller, saves, deliver, follower, assistant, modal, agentExport, requests, openId, start, resume };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -383,11 +389,29 @@ export default function LayoutStudioClient({
     // Heard on the document, acted on only when pressed in the studio or with nothing focused: a
     // key pressed elsewhere in the app is not ours, and a key pressed before anything in the
     // studio has the focus (it goes to the body, never to the root) still is.
+    /** Gives the focus to a field of the studio's, now or once the step that draws it is on the page. */
+    const focusField = (name: string): void => {
+      const find = (): boolean => {
+        const field = root.querySelector<HTMLInputElement>(`[data-layout-studio-field="${name}"]`);
+        if (!field) return false;
+        field.focus();
+        field.select?.();
+        return true;
+      };
+      if (!find()) window.setTimeout(find, 50);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !layoutStudioHearsKey(event.target, root)) return;
+      // A held transform hears every key first: its axis letters and its digits are other
+      // things' keys, and none of them may remove, play or change step under the hand.
+      if (studio.modal.active) {
+        if (studio.modal.key(event)) event.preventDefault();
+        return;
+      }
       const command = layoutStudioCommandFor(
         {
           key: event.key,
+          code: event.code,
           shiftKey: event.shiftKey,
           altKey: event.altKey,
           ctrlKey: event.ctrlKey,
@@ -398,8 +422,16 @@ export default function LayoutStudioClient({
       );
       if (!command) return;
       event.preventDefault();
-      if (command.kind === 'openHelp') setHelpOpen(true);
-      else if (isLayoutStudioTransportCommand(command)) runLayoutStudioCommand(store, command);
+      if (isLayoutStudioPageCommand(command)) {
+        if (command.kind === 'openHelp') setHelpOpen(true);
+        else if (command.kind === 'saveNow') void studio.saves.flush();
+        // The name is Stage's to change: with one subject selected the step comes first, as for the library.
+        else if (command.kind === 'rename') {
+          if (selectionSubjectIds(store.getState().selection).length === 1 && studio.controller.enterMode('stage')) focusField('name');
+        }
+        // The library is Stage's: the step comes first, and its search takes the focus once drawn.
+        else if (studio.controller.enterMode('stage')) focusField('library-search');
+      } else if (isLayoutStudioTransportCommand(command)) runLayoutStudioCommand(store, command);
       else runLayoutStudioEdit(studio, command);
     };
     document.addEventListener('keydown', onKeyDown);

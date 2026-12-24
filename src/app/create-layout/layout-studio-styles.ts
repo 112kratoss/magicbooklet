@@ -80,6 +80,45 @@ export const STUDIO_ASSISTANT_OWN_ENTRY_STYLE: CSSProperties = {
 export const STUDIO_ASSISTANT_COMPOSER_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'end', padding: '0 0.75rem 0.75rem' };
 export const STUDIO_ASSISTANT_FIELD_STYLE: CSSProperties = { ...STUDIO_FIELD_STYLE, height: 'auto', minHeight: '2.75rem', maxHeight: '8rem', padding: '0.625rem 0.75rem', resize: 'none', lineHeight: 1.4 };
 
+/**
+ * What the keyboard is holding, and with nothing held the keys for what is selected: at the view's
+ * top right, the one corner nothing else of the studio's stands in (the view's switch is top left,
+ * the assistant lower left, the camera's small picture lower right).
+ */
+const STUDIO_VIEW_CORNER_STYLE: CSSProperties = {
+  position: 'absolute',
+  top: '0.75rem',
+  right: '0.75rem',
+  maxWidth: 'calc(100% - 14rem)',
+  pointerEvents: 'none',
+  border: '1px solid var(--ui-border-default)',
+  backgroundColor: 'color-mix(in srgb, var(--ui-bg-page) 88%, transparent)',
+  backdropFilter: 'blur(6px)',
+};
+export const STUDIO_HOLD_READOUT_STYLE: CSSProperties = {
+  ...STUDIO_VIEW_CORNER_STYLE,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '0.25rem',
+  padding: '0.625rem 0.875rem',
+  borderRadius: 'var(--ui-radius-md)',
+};
+export const STUDIO_HOLD_FIGURES_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: '0.75rem', rowGap: '0.25rem' };
+export const STUDIO_HOLD_FIGURE_STYLE: CSSProperties = { fontVariantNumeric: 'tabular-nums' };
+export const STUDIO_HOLD_TYPED_STYLE: CSSProperties = { color: 'var(--ui-primary)' };
+export const STUDIO_KEYS_LINE_STYLE: CSSProperties = {
+  ...STUDIO_VIEW_CORNER_STYLE,
+  padding: '0.25rem 0.75rem',
+  borderRadius: 'var(--ui-radius-pill)',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+/** The eye beside a subject's row in the outline: as tall as the row, and quiet until it is pointed at. */
+export const STUDIO_EYE_STYLE: CSSProperties = { width: '2.75rem', height: '3rem', flex: 'none', color: 'var(--ui-text-faint)' };
+/** The row of a subject that is out of sight in the free view. */
+export const STUDIO_HIDDEN_ROW_STYLE: CSSProperties = { opacity: 0.5 };
+
 /** A clip being made for an agent: at the foot of the view, clear of what a save has to say at its top. */
 export const STUDIO_AGENT_EXPORT_STYLE: CSSProperties = {
   position: 'absolute',

@@ -38,6 +38,12 @@ export interface ViewportHostState {
   pipSize: ViewPreviewSize;
   showMarks: boolean;
   showPaths: boolean;
+  /**
+   * Subjects put out of sight in the free view, to work on what is behind them. An aid of the
+   * studio's own and not part of the layout: the shot's camera, its corner preview and every clip
+   * draw them as ever, nothing of it is saved, and it is gone with the page.
+   */
+  hidden: readonly string[];
   playing: boolean;
   /** Seconds from the start of the shot. */
   time: number;
@@ -57,6 +63,8 @@ export interface ViewEntityMove {
   dz: number;
   /** How far it was turned about the vertical, counter-clockwise seen from above. */
   dRotationY: number;
+  /** Its size as a ratio of what it was, where a held transform changed it. A gizmo drag leaves it out. */
+  scale?: number;
 }
 
 export type ViewportGesture =

@@ -44,13 +44,92 @@ describe("Layout Studio's keys", () => {
     expect(command('Escape')).toEqual({ kind: 'letGo' });
   });
 
-  it('claims three chords, on Ctrl or on Cmd, and leaves the rest to the browser', () => {
+  it('maps the keys 3D tools have taught hands: hold, select, clear, keys and the view', () => {
+    const command = (key: string, more: Partial<LayoutStudioKey> = {}) => layoutStudioCommandFor(press(key, more), onView);
+    expect(command('s')).toEqual({ kind: 'hold', transform: 'size' });
+    expect(command('D', { shiftKey: true })).toEqual({ kind: 'duplicateAndHold' });
+    // D alone is nothing: a copy is made on purpose.
+    expect(command('d')).toBeNull();
+    expect(command('a')).toEqual({ kind: 'select', what: 'all' });
+    expect(command('A', { shiftKey: true })).toEqual({ kind: 'openAdd' });
+    expect(command('x')).toEqual({ kind: 'remove' });
+    expect(command('i')).toEqual({ kind: 'insertKey' });
+    expect(command('ArrowUp')).toEqual({ kind: 'jumpKey', direction: 1 });
+    expect(command('ArrowDown')).toEqual({ kind: 'jumpKey', direction: -1 });
+    expect(command('.')).toEqual({ kind: 'frame' });
+    expect(command('F2')).toEqual({ kind: 'rename' });
+    expect(command('h')).toEqual({ kind: 'hide', what: 'selected' });
+    expect(command('H', { shiftKey: true })).toEqual({ kind: 'hide', what: 'others' });
+    expect(command('=')).toEqual({ kind: 'zoom', factor: 0.8 });
+    expect(command('+', { shiftKey: true })).toEqual({ kind: 'zoom', factor: 0.8 });
+    expect(command('-')).toEqual({ kind: 'zoom', factor: 1.25 });
+    expect(layoutStudioCommandFor(press('ArrowUp'), onScrubber)).toBeNull();
+    // On a button ↑ and ↓ scroll the column it is in, and on the clip's player they are its volume.
+    expect(layoutStudioCommandFor(press('ArrowUp'), onButton)).toBeNull();
+    expect(layoutStudioCommandFor(press('ArrowDown'), onButton)).toBeNull();
+    expect(layoutStudioCommandFor(press('ArrowDown'), { ...onView, media: true })).toBeNull();
+    // ← and → stay the playhead's from a button, as they were.
+    expect(layoutStudioCommandFor(press('ArrowLeft'), onButton)).toEqual({ kind: 'stepFrames', frames: -1 });
+  });
+
+  it("reads Alt's chords by the physical key, which a Mac's Option does not change", () => {
+    const alt = (code: string, key = 'å') => layoutStudioCommandFor(press(key, { altKey: true, code }), onView);
+    expect(alt('KeyA')).toEqual({ kind: 'select', what: 'none' });
+    expect(alt('KeyG', '©')).toEqual({ kind: 'clear', what: 'location' });
+    expect(alt('KeyR', '®')).toEqual({ kind: 'clear', what: 'rotation' });
+    expect(alt('KeyS', 'ß')).toEqual({ kind: 'clear', what: 'size' });
+    expect(alt('KeyH', '˙')).toEqual({ kind: 'hide', what: 'none' });
+    expect(alt('ArrowLeft', 'ArrowLeft')).toBeNull();
+    expect(layoutStudioCommandFor(press('a', { altKey: true, ctrlKey: true, code: 'KeyA' }), onView)).toBeNull();
+    // With no physical key told, an Alt chord is the browser's, as it was.
+    expect(layoutStudioCommandFor(press('a', { altKey: true }), onView)).toBeNull();
+  });
+
+  it("gives the number pad to the view and leaves the top row's digits to the steps", () => {
+    const pad = (code: string, key: string, more: Partial<LayoutStudioKey> = {}) => layoutStudioCommandFor(press(key, { code, ...more }), onView);
+    expect(pad('Numpad1', '1')).toEqual({ kind: 'view', side: 'front' });
+    expect(pad('Numpad3', '3')).toEqual({ kind: 'view', side: 'right' });
+    expect(pad('Numpad7', '7')).toEqual({ kind: 'view', side: 'top' });
+    expect(pad('Numpad1', '1', { ctrlKey: true })).toEqual({ kind: 'view', side: 'back' });
+    expect(pad('Numpad3', '3', { ctrlKey: true })).toEqual({ kind: 'view', side: 'left' });
+    expect(pad('Numpad0', '0')).toEqual({ kind: 'toggleCameraView' });
+    expect(pad('NumpadDecimal', '.')).toEqual({ kind: 'frame' });
+    // With Num Lock off the pad's keys carry other names; the physical key is what is read.
+    expect(pad('Numpad1', 'End')).toEqual({ kind: 'view', side: 'front' });
+    expect(pad('Numpad5', '5')).toBeNull();
+    // 4, 6, 8 and 2 turn the view a step, 9 goes round to the other side, + and − come closer and go farther.
+    expect(pad('Numpad4', '4')).toEqual({ kind: 'orbit', azimuth: -15, polar: 0 });
+    expect(pad('Numpad6', '6')).toEqual({ kind: 'orbit', azimuth: 15, polar: 0 });
+    expect(pad('Numpad8', '8')).toEqual({ kind: 'orbit', azimuth: 0, polar: -15 });
+    expect(pad('Numpad2', '2')).toEqual({ kind: 'orbit', azimuth: 0, polar: 15 });
+    expect(pad('Numpad9', '9')).toEqual({ kind: 'orbit', azimuth: 180, polar: 0 });
+    expect(pad('NumpadAdd', '+')).toEqual({ kind: 'zoom', factor: 0.8 });
+    expect(pad('NumpadSubtract', '-')).toEqual({ kind: 'zoom', factor: 1.25 });
+    // The pad's 2 is not the top row's, which is the Shoot step.
+    expect(pad('Digit2', '2')).toEqual({ kind: 'mode', mode: 'shoot' });
+    expect(pad('Digit1', '1')).toEqual({ kind: 'mode', mode: 'stage' });
+    expect(pad('Digit3', '3')).toEqual({ kind: 'mode', mode: 'deliver' });
+    // Typing a number into a field on the pad stays typing.
+    expect(layoutStudioCommandFor(press('1', { code: 'Numpad1' }), inField)).toBeNull();
+    // With Num Lock off the pad is arrows, and a slider that has the focus moves by them.
+    expect(layoutStudioCommandFor(press('ArrowLeft', { code: 'Numpad4' }), onScrubber)).toBeNull();
+    expect(layoutStudioCommandFor(press('Home', { code: 'Numpad7' }), onScrubber)).toBeNull();
+    // With it on, the slider has no use for a digit and the view takes it.
+    expect(layoutStudioCommandFor(press('4', { code: 'Numpad4' }), onScrubber)).toEqual({ kind: 'orbit', azimuth: -15, polar: 0 });
+  });
+
+  it('claims five chords, on Ctrl or on Cmd, and leaves the rest to the browser', () => {
     for (const held of [{ ctrlKey: true }, { metaKey: true }]) {
       const command = (key: string, more: Partial<LayoutStudioKey> = {}) => layoutStudioCommandFor(press(key, { ...held, ...more }), onView);
       expect(command('z')).toEqual({ kind: 'undo' });
       expect(command('Z', { shiftKey: true })).toEqual({ kind: 'redo' });
       expect(command('y')).toEqual({ kind: 'redo' });
       expect(command('d')).toEqual({ kind: 'duplicate' });
+      expect(command('s')).toEqual({ kind: 'saveNow' });
+      expect(command('i')).toEqual({ kind: 'select', what: 'invert' });
+      // With Shift they are the browser's: save as, and its tools.
+      expect(command('S', { shiftKey: true })).toBeNull();
+      expect(command('I', { shiftKey: true })).toBeNull();
       // Cmd+← goes back, Ctrl+R reloads, Cmd+G finds again: none is the studio's.
       for (const key of ['ArrowLeft', 'r', 'g', 'c', 'k', ' ', '1', 'Backspace']) expect(command(key)).toBeNull();
     }
@@ -64,7 +143,7 @@ describe("Layout Studio's keys", () => {
   });
 
   it('does nothing for a key it has no use for', () => {
-    for (const key of ['a', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'x', '4']) {
+    for (const key of ['Enter', 'Tab', 'PageUp', 'PageDown', 'q', 'w', 'e', 'd', '4', '0', 'F1']) {
       expect(layoutStudioCommandFor(press(key), onView)).toBeNull();
     }
   });
@@ -132,5 +211,8 @@ describe('what the focused element means to the keys', () => {
   it('reads the 3D canvas, and no focus at all, as the studio itself', () => {
     expect(layoutStudioKeyTargetOf(element('<canvas tabindex="0" role="application"></canvas>'))).toEqual(onView);
     expect(layoutStudioKeyTargetOf(null)).toEqual(onView);
+    // The clip's player: its ↑ and ↓ are its volume.
+    expect(layoutStudioKeyTargetOf(element('<video controls></video>')).media).toBe(true);
+    expect(layoutStudioKeyTargetOf(element('<button></button>')).media).toBeUndefined();
   });
 });

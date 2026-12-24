@@ -46,6 +46,11 @@ import { isClick, makeUnpickable } from '@/lib/layout-view-picking'
 import { buildAsset, markMesh, labelSprite, type BuiltAsset } from './builders'
 
 const RAD2DEG = 180 / Math.PI
+/** Farther from the held thing than this, a point on its level is the horizon's and no place to move it to. */
+const MODAL_REACH_M = 200
+/** The sizes a held subject is drawn between: the layout's own limits (layout-doc-limits.ts). */
+const MODAL_SIZE_MIN = 0.25
+const MODAL_SIZE_MAX = 4
 
 interface EntityVisual {
   entity: Entity
@@ -112,6 +117,19 @@ export class SceneManager {
   /** Doc transforms snapshotted when a gizmo drag starts (group moves). */
   private dragStart: Map<string, { pos: THREE.Vector3; rotY: number }> | null = null
   private dragAnchorId: string | null = null
+  /**
+   * A transform held from outside the view (layout-view-modal.ts): the
+   * selection follows the pointer from `beginModal` to `endModal`. The
+   * subjects' starts are in `dragStart`, as for a gizmo drag.
+   */
+  private modal: {
+    target: 'subjects' | 'camera'
+    /** The held thing when the hold began: what a move is measured from. */
+    pivot: THREE.Vector3
+    cameraStart: { pos: THREE.Vector3; rotation: THREE.Euler } | null
+    /** Each held subject's size when the hold began. */
+    scales: Map<string, number>
+  } | null = null
   private sun: THREE.DirectionalLight
   private ambient: THREE.HemisphereLight
   private clubLights: THREE.PointLight[] = []
@@ -202,6 +220,9 @@ export class SceneManager {
     this.controls.dampingFactor = VIEW_DAMPING_AT_60
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02
     this.controls.target.set(0, 1, 0)
+    // The middle button turns the view too, and with Shift it slides it, as 3D
+    // tools have it; the wheel zooms. Upstream left the middle button to zoom.
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }
     // A wheel or a middle-button zoom is applied by the controls' own update,
     // inside their event handler, so the loop's update that follows finds
     // nothing changed and the on-demand loop drew no frame: the zoom showed at
@@ -319,6 +340,8 @@ export class SceneManager {
         if (state.showMarks !== prev.showMarks || state.showPaths !== prev.showPaths) {
           this.applyOverlayToggles()
         }
+        // A subject put out of sight is not held by the gizmo either.
+        if (state.hidden !== prev.hidden) this.syncSelection()
       })
     )
 
@@ -790,6 +813,8 @@ export class SceneManager {
   private onPointerDown = (e: PointerEvent): void => {
     this.pressed = null
     if (e.button !== 0) return
+    // A held transform owns the pointer: its press confirms it, and picks nothing.
+    if (this.modal) return
     // Pointer is on the transform gizmo (axis set on hover) — the gizmo owns
     // this interaction; running selection logic would detach it mid-grab.
     if (this.transform.dragging || this.transform.axis) return
@@ -800,6 +825,8 @@ export class SceneManager {
   private onPointerUp = (e: PointerEvent): void => {
     const pressed = this.pressed
     this.pressed = null
+    // A press that was down when a hold began is let go under it: it picks nothing.
+    if (this.modal) return
     if (!pressed || pressed.pointerId !== e.pointerId) return
     // A press that travelled was an orbit of the view, and picks nothing.
     if (!isClick(pressed, { x: e.clientX, y: e.clientY })) return
@@ -853,7 +880,8 @@ export class SceneManager {
 
     // 3) Selection
     const pickables: THREE.Object3D[] = []
-    for (const v of this.visuals.values()) pickables.push(v.root)
+    // What is out of sight in the free view is not there to be pressed.
+    for (const [id, v] of this.visuals) if (s.lookThrough || !s.hidden.includes(id)) pickables.push(v.root)
     pickables.push(this.cameraBody)
     const hits = this.raycaster.intersectObjects(pickables, true)
     // Label sprites float above heads — picking through them selects what
@@ -948,7 +976,8 @@ export class SceneManager {
     this.extraSelectionBoxes = []
 
     const isEntitySel = s.selection?.kind === 'entity' || s.selection?.kind === 'entities'
-    if (obj && !s.lookThrough && s.mode !== 'deliver' && !s.readOnly) {
+    const outOfSight = selectedEntityIds(s.selection).some((id) => s.hidden.includes(id))
+    if (obj && !s.lookThrough && s.mode !== 'deliver' && !s.readOnly && !this.modal && !outOfSight) {
       // Entities are transformable in BOTH Stage and Shoot (move/rotate);
       // the camera body likewise (drags commit to the active camera mark).
       // A set is the room, not a thing in it: it is picked, never dragged.
@@ -957,7 +986,7 @@ export class SceneManager {
       if (s.selection?.kind === 'camera') this.transform.attach(this.cameraBody)
       this.applyGizmoAxisLimits()
     }
-    if (obj) {
+    if (obj && !outOfSight) {
       this.selectionBox.setFromObject(obj)
       this.selectionBox.visible = true
     }
@@ -966,7 +995,8 @@ export class SceneManager {
     if (s.selection?.kind === 'entities' && !s.lookThrough && s.mode !== 'deliver') {
       for (const id of s.selection.entityIds.slice(0, -1)) {
         const visual = this.visuals.get(id)
-        if (!visual) continue
+        // No box round a subject the free view is not drawing.
+        if (!visual || s.hidden.includes(id)) continue
         const box = new THREE.BoxHelper(visual.root, 0x7dd3fc)
         // Under the aids group with the rest: at the scene's root, as upstream
         // had them, they were drawn into exported frames.
@@ -1166,6 +1196,271 @@ export class SceneManager {
   }
 
 
+  /* --------------------------- held transforms -------------------------- */
+
+  /** A gizmo drag or a held transform has the selection: the shot's own pose is not applied to it. */
+  private get holding(): boolean {
+    return this.transform.dragging || this.modal !== null
+  }
+
+  get modalActive(): boolean {
+    return this.modal !== null
+  }
+
+  /**
+   * Takes hold of the selection for a transform driven from outside the view
+   * (layout-view-modal.ts): the selected subjects, or the camera. Null where
+   * there is nothing to hold, or the view is not one to edit in.
+   */
+  beginModal(): { target: 'subjects' | 'camera' } | null {
+    if (this.modal || this.transform.dragging) return null
+    const s = this.currentState()
+    if (s.readOnly || s.mode === 'deliver' || s.lookThrough) return null
+    if (s.selection?.kind === 'camera') {
+      this.modal = {
+        target: 'camera',
+        pivot: this.cameraBody.position.clone(),
+        cameraStart: { pos: this.cameraBody.position.clone(), rotation: this.cameraBody.rotation.clone() },
+        scales: new Map()
+      }
+    } else {
+      this.beginGizmoDrag()
+      const anchor = this.dragAnchorId ? this.dragStart?.get(this.dragAnchorId) : undefined
+      if (!this.dragStart || !anchor) {
+        this.dragStart = null
+        this.dragAnchorId = null
+        return null
+      }
+      const scales = new Map<string, number>()
+      for (const id of this.dragStart.keys()) scales.set(id, this.visuals.get(id)?.root.scale.x ?? 1)
+      this.modal = { target: 'subjects', pivot: anchor.pos.clone(), cameraStart: null, scales }
+    }
+    // The hold owns the pointer: no orbit under it, and no gizmo to grab.
+    this.controls.enabled = false
+    this.transform.detach()
+    this.requestRender()
+    return { target: this.modal.target }
+  }
+
+  /**
+   * What the pointer at a place on the page says to a held transform: where
+   * its ray meets the level plane at the held thing's height, the height at
+   * which it meets the upright plane through the held thing that faces the
+   * view, and the pointer in the view's own pixels.
+   */
+  modalSample(clientX: number, clientY: number): { ground: { x: number; z: number } | null; height: number | null; screen: { x: number; y: number } } {
+    const rect = this.canvas.getBoundingClientRect()
+    const screen = { x: clientX - rect.left, y: clientY - rect.top }
+    const pivot = this.modal?.pivot
+    if (!pivot || rect.width === 0 || rect.height === 0) return { ground: null, height: null, screen }
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(new THREE.Vector2((screen.x / rect.width) * 2 - 1, -(screen.y / rect.height) * 2 + 1), this.freeCam)
+    const point = new THREE.Vector3()
+    const level = new THREE.Plane(new THREE.Vector3(0, 1, 0), -pivot.y)
+    // Near the horizon the ray meets the level a long way off: no place to move a thing to.
+    const ground = ray.ray.intersectPlane(level, point) && point.distanceTo(pivot) < MODAL_REACH_M ? { x: point.x, z: point.z } : null
+    const facing = new THREE.Vector3()
+    this.freeCam.getWorldDirection(facing)
+    facing.y = 0
+    let height: number | null = null
+    // Straight down there is no upright plane that faces the view.
+    if (facing.lengthSq() > 1e-4) {
+      const upright = new THREE.Plane().setFromNormalAndCoplanarPoint(facing.normalize(), pivot)
+      if (ray.ray.intersectPlane(upright, point)) height = point.y
+    }
+    return { ground, height, screen }
+  }
+
+  /** Where the held thing was when the hold began, in the view's own pixels. */
+  modalPivot(): { x: number; y: number } | null {
+    if (!this.modal) return null
+    const rect = this.canvas.getBoundingClientRect()
+    const at = this.modal.pivot.clone().project(this.freeCam)
+    return { x: ((at.x + 1) / 2) * rect.width, y: ((1 - at.y) / 2) * rect.height }
+  }
+
+  /**
+   * Draws the held selection this far from where the hold began. A group is
+   * carried round its anchor, as a gizmo drag carries it, and sized about it.
+   */
+  previewModal(delta: { dx: number; dy: number; dz: number; dRotationY: number; scale: number }): void {
+    const modal = this.modal
+    if (!modal) return
+    if (modal.cameraStart) {
+      const start = modal.cameraStart
+      this.cameraBody.position.set(start.pos.x + delta.dx, Math.max(0.1, start.pos.y + delta.dy), start.pos.z + delta.dz)
+      this.cameraBody.rotation.copy(start.rotation)
+      this.cameraBody.rotation.y = start.rotation.y + delta.dRotationY
+    } else if (this.dragStart && this.dragAnchorId) {
+      const anchor = this.dragStart.get(this.dragAnchorId)
+      if (!anchor) return
+      const cos = Math.cos(delta.dRotationY)
+      const sin = Math.sin(delta.dRotationY)
+      for (const [id, start] of this.dragStart) {
+        const visual = this.visuals.get(id)
+        if (!visual) continue
+        const was = modal.scales.get(id) ?? 1
+        const size = THREE.MathUtils.clamp(was * delta.scale, MODAL_SIZE_MIN, MODAL_SIZE_MAX)
+        const rel = start.pos.clone().sub(anchor.pos).multiplyScalar(was > 0 ? size / was : 1)
+        visual.root.position.set(
+          anchor.pos.x + delta.dx + rel.x * cos + rel.z * sin,
+          Math.max(0, anchor.pos.y + delta.dy + rel.y),
+          anchor.pos.z + delta.dz - rel.x * sin + rel.z * cos
+        )
+        visual.root.rotation.y = start.rotY + delta.dRotationY
+        visual.root.scale.setScalar(size)
+      }
+    }
+    // The boxes are fitted after a frame is drawn, which is a frame late for a
+    // view that draws only when asked: they go with the selection here.
+    const held = this.selectedObject()
+    if (held) this.selectionBox.setFromObject(held)
+    for (const box of this.extraSelectionBoxes) box.update()
+    this.requestRender()
+  }
+
+  /**
+   * Lets go of the held selection. Confirmed, it is reported as a gizmo drag
+   * is, with how each subject's size changed as well; cancelled, everything
+   * goes back to where the document has it.
+   */
+  endModal(commit: boolean): void {
+    const modal = this.modal
+    if (!modal) return
+    this.modal = null
+    this.controls.enabled = true
+    const dragStart = this.dragStart
+    this.dragStart = null
+    this.dragAnchorId = null
+    if (!commit) {
+      this.revertToDocument()
+      return
+    }
+    const real = (value: number): number => (Math.abs(value) < 1e-9 ? 0 : value)
+    if (modal.cameraStart) {
+      const pos = this.cameraBody.position
+      const e = new THREE.Euler().setFromQuaternion(this.cameraBody.quaternion, 'YXZ')
+      // A hold confirmed where it began is no move of the camera, and keys nothing.
+      if (pos.distanceTo(modal.cameraStart.pos) > 1e-9 || Math.abs(e.y - modal.cameraStart.rotation.y) > 1e-9) {
+        this.host.report({ kind: 'cameraMoved', time: this.currentState().time, x: pos.x, y: pos.y, z: pos.z, pan: e.y, tilt: e.x, roll: e.z })
+      }
+    } else {
+      const moves: ViewEntityMove[] = []
+      for (const [id, start] of dragStart ?? []) {
+        const visual = this.visuals.get(id)
+        if (!visual) continue
+        const was = modal.scales.get(id) ?? 1
+        const ratio = was > 0 ? visual.root.scale.x / was : 1
+        moves.push({
+          entityId: id,
+          dx: real(visual.root.position.x - start.pos.x),
+          dy: real(visual.root.position.y - start.pos.y),
+          dz: real(visual.root.position.z - start.pos.z),
+          dRotationY: real(visual.root.rotation.y - start.rotY),
+          ...(Math.abs(ratio - 1) < 1e-9 ? {} : { scale: ratio })
+        })
+      }
+      if (moves.length > 0) this.host.report({ kind: 'moved', moves })
+    }
+    // The document may not have changed (a hold confirmed where it began):
+    // the gizmo comes back all the same.
+    this.syncSelection()
+    this.requestRender()
+  }
+
+  /* ----------------------------- view commands -------------------------- */
+
+  /**
+   * Looks at the view's centre from along an axis, from as far as it was: the
+   * front is seen from +Z, the right from +X, the top from above.
+   */
+  viewFrom(side: 'front' | 'back' | 'left' | 'right' | 'top'): void {
+    const target = this.controls.target
+    const distance = Math.max(0.5, this.freeCam.position.distanceTo(target))
+    const along: Record<typeof side, [number, number, number]> = {
+      front: [0, 0, 1],
+      back: [0, 0, -1],
+      right: [1, 0, 0],
+      left: [-1, 0, 0],
+      top: [0, 1, 0]
+    }
+    const [x, y, z] = along[side]
+    this.freeCam.position.set(target.x + x * distance, target.y + y * distance, target.z + z * distance)
+    this.viewMoved()
+  }
+
+  /**
+   * The free camera was put somewhere by a command. Its matrices are brought
+   * up to date here and not at the next frame: a hold begun, or a subject's
+   * place on the page asked for, before that frame reads the camera as it is.
+   */
+  private viewMoved(): void {
+    this.controls.update()
+    this.freeCam.updateMatrixWorld()
+    this.requestRender()
+  }
+
+  /**
+   * Fits what is selected into the free view, or every subject where nothing
+   * is selected. The view keeps the direction it was looking in.
+   */
+  frameSelection(): void {
+    const s = this.currentState()
+    const box = new THREE.Box3()
+    const ids = selectedEntityIds(s.selection)
+    if (s.selection?.kind === 'mark' && s.selection.entityId !== 'camera') ids.push(s.selection.entityId)
+    for (const id of ids) {
+      const visual = this.visuals.get(id)
+      if (visual) box.expandByObject(visual.root)
+    }
+    if (box.isEmpty() && s.selection) box.expandByObject(this.cameraBody)
+    if (box.isEmpty()) {
+      for (const [id, visual] of this.visuals) {
+        if (!isKitAsset(visual.entity.assetId) && !s.hidden.includes(id)) box.expandByObject(visual.root)
+      }
+    }
+    if (box.isEmpty()) for (const visual of this.visuals.values()) box.expandByObject(visual.root)
+    if (box.isEmpty()) return
+    const sphere = box.getBoundingSphere(new THREE.Sphere())
+    const radius = Math.max(sphere.radius, 0.75)
+    const vfov = THREE.MathUtils.degToRad(this.freeCam.fov)
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.freeCam.aspect)
+    const distance = (radius / Math.sin(Math.min(vfov, hfov) / 2)) * 1.15
+    const direction = this.freeCam.position.clone().sub(this.controls.target)
+    if (direction.lengthSq() < 1e-6) direction.set(1, 0.8, 1)
+    direction.normalize()
+    this.controls.target.copy(sphere.center)
+    this.freeCam.position.copy(sphere.center).addScaledVector(direction, distance)
+    this.viewMoved()
+  }
+
+  /**
+   * Turns the free view about its centre by these angles, in radians: to the
+   * side, and up or down as far as straight above and the floor.
+   */
+  orbitBy(azimuth: number, polar: number): void {
+    const offset = this.freeCam.position.clone().sub(this.controls.target)
+    const around = new THREE.Spherical().setFromVector3(offset)
+    around.theta += azimuth
+    around.phi = THREE.MathUtils.clamp(around.phi + polar, 0.01, this.controls.maxPolarAngle)
+    this.freeCam.position.copy(this.controls.target).add(offset.setFromSpherical(around))
+    this.viewMoved()
+  }
+
+  /** Brings the free view nearer its centre (a factor under 1) or takes it farther. */
+  zoomBy(factor: number): void {
+    const offset = this.freeCam.position.clone().sub(this.controls.target)
+    offset.setLength(THREE.MathUtils.clamp(offset.length() * factor, 0.5, 400))
+    this.freeCam.position.copy(this.controls.target).add(offset)
+    this.viewMoved()
+  }
+
+  /** Draws the subjects the studio has put out of sight (`show`), or leaves them out. */
+  private showHidden(show: boolean): void {
+    const hidden = this.currentState().hidden
+    for (const [id, visual] of this.visuals) visual.root.visible = show || !hidden.includes(id)
+  }
+
   /* --------------------------- camera commands -------------------------- */
 
   private currentLens(): number {
@@ -1214,7 +1509,7 @@ export class SceneManager {
       // An active gizmo drag owns this object's transform — re-applying the
       // evaluator pose every frame would freeze the drag in place. Same for
       // every member of a live group drag.
-      if (this.transform.dragging && this.dragStart?.has(es.entityId)) continue
+      if (this.holding && this.dragStart?.has(es.entityId)) continue
       if (this.transform.dragging && this.transform.object === visual.root) continue
       visual.root.position.set(es.position.x, es.position.y, es.position.z)
       // Static entities keep their authored Y (a lamp stays on its table);
@@ -1289,7 +1584,7 @@ export class SceneManager {
         const e = visual.entity
         if (!e.attachedTo || !e.attachedLocal) continue
         if (this.entityHasTrack(e.id)) continue
-        if (this.transform.dragging && this.dragStart?.has(e.id)) continue // being adjusted
+        if (this.holding && this.dragStart?.has(e.id)) continue // being adjusted
         const parent = this.visuals.get(e.attachedTo)
         if (!parent) continue
         const h = parent.root.rotation.y
@@ -1315,7 +1610,7 @@ export class SceneManager {
 
     // Camera body visual follows the shot camera — unless the user is
     // dragging it (the drag commits to a camera mark on release).
-    if (!(this.transform.dragging && this.transform.object === this.cameraBody)) {
+    if (!(this.transform.dragging && this.transform.object === this.cameraBody) && this.modal?.target !== 'camera') {
       this.cameraBody.position.copy(this.shotCam.position)
       this.cameraBody.rotation.copy(this.shotCam.rotation)
     }
@@ -1375,6 +1670,9 @@ export class SceneManager {
     // lens the nearest one filled a third of the frame.
     for (const mark of this.cameraMarkObjects) mark.visible = !s.lookThrough
 
+    // The shot's camera sees every subject; the free view leaves out the ones
+    // put out of sight (ViewportHostState.hidden).
+    this.showHidden(s.lookThrough || s.mode === 'deliver')
     if (s.lookThrough || s.mode === 'deliver') {
       // Letterboxed shot-camera view.
       const aspect = this.shot ? ASPECT_RATIOS[this.shot.aspect] : 16 / 9
@@ -1417,6 +1715,7 @@ export class SceneManager {
         // gizmo too, so hiding it is hiding them all.
         const overlayWas = this.overlay.visible
         this.overlay.visible = false
+        this.showHidden(true)
 
         // The PiP mirrors the shot as it will export — selection tint is
         // editor chrome and must not color it.
@@ -1437,6 +1736,7 @@ export class SceneManager {
           t.mat.emissive.setHex(0x2b6cff)
           t.mat.emissiveIntensity = 0.12
         }
+        this.showHidden(false)
         this.overlay.visible = overlayWas
         this.onPipRect?.({ x: px, y: h - py - ph, w: pw, h: ph })
       } else {
@@ -1468,7 +1768,7 @@ export class SceneManager {
       this.selectionBox.visible = false
     } else if (s.selection) {
       const obj = this.selectedObject()
-      if (obj) {
+      if (obj && !selectedEntityIds(s.selection).some((id) => s.hidden.includes(id))) {
         this.selectionBox.setFromObject(obj)
         this.selectionBox.visible = true
       }
@@ -1533,6 +1833,8 @@ export class SceneManager {
       showLabels: true
     }
   ): void {
+    // A clip is of the layout, not of what the studio has put out of sight.
+    this.showHidden(true)
     this.applyTime(t)
     // Editor aids must never reach an export. All of them hang under this one
     // group: grid, marks, paths, camera body, every selection box, the gizmo.

@@ -205,6 +205,35 @@ Also changed:
 - The device pixel ratio is read again whenever the canvas is measured, so a
   window moved to a screen of another density is drawn at that screen's.
   Upstream read it once.
+- **A transform can be held from outside the view.** `beginModal`,
+  `modalSample`, `modalPivot`, `previewModal` and `endModal` let the studio's
+  keys move, turn and size the selection with the pointer (G, R and S, as 3D
+  tools have them; the rules are `src/lib/layout-view-modal.ts`, the session
+  `src/lib/layout-studio-modal.ts`). The view only draws what it is told and
+  says where the pointer's ray lands: on the level plane at the held thing's
+  height, and on the upright plane through it that faces the view. While
+  something is held the orbit controls and the gizmo stand down, the shot's
+  pose is not applied to it, and a press picks nothing, one that was already
+  down when the hold began included. Kept, the hold is
+  reported as a gizmo drag is (`moved`, with each subject's size as a ratio in
+  `scale`, or `cameraMoved`); put back, `revertToDocument` runs. A group is
+  turned and sized about its anchor, the subject the gizmo sits on.
+- `viewFrom` looks at the view's centre from the front, the back, a side or
+  the top, `frameSelection` fits the selection, or every subject, into the
+  free view, and `orbitBy` and `zoomBy` turn it and bring it nearer by a step,
+  for the number pad. Upstream had `focusSelection` alone, which moved the
+  centre and kept the distance.
+- **Subjects can be put out of sight in the free view.** The host's state
+  carries `hidden`, the ids of subjects the studio is not drawing in the free
+  view so that what is behind them can be worked on. It is an aid and no part
+  of the layout: the shot's own camera, the corner preview and
+  `renderFrameAt` draw every subject as ever (`showHidden`), a hidden subject
+  is not picked in the free view, and neither the gizmo nor a selection box,
+  its own or a group's, is put on one. Through the shot's camera it is drawn
+  and can be pressed; the host brings what is picked back into sight.
+- The middle button turns the free view and, with Shift, slides it, as well as
+  the left and the right ones. Upstream left the middle button to zoom, which
+  the wheel does.
 
 ## Removed motion presets
 

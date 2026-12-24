@@ -10,7 +10,7 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/types';
 
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
-import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS } from './layout-doc-limits';
+import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps } from './layout-ops';
 import {
@@ -46,7 +46,17 @@ export interface LayoutStudioViewPort {
   viewPose(): { x: number; y: number; z: number; pan: number; tilt: number; focalLength: number };
   /** Rests the selection on what is under it, reported back as a move. */
   snapSelectionToGround(): void;
+  /** Looks at the view's centre from along an axis. */
+  viewFrom(side: LayoutViewSide): void;
+  /** Fits the selection, or every subject, into the free view. */
+  frameSelection(): void;
+  /** Turns the free view about its centre, in radians. */
+  orbitBy(azimuth: number, polar: number): void;
+  /** Brings the free view nearer its centre (under 1) or takes it farther. */
+  zoomBy(factor: number): void;
 }
+
+export type LayoutViewSide = 'front' | 'back' | 'left' | 'right' | 'top';
 
 const RAD_TO_DEG = 180 / Math.PI;
 // Six decimals: a value read from the document in radians and sent back in degrees must not gain
@@ -90,10 +100,19 @@ export interface LayoutStudioController {
   place(assetId: string, at?: { x: number; y?: number; z: number }): void;
   setSet(kit: string): void;
   removeSelected(): void;
-  duplicateSelected(): void;
+  /** Copies every selected subject and selects the copies: a step aside, or `inPlace` for a copy that is about to be moved. */
+  duplicateSelected(options?: { inPlace?: boolean }): boolean;
+  /** Puts every selected subject back: to the middle of the floor, to facing 0, or to its own size. */
+  clearTransform(what: 'location' | 'rotation' | 'size'): void;
+  /** The free view, from along an axis or fitted to the selection. Not edits: nothing is saved or undone. */
+  viewFrom(side: LayoutViewSide): void;
+  frameSelection(): void;
+  /** Turns the free view a step, in degrees, or zooms it by a factor. */
+  turnView(azimuthDeg: number, polarDeg: number): void;
+  zoomView(factor: number): void;
   setLabel(entityId: string, label: string | null): void;
   setColour(entityId: string, colour: string): void;
-  moveEntity(entityId: string, to: { x?: number; z?: number; headingDeg?: number; scale?: number }, live?: boolean): void;
+  moveEntity(entityId: string, to: { x?: number; y?: number; z?: number; headingDeg?: number; scale?: number }, live?: boolean): void;
   snapToGround(): void;
   addMarkHere(): void;
   updateMark(entityId: string, markId: string, patch: LayoutMarkPatch, live?: boolean): void;
@@ -113,10 +132,11 @@ export function subjectName(scene: LayoutScene | null, entityId: string): string
 }
 
 /** A free id for a new entity of an asset: "woman-1", "sedan-2". Lowercase, as the id rule asks. */
-export function nextEntityId(doc: LayoutDoc, assetId: string): string {
+export function nextEntityId(doc: LayoutDoc, assetId: string, alsoTaken: Iterable<string> = []): string {
   const base = (assetId.split('.')[1] ?? 'thing').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24) || 'thing';
   const stem = /^[a-z]/.test(base) ? base : `x${base}`;
-  const taken = new Set<string>();
+  // Ids given out for the same batch, which the document does not hold yet.
+  const taken = new Set<string>(alsoTaken);
   for (const scene of doc.scenes) {
     taken.add(scene.id);
     for (const take of scene.blocking) taken.add(take.id);
@@ -202,6 +222,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     return {
       doc,
       ...place,
+      ...stillHidden({ doc, ...place }),
       ...(opened.title === undefined ? {} : { title: opened.title }),
       time: Math.min(state.time, shotOf({ doc, ...place })?.duration ?? state.time),
       // An undo or a redo may have taken what was selected out of the layout.
@@ -211,6 +232,19 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       ...(waiting ? {} : { saveProblem: null }),
       ...historyFlags(),
     };
+  };
+
+  /**
+   * What is out of sight, held to the subjects a document still has: an id that an undo took out
+   * of the layout is given to the next subject of its kind, which would be born invisible. Nothing
+   * to write where every hidden subject is still there.
+   */
+  const stillHidden = (open: { doc: LayoutDoc; sceneId: string | null; shotId: string | null }): Partial<LayoutStudioState> => {
+    const hidden = store.getState().hidden;
+    if (hidden.length === 0) return {};
+    const there = new Set((sceneOf(open)?.entities ?? []).map((candidate) => candidate.id));
+    const left = hidden.filter((id) => there.has(id));
+    return left.length === hidden.length ? {} : { hidden: left };
   };
 
   const apply = (from: LayoutDoc, ops: LayoutOp[]): LayoutDoc | null => {
@@ -375,6 +409,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       }
       store.setState({
         doc,
+        ...stillHidden(open),
         selection: selectionIn({ ...open, selection: state.selection }),
         time: Math.min(state.time, shotOf(open)?.duration ?? 0),
         ...historyFlags(),
@@ -385,7 +420,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     replaceDocument(doc, patch) {
       history = EMPTY_LAYOUT_HISTORY;
       liveEdit = null;
-      store.setState({ doc, selection: null, tool: null, time: 0, playing: false, ...historyFlags(), ...patch });
+      store.setState({ doc, selection: null, tool: null, hidden: [], time: 0, playing: false, ...historyFlags(), ...patch });
     },
 
     gesture(gesture) {
@@ -398,7 +433,12 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           return;
         case 'moved': {
           const ops: LayoutOp[] = [];
-          const turnedOnly = gesture.moves.every((move) => move.dx === 0 && move.dy === 0 && move.dz === 0);
+          const still = (move: (typeof gesture.moves)[number]): boolean => move.dx === 0 && move.dy === 0 && move.dz === 0;
+          const sized = (move: (typeof gesture.moves)[number]): boolean => move.scale !== undefined && move.scale !== 1;
+          const turnedOnly = gesture.moves.every((move) => still(move) && !sized(move));
+          // A hold does one thing. Sized, a group's other members are moved toward its anchor or
+          // away from it as well, and that is still a resize.
+          const resized = gesture.moves.some(sized);
           for (const move of gesture.moves) {
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
@@ -410,13 +450,21 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
               ...(move.dz !== 0 ? { z: round(from.position.z + move.dz) } : {}),
               ...(move.dy !== 0 ? { y: Math.max(0, round(from.position.y + move.dy)) } : {}),
               ...(move.dRotationY !== 0 ? { headingDeg: degrees(from.rotationY + move.dRotationY) } : {}),
+              // Held to the layout's sizes: a hold that went past one ends at it.
+              ...(sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(from.scale * move.scale!))) } : {}),
             });
           }
           // A drag that moved nothing writes nothing; a kit that was grabbed goes back.
           const real = ops.filter((op) => Object.keys(op).length > 2);
           if (real.length === 0) return view?.revertToDocument();
           const first = (real[0] as { entityId: string }).entityId;
-          commit(real.length > 1 ? EDITS.movedSeveral(real.length) : turnedOnly ? EDITS.turned(name(first)) : EDITS.moved(name(first)), real);
+          const one = resized ? EDITS.resized(name(first)) : turnedOnly ? EDITS.turned(name(first)) : EDITS.moved(name(first));
+          const before = store.getState().doc;
+          const written = commit(real.length > 1 ? (resized ? EDITS.resizedSeveral(real.length) : EDITS.movedSeveral(real.length)) : one, real);
+          // The view drew the subjects where the hand left them. Where that did not become the
+          // layout (the assistant is answering, a clip is being drawn, or it rounds to what the
+          // layout already holds) they go back: a size the view kept would be drawn into a clip.
+          if (!written || store.getState().doc === before) view?.revertToDocument();
           return;
         }
         case 'markDropped':
@@ -495,26 +543,60 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const label = ids.length > 1 ? EDITS.removedSeveral(ids.length) : EDITS.removed(name(ids[0]));
       if (commit(label, ids.map((entityId) => ({ op: 'remove_entity', entityId })))) store.setState({ selection: null });
     },
-    duplicateSelected() {
+    duplicateSelected(options) {
       const state = store.getState();
-      const source = selectionSubjectIds(state.selection).map(entity).find((candidate) => candidate && !LAYOUT_KIT_IDS.has(candidate.assetId));
-      if (!source || !state.doc || !state.sceneId) return say(EDITS.nothingSelected, 'refused');
-      const entityId = nextEntityId(state.doc, source.assetId);
-      const from = source.transform;
-      const copied = commit(EDITS.duplicated(name(source.id)), [
-        {
+      const { doc, sceneId } = state;
+      const sources = selectionSubjectIds(state.selection)
+        .map(entity)
+        .filter((candidate): candidate is NonNullable<typeof candidate> => !!candidate && !LAYOUT_KIT_IDS.has(candidate.assetId));
+      if (sources.length === 0 || !doc || !sceneId) {
+        say(EDITS.nothingSelected, 'refused');
+        return false;
+      }
+      // A step aside, so the copy is seen; none for a copy that is about to be moved by hand.
+      const aside = options?.inPlace ? 0 : 0.8;
+      const ids: string[] = [];
+      const ops: LayoutOp[] = [];
+      for (const source of sources) {
+        const entityId = nextEntityId(doc, source.assetId, ids);
+        ids.push(entityId);
+        const from = source.transform;
+        ops.push({
           op: 'add_entity',
-          sceneId: state.sceneId,
+          sceneId,
           entityId,
           assetId: source.assetId,
-          x: round(from.position.x + 0.8),
-          z: round(from.position.z + 0.8),
+          x: round(from.position.x + aside),
+          z: round(from.position.z + aside),
           ...(from.position.y > 0 ? { y: round(from.position.y) } : {}),
           headingDeg: degrees(from.rotationY),
           ...(from.scale !== 1 ? { scale: from.scale } : {}),
-        },
-      ]);
-      if (copied) store.setState({ selection: { kind: 'entity', entityId } });
+        });
+      }
+      const label = sources.length > 1 ? EDITS.duplicatedSeveral(sources.length) : EDITS.duplicated(name(sources[0].id));
+      if (!commit(label, ops)) return false;
+      store.setState({ selection: ids.length === 1 ? { kind: 'entity', entityId: ids[0] } : { kind: 'entities', entityIds: ids } });
+      return true;
+    },
+    clearTransform(what) {
+      const ids = selectedEntityIds(store.getState().selection).filter((id) => !isKit(id));
+      if (ids.length === 0) return say(EDITS.nothingSelected, 'refused');
+      const to = what === 'location' ? { x: 0, y: 0, z: 0 } : what === 'rotation' ? { headingDeg: 0 } : { scale: 1 };
+      const one = what === 'location' ? EDITS.moved(name(ids[0])) : what === 'rotation' ? EDITS.turned(name(ids[0])) : EDITS.resized(name(ids[0]));
+      const several = what === 'size' ? EDITS.resizedSeveral(ids.length) : EDITS.movedSeveral(ids.length);
+      commit(ids.length > 1 ? several : one, ids.map((entityId) => ({ op: 'move_entity', entityId, ...to })));
+    },
+    viewFrom(side) {
+      view?.viewFrom(side);
+    },
+    frameSelection() {
+      view?.frameSelection();
+    },
+    turnView(azimuthDeg, polarDeg) {
+      view?.orbitBy((azimuthDeg * Math.PI) / 180, (polarDeg * Math.PI) / 180);
+    },
+    zoomView(factor) {
+      view?.zoomBy(factor);
     },
     setLabel(entityId, label) {
       const text = label?.trim() ?? '';
