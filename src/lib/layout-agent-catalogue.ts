@@ -179,6 +179,10 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   apply_camera_move: ['presetId is an id of kind camera_moves.'],
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.'],
   choreograph_entities: ['style and ending come from the overview\'s routines.'],
+  perform_fight: [
+    'atS is the moment of contact, not the start of the move; a fight at two blows a second has a beat about every 0.5 s. outcome is lands unless you say. at is where it is aimed: the usual place of the move unless you say (punches and high_kick the head, other kicks and knee the body, low_sweep the legs).',
+    'Place the two 1 to 2 m apart; one who stands farther runs in first. A beat a fighter has no time for is refused with the earliest time it can come. One who is knocked_down gets up only for a later beat, which takes 1 s.',
+  ],
   set_camera: [AIM_NOTE],
   add_camera_mark: [AIM_NOTE],
   set_camera_marks: [AIM_NOTE, `${REPLACES_NOTE}, but a key without focalLengthMm keeps the lens of the key before it. To change keys that exist use update_camera_mark.`],

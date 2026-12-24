@@ -259,8 +259,8 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string
   // from that document: a removed subject may have stood in any of them, and every scene counts.
   const there = new Set(doc.scenes.flatMap((scene) => scene.entities.map((entity) => entity.id)));
   const tookAway = ops.some((op) => op.op === 'remove_entity' && !there.has(op.entityId));
-  // A routine names only the shot it is staged in, and puts its people into the whole scene.
-  const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' ? [op.shotId] : [])));
+  // A routine or a fight names only the shot it is staged in, and moves people of the whole scene.
+  const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' || op.op === 'perform_fight' ? [op.shotId] : [])));
   const direct: string[] = [];
   const beside: string[] = [];
   // The scenes that count only because something was taken away from one of them, nobody can say

@@ -1,0 +1,233 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+
+import { createLayoutDoc } from '@/lib/layout-doc';
+import { LAYOUT_LIMITS, type LayoutDoc } from '@/lib/layout-doc-limits';
+import { validateLayoutDoc } from '@/lib/layout-doc-validator';
+import { FIGHT_MOVES, FIGHT_MOVE_IDS, fightMove, type FightMoveId } from '@/lib/layout-fight-moves';
+import { applyLayoutOps } from '@/lib/layout-ops';
+import { lengthOf, mannequinRig, sub } from '@/lib/layout-mannequin';
+import { buildLayoutShotReport } from '@/lib/layout-shot-report';
+
+import { LIMB_ENDS, measureFight, moments } from './fixtures/layout-fight-measure';
+
+// `perform_fight`: a fight told beat by beat. What a grey sheet of the old fight showed wrong is
+// measured here on the finished document: blows that do not reach, a fighter with their back turned,
+// a reaction that comes before its blow, and a pace of less than one move a second.
+
+type Beat = { atS: number; by: string; on: string; move: FightMoveId; at?: string; outcome?: string };
+
+const person = (entityId: string, x: number, z = 0, more: object = {}) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, z, label: entityId, ...more });
+const pair = (gap = 1.2) => [person('red', -gap / 2), person('blue', gap / 2, 0, { assetId: 'person.woman' })];
+const fight = (beats: Beat[], shotId = 'sh1') => ({ op: 'perform_fight', shotId, beats });
+
+function staged(ops: unknown[], doc: LayoutDoc = createLayoutDoc()): LayoutDoc {
+  const result = applyLayoutOps(doc, ops);
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return result.doc;
+}
+function refusal(ops: unknown[]): { path?: string; message: string } {
+  const result = applyLayoutOps(createLayoutDoc(), ops);
+  if (result.ok) throw new Error('it was applied');
+  return result.errors[0]!;
+}
+
+/** Sixteen blows in eight seconds, turn and turn about: two a second. */
+const FAST: Beat[] = (
+  [
+    ['red', 'jab', 'blocked'],
+    ['red', 'cross', 'lands'],
+    ['blue', 'front_kick', 'dodged'],
+    ['blue', 'hook', 'ducked'],
+    ['red', 'uppercut', 'lands'],
+    ['red', 'knee', 'lands'],
+    ['blue', 'jab', 'dodged'],
+    ['blue', 'roundhouse_kick', 'blocked'],
+    ['red', 'low_sweep', 'dodged'],
+    ['red', 'side_kick', 'lands'],
+    ['blue', 'cross', 'blocked'],
+    ['blue', 'elbow', 'lands'],
+    ['red', 'high_kick', 'ducked'],
+    ['red', 'hook', 'lands'],
+    ['red', 'push_kick', 'lands'],
+  ] as const
+).map(([by, move, outcome], index) => ({ atS: 0.4 + index * 0.45, by, on: by === 'red' ? 'blue' : 'red', move, outcome }));
+const FINISH: Beat = { atS: 7.2, by: 'red', on: 'blue', move: 'spinning_back_kick', outcome: 'knocks_down' };
+
+describe('perform_fight', () => {
+  const everyBlow = FIGHT_MOVE_IDS.flatMap((move) => fightMove(move).at.map((at) => [move, at] as const));
+
+  it.each(everyBlow)('a %s to the %s ends on the other fighter at its moment', (move, at) => {
+    for (const outcome of ['lands', 'staggers', 'knocks_down'] as const) {
+      const seen = measureFight(staged([...pair(), fight([{ atS: 1.2, by: 'red', on: 'blue', move, at, outcome }])]));
+      expect(seen.hits).toEqual([{ t: 1.2, by: 'red', on: 'blue', move, at, outcome }]);
+      expect(seen.missedBy(seen.hits[0]!), outcome).toBeLessThan(0.03);
+    }
+  });
+
+  it('reaches between people of different heights and scales, or says that it cannot', () => {
+    let reached = 0;
+    for (const [mine, theirs] of [['person.man', 'person.child'], ['person.child', 'person.man'], ['person.woman', 'person.elderly'], ['person.elderly', 'person.man']]) {
+      for (const [move, at] of everyBlow) {
+        const result = applyLayoutOps(createLayoutDoc(), [person('a', 0, 0, { assetId: mine }), person('b', 1.2, 0, { assetId: theirs, scale: 1.1 }), fight([{ atS: 1.2, by: 'a', on: 'b', move, at }])]);
+        if (!result.ok) {
+          expect(result.errors[0]!.message, `${mine} ${move} ${at}`).toMatch(/cannot reach the (head|body)/u);
+          continue;
+        }
+        reached++;
+        const seen = measureFight(result.doc);
+        expect(seen.missedBy(seen.hits[0]!), `${mine} ${theirs} ${move} ${at}`).toBeLessThan(0.03);
+      }
+    }
+    expect(reached).toBeGreaterThan(everyBlow.length * 2.5);
+  });
+
+  it('puts a forearm or a shin in the way of a blocked blow, and takes the head or the body out of the way of a dodged one', () => {
+    for (const [move, at] of everyBlow) {
+      const blocked = measureFight(staged([...pair(), fight([{ atS: 1.2, by: 'red', on: 'blue', move, at, outcome: 'blocked' }])]));
+      const met = blocked.at(1.2);
+      const points = met.get('blue')!.points;
+      const end = met.get('red')!.points[fightMove(move).part][fightMove(move).side];
+      const guards = at === 'legs' ? [points.knee.L, points.foot.L] : [points.elbow.L, points.hand.L, points.elbow.R, points.hand.R];
+      expect(Math.min(...guards.map((place) => lengthOf(sub(place, end)))), `${move} ${at} blocked`).toBeLessThan(0.3);
+
+      for (const outcome of at === 'head' ? ['dodged', 'ducked'] : ['dodged']) {
+        const missed = measureFight(staged([...pair(), fight([{ atS: 1.2, by: 'red', on: 'blue', move, at, outcome }])])).at(1.2);
+        const them = missed.get('blue')!.points;
+        const fist = missed.get('red')!.points[fightMove(move).part][fightMove(move).side];
+        const rig = mannequinRig('person.woman');
+        const clear = at === 'head' ? lengthOf(sub(fist, them.head)) - rig.headR : at === 'body' ? lengthOf(sub(fist, them.chest)) - rig.bodyW / 2 : Math.min(them.foot.L.y, them.foot.R.y) - fist.y;
+        expect(clear, `${move} ${at} ${outcome}`).toBeGreaterThan(0.06);
+      }
+    }
+  });
+
+  it('holds two blows a second: every one arrives, nobody turns away, and the figures stay whole', () => {
+    const doc = staged([...pair(), fight([...FAST, FINISH])]);
+    expect(validateLayoutDoc(doc)).toEqual([]);
+    const seen = measureFight(doc);
+    expect(seen.hits).toHaveLength(16);
+    expect(seen.hits.length / 8).toBeGreaterThanOrEqual(2);
+    for (const hit of seen.hits.filter((one) => ['lands', 'staggers', 'knocks_down'].includes(one.outcome))) {
+      expect(seen.missedBy(hit), `${hit.t} ${hit.move}`).toBeLessThan(0.03);
+    }
+    let before = seen.at(0);
+    for (const t of moments(8, 0.02).slice(1)) {
+      const now = seen.at(t);
+      for (const id of ['red', 'blue']) {
+        const mine = now.get(id)!;
+        // Feet on the ground or above it, and no limb that jumps from one place to another.
+        expect(Math.min(mine.points.foot.L.y, mine.points.foot.R.y), `${id} foot at ${t}`).toBeGreaterThan(-0.11);
+        LIMB_ENDS(mine.points).forEach((end, index) => {
+          expect(lengthOf(sub(end, LIMB_ENDS(before.get(id)!.points)[index]!)) / 0.02, `${id} limb ${index} at ${t}`).toBeLessThan(26);
+        });
+        // The spinning kick turns its back, and one on the ground faces nobody.
+        if (t < FINISH.atS - 0.5) expect(seen.turnedFrom(now, id, id === 'red' ? 'blue' : 'red'), `${id} at ${t}`).toBeLessThan(85);
+      }
+      const apart = lengthOf(sub(now.get('red')!.state.position, now.get('blue')!.state.position));
+      expect(apart, `apart at ${t}`).toBeGreaterThan(0.4);
+      expect(apart, `apart at ${t}`).toBeLessThan(2);
+      before = now;
+    }
+  });
+
+  it('keeps a fighter who steps back facing the other, which the engine alone does not', () => {
+    const seen = measureFight(staged([...pair(), fight([{ atS: 0.8, by: 'red', on: 'blue', move: 'push_kick', outcome: 'staggers' }])]));
+    const start = seen.at(0.8).get('blue')!.state.position;
+    expect(lengthOf(sub(seen.at(1.45).get('blue')!.state.position, start))).toBeGreaterThan(0.4);
+    for (const t of moments(8, 0.05)) expect(seen.turnedFrom(seen.at(t), 'blue', 'red')).toBeLessThan(30);
+  });
+
+  it('times the reaction to the contact: nothing before it, the most of it within a tenth of a second', () => {
+    const seen = measureFight(staged([...pair(), fight([{ atS: 1.5, by: 'red', on: 'blue', move: 'cross' }])]));
+    const head = (t: number) => seen.at(t).get('blue')!.points.head;
+    const back = (t: number) => head(t).x - head(1.5).x;
+    expect(Math.abs(back(1.42))).toBeLessThan(0.06);
+    expect(back(1.6)).toBeGreaterThan(0.25);
+  });
+
+  it('knocks a fighter off their feet, leaves them there, and gets them up only for a later beat', () => {
+    const down = { atS: 1.2, by: 'red', on: 'blue', move: 'uppercut', outcome: 'knocks_down' } as const;
+    const stays = measureFight(staged([...pair(), fight([down])]));
+    for (const t of [2.2, 5, 8]) {
+      const { points } = stays.at(t).get('blue')!;
+      expect(points.head.y).toBeLessThan(0.45);
+      expect(points.chest.y).toBeLessThan(0.45);
+      expect(points.chest.y).toBeGreaterThan(0.08);
+    }
+    const rises = measureFight(staged([...pair(), fight([down, { atS: 4, by: 'blue', on: 'red', move: 'cross' }])]));
+    expect(rises.at(2.6).get('blue')!.points.head.y).toBeLessThan(0.45);
+    expect(rises.at(3.6).get('blue')!.points.head.y).toBeGreaterThan(1.2);
+    expect(rises.missedBy(rises.hits[1]!)).toBeLessThan(0.03);
+  });
+
+  it('runs in a fighter who stands too far off, on their feet and in time', () => {
+    const seen = measureFight(staged([person('red', -7), person('blue', 0), fight([{ atS: 3, by: 'red', on: 'blue', move: 'high_kick' }])]));
+    expect(seen.at(0).get('red')!.state.position.x).toBeCloseTo(-7);
+    expect(seen.missedBy(seen.hits[0]!)).toBeLessThan(0.03);
+    expect(seen.evaluator.warnings()).toEqual([]);
+  });
+
+  it('draws no gait warning and no problem, however close they fight', () => {
+    const report = buildLayoutShotReport(staged([...pair(), fight([...FAST, FINISH]), { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.4, z: 6, lookAt: { x: 0, y: 1, z: 0 } } }]), 'sh1');
+    expect(report.problems.map((problem) => problem.message)).toEqual([]);
+  });
+
+  it('gives three people a fight, everyone facing whoever they fight', () => {
+    const doc = staged([person('hero', 0), person('a', -2), person('b', 2), fight([
+      { atS: 0.8, by: 'a', on: 'hero', move: 'cross', outcome: 'ducked' },
+      { atS: 1.3, by: 'hero', on: 'a', move: 'side_kick', outcome: 'staggers' },
+      { atS: 1.9, by: 'b', on: 'hero', move: 'hook', outcome: 'blocked' },
+      { atS: 2.4, by: 'hero', on: 'b', move: 'uppercut', outcome: 'knocks_down' },
+    ])]);
+    const seen = measureFight(doc);
+    expect(seen.missedBy(seen.hits[1]!)).toBeLessThan(0.03);
+    expect(seen.missedBy(seen.hits[3]!)).toBeLessThan(0.03);
+    expect(seen.turnedFrom(seen.at(1.9), 'b', 'hero')).toBeLessThan(45);
+    expect(seen.turnedFrom(seen.at(1.9), 'hero', 'b')).toBeLessThan(45);
+  });
+
+  it('holds a long fight in the marks a track has, every beat kept', () => {
+    const beats = Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_, index): Beat => ({ atS: 0.5 + index * 0.98, by: index % 4 < 2 ? 'red' : 'blue', on: index % 4 < 2 ? 'blue' : 'red', move: index % 2 ? 'cross' : 'jab' }));
+    const doc = staged([{ op: 'update_shot', shotId: 'sh1', durationS: 60 }, ...pair(), fight(beats)]);
+    const seen = measureFight(doc);
+    expect(seen.hits).toHaveLength(beats.length);
+    for (const hit of seen.hits) expect(seen.missedBy(hit)).toBeLessThan(0.03);
+    for (const track of seen.scene.blocking[0]!.tracks) expect(track.marks.length).toBeLessThanOrEqual(LAYOUT_LIMITS.marksPerTrack);
+  });
+
+  it('gives the same marks for the same beats, and nothing of the blow to a mark that outlives its target', () => {
+    const ops = [...pair(), fight(FAST)];
+    expect(JSON.stringify(staged(ops))).toBe(JSON.stringify(staged(ops)));
+    const alone = staged([{ op: 'remove_entity', entityId: 'blue' }], staged(ops));
+    expect(validateLayoutDoc(alone)).toEqual([]);
+    expect(measureFight(alone).hits).toEqual([]);
+  });
+
+  it('refuses in plain words, naming the beat and the field', () => {
+    const beat: Beat = { atS: 1, by: 'red', on: 'blue', move: 'jab' };
+    const cases: [unknown[], string, RegExp][] = [
+      [[...pair(), fight([{ ...beat, move: 'suplex' as FightMoveId }])], 'beats.0.move', /jab/u],
+      [[...pair(), person('car', 5, 0, { assetId: 'vehicle.sedan' }), fight([{ ...beat, on: 'car' }])], 'beats.0.on', /fighters are people; "car" is vehicle\.sedan/u],
+      [[...pair(), fight([{ ...beat, on: 'nobody' }])], 'beats.0.on', /nobody/u],
+      [[...pair(), fight([{ ...beat, on: 'red' }])], 'beats.0.on', /cannot strike themselves/u],
+      [[...pair(), fight([beat, { ...beat, atS: 1.1, move: 'cross' }])], 'beats.1.atS', /"red" is still busy with the beat at 1 s: their cross can arrive at 1\.29 s at the earliest/u],
+      [[...pair(), fight([{ ...beat, atS: 0.05 }])], 'beats.0.atS', /needs 0\.22 s to wind up a jab/u],
+      [[...pair(), fight([{ ...beat, atS: 8.5 }])], 'beats.0.atS', /the shot ends at 8 s/u],
+      [[...pair(), fight([{ ...beat, atS: 7.8, outcome: 'knocks_down' }])], 'beats.0.atS', /a fall takes 0\.74 s, and the shot ends at 8 s/u],
+      [[...pair(), fight([{ ...beat, outcome: 'knocks_down' }, { ...beat, atS: 2 }])], 'beats.1.atS', /"blue" is on the ground from 1\.74 s and takes 1 s to get up/u],
+      [[...pair(), fight([{ ...beat, at: 'legs' }])], 'beats.0.at', /a jab is aimed at the head or the body/u],
+      [[...pair(), fight([{ ...beat, at: 'body', outcome: 'ducked' }])], 'beats.0.outcome', /only a blow to the head is ducked/u],
+      [[person('red', -20), person('blue', 0), fight([beat])], 'beats.0.atS', /"red" cannot reach "blue" by then: it is 18\.\d m away and needs until \d\.\d+ s/u],
+    ];
+    for (const [ops, path, message] of cases) {
+      const error = refusal(ops);
+      expect(error.message).toMatch(message);
+      expect(error.path).toBe(path);
+    }
+  });
+
+  it('keeps every move within the wind-up it is given', () => {
+    for (const [id, move] of Object.entries(FIGHT_MOVES)) expect(move.load, id).toBeLessThanOrEqual(0.32);
+  });
+});

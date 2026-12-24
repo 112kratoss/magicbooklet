@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * Blockout document model.
  *
@@ -126,10 +127,18 @@ export interface ActorMark extends MarkBase {
   /** If set, face this heading (yaw) on arrival; otherwise keep travel heading. */
   arriveHeading?: number
   /**
+   * Magic Booklet: footwork. On the way to this mark the body turns from the
+   * heading of the mark before it to `arriveHeading`, the short way round,
+   * whichever way it travels, and its legs do what `joints` say instead of
+   * walking. Without it a step back turns the body round.
+   */
+  keepFacing?: true
+  /**
    * Per-joint pose offsets (radians) held AT this mark and interpolated
    * while travelling between marks — keyframed limb choreography for
    * fight/dance blocking. Keys match the renderer's joint override names
    * (shoulderLX, elbowR, torsoX, headY, …). Missing keys read as 0.
+   * Magic Booklet adds two for the whole body: bodyPitch, and bodyLift in metres.
    */
   joints?: Record<string, number>
   /**

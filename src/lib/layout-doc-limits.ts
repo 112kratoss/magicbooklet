@@ -19,6 +19,7 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
 import { RIGS } from '@/vendor/blockout/engine/rigs';
 import type {
+  ActorMark,
   AspectId,
   BlockingTake,
   EntityTrack,
@@ -33,6 +34,8 @@ import type {
   ShotSizeId,
 } from '@/vendor/blockout/engine/types';
 
+import type { FightHit } from './layout-fight';
+
 /**
  * A layout document: the engine's project document, held to the rules of layout-doc-validator.ts,
  * with one field of ours on every list of marks. `markSeq` is the highest number that list has
@@ -40,7 +43,12 @@ import type {
  * (layout-doc.ts). The engine reads past a field it does not know, so a layout is still a project
  * to every engine function.
  */
+export interface LayoutActorMark extends ActorMark {
+  /** The blow this mark is the moment of, in a fight (layout-fight.ts). Read by the shot report; the engine reads past it. */
+  hit?: FightHit;
+}
 export interface LayoutEntityTrack extends EntityTrack {
+  marks: LayoutActorMark[];
   markSeq: number;
 }
 export interface LayoutBlockingTake extends Omit<BlockingTake, 'tracks'> {
@@ -135,6 +143,8 @@ export const LAYOUT_LIMITS = {
    */
   speedWindowS: 0.25,
   performers: { dance: 40, fight: 8, chase: 6, car_chase: 12 },
+  /** Beats one fight may be directed in: two a second for half a minute. */
+  fightBeats: 60,
   /** How many problems the validator lists before it stops reading a document. */
   issues: 40,
 } as const;
@@ -173,9 +183,12 @@ export const LAYOUT_FPS = [24, 25, 30] as const;
  * the ones a mannequin can show. A mark's pose comes only from a preset or a routine, never from a
  * caller, so any other key in a stored document was not written by an operation.
  */
-export const LAYOUT_JOINT_KEYS: ReadonlySet<string> = new Set(
-  MOTION_PRESETS.flatMap((preset) => preset.keyframes.flatMap((keyframe) => Object.keys(keyframe.joints))),
-);
+export const LAYOUT_JOINT_KEYS: ReadonlySet<string> = new Set([
+  ...MOTION_PRESETS.flatMap((preset) => preset.keyframes.flatMap((keyframe) => Object.keys(keyframe.joints))),
+  // The whole body's, which a fight writes (layout-mannequin.ts): its tilt, and its height in metres.
+  'bodyPitch',
+  'bodyLift',
+]);
 
 /* --------------------------------------- ids and text --------------------------------------- */
 

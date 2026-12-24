@@ -29,7 +29,9 @@ export interface AnimInput {
    * (arm out to the side), elbowL/R (bend), hipLX/RX (leg forward/back),
    * hipLZ/RZ (leg abduction, positive = outward), kneeL/R (bend), torsoX (lean),
    * torsoY (twist), torsoZ (lateral lean, positive = right), headX (nod),
-   * headY (turn), headZ (tilt, positive = right).
+   * headY (turn), headZ (tilt, positive = right). Magic Booklet: bodyPitch
+   * (the whole body about the ground, positive = onto its back) and bodyLift
+   * (metres).
    */
   overrides?: Record<string, number>
 }
@@ -418,6 +420,10 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.head.rotation.x += ov.headX ?? 0
     j.head.rotation.y += ov.headY ?? 0
     j.head.rotation.z -= ov.headZ ?? 0
+    // Magic Booklet: the whole body, about the ground it stands on. Positive
+    // pitch tips it onto its back; lift is in metres (negative: knees bent).
+    j.root.rotation.x += ov.bodyPitch ?? 0
+    j.root.position.y += ov.bodyLift ?? 0
   }
 }
 

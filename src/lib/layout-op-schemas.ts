@@ -41,6 +41,7 @@ import {
   LAYOUT_SHOT_SIZE_IDS,
   isLayoutPlainText,
 } from './layout-doc-limits';
+import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS, type FightMoveId } from './layout-fight-moves';
 
 /* ------------------------------------- building blocks ------------------------------------- */
 
@@ -143,6 +144,16 @@ const cameraMark = z
 
 /** A static camera: a key without a time, because it is the whole shot. */
 const staticCamera = z.strictObject(cameraFields).refine(aimGiven, AIM_GIVEN).refine(aimNotBoth, AIM_NOT_BOTH);
+
+/** One beat of a fight: at atS this fighter's move arrives at that one, and this comes of it. */
+const fightBeat = z.strictObject({
+  atS: time,
+  by: id,
+  on: id,
+  move: z.enum(FIGHT_MOVE_IDS as [FightMoveId, ...FightMoveId[]]),
+  at: z.enum(FIGHT_REGIONS).optional(),
+  outcome: z.enum(FIGHT_OUTCOMES).optional(),
+});
 
 const routineKind = z.enum(['dance', 'fight', 'chase', 'car_chase']);
 
@@ -298,6 +309,11 @@ export const LAYOUT_OPS = {
     bpm: num(60, 200).optional(),
     seed: seed.optional(),
   }),
+  perform_fight: z.strictObject({
+    op: z.literal('perform_fight'),
+    shotId: id,
+    beats: z.array(fightBeat).min(1).max(LIMITS.fightBeats),
+  }),
   create_shot: z.strictObject({
     op: z.literal('create_shot'),
     sceneId: id,
@@ -416,6 +432,8 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   stage_routine: 'spawn performers that dance, fight or chase (or cars in a car chase) for the whole shot',
   choreograph_entities:
     'give existing people a dance, fight or chase routine; someone standing too far from it to be there at once runs to it first',
+  perform_fight:
+    'people who are in the scene fight, blow by blow: at atS the move of "by" arrives at "on", and outcome is what comes of it. Distance, footwork, facing, the reaction and the guard between are worked out (replaces the marks of everyone named)',
   create_shot: "new shot in a scene (shares the scene's blocking; its own camera)",
   update_shot: "set the shot's duration, fps, aspect, name or notes; a shot is not cut shorter than the marks it films",
   delete_shot: 'delete a shot (not the last one of a scene)',

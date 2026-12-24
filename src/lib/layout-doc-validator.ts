@@ -37,6 +37,7 @@ import {
   isLayoutPlainText,
   type LayoutDoc,
 } from './layout-doc-limits';
+import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS } from './layout-fight-moves';
 
 export interface LayoutDocIssue {
   /** Where in the document, for example `scenes[0].shots[1].camera.marks[2].focalLength`. */
@@ -327,6 +328,17 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
   return { id: entity.id as string, assetId, isKit: LAYOUT_KIT_IDS.has(assetId), attachedTo };
 }
 
+/** The blow a mark of a fight is the moment of: at someone else of the scene, in the words a fight has. */
+function checkHit(issues: Issues, value: unknown, path: string, by: string, entities: Map<string, CheckedEntity>): void {
+  const hit = issues.dict(value, path, '.hit');
+  if (!hit || !issues.keys(hit, path, '.hit', ['on', 'move', 'at', 'outcome'])) return;
+  const on = typeof hit.on === 'string' ? entities.get(hit.on) : undefined;
+  if (!on || on.id === by || !on.assetId.startsWith('person.')) issues.add(`${path}.hit.on`, 'must name another person of the scene');
+  issues.oneOf(hit.move, path, '.hit.move', FIGHT_MOVE_IDS);
+  issues.oneOf(hit.at, path, '.hit.at', FIGHT_REGIONS);
+  issues.oneOf(hit.outcome, path, '.hit.outcome', FIGHT_OUTCOMES);
+}
+
 function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<string, CheckedEntity>): string | null {
   const track = issues.dict(value, path, '');
   if (!track || !issues.keys(track, path, '', ['entityId', 'marks', 'markSeq'])) return null;
@@ -356,7 +368,7 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
       markPath,
       '',
       ['id', 'time', 'hold', 'easeIn', 'easeOut', 'position', 'gait'],
-      ['via', 'arriveHeading', 'joints'],
+      ['via', 'arriveHeading', 'joints', 'keepFacing', 'hit'],
     );
     const idMatch = typeof mark.id === 'string' ? LAYOUT_ACTOR_MARK_ID_PATTERN.exec(mark.id) : null;
     if (!idMatch || idMatch[1] !== entity.id) {
@@ -374,6 +386,8 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
     const position = point(issues, mark.position, markPath, '.position', LIMITS.entityYMinM);
     issues.oneOf(mark.gait, markPath, '.gait', LAYOUT_GAIT_IDS);
     if (mark.arriveHeading !== undefined) angle(issues, mark.arriveHeading, markPath, '.arriveHeading');
+    if (mark.keepFacing !== undefined && mark.keepFacing !== true) issues.add(`${markPath}.keepFacing`, 'is true or left out');
+    if (mark.hit !== undefined) checkHit(issues, mark.hit, markPath, entity.id, entities);
 
     const via: { x: number; y: number; z: number }[] = [];
     if (mark.via !== undefined) {

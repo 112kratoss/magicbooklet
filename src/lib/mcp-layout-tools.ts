@@ -42,7 +42,7 @@ import { LAYOUT_DOCUMENTED_MODEL_IDS, layoutGrammarForModel, layoutRoleLines } f
  * batch may cost, the byte budgets and the version counter are the same, and a change is a
  * revision of the agent's own, or joins its own of the last minute. Nothing here spends a credit, publishes, or deletes a layout.
  *
- * Two things are kept out of the tool list on purpose. The fields of the 29 operations are 18 KB
+ * Two things are kept out of the tool list on purpose. The fields of the 30 operations are 18 KB
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
  * names the operations and `list_layout_assets` gives the fields of the ones asked for. And no
  * tool answers a picture: this server draws nothing, so an agent reads the shot report instead,
@@ -266,17 +266,17 @@ const listLayoutAssetsTool = defineTool({
   title: 'Look up what a layout can hold',
   description: [
     'Look up what a 3D layout can hold and how to say it, for create_layout and edit_layout: people, animals, vehicles, furniture, props and shapes to place, sets, motions people perform, actions things follow, camera moves, and the operations themselves.',
-    'Call it with nothing for an overview: how much there is of each kind, and whole the short lists (gaits, rigs, lenses\' sensors, framings, routines, limits).',
+    'Call it with nothing for an overview: counts, and the short lists whole (gaits, rigs, lenses\' sensors, framings, routines, limits).',
     'Then search by words, in one kind or in all. A set gives its floor and road in metres. With operations it gives those operations\' fields: ask before you first use one, since a field it does not have is refused.',
     'Reads only, and spends no credits.',
   ].join(' '),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   inputSchema: z.object({
     kind: z.enum(LAYOUT_CATALOGUE_KINDS).optional().describe('Only this kind.'),
-    search: z.string().max(100).optional().describe('Words an item must all have, in its id, name or description: "sofa", "orbit", "car".'),
+    search: z.string().max(100).optional().describe('Words an item must all have: "sofa", "orbit", "car".'),
     operations: z.array(z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]])).min(1).max(10).optional()
       .describe('Up to 10 operations to give the fields of. kind and search are then not read.'),
-    limit: z.int().min(1).max(100).optional().describe('Items per page, at most 100 (default 40).'),
+    limit: z.int().min(1).max(100).optional().describe('Items per page (default 40).'),
     cursor: z.string().regex(/^\d{1,4}$/u).optional().describe('next_cursor from the previous page.'),
   }),
   async handle({ kind, search, operations, limit = 40, cursor }, context) {
@@ -511,7 +511,7 @@ const editLayoutTool = defineTool({
   name: 'edit_layout',
   title: 'Change a layout',
   description: [
-    'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks to be at and motions to perform, dress the set, make shots and move the camera. It spends no credits.',
+    'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks, motions and fights to perform, dress the set, make shots and move the camera. It spends no credits.',
     'Send the doc_version your last answer gave. If the layout has moved on since, nothing is written and the answer is LAYOUT_VERSION_CONFLICT: get_layout, then work your change out again.',
     'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done; a warning is advice. A refusal names the operation and why.',
     'If an answer is lost, send the same call again: an edit is never applied twice. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page takes your change within seconds while it is in front, as one step they can undo, and asks them to choose if they have unsaved work: tell them. Ask before you clear or replace what they staged themselves.',
