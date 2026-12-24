@@ -70,7 +70,6 @@ export default function LayoutDeliverPanel() {
   const fps = useLayoutStudio((state) => shotOf(state)?.fps ?? 24);
   const aspect = useLayoutStudio((state) => shotOf(state)?.aspect ?? '16:9');
   const doc = useLayoutStudio((state) => state.doc);
-  const layoutId = useLayoutStudio((state) => state.layoutId);
   const state = useLayoutStudio((studio) => studio.deliver);
   // An agent's clip is being drawn: the layout is held, and a second export cannot begin beside it.
   const held = useLayoutStudio(agentClipIsDrawing);
@@ -328,11 +327,12 @@ export default function LayoutDeliverPanel() {
                     </Button>
                     <div role="status">{agentChangeWaits ? <Text variant="bodySm">{words.agentChangeWaits}</Text> : null}</div>
                   </>
-                ) : state.storing === 'stored' && state.exportId && layoutId ? (
+                ) : state.storing === 'stored' && state.exportId && state.exportLayoutId ? (
                   <Button
                     variant="primary"
-                    // The model the clip was made for and held to, whichever is chosen now.
-                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId, modelId: clip.modelId, aspect: clip.aspect })}
+                    // The model the clip was made for and held to, whichever is chosen now. And the
+                    // layout the export was recorded for, which after a copy is not the one open.
+                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId: state.exportLayoutId, modelId: clip.modelId, aspect: clip.aspect })}
                     prefetch={false}
                   >
                     {words.useInCreator}

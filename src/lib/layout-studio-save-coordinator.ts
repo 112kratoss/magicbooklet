@@ -207,7 +207,10 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     let fromVersion = sent.docVersion;
     let answer: LayoutSaveAnswer | null = null;
     const owed = unanswered;
-    if (sent.layoutId !== null && owed && owed.layoutId === sent.layoutId && owed.docVersion === sent.docVersion && (owed.doc !== doc || owed.title !== sent.title)) {
+    // Not as the page is left: of a page that is closing only the request begun now outlives it,
+    // and that one has to carry what is open, as it always has (it is refused as a conflict if
+    // the older save did land, which loses no more than the older save not being asked about).
+    if (!sendOptions?.leaving && sent.layoutId !== null && owed && owed.layoutId === sent.layoutId && owed.docVersion === sent.docVersion && (owed.doc !== doc || owed.title !== sent.title)) {
       // The last save from this version got no answer, and the layout has been changed since. If
       // that save landed, a save of what is open now would be answered as a conflict with the
       // creator's own work. It is sent again first: the server answers a save it already holds as
@@ -217,6 +220,10 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
         unanswered = null;
         fromVersion = again.docVersion;
         store.setState({ docVersion: again.docVersion });
+      } else if (again.reason === 'refused') {
+        // Turned down, so it never landed (too large, say, and since made smaller): what is open
+        // now is judged by itself, from the same version.
+        unanswered = null;
       } else {
         answer = again;
       }
@@ -261,8 +268,11 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       return;
     }
     // Nothing is known of a save that was not answered: it may have landed.
-    if (answer.reason === 'failed' && sent.layoutId !== null && unanswered === null) {
-      unanswered = { layoutId: sent.layoutId, docVersion: sent.docVersion, doc, title: sent.title };
+    // Kept under the version it was sent from, which after a resend is one on from the version
+    // the store held when this began. The first of several from one version stays: it is the one
+    // the layout was last known not to hold.
+    if (answer.reason === 'failed' && sent.layoutId !== null && (unanswered === null || unanswered.layoutId !== sent.layoutId || unanswered.docVersion !== fromVersion)) {
+      unanswered = { layoutId: sent.layoutId, docVersion: fromVersion, doc, title: sent.title };
     }
     if (answer.reason !== 'failed') unanswered = null;
     if (disposed) return;
@@ -271,7 +281,9 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       store.setState({ saveState: 'conflict', saveProblem: null, saveFailing: false });
       return;
     }
-    store.setState({ saveState: 'failed', saveProblem: problemOf(answer), saveFailing: answer.reason !== 'missing' });
+    // For a layout that is gone too: no save of it can land, and an edit would else read as
+    // merely unsaved and be left without a word.
+    store.setState({ saveState: 'failed', saveProblem: problemOf(answer), saveFailing: true });
   };
 
   /** One save at a time: a caller that arrives during one waits for it, then sends what is left. */
@@ -421,7 +433,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       if (!answer.ok) {
         if (answer.reason !== 'missing') return 'failed';
         // There is no newer version any more: the layout is gone, and says so.
-        store.setState({ saveState: 'failed', saveProblem: { kind: 'missing' } });
+        store.setState({ saveState: 'failed', saveProblem: { kind: 'missing' }, saveFailing: true });
         return 'missing';
       }
       unanswered = null;

@@ -263,12 +263,14 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string
   const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' ? [op.shotId] : [])));
   const direct: string[] = [];
   const beside: string[] = [];
+  // The scenes that count only because something was taken away from one of them, nobody can say
+  // which. They come last: a report holds a few shots, and the ones known to be changed go first.
+  const maybe: string[] = [];
   for (const scene of doc.scenes) {
-    const inScene =
-      tookAway || named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id)) || scene.shots.some((shot) => staged.has(shot.id));
-    for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : []).push(shot.id);
+    const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id)) || scene.shots.some((shot) => staged.has(shot.id));
+    for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : tookAway ? maybe : []).push(shot.id);
   }
-  const touched = [...direct, ...beside];
+  const touched = [...direct, ...beside, ...maybe];
   return touched.length > 0 ? touched : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
 }
 

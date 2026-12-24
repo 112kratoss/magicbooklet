@@ -78,6 +78,11 @@ export interface LayoutDeliverState {
   storeProblem: 'clipInUse' | null;
   /** The export's record on the server: what the video creator opens on. */
   exportId: string | null;
+  /**
+   * The layout that record belongs to. The studio can come to show another one with the same clip
+   * still in hand (a copy kept after a conflict), and an export is read through its own layout.
+   */
+  exportLayoutId: string | null;
 }
 
 /**
@@ -132,7 +137,7 @@ export function layoutExportIsUnfinished(state: Pick<LayoutStudioState, 'agentEx
   return layoutExportIsDrawing(state) || storing === 'storing' || canBeSentAgain;
 }
 
-export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
+export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null, exportLayoutId: null };
 
 export interface LayoutStudioState extends ViewportHostState {
   title: string;

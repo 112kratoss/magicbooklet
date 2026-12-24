@@ -24,7 +24,7 @@ const problemsOf = (doc: LayoutDoc, kind: string, entityId?: string) =>
   buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === kind && (entityId === undefined || problem.entityIds?.includes(entityId)));
 
 describe('a framing', () => {
-  it('lets go of an aim that is locked on somebody else, and keeps one that is on its own subject', () => {
+  it('is its own aim: it lets go of an aim lock, on somebody else or on the subject framed', () => {
     const orbiting = ok([person('amara', 0, 5), person('kenji', 5.6, -1), { op: 'apply_camera_move', shotId: 'sh1', presetId: 'orbit-90-right', subjectId: 'amara' }]);
     expect(shotOf(orbiting).camera.trackEntityId).toBe('amara');
 
@@ -33,7 +33,13 @@ describe('a framing', () => {
     // The camera went to him and looks at him: with the lock left on Amara he was behind it.
     expect(problemsOf(framed, 'never_in_frame', 'kenji')).toEqual([]);
 
-    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'] }], orbiting)).camera.trackEntityId).toBe('amara');
+    // On the subject framed too: a lock aims at four fifths of her height whatever the size, and
+    // a close-up taken under it was of her chest, with her face above the picture.
+    const close = ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'CU' }], orbiting);
+    expect(shotOf(close).camera.trackEntityId).toBeUndefined();
+    const camera = new ShotEvaluator(close.scenes[0]!, shotOf(close)).evaluate(0).camera;
+    // Level with her face, as the framing placed it: not tilted down at her chest.
+    expect(Math.abs(camera.tilt)).toBeLessThan(0.05);
   });
 
   it('of a later moment, from a camera riding a moving car, frames its subject at that moment', () => {
@@ -61,6 +67,23 @@ describe('a framing', () => {
     const from = shotOf(wide).camera.marks[0]!;
     // 4.8 m of car across a 16:9 frame on 35 mm needs about seven metres.
     expect(Math.hypot(from.position.x, from.position.z)).toBeGreaterThan(6.5);
+  });
+
+  it('stands outside a long subject from below, and outside a square one from a corner', () => {
+    // Twenty degrees down, the clear distance was measured along the slope: on the ground it fell
+    // short of a bus's half length.
+    const low = ok([thing('bus', 'vehicle.bus', 0, 0), { op: 'frame_subject', shotId: 'sh1', subjectIds: ['bus'], height: 'low' }]);
+    expect(problemsOf(low, 'camera_inside_object')).toEqual([]);
+    // A couch's corner is further from its middle than its side is.
+    const corner = ok([thing('couch', 'furniture.couch', 0, 0), { op: 'frame_subject', shotId: 'sh1', subjectIds: ['couch'], angle: 'three_quarter_left' }]);
+    expect(problemsOf(corner, 'camera_inside_object')).toEqual([]);
+  });
+
+  it('from above shows a long subject from end to end', () => {
+    const doc = ok([thing('bus', 'vehicle.bus', 0, 0), { op: 'frame_subject', shotId: 'sh1', subjectIds: ['bus'], angle: 'top_down' }]);
+    const key = shotOf(doc).camera.marks[0]!;
+    // Twelve metres of bus down a 16:9 frame on 35 mm: from 8.5 m up about 3.4 m of it showed.
+    expect(key.position.y).toBeGreaterThan(30);
   });
 
   it('from above in 9:16 keeps people who stand side by side in the picture', () => {
@@ -97,6 +120,38 @@ describe('the shot report', () => {
     const [problem] = problemsOf(doc, 'rider_with_marks');
     expect(problem).toMatchObject({ severity: 'error', entityIds: ['kofi', 'car'] });
     expect(problem!.message).toContain('is not carried');
+    // The assistant's panel shows a report's lines to a creator: no operation is named in one.
+    expect(problem!.message).not.toMatch(/set_marks|attach_entity|parentId/u);
+  });
+
+  it('does not tell a performer on a vehicle that stands still to give up their marks', () => {
+    // Nothing in the picture is wrong, and the advice was to clear the marks: the performance.
+    const doc = ok([
+      thing('truck', 'vehicle.sedan', 0, 0),
+      person('dancer', 0.4, 0),
+      { op: 'add_mark', shotId: 'sh1', entityId: 'dancer', mark: { time: 2, x: 0.6, z: 0.2, gait: 'walk' } },
+      { op: 'attach_entity', entityId: 'dancer', parentId: 'truck' },
+    ]);
+    expect(problemsOf(doc, 'rider_with_marks')).toEqual([]);
+  });
+
+  it('does not call sitting down at the last moment of the shot two things in one place', () => {
+    // At the mark's own time the evaluator is still arriving, so no sample ever read "sit".
+    const doc = ok([
+      { op: 'update_shot', shotId: 'sh1', durationS: 6 },
+      thing('seat', 'furniture.chair', 0, 0),
+      person('june', -3, 0),
+      { op: 'add_mark', shotId: 'sh1', entityId: 'june', mark: { time: 6, x: 0, z: 0, gait: 'sit' } },
+    ]);
+    expect(problemsOf(doc, 'overlap')).toEqual([]);
+    // Walking to a seat and standing on it is still told.
+    const stands = ok([
+      { op: 'update_shot', shotId: 'sh1', durationS: 6 },
+      thing('seat', 'furniture.chair', 0, 0),
+      person('june', -3, 0),
+      { op: 'add_mark', shotId: 'sh1', entityId: 'june', mark: { time: 6, x: 0, z: 0, gait: 'walk' } },
+    ]);
+    expect(problemsOf(stands, 'overlap')).toHaveLength(1);
   });
 
   it.each([
@@ -130,6 +185,16 @@ describe("the shots an agent's edit is reported on", () => {
     expect(shotsTouchedBy(ops, ok(ops, twoScenes))).toEqual(['sh1', 'sh2', 'sh3']);
     // A removal that left its subject's id standing elsewhere is not one.
     expect(shotsTouchedBy([{ op: 'set_label', entityId: 'ana', label: 'Ana' }] as LayoutOp[], twoScenes)).toEqual(['sh1', 'sh2']);
+  });
+
+  it('put the scene an edit is known to have changed before the ones a removal only may have', () => {
+    // A report holds a few shots. With the first scene's listed first, the scene the batch also
+    // added to fell off the end.
+    const ops = [
+      { op: 'remove_entity', entityId: 'car' },
+      { op: 'add_entity', sceneId: 'sc2', entityId: 'van', assetId: 'vehicle.sedan', x: 3, z: 0, label: 'van' },
+    ] as LayoutOp[];
+    expect(shotsTouchedBy(ops, ok(ops, twoScenes))).toEqual(['sh3', 'sh1', 'sh2']);
   });
 
   it('are the whole scene\'s after a routine, which puts its people in front of every camera there', () => {

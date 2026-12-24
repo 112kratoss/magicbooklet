@@ -208,7 +208,7 @@ export default function LayoutShootPanel() {
                 variant={markTool ? 'accent' : 'secondary'}
                 ariaLabel={words.markTool}
                 onClick={() => {
-                  store.setState({ tool: markTool ? null : { kind: 'mark' }, selection: layoutMarkToolSelection(store.getState().selection) });
+                  store.setState(markTool ? { tool: null } : { tool: { kind: 'mark' }, selection: layoutMarkToolSelection(store.getState()) });
                 }}
               >
                 {words.markTool}

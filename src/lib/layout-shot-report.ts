@@ -279,6 +279,9 @@ function pointInBox(p: V3, box: Box): boolean {
   return Math.abs(along) <= box.halfLength && Math.abs(across) <= box.halfWidth;
 }
 
+/** Less than this over a whole shot is standing still. */
+const MOVES_AT_ALL_M = 0.05;
+
 /** Something a person sits or lies on: the furniture, and the props that are seats. */
 const SEAT_PROPS = new Set(['prop.bench', 'prop.hammock']);
 const isSeat = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'furniture' || SEAT_PROPS.has(entity.assetId);
@@ -434,7 +437,8 @@ export function buildLayoutShotReport(
   const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
   // A rider with no marks of its own is carried for the whole shot: its speed is its vehicle's
   // (the evaluator copies it), which says nothing of how fast its own kind can move.
-  const marked = new Set((scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? []).filter((track) => track.marks.length > 0).map((track) => track.entityId));
+  const tracks = scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? [];
+  const marked = new Set(tracks.filter((track) => track.marks.length > 0).map((track) => track.entityId));
   const carried = (e: Entity) => e.attachedTo !== undefined && !marked.has(e.id);
   // A person and the seat they come to sit or lie on. Their boxes meet on the way to it, before
   // the gait says so, and that is what sitting down is.
@@ -553,15 +557,43 @@ export function buildLayoutShotReport(
     }
   }
 
+  // A sit or a lie the samples never read as one: where its mark is the shot's last moment the
+  // evaluator is still arriving there. It is told from the mark, which rests on the seat.
+  for (const k of overlapSeen.keys()) {
+    if (seatedPairs.has(k)) continue;
+    const [a, b] = k.split('|') as [string, string];
+    for (const [personId, seatId] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const person = byId.get(personId);
+      const seat = byId.get(seatId);
+      if (!person || !seat || !person.assetId.startsWith('person.') || !isSeat(seat)) continue;
+      for (const mark of tracks.find((track) => track.entityId === personId)?.marks ?? []) {
+        if (mark.gait !== 'sit' && mark.gait !== 'lie') continue;
+        const there = evaluator.evaluate(Math.min(mark.time, shot.duration)).entities.find((state) => state.entityId === seatId);
+        if (there && pointInBox({ ...mark.position, y: there.position.y }, boxOf(seat, there.position, there.heading))) seatedPairs.add(k);
+      }
+    }
+  }
+
   const name = (eid: string) => layoutProblemSubject(byId.get(eid), eid);
   // A rider's own marks win over its ride from the first one on, and a subject with marks has
   // one at 0 s: it follows them for the whole shot and is never carried, whatever the edit said.
+  // Told only where what it rides goes somewhere: on a truck that stands still a dancer with
+  // marks is where the shot means them to be, and nothing is to be fixed.
+  const goesSomewhere = (id: string | undefined): boolean => {
+    for (let cursor = id, hops = 0; cursor !== undefined && hops < 8; cursor = byId.get(cursor)?.attachedTo, hops++) {
+      if ((travelled.get(cursor) ?? 0) > MOVES_AT_ALL_M) return true;
+    }
+    return false;
+  };
   for (const e of solid) {
-    if (e.attachedTo === undefined || !marked.has(e.id) || !byId.has(e.attachedTo)) continue;
+    if (e.attachedTo === undefined || !marked.has(e.id) || !byId.has(e.attachedTo) || !goesSomewhere(e.attachedTo)) continue;
     problems.push({
       kind: 'rider_with_marks',
       severity: 'error',
-      message: `${name(e.id)} is set to ride ${name(e.attachedTo)} but has marks of its own, so it follows them and is not carried: clear its marks (set_marks with an empty list) for it to ride, or detach it (attach_entity with parentId null)`,
+      message: `${name(e.id)} is set to ride ${name(e.attachedTo)} but has marks of its own, so it follows them and is not carried: clear its marks for it to ride, or detach it`,
       entityIds: [e.id, e.attachedTo],
     });
   }

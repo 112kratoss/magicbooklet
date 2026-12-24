@@ -160,7 +160,38 @@ describe("Layout Studio's commands", () => {
     expect(picked({ kind: 'entities', entityIds: ['kenji', 'amara'] })).toEqual({ kind: 'entity', entityId: 'kenji' });
     expect(picked({ kind: 'entity', entityId: 'kenji' })).toEqual({ kind: 'entity', entityId: 'kenji' });
     expect(picked({ kind: 'camera' })).toEqual({ kind: 'camera' });
-    expect(layoutMarkToolSelection(null)).toBeNull();
+    // The set can be in a group, and has no marks: the first that can be marked, as the panel names it.
+    expect(picked({ kind: 'entities', entityIds: ['scene-1-kit', 'amara'] })).toEqual({ kind: 'entity', entityId: 'amara' });
+    const { store } = studio(null);
+    expect(layoutMarkToolSelection(store.getState())).toBeNull();
+    // Put down by the key, the selection is left as it is.
+    const group = studio({ kind: 'entities', entityIds: ['kenji', 'amara'] });
+    group.store.setState({ tool: { kind: 'mark' } });
+    runLayoutStudioEdit({ store: group.store, controller: group.controller }, { kind: 'toggleMarkTool' });
+    expect(group.store.getState()).toMatchObject({ tool: null, selection: { kind: 'entities', entityIds: ['kenji', 'amara'] } });
+  });
+
+  it('keeps a move of something else out of the copy\'s step when the copy was kept where it stood', () => {
+    // Review of 1175: the hold kept with no movement left the join waiting, and a drag of Amara
+    // was folded into "Duplicated": one Undo took both back and none took the drag alone.
+    const { store, controller, modal } = studio({ kind: 'entity', entityId: 'kenji' });
+    const before = store.getState().doc;
+    runLayoutStudioEdit({ store, controller, modal }, { kind: 'duplicateAndHold' });
+    // Kept where it began: the view reports a move of nothing.
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'man-1', dx: 0, dy: 0, dz: 0, dRotationY: 0 }] });
+    const copied = store.getState().doc;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 3, dy: 0, dz: 0, dRotationY: 0 }] });
+    controller.undo();
+    expect(store.getState().doc).toBe(copied);
+    controller.undo();
+    expect(store.getState().doc).toBe(before);
+
+    // And with no report at all from the hold, a move of somebody else still does not join.
+    runLayoutStudioEdit({ store, controller, modal }, { kind: 'duplicateAndHold' });
+    const again = store.getState().doc;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'amara', dx: 3, dy: 0, dz: 0, dRotationY: 0 }] });
+    controller.undo();
+    expect(store.getState().doc).toBe(again);
   });
 
   it('steps the copy aside where nothing could take hold of it', () => {

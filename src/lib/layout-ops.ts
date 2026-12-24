@@ -1323,10 +1323,11 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         },
       }));
       // A camera move may have locked the aim on a subject, and a locked aim overrides every
-      // key's pan and tilt: left on somebody else, this framing would move the camera and go on
-      // looking at them. It is let go unless it is the one subject framed.
-      const locked = shot.camera.trackEntityId;
-      if (locked !== undefined && !(op.subjectIds.length === 1 && op.subjectIds[0] === locked)) delete shot.camera.trackEntityId;
+      // key's pan and tilt. Left on somebody else, this framing would move the camera and go on
+      // looking at them; left on the subject framed, it would aim at four fifths of their height
+      // whatever the size asked for, and a close-up would be of the chest. A framing is an aim of
+      // its own, so the lock is let go (the operation's line in the catalogue says so).
+      delete shot.camera.trackEntityId;
       // The pose is where the camera stands in the world at `at`, so on a vehicle it is written as
       // an offset from where the vehicle is then. A framing that replaces the keys is one key at
       // the start that holds that offset: written from the vehicle's place at 0 s, it would be out

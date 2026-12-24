@@ -259,7 +259,7 @@ describe("Deliver's panel", () => {
     expect(within(actions).queryByRole('link', { name: 'Use in the video creator' })).toBeNull();
     expect(within(actions).getByText('Saving the clip to your account')).toBeTruthy();
 
-    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     // Stored a moment after it was made, as it mostly is: the line that takes the first one's
     // place still says the clip was made, so neither fact is lost to the other. Short enough for
     // the bar's one line: at its first length the bar cut it before "saved" at 125% text.
@@ -276,6 +276,14 @@ describe("Deliver's panel", () => {
     expect(within(actions).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
       '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
     );
+
+    // The studio comes to show another layout with this clip still in hand (a copy kept after a
+    // conflict, then Undo): the export is the first layout's, and is read through it.
+    act(() => store.setState({ layoutId: 'layout-2' }));
+    expect(within(actions).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
+      '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
+    );
+    act(() => store.setState({ layoutId: 'layout-1' }));
 
     // The clip was made for Seedance 2.5 and held to its limits: picking another model afterwards
     // does not send this clip there.
@@ -331,7 +339,7 @@ describe("Deliver's panel", () => {
     act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'drawing', done: 3, total: 168 } }));
     expect(actions()).toEqual(['Cancel']);
 
-    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     // The clip's card joins the column and is scrolled to.
     expect(scrolled).toHaveBeenCalledTimes(1);
     expect(scrolled).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
@@ -382,7 +390,7 @@ describe("Deliver's panel", () => {
     // The pressed button gives way to "Saving the clip": the focus stays with the actions.
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'storing' } }));
     expect(document.activeElement).toBe(card);
-    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     expect(store.getState().notice).toMatchObject({ text: 'The clip is saved to your account.', tone: 'done' });
     expect(document.activeElement).toBe(card);
 
@@ -424,7 +432,7 @@ describe("Deliver's panel", () => {
     // Focus somewhere else in the studio is left alone when the clip arrives.
     const select = screen.getByRole('combobox', { name: 'Make the clip for' });
     select.focus();
-    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     expect(document.activeElement).toBe(select);
 
     // The player and the stills hold the clip's shape before they have loaded.
@@ -435,7 +443,7 @@ describe("Deliver's panel", () => {
   it('says when the layout has changed since the clip was made, and takes the way to the creator away', () => {
     const { store, controller, show, clip } = studio();
     render(show(<LayoutDeliverPanel />));
-    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     expect(screen.getByRole('link', { name: 'Use in the video creator' })).toBeTruthy();
     act(() => controller.setLabel('kenji', 'LATER'));
     expect(screen.getByText('The layout has changed since this clip was made.')).toBeTruthy();

@@ -25,11 +25,18 @@ export function isLayoutStudioTransportCommand(command: LayoutStudioCommand): co
 /**
  * What the mark tool marks. The view drops a mark for a subject or for the camera, so with a mark
  * selected, or several subjects, a press on the ground did nothing and nothing said why: a mark
- * stands for the subject or the camera it belongs to, and a group for its first subject.
+ * stands for the subject or the camera it belongs to, and a group for its first subject. Read as
+ * the tool is taken up, and only then: put down, the selection is left as it is.
  */
-export function layoutMarkToolSelection(selection: ViewSelection): ViewSelection {
+export function layoutMarkToolSelection(state: Pick<LayoutStudioState, 'doc' | 'sceneId' | 'selection'>): ViewSelection {
+  const { selection } = state;
   if (selection?.kind === 'mark') return selection.entityId === CAMERA_LANE_ID ? { kind: 'camera' } : { kind: 'entity', entityId: selection.entityId };
-  if (selection?.kind === 'entities') return selection.entityIds.length > 0 ? { kind: 'entity', entityId: selection.entityIds[0]! } : null;
+  if (selection?.kind === 'entities') {
+    // The first that can be marked, as the panel names it: the set can be in a group and has no marks.
+    const scene = sceneOf(state);
+    const first = selection.entityIds.find((id) => !isKitAsset(scene?.entities.find((entity) => entity.id === id)?.assetId));
+    return first === undefined ? null : { kind: 'entity', entityId: first };
+  }
   return selection;
 }
 
@@ -212,7 +219,7 @@ export function runLayoutStudioEdit(
       modal?.begin(command.gizmo === 'translate' ? 'move' : 'turn');
       return;
     case 'toggleMarkTool':
-      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot', selection: layoutMarkToolSelection(state.selection) });
+      store.setState(state.tool?.kind === 'mark' ? { tool: null } : { tool: { kind: 'mark' }, mode: 'shoot', selection: layoutMarkToolSelection(state) });
       return;
     case 'mode':
       controller.enterMode(command.mode);

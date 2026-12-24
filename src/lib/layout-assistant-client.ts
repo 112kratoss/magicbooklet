@@ -82,11 +82,6 @@ function readAnswer(body: Body): LayoutAssistantAnswer | null {
 }
 
 /**
- * The call, by the way of asking it is given. The studio gives it its api object's own
- * (`createLayoutStudioApi`, which is where it is made): it is never made beside that with a
- * `fetch` of its own, or it would not carry what the studio's other requests do.
- */
-/**
  * How long the studio waits for a message's answer. The route itself ends at 120 s
  * (`maxDuration`), so past this nothing is coming: a connection that died without an error would
  * otherwise hold the studio, which refuses every edit while a message is out, until the page is
@@ -94,6 +89,11 @@ function readAnswer(body: Body): LayoutAssistantAnswer | null {
  */
 export const LAYOUT_ASSISTANT_CLIENT_TIMEOUT_MS = 130_000;
 
+/**
+ * The call, by the way of asking it is given. The studio gives it its api object's own
+ * (`createLayoutStudioApi`, which is where it is made): it is never made beside that with a
+ * `fetch` of its own, or it would not carry what the studio's other requests do.
+ */
 export function createLayoutAssistantClient(fetchImpl: Fetch) {
   return async function sendLayoutAssistantMessage(layoutId: string, request: LayoutAssistantRequest, idempotencyKey: string): Promise<LayoutAssistantSendAnswer> {
     if (!LAYOUT_ASSISTANT_KEY_PATTERN.test(idempotencyKey)) return { ok: false, reason: 'refused' };

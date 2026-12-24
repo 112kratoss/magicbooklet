@@ -91,7 +91,9 @@ describe('making and handing on a layout clip', () => {
     expect(store.getState().playing).toBe(false);
     expect(exporter.exportLayoutClip).toHaveBeenCalledWith(frames, plan, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     const state = store.getState().deliver;
-    expect(state).toMatchObject({ phase: 'ready', storing: 'stored', exportId: 'export-1' });
+    // With the layout it was recorded for, which a hand-off reads the export through.
+    expect(state).toMatchObject({ phase: 'ready', storing: 'stored', exportId: 'export-1', exportLayoutId: store.getState().layoutId });
+    expect(state.exportLayoutId).not.toBeNull();
     expect(state.clip).toMatchObject({
       url: 'blob:10',
       firstFrameUrl: 'blob:5',

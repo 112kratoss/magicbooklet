@@ -43,9 +43,9 @@ export interface LayoutStudioTestHandle {
   ): number;
   /** Runs the view's drop-to-the-ground ray under the selection: upstream issue 8 threw here. */
   snapSelectionToGround(): void;
-  /** Where the view has a subject now, on the ground and on the page, and whether the gizmo is on it. */
   /**
-   * `page` is where its feet are drawn and `body` a metre above them, in the view that is up:
+   * Where the view has a subject now, on the ground and on the page, and whether the gizmo is on
+   * it. `page` is where its feet are drawn and `body` a metre above them, in the view that is up:
    * the free view, or the shot's own picture (letterboxed) when the studio looks through it.
    */
   subject(id: string): { x: number; z: number; page: { x: number; y: number }; body: { x: number; y: number }; gizmo: boolean } | null;

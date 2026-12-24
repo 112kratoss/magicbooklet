@@ -45,6 +45,15 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.version('layout-1')).toEqual({ ok: false, reason: 'signedOut' });
   });
 
+  it('gives a save, a create and a read a deadline too: one that never settled held every later save behind it', async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'));
+    const api = createLayoutStudioApi(fetchImpl);
+    expect(await api.save('layout-1', { docVersion: 1, doc: { name: 'x' } as never })).toMatchObject({ ok: false, reason: 'failed' });
+    expect(await api.create({ title: 'x', doc: { name: 'x' } as never })).toMatchObject({ ok: false, reason: 'failed' });
+    expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
+    for (const call of fetchImpl.mock.calls) expect(call[1].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('gives the question a deadline, so one that never settles does not end the following', async () => {
     const fetchImpl = vi.fn().mockRejectedValueOnce(new DOMException('The operation timed out.', 'TimeoutError'));
     const api = createLayoutStudioApi(fetchImpl);

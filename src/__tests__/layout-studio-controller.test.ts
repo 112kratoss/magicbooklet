@@ -607,6 +607,41 @@ describe("the controller's part in a held transform and its keys", () => {
     expect(dropped.tilt).toBeCloseTo(-0.1, 1);
   });
 
+  it('keys a camera on a vehicle from a steep view and under an aim lock: never past straight down, and with the aim the view had', () => {
+    const { store, controller, view } = studio();
+    const filmed = (time: number) => new ShotEvaluator(sceneOf(store.getState())!, shotOf(store.getState())!).evaluate(time).camera;
+    const shotId = shotOf(store.getState())!.id;
+    // Mounted on Kenji, turned 60 degrees, and with the sample's aim lock on Amara left ON.
+    expect(
+      controller.commit('Camera', [
+        { op: 'move_entity', entityId: 'kenji', headingDeg: 60 },
+        { op: 'set_camera_options', shotId, rig: 'carMount', mountEntityId: 'kenji' },
+      ]),
+    ).toBe(true);
+    expect(shotOf(store.getState())!.camera.trackEntityId).toBeDefined();
+
+    // From straight above. The rig's shake takes the worked-out tilt past -90 at some moments, and
+    // the layout turns such a key down: it is held to straight down.
+    view.viewPose = () => ({ x: 3, y: 12, z: 4, pan: 0, tilt: -Math.PI / 2, focalLength: 35 });
+    for (const time of [0.5, 1, 1.5, 2, 2.5, 3, 3.5]) {
+      store.setState({ time });
+      controller.setCameraHere();
+      expect(store.getState().notice?.tone, `at ${time} s`).not.toBe('refused');
+    }
+
+    // Under the lock the stored aim is still the view's own: let go of the lock, and the camera
+    // looks where the view looked. Worked out against the lock's aim it was a meaningless one.
+    view.viewPose = () => ({ x: 3, y: 1.6, z: 4, pan: Math.PI / 2, tilt: 0, focalLength: 35 });
+    store.setState({ time: 5 });
+    controller.setCameraHere();
+    expect(controller.commit('Aim', [{ op: 'aim_lock', shotId, subjectId: null }])).toBe(true);
+    const here = filmed(5);
+    expect(here.position.x).toBeCloseTo(3, 1);
+    expect(here.position.z).toBeCloseTo(4, 1);
+    expect(Math.sin(here.pan - Math.PI / 2)).toBeCloseTo(0, 1);
+    expect(here.tilt).toBeCloseTo(0, 1);
+  });
+
   it.each([
     // Kenji stands still, and is turned to 60 degrees below: a mount whose heading has a sine, so
     // a wrong sign in the turn between its frame and the scene's is seen.
