@@ -437,7 +437,8 @@ export default function LayoutStudioClient({
       if (event.repeat && !layoutCommandRepeats(command)) return;
       if (isLayoutStudioPageCommand(command)) {
         if (command.kind === 'openHelp') setHelpOpen(true);
-        else if (command.kind === 'saveNow') void studio.saves.flush();
+        // A save that failed is tried again by this key, as by "Save again": `flush` sends only what is unsaved.
+        else if (command.kind === 'saveNow') void (store.getState().saveState === 'failed' ? studio.saves.retry() : studio.saves.flush());
         // The name is Stage's to change: with one subject selected the step comes first, as for the library.
         else if (command.kind === 'rename') {
           if (selectionSubjectIds(store.getState().selection).length === 1 && studio.controller.enterMode('stage')) focusField('name');

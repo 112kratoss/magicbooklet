@@ -168,14 +168,16 @@ export function layoutStudioCommandFor(key: LayoutStudioKey, target: LayoutStudi
 
   switch (key.key) {
     case ' ':
-      // Space presses the focused button; it plays only from the view or the page itself.
-      return target.pressable || target.ownsArrows ? null : { kind: 'togglePlay' };
+      // Space presses the focused button; it plays only from the view or the page itself. On the
+      // clip's player it is the player's: taken, the clip went on and the shot played behind it.
+      return target.pressable || target.ownsArrows || target.media ? null : { kind: 'togglePlay' };
     case 'k':
     case 'K':
       return { kind: 'togglePlay' };
     case 'ArrowLeft':
     case 'ArrowRight': {
-      if (target.ownsArrows) return null;
+      // The clip's player seeks with them.
+      if (target.ownsArrows || target.media) return null;
       const direction = key.key === 'ArrowLeft' ? -1 : 1;
       return key.shiftKey ? { kind: 'stepSeconds', seconds: direction } : { kind: 'stepFrames', frames: direction };
     }
@@ -185,9 +187,9 @@ export function layoutStudioCommandFor(key: LayoutStudioKey, target: LayoutStudi
       // clip's player they are its volume.
       return target.ownsArrows || target.pressable || target.media ? null : { kind: 'jumpKey', direction: key.key === 'ArrowUp' ? 1 : -1 };
     case 'Home':
-      return target.ownsArrows ? null : { kind: 'toStart' };
+      return target.ownsArrows || target.media ? null : { kind: 'toStart' };
     case 'End':
-      return target.ownsArrows ? null : { kind: 'toEnd' };
+      return target.ownsArrows || target.media ? null : { kind: 'toEnd' };
     case 'c':
     case 'C':
       return { kind: 'toggleCameraView' };

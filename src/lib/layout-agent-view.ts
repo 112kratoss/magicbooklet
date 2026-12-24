@@ -242,8 +242,9 @@ export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<str
 
 /**
  * The shots a batch changed, the ones it names first and then the other shots of the scenes it
- * changed (shots of a scene film the same people), as the document has them after it. For a batch
- * that names none, the first shot.
+ * changed (shots of a scene film the same people), as the document has them after it. A subject
+ * that was removed is in no scene any more, so every scene's shots count for it. For a batch that
+ * names none, the first shot.
  */
 export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string[] {
   const named = new Set<string>();
@@ -254,13 +255,22 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string
       else if (Array.isArray(value)) for (const item of value) if (typeof item === 'string') named.add(item);
     }
   }
+  // What a batch took away is in no scene of the document after it, so its scene cannot be told
+  // from that document: a removed subject may have stood in any of them, and every scene counts.
+  const there = new Set(doc.scenes.flatMap((scene) => scene.entities.map((entity) => entity.id)));
+  const tookAway = ops.some((op) => op.op === 'remove_entity' && !there.has(op.entityId));
+  // A routine names only the shot it is staged in, and puts its people into the whole scene.
+  const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' ? [op.shotId] : [])));
   const direct: string[] = [];
   const beside: string[] = [];
+  // The scenes that count only because something was taken away from one of them, nobody can say
+  // which. They come last: a report holds a few shots, and the ones known to be changed go first.
+  const maybe: string[] = [];
   for (const scene of doc.scenes) {
-    const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id));
-    for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : []).push(shot.id);
+    const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id)) || scene.shots.some((shot) => staged.has(shot.id));
+    for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : tookAway ? maybe : []).push(shot.id);
   }
-  const touched = [...direct, ...beside];
+  const touched = [...direct, ...beside, ...maybe];
   return touched.length > 0 ? touched : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
 }
 

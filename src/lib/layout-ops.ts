@@ -329,6 +329,14 @@ function keyOnMount(mount: Placed | null, key: CameraMark): CameraMark {
   };
 }
 
+/**
+ * The framings an aim lock on their subject is kept under. A lock aims at four fifths of its
+ * subject's height: where a medium shot aims too (0.775), and near enough for an extreme wide
+ * one, whose picture is four times the subject's height. A full shot and a wide one aim at the
+ * middle, and a closer one at the face.
+ */
+const FOLLOWING_SIZES: ReadonlySet<string> = new Set(['EWS', 'MS']);
+
 /** A key an operation worked out in the world, as this shot's camera stores it at the key's time. */
 function storeWorldKey(motion: BatchMotion, scene: Scene, shot: Shot, key: CameraMark): CameraMark {
   const world = { ...key, position: { ...key.position, y: clampCameraHeight(key.position.y) } };
@@ -1322,9 +1330,25 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           return motion.cameraAt(scene, shot, t);
         },
       }));
-      const mark = storeWorldKey(motion, scene, shot, {
+      // A camera move may have locked the aim on a subject, and a locked aim overrides every
+      // key's pan and tilt. Left on somebody else, this framing would move the camera and go on
+      // looking at them. Left on the subject framed it aims at four fifths of their height
+      // whatever the size asked for: right where the framing aims there too, where it keeps the
+      // camera turning with someone who walks, and wrong elsewhere (a close-up of the chest, a
+      // full shot from the shins up). From straight above it would turn the picture, its pan
+      // being the way from the camera to a subject right under it. So the lock stays only where
+      // it changes nothing of the picture asked for (the operation's line in the catalogue says so).
+      const locked = shot.camera.trackEntityId;
+      const follows =
+        locked !== undefined && op.subjectIds.length === 1 && op.subjectIds[0] === locked && op.angle !== 'top_down' && FOLLOWING_SIZES.has(op.size ?? 'MS');
+      if (!follows) delete shot.camera.trackEntityId;
+      // The pose is where the camera stands in the world at `at`, so on a vehicle it is written as
+      // an offset from where the vehicle is then. A framing that replaces the keys is one key at
+      // the start that holds that offset: written from the vehicle's place at 0 s, it would be out
+      // by as far as the vehicle travels before `at`.
+      const stored = storeWorldKey(motion, scene, shot, {
         id: '',
-        time: op.mode === 'add_mark' ? at : 0,
+        time: at,
         hold: 0,
         easeIn: 0.3,
         easeOut: 0.3,
@@ -1334,6 +1358,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         roll: 0,
         focalLength: pose.focal,
       });
+      const mark = op.mode === 'add_mark' ? stored : { ...stored, time: 0 };
       if (op.mode === 'add_mark') placeCameraMark(shot, mark);
       else setCameraMarks(shot, [mark]);
       return;

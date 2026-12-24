@@ -95,7 +95,7 @@ are changed, and each says so in its first line:
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,530.
+from 2,505 lines to about 1,960.
 
 How it is driven:
 
@@ -238,6 +238,29 @@ Also changed:
 - The middle button turns the free view and, with Shift, slides it, as well as
   the left and the right ones. Upstream left the middle button to zoom, which
   the wheel does.
+- **Through the shot's camera a press is on the picture.** `pointerNdc`
+  measures a press on the letterboxed rectangle the shot is drawn in, where
+  upstream measured it on the whole canvas, so a thing placed, a mark dropped
+  or a subject picked in the camera's view landed beside the press; a press on
+  the bars does nothing. The camera's own body is not offered to a pick made
+  through that camera: it stands exactly where the camera is, a raycaster does
+  not ask whether a thing is drawn, and its lens was the nearest hit of almost
+  every press.
+- **The corner preview's corner is the preview's.** The orientation helper is
+  asked about a press only where it is drawn, which is where no corner preview
+  is: upstream asked it always, and with the preview open a press on it swung
+  the free view round to an axis. A press on the preview itself does nothing in
+  the scene behind it (`pipRect`).
+- **The selection boxes are fitted before the frame is drawn.** Upstream fitted
+  them after it and drew every frame. Drawn on demand, a jump of the playhead
+  left the boxes where their subjects had stood until something else caused a
+  frame.
+- **The flat look's handles.** `subjects()` gives every entity's root with its
+  asset and its label's colour, and the ground, the sky, the sun's target and
+  the aids group carry names (`SCENE_GROUND_NAME`, `SCENE_SKY_NAME`,
+  `SCENE_SUN_TARGET_NAME`, `SCENE_AIDS_NAME`), all for
+  `src/lib/layout-view-looks.ts`, which draws the clean frame from this scene
+  and has to find them.
 
 ## Removed motion presets
 

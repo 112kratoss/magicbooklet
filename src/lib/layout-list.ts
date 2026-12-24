@@ -148,9 +148,10 @@ export function layoutStudioAddress(open: LayoutStudioOpen | null): string {
  * The page stays mounted while its address changes, so going through history from one layout
  * straight to another (no list drawn between) would leave the first studio open under the second's
  * address, saving to the first. The studio is keyed by what it shows: an address that asks for
- * anything else is another key, and so another studio. One change of address is the studio's own:
- * a new layout, first stored, becomes `?id=`. That must not remount it, so the instance is told
- * (`layoutStudioInstanceStored`) and answers to both addresses until the new one is seen.
+ * anything else is another key, and so another studio. Two changes of address are the studio's own:
+ * a new layout, first stored, becomes `?id=`, and a layout kept as a copy becomes the copy's `?id=`.
+ * Neither must remount it, so the instance is told (`layoutStudioInstanceStored`) and answers to
+ * both addresses until the new one is seen.
  */
 export interface LayoutStudioInstance {
   key: string;
@@ -169,8 +170,13 @@ export function layoutStudioInstanceFor(mounted: LayoutStudioInstance | null, op
   return { key: String(serial), shows: open, was: null };
 }
 
-/** The mounted studio's new layout was stored under `id`: it shows that layout from now on. */
+/**
+ * The mounted studio's layout was stored under `id`: it shows that layout from now on. A new
+ * layout, first stored; and a layout kept as a copy after a conflict, which is stored under
+ * another id while its studio, with its Undo, its clip and its conversation, stays the same one.
+ */
 export function layoutStudioInstanceStored(mounted: LayoutStudioInstance, id: string): LayoutStudioInstance {
-  if (mounted.shows.kind !== 'new') return mounted;
-  return { key: mounted.key, shows: { kind: 'layout', id }, was: mounted.shows };
+  const stored: LayoutStudioOpen = { kind: 'layout', id };
+  if (sameOpen(mounted.shows, stored)) return mounted;
+  return { key: mounted.key, shows: stored, was: mounted.shows };
 }

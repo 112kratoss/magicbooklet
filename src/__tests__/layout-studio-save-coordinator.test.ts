@@ -8,7 +8,7 @@ import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import type { LayoutLoadAnswer, LayoutSaveAnswer, LayoutStudioApi } from '@/lib/layout-studio-api';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
-import { createLayoutSaveCoordinator, LAYOUT_SAVE_DEBOUNCE_MS } from '@/lib/layout-studio-save-coordinator';
+import { createLayoutSaveCoordinator, LAYOUT_SAVE_DEBOUNCE_MS, layoutLeavingNeedsAnAnswer } from '@/lib/layout-studio-save-coordinator';
 import { IDLE_LAYOUT_DELIVER, type LayoutStudioState } from '@/lib/layout-studio-store';
 
 import { sampleStudioStore } from './layout-studio-test-support';
@@ -162,9 +162,13 @@ describe("the layout studio's autosave", () => {
     api.save.mockResolvedValueOnce({ ok: false, reason: 'failed', code: null, message: '' });
     controller.setLabel('kenji', 'AB');
     await wait();
+    const unanswered = store.getState().doc;
     controller.setLabel('kenji', 'ABC');
     await wait();
-    expect(store.getState()).toMatchObject({ docVersion: 3, saveState: 'saved' });
+    // The save that got no answer goes again first (it may have landed), then what was changed since.
+    expect(api.save).toHaveBeenNthCalledWith(4, 'layout-1', { docVersion: 2, doc: unanswered }, undefined);
+    expect(api.save).toHaveBeenNthCalledWith(5, 'layout-1', { docVersion: 3, doc: store.getState().doc }, undefined);
+    expect(store.getState()).toMatchObject({ docVersion: 4, saveState: 'saved' });
   });
 
   it('sends what is unsaved at once when the page is left', async () => {
@@ -535,5 +539,362 @@ describe("the assistant's change to the open layout", () => {
     expect(store.getState().docVersion).toBe(5);
     store.setState({ deliver: IDLE_LAYOUT_DELIVER });
     expect(await saves.takeAssistantChange({ docVersion: 6, title: 'Street crossing', doc })).toBe('taken');
+  });
+});
+
+describe('answers that were lost, and writers that came between', () => {
+  const lost: LayoutSaveAnswer = { ok: false, reason: 'failed', code: null, message: '' };
+
+  it("does not take the creator's own save for somebody else's change when its answer was lost and they edited again", async () => {
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    api.save.mockResolvedValueOnce(lost);
+    controller.setLabel('kenji', 'Y');
+    await wait();
+    const landed = JSON.stringify(store.getState().doc);
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+
+    // The server as it stands: that save landed as version 6. It answers the same document from 5
+    // as stored, and any other document from 5 as a conflict.
+    api.save.mockImplementation(async (_id, input) => {
+      if (input.docVersion !== 5) return { ok: true, id: 'layout-1', docVersion: input.docVersion + 1, replayed: false };
+      return JSON.stringify(input.doc) === landed ? { ok: true, id: 'layout-1', docVersion: 6, replayed: true } : { ok: false, reason: 'conflict', docVersion: 6 };
+    });
+    controller.setLabel('kenji', 'Z');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(api.save).toHaveBeenLastCalledWith('layout-1', { docVersion: 6, doc: store.getState().doc }, undefined);
+  });
+
+  it('remembers a second save that got no answer under the version it was sent from', async () => {
+    // Review of 1175: after one resend the next lost save was kept under the version from before
+    // the resend, so the one after it was not preceded by a resend and read as a conflict again.
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const text = (doc: unknown) => JSON.stringify(doc);
+    // The server: it holds whatever was last sent from its own version, and answers that again as stored.
+    const server = { version: 5, doc: '', lose: 0 };
+    api.save.mockImplementation(async (_id, input) => {
+      const landed = (): LayoutSaveAnswer => (server.lose-- > 0 ? lost : { ok: true, id: 'layout-1', docVersion: server.version, replayed: false });
+      if (input.docVersion === server.version) {
+        server.version++;
+        server.doc = text(input.doc);
+        return landed();
+      }
+      if (input.docVersion === server.version - 1 && text(input.doc) === server.doc) return { ok: true, id: 'layout-1', docVersion: server.version, replayed: true };
+      return { ok: false, reason: 'conflict', docVersion: server.version };
+    });
+    for (const [name, lose] of [['A', 1], ['B', 1], ['C', 0]] as const) {
+      server.lose = lose;
+      controller.setLabel('kenji', name);
+      await wait();
+    }
+    // A landed as 6 and B as 7, each unanswered; C is stored as 8 and nothing was asked.
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 8 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('sends what is open, and not the older save, as the page is left', async () => {
+    const { store, controller, api, saves, stop, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    api.save.mockResolvedValueOnce(lost);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    controller.setLabel('kenji', 'B');
+    // Of a page that is closing only the request begun now outlives it.
+    const leaving = saves.flush({ leaving: true });
+    stop();
+    await leaving;
+    expect(api.save).toHaveBeenCalledTimes(2);
+    expect(api.save).toHaveBeenLastCalledWith('layout-1', { docVersion: 5, doc: store.getState().doc }, { leaving: true });
+  });
+
+  // The server as the migration has it: a save from its own version is stored, the document it
+  // already holds sent again from one behind is answered as stored, and anything else is a conflict.
+  const aServer = (version: number) => {
+    const text = (doc: unknown) => JSON.stringify(doc);
+    // `downAfter`: the network drops once that many more requests have been answered.
+    // `refuse`: that many requests are turned down as they come, whatever they hold.
+    const server = { version, doc: '', lose: 0, down: false, downAfter: -1, refuse: 0 };
+    const save: LayoutStudioApi['save'] = async (_id, input) => {
+      if (server.downAfter === 0) {
+        server.down = true;
+        server.downAfter = -1;
+      }
+      if (server.down) return lost;
+      if (server.downAfter > 0) server.downAfter--;
+      if (server.refuse-- > 0) return { ok: false, reason: 'refused', code: 'LAYOUT_TOO_LARGE', message: 'Too large' };
+      const answered = (answer: LayoutSaveAnswer): LayoutSaveAnswer => (server.lose-- > 0 ? lost : answer);
+      if (input.docVersion === server.version) {
+        server.version++;
+        server.doc = text(input.doc);
+        return answered({ ok: true, id: 'layout-1', docVersion: server.version, replayed: false });
+      }
+      if (input.docVersion === server.version - 1 && text(input.doc) === server.doc) return answered({ ok: true, id: 'layout-1', docVersion: server.version, replayed: true });
+      return { ok: false, reason: 'conflict', docVersion: server.version };
+    };
+    return { server, save, text };
+  };
+
+  it("does not take the creator's own save for somebody else's when a tab is put behind another", async () => {
+    // Sweep of 1175: "leaving" is also a tab that is hidden, where the studio lives on. Skipping
+    // the older save there sent what was open from the old version, into a conflict with it.
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // A landed as 6 unanswered. The network is down for the autosave of B.
+    server.down = true;
+    controller.setLabel('kenji', 'B');
+    await wait();
+    expect(store.getState().saveState).toBe('failed');
+    // It comes back, and the creator switches tabs: the studio is not stopped.
+    server.down = false;
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('remembers a save sent as the page was hidden beside the older one, whichever of them landed', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    // A never reaches the server.
+    server.down = true;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // B, sent as the tab is hidden, lands as 6 and its answer is lost.
+    server.down = false;
+    server.lose = 1;
+    controller.setLabel('kenji', 'B');
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    // C: the two that got no answer are asked about, and the one the layout holds is found.
+    controller.setLabel('kenji', 'C');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('keeps hold of the save that landed through an outage of many autosaves', async () => {
+    // Check of the sweep's fix: an autosave that was never sent (the older one got no answer
+    // again) was listed as sent, and four of them pushed the one that had landed off the list.
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    server.down = true;
+    for (const label of ['B', 'C', 'D', 'E']) {
+      controller.setLabel('kenji', label);
+      await wait();
+    }
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    server.down = false;
+    controller.setLabel('kenji', 'F');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('asks first about what is open when that is itself a save that got no answer', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    // A never reaches the server; B, sent as the tab is hidden, lands as 6 and its answer is lost.
+    server.down = true;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    server.down = false;
+    server.lose = 1;
+    controller.setLabel('kenji', 'B');
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    // "Save again" with nothing changed: asked about A first, the answer was a conflict with
+    // the creator's own B, which the layout holds.
+    await saves.retry();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 6 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('stays a save to try again when the network drops between a hidden tab’s save and the check of an earlier one', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // B is answered (a conflict, with A), and the question about A is not.
+    controller.setLabel('kenji', 'B');
+    server.downAfter = 1;
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    server.down = false;
+    await saves.retry();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('still knows its own earlier save after a hidden tab’s save was turned down', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // B, sent first as the tab is hidden, is turned down: that says nothing of A.
+    controller.setLabel('kenji', 'B');
+    server.refuse = 1;
+    await saves.flush({ leaving: true });
+    controller.setLabel('kenji', 'C');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('sends what is open when the save that got no answer is turned down on its second try', async () => {
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    api.save.mockResolvedValueOnce(lost);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // Too large, say: it never landed, and the smaller layout now open is not held up by it.
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'refused', code: 'LAYOUT_TOO_LARGE', message: 'Too large.' });
+    controller.setLabel('kenji', 'B');
+    await wait();
+    expect(api.save).toHaveBeenLastCalledWith('layout-1', { docVersion: 5, doc: store.getState().doc }, undefined);
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 6 });
+  });
+
+  it('goes on asking about leaving a layout that is gone, also after an edit', async () => {
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    api.save.mockResolvedValue({ ok: false, reason: 'missing', code: null, message: '' });
+    controller.setLabel('kenji', 'A');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'failed', saveProblem: { kind: 'missing' } });
+    controller.setLabel('kenji', 'B');
+    expect(store.getState().saveState).toBe('unsaved');
+    expect(layoutLeavingNeedsAnAnswer(store.getState())).toBe(true);
+  });
+
+  it('asks, and saves nothing, when a repeated copy answers a layout that somebody else has moved on', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    api.save.mockResolvedValueOnce({ ok: false, reason: 'conflict', docVersion: 6 });
+    controller.setLabel('kenji', 'A');
+    await wait();
+    expect(store.getState().saveState).toBe('conflict');
+    // The copy was made by an earlier press whose answer was lost, and has been changed since.
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-2', docVersion: 3, replayed: true });
+    expect(await saves.keepMineAsCopy()).toBe(true);
+    expect(store.getState()).toMatchObject({ layoutId: 'layout-2', docVersion: 3, saveState: 'conflict' });
+    await wait();
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('still asks when the layout really was changed elsewhere after a save that got no answer', async () => {
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    api.save.mockResolvedValueOnce(lost);
+    controller.setLabel('kenji', 'Y');
+    await wait();
+    // An agent wrote version 6 and 7 meanwhile: nothing from 5 is taken.
+    api.save.mockResolvedValue({ ok: false, reason: 'conflict', docVersion: 7 });
+    controller.setLabel('kenji', 'Z');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'conflict', docVersion: 5 });
+    // One request said so: what is open is not sent after the refusal.
+    expect(api.save).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks, and saves nothing, when a repeated create answers a layout that somebody else has moved on', async () => {
+    const { store, controller, api, onStored, wait } = studio();
+    // The first create landed, and its answer was lost.
+    api.create.mockResolvedValueOnce(lost);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'failed', layoutId: null });
+
+    // Opened from the list in another tab and changed there: it stands at version 2.
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-1', docVersion: 2, replayed: true });
+    controller.setLabel('kenji', 'AB');
+    await wait();
+    expect(store.getState()).toMatchObject({ layoutId: 'layout-1', docVersion: 2, saveState: 'conflict' });
+    expect(onStored).toHaveBeenCalledWith('layout-1');
+    await wait();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it('saves what is open over a repeated create that nobody else has touched', async () => {
+    const { store, controller, api, wait } = studio();
+    api.create.mockResolvedValueOnce(lost);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-1', docVersion: 1, replayed: true });
+    controller.setLabel('kenji', 'AB');
+    await wait();
+    // The repeat stored nothing of what is open: it is sent at once, from the version the repeat named.
+    await wait();
+    expect(api.save).toHaveBeenCalledWith('layout-1', { docVersion: 1, doc: store.getState().doc }, undefined);
+    expect(store.getState()).toMatchObject({ docVersion: 2, saveState: 'saved' });
+  });
+
+  it('sends what is open as the studio is left when the create it leaves with is answered as a repeat', async () => {
+    const { store, controller, api, saves, stop, wait } = studio();
+    api.create.mockResolvedValueOnce(lost);
+    controller.setLabel('kenji', 'A');
+    await wait();
+    controller.setLabel('kenji', 'AB');
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-1', docVersion: 1, replayed: true });
+    // The page's unmount: the flush is begun, and the studio stops watching at once.
+    const leaving = saves.flush({ leaving: true });
+    stop();
+    await leaving;
+    expect(api.save).toHaveBeenCalledWith('layout-1', { docVersion: 1, doc: store.getState().doc }, { leaving: true });
+    expect(store.getState()).toMatchObject({ docVersion: 2, saveState: 'saved' });
+  });
+
+  it('goes on asking about leaving after a save failed, until a save has landed', async () => {
+    const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    controller.setLabel('kenji', 'A');
+    // Only unsaved, with nothing failing: sent as the studio goes, not asked about.
+    expect(layoutLeavingNeedsAnAnswer(store.getState())).toBe(false);
+    api.save.mockResolvedValueOnce(lost);
+    await wait();
+    expect(layoutLeavingNeedsAnAnswer(store.getState())).toBe(true);
+
+    // An edit makes it "unsaved" again, which says nothing of whether the next try will land.
+    controller.setLabel('kenji', 'AB');
+    expect(store.getState().saveState).toBe('unsaved');
+    expect(layoutLeavingNeedsAnAnswer(store.getState())).toBe(true);
+
+    await wait();
+    expect(store.getState().saveState).toBe('saved');
+    expect(layoutLeavingNeedsAnAnswer(store.getState())).toBe(false);
+  });
+
+  it('tells a second caller the layout is saved once the save it waited behind has landed', async () => {
+    const { controller, api, saves } = studio({ layoutId: 'layout-1', docVersion: 1, saveState: 'saved' });
+    const first = held<LayoutSaveAnswer>();
+    const second = held<LayoutSaveAnswer>();
+    api.save.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    controller.setLabel('kenji', 'A');
+    const one = saves.flush();
+    controller.setLabel('kenji', 'AB');
+    // Two callers wait on the first save: the autosave, and one that asks whether it is saved.
+    const two = saves.flush();
+    const asked = saves.ensureSaved();
+    first.settle({ ok: true, id: 'layout-1', docVersion: 2, replayed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.save).toHaveBeenCalledTimes(2);
+    second.settle({ ok: true, id: 'layout-1', docVersion: 3, replayed: false });
+    expect(await asked).toBe(true);
+    await Promise.all([one, two]);
+  });
+
+  it('names a resumed layout before it is read, so that a read that fails can be tried again', async () => {
+    const { store, api, saves } = studio();
+    const { doc, title, sceneId, shotId } = store.getState();
+    api.create.mockResolvedValueOnce({ ok: true, id: 'layout-7', docVersion: 3, replayed: true });
+    api.load.mockResolvedValueOnce({ ok: false, reason: 'failed' });
+    await saves.resumeCreate('the-entry-key', { doc: doc!, title, sceneId: sceneId!, shotId: shotId! });
+    expect(store.getState()).toMatchObject({ loadState: 'failed', layoutId: 'layout-7' });
   });
 });

@@ -198,6 +198,8 @@ export class SceneManager {
   onViewRect?: (rect: { x: number; y: number; w: number; h: number } | null) => void
   /** Set by Viewport: the PiP shot-preview rect in CSS px (null = hidden). */
   onPipRect?: (rect: { x: number; y: number; w: number; h: number } | null) => void
+  /** Where the corner preview was last drawn, in the view's own pixels from its top left: a press there is the preview's. */
+  private pipRect: { x: number; y: number; w: number; h: number } | null = null
 
   constructor(canvas: HTMLCanvasElement, host: ViewportHost) {
     this.canvas = canvas
@@ -801,6 +803,21 @@ export class SceneManager {
 
   private pointerNdc(e: PointerEvent): THREE.Vector2 {
     const rect = this.canvas.getBoundingClientRect()
+    // Through the shot's camera the picture is letterboxed (the loop's
+    // viewport), so a press is measured on the picture and not on the canvas,
+    // or it lands beside what was pressed. Outside -1..1 is a press on the bars.
+    if (this.currentState().lookThrough) {
+      const aspect = this.shot ? ASPECT_RATIOS[this.shot.aspect] : 16 / 9
+      let vw = rect.width
+      let vh = rect.width / aspect
+      if (vh > rect.height) {
+        vh = rect.height
+        vw = rect.height * aspect
+      }
+      const left = rect.left + (rect.width - vw) / 2
+      const top = rect.top + (rect.height - vh) / 2
+      return new THREE.Vector2(((e.clientX - left) / vw) * 2 - 1, -((e.clientY - top) / vh) * 2 + 1)
+    }
     return new THREE.Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
       -((e.clientY - rect.top) / rect.height) * 2 + 1
@@ -838,11 +855,26 @@ export class SceneManager {
     if (s.mode === 'deliver') return
     // Orientation gizmo (bottom-right) gets first refusal: a hit snaps the free
     // camera to that axis (orbiting the current target) and consumes the click.
-    if (!s.lookThrough && this.viewHelper) {
+    // Only where it is drawn: the corner preview takes its corner whenever a
+    // shot is open, and a press there reached the unseen helper and swung the
+    // whole view round.
+    const pipOpen = s.pipSize !== 'off' && this.shot !== null
+    if (!s.lookThrough && !pipOpen && this.viewHelper) {
       this.viewHelper.center.copy(this.controls.target)
       if (this.viewHelper.handleClick(e)) return
     }
+    // A press on the corner preview is on the preview, not on what the free
+    // view has behind it.
+    if (!s.lookThrough && this.pipRect) {
+      const rect = this.canvas.getBoundingClientRect()
+      const x = e.clientX - rect.left
+      const y = e.clientY - rect.top
+      const pip = this.pipRect
+      if (x >= pip.x && x <= pip.x + pip.w && y >= pip.y && y <= pip.y + pip.h) return
+    }
     const ndc = this.pointerNdc(e)
+    // The bars beside the shot's picture are not part of it.
+    if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) return
     this.raycaster.setFromCamera(ndc, s.lookThrough ? this.shotCam : this.freeCam)
 
     // 1) Placement
@@ -882,7 +914,10 @@ export class SceneManager {
     const pickables: THREE.Object3D[] = []
     // What is out of sight in the free view is not there to be pressed.
     for (const [id, v] of this.visuals) if (s.lookThrough || !s.hidden.includes(id)) pickables.push(v.root)
-    pickables.push(this.cameraBody)
+    // Not through the shot's camera: the body stands exactly where that camera
+    // is, a raycaster does not ask whether a thing is drawn, and its lens was
+    // the nearest hit of almost every press, so no subject could be picked.
+    if (!s.lookThrough) pickables.push(this.cameraBody)
     const hits = this.raycaster.intersectObjects(pickables, true)
     // Label sprites float above heads — picking through them selects what
     // the user actually aimed at.
@@ -1677,6 +1712,26 @@ export class SceneManager {
     // lens the nearest one filled a third of the frame.
     for (const mark of this.cameraMarkObjects) mark.visible = !s.lookThrough
 
+    // Fitted before the frame is drawn. Upstream fitted them after it and drew
+    // every frame, so the next one showed them; drawn on demand, a jump of the
+    // playhead left the boxes where their subjects had stood.
+    // Keep selection box tracking its object. Hide it entirely in
+    // look-through/deliver (a camera-selection helper drawn from inside the
+    // camera reads as a stray line across the frame).
+    if (s.lookThrough || s.mode === 'deliver') {
+      this.selectionBox.visible = false
+    } else if (s.selection) {
+      const obj = this.selectedObject()
+      if (obj && !selectedEntityIds(s.selection).some((id) => s.hidden.includes(id))) {
+        this.selectionBox.setFromObject(obj)
+        this.selectionBox.visible = true
+      }
+      // The boxes of the rest of a multi-selection follow their subjects too
+      // (upstream updated only the last-picked one's, so the others stayed
+      // where their subjects stood when they were picked).
+      for (const box of this.extraSelectionBoxes) box.update()
+    }
+
     // The shot's camera sees every subject; the free view leaves out the ones
     // put out of sight (ViewportHostState.hidden).
     this.showHidden(s.lookThrough || s.mode === 'deliver')
@@ -1745,8 +1800,10 @@ export class SceneManager {
         }
         this.showHidden(false)
         this.overlay.visible = overlayWas
-        this.onPipRect?.({ x: px, y: h - py - ph, w: pw, h: ph })
+        this.pipRect = { x: px, y: h - py - ph, w: pw, h: ph }
+        this.onPipRect?.(this.pipRect)
       } else {
+        this.pipRect = null
         this.onPipRect?.(null)
       }
 
@@ -1768,22 +1825,6 @@ export class SceneManager {
       }
     }
 
-    // Keep selection box tracking its object. Hide it entirely in
-    // look-through/deliver (a camera-selection helper drawn from inside the
-    // camera reads as a stray line across the frame).
-    if (s.lookThrough || s.mode === 'deliver') {
-      this.selectionBox.visible = false
-    } else if (s.selection) {
-      const obj = this.selectedObject()
-      if (obj && !selectedEntityIds(s.selection).some((id) => s.hidden.includes(id))) {
-        this.selectionBox.setFromObject(obj)
-        this.selectionBox.visible = true
-      }
-      // The boxes of the rest of a multi-selection follow their subjects too
-      // (upstream updated only the last-picked one's, so the others stayed
-      // where their subjects stood when they were picked).
-      for (const box of this.extraSelectionBoxes) box.update()
-    }
 
     this.counts.frames++
     if (this.counts.frames === 1) this.onFirstFrame?.()

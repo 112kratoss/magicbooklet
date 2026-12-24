@@ -577,6 +577,86 @@ describe("the controller's part in a held transform and its keys", () => {
     expect(store.getState().canRedo).toBe(true);
   });
 
+  it('puts a camera that rides a vehicle where the view is, and where its mark is dropped: in the world, not as far again from the vehicle', () => {
+    const { store, controller } = studio();
+    const filmed = (time: number) => new ShotEvaluator(sceneOf(store.getState())!, shotOf(store.getState())!).evaluate(time).camera;
+    const shotId = shotOf(store.getState())!.id;
+    expect(
+      controller.commit('Camera', [
+        { op: 'move_entity', entityId: 'kenji', headingDeg: 60 },
+        { op: 'aim_lock', shotId, subjectId: null },
+        { op: 'set_camera_options', shotId, rig: 'carMount', mountEntityId: 'kenji' },
+      ]),
+    ).toBe(true);
+
+    // The view stands at (3, 1.6, 4), turned a quarter to the left. Written as it came, that was
+    // an offset from Kenji: the shot filmed from his place plus it, turned with him.
+    store.setState({ time: 2 });
+    controller.setCameraHere();
+    const here = filmed(2);
+    expect(here.position.x).toBeCloseTo(3, 1);
+    expect(here.position.y).toBeCloseTo(1.6, 1);
+    expect(here.position.z).toBeCloseTo(4, 1);
+    expect(Math.sin(here.pan - Math.PI / 2)).toBeCloseTo(0, 1);
+
+    controller.gesture({ kind: 'cameraMarkDropped', time: 4, x: -2, y: 1.6, z: 6, pan: 0.4, tilt: -0.1, focalLength: 35 });
+    const dropped = filmed(4);
+    expect(dropped.position.x).toBeCloseTo(-2, 1);
+    expect(dropped.position.z).toBeCloseTo(6, 1);
+    expect(Math.sin(dropped.pan - 0.4)).toBeCloseTo(0, 1);
+    expect(dropped.tilt).toBeCloseTo(-0.1, 1);
+  });
+
+  it('says so when a framing lets go of the aim a camera move had locked, and keeps the follow where it can', () => {
+    const { store, controller } = studio();
+    // The sample's orbit follows Amara.
+    const followed = () => shotOf(store.getState())!.camera.trackEntityId;
+    expect(followed()).toBe('amara');
+    store.setState({ selection: { kind: 'entity', entityId: 'amara' } });
+    controller.frameSubject('MS');
+    expect(followed()).toBe('amara');
+    expect(store.getState().notice?.text).toBe('Framed AMARA: Medium');
+    // A close-up is its own aim: nothing in the studio shows an aim lock, so the notice says it went.
+    controller.frameSubject('CU');
+    expect(followed()).toBeUndefined();
+    expect(store.getState().notice?.text).toBe('Framed AMARA: Close-Up. The camera no longer follows AMARA.');
+  });
+
+  it('keys a camera on a vehicle from a steep view and under an aim lock: never past straight down, and with the aim the view had', () => {
+    const { store, controller, view } = studio();
+    const filmed = (time: number) => new ShotEvaluator(sceneOf(store.getState())!, shotOf(store.getState())!).evaluate(time).camera;
+    const shotId = shotOf(store.getState())!.id;
+    // Mounted on Kenji, turned 60 degrees, and with the sample's aim lock on Amara left ON.
+    expect(
+      controller.commit('Camera', [
+        { op: 'move_entity', entityId: 'kenji', headingDeg: 60 },
+        { op: 'set_camera_options', shotId, rig: 'carMount', mountEntityId: 'kenji' },
+      ]),
+    ).toBe(true);
+    expect(shotOf(store.getState())!.camera.trackEntityId).toBeDefined();
+
+    // From straight above. The rig's shake takes the worked-out tilt past -90 at some moments, and
+    // the layout turns such a key down: it is held to straight down.
+    view.viewPose = () => ({ x: 3, y: 12, z: 4, pan: 0, tilt: -Math.PI / 2, focalLength: 35 });
+    for (const time of [0.5, 1, 1.5, 2, 2.5, 3, 3.5]) {
+      store.setState({ time });
+      controller.setCameraHere();
+      expect(store.getState().notice?.tone, `at ${time} s`).not.toBe('refused');
+    }
+
+    // Under the lock the stored aim is still the view's own: let go of the lock, and the camera
+    // looks where the view looked. Worked out against the lock's aim it was a meaningless one.
+    view.viewPose = () => ({ x: 3, y: 1.6, z: 4, pan: Math.PI / 2, tilt: 0, focalLength: 35 });
+    store.setState({ time: 5 });
+    controller.setCameraHere();
+    expect(controller.commit('Aim', [{ op: 'aim_lock', shotId, subjectId: null }])).toBe(true);
+    const here = filmed(5);
+    expect(here.position.x).toBeCloseTo(3, 1);
+    expect(here.position.z).toBeCloseTo(4, 1);
+    expect(Math.sin(here.pan - Math.PI / 2)).toBeCloseTo(0, 1);
+    expect(here.tilt).toBeCloseTo(0, 1);
+  });
+
   it.each([
     // Kenji stands still, and is turned to 60 degrees below: a mount whose heading has a sine, so
     // a wrong sign in the turn between its frame and the scene's is seen.

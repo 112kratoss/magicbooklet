@@ -67,7 +67,10 @@ export default function LayoutInspector() {
               {...held}
               data-layout-studio-field="name"
               onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur();
+                // Not the Enter that accepts an input method's conversion: that one belongs to the
+                // name being typed, and leaving the field then saved half of it and gave the next
+                // letters to the studio's keys.
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.currentTarget.blur();
               }}
               onBlur={(event) => {
                 const field = event.currentTarget;

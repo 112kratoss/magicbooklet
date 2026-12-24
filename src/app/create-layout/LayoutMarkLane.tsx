@@ -86,6 +86,9 @@ export default function LayoutMarkLane() {
                   selection: { kind: 'mark', entityId: laneId, markId: mark.id },
                   playing: false,
                   time: Math.min(mark.time, duration),
+                  // A mark is picked to be worked on, and the mark tool reads a subject or the
+                  // camera: left up, its next press on the ground did nothing.
+                  ...(store.getState().tool?.kind === 'mark' ? { tool: null } : {}),
                 })
               }
             >
