@@ -5602,7 +5602,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     const attemptKey = 'magicbooklet.generation.pendingAttempt.v1:user-123';
     const savedRequest = {
       kind: 'video',
-      modelId: 'fallback-video-v2',
+      // Not the model the creator opens on: the question is about the run that is sent again.
+      modelId: 'muse-video-2.0',
       catalogRevision: 'catalog-v2-revision',
       settings: { duration: 7 },
       prompt: 'The run from before the restart.',
@@ -5652,6 +5653,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       await findPressableByText(tree!.root, 'Check again').props.onPress();
     });
 
+    expect(aiDataConsentState.ensure.mock.calls).toEqual([['muse-video-2.0']]);
     expect(startGeneration).toHaveBeenCalledWith(savedRequest, 'video:before-restart');
     expect(authState.api.getVideoGeneration).toHaveBeenCalledWith('restored-prediction');
     vi.useRealTimers();

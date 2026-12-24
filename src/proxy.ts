@@ -94,6 +94,7 @@ const mobileCorsAllowedHeaders = [
   'X-Magicbooklet-App-Version',
   'X-Magicbooklet-Api-Version',
   'X-Magicbooklet-Catalog-Schema-Version',
+  'X-Magicbooklet-Ai-Consent-Version',
   'X-Magicbooklet-Installation-Id',
   'X-Magicbooklet-Wait-Ms',
 ].join(', ');

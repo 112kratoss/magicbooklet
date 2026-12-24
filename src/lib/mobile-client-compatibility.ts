@@ -5,6 +5,9 @@ export const MOBILE_CLIENT_HEADERS = {
   minimumApiVersion: 'x-magicbooklet-min-api-version',
   minimumAppVersion: 'x-magicbooklet-min-app-version',
   catalogSchemaVersion: 'x-magicbooklet-catalog-schema-version',
+  // Which list of AI makers this bundle asks about (`AI_DATA_CONSENT_VERSION`), sent from
+  // version 5 on (2026-12-25). Read by app-model-maker-consent.ts.
+  aiConsentVersion: 'x-magicbooklet-ai-consent-version',
 } as const;
 
 export const MOBILE_CLIENT_COMPATIBILITY_POLICY = {

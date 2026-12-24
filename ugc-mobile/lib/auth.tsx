@@ -51,6 +51,7 @@ import {
   isRequestTimeoutError,
   type MagicbookletApiClient,
 } from './api-client';
+import { AI_DATA_CONSENT_VERSION } from './ai-data-consent';
 import { clearCreationDraftsForUser } from './creation-draft-resume';
 import { getFeedInstallationId } from './feed-installation-id';
 import {
@@ -725,6 +726,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         appVersion: Constants.expoConfig?.version ?? '0.0.0',
         apiVersion: 1,
         catalogSchemaVersion: GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
+        aiConsentVersion: AI_DATA_CONSENT_VERSION,
       },
       // A follow or a block changes the creators search's starter offers.
       onRelationsChanged: () => { void forgetKeptSearchStarters(queryClient); },

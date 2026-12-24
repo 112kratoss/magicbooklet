@@ -1,3 +1,4 @@
+import { refuseUnnamedModelMaker } from '@/lib/app-model-maker-consent';
 import { generationSafetySurfaceForRequest, withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -338,6 +339,8 @@ export async function postUnifiedGenerationForRoute(
 
   try {
     const body = await readBody(input);
+    const unnamedMaker = refuseUnnamedModelMaker(input.request, body.modelId);
+    if (unnamedMaker) return { ok: false, ...unnamedMaker };
     // The one place a person waits on a start's answer. Over the provider's
     // limits the run is queued and answers at once, in place of failing
     // (provider-admission.ts). Run steps start elsewhere, with their own retry,

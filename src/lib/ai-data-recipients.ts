@@ -132,12 +132,18 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
 /**
  * Makers the apps ask about on their own, at a person's first run on one of their models: they
  * joined after everyone was last asked about the whole list (`LATER_MAKERS` in
- * `ugc-mobile/lib/ai-data-consent.ts`, which the test holds equal to this).
+ * `ugc-mobile/lib/ai-data-consent.ts`, which the test holds equal to this). Each with the
+ * consent version that first named it: an app that says it asks about an older list, or says
+ * nothing, starts no run on that maker's models (`app-model-maker-consent.ts`).
  *
- * That question needs the model's name, and a preset keeps its model private, so the apps are
- * offered no preset on these makers' models (`generation-preset-service.ts`).
+ * That question needs the model's name, which a template does not give the app. So the apps are
+ * offered no preset on these makers' models (`generation-preset-service.ts`) and run no
+ * creator's workflow template that holds one (`template-run-service.ts`).
  */
-export const MAKERS_THE_APPS_ASK_ABOUT_ALONE: ReadonlySet<AiModelMaker> = new Set<AiModelMaker>(['Meta', 'Sand AI']);
+export const MAKERS_THE_APPS_ASK_ABOUT_ALONE: ReadonlyMap<AiModelMaker, number> = new Map<AiModelMaker, number>([
+  ['Meta', 5],
+  ['Sand AI', 5],
+]);
 
 /**
  * "Enhance prompt" rewrites the prompt with OpenAI's GPT (`PROMPT_ENHANCER_PROVIDER_MODEL`), and

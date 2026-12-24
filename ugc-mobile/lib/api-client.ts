@@ -415,6 +415,11 @@ export interface MobileClientInfo {
   appVersion: string;
   apiVersion: number;
   catalogSchemaVersion: number;
+  /**
+   * Which list of AI makers this bundle asks about (`AI_DATA_CONSENT_VERSION`). The server
+   * refuses a run whose model's maker joined after it (`src/lib/app-model-maker-consent.ts`).
+   */
+  aiConsentVersion?: number;
 }
 
 export type GenerationModelCatalogFetchResult = {
@@ -1155,6 +1160,9 @@ export function createApiClient({
         if (!headers.has('x-magicbooklet-api-version')) headers.set('x-magicbooklet-api-version', String(clientInfo.apiVersion));
         if (!headers.has('x-magicbooklet-catalog-schema-version')) {
           headers.set('x-magicbooklet-catalog-schema-version', String(clientInfo.catalogSchemaVersion));
+        }
+        if (clientInfo.aiConsentVersion !== undefined) {
+          headers.set('x-magicbooklet-ai-consent-version', String(clientInfo.aiConsentVersion));
         }
       }
       const requestId = headers.get(REQUEST_ID_HEADER) ?? undefined;

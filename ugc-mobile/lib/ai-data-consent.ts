@@ -36,6 +36,8 @@ import { showConfirmDialog } from '@/lib/dialog';
 // 3: ShengShu (Vidu Q4) and Lightricks (LTX 2.5) joined them (2026-12-13).
 // 4: Anthropic joined them, for an Advanced Enhance written by Claude (2026-12-20).
 // 5: Meta (Muse Video 2.0) and Sand AI (MAGI-2) joined them (2026-12-25), asked about one by one.
+// Every request says this version (`lib/auth.tsx`), and the server starts no run on a maker's
+// model for a bundle whose version is older than that maker (`src/lib/app-model-maker-consent.ts`).
 export const AI_DATA_CONSENT_VERSION = 5;
 
 /**
@@ -269,11 +271,9 @@ function askToShare(title: string, message: string) {
  * person answered (`LATER_MAKERS`), they are asked about that maker alone, once.
  * An enhance and a Seedance reference go to makers every answer that holds has
  * named, so they pass none. Nor does a template, whose model the app is not told.
- * The server offers the apps no preset on a later maker's model
- * (`MAKERS_THE_APPS_ASK_ABOUT_ALONE` in `src/lib/ai-data-recipients.ts`), and the
- * studio templates run on none. A creator's workflow template can hold any model:
- * none is published (2026-12-25), and one with a later maker's step needs that
- * step's model sent to the app before it is.
+ * The server offers the apps no preset on a later maker's model, runs no creator's
+ * workflow template that holds one for them, and the studio templates use none
+ * (`MAKERS_THE_APPS_ASK_ABOUT_ALONE` in `src/lib/ai-data-recipients.ts`).
  *
  * Asked with the app's own dialog: the system alert on iOS, which shows over
  * the modal screens the create flow lives in. The buttons are the pair iOS uses

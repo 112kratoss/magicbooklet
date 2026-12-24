@@ -76,7 +76,8 @@ describe('who receives a person’s prompts and media', () => {
     // A model of Meta's the app did not recognise would go to Meta without the question; one of
     // another maker's would put a question about a company that receives nothing.
     const makers = laterMakers();
-    expect(new Set(makers.map(({ maker }) => maker))).toEqual(MAKERS_THE_APPS_ASK_ABOUT_ALONE);
+    // The version as well: the server refuses a run for a bundle older than it.
+    expect(new Map(makers.map(({ maker, since }) => [maker, since]))).toEqual(MAKERS_THE_APPS_ASK_ABOUT_ALONE);
     const version = Number(/export const AI_DATA_CONSENT_VERSION = (\d+);/.exec(readFileSync('ugc-mobile/lib/ai-data-consent.ts', 'utf8'))?.[1]);
     for (const { maker, since, modelIds } of makers) {
       expect(since, maker).toBeLessThanOrEqual(version);

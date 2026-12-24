@@ -604,6 +604,7 @@ describe('mobile api client caching', () => {
         appVersion: '1.2.3',
         apiVersion: 1,
         catalogSchemaVersion: 1,
+        aiConsentVersion: 5,
       },
       fetcher: fetcher as unknown as typeof fetch,
     });
@@ -613,6 +614,8 @@ describe('mobile api client caching', () => {
     const [, init] = fetcher.mock.calls[0] as unknown as [RequestInfo | URL, RequestInit];
     const headers = init.headers as Headers;
     expect(headers.get('x-magicbooklet-client')).toBe('mobile');
+    // Without it the server starts no run on a maker the app asks about alone.
+    expect(headers.get('x-magicbooklet-ai-consent-version')).toBe('5');
     expect(headers.get('x-magicbooklet-app-version')).toBe('1.2.3');
     expect(headers.get('x-magicbooklet-api-version')).toBe('1');
     expect(headers.get('x-magicbooklet-catalog-schema-version')).toBe('1');
