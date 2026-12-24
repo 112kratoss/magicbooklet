@@ -14,6 +14,7 @@ import {
   quotePresetForRoute,
 } from '@/lib/generation-preset-service';
 import { loadPresetForViewer, reviewLivePresetsForCatalog } from '@/lib/generation-preset-store';
+import { readPresetSummary } from '../../ugc-mobile/lib/preset-policy/preset-policy';
 
 type Row = Record<string, unknown>;
 
@@ -293,7 +294,8 @@ describe('a preset on a maker the apps ask about on its own', () => {
     const opened = await getPresetForRoute({
       client, slug: 'on-muse', viewer: { platform: 'mobile', userId: 'user-1' }, requestedVersion: null, dependencies: { loadCatalog },
     });
-    expect(opened.preset.aiMaker).toBe('Meta');
+    // As the app reads it: a reader that dropped the maker left every start refused.
+    expect(readPresetSummary(opened.preset)?.aiMaker).toBe('Meta');
     expect(JSON.stringify(opened)).not.toContain('muse-video');
   });
 });

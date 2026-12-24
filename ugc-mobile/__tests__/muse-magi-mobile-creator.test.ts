@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import transportContract from '../../contracts/model-catalog-transport-v1.json';
 import museMagiMobileRelease from '../../config/generation-model-catalog/releases/2026-12-25-muse-magi-mobile.json';
 import { parseModelCatalogDetail, type GenerationModelDescriptor } from '../lib/generation-model-catalog';
 import {
@@ -55,9 +56,11 @@ describe('Muse Video 2.0 and MAGI-2 in the app creator (release muse-magi-mobile
   });
 
   it('keeps who the server says makes a model, and only a name a question can carry', () => {
+    // The contract's answer for a model, and a company, this build has never heard of.
+    expect(parseModelCatalogDetail(transportContract.details.models[0])?.maker).toBe('Future Labs');
     const descriptor = museMagiMobileRelease.entries.find((entry) => entry.modelId === 'magi-2')?.publicDescriptor;
     const makerRead = (maker: unknown) => parseModelCatalogDetail({ ...descriptor, maker })?.maker;
-    for (const name of ['Sand AI', 'NewCo', '01.AI', 'Moore & Co', 'L’Atelier', '快手']) expect(makerRead(name), name).toBe(name);
+    for (const name of ['Sand AI', 'NewCo', '01.AI', 'Moore & Co', 'L’Atelier', '快手', 'Runway, Inc.', 'Moonshot AI (Kimi)']) expect(makerRead(name), name).toBe(name);
     for (const bad of [undefined, null, 7, '', ' Meta', 'Meta ', 'Two\nlines', 'Meta? Tap Allow', 'x'.repeat(41)]) {
       expect(makerRead(bad), String(bad)).toBeUndefined();
     }

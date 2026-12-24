@@ -37,6 +37,7 @@
     "models": [
       {
         "id": "future-image-model",
+        "maker": "Future Labs",
         "kind": "image",
         "displayName": "Future Image Model",
         "description": "Contract fixture for schema-v1 clients.",

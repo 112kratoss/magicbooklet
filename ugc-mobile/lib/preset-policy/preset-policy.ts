@@ -13,6 +13,7 @@
  * stays free of React Native, Expo and Node imports.
  */
 
+import { isAiMakerName } from '../model-catalog/protocol';
 import { remixInputSlotAction } from '../remix-input-slots/remix-input-slots';
 
 export type PresetBoxKind = 'image' | 'video' | 'audio';
@@ -338,6 +339,7 @@ export function readPresetSummary(value: unknown): PresetSummary | null {
     boxes,
     price: readPrice(value.price),
     staged: value.staged === true,
+    ...(isAiMakerName(value.aiMaker) ? { aiMaker: value.aiMaker } : {}),
   };
 }
 

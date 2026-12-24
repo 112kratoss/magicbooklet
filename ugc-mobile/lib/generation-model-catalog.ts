@@ -6,6 +6,7 @@ import {
   CLIENT_RENDERED_INPUT_SLOT_KINDS,
   CLIENT_RENDERED_INPUT_SLOT_ROLES,
   catalogConditionsMatch as sharedCatalogConditionsMatch,
+  isAiMakerName,
   modeGatedSettingValues,
 } from './model-catalog/protocol';
 
@@ -571,11 +572,6 @@ function deriveLegacyInputsFromInputModes(
     endFrame,
     combineFramesWithReferences,
   };
-}
-
-/** A company's name as a question can carry it: short, on one line, nothing around it. */
-export function isAiMakerName(value: unknown): value is string {
-  return typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} .&'’-]{0,39}$/u.test(value) && value.trim() === value;
 }
 
 function parseModel(

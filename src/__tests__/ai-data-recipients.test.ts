@@ -10,6 +10,7 @@ import {
 } from '@/lib/ai-data-recipients';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { IMAGE_MODELS, MOTION_MODELS, SOUND_EFFECT_MODELS, VIDEO_MODELS, VOICEOVER_MODELS } from '@/lib/models';
+import { isAiMakerName } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 /**
  * App Review rejected iOS 0.1.6 (55) under guidelines 5.1.1(i) and 5.1.2(i):
@@ -83,6 +84,11 @@ describe('who receives a person’s prompts and media', () => {
     }
     // Enhancing names no maker, so its writers' makers are ones every answer that holds has named.
     for (const maker of [...PROMPT_ENHANCER_MAKERS, ...ADVANCED_ENHANCER_MAKERS]) expect(NAMED_BY_EVERY_ANSWER).toContain(maker);
+  });
+
+  it('gives each maker a name the app can put in its question', () => {
+    // The app drops any other name, asks nothing, and the server then refuses every run on that maker.
+    for (const { maker } of AI_MODEL_MAKERS) expect(isAiMakerName(maker), maker).toBe(true);
   });
 
   it('spells each maker as the app does, and names no company in the app that receives nothing', () => {

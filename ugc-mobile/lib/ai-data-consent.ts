@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { showConfirmDialog } from '@/lib/dialog';
-import { isAiMakerName } from '@/lib/generation-model-catalog';
+import { isAiMakerName } from '@/lib/model-catalog/protocol';
 
 /**
  * Permission to send a person's prompts and media to the AI services that make
