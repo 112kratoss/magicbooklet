@@ -13,6 +13,7 @@ const studio = (selection: ViewSelection = null) => {
   const store = sampleStudioStore({ selection });
   const controller = createLayoutStudioController(store);
   const view: LayoutStudioViewPort = {
+    gizmoHeld: false,
     revertToDocument: vi.fn(),
     viewCenterOnGround: () => ({ x: 1, z: 2, heading: 0 }),
     viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: Math.PI / 2, tilt: 0, focalLength: 35 }),

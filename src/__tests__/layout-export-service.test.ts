@@ -80,14 +80,18 @@ describe('recording an export', () => {
     ...overrides,
   });
   const uploaded = [upload('clip.mp4'), upload('first.png'), upload('last.png')];
+  /** The upload path's own record of a file: signed for (`issued`), then sent and checked (`finalized`). */
+  const sent = (file: string, status = 'finalized') => ({ storage_path: `${USER}/layout/${file}`, finalization_status: status, released_at: null });
+  const arrived = [sent('clip.mp4'), sent('first.png'), sent('last.png')];
   const run = (
     body: unknown,
     rpc = () => ({ data: { status: 'recorded', export: storedRow() } as unknown }),
     uploads: { data?: unknown; error?: unknown } = { data: uploaded },
+    reservations: { data?: unknown; error?: unknown } = { data: arrived },
   ) => {
     const service = fakeLayoutSupabase({
       rpc: { record_layout_export: rpc },
-      tables: { media_upload_intents: () => uploads },
+      tables: { media_upload_intents: () => uploads, upload_byte_reservations: () => reservations },
     });
     return {
       service,
@@ -133,7 +137,49 @@ describe('recording an export', () => {
           ['storage_path', [`${USER}/layout/clip.mp4`, `${USER}/layout/first.png`, `${USER}/layout/last.png`]],
         ],
       }),
+      // And that each of them was sent, not only signed for.
+      expect.objectContaining({
+        table: 'upload_byte_reservations',
+        filters: [
+          ['user_id', USER],
+          ['bucket_id', 'uploads'],
+          ['storage_path', [`${USER}/layout/clip.mp4`, `${USER}/layout/first.png`, `${USER}/layout/last.png`]],
+        ],
+      }),
     ]);
+  });
+
+  // Left open by the review of the whole feature (2026-12-24). Signing for an upload writes its
+  // bookkeeping row; the file may never follow. Such a path was recorded, and answered as a clip
+  // that is there.
+  it('refuses a clip, or a still, whose upload was signed for and never sent', async () => {
+    const stills = { firstFramePath: `uploads/${USER}/layout/first.png`, lastFramePath: `uploads/${USER}/layout/last.png` };
+    for (const status of ['reserved', 'issued', 'finalizing']) {
+      const { service, result } = run(input(), undefined, undefined, { data: [sent('clip.mp4', status)] });
+      expect(await result, status).toMatchObject({ ok: false, status: 400, body: { code: 'LAYOUT_EXPORT_INVALID', field: 'clipPath' } });
+      expect(service.rpcCalls, status).toEqual([]);
+    }
+    // No record of the upload at all, or one that was given up, is no file either.
+    const unknown = run(input(), undefined, undefined, { data: [] });
+    expect(await unknown.result).toMatchObject({ status: 400, body: { field: 'clipPath' } });
+    const released = run(input(), undefined, undefined, { data: [{ ...sent('clip.mp4'), released_at: '2026-12-20T09:00:00+00:00' }] });
+    expect(await released.result).toMatchObject({ status: 400, body: { field: 'clipPath' } });
+    const still = run(input(stills), undefined, undefined, { data: [sent('clip.mp4'), sent('first.png'), sent('last.png', 'issued')] });
+    expect(await still.result).toMatchObject({ status: 400, body: { field: 'lastFramePath' } });
+    for (const { service } of [unknown, released, still]) expect(service.rpcCalls).toEqual([]);
+  });
+
+  it('takes a clip that a run has since taken its copy of: it was sent', async () => {
+    for (const status of ['finalized', 'consuming', 'consumed']) {
+      const { result } = run(input(), undefined, undefined, { data: [sent('clip.mp4', status)] });
+      expect(await result, status).toMatchObject({ ok: true, status: 201 });
+    }
+  });
+
+  it('answers 500, and records nothing, when whether the files were sent cannot be read', async () => {
+    const { service, result } = run(input(), undefined, undefined, { error: { message: 'boom' } });
+    expect(await result).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_STORAGE_FAILED' } });
+    expect(service.rpcCalls).toEqual([]);
   });
 
   // The studio records an export, the answer is lost, and it records the same clip again. A clip

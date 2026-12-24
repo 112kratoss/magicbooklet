@@ -2,6 +2,7 @@ import 'server-only';
 
 import { NextResponse } from 'next/server';
 
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import {
   authenticateRequest,
@@ -56,7 +57,9 @@ async function authenticateWorkflowCanvasLifecycleRoute(
   | { type: 'response'; response: Response }
   | { type: 'auth'; auth: AuthResult }
 > {
-  const auth = await dependencies.authenticateRequest(request);
+  // Its own check that the session is a registered account's, as the proxy's list has it: the
+  // proxy finds a route's rule by the path as it was sent, and is not the only way to a handler.
+  const auth = await dependencies.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof Response) {
     return { type: 'response', response: auth };
   }
