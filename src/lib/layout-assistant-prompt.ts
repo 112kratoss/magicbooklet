@@ -348,7 +348,8 @@ export const buildLayoutAssistantShownPrompt = (userPrompt: string, known = true
     `You asked for the fields of more operations. ${known ? 'They are in NOTES.' : 'None of those is under MORE OPERATIONS: what OPERATIONS names it gives in full, and there are no others.'} Answer now, in the same form: ${LAYOUT_ASSISTANT_SHOW_OP} cannot be sent again.`,
   ].join('\n');
 
-const ANSWER_ECHO_CHARACTERS = 6_000;
+/** Room for the longest fight there is, which comes to about 6,300: a cut one has beats missing when it is sent again. */
+const ANSWER_ECHO_CHARACTERS = 8_000;
 
 /** The same message again, with what was wrong with the answer to it: asked once, never twice. */
 export function buildLayoutAssistantRepairPrompt({

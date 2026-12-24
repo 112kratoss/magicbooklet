@@ -98,6 +98,11 @@ describe("the mannequin's skeleton", () => {
     expect(front.head.z).toBeLessThan(still.head.z - 0.2);
   });
 
+  it('knows nobody it was not given the lengths of', () => {
+    expect(() => mannequinRig('person.actor')).toThrow(/no skeleton is known for "person\.actor"/u);
+    expect(() => mannequinRig('vehicle.sedan')).toThrow(/no skeleton is known/u);
+  });
+
   it('goes to the scene and back', () => {
     const stand = { x: 3, y: 0.4, z: -2, heading: 2.1, scale: 1.3 };
     const place = v3(0.2, 1.1, -0.6);

@@ -34,6 +34,39 @@ const refusal = (ops: unknown[]) => {
 const LANDED = ['lands', 'staggers', 'knocks_down'];
 const gaps = (times: readonly number[]): number => Math.max(0, ...times.slice(1).map((t, index) => t - times[index]!));
 
+describe('a ready-made fight for people who do not stand ready for it', () => {
+  const both = (seed: number) => ({ op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'fight', seed });
+  const apart = (doc: LayoutDoc, t: number) => {
+    const at = measureFight(doc).at(t);
+    const [a, b] = [at.get('a')!.state.position, at.get('b')!.state.position];
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  };
+
+  it.each([1, 2, 3, 4])('parts two who stand on one spot, seed %i', (seed) => {
+    const doc = staged([lasting(4), person('a', 0), person('b', 0), both(seed)]);
+    for (const t of [1, 2, 3]) expect(apart(doc, t), `at ${t} s`).toBeGreaterThan(0.4);
+    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'blow_misses')).toEqual([]);
+  });
+
+  it.each([4, 20])('brings down one who stands 3 m up, in a shot of %i s', (durationS) => {
+    const doc = staged([lasting(durationS), person('a', 0, 0, { y: 3 }), person('b', 1.2), both(1)]);
+    const seen = measureFight(doc);
+    expect(seen.hits.length).toBeGreaterThan(durationS);
+    expect(seen.at(0).get('a')!.state.position.y).toBe(3);
+    for (const hit of seen.hits) expect(seen.at(hit.t).get('a')!.state.position.y).toBe(0);
+    expect(buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message)).toEqual([]);
+  });
+
+  it('is taken by a crowd of large and slow people, told beat by beat too', () => {
+    for (const [count, scale] of [[3, 4], [5, 3], [8, 3]] as const) {
+      const people = Array.from({ length: count }, (_, i) => person(`e${i}`, i, 0, { assetId: 'person.elderly', scale }));
+      const beats = people.slice(1).map((one, i) => ({ atS: 2 + i * 1.5, by: one.entityId, on: 'e0', move: 'cross' }));
+      staged([lasting(12), ...people, { op: 'perform_fight', shotId: 'sh1', beats }]);
+      staged([lasting(12), ...people, { ...both(1), entityIds: people.map((one) => one.entityId) }]);
+    }
+  });
+});
+
 describe('the ready-made fight for two', () => {
   const cases = STYLES.flatMap((style) => (['finish', 'sparring'] as const).flatMap((ending) => [1, 2, 3].map((seed) => [style, ending, seed] as const)));
 

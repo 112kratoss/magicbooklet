@@ -24,8 +24,8 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
-import { blowMissesBy, type FightHit, type PosedFighter } from './layout-fight';
-import { fightMove } from './layout-fight-moves';
+import { LYING_TRAVEL_M, blowMissesBy, liesAt, type FightHit, type PosedFighter } from './layout-fight';
+import { RISE_SECONDS, fightMove } from './layout-fight-moves';
 import { mannequinRig } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
@@ -166,7 +166,8 @@ export type LayoutProblemKind =
   | 'off_floor'
   | 'line_crossing'
   | 'rider_with_marks'
-  | 'blow_misses';
+  | 'blow_misses'
+  | 'slides_lying';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -641,6 +642,24 @@ export function buildLayoutShotReport(
       message: `${name(a)} and ${name(b)} overlap at ${round1(t)}s`,
       entityIds: [a, b],
       t: round3(t),
+    });
+  }
+  for (const { entityId, marks } of tracks) {
+    const mover = byId.get(entityId);
+    const inTime = [...marks].sort((a, b) => a.time - b.time);
+    const slides = inTime.findIndex((mark, index) => {
+      const next = inTime[index + 1];
+      if (!mover || !next || mark.time >= shot.duration || !(liesAt(mark) || liesAt(next))) return false;
+      return Math.hypot(next.position.x - mark.position.x, next.position.z - mark.position.z) > LYING_TRAVEL_M * mover.transform.scale;
+    });
+    if (slides < 0) continue;
+    const [from, to] = [inTime[slides]!, inTime[slides + 1]!];
+    problems.push({
+      kind: 'slides_lying',
+      severity: 'error',
+      message: `${name(entityId)} slides along the ground from ${round1(from.time)}s to ${round1(to.time)}s: they lie there, and need ${RISE_SECONDS} s to get up before they go anywhere, so give them more time`,
+      entityIds: [entityId],
+      t: round3(from.time),
     });
   }
   for (const [eid, t] of belowSeen) {
