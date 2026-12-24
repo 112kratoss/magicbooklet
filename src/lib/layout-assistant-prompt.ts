@@ -280,7 +280,8 @@ export function buildLayoutAssistantUserPrompt({
   ].join('\n');
 }
 
-const ANSWER_ECHO_CHARACTERS = 6_000;
+/** Room for the longest fight there is, which comes to about 6,300: a cut one has beats missing when it is sent again. */
+const ANSWER_ECHO_CHARACTERS = 8_000;
 
 /** The same message again, with what was wrong with the answer to it: asked once, never twice. */
 export function buildLayoutAssistantRepairPrompt({
