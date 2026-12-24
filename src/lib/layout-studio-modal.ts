@@ -175,10 +175,13 @@ export function createLayoutStudioModal(store: LayoutStudioStore, say: (text: st
     confirm: () => end(true),
     cancel: () => end(false),
     attachView(next) {
-      // A view that goes away takes its hold with it: there is nothing left to draw it in.
+      // A view that goes away takes its hold with it: there is nothing left to draw it in. It is
+      // put back as by the hand, so a copy that was being placed is not left where it was made.
       if (held && next !== view) {
+        const { onPutBack } = held;
         held = null;
         store.setState({ modal: null });
+        onPutBack?.();
       }
       view = next;
     },

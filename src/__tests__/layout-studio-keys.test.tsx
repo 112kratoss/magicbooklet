@@ -111,6 +111,18 @@ describe("the studio's \"the creator is at work\"", () => {
     // A document somebody else made is not put under a held selection either.
     expect(page).toContain('isBusy: () => creatorIsMidGesture() || modal.active,');
   });
+
+  it('acts once on a key held down, but for the keys that step, turn and undo', () => {
+    // The rule is layoutCommandRepeats (layout-studio-keymap.test.ts); this is the page asking it,
+    // after the key is taken from the browser and before anything runs.
+    const page = readFileSync(path.join(process.cwd(), 'src/app/create-layout/LayoutStudioClient.tsx'), 'utf8');
+    const handler = page.slice(page.indexOf('const onKeyDown = (event: KeyboardEvent) => {'));
+    const asked = handler.indexOf('if (event.repeat && !layoutCommandRepeats(command)) return;');
+    expect(asked).toBeGreaterThan(handler.indexOf('event.preventDefault();'));
+    expect(asked).toBeLessThan(handler.indexOf('isLayoutStudioPageCommand(command)'));
+    // A hold is told of a repeat too, so a held axis letter is one press.
+    expect(handler).toContain('repeat: event.repeat');
+  });
 });
 
 describe('layoutFieldTakesTyping', () => {

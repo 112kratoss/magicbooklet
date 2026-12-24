@@ -264,11 +264,14 @@ describe("the studio's held transform", () => {
     expect(view.beginModal).toHaveBeenCalledTimes(1);
   });
 
-  it('lets go when its view goes away', () => {
+  it('lets go when its view goes away, as put back by the hand', () => {
     const { modal, store } = session();
-    modal.begin('move');
+    const putBack = vi.fn();
+    modal.begin('move', putBack);
     modal.attachView(null);
     expect(modal.active).toBe(false);
     expect(store.getState().modal).toBeNull();
+    // A copy that was being placed is not left where it was made.
+    expect(putBack).toHaveBeenCalledTimes(1);
   });
 });

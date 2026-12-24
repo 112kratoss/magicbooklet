@@ -923,9 +923,10 @@ export class SceneManager {
     down.camera = this.freeCam
     const meshes: THREE.Object3D[] = []
     // Not on what the free view has out of sight: a thing put down where a
-    // hidden table stands would be left in the air.
-    const hidden = this.currentState().hidden
-    for (const [id, v] of this.visuals) if (!hidden.includes(id)) meshes.push(v.root)
+    // hidden table stands would be left in the air. Through the shot's camera
+    // everything is drawn, and is a surface.
+    const { hidden, lookThrough } = this.currentState()
+    for (const [id, v] of this.visuals) if (lookThrough || !hidden.includes(id)) meshes.push(v.root)
     const hits = down.intersectObjects(meshes, true).filter((h) => !(h.object instanceof THREE.Sprite))
     return hits.length > 0 ? Math.max(0, hits[0]!.point.y) : 0
   }
@@ -1186,7 +1187,9 @@ export class SceneManager {
       // with a camera is the second guard against upstream issue 8.
       down.camera = this.freeCam
       const others: THREE.Object3D[] = []
-      for (const [otherId, v] of this.visuals) if (otherId !== id && !s.hidden.includes(otherId)) others.push(v.root)
+      for (const [otherId, v] of this.visuals) {
+        if (otherId !== id && (s.lookThrough || !s.hidden.includes(otherId))) others.push(v.root)
+      }
       const hits = down
         .intersectObjects(others, true)
         .filter((h) => !(h.object instanceof THREE.Sprite))

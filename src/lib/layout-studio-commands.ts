@@ -143,7 +143,8 @@ export function runLayoutStudioEdit(
       // taken out again: left there it would stand inside its original, unseen, in every clip.
       const original = state.selection;
       const takeOut = (): void => {
-        controller.undo();
+        // As if it had not been made: a redo would stand the copy inside its original again.
+        controller.takeBack();
         store.setState({ selection: original });
       };
       if (!controller.duplicateSelected({ inPlace: true })) return;

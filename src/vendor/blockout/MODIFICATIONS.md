@@ -218,8 +218,8 @@ Also changed:
   reported as a gizmo drag is (`moved`, with each subject's size as a ratio in
   `scale`, or `cameraMoved`); put back, `revertToDocument` runs. A group is
   turned and sized about its anchor, the subject the gizmo sits on, and
-  `previewModal` answers the size it drew the anchor at, which the layout's
-  limits may have held short of the one asked for.
+  `previewModal` answers the size it drew the anchor at, as a ratio of what
+  it was, which the layout's limits may have held short of the one asked for.
 - `viewFrom` looks at the view's centre from the front, the back, a side or
   the top, `frameSelection` fits the selection, or every subject, into the
   free view, and `orbitBy` and `zoomBy` turn it and bring it nearer by a step,
@@ -233,7 +233,8 @@ Also changed:
   is not picked in the free view, and neither the gizmo nor a selection box,
   its own or a group's, is put on one. Through the shot's camera it is drawn
   and can be pressed; the host brings what is picked back into sight. A thing
-  placed, or dropped to the ground, does not land on a hidden subject.
+  placed, or dropped to the ground, in the free view does not land on a
+  hidden subject.
 - The middle button turns the free view and, with Shift, slides it, as well as
   the left and the right ones. Upstream left the middle button to zoom, which
   the wheel does.

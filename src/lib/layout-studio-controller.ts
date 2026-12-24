@@ -83,6 +83,8 @@ export interface LayoutStudioController {
   endLive(): void;
   undo(): void;
   redo(): void;
+  /** Takes the last step back as if it had never been made: nothing of it is left to redo. */
+  takeBack(): void;
   /** Goes to a step. False, with the step as it was, while a clip is being drawn. */
   enterMode(mode: LayoutStudioState['mode']): boolean;
   /** Says something in the studio's one live region that is not an edit: an export finished. */
@@ -334,6 +336,22 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     for (const key of keys) if (key.time <= time + 1e-6) active = key;
     return active;
   };
+  /**
+   * The shot's camera at a moment, twice: as the shot films (`full`: on its vehicle, with its rig's
+   * shake and its aim lock) and as its keys alone have it (`own`: the figures a key holds, which for
+   * a camera on a vehicle are offsets from the vehicle). `heading` is the vehicle's, or 0.
+   */
+  const cameraAt = (time: number) => {
+    const open = shot();
+    const current = scene();
+    if (!open || !current) return null;
+    const full = new ShotEvaluator(current, open).evaluate(time);
+    const plain = { ...open, camera: { ...open.camera, rig: 'sticks' as const, rigIntensity: 0, mountEntityId: undefined, trackEntityId: undefined } };
+    const own = new ShotEvaluator(current, plain).evaluate(time).camera;
+    const mounted = open.camera.rig === 'carMount' && open.camera.mountEntityId !== undefined;
+    const heading = mounted ? (full.entities.find((candidate) => candidate.entityId === open.camera.mountEntityId)?.heading ?? 0) : 0;
+    return { own, full: full.camera, heading };
+  };
   const frameTime = (): number => {
     const state = store.getState();
     const open = shot();
@@ -381,6 +399,14 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       history = step.history;
       store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
       say(EDITS.undid(step.entry.label), 'done');
+    },
+    takeBack() {
+      liveEdit = null;
+      if (held()) return;
+      const step = undoLayoutEdit(history);
+      if (!step) return;
+      history = { past: step.history.past, future: step.history.future.slice(1) };
+      store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
     },
     redo() {
       liveEdit = null;
@@ -445,17 +471,14 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           // A hold does one thing. Sized, a group's other members are moved toward its anchor or
           // away from it as well, and that is still a resize.
           const resized = gesture.moves.some(sized);
-          // A vehicle before what rides it. A rider's move re-seats it against where its vehicle
-          // stands, so written first it is seated against the old place and then carried on again.
+          // What rides a vehicle that is moved with it is carried by the vehicle, seat and all. A
+          // move of its own would seat it again from where it was last placed, which is not where
+          // it sits once its vehicle has been anywhere: it would be carried on twice, or thrown off.
           const inBatch = new Set(gesture.moves.map((move) => move.entityId));
-          const rides = (id: string, seen = 0): number => {
-            const on = entity(id)?.attachedTo;
-            return on !== undefined && inBatch.has(on) && seen < 8 ? 1 + rides(on, seen + 1) : 0;
-          };
-          const ordered = [...gesture.moves].sort((a, b) => rides(a.entityId) - rides(b.entityId));
-          for (const move of ordered) {
+          for (const move of gesture.moves) {
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
+            if (moved.attachedTo !== undefined && inBatch.has(moved.attachedTo)) continue;
             const from = moved.transform;
             ops.push({
               op: 'move_entity',
@@ -512,7 +535,21 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           return;
         case 'cameraMoved': {
           if (!open) return;
-          const pose = { x: round(gesture.x), y: Math.max(0.1, round(gesture.y)), z: round(gesture.z), panDeg: degrees(gesture.pan), tiltDeg: degrees(gesture.tilt), rollDeg: degrees(gesture.roll) };
+          // The hand moved the camera's body, which is drawn where the shot has the camera: on its
+          // vehicle, with its rig's shake. A key holds neither. So what is written is the keys' own
+          // figure at this moment, moved by as far as the hand moved the body.
+          const { own, full, heading } = cameraAt(state.time)!;
+          const by = { x: gesture.x - full.position.x, y: gesture.y - full.position.y, z: gesture.z - full.position.z };
+          const cos = Math.cos(heading);
+          const sin = Math.sin(heading);
+          const pose = {
+            x: round(own.position.x + by.x * cos - by.z * sin),
+            y: Math.max(0.1, round(own.position.y + by.y)),
+            z: round(own.position.z + by.x * sin + by.z * cos),
+            panDeg: degrees(own.pan + gesture.pan - full.pan),
+            tiltDeg: Math.min(90, Math.max(-90, degrees(own.tilt + gesture.tilt - full.tilt))),
+            rollDeg: Math.min(90, Math.max(-90, degrees(own.roll + gesture.roll - full.roll))),
+          };
           const key = cameraKeyAt(state.time);
           commit(
             EDITS.cameraMoved,
@@ -658,8 +695,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       if (!selectionIsCamera(state.selection)) return controller.addMarkHere();
       const time = frameTime();
       if (open.camera.marks.some((key) => Math.abs(key.time - time) < 0.5 / open.fps)) return say(EDITS.cameraKeyAlreadyHere, 'refused');
-      // The shot's own camera as it is at this moment, not the free view's: a key to move it from.
-      const camera = new ShotEvaluator(current, open).evaluate(time).camera;
+      // The camera's own figure at this moment, as its keys have it, not the free view's and not
+      // the shot's picture of it: on a vehicle a key is an offset from the vehicle, and a rig's
+      // shake is added to a key, so either written into one would be counted twice.
+      const camera = cameraAt(time)!.own;
       commit(EDITS.cameraKeyAdded, [
         {
           op: 'add_camera_mark',

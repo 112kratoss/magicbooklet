@@ -534,9 +534,95 @@ describe("the controller's part in a held transform and its keys", () => {
       ],
     });
     expect(entity('car').transform.position.x).toBeCloseTo(carWas + 2, 6);
-    expect(entity('kenji').attachedLocal?.x).toBeCloseTo(seat!.x, 6);
-    expect(entity('kenji').attachedLocal?.z).toBeCloseTo(seat!.z, 6);
-    expect(store.getState().notice?.text).toBe('Moved 2 things');
+    expect(entity('kenji').attachedLocal).toEqual(seat);
+    // The vehicle's move is the whole of it: what rides it is carried, not moved.
+    expect(store.getState().notice?.text).toBe('Moved Sedan');
+  });
+
+  it('keeps a rider in its seat when its vehicle has been somewhere without it first', () => {
+    const { controller, entity } = studio();
+    controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);
+    const seat = entity('kenji').attachedLocal;
+    // The car alone, which leaves the rider's own stored place behind.
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'car', dx: 2, dy: 0, dz: 0, dRotationY: 0 }] });
+    expect(entity('kenji').attachedLocal).toEqual(seat);
+    // Then the two together, in either order.
+    for (const moves of [
+      [
+        { entityId: 'car', dx: 1, dy: 0, dz: 0, dRotationY: 0 },
+        { entityId: 'kenji', dx: 1, dy: 0, dz: 0, dRotationY: 0 },
+      ],
+      [
+        { entityId: 'kenji', dx: 0, dy: 0, dz: 3, dRotationY: 0.5 },
+        { entityId: 'car', dx: 0, dy: 0, dz: 3, dRotationY: 0.5 },
+      ],
+    ]) {
+      controller.gesture({ kind: 'moved', moves });
+      expect(entity('kenji').attachedLocal).toEqual(seat);
+    }
+  });
+
+  it('takes the last step back as if it had not been made: nothing is left to redo', () => {
+    const { store, controller, entity } = studio();
+    const before = store.getState().doc;
+    controller.setLabel('kenji', 'K');
+    controller.moveEntity('kenji', { x: 1 });
+    controller.takeBack();
+    expect(entity('kenji')).toMatchObject({ label: { text: 'K' } });
+    expect(entity('kenji').transform.position.x).toBe(5.6);
+    expect(store.getState()).toMatchObject({ canUndo: true, canRedo: false });
+    // The step before it is still there to undo, and to redo.
+    controller.undo();
+    expect(store.getState().doc).toBe(before);
+    expect(store.getState().canRedo).toBe(true);
+  });
+
+  it.each([
+    ['on a vehicle', { rig: 'carMount', mountEntityId: 'car' } as const],
+    ['on a shaking rig', { rig: 'handheld', rigIntensity: 1 } as const],
+  ])("writes a camera %s in its keys' own figures: I leaves the shot as it was, and a move takes the camera as far as the hand did", (_name, options) => {
+    const { store, controller } = studio();
+    const filmed = (time: number) => new ShotEvaluator(sceneOf(store.getState())!, shotOf(store.getState())!).evaluate(time).camera;
+    const shotId = shotOf(store.getState())!.id;
+    // The sample's camera is aimed at Amara whatever its keys say. Let go of her, so the aim is the keys'.
+    expect(
+      controller.commit('Camera', [
+        { op: 'aim_lock', shotId, subjectId: null },
+        { op: 'set_camera_options', shotId, ...options },
+      ]),
+    ).toBe(true);
+    store.setState({ selection: { kind: 'camera' }, time: 2 });
+    const before = filmed(2);
+
+    controller.insertKey();
+    expect(store.getState().notice?.text).toBe('Added a camera key');
+    const keyed = filmed(2);
+    expect(keyed.position.x).toBeCloseTo(before.position.x, 3);
+    expect(keyed.position.y).toBeCloseTo(before.position.y, 3);
+    expect(keyed.position.z).toBeCloseTo(before.position.z, 3);
+    expect(keyed.pan).toBeCloseTo(before.pan, 3);
+    expect(keyed.tilt).toBeCloseTo(before.tilt, 3);
+
+    // The body, drawn where the shot films from, is moved a metre along x and half a metre along
+    // z, and turned 0.3 of a radian.
+    controller.gesture({
+      kind: 'cameraMoved',
+      time: 2,
+      x: keyed.position.x + 1,
+      y: keyed.position.y,
+      z: keyed.position.z + 0.5,
+      pan: keyed.pan + 0.3,
+      tilt: keyed.tilt,
+      roll: keyed.roll,
+    });
+    expect(store.getState().notice?.text).toBe('Moved the camera');
+    const moved = filmed(2);
+    expect(moved.position.x).toBeCloseTo(keyed.position.x + 1, 3);
+    expect(moved.position.y).toBeCloseTo(keyed.position.y, 3);
+    expect(moved.position.z).toBeCloseTo(keyed.position.z + 0.5, 3);
+    expect(Math.cos(moved.pan - keyed.pan - 0.3)).toBeCloseTo(1, 5);
+    expect(moved.tilt).toBeCloseTo(keyed.tilt, 3);
+    expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
   });
 
   it('duplicates every selected subject, each under an id of its own, and selects the copies', () => {

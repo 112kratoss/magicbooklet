@@ -113,6 +113,10 @@ describe("Layout Studio's commands", () => {
     expect(sceneOf(store.getState())!.entities).toHaveLength(before);
     // And the original is the selection again.
     expect(store.getState().selection).toEqual({ kind: 'entity', entityId: 'kenji' });
+    // As if it had not been made: a redo would stand the copy inside its original again.
+    expect(store.getState().canRedo).toBe(false);
+    controller.redo();
+    expect(sceneOf(store.getState())!.entities).toHaveLength(before);
   });
 
   it('steps the copy aside where nothing could take hold of it', () => {
