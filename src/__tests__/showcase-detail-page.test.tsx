@@ -1923,6 +1923,101 @@ describe('Showcase detail page', () => {
         expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ remixIncluded: false }));
       });
 
+      /** A free recipe of one remix link, as a visitor's read tells it. */
+      const remixLinkOnlyRecipe = {
+        ...freeRecipe,
+        resourceKinds: ['remix'],
+        lockedPreview: {
+          resourceKinds: ['remix'],
+          attachmentPreviews: [],
+          itemCounts: { remix_link: 1 },
+          itemPreviews: [{ type: 'remix_link', title: 'Remix link', role: 'other', remixUse: 'none' }],
+          hasPrompt: false,
+          hasNotes: false,
+          hasWorkflow: false,
+          hasRemix: true,
+          updatedAt: null,
+        },
+      };
+
+      // Review of #1180: "no creation on the row" was taken for "made elsewhere". A creation post
+      // keeps no creation once its creation is deleted (`posts.generation_id` is set null), and one
+      // whose creator switched remixes off reads `none` too. Neither is a post made elsewhere: the
+      // server's reading (`unsupported`) is, and a remix link in their recipes stays an item of it.
+      it.each([
+        ['a creation post whose creation was deleted', { sourceKind: 'magicbooklet', remixCapability: 'none' }],
+        ['a post made elsewhere whose creator allows no remixes', { sourceKind: 'external', remixCapability: 'none' }],
+      ])('draws no Remix from the remix link of %s, for a visitor, the creator or a reader who has the recipe', async (_kind, read) => {
+        const detail = await getPublicPostDetailMock(POST_ID);
+        getPublicPostDetailMock.mockResolvedValue({
+          ...detail,
+          generationId: null,
+          canRemix: false,
+          remixTarget: null,
+          ...read,
+          resourceBundle: remixLinkOnlyRecipe,
+        });
+        const row = () => screen.getByTestId('showcase-detail-engagement-row');
+        const expectNoRemix = () => {
+          expect(row()).toHaveTextContent(`${POST_ID}:false`);
+          expect(row()).toHaveAttribute('data-recipe-remix', '');
+          expect(row()).toHaveAttribute('data-platform-remix', '');
+        };
+
+        clientAuth.current = { session: null, user: null };
+        stubPageFetch();
+        const visitor = render(await openPost());
+        expectNoRemix();
+        visitor.unmount();
+
+        clientAuth.current = { session: null, user: null, isLoading: true };
+        expect(renderToString(await openPost())).toContain('data-creator-remix="user-1:none"');
+
+        holdSessionCookieOf('user-2');
+        signInAs('user-2');
+        stubPageFetch({}, {
+          viewerBundle: {
+            ...remixLinkOnlyRecipe,
+            viewerCanAccess: true,
+            resources: { items: [{ type: 'remix_link', title: 'Remix link', externalUrl: 'https://higgsfield.ai/share/abc' }] },
+          },
+        });
+        render(await openPost());
+        await waitFor(() => expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ viewerCanAccess: true })));
+        expectNoRemix();
+      });
+
+      // Review of #1180: the creator's Remix was held, inert and at full colour, for their own read
+      // of the recipe, and nothing let it go when that read failed. The recipe's panel says it could
+      // not be opened and offers Try again; the row draws no Remix, as before there was one.
+      it("lets the creator's held Remix go when their own read of the recipe fails", async () => {
+        const detail = await getPublicPostDetailMock(POST_ID);
+        getPublicPostDetailMock.mockResolvedValue({
+          ...detail,
+          generationId: null,
+          canRemix: false,
+          remixCapability: 'unsupported',
+          remixTarget: null,
+          sourceKind: 'external',
+          resourceBundle: remixLinkOnlyRecipe,
+        });
+        const row = () => screen.getByTestId('showcase-detail-engagement-row');
+        vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
+          String(input) === RECIPE_READ
+            ? { ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) } as Response
+            : { ok: true, status: 200, json: async () => ({ success: true, blockedCreatorIds: [], hiddenCreatorIds: [], hiddenPostIds: [] }) } as Response
+        )));
+
+        holdSessionCookieOf('user-1');
+        signInAs('user-1');
+        render(await openPost());
+        // Held while the read is out, then let go.
+        await waitFor(() => expect(requestsTo(RECIPE_READ)).toHaveLength(1));
+        await waitFor(() => expect(row()).toHaveTextContent(`${POST_ID}:false`));
+        expect(row()).toHaveAttribute('data-remix-held', 'false');
+        expect(row()).toHaveAttribute('data-recipe-remix', '');
+      });
+
       // The page is drawn ahead of time for every viewer, and no cookie can be read on the server.
       it.each([
         ['free', {}, 'Free recipe · View'],

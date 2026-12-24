@@ -79,23 +79,23 @@ const heldBundle = {
 
 describe('getPlatformRemixOffer', () => {
   it('opens the recipe\'s remix link for a viewer who has the recipe, and for its creator', () => {
-    expect(getPlatformRemixOffer({ hasOwnRemix: false, bundle: heldBundle })).toEqual({
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: heldBundle })).toEqual({
       remix: { kind: 'open', url: LINK, host: 'higgsfield.ai' },
       recipeRemix: null,
     });
     expect(getPlatformRemixOffer({
-      hasOwnRemix: false,
+      madeElsewhere: true,
       bundle: { ...heldBundle, viewerCanAccess: false, viewerIsOwner: true },
     }).remix?.kind).toBe('open');
   });
 
   it('offers it with the recipe to a viewer without it, at the recipe\'s price', () => {
-    expect(getPlatformRemixOffer({ hasOwnRemix: false, bundle: lockedBundle })).toEqual({
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: lockedBundle })).toEqual({
       remix: { kind: 'free-recipe' },
       recipeRemix: { access: 'free', priceLabel: 'Free' },
     });
     expect(getPlatformRemixOffer({
-      hasOwnRemix: false,
+      madeElsewhere: true,
       bundle: { ...lockedBundle, accessMode: 'paid', priceUsdCents: 900 },
     })).toEqual({
       remix: { kind: 'paid-recipe' },
@@ -103,17 +103,48 @@ describe('getPlatformRemixOffer', () => {
     });
   });
 
+  // Review of #1180: offered with the recipe wherever the recipe counts a remix link, and drawn
+  // afterwards only for a link the button names, the Remix went once a viewer had paid for it.
+  it('leads to the recipe where the viewer has it and its link is one the button will not name', () => {
+    expect(getPlatformRemixOffer({
+      madeElsewhere: true,
+      bundle: {
+        ...heldBundle,
+        accessMode: 'paid',
+        priceUsdCents: 900,
+        resources: { ...heldBundle.resources, items: [{ ...remixLinkItem, externalUrl: 'https://192.168.1.10/x' }] },
+      },
+    })).toEqual({ remix: { kind: 'in-recipe' }, recipeRemix: null });
+  });
+
+  // Review of #1180: the first link that read was opened whatever picture was in view.
+  it('opens the remix link of the picture in view, never another picture\'s', () => {
+    const bundle = {
+      ...heldBundle,
+      resources: {
+        ...heldBundle.resources,
+        items: [
+          { ...remixLinkItem, externalUrl: 'https://one.example.com/a', scope: { kind: 'media' as const, mediaKeys: ['media-1'] } },
+          { ...remixLinkItem, externalUrl: 'https://two.example.com/b', scope: { kind: 'media' as const, mediaKeys: ['media-2'] } },
+        ],
+      },
+    };
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-2' }).remix).toMatchObject({ kind: 'open', host: 'two.example.com' });
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-1' }).remix).toMatchObject({ kind: 'open', host: 'one.example.com' });
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle, mediaKey: 'media-3' }).remix).toEqual({ kind: 'in-recipe' });
+  });
+
   it('is none on a post with a Remix of its own, with no recipe, or whose recipe holds no remix link', () => {
     const none = { remix: null, recipeRemix: null };
-    expect(getPlatformRemixOffer({ hasOwnRemix: true, bundle: heldBundle })).toEqual(none);
-    expect(getPlatformRemixOffer({ hasOwnRemix: true, bundle: lockedBundle })).toEqual(none);
-    expect(getPlatformRemixOffer({ hasOwnRemix: false, bundle: null })).toEqual(none);
+    expect(getPlatformRemixOffer({ madeElsewhere: false, bundle: heldBundle })).toEqual(none);
+    expect(getPlatformRemixOffer({ madeElsewhere: false, bundle: lockedBundle })).toEqual(none);
+    expect(getPlatformRemixOffer({ madeElsewhere: true, bundle: null })).toEqual(none);
     expect(getPlatformRemixOffer({
-      hasOwnRemix: false,
+      madeElsewhere: true,
       bundle: { ...lockedBundle, lockedPreview: { ...lockedPreview, itemCounts: { prompt: 1 } } },
     })).toEqual(none);
     expect(getPlatformRemixOffer({
-      hasOwnRemix: false,
+      madeElsewhere: true,
       bundle: { ...heldBundle, resources: { ...heldBundle.resources, items: [] } },
     })).toEqual(none);
   });
@@ -211,6 +242,28 @@ describe('the post page\'s Remix on the platform that made the post', () => {
     const remix = screen.getByRole('link', { name: 'Remix on higgsfield.ai, outside Magic Booklet' });
     expect(remix).toHaveFocus();
     expect(screen.getByRole('status')).toHaveTextContent('The recipe is yours. Remix on higgsfield.ai opens its link.');
+  });
+
+  it('leads to the recipe where its link is one the button does not open, and says so after a recipe is taken', async () => {
+    const onRecipeTaken = vi.fn();
+    const props = rowProps({
+      recipeRemix: { access: 'free', priceLabel: 'Free' },
+      platformRemix: { kind: 'free-recipe' },
+      onRecipeTaken,
+    });
+    const { rerender } = render(<ShowcaseDetailEngagementRow {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /get the free recipe of made on higgsfield/i }));
+    await waitFor(() => expect(onRecipeTaken).toHaveBeenCalled());
+
+    rerender(<ShowcaseDetailEngagementRow {...props} recipeRemix={null} platformRemix={{ kind: 'in-recipe' }} />);
+
+    const remix = screen.getByRole('link', { name: 'Remix link in the recipe' });
+    expect(remix).toHaveAttribute('href', '#recipe');
+    // A link inside the page: no new tab, and no site is named.
+    expect(remix).not.toHaveAttribute('target');
+    expect(remix).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent(/^The recipe is yours\.$/);
+    expect(screen.queryByRole('button', { name: /remix/i })).not.toBeInTheDocument();
   });
 
   it('sends a signed-out viewer to sign in before taking the recipe', () => {

@@ -265,6 +265,49 @@ test('a reader takes the free recipe from the Remix, which then names the site a
   expect(page.url()).toContain(PATH);
 });
 
+// Review of #1180: the Remix was offered with the recipe wherever the recipe counts a remix link, and
+// drawn afterwards only for a link the button names. Where the link is an address it will not name
+// (here a bare number), the Remix a viewer was offered went once the recipe was theirs.
+test('a reader whose recipe holds a link the button will not name gets a Remix that leads to the recipe', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const resources = storedResources();
+  resources.items[0].externalUrl = 'https://192.168.1.10/project';
+  const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources };
+  await signIn(context, baseURL!, READER);
+  await answerApi(page, { recipe: () => recipe });
+
+  await page.goto(PATH);
+  await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
+  const remix = postColumn(page).getByRole('link', { name: 'Remix link in the recipe' });
+  await expect(remix).toBeVisible(COLD_PAGE);
+  await expect(remix).toHaveAttribute('href', '#recipe');
+  // No site is named for it, anywhere in the row.
+  await expect(postColumn(page).getByRole('link', { name: /^Remix on / })).toHaveCount(0);
+
+  await remix.click();
+  await expect(page).toHaveURL(/#recipe$/);
+  await expect(page.locator('#recipe')).toBeInViewport();
+  // The link itself is there, as the recipe's own item.
+  await expect(page.locator('#recipe').getByRole('link', { name: 'Open remix' })).toHaveAttribute('href', 'https://192.168.1.10/project');
+});
+
+// Review of #1180: the creator's Remix is held, inert, for their own read of the recipe, and nothing
+// let it go when that read failed: a Remix at full colour that took no press stood in the row for good.
+test("the creator's held Remix goes when their own read of the recipe fails", async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(context, baseURL!, CREATOR);
+  // Every API call is unanswered offline, their read of the recipe among them.
+  const calls = await answerApi(page);
+
+  await page.goto(PATH);
+  await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
+  // The recipe's panel says the read failed, which only the page's script does, after the read.
+  await expect(page.locator('#recipe').getByRole('button', { name: 'Try again' })).toBeVisible(COLD_PAGE);
+  expect(calls.filter((call) => call === `GET /api/posts/${POST.id}/resource-bundle`).length).toBeGreaterThan(0);
+  await expect(postColumn(page).getByRole('button', { name: /^Remix/ })).toHaveCount(0);
+  await expect(postColumn(page).getByRole('link', { name: /^Remix/ })).toHaveCount(0);
+});
+
 test("the post's creator gets the same Remix once their own read of the recipe brings its link", async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerIsOwner: true, resources: storedResources() };

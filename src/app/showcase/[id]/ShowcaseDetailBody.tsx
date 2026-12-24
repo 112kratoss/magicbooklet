@@ -475,17 +475,23 @@ export default function ShowcaseDetailBody({
   // and where its recipe holds a remix link, that link is its Remix, on the platform that made it.
   // The link is the recipe's, so it is offered as a creation's Remix is where the recipe holds it
   // back: open for whoever has the recipe, locked with the recipe's price for everyone else.
+  // Only the post the server reads as media made elsewhere whose creator allows remixes
+  // (`unsupported`): a creation post whose creation was deleted has no creation on its row either,
+  // and reads `none`, as one whose creator switched remixes off does (review of #1180).
   const platformOffer = getPlatformRemixOffer({
-    hasOwnRemix: hasCreation
-      || Boolean(project)
-      || pageRemix.remixCapability === 'public'
-      || pageRemix.remixCapability === 'unlock_required',
+    madeElsewhere: !hasCreation && !project && pageRemix.remixCapability === 'unsupported',
     bundle,
+    // The picture in view: a remix link can be for chosen pictures, as the recipe's panel shows it.
+    mediaKey: creationItems[mediaIndex]?.mediaKey ?? null,
   });
   const platformRemix = platformOffer.remix;
   // The creator's own, while the page still holds the recipe everyone else reads: theirs, never
-  // offered to them, and its link comes only with their own read of it. Held, inert, until then.
-  const platformRemixHeldForCreator = viewerIsCreator && platformRemix !== null && platformRemix.kind !== 'open';
+  // offered to them, and its link comes only with their own read of it. Held, inert, until then,
+  // and let go when that read fails: the recipe's panel then says so and offers Try again, and a
+  // Remix that took no press, at full colour, stood beside it for good (review of #1180).
+  const platformRemixHeldForCreator = viewerIsCreator
+    && creatorHold === 'opening'
+    && (platformRemix?.kind === 'free-recipe' || platformRemix?.kind === 'paid-recipe');
   // Remix as it comes with a recipe this viewer has not got: a creation's, or a post made elsewhere's.
   const recipeRemixOffer = remixOffer.recipeRemix ?? (viewerIsCreator ? null : platformOffer.recipeRemix);
   // A Remix the recipe locks, while a signed-in reader's own read of the recipe is out: the open one,

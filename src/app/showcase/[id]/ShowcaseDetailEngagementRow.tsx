@@ -244,11 +244,16 @@ export default function ShowcaseDetailEngagementRow({
   // The link the post's Remix opens, for a viewer who has its recipe. Under an NSFW cover the recipe
   // comes with the reveal, as a locked Remix does.
   const platformLink = platformRemix?.kind === 'open' && nsfwRevealed !== false ? platformRemix : null;
-  const platformLinkUrl = platformLink?.url ?? null;
+  // The recipe is theirs and its remix link is not one this button opens (an address it will not
+  // name, or a link for another picture): the Remix leads to the recipe, where the link is an item.
+  // Offered with the recipe and then drawn only for a link it names, the Remix went once a viewer
+  // had paid for it (review of #1180).
+  const platformLinkInRecipe = platformRemix?.kind === 'in-recipe' && nsfwRevealed !== false;
+  const platformLinkAddress = platformLink?.url ?? (platformLinkInRecipe ? '#recipe' : null);
   // The button the press was on is gone: the link in its place takes the focus it had.
   useEffect(() => {
-    if (recipeTaken && platformLinkUrl) platformLinkRef.current?.focus();
-  }, [recipeTaken, platformLinkUrl]);
+    if (recipeTaken && platformLinkAddress) platformLinkRef.current?.focus();
+  }, [recipeTaken, platformLinkAddress]);
 
   // The label, in a box as wide as the longest it can become: that one is drawn unseen to hold
   // the width, and the label over it, so the button holds one width while the name changes.
@@ -329,6 +334,19 @@ export default function ShowcaseDetailEngagementRow({
             <Repeat2 className="h-4 w-4" aria-hidden="true" />
             {PLATFORM_REMIX_WORDS.on(platformLink.host)}
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
+        ) : platformLinkInRecipe && !remixHeld && !creatorsOpenRemixMark ? (
+          // The same Remix, where its link is in the recipe and not one this button opens: it leads
+          // there, and rings the recipe so the press shows, as a paid recipe's locked Remix does.
+          <a
+            ref={platformLinkRef}
+            href="#recipe"
+            onClick={() => showRecipeJump()}
+            data-platform-remix="in-recipe"
+            className="ui-focus-ring mr-1 inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
+          >
+            <Repeat2 className="h-4 w-4" aria-hidden="true" />
+            {PLATFORM_REMIX_WORDS.inRecipe}
           </a>
         ) : canRemix || creatorsOpenRemixMark ? (
           // Everyone's open Remix, or in the server's HTML the creator's alone. Dimmed only while a

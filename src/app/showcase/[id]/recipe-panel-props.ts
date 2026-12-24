@@ -81,17 +81,25 @@ export interface PlatformRemixOffer {
  * without the recipe is sent no link, only the count of them (`lockedPreview.itemCounts`).
  */
 export function getPlatformRemixOffer(post: {
-  /** The post has a Remix of its own: a creation of ours, or a written post's template. */
-  hasOwnRemix: boolean;
+  /**
+   * The post is media made elsewhere whose creator allows remixes: the one the server reads as
+   * `remixCapability: 'unsupported'`. "No creation on the row" is not it: a creation post has none
+   * once its creation is deleted, and reads `none`, as a post whose creator switched remixes off
+   * does (review of #1180).
+   */
+  madeElsewhere: boolean;
   bundle: Pick<
     PostResourceBundleDetail,
     'accessMode' | 'priceUsdCents' | 'viewerCanAccess' | 'viewerIsOwner' | 'lockedPreview'
   > & { resources: Pick<NonNullable<PostResourceBundleDetail['resources']>, 'items'> | null } | null;
+  /** The picture in view: a remix link for another picture is never the one opened. */
+  mediaKey?: string | null;
 }): PlatformRemixOffer {
   const { bundle } = post;
   const viewerHasIt = Boolean(bundle && (bundle.viewerCanAccess || bundle.viewerIsOwner));
   const remix = platformRemixOf({
-    hasOwnRemix: post.hasOwnRemix,
+    madeElsewhere: post.madeElsewhere,
+    mediaKey: post.mediaKey,
     recipe: bundle
       ? {
           accessMode: bundle.accessMode === 'free' ? 'free' : 'paid',
