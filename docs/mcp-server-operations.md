@@ -943,7 +943,8 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
   version the layout is at. Then who draws it is chosen, once, and the answer says which:
   - Five of the clip's frames are drawn, and the whole is worked out from the middle one's time. Over
-    200 seconds, it is a studio's.
+    200 seconds, it is a studio's. So is one with a frame of more work than `LAYOUT_CLIP_FRAME_WORK`,
+    about half a second's: a clip is never drawn coarser, and a frame holds the server without a break.
   - The site's day is counted: 60 clips a UTC day for everybody together
     (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
     cannot be made, it is a studio's. The worst day is 60 drawings stopped at 240 seconds, four hours
@@ -959,7 +960,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   finishes the request with the export's id. It stops at 240 seconds and keeps nothing of a clip that is
   not whole: its claim then lapses after two minutes, and an open studio can take the request while it
   is open. One log line says what came of it, `layout_clip_drawing`, with `outcome` (`drawn`, `taken`,
-  `out_of_time`, `lost`, `failed` and the like), `frames`, `bytes` and `elapsedMs`; the wake's own is
+  `out_of_time`, `too_heavy`, `lost`, `failed` and the like), `frames`, `bytes` and `elapsedMs`; the wake's own is
   `layout_clip_drawing_wake`. `layout-studio-clip.spec.ts` holds its frames to the studio's.
 - **Or by the creator's own open studio**, for a clip this server does not draw
   (`layout-studio-agent-export.ts`). The studio hears of it in the question where the layout is,

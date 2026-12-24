@@ -299,7 +299,7 @@ describe("the layout studio's lazy boundary", () => {
       sourcesUnder(SRC)
         .filter((file) => read(file).dynamic.some((specifier) => {
           const target = resolveLocal(specifier, file);
-          return target !== null && /^lib\/layout-picture/u.test(relative(target));
+          return target !== null && /^lib\/layout-(picture|clip)/u.test(relative(target));
         }))
         .map(relative);
     expect(doors()).toEqual(['lib/mcp-server-service.ts']);

@@ -7,16 +7,20 @@ import path from 'node:path';
 
 import sharp from 'sharp';
 
-import { LayoutClipPainter, layoutClipEncoderArgs, scriptOfShot } from '@/lib/layout-clip-render';
+import { LayoutClipPainter, layoutClipEncoderArgs, scriptOfShot, type LayoutClipFrame } from '@/lib/layout-clip-render';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import type { LayoutExportPlan } from '@/lib/layout-export-plan';
+import { PictureOverBudget } from '@/lib/layout-picture-raster';
 import { mediaEncoderCommand } from '@/lib/media-encoder-limit';
 import { createMediaScratchWorkspace } from '@/lib/staging-workspace';
 import { getFfmpegPath } from '@/lib/video-poster';
 
-/** The clip was not finished by its deadline, or whoever asked for it no longer holds the request. Nothing of it is kept. */
+/**
+ * The clip was not finished by its deadline, whoever asked for it no longer holds the request, or a
+ * frame of it is more than this server draws. Nothing of it is kept.
+ */
 export class LayoutClipStopped extends Error {
-  constructor(readonly why: 'out_of_time' | 'lost') {
+  constructor(readonly why: 'out_of_time' | 'lost' | 'too_heavy') {
     super(`The layout clip was stopped: ${why}.`);
     this.name = 'LayoutClipStopped';
   }
@@ -45,6 +49,13 @@ export async function makeLayoutClip({
 }): Promise<MadeLayoutClip> {
   const { plan, sceneId, frames, end } = scriptOfShot(doc, shotId);
   const painter = new LayoutClipPainter(doc, plan);
+  const draw = (frame: LayoutClipFrame): Uint8Array => {
+    try {
+      return painter.draw(frame);
+    } catch (error) {
+      throw error instanceof PictureOverBudget ? new LayoutClipStopped('too_heavy') : error;
+    }
+  };
   // A quarter over what the encoder may write at its ceiling, in whole KiB.
   const maxBytes = Math.ceil((plan.bitrate / 8) * plan.durationS * 1.25 / 1024) * 1024 + 1024 * 1024;
   const workspace = await createMediaScratchWorkspace(maxBytes);
@@ -68,7 +79,7 @@ export async function makeLayoutClip({
         const answer = await mayGoOn();
         if (answer !== 'yes') throw new LayoutClipStopped(answer);
         if (over || broken) break;
-        const rgb = painter.draw(frame);
+        const rgb = draw(frame);
         firstFrame ??= rgb;
         if (!encoder.stdin!.write(rgb)) await Promise.race([once(encoder.stdin!, 'drain').catch(() => {}), closed]);
       }
@@ -87,7 +98,7 @@ export async function makeLayoutClip({
     if (answer !== 'yes') throw new LayoutClipStopped(answer);
     if ((await stat(output)).size >= maxBytes) throw new Error('The layout clip reached its size limit.');
     const still = (rgb: Uint8Array) => sharp(rgb, { raw: { width: plan.width, height: plan.height, channels: 3 } }).png().toBuffer();
-    return { plan, sceneId, clip: await readFile(output), firstFrame: await still(firstFrame!), lastFrame: await still(painter.draw(end)) };
+    return { plan, sceneId, clip: await readFile(output), firstFrame: await still(firstFrame!), lastFrame: await still(draw(end)) };
   } finally {
     await workspace.cleanup();
   }

@@ -19,14 +19,14 @@ import { LAYOUT_SERVER_CLIP_LIMITS, areLayoutServerClipsDisabled } from '@/lib/l
  * goes on, the files go where the creator's own exports go, and the request is finished with the
  * clip's record. It looks for no other request, so a call that names none does nothing.
  *
- * Never a half clip. One stopped at its time is left without a word: its hold lapses in two minutes
- * and a studio can take the request while it is open. One that failed is finished as failed, and
- * the agent is told.
+ * Never a half clip. One stopped at its time, or at a frame too heavy for this server, is left
+ * without a word: its hold lapses in two minutes and a studio can take the request while it is open.
+ * One that failed is finished as failed, and the agent is told.
  */
 export type LayoutClipDrawOutcome =
   | { outcome: 'drawn'; exportId: string; frames: number; bytes: number }
   /** `lost`: the claim passed to somebody else, or the request ended, while it was drawn. */
-  | { outcome: 'off' | 'not_found' | 'not_open' | 'layout_changed' | 'taken' | 'out_of_time' | 'lost' }
+  | { outcome: 'off' | 'not_found' | 'not_open' | 'layout_changed' | 'taken' | LayoutClipStopped['why'] }
   | { outcome: 'failed'; failure: LayoutExportFailure };
 
 type RequestRow = { id: string; project_id: string; user_id: string; doc_version: number; shot_id: string; status: string };

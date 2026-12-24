@@ -9,6 +9,7 @@
  */
 import type { LayoutDoc } from './layout-doc-limits';
 import { LAYOUT_CLIP_KEY_FRAME_SECONDS, layoutFrameTime, planLayoutExport, type LayoutExportPlan } from './layout-export-plan';
+import { PictureOverBudget } from './layout-picture-raster';
 import { PictureStage } from './layout-picture-stage';
 
 /** One frame of a clip: this shot at this second of it. */
@@ -45,19 +46,26 @@ export function scriptOfShot(doc: LayoutDoc, shotId: string): LayoutClipScript {
   };
 }
 
+/**
+ * The most work one frame of a clip may be (`PictureFrame.work`): about half a second here, where a
+ * full set in a clip's size is a fifth of one. A frame is drawn without a break, some of them while a
+ * request is answered, and a clip is never drawn coarser: one that needs more is a studio's to draw.
+ */
+export const LAYOUT_CLIP_FRAME_WORK = 80_000_000;
+
 /** Draws a clip's frames. A shot's stand-ins are built once and kept while its frames come one after another. */
 export class LayoutClipPainter {
   private stage: { shotId: string; stage: PictureStage } | null = null;
 
   constructor(private readonly doc: LayoutDoc, private readonly size: { width: number; height: number }) {}
 
-  /** Three bytes a pixel, the top row first. */
+  /** Three bytes a pixel, the top row first. Throws `PictureOverBudget` for a frame past the limit above. */
   draw({ shotId, time }: LayoutClipFrame): Uint8Array {
     if (this.stage?.shotId !== shotId) {
       const { scene, shot } = findShot(this.doc, shotId);
       this.stage = { shotId, stage: new PictureStage(scene, shot) };
     }
-    return this.stage.stage.frameAt(time, this.size).rgb;
+    return this.stage.stage.frameAt(time, { width: this.size.width, height: this.size.height, budget: LAYOUT_CLIP_FRAME_WORK, mayBeCoarse: false, coverage: false }).rgb;
   }
 }
 
@@ -67,7 +75,8 @@ const ENCODER_SHARE = 1.15;
 /**
  * How long a shot's clip takes to make on this machine, in milliseconds, from a few of its frames
  * drawn now. The middle one of their times, so the first, which builds the models, does not count.
- * Whoever else this process serves gets a turn after each: a frame of a full set can take a third of a second.
+ * Whoever else this process serves gets a turn after each. Without end where one of them is more
+ * than a clip's frame may be.
  */
 export async function estimateLayoutClipMs(doc: LayoutDoc, shotId: string, probes = 5, now: () => number = () => performance.now()): Promise<number> {
   const { plan, frames } = scriptOfShot(doc, shotId);
@@ -75,7 +84,12 @@ export async function estimateLayoutClipMs(doc: LayoutDoc, shotId: string, probe
   const took: number[] = [];
   for (let index = 0; index < probes; index++) {
     const began = now();
-    painter.draw(frames[Math.floor(((index + 0.5) / probes) * frames.length)]!);
+    try {
+      painter.draw(frames[Math.floor(((index + 0.5) / probes) * frames.length)]!);
+    } catch (error) {
+      if (error instanceof PictureOverBudget) return Infinity;
+      throw error;
+    }
     took.push(now() - began);
     await new Promise((resolve) => setImmediate(resolve));
   }

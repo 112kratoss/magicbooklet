@@ -8,11 +8,13 @@ import sharp from 'sharp';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import { LayoutClipStopped, makeLayoutClip } from '@/lib/layout-clip-make';
-import { LayoutClipPainter, estimateLayoutClipMs, layoutClipEncoderArgs, scriptOfShot } from '@/lib/layout-clip-render';
+import { LAYOUT_CLIP_FRAME_WORK, LayoutClipPainter, estimateLayoutClipMs, layoutClipEncoderArgs, scriptOfShot } from '@/lib/layout-clip-render';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { layoutFrameTime, planLayoutExport } from '@/lib/layout-export-plan';
 import { applyLayoutOps } from '@/lib/layout-ops';
+import { PictureOverBudget } from '@/lib/layout-picture-raster';
+import { PictureStage } from '@/lib/layout-picture-stage';
 import { STAGING_ROOT_NAME } from '@/lib/staging-workspace';
 import { getFfmpegPath } from '@/lib/video-poster';
 import { probeVideoFile } from '@/lib/video-rendition';
@@ -82,6 +84,33 @@ describe('the frames of a clip', () => {
     expect(ms).toBeCloseTo(50 * 120 * 1.15, 5);
     expect(turns).toBeGreaterThanOrEqual(3);
   });
+});
+
+describe('a clip too heavy for this server', () => {
+  /** Clouds one in another round the camera, which drives into them: the first frame is an ordinary one. */
+  const clouds = (z: number) => made(1, [
+    ...Array.from({ length: 30 }, (_, index) => ({ op: 'add_entity', sceneId: 'sc1', entityId: `c${index}`, assetId: 'prop.cloud', x: 0, z: 0, scale: 4 })),
+    { op: 'set_camera_marks', shotId: 'sh1', marks: [{ time: 0, x: 0, y: 1.5, z, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 }, { time: 1, x: 0, y: 17, z: 0, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 }] },
+  ]);
+
+  it('is a studio’s to draw: no frame is drawn past its limit, or coarser than the studio’s', async () => {
+    const doc = clouds(0);
+    expect(() => new LayoutClipPainter(doc, { width: 1280, height: 720 }).draw({ shotId: 'sh1', time: 1 })).toThrow(PictureOverBudget);
+    expect(await estimateLayoutClipMs(doc, 'sh1')).toBe(Infinity);
+    // An ordinary full set is far under the limit, and as fine as the studio draws it.
+    const full = made(1, [{ op: 'set_environment', sceneId: 'sc1', kit: 'env.forest' }, ...Array.from({ length: 38 }, (_, index) => ({ op: 'add_entity', sceneId: 'sc1', entityId: `p${index}`, assetId: 'person.man', x: (index % 10) - 5, z: -Math.floor(index / 10) * 2 }))]);
+    const frame = new PictureStage(full.scenes[0]!, full.scenes[0]!.shots[0]!).frameAt(0, { width: 1280, height: 720, coverage: false });
+    expect(frame.coarse).toBe(false);
+    expect(frame.work).toBeLessThan(LAYOUT_CLIP_FRAME_WORK / 2);
+  });
+
+  it('is stopped where such a frame comes only later, and nothing of it is kept', async () => {
+    const mayGoOn = vi.fn(goOn);
+    const stopped = await makeLayoutClip({ doc: clouds(60), shotId: 'sh1', mayGoOn }).catch((error: unknown) => error);
+    expect(mayGoOn.mock.calls.length).toBeGreaterThan(1);
+    expect(stopped).toBeInstanceOf(LayoutClipStopped);
+    expect(stopped).toMatchObject({ why: 'too_heavy' });
+  }, 60_000);
 });
 
 describe('making a clip', () => {
