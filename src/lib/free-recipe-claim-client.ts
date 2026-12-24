@@ -8,11 +8,17 @@ import { forgetViewerUnlockedRecipes } from '@/lib/viewer-unlocked-recipes';
  * from the post page's Remix counts as one got there. Throws the server's
  * reason, so the surface that asked can say it.
  */
-export async function claimFreeRecipe(postId: string, accessToken: string) {
+export async function claimFreeRecipe(
+  postId: string,
+  accessToken: string,
+  /** `signal` ends a claim that never answers; it then reads as a failed network. A claim is safe to send again. */
+  options: { signal?: AbortSignal } = {},
+) {
   trackProductEvent('recipe_unlock_started', { method: 'free', post_id: postId });
   const response = await fetch(`/api/posts/${postId}/resource-bundle/unlock-free`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}` },
+    ...(options.signal ? { signal: options.signal } : {}),
   }).catch(() => null);
   if (!response?.ok) {
     const data = await response?.json().catch(() => null) as { error?: unknown } | null | undefined;

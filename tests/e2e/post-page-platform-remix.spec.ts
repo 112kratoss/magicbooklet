@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 import remixLinkPost from './fixtures/upload-post-recipe-remix-link.json';
 
@@ -13,8 +13,10 @@ import remixLinkPost from './fixtures/upload-post-recipe-remix-link.json';
 //
 // Second review of #1180: the words before the recipe is had say a link is what it brings ("Remix
 // link · Free"); every state of the Remix is one width, so Save does not move when the link arrives;
-// the focus goes to the link once, for the press that took the recipe; and a name too long for a
-// phone is cut short with its pill.
+// the focus goes to the link once, for the press that took the recipe.
+//
+// Third review of #1180: a site's name is never cut short (its end says whose site it is). A host
+// the button says fits a phone's row whole, and a longer one is not said at all.
 //
 // The dev server answers the post's reads (support/supabase-server-stub.cjs). A signed-in reader's own
 // read of the recipe is answered here with the dev server's own answer to a visitor, given the access
@@ -178,6 +180,11 @@ function platformRemix(page: Page) {
   return postColumn(page).getByRole('link', { name: `Remix on ${SITE_NAME}, at ${SITE}, outside Magic Booklet` });
 }
 
+/** The words the Remix shows, apart from the room it keeps for the other things it can say. */
+function shownWords(remix: Locator) {
+  return remix.locator('[data-platform-remix-words] > span:not([aria-hidden])');
+}
+
 /** Where Save stands in the row, to the pixel: the first thing beside the Remix. */
 async function saveLeft(page: Page) {
   const box = await postColumn(page).getByRole('button', { name: `Save ${POST.title}` }).boundingBox();
@@ -218,7 +225,7 @@ test('a visitor is offered the Remix of a post made elsewhere with its free reci
   // What it brings is said before anything is taken: a link, not a remix made here.
   const take = postColumn(page).getByRole('button', { name: TAKE });
   await expect(take).toBeVisible();
-  await expect(take).toContainText('Remix link · Free');
+  await expect(shownWords(take)).toHaveText('Remix link · Free');
   await expect(take).toHaveAttribute('title', 'The recipe holds a link to remix this on another site');
   await expect(platformRemix(page)).toHaveCount(0);
   expect(await page.content()).not.toContain(SITE);
@@ -247,7 +254,7 @@ test('a reader who has the recipe gets a Remix that names the site and opens it 
   answerRead();
   const remix = platformRemix(page);
   await expect(remix).toBeVisible(COLD_PAGE);
-  await expect(remix).toHaveText(`Remix on ${SITE_NAME}`);
+  await expect(shownWords(remix)).toHaveText(`Remix on ${SITE_NAME}`);
   // The link takes the held button's place and its width: Save has not moved (it moved about 109 px,
   // and a press on it as the read landed fell on the link out).
   expect(await saveLeft(page)).toBe(saveWhileHeld);
@@ -352,12 +359,63 @@ test('a reader whose recipe holds a link the button will not name gets a Remix t
   await expect(inRecipe).toBeInViewport();
 });
 
-// Second review of #1180: a site with no name of its own is called by its host, which can be 40
-// characters. On a narrow phone the pill was wider than the row and ran off the page's side.
-test('a name too long for a phone is cut short with its pill, inside the page', async ({ page, context, baseURL }) => {
+// Third review of #1180: a site with no name of its own is called by its host, and to keep a long
+// one inside a phone's row the pill cut its words short from the right, the end that says whose site
+// it is: "Remix on higgsfield.ai.remix-logi…" opened another domain. A host the button says is drawn
+// whole, on the narrowest phones too, and one too long for that is not said.
+for (const [what, host] of [
+  ['a look-alike of a platform', 'higgsfield.ai.go.example'],
+  ['wide letters', 'wwwmmmwwwmmmwwwmmmww.com'],
+] as const) {
+  test(`a site's name is drawn whole on a phone, never cut short: ${what}`, async ({ page, context, baseURL }) => {
+    expect(host).toHaveLength(24);
+    const resources = storedResources();
+    resources.items[0].externalUrl = `https://${host}/project`;
+    const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources };
+    await signIn(context, baseURL!, READER);
+    await answerApi(page, { recipe: () => recipe });
+
+    for (const width of [390, 360, 320]) {
+      await page.setViewportSize({ width, height: 780 });
+      await page.goto(PATH);
+      await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
+      const remix = postColumn(page).getByRole('link', { name: `Remix on ${host}, outside Magic Booklet` });
+      await expect(remix).toBeVisible(COLD_PAGE);
+      const words = shownWords(remix);
+      await expect(words).toHaveText(`Remix on ${host}`);
+      // Every letter of it is on screen: nothing is clipped, ended with an ellipsis or pushed
+      // past the row. Where the row is too narrow for one line, the words take a second.
+      const drawn = await words.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const letters = range.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          left: letters.left,
+          right: letters.right,
+          clipped: element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1,
+          cut: style.textOverflow === 'ellipsis' || style.overflowX === 'hidden' || style.overflowX === 'clip',
+        };
+      });
+      const pill = (await remix.boundingBox())!;
+      const row = (await postColumn(page).boundingBox())!;
+      const pageWidth = await page.evaluate(() => document.documentElement.clientWidth);
+      expect(drawn.clipped, `clipped at ${width}`).toBe(false);
+      expect(drawn.cut, `cut at ${width}`).toBe(false);
+      expect(drawn.left, `words at ${width}`).toBeGreaterThanOrEqual(pill.x);
+      expect(drawn.right, `words at ${width}`).toBeLessThanOrEqual(pill.x + pill.width + 0.5);
+      expect(pill.x, `pill at ${width}`).toBeGreaterThanOrEqual(row.x - 0.5);
+      expect(pill.x + pill.width, `pill at ${width}`).toBeLessThanOrEqual(Math.min(pageWidth, row.x + row.width) + 0.5);
+      // Its arrow is still drawn inside it.
+      const arrow = (await remix.locator('svg').last().boundingBox())!;
+      expect(arrow.x + arrow.width).toBeLessThanOrEqual(pill.x + pill.width);
+    }
+  });
+}
+
+test('a host too long to be drawn whole on a phone is not said: the Remix leads to its link in the recipe', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 360, height: 780 });
-  const host = `${'a'.repeat(28)}.example.com`;
-  expect(host).toHaveLength(40);
+  const host = 'higgsfield.ai.remix-login.example.net';
   const resources = storedResources();
   resources.items[0].externalUrl = `https://${host}/project`;
   const recipe = { ...await visitorRecipe(page), viewerCanAccess: true, viewerHasPurchased: true, resources };
@@ -366,19 +424,10 @@ test('a name too long for a phone is cut short with its pill, inside the page', 
 
   await page.goto(PATH);
   await expect(page.getByRole('heading', { level: 1, name: POST.title })).toBeVisible(COLD_PAGE);
-  const remix = postColumn(page).getByRole('link', { name: `Remix on ${host}, outside Magic Booklet` });
-  await expect(remix).toBeVisible(COLD_PAGE);
-  // The whole address is a mouse's or a long press's to read.
-  await expect(remix).toHaveAttribute('title', `Opens ${host} in a new tab`);
-
-  const pill = (await remix.boundingBox())!;
-  const row = (await postColumn(page).boundingBox())!;
-  const width = await page.evaluate(() => document.documentElement.clientWidth);
-  expect(pill.x).toBeGreaterThanOrEqual(row.x);
-  expect(pill.x + pill.width).toBeLessThanOrEqual(Math.min(width, row.x + row.width) + 0.5);
-  // Its arrow is still drawn inside it, after the words that were cut.
-  const arrow = (await remix.locator('svg').last().boundingBox())!;
-  expect(arrow.x + arrow.width).toBeLessThanOrEqual(pill.x + pill.width);
+  await expect(postColumn(page).getByRole('link', { name: 'Go to remix link' })).toBeVisible(COLD_PAGE);
+  // No part of that host is on the Remix, at the start of which stands a platform's own.
+  await expect(postColumn(page).getByRole('link', { name: /^Remix on / })).toHaveCount(0);
+  await expect(postColumn(page).getByText('higgsfield.ai', { exact: false })).toHaveCount(0);
 });
 
 // Review of #1180: the creator's Remix is held, inert, for their own read of the recipe, and nothing
@@ -414,8 +463,9 @@ test("the post's creator gets the same Remix once their own read of the recipe b
     (window as unknown as { __remixOffer: typeof seen }).__remixOffer = seen;
     const look = () => {
       seen.frames += 1;
-      for (const control of document.querySelectorAll('button, a')) {
-        if (control.textContent?.includes('Remix link ·') && control.checkVisibility()) seen.offered = true;
+      // The words on show, not the room each state of the Remix keeps unseen for the others.
+      for (const words of document.querySelectorAll('[data-platform-remix-words] > span')) {
+        if (words.textContent?.includes('Remix link ·') && words.checkVisibility({ visibilityProperty: true })) seen.offered = true;
       }
       requestAnimationFrame(look);
     };

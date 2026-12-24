@@ -12,6 +12,7 @@ import {
   type PlatformRemix,
   type RemixLinkRecipeItem,
 } from '../../../../ugc-mobile/lib/platform-remix/platform-remix';
+import { knownSourceToolSlug } from '../../../../ugc-mobile/lib/source-tool-brand/source-tool-brand';
 
 import type { BundleRefreshPayload, PostResourceBundlePanelProps } from './PostResourceBundlePanel';
 
@@ -159,27 +160,47 @@ export function getPlatformRemixOffer(post: PlatformRemixPost & {
 }
 
 /**
- * Everything the row's Remix can say on a post made elsewhere, for this viewer: on each of its
- * pictures, and, before a link is read, the name the button is likely to say (the site of the tool
- * the post names, `likelyRemixSiteOf`). The row draws its Remix as wide as the longest, so Save,
- * Comment and Share do not move when a reader's own read of the recipe brings the link, nor when
- * the picture in view changes (review of #1180: they moved about 109 px, and a press on Save as
- * the read landed fell on the link out). Empty where the post has no such Remix.
+ * Everything the row's Remix can say on a post made elsewhere: what everyone is offered (the
+ * recipe's price), what it says while a read is out ("Remix"), what it says for this viewer on each
+ * of the post's pictures, and, before a link is read, the name the button is likely to say (the
+ * site of the tool the post names, `likelyRemixSiteOf`). The row draws its Remix as wide as the
+ * widest, so Save, Comment and Share do not move when a reader's own read of the recipe brings the
+ * link, nor when the picture in view changes (review of #1180: they moved about 109 px, and a
+ * press on Save as the read landed fell on the link out).
+ *
+ * The offer and the held word are in the list whoever is looking, so the list only grows when a
+ * read lands and the box never shrinks: on a paid recipe it lost about 20 px as "Remix link · 900
+ * credits" left the list (third review of #1180). What cannot be known before the read is a link
+ * to a site other than the tool's own: the box then grows by that name, which the rule keeps short
+ * (a host over 24 characters is not said). Empty where the post has no such Remix.
  */
 export function getPlatformRemixLabels(post: PlatformRemixPost & {
   /** The post's pictures, by key; none where the page shows one picture or knows none. */
   mediaKeys: readonly string[];
-  /** The tool the post says it was made with (`sourceTool`). Room is held for its site's name, never words. */
+  /**
+   * The tool the post says it was made with (`sourceTool`, the name it stores; the page's read
+   * carries no slug). Room is held for its site's name, never words. Read by the catalog's own
+   * names for a tool, so "Runway ML" holds room for "Runway".
+   */
   madeWith?: string | null;
 }): string[] {
+  const { bundle } = post;
   const pictures: Array<string | null> = post.mediaKeys.length > 0 ? [...post.mediaKeys] : [null];
   const said = pictures.flatMap((mediaKey) => {
-    const { label } = getPlatformRemixOffer({ madeElsewhere: post.madeElsewhere, bundle: post.bundle, mediaKey });
+    const { label } = getPlatformRemixOffer({ madeElsewhere: post.madeElsewhere, bundle, mediaKey });
     return label ? [label] : [];
   });
-  if (said.length === 0) return [];
-  const likelySite = likelyRemixSiteOf(post.madeWith);
-  return [...new Set([...said, ...(likelySite ? [PLATFORM_REMIX_WORDS.on({ site: likelySite })] : [])])];
+  if (!bundle || said.length === 0) return [];
+  const offered = PLATFORM_REMIX_WORDS.withRecipe(
+    bundle.accessMode === 'free' ? 'Free' : formatRecipeCreditPrice(bundle.priceUsdCents),
+  );
+  const likelySite = likelyRemixSiteOf(knownSourceToolSlug({ label: post.madeWith }) ?? post.madeWith);
+  return [...new Set([
+    PLATFORM_REMIX_WORDS.held,
+    offered,
+    ...said,
+    ...(likelySite ? [PLATFORM_REMIX_WORDS.on({ site: likelySite })] : []),
+  ])];
 }
 
 /** The recipe as the viewer now has it, after the panel or a project's shot took it or read it again. */

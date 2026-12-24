@@ -24,8 +24,17 @@ import PostRemixes from './PostRemixes';
 import { RECIPE_SECTION_ID, showRecipeJump } from './recipe-jump';
 import { useOpenShowcaseDetailComments, useShowcaseDetailCommentCount } from './ShowcaseDetailCommentCount';
 
-/** How long the read of a recipe just taken is waited for, before the press says it could not be opened. */
-const RECIPE_READ_DEADLINE_MS = 15_000;
+/** How long the claim of a free recipe, and then the read of it, are each waited for before the press says so. */
+const RECIPE_TAKE_DEADLINE_MS = 15_000;
+/** How long the link a taken recipe brings is owed the focus of the press: the page draws it at once, or not on this picture. */
+const TAKE_FOCUS_OWED_MS = 1_000;
+
+/** A request that never answers ends, so the button that waits on it does not spin for good. */
+function takeDeadline(): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(RECIPE_TAKE_DEADLINE_MS)
+    : undefined;
+}
 
 /**
  * The verbs under the post — Remix, Save, Comment, Share — plus passive reach
@@ -150,8 +159,10 @@ export default function ShowcaseDetailEngagementRow({
   // The press took the recipe: said until the link the button has become is used.
   const [takenNotice, setTakenNotice] = useState(false);
   const platformLinkRef = useRef<HTMLAnchorElement | null>(null);
-  // That press's button is gone with the take: the link in its place is owed the focus it had, once.
-  const focusOwedRef = useRef(false);
+  // That press's button is gone with the take: the link in its place is owed the focus it had, once,
+  // and only for a moment (the time it is owed until; 0 for none). Owed for good, a take that drew
+  // no link on the picture in view gave the focus to another picture's link much later.
+  const focusOwedUntilRef = useRef(0);
   const liveCommentCount = useShowcaseDetailCommentCount(commentCount);
   const openComments = useOpenShowcaseDetailComments();
   const nsfwRevealed = useNsfwPostRevealed();
@@ -233,6 +244,10 @@ export default function ShowcaseDetailEngagementRow({
   // Nothing is opened here. The reader has not been shown where the link leads until it is drawn,
   // and a tab opened after two requests is one browsers block.
   const takePlatformRecipe = async () => {
+    // The button stays a button while it works (`aria-disabled`, never `disabled`: a browser that
+    // takes the focus off a disabled control left a keyboard reader on nothing when the take
+    // failed), so a second press while one is out is refused here.
+    if (isRemixing) return;
     if (!user || !session?.access_token) {
       router.push(loginHref());
       return;
@@ -241,11 +256,12 @@ export default function ShowcaseDetailEngagementRow({
     setRemixError(null);
     setIsRemixing(true);
     try {
-      await claimFreeRecipe(postId, session.access_token);
+      await claimFreeRecipe(postId, session.access_token, { signal: takeDeadline() });
     } catch (error) {
       console.error('Failed to take the recipe of a post made elsewhere:', error);
+      // The server's reason, or the claim's own words for a request that never arrived.
       setRemixError({
-        message: error instanceof Error && error.message ? error.message : PLATFORM_REMIX_WORDS.recipeNotTaken,
+        message: error instanceof Error && error.message ? error.message : 'Failed to get the free recipe.',
         ofRecipeTake: true,
       });
       setIsRemixing(false);
@@ -258,10 +274,7 @@ export default function ShowcaseDetailEngagementRow({
     try {
       const response = await fetch(postRecipeReadPath(postId), {
         headers: { Authorization: `Bearer ${session.access_token}` },
-        // A read that never answers ends, so the button does not spin for good.
-        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-          ? AbortSignal.timeout(RECIPE_READ_DEADLINE_MS)
-          : undefined,
+        signal: takeDeadline(),
       });
       const read = await readJsonResponse(response) as { bundle?: PostResourceBundleDetail | null };
       // The server answers 200 with the recipe still locked when it could not look the claim up:
@@ -270,7 +283,7 @@ export default function ShowcaseDetailEngagementRow({
         ? read.bundle
         : null;
       if (!taken) throw new Error('The read of a recipe just taken did not bring it.');
-      focusOwedRef.current = true;
+      focusOwedUntilRef.current = Date.now() + TAKE_FOCUS_OWED_MS;
       onRecipeTaken?.(taken);
       setTakenNotice(true);
     } catch (error) {
@@ -287,27 +300,41 @@ export default function ShowcaseDetailEngagementRow({
   // The recipe is theirs and its remix link is at an address this button will not name: the Remix
   // leads to that link in the recipe. Offered with the recipe and then drawn only for a link it
   // names, the Remix went once a viewer had paid for it (review of #1180).
-  const platformLinkInRecipe = platformRemix?.kind === 'in-recipe';
-  const platformLinkAddress = platformLink?.url ?? (platformLinkInRecipe ? '#recipe' : null);
+  const platformLinkInRecipe = platformRemix?.kind === 'in-recipe' ? platformRemix : null;
+  const platformLinkAddress = platformLink?.url ?? (platformLinkInRecipe ? `#recipe:${platformLinkInRecipe.url}` : null);
   // The button the press was on is gone: the link in its place takes the focus it had. Once, for
   // that press alone, and only while nothing else has the focus: run on every change of the
   // address, it pulled the focus off the carousel's Next each time the picture changed, and out of
   // a comment being typed while the two requests were out (review of #1180).
   useEffect(() => {
     const link = platformLinkRef.current;
-    // Owed until the page has drawn the link the taken recipe brings.
-    if (!focusOwedRef.current || !link) return;
-    focusOwedRef.current = false;
+    // Owed until the page has drawn the link the taken recipe brings, which it does at once.
+    if (!link || Date.now() > focusOwedUntilRef.current) return;
+    focusOwedUntilRef.current = 0;
     const focused = document.activeElement;
     if (!focused || focused === document.body) link.focus({ preventScroll: true });
   }, [platformLinkAddress]);
 
-  // To the remix link itself, in the recipe: the press lands on it, ready to open. Where the
-  // recipe has not drawn it, the plain jump to the recipe stays.
+  // What the press that took the recipe was told goes with its Remix: on a picture no link is for
+  // the line has nothing to speak of, and it does not come back with the next picture.
+  const hasPlatformRemix = platformRemix !== null;
+  useEffect(() => {
+    if (!hasPlatformRemix) setTakenNotice(false);
+  }, [hasPlatformRemix]);
+
+  // To the remix link itself, in the recipe: the press lands on it, ready to open. That link and
+  // no other: found by its address among the recipe's remix links, where the first of them was
+  // taken, which on a post with a link per picture could be another picture's (third review of
+  // #1180). Where the recipe has not drawn it (its own filter is on another picture, or the link
+  // is in the version the reader bought, which the recipe shows on request), the plain jump to the
+  // recipe stays.
   const goToRecipeLink = (event: MouseEvent<HTMLAnchorElement>) => {
     setTakenNotice(false);
     showRecipeJump();
-    const link = document.getElementById(RECIPE_SECTION_ID)?.querySelector<HTMLElement>('[data-recipe-remix-link]');
+    const address = platformLinkInRecipe?.url;
+    const link = Array.from(
+      document.getElementById(RECIPE_SECTION_ID)?.querySelectorAll<HTMLElement>('[data-recipe-remix-link]') ?? [],
+    ).find((candidate) => candidate.getAttribute('href') === address);
     if (!link) return;
     event.preventDefault();
     link.scrollIntoView({ block: 'center' });
@@ -328,19 +355,24 @@ export default function ShowcaseDetailEngagementRow({
     );
   };
 
-  // A post made elsewhere's Remix, in a box as wide as the longest thing it can say there: "Remix
+  // A post made elsewhere's Remix, in a box as wide as the widest thing it can say there: "Remix
   // link · Free", the held "Remix" and "Remix on Higgsfield" are one width, with room for the
-  // arrow, so nothing beside it moves when one becomes the other. A name too long for the row is
-  // cut short with its pill, never pushed past the page's edge.
+  // arrow, so nothing beside it moves when one becomes the other. Everything it can say is drawn
+  // in the one cell, unseen but for what it says now, so the browser finds the widest as drawn
+  // (the longest by letters is not always it). Its words are never cut: a site's name shortened
+  // from the right loses the end that says whose site it is (third review of #1180). In a row too
+  // narrow for them they take a second line, inside the pill's own height.
   const holdsPlatformWidth = (platformRemixLabels?.length ?? 0) > 0;
   const platformWords = (label: string) => {
-    const widest = (platformRemixLabels ?? [])
-      .reduce((longest, choice) => (choice.length > longest.length ? choice : longest), label);
-    if (widest === label) return <span className="min-w-0 truncate">{label}</span>;
+    const words = 'min-w-0 text-center [overflow-wrap:anywhere]';
+    // One cell for them all, set here and not by a utility of its own: both stylesheets would carry it.
+    const oneCell = { gridArea: '1 / 1' };
     return (
-      <span className="relative inline-block min-w-0">
-        <span aria-hidden="true" className="invisible block truncate">{widest}</span>
-        <span className="absolute inset-0 truncate text-center">{label}</span>
+      <span className="grid min-w-0 items-center" data-platform-remix-words>
+        {(platformRemixLabels ?? []).filter((choice) => choice !== label).map((choice) => (
+          <span key={choice} aria-hidden="true" className={`invisible ${words}`} style={oneCell}>{choice}</span>
+        ))}
+        <span className={words} style={oneCell}>{label}</span>
       </span>
     );
   };
@@ -396,7 +428,9 @@ export default function ShowcaseDetailEngagementRow({
           <button
             type="button"
             onClick={() => void (platformRemix ? takePlatformRecipe() : handleRemix({ takeFreeRecipe: true }))}
-            disabled={isRemixing}
+            // Taking a post made elsewhere's recipe keeps the button a button (`takePlatformRecipe`).
+            disabled={platformRemix ? undefined : isRemixing}
+            aria-disabled={platformRemix && isRemixing ? true : undefined}
             data-post-recipe-pitch={pitchMark}
             aria-label={platformRemix
               ? PLATFORM_REMIX_WORDS.withFreeRecipeSpoken(title)
@@ -404,7 +438,7 @@ export default function ShowcaseDetailEngagementRow({
             title={platformRemix ? PLATFORM_REMIX_WORDS.withRecipeHint : undefined}
             // Told while the recipe is being taken: a spinner alone says nothing to a screen reader.
             aria-busy={isRemixing || undefined}
-            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-60"
+            className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20 disabled:opacity-60 aria-disabled:opacity-60"
           >
             {isRemixing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
             {platformRemix
@@ -424,8 +458,9 @@ export default function ShowcaseDetailEngagementRow({
             aria-label={PLATFORM_REMIX_WORDS.spoken(platformLink)}
             // The button says the platform's name; a mouse resting on it is shown the address.
             title={PLATFORM_REMIX_WORDS.opens(platformLink)}
-            // Used: what the press that took the recipe was told has been heard.
+            // Used, by a press or a middle press: what the take was told has been heard.
             onClick={() => setTakenNotice(false)}
+            onAuxClick={() => setTakenNotice(false)}
             data-platform-remix={platformLink.host}
             className="ui-focus-ring mr-1 inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-[var(--ui-primary-strong)]/40 bg-[var(--ui-primary)]/10 px-4 text-xs font-extrabold text-[var(--ui-primary)] transition hover:bg-[var(--ui-primary)]/20"
           >
@@ -464,7 +499,7 @@ export default function ShowcaseDetailEngagementRow({
           >
             {isRemixing ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <Repeat2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
             {/* A post made elsewhere's Remix while it waits for the recipe's read: as wide as the link it becomes. */}
-            {holdsPlatformWidth ? <>{platformWords(remixLabel)}{platformArrowRoom}</> : remixWords()}
+            {holdsPlatformWidth ? <>{platformWords(PLATFORM_REMIX_WORDS.held)}{platformArrowRoom}</> : remixWords()}
           </button>
         ) : null}
         {/* The count opens the remixes posted from this post (owner, 2026-11-05). */}

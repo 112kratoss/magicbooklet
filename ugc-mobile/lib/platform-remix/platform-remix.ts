@@ -86,12 +86,20 @@ const PLATFORM_OF_HOST: ReadonlyMap<string, { slug: string; name: string }> = ne
 
 /**
  * Our own site. A link to it is not a Remix somewhere else: the button would say "outside Magic
- * Booklet" of a page inside it (review of #1180). It stays an item of the recipe.
+ * Booklet" of a page inside it (review of #1180). It is not named: the button leads to it in the
+ * recipe, as to any address it will not name.
  */
 const OWN_HOSTS: ReadonlySet<string> = new Set(own('magicbooklet.com'));
 
-/** The longest site name a button says. A longer one is left to the recipe's own link. */
-const LONGEST_HOST = 40;
+/**
+ * The longest host the button says. A host is said whole or not at all: cut short to fit a phone's
+ * row it lost its end, which is the part that says whose site it is, and "Remix on
+ * higgsfield.ai.remix-logi…" opened another domain (third review of #1180, when 40 characters were
+ * said). 24 fit a 360 px row in one line; the page lets a wider-lettered one wrap, never cuts it.
+ * A longer host is not said: its link stays in the recipe, and the button leads there. A listed
+ * site is said by its name, whatever the length of its host.
+ */
+const LONGEST_SAID_HOST = 24;
 
 /**
  * An address the button will name: http or https, then a host of plain labels that ends in a
@@ -127,8 +135,9 @@ export function readRemixLinkTarget(value: string | null | undefined): RemixLink
   const url = typeof value === 'string' ? value.trim() : '';
   if (!url) return null;
   const host = NAMED_WEB_ADDRESS.exec(url)?.[1]?.toLowerCase();
-  if (!host || host.length > LONGEST_HOST || OWN_HOSTS.has(host)) return null;
+  if (!host || OWN_HOSTS.has(host)) return null;
   const platform = PLATFORM_OF_HOST.get(host) ?? null;
+  if (!platform && host.length > LONGEST_SAID_HOST) return null;
   return { url, host, site: platform?.name ?? host, platform: platform?.slug ?? null };
 }
 
@@ -192,8 +201,12 @@ function isRemixLink(item: RemixLinkRecipeItem): boolean {
 export type PictureRemixLink =
   /** An address the button names and opens. */
   | { kind: 'named'; target: RemixLinkTarget }
-  /** A link at an address the button will not name: it is in the recipe, and the button leads there. */
-  | { kind: 'unnamed' };
+  /**
+   * A link at an address the button will not name: it is in the recipe, and the button leads to
+   * it there. `url` is the address as its creator wrote it, by which a page finds that link among
+   * the recipe's own. The button never opens it.
+   */
+  | { kind: 'unnamed'; url: string };
 
 /**
  * A recipe's remix link for the picture in view: the picture's own, else the whole post's. Never
@@ -222,9 +235,24 @@ export function remixLinkOfPicture(
       const target = readRemixLinkTarget(item.externalUrl);
       if (target) return { kind: 'named', target };
     }
-    return { kind: 'unnamed' };
+    return { kind: 'unnamed', url: (candidates[0].externalUrl ?? '').trim() };
   }
   return null;
+}
+
+/**
+ * The remix link a viewer without the recipe was told of for a picture: read by the item's own
+ * pictures alone, as `lockedPreview.itemPreviews` tells them (the card an item sits in is not told).
+ */
+function remixLinkAsPreviewed(
+  items: readonly RemixLinkRecipeItem[] | null | undefined,
+  mediaKey?: string | null,
+): RemixLinkRecipeItem | null {
+  return (items ?? []).find((item) => {
+    if (!isRemixLink(item)) return false;
+    const pictures = keysOf(item.scope);
+    return !mediaKey || pictures === null || pictures.includes(mediaKey);
+  }) ?? null;
 }
 
 /** Whether a recipe holds a remix link for the picture in view, from what everyone is told of its items. */
@@ -241,9 +269,10 @@ function previewHoldsRemixLink(preview: readonly RemixLinkPreviewItem[], mediaKe
  *
  * - `open`: the viewer has the recipe and its link for the picture in view is here. The press opens it.
  * - `in-recipe`: the viewer has the recipe, and the link for the picture in view is at an address
- *   the button will not name. The press leads to that link in the recipe. Without it the Remix a
- *   viewer was offered with the recipe, and may have paid for, went once the recipe was theirs
- *   (review of #1180).
+ *   the button will not name, or is one the recipe shows under another picture though it was
+ *   offered on this one. The press leads to that link in the recipe (`url` says which). Without
+ *   it the Remix a viewer was offered with the recipe, and may have paid for, went once the recipe
+ *   was theirs (review of #1180).
  * - `read`: the viewer has the recipe, and this read holds its summary alone (a card in a list).
  *   The press reads the recipe, then opens its link.
  * - `free-recipe`: the link comes with a recipe that costs nothing. The press takes the recipe, as
@@ -254,7 +283,7 @@ function previewHoldsRemixLink(preview: readonly RemixLinkPreviewItem[], mediaKe
  */
 export type PlatformRemix =
   | ({ kind: 'open' } & RemixLinkTarget)
-  | { kind: 'in-recipe' }
+  | { kind: 'in-recipe'; url: string }
   | { kind: 'read' }
   | { kind: 'free-recipe' }
   | { kind: 'paid-recipe' };
@@ -316,8 +345,14 @@ export function platformRemixOf(post: {
 
   if (recipe.items === null) return recipe.remixLinkCount > 0 ? { kind: 'read' } : null;
   const link = remixLinkOfPicture(recipe.items, post.mediaKey) ?? remixLinkOfPicture(recipe.takenItems, post.mediaKey);
-  if (!link) return null;
-  return link.kind === 'named' ? { kind: 'open', ...link.target } : { kind: 'in-recipe' };
+  if (link) return link.kind === 'named' ? { kind: 'open', ...link.target } : { kind: 'in-recipe', url: link.url };
+  // Offered on this picture, by what everyone is told, and the recipe shows its link under another
+  // (an item's own pictures are wider than its card's, which no viewer without the recipe is
+  // told): what was offered, and may have been paid for, is still led to (third review of #1180).
+  const previewed = recipe.preview && previewHoldsRemixLink(recipe.preview, post.mediaKey)
+    ? remixLinkAsPreviewed(recipe.items, post.mediaKey)
+    : null;
+  return previewed ? { kind: 'in-recipe', url: (previewed.externalUrl ?? '').trim() } : null;
 }
 
 /** What the button says of a Remix, for a page that holds one width for everything it can say. */
@@ -354,10 +389,10 @@ export const PLATFORM_REMIX_WORDS = {
   withRecipeHint: 'The recipe holds a link to remix this on another site',
   /** The button where the recipe is the viewer's and its link is at an address the button will not name: it leads to that link. */
   inRecipe: 'Go to remix link',
+  /** The button while a page cannot yet say whose the recipe is: drawn, and takes no press. */
+  held: 'Remix',
   /** Said once a press has taken the free recipe. That press opens nothing: the site is named first, and the next press goes there. */
   recipeTaken: 'The recipe is yours.',
   /** The recipe was taken and the page could not read it: the next press reads it again, and takes nothing twice. */
   recipeTakenUnread: 'The recipe is yours, but it could not be opened here. Try again.',
-  /** The recipe could not be taken, and the server gave no reason of its own. */
-  recipeNotTaken: 'Could not get the recipe. Try again.',
 } as const;

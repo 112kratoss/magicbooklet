@@ -1881,7 +1881,7 @@ describe('Showcase detail page', () => {
 
         // The row holds one width for everything this Remix says: the offer, and the name it is
         // likely to say, from the tool the post names.
-        expect(row()).toHaveAttribute('data-platform-remix-labels', 'Remix link · Free|Remix on Higgsfield');
+        expect(row()).toHaveAttribute('data-platform-remix-labels', 'Remix|Remix link · Free|Remix on Higgsfield');
         visitor.unmount();
 
         // The server's HTML: everyone else's locked Remix, and the creator's own, open, beside it.
@@ -2154,7 +2154,7 @@ describe('Showcase detail page', () => {
           'open|picture-1.example.com|https://picture-1.example.com/made',
         ));
         // One width for both names, whichever picture is in view.
-        expect(row()).toHaveAttribute('data-platform-remix-labels', 'Remix on picture-1.example.com|Remix on picture-2.example.com');
+        expect(row()).toHaveAttribute('data-platform-remix-labels', 'Remix|Remix link · Free|Remix on picture-1.example.com|Remix on picture-2.example.com');
         next();
         expect(row()).toHaveAttribute('data-platform-remix', 'open|picture-2.example.com|https://picture-2.example.com/made');
         next();
