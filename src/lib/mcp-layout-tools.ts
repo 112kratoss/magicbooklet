@@ -1,6 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
+import { AGENT_LAYOUT_EXPORT_RECORD_CODES, startOfUtcDay } from '@/lib/agent-tool-calls';
 import {
   AGENT_LAYOUT_READ_RATE_LIMIT,
   AGENT_LAYOUT_WRITE_RATE_LIMIT,
@@ -378,7 +379,9 @@ function writtenLayout(
 function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: readonly LayoutOp[], docVersion: number, layoutId?: string, again?: string): CallToolResult {
   if (result.kind === 'operations') return operationsRefusal(result.errors, layoutId);
   if (result.kind === 'service') return serviceRefusal(result.failure, layoutId, again);
-  return versionConflict(result, shotsTouchedBy(ops, result.layout.doc), docVersion);
+  // Nothing was written: the layout as it stands is also the one the batch would have been
+  // applied to, which says where a subject it meant to take away stands.
+  return versionConflict(result, shotsTouchedBy(ops, result.layout.doc, result.layout.doc), docVersion);
 }
 
 const createLayoutTool = defineTool({
@@ -413,7 +416,7 @@ const createLayoutTool = defineTool({
     const { layout } = result;
     return writtenLayout(
       result,
-      shotsTouchedBy(result.replayed ? [] : ((ops ?? []) as LayoutOp[]), layout.doc),
+      shotsTouchedBy(result.replayed ? [] : ((ops ?? []) as LayoutOp[]), layout.doc, result.before),
       result.replayed
         ? `This idempotency_key had already made a layout, ${layout.id}, and here it is as it stands now, at doc_version ${layout.docVersion}. No layout was made and none of this call's ops were applied. If you meant a new layout, call again without the key; to change this one, read it with get_layout first.`
         : `Made layout ${layout.id}, at doc_version ${layout.docVersion}${result.applied.length ? `, with ${result.applied.length} operations applied` : ''}. No credits were spent.`,
@@ -545,7 +548,7 @@ const editLayoutTool = defineTool({
     const { layout } = result;
     return writtenLayout(
       result,
-      shotsTouchedBy(ops as LayoutOp[], layout.doc),
+      shotsTouchedBy(ops as LayoutOp[], layout.doc, result.before),
       result.replayed
         ? `This edit had already landed: layout ${layoutId} is at doc_version ${layout.docVersion}. Nothing was written again.`
         : `Layout ${layoutId} is at doc_version ${layout.docVersion}, with ${ops.length} operation${ops.length === 1 ? '' : 's'} applied${title === undefined ? '' : ' and a new title'}. No credits were spent.`,
@@ -611,14 +614,27 @@ const requestLayoutExportTool = defineTool({
   async handle({ layout_id: layoutId, shot_id: shotId, idempotency_key: requestKey }, context) {
     const limited = await refuseOverLimit(context, AGENT_LAYOUT_WRITE_RATE_LIMIT);
     if (limited) return limited;
+    const serviceClient = context.createAdminSupabase();
+    const now = context.services.now();
+    // The day's requests as the audit has them: a layout that was deleted took its own with it.
+    // Where the audit cannot be read the request goes on without it: the table still counts the
+    // day's requests it holds, and an agent is not shut out of every clip by a second count.
+    let askedToday: number | undefined;
+    try {
+      askedToday = await context.services.countAgentLayoutExportRequestsSince(serviceClient, { userId: context.userId, since: startOfUtcDay(now) });
+    } catch (error) {
+      logBackendError('mcp_layout_export_count_failed', { error });
+    }
     const result = await context.services.requestLayoutExport({
       supabase: context.createUserSupabase(),
-      serviceClient: context.createAdminSupabase(),
+      serviceClient,
       userId: context.userId,
       clientId: context.clientId,
       projectId: layoutId,
       shotId,
       requestKey,
+      askedToday,
+      now,
     });
     const url = studioUrl(context, layoutId);
     if (result.ok) {
@@ -655,6 +671,11 @@ const requestLayoutExportTool = defineTool({
         );
       }
     }
+  },
+  // The audit row: whether a clip was asked for, which is what the day's limit counts, or a
+  // request made before was answered again.
+  audit(structured) {
+    return { code: structured.idempotent_replay === true ? AGENT_LAYOUT_EXPORT_RECORD_CODES.ALREADY_REQUESTED : AGENT_LAYOUT_EXPORT_RECORD_CODES.REQUESTED };
   },
 });
 

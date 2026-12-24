@@ -843,7 +843,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids) makes the report of those subjects alone. |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
-| `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). |
+| `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
 
 - **They are the studio's own services.** The validator, the work a batch may cost, the byte
@@ -971,7 +971,9 @@ Every tool call writes one row of `public.agent_tool_calls` behind its answer
 (`src/lib/agent-tool-calls.ts`, migration `20261109183611_agent_tool_calls.sql`): `user_id`,
 `client_id` (the OAuth client), `tool`, `ok`, `code` (the tool's error code when it failed; for a
 successful `publish_post`, which answer it was: `PUBLISHED_PUBLIC`, `PUBLISHED_PRIVATE`,
-`MADE_PRIVATE` or `ALREADY_PUBLISHED`), `generation_id` and `post_id` where the call was about
+`MADE_PRIVATE` or `ALREADY_PUBLISHED`; for a successful `request_layout_export`, whether it
+asked for a clip or repeated a request: `EXPORT_REQUESTED` or `EXPORT_ALREADY_REQUESTED`, the
+first being what the day's limit counts), `generation_id` and `post_id` where the call was about
 one (an unchanged republish of a creation names no post; a publish of uploads or of a text post
 names no creation, and names its post on a repeat too: "Media made elsewhere"), `cost_credits`
 where the answer

@@ -14,6 +14,7 @@
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
+import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem } from './layout-shot-report';
 
 /**
@@ -101,7 +102,10 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
       .filter((entity) => entity.id !== kitId)
       .map((entity) => {
         const marks = tracks.get(entity.id) ?? [];
-        const { position, rotationY, scale } = entity.transform;
+        // Where it is placed, which for what rides something is its seat: a layout stored before
+        // riders went with their vehicles can hold one whose stored place is somewhere else.
+        const { position, rotationY } = layoutEntityPlace(scene, entity);
+        const { scale } = entity.transform;
         return {
           entity_id: entity.id,
           asset_id: entity.assetId,
@@ -243,10 +247,11 @@ export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<str
 /**
  * The shots a batch changed, the ones it names first and then the other shots of the scenes it
  * changed (shots of a scene film the same people), as the document has them after it. A subject
- * that was removed is in no scene any more, so every scene's shots count for it. For a batch that
- * names none, the first shot.
+ * that was removed is in no scene any more: its scene is the one `before`, the document the batch
+ * was applied to, has it in. Without that document, or for a removal it does not explain, every
+ * scene's shots count. For a batch that names none, the first shot.
  */
-export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string[] {
+export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
   const named = new Set<string>();
   for (const op of ops) {
     for (const [key, value] of Object.entries(op)) {
@@ -256,9 +261,25 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc): string
     }
   }
   // What a batch took away is in no scene of the document after it, so its scene cannot be told
-  // from that document: a removed subject may have stood in any of them, and every scene counts.
+  // from that document. The document from before says where it stood, and the batch itself names
+  // the scene of what it placed and took away again. A removal neither explains may have been in
+  // any scene, and every scene counts.
   const there = new Set(doc.scenes.flatMap((scene) => scene.entities.map((entity) => entity.id)));
-  const tookAway = ops.some((op) => op.op === 'remove_entity' && !there.has(op.entityId));
+  const placed = new Set(ops.flatMap((op) => (op.op === 'add_entity' ? [op.entityId] : [])));
+  let tookAway = false;
+  for (const op of ops) {
+    if (op.op !== 'remove_entity') continue;
+    // Where it stood comes first: a subject taken away and placed again under the same id may be
+    // in another scene now, and the scene it left is changed all the same.
+    const stoodIn = before?.scenes.find((scene) => scene.entities.some((entity) => entity.id === op.entityId));
+    if (stoodIn) {
+      const stillThere = doc.scenes.some((scene) => scene.id === stoodIn.id && scene.entities.some((entity) => entity.id === op.entityId));
+      if (!stillThere) named.add(stoodIn.id);
+      continue;
+    }
+    if (there.has(op.entityId)) continue;
+    if (!before || !placed.has(op.entityId)) tookAway = true;
+  }
   // A routine names only the shot it is staged in, and puts its people into the whole scene.
   const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' ? [op.shotId] : [])));
   const direct: string[] = [];

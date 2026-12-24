@@ -718,11 +718,39 @@ function given<T extends Record<string, unknown>>(options: T): { [K in keyof T]?
 
 /* ---------------------------------------- one operation ---------------------------------------- */
 
+type Place = { position: V3; rotationY: number };
+
+const NO_MARKS: readonly ActorMark[] = [];
+
+/** An entity's own marks. Shots of a scene share one blocking, so there is one list to find. */
+export function layoutEntityHasMarks(scene: Pick<Scene, 'blocking'>, entityId: string): boolean {
+  return ownMarks(scene, entityId).length > 0;
+}
+
+function ownMarks(scene: Pick<Scene, 'blocking'>, entityId: string): readonly ActorMark[] {
+  for (const take of scene.blocking) {
+    const marks = take.tracks.find((track) => track.entityId === entityId)?.marks;
+    if (marks && marks.length > 0) return marks;
+  }
+  return NO_MARKS;
+}
+
+/**
+ * Where an entity is at the start of the shot, which is where what rides it is carried from. One
+ * with marks is at the first of them, wherever it was placed: the engine plays it from its marks
+ * and never reads its stored place. Anything else is where it is placed.
+ */
+function carriesFrom(scene: Pick<Scene, 'entities' | 'blocking'>, entity: Entity): Place {
+  const marks = ownMarks(scene, entity.id);
+  if (marks.length === 0) return layoutEntityPlace(scene, entity);
+  const first = marks.reduce((earliest, mark) => (mark.time < earliest.time ? mark : earliest));
+  return { position: first.position, rotationY: first.arriveHeading ?? entity.transform.rotationY };
+}
+
 /** How an entity sits on what it rides: where it is from there, and how it is turned. */
-function seatOn(parent: Entity, rider: Entity): NonNullable<Entity['attachedLocal']> {
+function seatOn(scene: Pick<Scene, 'entities' | 'blocking'>, parent: Entity, rider: Entity): NonNullable<Entity['attachedLocal']> {
   const child = rider.transform.position;
-  const base = parent.transform.position;
-  const heading = parent.transform.rotationY;
+  const { position: base, rotationY: heading } = carriesFrom(scene, parent);
   const dx = child.x - base.x;
   const dz = child.z - base.z;
   return {
@@ -731,6 +759,73 @@ function seatOn(parent: Entity, rider: Entity): NonNullable<Entity['attachedLoca
     z: dx * Math.sin(heading) + dz * Math.cos(heading),
     rotY: rider.transform.rotationY - heading,
   };
+}
+
+/**
+ * Where an entity is placed. For what rides something that is where its seat is: the place of
+ * what it rides, and its seat on that, all the way down to what rides nothing or has marks. Its
+ * own stored place says the same only while nothing under it has been moved without it, so
+ * whoever moves a rider, or reads where one stands, asks here.
+ *
+ * A rider with marks of its own does not ride: the engine has it at its marks from the first of
+ * them, and a layout's marks start at 0 s. Its stored place is what its marks are measured from
+ * (`move_entity` shifts them by how far that place moves), so that is its place, as for anything
+ * that rides nothing.
+ */
+export function layoutEntityPlace(scene: Pick<Scene, 'entities' | 'blocking'>, entity: Entity): Place {
+  const stored: Place = { position: entity.transform.position, rotationY: entity.transform.rotationY };
+  if (entity.attachedTo === undefined || !entity.attachedLocal || ownMarks(scene, entity.id).length > 0) return stored;
+  const seats: NonNullable<Entity['attachedLocal']>[] = [];
+  let under = entity;
+  for (let hops = 0; hops <= scene.entities.length; hops++) {
+    if (under.attachedTo === undefined || !under.attachedLocal) break;
+    // What is under it is where its own marks have it, whatever that rides.
+    if (under !== entity && ownMarks(scene, under.id).length > 0) break;
+    const parent = scene.entities.find((candidate) => candidate.id === under.attachedTo);
+    if (!parent) break;
+    seats.push(under.attachedLocal);
+    under = parent;
+  }
+  if (seats.length === 0) return stored;
+  const marks = ownMarks(scene, under.id);
+  const first = marks.length > 0 ? marks.reduce((earliest, mark) => (mark.time < earliest.time ? mark : earliest)) : null;
+  let { x, y, z } = first ? first.position : under.transform.position;
+  let heading = first?.arriveHeading ?? under.transform.rotationY;
+  for (const seat of seats.reverse()) {
+    const cos = Math.cos(heading);
+    const sin = Math.sin(heading);
+    // The engine's own reading of a seat (`resolveMarriages`), and `seatOn` the other way.
+    [x, y, z] = [x + seat.x * cos + seat.z * sin, Math.max(LIMITS.entityYMinM, y + seat.y), z - seat.x * sin + seat.z * cos];
+    heading += seat.rotY;
+  }
+  return { position: { x, y, z }, rotationY: heading };
+}
+
+/** Nearer than this, a stored place and the seat's are the same place. */
+const SAME_PLACE = 1e-9;
+
+/**
+ * Puts every rider's stored place where its seat is. A place that already says so is left as it
+ * is, to the last bit, so a layout whose riders were never left behind is not rewritten. A rider
+ * with marks of its own is left alone: it is at its marks, not on its seat, and its stored place
+ * is what those marks are measured from.
+ */
+function settleRiders(scene: Scene): void {
+  for (const entity of scene.entities) {
+    if (entity.attachedTo === undefined || !entity.attachedLocal) continue;
+    if (ownMarks(scene, entity.id).length > 0) continue;
+    const seat = layoutEntityPlace(scene, entity);
+    const stored = entity.transform;
+    const apart = Math.max(
+      Math.abs(stored.position.x - seat.position.x),
+      Math.abs(stored.position.y - seat.position.y),
+      Math.abs(stored.position.z - seat.position.z),
+      Math.abs(stored.rotationY - seat.rotationY),
+    );
+    if (apart <= SAME_PLACE) continue;
+    stored.position = seat.position;
+    stored.rotationY = seat.rotationY;
+  }
 }
 
 /** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
@@ -825,10 +920,17 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         }
       }
       // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
-      if (entity.attachedTo !== undefined) {
+      // Not one with marks of its own. It does not ride while it has them: it is at its marks,
+      // its stored place with them, and a move of it is a move of its walk. Its seat is where it
+      // goes back to once the marks are gone, and stays as it is: made again from the stored
+      // place it would be the way from the vehicle to the walk, and taken along with the walk it
+      // went twice when rider and vehicle were moved together.
+      if (entity.attachedTo !== undefined && !(entity.attachedLocal && ownMarks(scene, entity.id).length > 0)) {
         const parent = scene.entities.find((candidate) => candidate.id === entity.attachedTo);
-        if (parent) entity.attachedLocal = seatOn(parent, entity);
+        if (parent) entity.attachedLocal = seatOn(scene, parent, entity);
       }
+      // What rides it goes with it, seat and all: the batch puts every rider's stored place where
+      // its seat is after each operation that can move anything (`applyLayoutOps`).
       return;
     }
     case 'set_label': {
@@ -878,7 +980,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         cursor = next === undefined ? undefined : scene.entities.find((candidate) => candidate.id === next);
       }
       entity.attachedTo = parent.id;
-      entity.attachedLocal = seatOn(parent, entity);
+      entity.attachedLocal = seatOn(scene, parent, entity);
       return;
     }
     case 'add_mark': {
@@ -1096,7 +1198,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       people.forEach((entity, i) => {
         const spec = specs[i];
         if (!spec) return;
+        const turned = spec.rotationY - entity.transform.rotationY;
         entity.transform.rotationY = spec.rotationY;
+        // A rider is turned in its seat: the seat says how it is turned on what it rides, and
+        // is what it goes back to if its marks are taken away. Turned only: one that already had
+        // marks is stored where they are, and its seat is not made again from there.
+        const ridden = entity.attachedTo === undefined ? undefined : scene.entities.find((candidate) => candidate.id === entity.attachedTo);
+        if (ridden && entity.attachedLocal) entity.attachedLocal = { ...entity.attachedLocal, rotY: entity.attachedLocal.rotY + turned };
         const routine = fitRoutine(entity, spec.marks.map(fromGenerated), shot);
         setTrack(scene, take, entity, joinRoutine(entity, routine, shot, op.kind));
       });
@@ -1492,6 +1600,9 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
   if (errors.length > 0) return { ok: false, errors };
 
   const next = cloneLayoutData(doc);
+  // A layout stored before riders went with their vehicles can hold one left behind. Every
+  // operation reads a subject's place as stored, so it is put right before the first of them.
+  for (const scene of next.scenes) settleRiders(scene);
   const motion = new BatchMotion();
   const written = new WrittenBy(next);
   const said: (string | undefined)[] = [];
@@ -1517,7 +1628,12 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
         errors: [{ index, op: op.op, message: 'this operation could not be applied (an internal error)' }],
       };
     }
-    if (!LEAVES_MOVEMENT_ALONE.has(op.op)) motion.forget();
+    if (!LEAVES_MOVEMENT_ALONE.has(op.op)) {
+      motion.forget();
+      // A vehicle that was moved, or given marks that start elsewhere, carries its riders: their
+      // stored places follow, so the next operation moves, marks or seats them from where they sit.
+      for (const scene of next.scenes) settleRiders(scene);
+    }
     written.note(next, index);
   }
   const issues = validateLayoutDoc(next);

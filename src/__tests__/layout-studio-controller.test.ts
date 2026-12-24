@@ -12,6 +12,7 @@ const studio = () => {
   const store = sampleStudioStore();
   const controller = createLayoutStudioController(store);
   const view: LayoutStudioViewPort = {
+    gizmoHeld: false,
     revertToDocument: vi.fn(),
     viewCenterOnGround: () => ({ x: 1, z: 2, heading: 0 }),
     viewPose: () => ({ x: 3, y: 1.6, z: 4, pan: Math.PI / 2, tilt: 0, focalLength: 35 }),
@@ -560,6 +561,135 @@ describe("the controller's part in a held transform and its keys", () => {
       controller.gesture({ kind: 'moved', moves });
       expect(entity('kenji').attachedLocal).toEqual(seat);
     }
+  });
+
+  it('moves a rider that has marks of its own with the vehicle it was dragged with', () => {
+    // Check of the gap fixes (R5): every rider of a dragged vehicle was left out as carried. One
+    // with marks is at its marks, which the vehicle does not carry: it followed the hand and
+    // went back when the hand let go.
+    const { store, controller, entity, marks } = studio();
+    controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);
+    const at = entity('kenji').transform.position;
+    const walked = controller.commit('Marked', [
+      {
+        op: 'set_marks',
+        shotId: store.getState().shotId!,
+        entityId: 'kenji',
+        marks: [
+          { time: 0, x: at.x, z: at.z, gait: 'stand' },
+          { time: 2, x: at.x + 1, z: at.z, gait: 'walk' },
+        ],
+      },
+    ]);
+    expect(walked).toBe(true);
+    expect(marks('kenji').length).toBe(2);
+    const before = marks('kenji').map((mark) => mark.position.x);
+    const carWas = entity('car').transform.position.x;
+    const seat = entity('kenji').attachedLocal;
+    controller.gesture({
+      kind: 'moved',
+      moves: [
+        { entityId: 'car', dx: 3, dy: 0, dz: 0, dRotationY: 0 },
+        { entityId: 'kenji', dx: 3, dy: 0, dz: 0, dRotationY: 0 },
+      ],
+    });
+    expect(entity('car').transform.position.x).toBeCloseTo(carWas + 3, 6);
+    marks('kenji').forEach((mark, i) => expect(mark.position.x).toBeCloseTo(before[i]! + 3, 6));
+    // His seat on the car is as it was: the car went the same three metres under it.
+    expect(entity('kenji').attachedLocal).toEqual(seat);
+  });
+
+  it('moves a rider by as far as the hand moved it, once its vehicle has been somewhere without it', () => {
+    const { store, controller, entity } = studio();
+    controller.commit('Seated', [{ op: 'attach_entity', entityId: 'kenji', parentId: 'car' }]);
+    const seat = entity('kenji').attachedLocal!;
+    const carHeading = entity('car').transform.rotationY;
+    const alongSeat = (dx: number, dz: number) => ({ x: dx * Math.cos(carHeading) - dz * Math.sin(carHeading), z: dx * Math.sin(carHeading) + dz * Math.cos(carHeading) });
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'car', dx: 6, dy: 0, dz: 0, dRotationY: 0 }] });
+    // The rider alone, 0.3 m: its seat moves 0.3 m. Written from the place it was stored at
+    // before the car left, it was seated 6 m behind the car.
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0.3, dy: 0, dz: 0, dRotationY: 0 }] });
+    expect(entity('kenji').attachedLocal!.x - seat.x).toBeCloseTo(alongSeat(0.3, 0).x, 6);
+    expect(entity('kenji').attachedLocal!.z - seat.z).toBeCloseTo(alongSeat(0.3, 0).z, 6);
+
+    // And in a layout stored with its rider left behind, which no edit has put right yet.
+    const stale = JSON.parse(JSON.stringify(store.getState().doc)) as NonNullable<ReturnType<typeof store.getState>['doc']>;
+    const car = stale.scenes[0]!.entities.find((candidate) => candidate.id === 'car')!;
+    car.transform.position.x += 9;
+    store.setState({ doc: stale });
+    const left = entity('kenji').attachedLocal!;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0.2, dy: 0, dz: 0, dRotationY: 0 }] });
+    expect(entity('kenji').attachedLocal!.x - left.x).toBeCloseTo(alongSeat(0.2, 0).x, 6);
+    expect(entity('kenji').attachedLocal!.z - left.z).toBeCloseTo(alongSeat(0.2, 0).z, 6);
+  });
+
+  it('takes no step back or on while the gizmo is held: what the hand holds is not changed under it', () => {
+    const { store, controller, view, entity } = studio();
+    controller.moveEntity('kenji', { x: 1 });
+    controller.moveEntity('kenji', { x: 2 });
+    controller.undo();
+    expect(entity('kenji').transform.position.x).toBe(1);
+    const held = store.getState();
+
+    // The button is down on the gizmo. Undone then, the drag's distance was written onto the
+    // layout as it was before the step, and the step was lost to Redo.
+    Object.assign(view, { gizmoHeld: true });
+    controller.undo();
+    // And says why, as every other refusal does: a key that does nothing reads as broken.
+    expect(store.getState().notice).toMatchObject({ text: 'Let go of what you are dragging first.', tone: 'refused' });
+    controller.redo();
+    expect(store.getState().notice).toMatchObject({ text: 'Let go of what you are dragging first.', tone: 'refused' });
+    expect(store.getState().doc).toBe(held.doc);
+    expect(store.getState()).toMatchObject({ canUndo: true, canRedo: true });
+
+    // Let go, both work again.
+    Object.assign(view, { gizmoHeld: false });
+    controller.redo();
+    expect(entity('kenji').transform.position.x).toBe(2);
+    controller.undo();
+    controller.undo();
+    expect(entity('kenji').transform.position.x).toBe(5.6);
+  });
+
+  it('makes no other change while the gizmo is held either, and says it is held', () => {
+    const { store, controller, view, entity } = studio();
+    controller.moveEntity('kenji', { x: 1 });
+    const held = store.getState().doc;
+    Object.assign(view, { gizmoHeld: true });
+    // Alt+G under a drag put the subject back at the origin, and the drag's distance was then
+    // written from there when the hand let go.
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.clearTransform('location');
+    expect(controller.setLabel('kenji', 'K')).toBeUndefined();
+    expect(store.getState().doc).toBe(held);
+    expect(store.getState().notice).toMatchObject({ text: 'Let go of what you are dragging first.', tone: 'refused' });
+    expect(controller.gizmoHeld).toBe(true);
+
+    Object.assign(view, { gizmoHeld: false });
+    expect(controller.gizmoHeld).toBe(false);
+    controller.clearTransform('location');
+    expect(entity('kenji').transform.position.x).toBe(0);
+  });
+
+  it('copies a rider left behind in an older layout from where it sits', () => {
+    const { store, controller, entity } = studio();
+    // A van that stands still: the sample's car drives, and is where its marks have it.
+    controller.commit('A van', [{ op: 'add_entity', sceneId: sceneOf(store.getState())!.id, entityId: 'van', assetId: 'vehicle.sedan', x: 0, z: 0 }]);
+    controller.commit('Seated', [
+      { op: 'move_entity', entityId: 'kenji', x: 0.4, z: 0 },
+      { op: 'attach_entity', entityId: 'kenji', parentId: 'van' },
+    ]);
+    // As the operations left such a layout once: the van's place moved, the rider's stored place not.
+    const stale = JSON.parse(JSON.stringify(store.getState().doc)) as NonNullable<ReturnType<typeof store.getState>['doc']>;
+    stale.scenes[0]!.entities.find((candidate) => candidate.id === 'van')!.transform.position.x = 9;
+    store.setState({ doc: stale, selection: { kind: 'entity', entityId: 'kenji' } });
+    expect(entity('kenji').transform.position.x).toBe(0.4);
+
+    expect(controller.duplicateSelected({ inPlace: true })).toBe(true);
+    const copyId = (store.getState().selection as { entityId: string }).entityId;
+    expect(copyId).not.toBe('kenji');
+    expect(entity(copyId).transform.position.x).toBeCloseTo(9.4, 2);
+    expect(entity(copyId).transform.position.z).toBeCloseTo(0, 2);
   });
 
   it('takes the last step back as if it had not been made: nothing is left to redo', () => {
