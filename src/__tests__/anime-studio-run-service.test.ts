@@ -226,7 +226,7 @@ describe('an end frame', () => {
 });
 
 describe('quoteAnimeStudioRun', () => {
-  // The model's real rates: 8.8 and 35.4 credits a second.
+  // The model's real rates: 11.8 and 44.2 credits a second (Kie's since its offer ended, 2026-12-24).
   const quote = (settings: { durationSeconds: 5 | 10 | 15 | 30 | 45; quality: '480p' | '1080p' }, hasGivenFrame: boolean) => (
     quoteAnimeStudioRun({ settings, hasGivenFrame, platform: 'web' }, { quote: (async (input: never) => quoteGenerationModel(input)) as never })
   );
@@ -235,8 +235,8 @@ describe('quoteAnimeStudioRun', () => {
     const totals = await Promise.all(ANIME_STUDIO_QUALITIES.map(async (quality) => Promise.all(
       ANIME_STUDIO_DURATIONS.map(async (durationSeconds) => (await quote({ durationSeconds, quality }, false)).total),
     )));
-    expect(totals).toEqual([[56, 100, 144, 276, 408], [189, 366, 543, 1074, 1605]]);
-    expect((await quote({ durationSeconds: 45, quality: '480p' }, true)).total).toBe(398);
+    expect(totals).toEqual([[71, 130, 189, 366, 543], [233, 454, 675, 1338, 2001]]);
+    expect((await quote({ durationSeconds: 45, quality: '480p' }, true)).total).toBe(533);
   });
 
   it('asks nothing more for an end frame: the film costs the same with one picture or two', () => {

@@ -1,9 +1,16 @@
-# Kling 4.5 Preview — verified provider evidence (2026-12-16)
+# Kling 4.5 Preview — verified provider evidence (2026-12-16, re-read 2026-12-24)
 
 Captured on 2026-12-16 from `https://docs.kie.ai/market/kling/v4-5-preview-text-to-video.md` and
 `https://docs.kie.ai/market/kling/v4-5-preview-image-to-video.md` (OpenAPI bodies) and the market
 page `https://kie.ai/kling-4-5` (`pricingDesc`). Raw copies:
 `UGC copy/archive/kling-4-5-preview-2026-12-16/evidence/`.
+
+Re-read on 2026-12-24, with every other Kling page Kie lists. Two things had changed, both here:
+the limited-time offer is over and both rates are higher (Price, below), and Kie added a draft
+mode, a `draft` field on both endpoints and a third endpoint that renders a draft again at 1080p
+(Draft mode, below). The 2026-12-24 line numbers are cited as `t2v'`, `i2v'` and `d2v`. Raw
+copies: `UGC copy/archive/kling-4-5-reprice-2026-12-24/evidence/`. No other Kling model's ids,
+fields or prices differed from the code that day (the record's README lists each page read).
 
 ## Provider ids
 
@@ -11,10 +18,13 @@ page `https://kie.ai/kling-4-5` (`pricingDesc`). Raw copies:
 | --- | --- | --- |
 | Text | `kling-4.5-preview/text-to-video` | `prompt` |
 | Start frame, optionally an end frame | `kling-4.5-preview/image-to-video` | `first_frame_url` |
+| A draft rendered again at 1080p (since 2026-12-24, not sent yet) | `kling-4.5-preview/draft-to-video` | `draft_task_id` |
 
 Zero-cost probes on 2026-12-16 (`input: {}`): text-to-video answered 422 "prompt is required",
 image-to-video 422 "first_frame_url is required" (live, no task created), and
-`kling-4.5-preview/bogus` 422 "The model name you specified is not supported".
+`kling-4.5-preview/bogus` 422 "The model name you specified is not supported". On 2026-12-24
+`kling-4.5-preview/draft-to-video` answered 422 "draft_task_id is required" (live, no task
+created; Kie's balance did not move).
 
 There is no reference-picture, clip, element or voice endpoint: the app offers text, a start
 frame, and a start frame with an end frame.
@@ -51,34 +61,77 @@ Audio: "Audio is generated together with the video; there is no switch to turn i
 pages' descriptions). No sound control, and the enhancer's playbook writes dialogue and sound.
 Kie does not rewrite prompts on its side (no `expand_prompt` or `prompt_extend` field).
 
-## Price (`pricingDesc`, 2026-12-16), credits per second of output
+## Price (`pricingDesc`, 2026-12-24), credits per second of output
 
 ```
-480P: 8.8 credits/s ($0.044), 1080P: 35.4 credits/s ($0.177) — 10% below Kling's current
-official price. Billed per second of output video (3–45 s). If duration is omitted, billing uses
-the length the model applies (the length stated in your prompt, or 30 s).
+480P: 11.8 credits/s ($0.059), 1080P: 44.2 credits/s ($0.221) — 10% below Kling's official
+price. Billed per second of output video (3–45 s). If duration is omitted, billing uses the
+length the model applies (the length stated in your prompt, or 30 s).
 
-Limited-Time Offer: these prices follow Kling's current promotional pricing and will change when
-the promotion ends. High-tier top-ups come with bonus credits that lower the effective price by
-about 10%.
+High-tier top-ups come with bonus credits that lower the effective price by about 10%.
 ```
 
 One rate per resolution, text and frames alike, audio always included.
 
-**Pinned: 8.8 (480p) and 35.4 (1080p) credits per second**, the offer's figures. The page marks
-them limited-time but states no full price and no end date, so README rule 5's undiscounted rate
-cannot be worked out. The owner chose on 2026-12-16 to pin Kie's current rates and ship a
-repricing release the day the offer ends: re-read `kie.ai/kling-4-5` daily until the qualifier
-goes, and emit a release that lists only `kling-4.5-preview` when the figures change.
+**Pinned: 11.8 (480p) and 44.2 (1080p) credits per second**, Kie's standing rates. The page no
+longer carries "Limited-Time Offer" anywhere (the whole page was searched on 2026-12-24), so
+these are full prices and README rule 5 has nothing to undo. Release
+`kling-4-5-reprice-20261224` lists only `kling-4.5-preview`, as the owner asked on 2026-12-16
+for the day the offer ended.
 
-Examples: 5 s at 480p = 44 credits; 5 s at 1080p = ⌈177⌉ = 177; 45 s at 1080p = 1,593.
+Examples: 5 s at 480p = 59 credits; 5 s at 1080p = 221; 3 s at 480p = ⌈35.4⌉ = 36; 45 s at
+1080p = 1,989.
+
+### While the offer ran (2026-12-16 to, at the latest, 2026-12-24)
+
+```
+480P: 8.8 credits/s ($0.044), 1080P: 35.4 credits/s ($0.177) — 10% below Kling's current
+official price. …
+
+Limited-Time Offer: these prices follow Kling's current promotional pricing and will change when
+the promotion ends. …
+```
+
+The page stated no full price and no end date, so the owner chose on 2026-12-16 to pin the
+offer's figures (release `kling-4-5-preview-20261216`) and reprice the day it ended. The day Kie
+changed the page is not recorded: a run between that day and the repricing release was charged
+8.8 / 35.4 and billed by Kie at 11.8 / 44.2.
+
+## Draft mode (added by Kie by 2026-12-24, not sent by the app yet)
+
+Both endpoints gained `draft`, and a third endpoint takes a draft's task id:
+
+- `draft` — boolean, default `false` (t2v':223-236, i2v':217-230). "`true`: generates a draft.
+  `resolution` must be `480p` or omitted; `1080p` returns an error. Within 14 days after the task
+  succeeds, pass its `taskId` to `kling-4.5-preview/draft-to-video`." "`false`: generates a
+  regular video. It cannot be converted later, even at 480p." `resolution`'s default is "`1080p`,
+  or `480p` when `draft` is `true`" (t2v':172-180).
+- "A draft costs the same as a regular 480p video, and its 1080p conversion is billed separately"
+  (t2v':50-51).
+- `kling-4.5-preview/draft-to-video` (`additionalProperties: false`, d2v:159-176): `input` is
+  `draft_task_id` alone, a string of 1–100 characters, "the `taskId` of the 480p draft to
+  convert". "The final video is based on the draft and keeps its prompt, images, duration and
+  aspect ratio, so this endpoint takes no prompt, images, duration or aspect ratio" (d2v:17-20).
+  The draft must have been made with `draft: true`, have succeeded, and have succeeded "no more
+  than 14 days ago" (d2v:46-56). "The same draft can be converted more than once; each
+  conversion is a new task" (d2v:59-60). It starts on `jobs/createTask` and answers on the
+  shared status and callback path, `resultUrls` as the other two.
+- Its price (`pricingDesc`, 2026-12-24): "1080P: 44.2 credits/s ($0.221) — 10% below Kling's
+  official price. Billed for the same number of seconds as the source 480P draft. The draft
+  itself is billed separately when it is generated, and each conversion of the same draft is
+  billed again." So a 5 s draft and its final cost 59 + 221 = 280 credits, against 221 for a
+  5 s run straight at 1080p: the draft pays for seeing the shot before the 1080p charge.
+
+Not verified by a run: no draft has been made or converted from this account. What a draft looks
+like beside a regular 480p run, and how close the 1080p final stays to it, need one paid pair
+(the cheapest is 3 s: 36 + 133 = 169 credits).
 
 ## Not offered
 
 - `auto` aspect ratio: the six fixed shapes cover it, and `auto` reads a ratio from the prompt.
 - An omitted `duration` (the prompt's length, or 30 s): it cannot be priced before the run.
-- Rendering a 480p draft at 1080p from the draft (offered on other platforms; Kie's two endpoints
-  have no draft id field), so a 1080p run is a fresh generation at the 1080p rate.
+- Draft mode (above): every run goes without `draft`, so a 1080p run is a fresh generation at
+  the 1080p rate and a 480p run cannot be rendered again at 1080p.
 
 ## Prompting
 
