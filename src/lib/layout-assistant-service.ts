@@ -237,20 +237,21 @@ export async function answerLayoutAssistantMessage({
    * from the one the message was made for holds the very document its operations give. Told by
    * what the document holds, since another of the creator's messages can be answered at the same
    * time and its change is one version on and the assistant's too. Null where the history shows
-   * something else, or could not be read: the hold then goes back, which errs on the creator's side.
+   * something else and `unknown` where it could not be read: the hold then goes back either way,
+   * which errs on the creator's side.
    */
-  const landedChange = async (ops: readonly unknown[]): Promise<{ layout: LayoutProject; applied: string[] } | null> => {
+  const landedChange = async (ops: readonly unknown[]): Promise<{ layout: LayoutProject; applied: string[] } | 'unknown' | null> => {
     let found: Awaited<ReturnType<typeof findLandedLayoutBatch>>;
     try {
       found = await findLanded({ supabase, userId, projectId, base: layout.doc, docVersion: layout.docVersion, ops });
     } catch (error) {
       logBackendError('layout_assistant_landed_check_failed', { error });
-      return null;
+      return 'unknown';
     }
     if (found.state === 'unknown') {
       // What says a change may have gone unpaid: its save was not answered, and neither was this.
       logBackendError('layout_assistant_landed_check_failed', { projectId, docVersion: layout.docVersion });
-      return null;
+      return 'unknown';
     }
     if (found.state === 'absent') return null;
     logBackendInfo('layout_assistant_landed_change_recognised', { projectId, docVersion: layout.docVersion + 1 });
@@ -481,7 +482,12 @@ export async function answerLayoutAssistantMessage({
       // on from the version it was made for; where it is, the change is told and charged.
       if (firstUnanswered && !edited.ok && (unanswered(edited) || edited.kind === 'conflict')) {
         const landed = await landedChange(answer.ops);
-        if (landed) return { writer, round: { kind: 'applied', reply: answer.reply, layout: landed.layout, applied: landed.applied.map(layoutAssistantAppliedLine) } };
+        if (landed !== null && landed !== 'unknown') {
+          return { writer, round: { kind: 'applied', reply: answer.reply, layout: landed.layout, applied: landed.applied.map(layoutAssistantAppliedLine) } };
+        }
+        // Not known is not "nothing was changed": a conflict would be answered in those words. The
+        // hold goes back, and the page is told it could not be told.
+        if (landed === 'unknown' && edited.kind === 'conflict') return { writer, round: { kind: 'stop', refusal: unknownOutcome() } };
       }
       if (edited.ok) return { writer, round: { kind: 'applied', reply: answer.reply, layout: edited.layout, applied: edited.applied.map(layoutAssistantAppliedLine) } };
       if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, errors: edited.errors } };

@@ -826,6 +826,42 @@ describe('a save whose answer was lost', () => {
     expect(unread.credits.state.kept).toEqual([]);
   });
 
+  it('says it cannot tell, and not that nothing changed, when the repeat is met by a newer version and the history cannot be read', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        await real(input);
+        await real({ ...input, docVersion: 5, ops: [{ op: 'set_label', entityId: 'amara', label: 'A' }], actor: 'agent' });
+        return failure;
+      }
+      return real(input);
+    }) as never;
+    dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state: 'unknown' as const })) as never;
+    const result = await message({ dependencies });
+    expect(result).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
+    expect(credits.state.kept).toEqual([]);
+    expect(credits.state.released).toHaveLength(1);
+  });
+
+  it('answers a conflict as one where somebody else wrote the next version and the first try did not land', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        // The first try never arrives; an agent writes version 5 meanwhile.
+        await real({ ...input, ops: [{ op: 'set_label', entityId: 'amara', label: 'A' }], actor: 'agent' });
+        return failure;
+      }
+      return real(input);
+    }) as never;
+    expect(await message({ dependencies })).toMatchObject({ ok: false, status: 409, body: { code: 'LAYOUT_VERSION_CONFLICT' } });
+    expect(credits.state.kept).toEqual([]);
+    expect(credits.state.released).toHaveLength(1);
+  });
+
   it('takes a save that throws as a save that was not answered', async () => {
     const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     const real = layouts.editLayoutWithOps;
