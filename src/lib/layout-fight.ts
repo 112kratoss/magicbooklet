@@ -824,26 +824,15 @@ const upToHundredth = (value: number): number => Math.ceil(value * 100 - 1e-6) /
  * A fight somebody else wrote: its marks, or everything that keeps it from being played.
  *
  * Whoever stands higher than the rest comes down to them first. Coming down never costs a fight its
- * beats: those who have no time for it before theirs are down there from the start.
+ * beats: one who has no time for it before theirs is down there from the start, and where the fight
+ * still cannot be played as sent, all of them are. What is refused then is refused on level ground.
  */
 export function directFight(input: FightInput, mostMarks: number): DirectedFight {
   const walked = directOn(input, mostMarks);
   if (walked.ok) return walked;
   const level = new Map(groupsOf(input.fighters, input.beats).flatMap((group) => fightLevels(group.map((one) => one.position.y)).map((y, nth) => [group[nth]!.id, y] as const)));
-  const above = input.fighters.filter((one) => level.get(one.id) !== one.position.y).map((one) => one.id);
-  if (above.length === 0) return walked;
-  const plan = (down: ReadonlySet<string>) =>
-    directOn({ ...input, fighters: input.fighters.map((one) => (down.has(one.id) ? { ...one, position: { ...one.position, y: level.get(one.id)! } } : one)) }, mostMarks);
-  const down = new Set(above);
-  let best = plan(down);
-  if (!best.ok) return best;
-  for (const id of above.length > 1 ? above : []) {
-    down.delete(id);
-    const without = plan(down);
-    if (without.ok) best = without;
-    else down.add(id);
-  }
-  return best;
+  if (input.fighters.every((one) => level.get(one.id) === one.position.y)) return walked;
+  return directOn({ ...input, fighters: input.fighters.map((one) => ({ ...one, position: { ...one.position, y: level.get(one.id)! } })) }, mostMarks);
 }
 
 /**
@@ -1137,6 +1126,12 @@ function planWith(input: FightInput, idleS: number, detail: Detail): FightPlan {
     const far = Math.hypot(flat(fighter.last.at, spot), fighter.y - fighter.level);
     const down = fighter.spot ? by : Math.min(by, fighter.last.t + far / (TROT_MS * swiftness(fighter)) + 0.3);
     const late = travel(fighter, spot, down);
+    if (late && !fighter.spot) {
+      // No time to come down: there from the start, and from then on like anyone on that level.
+      fighter.y = fighter.level;
+      for (const mark of fighter.marks) mark.position.y = fighter.level;
+      continue;
+    }
     if (late) return refuse(first.index, 'atS', `"${fighter.id}" is ${late.far.toFixed(1)} m from the fight`, late.soonest + spare);
   }
 
