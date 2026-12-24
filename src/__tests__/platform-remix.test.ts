@@ -79,7 +79,7 @@ describe('readRemixLinkTarget', () => {
   // where the link's host is one of that platform's own. Still decided by where the link goes.
   it('calls a platform by its name where the host is one of its own, and any other site by its host', () => {
     const sites: Array<[string, string, string | null]> = [
-      ['https://higgsfield.ai/s/3IzrFFgIa2o', 'Higgsfield', 'higgsfield'],
+      ['https://higgsfield.ai/s/EXAMPLE0000', 'Higgsfield', 'higgsfield'],
       ['https://www.higgsfield.ai/share/abc', 'Higgsfield', 'higgsfield'],
       ['https://app.runwayml.com/video-tools/x', 'Runway', 'runway'],
       ['https://kling.ai/share/x', 'Kling AI', 'kling'],
