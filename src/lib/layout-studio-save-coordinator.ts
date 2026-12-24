@@ -8,6 +8,7 @@
 // whose answer was lost does not make a second layout. A save that was not stored keeps its reason
 // for the page to say. No React and no DOM: timers, keys and the API are handed in.
 import type { LayoutDoc } from './layout-doc-limits';
+import { unknownLayoutFeatures } from './layout-features';
 import { layoutPlaceIn, type LayoutPlace } from './layout-studio-history';
 import {
   layoutSaveOutlivesPage,
@@ -50,6 +51,8 @@ export interface LayoutAssistantChange {
   docVersion: number;
   title?: string;
   doc?: LayoutDoc;
+  /** The features the document uses, by name, where the answer named them. */
+  features?: readonly string[];
   /** The layout the change was made to. */
   layoutId?: string;
   /** The version of that layout the change was made from. */
@@ -73,17 +76,19 @@ export interface LayoutSaveCoordinator {
   /**
    * After a conflict: takes the server's newer version, dropping what was not stored. `missing`:
    * the layout is gone from the server, and what is open can only be kept as a copy. `failed`: it
-   * did not load, and the choice is still open.
+   * did not load, and the choice is still open. `outdated`: this page cannot show it, and asks to
+   * be reloaded.
    */
-  loadNewer(): Promise<'loaded' | 'missing' | 'failed'>;
+  loadNewer(): Promise<'loaded' | 'missing' | 'failed' | 'outdated'>;
   /**
    * An agent took the layout to `docVersion` on the server. With nothing unsaved here the newer
    * version is loaded in place (`taken`). With something unsaved it is never replaced: the choice a
    * refused save would have brought comes up now (`asked`). `later`: nothing could be done yet (a
    * save in flight, a clip being drawn or stored, a drag, a load that failed), and it is to be told
-   * again.
+   * again. `outdated`: the newer version uses something this page does not know, so the layout is
+   * put away and the page asks to be reloaded.
    */
-  takeAgentChange(docVersion: number): Promise<'taken' | 'asked' | 'later'>;
+  takeAgentChange(docVersion: number): Promise<'taken' | 'asked' | 'later' | 'outdated'>;
   /**
    * The assistant took the layout to `docVersion`, at the creator's own asking. The same rules as
    * an agent's change: taken in place as one step of Undo, never over something unsaved, `later`
@@ -96,7 +101,7 @@ export interface LayoutSaveCoordinator {
    * whose change it is to Undo: the assistant's, or (`elsewhere`) one made in another place that
    * a refused message found.
    */
-  takeAssistantChange(change: LayoutAssistantChange): Promise<'taken' | 'asked' | 'later' | 'elsewhere'>;
+  takeAssistantChange(change: LayoutAssistantChange): Promise<'taken' | 'asked' | 'later' | 'elsewhere' | 'outdated'>;
   /**
    * Stores what is open as a new layout: after a conflict, leaving the other as it is, or when the
    * layout was deleted elsewhere. False when the copy was not stored; the store says why.
@@ -352,6 +357,30 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     await inFlight;
   };
 
+  /**
+   * Whether a document from the server uses something this page's code does not know. If so the
+   * layout is put away and the page asks to be reloaded: it would play it wrongly, refuse every
+   * edit of it and export a wrong clip. Nothing is unsaved then (the callers see to that), so
+   * nothing holds the reload back.
+   */
+  const cannotShow = (from: { docVersion: number; features?: readonly string[] }): boolean => {
+    if (unknownLayoutFeatures(from.features).length === 0) return false;
+    cancelTimer();
+    unanswered = null;
+    store.setState({
+      loadState: 'outdated',
+      doc: null,
+      docVersion: from.docVersion,
+      selection: null,
+      tool: null,
+      playing: false,
+      saveState: 'saved',
+      saveProblem: null,
+      saveFailing: false,
+    });
+    return true;
+  };
+
   const openStored = async (id: string): Promise<LayoutLoadAnswer> => {
     store.setState({ loadState: 'loading' });
     const answer = await api.load(id);
@@ -360,6 +389,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       store.setState({ loadState: answer.reason });
       return answer;
     }
+    if (cannotShow(answer)) return answer;
     const scene = answer.doc.scenes[0];
     options.replaceDocument(answer.doc, {
       loadState: 'ready',
@@ -413,6 +443,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       if (after === 'unsaved') return askAboutNewer();
       // A save of their own landed meanwhile, or a version still older came back.
       if (answer.docVersion <= store.getState().docVersion) return 'later';
+      if (cannotShow(answer)) return 'outdated';
       options.takeDocument(
         answer.doc,
         { title: answer.title, docVersion: answer.docVersion, saveState: 'saved', saveProblem: null, ...placeIn(answer.doc) },
@@ -432,7 +463,8 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       const before = standing();
       if (before === 'later') return 'later';
       if (before === 'unsaved') return askAboutNewer();
-      let taken = change.doc && change.title !== undefined ? { doc: change.doc, title: change.title, docVersion: change.docVersion } : null;
+      let taken: { doc: LayoutDoc; title: string; docVersion: number; features?: readonly string[] } | null =
+        change.doc && change.title !== undefined ? { doc: change.doc, title: change.title, docVersion: change.docVersion, features: change.features } : null;
       if (taken === null) {
         const answer = await api.load(id);
         if (elsewhere()) return 'elsewhere';
@@ -442,6 +474,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
         if (answer.docVersion <= store.getState().docVersion) return 'later';
         taken = answer;
       }
+      if (cannotShow(taken)) return 'outdated';
       options.takeDocument(
         taken.doc,
         { title: taken.title, docVersion: taken.docVersion, saveState: 'saved', saveProblem: null, ...placeIn(taken.doc) },
@@ -488,6 +521,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
         store.setState({ saveState: 'failed', saveProblem: { kind: 'missing' }, saveFailing: true });
         return 'missing';
       }
+      if (cannotShow(answer)) return 'outdated';
       unanswered = null;
       options.replaceDocument(answer.doc, {
         title: answer.title,

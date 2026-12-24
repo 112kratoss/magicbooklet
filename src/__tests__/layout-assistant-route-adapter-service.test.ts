@@ -425,3 +425,13 @@ describe('POST /api/layouts/[id]/assistant', () => {
     expect(source).toContain('export const maxDuration = 120;');
   });
 });
+
+describe('the document an answer carries', () => {
+  it('has the features it uses named beside it, for a page that may be older than they are', async () => {
+    const doc = { scenes: [{ blocking: [{ tracks: [{ marks: [{ keepFacing: true }] }] }] }] };
+    const body = { outcome: 'applied', reply: 'Done.', docVersion: 2, layout: { id: PROJECT, title: 'T', doc } };
+    const { route } = setup({ answerLayoutAssistantMessage: vi.fn(async () => ({ ok: true, status: 200, body })) as never });
+    const response = await route.POST(request({ message: 'Fight.', docVersion: 1, shotId: 'sh1', history: [] }), context);
+    expect(await response.json()).toEqual({ ...body, layout: { ...body.layout, features: ['fight'] } });
+  });
+});

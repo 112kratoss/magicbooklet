@@ -142,6 +142,8 @@ export interface LayoutProjectListItem {
 
 export interface LayoutProject extends LayoutProjectListItem {
   doc: LayoutDoc;
+  /** The features the document uses, by name, in an answer to a page (layout-features.ts). Never stored. */
+  features?: string[];
 }
 
 /** A row of a layout's history. The document itself is read only by a restore. */

@@ -25,7 +25,8 @@ export type LayoutSaveAnswer =
   | { ok: false; reason: 'missing' | 'refused' | 'failed'; code: string | null; message: string };
 
 export type LayoutLoadAnswer =
-  | { ok: true; id: string; title: string; docVersion: number; doc: LayoutDoc }
+  /** `features`: what the document uses, by name (layout-features.ts), where the server named them. */
+  | { ok: true; id: string; title: string; docVersion: number; doc: LayoutDoc; features?: readonly string[] }
   | { ok: false; reason: 'missing' | 'failed' };
 
 /** Where the layout is on the server and who took it there. */
@@ -136,7 +137,7 @@ export function layoutSaveOutlivesPage(payload: unknown): boolean {
 }
 
 interface SavedBody {
-  layout?: { id?: unknown; title?: unknown; docVersion?: unknown; doc?: unknown };
+  layout?: { id?: unknown; title?: unknown; docVersion?: unknown; doc?: unknown; features?: unknown };
   replayed?: unknown;
   error?: unknown;
   code?: unknown;
@@ -324,6 +325,7 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
         title: typeof layout.title === 'string' ? layout.title : '',
         docVersion: layout.docVersion,
         doc: layout.doc as LayoutDoc,
+        ...(Array.isArray(layout.features) ? { features: layout.features.filter((name): name is string => typeof name === 'string') } : {}),
       };
     },
   };

@@ -284,6 +284,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
    * The step can still be changed while the assistant works: that edits nothing.
    */
   const held = (): boolean => {
+    // A layout that was put away (`outdated`) has steps of Undo still: none may bring an old version back over the newer one.
+    if (store.getState().loadState === 'outdated') return true;
     if (!store.getState().assistantBusy) return heldByExport();
     say(LAYOUT_STUDIO_WORDS.assistant.waitForAnswer, 'refused');
     return true;

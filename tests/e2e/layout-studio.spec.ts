@@ -53,7 +53,7 @@ interface LayoutServer {
   /** What the next PATCH is answered with, once: a newer version on the server. */
   conflictNext: boolean;
   /** Stored layouts by id: what a GET answers. */
-  stored: Map<string, { title: string; docVersion: number; doc: unknown; changedBy?: 'user' | 'agent' }>;
+  stored: Map<string, { title: string; docVersion: number; doc: unknown; changedBy?: 'user' | 'agent'; features?: string[] }>;
   /** Where the page asked after a layout's version (`?view=version`), each question's address. */
   versionAsked: string[];
 }
@@ -1091,6 +1091,36 @@ test.describe('Layout Studio', () => {
     const missing = page.locator('[data-layout-studio="missing"]');
     await expect(missing).toContainText('This layout is not here', COLD_PAGE);
     await expect(missing.getByRole('link', { name: 'Your layouts' })).toHaveAttribute('href', '/create-layout');
+  });
+
+  test('a layout changed to use something newer than the page is put away, and the page asks for a reload', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const doc = await askStudio(page, (studio) => structuredClone(studio.state().doc));
+    server.stored.set('stored-1', { title: 'Changed since', docVersion: 4, doc });
+    await openStudio(page, '/create-layout?id=stored-1');
+    await page.evaluate(() => {
+      window.localStorage.setItem('magicbooklet:agent-connected-at', String(Date.now()));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    // An agent on a newer release stores what this page's code has no name for.
+    server.stored.set('stored-1', { title: 'Changed since', docVersion: 5, doc, changedBy: 'agent', features: ['fight', 'from-tomorrow'] });
+    const outdated = page.locator('[data-layout-studio="outdated"]');
+    await expect(outdated).toContainText('Reload to open this layout', { timeout: 15_000 });
+    // Nothing of the layout is on the page: no view to play, no panel to edit it in, no export.
+    await expect(page.locator('[data-layout-studio-title]')).toHaveCount(0);
+    await expect(page.locator('canvas')).toHaveCount(0);
+    await saveEvidence(page, '21-reload-to-open');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.waitForTimeout(2_500);
+    expect(server.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+
+    // The newer page knows it: the reload asks nothing first, and opens the layout as it is stored.
+    server.stored.set('stored-1', { title: 'Changed since', docVersion: 5, doc, changedBy: 'agent', features: ['fight'] });
+    await outdated.getByRole('button', { name: 'Reload the page' }).click();
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Changed since', COLD_PAGE);
+    await expect(page.locator('[data-layout-studio="ready"]')).toBeVisible();
   });
 
   test('an agent’s change to the open layout is drawn within seconds, said, and taken back by Undo', async ({ page }) => {

@@ -458,3 +458,20 @@ describe('the body', () => {
     },
   );
 });
+
+describe('the features a document uses are named beside it', () => {
+  it('in every answer that carries one, and in no other', async () => {
+    const doc = { scenes: [{ blocking: [{ tracks: [{ marks: [{ keepFacing: true }] }] }] }] };
+    const withDoc = async () => okResult({ layout: { id: PROJECT, doc } });
+    const { project, collection, restore } = setup({ readLayoutProject: withDoc, createLayoutProject: withDoc, restoreLayoutProjectRevision: withDoc } as never);
+    for (const response of [
+      await project.GET(request(`/${PROJECT}`), ofProject),
+      await collection.POST(request('', 'POST', {})),
+      await restore.POST(request(`/${PROJECT}/history/${REVISION}/restore`, 'POST', { docVersion: 1 }), ofRevision),
+    ]) {
+      expect(await response.json()).toEqual({ layout: { id: PROJECT, doc, features: ['fight'] } });
+    }
+    const saved = await project.PATCH(request(`/${PROJECT}`, 'PATCH', { docVersion: 1, doc }), ofProject);
+    expect(await saved.json()).toEqual({ layout: { id: PROJECT } });
+  });
+});

@@ -936,14 +936,22 @@ order by created_at desc;
   in plain numbers, and `layout-fight.test.ts` holds the notes to the code. A fight with more in it
   than a track holds is refused at `beats`, with how many of them fit. One batch sets at most four
   fights (`fightsPerBatch`), so that no batch holds the server for long.
-- **After a release that adds a field to the layout document, an open studio tab must be reloaded,
-  and the release is rolled forward, not back.** The document's validator is strict: a page or a
-  server from before the field refuses every edit of a layout that has it ("is not a field of a
-  layout") and draws it wrongly. Nothing stored is lost. The fights told beat by beat (`hit`,
-  `keepFacing` and the joints `bodyPitch` and `bodyLift`) are such a release: a tab open since before
-  it must be reloaded once an agent sets a fight in its layout, before it is edited or a clip is
-  exported from it; and with the server rolled back, layouts with a new fight cannot be edited until
-  it is rolled forward again. The page does not ask for the reload itself.
+- **A release that lets a layout hold something new gives it a name, and is rolled forward, not
+  back.** The document's validator is strict: a page or a server from before the field refuses every
+  edit of a layout that has it ("is not a field of a layout") and draws it wrongly. Nothing stored is
+  lost. So the server names the features a document uses beside it, in every answer that carries one
+  to a page (`features`, worked out from the document by `layout-features.ts` and never stored), and
+  a studio tab that is told a name its own code does not know puts the layout away and asks for a
+  reload ("Reload to open this layout"): it plays, edits and exports nothing of it. With unsaved
+  work the usual choice comes first, so the copy can still be kept. A new field or value of the
+  document is one line at the end of `LAYOUT_FEATURES`, and `layout-features.test.ts` fails without
+  it. More of a feature that has shipped is a new name, since open tabs know the old one. What a
+  name cannot say is a raised cap or a wider range: an open tab then plays the layout and refuses
+  its edits. Two cases are not covered. A tab opened before the release that added the names asks
+  for nothing: once an agent sets a fight told beat by beat (`hit`, `keepFacing`, the joints
+  `bodyPitch` and `bodyLift`) in its layout, it must be reloaded by hand before it is edited or a
+  clip is exported from it. And with the server rolled back, layouts with something newer cannot be
+  edited, and a reload does not help, until it is rolled forward again.
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
   drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and

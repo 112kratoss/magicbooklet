@@ -16,6 +16,7 @@ import {
 } from '@/lib/backend-rate-limit';
 import { openLayoutExportRequest, updateLayoutExportRequest } from '@/lib/layout-export-request-service';
 import { listLayoutExports, readLayoutExport, recordLayoutExport } from '@/lib/layout-export-service';
+import { withLayoutFeatures } from '@/lib/layout-features';
 import {
   createLayoutProject,
   deleteLayoutProject,
@@ -86,8 +87,9 @@ type Resolved = ReturnType<typeof resolveDependencies>;
 type RateLimit = { scope: string; limit: number; windowSeconds: number };
 type Handled = { auth: AuthResult; serviceClient: ReturnType<typeof createServiceClient> };
 
+/** Every answer of these routes goes through here, so a document never reaches a page without its features named. */
 const toResponse = <Body>(result: LayoutServiceResult<Body>): Response =>
-  NextResponse.json(result.body, { status: result.status });
+  NextResponse.json(withLayoutFeatures(result.body), { status: result.status });
 
 /**
  * One request: admit the caller, count it against a limit when it changes something, run the

@@ -165,6 +165,15 @@ describe("the layout studio's calls to the layout routes", () => {
     expect(await api.load('layout-1')).toEqual({ ok: false, reason: 'failed' });
   });
 
+  it('reads the features a layout uses beside it, and nothing where the server named none', async () => {
+    const doc = { version: 1 };
+    const layout = { id: 'layout-1', title: 'T', docVersion: 3, doc };
+    const fetched = vi.fn().mockResolvedValueOnce(json(200, { layout: { ...layout, features: ['fight', 7, 'from-tomorrow'] } })).mockResolvedValueOnce(json(200, { layout }));
+    const api = createLayoutStudioApi(fetched);
+    expect(await api.load('layout-1')).toEqual({ ok: true, ...layout, features: ['fight', 'from-tomorrow'] });
+    expect(await api.load('layout-1')).toEqual({ ok: true, ...layout });
+  });
+
   it('records an export, and tells an unsaved version from the other refusals', async () => {
     const report = {
       docVersion: 4,
