@@ -1136,7 +1136,7 @@ describe('an operation whose fields the message only names', () => {
       const { models, dependencies } = world([says(TERRA, { reply: 'x', ops: [show(names)] }), says(TERRA, { reply: 'Moved Kenji.', ops: [moveKenji] })]);
       const result = await message({ dependencies });
       expect(result).toMatchObject({ ok: true, body: { outcome: 'applied' } });
-      expect(models.asked[1]!.user).toContain('There are none by that name');
+      expect(models.asked[1]!.user).toContain('None of those is under MORE OPERATIONS');
       expect(models.asked[1]!.user).not.toContain('NOTES (more operations');
     }
   });

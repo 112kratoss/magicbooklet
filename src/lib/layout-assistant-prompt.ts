@@ -345,7 +345,7 @@ export const buildLayoutAssistantShownPrompt = (userPrompt: string, known = true
   [
     userPrompt,
     '',
-    `You asked for the fields of more operations. ${known ? 'They are in NOTES.' : 'There are none by that name: OPERATIONS and MORE OPERATIONS name all there are.'} Answer now, in the same form: ${LAYOUT_ASSISTANT_SHOW_OP} cannot be sent again.`,
+    `You asked for the fields of more operations. ${known ? 'They are in NOTES.' : 'None of those is under MORE OPERATIONS: what OPERATIONS names it gives in full, and there are no others.'} Answer now, in the same form: ${LAYOUT_ASSISTANT_SHOW_OP} cannot be sent again.`,
   ].join('\n');
 
 const ANSWER_ECHO_CHARACTERS = 6_000;
