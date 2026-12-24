@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
-import { createLayoutFromOps, editLayoutWithOps } from '@/lib/layout-agent-service';
+import { createLayoutFromOps, editLayoutWithOps, findLandedLayoutBatch } from '@/lib/layout-agent-service';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -207,5 +207,35 @@ describe('a layout made by operations', () => {
   it('asked for again with its key, is the layout as it is stored, with nothing said to be applied', async () => {
     const now = { ...created, status: 'exists', title: 'Later name', doc: V4, doc_version: 7, summary: {} };
     expect(await create(now, { ops: [place] }).result).toMatchObject({ ok: true, replayed: true, applied: [], layout: { title: 'Later name', docVersion: 7, doc: V4 } });
+  });
+});
+
+describe('whether a batch is what took a layout on', () => {
+  const V5 = stored(after(V4, walk));
+  const asked = (history: Record<number, LayoutDoc>, ops: unknown[], failing = false) => {
+    const { user } = database({ version: 6, doc: V5 }, history);
+    if (failing) user.client.from = (() => ({ select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: new Error('down') }) }) }) }) }) })) as never;
+    return { user, answer: findLandedLayoutBatch({ supabase: user.client, userId: USER, projectId: PROJECT, base: V4, docVersion: 4, ops }) };
+  };
+
+  it('is told by what the next version holds: the very document the batch gives, in whatever order its keys come back', async () => {
+    const { user, answer } = asked({ 5: V5 }, [walk]);
+    expect(await answer).toMatchObject({ state: 'landed', doc: after(V4, walk) });
+    expect((await answer as { applied: string[] }).applied.length).toBe(1);
+    // Read as the account, at the version asked about, whatever the layout has moved on to since.
+    const [read] = user.tableCalls.filter((call) => call.table === 'layout_project_revisions');
+    expect(read!.filters).toEqual(expect.arrayContaining([['user_id', USER], ['project_id', PROJECT], ['doc_version', 5]]));
+  });
+
+  it('is not, where the next version holds something else, nothing, or a batch the version refuses', async () => {
+    // Another message's change is one version on and the assistant's too: it is not this batch.
+    const other = stored(after(V4, { op: 'move_entity', entityId: 'ana', x: 9 }));
+    expect(await asked({ 5: other }, [walk]).answer).toEqual({ state: 'absent' });
+    expect(await asked({}, [walk]).answer).toEqual({ state: 'absent' });
+    expect(await asked({ 5: V5 }, [tooFast]).answer).toEqual({ state: 'absent' });
+  });
+
+  it('says so where the history cannot be read, which is not the same as not there', async () => {
+    expect(await asked({ 5: V5 }, [walk], true).answer).toEqual({ state: 'unknown' });
   });
 });

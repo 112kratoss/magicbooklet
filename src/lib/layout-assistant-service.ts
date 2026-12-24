@@ -3,7 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendInfo } from '@/lib/backend-logger';
-import { editLayoutWithOps } from '@/lib/layout-agent-service';
+import { editLayoutWithOps, findLandedLayoutBatch } from '@/lib/layout-agent-service';
 import { reportShots } from '@/lib/layout-agent-view';
 import {
   LAYOUT_ASSISTANT_KEY_PATTERN,
@@ -44,7 +44,7 @@ import { askLayoutAssistantWriter, type LayoutAssistantAskFunction } from '@/lib
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import type { LayoutOpError } from '@/lib/layout-ops';
 import { readLayoutProject } from '@/lib/layout-project-service';
-import type { LayoutProject } from '@/lib/layout-projects';
+import { summarizeLayoutDoc, type LayoutProject } from '@/lib/layout-projects';
 
 /**
  * One message to the layout assistant (plan decision 5), from the request to the charge.
@@ -99,6 +99,7 @@ export type LayoutAssistantServiceResult = ({ ok: true; status: 200; body: Layou
 
 export interface LayoutAssistantServiceDependencies {
   readLayoutProject?: typeof readLayoutProject;
+  findLandedLayoutBatch?: typeof findLandedLayoutBatch;
   editLayoutWithOps?: typeof editLayoutWithOps;
   ask?: LayoutAssistantAskFunction;
   /** Null where the ledger cannot settle by use, or the price is not set: the message is refused unasked. */
@@ -207,6 +208,7 @@ export async function answerLayoutAssistantMessage({
   dependencies?: LayoutAssistantServiceDependencies;
 }): Promise<LayoutAssistantServiceResult> {
   const read = dependencies.readLayoutProject ?? readLayoutProject;
+  const findLanded = dependencies.findLandedLayoutBatch ?? findLandedLayoutBatch;
   const edit = dependencies.editLayoutWithOps ?? editLayoutWithOps;
   const ask = dependencies.ask ?? askLayoutAssistantWriter;
   const usage = dependencies.usage === undefined ? LAYOUT_ASSISTANT_USAGE : dependencies.usage;
@@ -229,6 +231,35 @@ export async function answerLayoutAssistantMessage({
   const found = await read({ supabase, userId, projectId });
   if (!found.ok) return found;
   const { layout } = found.body;
+
+  /**
+   * This message's own change, where the layout's history shows it: the revision one version on
+   * from the one the message was made for holds the very document its operations give. Told by
+   * what the document holds, since another of the creator's messages can be answered at the same
+   * time and its change is one version on and the assistant's too. Null where the history shows
+   * something else and `unknown` where it could not be read: the hold then goes back either way,
+   * which errs on the creator's side.
+   */
+  const landedChange = async (ops: readonly unknown[]): Promise<{ layout: LayoutProject; applied: string[] } | 'unknown' | null> => {
+    let found: Awaited<ReturnType<typeof findLandedLayoutBatch>>;
+    try {
+      found = await findLanded({ supabase, userId, projectId, base: layout.doc, docVersion: layout.docVersion, ops });
+    } catch (error) {
+      logBackendError('layout_assistant_landed_check_failed', { error });
+      return 'unknown';
+    }
+    if (found.state === 'unknown') {
+      // What says a change may have gone unpaid: its save was not answered, and neither was this.
+      logBackendError('layout_assistant_landed_check_failed', { projectId, docVersion: layout.docVersion });
+      return 'unknown';
+    }
+    if (found.state === 'absent') return null;
+    logBackendInfo('layout_assistant_landed_change_recognised', { projectId, docVersion: layout.docVersion + 1 });
+    return {
+      layout: { ...layout, docVersion: layout.docVersion + 1, doc: found.doc, summary: summarizeLayoutDoc(found.doc), updatedAt: new Date(now()).toISOString() },
+      applied: found.applied,
+    };
+  };
 
   const release = async (hold: LayoutAssistantHold, reason: string): Promise<void> => {
     try {
@@ -428,11 +459,36 @@ export async function answerLayoutAssistantMessage({
       });
       if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, errors: withheld } };
       const change = { supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' as const };
-      let edited = await edit(change);
+      // A save that throws is a save that was not answered, like one the service says failed.
+      const tryEdit = async (): Promise<Awaited<ReturnType<typeof edit>>> => {
+        try {
+          return await edit(change);
+        } catch (error) {
+          logBackendError('layout_assistant_edit_threw', { error });
+          return { ok: false, kind: 'service', failure: { ok: false, status: 500, body: { error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' } } };
+        }
+      };
+      const unanswered = (result: Awaited<ReturnType<typeof edit>>): boolean => !result.ok && result.kind === 'service' && result.failure.status >= 500;
+      let edited = await tryEdit();
       // A save that landed and whose answer was lost comes back as the service's failure, and
       // giving the hold back for it would give the change away. Sent once more, it is known as
       // its own repeat and answered as saved; one that had not landed is saved now.
-      if (!edited.ok && edited.kind === 'service' && edited.failure.status >= 500) edited = await edit(change);
+      const firstUnanswered = unanswered(edited);
+      if (firstUnanswered) edited = await tryEdit();
+      // The repeat can go unanswered too, or be met by a newer version that somebody else wrote
+      // after the first one landed. Given back then, the hold was the least of it: the page was
+      // told the message changed nothing and to send it again, and the second sending applied the
+      // change a second time. So the history is asked whether this batch is what took the layout
+      // on from the version it was made for; where it is, the change is told and charged.
+      if (firstUnanswered && !edited.ok && (unanswered(edited) || edited.kind === 'conflict')) {
+        const landed = await landedChange(answer.ops);
+        if (landed !== null && landed !== 'unknown') {
+          return { writer, round: { kind: 'applied', reply: answer.reply, layout: landed.layout, applied: landed.applied.map(layoutAssistantAppliedLine) } };
+        }
+        // Not known is not "nothing was changed": a conflict would be answered in those words. The
+        // hold goes back, and the page is told it could not be told.
+        if (landed === 'unknown' && edited.kind === 'conflict') return { writer, round: { kind: 'stop', refusal: unknownOutcome() } };
+      }
       if (edited.ok) return { writer, round: { kind: 'applied', reply: answer.reply, layout: edited.layout, applied: edited.applied.map(layoutAssistantAppliedLine) } };
       if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, errors: edited.errors } };
       if (edited.kind === 'conflict') {

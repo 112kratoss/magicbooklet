@@ -8,6 +8,8 @@ import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import {
   LAYOUT_STORAGE_LIMITS,
+  LAYOUT_DOC_MAX_DEPTH,
+  LayoutDocTooDeepError,
   layoutDocBytes,
   layoutUtf8Bytes,
   readLayoutExportInput,
@@ -49,6 +51,12 @@ describe('how the server counts a document', () => {
   it('measures a document as the database writes it: 545 bytes for the hard cases, as Postgres says', () => {
     const doc = JSON.parse(HARD_CASES) as unknown;
     expect(layoutDocBytes(doc)).toBe(545);
+    // Up to the depth a layout could ever have, and no deeper: the count is made before the
+    // validator runs, on whatever was sent.
+    const nested = (levels: number) => Array.from({ length: levels }).reduce<unknown>((inner) => [inner], 0);
+    expect(layoutDocBytes(nested(LAYOUT_DOC_MAX_DEPTH))).toBe(2 * LAYOUT_DOC_MAX_DEPTH + 1);
+    expect(() => layoutDocBytes(nested(LAYOUT_DOC_MAX_DEPTH + 1))).toThrow(LayoutDocTooDeepError);
+    expect(() => layoutDocBytes(nested(50_000))).toThrow(LayoutDocTooDeepError);
     // Sent, it is 165 characters: the measure is of what is stored.
     expect(JSON.stringify(doc)).toHaveLength(165);
     expect(readFileSync('supabase/tests/database/layout_projects.test.sql', 'utf8')).toContain(`'${HARD_CASES}'::jsonb::text`);
