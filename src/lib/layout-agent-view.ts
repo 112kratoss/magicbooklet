@@ -130,17 +130,15 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                     // there are five a second of them.
                     ...(mark.fallen === 'rises'
                       ? { getting_up: true }
-                      : mark.fallen === 'lies'
-                      ? { gait: 'lie' }
-                      : mark.keepFacing
+                      : mark.keepFacing && !mark.fallen
                       ? { fight: true }
                       : {
-                          gait: mark.gait,
+                          gait: mark.fallen ? 'lie' : mark.gait,
                           ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
                           ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
                           ...viaOf(mark.via),
                           ...easeOf(mark, DEFAULT_EASE.mark),
-                          ...(mark.joints ? { posed: true } : {}),
+                          ...(mark.joints && !mark.fallen ? { posed: true } : {}),
                         }),
                   })),
                 ),

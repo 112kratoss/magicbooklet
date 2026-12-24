@@ -391,6 +391,8 @@ export const RISE: readonly { after: number; pitch: number; lift: number; joints
   { after: 0.7, pitch: 0, lift: 0, shape: { drop: 0.42, lean: 0.75, nod: -0.2, twist: -0.2, hands: { L: [-0.2, 0.62, -0.5], R: [0.26, 0.8, -0.3] } } },
 ];
 export const RISE_SECONDS = 1;
+/** Seconds from lying still to a mark that has them on their feet: up, and a step to where it is. */
+export const UP_AND_A_STEP_S = 1.3;
 
 /** Hands where a guard has them, for a shape that says nothing of them. */
 export const DEFAULT_HANDS = guardHands;
