@@ -557,7 +557,8 @@ describe("the layout studio's Shoot panel", () => {
     // Choosing is not applying: arrowing through a list must not fill the undo list.
     expect(studio.getState().doc).toBe(before);
     fireEvent.click(frameApply);
-    expect(studio.getState().notice?.text).toBe('Framed AMARA: Close-Up');
+    // The sample's orbit follows her, and a close-up is its own aim: the bar says the follow went.
+    expect(studio.getState().notice?.text).toBe('Framed AMARA: Close-Up. The camera no longer follows AMARA.');
 
     fireEvent.change(camera.getByLabelText('Camera move'), { target: { value: 'orbit-180' } });
     fireEvent.click(moveApply);

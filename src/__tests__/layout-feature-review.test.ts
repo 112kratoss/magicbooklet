@@ -24,7 +24,7 @@ const problemsOf = (doc: LayoutDoc, kind: string, entityId?: string) =>
   buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === kind && (entityId === undefined || problem.entityIds?.includes(entityId)));
 
 describe('a framing', () => {
-  it('is its own aim: it lets go of an aim lock, on somebody else or on the subject framed', () => {
+  it('lets go of an aim lock on somebody else and under a close size, and keeps one on its own subject from a medium shot outwards', () => {
     const orbiting = ok([person('amara', 0, 5), person('kenji', 5.6, -1), { op: 'apply_camera_move', shotId: 'sh1', presetId: 'orbit-90-right', subjectId: 'amara' }]);
     expect(shotOf(orbiting).camera.trackEntityId).toBe('amara');
 
@@ -33,8 +33,12 @@ describe('a framing', () => {
     // The camera went to him and looks at him: with the lock left on Amara he was behind it.
     expect(problemsOf(framed, 'never_in_frame', 'kenji')).toEqual([]);
 
-    // On the subject framed too: a lock aims at four fifths of her height whatever the size, and
-    // a close-up taken under it was of her chest, with her face above the picture.
+    // On the subject framed, at a medium shot: the camera goes on turning with her as she walks.
+    // Let go there, one fixed key was left looking at where she stood at 0 s.
+    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'] }], orbiting)).camera.trackEntityId).toBe('amara');
+    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'WS' }], orbiting)).camera.trackEntityId).toBe('amara');
+    // Under a close size it is let go: a lock aims at four fifths of her height whatever the
+    // size, and a close-up taken under it was of her chest, with her face above the picture.
     const close = ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'CU' }], orbiting);
     expect(shotOf(close).camera.trackEntityId).toBeUndefined();
     const camera = new ShotEvaluator(close.scenes[0]!, shotOf(close)).evaluate(0).camera;
@@ -77,6 +81,17 @@ describe('a framing', () => {
     // A couch's corner is further from its middle than its side is.
     const corner = ok([thing('couch', 'furniture.couch', 0, 0), { op: 'frame_subject', shotId: 'sh1', subjectIds: ['couch'], angle: 'three_quarter_left' }]);
     expect(problemsOf(corner, 'camera_inside_object')).toEqual([]);
+  });
+
+  it('stands clear of a long subject framed together with a person', () => {
+    // The group's distance came from how far apart their middles are and the tallest of them: at
+    // 24 mm a bus and someone three metres from its middle put the camera inside the bus.
+    const doc = ok([
+      thing('bus', 'vehicle.bus', 0, 0),
+      person('p', 3, 0),
+      { op: 'frame_subject', shotId: 'sh1', subjectIds: ['bus', 'p'], focalLengthMm: 24 },
+    ]);
+    expect(problemsOf(doc, 'camera_inside_object')).toEqual([]);
   });
 
   it('from above shows a long subject from end to end', () => {

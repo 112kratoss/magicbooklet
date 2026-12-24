@@ -606,6 +606,67 @@ describe('answers that were lost, and writers that came between', () => {
     expect(api.save).toHaveBeenLastCalledWith('layout-1', { docVersion: 5, doc: store.getState().doc }, { leaving: true });
   });
 
+  // The server as the migration has it: a save from its own version is stored, the document it
+  // already holds sent again from one behind is answered as stored, and anything else is a conflict.
+  const aServer = (version: number) => {
+    const text = (doc: unknown) => JSON.stringify(doc);
+    const server = { version, doc: '', lose: 0, down: false };
+    const save: LayoutStudioApi['save'] = async (_id, input) => {
+      if (server.down) return lost;
+      const answered = (answer: LayoutSaveAnswer): LayoutSaveAnswer => (server.lose-- > 0 ? lost : answer);
+      if (input.docVersion === server.version) {
+        server.version++;
+        server.doc = text(input.doc);
+        return answered({ ok: true, id: 'layout-1', docVersion: server.version, replayed: false });
+      }
+      if (input.docVersion === server.version - 1 && text(input.doc) === server.doc) return answered({ ok: true, id: 'layout-1', docVersion: server.version, replayed: true });
+      return { ok: false, reason: 'conflict', docVersion: server.version };
+    };
+    return { server, save, text };
+  };
+
+  it("does not take the creator's own save for somebody else's when a tab is put behind another", async () => {
+    // Sweep of 1175: "leaving" is also a tab that is hidden, where the studio lives on. Skipping
+    // the older save there sent what was open from the old version, into a conflict with it.
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    server.lose = 1;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // A landed as 6 unanswered. The network is down for the autosave of B.
+    server.down = true;
+    controller.setLabel('kenji', 'B');
+    await wait();
+    expect(store.getState().saveState).toBe('failed');
+    // It comes back, and the creator switches tabs: the studio is not stopped.
+    server.down = false;
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
+  it('remembers a save sent as the page was hidden beside the older one, whichever of them landed', async () => {
+    const { store, controller, api, saves, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
+    const { server, save, text } = aServer(5);
+    api.save.mockImplementation(save);
+    // A never reaches the server.
+    server.down = true;
+    controller.setLabel('kenji', 'A');
+    await wait();
+    // B, sent as the tab is hidden, lands as 6 and its answer is lost.
+    server.down = false;
+    server.lose = 1;
+    controller.setLabel('kenji', 'B');
+    await saves.flush({ leaving: true });
+    expect(store.getState()).toMatchObject({ saveState: 'failed', docVersion: 5 });
+    // C: the two that got no answer are asked about, and the one the layout holds is found.
+    controller.setLabel('kenji', 'C');
+    await wait();
+    expect(store.getState()).toMatchObject({ saveState: 'saved', docVersion: 7 });
+    expect(server.doc).toBe(text(store.getState().doc));
+  });
+
   it('sends what is open when the save that got no answer is turned down on its second try', async () => {
     const { store, controller, api, wait } = studio({ layoutId: 'layout-1', docVersion: 5, saveState: 'saved' });
     api.save.mockResolvedValueOnce(lost);

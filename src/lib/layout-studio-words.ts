@@ -627,6 +627,7 @@ export const LAYOUT_STUDIO_EDITS = {
   cameraKeyRemoved: 'Removed a camera key',
   cameraMoveApplied: (move: string) => `Camera move: ${move}`,
   framed: (size: string, name: string) => `Framed ${name}: ${size}`,
+  framedAndLetGo: (size: string, name: string, followed: string) => `Framed ${name}: ${size}. The camera no longer follows ${followed}.`,
   lensChanged: (mm: number) => `Lens ${mm} mm`,
   shotLength: (seconds: number) => `Shot length ${seconds} s`,
   shotShape: (aspect: string) => `Shot shape ${aspect}`,

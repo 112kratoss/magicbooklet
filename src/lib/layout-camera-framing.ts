@@ -234,6 +234,13 @@ export function frameSubjectsPose(
     span += 1.6;
     const halfHorizontal = Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect];
     distance = Math.max(distance, span / 2 / halfHorizontal, 1.5);
+    // And clear of a long subject among them, as for one alone: from the group's middle that is
+    // as far as its own middle, and then its corners.
+    for (const subject of subjects) {
+      if (subject.reach <= LONG_SUBJECT_REACH_M) continue;
+      const off = Math.hypot(subject.pos.x - mid.x, subject.pos.z - mid.z);
+      distance = Math.max(distance, (off + subject.reach * Math.SQRT2 + CLEAR_OF_SUBJECT_M) / Math.cos(elevation));
+    }
   } else {
     // The size is worked out from the subject's height alone, which for a long subject (a car, a
     // bus) can be a place inside it. The camera stands clear of it; and a wide size, which is

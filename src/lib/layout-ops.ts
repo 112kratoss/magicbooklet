@@ -329,6 +329,9 @@ function keyOnMount(mount: Placed | null, key: CameraMark): CameraMark {
   };
 }
 
+/** The framings an aim lock on their subject is kept under: from a medium shot outwards. */
+const FOLLOWING_SIZES: ReadonlySet<string> = new Set(['EWS', 'WS', 'FS', 'MS']);
+
 /** A key an operation worked out in the world, as this shot's camera stores it at the key's time. */
 function storeWorldKey(motion: BatchMotion, scene: Scene, shot: Shot, key: CameraMark): CameraMark {
   const world = { ...key, position: { ...key.position, y: clampCameraHeight(key.position.y) } };
@@ -1324,10 +1327,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }));
       // A camera move may have locked the aim on a subject, and a locked aim overrides every
       // key's pan and tilt. Left on somebody else, this framing would move the camera and go on
-      // looking at them; left on the subject framed, it would aim at four fifths of their height
-      // whatever the size asked for, and a close-up would be of the chest. A framing is an aim of
-      // its own, so the lock is let go (the operation's line in the catalogue says so).
-      delete shot.camera.trackEntityId;
+      // looking at them. Left on the subject framed it aims at four fifths of their height
+      // whatever the size asked for: right for a medium shot or a wider one, where it keeps the
+      // camera turning with someone who walks, and wrong for a closer one, which it would take of
+      // the chest. So the lock stays only there (the operation's line in the catalogue says so).
+      const locked = shot.camera.trackEntityId;
+      const follows = locked !== undefined && op.subjectIds.length === 1 && op.subjectIds[0] === locked && FOLLOWING_SIZES.has(op.size ?? 'MS');
+      if (!follows) delete shot.camera.trackEntityId;
       // The pose is where the camera stands in the world at `at`, so on a vehicle it is written as
       // an offset from where the vehicle is then. A framing that replaces the keys is one key at
       // the start that holds that offset: written from the vehicle's place at 0 s, it would be out
