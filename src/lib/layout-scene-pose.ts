@@ -2,29 +2,46 @@
  * Puts the built stand-ins of a scene where the engine says they are at a moment: the one place that
  * turns an evaluated shot into the pose, place and turn of what is drawn, and into the shot's camera.
  *
- * The studio's 3D view (src/vendor/blockout/viewport/SceneManager.ts) calls it for every frame it
- * shows or exports. The lines were upstream's, inside that class's `applyTime`, and were moved here
- * unchanged so that whatever else draws a layout can call the same ones and not a copy that drifts.
+ * This is Blockout's code (`applyTime` in its `src/renderer/viewport/SceneManager.ts`, by Sam
+ * Wasserman, Apache-2.0, modified; see docs/third-party-notices.md). The studio's 3D view, our
+ * changed copy of that class (src/vendor/blockout/viewport/SceneManager.ts), calls it for every
+ * frame it shows or exports. The lines were moved out of it, into functions that are handed what
+ * they need, so that whatever else draws a layout calls the same ones and not a copy that drifts.
  *
- * It moves objects it is handed and makes none, so three.js is here in types alone.
+ * It runs in the browser and on the server (layout-modules-portable.test.ts): it moves objects it is
+ * handed and makes none, so three.js is here in types alone.
  */
 import type * as THREE from 'three';
 
 import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, GaitId, Scene, Shot, ShotState } from '@/vendor/blockout/engine/types';
-import type { BuiltAsset } from '@/vendor/blockout/viewport/builders';
 
 const RAD2DEG = 180 / Math.PI;
+
+/** What a stand-in is told to do with itself at a moment: `AnimInput` of the view's builders, by its shape. */
+export interface StandInPose {
+  gait: GaitId;
+  /** How far through a step, 0 to 1. */
+  phase: number;
+  speed: number;
+  distance: number;
+  time: number;
+  /** Radians a joint is turned on top of the gait's pose. */
+  overrides?: Record<string, number>;
+}
 
 /** A stand-in as it is drawn: its entity, what was built for it, and the object that is moved. */
 export interface PosedStandIn {
   entity: Entity;
-  built: Pick<BuiltAsset, 'animate'>;
+  built: { animate?: (pose: StandInPose) => void };
   root: THREE.Object3D;
 }
 
-/** The entities the shot's take gives marks to: the engine moves these, and the rest stand where they were put. */
+/**
+ * The entities the shot's take gives marks to, which the engine moves. The rest stand where they
+ * were put, or ride what they are attached to.
+ */
 export function trackedEntityIds(scene: Scene | null, shot: Shot | null): ReadonlySet<string> {
   const take = scene?.blocking.find((candidate) => candidate.id === shot?.blockingTakeId);
   return new Set((take?.tracks ?? []).filter((track) => track.marks.length > 0).map((track) => track.entityId));
