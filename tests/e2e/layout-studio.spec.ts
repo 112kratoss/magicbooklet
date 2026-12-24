@@ -756,6 +756,69 @@ test.describe('Layout Studio', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('a rider dragged alone leaves its parent where it is, and a drag carries the whole selection and whoever rides it', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const sample = await askStudio(page, (studio) => studio.state());
+    const put = (entityId: string, assetId: string, x: number, more: Record<string, unknown> = {}) => ({ op: 'add_entity', sceneId: sample.sceneId, entityId, assetId, x, z: 4, ...more });
+    // The rider is listed before what it rides, on a plain floor and clear of the sample's people.
+    const staged = applyLayoutOps(sample.doc as LayoutDoc, [
+      put('crate', 'prim.cube', 20, { y: 1 }), put('cart', 'prim.cube', 20), put('post', 'prim.cube', 23), { op: 'attach_entity', entityId: 'crate', parentId: 'cart' },
+    ]);
+    if (!staged.ok) throw new Error(JSON.stringify(staged.errors));
+    server.stored.set('stored-3', { title: 'A cart', docVersion: 1, doc: staged.doc });
+    await openStudio(page, '/create-layout?id=stored-3');
+    const where = (id: string) => askStudio(page, (studio, of) => studio.subject(of), id).then((subject) => subject!);
+    const all = async () => ({ crate: await where('crate'), cart: await where('cart'), post: await where('post') });
+    const select = async (...entityIds: string[]) => {
+      await askStudio(page, (studio, ids) => studio.setState({ selection: ids.length > 1 ? { kind: 'entities', entityIds: ids } : { kind: 'entity', entityId: ids[0] } }), entityIds);
+      await page.keyboard.press('.');
+      await expect.poll(() => askStudio(page, (studio) => studio.atRest())).toBe(true);
+      expect((await where(entityIds.at(-1)!)).gizmo).toBe(true);
+    };
+    /** Carries the gizmo of the last one selected off, and leaves the button down. */
+    const drag = async (id: string) => {
+      const { page: at } = await where(id);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x + 70, at.y + 12, { steps: 6 });
+    };
+    type Places = Awaited<ReturnType<typeof all>>;
+    const gone = (now: Places, was: Places, id: keyof Places) => [now[id].x - was[id].x, now[id].z - was[id].z] as const;
+    const expectTogether = (now: Places, was: Places, one: keyof Places, other: keyof Places) => {
+      const [a, b] = [gone(now, was, one), gone(now, was, other)];
+      expect(Math.hypot(...a), `${one} was carried`).toBeGreaterThan(0.2);
+      expect(Math.hypot(a[0] - b[0], a[1] - b[1]), `${other} goes with ${one}`).toBeLessThan(0.001);
+    };
+
+    // The rider by itself, before anything it rides has moved: it goes with the hand, not back to its
+    // place on the cart, which stays.
+    await select('crate');
+    const first = await all();
+    await drag('crate');
+    await expect.poll(async () => Math.hypot(...gone(await all(), first, 'crate')), 'the rider goes with the hand').toBeGreaterThan(0.2);
+    const lifted = await all();
+    expect(gone(lifted, first, 'cart')).toEqual([0, 0]);
+    await page.mouse.up();
+    await expect.poll(async () => server.stored.get('stored-3')!.docVersion, { timeout: 15_000 }).toBe(2);
+    const seated = await all();
+    expect(gone(seated, first, 'cart')).toEqual([0, 0]);
+    expect(Math.hypot(...gone(seated, lifted, 'crate')), 'the rider stays where it was let go').toBeLessThan(0.05);
+
+    // The cart and the post are selected, and the gizmo is on the post. The crate is only a rider.
+    await select('cart', 'post');
+    await drag('post');
+    await expect.poll(async () => Math.hypot(...gone(await all(), seated, 'crate')), 'the rider is drawn where the drag has its cart').toBeGreaterThan(0.2);
+    const held = await all();
+    expectTogether(held, seated, 'post', 'cart');
+    expectTogether(held, seated, 'cart', 'crate');
+    await page.mouse.up();
+    await expect.poll(async () => server.stored.get('stored-3')!.docVersion, { timeout: 15_000 }).toBe(3);
+    const kept = await all();
+    expectTogether(kept, seated, 'post', 'cart');
+    expectTogether(kept, seated, 'cart', 'crate');
+  });
+
   test('the number pad looks from the front and from the top, and A selects every subject', async ({ page }) => {
     await openStudio(page);
     const places = async () => {

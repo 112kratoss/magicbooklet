@@ -10,12 +10,16 @@ import {
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 
+import { operationsBeforeKling45Reprice } from './fixtures/kling-4-5-reprice-2026-12-24';
+
 /**
  * Release 2026-12-16-kling-4-5-preview: Kling 4.5 Preview joins the catalog (evidence:
  * docs/model-api-references/kling-4-5-preview.md, read 2026-12-16): text on
  * kling-4.5-preview/text-to-video, a start frame and an optional end frame on
  * kling-4.5-preview/image-to-video, 3–45 s at 480p or 1080p, audio always generated. The prices
- * are Kie's limited-time rates, which the owner chose to pin on 2026-12-16 until the offer ends.
+ * are Kie's limited-time rates, which the owner chose to pin on 2026-12-16 until the offer ends;
+ * it ended by 2026-12-24 and release kling-4-5-reprice-20261224 set the standing rates, so this
+ * test reads today's operations as they stood before that release.
  * Stacked on Seedance 2.5 Preview (seedance-preview-20261216, PR 1102), which adds no model. The
  * entry must equal the code build byte for byte, since the shadow verifier diffs projections.
  */
@@ -56,7 +60,11 @@ const MODEL = 'kling-4.5-preview';
 
 const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
 const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
-const operation = buildCodeGenerationModelOperations().find((candidate) => candidate.modelId === MODEL)!;
+// Today's build, read as it stood before kling-4-5-reprice-20261224 changed the two rates.
+const operations = new Map(
+  operationsBeforeKling45Reprice(buildCodeGenerationModelOperations()).map((candidate) => [candidate.modelId, candidate]),
+);
+const operation = operations.get(MODEL)!;
 const entry = manifest.entries.find((candidate) => candidate.modelId === MODEL)!;
 
 function descriptor() {
@@ -88,7 +96,7 @@ function quote(
 }
 
 function credits(input: GenerationModelQuoteInput): number {
-  return quoteGenerationModel(input, { catalog }).costCredits;
+  return quoteGenerationModel(input, { catalog, operations }).costCredits;
 }
 
 describe('kling-4-5-preview-20261216 release', () => {

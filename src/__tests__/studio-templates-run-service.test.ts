@@ -228,7 +228,7 @@ describe('the price of another template', () => {
   );
 
   it('counts the pictures the frame is drawn from, in the shape the run is made in', async () => {
-    expect(await quote({ recipe: recipes.drawn, pictureCount: 2, aspectRatio: '9:16' })).toMatchObject({ writer: 2, frame: 10, video: 88, total: 100 });
+    expect(await quote({ recipe: recipes.drawn, pictureCount: 2, aspectRatio: '9:16' })).toMatchObject({ writer: 2, frame: 10, video: 118, total: 130 });
     expect(catalog.mock.calls.map(([input]) => input)).toEqual([
       expect.objectContaining({ kind: 'video', settings: { aspectRatio: '9:16', resolution: '480p', duration: 10 } }),
       expect.objectContaining({ kind: 'image', settings: { aspectRatio: '9:16', resolution: '2K' }, inputCounts: { images: 2 } }),
@@ -247,7 +247,7 @@ describe('the price of another template', () => {
   });
 
   it('asks for no frame where the template draws none', async () => {
-    expect(await quote({ recipe: recipes.direct, pictureCount: 1 })).toMatchObject({ frame: 0, total: 90 });
+    expect(await quote({ recipe: recipes.direct, pictureCount: 1 })).toMatchObject({ frame: 0, total: 120 });
   });
 });
 
