@@ -243,7 +243,7 @@ async function withPictures(answer: CallToolResult, doc: LayoutDoc, request: Lay
   const said = (words: string, picture: Record<string, unknown>): CallToolResult => ({
     ...answer,
     content: [...answer.content, { type: 'text', text: words }],
-    structuredContent: { ...answer.structuredContent, picture },
+    structuredContent: { ...(answer.structuredContent as Record<string, unknown> | undefined), picture },
   });
   try {
     const { image, words, drawn, notDrawn, hidden } = await context.services.drawLayoutPictures(doc, request);
