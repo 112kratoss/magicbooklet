@@ -5,13 +5,15 @@ import { NextResponse } from 'next/server';
 import { applyPrivateNoStoreApiResponseHeaders, getApiRequestId } from '@/lib/api-cache';
 import { createBackendRateLimitResponse } from '@/lib/backend-rate-limit';
 import { withProviderFetchRequestId } from '@/lib/provider-fetch';
-import { createServiceClient, createUserClient } from '@/lib/server-helpers';
+import { requireRegisteredUser } from '@/lib/account-identity';
+import { authenticateRequest, createServiceClient, createUserClient } from '@/lib/server-helpers';
 import {
   planWorkflowBlueprintForRoute,
   type WorkflowBlueprintRouteResult,
 } from '@/lib/workflow-blueprint-service';
 
 type WorkflowBlueprintRouteDependencies = {
+  authenticateRequest?: typeof authenticateRequest;
   createServiceClient?: typeof createServiceClient;
   createUserClient?: typeof createUserClient;
   kieApiKey?: string;
@@ -21,6 +23,7 @@ type WorkflowBlueprintRouteDependencies = {
 
 function resolveDependencies(dependencies: WorkflowBlueprintRouteDependencies | undefined) {
   return {
+    authenticateRequest: dependencies?.authenticateRequest ?? authenticateRequest,
     createServiceClient: dependencies?.createServiceClient ?? createServiceClient,
     createUserClient: dependencies?.createUserClient ?? createUserClient,
     kieApiKey: dependencies?.kieApiKey ?? process.env.KIE_AI_API_KEY,
@@ -41,6 +44,11 @@ async function handleWorkflowBlueprintPOST(
   request: Request,
   dependencies: ReturnType<typeof resolveDependencies>,
 ) {
+  // The planner asks a model, on the account's own count. A registered account's, by the
+  // proxy's list and by this handler: the service below takes any verified session.
+  const auth = await dependencies.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
+  if (auth instanceof NextResponse) return auth;
+
   return toJsonResponse(await dependencies.planWorkflowBlueprintForRoute({
     request,
     createAdminSupabase: dependencies.createServiceClient,

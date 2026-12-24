@@ -2,6 +2,7 @@ import 'server-only';
 
 import { NextResponse } from 'next/server';
 
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import { authenticateRequest } from '@/lib/server-helpers';
 import {
@@ -35,7 +36,9 @@ async function handleWorkflowAssistantStateGET(
   context: WorkflowAssistantStateRouteContext,
   dependencies: ReturnType<typeof resolveDependencies>,
 ) {
-  const auth = await dependencies.authenticateRequest(request);
+  // Registered accounts alone, said here as well as at the proxy: the proxy finds a route's rule
+  // by the path as it was sent, and a path with a letter percent-encoded finds none.
+  const auth = await dependencies.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;

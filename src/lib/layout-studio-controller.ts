@@ -12,8 +12,7 @@ import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/type
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
-import { applyLayoutOps } from './layout-ops';
-import { layoutPlaceOf } from './layout-rider-seat';
+import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
 import {
   amendLayoutEdit,
   EMPTY_LAYOUT_HISTORY,
@@ -41,6 +40,8 @@ import {
 
 /** What the controller asks of the 3D view. The view is absent in a unit test and before it mounts. */
 export interface LayoutStudioViewPort {
+  /** The gizmo has the selection by the pointer, its button down: Undo and Redo wait for it. */
+  readonly gizmoHeld: boolean;
   /** Puts every subject back where the document says, after a drag whose move was refused. */
   revertToDocument(): void;
   viewCenterOnGround(): { x: number; z: number; heading: number };
@@ -98,6 +99,8 @@ export interface LayoutStudioController {
   announce(text: string, tone?: 'done' | 'refused'): void;
   gesture(gesture: Gesture): void;
   attachView(view: LayoutStudioViewPort | null): void;
+  /** The view's handles have something by the pointer: the layout is under the hand, and nothing else may change it. */
+  readonly gizmoHeld: boolean;
   /**
    * Takes a document somebody else made of this layout, as one step that Undo takes back. What was
    * selected, the tool and the playhead stay where the new document still has them.
@@ -296,7 +299,21 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   // is to be part of it (`joinNext`). Any other step, and any move of something else, ends it.
   let joining: { doc: LayoutDoc; ids: ReadonlySet<string> } | null = null;
 
+  /**
+   * The gizmo has something by the pointer: nothing else changes the layout until it is let go.
+   * Its drag is told as a distance when it ends, and a step taken back, brought on or made under
+   * it would have that distance written from somewhere the hand never held the subject. Said,
+   * so a key that does nothing is not taken for broken. The drag's own report comes after the
+   * view has let go, so it is never refused here.
+   */
+  const underTheHand = (): boolean => {
+    if (!view?.gizmoHeld) return false;
+    say(EDITS.letGoFirst, 'refused');
+    return true;
+  };
+
   const commit = (label: string, ops: LayoutOp[], more: { moved?: readonly string[] } = {}): boolean => {
+    if (underTheHand()) return false;
     liveEdit = null;
     // Whatever comes next, it is the one step that could have joined: a copy kept where it stood
     // and something else moved afterwards are two steps.
@@ -438,12 +455,19 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   };
 
   const controller: LayoutStudioController = {
+    get gizmoHeld() {
+      return view?.gizmoHeld === true;
+    },
     commit,
     live,
     endLive() {
       liveEdit = null;
     },
     undo() {
+      // Not under the hand: the gizmo's drag is told as a distance when it ends, and written
+      // onto a layout another step had changed meanwhile it put the subject where nobody had.
+      // As under a held transform, the key waits for the hand to let go.
+      if (underTheHand()) return;
       liveEdit = null;
       joining = null;
       if (held()) return;
@@ -458,6 +482,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       joining = last ? { doc: last.after, ids: new Set(selectionSubjectIds(store.getState().selection)) } : null;
     },
     takeBack() {
+      if (underTheHand()) return;
       liveEdit = null;
       joining = null;
       if (held()) return;
@@ -467,6 +492,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
     },
     redo() {
+      if (underTheHand()) return;
       liveEdit = null;
       joining = null;
       if (held()) return;
@@ -533,13 +559,18 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           // What rides a vehicle that is moved with it is carried by the vehicle, seat and all. A
           // move of its own would seat it again from where it was last placed, which is not where
           // it sits once its vehicle has been anywhere: it would be carried on twice, or thrown off.
+          // Not one with marks of its own: it is at its marks, which no vehicle carries, and left
+          // out it stayed behind while the hand had taken both.
           const inBatch = new Set(gesture.moves.map((move) => move.entityId));
           for (const move of gesture.moves) {
             const moved = entity(move.entityId);
             if (!moved || LAYOUT_KIT_IDS.has(moved.assetId)) continue;
-            if (moved.attachedTo !== undefined && inBatch.has(moved.attachedTo)) continue;
-            // Where it is drawn: something carried by a vehicle is written where it was put on it.
-            const from = layoutPlaceOf(scene()!, moved);
+            const current = scene();
+            const carried = moved.attachedTo !== undefined && inBatch.has(moved.attachedTo) && !(current && layoutEntityHasMarks(current, moved.id));
+            if (carried) continue;
+            // From where it is placed: for a rider that is its seat, which is where the view drew
+            // it and the hand took hold of it, whatever a layout stored long ago says of it.
+            const from = current ? layoutEntityPlace(current, moved) : moved.transform;
             ops.push({
               op: 'move_entity',
               entityId: moved.id,
@@ -548,7 +579,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
               ...(move.dy !== 0 ? { y: Math.max(0, round(from.position.y + move.dy)) } : {}),
               ...(move.dRotationY !== 0 ? { headingDeg: degrees(from.rotationY + move.dRotationY) } : {}),
               // Held to the layout's sizes: a hold that went past one ends at it.
-              ...(sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(from.scale * move.scale!))) } : {}),
+              ...(sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(moved.transform.scale * move.scale!))) } : {}),
             });
           }
           // A drag that moved nothing writes nothing; a kit that was grabbed goes back.
@@ -683,7 +714,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       for (const source of sources) {
         const entityId = nextEntityId(doc, source.assetId, ids);
         ids.push(entityId);
-        const from = layoutPlaceOf(scene()!, source);
+        // From where it is placed, which for a rider is its seat: an older layout can hold one
+        // whose stored place is where its vehicle used to be.
+        const scene = sceneOf(store.getState());
+        const from = { ...(scene ? layoutEntityPlace(scene, source) : source.transform), scale: source.transform.scale };
         ops.push({
           op: 'add_entity',
           sceneId,

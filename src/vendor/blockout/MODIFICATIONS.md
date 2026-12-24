@@ -115,7 +115,7 @@ are changed, and each says so in its first line:
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,890.
+from 2,505 lines to about 1,930.
 
 How it is driven:
 
@@ -210,6 +210,23 @@ Also changed:
   subject with marks is drawn where the shot has it at the playhead, which is
   not where its transform says, so only the distance is true of both, and the
   document's owner moves the transform and the marks by it.
+- **It says while the gizmo is held.** `gizmoHeld` is true from the press on
+  the gizmo to its release. A drag is reported when it ends, and as a distance,
+  so the document's owner must not take a step back or bring one on under it:
+  Undo pressed mid-drag had that distance written onto the document from
+  before the step (`tests/e2e/layout-studio.spec.ts` holds it).
+- **A drag the gizmo leaves standing is ended.** three's `TransformControls`
+  puts its drag down only on a `pointerup` whose button is the first. A drag
+  let go under another button (the browser tells the last release as that
+  button's), a `pointercancel` or a lost capture stood for ever: the move was
+  never reported and `gizmoHeld` stayed true until a whole new click on the
+  view. The view now ends such a drag itself (`endGizmoDrag`: on a `pointerup`
+  that leaves no button down, on `pointercancel` and `lostpointercapture`),
+  where the hand left it, and reports it as any other. Not on the window's
+  `blur`: the button is still down then, the orbit controls heard the same
+  press and are only kept still by being switched off while the gizmo drags,
+  and a drag ended there swung the free view round at the next move of the
+  pointer. A window left in mid-drag keeps its drag, which ends at the release.
 - **The clock runs while the live view stands down.** `suspendLive` stopped
   the whole loop, the clock with it. Deliver shows the clip's own clean frames
   in place of the live view and plays the shot from the same clock, so the

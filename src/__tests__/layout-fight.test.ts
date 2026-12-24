@@ -560,6 +560,21 @@ describe('what comes after a fight', () => {
     }
   });
 
+  it('is fought where a vehicle has taken its riders', () => {
+    const doc = staged([
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'truck', assetId: 'vehicle.pickup', x: 0, z: 0 },
+      person('a', -0.6),
+      person('b', 0.6),
+      ...['a', 'b'].map((entityId) => ({ op: 'attach_entity', entityId, parentId: 'truck' })),
+      { op: 'move_entity', entityId: 'truck', x: 20 },
+      fight([{ atS: 2, by: 'a', on: 'b', move: 'jab' }]),
+    ]);
+    for (const track of doc.scenes[0]!.blocking[0]!.tracks) for (const mark of track.marks) expect(Math.abs(mark.position.x - 20)).toBeLessThan(2);
+    const report = buildLayoutShotReport(doc, 'sh1');
+    expect(report.hits).toHaveLength(1);
+    expect(report.problems.filter((problem) => problem.kind === 'blow_misses')).toEqual([]);
+  });
+
   it('is fought on one level, by one who comes down to it on time', () => {
     const roof = [person('a', 0, 0, { y: 3 }), person('b', 6)];
     const doc = staged([...roof, fight([{ atS: 4, by: 'a', on: 'b', move: 'jab' }])]);

@@ -2,7 +2,7 @@
 
 import { Button, SegmentedControl, Surface, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
-import { layoutPlaceOf } from '@/lib/layout-rider-seat';
+import { layoutEntityPlace } from '@/lib/layout-ops';
 import { degrees } from '@/lib/layout-studio-controller';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LAYOUT_SUBJECT_COLOURS } from '@/lib/layout-subject-colours';
@@ -52,8 +52,9 @@ export default function LayoutInspector() {
   } else {
     const id = entity.id;
     const labelText = entity.label?.text ?? '';
-    // Something carried by a vehicle is where the vehicle took it, not where it was written.
-    const place = scene ? layoutPlaceOf(scene, entity) : entity.transform;
+    // Where it is placed, which for what rides something is its seat: the place the view draws
+    // it at and a typed number moves it from, whatever an older layout stored for it.
+    const place = scene ? layoutEntityPlace(scene, entity) : { position: entity.transform.position, rotationY: entity.transform.rotationY };
     const facing = Math.round(degrees(place.rotationY));
     body = (
       <>
