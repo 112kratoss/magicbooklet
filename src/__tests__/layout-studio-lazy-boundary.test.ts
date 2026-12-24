@@ -284,6 +284,23 @@ describe("the layout studio's lazy boundary", () => {
     expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).not.toContain('@/lib/layout-pictures');
   });
 
+  it('has one file that loads the drawing code, counting the studio\'s own', () => {
+    // The check above passes over the studio's files, and some of them the chat's route loads.
+    const doors = (read: ImportReader = importsOf): string[] =>
+      sourcesUnder(SRC)
+        .filter((file) => read(file).dynamic.some((specifier) => {
+          const target = resolveLocal(specifier, file);
+          return target !== null && /^lib\/layout-picture/u.test(relative(target));
+        }))
+        .map(relative);
+    expect(doors()).toEqual(['lib/mcp-server-service.ts']);
+    const second = 'lib/layout-agent-service.ts';
+    expect(doors((asked) => {
+      const real = importsOf(asked);
+      return relative(asked) === second ? { ...real, dynamic: [...real.dynamic, '@/lib/layout-pictures'] } : real;
+    })).toContain(second);
+  });
+
   it('would catch each way in: a direct import, one through other files, and a dynamic one', () => {
     const all = sourcesUnder(SRC);
     const page = 'app/create-video/CreateVideoClient.tsx';
