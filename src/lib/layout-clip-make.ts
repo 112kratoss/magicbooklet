@@ -1,0 +1,94 @@
+import 'server-only';
+
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+import sharp from 'sharp';
+
+import { LayoutClipPainter, layoutClipEncoderArgs, scriptOfShot } from '@/lib/layout-clip-render';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import type { LayoutExportPlan } from '@/lib/layout-export-plan';
+import { mediaEncoderCommand } from '@/lib/media-encoder-limit';
+import { createMediaScratchWorkspace } from '@/lib/staging-workspace';
+import { getFfmpegPath } from '@/lib/video-poster';
+
+/** The clip was not finished by its deadline, or whoever asked for it no longer holds the request. Nothing of it is kept. */
+export class LayoutClipStopped extends Error {
+  constructor(readonly why: 'out_of_time' | 'lost') {
+    super(`The layout clip was stopped: ${why}.`);
+    this.name = 'LayoutClipStopped';
+  }
+}
+
+export interface MadeLayoutClip {
+  plan: LayoutExportPlan;
+  sceneId: string;
+  clip: Buffer;
+  firstFrame: Buffer;
+  lastFrame: Buffer;
+}
+
+/**
+ * Draws a shot's clip and its two stills. `mayGoOn` is asked before every frame, and after the last,
+ * whether to stop: the clip is whole or it is not there at all.
+ */
+export async function makeLayoutClip({
+  doc,
+  shotId,
+  mayGoOn,
+}: {
+  doc: LayoutDoc;
+  shotId: string;
+  mayGoOn: () => Promise<'yes' | LayoutClipStopped['why']>;
+}): Promise<MadeLayoutClip> {
+  const { plan, sceneId, frames, end } = scriptOfShot(doc, shotId);
+  const painter = new LayoutClipPainter(doc, plan);
+  // A quarter over what the encoder may write at its ceiling, in whole KiB.
+  const maxBytes = Math.ceil((plan.bitrate / 8) * plan.durationS * 1.25 / 1024) * 1024 + 1024 * 1024;
+  const workspace = await createMediaScratchWorkspace(maxBytes);
+  try {
+    const output = path.join(workspace.mediaDirectory, 'clip.mp4');
+    const command = await mediaEncoderCommand(getFfmpegPath(), layoutClipEncoderArgs(plan, output), maxBytes);
+    const encoder = spawn(command.executable, command.args, { stdio: ['pipe', 'ignore', 'pipe', workspace.readerLeaseFd] });
+    const said: Buffer[] = [];
+    encoder.stderr!.on('data', (chunk: Buffer) => said.push(chunk));
+    let broken: Error | null = null;
+    encoder.on('error', (error) => { broken = error; });
+    // An encoder that ends early closes its input under the writer: its own words say why.
+    encoder.stdin!.on('error', () => {});
+    const closed = new Promise<number | null>((resolve) => encoder.on('close', resolve));
+    let over = false;
+    void closed.then(() => { over = true; });
+
+    let firstFrame: Uint8Array | null = null;
+    try {
+      for (const frame of frames) {
+        const answer = await mayGoOn();
+        if (answer !== 'yes') throw new LayoutClipStopped(answer);
+        if (over || broken) break;
+        const rgb = painter.draw(frame);
+        firstFrame ??= rgb;
+        if (!encoder.stdin!.write(rgb)) await Promise.race([once(encoder.stdin!, 'drain').catch(() => {}), closed]);
+      }
+      encoder.stdin!.end();
+      const code = await closed;
+      if (broken) throw broken;
+      if (code !== 0) throw new Error(`ffmpeg exited with code ${code ?? 'unknown'}: ${Buffer.concat(said).toString('utf8').slice(-2000)}`);
+    } catch (error) {
+      encoder.kill('SIGKILL');
+      // The encoder holds the workspace's lease until it is gone.
+      await closed;
+      throw error;
+    }
+
+    const answer = await mayGoOn();
+    if (answer !== 'yes') throw new LayoutClipStopped(answer);
+    if ((await stat(output)).size >= maxBytes) throw new Error('The layout clip reached its size limit.');
+    const still = (rgb: Uint8Array) => sharp(rgb, { raw: { width: plan.width, height: plan.height, channels: 3 } }).png().toBuffer();
+    return { plan, sceneId, clip: await readFile(output), firstFrame: await still(firstFrame!), lastFrame: await still(painter.draw(end)) };
+  } finally {
+    await workspace.cleanup();
+  }
+}
