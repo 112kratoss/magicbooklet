@@ -123,6 +123,14 @@ describe("the studio's \"the creator is at work\"", () => {
     // A hold is told of a repeat too, so a held axis letter is one press.
     expect(handler).toContain('repeat: event.repeat');
   });
+
+  it('puts a hold back before it sends what is unsaved as the page is left', () => {
+    const page = readFileSync(path.join(process.cwd(), 'src/app/create-layout/LayoutStudioClient.tsx'), 'utf8');
+    const leaving = page.slice(page.indexOf('const onLeave = () => {'));
+    const putBack = leaving.indexOf('studio.modal.cancel();');
+    expect(putBack).toBeGreaterThan(-1);
+    expect(putBack).toBeLessThan(leaving.indexOf('saves.flush({ leaving: true })'));
+  });
 });
 
 describe('layoutFieldTakesTyping', () => {

@@ -578,7 +578,9 @@ describe("the controller's part in a held transform and its keys", () => {
   });
 
   it.each([
-    ['on a vehicle', { rig: 'carMount', mountEntityId: 'car' } as const],
+    // Kenji stands still, and is turned to 60 degrees below: a mount whose heading has a sine, so
+    // a wrong sign in the turn between its frame and the scene's is seen.
+    ['on a mount', { rig: 'carMount', mountEntityId: 'kenji' } as const],
     ['on a shaking rig', { rig: 'handheld', rigIntensity: 1 } as const],
   ])("writes a camera %s in its keys' own figures: I leaves the shot as it was, and a move takes the camera as far as the hand did", (_name, options) => {
     const { store, controller } = studio();
@@ -587,6 +589,7 @@ describe("the controller's part in a held transform and its keys", () => {
     // The sample's camera is aimed at Amara whatever its keys say. Let go of her, so the aim is the keys'.
     expect(
       controller.commit('Camera', [
+        { op: 'move_entity', entityId: 'kenji', headingDeg: 60 },
         { op: 'aim_lock', shotId, subjectId: null },
         { op: 'set_camera_options', shotId, ...options },
       ]),
@@ -622,6 +625,12 @@ describe("the controller's part in a held transform and its keys", () => {
     expect(moved.position.z).toBeCloseTo(keyed.position.z + 0.5, 3);
     expect(Math.cos(moved.pan - keyed.pan - 0.3)).toBeCloseTo(1, 5);
     expect(moved.tilt).toBeCloseTo(keyed.tilt, 3);
+
+    // A roll past what a key may hold is turned down, and the view puts the body back.
+    const doc = store.getState().doc;
+    controller.gesture({ kind: 'cameraMoved', time: 2, x: moved.position.x, y: moved.position.y, z: moved.position.z, pan: moved.pan, tilt: moved.tilt, roll: moved.roll + 2.1 });
+    expect(store.getState().doc).toBe(doc);
+    expect(store.getState().notice).toMatchObject({ tone: 'refused' });
     expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
   });
 

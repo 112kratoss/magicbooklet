@@ -295,7 +295,12 @@ export default function LayoutStudioClient({
     if (resume) void layoutSavesSettled(LEAVE_WAIT_MS).then(() => saves.resumeCreate(resume.key, resume.start));
     // Leaving the page sends what is unsaved, as a request the browser finishes after the page.
     // It is registered for whoever reads the list of layouts next, which waits for it.
-    const onLeave = () => trackLayoutSave(saves.flush({ leaving: true }));
+    // What the keyboard holds is put back first: a copy that was being placed is not stored where
+    // it was made, inside its original.
+    const onLeave = () => {
+      studio.modal.cancel();
+      trackLayoutSave(saves.flush({ leaving: true }));
+    };
     const onHidden = () => {
       if (document.visibilityState === 'hidden') onLeave();
     };

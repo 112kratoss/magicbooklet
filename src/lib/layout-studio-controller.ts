@@ -547,8 +547,11 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
             y: Math.max(0.1, round(own.position.y + by.y)),
             z: round(own.position.z + by.x * sin + by.z * cos),
             panDeg: degrees(own.pan + gesture.pan - full.pan),
+            // Held to straight up and down, which a rig's shake alone can take it past. A roll past
+            // its limit is not held to it: the layout turns that down and the body goes back, where
+            // a clamp would leave the camera on its side.
             tiltDeg: Math.min(90, Math.max(-90, degrees(own.tilt + gesture.tilt - full.tilt))),
-            rollDeg: Math.min(90, Math.max(-90, degrees(own.roll + gesture.roll - full.roll))),
+            rollDeg: degrees(own.roll + gesture.roll - full.roll),
           };
           const key = cameraKeyAt(state.time);
           commit(
