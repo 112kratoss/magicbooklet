@@ -784,6 +784,19 @@ async function quote(context: McpToolContext, body: GenerationModelQuoteInput) {
   });
 }
 
+/**
+ * The fields a refusal turns on, for the sentence an agent reads: the refusal's own words say
+ * only that something is wrong ("Some model settings are no longer available."), and the field
+ * is what to change. `field_errors` carries the same beside it, for a client that reads data.
+ */
+function fieldErrorWords(fieldErrors: unknown): string {
+  if (!isRecord(fieldErrors)) return '';
+  const named = Object.entries(fieldErrors)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0)
+    .map(([field, words]) => `${field}: ${words}`);
+  return named.length > 0 ? ` ${named.join(' ')}` : '';
+}
+
 function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGenerationModelQuote>>, { ok: false }>): CallToolResult {
   if (result.code === 'RATE_LIMITED') return rateLimited(result.retryAfterSeconds);
   if (result.code === 'CATALOG_CHANGED') {
@@ -793,7 +806,7 @@ function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGeneration
     return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${result.error} Call list_models for the models on offer.`, { catalog_error: result.code });
   }
   if (result.code === 'INVALID_MODEL_SETTINGS') {
-    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${result.error} Check the settings against get_model.`, { field_errors: result.fieldErrors });
+    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${result.error}${fieldErrorWords(result.fieldErrors)} Check the settings and input_counts against get_model.`, { field_errors: result.fieldErrors });
   }
   if (result.status >= 500) return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, result.error);
   return toolFailure(result.code, result.error, { field_errors: result.fieldErrors });
@@ -869,7 +882,7 @@ const LOST_CALL_WORDS = `If an earlier call for this run never answered, look fo
 const NEXT_TRY_WORDS = `The next try takes a new idempotency_key: this one is tied to this call and may be spent. ${LOST_CALL_WORDS}`;
 
 const CREATE_MEDIA_INPUT = z.object({
-  slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example references, startFrame, endFrame).'),
+  slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example imageReferences, startFrame, endFrame): a slot\'s own key, under an input mode\'s slots, not the mode\'s key.'),
   kind: INPUT_KIND,
   url: z.url().optional().describe('The media\'s URL as Magic Booklet gave it: the input.url upload_input answered for a file you staged, or an output URL from get_generation or list_creations (one of the creator\'s own creations). Any other web URL is refused: stage outside media with upload_input first.'),
   storage_path: z.string().min(1).max(512).optional().describe('The input.storage_path upload_input answered beside the URL; send both for a staged file.'),
@@ -1030,7 +1043,7 @@ const createMediaTool = defineTool({
     if (code === 'INVALID_GENERATION_REQUEST' || code === 'INVALID_MODEL_SETTINGS') {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        `${message} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        `${message}${fieldErrorWords(result.body.fieldErrors)} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
         { field_errors: isRecord(result.body.fieldErrors) ? result.body.fieldErrors : {} },
       );
     }

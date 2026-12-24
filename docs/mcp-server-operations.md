@@ -1007,6 +1007,34 @@ where cost_credits is not null and created_at > date_trunc('month', now())
 group by client_id order by credits desc;
 ```
 
+## A run's pictures: references or frames
+
+An agent builds a run from `get_model`, and a model's `referenceMode` control is there only where
+there is a choice: a model that takes a start frame and reference pictures lists it, with `frames`
+as its default. `quote_generation` and `create_media` read a run that states no `referenceMode`
+by its inputs (the catalog's quote, `normalizeDescriptorSettings` in
+`src/lib/generation-model-catalog.ts`, which both tools and both creators price a run with):
+
+- On a model that lists the control, pictures, clips and tracks make it a references run. A run of
+  a start frame and an end frame says `referenceMode: "frames"`.
+- On a video model with reference slots and no frame slot, which lists no control, they make it a
+  references run too. Today those are Muse Video 2.0 and Gemini Omni Video
+  (`reference-only-video-model-quote.test.ts` reads the list off the catalog).
+- On a model with frame slots and no control (Kling 3.0, Hailuo 2.3), a picture is its start frame.
+
+Until 2026-12-24 the second case fell to the default, `frames`, and was held to the two pictures a
+start frame and an end frame make: on production `quote_generation` refused Muse Video 2.0 with
+six pictures unless `settings.referenceMode: "elements"` was sent, a setting `get_model` does not
+list for it. One and two pictures were priced, at the same price. A mode the request states is
+left as it is, so the website and the app, which always state one, price and start as before, and
+no price reads the mode.
+
+A refusal of a run's settings or inputs names the field in the sentence the agent reads, not only
+in `field_errors`: `INVALID_REQUEST: Some model settings are no longer available.
+imageReferences: Reference images supports up to 10. …`. A slot is named in `create_media.inputs[]`
+by its own key (`imageReferences`), not by its input mode's (`references`): the mode's key is
+answered `… does not support the references input.`
+
 ## Connected apps
 
 A creator sees the agents they approved under **Connected apps** on `/profile/edit` (one row per

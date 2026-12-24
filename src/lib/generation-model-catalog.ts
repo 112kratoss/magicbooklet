@@ -1170,6 +1170,23 @@ function normalizeControlCandidate(
     : stringValue;
 }
 
+/**
+ * A video model with reference slots and no frame slot. Its references mode is gated on no
+ * setting and it publishes no `referenceMode` control, there being one way it takes a
+ * picture, so a run that follows its description states no mode. Its inputs are references
+ * all the same (`getVideoInputAffordances` answers both creators so): left at the default,
+ * "frames", such a run was held to the two pictures a start and an end frame make, and
+ * Muse Video 2.0 could not be priced or started with a third (2026-12-24).
+ */
+function takesReferencesAndNoFrame(descriptor: GenerationModelDescriptor): boolean {
+  if (descriptor.kind !== 'video') return false;
+  const slots = (descriptor.inputModes ?? []).flatMap((mode) => mode.slots);
+  return !slots.some((slot) => slot.role === 'startFrame' || slot.role === 'endFrame')
+    && slots.some((slot) => (
+      slot.key === 'imageReferences' || slot.key === 'videoReferences' || slot.key === 'audioReferences'
+    ));
+}
+
 function normalizeDescriptorSettings(
   descriptor: GenerationModelDescriptor,
   rawSettings: Record<string, unknown>,
@@ -1241,14 +1258,17 @@ function normalizeDescriptorSettings(
   if (
     rawSettings.referenceMode === undefined
     && hasReusableReferenceInputs
-    && (descriptor.inputModes ?? []).some((mode) => (
-      mode.conditions?.some((condition) => (
-        condition.source === 'setting'
-        && condition.key === 'referenceMode'
-        && condition.operator === 'equals'
-        && condition.value === 'elements'
+    && (
+      (descriptor.inputModes ?? []).some((mode) => (
+        mode.conditions?.some((condition) => (
+          condition.source === 'setting'
+          && condition.key === 'referenceMode'
+          && condition.operator === 'equals'
+          && condition.value === 'elements'
+        ))
       ))
-    ))
+      || takesReferencesAndNoFrame(descriptor)
+    )
   ) {
     // V1 clients predate the generic input-mode control. Preserve their
     // reference uploads by selecting the reusable-reference mode from the

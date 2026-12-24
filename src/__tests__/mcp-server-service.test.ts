@@ -26,7 +26,14 @@ import {
   SHOWCASE_PUBLISH_RATE_LIMIT,
 } from '@/lib/backend-rate-limit';
 import { getCreationPostTitleSuggestion } from '@/lib/creation-post-title';
-import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
+import {
+  GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
+  buildGenerationModelCatalog,
+  quoteGenerationModel,
+  type GenerationModelQuoteInput,
+} from '@/lib/generation-model-catalog';
+import { quoteInputOf, quoteRefusal } from '@/lib/generation-model-quote-service';
+import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 import { markGenerationStartRefusal } from '@/lib/generation-public-failure';
 import { GenerationServiceError } from '@/lib/generation-service-core';
 import { hashGenerationStartRequest, withGenerationStartIdempotency } from '@/lib/generation-start-idempotency';
@@ -65,6 +72,7 @@ import { MAX_POST_MEDIA_ITEMS } from '@/lib/post-media';
 import { PROMPT_ENHANCEMENT_RUNNING_STATUS } from '@/lib/prompt-enhancement-service';
 import { promptEnhancerDeadlineMsForWait } from '@/lib/prompt-enhancer';
 import { mapGenerationStartRouteError } from '@/lib/unified-generation-route-service';
+import { startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
 
 const SITE = 'https://magicbooklet.test';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -723,6 +731,164 @@ describe('quote_generation', () => {
       if (code === 'RATE_LIMITED') expect(structured(result).error).toMatchObject({ retry_after_seconds: 33 });
       if (code === 'INVALID_REQUEST') expect(structured(result).error).toMatchObject({ field_errors: refusal.fieldErrors });
     }
+  });
+});
+
+// A model whose only input is reference pictures lists no `referenceMode` control, so an agent
+// that builds its run from get_model sends none. These act quote_generation and create_media
+// through the catalog's own quote and the start's own pricing, over the code catalog, as the
+// live server does over the published one (found there with Muse Video 2.0, 2026-12-24).
+describe('a run of reference pictures on a model that takes nothing else', () => {
+  const codeCatalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: GENERATION_MODEL_CATALOG_SCHEMA_VERSION });
+  const codeOperations = new Map(buildCodeGenerationModelOperations().map((entry) => [entry.modelId, entry]));
+  const muse = codeCatalog.models.find((model) => model.id === 'muse-video-2.0')!;
+
+  /** The quote service over the catalog's own engine. */
+  const quoteFromCatalog = (async ({ body }: { body: Partial<GenerationModelQuoteInput> }) => {
+    try {
+      return { ok: true as const, quote: quoteGenerationModel(quoteInputOf(body as GenerationModelQuoteInput)) };
+    } catch (error) {
+      return quoteRefusal(error);
+    }
+  }) as unknown as McpToolServices['createGenerationModelQuote'];
+
+  /** The start route over the start's own parsing, pricing and dispatch; the provider call is the stand-in. */
+  function startFromCatalog() {
+    const startVideo = vi.fn(async () => ({ predictionId: 'provider-task', generationId: GENERATION_ID, remainingCredits: 40, cost: 60 }));
+    const postUnifiedGenerationForRoute = (async (input: { request: Request; readRequestBody: () => Promise<unknown> }) => {
+      try {
+        const body = await input.readRequestBody() as Record<string, unknown>;
+        const payload = await startUnifiedGenerationForRoute(
+          {
+            request: input.request,
+            body,
+            userId: USER_ID,
+            callerIsGuest: false,
+            supabase: { tag: 'user' } as never,
+            adminSupabase: {
+              rpc: vi.fn(async (fn: string) => (
+                fn === 'claim_generation_start_request' ? { data: 'claimed', error: null } : { data: true, error: null }
+              )),
+              from: vi.fn(() => {
+                const builder = { select: () => builder, eq: () => builder, maybeSingle: async () => ({ data: null, error: null }) };
+                return builder;
+              }),
+            } as never,
+          },
+          {
+            loadCatalog: vi.fn(async () => ({
+              catalog: codeCatalog,
+              operations: codeOperations,
+              source: 'code' as const,
+              releaseId: null,
+              releaseSchemaVersion: GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
+            })) as never,
+            resolveSource: vi.fn(async () => null) as never,
+            enforceRateLimit: vi.fn(async () => undefined) as never,
+            startVideo: startVideo as never,
+            startMotion: vi.fn() as never,
+            resolveInputSource: vi.fn(async (...call: [unknown, string]) => call[1]) as never,
+            probeInputDuration: vi.fn(async () => null),
+          },
+        );
+        return { ok: true as const, body: payload };
+      } catch (error) {
+        return mapGenerationStartRouteError(error, { logEvent: 'unified_generation_start_failed', fallbackMessage: 'Failed to start generation.' });
+      }
+    }) as unknown as McpToolServices['postUnifiedGenerationForRoute'];
+    return { startVideo, postUnifiedGenerationForRoute };
+  }
+
+  /** The run an agent builds from get_model's answer for Muse Video 2.0: its three settings and its one slot. */
+  function museRun(pictures: number) {
+    const [slot] = muse.inputModes!.flatMap((mode) => mode.slots);
+    return {
+      kind: 'video' as const,
+      model_id: muse.id,
+      catalog_revision: codeCatalog.revision,
+      prompt: 'A woman in a red raincoat hails a taxi on a rainy street at night.',
+      settings: { aspectRatio: '16:9', resolution: '720p', duration: 10 },
+      inputs: Array.from({ length: pictures }, (_, index) => ({
+        slot: slot!.key,
+        kind: 'image' as const,
+        url: `https://project.supabase.test/storage/v1/object/sign/uploads/reference-${index + 1}.png?token=read`,
+        storage_path: `uploads/${USER_ID}/reference-${index + 1}.png`,
+      })),
+      expected_cost_credits: 60,
+      idempotency_key: `muse-run-${pictures}`,
+    };
+  }
+
+  it('is what get_model describes: three settings, one slot of reference pictures, no referenceMode', () => {
+    expect(muse.controls.map((control) => control.key)).toEqual(['aspectRatio', 'resolution', 'duration']);
+    expect(muse.inputModes!.map((mode) => [mode.key, mode.slots.map((slot) => slot.key)])).toEqual([['references', ['imageReferences']]]);
+  });
+
+  it('prices it from input_counts alone, at the price the same run has with the mode spelled out', async () => {
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog });
+    const run = { kind: 'video' as const, model_id: muse.id, settings: { aspectRatio: '16:9', resolution: '720p', duration: 10 }, input_counts: { images: 6 } };
+    const followed = await tool('quote_generation').handle(run, context);
+    expect(followed.isError).toBeUndefined();
+    expect(structured(followed)).toMatchObject({ cost_credits: 60, model_id: muse.id, normalized_settings: { referenceMode: 'elements', duration: 10 } });
+
+    const spelled = await tool('quote_generation').handle({ ...run, settings: { ...run.settings, referenceMode: 'elements' } }, context);
+    expect(structured(spelled)).toEqual(structured(followed));
+
+    const thirty = await tool('quote_generation').handle({ ...run, settings: { ...run.settings, duration: 30 } }, context);
+    expect(structured(thirty)).toMatchObject({ cost_credits: 180 });
+  });
+
+  it('starts it from the slot get_model names, as a references run at the quoted price', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const result = await tool('create_media').handle(museRun(6), context);
+    expect(result.isError).toBeUndefined();
+    expect(structured(result)).toMatchObject({ generation_id: GENERATION_ID, status: 'processing', model_id: muse.id });
+    expect(startVideo).toHaveBeenCalledTimes(1);
+    expect(startVideo).toHaveBeenCalledWith(expect.objectContaining({
+      model: muse.id,
+      referenceMode: 'elements',
+      quotedCostCredits: 60,
+      duration: 10,
+      startImageUrl: null,
+      endImageUrl: null,
+    }));
+    const [[started]] = startVideo.mock.calls as unknown as [[{ imageUrls: string[] }]];
+    expect(started.imageUrls).toHaveLength(6);
+  });
+
+  it('names the field a refused quote or start turns on, in the words the agent reads', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+
+    // Eleven pictures where the slot takes ten.
+    const quoted = await tool('quote_generation').handle({ kind: 'video', model_id: muse.id, input_counts: { images: 11 } }, context);
+    expect(toolFailureCode(quoted)).toBe('INVALID_REQUEST');
+    expect(text(quoted)).toContain('imageReferences: Reference images supports up to 10.');
+    expect(text(quoted)).toMatch(/Check the settings and input_counts against get_model\.$/u);
+    expect(structured(quoted).error).toMatchObject({ field_errors: { imageReferences: 'Reference images supports up to 10.' } });
+
+    const started = await tool('create_media').handle(museRun(11), context);
+    expect(toolFailureCode(started)).toBe('INVALID_REQUEST');
+    expect(text(started)).toContain('imageReferences: Reference images supports up to 10.');
+    expect(text(started)).toContain('This call started nothing.');
+    expect(startVideo).not.toHaveBeenCalled();
+
+    // A mode's key in place of its slot's: the answer says which input the model does not take.
+    const misnamed = museRun(2);
+    const wrongSlot = await tool('create_media').handle({ ...misnamed, inputs: misnamed.inputs.map((input) => ({ ...input, slot: 'references' })) }, context);
+    expect(toolFailureCode(wrongSlot)).toBe('INVALID_REQUEST');
+    expect(text(wrongSlot)).toContain('references: Muse Video 2.0 does not support the references input.');
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  it('gives slot keys, not mode keys, as its examples of a slot', () => {
+    const slotKeys = new Set(codeCatalog.models.flatMap((model) => (model.inputModes ?? []).flatMap((mode) => mode.slots.map((slot) => slot.key))));
+    const inputs = tool('create_media').inputSchema.shape.inputs as unknown as { unwrap(): { element: { shape: Record<string, z.ZodType> } } };
+    const words = inputs.unwrap().element.shape.slot!.description!;
+    const examples = /\(for example ([^)]+)\)/u.exec(words)?.[1]?.split(/,\s*/u) ?? [];
+    expect(examples.length).toBeGreaterThan(1);
+    for (const example of examples) expect(slotKeys.has(example), example).toBe(true);
   });
 });
 
