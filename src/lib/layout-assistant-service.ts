@@ -517,14 +517,15 @@ export async function answerLayoutAssistantMessage({
       // The notes of an operation sent without them come with its correction: its fields were a guess.
       const wanted = first.kind === 'asked' ? first.groups : layoutAssistantOpGroupsNamed(first.ops ?? []).groups;
       const missing = wanted.filter((group) => !groups.includes(group));
-      const again = missing.length === 0 ? fitted : (messageWith([...groups, ...missing]) ?? fitted);
+      const noted = missing.length === 0 ? fitted : messageWith([...groups, ...missing]);
       const second =
         first.kind === 'asked'
-          ? buildLayoutAssistantShownPrompt(again.user, first.groups.length > 0)
-          : buildLayoutAssistantRepairPrompt({ userPrompt: again.user, previousAnswer: first.raw, errors: first.errors, unreadable: first.unreadable });
+          ? noted && buildLayoutAssistantShownPrompt(noted.user, first.groups.length > 0)
+          : buildLayoutAssistantRepairPrompt({ userPrompt: (noted ?? fitted).user, previousAnswer: first.raw, errors: first.errors, unreadable: first.unreadable });
       // The writer that answered is asked again first.
       const order = [last.writer, ...LAYOUT_ASSISTANT_WRITERS.filter((writer) => writer !== last!.writer)];
-      if (layoutAssistantPromptBytes(system, second) <= LAYOUT_ASSISTANT_LIMITS.promptBytes) last = (await round(order, second)) ?? last;
+      // Null: the notes it asked for do not fit beside the layout, and without them it could only guess.
+      if (second !== null && layoutAssistantPromptBytes(system, second) <= LAYOUT_ASSISTANT_LIMITS.promptBytes) last = (await round(order, second)) ?? last;
     }
 
     if (last === null) {
