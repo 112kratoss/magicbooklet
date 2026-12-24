@@ -10,8 +10,15 @@
  * studio appears here without a change. Not drawn: textures, shadows, sprites (a sprite is a
  * label's), fog, and a shader's own effect, for which its surface is drawn in its colour or a grey.
  *
+ * Two things of three.js are not here, since no model of the studio's has them: a mirrored model's
+ * faces the right way out, and the other light on the back of a double-sided surface.
+ *
  * It also says how much of each subject is in the frame and what is in front of it, which nothing
  * that reads the document alone can tell.
+ *
+ * What a picture costs is added up before a sample of it is drawn, so whoever asks can say how much
+ * it may cost (`budget`). Over that it is drawn coarser, and past the coarsest it is refused. Work
+ * is counted and never timed: the same picture is the same bytes on a slow machine and a busy one.
  */
 import * as THREE from 'three';
 
@@ -30,6 +37,16 @@ export interface SubjectCoverage {
   hidden: number;
   /** What is in front of it, the most first, each with its share of the outline. */
   hiddenBy: { id: string; share: number }[];
+  /** About how much of the whole of it is inside the frame, 0..1: by its box on the page, 0 where that passes the camera. */
+  within: number;
+}
+
+/** A picture that would cost more than was allowed for it, however coarsely it is drawn. */
+export class PictureOverBudget extends Error {
+  constructor(readonly work: number) {
+    super(`The picture would take ${Math.round(work)} of work.`);
+    this.name = 'PictureOverBudget';
+  }
 }
 
 export interface PictureFrame {
@@ -37,8 +54,12 @@ export interface PictureFrame {
   height: number;
   /** Three bytes a pixel, top row first. */
   rgb: Uint8Array;
-  /** By subject id: every subject any part of which falls in the frame, whatever hides it. */
+  /** By subject id: every subject any part of which falls in the frame, whatever hides it. Empty where it was not asked for. */
   subjects: Map<string, SubjectCoverage>;
+  /** Drawn with fewer samples than were asked for, to stay within its budget. */
+  coarse: boolean;
+  /** What it cost, in samples visited. */
+  work: number;
 }
 
 export interface PictureRequest {
@@ -56,10 +77,23 @@ export interface PictureRequest {
    * above with its ceiling off. A wall reaches the floor, so its top stays and draws the room.
    */
   cutAbove?: { height: number; ids: ReadonlySet<string> };
+  /** The most work it may be, in samples visited (`PictureFrame.work`). None by default. */
+  budget?: number;
+  /** Whether it may be drawn coarser to stay within that. Default true. */
+  mayBeCoarse?: boolean;
+  /** Whether to say how much of each subject is seen (`PictureFrame.subjects`). Default true. */
+  coverage?: boolean;
 }
 
 const SHADES = 256;
 const UNKNOWN_SURFACE = new THREE.Color(0x8a8a92);
+/** A see-through surface at least this solid hides what is behind it: a cloud does, a window does not. */
+const VEIL = 0.7;
+/** The coarser grids a picture over its budget is drawn on, as shares of the one asked for. */
+const COARSER = [1, 1 / 2, 1 / 4, 1 / 8] as const;
+/** What a row and a triangle cost beside their samples, in samples. */
+const ROW_COST = 4;
+const TRIANGLE_COST = 12;
 /** The floor aid's three tones, sRGB 0..255. */
 const SKY_TONE = 226;
 const FLOOR_TONE = 200;
@@ -167,6 +201,8 @@ interface Run {
   opacity: number;
   adds: boolean;
   hides: boolean;
+  /** Solid enough to count as in front of what is behind it. */
+  covers: boolean;
   /** For points: how wide, in samples. */
   size: number;
   /** For see-through things: the farthest is drawn first. */
@@ -210,6 +246,8 @@ class RunMaker {
   private readonly sphere = new THREE.Sphere();
   private readonly bounds = new THREE.Box3();
   private readonly perspective: boolean;
+  /** By owner, the rectangle its whole box fills on the page, -1..1 across what is in the frame; null once any of it is behind the camera. */
+  readonly reach = new Map<number, { left: number; right: number; bottom: number; top: number } | null>();
 
   constructor(
     camera: PictureRequest['camera'],
@@ -244,14 +282,13 @@ class RunMaker {
   }
 
   private addPlaced(object: Drawable, geometry: THREE.BufferGeometry, owner: number, cut: number | null, tint: THREE.Color | null): void {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (cut !== null && geometry.boundingBox && this.bounds.copy(geometry.boundingBox).applyMatrix4(this.model).min.y > cut) return;
+    if (owner > 0 && geometry.boundingBox) this.reachOf(owner, geometry.boundingBox);
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     if (geometry.boundingSphere) {
       this.sphere.copy(geometry.boundingSphere).applyMatrix4(this.model);
       if (!this.frustum.intersectsSphere(this.sphere)) return;
-    }
-    if (cut !== null) {
-      if (!geometry.boundingBox) geometry.computeBoundingBox();
-      if (geometry.boundingBox && this.bounds.copy(geometry.boundingBox).applyMatrix4(this.model).min.y > cut) return;
     }
     const kind = (object as THREE.Mesh).isMesh ? 'triangles' : (object as THREE.Line).isLine ? 'lines' : 'points';
     const index = geometry.getIndex();
@@ -266,6 +303,27 @@ class RunMaker {
       const first = Math.max(from, part.start);
       const last = Math.min(to, part.start + part.count);
       if (last > first) this.addPart(object, geometry, kind, material, first, last, owner, tint);
+    }
+  }
+
+  /** Widens an owner's rectangle by one of its parts, the ones outside the frame too. */
+  private reachOf(owner: number, box: THREE.Box3): void {
+    let known = this.reach.get(owner);
+    if (known === null) return;
+    this.toClip.multiplyMatrices(this.viewAll, this.model);
+    for (let corner = 0; corner < 8; corner++) {
+      this.point.set(corner & 1 ? box.max.x : box.min.x, corner & 2 ? box.max.y : box.min.y, corner & 4 ? box.max.z : box.min.z, 1).applyMatrix4(this.toClip);
+      if (this.point.w <= 1e-6) {
+        this.reach.set(owner, null);
+        return;
+      }
+      const x = this.point.x / this.point.w;
+      const y = this.point.y / this.point.w;
+      if (!known) this.reach.set(owner, (known = { left: x, right: x, bottom: y, top: y }));
+      known.left = Math.min(known.left, x);
+      known.right = Math.max(known.right, x);
+      known.bottom = Math.min(known.bottom, y);
+      known.top = Math.max(known.top, y);
     }
   }
 
@@ -420,6 +478,7 @@ class RunMaker {
       opacity: through ? material.opacity : 1,
       adds: material.transparent && material.blending === THREE.AdditiveBlending,
       hides: !through,
+      covers: !through || (material.opacity >= VEIL && material.blending !== THREE.AdditiveBlending),
       size: Math.max(1, (material as THREE.PointsMaterial).isPointsMaterial ? this.samples * 2 : this.samples),
       far: farthest,
       rank: object.renderOrder,
@@ -454,19 +513,25 @@ const turnedAway = (side: THREE.Side, area: number): boolean =>
   area === 0 || (side === THREE.FrontSide && area > 0) || (side === THREE.BackSide && area < 0);
 
 /**
- * Calls `at` for every sample a run covers, with how near it is there and its shade. The rule for a
- * sample on an edge is not the GPU's own, which is of no matter at several samples a pixel.
+ * One row of what a primitive covers: samples `from` to `to` of the page, how near the first is and
+ * how that changes a sample to the right, and the same of the light over w and of 1 over w.
  */
-function eachSample(run: Run, wide: number, high: number, at: (sample: number, nearness: number, shade: number, primitive: number) => void): void {
+type Span = (from: number, to: number, nearness: number, nearer: number, light: number, lighter: number, over: number, overer: number, primitive: number) => void;
+
+/**
+ * Calls `at` for every row of samples each of a run's primitives covers. The rule for a sample on an
+ * edge is not the GPU's own, which is of no matter at several samples a pixel.
+ */
+function eachSpan(run: Run, wide: number, high: number, at: Span): void {
   const { corners, order } = run;
   if (run.kind !== 'triangles') {
     const half = Math.floor(run.size / 2);
     const dot = (x: number, y: number, nearness: number, primitive: number): void => {
-      const left = Math.floor(x) - half;
+      const left = Math.max(0, Math.floor(x) - half);
+      const right = Math.min(wide, Math.floor(x) - half + run.size) - 1;
       const top = Math.floor(y) - half;
-      for (let row = Math.max(0, top); row < Math.min(high, top + run.size); row++) {
-        for (let column = Math.max(0, left); column < Math.min(wide, left + run.size); column++) at(row * wide + column, nearness, 0, primitive);
-      }
+      if (left > right) return;
+      for (let row = Math.max(0, top); row < Math.min(high, top + run.size); row++) at(row * wide + left, row * wide + right, nearness, 0, 0, 0, 1, 0, primitive);
     };
     const span = run.kind === 'lines' ? 2 : 1;
     for (let first = 0; first < order.length; first += span) {
@@ -475,9 +540,7 @@ function eachSample(run: Run, wide: number, high: number, at: (sample: number, n
       const [x, y, nearness] = [corners[a]!, corners[a + 1]!, corners[a + 2]!];
       const across = corners[b]! - x;
       const down = corners[b + 1]! - y;
-      const long = Math.max(Math.abs(across), Math.abs(down));
-      // The part of the line on the page: a line kilometres long is not walked end to end.
-      const steps = Math.min(4 * (wide + high), Math.max(1, Math.ceil(long)));
+      const steps = span === 1 ? 1 : lineSteps(across, down, wide, high);
       for (let step = 0; step <= (span === 1 ? 0 : steps); step++) {
         const share = step / steps;
         // A line lies on the surface it outlines: a hair nearer, so it is not lost in it.
@@ -502,71 +565,140 @@ function eachSample(run: Run, wide: number, high: number, at: (sample: number, n
     // How much each corner counts, and how that changes a sample to the right.
     const stepA = (by - cy) * over;
     const stepB = (cy - ay) * over;
+    const stepC = -stepA - stepB;
     const an = corners[a + 2]!, bn = corners[b + 2]!, cn = corners[c + 2]!;
     const as = corners[a + 3]!, bs = corners[b + 3]!, cs = corners[c + 3]!;
     const aw = corners[a + 4]!, bw = corners[b + 4]!, cw = corners[c + 4]!;
+    const nearer = stepA * an + stepB * bn + stepC * cn;
+    const lighter = stepA * as + stepB * bs + stepC * cs;
+    const overer = stepA * aw + stepB * bw + stepC * cw;
     for (let row = top; row <= bottom; row++) {
       const y = row + 0.5;
       const x = left + 0.5;
-      let shareA = ((bx - x) * (cy - y) - (by - y) * (cx - x)) * over;
-      let shareB = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) * over;
-      for (let column = left; column <= right; column++, shareA += stepA, shareB += stepB) {
-        const shareC = 1 - shareA - shareB;
-        if (shareA < 0 || shareB < 0 || shareC < 0) continue;
-        at(row * wide + column, shareA * an + shareB * bn + shareC * cn, (shareA * as + shareB * bs + shareC * cs) / (shareA * aw + shareB * bw + shareC * cw), first / 3);
-      }
+      const firstA = ((bx - x) * (cy - y) - (by - y) * (cx - x)) * over;
+      const firstB = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) * over;
+      const firstC = 1 - firstA - firstB;
+      // Each corner's share crosses zero once along a row: between the crossings is the triangle.
+      let from = 0;
+      let to = right - left;
+      if (stepA > 0) from = Math.max(from, -firstA / stepA);
+      else if (stepA < 0) to = Math.min(to, -firstA / stepA);
+      else if (firstA < 0) continue;
+      if (stepB > 0) from = Math.max(from, -firstB / stepB);
+      else if (stepB < 0) to = Math.min(to, -firstB / stepB);
+      else if (firstB < 0) continue;
+      if (stepC > 0) from = Math.max(from, -firstC / stepC);
+      else if (stepC < 0) to = Math.min(to, -firstC / stepC);
+      else if (firstC < 0) continue;
+      from = Math.ceil(from);
+      to = Math.floor(to);
+      if (from > to) continue;
+      const shareA = firstA + stepA * from;
+      const shareB = firstB + stepB * from;
+      const shareC = 1 - shareA - shareB;
+      const base = row * wide + left;
+      at(base + from, base + to, shareA * an + shareB * bn + shareC * cn, nearer, shareA * as + shareB * bs + shareC * cs, lighter, shareA * aw + shareB * bw + shareC * cw, overer, first / 3);
     }
   }
 }
 
-/** The floor aid: what is behind everything, a sample at a time, by where its line of sight meets the ground. */
-function drawFloor(camera: PictureRequest['camera'], colour: Float32Array, wide: number, high: number, samples: number): void {
-  const near = new THREE.Vector3();
-  const far = new THREE.Vector3();
-  const corner = (x: number, y: number, z: number, into: THREE.Vector3) => into.set((2 * x) / wide - 1, 1 - (2 * y) / high, z).unproject(camera);
+/** How many dots a line is drawn in: one a sample, and of a line kilometres long no more than the page could show. */
+const lineSteps = (across: number, down: number, wide: number, high: number): number =>
+  Math.min(4 * (wide + high), Math.max(1, Math.ceil(Math.max(Math.abs(across), Math.abs(down)))));
+
+/** What one walk over a run costs, in samples: those that grow with the page's size, its rows, and what does not change. */
+function costOf(run: Run, wide: number, high: number): { samples: number; rows: number; fixed: number } {
+  const { corners, order } = run;
+  const cost = { samples: 0, rows: 0, fixed: 0 };
+  if (run.kind !== 'triangles') {
+    const span = run.kind === 'lines' ? 2 : 1;
+    for (let first = 0; first < order.length; first += span) {
+      const a = order[first]! * FIELDS;
+      const b = order[first + span - 1]! * FIELDS;
+      cost.rows += span === 1 ? run.size : lineSteps(corners[b]! - corners[a]!, corners[b + 1]! - corners[a + 1]!, wide, high) * run.size;
+      cost.fixed += TRIANGLE_COST;
+    }
+    return cost;
+  }
+  for (let first = 0; first < order.length; first += 3) {
+    const a = order[first]! * FIELDS;
+    const b = order[first + 1]! * FIELDS;
+    const c = order[first + 2]! * FIELDS;
+    const ax = corners[a]!, ay = corners[a + 1]!, bx = corners[b]!, by = corners[b + 1]!, cx = corners[c]!, cy = corners[c + 1]!;
+    cost.fixed += TRIANGLE_COST;
+    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (turnedAway(run.side, area)) continue;
+    const across = Math.min(wide, Math.max(ax, bx, cx)) - Math.max(0, Math.min(ax, bx, cx));
+    const down = Math.min(high, Math.max(ay, by, cy)) - Math.max(0, Math.min(ay, by, cy));
+    if (across <= 0 || down <= 0) continue;
+    // Never more than the triangle holds, nor than the part of the page it can reach.
+    cost.samples += Math.min(across * down, Math.abs(area) / 2);
+    cost.rows += down;
+  }
+  return cost;
+}
+
+/**
+ * The floor aid: what is behind everything, by where each pixel's line of sight meets the ground.
+ * Worked out a pixel at a time and not a sample: it is a guide, and most of a plain frame is it.
+ */
+function drawFloor(camera: PictureRequest['camera'], colour: Float32Array, wide: number, high: number, width: number, height: number): void {
+  const corner = (x: number, y: number, z: number) => new THREE.Vector3((2 * x) / width - 1, 1 - (2 * y) / height, z).unproject(camera);
   // Both ends of a line of sight change evenly across the page, so three corners give all of them.
-  const ends = ([-1, 0.5] as const).map((z, end) => {
-    const origin = corner(0, 0, z, end ? far : near).clone();
-    return { origin, right: corner(1, 0, z, near).clone().sub(origin), down: corner(0, 1, z, near).clone().sub(origin) };
+  const ends = ([-1, 0.5] as const).map((z) => {
+    const origin = corner(0, 0, z);
+    return { origin, right: corner(1, 0, z).sub(origin), down: corner(0, 1, z).sub(origin) };
   });
   const [from, to] = ends as [(typeof ends)[0], (typeof ends)[0]];
-  const at = (end: typeof from, axis: 'x' | 'y' | 'z', x: number, y: number): number => end.origin[axis] + end.right[axis] * x + end.down[axis] * y;
   /** Where each line of sight of a row meets the ground, x then z; NaN where it does not. */
-  const meets = (row: number): Float64Array => {
-    const found = new Float64Array((wide + 1) * 2).fill(Number.NaN);
-    for (let column = 0; column <= wide; column++) {
-      const x = column + 0.5;
-      const y = row + 0.5;
-      const height = at(from, 'y', x, y);
-      const falls = at(to, 'y', x, y) - height;
-      if (height <= 0 || falls >= 0) continue;
-      const share = -height / falls;
-      const [ax, az] = [at(from, 'x', x, y), at(from, 'z', x, y)];
-      found[column * 2] = ax + (at(to, 'x', x, y) - ax) * share;
-      found[column * 2 + 1] = az + (at(to, 'z', x, y) - az) * share;
+  const meets = (row: number, found: Float64Array): Float64Array => {
+    const y = row + 0.5;
+    const start = (end: typeof from, axis: 'x' | 'y' | 'z') => end.origin[axis] + end.down[axis] * y + end.right[axis] * 0.5;
+    let ax = start(from, 'x'), ay = start(from, 'y'), az = start(from, 'z');
+    let bx = start(to, 'x'), by = start(to, 'y'), bz = start(to, 'z');
+    for (let at = 0; at < found.length; at += 2) {
+      const falls = by - ay;
+      if (ay > 0 && falls < 0) {
+        const share = -ay / falls;
+        found[at] = ax + (bx - ax) * share;
+        found[at + 1] = az + (bz - az) * share;
+      } else found[at] = found[at + 1] = Number.NaN;
+      ax += from.right.x;
+      ay += from.right.y;
+      az += from.right.z;
+      bx += to.right.x;
+      by += to.right.y;
+      bz += to.right.z;
     }
     return found;
   };
-  /** How much of a line at the nearest whole metre is on this sample, by how far apart samples are on the ground here. */
+  /** How much of a line at the nearest whole metre is on this pixel, by how far apart pixels are on the ground here. */
   const lineAt = (metre: number, right: number, down: number): number => {
     const apart = Math.abs(right - metre) + Math.abs(down - metre);
     // Lines closer together than a few pixels are a haze, so they fade out before that.
-    const shows = 1.4 - 2.4 * apart * samples;
-    return Math.abs(metre - Math.round(metre)) < Math.max(0.012, (apart * samples) / 2) ? Math.min(1, Math.max(0, shows)) : 0;
+    const shows = 1.4 - 2.4 * apart;
+    return shows > 0 && Math.abs(metre - Math.round(metre)) < Math.max(0.012, apart / 2) ? Math.min(1, shows) : 0;
   };
-  let next = meets(0);
-  for (let row = 0; row < high; row++) {
-    const here = next;
-    next = meets(row + 1);
-    for (let column = 0; column < wide; column++) {
+  const tones = new Float32Array(width * height);
+  let here = new Float64Array((width + 1) * 2);
+  let next = meets(0, new Float64Array((width + 1) * 2));
+  for (let row = 0; row < height; row++) {
+    [here, next] = [next, meets(row + 1, here)];
+    for (let column = 0; column < width; column++) {
       const x = here[column * 2]!;
       const z = here[column * 2 + 1]!;
-      let tone = SKY_TONE;
-      if (!Number.isNaN(x)) {
-        const line = Math.max(lineAt(x, here[column * 2 + 2]!, next[column * 2]!), lineAt(z, here[column * 2 + 3]!, next[column * 2 + 1]!));
-        tone = FLOOR_TONE - (line > 0 ? line * (FLOOR_TONE - FLOOR_LINE_TONE) : 0);
+      if (x !== x) {
+        tones[row * width + column] = SKY_TONE;
+        continue;
       }
-      const into = (row * wide + column) * 3;
+      const line = Math.max(lineAt(x, here[column * 2 + 2]!, next[column * 2]!), lineAt(z, here[column * 2 + 3]!, next[column * 2 + 1]!));
+      tones[row * width + column] = FLOOR_TONE - (line > 0 ? line * (FLOOR_TONE - FLOOR_LINE_TONE) : 0);
+    }
+  }
+  for (let row = 0, into = 0; row < high; row++) {
+    const from = Math.floor(((row + 0.5) * height) / high) * width;
+    for (let column = 0; column < wide; column++, into += 3) {
+      const tone = tones[from + Math.floor(((column + 0.5) * width) / wide)]!;
       colour[into] = tone;
       colour[into + 1] = tone + 1;
       colour[into + 2] = tone + 4;
@@ -574,10 +706,38 @@ function drawFloor(camera: PictureRequest['camera'], colour: Float32Array, wide:
   }
 }
 
+/** The page's samples put together into its pixels: the mean of each pixel's, or the nearest where there are fewer than pixels. */
+function resolve(colour: Float32Array, wide: number, high: number, width: number, height: number): Uint8Array {
+  const rgb = new Uint8Array(width * height * 3);
+  const samples = Math.max(1, Math.round(wide / width));
+  const each = 1 / (samples * samples);
+  const whole = wide === width * samples && high === height * samples;
+  for (let y = 0, into = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, into += 3) {
+      if (!whole) {
+        const at = (Math.floor(((y + 0.5) * high) / height) * wide + Math.floor(((x + 0.5) * wide) / width)) * 3;
+        for (let channel = 0; channel < 3; channel++) rgb[into + channel] = Math.round(colour[at + channel]!);
+        continue;
+      }
+      for (let channel = 0; channel < 3; channel++) {
+        let sum = 0;
+        for (let down = 0; down < samples; down++) {
+          const row = ((y * samples + down) * wide + x * samples) * 3 + channel;
+          for (let across = 0; across < samples; across++) sum += colour[row + across * 3]!;
+        }
+        rgb[into + channel] = Math.round(sum * each);
+      }
+    }
+  }
+  return rgb;
+}
+
 /** Draws the scene as it stands. Whoever poses it has done so, and the camera is where it looks from. */
-export function drawPicture({ scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove }: PictureRequest): PictureFrame {
-  const wide = width * samples;
-  const high = height * samples;
+export function drawPicture({
+  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true,
+}: PictureRequest): PictureFrame {
+  let wide = width * samples;
+  let high = height * samples;
   scene.updateMatrixWorld();
   camera.updateMatrixWorld();
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
@@ -594,91 +754,134 @@ export function drawPicture({ scene, subjects, camera, width, height, samples = 
   };
   gather(scene, 0);
 
+  // What it would cost, known before a sample is drawn. A subject's own runs are walked twice.
+  let [grows, rows, fixed] = [2 * wide * high, 0, 0];
+  for (const run of maker.runs) {
+    const cost = costOf(run, wide, high);
+    const walks = coverage && run.owner > 0 ? 2 : 1;
+    grows += cost.samples * walks;
+    rows += cost.rows * walks * ROW_COST;
+    fixed += cost.fixed * walks;
+  }
+  const workAt = (share: number): number => grows * share * share + rows * share + fixed;
+  const share = COARSER.find((one) => (one === 1 || mayBeCoarse) && workAt(one) <= budget);
+  if (share === undefined) throw new PictureOverBudget(workAt(1));
+  if (share < 1) {
+    const [across, down] = [Math.max(1, Math.round(wide * share)) / wide, Math.max(1, Math.round(high * share)) / high];
+    wide = Math.round(wide * across);
+    high = Math.round(high * down);
+    for (const run of maker.runs) {
+      for (let at = 0; at < run.corners.length; at += FIELDS) {
+        run.corners[at]! *= across;
+        run.corners[at + 1]! *= down;
+      }
+      run.size = Math.max(1, Math.round(run.size * share));
+    }
+  }
+
   const count = wide * high;
   const colour = new Float32Array(count * 3);
-  if (floor) drawFloor(camera, colour, wide, high, samples);
+  if (floor) drawFloor(camera, colour, wide, high, width, height);
   else if (scene.background instanceof THREE.Color) {
     const background = scene.background;
     const tone = [toByte(background.r), toByte(background.g), toByte(background.b)];
     for (let index = 0; index < colour.length; index++) colour[index] = tone[index % 3]!;
   }
 
-  const nearest = new Float32Array(count);
+  // Nothing past the camera's far plane is drawn, as in the studio.
+  const farthest = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 / camera.far : 0;
+  const nearest = new Float32Array(count).fill(farthest);
   const front = new Uint16Array(count);
   const solid = maker.runs.filter((run) => run.hides);
   const through = maker.runs.filter((run) => !run.hides).sort((a, b) => a.rank - b.rank || a.far - b.far);
   const bytes = palette.bytes;
+  const toneOf = (run: Run, primitive: number): number => (typeof run.colours === 'number' ? run.colours : run.colours[primitive]!);
+  const shadeOf = (light: number, over: number): number => Math.min(SHADES - 1, Math.max(0, Math.round((light / over) * (SHADES - 1))));
   for (const run of solid) {
-    const one = typeof run.colours === 'number' ? run.colours : -1;
-    eachSample(run, wide, high, (sample, nearness, shade, primitive) => {
-      if (nearness <= nearest[sample]!) return;
-      nearest[sample] = nearness;
-      front[sample] = run.owner;
-      const tone = palette.at(one >= 0 ? one : (run.colours as Uint16Array)[primitive]!, Math.min(SHADES - 1, Math.max(0, Math.round(shade * (SHADES - 1)))));
-      colour[sample * 3] = bytes[tone]!;
-      colour[sample * 3 + 1] = bytes[tone + 1]!;
-      colour[sample * 3 + 2] = bytes[tone + 2]!;
+    eachSpan(run, wide, high, (from, to, nearness, nearer, light, lighter, over, overer, primitive) => {
+      const tone = toneOf(run, primitive);
+      for (let sample = from; sample <= to; sample++, nearness += nearer, light += lighter, over += overer) {
+        // Kept as the page keeps it, so that of two surfaces in one place the first drawn is the one seen.
+        const near = Math.fround(nearness);
+        if (near <= nearest[sample]!) continue;
+        nearest[sample] = near;
+        front[sample] = run.owner;
+        const at = palette.at(tone, shadeOf(light, over));
+        colour[sample * 3] = bytes[at]!;
+        colour[sample * 3 + 1] = bytes[at + 1]!;
+        colour[sample * 3 + 2] = bytes[at + 2]!;
+      }
     });
   }
   for (const run of through) {
-    const one = typeof run.colours === 'number' ? run.colours : -1;
-    eachSample(run, wide, high, (sample, nearness, shade, primitive) => {
-      if (nearness < nearest[sample]!) return;
-      const tone = palette.at(one >= 0 ? one : (run.colours as Uint16Array)[primitive]!, Math.min(SHADES - 1, Math.max(0, Math.round(shade * (SHADES - 1)))));
-      for (let channel = 0; channel < 3; channel++) {
-        const under = colour[sample * 3 + channel]!;
-        const over = bytes[tone + channel]!;
-        colour[sample * 3 + channel] = run.adds ? Math.min(255, under + over * run.opacity) : under + (over - under) * run.opacity;
+    eachSpan(run, wide, high, (from, to, nearness, nearer, light, lighter, over, overer, primitive) => {
+      const tone = toneOf(run, primitive);
+      for (let sample = from; sample <= to; sample++, nearness += nearer, light += lighter, over += overer) {
+        if (Math.fround(nearness) < nearest[sample]!) continue;
+        if (run.covers) front[sample] = run.owner;
+        const at = palette.at(tone, shadeOf(light, over));
+        for (let channel = 0; channel < 3; channel++) {
+          const under = colour[sample * 3 + channel]!;
+          const own = bytes[at + channel]!;
+          colour[sample * 3 + channel] = run.adds ? Math.min(255, under + own * run.opacity) : under + (own - under) * run.opacity;
+        }
       }
     });
   }
 
-  const rgb = new Uint8Array(width * height * 3);
-  const each = 1 / (samples * samples);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      for (let channel = 0; channel < 3; channel++) {
-        let sum = 0;
-        for (let down = 0; down < samples; down++) {
-          const row = ((y * samples + down) * wide + x * samples) * 3 + channel;
-          for (let across = 0; across < samples; across++) sum += colour[row + across * 3]!;
-        }
-        rgb[(y * width + x) * 3 + channel] = Math.round(sum * each);
-      }
-    }
-  }
-  return { width, height, rgb, subjects: coverageOf(subjects, maker.runs, front, wide, high) };
+  return {
+    width,
+    height,
+    rgb: resolve(colour, wide, high, width, height),
+    subjects: coverage ? coverageOf(subjects, maker, front, farthest, wide, high) : new Map(),
+    coarse: share < 1,
+    work: workAt(share),
+  };
+}
+
+/** The share of an owner's rectangle that is on the page. */
+function withinOf(reach: { left: number; right: number; bottom: number; top: number } | null | undefined): number {
+  if (!reach) return 0;
+  const inside = (low: number, high: number): number => Math.max(0, Math.min(1, high) - Math.max(-1, low)) / Math.max(1e-9, high - low);
+  return inside(reach.left, reach.right) * inside(reach.bottom, reach.top);
 }
 
 /** How much of the frame each subject's outline fills, and what stands in front of it. */
-function coverageOf(subjects: readonly PictureSubject[], runs: readonly Run[], front: Uint16Array, wide: number, high: number): Map<string, SubjectCoverage> {
+function coverageOf(subjects: readonly PictureSubject[], { runs, reach }: RunMaker, front: Uint16Array, farthest: number, wide: number, high: number): Map<string, SubjectCoverage> {
   const found = new Map<string, SubjectCoverage>();
   const met = new Uint16Array(front.length);
   const byOwner = new Map<number, Run[]>();
-  for (const run of runs) if (run.owner > 0) byOwner.set(run.owner, [...(byOwner.get(run.owner) ?? []), run]);
+  for (const run of runs) {
+    if (run.owner === 0) continue;
+    const own = byOwner.get(run.owner);
+    if (own) own.push(run);
+    else byOwner.set(run.owner, [run]);
+  }
   for (const [owner, own] of byOwner) {
     let left = wide, top = high, right = -1, bottom = -1, total = 0;
     const others = new Map<number, number>();
     for (const run of own) {
-      eachSample(run, wide, high, (sample) => {
-        if (met[sample] === owner) return;
-        met[sample] = owner;
-        total++;
-        const column = sample % wide;
-        const row = (sample - column) / wide;
-        if (column < left) left = column;
-        if (column > right) right = column;
-        if (row < top) top = row;
-        if (row > bottom) bottom = row;
-        const before = front[sample]!;
-        // Nothing solid at all is there, or it is the subject's own: it is seen.
-        if (before !== owner && before !== 0) others.set(before, (others.get(before) ?? 0) + 1);
+      eachSpan(run, wide, high, (from, to, nearness, nearer) => {
+        const row = Math.floor(from / wide);
+        for (let sample = from; sample <= to; sample++, nearness += nearer) {
+          if (met[sample] === owner || nearness < farthest) continue;
+          met[sample] = owner;
+          total++;
+          const column = sample - row * wide;
+          if (column < left) left = column;
+          if (column > right) right = column;
+          if (row < top) top = row;
+          if (row > bottom) bottom = row;
+          const before = front[sample]!;
+          // Nothing solid at all is there, or it is the subject's own: it is seen.
+          if (before !== owner && before !== 0) others.set(before, (others.get(before) ?? 0) + 1);
+        }
       });
     }
     if (total === 0) continue;
     const hidden = [...others.values()].reduce((sum, samples) => sum + samples, 0);
     // A see-through subject has nothing of its own in front, and is not hidden by what is behind it.
-    const solid = own.some((run) => run.hides);
+    const solid = own.some((run) => run.covers);
     found.set(subjects[owner - 1]!.id, {
       box: { left: left / wide, top: top / high, right: (right + 1) / wide, bottom: (bottom + 1) / high },
       covers: total / front.length,
@@ -686,6 +889,7 @@ function coverageOf(subjects: readonly PictureSubject[], runs: readonly Run[], f
       hiddenBy: solid
         ? [...others].sort((a, b) => b[1] - a[1]).map(([other, samples]) => ({ id: subjects[other - 1]!.id, share: samples / total }))
         : [],
+      within: withinOf(reach.get(owner)),
     });
   }
   return found;

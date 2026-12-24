@@ -1,7 +1,8 @@
 /**
- * A layout's shot built to be drawn with no browser: the studio's own stand-ins, placed by the same
- * lines the studio places them with (layout-scene-pose.ts), in the look its clip has
- * (`applyFlatLook`). What the 3D view holds that a clip never shows is not here: the grid, marks,
+ * A layout's shot built to be drawn with no browser: the studio's own stand-ins, posed by the same
+ * functions the studio poses them with (layout-scene-pose.ts), in the look its clip has
+ * (`applyFlatLook`). Standing each one in the scene, in the constructor, is a copy of what the 3D
+ * view does (`SceneManager`): a change to one is a change to both. What the 3D view holds that a clip never shows is not here: the grid, marks,
  * paths, the camera's body and the labels.
  */
 import * as THREE from 'three';
@@ -16,7 +17,8 @@ import { drawPicture, type PictureFrame, type PictureRequest, type PictureSubjec
 import { aimShotCamera, followParents, poseStandIns, trackedEntityIds, type PosedStandIn } from './layout-scene-pose';
 import { applyFlatLook } from './layout-view-looks';
 
-export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor'>;
+/** What a frame is drawn at, and what it may cost. */
+export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'coverage'>;
 
 /**
  * What stands in for an entity whose builder failed: a box of the size the catalogue gives it, so a
@@ -82,11 +84,11 @@ export class PictureStage {
   }
 
   /** The frame the shot's own camera sees at `time`. Its shape is the size's, as the clip's is. */
-  frameAt(time: number, { width, height, samples, floor }: FrameSize): PictureFrame {
+  frameAt(time: number, size: FrameSize): PictureFrame {
     this.poseAt(time);
-    this.camera.aspect = width / height;
+    this.camera.aspect = size.width / size.height;
     this.camera.updateProjectionMatrix();
-    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, width, height, samples, floor });
+    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, ...size });
   }
 }
 

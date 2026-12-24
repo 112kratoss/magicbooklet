@@ -7,8 +7,8 @@ import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
-import { LETTER_HEIGHT, drawLine, fillBox, write, writingWidth, type Canvas, type Tone } from './layout-picture-letters';
-import { drawPicture, type PictureFrame } from './layout-picture-raster';
+import { LETTER_HEIGHT, LETTER_WIDTH, drawLine, fillBox, write, writingWidth, type Canvas, type Tone } from './layout-picture-letters';
+import { PictureOverBudget, drawPicture, type PictureFrame } from './layout-picture-raster';
 import { PictureStage } from './layout-picture-stage';
 import { MCP_IMAGE_BLOCK_MAX_BYTES, type McpImageContentBlock } from './mcp-preview-image';
 
@@ -29,31 +29,54 @@ export const LAYOUT_PICTURE_LIMITS = {
   shotFrames: 6,
   /** Shots a sheet of several shows, two frames each. */
   shots: 12,
-  /** No frame is begun once an answer has spent this long drawing. */
-  timeMs: 1500,
+  /**
+   * What drawing may cost, in samples visited (`PictureFrame.work`): about 150,000 of them are a
+   * millisecond here, and half that on a slow server. One frame and one plan hold this process
+   * without a break, so each has a limit; and an answer has one for all its frames together, which
+   * leaves off the frames that would pass it. Work and not time: what other calls are doing takes
+   * nothing from a picture, and the same layout gives the same one every time.
+   */
+  frameWork: 20_000_000,
+  planWork: 40_000_000,
+  work: 150_000_000,
   /** Names written in one frame. */
   names: 12,
   /** The most lines of what is hidden, and the least hidden that is worth one. */
   seen: 8,
   seenHidden: 0.25,
+  /** Hidden this much, a subject is lost to sight, and said to be whoever it is. */
+  lost: 0.97,
+  /**
+   * The least of the frame a subject fills to be worth a line, and of itself that is inside the
+   * frame; or it fills this much of the frame, a close-up of which most is outside.
+   */
+  seenCovers: 0.0005,
+  seenWithin: 0.5,
+  closeCovers: 0.02,
+  /** Seconds between two points of a path on a plan, beside its marks. */
+  pathStepS: 0.2,
 } as const;
 
+/** `about`: subjects named by whoever asks, which count as the ones a shot is about, beside those with a label. */
 export type LayoutPictureRequest =
   /** Frames across one shot, at these moments or evenly from its start to its end. */
-  | { kind: 'shot'; shotId: string; at?: readonly number[] }
+  | { kind: 'shot'; shotId: string; at?: readonly number[]; about?: readonly string[] }
   /** One shot's plan. */
-  | { kind: 'above'; shotId: string }
+  | { kind: 'above'; shotId: string; about?: readonly string[] }
   /** The start and the end of each of these shots. */
   | { kind: 'shots'; shotIds: readonly string[] };
 
-/** A labelled subject of which much is behind something else at a moment drawn. */
+/** A subject of which much is behind something else at a moment drawn. */
 export interface HiddenSubject {
   shot_id: string;
   entity_id: string;
   at_s: number;
+  /** Of what is inside the frame of it. */
   hidden_percent: number;
-  /** What is most in front of it: an entity's id, or 'set'. */
+  /** What hides the most of it: an entity's id, or 'set'. */
   behind: string;
+  /** How much that alone hides. */
+  behind_percent: number;
 }
 
 export interface LayoutPictures {
@@ -65,6 +88,8 @@ export interface LayoutPictures {
   /** Shots or moments that were asked for and are not in it. */
   notDrawn: string[];
   hidden: HiddenSubject[];
+  /** Moments drawn with fewer samples, since so much fills them. */
+  coarse: { shot_id: string; at_s: number }[];
   /** What the picture is and what is in it, in words. Ids and numbers of ours alone. */
   words: string;
 }
@@ -77,10 +102,11 @@ const CAPTION = 20;
 /** Metres: what hangs above this in a set is taken off a plan. A person's head stays, a ceiling goes. */
 const PLAN_CUT_M = 2.2;
 
-const WHAT_IT_IS =
-  "Drawn on the server from the studio's own models, in the plain look the exported clip has, with a floor grid (1 m), thirds and entity ids added. It is not the clip. The set's light and fog show in neither.";
+const whatItIs = (added: string): string =>
+  `Drawn on the server from the studio's own models, in the plain look the exported clip has, with ${added} added. It is not the clip. The set's light and fog show in neither.`;
 
-const seconds = (time: number): number => Math.round(time * 100) / 100 || 0;
+/** As it is told, and as it may be sent back: rounded down, so the end of a shot is never past its end. */
+const seconds = (time: number): number => Math.floor(time * 100 + 1e-6) / 100;
 
 const blank = (width: number, height: number): Canvas => {
   const canvas = { width, height, rgb: new Uint8Array(width * height * 3) };
@@ -109,18 +135,33 @@ function sizeOf(shot: LayoutShot, longest: number): { width: number; height: num
   return { width: Math.round(wide), height: Math.round(wide / aspect) };
 }
 
-const labelled = (scene: LayoutScene): string[] => scene.entities.filter((entity) => entity.label).map((entity) => entity.id);
+/** The subjects a shot is about: those with a label and those asked for, or all where that is none. Never the set. */
+function aboutOf(scene: LayoutScene, asked: readonly string[] = []): ReadonlySet<string> {
+  const kit = layoutKitId(scene.id);
+  const all = scene.entities.filter((entity) => entity.id !== kit);
+  const about = all.filter((entity) => entity.label || asked.includes(entity.id));
+  return new Set((about.length > 0 ? about : all).map((entity) => entity.id));
+}
 
-/** Puts a name on a plate where there is room for it: at its place, or a line or a few below. */
-function writeName(canvas: Canvas, name: string, middle: number, top: number, taken: { left: number; top: number; right: number; bottom: number }[]): boolean {
+type Plate = { left: number; top: number; right: number; bottom: number };
+
+/**
+ * Puts a name on a plate where there is room for it: over its place, or higher with a line down to
+ * it, so that names in a crowd stand over the crowd and not on it.
+ */
+function writeName(canvas: Canvas, name: string, middle: number, top: number, taken: Plate[]): boolean {
   const width = writingWidth(name, 1) + 4;
   const height = LETTER_HEIGHT + 4;
   const left = Math.round(Math.min(canvas.width - width - 1, Math.max(1, middle - width / 2)));
-  for (let line = 0; line < 5; line++) {
-    const y = Math.round(Math.min(canvas.height - height - 1, Math.max(1, top - height - 1 + line * (height + 1))));
+  const lowest = Math.round(Math.min(canvas.height - height - 1, Math.max(1, top - height - 1)));
+  // Upward first; under its place only where the page ends above it.
+  for (const line of [0, 1, 2, 3, 4, 5, 6, -1, -2, -3]) {
+    const y = lowest - line * (height + 1);
+    if (y < 1 || y + height > canvas.height - 1) continue;
     const plate = { left, top: y, right: left + width, bottom: y + height };
     if (taken.some((other) => plate.left < other.right && other.left < plate.right && plate.top < other.bottom && other.top < plate.bottom)) continue;
     taken.push(plate);
+    if (line > 0) fillBox(canvas, Math.min(canvas.width - 1, Math.max(0, middle)), plate.bottom, 1, top - plate.bottom, PLATE, 0.6);
     fillBox(canvas, left, y, width, height, PLATE, 0.78);
     write(canvas, name, left + 2, y + 2, INK);
     return true;
@@ -128,45 +169,73 @@ function writeName(canvas: Canvas, name: string, middle: number, top: number, ta
   return false;
 }
 
-/** The aids over one frame: the thirds, and the id of each subject that can be seen in it. */
-function dress(frame: PictureFrame, scene: LayoutScene): void {
+/** The aids over one frame: the thirds, and the id of each subject that can be seen in it. Answers how many have none. */
+function dress(frame: PictureFrame, scene: LayoutScene, about: ReadonlySet<string>): number {
   const { width, height, subjects } = frame;
   for (const share of [1 / 3, 2 / 3]) {
     fillBox(frame, width * share, 0, 1, height, INK, 0.3);
     fillBox(frame, 0, height * share, width, 1, INK, 0.3);
   }
   const kit = layoutKitId(scene.id);
-  const first = new Set(labelled(scene));
-  const taken: { left: number; top: number; right: number; bottom: number }[] = [];
-  // Those with a label are the ones the shot is about, and the larger the more: they are named first.
-  [...subjects]
-    .filter(([id, { hidden }]) => id !== kit && hidden < 0.97)
-    .sort(([a, one], [b, other]) => Number(first.has(b)) - Number(first.has(a)) || other.covers - one.covers)
-    .slice(0, LAYOUT_PICTURE_LIMITS.names)
-    .forEach(([id, { box }]) => writeName(frame, id, ((box.left + box.right) / 2) * width, box.top * height, taken));
+  const taken: Plate[] = [];
+  // The ones the shot is about are named first, and the larger before the smaller.
+  const seen = [...subjects]
+    .filter(([id, { hidden }]) => id !== kit && hidden < LAYOUT_PICTURE_LIMITS.lost)
+    .sort(([a, one], [b, other]) => Number(about.has(b)) - Number(about.has(a)) || other.covers - one.covers);
+  const named = seen.slice(0, LAYOUT_PICTURE_LIMITS.names).filter(([id, { box }]) => writeName(frame, id, ((box.left + box.right) / 2) * width, box.top * height, taken));
+  return seen.length - named.length;
 }
 
-function hiddenIn(frame: PictureFrame, scene: LayoutScene, shotId: string, time: number): HiddenSubject[] {
+/** Someone hidden at a moment, with what decides whether that is told: whether the shot is about them, and how much of the frame is lost. */
+type Hiding = HiddenSubject & { first: boolean; area: number };
+
+function hiddenIn(frame: PictureFrame, scene: LayoutScene, shotId: string, time: number, about: ReadonlySet<string>): Hiding[] {
   const kit = layoutKitId(scene.id);
-  return labelled(scene).flatMap((id) => {
-    const seen = frame.subjects.get(id);
-    if (!seen || seen.hidden < LAYOUT_PICTURE_LIMITS.seenHidden) return [];
-    const by = seen.hiddenBy[0]!.id;
-    return [{ shot_id: shotId, entity_id: id, at_s: seconds(time), hidden_percent: Math.round(seen.hidden * 100), behind: by === kit ? 'set' : by }];
+  const { seenHidden, lost, seenCovers, seenWithin, closeCovers } = LAYOUT_PICTURE_LIMITS;
+  return [...frame.subjects].flatMap(([id, { covers, hidden, hiddenBy, within }]) => {
+    const first = about.has(id);
+    // Anybody lost to sight is told of, and of the ones the shot is about anybody much hidden.
+    if (id === kit || hidden < (first ? seenHidden : lost)) return [];
+    if (covers < closeCovers && (covers < seenCovers || within < seenWithin)) return [];
+    const [most] = hiddenBy;
+    return [{
+      shot_id: shotId,
+      entity_id: id,
+      at_s: seconds(time),
+      hidden_percent: Math.round(hidden * 100),
+      behind: most!.id === kit ? 'set' : most!.id,
+      behind_percent: Math.round(most!.share * 100),
+      first,
+      area: covers * hidden,
+    }];
   });
 }
 
-/** Of each subject in each shot, the moment it is hidden the most, the worst first. */
-function worstOf(hidden: readonly HiddenSubject[]): HiddenSubject[] {
-  const worst = new Map<string, HiddenSubject>();
+/** Of each subject behind each thing in each shot, the moment the most of the frame is lost by it, those that matter most first. */
+function worstOf(hidden: readonly Hiding[]): { told: HiddenSubject[]; more: number } {
+  const worst = new Map<string, Hiding>();
   for (const one of hidden) {
-    const key = `${one.shot_id} ${one.entity_id}`;
-    if (!worst.has(key) || worst.get(key)!.hidden_percent < one.hidden_percent) worst.set(key, one);
+    const key = `${one.shot_id} ${one.entity_id} ${one.behind}`;
+    if (!worst.has(key) || worst.get(key)!.area < one.area) worst.set(key, one);
   }
-  return [...worst.values()].sort((a, b) => b.hidden_percent - a.hidden_percent).slice(0, LAYOUT_PICTURE_LIMITS.seen);
+  const ranked = [...worst.values()].sort((a, b) => Number(b.first) - Number(a.first) || b.area - a.area);
+  const told = ranked.slice(0, LAYOUT_PICTURE_LIMITS.seen);
+  return {
+    told: told.map(({ shot_id, entity_id, at_s, hidden_percent, behind, behind_percent }) => ({ shot_id, entity_id, at_s, hidden_percent, behind, behind_percent })),
+    more: ranked.length - told.length,
+  };
 }
 
-type Taken = { frame: PictureFrame; caption: string };
+type Taken = { frame: PictureFrame; shotId: string; time: number };
+
+/** A frame's caption in the room it has: the seconds are kept whole, and an id too long is cut short. */
+function writeCaption(sheet: Canvas, { shotId, time }: Taken, left: number, top: number, room: number): void {
+  const when = ` ${seconds(time)} s`;
+  const whole = shotId + when;
+  if (writingWidth(whole, 2) <= room) return write(sheet, whole, left, top, INK, 2);
+  const letters = Math.floor((room + 1) / LETTER_WIDTH) - when.length;
+  write(sheet, shotId.length <= letters ? whole : `${shotId.slice(0, Math.max(1, letters - 2))}..${when}`, left, top, INK, 1);
+}
 
 /** Frames in rows on one sheet, each under its caption. They need not be of one shape. */
 function sheetOf(frames: readonly Taken[], columns: number): Canvas {
@@ -177,10 +246,10 @@ function sheetOf(frames: readonly Taken[], columns: number): Canvas {
   const sheet = blank(Math.min(columns, frames.length) * (cell + PAD) + PAD, heights.reduce((sum, height) => sum + height, PAD));
   let top = PAD;
   rows.forEach((row, index) => {
-    row.forEach(({ frame, caption }, column) => {
+    row.forEach((taken, column) => {
       const left = PAD + column * (cell + PAD);
-      write(sheet, caption, left, top + 2, INK, writingWidth(caption, 2) <= cell ? 2 : 1);
-      paste(sheet, frame, left, top + CAPTION);
+      writeCaption(sheet, taken, left, top + 2, cell);
+      paste(sheet, taken.frame, left, top + CAPTION);
     });
     top += heights[index]!;
   });
@@ -197,7 +266,6 @@ async function encode({ width, height, rgb }: Canvas): Promise<McpImageContentBl
 
 /* ----------------------------------- the plan ----------------------------------- */
 
-const PATH_SAMPLES = 40;
 const WEDGE: Tone = [214, 120, 20];
 
 const toneOf = (colour: string | undefined): Tone => {
@@ -206,30 +274,59 @@ const toneOf = (colour: string | undefined): Tone => {
   return [r * 190, g * 190, b * 190];
 };
 
+/** The moments a plan's paths go through: often enough for a quick run in a long shot, and every mark. */
+function pathTimes(scene: LayoutScene, shot: LayoutShot): number[] {
+  const steps = Math.max(1, Math.ceil(shot.duration / LAYOUT_PICTURE_LIMITS.pathStepS));
+  const take = scene.blocking.find((candidate) => candidate.id === shot.blockingTakeId);
+  const marks = [...(take?.tracks ?? []).flatMap((track) => track.marks), ...shot.camera.marks].map((mark) => mark.time);
+  const evenly = Array.from({ length: steps + 1 }, (_, index) => (index / steps) * shot.duration);
+  return [...new Set([...evenly, ...marks.filter((time) => time > 0 && time < shot.duration)])].sort((a, b) => a - b);
+}
+
+/** What the camera takes in on the ground, as the directions of its two edges, whichever way up it is held. */
+function wedgeOf(camera: THREE.PerspectiveCamera): { left: THREE.Vector3; right: THREE.Vector3 } {
+  const up = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const turned = (x: number, y: number) => new THREE.Vector3(x * up * camera.aspect, y * up, -1).applyEuler(camera.rotation);
+  const ahead = turned(0, 0);
+  const heading = Math.atan2(ahead.x, ahead.z);
+  // Of the frame's four corners, the two that reach farthest to either side of straight ahead.
+  const aside = [turned(-1, -1), turned(-1, 1), turned(1, -1), turned(1, 1)].map(({ x, z }) => {
+    const turn = Math.atan2(x, z) - heading;
+    return turn - Math.round(turn / (2 * Math.PI)) * 2 * Math.PI;
+  });
+  const along = (turn: number) => new THREE.Vector3(Math.sin(heading + turn), 0, Math.cos(heading + turn));
+  return { left: along(Math.max(...aside)), right: along(Math.min(...aside)) };
+}
+
+interface Plan {
+  canvas: PictureFrame;
+  metres: number;
+  hidden: Hiding[];
+  /** Subjects that stand outside the page and never come onto it. */
+  outside: string[];
+  boxed: readonly string[];
+}
+
 /** The scene from straight above as the shot starts, with where everyone goes and what the camera takes in. */
-function planOf(scene: LayoutScene, shot: LayoutShot): { canvas: Canvas; metres: number } {
+async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<string>): Promise<Plan> {
   const stage = new PictureStage(scene, shot);
   const kit = layoutKitId(scene.id);
   const actors = stage.subjects.filter(({ id }) => id !== kit);
-  const times = Array.from({ length: PATH_SAMPLES + 1 }, (_, index) => (index / PATH_SAMPLES) * shot.duration);
   const paths = new Map<string, THREE.Vector3[]>(actors.map(({ id }) => [id, []]));
   const cameraPath: { at: THREE.Vector3; left: THREE.Vector3; right: THREE.Vector3 }[] = [];
-  for (const time of times) {
+  for (const time of pathTimes(scene, shot)) {
     stage.poseAt(time);
     for (const { id, root } of actors) paths.get(id)!.push(root.position.clone());
-    const { camera } = stage;
-    const across = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-    const edge = (side: number) => new THREE.Vector3(side * across, 0, -1).applyEuler(camera.rotation).setY(0).normalize();
-    cameraPath.push({ at: camera.position.clone(), left: edge(-1), right: edge(1) });
+    cameraPath.push({ at: stage.camera.position.clone(), ...wedgeOf(stage.camera) });
   }
+  await turn();
 
-  // What the plan must hold: the camera, and the subjects the shot is about, or all where none has a label.
-  const about = new Set(labelled(scene));
+  // What the plan must hold: the camera, and the subjects the shot is about.
   const bounds = new THREE.Box3();
   for (const { at } of cameraPath) bounds.expandByPoint(at);
   stage.poseAt(0);
   for (const { id, root } of actors) {
-    if (about.size > 0 && !about.has(id)) continue;
+    if (!about.has(id)) continue;
     for (const point of paths.get(id)!) bounds.expandByPoint(point);
     bounds.union(new THREE.Box3().setFromObject(root));
   }
@@ -245,7 +342,9 @@ function planOf(scene: LayoutScene, shot: LayoutShot): { canvas: Canvas; metres:
   eye.position.set(middle.x, Math.max(200, bounds.max.y + 50), middle.z);
   // Straight down, with -z up the page and +x to the right.
   eye.rotation.set(-Math.PI / 2, 0, 0);
-  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) } });
+  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork });
+  // Looked for before anything of ours is drawn over it.
+  const hidden = hiddenIn(canvas, scene, shot.id, 0, about);
   const onPage = ({ x, z }: { x: number; z: number }): [number, number] => [((x - middle.x) / metresWide + 0.5) * width, ((z - middle.z) / metresHigh + 0.5) * height];
 
   const trace = (points: readonly THREE.Vector3[], tone: Tone): void => {
@@ -269,59 +368,95 @@ function planOf(scene: LayoutScene, shot: LayoutShot): { canvas: Canvas; metres:
   const [cx, cy] = onPage(begins.at);
   fillBox(canvas, cx - 6, cy - 6, 12, 12, WEDGE);
 
-  const taken: { left: number; top: number; right: number; bottom: number }[] = [];
+  const taken: Plate[] = [];
   writeName(canvas, 'camera', cx, cy - 8, taken);
   stage.poseAt(0);
+  const outside: string[] = [];
+  const isOnPage = ([x, y]: readonly [number, number]): boolean => x >= 0 && x <= width && y >= 0 && y <= height;
   for (const { id, root } of actors) {
     const [x, y] = onPage(paths.get(id)![0]!);
     // From above a person is a dot: a stroke says which way each thing faces (heading 0 is -z).
     const long = 18 + (0.5 * width) / metresWide;
     drawLine(canvas, [x, y], [x - Math.sin(root.rotation.y) * long, y - Math.cos(root.rotation.y) * long], PLATE, 2);
-    if (x >= 0 && x <= width && y >= 0 && y <= height) writeName(canvas, id, x, y - 8, taken);
+    // Named where it stands, or where its path ends if it only comes onto the page later.
+    const end = onPage(paths.get(id)!.at(-1)!);
+    if (isOnPage([x, y])) writeName(canvas, id, x, y - 8, taken);
+    else if (isOnPage(end)) writeName(canvas, id, end[0], end[1] - 8, taken);
+    else if (!paths.get(id)!.some((point) => isOnPage(onPage(point)))) outside.push(id);
   }
   // A length to measure by, in the corner.
   const metres = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].filter((length) => length <= metresWide / 4).at(-1) ?? 1;
   const long = Math.round((metres / metresWide) * width);
   fillBox(canvas, 10, height - 14, long, 4, PLATE);
   write(canvas, `${metres} m`, 10, height - 32, PLATE, 2);
-  return { canvas, metres };
+  return { canvas, metres, hidden, outside, boxed: stage.boxed };
 }
 
 /* ---------------------------------- the answer ---------------------------------- */
 
 const list = (items: readonly (string | number)[]): string => items.join(', ');
 
-const hiddenWords = (hidden: readonly HiddenSubject[]): string =>
-  hidden.length === 0
-    ? ''
-    : `SEEN: ${hidden.map((one) => `${one.entity_id} is ${one.hidden_percent}% hidden by ${one.behind === 'set' ? 'the set' : one.behind} at ${one.at_s} s in ${one.shot_id}`).join('; ')}.`;
+/** Some of a list, and how many more there are. */
+const someOf = (items: readonly string[], most = 8): string => (items.length <= most ? list(items) : `${list(items.slice(0, most))} and ${items.length - most} more`);
+
+/** Lets the other calls this server is answering have their turn. */
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** What is hidden, in words, and of whom that is said: an agent that reads no picture must not be told all is well. */
+function hiddenWords({ told, more }: { told: readonly HiddenSubject[]; more: number }, fromAbove = false): string {
+  const covers = 'This is of the labelled subjects and report_on, or of everyone where that is nobody, and of anyone wholly hidden.';
+  if (told.length === 0) return `SEEN: nobody is a quarter hidden or more ${fromAbove ? 'from above' : 'at the moments drawn'}. ${covers}`;
+  const lines = told.map((one) => {
+    const by = one.behind === 'set' ? 'the set' : one.behind;
+    const how = one.hidden_percent - one.behind_percent <= 1 ? `${one.hidden_percent}% hidden by ${by}` : `${one.hidden_percent}% hidden, the most of it by ${by} (${one.behind_percent}%)`;
+    return `${one.entity_id} is ${how}${fromAbove ? '' : ` at ${one.at_s} s in ${one.shot_id}`}`;
+  });
+  return `SEEN${fromAbove ? ' from above' : ', each at its worst moment drawn'}: ${lines.join('; ')}${more > 0 ? `; and ${more} more like these` : ''}. ${covers}`;
+}
+
+const boxedWords = (boxed: Iterable<string>): string => {
+  const ids = [...new Set(boxed)];
+  return ids.length ? `Drawn as a plain box, since its own model could not be made: ${someOf(ids)}.` : '';
+};
 
 /** Draws what is asked for. Throws where nothing can be drawn: whoever asked says there is no picture. */
-export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureRequest, now: () => number = () => performance.now()): Promise<LayoutPictures> {
+export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureRequest): Promise<LayoutPictures> {
   if (request.kind === 'above') {
     const { scene, shot } = findShot(doc, request.shotId);
-    const { canvas, metres } = planOf(scene, shot);
+    const { canvas, metres, hidden, outside, boxed } = await planOf(scene, shot, aboutOf(scene, request.about));
+    const worst = worstOf(hidden);
+    const drawn = [{ shot_id: shot.id, at_s: 0 }];
     return {
       image: await encode(canvas),
       width: canvas.width,
       height: canvas.height,
-      drawn: [{ shot_id: shot.id, at_s: 0 }],
+      drawn,
       notDrawn: [],
-      hidden: [],
-      words: `PICTURE: shot ${shot.id} from straight above, as it starts: -z is up the page and +x to the right. The short black stroke on a subject is the way it faces; a line is where it goes, ending in a square. Orange is the camera, its path and the edges of what it takes in, fainter at the shot's end. The bar is ${metres} m. A ceiling is left off. ${WHAT_IT_IS}`,
+      hidden: worst.told,
+      coarse: canvas.coarse ? drawn : [],
+      words: [
+        `PICTURE: shot ${shot.id} from straight above, as it starts: -z is up the page and +x to the right. The short black stroke on a subject is the way it faces; a line is where it goes, ending in a square. Orange is the camera, its path and the edges of what it takes in, fainter at the shot's end. The bar is ${metres} m. A ceiling is left off, and what is under a roof, a shelf or a tree is covered by it. ${whatItIs('a floor grid (1 m), paths and entity ids')}`,
+        hiddenWords(worst, true),
+        outside.length ? `Outside this page: ${someOf(outside)}.` : '',
+        canvas.coarse ? 'Drawn coarse, since so much stands on this page.' : '',
+        boxedWords(boxed),
+      ].filter(Boolean).join('\n'),
     };
   }
 
-  const began = now();
   const several = request.kind === 'shots';
   const shotIds = several ? request.shotIds.slice(0, LAYOUT_PICTURE_LIMITS.shots) : [request.shotId];
-  const notDrawn = several ? request.shotIds.slice(LAYOUT_PICTURE_LIMITS.shots).map((id) => id) : [];
+  const notDrawn = several ? request.shotIds.slice(LAYOUT_PICTURE_LIMITS.shots) : [];
   const frames: Taken[] = [];
-  const drawn: LayoutPictures['drawn'] = [];
-  const hidden: HiddenSubject[] = [];
+  const hidden: Hiding[] = [];
+  const coarse: LayoutPictures['coarse'] = [];
+  const boxed: string[] = [];
+  let unnamed = 0;
   let tall = true;
+  let left: number = LAYOUT_PICTURE_LIMITS.work;
   for (const shotId of shotIds) {
     const { scene, shot } = findShot(doc, shotId);
+    const about = aboutOf(scene, several ? [] : request.about);
     const times = several
       ? [0, shot.duration]
       : (request.at ?? Array.from({ length: LAYOUT_PICTURE_LIMITS.shotFrames }, (_, index) => (index / (LAYOUT_PICTURE_LIMITS.shotFrames - 1)) * shot.duration));
@@ -329,20 +464,27 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
     tall &&= size.height > size.width;
     let stage: PictureStage | null = null;
     for (const time of times) {
-      if (frames.length > 0 && now() - began >= LAYOUT_PICTURE_LIMITS.timeMs) {
+      // Other calls this server is answering get their turn between two frames.
+      await turn();
+      let frame: PictureFrame;
+      try {
+        if (left <= 0) throw new PictureOverBudget(0);
+        if (!stage) boxed.push(...(stage = new PictureStage(scene, shot)).boxed);
+        frame = stage.frameAt(time, { ...size, floor: true, budget: Math.min(left, LAYOUT_PICTURE_LIMITS.frameWork) });
+      } catch (error) {
+        if (!(error instanceof PictureOverBudget)) throw error;
         notDrawn.push(`${shotId} at ${seconds(time)} s`);
         continue;
       }
-      stage ??= new PictureStage(scene, shot);
-      // Other calls this server is answering get their turn between two frames.
-      await new Promise((resolve) => setImmediate(resolve));
-      const frame = stage.frameAt(time, { ...size, floor: true });
-      hidden.push(...hiddenIn(frame, scene, shotId, time));
-      dress(frame, scene);
-      frames.push({ frame, caption: `${shotId} ${seconds(time)} s` });
-      drawn.push({ shot_id: shotId, at_s: seconds(time) });
+      left -= frame.work;
+      hidden.push(...hiddenIn(frame, scene, shotId, time, about));
+      if (frame.coarse) coarse.push({ shot_id: shotId, at_s: seconds(time) });
+      unnamed = Math.max(unnamed, dress(frame, scene, about));
+      frames.push({ frame, shotId, time });
     }
   }
+  if (frames.length === 0) throw new Error('Every frame of the layout is past what a picture may cost.');
+  const drawn = frames.map(({ shotId, time }) => ({ shot_id: shotId, at_s: seconds(time) }));
   const sheet = sheetOf(frames, several ? (shotIds.length === 1 ? 2 : tall ? 6 : 4) : tall ? 6 : 3);
   const worst = worstOf(hidden);
   const which = several
@@ -354,11 +496,15 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
     height: sheet.height,
     drawn,
     notDrawn,
-    hidden: worst,
+    hidden: worst.told,
+    coarse,
     words: [
-      `PICTURE: ${which}, through the shot's camera. ${WHAT_IT_IS}`,
+      `PICTURE: ${which}, through the shot's camera. ${whatItIs('a floor grid (1 m), thirds and entity ids')}`,
       hiddenWords(worst),
-      notDrawn.length ? `Not in the picture: ${list(notDrawn)}.` : '',
+      notDrawn.length ? `Not in the picture: ${someOf(notDrawn, 12)}. One picture holds ${LAYOUT_PICTURE_LIMITS.shots} shots, and has a limit to how much it draws: ask for these by themselves.` : '',
+      coarse.length ? `Drawn coarse, since so much fills them: ${someOf(coarse.map((one) => `${one.shot_id} at ${one.at_s} s`))}.` : '',
+      unnamed > 0 ? `Up to ${unnamed} of the subjects in a frame have no name on it, for want of room.` : '',
+      boxedWords(boxed),
     ].filter(Boolean).join('\n'),
   };
 }
