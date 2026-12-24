@@ -73,6 +73,7 @@ import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-serv
 import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
 import { fetchImageContentBlock } from '@/lib/mcp-preview-image';
 import { type McpSurface } from '@/lib/mcp-surfaces';
+import { isValidElementHandle } from '@/lib/image-elements';
 import { MCP_ERROR_CODES, rateLimited, toolFailure, toolSuccess } from '@/lib/mcp-tool-results';
 import {
   readModelCatalogCurrent,
@@ -788,6 +789,19 @@ async function quote(context: McpToolContext, body: GenerationModelQuoteInput) {
   });
 }
 
+/**
+ * The fields a refusal turns on, for the sentence an agent reads: the refusal's own words say
+ * only that something is wrong ("Some model settings are no longer available."), and the field
+ * is what to change. `field_errors` carries the same beside it, for a client that reads data.
+ */
+function fieldErrorWords(fieldErrors: unknown): string {
+  if (!isRecord(fieldErrors)) return '';
+  const named = Object.entries(fieldErrors)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0)
+    .map(([field, words]) => `${field}: ${words}`);
+  return named.length > 0 ? ` ${named.join(' ')}` : '';
+}
+
 function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGenerationModelQuote>>, { ok: false }>): CallToolResult {
   if (result.code === 'RATE_LIMITED') return rateLimited(result.retryAfterSeconds);
   if (result.code === 'CATALOG_CHANGED') {
@@ -797,7 +811,7 @@ function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGeneration
     return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${result.error} Call list_models for the models on offer.`, { catalog_error: result.code });
   }
   if (result.code === 'INVALID_MODEL_SETTINGS') {
-    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${result.error} Check the settings against get_model.`, { field_errors: result.fieldErrors });
+    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${result.error}${fieldErrorWords(result.fieldErrors)} Check the settings and input_counts against get_model.`, { field_errors: result.fieldErrors });
   }
   if (result.status >= 500) return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, result.error);
   return toolFailure(result.code, result.error, { field_errors: result.fieldErrors });
@@ -873,16 +887,39 @@ const LOST_CALL_WORDS = `If an earlier call for this run never answered, look fo
 const NEXT_TRY_WORDS = `The next try takes a new idempotency_key: this one is tied to this call and may be spent. ${LOST_CALL_WORDS}`;
 
 const CREATE_MEDIA_INPUT = z.object({
-  slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example references, startFrame, endFrame).'),
+  slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example imageReferences, startFrame, endFrame): a slot\'s own key, under an input mode\'s slots, not the mode\'s key.'),
   kind: INPUT_KIND,
   url: z.url().optional().describe('The media\'s URL as Magic Booklet gave it: the input.url upload_input answered for a file you staged, or an output URL from get_generation or list_creations (one of the creator\'s own creations). Any other web URL is refused: stage outside media with upload_input first.'),
   storage_path: z.string().min(1).max(512).optional().describe('The input.storage_path upload_input answered beside the URL; send both for a staged file.'),
-  asset_id: z.string().min(1).max(200).optional().describe('A Magic Booklet asset id (a saved input of the creator\'s, or a prepared Seedance asset) in place of a URL.'),
+  asset_id: z.string().min(1).max(200).optional().describe('The id of a prepared voice or character, which has no URL. A picture, clip or track is sent by its url: with an asset_id alone it is refused.'),
   duration_seconds: z.number().nonnegative().optional().describe(INPUT_LENGTH_WORDS),
   label: z.string().max(200).optional(),
-  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects.'),
+  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects: @ and lowercase letters, digits or underscores, such as @red_coat.'),
   source_generation_id: z.uuid().optional().describe('The creation this input came from, when it is one of the creator\'s own outputs.'),
 });
+
+/**
+ * The inputs a start would price and leave out, or send without the name the prompt calls them by,
+ * told to the agent before anything is held. A handle is read as the start reads it, trimmed and an
+ * empty one as none, and only a reference picture is held to its form: the start puts a subject's
+ * right itself, and reads none on a frame.
+ */
+function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Record<string, string> {
+  return Object.fromEntries(inputs.flatMap((input, index): Array<[string, string]> => [
+    ...(!input.url && ['image', 'video', 'audio'].includes(input.kind)
+      ? [[`inputs.${index}.url`, 'A picture, clip or track is sent by its url, and this input has none.'] as [string, string]]
+      : []),
+    ...(!input.asset_id && ['characters', 'preparedVoices'].includes(input.slot)
+      ? [[`inputs.${index}.asset_id`, 'A prepared voice or character is sent by its asset_id, and this input has none.'] as [string, string]]
+      : []),
+    ...(input.slot === 'subjectImages' && !input.handle?.trim()
+      ? [[`inputs.${index}.handle`, 'A subject\'s pictures are sent under its handle, the same on each, and this input has none.'] as [string, string]]
+      : []),
+    ...(input.slot === 'imageReferences' && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
+      ? [[`inputs.${index}.handle`, 'A handle is @ and lowercase letters, digits or underscores, such as @red_coat.'] as [string, string]]
+      : []),
+  ]));
+}
 
 const createMediaTool = defineTool({
   name: 'create_media',
@@ -892,7 +929,7 @@ const createMediaTool = defineTool({
     'Requires expected_cost_credits, the cost quote_generation gave for this exact run, and charges at most that: when the price has changed the answer is COST_CHANGED with the fresh price and nothing is charged, so quote again and ask the person before confirming the new price.',
     'Returns a generation_id at once; the run continues in the background, so call get_generation with wait_seconds to wait for it.',
     'idempotency_key is required: mint a UUID per run, and reuse the same key only to repeat exactly the same call (after a timeout or a dropped connection the run may have started), which returns the run instead of charging again. When the first call with a key is refused or answered COST_CHANGED it started nothing, so the changed call gets a new key. If no answer came, or the answer says a run may have started or is starting, there may be a run: repeat the call unchanged, every url in it as it was. If the repeat says the run is starting, wait half a minute and send it again, unchanged. If it is refused for another reason, wait two minutes, then look with list_creations for a run created since your first call, on its model and at its cost or less, and start another only if there is none, or it failed.',
-    'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or an asset_id; any other web URL is refused.',
+    'Inputs are the creator\'s own: a file staged with upload_input (its url and storage_path), an output URL from get_generation or list_creations, or, for a prepared voice or character, its asset_id; any other web URL is refused.',
     'A staged file feeds a run here (inputs[]) or becomes a post as it is (publish_post.uploads[]); the run\'s own output is published with publish_post and its generation_id.',
     'A failed run refunds its credits by itself. INSUFFICIENT_CREDITS states the balance and the shortfall.',
     `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} credits per UTC day for a creator, all connected apps together: past that the answer is RATE_LIMITED with reset_at, and nothing is charged.`,
@@ -924,6 +961,14 @@ const createMediaTool = defineTool({
         MCP_ERROR_CODES.INVALID_REQUEST,
         'idempotency_key is required: mint a UUID for this run, and send the same one only to repeat exactly this call.',
         { field_errors: { idempotency_key: 'Required.' } },
+      );
+    }
+    const unsendable = unsendableInputs(args.inputs ?? []);
+    if (Object.keys(unsendable).length > 0) {
+      return toolFailure(
+        MCP_ERROR_CODES.INVALID_REQUEST,
+        `Some inputs cannot be sent as they are.${fieldErrorWords(unsendable)} This call started nothing. Send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        { field_errors: unsendable },
       );
     }
     const overSpend = await refuseSpendOverDailyLimit(context, args.expected_cost_credits, 'this run', ` If this repeats a call that never answered, its run may have started. ${FIND_LOST_RUN_WORDS}`);
@@ -1034,7 +1079,7 @@ const createMediaTool = defineTool({
     if (code === 'INVALID_GENERATION_REQUEST' || code === 'INVALID_MODEL_SETTINGS') {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        `${message} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        `${message}${fieldErrorWords(result.body.fieldErrors)} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
         { field_errors: isRecord(result.body.fieldErrors) ? result.body.fieldErrors : {} },
       );
     }
