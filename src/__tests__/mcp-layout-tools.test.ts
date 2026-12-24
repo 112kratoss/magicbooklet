@@ -266,6 +266,13 @@ describe('a picture in the answer', () => {
     expect(logBackendError).toHaveBeenCalledWith('mcp_layout_picture_failed', expect.anything());
   });
 
+  it('says nothing of a picture where an edit changed no shot', async () => {
+    const renamed = await harness().raw('edit_layout', { layout_id: LAYOUT, doc_version: 4, title: 'Another name', pictures: true });
+    expect(renamed.isError).toBeFalsy();
+    expect(await pngOf(renamed)).toBeNull();
+    expect(renamed.structuredContent).not.toHaveProperty('picture');
+  });
+
   it('writes ids in the picture and its words, never the creator’s', async () => {
     const doc = staged({ ...place, label: HOSTILE.slice(0, 40) }, walk, camera);
     const result = await harness({ doc, title: HOSTILE }).raw('get_layout', { layout_id: LAYOUT, pictures: 'shot' });

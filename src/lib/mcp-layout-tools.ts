@@ -621,7 +621,8 @@ const editLayoutTool = defineTool({
       context,
       ops as LayoutOp[],
     );
-    return withPictures(answer, layout.doc, pictures ? { kind: 'shots', shotIds: touched } : null, context);
+    // A new title alone changes no shot, so there is nothing to look at.
+    return withPictures(answer, layout.doc, pictures && ops.length > 0 ? { kind: 'shots', shotIds: touched } : null, context);
   },
 });
 

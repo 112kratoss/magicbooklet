@@ -334,6 +334,8 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
         continue;
       }
       stage ??= new PictureStage(scene, shot);
+      // Other calls this server is answering get their turn between two frames.
+      await new Promise((resolve) => setImmediate(resolve));
       const frame = stage.frameAt(time, { ...size, floor: true });
       hidden.push(...hiddenIn(frame, scene, shotId, time));
       dress(frame, scene);
