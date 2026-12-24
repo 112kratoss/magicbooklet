@@ -60,12 +60,14 @@ import {
   buildMangaDirectionPrompt,
   composeMangaBrief,
   castInAction,
+  hitsOf,
   namesIn,
   MANGA_DIRECTION_SCHEMA,
   mangaDirectionRequest,
   MANGA_REVIEW_PROMPT,
   MANGA_REVIEW_SCHEMA,
   mangaReviewRequest,
+  mangaSpokenSeconds,
   readMangaFilmPlan,
   repairMangaPlan,
   slownessOf,
@@ -217,10 +219,11 @@ export const MANGA_DIRECTOR: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
 export const MANGA_REVIEWER: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
 /** The room of the direction and its review, when the pages were read before it: with them it fits one pass. */
 export const MANGA_DIRECTION_BUDGET_MS = 110_000;
-/** Kept of that for the review, which took 4 to 12 s. */
+/** Kept of that for the review, whatever the direction took. */
 const REVIEW_MS = 15_000;
 const MIN_REVIEW_MS = 8_000;
-const MOST_REVIEW_MS = 30_000;
+/** A film of twenty hits and more took it 21 to 45 s to check (2026-12-24); the clock of the write still ends it. */
+const MOST_REVIEW_MS = 50_000;
 /** The everyday writers direct too once this little is left without the director's answer: they took up to 45 s. */
 const SECOND_DIRECTOR_BEFORE_MS = 45_000;
 /** A direction that came back slow is asked for again only with this much time left. */
@@ -1079,6 +1082,12 @@ type MangaFilm = DirectedFilm & Readonly<{ cast: readonly MangaCastMember[]; und
 
 type Directed = Readonly<{ plan: MangaFilmPlan; problems: string[]; text: string }>;
 
+/** Which of two directions is filmed: the one with less wrong with it, and of two alike the one with more hits. */
+function isBetter(one: Directed, other: Directed): boolean {
+  return one.problems.length < other.problems.length
+    || (one.problems.length === other.problems.length && (hitsOf(one.plan) ?? 0) > (hitsOf(other.plan) ?? 0));
+}
+
 /** What a director or a reviewer answered, with no name left in it: told none, they may still know whose fight this is. */
 function answerWithoutNames(text: string, what: string, guard: MangaNameGuard): Record<string, unknown> {
   const clean = (value: unknown): unknown => {
@@ -1108,7 +1117,7 @@ async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard,
     const deadlineMs = Math.max(MIN_ASK_MS, answerBy - deps.now() - REVIEW_MS);
     return askStrong({
       model: MANGA_DIRECTOR,
-      system: buildMangaDirectionPrompt({ durationSeconds: film.durationSeconds, opensOnPicture: film.givenFrame !== null }),
+      system: buildMangaDirectionPrompt({ durationSeconds: film.durationSeconds, opensOnPicture: film.givenFrame !== null, spokenSeconds: mangaSpokenSeconds(film.moments) }),
       user: `${request}${note}`,
       responseSchema: MANGA_DIRECTION_SCHEMA,
       deadlineMs,
@@ -1130,7 +1139,7 @@ async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard,
       const again = await ask(best
         ? `\n\nYour last version, as JSON:\n${best.text}\n\nWhat is wrong with it:\n${best.problems.map((problem) => `- ${problem}`).join('\n')}\nDirect the film again with that put right.`
         : '');
-      if (!best || again.problems.length < best.problems.length) best = again;
+      if (!best || isBetter(again, best)) best = again;
     } catch (error) {
       if (!best) throw new AnimeStudioWriterError('The direction ask failed.', error);
     }

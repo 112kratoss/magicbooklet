@@ -8,8 +8,11 @@ import {
   MANGA_REVIEW_PROMPT,
   MANGA_REVIEW_SCHEMA,
   mangaDirectionRequest,
+  mangaLeastHits,
+  mangaLongTakes,
   mangaReviewRequest,
   mangaShotCount,
+  mangaSpokenSeconds,
   readMangaFilmPlan,
   repairMangaPlan,
   slownessOf,
@@ -47,13 +50,46 @@ const plan = (change: Record<string, unknown> = {}, film = FILM) => readMangaFil
 const total = (shots: ReadonlyArray<{ seconds: number }>) => shots.reduce((all, { seconds }) => all + seconds, 0);
 
 describe('asking for the direction', () => {
-  it('asks for a fight cut every one and a half to two seconds, at full speed', () => {
-    expect(mangaShotCount(15)).toEqual({ least: 8, most: 11 });
+  it('asks for a fight in shots that hold several hits, at full speed', () => {
+    expect(mangaShotCount(15)).toEqual({ least: 7, most: 10 });
     expect(mangaShotCount(5).least).toBeGreaterThanOrEqual(3);
     const prompt = buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false });
-    expect(prompt).toContain('8 to 11 shots for these 15 seconds');
+    expect(prompt).toContain('7 to 10 shots for these 15 seconds');
     expect(prompt).toContain('Never write slow motion');
     for (const field of MANGA_DIRECTION_SCHEMA.required as string[]) expect(prompt).toMatch(new RegExp(field));
+  });
+
+  it('asks for the hits by number, more of them the longer nobody speaks', () => {
+    // 1.3 big moves a second and more are what came out fast in the finished films, and a director
+    // writes the least it is asked for (2026-12-24).
+    expect(mangaLeastHits(15, 0)).toBe(29);
+    expect(mangaLeastHits(15, 1.8)).toBe(25);
+    expect(mangaLeastHits(5, 0)).toBe(10);
+    expect(mangaLeastHits(45, 0)).toBe(54);
+    expect(mangaLeastHits(15, 15)).toBe(0);
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false, spokenSeconds: 1.8 })).toContain('at least 25 hits');
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toContain('at least 29 hits');
+  });
+
+  it('has the hits of a shot listed before the shot is written', () => {
+    // The models fill an answer in the order of its fields' names.
+    const shots = (MANGA_DIRECTION_SCHEMA.properties as { shots: { items: { required: string[] } } }).shots.items.required;
+    expect([...shots].sort((a, b) => (a < b ? -1 : 1))[0].toLowerCase()).toBe('ahits');
+    expect([...shots].sort((a, b) => a.localeCompare(b))[1]).toBe('aHits');
+  });
+
+  it('tells it that small steps are what looks slow, and that no blow comes twice running', () => {
+    const prompt = buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false });
+    expect(prompt).toMatch(/Never describe what a wrist, fingers, eyes, a breath or a weight shift do/);
+    expect(prompt).toMatch(/Never the same kind of hit twice running/);
+    expect(prompt).toMatch(/both bodies head to foot, one continuous take/);
+    // What flies about after a blow was counted as hits, and a blow of the story was filmed twice.
+    expect(prompt).toMatch(/Debris, dust, a flash, a stagger or a limb flung by the blow are none/);
+    expect(prompt).toMatch(/What a moment shows happens once/);
+    expect(prompt).toMatch(/who strikes, by name/);
+    expect(prompt).toMatch(/Up to 2 are continuous takes/);
+    expect(buildMangaDirectionPrompt({ durationSeconds: 5, opensOnPicture: false })).toMatch(/One is a continuous take/);
+    expect([5, 10, 15, 30, 45].map(mangaLongTakes)).toEqual([1, 1, 2, 4, 6]);
   });
 
   it('gives each line its number, its moment and the time it needs, and never its words twice', () => {
@@ -80,6 +116,27 @@ describe('reading the direction', () => {
     expect(longest[1]).toBeLessThanOrEqual(2.25 + 1e-6);
     expect(total(plan({ shots: SHOTS.map((entry) => ({ ...entry, seconds: 60 })) }).shots)).toBeCloseTo(15, 5);
     expect(total(plan({ shots: [SHOTS[0]] }).shots)).toBeCloseTo(15, 5);
+  });
+
+  const hitting = (counts: readonly number[], change: (index: number) => Record<string, unknown> = () => ({})) => plan({
+    shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: counts[index] }, (_, hit) => `hit ${hit + 1}`), ...change(index) })),
+  }).shots;
+
+  it('gives the long takes to the shots with the most hits in them, two in fifteen seconds', () => {
+    // Asked for as long as each other: what is in them decides, not what they ask.
+    const shots = hitting([6, 1, 2, 5, 0, 1, 1, 1], () => ({ seconds: 9 }));
+    expect(total(shots)).toBeCloseTo(15, 5);
+    expect(shots[0].seconds).toBeGreaterThan(2.3);
+    expect(shots[3].seconds).toBeGreaterThan(2.3);
+    for (const index of [1, 2, 5, 6, 7]) expect(shots[index].seconds).toBeLessThanOrEqual(2.2 + 1e-6);
+    expect(shots.map(({ hits }) => hits)).toEqual([6, 1, 2, 5, 0, 1, 1, 1]);
+  });
+
+  it('lets no shot without a hit run on', () => {
+    const shots = hitting([6, 0, 3, 5, 0, 3, 0, 3], () => ({ seconds: 3 }));
+    expect(total(shots)).toBeCloseTo(15, 5);
+    expect(shots[1].seconds).toBeLessThanOrEqual(1.2 + 1e-6);
+    expect(shots[6].seconds).toBeLessThanOrEqual(1.2 + 1e-6);
   });
 
   it('says every line once, in its own moment, in a shot long enough for it', () => {
@@ -154,6 +211,21 @@ describe('what makes a direction slow', () => {
     expect(problems({ shots: [shot(1, 'He holds the wrist and throws him.'), ...SHOTS] })).toBe('');
   });
 
+  it('is too few hits, when the director has listed them', () => {
+    const listed = (each: number, change: Record<string, unknown> = {}) => answer({ ...change, shots: SHOTS.map((entry) => ({ ...entry, aHits: Array.from({ length: each }, () => 'fist into guard') })) });
+    const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM);
+    expect(problems(listed(1)).join(' ')).toMatch(/^Only 8 hits: this film needs at least 2\d\./);
+    expect(problems(listed(2)).join(' ')).toMatch(/^Only 16 hits/);
+    expect(problems(listed(3))).toEqual([]);
+    // A hit or two short is not worth asking again for.
+    const short = answer({ shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index < 6 ? 3 : 2 }, () => 'fist into guard') })) });
+    expect(mangaLeastHits(15, mangaSpokenSeconds(FILM.moments))).toBeGreaterThan(22);
+    expect(problems(short)).toEqual([]);
+    // A talk has none, and an answer that listed none is judged by the rest.
+    expect(problems(listed(0, { actionFilm: false }))).toEqual([]);
+    expect(problems(answer())).toEqual([]);
+  });
+
   it('is not looked for in a scene that is no fight', () => {
     expect(slownessOf(answer({ actionFilm: false }), plan({ actionFilm: false, shots: SHOTS.slice(0, 6) }), FILM)).toEqual([]);
   });
@@ -199,6 +271,27 @@ describe('the brief', () => {
     expect(brief).toMatch(/-15s: .*Plates burst/);
     expect(brief).toContain('No slow motion');
     expect(brief).toContain('FIRST FRAME:\nA pan fills the air.');
+  });
+
+  it('says how many hits a long take holds and in what time, by the clock it is filmed to', () => {
+    const shots = SHOTS.map((entry, index) => ({ ...entry, seconds: index === 0 ? 3.5 : 1.5, aHits: Array.from({ length: index === 0 ? 7 : 2 }, () => 'fist into guard') }));
+    const shown = (act: string, change: Record<string, unknown> = {}) => {
+      const directed = plan({ shots: shots.map((entry, index) => (index === 0 ? { ...entry, act } : entry)), ...change });
+      const line = composeMangaBrief(FILM, directed).split('SHOTS:\n')[1].split('\n')[0];
+      return { line, seconds: Math.round(directed.shots[0].seconds * 10) / 10 };
+    };
+    const { line, seconds } = shown('Fist against tray, a sweep jumped over.');
+    expect(seconds).toBeGreaterThan(2.4);
+    expect(line).toBe(`0-${seconds}s: Tracking low. One continuous take, 7 hits in ${seconds} seconds: Fist against tray, a sweep jumped over.`);
+    // The director's own count was made before the shots were timed: it said six in 3.3 seconds of a shot of 2.2.
+    for (const act of [
+      'One continuous take: Fist against tray, a sweep jumped over.',
+      'One continuous take: six blows in 3.3 seconds across the paving. Fist against tray, a sweep jumped over.',
+      'Seven hits in 3 seconds: Fist against tray, a sweep jumped over.',
+    ]) expect(shown(act).line).toMatch(/seconds: (?:across the paving\. )?Fist against tray, a sweep jumped over\.$/);
+    expect(shown('She turns.', { actionFilm: false }).line).not.toMatch(/continuous take/);
+    // A short shot is not a take, and says nothing of it.
+    expect(composeMangaBrief(FILM, plan({ shots })).match(/continuous take/g)).toHaveLength(1);
   });
 
   it('acts a quiet scene instead of fighting it, and says so when nobody speaks', () => {
