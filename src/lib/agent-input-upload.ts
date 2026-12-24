@@ -587,31 +587,29 @@ async function stageUploadedFile({
 }
 
 /**
- * Stages one file for the creator and answers what `create_media` and `publish_post` take for
- * it. The admin client is the service role's: the sign step reserves and records under it, the
- * bytes go up under it, and finalize reads the stored object under it, as the upload routes do
- * behind the proxy.
+ * Puts bytes this server holds where the creator's own uploads are staged: signed, stored and
+ * finalized as theirs are, so the same reservations count them and the same sweep collects them.
  */
-export async function stageAgentInput({
+export async function stageServerBytes({
   admin,
   userId,
-  source,
+  bytes,
+  contentType,
+  kind,
+  fileName = agentUploadFileName(kind, contentType),
   dependencies = defaultAgentInputUploadDependencies(),
 }: {
   admin: SupabaseClient;
   userId: string;
-  source: AgentInputSource;
-  dependencies?: AgentInputUploadDependencies;
-}): Promise<AgentInputUploadResult> {
-  if ('uploadId' in source) {
-    return stageUploadedFile({ admin, userId, uploadId: source.uploadId, dependencies });
-  }
-  const obtained = await obtainBytes(source, dependencies);
-  if (!obtained.ok) return obtained;
-  const { bytes, contentType, kind } = obtained;
-
+  /** With memory of its own, nothing pooled: see the Blob below. */
+  bytes: Buffer;
+  contentType: string;
+  kind: StorageMediaKind;
+  fileName?: string;
+  dependencies?: Pick<AgentInputUploadDependencies, 'createTemporaryMediaUploadIntent' | 'finalizeUploadById'>;
+}): Promise<{ ok: true; descriptor: Extract<UploadFinalizationResult, { ok: true }>['descriptor'] } | AgentInputRefusal> {
   const intent = await dependencies.createTemporaryMediaUploadIntent({
-    body: { fileName: agentUploadFileName(kind, contentType), mimeType: contentType, kind, sizeBytes: bytes.length },
+    body: { fileName, mimeType: contentType, kind, sizeBytes: bytes.length },
     userId,
     client: admin as never,
   });
@@ -646,11 +644,40 @@ export async function stageAgentInput({
       details: { finalize_code: finalized.code },
     };
   }
+  return { ok: true, descriptor: finalized.descriptor };
+}
+
+/**
+ * Stages one file for the creator and answers what `create_media` and `publish_post` take for
+ * it. The admin client is the service role's: the sign step reserves and records under it, the
+ * bytes go up under it, and finalize reads the stored object under it, as the upload routes do
+ * behind the proxy.
+ */
+export async function stageAgentInput({
+  admin,
+  userId,
+  source,
+  dependencies = defaultAgentInputUploadDependencies(),
+}: {
+  admin: SupabaseClient;
+  userId: string;
+  source: AgentInputSource;
+  dependencies?: AgentInputUploadDependencies;
+}): Promise<AgentInputUploadResult> {
+  if ('uploadId' in source) {
+    return stageUploadedFile({ admin, userId, uploadId: source.uploadId, dependencies });
+  }
+  const obtained = await obtainBytes(source, dependencies);
+  if (!obtained.ok) return obtained;
+  const { bytes, contentType, kind } = obtained;
+
+  const staged = await stageServerBytes({ admin, userId, bytes, contentType, kind, dependencies });
+  if (!staged.ok) return staged;
 
   return answerStagedInput({
     admin,
     userId,
-    descriptor: finalized.descriptor,
+    descriptor: staged.descriptor,
     kind,
     sourceUrl: obtained.sourceUrl ?? null,
     dependencies,
