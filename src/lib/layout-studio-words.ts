@@ -636,6 +636,8 @@ export const LAYOUT_STUDIO_EDITS = {
   /** A change the layout's rules turned down. `reason` is the rule's own sentence. */
   refused: (reason: string) => `That change can't be made: ${reason}`,
   nothingSelected: 'Select something first.',
+  /** A key or a button pressed while the view's handles have something by the pointer. */
+  letGoFirst: 'Let go of what you are dragging first.',
   needsPerson: 'Select a person first.',
   needsView: 'The 3D view is not running, so the camera has no place to be put.',
   needsSubject: 'Add someone or something to the scene first.',

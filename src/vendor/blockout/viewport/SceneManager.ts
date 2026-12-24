@@ -312,6 +312,11 @@ export class SceneManager {
 
     canvas.addEventListener('pointerdown', this.onPointerDown)
     canvas.addEventListener('pointerup', this.onPointerUp)
+    // After the gizmo's own listeners, which were added as it was made: these
+    // end a drag it left standing.
+    canvas.addEventListener('pointerup', this.onEveryButtonUp)
+    canvas.addEventListener('pointercancel', this.endGizmoDrag)
+    canvas.addEventListener('lostpointercapture', this.endGizmoDrag)
     // Keys are not the view's: the studio's own key map hears them on its root
     // element, so a shortcut never fires from another part of the app.
 
@@ -406,6 +411,9 @@ export class SceneManager {
     this.resizeObserver?.disconnect()
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
     this.canvas.removeEventListener('pointerup', this.onPointerUp)
+    this.canvas.removeEventListener('pointerup', this.onEveryButtonUp)
+    this.canvas.removeEventListener('pointercancel', this.endGizmoDrag)
+    this.canvas.removeEventListener('lostpointercapture', this.endGizmoDrag)
     this.transform.detach()
     this.controls.dispose()
     this.transform.dispose()
@@ -838,6 +846,30 @@ export class SceneManager {
     this.pressed = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
   }
 
+  /**
+   * Ends a gizmo drag the gizmo did not end itself, where the hand left it:
+   * the move is kept and reported as any drag's is. The gizmo puts its drag
+   * down only on a release of the first button, so one let go under another
+   * button (the browser tells that last release as the other button's), a
+   * touch the browser took away or a lost capture stood for ever: never kept,
+   * and `gizmoHeld` true until a whole new click on the view.
+   *
+   * Not on the window's `blur`: the button is still down then, and the free
+   * view's own controls heard that press too and wait in their turning state,
+   * kept still only by being switched off while the gizmo drags. A drag ended
+   * under a held button switched them on again, and the next move of the
+   * pointer swung the view round by the whole way from the press. A window
+   * left in mid-drag keeps its drag, which ends at the release.
+   */
+  private endGizmoDrag = (): void => {
+    if (this.transform.dragging) this.transform.pointerUp(null)
+  }
+
+  /** A release that leaves no button down ends the drag, whichever button it names. */
+  private onEveryButtonUp = (e: PointerEvent): void => {
+    if (e.buttons === 0) this.endGizmoDrag()
+  }
+
   private onPointerUp = (e: PointerEvent): void => {
     const pressed = this.pressed
     this.pressed = null
@@ -1241,6 +1273,16 @@ export class SceneManager {
   /** A gizmo drag or a held transform has the selection: the shot's own pose is not applied to it. */
   private get holding(): boolean {
     return this.transform.dragging || this.modal !== null
+  }
+
+  /**
+   * The gizmo has the selection by the pointer, its button down. For the owner
+   * of the document: a drag is reported as a distance when it ends, so a step
+   * taken back or brought on under it would have that distance written onto
+   * another document.
+   */
+  get gizmoHeld(): boolean {
+    return this.transform.dragging
   }
 
   /**

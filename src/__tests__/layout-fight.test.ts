@@ -548,6 +548,20 @@ describe('what comes after a fight', () => {
     }
   });
 
+  it('is fought where a vehicle has taken its riders', () => {
+    const doc = staged([
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'truck', assetId: 'vehicle.pickup', x: 0, z: 0 },
+      person('a', -0.6),
+      person('b', 0.6),
+      ...['a', 'b'].map((entityId) => ({ op: 'attach_entity', entityId, parentId: 'truck' })),
+      { op: 'move_entity', entityId: 'truck', x: 20 },
+      fight([{ atS: 2, by: 'a', on: 'b', move: 'jab' }]),
+    ]);
+    const seen = measureFight(doc);
+    expect(seen.at(0).get('a')!.state.position.x).toBeCloseTo(19.4);
+    expect(seen.missedBy(seen.hits[0]!)).toBeLessThan(0.03);
+  });
+
   it('is fought on one level, by one who comes down to it on time', () => {
     const roof = [person('a', 0, 0, { y: 3 }), person('b', 6)];
     const doc = staged([...roof, fight([{ atS: 4, by: 'a', on: 'b', move: 'jab' }])]);

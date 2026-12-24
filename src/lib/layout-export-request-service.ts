@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { findAgentOAuthClient } from '@/lib/agent-oauth-store';
+import { startOfUtcDay } from '@/lib/agent-tool-calls';
 import { logBackendError } from '@/lib/backend-logger';
 import { readLayoutExport } from '@/lib/layout-export-service';
 import { isLayoutRowId, readLayoutProject, type LayoutServiceResult } from '@/lib/layout-project-service';
@@ -24,12 +25,16 @@ import { createTemporaryMediaReadUrl } from '@/lib/temporary-media-read-url';
  * waits ten minutes for an open Layout Studio that holds the layout as it was asked for, which
  * claims it, draws the shot as it draws a creator's own export, stores the clip the same way
  * (`layout-export-service.ts`) and finishes the request with the clip's record. One request a
- * layout at a time, a number a day for an account's agents together.
+ * layout at a time, a number a day for an account's agents together: counted by the function in
+ * this table, and by the audit of agents too, since a deleted layout takes its requests with it.
  *
  * The studio hears of a request in its question where the layout is (`openLayoutExportRequest`,
  * a plain read), and the agent waits on `readLayoutExportRequest`. What has lapsed is settled in
  * the database by whichever function looks next, so nothing runs on a clock.
  */
+
+/** An account has one open request a layout at most; a few are read in case a lapsed one stands beside it. */
+const OPEN_REQUESTS_READ = 5;
 
 type RequestRow = {
   id: string;
@@ -96,6 +101,8 @@ export async function requestLayoutExport({
   projectId,
   shotId,
   requestKey = randomUUID(),
+  askedToday,
+  now = Date.now(),
 }: {
   supabase: SupabaseClient;
   serviceClient: SupabaseClient;
@@ -105,7 +112,75 @@ export async function requestLayoutExport({
   projectId: string;
   shotId?: string;
   requestKey?: string;
+  /**
+   * The clips agents asked for today for this account, as the audit of agents counts them
+   * (`countAgentLayoutExportRequestsSince`). The function counts the day in its own table, and a
+   * layout that is deleted takes its requests with it; the audit loses nothing.
+   */
+  askedToday?: number;
+  now?: number;
 }): Promise<LayoutExportRequestResult> {
+  const { perDay } = LAYOUT_EXPORT_REQUEST_LIMITS;
+  if (askedToday !== undefined && askedToday >= perDay) {
+    // While the table still holds the whole day the function is the judge, as it always was: it
+    // answers a repeat, or a clip that is still open, before it counts.
+    const kept = await serviceClient
+      .from('layout_export_requests')
+      .select('id')
+      .eq('user_id', userId)
+      .gte('created_at', startOfUtcDay(now).toISOString())
+      .limit(perDay);
+    if (kept.error) {
+      logBackendError('failed_to_count_layout_export_requests', { error: kept.error });
+      return { ok: false, kind: 'service', failure: failed('ask for the clip') };
+    }
+    if ((kept.data ?? []).length < perDay) {
+      // Rows are gone, so the function would count short and make a request past the day's
+      // limit. Only the repeat of a request is let through: it knows its key and writes nothing.
+      const known = await serviceClient.from('layout_export_requests').select('id').eq('user_id', userId).eq('request_key', requestKey).limit(1);
+      if (known.error) {
+        logBackendError('failed_to_find_layout_export_request_by_key', { error: known.error });
+        return { ok: false, kind: 'service', failure: failed('ask for the clip') };
+      }
+      if ((known.data ?? []).length === 0) {
+        // A repeat that carries no key is given a new one each time, so its key says nothing.
+        // The function answers a clip that is still open before it counts; with rows gone it
+        // cannot be asked, so that answer is read here, and nothing is written or counted. Open
+        // as the function has it (`settle_layout_export_request`): a request a studio claimed
+        // within the lease is left alone whatever the clock and the layout do, and any other
+        // until the time it waits until.
+        const open = await serviceClient
+          .from('layout_export_requests')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('project_id', projectId)
+          .in('status', ['pending', 'claimed'])
+          .limit(OPEN_REQUESTS_READ);
+        if (open.error) {
+          logBackendError('failed_to_find_open_layout_export_request', { error: open.error });
+          return { ok: false, kind: 'service', failure: failed('ask for the clip') };
+        }
+        const rows = (open.data ?? []) as Array<RequestRow & { claimed_at?: string | null }>;
+        const drawing = rows.find(
+          (row) => row.status === 'claimed' && typeof row.claimed_at === 'string' && Date.parse(row.claimed_at) > now - LAYOUT_EXPORT_REQUEST_LIMITS.leaseSeconds * 1000,
+        );
+        const waiting = drawing ?? rows.find((row) => Date.parse(row.expires_at) > now);
+        if (!waiting) return { ok: false, kind: 'limit', limit: perDay };
+        const read = await readLayoutProject({ supabase, userId, projectId });
+        if (!read.ok) return { ok: false, kind: 'service', failure: read };
+        const { doc, docVersion } = read.body.layout;
+        const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id));
+        const wanted = shotId === undefined ? shots[0] : shots.find((id) => id === shotId);
+        if (!wanted) return { ok: false, kind: 'noShot', docVersion, shots };
+        // A request of a version the layout has left would be ended by the function, which would
+        // then count for a new one: the day is spent. Not one a studio is drawing now: that one
+        // stands, and the layout is busy with it.
+        if (waiting.doc_version !== docVersion) return drawing ? { ok: false, kind: 'busy', request: toRecord(waiting) } : { ok: false, kind: 'limit', limit: perDay };
+        return waiting.shot_id === wanted ? { ok: true, request: toRecord(waiting), replayed: true } : { ok: false, kind: 'busy', request: toRecord(waiting) };
+      }
+    }
+  }
+
   // Twice at most: a save that lands between the read and the request is read once more.
   for (let tries = 0; tries < 2; tries++) {
     const read = await readLayoutProject({ supabase, userId, projectId });
@@ -123,7 +198,7 @@ export async function requestLayoutExport({
       p_doc_version: docVersion,
       p_scene_id: wanted.sceneId,
       p_shot_id: wanted.shotId,
-      p_per_day: LAYOUT_EXPORT_REQUEST_LIMITS.perDay,
+      p_per_day: perDay,
       p_keep: LAYOUT_EXPORT_REQUEST_LIMITS.kept,
     });
     const answer = data as FunctionAnswer | null;

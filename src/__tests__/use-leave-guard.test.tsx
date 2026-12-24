@@ -32,7 +32,7 @@ function DraftPage({
 }: {
   guardBack?: boolean;
   historyKey?: string;
-  onLeave?: () => void;
+  onLeave?: (to: string | null) => void;
   question?: ConfirmationRequest;
 }) {
   const [draft, setDraft] = useState('');
@@ -199,6 +199,109 @@ describe('useLeaveGuard', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/drafts'));
     expect(back).toHaveBeenCalledTimes(2);
     expect(onLeave).toHaveBeenCalledTimes(1);
+    // Back names no address.
+    expect(onLeave).toHaveBeenCalledWith(null);
+  });
+
+  // Seen in Layout Studio (2026-12-24): a new layout first stored while the guard is up has its
+  // address written on the entry on top, the guard's, and the page's entry under it keeps the old
+  // one. Asked while Back stood on that entry, the question was put away by the Forward onto the
+  // guard's: a question goes when history leaves the address it was asked at.
+  it('asks on its own entry, so a page whose address was rewritten under its guard is still asked', async () => {
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    act(() => window.history.replaceState(window.history.state, '', '/drafts/42'));
+
+    await pressBack();
+    expect(window.location.pathname).toBe('/drafts/new');
+    await guardEntryAgain();
+    expect(window.location.pathname).toBe('/drafts/42');
+    const question = await screen.findByRole('alertdialog', { name: 'Leave this draft?' });
+    // And it stays up: nothing puts it away once the Forward has landed.
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(question).toBeInTheDocument();
+    fireEvent.click(within(question).getByRole('button', { name: 'Stay' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Draft')).toHaveValue('A first line');
+
+    // A second Back asks again, and a Leave goes: off the guard's entry, then off the page's.
+    await pressBack();
+    await guardEntryAgain();
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/drafts'));
+  });
+
+  // The review of that fix (2026-12-24): while the question waited for the Forward, any next
+  // popstate was taken for it, also one that was not the guard's entry, and the page was not
+  // asked again whether it still had anything to lose.
+  it('asks nothing over an entry that is not its own: a second Back that lands before its Forward is no question', async () => {
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    await pressBack();
+    // Another Back reaches the page before the Forward does: an entry with no mark of the guard's.
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    await guardEntryAgain();
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('asks nothing once the page has nothing to lose: a save that lands before the Forward lets the Back go on', async () => {
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    await pressBack();
+    // The draft is saved, or emptied, while the Forward is on its way.
+    typeDraft('');
+    await waitFor(() => expect(window.location.pathname).toBe('/drafts'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('goes up again when the page\'s own entry is reached with nothing holding the guard', async () => {
+    // Check of the gap fixes (R11). Two quick Backs: the first is answered with a Forward, the
+    // second lands on the entry before the page, and that Forward then lands on the page's own
+    // entry. Nothing held the guard by then, the handler returned, and a page with unsaved work
+    // had no question left for the next Back. jsdom aims two Backs of one task at the same
+    // entry, so the same arrival is made here by a jump two back and one forward.
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    await guardEntryAgain();
+    await traverse(-2);
+    await traverse(1);
+    // On the page's entry, its draft still here: the guard is over it again, and asks nothing
+    // for an arrival.
+    await guardEntryAgain();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    // And it asks at the next Back, as it did before.
+    await pressBack();
+    expect(await screen.findByRole('alertdialog', { name: 'Leave this draft?' })).toBeInTheDocument();
+    await guardEntryAgain();
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stay' }));
+    expect(screen.getByLabelText('Draft')).toHaveValue('A first line');
   });
 
   it('asks before a link leaves, then steps off its entry before the router follows the link', async () => {
@@ -220,6 +323,8 @@ describe('useLeaveGuard', () => {
     await waitFor(() => expect(routerMocks.push).toHaveBeenCalledWith('/showcase?tab=new'));
     expect(back.mock.invocationCallOrder[0]).toBeLessThan(routerMocks.push.mock.invocationCallOrder[0]);
     expect(onLeave).toHaveBeenCalledTimes(1);
+    // The page is told where the leave goes, where the guard knows: a link's own address.
+    expect(onLeave).toHaveBeenCalledWith('/showcase?tab=new');
   });
 
   // The layout's "Skip to content" (`#main-content`) is the first link a

@@ -134,6 +134,43 @@ export function readLayoutStudioOpen(params: { get(name: string): string | null 
   return null;
 }
 
+/**
+ * What the history entry the browser is on is known to show (`shownId`, from the tab's records),
+ * for judging the address the page is being drawn for. Only where the browser's own address asks
+ * for what the page is drawn for: Next draws the page for a link before the browser is on the
+ * link's entry, and the record read then is the one of the entry being left. Taken as the new
+ * entry's, it kept the studio being left under the address of whatever layout the link named.
+ * Back and Forward land first and are drawn after, so there the two agree.
+ */
+export function layoutEntryShowsFor(open: LayoutStudioOpen, browserSearch: string, shownId: string | null): LayoutStudioOpen | null {
+  if (!shownId) return null;
+  const here = readLayoutStudioOpen(new URLSearchParams(browserSearch));
+  return here && sameOpen(here, open) ? { kind: 'layout', id: shownId } : null;
+}
+
+/**
+ * Whether a leave goes to the address the studio's own history entry has. That entry, under a
+ * leave question, keeps the address the studio was opened at while the layout's own address is
+ * written on the question's entry (a new layout once stored, a layout kept as a copy), and a
+ * confirmed leave steps back onto it before it goes. A leave for that very address is one the
+ * router does nothing for, so the studio must stop answering for the entry itself
+ * (`forgetLayoutShownOnLeave`). For every other way out it must not: taken at its address, the
+ * entry had the studio made again on the way out, which sent a new layout's create a second
+ * time and could put the leave itself aside.
+ */
+export function layoutLeaveReturnsToEntry(openedAs: LayoutStudioOpen, to: string | null): boolean {
+  if (!to) return false;
+  let url: URL;
+  try {
+    url = new URL(to, 'https://studio.invalid');
+  } catch {
+    return false;
+  }
+  if (url.pathname !== LAYOUT_STUDIO_PATH) return false;
+  const asked = readLayoutStudioOpen(url.searchParams);
+  return asked !== null && sameOpen(asked, openedAs);
+}
+
 export function layoutStudioAddress(open: LayoutStudioOpen | null): string {
   if (!open) return LAYOUT_STUDIO_PATH;
   return open.kind === 'layout'
@@ -162,10 +199,21 @@ export interface LayoutStudioInstance {
 const sameOpen = (a: LayoutStudioOpen, b: LayoutStudioOpen): boolean =>
   a.kind === 'layout' ? b.kind === 'layout' && a.id === b.id : b.kind === 'new' && a.from === b.from;
 
-/** The instance for what the address asks for now: the one mounted if it is that one's, else a new one. */
-export function layoutStudioInstanceFor(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen): LayoutStudioInstance {
+/**
+ * The instance for what the address asks for now: the one mounted if it is that one's, else a new one.
+ *
+ * `entryShows` is the layout the studio of the history entry the page is on shows, where the
+ * entry's address says something else (`readLayoutShownFromEntry`). The page's entry under a
+ * leave question keeps its address when a layout's address is written on the question's entry:
+ * it goes on saying "new" once the layout is first stored, and goes on naming the original once
+ * the layout is kept as a copy. Back with unsaved work steps onto it before the question is
+ * asked: it is the mounted studio's own entry, and taken for another layout's it had the studio
+ * made again, without the work.
+ */
+export function layoutStudioInstanceFor(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen, entryShows: LayoutStudioOpen | null = null): LayoutStudioInstance {
   if (mounted && sameOpen(mounted.shows, open)) return mounted.was ? { ...mounted, was: null } : mounted;
   if (mounted?.was && sameOpen(mounted.was, open)) return mounted;
+  if (mounted && entryShows && sameOpen(mounted.shows, entryShows)) return mounted;
   const serial = mounted ? Number(mounted.key) + 1 : 0;
   return { key: String(serial), shows: open, was: null };
 }

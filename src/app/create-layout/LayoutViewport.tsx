@@ -185,9 +185,29 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       timer = window.setTimeout(stop, 2000);
       stopSwallowing = stop;
     };
+    // A field writes what was typed in it as it loses the focus, and a press on the view takes
+    // the focus only at the mouse's own press, after the gizmo has taken hold of what it was
+    // pressed on: the field's write then met a held gizmo, was refused, and the typed name or
+    // number was gone. So a press on the view finishes the field first, before the view hears it.
+    // Where that changed the layout the press is spent on it, as a press beside a field is: the
+    // view has not drawn the change yet, and the handles under the pointer are where the subject
+    // was. Taken by them, the press began a move measured from two places at once.
+    const finishFieldFirst = (event: PointerEvent): boolean => {
+      if (event.target !== canvas) return false;
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) return false;
+      const before = store.getState().doc;
+      focused.blur();
+      if (store.getState().doc === before) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      swallowWhatFollows();
+      return true;
+    };
     const onPressWhileHeld = (event: PointerEvent) => {
       // A new press is its own: whatever an earlier one was still waiting to swallow is let go.
       stopSwallowing?.();
+      if (finishFieldFirst(event)) return;
       if (!modal?.active || event.button === 1) return;
       event.preventDefault();
       event.stopPropagation();

@@ -163,6 +163,57 @@ const clipOrder = (page: Page) => clips(page).getByRole('listitem').evaluateAll(
   `${tile.querySelector('p')?.textContent ?? ''}${tile.hasAttribute('data-layout-clip') ? '*' : ''}`
 )));
 
+/**
+ * What the browser has saved of the creator's form: the draft's prompt, and the names of the
+ * clips in every saved list. The draft is written half a second after the last change and the
+ * clips as they are taken, so a test waits for what it needs to be there, not for a while.
+ */
+function savedForm(page: Page) {
+  return page.evaluate(async () => {
+    const saved = { prompt: null as string | null, clips: [] as string[] };
+    const databases = await indexedDB.databases();
+    if (!databases.some((database) => database.name === 'magicbooklet-persisted-media')) return saved;
+    return new Promise<typeof saved>((resolve, reject) => {
+      const open = indexedDB.open('magicbooklet-persisted-media');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        if (!open.result.objectStoreNames.contains('keyvaluepairs')) {
+          open.result.close();
+          resolve(saved);
+          return;
+        }
+        const cursor = open.result.transaction('keyvaluepairs', 'readonly').objectStore('keyvaluepairs').openCursor();
+        cursor.onerror = () => reject(cursor.error);
+        cursor.onsuccess = () => {
+          const at = cursor.result;
+          if (!at) {
+            open.result.close();
+            resolve(saved);
+            return;
+          }
+          const value = at.value as { draft?: { prompt?: unknown } } | Array<{ displayName?: unknown }>;
+          if (Array.isArray(value)) saved.clips.push(...value.flatMap((item) => (typeof item?.displayName === 'string' ? [item.displayName] : [])));
+          else if (typeof value?.draft?.prompt === 'string') saved.prompt = value.draft.prompt;
+          at.continue();
+        };
+      };
+    });
+  });
+}
+/** The clip the hand-off brought is among what the browser has saved of the form. */
+const clipIsSaved = (page: Page) => expect.poll(async () => (await savedForm(page)).clips, { timeout: 15_000 }).toContain('Layout clip');
+
+/**
+ * The page has done what it does as its saved files come back, which is when it would take a
+ * hand-off: the saved clip is drawn, two frames have passed, and a request sent after them has
+ * been answered, so one sent before them has reached this test.
+ */
+async function pageHasSettled(page: Page) {
+  await expect.poll(() => clipOrder(page), COLD_PAGE).toContain('Layout clip*');
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await page.evaluate(() => fetch('/favicon.ico', { cache: 'no-store' }).then(() => null, () => null));
+}
+
 test('a clip handed over from Layout Studio arrives as the layout: first, marked, with the model’s lines, length and shape', async ({ page, context }) => {
   const clipFetches: string[] = [];
   await signIn(context, clipFetches);
@@ -201,8 +252,9 @@ test('a clip handed over from Layout Studio arrives as the layout: first, marked
   // reading the hand-off again: the clip is the browser's saved one by then.
   const withWords = `${SEEDANCE_LINES}\n\nA courier runs through a night market.`;
   await promptBox(page).fill(withWords);
-  // The draft is written half a second after the last change.
-  await page.waitForTimeout(1_500);
+  // The draft is written half a second after the last change: waited for, not guessed at.
+  await expect.poll(async () => (await savedForm(page)).prompt, { timeout: 15_000 }).toBe(withWords);
+  await clipIsSaved(page);
   await page.reload(COLD_PAGE);
   await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1, COLD_PAGE);
   await expect(promptBox(page)).toHaveValue(withWords);
@@ -247,4 +299,80 @@ test('a visitor opening a hand-off is sent to sign in, and back to it', async ({
   const returnUrl = new URL(page.url()).searchParams.get('returnUrl');
   expect(returnUrl).toContain('layout=export-1');
   expect(returnUrl).toContain('layoutOf=layout-1');
+});
+
+// Inferred by the review of the whole feature (2026-12-24) and never seen: the hand-off is taken
+// out of the address once it is read, by a write the router is not told of. Whether the page a
+// Back returns to still carries it, and reads the export again, is what this asks.
+test('a hand-off that was taken is not taken again by Back to the creator', async ({ page, context }) => {
+  const clipFetches: string[] = [];
+  await signIn(context, clipFetches);
+  const { exportReads } = await answerApi(page, 'there');
+  await page.goto(HAND_OFF, COLD_PAGE);
+  await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1, COLD_PAGE);
+  await expect(page).toHaveURL(/\/create-video\?model=seedance-2-5&aspectRatio=16%3A9$/);
+  expect(exportReads).toHaveLength(1);
+
+  // The clip is the browser's saved one before the page is left.
+  await clipIsSaved(page);
+
+  // Away to another page of the app by a link, and Back.
+  await page.request.get('/templates', { timeout: 0 });
+  await page.locator('a[href="/templates"]').first().click();
+  await expect(page).toHaveURL(/\/templates$/, COLD_PAGE);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/create-video\?model=seedance-2-5&aspectRatio=16%3A9$/, COLD_PAGE);
+  await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Seedance 2.5', COLD_PAGE);
+  await expect(promptBox(page)).toBeVisible();
+  // Past the moment a hand-off is taken, had the page taken one: its saved files are back.
+  await pageHasSettled(page);
+  expect(exportReads).toHaveLength(1);
+  expect(clipFetches).toHaveLength(1);
+  // The clip the page holds is the one it saved, once.
+  expect(await clipOrder(page)).toEqual(['Layout clip*']);
+  await expect(page.getByText('Getting your layout clip…', { exact: true })).toHaveCount(0);
+
+  // And Forward, then Back once more: the same.
+  await page.goForward();
+  await expect(page).toHaveURL(/\/templates$/, COLD_PAGE);
+  await page.goBack();
+  await expect(promptBox(page)).toBeVisible(COLD_PAGE);
+  await pageHasSettled(page);
+  expect(exportReads).toHaveLength(1);
+  expect(await clipOrder(page)).toEqual(['Layout clip*']);
+});
+
+// The review of that fix (2026-12-24): a clip that was handed over to a model that takes none
+// waits, and is marked as the layout when the creator picks a model that follows one. What says
+// it waits was the page's own memory, which Back draws afresh; taken again by Back it used to be
+// found again, and once Back took nothing the clip was an ordinary one for good.
+test('a handed-over clip that waits for a model that follows one still waits after Back to the creator', async ({ page, context }) => {
+  const clipFetches: string[] = [];
+  await signIn(context, clipFetches);
+  const { exportReads } = await answerApi(page, 'there');
+  await page.goto('/create-video?layout=export-1&layoutOf=layout-1&model=kling-3.0-video&aspectRatio=16%3A9', COLD_PAGE);
+  const waits = page.getByText(/takes no reference clip\. Pick a model that does to use your layout clip\.$/);
+  await expect(waits).toBeVisible(COLD_PAGE);
+  await expect(page).toHaveURL(/\/create-video\?model=kling-3\.0-video&aspectRatio=16%3A9$/);
+  expect(exportReads).toHaveLength(1);
+  // The clip is the browser's saved one before the page is left.
+  await clipIsSaved(page);
+
+  // Away to another page of the app by a link, and Back.
+  await page.request.get('/templates', { timeout: 0 });
+  await page.locator('a[href="/templates"]').first().click();
+  await expect(page).toHaveURL(/\/templates$/, COLD_PAGE);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/create-video\?model=kling-3\.0-video&aspectRatio=16%3A9$/, COLD_PAGE);
+  await expect(promptBox(page)).toBeVisible(COLD_PAGE);
+  // It still says what the clip waits for, and has read nothing again.
+  await expect(waits).toBeVisible(COLD_PAGE);
+  expect(exportReads).toHaveLength(1);
+
+  // A model that follows a layout clip: the clip is marked as the layout, with the model's lines.
+  await page.locator('button[aria-haspopup="listbox"]').click();
+  await page.getByRole('option', { name: /Seedance 2\.5/ }).first().click();
+  await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1, COLD_PAGE);
+  expect(await clipOrder(page)).toEqual(['Layout clip*']);
+  await expect.poll(() => promptBox(page).inputValue()).toContain(SEEDANCE_LINES);
 });
