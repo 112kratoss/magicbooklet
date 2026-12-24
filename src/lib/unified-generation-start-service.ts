@@ -1,3 +1,4 @@
+import { assertAppNamedModelMaker } from '@/lib/app-model-maker-consent';
 import { isQueuedRunHandle } from '@/lib/generation-run-handle';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -974,6 +975,8 @@ export async function startUnifiedGenerationForRoute(
     // Accepted attempts replay before mutable catalog/source validation. A
     // later model release or privacy change cannot hide an already-started run.
     start: async (clientRequestKeyHash) => {
+      // Here, so that a run a newer bundle started is still answered to an older one after a rollback.
+      assertAppNamedModelMaker(request, parsed.modelId);
       const run = withShotsDuration(parsed);
       const platform = platformForRequest(request);
       const snapshot = await loadUnifiedGenerationCatalog(loadCatalog, platform);

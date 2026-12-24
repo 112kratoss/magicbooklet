@@ -23,20 +23,21 @@ export function appAsksAboutModelAlone(modelId: unknown): boolean {
   return namedSince(modelId) !== null;
 }
 
-/**
- * What an app's start on a model whose maker that app cannot have named is refused with, or
- * null when it may go ahead. A bundle this old knows no such code and shows the words.
- */
-export function refuseUnnamedModelMaker(request: Request, modelId: unknown): { status: 422; body: { code: string; error: string } } | null {
+/** A bundle this old knows no such code, and shows the words. */
+export class AppUpdateNeededForModelError extends Error {
+  readonly code = 'APP_UPDATE_NEEDED_FOR_MODEL';
+  readonly status = 422;
+
+  constructor() {
+    super('This model needs the newest version of the app. Close Magic Booklet and open it again, or update it from the store. No credits were used.');
+    this.name = 'AppUpdateNeededForModelError';
+  }
+}
+
+/** Refuses an app's new run on a model whose maker that app cannot have named. */
+export function assertAppNamedModelMaker(request: Request, modelId: unknown): void {
   const since = namedSince(modelId);
-  if (since === null || !isIdentifiedMobileClient(request.headers)) return null;
+  if (since === null || !isIdentifiedMobileClient(request.headers)) return;
   const asksAbout = Number(request.headers.get(MOBILE_CLIENT_HEADERS.aiConsentVersion) ?? '');
-  if (Number.isInteger(asksAbout) && asksAbout >= since) return null;
-  return {
-    status: 422,
-    body: {
-      code: 'APP_UPDATE_NEEDED_FOR_MODEL',
-      error: 'This model needs the newest version of the app. Close Magic Booklet and open it again, or update it from the store. No credits were used.',
-    },
-  };
+  if (!Number.isInteger(asksAbout) || asksAbout < since) throw new AppUpdateNeededForModelError();
 }
