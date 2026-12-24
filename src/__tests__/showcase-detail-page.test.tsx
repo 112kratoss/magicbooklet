@@ -155,7 +155,7 @@ vi.mock('@/components/PostComments', () => ({
 }));
 
 vi.mock('@/app/showcase/[id]/ShowcaseDetailEngagementRow', () => ({
-  default: ({ postId, canRemix, recipeRemix, creatorRemixMark, creatorCanRemix, remixHeld, viewLabels }: {
+  default: ({ postId, canRemix, recipeRemix, creatorRemixMark, creatorCanRemix, remixHeld, viewLabels, platformRemix }: {
     postId: string;
     canRemix: boolean;
     recipeRemix?: { access: string; priceLabel: string } | null;
@@ -163,12 +163,14 @@ vi.mock('@/app/showcase/[id]/ShowcaseDetailEngagementRow', () => ({
     creatorCanRemix?: boolean;
     remixHeld?: boolean;
     viewLabels?: { compact: string; spoken: string } | null;
+    platformRemix?: { kind: string; host?: string; url?: string } | null;
   }) => (
     <div
       data-testid="showcase-detail-engagement-row"
       data-recipe-remix={recipeRemix ? `${recipeRemix.access}:${recipeRemix.priceLabel}` : ''}
       data-creator-remix={creatorRemixMark ? `${creatorRemixMark}:${creatorCanRemix ? 'open' : 'none'}` : ''}
       data-remix-held={String(Boolean(remixHeld))}
+      data-platform-remix={platformRemix ? [platformRemix.kind, platformRemix.host, platformRemix.url].filter(Boolean).join('|') : ''}
       data-views={viewLabels ? `${viewLabels.compact}|${viewLabels.spoken}` : ''}
     >
       {`${postId}:${canRemix}`}
@@ -1817,6 +1819,107 @@ describe('Showcase detail page', () => {
         await waitFor(() => expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ viewerCanAccess: true })));
         expect(row()).toHaveTextContent(`${POST_ID}:false`);
         expect(row()).toHaveAttribute('data-recipe-remix', '');
+        expect(row()).toHaveAttribute('data-platform-remix', '');
+        expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ remixIncluded: false }));
+      });
+
+      // Owner, 2026-12-24: where the recipe of such a post holds a remix link, that link is its
+      // Remix, on the platform that made it. It is the recipe's, so the page offers it as it offers
+      // a creation's Remix the recipe holds back, and the link itself reaches only who has the recipe.
+      it("makes the recipe's remix link the Remix of a post with no creation: locked for a visitor, held for the creator and a reader until their read, then the link", async () => {
+        const remixLinkRecipe = {
+          ...freeRecipe,
+          resourceKinds: ['remix'],
+          lockedPreview: {
+            resourceKinds: ['remix'],
+            attachmentPreviews: [],
+            itemCounts: { remix_link: 1 },
+            itemPreviews: [{ type: 'remix_link', title: 'Remix link', role: 'other', remixUse: 'none' }],
+            hasPrompt: false,
+            hasNotes: false,
+            hasWorkflow: false,
+            hasRemix: true,
+            updatedAt: null,
+          },
+        };
+        const heldRecipe = {
+          ...remixLinkRecipe,
+          viewerCanAccess: true,
+          resources: {
+            promptText: null,
+            notesMarkdown: null,
+            workflowShareUrl: null,
+            workflowSnapshot: null,
+            attachments: [],
+            allowRemix: false,
+            items: [{ type: 'remix_link', title: 'Remix link', externalUrl: 'https://higgsfield.ai/share/abc' }],
+          },
+        };
+        const detail = await getPublicPostDetailMock(POST_ID);
+        getPublicPostDetailMock.mockResolvedValue({
+          ...detail,
+          generationId: null,
+          canRemix: false,
+          remixCapability: 'unsupported',
+          remixTarget: null,
+          sourceKind: 'external',
+          sourceTool: 'Higgsfield',
+          resourceBundle: remixLinkRecipe,
+        });
+        const row = () => screen.getByTestId('showcase-detail-engagement-row');
+
+        // A visitor: Remix comes with the free recipe. No link is on the page.
+        clientAuth.current = { session: null, user: null };
+        stubPageFetch();
+        const visitor = render(await openPost());
+        expect(row()).toHaveTextContent(`${POST_ID}:false`);
+        expect(row()).toHaveAttribute('data-recipe-remix', 'free:Free');
+        expect(row()).toHaveAttribute('data-platform-remix', 'free-recipe');
+        expect(row()).toHaveAttribute('data-remix-held', 'false');
+        visitor.unmount();
+
+        // The server's HTML: everyone else's locked Remix, and the creator's own, open, beside it.
+        clientAuth.current = { session: null, user: null, isLoading: true };
+        const html = renderToString(await openPost());
+        expect(html).toContain('data-recipe-remix="free:Free"');
+        expect(html).toContain('data-creator-remix="user-1:open"');
+        expect(html).not.toContain('higgsfield.ai');
+
+        // The creator, before their own read of the recipe: theirs, never offered, held until the link comes.
+        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+        holdSessionCookieOf('user-1');
+        const creator = render(await openPost());
+        signInAs('user-1');
+        creator.rerender(await openPost());
+        expect(row()).toHaveTextContent(`${POST_ID}:true`);
+        expect(row()).toHaveAttribute('data-recipe-remix', '');
+        expect(row()).toHaveAttribute('data-remix-held', 'true');
+        creator.unmount();
+
+        // And once it lands, the link.
+        stubPageFetch({}, { viewerBundle: { ...heldRecipe, viewerCanAccess: false, viewerIsOwner: true } });
+        const owner = render(await openPost());
+        await waitFor(() => expect(row()).toHaveAttribute(
+          'data-platform-remix',
+          'open|higgsfield.ai|https://higgsfield.ai/share/abc',
+        ));
+        expect(row()).toHaveAttribute('data-recipe-remix', '');
+        expect(row()).toHaveAttribute('data-remix-held', 'false');
+        owner.unmount();
+
+        // A signed-in reader who has the recipe: held while their read is out, then the link.
+        holdSessionCookieOf('user-2');
+        signInAs('user-2');
+        stubPageFetch({}, { viewerBundle: heldRecipe });
+        render(await openPost());
+        expect(row()).toHaveAttribute('data-recipe-remix', '');
+        expect(row()).toHaveAttribute('data-remix-held', 'true');
+        await waitFor(() => expect(row()).toHaveAttribute(
+          'data-platform-remix',
+          'open|higgsfield.ai|https://higgsfield.ai/share/abc',
+        ));
+        expect(row()).toHaveAttribute('data-remix-held', 'false');
+        // Its recipe still names no Remix of ours.
         expect(postResourceBundlePanelPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ remixIncluded: false }));
       });
 

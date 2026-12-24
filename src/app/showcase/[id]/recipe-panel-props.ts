@@ -4,6 +4,11 @@ import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-serve
 import type { ShowcaseMediaItem } from '@/lib/showcase';
 import { formatRecipeCreditPrice } from '@/lib/showcase-asset-labels';
 
+import {
+  platformRemixOf,
+  type PlatformRemix,
+} from '../../../../ugc-mobile/lib/platform-remix/platform-remix';
+
 import type { BundleRefreshPayload, PostResourceBundlePanelProps } from './PostResourceBundlePanel';
 
 /**
@@ -58,6 +63,54 @@ export function getRecipeRemixOffer(post: {
       : post.bundle && remixAccess === 'free-unlock'
         ? { access: 'free', priceLabel: 'Free' }
         : null,
+  };
+}
+
+export interface PlatformRemixOffer {
+  /** The post's Remix on the platform that made it, as this viewer has it; null where it has none. */
+  remix: PlatformRemix | null;
+  /** It comes with a recipe this viewer has not got: the row draws it locked, with the price. */
+  recipeRemix: RecipeRemixOffer['recipeRemix'];
+}
+
+/**
+ * The Remix of a post made elsewhere (owner, 2026-12-24; `lib/platform-remix`): its recipe's remix
+ * link, which opens the platform that made it. The link is the recipe's, so it is offered as a
+ * creation's Remix is where the recipe holds it back: open for whoever has the recipe, and for
+ * everyone else locked with the recipe's price, "Remix · Free" or "Remix · 900 credits". A viewer
+ * without the recipe is sent no link, only the count of them (`lockedPreview.itemCounts`).
+ */
+export function getPlatformRemixOffer(post: {
+  /** The post has a Remix of its own: a creation of ours, or a written post's template. */
+  hasOwnRemix: boolean;
+  bundle: Pick<
+    PostResourceBundleDetail,
+    'accessMode' | 'priceUsdCents' | 'viewerCanAccess' | 'viewerIsOwner' | 'lockedPreview'
+  > & { resources: Pick<NonNullable<PostResourceBundleDetail['resources']>, 'items'> | null } | null;
+}): PlatformRemixOffer {
+  const { bundle } = post;
+  const viewerHasIt = Boolean(bundle && (bundle.viewerCanAccess || bundle.viewerIsOwner));
+  const remix = platformRemixOf({
+    hasOwnRemix: post.hasOwnRemix,
+    recipe: bundle
+      ? {
+          accessMode: bundle.accessMode === 'free' ? 'free' : 'paid',
+          viewerHasIt,
+          items: viewerHasIt ? bundle.resources?.items ?? [] : null,
+          remixLinkCount: bundle.lockedPreview?.itemCounts?.remix_link ?? 0,
+        }
+      : null,
+  });
+
+  return {
+    remix,
+    recipeRemix: !bundle
+      ? null
+      : remix?.kind === 'paid-recipe'
+        ? { access: 'paid', priceLabel: formatRecipeCreditPrice(bundle.priceUsdCents) }
+        : remix?.kind === 'free-recipe'
+          ? { access: 'free', priceLabel: 'Free' }
+          : null,
   };
 }
 
