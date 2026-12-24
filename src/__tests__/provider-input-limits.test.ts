@@ -58,6 +58,9 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   // 2026-12-21: seedance-2-6.md (20,480 on both 2.6 and 2.5 Flash).
   'seedance-2-6': 20480,
   'seedance-2-5-flash': 20480,
+  // 2026-12-24: seedance-2-6-flash.md (20,480), magi-2.md (15,000 on all three endpoints).
+  'seedance-2-6-flash': 20480,
+  'magi-2': 15000,
   // Switched off in the catalog; their pages say 5,000.
   'imagen-4': 5000,
   'imagen-4-fast': 5000,

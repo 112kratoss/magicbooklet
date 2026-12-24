@@ -46,8 +46,10 @@ describe('which models take a layout', () => {
   it('names each attachment as the model’s own prompts do', () => {
     expect(layoutGrammarForModel('seedance-2-5')).toBe('numbered');
     expect(layoutGrammarForModel('seedance-2-mini')).toBe('numbered');
-    // Seedance 2.6 is prompted as Seedance 2.5 is.
+    // Seedance 2.6 and 2.6 Flash are prompted as Seedance 2.5 is; MAGI-2's guides number each kind too.
     expect(layoutGrammarForModel('seedance-2-6')).toBe('numbered');
+    expect(layoutGrammarForModel('seedance-2-6-flash')).toBe('numbered');
+    expect(layoutGrammarForModel('magi-2')).toBe('numbered');
     expect(layoutGrammarForModel('wan-3.0')).toBe('joined');
     expect(layoutGrammarForModel('happywan')).toBe('joined');
     expect(layoutGrammarForModel('wan-2.7')).toBe('lowercase');

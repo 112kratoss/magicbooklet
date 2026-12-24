@@ -912,6 +912,35 @@ export const VIDEO_MODELS = {
     resolutions: ['480p', '720p'] as const,
     modeOptions: [] as const,
   },
+  'seedance-2-6-flash': {
+    id: 'seedance-2-6-flash' as const,
+    displayName: 'Seedance 2.6 Flash',
+    description: 'Faster, lower-cost Seedance 2.6 at 720p or 1080p',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
+    durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
+    singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
+    resolutions: ['720p', '1080p'] as const,
+    modeOptions: [] as const,
+  },
+  'magi-2': {
+    id: 'magi-2' as const,
+    displayName: 'MAGI-2',
+    description: 'Sand AI’s MAGI-2 at 1080p with sound, from text, frames, or picture, clip and audio references, 4 to 30 seconds',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+    durations: [
+      4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+      26, 27, 28, 29, 30,
+    ] as const,
+    singleShotDurationRange: { min: 4, max: 30, default: 5 } as const,
+    resolutions: ['1080p'] as const,
+    modeOptions: [] as const,
+  },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -938,8 +967,8 @@ export function getVideoElementSupport(
   if (modelId === 'seedance-2' || modelId === 'seedance-2-fast' || modelId === 'seedance-2-mini' || modelId === 'wan-2.7') return { enabled: true, maxElements: 5, maxNamed: 5, reason: null };
   // 2.5 takes 30 reference images where the rest of the family stops at 5.
   if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6') return { enabled: true, maxElements: 30, maxNamed: 30, reason: null };
-  // Seedance 2.5 Flash's reference_image_urls stops at 10.
-  if (modelId === 'seedance-2-5-flash') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
+  // The reference_image_urls of Seedance 2.5 Flash, Seedance 2.6 Flash and MAGI-2 stops at 10.
+  if (modelId === 'seedance-2-5-flash' || modelId === 'seedance-2-6-flash' || modelId === 'magi-2') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   // 7 reference images, at most 3 of them named as provider-resolved subjects.
   if (modelId === 'kling-o3') return { enabled: true, maxElements: 7, maxNamed: 3, reason: null };
   // Kie bills each image past the fifth, so references stop at the five it includes.
@@ -998,6 +1027,11 @@ export function getVideoReferenceSupport(modelId: VideoModelId): { videos: numbe
     // 720p only, which nothing checks before the hold (generation-model-catalog.ts).
     case 'seedance-2-5-flash':
       return { videos: 0, audios: 5 };
+    // bytedance/seedance-2-6-flash and magi-2/reference-to-video: 5 clips and 5 tracks, 30 s each
+    // kind in total, with no rule on a clip's size.
+    case 'seedance-2-6-flash':
+    case 'magi-2':
+      return { videos: 5, audios: 5 };
     case 'wan-2.7':
       return { videos: 5, audios: 1 };
     case 'minimax-h3':

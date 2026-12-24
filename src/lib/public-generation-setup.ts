@@ -329,6 +329,9 @@ const FRAME_SHAPED_VIDEO_MODELS = new Set([
   // `adaptive`", which a frames run sends in place of the picked ratio
   // (docs/model-api-references/seedance-2-6.md).
   'seedance-2-5-flash',
+  // magi-2/image-to-video takes no aspect_ratio: "the output follows its aspect ratio"
+  // (docs/model-api-references/magi-2.md).
+  'magi-2',
 ]);
 
 /**

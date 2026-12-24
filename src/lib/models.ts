@@ -1837,6 +1837,70 @@ export const VIDEO_MODELS = {
             },
         },
     },
+    // docs/model-api-references/seedance-2-6-flash.md (read 2026-12-24): Seedance 2.6's request
+    // body field for field, at 720p and 1080p with 10 pictures, 5 clips and 5 tracks. These are
+    // Kie's regular rates; the page runs a "20% off" offer until 2027-01-31 (22 / 13.2 at 720p,
+    // 45.2 / 27.2 at 1080p), and a release never reprices itself when an offer ends.
+    'seedance-2-6-flash': {
+        id: 'seedance-2-6-flash' as const,
+        displayName: 'Seedance 2.6 Flash',
+        description: 'Faster, lower-cost Seedance 2.6 at 720p or 1080p',
+        provider: 'seedance' as const,
+        apiModelId: 'bytedance/seedance-2-6-flash',
+        enhancerModelId: 'seedance-2-5',
+        supportsMultiShot: false,
+        supportsSound: true,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'] as const,
+        durations: [4, 5, 6, 8, 10, 12, 15, 20, 25, 30] as const,
+        singleShotDurationRange: {
+            min: 4,
+            max: 30,
+            default: 5,
+        } as const,
+        modeOptions: [] as const,
+        resolutions: ['720p', '1080p'] as const,
+        pricing: {
+            '720p': {
+                noVideo: 27.5,
+                withVideo: 16.5,
+            },
+            '1080p': {
+                noVideo: 56.5,
+                withVideo: 34,
+            },
+        },
+    },
+    // docs/model-api-references/magi-2.md (read 2026-12-24): Sand AI's MAGI-2 on three endpoints,
+    // text, a start frame with an optional end frame (the clip takes the first frame's shape), or
+    // references. 1080p only; sound on or off at one price, and reference clips add nothing to it.
+    'magi-2': {
+        id: 'magi-2' as const,
+        displayName: 'MAGI-2',
+        description: 'Sand AI’s MAGI-2 at 1080p with sound, from text, frames, or picture, clip and audio references, 4 to 30 seconds',
+        provider: 'magi' as const,
+        apiModelId: 'magi-2/text-to-video',
+        enhancerModelId: 'magi-2',
+        supportsMultiShot: false,
+        supportsSound: true,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+        durations: [
+            4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+            26, 27, 28, 29, 30,
+        ] as const,
+        singleShotDurationRange: {
+            min: 4,
+            max: 30,
+            default: 5,
+        } as const,
+        resolutions: ['1080p'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output, every shape, with or without sound. */
+        pricing: {
+            '1080p': 17.6,
+        },
+    },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -1914,8 +1978,8 @@ export function getVideoElementSupport(
         return { enabled: true, maxElements: 30, maxNamed: 30, reason: null };
     }
 
-    // Seedance 2.5 Flash's reference_image_urls stops at 10.
-    if (modelId === 'seedance-2-5-flash') {
+    // The reference_image_urls of Seedance 2.5 Flash, Seedance 2.6 Flash and MAGI-2 stops at 10.
+    if (modelId === 'seedance-2-5-flash' || modelId === 'seedance-2-6-flash' || modelId === 'magi-2') {
         return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
     }
 
@@ -2219,6 +2283,7 @@ export function getVideoCost(
         || modelId === 'seedance-2-5'
         || modelId === 'seedance-2-6'
         || modelId === 'seedance-2-5-flash'
+        || modelId === 'seedance-2-6-flash'
     ) {
         const pricingTable = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable
@@ -2358,7 +2423,8 @@ export function getVideoCost(
     // frame alike (docs/model-api-references/ltx-2-5.md). Kling 4.5 Preview bills one rate per
     // second of output by resolution, text and frames alike (kling-4-5-preview.md). PixVerse V7
     // bills one rate per second by resolution, audio or not, with no clip sent (pixverse-v7.md);
-    // Muse Video 2.0 one rate per second at its one resolution (muse-video-2-0.md).
+    // Muse Video 2.0 one rate per second at its one resolution (muse-video-2-0.md), and MAGI-2 the
+    // same at 1080p, whatever references the run sends (magi-2.md).
     if (
         modelId === 'kling-4.0'
         || modelId === 'kling-4.0-flash'
@@ -2369,6 +2435,7 @@ export function getVideoCost(
         || modelId === 'kling-4.5-preview'
         || modelId === 'pixverse-v7'
         || modelId === 'muse-video-2.0'
+        || modelId === 'magi-2'
     ) {
         const pricingTable: Readonly<Record<string, number>> = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable
