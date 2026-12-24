@@ -1,0 +1,178 @@
+// @vitest-environment node
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+
+import { drawPicture, type PictureFrame, type PictureRequest } from '@/lib/layout-picture-raster';
+
+const WIDTH = 96;
+const HEIGHT = 54;
+
+function eye(z = 5): THREE.PerspectiveCamera {
+  const camera = new THREE.PerspectiveCamera(50, WIDTH / HEIGHT, 0.05, 500);
+  camera.position.set(0, 0, z);
+  return camera;
+}
+const surface = (color: number, more: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color, ...more });
+const named = (id: string, ...children: THREE.Object3D[]) => ({ id, root: new THREE.Group().add(...children) });
+const box = (size: number, material: THREE.Material, z = 0, x = 0): THREE.Mesh => {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), material);
+  mesh.position.set(x, 0, z);
+  return mesh;
+};
+/** Draws these subjects under the clip's light, on black. */
+function draw(subjects: ReturnType<typeof named>[], more: Partial<PictureRequest> = {}): PictureFrame {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
+  const key = new THREE.DirectionalLight(0xffffff, 0.9);
+  key.position.set(0.4, 1, 0.6);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xffffff, 2.2), key, ...subjects.map((subject) => subject.root));
+  return drawPicture({ scene, subjects, camera: eye(), width: WIDTH, height: HEIGHT, ...more });
+}
+const pixel = ({ rgb, width, height }: PictureFrame, x: number, y: number): number[] => {
+  const at = (Math.min(height - 1, Math.floor(y * height)) * width + Math.min(width - 1, Math.floor(x * width))) * 3;
+  return [...rgb.subarray(at, at + 3)];
+};
+const middle = (frame: PictureFrame) => pixel(frame, 0.5, 0.5);
+
+describe('drawing a scene with no GPU', () => {
+  it('draws a thing where the camera sees it, as large as it sees it', () => {
+    const frame = draw([named('crate', box(1, surface(0xff0000)))]);
+    const { box: seen, covers, hidden } = frame.subjects.get('crate')!;
+    // Its near face is 4.5 m off and 1 m tall: that share of what a 50 degree lens takes in there.
+    const tall = 1 / (2 * 4.5 * Math.tan((25 * Math.PI) / 180));
+    expect(seen.bottom - seen.top).toBeCloseTo(tall, 1);
+    expect((seen.left + seen.right) / 2).toBeCloseTo(0.5, 2);
+    expect(covers).toBeCloseTo((tall * tall * HEIGHT) / WIDTH, 1);
+    expect(hidden).toBe(0);
+    expect(middle(frame)[0]).toBeGreaterThan(150);
+    expect(pixel(frame, 0.02, 0.02)).toEqual([0, 0, 0]);
+  });
+
+  it('puts the nearer thing in front whichever is drawn first, and says what hides what and how much', () => {
+    const near = named('near', box(1, surface(0x00ff00), 2));
+    const far = named('far', box(1, surface(0xff0000), -2));
+    for (const subjects of [[near, far], [far, near]]) {
+      const frame = draw(subjects);
+      const [red, green] = middle(frame);
+      expect(green).toBeGreaterThan(red!);
+      expect(frame.subjects.get('far')).toMatchObject({ hidden: 1, hiddenBy: [{ id: 'near', share: 1 }] });
+      expect(frame.subjects.get('near')).toMatchObject({ hidden: 0, hiddenBy: [] });
+    }
+    const beside = draw([near, named('far', box(3, surface(0xff0000), -2, 1))]).subjects.get('far')!;
+    expect(beside.hidden).toBeGreaterThan(0.1);
+    expect(beside.hidden).toBeLessThan(0.9);
+    expect(beside.hiddenBy[0]!.share).toBeCloseTo(beside.hidden, 9);
+  });
+
+  it('leaves out what is outside the frame, behind the camera or not visible', () => {
+    const gone = named('gone', box(1, surface(0xffffff)));
+    gone.root.visible = false;
+    const frame = draw([named('behind', box(1, surface(0xffffff), 9)), named('aside', box(1, surface(0xffffff), 0, 40)), gone]);
+    expect([...frame.subjects.keys()]).toEqual([]);
+    expect(new Set(frame.rgb)).toEqual(new Set([0]));
+  });
+
+  it('draws what is cut by the lens itself, and nothing from inside a closed thing', () => {
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), surface(0xffffff));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -1;
+    const frame = draw([named('floor', floor)]);
+    expect(pixel(frame, 0.5, 0.95)[0]).toBeGreaterThan(100);
+    expect(pixel(frame, 0.5, 0.2)[0]).toBe(0);
+    expect(frame.subjects.get('floor')!.box).toMatchObject({ left: 0, right: 1, bottom: 1 });
+    expect(draw([named('around', box(12, surface(0xffffff)))]).subjects.has('around')).toBe(false);
+    expect(draw([named('around', box(12, surface(0xffffff, { side: THREE.DoubleSide })))]).subjects.get('around')!.covers).toBe(1);
+  });
+
+  it('lights a face by where it faces, and a plain one not at all', () => {
+    const turned = (rotation: number) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), surface(0x808080, { side: THREE.DoubleSide }));
+      mesh.rotation.x = rotation;
+      return middle(draw([named('face', mesh)]))[0]!;
+    };
+    expect(turned(-0.9)).toBeGreaterThan(turned(0.9));
+    const plain = (rotation: number) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ color: 0x808080, side: THREE.DoubleSide }));
+      mesh.rotation.x = rotation;
+      return middle(draw([named('face', mesh)]))[0]!;
+    };
+    expect(plain(-0.9)).toBe(plain(0.9));
+    const glowing = middle(draw([named('lamp', box(1, surface(0x000000, { emissive: 0x00ff00 })))]));
+    expect(glowing[1]).toBeGreaterThan(200);
+  });
+
+  it('lets a see-through thing show what is behind it, hides nothing by it, and adds a glow', () => {
+    const wall = named('wall', box(3, surface(0xff0000), -2));
+    const glass = named('glass', box(1, surface(0x0000ff, { transparent: true, opacity: 0.5 }), 2));
+    const [red, , blue] = middle(draw([glass, wall]));
+    expect(red).toBeGreaterThan(60);
+    expect(blue).toBeGreaterThan(60);
+    const { subjects } = draw([glass, wall]);
+    expect(subjects.get('wall')!.hidden).toBe(0);
+    expect(subjects.get('glass')!.hidden).toBe(0);
+    const bare = middle(draw([wall]));
+    const lit = middle(draw([wall, named('glow', box(1, new THREE.MeshBasicMaterial({ color: 0x00a000, transparent: true, blending: THREE.AdditiveBlending }), 2))]));
+    expect(lit[0]).toBe(bare[0]);
+    expect(lit[1]).toBeGreaterThan(bare[1]! + 100);
+  });
+
+  it('draws every copy of an instanced thing in its own colour, and lines, points and unknown materials', () => {
+    const crowd = new THREE.InstancedMesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), surface(0xffffff), 2);
+    crowd.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-1.5, 0, 0));
+    crowd.setMatrixAt(1, new THREE.Matrix4().makeTranslation(1.5, 0, 0));
+    crowd.setColorAt(0, new THREE.Color(0xff0000));
+    crowd.setColorAt(1, new THREE.Color(0x00ff00));
+    const frame = draw([named('crowd', crowd)]);
+    const { left, right } = frame.subjects.get('crowd')!.box;
+    const [first, second] = [pixel(frame, left + 0.03, 0.5), pixel(frame, right - 0.03, 0.5)];
+    expect(first[0]).toBeGreaterThan(first[1]!);
+    expect(second[1]).toBeGreaterThan(second[0]!);
+
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-1, 0, 0), new THREE.Vector3(1, 0, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff }));
+    expect(draw([named('line', line)]).subjects.get('line')!.box.right).toBeGreaterThan(0.6);
+    const dust = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0)]), new THREE.PointsMaterial({ color: 0xffffff }));
+    expect(draw([named('dust', dust)]).subjects.get('dust')!.covers).toBeGreaterThan(0);
+    const odd = named('odd', box(1, new THREE.ShaderMaterial({ uniforms: { tint: { value: new THREE.Color(0xff0000) } } })), box(1, new THREE.ShaderMaterial(), 0, 2));
+    expect(middle(draw([odd]))[0]).toBeGreaterThan(200);
+    expect(draw([odd]).subjects.get('odd')!.box.right).toBeGreaterThan(0.7);
+  });
+
+  it('takes the parts of a set above a height away, and no one else’s', () => {
+    const lid = (id: string) => {
+      const mesh = box(1, surface(0xffffff));
+      mesh.position.y = 3;
+      return named(id, mesh, box(0.5, surface(0xffffff)));
+    };
+    const above = new THREE.PerspectiveCamera(60, WIDTH / HEIGHT, 0.05, 100);
+    above.position.set(0, 0, 9);
+    const bottomOf = (id: string) => draw([lid('set'), lid('actor')], { camera: above, cutAbove: { height: 2, ids: new Set(['set']) } }).subjects.get(id)!.box.top;
+    expect(bottomOf('set')).toBeGreaterThan(0.4);
+    expect(bottomOf('actor')).toBeLessThan(0.3);
+  });
+
+  it('draws the ground, its horizon and its lines where nothing else is, when asked', () => {
+    const camera = eye();
+    camera.position.y = 1.6;
+    const frame = draw([], { camera, floor: true });
+    const [sky, floor] = [pixel(frame, 0.5, 0.2), pixel(frame, 0.5, 0.52)];
+    expect(sky[0]).toBeGreaterThan(floor[0]!);
+    // Level, so the horizon is the middle of the frame.
+    expect(pixel(frame, 0.5, 0.48)).toEqual(sky);
+    const row = Array.from({ length: WIDTH }, (_, x) => pixel(frame, x / WIDTH, 0.9)[0]!);
+    expect(Math.min(...row)).toBeLessThan(floor[0]!);
+  });
+
+  it('sees flat through a camera with no perspective, as a plan is drawn', () => {
+    const camera = new THREE.OrthographicCamera(-4, 4, 2.25, -2.25, 0.1, 50);
+    camera.position.set(0, 0, 10);
+    const frame = draw([named('near', box(1, surface(0xffffff), 3, -2)), named('far', box(1, surface(0xffffff), -9, 2))], { camera });
+    const [near, far] = ['near', 'far'].map((id) => frame.subjects.get(id)!.box);
+    expect(near!.right - near!.left).toBeCloseTo(1 / 8, 2);
+    expect(far!.right - far!.left).toBeCloseTo(1 / 8, 2);
+  });
+
+  it('draws the same bytes twice', () => {
+    const once = () => draw([named('a', box(1, surface(0x3388ff))), named('b', box(1, surface(0xff8833), -1, 0.7))], { floor: true });
+    expect(Buffer.from(once().rgb).equals(Buffer.from(once().rgb))).toBe(true);
+  });
+});

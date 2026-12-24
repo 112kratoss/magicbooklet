@@ -168,8 +168,11 @@ function boundaryOffenders(files: string[], read: ImportReader = importsOf): str
 
 // The files that may import three.js or the viewport at run time. Each is reachable only through
 // the studio's dynamic import, which the tests below hold.
+// Two are the server's: a layout's picture is drawn there from the same models (layout-pictures).
 const MAY_IMPORT_THREE = new Set([
   'app/create-layout/LayoutViewport.tsx',
+  'lib/layout-picture-raster.ts',
+  'lib/layout-picture-stage.ts',
   'lib/layout-view-looks.ts',
   'lib/layout-view-stills.ts',
   'vendor/blockout/viewport/SceneManager.ts',
@@ -322,6 +325,6 @@ describe("the layout studio's lazy boundary", () => {
           .some((target) => target !== null && relative(target).startsWith('vendor/blockout/viewport/')),
       )
       .map(relative);
-    expect(importers).toEqual(['app/create-layout/LayoutViewport.tsx']);
+    expect(importers).toEqual(['app/create-layout/LayoutViewport.tsx', 'lib/layout-picture-stage.ts']);
   });
 });
