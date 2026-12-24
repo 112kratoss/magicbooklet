@@ -50,14 +50,20 @@ function storage(version = 4, doc: LayoutDoc = buildSampleLayout()) {
     state.doc = applied.doc;
     state.version++;
     state.edits.push({ actor, docVersion, ops: [...ops] });
+    remember();
     return { ok: true, layout: project(), applied: applied.progress, replayed: false };
   });
-  const readLayoutProjectVersion = vi.fn(async () => ({
-    ok: true as const,
-    status: 200 as const,
-    body: { layout: { id: PROJECT, docVersion: state.version, changedBy: (state.edits.at(-1)?.actor ?? 'user') as 'user' | 'assistant' | 'agent', changedAt: '2026-12-22T09:00:00+00:00' } },
-  }));
-  return { state, readLayoutProject, readLayoutProjectVersion, editLayoutWithOps };
+  // The history: the document each version held. The real rule is asked of it (`findLandedLayoutBatch`
+  // reads one revision by its version), so what the service is told is what the real one would say.
+  const history = new Map<number, LayoutDoc>([[version, doc]]);
+  const remember = (): void => void history.set(state.version, state.doc);
+  const findLandedLayoutBatch = vi.fn(async ({ base, docVersion, ops }: { base: LayoutDoc; docVersion: number; ops: readonly unknown[] }) => {
+    const applied = applyLayoutOps(base, ops);
+    const next = history.get(docVersion + 1);
+    if (!applied.ok || !next) return { state: 'absent' as const };
+    return JSON.stringify(next) === JSON.stringify(applied.doc) ? { state: 'landed' as const, doc: applied.doc, applied: applied.progress } : { state: 'absent' as const };
+  });
+  return { state, history, remember, readLayoutProject, findLandedLayoutBatch, editLayoutWithOps };
 }
 
 /**
@@ -162,7 +168,7 @@ function world(script: Script, { balance = 500, version = 4, doc }: { balance?: 
   const models = writers(script);
   const dependencies: LayoutAssistantServiceDependencies = {
     readLayoutProject: layouts.readLayoutProject as unknown as LayoutAssistantServiceDependencies['readLayoutProject'],
-    readLayoutProjectVersion: layouts.readLayoutProjectVersion as unknown as LayoutAssistantServiceDependencies['readLayoutProjectVersion'],
+    findLandedLayoutBatch: layouts.findLandedLayoutBatch as unknown as LayoutAssistantServiceDependencies['findLandedLayoutBatch'],
     editLayoutWithOps: layouts.editLayoutWithOps as unknown as LayoutAssistantServiceDependencies['editLayoutWithOps'],
     ask: models.ask,
     usage: credits.usage,
@@ -741,11 +747,12 @@ describe('a save whose answer was lost', () => {
 
   // Review of the whole feature, 2026-12-24: the repeat can fail too. The hold was given back, the
   // page was told the message changed nothing, and sending it again applied the change twice.
-  it('is told and charged as applied when the repeat fails as well and the layout shows the change', async () => {
+  const failure = { ok: false as const, kind: 'service' as const, failure: { ok: false as const, status: 500 as const, body: { error: 'Could not save the layout', code: 'LAYOUT_SAVE_FAILED' } } };
+
+  it('is told and charged as applied when the repeat fails as well and the history holds the change', async () => {
     const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     const real = layouts.editLayoutWithOps;
     let tries = 0;
-    const failure = { ok: false as const, kind: 'service' as const, failure: { ok: false as const, status: 500 as const, body: { error: 'Could not save the layout', code: 'LAYOUT_SAVE_FAILED' } } };
     dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
       // The first lands and its answer is lost; the second is not answered either.
       if (++tries === 1) await real(input);
@@ -754,29 +761,87 @@ describe('a save whose answer was lost', () => {
     const result = await message({ dependencies });
     if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
     expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5 });
-    expect(result.body.layout).toMatchObject({ docVersion: 5 });
+    expect(result.body.layout).toMatchObject({ docVersion: 5, doc: layouts.state.doc });
+    // What changed is told, as for any applied message.
+    expect(result.body.applied.length).toBeGreaterThan(0);
     expect(layouts.state.edits).toHaveLength(1);
     expect(credits.state.kept).toEqual([3]);
     expect(credits.state.released).toEqual([]);
   });
 
-  it('gives the hold back when both tries failed and the layout stands where it stood, or somebody else moved it', async () => {
-    const failure = { ok: false as const, kind: 'service' as const, failure: { ok: false as const, status: 500 as const, body: { error: 'Could not save the layout', code: 'LAYOUT_SAVE_FAILED' } } };
+  it('is told and charged as applied when the repeat meets a newer version that somebody wrote after it landed', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        await real(input);
+        // An agent saves version 6 before the repeat arrives.
+        await real({ ...input, docVersion: 5, ops: [{ op: 'set_label', entityId: 'amara', label: 'A' }], actor: 'agent' });
+        return failure;
+      }
+      return real(input);
+    }) as never;
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    // What this message did, at the version it made: the page hears of the agent's 6 by its own way.
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5 });
+    expect(credits.state.kept).toEqual([3]);
+    expect(credits.state.released).toEqual([]);
+  });
+
+  it("is not charged for another message's change, which is one version on and the assistant's too", async () => {
+    // Two of a creator's messages can be answered at once (two tabs). The other one's save lands
+    // as version 5 by the assistant while both tries of this one fail: nothing of this one is there.
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) await real({ ...input, ops: [{ op: 'set_label', entityId: 'amara', label: 'Other message' }] });
+      return failure;
+    }) as never;
+    expect(await message({ dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+    expect(layouts.state.edits).toEqual([expect.objectContaining({ actor: 'assistant', docVersion: 4 })]);
+    expect(credits.state.kept).toEqual([]);
+    expect(credits.state.released).toHaveLength(1);
+  });
+
+  it('gives the hold back when both tries failed and the layout stands where it stood, or the history cannot be read', async () => {
     const untouched = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     untouched.dependencies.editLayoutWithOps = vi.fn(async () => failure) as never;
     expect(await message({ dependencies: untouched.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
     expect(untouched.credits.state.released).toHaveLength(1);
 
-    // One version on, but an agent's doing: not this message's change.
-    const agents = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
-    agents.dependencies.editLayoutWithOps = vi.fn(async () => {
-      agents.layouts.state.version = 5;
-      agents.layouts.state.edits.push({ actor: 'agent', docVersion: 4, ops: [] });
+    // Not known is not landed: the hold goes back, which errs on the creator's side.
+    const unread = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = unread.layouts.editLayoutWithOps;
+    let tries = 0;
+    unread.dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) await real(input);
       return failure;
     }) as never;
-    expect(await message({ dependencies: agents.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
-    expect(agents.credits.state.released).toHaveLength(1);
-    expect(agents.credits.state.kept).toEqual([]);
+    unread.dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state: 'unknown' as const })) as never;
+    expect(await message({ dependencies: unread.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+    expect(unread.credits.state.released).toHaveLength(1);
+    expect(unread.credits.state.kept).toEqual([]);
+  });
+
+  it('takes a save that throws as a save that was not answered', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        await real(input);
+        throw new Error('socket hang up');
+      }
+      // The layout service knows its own repeat.
+      return { ok: true as const, layout: (await layouts.readLayoutProject()).body.layout, applied: ['Moved KENJI'], replayed: true };
+    }) as never;
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5 });
+    expect(credits.state.kept).toEqual([3]);
   });
 
   it('is not sent again for a refusal the layout service means: that ends the message', async () => {

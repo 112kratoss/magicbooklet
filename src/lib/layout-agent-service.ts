@@ -104,6 +104,61 @@ async function readDocumentAt(
   return { ok: true, doc: (data as { doc: LayoutDoc } | null)?.doc ?? null };
 }
 
+/**
+ * The same data, whatever order an object's members come in: the database gives a document back
+ * with its keys in an order of its own, so two texts of one document need not be alike.
+ */
+function sameData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    const other = b as unknown[];
+    return a.length === other.length && a.every((item, index) => sameData(item, other[index]));
+  }
+  const one = a as Record<string, unknown>;
+  const other = b as Record<string, unknown>;
+  const keys = Object.keys(one).filter((key) => one[key] !== undefined);
+  if (keys.length !== Object.keys(other).filter((key) => other[key] !== undefined).length) return false;
+  return keys.every((key) => sameData(one[key], other[key]));
+}
+
+/**
+ * Whether a batch is what took a layout on from `docVersion`: `landed` where the history's
+ * revision at the next version holds the very document the batch gives from `base` (the document
+ * at `docVersion`), with that document and what each operation did; `absent` where it holds
+ * another, or none; `unknown` where it could not be read.
+ *
+ * By what the document holds and not by who wrote it or when: two of a creator's messages can be
+ * answered at once, and "one version on, by the assistant" is as true of the other one's change.
+ * It is the rule a repeat is known by above, asked of the version itself, so it holds after the
+ * layout has moved further on.
+ */
+export async function findLandedLayoutBatch({
+  supabase,
+  userId,
+  projectId,
+  base,
+  docVersion,
+  ops,
+}: {
+  supabase: SupabaseClient;
+  userId: string;
+  projectId: string;
+  base: LayoutDoc;
+  docVersion: number;
+  ops: readonly unknown[];
+}): Promise<{ state: 'landed'; doc: LayoutDoc; applied: string[] } | { state: 'absent' } | { state: 'unknown' }> {
+  const applied = applyLayoutOps(base, ops, { onInternalError });
+  if (!applied.ok) return { state: 'absent' };
+  const next = await readDocumentAt(supabase, userId, projectId, docVersion + 1);
+  if (!next.ok) {
+    logBackendError('failed_to_read_layout_revision_for_landed_batch', { error: next.error });
+    return { state: 'unknown' };
+  }
+  return next.doc !== null && sameData(next.doc, applied.doc) ? { state: 'landed', doc: applied.doc, applied: applied.progress } : { state: 'absent' };
+}
+
 /** Applies a batch to a layout at the version its caller saw, and saves the result as `actor`'s. */
 export async function editLayoutWithOps({
   supabase,

@@ -158,7 +158,7 @@ function checkDoc(candidate: unknown, title: string | undefined): CheckedDoc {
   } catch (error) {
     // Nested deeper than a layout is: refused as the validator would refuse it, not a 500.
     if (!(error instanceof LayoutDocTooDeepError)) throw error;
-    return { ok: false, refusal: refuse(422, 'LAYOUT_INVALID', 'The document is not a valid layout.', { issues: [{ path: '', message: error.message }] }) };
+    return { ok: false, refusal: refuse(422, 'LAYOUT_INVALID', 'The document is not a valid layout.', { issues: [{ path: '$', message: error.message }] }) };
   }
   if (bytes > LAYOUT_STORAGE_LIMITS.docBytes) return { ok: false, refusal: tooLarge(bytes) };
   const issues: LayoutDocIssue[] = validateLayoutDoc(named);
