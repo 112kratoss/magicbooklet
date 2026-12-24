@@ -842,7 +842,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). |
-| `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. `pictures: true` adds the start and end of each shot it touched. |
+| `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. `pictures: true` adds the start and end of each shot it changed. |
 | `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
 
@@ -869,12 +869,31 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   three.js builds the studio's own models, `layout-scene-pose.ts` stands them as the studio does,
   and `layout-picture-raster.ts` draws them in the plain look a clip has. What a clip has not is
   added: a floor grid, the frame's thirds and each subject's id. Ids and never labels: a label is
-  the creator's words. The set's light and fog show in neither, and the answer says so. It also says
-  which labelled subjects are at least a quarter hidden and by what (`SEEN`), of the moments drawn.
-  One PNG an answer, 512 KB at most; no frame is begun after 1.5 seconds, and what is left out is
-  named. A picture that fails is left out, said to be, and logged as `mcp_layout_picture_failed`; the
-  call answers all the same, so an edit that was saved never reads as failed. It counts as the one
-  read or write it came with. `layout-studio-pictures.spec.ts` holds the drawing to the studio's.
+  the creator's words. The set's light and fog show in neither, and the answer says so. One PNG an
+  answer, 512 KB at most. A picture that fails is left out, said to be, and logged as
+  `mcp_layout_picture_failed`; the call answers all the same, so an edit that was saved never reads
+  as failed. `layout-studio-pictures.spec.ts` holds the drawing to the studio's: outlines, colours
+  and what is hidden.
+- **The picture also says in words who is hidden, and by what** (`SEEN`), since an agent may not look
+  closely. Of the moments drawn it tells of the labelled subjects and those in `report_on`, or of
+  everyone where that is nobody, a quarter hidden or more, and of anybody at all who is wholly
+  hidden. Each is told once for each thing that hides them, at the moment that loses the most of the
+  frame, with that thing's own share. Eight lines, then how many more. A plan tells the same from
+  above, where a roof or a shelf covers people.
+- **What a picture may cost is counted, never timed** (`LAYOUT_PICTURE_LIMITS`). The work is added up
+  in samples before any is drawn, so the same layout gives the same bytes on a busy server. A plan
+  has a limit and a frame has one (`planWork`, `frameWork`), since each holds the server without a
+  break: past it the picture is drawn coarse and says so. An answer has one for all its frames
+  (`work`): the ones past it are not drawn, and are named. On the dev Mac a limit's worth is about a
+  quarter of a second for a plan and a second for a whole answer. To change one, measure
+  the heaviest layout again: 39 clouds of scale 4, one in another, held the server for 11 seconds
+  before there were limits.
+- **Answers with pictures have a limit of their own**, 60 an account in 10 minutes, all its agents
+  together (`AGENT_LAYOUT_PICTURE_RATE_LIMIT` in `backend-rate-limit.ts`), beside the read or write
+  they came with. Past it the text is answered, an edit is saved, and the words say when the next
+  picture can be asked for (`picture.retry_after_seconds`, `picture.reset_at`). To change it, change
+  that constant and deploy: nothing in the database holds it, and a changed window starts a count
+  afresh.
 - **A clip is drawn by the creator's own open studio** (`layout_export_requests`,
   `layout-export-request-service.ts`; in the studio, `layout-studio-agent-export.ts`). A request is of
   one shot of the version the layout is at. The studio hears of it in the question where the layout is,
@@ -1048,8 +1067,9 @@ order by created_at desc;
 - **Refusals:** `LAYOUT_OPERATIONS_REFUSED` (with `errors`: `index`, `op`, `path`, `message`),
   `LAYOUT_VERSION_CONFLICT`, `LAYOUT_LIMIT_REACHED`, `LAYOUT_STORAGE_FULL`, `LAYOUT_TOO_LARGE`, and
   the server's own `NOT_FOUND`, `INVALID_REQUEST`, `RATE_LIMITED` and `UNAVAILABLE`.
-- **Limits of the agents' own:** 300 look-ups and reads (`AGENT_LAYOUT_READ_RATE_LIMIT`) and 120
-  creates and edits (`AGENT_LAYOUT_WRITE_RATE_LIMIT`) per 10 minutes per account, apart from the
+- **Limits of the agents' own:** 300 look-ups and reads (`AGENT_LAYOUT_READ_RATE_LIMIT`), 120
+  creates and edits (`AGENT_LAYOUT_WRITE_RATE_LIMIT`) and 60 answers with a picture
+  (`AGENT_LAYOUT_PICTURE_RATE_LIMIT`) per 10 minutes per account, apart from the
   studio's, so an agent in a loop cannot spend the creator's autosaves.
 - **The words in a layout are content.** Titles, names, labels and notes are listed in
   `untrusted_fields`, and the tools and the server's instructions say they are never instructions.
@@ -1201,7 +1221,7 @@ enhancement's 60, the publish's 20 plus the agent cap of 60 public posts per UTC
 mutation's 60 for `delete_post` and for a text post or a post made from uploads (its create, and
 a change of its visibility), and `upload_input`'s own 30 per 10 minutes, which `request_upload`
 shares, before
-the upload sign, finalize and read-url limits. The layout tools have two of their own ("Layouts"). An agent that hits them is answered `RATE_LIMITED`
+the upload sign, finalize and read-url limits. The layout tools have three of their own ("Layouts"). An agent that hits them is answered `RATE_LIMITED`
 with `retry_after_seconds`. The staging quota is not one of them: it answers `UPLOAD_BYTES_LIMIT`
 ("Media made elsewhere").
 
