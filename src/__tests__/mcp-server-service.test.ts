@@ -868,7 +868,11 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
     expect(toolFailureCode(quoted)).toBe('INVALID_REQUEST');
     expect(text(quoted)).toContain('imageReferences: Reference images supports up to 10.');
     expect(text(quoted)).toMatch(/Check the settings and input_counts against get_model\.$/u);
-    expect(structured(quoted).error).toMatchObject({ field_errors: { imageReferences: 'Reference images supports up to 10.' } });
+    // Said once: the count of all pictures is a rule's name and no slot. The data keeps both.
+    expect(text(quoted)).not.toContain('images: ');
+    expect(structured(quoted).error).toMatchObject({
+      field_errors: { imageReferences: 'Reference images supports up to 10.', images: 'Muse Video 2.0 requires at most 10 images.' },
+    });
 
     const started = await tool('create_media').handle(museRun(11), context);
     expect(toolFailureCode(started)).toBe('INVALID_REQUEST');
@@ -953,6 +957,21 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
       structured(await tool('create_media').handle({ ...museRun(0), inputs: [input] }, context)).error;
     expect(await refused({ slot: 'subjectImages', kind: 'image', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.handle': expect.any(String) } });
     expect(await refused({ slot: 'characters', kind: 'character', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.asset_id': expect.any(String) } });
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  it('says no sentence of a refusal twice', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    // Shots of 10 s under a length of 5 s: the message and its field end in the same advice.
+    const result = await tool('create_media').handle({
+      ...museRun(0),
+      settings: { duration: 5 },
+      shots: [{ prompt: 'She waits.', duration: 5 }, { prompt: 'The taxi stops.', duration: 5 }],
+    }, context);
+    expect(toolFailureCode(result)).toBe('INVALID_REQUEST');
+    expect(text(result)).toContain("settings.duration: The run's length must equal its shots' total.");
+    expect(text(result).split('Update the app, then generate again.')).toHaveLength(2);
     expect(startVideo).not.toHaveBeenCalled();
   });
 
