@@ -65,6 +65,10 @@ const REFERENCE_MEDIA_MIN_SECONDS: Readonly<Record<string, Partial<Record<Refere
   // bytedance/seedance-2-5-flash: video (:238) and audio (:262) the same.
   'seedance-2-6': { video: 2, audio: 2 },
   'seedance-2-5-flash': { video: 2, audio: 2 },
+  // bytedance/seedance-2-6-flash: video "[2, 30] seconds" (:226), audio the same (:249).
+  'seedance-2-6-flash': { video: 2, audio: 2 },
+  // magi-2/reference-to-video: each clip and each track "2–30 seconds long" (:132, :146).
+  'magi-2': { video: 2, audio: 2 },
   // minimax-h3/reference-to-video: each clip and track "2 to 15 seconds" (:134, :153).
   'minimax-h3': { video: 2, audio: 2 },
   // wan/2-7-r2v: reference_voice "Duration: 1 to 10 seconds" (:166).
@@ -213,6 +217,10 @@ const REFERENCE_TRACK_FORMATS: Readonly<Record<string, readonly string[]>> = {
   // (:258), read 2026-12-21.
   'seedance-2-6': ['wav', 'mp3', 'aac', 'ogg'],
   'seedance-2-5-flash': ['wav', 'mp3'],
+  // bytedance/seedance-2-6-flash "Format: wav, mp3, aac, ogg" (:245), read 2026-12-24.
+  'seedance-2-6-flash': ['wav', 'mp3', 'aac', 'ogg'],
+  // magi-2/reference-to-video: "MP3 / WAV" (:145), read 2026-12-24.
+  'magi-2': ['wav', 'mp3'],
   'minimax-h3': ['wav', 'mp3'],
   // wan/2-7-r2v's one `reference_voice`.
   'wan-2.7': ['wav', 'mp3'],

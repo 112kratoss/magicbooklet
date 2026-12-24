@@ -1809,6 +1809,66 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       ],
     },
   },
+  // docs/model-api-references/magi-2.md: Sand AI's MAGI-2, 4 to 30 seconds at 1080p, its sound
+  // behind a switch at no extra charge. The grammar is Kie's page for the model (numbered shots,
+  // lines in quotes, a "Sound:" line, a reference named by what it shows, a subject's key details in
+  // every shot) and Runware's six MAGI-2 guides, all read 2026-12-24 (one clause a decision, a
+  // recurring character described once before the first shot, shots whose seconds add up to the clip,
+  // each sound tied to what makes it, what to leave out last): the shot-script compiler's order. Sand
+  // AI's README names two prompt templates of its own, for its open 10-second preview (MAGI-2-preview).
+  // They are not followed: both write a JSON caption, the text one far longer than ours and in
+  // affirmative wording only, where Kie and Runware write prose shot briefs for the hosted model. No
+  // paid run has compared them (magi-2.md).
+  'magi-2': {
+    modelId: 'magi-2',
+    label: 'MAGI-2',
+    medium: 'video',
+    plannerMode: 'structured-video',
+    compilerProfile: 'shot-script',
+    // Kie takes 15,000 characters. Neither Kie nor Runware gives a word count, so the words follow the
+    // clip's length on a house scale, from their examples: 70 to 145 words at about 8 seconds, 160 to
+    // 215 at 15, 215 to 260 at 30. Sand AI's template for its preview asks for more at 10 seconds: 350
+    // to 700 words for one or two segments, 900 to 1,500 for five or six.
+    budget: {
+      targetWords: [70, 280],
+      maxChars: 14500,
+      wordsBySeconds: [[5, 50, 130], [10, 90, 220], [15, 130, 280], [30, 200, 400]],
+    },
+    audioBehavior: 'optional',
+    // Runware's guides close the sound on what to leave out (no music, no voices, no subtitles). Kie's
+    // page asks for no such line, and Sand AI's text template for its preview avoids negatives.
+    inlineExclusions: true,
+    ownsShotLabels: true,
+    writesCuts: true,
+    strategyRules: [
+      'Write MAGI-2 a short shot brief with a sentence for each decision: what the clip is for and who is in it, then the action, the camera, the light and the look. The app writes each shot’s number and seconds ("Shot 1 (0-5s):") and the sound’s label: fill the fields.',
+      'Open sceneGoal on what the clip is ("A product demo for a robot vacuum"), which sets the register better than style adjectives, and describe a recurring character there once (age, hair, clothes, what they carry). In every shot call them by their @name, or by the same two or three details that pick them out ("the gray-bearded man in the canvas apron"), so the cuts keep one person.',
+      'A shot holds one or two actions and one camera move. A clip of a single beat is one continuous shot; a longer story is a few shots, each with a framing of its own (close-up, wide, medium) and enough seconds for its action.',
+      'Tie the camera to the subject and give the move an end point: "follows the robot at floor level", "pushes in to a close-up of the zipper pull". Keep every motion at a speed a camera operator could follow: very fast motion is where this model breaks a path or loses continuity, so choreograph a chase or a fight as clear separate moves.',
+      'When sound is on, write audioCue as what the viewer hears, each sound with the action that makes it ("gravel crunching under her boots"), and the music by instruments and mood, or "no music". When sound is off, write nothing about sound.',
+      'A spoken line goes in dialogue with a speaker the viewer can pick out by sight and how the voice sounds ("The woman in the yellow raincoat (warm, unhurried)"), in the language it is spoken in, one speaker at a time. Write the words exactly: translate a line yourself rather than asking for it in another language.',
+      'With reference pictures, clips or tracks, give each one job and say what to keep from it, never what it looks like: keep every @name the creator wrote exactly as written and add none; call a clip or a track by its kind and place, "Video 1", "Audio 1" ("take only the camera move from Video 1").',
+      'With a start frame, open on one sentence that agrees with what the frame shows, then write only what moves, the camera and the sound. With an end frame too, write the change between the two in order, and hold the camera still where both share a framing.',
+    ],
+    workflowRules: [
+      'If primaryModel is magi-2, write what the clip is and who is in it, one shot per beat with its framing and one camera move, and the sound when it is on; keep @names verbatim.',
+    ],
+    plannerNotes: [
+      'Four to thirty seconds at 1080p; past ten seconds plan the shots, since what is left open the model fills on its own.',
+      'Frames or references, never both in one run: up to ten pictures, five clips and five tracks.',
+    ],
+    agent: {
+      id: 'magi-2-director',
+      label: 'MAGI-2 director',
+      strategyRules: [
+        'One decision per sentence: a brief whose clauses each say one thing is followed more closely than a pile of adjectives.',
+      ],
+      defaultSafeguards: [
+        { code: 'named_references_verbatim', message: 'Keep MAGI-2 @names exactly as the user wrote them, and add none.' },
+        { code: 'duration_aware_motion', message: 'Keep MAGI-2 shots matched to the selected duration.' },
+      ],
+    },
+  },
 };
 
 // ─── Motion-transfer playbooks ───────────────────────────────────────────────

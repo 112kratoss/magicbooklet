@@ -398,6 +398,9 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // checks or scales them (docs/model-api-references/seedance-2-6.md).
   'seedance-2-6': { images: 30, videos: 10, audios: 10, startFrame: true, endFrame: true },
   'seedance-2-5-flash': { images: 10, videos: 0, audios: 5, startFrame: true, endFrame: true },
+  // seedance-2-6-flash (2026-12-24): 2.6's fields with 10 images, 5 clips and 5 tracks. Its clips
+  // have no resolution or pixel rule, unlike 2.5 Flash's (docs/model-api-references/seedance-2-6-flash.md).
+  'seedance-2-6-flash': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
   // Kling O3 has no discrete frame slots — image-to-video and reference-to-video both
   // take `image_urls`, so the start frame stands in for the single-image variant.
   'kling-o3': { images: 7, videos: 0, audios: 0, startFrame: true, endFrame: false },
@@ -471,6 +474,9 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // ten), and no frame fields: a picture opens the clip only when the prompt says so. Clips,
   // tracks and `previous_video` are not sent yet (docs/model-api-references/muse-video-2-0.md).
   'muse-video-2.0': { images: 10, videos: 0, audios: 0, startFrame: false, endFrame: false },
+  // magi-2 (2026-12-24): image-to-video's first and last frame, or reference-to-video's 10
+  // pictures, 5 clips and 5 tracks, on endpoints of their own (docs/model-api-references/magi-2.md).
+  'magi-2': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
 };
 
 /**
@@ -487,9 +493,10 @@ const VIDEO_MODELS_NEEDING_AN_IMAGE: ReadonlySet<VideoModelId> = new Set(['hailu
  * platforms, as PixVerse V6 was kept in October 2026. Vidu Q4 (ShengShu) and LTX 2.5
  * (Lightricks) were kept here from 2026-11-05 and 2026-12-12 until the apps named both makers
  * (consent version 3, 2026-12-13); release ltx-vidu-mobile-20261213 turned mobile on for them.
- * Muse Video 2.0 is Meta's (2026-12-19), a maker the apps do not name yet.
+ * Muse Video 2.0 is Meta's (2026-12-19) and MAGI-2 Sand AI's (2026-12-24), makers the apps do
+ * not name yet.
  */
-const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>(['muse-video-2.0']);
+const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>(['muse-video-2.0', 'magi-2']);
 
 /**
  * Exported so the start service reads the same clip/audio caps the descriptor
@@ -511,9 +518,9 @@ export function getVideoInputLimits(modelId: VideoModelId): VideoInputLimits {
  * is the weighted slot count, which `videoInputConstraints` returns first.
  */
 function referenceAssetCapSeconds(modelId: VideoModelId): number | undefined {
-  // seedance-2-6: each clip and track 2–30 s, 30 s of each kind in total. seedance-2-5-flash
-  // takes tracks only (referenceAudioCapSeconds).
-  if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6') return 30;
+  // seedance-2-6 and -2-6-flash: each clip and track 2–30 s, 30 s of each kind in total.
+  // seedance-2-5-flash takes tracks only (referenceAudioCapSeconds).
+  if (modelId === 'seedance-2-5' || modelId === 'seedance-2-6' || modelId === 'seedance-2-6-flash') return 30;
   if (modelId === 'seedance-2-5-flash') return undefined;
   if (modelId.startsWith('seedance-2')) return 15;
   if (modelId === 'minimax-h3') return 15;
@@ -523,6 +530,8 @@ function referenceAssetCapSeconds(modelId: VideoModelId): number | undefined {
   // tracks only (referenceAudioCapSeconds).
   if (modelId === 'happywan') return 45;
   if (modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash') return 30;
+  // magi-2/reference-to-video: each clip and track 2–30 s, each kind 30 s in total.
+  if (modelId === 'magi-2') return 30;
   return undefined;
 }
 
@@ -879,7 +888,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',
         'pixverse-v6-max', 'kling-4.0', 'vidu-q4', 'kling-4.0-flash', 'gemini-omni-1.2-flash',
         'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro', 'kling-4.5-preview',
-        'pixverse-v7', 'muse-video-2.0', 'seedance-2-6', 'seedance-2-5-flash',
+        'pixverse-v7', 'muse-video-2.0', 'seedance-2-6', 'seedance-2-5-flash', 'seedance-2-6-flash', 'magi-2',
       ].includes(model.id) ? 'New' : null,
       recommended: model.id === DEFAULT_MODEL_IDS.video,
       sortOrder: index * 10,

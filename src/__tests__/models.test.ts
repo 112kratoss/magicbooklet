@@ -544,6 +544,38 @@ describe('Model Pricing', () => {
             expect(getVideoDurationRange('seedance-2-5-flash')).toEqual({ min: 4, max: 30, default: 5 });
             expect(isValidVideoDuration('seedance-2-5-flash', 31)).toBe(false);
         });
+
+        it('prices Seedance 2.6 Flash at Kie\'s regular rates, not its offer until 2027-01-31 (2026-12-24)', () => {
+            // docs/model-api-references/seedance-2-6-flash.md: "(Regular: 720P 16.5 | 27.5 credits/s,
+            // 1080P 34 | 56.5 credits/s)", with a clip | without; the offer is 20% under both.
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '720p', durationSeconds: 5 })).toBe(138);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '720p', durationSeconds: 5, hasReferenceVideo: true })).toBe(83);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '1080p', durationSeconds: 5 })).toBe(283);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '1080p', durationSeconds: 10, hasReferenceVideo: true })).toBe(340);
+            expect(getVideoCost('seedance-2-6-flash', { resolution: '1080p', durationSeconds: 30 })).toBe(1695);
+            expect(getVideoCost('seedance-2-6-flash', {})).toBe(138);
+            expect(VIDEO_MODELS['seedance-2-6-flash'].resolutions).toEqual(['720p', '1080p']);
+            expect(getVideoDurationRange('seedance-2-6-flash')).toEqual({ min: 4, max: 30, default: 5 });
+            expect(isValidVideoDuration('seedance-2-6-flash', 3)).toBe(false);
+            expect(isValidVideoDuration('seedance-2-6-flash', 31)).toBe(false);
+            expect(isValidVideoDuration('seedance-2-6-flash', -1)).toBe(false);
+        });
+
+        it('prices MAGI-2 at 17.6 credits per second of 1080p output, whatever it is sent (2026-12-24)', () => {
+            // docs/model-api-references/magi-2.md: 17.6 credits/s on all three endpoints, "audio
+            // included; reference images, videos and audio do not add to the price"; 4–30 s.
+            for (let seconds = 4; seconds <= 30; seconds += 1) {
+                expect(getVideoCost('magi-2', { resolution: '1080p', durationSeconds: seconds })).toBe(Math.ceil((176 * seconds) / 10));
+            }
+            const run = { resolution: '1080p', durationSeconds: 5 };
+            expect(getVideoCost('magi-2', run)).toBe(88);
+            expect(getVideoCost('magi-2', { ...run, sound: true, hasReferenceVideo: true, hasReferenceImage: true, hasReusableReference: true })).toBe(88);
+            expect(getVideoCost('magi-2', {})).toBe(88);
+            expect(VIDEO_MODELS['magi-2'].resolutions).toEqual(['1080p']);
+            expect(getVideoDurationRange('magi-2')).toEqual({ min: 4, max: 30, default: 5 });
+            expect(isValidVideoDuration('magi-2', 3)).toBe(false);
+            expect(isValidVideoDuration('magi-2', 31)).toBe(false);
+        });
     });
 
     describe('video duration metadata', () => {
