@@ -1035,6 +1035,18 @@ imageReferences: Reference images supports up to 10. …`. A slot is named in `c
 by its own key (`imageReferences`), not by its input mode's (`references`): the mode's key is
 answered `… does not support the references input.`
 
+A run never charges for an input it does not send. Three cases broke that until 2026-12-24, in the
+start that agents, the website, the app, templates and Anime Studio share. A picture without a
+@handle beside one that has it is sent now: the start names it as the creators name theirs, and
+never by a handle the prompt mentions (`nameEveryPictureOrNone` in
+`src/lib/unified-generation-start-service.ts`). A picture, clip or track with an `asset_id` and no
+`url` is refused by `create_media` before the start is asked, as `inputs.N.url`. A handle that is
+not `@` and lowercase letters, digits or underscores is refused there too, as `inputs.N.handle`;
+from any other caller the start reads it as no handle and sends the picture. One case is open: a
+caller other than an agent that sends a picture with no `url`. The website, templates and Anime
+Studio cannot; the app is not ruled out, and from it such a picture is still priced and left out,
+as it was before.
+
 ## Connected apps
 
 A creator sees the agents they approved under **Connected apps** on `/profile/edit` (one row per
