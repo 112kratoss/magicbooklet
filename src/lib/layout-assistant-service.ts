@@ -241,24 +241,26 @@ export async function answerLayoutAssistantMessage({
    * which errs on the creator's side.
    */
   const landedChange = async (ops: readonly unknown[]): Promise<{ layout: LayoutProject; applied: string[] } | 'unknown' | null> => {
-    let found: Awaited<ReturnType<typeof findLandedLayoutBatch>>;
+    // All of it: this is asked from the `catch` of the message, and a throw here, in the read or
+    // in what is made of it, would leave that `catch` with the hold neither kept nor given back.
     try {
-      found = await findLanded({ supabase, userId, projectId, base: layout.doc, docVersion: layout.docVersion, ops });
+      const found = await findLanded({ supabase, userId, projectId, base: layout.doc, docVersion: layout.docVersion, ops });
+      if (found.state === 'unknown') {
+        // What says a change may have gone unpaid: its save was not answered, and neither was this.
+        logBackendError('layout_assistant_landed_check_failed', { projectId, docVersion: layout.docVersion });
+        return 'unknown';
+      }
+      if (found.state === 'absent') return null;
+      const landed = {
+        layout: { ...layout, docVersion: layout.docVersion + 1, doc: found.doc, summary: summarizeLayoutDoc(found.doc), updatedAt: new Date(now()).toISOString() },
+        applied: found.applied,
+      };
+      logBackendInfo('layout_assistant_landed_change_recognised', { projectId, docVersion: layout.docVersion + 1 });
+      return landed;
     } catch (error) {
       logBackendError('layout_assistant_landed_check_failed', { error });
       return 'unknown';
     }
-    if (found.state === 'unknown') {
-      // What says a change may have gone unpaid: its save was not answered, and neither was this.
-      logBackendError('layout_assistant_landed_check_failed', { projectId, docVersion: layout.docVersion });
-      return 'unknown';
-    }
-    if (found.state === 'absent') return null;
-    logBackendInfo('layout_assistant_landed_change_recognised', { projectId, docVersion: layout.docVersion + 1 });
-    return {
-      layout: { ...layout, docVersion: layout.docVersion + 1, doc: found.doc, summary: summarizeLayoutDoc(found.doc), updatedAt: new Date(now()).toISOString() },
-      applied: found.applied,
-    };
   };
 
   const release = async (hold: LayoutAssistantHold, reason: string): Promise<void> => {

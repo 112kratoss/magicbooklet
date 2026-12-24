@@ -73,13 +73,17 @@ describe('asking for a clip', () => {
   // asked for, the layout deleted, and the day began again.
   describe('once the audit of agents has a whole day\'s requests', () => {
     /** `asked` in the audit today, `kept` of them still in the table, and the rows this call's key is known by. */
-    const askAt = (asked: number, kept: number, known: Array<Record<string, unknown>> = []) => {
+    const askAt = (asked: number, kept: number, known: Array<Record<string, unknown>> = [], open: Array<Record<string, unknown>> = []) => {
       const user = fakeLayoutSupabase({ tables: { layout_projects: () => ({ data: [layoutRow()] }) } });
       const service = fakeLayoutSupabase({
         rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) },
         tables: {
           layout_export_requests: (call) => ({
-            data: call.filters.some(([column]) => column === 'request_key') ? known : Array.from({ length: kept }, (_, index) => ({ id: `kept-${index}` })),
+            data: call.filters.some(([column]) => column === 'request_key')
+              ? known
+              : call.filters.some(([column]) => column === 'status')
+                ? open
+                : Array.from({ length: kept }, (_, index) => ({ id: `kept-${index}` })),
           }),
         },
       });
@@ -95,7 +99,26 @@ describe('asking for a clip', () => {
       expect(service.tableCalls.map((call) => [call.table, call.filters])).toEqual([
         ['layout_export_requests', [['user_id', USER], ['created_at from', '2026-12-22T00:00:00.000Z']]],
         ['layout_export_requests', [['user_id', USER], ['request_key', expect.stringMatching(/^[0-9a-f-]{36}$/u)]]],
+        ['layout_export_requests', [['user_id', USER], ['project_id', LAYOUT], ['status', ['pending', 'claimed']], ['expires_at after', '2026-12-22T10:00:00.000Z']]],
       ]);
+    });
+
+    // A repeat that carries no key is a new key every time, so the key cannot say it is one. The
+    // function answers the clip that is still open before it counts, and so does this.
+    it('answers the clip that is still open for the same shot of the same version, and asks for nothing', async () => {
+      const { service, result } = askAt(20, 3, [], [row()]);
+      expect(await result).toMatchObject({ ok: true, replayed: true, request: { id: REQUEST, shotId: 'sh1', docVersion: 4 } });
+      expect(service.rpcCalls).toEqual([]);
+    });
+
+    it('says the layout is busy where the open clip is another shot\'s, and that the day is spent where it is an older version\'s', async () => {
+      const other = askAt(20, 3, [], [row({ shot_id: 'sh2' })]);
+      expect(await other.result).toMatchObject({ ok: false, kind: 'busy', request: { id: REQUEST } });
+      expect(other.service.rpcCalls).toEqual([]);
+      // The function would end that request (its layout has moved on) and count for a new one.
+      const older = askAt(20, 3, [], [row({ doc_version: 3 })]);
+      expect(await older.result).toEqual({ ok: false, kind: 'limit', limit: 20 });
+      expect(older.service.rpcCalls).toEqual([]);
     });
 
     it('still answers the repeat of a request, which the function knows by its key and writes nothing for', async () => {

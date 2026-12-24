@@ -385,6 +385,27 @@ describe("the layout studio's inspector", () => {
     expect(inspector.textContent).toBe('The set is changed under Sets.');
   });
 
+  it('reads a rider left behind in an older layout where it sits, not where it was stored', () => {
+    const { studio, controller, show } = editing({ selection: { kind: 'entity', entityId: 'kenji' } });
+    // A van that stands still, with KENJI seated 0.4 m along it.
+    controller.commit('A van', [{ op: 'add_entity', sceneId: studio.getState().doc!.scenes[0]!.id, entityId: 'van', assetId: 'vehicle.sedan', x: 0, z: 0 }]);
+    controller.commit('Seated', [
+      { op: 'move_entity', entityId: 'kenji', x: 0.4, z: 0, headingDeg: 0 },
+      { op: 'attach_entity', entityId: 'kenji', parentId: 'van' },
+    ]);
+    // As the operations left such a layout once: the van's place moved and turned, the rider's stored place not.
+    const stale = JSON.parse(JSON.stringify(studio.getState().doc)) as NonNullable<ReturnType<typeof studio.getState>['doc']>;
+    const van = stale.scenes[0]!.entities.find((candidate) => candidate.id === 'van')!;
+    van.transform.position.x = 9;
+    van.transform.rotationY = Math.PI / 2;
+    studio.setState({ doc: stale });
+    render(show(<LayoutInspector />));
+    // The van faces -X now, and the rider's seat, 0.4 m to the van's right, is 0.4 m toward -Z.
+    expect((screen.getByLabelText('Left / right (m)') as HTMLInputElement).value).toBe('9');
+    expect((screen.getByLabelText('Forward / back (m)') as HTMLInputElement).value).toBe('-0.4');
+    expect((screen.getByLabelText('Facing') as HTMLInputElement).value).toBe('90');
+  });
+
   it('names, colours, moves, turns, sizes, duplicates and removes the selected subject', () => {
     const { studio, controller, show, entity } = editing({ selection: { kind: 'entity', entityId: 'kenji' } });
     render(show(<LayoutInspector />));

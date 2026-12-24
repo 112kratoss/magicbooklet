@@ -1226,6 +1226,16 @@ describe('a message that fails after its change was saved', () => {
     }
   });
 
+  it('gives the hold back too where the history was read and what it holds cannot be made an answer of', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    failsAfterTheSave(dependencies, credits.usage);
+    // A change the history has, with a document nothing can be told of: a throw past the read.
+    dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state: 'landed', doc: null, applied: [] })) as never;
+    expect(await message({ dependencies })).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' }, unpaidAsk: true });
+    expect(credits.state.released).toEqual(['the message failed']);
+    expect(credits.state.kept).toEqual([]);
+  });
+
   it('asks the history nothing where no change was sent to be saved', async () => {
     const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'She is two metres from him.', ops: [] })]);
     failsAfterTheSave(dependencies, credits.usage);

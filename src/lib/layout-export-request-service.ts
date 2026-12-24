@@ -139,7 +139,35 @@ export async function requestLayoutExport({
         logBackendError('failed_to_find_layout_export_request_by_key', { error: known.error });
         return { ok: false, kind: 'service', failure: failed('ask for the clip') };
       }
-      if ((known.data ?? []).length === 0) return { ok: false, kind: 'limit', limit: perDay };
+      if ((known.data ?? []).length === 0) {
+        // A repeat that carries no key is given a new one each time, so its key says nothing.
+        // The function answers a clip that is still open before it counts; with rows gone it
+        // cannot be asked, so that answer is read here, and nothing is written or counted.
+        const open = await serviceClient
+          .from('layout_export_requests')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('project_id', projectId)
+          .in('status', ['pending', 'claimed'])
+          .gt('expires_at', new Date(now).toISOString())
+          .limit(1);
+        if (open.error) {
+          logBackendError('failed_to_find_open_layout_export_request', { error: open.error });
+          return { ok: false, kind: 'service', failure: failed('ask for the clip') };
+        }
+        const waiting = (open.data ?? [])[0] as RequestRow | undefined;
+        if (!waiting) return { ok: false, kind: 'limit', limit: perDay };
+        const read = await readLayoutProject({ supabase, userId, projectId });
+        if (!read.ok) return { ok: false, kind: 'service', failure: read };
+        const { doc, docVersion } = read.body.layout;
+        const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id));
+        const wanted = shotId === undefined ? shots[0] : shots.find((id) => id === shotId);
+        if (!wanted) return { ok: false, kind: 'noShot', docVersion, shots };
+        // A request of a version the layout has left would be ended by the function, which would
+        // then count for a new one: the day is spent.
+        if (waiting.doc_version !== docVersion) return { ok: false, kind: 'limit', limit: perDay };
+        return waiting.shot_id === wanted ? { ok: true, request: toRecord(waiting), replayed: true } : { ok: false, kind: 'busy', request: toRecord(waiting) };
+      }
     }
   }
 

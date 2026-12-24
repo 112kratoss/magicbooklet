@@ -107,9 +107,10 @@ describe("the studio's \"the creator is at work\"", () => {
     expect(body).toContain('return layoutFieldTakesTyping(document.activeElement);');
     expect(body).not.toMatch(/HTMLTextAreaElement|HTMLInputElement/);
     // And it is what an agent's clip waits on, with a selection the keyboard is holding.
-    expect(page).toContain('isBusy: () => creatorIsAtWork() || modal.active || assistant.isAtWork(),');
+    expect(page).toContain('isBusy: () => creatorIsAtWork() || modal.active || controller.gizmoHeld || assistant.isAtWork(),');
     // A document somebody else made is not put under a held selection either.
-    expect(page).toContain('isBusy: () => creatorIsMidGesture() || modal.active,');
+    // Nor under one the view's handles hold by the pointer.
+    expect(page).toContain('isBusy: () => creatorIsMidGesture() || modal.active || controller.gizmoHeld,');
   });
 
   it('acts once on a key held down, but for the keys that step, turn and undo', () => {

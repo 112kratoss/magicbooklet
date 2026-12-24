@@ -62,22 +62,38 @@ export interface Projection {
 
 const dot = (a: V3, b: V3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
-/** Project a world point through a camera state for a frame of the given aspect (width / height). */
-export function projectPoint(
-  camera: Pick<CameraState, 'position' | 'pan' | 'tilt' | 'roll' | 'vfov'>,
-  aspect: number,
-  p: V3,
-): Projection {
+type Lens = Pick<CameraState, 'position' | 'pan' | 'tilt' | 'roll' | 'vfov'>;
+
+/**
+ * A camera's projection for a frame of the given aspect (width / height), with its axes worked
+ * out once: a report projects hundreds of points through each sample's camera.
+ */
+function projectorOf(camera: Lens, aspect: number) {
   const basis = cameraBasis(camera.pan, camera.tilt, camera.roll);
-  const d = { x: p.x - camera.position.x, y: p.y - camera.position.y, z: p.z - camera.position.z };
-  const xc = dot(d, basis.right);
-  const yc = dot(d, basis.up);
-  const zc = dot(d, basis.forward);
   const tanV = Math.tan(camera.vfov / 2);
   const tanH = tanV * aspect;
-  const ndcX = zc !== 0 ? xc / (zc * tanH) : Infinity;
-  const ndcY = zc !== 0 ? yc / (zc * tanV) : Infinity;
-  return { x: (ndcX + 1) / 2, y: (1 - ndcY) / 2, depth: zc, ndcX, ndcY };
+  /** A world point as the camera has it: x to its right, y up, z ahead, metres. */
+  const toCamera = (p: V3): V3 => {
+    const d = { x: p.x - camera.position.x, y: p.y - camera.position.y, z: p.z - camera.position.z };
+    return { x: dot(d, basis.right), y: dot(d, basis.up), z: dot(d, basis.forward) };
+  };
+  const toWorld = (c: V3): V3 => ({
+    x: camera.position.x + basis.right.x * c.x + basis.up.x * c.y + basis.forward.x * c.z,
+    y: camera.position.y + basis.right.y * c.x + basis.up.y * c.y + basis.forward.y * c.z,
+    z: camera.position.z + basis.right.z * c.x + basis.up.z * c.y + basis.forward.z * c.z,
+  });
+  const onScreen = ({ x: xc, y: yc, z: zc }: V3): Projection => {
+    const ndcX = zc !== 0 ? xc / (zc * tanH) : Infinity;
+    const ndcY = zc !== 0 ? yc / (zc * tanV) : Infinity;
+    return { x: (ndcX + 1) / 2, y: (1 - ndcY) / 2, depth: zc, ndcX, ndcY };
+  };
+  return { basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
+}
+type Projector = ReturnType<typeof projectorOf>;
+
+/** Project a world point through a camera state for a frame of the given aspect (width / height). */
+export function projectPoint(camera: Lens, aspect: number, p: V3): Projection {
+  return projectorOf(camera, aspect).project(p);
 }
 
 const NEAR = 0.05;
@@ -311,26 +327,21 @@ function riders(scene: Scene, shot: Shot): Set<string> {
 
 /* --------------------------------- report ---------------------------------- */
 
-/** Metres between the uprights a long subject is looked for along, and the most of them a side. */
-const LENGTH_STEP_M = 1;
-const LENGTH_STEPS_MAX = 12;
-
 /**
  * An upright line from `base` to `top` as the camera has it: how many of `steps` + 1 points along
  * it are in the picture, their sum on the screen, and how much of the frame's height the line
  * spans. The part behind the lens is cut off at the near plane first.
  */
 function uprightView(
-  camera: CameraState,
-  aspect: number,
+  lens: Projector,
   from: V3,
   to: V3,
   steps: number,
 ): { /** Some of it is in front of the lens. */ ahead: boolean; n: number; sx: number; sy: number; fill: number } {
   let base = from;
   let top = to;
-  const pb = projectPoint(camera, aspect, base);
-  const pt = projectPoint(camera, aspect, top);
+  const pb = lens.project(base);
+  const pt = lens.project(top);
   if (pb.depth < NEAR && pt.depth < NEAR) return { ahead: false, n: 0, sx: 0, sy: 0, fill: 0 };
   if (pb.depth < NEAR || pt.depth < NEAR) {
     const s = (NEAR - pb.depth) / (pt.depth - pb.depth);
@@ -347,7 +358,7 @@ function uprightView(
   let n = 0;
   for (let i = 0; i <= steps; i++) {
     const u = i / steps;
-    const q = projectPoint(camera, aspect, {
+    const q = lens.project({
       x: base.x + (top.x - base.x) * u,
       y: base.y + (top.y - base.y) * u,
       z: base.z + (top.z - base.z) * u,
@@ -358,57 +369,108 @@ function uprightView(
       n++;
     }
   }
-  const qb = projectPoint(camera, aspect, base);
-  const qt = projectPoint(camera, aspect, top);
+  const qb = lens.project(base);
+  const qt = lens.project(top);
   return { ahead: true, n, sx, sy, fill: Math.abs(qb.y - qt.y) };
+}
+
+/**
+ * The part of a flat four-cornered face that is in the picture, as the camera has it: the face
+ * cut by the near plane and the frame's four sides. Empty when none of it shows. A face larger
+ * than the picture, with the picture inside it, comes back as the picture's own four corners.
+ */
+function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
+  // Each side of the picture as a test a point passes when it is on the picture's side of it.
+  const sides: ((c: V3) => number)[] = [
+    (c) => c.z - NEAR,
+    (c) => c.z * lens.tanH - c.x,
+    (c) => c.z * lens.tanH + c.x,
+    (c) => c.z * lens.tanV - c.y,
+    (c) => c.z * lens.tanV + c.y,
+  ];
+  let shape = corners.map(lens.toCamera);
+  for (const side of sides) {
+    const kept: V3[] = [];
+    for (let i = 0; i < shape.length; i++) {
+      const here = shape[i]!;
+      const next = shape[(i + 1) % shape.length]!;
+      const a = side(here);
+      const b = side(next);
+      if (a >= 0) kept.push(here);
+      if (a >= 0 !== b >= 0) {
+        const s = a / (a - b);
+        kept.push({ x: here.x + (next.x - here.x) * s, y: here.y + (next.y - here.y) * s, z: here.z + (next.z - here.z) * s });
+      }
+    }
+    shape = kept;
+    if (shape.length === 0) break;
+  }
+  return shape;
 }
 
 function subjectView(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number) {
   const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
-  const upright = (at: V3, steps: number) => uprightView(camera, aspect, at, { x: at.x, y: at.y + h, z: at.z }, steps);
+  // The camera's axes once for the subject, not once for each point of it.
+  const lens = projectorOf(camera, aspect);
+  const upright = (at: V3, steps: number) => uprightView(lens, at, { x: at.x, y: at.y + h, z: at.z }, steps);
   const middle = upright(position, 12);
   let inFrame = middle.n > 0;
   let screen: { x: number; y: number } | undefined = inFrame ? { x: middle.sx / middle.n, y: middle.sy / middle.n } : undefined;
   let fill = middle.fill;
   if (middle.ahead) {
     // Seen from above, height says little: use the footprint across the frame's vertical too.
-    const basis = cameraBasis(camera.pan, camera.tilt, camera.roll);
+    const basis = lens.basis;
     const uh = Math.hypot(basis.up.x, basis.up.z);
     if (uh > 0.3) {
       const fp = assetSpec(entity.assetId).footprint * entity.transform.scale;
       const mid = { x: position.x, y: position.y + h / 2, z: position.z };
       const ux = (basis.up.x / uh) * fp;
       const uz = (basis.up.z / uh) * fp;
-      const q1 = projectPoint(camera, aspect, { x: mid.x + ux, y: mid.y, z: mid.z + uz });
-      const q2 = projectPoint(camera, aspect, { x: mid.x - ux, y: mid.y, z: mid.z - uz });
+      const q1 = lens.project({ x: mid.x + ux, y: mid.y, z: mid.z + uz });
+      const q2 = lens.project({ x: mid.x - ux, y: mid.y, z: mid.z - uz });
       if (q1.depth >= NEAR && q2.depth >= NEAR) fill = Math.max(fill, Math.abs(q1.y - q2.y));
     }
   }
   // A bus or a train car is many metres either side of its middle. With the middle out of the
-  // picture it is looked for along its length, and is where the part that shows is.
+  // picture it is looked for as what it is, a long box: its two sides and the upright face down
+  // its middle, each cut to the picture. Points along it would miss a picture that falls between
+  // them, as a tight shot on a bus's side does. It is where the part that shows is, and as large
+  // as that part: its whole height where the showing part is nearest, never the height of a
+  // middle that is beside the lens and out of the picture.
   if (!inFrame && hasLength(entity.assetId)) {
-    const half = assetSpec(entity.assetId).footprint * entity.transform.scale;
-    const side = Math.min(LENGTH_STEPS_MAX, Math.max(1, Math.ceil(half / LENGTH_STEP_M)));
+    const box = boxOf(entity, position, heading);
     const fx = -Math.sin(heading);
     const fz = -Math.cos(heading);
     let n = 0;
     let sx = 0;
     let sy = 0;
     let shown = 0;
-    for (let i = 1; i <= side; i++) {
-      for (const along of [(half * i) / side, (-half * i) / side]) {
-        const seen = upright({ x: position.x + fx * along, y: position.y, z: position.z + fz * along }, 4);
-        if (seen.n === 0) continue;
-        n += seen.n;
-        sx += seen.sx;
-        sy += seen.sy;
-        shown = Math.max(shown, seen.fill);
+    for (const across of [0, box.halfWidth, -box.halfWidth]) {
+      // Across the way it faces: its right, seen from above.
+      const ox = position.x - fz * across;
+      const oz = position.z + fx * across;
+      const front = { x: ox + fx * box.halfLength, z: oz + fz * box.halfLength };
+      const back = { x: ox - fx * box.halfLength, z: oz - fz * box.halfLength };
+      const showing = faceInFrame(lens, [
+        { x: front.x, y: box.y0, z: front.z },
+        { x: back.x, y: box.y0, z: back.z },
+        { x: back.x, y: box.y1, z: back.z },
+        { x: front.x, y: box.y1, z: front.z },
+      ]);
+      for (const corner of showing) {
+        const q = lens.onScreen(corner);
+        n++;
+        sx += q.x;
+        sy += q.y;
+        const at = lens.toWorld(corner);
+        const whole = upright({ x: at.x, y: position.y, z: at.z }, 1);
+        if (whole.ahead) shown = Math.max(shown, whole.fill);
       }
     }
     if (n > 0) {
       inFrame = true;
-      screen = { x: sx / n, y: sy / n };
-      fill = Math.max(fill, shown);
+      screen = { x: Math.min(1, Math.max(0, sx / n)), y: Math.min(1, Math.max(0, sy / n)) };
+      fill = shown;
     }
   }
   // Facing: angle from the subject's forward to the camera, seen from above.

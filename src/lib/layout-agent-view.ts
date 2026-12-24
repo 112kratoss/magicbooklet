@@ -14,6 +14,7 @@
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
+import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem } from './layout-shot-report';
 
 /**
@@ -101,7 +102,10 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
       .filter((entity) => entity.id !== kitId)
       .map((entity) => {
         const marks = tracks.get(entity.id) ?? [];
-        const { position, rotationY, scale } = entity.transform;
+        // Where it is placed, which for what rides something is its seat: a layout stored before
+        // riders went with their vehicles can hold one whose stored place is somewhere else.
+        const { position, rotationY } = layoutEntityPlace(scene, entity);
+        const { scale } = entity.transform;
         return {
           entity_id: entity.id,
           asset_id: entity.assetId,
@@ -264,10 +268,17 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
   const placed = new Set(ops.flatMap((op) => (op.op === 'add_entity' ? [op.entityId] : [])));
   let tookAway = false;
   for (const op of ops) {
-    if (op.op !== 'remove_entity' || there.has(op.entityId)) continue;
+    if (op.op !== 'remove_entity') continue;
+    // Where it stood comes first: a subject taken away and placed again under the same id may be
+    // in another scene now, and the scene it left is changed all the same.
     const stoodIn = before?.scenes.find((scene) => scene.entities.some((entity) => entity.id === op.entityId));
-    if (stoodIn) named.add(stoodIn.id);
-    else if (!before || !placed.has(op.entityId)) tookAway = true;
+    if (stoodIn) {
+      const stillThere = doc.scenes.some((scene) => scene.id === stoodIn.id && scene.entities.some((entity) => entity.id === op.entityId));
+      if (!stillThere) named.add(stoodIn.id);
+      continue;
+    }
+    if (there.has(op.entityId)) continue;
+    if (!before || !placed.has(op.entityId)) tookAway = true;
   }
   // A routine names only the shot it is staged in, and puts its people into the whole scene.
   const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' ? [op.shotId] : [])));

@@ -99,6 +99,8 @@ export interface LayoutStudioController {
   announce(text: string, tone?: 'done' | 'refused'): void;
   gesture(gesture: Gesture): void;
   attachView(view: LayoutStudioViewPort | null): void;
+  /** The view's handles have something by the pointer: the layout is under the hand, and nothing else may change it. */
+  readonly gizmoHeld: boolean;
   /**
    * Takes a document somebody else made of this layout, as one step that Undo takes back. What was
    * selected, the tool and the playhead stay where the new document still has them.
@@ -295,7 +297,21 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   // is to be part of it (`joinNext`). Any other step, and any move of something else, ends it.
   let joining: { doc: LayoutDoc; ids: ReadonlySet<string> } | null = null;
 
+  /**
+   * The gizmo has something by the pointer: nothing else changes the layout until it is let go.
+   * Its drag is told as a distance when it ends, and a step taken back, brought on or made under
+   * it would have that distance written from somewhere the hand never held the subject. Said,
+   * so a key that does nothing is not taken for broken. The drag's own report comes after the
+   * view has let go, so it is never refused here.
+   */
+  const underTheHand = (): boolean => {
+    if (!view?.gizmoHeld) return false;
+    say(EDITS.letGoFirst, 'refused');
+    return true;
+  };
+
   const commit = (label: string, ops: LayoutOp[], more: { moved?: readonly string[] } = {}): boolean => {
+    if (underTheHand()) return false;
     liveEdit = null;
     // Whatever comes next, it is the one step that could have joined: a copy kept where it stood
     // and something else moved afterwards are two steps.
@@ -437,6 +453,9 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   };
 
   const controller: LayoutStudioController = {
+    get gizmoHeld() {
+      return view?.gizmoHeld === true;
+    },
     commit,
     live,
     endLive() {
@@ -446,7 +465,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       // Not under the hand: the gizmo's drag is told as a distance when it ends, and written
       // onto a layout another step had changed meanwhile it put the subject where nobody had.
       // As under a held transform, the key waits for the hand to let go.
-      if (view?.gizmoHeld) return;
+      if (underTheHand()) return;
       liveEdit = null;
       joining = null;
       if (held()) return;
@@ -461,6 +480,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       joining = last ? { doc: last.after, ids: new Set(selectionSubjectIds(store.getState().selection)) } : null;
     },
     takeBack() {
+      if (underTheHand()) return;
       liveEdit = null;
       joining = null;
       if (held()) return;
@@ -470,7 +490,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       store.setState(changed(step.entry.before, crossing(step.entry.opened?.after, step.entry.opened?.before)));
     },
     redo() {
-      if (view?.gizmoHeld) return;
+      if (underTheHand()) return;
       liveEdit = null;
       joining = null;
       if (held()) return;
@@ -689,7 +709,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       for (const source of sources) {
         const entityId = nextEntityId(doc, source.assetId, ids);
         ids.push(entityId);
-        const from = source.transform;
+        // From where it is placed, which for a rider is its seat: an older layout can hold one
+        // whose stored place is where its vehicle used to be.
+        const scene = sceneOf(store.getState());
+        const from = { ...(scene ? layoutEntityPlace(scene, source) : source.transform), scale: source.transform.scale };
         ops.push({
           op: 'add_entity',
           sceneId,

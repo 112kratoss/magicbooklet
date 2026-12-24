@@ -166,6 +166,41 @@ export function addressNamesLayoutHandOff(search: string): boolean {
   return Boolean(query.get('layout') || query.get('layoutOf'));
 }
 
+type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+const waitingUnder = (exportId: string): string => `layoutHandOffWaits:${exportId}`;
+
+/**
+ * The clip a hand-off brought is still to be marked as the layout: kept in the tab by the
+ * hand-off's export. What says a clip waits is the page's own memory, and Back to the creator
+ * draws the page afresh, with the hand-off it was first opened with and nothing to take (the
+ * address lost it). The clip is the saved draft's by then, under the id it was given.
+ */
+export function keepLayoutHandOffWaiting(storage: TabStorage, exportId: string, clipId: string): void {
+  try {
+    storage?.setItem(waitingUnder(exportId), clipId);
+  } catch {
+    // Not kept: after Back the clip is then an ordinary one, to be marked by hand.
+  }
+}
+
+/** The clip of this hand-off that still waits to be marked, or null. */
+export function readLayoutHandOffWaiting(storage: TabStorage, exportId: string): string | null {
+  try {
+    return storage?.getItem(waitingUnder(exportId)) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The clip was marked: it waits for nothing. */
+export function forgetLayoutHandOffWaiting(storage: TabStorage, exportId: string): void {
+  try {
+    storage?.removeItem(waitingUnder(exportId));
+  } catch {
+    // Nothing was kept there.
+  }
+}
+
 /** The address with the hand-off taken out, once it has been read: a reload does not read it again. */
 export function addressWithoutLayoutHandOff(address: string): string {
   const url = new URL(address, 'http://local');

@@ -236,6 +236,44 @@ describe('useLeaveGuard', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/drafts'));
   });
 
+  // The review of that fix (2026-12-24): while the question waited for the Forward, any next
+  // popstate was taken for it, also one that was not the guard's entry, and the page was not
+  // asked again whether it still had anything to lose.
+  it('asks nothing over an entry that is not its own: a second Back that lands before its Forward is no question', async () => {
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    await pressBack();
+    // Another Back reaches the page before the Forward does: an entry with no mark of the guard's.
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    await guardEntryAgain();
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('asks nothing once the page has nothing to lose: a save that lands before the Forward lets the Back go on', async () => {
+    render(
+      <>
+        <DraftPage />
+        <FeedbackViewport />
+      </>
+    );
+    typeDraft('A first line');
+    await pressBack();
+    // The draft is saved, or emptied, while the Forward is on its way.
+    typeDraft('');
+    await waitFor(() => expect(window.location.pathname).toBe('/drafts'));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
   it('asks before a link leaves, then steps off its entry before the router follows the link', async () => {
     const onLeave = vi.fn();
     const back = vi.spyOn(window.history, 'back');

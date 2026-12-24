@@ -19,6 +19,7 @@ import {
   currentLayoutEntryPlace,
   forgetLayoutCreateKey,
   keepLayoutCreateKey,
+  forgetLayoutShownOnLeave,
   keepLayoutMadeUnderKey,
   keepLayoutShownUnderGuard,
   LAYOUT_LEAVE_GUARD_KEY,
@@ -91,6 +92,8 @@ export interface LayoutStudio {
   openId: string | null;
   /** What a new layout began as, or null for a stored one. */
   start: LayoutStart | null;
+  /** Leaving was chosen at the leave question: forgets what this studio's history entries were kept as showing. */
+  forgetEntries: () => void;
   /**
    * A new layout whose history entry carries a create key: it was changed here before, and its
    * first create may have landed. Asked about once, as the studio comes up.
@@ -158,6 +161,10 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
   const resume = open.kind === 'new' && resumeKey ? { key: resumeKey, start: newLayoutState(open.from) } : null;
   // The key the layout of this entry is made under, until that layout is stored.
   let entryCreateKey: string | null = resumeKey;
+  // The key that layout was first stored under: what says, by that key, whose an entry is.
+  let madeUnderKey: string | null = null;
+  // The leave question's id a layout's address was last written under (`keepLayoutShownUnderGuard`).
+  let shownUnderGuardId: string | null = null;
   const store = createLayoutStudioStore(
     initialLayoutStudioState(open.kind === 'layout' || resume ? { loadState: 'loading' } : newLayoutState(open.from)),
   );
@@ -176,7 +183,8 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
         patch,
       ),
     // A selection held by the keyboard is under the hand as a drag is.
-    isBusy: () => creatorIsMidGesture() || modal.active,
+    // So is one held by the view's handles, also where the window was left with the button down.
+    isBusy: () => creatorIsMidGesture() || modal.active || controller.gizmoHeld,
     copyTitle: LAYOUT_STUDIO_WORDS.bar.copyTitle,
     // The address then names the layout, so a reload opens it and not a new one. The page is told
     // first, so it knows this studio by the new address; and the address is written by a state
@@ -187,11 +195,14 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
       const place = entryPlace();
       // The first time this entry's key has a layout: kept by the key, for the entry a leave
       // question may have left under this one, still saying "new".
-      if (entryCreateKey) keepLayoutMadeUnderKey(place, entryCreateKey, id);
+      if (entryCreateKey) {
+        keepLayoutMadeUnderKey(place, entryCreateKey, id);
+        madeUnderKey = entryCreateKey;
+      }
       entryCreateKey = null;
       // And every time the address is written on the leave question's entry: a layout first
       // stored, or kept as a copy, while leaving was being asked about.
-      keepLayoutShownUnderGuard(place, id);
+      shownUnderGuardId = keepLayoutShownUnderGuard(place, id) ?? shownUnderGuardId;
       forgetLayoutCreateKey(place);
       onStored?.(id);
       window.history.replaceState(storedLayoutEntryState(window.history.state), '', layoutStudioAddress({ kind: 'layout', id }));
@@ -210,7 +221,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     api,
     deliver,
     // The assistant is the creator's work too: a message being answered, or its change still to be shown.
-    isBusy: () => creatorIsAtWork() || modal.active || assistant.isAtWork(),
+    isBusy: () => creatorIsAtWork() || modal.active || controller.gizmoHeld || assistant.isAtWork(),
     say: (outcome, askedBy) => controller.announce(agentWords[outcome](askedBy ?? agentWords.anAgent), outcome === 'failed' ? 'refused' : 'done'),
   });
   const follower = createLayoutAgentFollower({
@@ -232,7 +243,10 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // is opened for no run: a message costs what it uses, which is not known before it is asked.
     onOutOfCredits: () => openCreditTopUp(null),
   });
-  return { store, controller, saves, deliver, follower, assistant, modal, agentExport, requests, openId, start, resume };
+  // Leaving was chosen at the leave question: this studio's entries are taken at their addresses
+  // from here on, so the layout an address names is the one that opens there.
+  const forgetEntries = (): void => forgetLayoutShownOnLeave(entryPlace(), shownUnderGuardId, madeUnderKey);
+  return { store, controller, saves, deliver, follower, assistant, modal, agentExport, requests, openId, start, resume, forgetEntries };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */
@@ -277,6 +291,7 @@ export default function LayoutStudioClient({
     isDirty: needsAnAnswer || drawing,
     question: drawing && !needsAnAnswer ? LAYOUT_STUDIO_WORDS.leave.duringExport : LAYOUT_STUDIO_WORDS.leave.unsaved,
     historyKey: LAYOUT_LEAVE_GUARD_KEY,
+    onLeave: studio.forgetEntries,
   });
   // A way out that is no link's own click. Asked about if the page is guarded now; else it steps
   // off the guard's entry, where there is one, and goes.

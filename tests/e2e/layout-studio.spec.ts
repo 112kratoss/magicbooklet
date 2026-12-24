@@ -907,6 +907,46 @@ test.describe('Layout Studio', () => {
     expect((await kenji()).x).toBeCloseTo(start.x, 2);
   });
 
+  // The review of that fix (2026-12-24): the gizmo's own "held" is put down only by a release it
+  // takes for its own, a pointerup of the first button. Let go under another button, the browser
+  // tells the last release as that button's: the drag never ended, was never kept, and Undo and
+  // Redo then did nothing, in silence, until a whole new click on the view.
+  test('a gizmo drag let go under another button is ended and kept, and Undo says why it waits and then answers', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        return doc.scenes[0]!.entities.find((entity) => entity.id === 'kenji')!.transform.position.x;
+      });
+    const notice = page.locator('[data-layout-studio-notice]');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    expect((await kenji()).gizmo).toBe(true);
+    const placed = await stored();
+
+    // Held by the first button and carried; Undo under the hand waits, and says so.
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 60, at.y + 10, { steps: 6 });
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(notice).toHaveText('Let go of what you are dragging first.');
+    expect(await stored()).toBeCloseTo(placed, 6);
+
+    // The second button goes down, the first comes up, then the second.
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.up({ button: 'left' });
+    await page.mouse.up({ button: 'right' });
+    // The drag is over: where the hand left him is kept, as one step.
+    await expect.poll(stored).not.toBeCloseTo(placed, 1);
+    await expect(notice).toHaveText('Moved KENJI');
+    // And Undo answers.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(stored).toBeCloseTo(placed, 6);
+    await expect(notice).toHaveText('Undid: Moved KENJI');
+  });
+
   // Four fixes of the feature review (2026-12-24) that were live with no browser check of their own.
 
   test('the box round a selected subject is drawn where the subject is after a jump of the playhead', async ({ page }) => {
@@ -1335,6 +1375,67 @@ test.describe('Layout Studio', () => {
     await expect(outline.getByRole('button', { name: 'LATER' })).toBeVisible();
     expect(await askStudio(page, (studio) => studio.state().layoutId)).toBe('e2e-layout-2');
     await expect(page.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  // The review of that fix (2026-12-24): what the entry under the question was kept as showing
+  // outlived a leave. The entry under a copy's question still names the original, so a link to
+  // the original, answered "Leave", stepped back onto it and found the copy's studio kept there:
+  // the original's address, the copy's studio, its unsaved work and no question left to ask.
+  test('a link to the original of a copy, pressed with unsaved work and answered Leave, opens the original', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    let down = false;
+    await page.route(/\/api\/layouts\/[^/?]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH' || !down) return route.fallback();
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' }) });
+    });
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const save = page.locator('[data-layout-studio-save]');
+    const rename = async (from: string, to: string) => {
+      const row = outline.getByRole('button', { name: from });
+      if ((await row.getAttribute('aria-pressed')) !== 'true') await row.click();
+      await page.getByLabel('Name', { exact: true }).fill(to);
+      await page.getByLabel('Name', { exact: true }).press('Enter');
+      await expect(outline.getByRole('button', { name: to })).toBeVisible();
+    };
+    await rename('KENJI', 'ONE');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-1$/);
+    server.conflictNext = true;
+    await rename('ONE', 'MINE');
+    const conflict = page.locator('[data-layout-studio-conflict]');
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await conflict.getByRole('button', { name: 'Keep mine as a copy' }).click();
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+    // A later change to the copy that cannot be stored: leaving is asked about.
+    down = true;
+    await rename('MINE', 'LATER');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+
+    // A link to the original, as any link on the page is.
+    await page.evaluate(() => {
+      const link = document.createElement('a');
+      link.href = '/create-layout?id=e2e-layout-1';
+      link.id = 'to-the-original';
+      link.textContent = 'The original';
+      document.body.append(link);
+    });
+    await page.locator('#to-the-original').evaluate((link: HTMLAnchorElement) => link.click());
+    const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Leave without saving?' });
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Leave' }).click();
+
+    // The original's studio on the original's address: the copy, and what it had not stored, are left.
+    await expect(page).toHaveURL(/\?id=e2e-layout-1$/);
+    await expect.poll(() => askStudio(page, (studio) => studio.state().layoutId), { timeout: 15_000 }).toBe('e2e-layout-1');
+    await expect(outline.getByRole('button', { name: 'LATER' })).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-save]')).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    // Nothing is asked on the way out of it.
+    down = false;
+    await page.goBack();
+    await expect(question).toHaveCount(0);
   });
 
   test('opens a stored layout by the id in the address, and says when there is none', async ({ page }) => {

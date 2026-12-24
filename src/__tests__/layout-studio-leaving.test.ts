@@ -6,6 +6,7 @@ import { layoutSavesSettled, trackLayoutSave } from '@/lib/layout-saves-pending'
 import {
   forgetLayoutCreateKey,
   keepLayoutCreateKey,
+  forgetLayoutShownOnLeave,
   keepLayoutMadeUnderKey,
   keepLayoutShownUnderGuard,
   readLayoutCreateKey,
@@ -235,6 +236,44 @@ describe('a new layout that the page is opened on again before its first save wa
     // No storage: nothing kept, nothing read, nothing thrown.
     expect(() => keepLayoutShownUnderGuard({ ...onTop, storage: null }, 'layout-copy')).not.toThrow();
     expect(readLayoutShownFromEntry({ ...under, storage: null })).toBeNull();
+  });
+
+  // The review of that fix (2026-12-24): the record outlived a leave. A link to the layout the
+  // entry under the question still names, pressed with unsaved work and answered "Leave", stepped
+  // back onto that entry, where the record kept the studio that was being left under the address
+  // of the layout asked for.
+  it('forgets what its entries show once leaving is chosen: the address then says what is opened', () => {
+    const kept = new Map<string, string>();
+    const storage = {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    };
+    const under: LayoutEntryPlace = { state: { __NA: true, layoutStudioLeaveGuardPage: 'g1' }, entryKey: 'entry-1', storage };
+    const onTop: LayoutEntryPlace = { state: { layoutStudioLeaveGuard: 'g1' }, entryKey: 'entry-2', storage };
+    // The studio is told the question's id the record went under, and remembers it.
+    expect(keepLayoutShownUnderGuard(onTop, 'layout-copy')).toBe('g1');
+    expect(readLayoutShownFromEntry(under)).toBe('layout-copy');
+    // By the time leaving is reported the question has taken its mark off its entry: the id the
+    // studio remembered is what finds the record, not the entry.
+    forgetLayoutShownOnLeave({ storage }, 'g1', null);
+    expect(readLayoutShownFromEntry(under)).toBeNull();
+    // Kept nowhere, it answers no id.
+    expect(keepLayoutShownUnderGuard({ ...onTop, state: { __NA: true } }, 'layout-copy')).toBeNull();
+
+    // A new layout first stored under a question: the entry that says "new" is its studio's by its key.
+    const opened: LayoutEntryPlace = { state: withLayoutCreateMark({ __NA: true, layoutStudioLeaveGuardPage: 'g2' }, 'key-1'), entryKey: 'entry-3', storage };
+    keepLayoutCreateKey(opened, 'key-1');
+    const question: LayoutEntryPlace = { state: { layoutStudioLeaveGuard: 'g2' }, entryKey: 'entry-4', storage };
+    keepLayoutMadeUnderKey(question, 'key-1', 'layout-7');
+    keepLayoutShownUnderGuard(question, 'layout-7');
+    expect(readLayoutShownFromEntry(opened)).toBe('layout-7');
+    forgetLayoutShownOnLeave({ storage }, 'g2', 'key-1');
+    expect(readLayoutShownFromEntry(opened)).toBeNull();
+    // The key itself stays with the entry: opened again, it asks for the layout that key made.
+    expect(readLayoutCreateKey(opened)).toBe('key-1');
+    // No storage, or none that can be written, breaks nothing.
+    expect(() => forgetLayoutShownOnLeave({ storage: null }, 'g2', 'key-1')).not.toThrow();
   });
 
   it('opens the layout the first create made, which holds the work, in place of starting another', async () => {

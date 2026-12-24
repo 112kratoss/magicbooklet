@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   addressNamesLayoutHandOff,
+  forgetLayoutHandOffWaiting,
+  keepLayoutHandOffWaiting,
+  readLayoutHandOffWaiting,
   addressWithoutLayoutHandOff,
   LAYOUT_HAND_OFF_WORDS,
   layoutHandOffOpening,
@@ -129,6 +132,49 @@ describe('whether the address the page is on still names a hand-off', () => {
     expect(addressNamesLayoutHandOff(addressWithoutLayoutHandOff(`/create-video${opened}`).replace('/create-video', ''))).toBe(false);
     expect(addressNamesLayoutHandOff('')).toBe(false);
     expect(addressNamesLayoutHandOff('?model=seedance-2-5&layout=')).toBe(false);
+  });
+});
+
+describe('a handed-over clip that waits to be marked, kept past the page that took it', () => {
+  // What says a clip waits was the page's own memory, which Back to the creator draws afresh.
+  // Back takes no hand-off again, so the tab keeps, by the hand-off's export, which clip waits.
+  const tab = () => {
+    const kept = new Map<string, string>();
+    return {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    };
+  };
+
+  it('is the clip of that hand-off, until it is marked', () => {
+    const storage = tab();
+    expect(readLayoutHandOffWaiting(storage, 'export-1')).toBeNull();
+    keepLayoutHandOffWaiting(storage, 'export-1', 'clip-7');
+    expect(readLayoutHandOffWaiting(storage, 'export-1')).toBe('clip-7');
+    // Another hand-off's clip is another's.
+    expect(readLayoutHandOffWaiting(storage, 'export-2')).toBeNull();
+    forgetLayoutHandOffWaiting(storage, 'export-1');
+    expect(readLayoutHandOffWaiting(storage, 'export-1')).toBeNull();
+  });
+
+  it('is nothing, and breaks nothing, where the tab has no storage or may not use it', () => {
+    expect(() => keepLayoutHandOffWaiting(null, 'export-1', 'clip-7')).not.toThrow();
+    expect(readLayoutHandOffWaiting(null, 'export-1')).toBeNull();
+    const denied = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => {
+        throw new Error('denied');
+      },
+    };
+    expect(() => keepLayoutHandOffWaiting(denied, 'export-1', 'clip-7')).not.toThrow();
+    expect(readLayoutHandOffWaiting(denied, 'export-1')).toBeNull();
+    expect(() => forgetLayoutHandOffWaiting(denied, 'export-1')).not.toThrow();
   });
 });
 

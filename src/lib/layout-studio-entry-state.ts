@@ -126,13 +126,15 @@ const markOn = (state: unknown, name: string): string | null => {
  * first stored, the original's for a layout kept as a copy. So the layout is kept by the
  * question's id, which that entry carries too.
  */
-export function keepLayoutShownUnderGuard(place: LayoutEntryPlace, layoutId: string): void {
+export function keepLayoutShownUnderGuard(place: LayoutEntryPlace, layoutId: string): string | null {
   const guardId = markOn(place.state, LAYOUT_LEAVE_GUARD_KEY);
-  if (!guardId || !place.storage) return;
+  if (!guardId || !place.storage) return null;
   try {
     place.storage.setItem(shownUnderGuard(guardId), layoutId);
+    return guardId;
   } catch {
     // Not kept: the entry is then taken at its address, as it was before this was kept at all.
+    return null;
   }
 }
 
@@ -150,6 +152,29 @@ export function readLayoutShownFromEntry(place: LayoutEntryPlace): string | null
     return (guardId && place.storage.getItem(shownUnderGuard(guardId))) || (createKey && place.storage.getItem(madeUnder(createKey))) || null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Leaving was chosen at the leave question, so the studio that was open is being left: what its
+ * entries were kept as showing is forgotten, and each of them is taken at its address again.
+ * Without this, a link to the layout the entry under the question still names (the original of a
+ * copy) stepped back onto that entry, where the record kept the studio being left, under the
+ * other's address.
+ *
+ * `guardId` is the question's id the record was kept under (`keepLayoutShownUnderGuard` answers
+ * it), and `createKey` the key a new layout was first stored under: the studio remembers both.
+ * They cannot be read from the entry by then, since the question takes its mark off its entry
+ * before it says that leaving was chosen. The create key itself stays with its entry: opened
+ * again, it still asks for the layout the key made.
+ */
+export function forgetLayoutShownOnLeave(place: Pick<LayoutEntryPlace, 'storage'>, guardId: string | null, createKey: string | null): void {
+  if (!place.storage) return;
+  try {
+    if (guardId) place.storage.removeItem(shownUnderGuard(guardId));
+    if (createKey) place.storage.removeItem(madeUnder(createKey));
+  } catch {
+    // Nothing was kept there.
   }
 }
 

@@ -123,6 +123,9 @@ import {
 } from '@/lib/creator-layout-reference';
 import {
     addressNamesLayoutHandOff,
+    forgetLayoutHandOffWaiting,
+    keepLayoutHandOffWaiting,
+    readLayoutHandOffWaiting,
     addressWithoutLayoutHandOff,
     LAYOUT_HAND_OFF_WORDS,
     layoutHandOffOpening,
@@ -3785,6 +3788,14 @@ function VideoCreator({
         if (layoutHandOffRefusal && addressNamesLayoutHandOff(window.location.search)) sayLayoutHandOffRefusedEvent(layoutHandOffRefusal);
     }, [layoutHandOffRefusal]);
     const layoutHandOffStartedRef = useRef(false);
+    /** The tab's session storage, or null where the tab may not use it. */
+    const tabStorage = (): Storage | null => {
+        try {
+            return window.sessionStorage;
+        } catch {
+            return null;
+        }
+    };
     const [layoutHandOffClipId, setLayoutHandOffClipId] = useState<string | null>(null);
     const savedFilesAreBack = mediaRestoredFor !== null && mediaRestoredFor.owner === draftOwner;
     const takeLayoutHandOff = async (exportId: string, layoutId: string) => {
@@ -3804,6 +3815,8 @@ function VideoCreator({
         await saveMediaReferences('video', limit > 0 ? [clip, ...others].slice(0, limit) : [clip, ...others]);
         setPickNotice(null);
         setLayoutHandOffClipId(clip.id);
+        // Kept by the tab until the clip is marked: Back to this page draws it afresh.
+        keepLayoutHandOffWaiting(tabStorage(), exportId, clip.id);
         window.history.replaceState(window.history.state, '', addressWithoutLayoutHandOff(`${window.location.pathname}${window.location.search}`));
     };
     const takeLayoutHandOffEvent = useEffectEvent(takeLayoutHandOff);
@@ -3812,8 +3825,13 @@ function VideoCreator({
         if (!draftReady || !savedFilesAreBack) return;
         layoutHandOffStartedRef.current = true;
         // Taken once: the address lost the hand-off when the clip was read, and Back to this page
-        // draws it again with what it was first opened with. The clip is the saved draft's by then.
-        if (!addressNamesLayoutHandOff(window.location.search)) return;
+        // draws it again with what it was first opened with. The clip is the saved draft's by then,
+        // and where it was still waiting to be marked as the layout, it goes on waiting.
+        if (!addressNamesLayoutHandOff(window.location.search)) {
+            const waiting = readLayoutHandOffWaiting(tabStorage(), layoutHandOffExportId);
+            if (waiting && referenceVideosRef.current.some((reference) => reference.id === waiting && reference.role !== 'layout')) setLayoutHandOffClipId(waiting);
+            return;
+        }
         void takeLayoutHandOffEvent(layoutHandOffExportId, layoutHandOffLayoutId);
     }, [layoutHandOffExportId, layoutHandOffLayoutId, draftReady, savedFilesAreBack]);
     // The mark goes on once the page has drawn the clip on a model that takes one: the model's
@@ -3825,6 +3843,7 @@ function VideoCreator({
     const layoutWaitNoticeRef = useRef<string | null>(null);
     const markHandedOffClipEvent = useEffectEvent((clipId: string) => {
         setLayoutHandOffClipId(null);
+        if (layoutHandOffExportId) forgetLayoutHandOffWaiting(tabStorage(), layoutHandOffExportId);
         const said = layoutWaitNoticeRef.current;
         layoutWaitNoticeRef.current = null;
         if (said) setPickNotice((current) => (current === said ? null : current));

@@ -379,7 +379,9 @@ function writtenLayout(
 function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: readonly LayoutOp[], docVersion: number, layoutId?: string, again?: string): CallToolResult {
   if (result.kind === 'operations') return operationsRefusal(result.errors, layoutId);
   if (result.kind === 'service') return serviceRefusal(result.failure, layoutId, again);
-  return versionConflict(result, shotsTouchedBy(ops, result.layout.doc), docVersion);
+  // Nothing was written: the layout as it stands is also the one the batch would have been
+  // applied to, which says where a subject it meant to take away stands.
+  return versionConflict(result, shotsTouchedBy(ops, result.layout.doc, result.layout.doc), docVersion);
 }
 
 const createLayoutTool = defineTool({
@@ -615,7 +617,14 @@ const requestLayoutExportTool = defineTool({
     const serviceClient = context.createAdminSupabase();
     const now = context.services.now();
     // The day's requests as the audit has them: a layout that was deleted took its own with it.
-    const askedToday = await context.services.countAgentLayoutExportRequestsSince(serviceClient, { userId: context.userId, since: startOfUtcDay(now) });
+    // Where the audit cannot be read the request goes on without it: the table still counts the
+    // day's requests it holds, and an agent is not shut out of every clip by a second count.
+    let askedToday: number | undefined;
+    try {
+      askedToday = await context.services.countAgentLayoutExportRequestsSince(serviceClient, { userId: context.userId, since: startOfUtcDay(now) });
+    } catch (error) {
+      logBackendError('mcp_layout_export_count_failed', { error });
+    }
     const result = await context.services.requestLayoutExport({
       supabase: context.createUserSupabase(),
       serviceClient,

@@ -335,13 +335,22 @@ export function useLeaveGuard({
         return;
       }
       const guardId = readLeaveGuardId(event.state, historyKey);
-      if (askOnGuardEntryRef.current) {
-        // The Forward a guarded Back was answered with has landed: the question is asked here,
-        // on the guard's own entry. The page's entry under it need not have the same address
-        // (a page that took a new one while guarded wrote it on the entry on top), and a question
-        // is put away when history leaves the address it was asked at.
-        askOnGuardEntryRef.current = false;
-        if (guardId) holdGuardEntry(guardId);
+      // The Forward a guarded Back was answered with has landed: the question is asked here, on
+      // the guard's own entry. The page's entry under it need not have the same address (a page
+      // that took a new one while guarded wrote it on the entry on top), and a question is put
+      // away when history leaves the address it was asked at. Only on the guard's entry: a
+      // popstate for any other is not that Forward (a second Back came in first, or a jump), and
+      // is handled below as it always was, with nothing asked over a page that is not this one.
+      const askedFor = askOnGuardEntryRef.current;
+      askOnGuardEntryRef.current = false;
+      if (askedFor && guardId) {
+        holdGuardEntry(guardId);
+        if (!isDirtyRef.current) {
+          // Saved, or emptied, while the Forward was on its way: there is nothing to ask about.
+          // Off the guard entry, then the Back that was asked for.
+          leave(() => window.history.back(), { byBack: true });
+          return;
+        }
         void askToLeave().then((confirmed) => {
           if (!confirmed || !leaveGuardEntryRef.current) return;
           // Asked and answered: the page this Back reaches may be another site.

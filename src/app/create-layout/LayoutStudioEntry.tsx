@@ -57,7 +57,8 @@ function nextInstance(mounted: LayoutStudioInstance | null, told: { instance: La
  * entry under a leave question keeps its address when a layout's address is written on the
  * question's entry: "new" once a new layout is stored, the original's once a layout is kept as a
  * copy (`layoutStudioInstanceFor`). Back onto it has made it the browser's entry by the time the
- * page is drawn for it; a link is drawn first, on an entry with no such record.
+ * page is drawn for it. A leave that was chosen at the question takes the record away first
+ * (`forgetLayoutShownOnLeave`), so an entry stepped onto on the way out is taken at its address.
  */
 function shownOnThisEntry(mounted: LayoutStudioInstance | null): LayoutStudioOpen | null {
   if (!mounted || typeof window === 'undefined') return null;

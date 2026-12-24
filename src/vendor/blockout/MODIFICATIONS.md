@@ -95,7 +95,7 @@ are changed, and each says so in its first line:
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,960.
+from 2,505 lines to about 2,000.
 
 How it is driven:
 
@@ -190,6 +190,15 @@ Also changed:
   so the document's owner must not take a step back or bring one on under it:
   Undo pressed mid-drag had that distance written onto the document from
   before the step (`tests/e2e/layout-studio.spec.ts` holds it).
+- **A drag the gizmo leaves standing is ended.** three's `TransformControls`
+  puts its drag down only on a `pointerup` whose button is the first. A drag
+  let go under another button (the browser tells the last release as that
+  button's), a `pointercancel`, a lost capture or a window left with the button
+  down stood for ever: the move was never reported and `gizmoHeld` stayed true
+  until a whole new click on the view. The view now ends such a drag itself
+  (`endGizmoDrag`: on a `pointerup` that leaves no button down, on
+  `pointercancel`, `lostpointercapture` and the window's `blur`), where the
+  hand left it, and reports it as any other.
 - **The clock runs while the live view stands down.** `suspendLive` stopped
   the whole loop, the clock with it. Deliver shows the clip's own clean frames
   in place of the live view and plays the shot from the same clock, so the
