@@ -286,6 +286,23 @@ describe('the message a model answers', () => {
     expect(text).not.toContain('get_layout');
   });
 
+  it('gives every move of a fight the report cuts short, and asks for no fight nobody could send whole', () => {
+    // A minute's fight for three pairs is more moves than one perform_fight takes.
+    const told = (durationS: number, pairs: number) => {
+      const fights = Array.from({ length: pairs }, (_, index) => ({ op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: `p${index}`, x: index * 5, z: 0, seed: 3 }));
+      const fought = after(createLayoutDoc(), { op: 'update_shot', shotId: 'sh1', durationS }, ...fights);
+      return { fought, text: buildLayoutAssistantUserPrompt({ view: { ...viewLayoutForAssistant(fought, 'sh1'), json: '{}' }, docVersion: 1, history: [], message: 'x' }) };
+    };
+    const long = told(30, 1);
+    expect(long.text).toMatch(/^FIGHT 60 moves.* more \(in the hits list\)$/mu);
+    const whole = /^FIGHT, every move: (.*)$/mu.exec(long.text)![1]!;
+    const hits = long.fought.scenes[0]!.blocking[0]!.tracks.flatMap((track) => track.marks.flatMap((mark) => (mark.hit ? [mark.time] : [])));
+    expect(whole.split(/[,;] /u)).toHaveLength(60);
+    for (const t of hits) expect(whole).toContain(` ${Math.round(t * 100) / 100} `);
+    expect(told(8, 1).text).not.toContain('every move:');
+    expect(told(30, 2).text).toContain('do not send perform_fight for its people');
+  });
+
   it('is counted in bytes, which a token is at least one of', () => {
     expect(layoutAssistantPromptBytes('abc', 'é🎬')).toBe(3 + 2 + 4);
   });

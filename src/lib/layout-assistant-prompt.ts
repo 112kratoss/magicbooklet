@@ -22,6 +22,7 @@ import type { LayoutDoc } from './layout-doc-limits';
 import { LAYOUT_COLOR_PATTERN, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOpError } from './layout-ops';
 import { LAYOUT_OP_NAMES } from './layout-op-schemas';
+import { hitsInWords } from './layout-shot-report';
 
 type Json = Record<string, unknown>;
 
@@ -222,10 +223,21 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string): La
   return { shotId, sceneId: scene.id, json, leftOut, reports: reportShots(doc, [shotId]) };
 }
 
+/**
+ * A fight the report's text gives only the first moves of. Nobody reads a list beside the text here,
+ * and `perform_fight` replaces a fight whole: a writer that was not shown it all would drop the rest.
+ */
+function fightInFull({ report, hits }: LayoutAgentReport): string[] {
+  const words = hitsInWords(hits ?? []);
+  if (report.includes(words)) return [];
+  if (hits!.length > LAYOUT_LIMITS.fightBeats) return ['That fight is too long to give or to send whole: do not send perform_fight for its people, which would lose the moves not shown.'];
+  return [`FIGHT, every move: ${words}`];
+}
+
 const reportText = (reports: readonly LayoutAgentReport[]): string =>
   reports
     .map((report) =>
-      [report.report, ...[...report.problems, ...report.warnings].map((problem) => `${problem.severity === 'error' ? 'problem' : 'warning (advice)'}: ${problem.message}`)].join('\n'),
+      [report.report, ...fightInFull(report), ...[...report.problems, ...report.warnings].map((problem) => `${problem.severity === 'error' ? 'problem' : 'warning (advice)'}: ${problem.message}`)].join('\n'),
     )
     .join('\n');
 
