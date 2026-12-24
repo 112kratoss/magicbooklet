@@ -25,13 +25,17 @@ export interface AnimInput {
   time: number
   /**
    * Per-joint pose offsets in radians, applied AFTER the gait pose (people
-   * only). Keys: shoulderLX/RX (arm forward/up, negative raises), shoulderLZ/RZ
-   * (arm out to the side), elbowL/R (bend), hipLX/RX (leg forward/back),
-   * hipLZ/RZ (leg abduction, positive = outward), kneeL/R (bend), torsoX (lean),
-   * torsoY (twist), torsoZ (lateral lean, positive = right), headX (nod),
-   * headY (turn), headZ (tilt, positive = right). Magic Booklet: bodyPitch
-   * (the whole body about the ground, positive = onto its back) and bodyLift
-   * (metres).
+   * only). Magic Booklet: the signs below are what `animatePerson` draws,
+   * measured; upstream's notes had several the other way. Keys: shoulderLX/RX
+   * (positive = arm ahead and up), shoulderLZ/RZ (positive = arm across the
+   * body, negative = out to its side), elbowL/R (negative = forearm ahead),
+   * hipLX/RX (positive = leg ahead), hipLZ/RZ (positive = leg across, negative =
+   * out to its side), kneeL/R (positive = shin folds back), torsoX (lean,
+   * negative = ahead), torsoY (twist, positive = to its left), torsoZ
+   * (lateral lean, positive = right), headX (nod, negative = chin down), headY
+   * (turn, positive = to its left), headZ (tilt, positive = right). And two of
+   * the whole body: bodyPitch (about the ground, positive = onto its back) and
+   * bodyLift (metres up).
    */
   overrides?: Record<string, number>
 }
@@ -173,7 +177,7 @@ interface PersonJoints {
   elbowR: THREE.Group
   legLen: number
   scale: number
-  baseLean: number // constant forward lean (elderly)
+  baseLean: number // constant lean (elderly); above 0 is drawn leaning back
 }
 
 function buildPerson(assetId: string, params?: Record<string, number | string>): BuiltAsset {
@@ -310,6 +314,13 @@ function resetPersonPose(j: PersonJoints): void {
   j.elbowR.rotation.set(0, 0, 0)
 }
 
+/**
+ * Magic Booklet: which way a joint's rotation.x takes a body that faces -Z. An
+ * arm, a leg or a forearm above 0 goes ahead; a shin below 0 folds back; a
+ * torso or a head below 0 leans or nods ahead. Upstream bent a sitter's legs, a
+ * walker's elbows, a talker's arm and a runner's and a croucher's back the
+ * other way; those are turned round here, each by the angle it had.
+ */
 function animatePerson(j: PersonJoints, input: AnimInput): void {
   resetPersonPose(j)
   const t = input.time
@@ -324,9 +335,9 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       j.root.position.y = Math.sin(t * 1.5) * 0.005
       if (input.gait === 'gesture') {
         // One forearm raised, gently waving.
-        j.shoulderR.rotation.x = -2.3
+        j.shoulderR.rotation.x = 2.3
         j.elbowR.rotation.z = Math.sin(t * 2) * 0.3
-        j.elbowR.rotation.x = -0.4
+        j.elbowR.rotation.x = 0.4
       }
       break
     }
@@ -344,10 +355,10 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       // Lower legs bend on the back-swing.
       j.kneeL.rotation.x = -Math.max(0, -Math.sin(p * TAU)) * 0.8
       j.kneeR.rotation.x = -Math.max(0, -Math.sin(p * TAU + Math.PI)) * 0.8
-      j.elbowL.rotation.x = -0.3
-      j.elbowR.rotation.x = -0.3
+      j.elbowL.rotation.x = 0.3
+      j.elbowR.rotation.x = 0.3
       j.root.position.y = Math.abs(swing) * bobAmp
-      if (input.gait === 'run') j.torso.rotation.x = j.baseLean + 0.15
+      if (input.gait === 'run') j.torso.rotation.x = j.baseLean - 0.15
       break
     }
     case 'crouch': {
@@ -357,7 +368,7 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       j.hipR.rotation.x = 0.9
       j.kneeL.rotation.x = -1.4
       j.kneeR.rotation.x = -1.4
-      j.torso.rotation.x = j.baseLean + 0.3
+      j.torso.rotation.x = j.baseLean - 0.3
       if (input.speed > 0) {
         const legAngle = swing * 0.25
         j.hipL.rotation.x += legAngle
@@ -369,10 +380,10 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
       const chairH = 0.45 * j.scale
       j.root.position.y = -(j.legLen - chairH)
       // Thighs horizontal, lower legs vertical.
-      j.hipL.rotation.x = -Math.PI / 2
-      j.hipR.rotation.x = -Math.PI / 2
-      j.kneeL.rotation.x = Math.PI / 2
-      j.kneeR.rotation.x = Math.PI / 2
+      j.hipL.rotation.x = Math.PI / 2
+      j.hipR.rotation.x = Math.PI / 2
+      j.kneeL.rotation.x = -Math.PI / 2
+      j.kneeR.rotation.x = -Math.PI / 2
       j.torso.rotation.x = j.baseLean
       break
     }
@@ -407,8 +418,8 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.elbowR.rotation.x -= ov.elbowR ?? 0
     j.hipL.rotation.x += ov.hipLX ?? 0
     j.hipR.rotation.x += ov.hipRX ?? 0
-    // Leg abduction (out to the side); mirrored on the right like the arms so
-    // positive reads as "outward" on both legs.
+    // A leg to the side; mirrored on the right like the arms, so positive takes
+    // either leg across the body and negative out to its own side.
     j.hipL.rotation.z += ov.hipLZ ?? 0
     j.hipR.rotation.z -= ov.hipRZ ?? 0
     j.kneeL.rotation.x -= ov.kneeL ?? 0

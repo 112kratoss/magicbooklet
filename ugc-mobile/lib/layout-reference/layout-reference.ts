@@ -22,7 +22,7 @@
  * attachments (`src/lib/prompt-enhancer-playbooks.ts`).
  */
 export type LayoutGrammar =
-  /** "Video 1": the Seedance family names files by kind and place in the upload order. */
+  /** "Video 1": the Seedance family and MAGI-2 name files by kind and place in the upload order. */
   | 'numbered'
   /** "Video1": Wan 3.0 and HappyWan read positional names with no space. */
   | 'joined'
@@ -46,6 +46,8 @@ export const LAYOUT_GRAMMAR_BY_MODEL: Readonly<Record<string, LayoutGrammar>> = 
   // Seedance 2.5's request and prompt guide field for field (2026-12-22). Seedance 2.5 Flash
   // takes no clip, so it has no entry.
   'seedance-2-6': 'numbered',
+  // Seedance 2.6's request with fewer references; it takes clips where 2.5 Flash is offered none.
+  'seedance-2-6-flash': 'numbered',
   'wan-3.0': 'joined',
   'wan-3.0-prime': 'joined',
   'happywan': 'joined',
@@ -53,6 +55,9 @@ export const LAYOUT_GRAMMAR_BY_MODEL: Readonly<Record<string, LayoutGrammar>> = 
   'minimax-h3': 'controls',
   'gemini-omni-video': 'role',
   'gemini-omni-1.1-flash': 'role',
+  // Each kind numbered on its own, "Video 1" and "Image 1", as Runware's guide to the model writes
+  // them (docs/model-api-references/magi-2.md).
+  'magi-2': 'numbered',
 };
 
 /**

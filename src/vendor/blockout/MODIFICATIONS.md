@@ -95,15 +95,27 @@ are changed, and each says so in its first line:
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
   relative path (`../engine/types`, `../engine/assets`) where upstream used a
-  build alias (`@engine/*`). `animatePerson` reads two more pose channels,
-  `bodyPitch` and `bodyLift` ("Footwork" below). Nothing else in the file
-  differs.
+  build alias (`@engine/*`). In `animatePerson`, the bends upstream drew back to
+  front are turned round, each by the angle it had: a sitter's hips and knees
+  (the legs went out through the back of the chair), the elbows of a walk, a jog
+  and a run, the raised arm of `gesture`, and the lean of a run and a crouch.
+  A saved layout that uses those gaits is drawn differently from before, and so
+  is one that names none of them: `engine/evaluate.ts` plays anyone between two
+  marks as `walk`, also where the marks say `stand` and nobody moves. So the
+  elbows of saved ready-made motions, dances and the engine's own fights are
+  drawn 0.6 rad (34 degrees) from where they were, between their marks. The
+  older person (`person.elderly`) still leans back by `baseLean`, slightly so
+  even in a run: that is not changed here and is to follow. The notes on
+  `AnimInput.overrides` give each joint the sign it is drawn with; those at the
+  top of `engine/motions.ts` are upstream's and are not to be trusted for signs.
+  `animatePerson` also reads two more pose channels, `bodyPitch` and `bodyLift`
+  ("Footwork" below). Nothing else in the file differs.
 
 ## The viewport
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,960.
+from 2,505 lines to about 1,890.
 
 How it is driven:
 
@@ -122,6 +134,11 @@ How it is driven:
   the document refuses a move.
 - **It shows no words.** Upstream's toasts are gone: the view reports, and the
   studio's own module holds every sentence a creator reads.
+- **Posing is a module beside it.** What `applyTime` did to put each stand-in
+  where the evaluator says, let attached ones ride their parent and aim the
+  shot's camera is `src/lib/layout-scene-pose.ts`: upstream's lines, moved (see
+  "Code adapted from upstream outside this folder"), which `applyTime` calls and anything else that draws a layout can
+  call too. What a drag holds still is decided in `applyTime`, as before.
 
 Removed, because the studio does not have the feature or does it elsewhere:
 
@@ -363,9 +380,20 @@ Not ported: `platform-portability.test.ts` (desktop paths and FFmpeg) and
 
 ## Code adapted from upstream outside this folder
 
-Two of Magic Booklet's own modules re-implement logic of upstream's editor,
-which was not taken as files. They are Magic Booklet's code, written against
-this folder's engine, and each says in its header what it follows:
+Three modules in `src/lib` hold logic of upstream's that is not in this folder
+as files, and each says in its header what it takes and from where.
+
+One is upstream's own code, moved out of a file that is here:
+
+- `src/lib/layout-scene-pose.ts`: posing the stand-ins, attached ones riding
+  their parent, and aiming the shot's camera are `applyTime`'s lines
+  (`src/renderer/viewport/SceneManager.ts`). Changed: they are functions that
+  are handed what they need and not a method of the view, which entities have
+  marks is worked out once a call, and what a drag holds still is a question
+  the caller answers. The same numbers are set in the same order.
+
+Two re-implement logic of upstream's editor, which was not taken as files. They
+are Magic Booklet's code, written against this folder's engine:
 
 - `src/lib/layout-ops.ts`: applying a camera move, a motion or an action preset
   and staging a routine follow what `applyCameraMove`

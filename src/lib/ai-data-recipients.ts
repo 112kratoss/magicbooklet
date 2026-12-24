@@ -36,6 +36,7 @@ export type AiModelMaker =
   | 'ShengShu'
   | 'Lightricks'
   | 'Meta'
+  | 'Sand AI'
   | 'ElevenLabs'
   | 'Anthropic';
 
@@ -88,6 +89,7 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'seedance-2-5': 'ByteDance',
   'seedance-2-6': 'ByteDance',
   'seedance-2-5-flash': 'ByteDance',
+  'seedance-2-6-flash': 'ByteDance',
   'wan-2.7': 'Alibaba',
   // Alibaba's ATH unit, revealed as the maker in April 2026.
   'happyhorse-1.1': 'Alibaba',
@@ -119,6 +121,8 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   // Meta makes Muse. Web only, as LTX 2.5 was, until an app update names Meta in the AI-data
   // question (docs/model-api-references/muse-video-2-0.md).
   'muse-video-2.0': 'Meta',
+  // Sand AI makes MAGI. Web only for the same reason (docs/model-api-references/magi-2.md).
+  'magi-2': 'Sand AI',
   // Voice and sound effects, in web workflows only
   'text-to-speech-turbo-2-5': 'ElevenLabs',
   'text-to-speech-multilingual-v2': 'ElevenLabs',
@@ -154,6 +158,7 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'ShengShu', models: 'Vidu' },
   { maker: 'Lightricks', models: 'LTX' },
   { maker: 'Meta', models: 'Muse Video, on the web' },
+  { maker: 'Sand AI', models: 'MAGI-2, on the web' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
   { maker: 'Anthropic', models: 'Claude, for Enhance prompt when you choose it' },
 ];

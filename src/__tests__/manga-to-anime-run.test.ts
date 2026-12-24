@@ -115,7 +115,7 @@ describe('a run of Manga to anime', () => {
       expect(await quoteAnimeStudioRun(
         { recipe: MANGA_TO_ANIME_RECIPE, settings: { durationSeconds: 10, quality: '480p' }, hasGivenFrame: false, pictureCount, platform: 'web' },
         { quote: (async (input: never) => quoteGenerationModel(input)) as never },
-      )).toMatchObject({ writer: 2, frame: 10, video: 88, total: 100 });
+      )).toMatchObject({ writer: 2, frame: 10, video: 118, total: 130 });
     }
   });
 

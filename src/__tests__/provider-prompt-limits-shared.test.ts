@@ -74,6 +74,9 @@ const RULES_ADDED_SINCE = {
   // 2026-12-21: seedance-2-6.md (up to 20,480, no minimum, on 2.6 and 2.5 Flash).
   'seedance-2-6': { maxLength: 20480 },
   'seedance-2-5-flash': { maxLength: 20480 },
+  // 2026-12-24: seedance-2-6-flash.md (up to 20,480, no minimum), magi-2.md (1–15,000).
+  'seedance-2-6-flash': { maxLength: 20480 },
+  'magi-2': { maxLength: 15000 },
 };
 
 /**

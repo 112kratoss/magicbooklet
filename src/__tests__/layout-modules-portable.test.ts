@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 // and the server applies the same operation again before it saves, and reads a shot report it has
 // nothing to draw with. So src/lib/layout-*.ts may import zod, the vendored engine and each other,
 // and nothing that exists only on one side: no `server-only`, no Node module, no Supabase client,
-// no React. And their code may name nothing that only a browser or only Node provides, which is
+// no React. three.js may be named in an `import type` alone, which the compiler erases. And their code may name nothing that only a browser or only Node provides, which is
 // checked the way the engine's purity is: they compile with the language's library alone.
 const ROOT = process.cwd();
 const LIB = path.join(ROOT, 'src/lib');
@@ -27,6 +27,7 @@ const MODULES = [
   'layout-op-schemas.ts',
   'layout-ops.ts',
   'layout-projects.ts',
+  'layout-scene-pose.ts',
   'layout-shot-report.ts',
 ];
 
@@ -35,7 +36,9 @@ function importsOf(file: string): string[] {
   const found: string[] = [];
   const visit = (node: ts.Node): void => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
-      found.push((node.moduleSpecifier as ts.StringLiteral).text);
+      const specifier = (node.moduleSpecifier as ts.StringLiteral).text;
+      const erased = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly === true : node.isTypeOnly;
+      found.push(erased ? `${specifier} (types)` : specifier);
     } else if (ts.isCallExpression(node)) {
       const callee = node.expression;
       if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require')) {
@@ -54,10 +57,12 @@ describe('the layout modules run in the browser and on the server', () => {
     expect(MODULES.filter((file) => !existsSync(path.join(LIB, file)))).toEqual([]);
   });
 
-  it('import only zod, the vendored engine and each other', () => {
+  it('import only zod, the vendored engine, each other and three.js’s types', () => {
     const other: string[] = [];
     for (const file of MODULES) {
-      for (const specifier of importsOf(file)) {
+      for (const imported of importsOf(file)) {
+        if (imported === 'three (types)') continue;
+        const specifier = imported.replace(/ \(types\)$/, '');
         const isZod = specifier === 'zod';
         const isEngine =
           specifier.startsWith('@/vendor/blockout/engine/') &&

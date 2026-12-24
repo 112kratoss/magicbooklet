@@ -58,6 +58,10 @@ const REFERENCE_VIDEO_SECONDS_CAPS: Record<string, number> = {
   // bytedance/seedance-2-6: "Total duration of reference videos must not exceed 30 seconds", as
   // 2.5's. seedance-2-5-flash is sent no clip (generation-model-catalog.ts).
   'seedance-2-6': 30,
+  // bytedance/seedance-2-6-flash says it in 2.6's words; magi-2/reference-to-video: "all reference
+  // videos together can last at most 30 seconds".
+  'seedance-2-6-flash': 30,
+  'magi-2': 30,
   'minimax-h3': 15,
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds".
   'wan-3.0': 15,
@@ -91,6 +95,10 @@ const REFERENCE_AUDIO_SECONDS_CAPS: Record<string, number> = {
   // seconds".
   'seedance-2-6': 30,
   'seedance-2-5-flash': 30,
+  // bytedance/seedance-2-6-flash the same; magi-2/reference-to-video: "all reference audio clips
+  // together at most 30 seconds".
+  'seedance-2-6-flash': 30,
+  'magi-2': 30,
   'minimax-h3': 15,
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds" for audio too.
   'wan-3.0': 15,
@@ -117,9 +125,10 @@ const END_FRAME_NEEDS_START_FRAME: readonly string[] = [
   'seedance-2-fast',
   'seedance-2-mini',
   'seedance-2-5',
-  // seedance-2-6 and -2-5-flash say it in 2.5's words.
+  // seedance-2-6, -2-5-flash and -2-6-flash say it in 2.5's words.
   'seedance-2-6',
   'seedance-2-5-flash',
+  'seedance-2-6-flash',
   'wan-2.7',
   'kling-3.0-video',
   'veo-3.1',
@@ -145,6 +154,8 @@ const END_FRAME_NEEDS_START_FRAME: readonly string[] = [
   // kling-4.5-preview/image-to-video: `last_frame_url` "can only be used together with
   // `first_frame_url`; an end frame alone is not supported".
   'kling-4.5-preview',
+  // magi-2/image-to-video requires `first_frame_url`; `last_frame_url` is optional beside it.
+  'magi-2',
 ];
 
 /**
@@ -226,6 +237,9 @@ const VIDEO_REFERENCE_IMAGE_CAPS: Record<string, number> = {
   // `reference_images` takes 20. The app offers ten of each.
   'pixverse-v7': 10,
   'muse-video-2.0': 10,
+  // bytedance/seedance-2-6-flash and magi-2/reference-to-video: `reference_image_urls` takes 10.
+  'seedance-2-6-flash': 10,
+  'magi-2': 10,
 };
 
 export const GENERATION_MODEL_VALIDATION_RULE_TYPES = [
@@ -703,6 +717,16 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
   },
   // docs/model-api-references/muse-video-2-0.md (2026-12-19): one id for text and pictures.
   'muse-video-2.0': { default: 'muse/video-2-0' },
+  // One id for text, frames and references (docs/model-api-references/seedance-2-6-flash.md).
+  'seedance-2-6-flash': { default: 'bytedance/seedance-2-6-flash' },
+  // docs/model-api-references/magi-2.md (2026-12-24): text, a start frame (and optionally an end
+  // frame), or reference pictures, clips and tracks, each on its own id.
+  'magi-2': {
+    default: 'magi-2/text-to-video',
+    text: 'magi-2/text-to-video',
+    image: 'magi-2/image-to-video',
+    reference: 'magi-2/reference-to-video',
+  },
 };
 
 function cloneJson<T>(value: T): T {
@@ -813,7 +837,8 @@ function imagePricingExpression(model: (typeof IMAGE_MODELS)[ImageModelId]): Pri
 
 function seedanceReferencePricing(
   model: (typeof VIDEO_MODELS)[
-    'seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5' | 'seedance-2-6' | 'seedance-2-5-flash'
+    | 'seedance-2' | 'seedance-2-fast' | 'seedance-2-mini' | 'seedance-2-5' | 'seedance-2-6' | 'seedance-2-5-flash'
+    | 'seedance-2-6-flash'
   ],
 ): PricingExpression {
   return {
@@ -898,9 +923,11 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'seedance-2-5':
     // Kie bills 2.6 and 2.5 Flash as 2.5: with a clip, the lower rate × (clip seconds + output
     // seconds); without, the higher rate × output seconds (seedance-2-6.md). Flash is sent no
-    // clip yet, so only its no-clip rate is reached.
+    // clip yet, so only its no-clip rate is reached. 2.6 Flash takes clips and bills them the same
+    // way (seedance-2-6-flash.md).
     case 'seedance-2-6':
     case 'seedance-2-5-flash':
+    case 'seedance-2-6-flash':
       return seedanceReferencePricing(model);
     case 'kling-o3':
       return perSecond(lookup(
@@ -948,6 +975,9 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'pixverse-v7':
     // muse-video-2.0: one rate per second of output at 720p (muse-video-2-0.md).
     case 'muse-video-2.0':
+    // magi-2: one rate per second of output at 1080p, sound or not; "reference images, videos and
+    // audio do not add to the price", so its clips' seconds are not billed (magi-2.md).
+    case 'magi-2':
       return perSecond(lookup(
         [selector('setting', 'resolution', { defaultValue: model.resolutions[0] })],
         model.pricing,

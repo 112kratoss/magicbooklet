@@ -150,13 +150,13 @@
       "upstreamPath": "src/renderer/viewport/SceneManager.ts",
       "upstreamGitBlob": "feed350268286f610691badf3dbcaa141447fa23",
       "upstreamSha256": "9ae7daccf75024f45d26a060fdb035d93e44f006c4b236c35a749da5b351dc76",
-      "sha256": "3eebe534632cb3b41d80d853fb08a54afbb58ab97efa3fd4984b2d6c157dc414"
+      "sha256": "1f64ec939a01b62fc9810ac80c28a473124a6b9fdcfaef8fd5bea7475d6e0331"
     },
     "viewport/builders.ts": {
       "upstreamPath": "src/renderer/viewport/builders.ts",
       "upstreamGitBlob": "1392e2b49a60106481851555f01ca32ee1486919",
       "upstreamSha256": "3c853c288e6dc89605828544d2abe5ec059eb5250e8d937a36ad791d4f22f6ba",
-      "sha256": "9b9226d6b7c72c280621cd0162d76895b5b80cdc7819704b4e2f0c371ad1d9f6"
+      "sha256": "eea71bc6284d8226039f88d33f2e313ca5ea02599dddff36df161202de924118"
     }
   }
 }

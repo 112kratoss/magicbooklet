@@ -13,9 +13,12 @@ import saved from './fixtures/layout-fight-before-beats.json';
 
 // A fight staged by the engine's own routine and stored before fights were made of beats
 // (2026-12-24). A saved layout keeps its marks, so it must open and play as it did: the digest is of
-// where everyone stood, how they were posed and where every part of them was drawn, taken from the
-// code as it was before `keepFacing`, `bodyPitch` and `bodyLift` were added.
-const PLAYED_BEFORE = '99accf2a3b7c612db0e4e7991fd0ce3c23dcf6f25c03b830592265ecdbf4e4e7';
+// where everyone stood, how they were posed and where every part of them was drawn. It was taken from
+// the code as it was before `keepFacing`, `bodyPitch` and `bodyLift` were added, and taken again once
+// on purpose, when the elbows of a walk were turned the right way round (whoever is between two of
+// these marks is drawn as a walk): with those elbows alone put back, this code still gave the digest
+// before, 99accf2a3b7c612db0e4e7991fd0ce3c23dcf6f25c03b830592265ecdbf4e4e7.
+const PLAYED_BEFORE = '1f9423c5fbc604b85a1398c5658b93b00bd0c735adccd6ca99cc13f81ef7c8cb';
 
 function played(doc: LayoutDoc): string {
   const scene = doc.scenes[0]!;
@@ -52,7 +55,7 @@ describe('a fight saved before fights were made of beats', () => {
     expect(doc.scenes[0]!.blocking[0]!.tracks.map((track) => track.marks.length)).toEqual([28,32]);
   });
 
-  it('plays, pose for pose, as it did', () => {
+  it('plays, pose for pose, as it did, but for the elbows of a walk', () => {
     expect(played(doc)).toBe(PLAYED_BEFORE);
   });
 });
