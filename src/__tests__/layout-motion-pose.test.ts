@@ -85,8 +85,8 @@ describe('a motion of the library, put on the timeline', () => {
 
 describe('a pose of the library in the drawing code’s signs', () => {
   it('turns arms, back and nod, and leaves twists, sideways joints and knees', () => {
-    expect(drawnJoints({ shoulderLX: -1, elbowR: 1.2, torsoX: 0.3, headX: 0.1, torsoY: 0.4, shoulderRZ: 0.2, kneeL: 0.5 })).toEqual({
-      shoulderLX: 1, elbowR: -1.2, torsoX: -0.3, headX: -0.1, torsoY: 0.4, shoulderRZ: 0.2, kneeL: 0.5,
+    expect(drawnJoints({ shoulderLX: -1, shoulderRX: -0.9, elbowL: 1.1, elbowR: 1.2, torsoX: 0.3, headX: 0.1, torsoY: 0.4, shoulderRZ: 0.2, kneeL: 0.5 })).toEqual({
+      shoulderLX: 1, shoulderRX: 0.9, elbowL: -1.1, elbowR: -1.2, torsoX: -0.3, headX: -0.1, torsoY: 0.4, shoulderRZ: 0.2, kneeL: 0.5,
     });
   });
 
