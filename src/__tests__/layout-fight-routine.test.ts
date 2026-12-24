@@ -131,6 +131,11 @@ describe('the ready-made fight for more', () => {
     expect(seen.at(8).get('f-1')!.points.head.y).toBeGreaterThan(1.3);
     expect(buildLayoutShotReport(doc, 'sh1').problems).toEqual([]);
   });
+
+  it.each([['martial-arts', 3, 4, 1], ['brawl', 8, 15, 3], ['sparring', 6, 15, 3]] as const)('%s, %i people, %i s, seed %i: those waiting for a turn keep out of the way', (style, performers, durationS, seed) => {
+    const doc = staged([lasting(durationS), routine({ style, performers, seed, ending: 'finish' })]);
+    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'overlap')).toEqual([]);
+  });
 });
 
 describe('the ready-made fight for people of the scene', () => {

@@ -683,6 +683,12 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
     attacker.foe = other;
     other.foe = attacker;
 
+    // In a crowd the rest keep out of the way as it moves, and not only when their own turn comes.
+    for (const one of fighters.values()) {
+      if (!one.crowd || one === attacker || one === other || (one.tail.at(-1)?.t ?? 0) > t - 0.35) continue;
+      settle(one, t - 0.3);
+    }
+
     // Both on their feet and near enough for a step to close the rest.
     if (other.down) rise(other, t - 0.05);
     if (attacker.down) rise(attacker, t - move.load - 0.05);
