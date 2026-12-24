@@ -64,7 +64,7 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
-import { planFight, type FightMark } from './layout-fight';
+import { directFight, type FightMark } from './layout-fight';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
@@ -109,6 +109,8 @@ class ApplyError extends Error {
   constructor(
     message: string,
     readonly path?: string,
+    /** What else is wrong with the same operation, where that is known too. */
+    readonly more: readonly { path: string; message: string }[] = [],
   ) {
     super(message);
   }
@@ -518,13 +520,15 @@ const routineOf = (op: { style?: string; ending?: string; hitsPerSecond?: number
   ...given({ style: op.style, ending: op.ending, pace: op.hitsPerSecond }),
 });
 
-function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: FightRoutine, people: readonly Entity[]): void {
+/** Writes a ready-made fight, and says so where it is clearly slower than it was asked to be. */
+function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: FightRoutine, people: readonly Entity[]): string {
   const plan = planFightRoutine(routine);
   if (!plan.ok) {
     if (plan.reason === 'too_many') throw new ApplyError(plan.message, 'hitsPerSecond');
     throw new ApplyError(`these people have no time to fight before the shot ends at ${shot.duration} s: ${plan.message}`, 'shotId');
   }
   for (const entity of people) setTrack(scene, take, entity, plan.marks.get(entity.id)!.map(fromFight));
+  return plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
 }
 
 /** Half of how far apart two start, metres; and how far from a hero the others do. */
@@ -539,7 +543,7 @@ function stageFight(
   shot: Shot,
   op: Extract<LayoutOp, { op: 'stage_routine' }>,
   origin: { x: number; z: number; heading: number },
-): void {
+): string {
   const place = (right: number, front: number) => ({
     x: origin.x + right * Math.cos(origin.heading) - front * Math.sin(origin.heading),
     z: origin.z - right * Math.sin(origin.heading) - front * Math.cos(origin.heading),
@@ -564,7 +568,7 @@ function stageFight(
     };
   });
   for (const entity of people) addEntityToScene(scene, entity);
-  writeFight(scene, take, shot, { ...routineOf(op, shot), fighters: people.map(fighterOf) }, people);
+  return writeFight(scene, take, shot, { ...routineOf(op, shot), fighters: people.map(fighterOf) }, people);
 }
 
 /**
@@ -577,7 +581,7 @@ function choreographFight(
   shot: Shot,
   op: Extract<LayoutOp, { op: 'choreograph_entities' }>,
   people: readonly Entity[],
-): void {
+): string {
   const at = people.map((entity) => entity.transform.position);
   const middle = { x: at.reduce((sum, p) => sum + p.x, 0) / at.length, z: at.reduce((sum, p) => sum + p.z, 0) / at.length };
   const two = people.length === 2;
@@ -598,7 +602,7 @@ function choreographFight(
       'entityIds',
     );
   }
-  writeFight(scene, take, shot, { ...routineOf(op, shot), startS, fighters: people.map((entity, i) => ({ ...fighterOf(entity), spot: spots[i]! })) }, people);
+  return writeFight(scene, take, shot, { ...routineOf(op, shot), startS, fighters: people.map((entity, i) => ({ ...fighterOf(entity), spot: spots[i]! })) }, people);
 }
 
 /** The marks of a generated performance that fall inside the shot: a generator may run a beat past its end. */
@@ -1166,8 +1170,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       } else {
         checkRoutineOptions(op.kind, op.style, op.ending, op.hitsPerSecond);
         if (op.kind === 'fight') {
-          stageFight(doc, scene, take, shot, op, origin);
-          return;
+          return describeLayoutOp(op) + stageFight(doc, scene, take, shot, op, origin);
         }
         specs = buildRoutine(
           {
@@ -1208,8 +1211,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         throw new ApplyError(`a ${op.kind} takes ${minimum} to ${LIMITS.performers[op.kind]} people`, 'entityIds');
       }
       if (op.kind === 'fight') {
-        choreographFight(scene, take, shot, op, people);
-        return;
+        return describeLayoutOp(op) + choreographFight(scene, take, shot, op, people);
       }
       const centreX = people.reduce((sum, entity) => sum + entity.transform.position.x, 0) / people.length;
       const centreZ = people.reduce((sum, entity) => sum + entity.transform.position.z, 0) / people.length;
@@ -1246,11 +1248,11 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (people.size > LIMITS.performers.fight) {
         throw new ApplyError(`a fight takes at most ${LIMITS.performers.fight} people`, 'beats');
       }
-      const plan = planFight(
-        { fighters: [...people.values()].map(fighterOf), beats: op.beats, durationS: shot.duration },
+      const plan = directFight(
+        { fighters: [...people.values()].map(fighterOf), beats: op.beats, durationS: shot.duration, filmedS: Math.min(...scene.shots.map((one) => one.duration)) },
         LIMITS.marksPerTrack,
       );
-      if (!plan.ok) throw new ApplyError(plan.message, `beats.${plan.beat}.${plan.field}`);
+      if (!plan.ok) throw new ApplyError(plan.faults[0]!.message, plan.faults[0]!.path, plan.faults.slice(1));
       for (const [entityId, marks] of plan.marks) setTrack(scene, take, people.get(entityId)!, marks.map(fromFight));
       return;
     }
@@ -1647,15 +1649,23 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
   const motion = new BatchMotion();
   const written = new WrittenBy(next);
   const said: (string | undefined)[] = [];
+  let fights = 0;
   for (let index = 0; index < ops.length; index++) {
     const op = ops[index]!;
+    if (op.op === 'perform_fight' || ('kind' in op && op.kind === 'fight')) fights++;
+    if (fights > LIMITS.fightsPerBatch) {
+      return { ok: false, errors: [bounded({ index, op: op.op, message: `one batch sets at most ${LIMITS.fightsPerBatch} fights; send the others in another batch` })] };
+    }
     try {
       said.push(applyOne(next, op, motion) ?? undefined);
     } catch (error) {
       if (error instanceof ApplyError || error instanceof LayoutFramingError) {
+        const more = error instanceof ApplyError ? error.more : [];
         return {
           ok: false,
-          errors: [bounded({ index, op: op.op, ...(error.path ? { path: error.path } : {}), message: error.message })],
+          errors: [{ path: error.path, message: error.message }, ...more]
+            .slice(0, LIMITS.issues)
+            .map(({ path, message }) => bounded({ index, op: op.op, ...(path ? { path } : {}), message })),
         };
       }
       if (error instanceof LayoutMarkIdsSpentError) {

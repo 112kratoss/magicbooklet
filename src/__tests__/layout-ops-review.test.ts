@@ -89,6 +89,7 @@ describe('what a batch may cost (finding 1)', () => {
     lookAt: { entityId: `e${i}` },
   }));
   const aimAtEveryone = { op: 'set_camera_marks', shotId: 'sh1', marks: lookAtKeys };
+  const aFight = (seed: number) => ({ op: 'choreograph_entities', shotId: 'sh1', entityIds: Array.from({ length: LAYOUT_LIMITS.performers.fight }, (_, i) => `e${i}`), kind: 'fight', seed });
   // Generous for a slow CI runner under a full suite. On the dev Mac the slowest of these takes
   // 0.2 s, where they took from 2.3 s to about two minutes before.
   const CEILING_MS = 2000;
@@ -145,17 +146,47 @@ describe('what a batch may cost (finding 1)', () => {
             : { op: 'apply_camera_move', shotId: 'sh1', presetId: 'orbit-360', subjectId: `e${i % 40}` },
         ),
     ],
+    [
+      'as many fights as a batch may set, for eight people and a minute each',
+      () => Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, (_, i) => aFight(i + 1)),
+    ],
+    [
+      'fights told beat by beat, each beat too early for people who stand far apart',
+      () => Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, () => ({
+        op: 'perform_fight',
+        shotId: 'sh1',
+        beats: Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_, i) => ({ atS: 0.5 + i * 0.1, by: `e${i % 8}`, on: `e${(i + 3) % 8}`, move: 'jab' })),
+      })),
+    ],
   ])('holds the worst batch the caps allow to a fraction of a second: %s', (_what, ops) => {
     const doc = sceneAtTheCaps();
     const { result, ms } = timed(() => run(ops(), doc));
     expect(ms, `${Math.round(ms)} ms`).toBeLessThan(CEILING_MS);
-    if (!result.ok) {
+    if (!result.ok && result.errors[0]!.op !== 'perform_fight') {
       // A batch that would have read the scene too many times is refused, and says which
       // operation went over and what to do about it.
       expect(result.errors).toHaveLength(1);
       expect(result.errors[0]!.index).toBeGreaterThan(0);
       expect(result.errors[0]!.message).toMatch(/smaller batches/);
     }
+  });
+
+  it('refuses more fights than a batch may set, whichever way they are asked for, at the first one over', () => {
+    // 80 of them took 14.8 s on the dev Mac.
+    const people = [person('a', 0, 0), person('b', 1.2, 0)];
+    const three = [
+      { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'a', on: 'b', move: 'jab' }] },
+      { op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'fight' },
+      { op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: 'f', x: 9, z: 0 },
+    ];
+    const fights = [...three, ...three].slice(0, LAYOUT_LIMITS.fightsPerBatch);
+    fights[3] = { ...three[0]! };
+    expect(run([...people, ...fights]).ok).toBe(true);
+    expect(refused([...people, ...fights, three[1]!])).toEqual([
+      { index: 2 + LAYOUT_LIMITS.fightsPerBatch, op: 'choreograph_entities', message: 'one batch sets at most 4 fights; send the others in another batch' },
+    ]);
+    // Dances are not fights.
+    expect(run([...people, ...Array.from({ length: 10 }, () => ({ op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'dance' }))]).ok).toBe(true);
   });
 
   it('refuses the batch that re-reads a scene at the caps over and over, at the operation that went over', () => {

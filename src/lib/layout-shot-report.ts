@@ -432,7 +432,7 @@ const STANDS_BELOW_M = 0.5;
 const NAMED_PER_LINE = 6;
 /** A blow ends on the body it is aimed at when it is nearer than this to the place, metres. */
 const BLOW_REACHES_M = 0.15;
-/** Two in a fight are in each other when they stand nearer than this, metres. */
+/** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
 const FIGHTERS_MEET_M = 0.35;
 
 export function buildLayoutShotReport(
@@ -569,7 +569,7 @@ export function buildLayoutShotReport(
         }
         if (overlapSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
-        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M : boxesOverlap(ba, bb, 0.85);
+        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.min(1, (a.transform.scale + b.transform.scale) / 2) : boxesOverlap(ba, bb, 0.85);
         if (meet) overlapSeen.set(k, t);
       }
     }
@@ -691,7 +691,7 @@ export function buildLayoutShotReport(
     problems.push({
       kind: 'blow_misses',
       severity: 'error',
-      message: `the ${fightMove(hit.move).name} of ${name(hit.by)} at ${round2(hit.t)}s ends ${round1(by)} m from ${name(hit.on)}${more > 0 ? `, and ${more} more of theirs miss` : ''}: their marks were changed after the fight was set, so set it again`,
+      message: `the ${fightMove(hit.move).name} of ${name(hit.by)} at ${round2(hit.t)}s ends ${round1(by)} m from ${name(hit.on)}${more > 0 ? `, and ${more} more of theirs miss` : ''}: their marks were changed after the fight was set, so set it again, with all of their beats in one perform_fight`,
       entityIds: [hit.by, hit.on],
       t: hit.t,
     });
@@ -833,6 +833,8 @@ export const LAYOUT_REPORT_RENDER_LIMIT = 1500;
 export const LAYOUT_REPORT_ASKED_LIMIT = 6000;
 /** Problems, and warnings, one report gives: in its text and in the lists beside it alike. */
 export const LAYOUT_PROBLEMS_PER_REPORT = 12;
+/** Moves of a fight one report lists. Its text says how many there are. */
+export const LAYOUT_HITS_PER_REPORT = 120;
 /** Characters of the ids of the subjects a report left out. */
 const LEFT_OUT_IDS_CHARACTERS = 240;
 
@@ -979,16 +981,21 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
  * A fight in words, by the ids: `f-1>f-2 0.4 jab head blocked, 0.86 cross head lands; f-2>f-1 …`.
  * Who strikes whom is said once for as long as it stays the same.
  */
-function hitsLine(r: LayoutShotReport, most: number): string {
+export function hitsInWords(hits: LayoutShotReport['hits']): string {
   let pair = '';
-  const said = r.hits.slice(0, most).map((hit, index) => {
+  const said = hits.map((hit, index) => {
     const now = `${hit.by}>${hit.on}`;
     const start = now === pair ? (index ? ', ' : '') : `${index ? '; ' : ''}${now} `;
     pair = now;
     return `${start}${round2(hit.t)} ${hit.move} ${hit.at} ${hit.outcome}`;
   });
-  const left = r.hits.length - said.length;
-  return `FIGHT ${r.hits.length} moves, ${r.hitsPerSecond} a second (who>whom, second, move, where, what came of it): ${said.join('')}${left > 0 ? `; and ${left} more (in the hits list)` : ''}`;
+  return said.join('');
+}
+
+function hitsLine(r: LayoutShotReport, most: number): string {
+  const left = r.hits.length - most;
+  const listed = r.hits.length > LAYOUT_HITS_PER_REPORT ? `the hits list has the first ${LAYOUT_HITS_PER_REPORT}` : 'in the hits list';
+  return `FIGHT ${r.hits.length} moves, ${r.hitsPerSecond} a second (who>whom, second, move, where, what came of it): ${hitsInWords(r.hits.slice(0, most))}${left > 0 ? `; and ${left} more (${listed})` : ''}`;
 }
 
 /** What a report found, in the two words its text and its readers use for it. */

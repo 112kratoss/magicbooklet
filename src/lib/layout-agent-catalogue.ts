@@ -27,6 +27,7 @@ import {
   LAYOUT_RIG_IDS,
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
+import { FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove } from './layout-fight-moves';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { LAYOUT_SET_FLOORS } from './layout-set-floors';
 import { libraryGroupOf } from './layout-studio-library';
@@ -167,7 +168,9 @@ export function layoutCatalogueOverview() {
 const AIM_NOTE = 'Give either lookAt or both panDeg and tiltDeg, not both. lookAt is {entityId} or a point {x, y, z}.';
 /** For the two operations that replace a whole list: what an agent that sends back what it read would lose. */
 const REPLACES_NOTE = 'It replaces the whole list. What you do not send goes back to its default, easing included';
-const FIGHT_NOTE = 'hitsPerSecond is for a fight: moves a second, 2 unless you say. To choose the moves yourself use perform_fight.';
+const FIGHT_NOTE = 'hitsPerSecond is for a fight: moves a second, 2 unless you say. A finish needs a shot of 1.2 s or more. To choose the moves yourself use perform_fight.';
+/** Where each move goes unless a beat says, read from the moves themselves. */
+const USUAL_PLACES = FIGHT_REGIONS.map((region) => `the ${region}: ${FIGHT_MOVE_IDS.filter((id) => fightMove(id).at[0] === region).join(', ')}`).join('; ');
 const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   create_scene: ['You choose sceneId and shotId: lowercase letters, digits, "-" or "_", starting with a letter.'],
   create_shot: ['You choose shotId. Without durationS a shot is 8 s; it must be at least as long as the scene\'s last mark.'],
@@ -181,8 +184,9 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.', FIGHT_NOTE],
   choreograph_entities: ['style and ending come from the overview\'s routines.', FIGHT_NOTE],
   perform_fight: [
-    'atS is the moment of contact, not the start of the move; a fight at two blows a second has a beat about every 0.5 s. outcome is lands unless you say. at is where it is aimed: the usual place of the move unless you say (punches and high_kick the head, other kicks and knee the body, low_sweep the legs).',
-    'Place the two 1 to 2 m apart; one who stands farther runs in first. A beat a fighter has no time for is refused with the earliest time it can come. One who is knocked_down gets up only for a later beat, which takes 1 s.',
+    `atS is the moment of contact, not the start of the move. outcome is lands unless you say. Without at a move goes to ${USUAL_PLACES}.`,
+    'Any two beats with the same fighter in them: 0.5 s apart is enough, 0.7 s after one of their own high, side, roundhouse or spinning kicks or low_sweep, or after they staggered, ducked or dodged; 2.2 s after they are knocked_down, which they get up from only for a later beat. The first beat: from 0.5 s. Place them 1 to 2 m apart; one who stands farther runs in first. Beats that come too early are refused, each with a time that works.',
+    'It replaces the whole fight of everyone named: to change one beat send them all, as FIGHT in the report lists them, and all of a person\'s beats in one perform_fight.',
   ],
   set_camera: [AIM_NOTE],
   add_camera_mark: [AIM_NOTE],

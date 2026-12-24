@@ -43,7 +43,7 @@ describe('the ready-made fight for two', () => {
     const { hits } = seen;
     expect(hits.length / 8).toBeGreaterThanOrEqual(1.5);
     expect(hits[0]!.t).toBeLessThanOrEqual(0.5);
-    expect(gaps(hits.map((hit) => hit.t))).toBeLessThanOrEqual(0.5);
+    expect(gaps(hits.map((hit) => hit.t))).toBeLessThanOrEqual(0.5 + 1e-9);
     const landed = hits.filter((hit) => LANDED.includes(hit.outcome));
     expect(landed.length).toBeGreaterThanOrEqual(hits.length * 0.4);
     for (const hit of landed) expect(seen.missedBy(hit), `${hit.move} at ${hit.t}`).toBeLessThan(0.03);
@@ -89,8 +89,8 @@ describe('the ready-made fight for two', () => {
 
   it('keeps going for as long a shot as there is, inside the marks a track holds', () => {
     const { hits } = measureFight(staged([lasting(30), routine({ seed: 3 })]));
-    expect(hits.length / 30).toBeGreaterThanOrEqual(1.5);
-    expect(gaps(hits.map((hit) => hit.t))).toBeLessThanOrEqual(0.5);
+    expect(hits.length / 30).toBeGreaterThanOrEqual(1.9);
+    expect(gaps(hits.map((hit) => hit.t))).toBeLessThanOrEqual(0.5 + 1e-9);
     const long = staged([lasting(LAYOUT_LIMITS.shotDurationMaxS), routine({ seed: 3 })]);
     const seen = measureFight(long);
     expect(Math.max(...seen.scene.blocking[0]!.tracks.map((track) => track.marks.length))).toBeLessThanOrEqual(LAYOUT_LIMITS.marksPerTrack);
@@ -120,7 +120,7 @@ describe('the ready-made fight for more', () => {
     const doc = staged([routine({ performers, seed: 2, ending: 'finish' })]);
     const seen = measureFight(doc);
     expect(seen.hits.length / 8).toBeGreaterThanOrEqual(1.5);
-    expect(gaps(seen.hits.map((hit) => hit.t))).toBeLessThanOrEqual(0.5);
+    expect(gaps(seen.hits.map((hit) => hit.t))).toBeLessThanOrEqual(0.5 + 1e-9);
     for (const hit of seen.hits) {
       expect([hit.by, hit.on]).toContain('f-1');
       if (LANDED.includes(hit.outcome)) expect(seen.missedBy(hit)).toBeLessThan(0.03);
@@ -132,9 +132,33 @@ describe('the ready-made fight for more', () => {
     expect(buildLayoutShotReport(doc, 'sh1').problems).toEqual([]);
   });
 
-  it.each([['martial-arts', 3, 4, 1], ['brawl', 8, 15, 3], ['sparring', 6, 15, 3]] as const)('%s, %i people, %i s, seed %i: those waiting for a turn keep out of the way', (style, performers, durationS, seed) => {
-    const doc = staged([lasting(durationS), routine({ style, performers, seed, ending: 'finish' })]);
-    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'overlap')).toEqual([]);
+  // One in eighteen of these for three had somebody standing in somebody, over the same seeds.
+  it.each([
+    ['martial-arts', 'finish', 3, 15],
+    ['martial-arts', 'sparring', 3, 15],
+    ['martial-arts', 'sparring', 3, 4],
+    ['brawl', 'finish', 8, 15],
+    ['sparring', 'sparring', 6, 8],
+    ['martial-arts', 'finish', 8, 60],
+  ] as const)('%s, %s, %i people, %i s: those waiting for a turn keep out of the way, whatever the seed', (style, ending, performers, durationS) => {
+    const met: string[] = [];
+    for (let seed = 1; seed <= (durationS > 30 ? 8 : 40); seed++) {
+      const { problems } = buildLayoutShotReport(staged([lasting(durationS), routine({ style, performers, seed, ending })]), 'sh1');
+      met.push(...problems.map((problem) => `seed ${seed}: ${problem.message}`));
+    }
+    expect(met).toEqual([]);
+  });
+
+  it('is as quick as a fight of two for as long as the usual pace holds', () => {
+    for (const performers of [2, 3, 5, 8]) {
+      for (const durationS of [15, 30]) {
+        for (const [seed, ending] of [[1, 'finish'], [2, 'sparring'], [3, 'finish']] as const) {
+          const { hits } = measureFight(staged([lasting(durationS), routine({ performers, seed, ending })]));
+          expect(gaps(hits.map((hit) => hit.t)), `${performers} people, ${durationS} s, seed ${seed}`).toBeLessThanOrEqual(0.5 + 1e-9);
+          expect(hits.length / durationS).toBeGreaterThanOrEqual(1.9);
+        }
+      }
+    }
   });
 });
 
@@ -157,6 +181,34 @@ describe('the ready-made fight for people of the scene', () => {
     expect(seen.hits.length / (8 - seen.hits[0]!.t)).toBeGreaterThanOrEqual(1.5);
     for (const hit of seen.hits) if (LANDED.includes(hit.outcome)) expect(seen.missedBy(hit)).toBeLessThan(0.03);
     expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind !== 'never_in_frame')).toEqual([]);
+  });
+
+  it('asks nobody for a pace they do not have, or a place they would stand in each other, at any size', () => {
+    const told: string[] = [];
+    for (const who of ['man', 'child', 'elderly']) {
+      for (const other of ['man', 'elderly', 'child']) {
+        for (const scale of [0.5, 1, 1.5]) {
+          for (const seed of [1, 2, 3]) {
+            const doc = staged([person('a', 0, 0, { assetId: `person.${who}` }), person('b', 1.2, 0, { assetId: `person.${other}`, scale }), choreograph(['a', 'b'], { hitsPerSecond: 2.5, seed })]);
+            const { problems } = buildLayoutShotReport(doc, 'sh1');
+            told.push(...problems.filter((problem) => problem.kind !== 'never_in_frame').map((problem) => `${who}, ${other} x${scale}, seed ${seed}: ${problem.message}`));
+          }
+        }
+      }
+    }
+    expect(told).toEqual([]);
+  });
+
+  it('says when it is slower than it was asked to be, and why', () => {
+    const told = (scale: number, hitsPerSecond: number) => {
+      const result = applyLayoutOps(createLayoutDoc(), [person('a', 0), person('b', 1.2, 0, { assetId: 'person.child', scale }), choreograph(['a', 'b'], { hitsPerSecond })]);
+      if (!result.ok) throw new Error(JSON.stringify(result.errors));
+      return { line: result.progress.at(-1), pace: buildLayoutShotReport(result.doc, 'sh1').hitsPerSecond };
+    };
+    const slow = told(0.5, 2.5);
+    expect(slow.pace).toBeLessThan(2.1);
+    expect(slow.line).toBe(`Choreographed a fight for a, b: ${slow.pace} moves a second, since moves that did not fit or could not reach were left out`);
+    expect(told(1, 1.5).line).toBe('Choreographed a fight for a, b');
   });
 });
 
@@ -198,8 +250,21 @@ describe('a fight in the shot report', () => {
   it('tells a long fight by its first moves, says how many are left, and has them all in the list', () => {
     const [given] = reportShots(staged([lasting(30), routine({ performers: 4, seed: 1 })]), ['sh1']);
     expect(given!.report.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
-    expect(given!.report).toMatch(/FIGHT 51 moves, 1.7 a second .*; and \d+ more \(in the hits list\)\nPROBLEMS: /u);
-    expect(given!.hits).toHaveLength(51);
+    expect(given!.report).toMatch(/FIGHT 60 moves, 2 a second .*; and \d+ more \(in the hits list\)\nPROBLEMS: /u);
+    expect(given!.hits).toHaveLength(60);
+  });
+
+  it('says how many the list has, where it does not have them all', () => {
+    const beats = (by: string, on: string) => Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_, index) => ({ atS: Math.round((0.5 + index * 0.98) * 100) / 100, by: index % 2 ? on : by, on: index % 2 ? by : on, move: 'jab' }));
+    const pairs = [['a', 'b'], ['c', 'd'], ['e', 'f']] as const;
+    const doc = staged([
+      lasting(60),
+      ...pairs.flatMap(([one, two], index) => [person(one, 0, index * 4), person(two, 1.2, index * 4)]),
+      ...pairs.map(([one, two]) => ({ op: 'perform_fight', shotId: 'sh1', beats: beats(one, two) })),
+    ]);
+    const [given] = reportShots(doc, ['sh1']);
+    expect(given!.report).toMatch(/FIGHT 180 moves, .*; and \d+ more \(the hits list has the first 120\)\n/u);
+    expect(given!.hits).toHaveLength(120);
   });
 
   it('gives an agent a fight\'s marks by where and when, and nothing it could not send back', () => {
@@ -224,7 +289,7 @@ describe('a fight in the shot report', () => {
         severity: 'error',
         entityIds: ['red', 'blue'],
         t: 0.8,
-        message: expect.stringMatching(/^the jab of red at 0\.8s ends [\d.]+ m from blue, and 2 more of theirs miss: their marks were changed after the fight was set, so set it again$/u),
+        message: expect.stringMatching(/^the jab of red at 0\.8s ends [\d.]+ m from blue, and 2 more of theirs miss: their marks were changed after the fight was set, so set it again, with all of their beats in one perform_fight$/u),
       }),
     ]);
   });

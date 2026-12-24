@@ -9,8 +9,10 @@
 
 import { mulberry32 } from '@/vendor/blockout/engine/random';
 
-import { planFight, type FightBeat, type FightPlan, type FighterInput } from './layout-fight';
-import { FALL_SECONDS, canDuck, fightMove, type FightMoveId, type FightOutcome, type FightRegion } from './layout-fight-moves';
+import { easedProgress } from '@/vendor/blockout/engine/easing';
+
+import { freshClock, planFight, readyAfter, spend, type FightBeat, type FightClock, type FightMark, type FightPlan, type FighterInput } from './layout-fight';
+import { FALL_SECONDS, FIGHT_MOVES, MEETS_S, canDuck, comesOut, fightMove, recovers, takes, type FightMoveId, type FightOutcome, type FightRegion } from './layout-fight-moves';
 
 export const FIGHT_PACE = { least: 0.5, usual: 2, most: 2.5 } as const;
 
@@ -35,8 +37,10 @@ const OPENS_S = 0.4;
 const ENDS_S = 0.4;
 /** Closer blows than this leave no time to wind one up. */
 const CLOSEST_S = 0.33;
-/** A fighter sent reeling needs this long before a move of theirs, or another at them, can follow. */
-const REELS_S = 0.5;
+/** The least a move takes from its start to its blow. */
+const QUICKEST_S = Math.min(...Object.values(FIGHT_MOVES).map(takes));
+/** The longest gap between two blows at the usual pace. */
+const LONGEST_S = 0.5;
 
 export interface FightRoutine {
   /** For two, the ones who fight; for more, the hero first. */
@@ -55,12 +59,29 @@ export interface FightRoutine {
 type Rng = () => number;
 const pick = <T>(rng: Rng, from: readonly T[]): T => from[Math.min(from.length - 1, Math.floor(rng() * from.length))]!;
 
-/** Moments of the blows, evenly but not mechanically: a little longer where the other side takes over and before the last. */
-function momentsOf(count: number, first: number, last: number, weights: readonly number[]): number[] {
-  const total = weights.slice(1, count).reduce((sum, weight) => sum + weight, 0) || 1;
+/** How much longer than the others a gap is: where the other side takes over, which leaves room for a move that takes some coming out of, and before the last. */
+const TURNS_LONGER = 0.12;
+const ENDS_LONGER = 0.18;
+const PLAIN_S = 0.4;
+
+/** Moments of the blows, evenly but not mechanically: `longer` is how much more than an even share the gap before each is given. */
+function momentsOf(first: number, last: number, longer: readonly number[]): number[] {
+  const gaps = Math.max(1, longer.length - 1);
+  const even = (last - first) / gaps;
+  // Where the gaps are half a second to begin with, none is made much longer than that.
+  const most = even > LONGEST_S ? 0.03 : LONGEST_S / even - 1;
+  let more = longer.map((share, index) => (index === 0 ? 0 : Math.min(share, most)));
+  const plain = more.slice(1).filter((share) => share === 0).length;
+  let less = plain > 0 ? more.reduce((sum, share) => sum + share, 0) / plain : 0;
+  // What the others give up for it leaves them time for most moves.
+  const spare = Math.max(0, 1 - PLAIN_S / even);
+  if (less > spare) {
+    more = more.map((share) => (share * spare) / less);
+    less = spare;
+  }
   let t = first;
-  return Array.from({ length: count }, (_, index) => {
-    if (index > 0) t += ((last - first) * weights[index]!) / total;
+  return more.map((share, index) => {
+    if (index > 0) t += even * (plain === 0 ? 1 : share > 0 ? 1 + share : 1 - less);
     return Math.round(t * 100) / 100;
   });
 }
@@ -119,9 +140,11 @@ function slotsOf(rng: Rng, people: number, count: number, finish: boolean): Slot
 
 /** Whether this move reaches between these two at all: a child does not kick a man in the head. */
 function reachOf(fighters: readonly FighterInput[]) {
+  // By what they are, not who: a crowd is mostly the same few bodies.
   const known = new Map<string, boolean>();
+  const bodies = fighters.map((one) => `${one.assetId} ${one.scale} ${one.position.y}`);
   return (by: number, on: number, move: FightMoveId, at: FightRegion): boolean => {
-    const key = `${by} ${on} ${move} ${at}`;
+    const key = `${bodies[by]} ${bodies[on]} ${move} ${at}`;
     let reaches = known.get(key);
     if (reaches === undefined) {
       const near = [by, on].map((who, nth): FighterInput => ({ ...fighters[who]!, id: `${nth}`, position: { x: nth * 1.2, y: fighters[who]!.position.y, z: 0 }, spot: undefined }));
@@ -132,15 +155,16 @@ function reachOf(fighters: readonly FighterInput[]) {
   };
 }
 
-function beatsOf(routine: FightRoutine, count: number, first: number, last: number): FightBeat[] {
+type Reaches = ReturnType<typeof reachOf>;
+
+function beatsOf(routine: FightRoutine, count: number, first: number, last: number, reaches: Reaches): FightBeat[] {
   const { fighters, seed } = routine;
   const rng = mulberry32(seed);
   const style = STYLES[routine.style ?? ''] ?? STYLES[fighters.length > 2 ? 'martial-arts' : 'brawl']!;
   const finish = routine.ending !== 'sparring' && routine.style !== 'sparring' && last + FALL_SECONDS <= routine.durationS;
   const slots = slotsOf(rng, fighters.length, count, finish);
-  const reaches = reachOf(fighters);
-  const weights = slots.map((slot, index) => (slot.finishes || slots[index - 1]?.closes ? 1.03 : 0.98));
-  const moments = momentsOf(slots.length, first, last, weights);
+  const moments = momentsOf(first, last, slots.map((slot, index) => (slot.finishes ? ENDS_LONGER : slots[index - 1]?.closes ? TURNS_LONGER : 0)));
+  const clocks = fighters.map((): FightClock => freshClock());
   const beats: FightBeat[] = [];
   const lately: FightMoveId[] = [];
   let around = 0;
@@ -148,12 +172,13 @@ function beatsOf(routine: FightRoutine, count: number, first: number, last: numb
     const by = fighters[slot.by]!.id;
     const on = fighters[slot.on]!.id;
     const t = moments[index]!;
-    const before = beats.findLast((beat) => beat.by === by || beat.on === by);
-    const since = before ? t - before.atS : t;
-    const inTime = (move: FightMoveId): boolean => {
-      const reeling = before?.on === by && before.outcome === 'staggers' ? 0.2 : 0;
-      return since >= fightMove(move).load + 0.15 + reeling + 1e-6 || (!before && since >= fightMove(move).load + 0.3);
-    };
+    if (t < readyAfter(clocks[slot.on]!, null) - 1e-6) return;
+    const next = slots[index + 1];
+    const gap = index + 1 < moments.length ? moments[index + 1]! - t : Infinity;
+    // Time to come out of this one for what the next asks of the same fighter, a quick move at least.
+    const leaves = (who: number, after: number): boolean =>
+      next === undefined || gap >= after + (next.by === who ? QUICKEST_S : next.on === who ? MEETS_S : -Infinity) - 1e-6;
+    const inTime = (move: FightMoveId): boolean => t >= readyAfter(clocks[slot.by]!, fightMove(move)) - 1e-6 && leaves(slot.by, recovers(fightMove(move)));
     const aims = (move: FightMoveId): FightRegion[] => fightMove(move).at.filter((at) => reaches(slot.by, slot.on, move, at));
     const can = (moves: readonly FightMoveId[]): FightMoveId[] => moves.filter((move) => inTime(move) && aims(move).length > 0);
     const wanted = slot.finishes ? style.last : style.moves.filter((move) => !lately.includes(move));
@@ -165,23 +190,22 @@ function beatsOf(routine: FightRoutine, count: number, first: number, last: numb
     const places = aims(move);
     const at = rng() < 0.65 ? places[0]! : pick(rng, places);
 
-    const next = slots[index + 1];
-    const gap = index + 1 < moments.length ? moments[index + 1]! - t : Infinity;
-    const busyNext = next !== undefined && (next.by === slot.on || next.on === slot.on);
     const chance = rng();
     let outcome: FightOutcome;
     if (slot.finishes) outcome = 'knocks_down';
     // A stand-off ends with both on guard, not with one of them reeling.
     else if (next === undefined) outcome = chance < 0.5 ? 'blocked' : 'lands';
-    else if (slot.closes) outcome = chance < 0.4 && (!busyNext || gap >= REELS_S) ? 'staggers' : 'lands';
+    else if (slot.closes) outcome = chance < 0.4 && leaves(slot.on, comesOut('staggers', at)) ? 'staggers' : 'lands';
     else if (chance < 0.4) outcome = 'lands';
     else if (chance < 0.7) outcome = 'blocked';
     else outcome = canDuck(at) && chance < 0.85 ? 'ducked' : 'dodged';
+    if (!leaves(slot.on, comesOut(outcome, at))) outcome = 'blocked';
 
     // Round each other a little, and never far: a camera was set for where they started.
     const step = Math.max(-0.5, Math.min(0.5, around + (rng() - 0.5) * 0.34)) - around;
     around += step;
     beats.push({ atS: t, by, on, move, at, outcome, circle: fighters.length === 2 ? step : 0 });
+    spend(clocks[slot.by]!, clocks[slot.on]!, fightMove(move), at, outcome, t);
   });
   return beats;
 }
@@ -189,32 +213,83 @@ function beatsOf(routine: FightRoutine, count: number, first: number, last: numb
 /** The most moves a second a fight of this length can be given, for the marks a track holds. */
 const MARKS_A_BLOW = 3.3;
 
-export type RoutinePlan = Extract<FightPlan, { ok: true }> | { ok: false; reason: 'too_far' | 'too_many'; message: string };
+export type RoutinePlan =
+  | (Extract<FightPlan, { ok: true }> & {
+      /** Moves a second, where that is clearly fewer than were asked for: some did not fit, and were left out. */
+      slower?: number;
+    })
+  | { ok: false; reason: 'too_far' | 'too_many'; message: string };
+
+/** Nearer than this two people are in each other, metres; the shot report says so a little sooner than they touch. */
+const APART_M = 0.4;
+const LOOKS_EVERY_S = 0.05;
+
+/** How many moments two of a fight stand in each other. */
+function momentsTooNear(marks: ReadonlyMap<string, readonly FightMark[]>, durationS: number): number {
+  const looks = Math.floor(durationS / LOOKS_EVERY_S);
+  const paths = [...marks.values()].map((track) => {
+    let k = 0;
+    return Array.from({ length: looks + 1 }, (_, look) => {
+      const t = look * LOOKS_EVERY_S;
+      while (k + 1 < track.length && track[k + 1]!.time <= t) k++;
+      const [a, b] = [track[k]!, track[k + 1]];
+      if (!b) return a.position;
+      const u = easedProgress((t - a.time) / (b.time - a.time), a.easeOut, b.easeIn);
+      return { x: a.position.x + (b.position.x - a.position.x) * u, z: a.position.z + (b.position.z - a.position.z) * u };
+    });
+  });
+  let near = 0;
+  for (let a = 0; a < paths.length; a++) {
+    for (let b = a + 1; b < paths.length; b++) {
+      for (let look = 0; look <= looks; look++) {
+        if (Math.hypot(paths[a]![look]!.x - paths[b]![look]!.x, paths[a]![look]!.z - paths[b]![look]!.z) < APART_M) near++;
+      }
+    }
+  }
+  return near;
+}
+
+/** Fights tried for one of more than two, until nobody walks into anybody. */
+const CROWD_TRIES = 6;
 
 export function planFightRoutine(routine: FightRoutine): RoutinePlan {
+  const reaches = reachOf(routine.fighters);
+  if (routine.fighters.length === 2) return planOnce(routine, reaches);
+  let best: { plan: Extract<RoutinePlan, { ok: true }>; near: number } | null = null;
+  for (let nth = 0; nth < CROWD_TRIES; nth++) {
+    const plan = planOnce({ ...routine, seed: routine.seed + nth * 7919 }, reaches);
+    if (!plan.ok) return best?.plan ?? plan;
+    const near = momentsTooNear(plan.marks, routine.durationS);
+    if (!best || near < best.near) best = { plan, near };
+    if (near === 0) break;
+  }
+  return best!.plan;
+}
+
+function planOnce(routine: FightRoutine, reaches: Reaches): RoutinePlan {
   const { durationS, fighters, mostMarks } = routine;
   const start = routine.startS ?? 0;
   const falls = routine.ending !== 'sparring' && routine.style !== 'sparring';
   const first = Math.min(start + OPENS_S, Math.max(0.3, durationS - 0.1));
   const last = Math.max(first, durationS - (falls ? FALL_SECONDS : 0) - ENDS_S);
-  const room = Math.floor((fighters.length > 2 ? 0.85 : 1) * (mostMarks / MARKS_A_BLOW));
+  const room = Math.floor(mostMarks / MARKS_A_BLOW);
   const asked = Math.round((routine.pace ?? FIGHT_PACE.usual) * (durationS - start));
   if (routine.pace !== undefined && asked > room) {
     return { ok: false, reason: 'too_many', message: `a fight of ${durationS} s holds at most ${Math.floor((room / durationS) * 10) / 10} moves a second` };
   }
   const fits = 1 + Math.floor((last - first) / CLOSEST_S + 1e-6);
   let count = Math.max(1, Math.min(asked, fits, room));
-  let beats = beatsOf(routine, count, first, last);
-  // What two people cannot do between them, or in the time they have, is left out: the rest plays.
   for (;;) {
-    const plan = planFight({ fighters, beats, durationS }, mostMarks);
-    if (plan.ok) {
-      if (count <= 1 || Math.max(...[...plan.marks.values()].map((marks) => marks.length)) <= mostMarks) return plan;
-      count = Math.floor(count * 0.9);
-      beats = beatsOf(routine, count, first, last);
+    // What two people cannot do between them, or in the time they have, is left out: the rest plays.
+    const plan = planFight({ fighters, beats: beatsOf(routine, count, first, last, reaches), durationS, lenient: true }, mostMarks);
+    if (!plan.ok) return { ok: false, reason: 'too_far', message: plan.message };
+    if (plan.played === 0) return { ok: false, reason: 'too_far', message: 'none of their moves reaches or fits' };
+    const fullest = Math.max(...[...plan.marks.values()].map((marks) => marks.length));
+    if (count > 1 && fullest > mostMarks) {
+      count = Math.max(1, Math.min(count - 1, Math.floor((count * mostMarks) / fullest)));
       continue;
     }
-    if (beats.length <= 1) return { ok: false, reason: 'too_far', message: plan.message };
-    beats = beats.filter((_, index) => index !== plan.beat);
+    const slow = plan.played / (durationS - start) < (routine.pace ?? FIGHT_PACE.usual) * 0.85;
+    return slow ? { ...plan, slower: Math.round((plan.played / durationS) * 10) / 10 } : plan;
   }
 }

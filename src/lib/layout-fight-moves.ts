@@ -63,6 +63,10 @@ export interface FightMove {
   at: readonly FightRegion[];
   /** Seconds from the wind-up to the blow. */
   load: number;
+  /** Seconds after its blow before whoever threw it can do anything else, where it is more than RECOVERS_S. */
+  recovers?: number;
+  /** Seconds more than its wind-up it needs after anything else, to get down to it or up into it. */
+  gathers?: number;
   /** The wind-up, in order; the last is `load` before the blow and the others lead up to it. */
   coil: readonly FightShape[];
   hit: FightShape;
@@ -195,6 +199,7 @@ export const FIGHT_MOVES = {
     side: 'R',
     at: ['head'],
     load: 0.24,
+    recovers: 0.2,
     coil: [{ ...chambered, feet: { R: [0.1, 0.78, -0.2] } }],
     hit: { drop: -0.05, lean: -0.5, twist: 0.15, standOn: 'L' },
     reach: 0.99,
@@ -208,6 +213,7 @@ export const FIGHT_MOVES = {
     side: 'R',
     at: ['body', 'head'],
     load: 0.24,
+    recovers: 0.25,
     coil: [{ turn: 0.95, drop: 0.02, side: -0.15, feet: { R: [0.2, 0.7, -0.12] }, standOn: 'L' }],
     hit: { turn: 1.15, drop: -0.03, side: -0.5, lean: 0.05, standOn: 'L' },
     reach: 0.98,
@@ -221,6 +227,7 @@ export const FIGHT_MOVES = {
     side: 'R',
     at: ['head', 'body', 'legs'],
     load: 0.25,
+    recovers: 0.25,
     coil: [{ turn: 0.35, drop: 0.03, lean: -0.05, side: -0.2, twist: -0.3, feet: { R: [0.5, 0.62, 0.22] }, standOn: 'L' }],
     hit: { turn: 0.95, drop: -0.04, lean: -0.2, side: -0.42, twist: 0.3, standOn: 'L' },
     reach: 0.98,
@@ -234,6 +241,7 @@ export const FIGHT_MOVES = {
     side: 'R',
     at: ['body', 'head'],
     load: 0.32,
+    recovers: 0.36,
     coil: [
       { turn: -1.5, drop: 0.1, lean: 0.15, twist: -0.4, look: -1.1 },
       { turn: -2.7, drop: 0.04, lean: 0.3, twist: -0.3, look: -1.3, feet: { R: [0.1, 0.62, -0.14] }, standOn: 'L' },
@@ -250,8 +258,10 @@ export const FIGHT_MOVES = {
     side: 'R',
     at: ['legs'],
     load: 0.24,
-    coil: [{ turn: -0.3, drop: 0.36, lean: 0.35, twist: -0.5, hands: { L: [-0.2, 1.0, -0.42], R: [0.4, 0.95, 0] }, feet: { R: [0.52, 0.04, 0.3] }, standOn: 'L' }],
-    hit: { turn: 0.8, drop: 0.42, lean: 0.3, side: -0.2, twist: 0.3, hands: { L: [-0.45, 0.8, -0.1], R: [0.2, 1.0, -0.35] }, standOn: 'L' },
+    gathers: 0.06,
+    recovers: 0.3,
+    coil: [{ turn: -0.3, drop: 0.3, lean: 0.35, twist: -0.5, hands: { L: [-0.2, 1.0, -0.42], R: [0.4, 0.95, 0] }, feet: { R: [0.52, 0.04, 0.3] }, standOn: 'L' }],
+    hit: { turn: 0.8, drop: 0.36, lean: 0.3, side: -0.2, twist: 0.3, hands: { L: [-0.45, 0.8, -0.1], R: [0.2, 1.0, -0.35] }, standOn: 'L' },
     reach: 0.97,
     from: 'side',
     drive: 0.05,
@@ -261,6 +271,21 @@ export const FIGHT_MOVES = {
 export type FightMoveId = keyof typeof FIGHT_MOVES;
 export const FIGHT_MOVE_IDS = Object.keys(FIGHT_MOVES) as FightMoveId[];
 export const fightMove = (id: FightMoveId): FightMove => FIGHT_MOVES[id];
+
+/* ------------------------------------------- the timing ------------------------------------------- */
+
+/** Seconds after a beat before a fighter's next move can wind up. */
+export const RECOVERS_S = 0.15;
+/** Seconds on top of that before a fighter can meet another blow. */
+export const MEETS_S = 0.1;
+/** The same after a beat that was done to them, by how they came out of it. */
+const COMES_OUT_S: Record<FightOutcome, number> = { lands: 0.15, staggers: 0.35, knocks_down: 0, blocked: 0.15, dodged: 0.15, ducked: 0.3 };
+const HOPS_S = 0.3;
+
+/** Seconds from the start of a move to its blow, coming from anything else. */
+export const takes = (move: FightMove): number => move.load + (move.gathers ?? 0);
+export const recovers = (move: FightMove): number => move.recovers ?? RECOVERS_S;
+export const comesOut = (outcome: FightOutcome, at: FightRegion): number => (outcome === 'dodged' && at === 'legs' ? HOPS_S : COMES_OUT_S[outcome]);
 
 /** What an outcome can be asked of. A low blow is hopped over, never ducked. */
 export const canDuck = (at: FightRegion): boolean => at === 'head';
@@ -307,7 +332,7 @@ export const DODGE: Record<'slip' | 'sway' | 'hollow' | 'hop' | 'duck', FightSha
   hollow: { drop: 0.12, lean: 0.42, twist: -0.1, nod: -0.1, hands: { L: [-0.16, 1.1, -0.56], R: [0.18, 1.08, -0.5] }, back: 0.44, aside: 0 },
   hop: { drop: -0.22, lean: 0.24, twist: -0.1, hands: { L: [-0.34, 1.62, -0.34], R: [0.36, 1.58, -0.26] }, feet: { L: [-0.13, 0.36, 0.04], R: [0.14, 0.4, 0.14] }, back: 0.05, aside: 0 },
   // Down and back: the fist comes home over where the head was.
-  duck: { drop: 0.46, lean: 0.42, twist: -0.2, nod: -0.25, hands: { L: [-0.1, 0.98, -0.52], R: [0.12, 0.94, -0.4] }, back: 0.3, aside: 0 },
+  duck: { drop: 0.36, lean: 0.62, twist: -0.2, nod: -0.25, hands: { L: [-0.1, 0.98, -0.52], R: [0.12, 0.94, -0.4] }, back: 0.3, aside: 0 },
 };
 
 /** The moment after a blow lands, by where and from which side. Written for a blow to its left side. */

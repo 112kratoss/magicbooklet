@@ -13,6 +13,8 @@
  * point. Marks are poses at moments, and the engine blends between them.
  */
 
+import { assetSpec } from '@/vendor/blockout/engine/assets';
+import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { ActorMark, V3 } from '@/vendor/blockout/engine/types';
 
 import {
@@ -22,6 +24,7 @@ import {
   FALL,
   FALL_SECONDS,
   GUARD,
+  MEETS_S,
   OPEN,
   REELING,
   RISE,
@@ -30,8 +33,11 @@ import {
   STANDING_FOOT,
   STRUCK,
   canDuck,
+  comesOut,
   fightMove,
   mirrorShape,
+  recovers,
+  takes,
   type FightMove,
   type FightMoveId,
   type FightOutcome,
@@ -93,15 +99,21 @@ export interface FighterInput {
 }
 
 export type FightPlan =
-  | { ok: true; marks: Map<string, FightMark[]> }
-  | { ok: false; beat: number; field: 'atS' | 'by' | 'on' | 'move' | 'at' | 'outcome'; message: string; tooFar?: boolean };
+  | {
+      ok: true;
+      marks: Map<string, FightMark[]>;
+      /** How many beats were played. */
+      played: number;
+    }
+  | {
+      ok: false;
+      beat: number;
+      field: 'atS' | 'by' | 'on' | 'move' | 'at' | 'outcome';
+      message: string;
+      /** For a beat that comes too early: a time to try, which nothing sooner than can do. */
+      earliest?: number;
+    };
 
-/** Seconds a fighter needs after its last beat before a move of theirs can arrive, on top of the wind-up. */
-const SETTLE_S = 0.15;
-/** Seconds between a fighter's last beat and one that finds it blocking or dodging, or only struck again. */
-const TURN_S = 0.25;
-/** What reeling adds to both. */
-const REEL_S = 0.2;
 /** The nearest two fighters stand, metres at scale 1: closer and their chests meet. */
 const NEAREST_M = 0.52;
 const CLINCH_M = 0.42;
@@ -109,19 +121,30 @@ const FARTHEST_M = 2.6;
 /** How far a fight strays from where it began before its steps lead back, and how long such a step is. */
 const STRAY_M = 0.75;
 const STRAY_STEP_M = 0.16;
+const STRAY_MS = 0.4;
+/** Two on guard come no nearer than this on their way back to it. */
+const APART_M = 1.1;
 /** How far off those wait who are not in it at the moment. */
 const CROWD_M = 1.8;
-/** The pace of a lunge, and of getting to a fight on foot, metres a second. */
+/** And how far from each other. */
+const WAITING_M = 0.9;
+/** For a man, metres a second; for anyone else, times how quick they are (`swiftness`). The most of a lunge, a step in that is not hurried, and getting to a fight on foot. */
 const LUNGE_MS = 4.6;
+const STEP_MS = 2.6;
 const RUN_MS = 6.75;
+const WALK_MS = 1.5;
+const TROT_MS = 2.8;
 /** The quiet between moves that footwork fills. */
 const IDLE_S = 0.42;
 /** How long a fighter takes from its guard into the wind-up of a move. */
 const WIND_UP_S = 0.16;
+/** Two poses nearer than this in time are one too many. */
+const PAUSE_S = 0.12;
 /** How long before a blow the one it is meant for starts to meet it. */
 const REACT_S = 0.17;
-/** Farther than this from where the blow starts, a fighter walks or runs there first. */
+/** Farther than this from where the blow starts, a fighter walks or runs there first, to this far from the other. */
 const STEP_IN_M = 1.5;
+const MEET_M = 1.35;
 
 const round3 = (value: number): number => Math.round(value * 1000) / 1000;
 const seconds = (value: number): string => `${Math.ceil(value * 100 - 1e-6) / 100}`;
@@ -163,12 +186,16 @@ interface Fighter extends FighterInput {
   down: boolean;
   /** When the fall is over, for one who fell. */
   downAt: number;
-  /** When this fighter's last beat was, and whether it left them reeling. */
+  /** When this fighter's last beat was, and how long they take to come out of it. */
   busyAt: number;
-  reeling: boolean;
+  recovers: number;
   idles: number;
   /** More than two are fighting. */
   crowd: boolean;
+  others: Fighter[];
+  /** Where the fight began, and how far from there this one waits at most. */
+  ground: Flat;
+  strays: number;
   /** Seconds between two steps of footwork. */
   idleS: number;
 }
@@ -294,6 +321,25 @@ function idle(fighter: Fighter, t: number, home: Flat): void {
   write(fighter, keyOf(fighter, t, at, toFoe(fighter, at), shape, { easeIn: 0.4, easeOut: 0.4 }));
 }
 
+/** Where to stand next, from `home`: nearer where the fight began for one driven off from it, and out of the others' way for one of a crowd. */
+function waitsAt(fighter: Fighter, home: Flat): Flat {
+  const { foe, crowd } = fighter;
+  let spot = home;
+  // Nobody is driven off for good: a camera was set for where the fight began.
+  const lost = flat(home, fighter.ground) - fighter.strays;
+  if (lost > 0 && fighter.busyAt >= 0 && foe) {
+    const back = along(home, toward(home, fighter.ground), Math.min(lost, crowd ? 2 * STRAY_STEP_M : STRAY_STEP_M));
+    if (flat(back, foe.last.at) > APART_M || flat(back, foe.last.at) > flat(home, foe.last.at)) spot = back;
+  }
+  if (!crowd || foe?.foe === fighter) return spot;
+  // One who is waiting for a turn gives room to whoever they wait for, and to the others who wait.
+  for (const other of fighter.others) {
+    const short = (other === foe || other.foe?.foe === other ? CROWD_M : WAITING_M) * fighter.rig.s - flat(spot, other.last.at);
+    if (short > 0.05) spot = along(spot, toward(other.last.at, spot), Math.min(short, 0.5));
+  }
+  return spot;
+}
+
 /** Play out what follows the last beat, and stay moving, up to the moment the next thing starts. */
 function settle(fighter: Fighter, until: number, room = 0.05, every = fighter.idleS): void {
   while (fighter.tail.length > 0 && fighter.tail[0]!.t <= until - room) write(fighter, fighter.tail.shift()!);
@@ -301,12 +347,7 @@ function settle(fighter: Fighter, until: number, room = 0.05, every = fighter.id
   if (fighter.down) return;
   let home = fighter.last.at;
   while (until - fighter.last.t > every * 1.45) {
-    // In a crowd, one who is waiting for a turn gives the others room.
-    const { foe } = fighter;
-    if (fighter.crowd && foe && foe.foe !== fighter) {
-      const short = CROWD_M * fighter.rig.s - flat(home, foe.last.at);
-      if (short > 0.05) home = along(home, toward(foe.last.at, home), Math.min(short, 0.5));
-    }
+    home = waitsAt(fighter, home);
     idle(fighter, fighter.last.t + every, home);
   }
 }
@@ -414,10 +455,11 @@ function reachFor(attacker: Fighter, move: FightMove, shape: FightShape, other: 
   const { rig, scale } = attacker;
   const joints = pose(rig, shape);
   const length = limbLength(rig, move) * scale;
+  const root = limbRoot(bodyPoints(rig, joints), move);
   const at = (far: number) => {
     const spot = along(other, from, far);
     const stand = standOf(attacker, spot, facing(spot, other) + (shape.turn ?? 0));
-    return { spot, stand, gap: lengthOf(sub(target, toScene(stand, limbRoot(bodyPoints(rig, joints), move)))) };
+    return { spot, stand, gap: lengthOf(sub(target, toScene(stand, root))) };
   };
   const nearest = (move.close ? CLINCH_M : NEAREST_M) * Math.max(0.8, rig.s * scale);
   let near = nearest;
@@ -483,7 +525,7 @@ function aftermath(other: Fighter, t: number, move: FightMove, at: FightRegion, 
   if (outcome === 'dodged' || outcome === 'ducked') {
     // Out of the way until the limb is on its way back.
     const chosen = DODGE[dodgeOf(outcome, move, at)];
-    const stays = keyOf(other, t + 0.1, stood, face, move.side === 'L' ? mirrorShape(chosen) : chosen, SETTLING);
+    const stays = keyOf(other, t + 0.07, stood, face, move.side === 'L' ? mirrorShape(chosen) : chosen, SETTLING);
     return [...(dodgeOf(outcome, move, at) === 'hop' ? [] : [stays]), guard(0.34, 0)];
   }
 
@@ -528,21 +570,33 @@ function pastTheFallen(fallen: readonly Fighter[], stood: Flat, from: Flat): Fla
   return [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2].map((angle) => turned(from, angle)).find(clear) ?? from;
 }
 
-const needs = (move: FightMove): number => move.load + SETTLE_S;
+/** What of a fighter says when their next beat can be. */
+export type FightClock = Pick<Fighter, 'busyAt' | 'recovers' | 'down' | 'downAt'>;
+export const freshClock = (): FightClock => ({ busyAt: -1, recovers: 0, down: false, downAt: 0 });
 
-/** The least time between a fighter's last beat and one of this kind. */
-function readyAfter(fighter: Fighter, move: FightMove | null): number {
-  if (fighter.busyAt < 0) return move ? move.load + 0.1 : 0;
-  if (fighter.down) return fighter.downAt + RISE_SECONDS + (move ? move.load + 0.05 : 0.05);
-  return fighter.busyAt + (move ? needs(move) : TURN_S) + (fighter.reeling ? REEL_S : 0);
+/** The first moment a move of this fighter's can arrive, or with none another's can come at them. */
+export function readyAfter(fighter: FightClock, move: FightMove | null): number {
+  if (fighter.busyAt < 0) return move ? takes(move) + 0.1 : 0;
+  if (fighter.down) return fighter.downAt + RISE_SECONDS + (move ? takes(move) + 0.05 : 0.05);
+  return fighter.busyAt + fighter.recovers + (move ? takes(move) : MEETS_S);
 }
 
-/** Get to a place on foot, there by `by`: null where there is no time to. */
-function travel(fighter: Fighter, to: Flat, by: number): string | null {
+/** Marks a beat on the clocks of the two it is between. */
+export function spend(by: FightClock, on: FightClock, move: FightMove, at: FightRegion, outcome: FightOutcome, t: number): void {
+  Object.assign(by, { busyAt: t, recovers: recovers(move), down: false });
+  Object.assign(on, { busyAt: t, recovers: comesOut(outcome, at), down: outcome === 'knocks_down', downAt: t + FALL_SECONDS });
+}
+
+/** How quick a person is beside a man: what the shot report judges their pace by. */
+const swiftness = (fighter: Fighter): number => assetSpec(fighter.assetId).speedScale;
+
+/** Get to a place on foot, there by `by`: null, or where there is no time to, how far it is and when they could be there. */
+function travel(fighter: Fighter, to: Flat, by: number): { far: number; soonest: number } | null {
   const far = flat(fighter.last.at, to);
-  const soonest = fighter.last.t + far / RUN_MS;
-  if (soonest > by + 1e-6) return `it is ${far.toFixed(1)} m away and needs until ${seconds(soonest)} s to get there`;
-  const pace = Math.min(RUN_MS, Math.max(1.5, Math.min(2.8, far / Math.max(0.1, by - fighter.last.t - 0.2)), far / (by - fighter.last.t)));
+  const swift = swiftness(fighter);
+  const soonest = fighter.last.t + far / (RUN_MS * swift);
+  if (soonest > by + 1e-6) return { far, soonest };
+  const pace = Math.min(RUN_MS * swift, Math.max(WALK_MS * swift, Math.min(TROT_MS * swift, far / Math.max(0.1, by - fighter.last.t - 0.2)), far / (by - fighter.last.t)));
   const leaves = by - far / pace;
   if (leaves > fighter.last.t + 0.1) settle(fighter, leaves);
   if (leaves > fighter.last.t + 0.1) write(fighter, keyOf(fighter, leaves, fighter.last.at, toFoe(fighter), GUARD, SETTLING));
@@ -553,7 +607,7 @@ function travel(fighter: Fighter, to: Flat, by: number): string | null {
     easeIn: 0.15,
     easeOut: 0.15,
     position: { x: round3(to.x), y: fighter.position.y, z: round3(to.z) },
-    gait: pace <= 2.2 ? 'walk' : pace <= 4 ? 'jog' : 'run',
+    gait: (['walk', 'jog'] as const).find((gait) => pace <= GAITS[gait].maxSpeed * swift) ?? 'run',
     arriveHeading: round3(heading),
   });
   const stand = standOf(fighter, to, heading);
@@ -566,6 +620,10 @@ interface FightInput {
   fighters: readonly FighterInput[];
   beats: readonly FightBeat[];
   durationS: number;
+  /** The length of the shortest shot that films these marks: a fight that is over by then ends its footwork there too. */
+  filmedS?: number;
+  /** Leaves out a beat that cannot be played, in place of refusing the fight: for one nobody wrote by hand. */
+  lenient?: boolean;
 }
 
 /**
@@ -575,18 +633,139 @@ interface FightInput {
  * footwork between its moves, which is what a mark can be spared on: its beats are all kept.
  */
 export function planFight(input: FightInput, mostMarks = Infinity): FightPlan {
-  let plan = planWith(input, IDLE_S, false);
-  for (const [idleS, lean] of [
-    [IDLE_S * 1.6, true],
-    [IDLE_S * 4, true],
+  let plan = planWith(input, IDLE_S, 'full');
+  for (const [idleS, detail] of [
+    [IDLE_S * 1.6, 'lean'],
+    [IDLE_S * 4, 'lean'],
+    BARE,
   ] as const) {
-    if (!plan.ok || Math.max(...[...plan.marks.values()].map((marks) => marks.length)) <= mostMarks) break;
-    plan = planWith(input, idleS, lean);
+    if (!plan.ok || most(plan.marks) <= mostMarks) break;
+    plan = planWith(input, idleS, detail);
   }
   return plan;
 }
 
-function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
+/** How much of what goes on between the blows is written: `bare` keeps the moves themselves and each return to the guard. */
+type Detail = 'full' | 'lean' | 'bare';
+const BARE = [Infinity, 'bare'] as const;
+const most = (marks: ReadonlyMap<string, readonly FightMark[]>): number => Math.max(...[...marks.values()].map((track) => track.length));
+
+export type DirectedFight = { ok: true; marks: Map<string, FightMark[]> } | { ok: false; faults: { path: string; message: string }[] };
+
+/** Times tried for beats that come too early, before the rest is left for another answer. */
+const MOST_TRIES = 60;
+const upToHundredth = (value: number): number => Math.ceil(value * 100 - 1e-6) / 100;
+
+/**
+ * A fight somebody else wrote: its marks, or everything that keeps it from being played. Of beats
+ * that come too early each one is told, with a time; sent again with all of those times, the
+ * fight plays, because that is what was tried here.
+ */
+export function directFight(input: FightInput, mostMarks: number): DirectedFight {
+  const { beats, durationS } = input;
+  const order = beats.map((beat, index) => ({ beat, index })).sort((a, b) => a.beat.atS - b.beat.atS || a.index - b.index);
+  const wrong = order.flatMap(({ beat, index }) => {
+    const fault = faultOf(beat);
+    return fault ? [{ path: `beats.${index}.${fault.field}`, message: fault.message }] : [];
+  });
+  if (wrong.length > 0) return { ok: false, faults: wrong };
+
+  const times = beats.map((beat) => beat.atS);
+  const why = new Map<number, string>();
+  const out = new Set<number>();
+  let last: { path: string; message: string } | null = null;
+  let tried = true;
+  for (let tries = 0; ; tries++) {
+    // The clocks alone say most of it: each fighter's time to come out of one beat and into the next.
+    const clocks = new Map(input.fighters.map((one) => [one.id, freshClock()]));
+    for (const { beat, index } of order) {
+      if (out.has(index)) continue;
+      const [by, on, move] = [clocks.get(beat.by)!, clocks.get(beat.on)!, fightMove(beat.move)];
+      const late = tooSoon(beat, by, on, times[index]!);
+      if (late) {
+        times[index] = upToHundredth(late.earliest);
+        why.set(index, late.message);
+      }
+      if (times[index]! > lastMoment(beat, durationS) + 1e-9) {
+        out.add(index);
+        continue;
+      }
+      spend(by, on, move, beat.at ?? move.at[0]!, beat.outcome ?? 'lands', times[index]!);
+    }
+    const kept = beats.flatMap((beat, index) => (out.has(index) ? [] : [{ index, beat: { ...beat, atS: times[index]! } }]));
+    const plan = planFight({ ...input, beats: kept.map(({ beat }) => beat) }, mostMarks);
+    if (plan.ok) {
+      if (why.size > 0 || out.size > 0) break;
+      return most(plan.marks) <= mostMarks ? plan : { ok: false, faults: [tooLong(input, plan.marks, mostMarks)] };
+    }
+    const { index } = kept[plan.beat]!;
+    if (tries >= MOST_TRIES) {
+      tried = false;
+      break;
+    }
+    if (plan.earliest === undefined) {
+      last = { path: `beats.${index}.${plan.field}`, message: plan.message };
+      break;
+    }
+    // How far they have to come says the rest.
+    times[index] = Math.max(times[index]! + 0.01, upToHundredth(plan.earliest));
+    why.set(index, plan.message);
+  }
+  const faults = order.flatMap(({ beat, index }) => {
+    const early = why.get(index);
+    if (!early && !out.has(index)) return [];
+    const ends = endsAt(beat, durationS);
+    if (!early) return [{ path: `beats.${index}.atS`, message: ends }];
+    return [{ path: `beats.${index}.atS`, message: `${early}: it can arrive at ${times[index]!} s at the earliest${out.has(index) ? `, and ${ends}; leave it out or lengthen the shot` : ''}` }];
+  });
+  if (faults.length > 1 && tried && !last) faults[0]!.message += ` (${faults.length} beats to change: the times given go together)`;
+  return { ok: false, faults: last ? [...faults, last] : faults };
+}
+
+/** A fight with more in it than its tracks hold, and how much of it they do hold. */
+function tooLong(input: FightInput, marks: ReadonlyMap<string, readonly FightMark[]>, mostMarks: number): { path: string; message: string } {
+  const beats = [...input.beats].sort((a, b) => a.atS - b.atS);
+  let [fits, over] = [1, beats.length];
+  while (over - fits > 1) {
+    const middle = Math.floor((fits + over) / 2);
+    const plan = planWith({ ...input, beats: beats.slice(0, middle) }, ...BARE);
+    if (plan.ok && most(plan.marks) <= mostMarks) fits = middle;
+    else over = middle;
+  }
+  const [busiest] = [...marks].sort((a, b) => b[1].length - a[1].length)[0]!;
+  return { path: 'beats', message: `too many moves for "${busiest}": the first ${fits} of these ${beats.length} beats fit in one shot; send at most ${fits}, or split the fight over two scenes` };
+}
+
+/** What is wrong with a beat whatever comes before it. */
+function faultOf(beat: FightBeat): { field: 'at' | 'outcome'; message: string } | null {
+  const move = fightMove(beat.move);
+  const at = beat.at ?? move.at[0]!;
+  if (!move.at.includes(at)) return { field: 'at', message: `a ${move.name} is aimed at the ${move.at.join(' or the ')}` };
+  if (beat.outcome === 'ducked' && !canDuck(at)) return { field: 'outcome', message: `only a blow to the head is ducked; say "dodged" for one to the ${at}` };
+  return null;
+}
+
+/** A beat before its fighters are ready for it: who is not, and when both are. */
+function tooSoon(beat: FightBeat, by: FightClock, on: FightClock, t: number): { message: string; earliest: number } | null {
+  const move = fightMove(beat.move);
+  const readies = [readyAfter(by, move), readyAfter(on, null)] as const;
+  const earliest = Math.max(...readies);
+  if (t >= earliest - 1e-6) return null;
+  const [who, id] = readies[0] >= readies[1] ? [by, beat.by] : [on, beat.on];
+  const message = who.down
+    ? `"${id}" is on the ground from ${seconds(who.downAt)} s and takes ${RISE_SECONDS} s to get up`
+    : who.busyAt < 0
+      ? `"${id}" needs time to wind up a ${move.name}`
+      : `"${id}" is still busy with the beat at ${who.busyAt} s`;
+  return { message, earliest };
+}
+
+const lastMoment = (beat: FightBeat, durationS: number): number => durationS - (beat.outcome === 'knocks_down' ? FALL_SECONDS : 0);
+const endsAt = (beat: FightBeat, durationS: number): string =>
+  beat.outcome === 'knocks_down' ? `a fall takes ${FALL_SECONDS} s and the shot ends at ${durationS} s` : `the shot ends at ${durationS} s`;
+
+function planWith(input: FightInput, idleS: number, detail: Detail): FightPlan {
+  const lean = detail !== 'full';
   const { durationS } = input;
   const fighters = new Map<string, Fighter>();
   for (const one of input.fighters) {
@@ -599,12 +778,12 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
       last: { t: 0, at, heading: one.heading, feet: { L: v3(0, 99, 0), R: v3(0, 99, 0) } },
       tail: [],
       foe: null,
-      down: false,
-      downAt: 0,
-      busyAt: -1,
-      reeling: false,
+      ...freshClock(),
       idles: 0,
       crowd: input.fighters.length > 2,
+      others: [],
+      ground: at,
+      strays: input.fighters.length > 2 ? 1.2 * rig.s : STRAY_M,
       idleS,
     });
   }
@@ -616,13 +795,17 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
     x: starts.reduce((sum, p) => sum + p.x, 0) / Math.max(1, starts.length),
     z: starts.reduce((sum, p) => sum + p.z, 0) / Math.max(1, starts.length),
   };
+  for (const fighter of first) {
+    fighter.ground = ground;
+    fighter.others = first.filter((one) => one !== fighter);
+  }
   const beats = input.beats.map((beat, index) => ({ beat, index })).sort((a, b) => a.beat.atS - b.beat.atS || a.index - b.index);
-  const refuse = (beat: number, field: Extract<FightPlan, { ok: false }>['field'], message: string, tooFar = false): FightPlan => ({
+  const refuse = (beat: number, field: Extract<FightPlan, { ok: false }>['field'], message: string, earliest?: number): FightPlan => ({
     ok: false,
     beat,
     field,
     message,
-    ...(tooFar ? { tooFar } : {}),
+    ...(earliest === undefined ? {} : { earliest }),
   });
 
   // Whom each fighter meets first: who they face from the start.
@@ -650,36 +833,24 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
     if (!fighter.spot || flat(fighter.spot, fighter.last.at) <= STEP_IN_M) continue;
     const first = beats.find(({ beat }) => beat.by === fighter.id || beat.on === fighter.id);
     if (!first) continue;
-    const by = first.beat.atS - (first.beat.by === fighter.id ? fightMove(first.beat.move).load : 0) - 0.12;
-    const late = travel(fighter, fighter.spot, by);
-    if (late) return refuse(first.index, 'atS', `"${fighter.id}" cannot be at the fight by then: ${late}`, true);
+    const spare = (first.beat.by === fighter.id ? takes(fightMove(first.beat.move)) : 0) + 0.12;
+    const late = travel(fighter, fighter.spot, first.beat.atS - spare);
+    if (late) return refuse(first.index, 'atS', `"${fighter.id}" is ${late.far.toFixed(1)} m from the fight`, late.soonest + spare);
   }
 
-  for (const { beat, index } of beats) {
+  /** Writes one beat, or says why it cannot be. */
+  const play = ({ beat, index }: (typeof beats)[number]): FightPlan | null => {
     const attacker = fighters.get(beat.by)!;
     const other = fighters.get(beat.on)!;
     const move = fightMove(beat.move);
     const at = beat.at ?? move.at[0]!;
     const outcome = beat.outcome ?? 'lands';
     const t = beat.atS;
-    if (!move.at.includes(at)) return refuse(index, 'at', `a ${move.name} is aimed at the ${move.at.join(' or the ')}`);
-    if (outcome === 'ducked' && !canDuck(at)) return refuse(index, 'outcome', `only a blow to the head is ducked; say "dodged" for one to the ${at}`);
-    if (t > durationS - (outcome === 'knocks_down' ? FALL_SECONDS : 0) + 1e-9) {
-      return refuse(index, 'atS', outcome === 'knocks_down' ? `a fall takes ${FALL_SECONDS} s, and the shot ends at ${durationS} s` : `the shot ends at ${durationS} s`);
-    }
-    for (const [who, field, ready] of [
-      [attacker, 'by', readyAfter(attacker, move)],
-      [other, 'on', readyAfter(other, null)],
-    ] as const) {
-      if (t < ready - 1e-6) {
-        const why = who.down
-          ? `is on the ground from ${seconds(who.downAt)} s and takes ${RISE_SECONDS} s to get up`
-          : who.busyAt < 0
-            ? `needs ${seconds(ready)} s to wind up a ${move.name}`
-            : `is still busy with the beat at ${who.busyAt} s`;
-        return refuse(index, 'atS', `"${who.id}" ${why}: ${field === 'by' ? 'their' : 'the'} ${move.name} ${field === 'by' ? 'can arrive' : 'can come'} at ${seconds(ready)} s at the earliest`);
-      }
-    }
+    const fault = faultOf(beat);
+    if (fault) return refuse(index, fault.field, fault.message);
+    if (t > lastMoment(beat, durationS) + 1e-9) return refuse(index, 'atS', endsAt(beat, durationS));
+    const soon = tooSoon(beat, attacker, other, t);
+    if (soon) return refuse(index, 'atS', soon.message, soon.earliest);
     attacker.foe = other;
     other.foe = attacker;
 
@@ -687,34 +858,45 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
     for (const one of fighters.values()) {
       if (!one.crowd || one === attacker || one === other || (one.tail.at(-1)?.t ?? 0) > t - 0.35) continue;
       settle(one, t - 0.3);
+      // Between two steps of footwork too, where those are far apart and somebody has come near.
+      const spot = waitsAt(one, one.last.at);
+      if (!one.down && t - 0.3 > one.last.t + 0.3 && flat(spot, one.last.at) > 0.3) idle(one, t - 0.3, spot);
     }
 
     // Both on their feet and near enough for a step to close the rest.
     if (other.down) rise(other, t - 0.05);
-    if (attacker.down) rise(attacker, t - move.load - 0.05);
     const winds = t - move.load;
-    const away = flat(attacker.last.at, other.last.at);
-    if (away > STEP_IN_M + 1) {
+    // The other fighter first: where they are at the moment the blow arrives.
+    settle(other, t - REACT_S, 0);
+    const away = flat(attacker.tail.at(-1)?.at ?? attacker.last.at, other.last.at);
+    const goes = away > STEP_IN_M + 1;
+    if (attacker.down) {
+      // Up in time to get there, where the other is out of reach: as late as that allows.
+      const walks = goes ? 0.3 + takes(move) + (away - MEET_M) / (TROT_MS * swiftness(attacker)) : (away - NEAREST_M) / (STEP_MS * swiftness(attacker));
+      rise(attacker, Math.max(attacker.downAt + RISE_SECONDS, t - 0.05 - Math.max(takes(move), walks)));
+    }
+    const fallen = [...fighters.values()].filter((one) => one.down && one !== other && one !== attacker);
+    if (goes) {
       settle(attacker, attacker.last.t);
-      const meet = along(other.last.at, toward(other.last.at, attacker.last.at), 1.35);
-      const late = travel(attacker, meet, winds - 0.06);
-      if (late) return refuse(index, 'atS', `"${attacker.id}" cannot reach "${other.id}" by then: ${late}, before a ${move.name}`, true);
+      const meet = along(other.last.at, pastTheFallen(fallen, other.last.at, toward(other.last.at, attacker.last.at)), MEET_M);
+      // There in time for the last step in, too, which takes some people longer than the move.
+      const spare = Math.max(move.load + 0.06, (MEET_M - NEAREST_M) / (LUNGE_MS * swiftness(attacker) * 0.9));
+      const late = travel(attacker, meet, t - spare);
+      if (late) return refuse(index, 'atS', `"${attacker.id}" is ${away.toFixed(1)} m from "${other.id}"`, late.soonest + spare);
     }
 
-    // The other fighter first: where they are, and how, at the moment the blow arrives. On guard
-    // until the blow is on its way: a dodge that starts before the punch gives it away.
+    // On guard until the blow is on its way: a dodge that starts before the punch gives it away.
     const evades = outcome === 'dodged' || outcome === 'ducked';
-    settle(other, t - REACT_S, 0);
-    if (!lean && t - REACT_S > other.last.t + 0.12) {
+    if (!lean && t - REACT_S > other.last.t + PAUSE_S && t - REACT_S >= other.busyAt + other.recovers) {
       write(other, keyOf(other, t - REACT_S, other.last.at, toFoe(other), GUARD, SETTLING));
     }
     let from = toward(other.last.at, attacker.last.at);
     if (beat.circle) from = turned(from, beat.circle);
     // Drawn back to where the fight began, a step at a time: a camera was set for there.
     const lost = flat(other.last.at, ground);
-    const homes = lost > STRAY_M && t - other.last.t > 0.12 ? Math.min(STRAY_STEP_M, lost - STRAY_M) : 0;
+    const homes = lost > STRAY_M && t - other.last.t > 0.12 ? Math.min(Math.max(STRAY_STEP_M, (t - other.last.t) * STRAY_MS), lost - STRAY_M) : 0;
     let stood = homes > 0 ? along(other.last.at, toward(other.last.at, ground), homes) : other.last.at;
-    from = pastTheFallen([...fighters.values()].filter((one) => one.down && one !== other && one !== attacker), stood, from);
+    from = pastTheFallen(fallen, stood, from);
     const { rig, scale } = other;
     const openStand = (spot: Flat): Stand => standOf(other, spot, facing(spot, along(spot, from, 1)));
     const met: FightShape = outcome === 'blocked' ? (move.side === 'L' && at !== 'legs' ? mirrorShape(BLOCK[at]) : BLOCK[at]) : OPEN[at];
@@ -737,32 +919,41 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
     const shapeAtBlow = metIn(fit);
     let reach = reachFrom(stood, fit);
     if (!reach) return refuse(index, 'at', `"${attacker.id}" cannot reach the ${at} of "${other.id}" with a ${move.name}${at === 'head' ? ': aim it at the body, or use another move' : ''}`);
-    // Too close for the blow: both give ground, the one being hit most of it.
+    // Too close for the blow: both give ground, the one being hit most of it, as far as they are quick enough to.
     const now = flat(attacker.last.at, stood);
     const want = flat(reach.spot, stood);
     if (want > now + 0.05) {
-      stood = along(stood, from, -(want - now) * 0.6);
+      stood = along(stood, from, -Math.min((want - now) * 0.6, STEP_MS * swiftness(other) * (t - other.last.t)));
       reach = reachFrom(stood, fit) ?? reach;
     }
-    const step = flat(attacker.last.at, reach.spot);
-    const time = t - attacker.last.t;
-    if (step > LUNGE_MS * time) {
-      return refuse(index, 'atS', `"${attacker.id}" is ${step.toFixed(1)} m from where a ${move.name} at "${other.id}" starts: it can arrive at ${seconds(attacker.last.t + step / LUNGE_MS)} s at the earliest`, true);
-    }
-
     // The wind-up, on the way in.
     const coils = move.coil.map((shape) => shapeFor(move, shape));
     const lead = coils.length > 1 ? 0.15 : 0;
-    // On guard until just before it: a wind-up that starts seconds early is a slow one.
-    settle(attacker, winds - WIND_UP_S, 0);
-    if (!lean && winds - WIND_UP_S > attacker.last.t + 0.12) {
-      write(attacker, keyOf(attacker, winds - WIND_UP_S, attacker.last.at, toFoe(attacker), GUARD, SETTLING));
+    // On guard until just before it: a wind-up that starts seconds early is a slow one. A step in
+    // that is longer than the wind-up starts sooner, on guard.
+    const guards = winds - WIND_UP_S;
+    const standsAt = (when: number): Flat => attacker.tail.findLast((key) => key.t <= when)?.at ?? attacker.last.at;
+    let leaves = guards;
+    for (let look = 0; look < 4; look++) leaves = Math.min(leaves, t - flat(standsAt(leaves), reach.spot) / (STEP_MS * swiftness(attacker)));
+    settle(attacker, leaves, 0);
+    // Straight from what they were last at into the wind-up, unless they are out of that by then.
+    const guarded = (when: number): boolean => when > attacker.last.t + PAUSE_S && when >= attacker.busyAt + attacker.recovers;
+    if (!lean && guarded(leaves)) {
+      write(attacker, keyOf(attacker, leaves, attacker.last.at, toFoe(attacker), GUARD, SETTLING));
     }
-    const begun = attacker.last.at;
+    const begun = { t: attacker.last.t, at: attacker.last.at };
+    const step = flat(begun.at, reach.spot);
+    if (step > LUNGE_MS * swiftness(attacker) * (t - begun.t)) {
+      return refuse(index, 'atS', `"${attacker.id}" is ${step.toFixed(1)} m from where a ${move.name} at "${other.id}" starts`, begun.t + step / (LUNGE_MS * swiftness(attacker)));
+    }
+    const onTheWay = (when: number): Flat => {
+      const share = (when - begun.t) / (t - begun.t);
+      return { x: begun.at.x + (reach!.spot.x - begun.at.x) * share, z: begun.at.z + (reach!.spot.z - begun.at.z) * share };
+    };
+    if (!lean && guarded(guards)) write(attacker, keyOf(attacker, guards, onTheWay(guards), facing(onTheWay(guards), stood), GUARD, SETTLING));
     coils.forEach((shape, nth) => {
-      const share = (nth + 1) / (coils.length + 1);
-      const spot = { x: begun.x + (reach!.spot.x - begun.x) * share, z: begun.z + (reach!.spot.z - begun.z) * share };
       const when = coils.length > 1 ? winds + nth * lead : winds;
+      const spot = onTheWay(when);
       write(attacker, keyOf(attacker, when, spot, facing(spot, stood), shape, WINDING));
     });
 
@@ -784,35 +975,42 @@ function planWith(input: FightInput, idleS: number, lean: boolean): FightPlan {
       const shape = move.side === 'L' ? mirrorShape(chosen) : chosen;
       const sideways = turned(from, (move.side === 'L' ? -1 : 1) * (Math.PI / 2));
       // A kick comes up through where a head ducks to: farther back from one.
-      const back = chosen.back + (outcome === 'ducked' && move.part === 'foot' ? 0.24 : 0);
-      const spot = along(along(stood, from, -back * rig.s * scale), sideways, -chosen.aside * rig.s * scale);
+      const back = chosen.back + (outcome === 'ducked' && move.part === 'foot' ? 0.4 : 0);
+      const clear = along(along(stood, from, -back * rig.s * scale), sideways, -chosen.aside * rig.s * scale);
+      // As far out of the way as they get in the time.
+      const most = 0.9 * LUNGE_MS * swiftness(other) * (t - other.last.t);
+      const spot = along(other.last.at, toward(other.last.at, clear), Math.min(flat(other.last.at, clear), most));
       write(other, keyOf(other, t, spot, face, shape, { easeIn: 0.4, easeOut: 0.2 }));
       other.tail = aftermath(other, t, move, at, outcome, from, spot);
     } else {
       write(other, keyOf(other, t, stood, face, shapeAtBlow, { easeIn: 0.3, easeOut: 0 }));
       other.tail = aftermath(other, t, move, at, outcome, from, stood);
     }
+    if (detail === 'bare' && outcome !== 'knocks_down') other.tail = other.tail.slice(-1);
 
     // And back: a kick through its wind-up, everything into a guard at a fighting distance.
     const homeward = along(reach.spot, from, Math.max(0, 0.95 * Math.max(0.8, attacker.rig.s * attacker.scale) - flat(reach.spot, stood)));
-    const back = move.after ? [keyOf(attacker, t + 0.15, reach.spot, facing(reach.spot, stood), shapeFor(move, move.after), { easeIn: 0.3, easeOut: 0.1 })] : [];
+    const back = move.after && detail !== 'bare' ? [keyOf(attacker, t + 0.15, reach.spot, facing(reach.spot, stood), shapeFor(move, move.after), { easeIn: 0.3, easeOut: 0.1 })] : [];
     attacker.tail = [...back, keyOf(attacker, t + (move.after ? 0.36 : 0.24), homeward, facing(reach.spot, stood), GUARD, SETTLING)];
 
-    attacker.busyAt = t;
-    attacker.reeling = false;
-    other.busyAt = t;
-    other.reeling = outcome === 'staggers';
-    if (outcome === 'knocks_down') {
-      other.down = true;
-      other.downAt = t + FALL_SECONDS;
-    }
+    spend(attacker, other, move, at, outcome, t);
+    return null;
+  };
+  let played = 0;
+  for (const one of beats) {
+    const refused = play(one);
+    if (!refused) played++;
+    else if (!input.lenient) return refused;
   }
 
   // To the end of the shot.
+  const { filmedS } = input;
+  const over = Math.max(0, ...beats.map(({ beat }) => beat.atS + (beat.outcome === 'knocks_down' ? FALL_SECONDS : 0)));
+  const endS = filmedS !== undefined && over <= filmedS ? filmedS : durationS;
   const marks = new Map<string, FightMark[]>();
   for (const fighter of fighters.values()) {
-    settle(fighter, durationS + 0.05);
-    marks.set(fighter.id, fighter.marks.filter((mark) => mark.time <= durationS + 1e-6));
+    settle(fighter, endS + 0.05);
+    marks.set(fighter.id, fighter.marks.filter((mark) => mark.time <= endS + 1e-6));
   }
-  return { ok: true, marks };
+  return { ok: true, marks, played };
 }
