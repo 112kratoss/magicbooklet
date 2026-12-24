@@ -1173,18 +1173,20 @@ async function reviewFilm(
   { read, now }: MangaWriterDependencies,
 ): Promise<MangaFilmPlan> {
   let checked = plan;
-  // A second look only at a shot that had more than one thing wrong with it.
+  let left: string[] = [];
+  // A second look only at a shot that had more than one thing wrong with it, or whose repair lost its hits.
   for (let look = 0; look < 2 && answerBy - now() >= MIN_REVIEW_MS; look += 1) {
     try {
-      const { enhancedPrompt } = await read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, mangaReviewRequest(story, film, checked), {
+      const { enhancedPrompt } = await read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, mangaReviewRequest(story, film, checked, left), {
         responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.min(answerBy - now(), MOST_REVIEW_MS),
       });
-      const reviewed = repairMangaPlan(checked, answerWithoutNames(enhancedPrompt, 'review', guard), film);
-      if (reviewed.faults.length === 0) break;
+      const reviewed = repairMangaPlan(checked, answerWithoutNames(enhancedPrompt, 'review', guard), film, { last: look === 1 || answerBy - now() < REVIEW_MS });
+      if (reviewed.faults.length + reviewed.left.length === 0) break;
       logBackendWarning('manga_film_put_right_by_review', { faults: reviewed.faults, left: reviewed.left });
       if (!passesPromptCheck(film, reviewed.plan)) break;
       checked = reviewed.plan;
-      if (reviewed.left.length === 0) break;
+      left = reviewed.left;
+      if (left.length === 0) break;
     } catch (error) {
       logBackendWarning('manga_film_not_reviewed', { error });
       break;

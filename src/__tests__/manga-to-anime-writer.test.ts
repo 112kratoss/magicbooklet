@@ -814,6 +814,16 @@ describe('the direction', () => {
     expect((await directed([hitting(1, 'She vaults the bridge rail.'), hitting(0, 'She walks up the bridge.')]).film()).brief).toContain('She vaults the bridge rail.');
   });
 
+  it('asks the reviewer once more when its repair would lose an exchange, and then puts the story right', async () => {
+    const direction = JSON.parse(DIRECTION);
+    const fight = JSON.stringify({ ...direction, shots: direction.shots.map((shot: object) => ({ ...shot, aHits: ['claw', 'kick', 'slash', 'slam'] })) });
+    const { reviewed, film } = directed([fight], [{ shot: 1, evidence: '', fault: 'the wrong one dives', hits: ['dive'], kind: 'wrong one', repairedAct: 'THE STORM DRAGON dives.' }]);
+    expect((await film()).brief).toContain('THE STORM DRAGON dives.');
+    expect(reviewed).toHaveLength(2);
+    expect(reviewed[0]).not.toContain('Still to put right');
+    expect(reviewed[1]).toMatch(/Still to put right, with every hit of the shot kept:\n- Shot 1: the wrong one dives/);
+  });
+
   it('gives the reviewer as long as a full shot list takes to check, and never longer than the write has', async () => {
     const given: number[] = [];
     const read = async (_model: string, system: string, _user: string, options: { deadlineMs: number }) => {

@@ -257,6 +257,27 @@ describe('the review', () => {
     expect(after.shots[4]).toEqual({ ...before.shots[4], act: 'THE RED HAIRED COOK gapes' });
     expect(after.shots.filter((_, index) => index !== 4)).toEqual(before.shots.filter((_, index) => index !== 4));
   });
+
+  it('takes no blow out of a fight: what the director added is no fault, and a repair with fewer hits is not made', () => {
+    const fight = plan({ shots: SHOTS.map((entry) => ({ ...entry, aHits: ['jab into tray', 'sweep jumped over', 'elbow into guard', 'knee into tray'] })) });
+    const fault = (change: Record<string, unknown>) => ({ evidence: '', fault: 'x', hits: ['a', 'b', 'c', 'd'], kind: 'wrong one', repairedAct: 'THE WAITER trips him.', shot: 1, ...change });
+    const reviewed = (...faults: unknown[]) => repairMangaPlan(fight, { faults }, FILM);
+    // A paid film's reviewer called an exchange of six blows "attacks beyond the story" and left one (2026-12-24).
+    for (const refused of [fault({ kind: 'something added' }), fault({ hits: ['a'] }), fault({ hits: [] })]) {
+      expect(reviewed(refused).plan.shots[0]).toEqual(fight.shots[0]);
+      expect(reviewed(refused).faults).toEqual([]);
+    }
+    expect(reviewed(fault({ hits: ['a', 'b', 'c'] })).plan.shots[0]).toMatchObject({ act: 'THE WAITER trips him.', hits: 3 });
+    expect(reviewed(fault({}), fault({ kind: 'something added', shot: 2 })).faults).toHaveLength(1);
+    // It is asked for again with them, and then the story comes before the pace.
+    expect(reviewed(fault({ hits: ['a'] })).left).toEqual(['Shot 1: x']);
+    expect(repairMangaPlan(fight, { faults: [fault({ hits: ['a'] })] }, FILM, { last: true }).plan.shots[0]).toMatchObject({ act: 'THE WAITER trips him.', hits: 1 });
+    // A shot of three is no exchange to lose.
+    const short = plan({ shots: SHOTS.map((entry) => ({ ...entry, aHits: ['jab', 'sweep', 'elbow'] })) });
+    expect(repairMangaPlan(short, { faults: [fault({ hits: ['a'] })] }, FILM).plan.shots[0].hits).toBe(1);
+    // One refused leaves the shot open to the next that names it.
+    expect(reviewed(fault({ kind: 'something added' }), fault({})).plan.shots[0].act).toBe('THE WAITER trips him.');
+  });
 });
 
 describe('the brief', () => {
@@ -289,6 +310,8 @@ describe('the brief', () => {
       'One continuous take: six blows in 3.3 seconds across the paving. Fist against tray, a sweep jumped over.',
       'Seven hits in 3 seconds: Fist against tray, a sweep jumped over.',
     ]) expect(shown(act).line).toMatch(/seconds: (?:across the paving\. )?Fist against tray, a sweep jumped over\.$/);
+    // More than can be filmed is not promised.
+    expect(composeMangaBrief(FILM, plan({ shots: shots.map((entry, index) => (index === 0 ? { ...entry, aHits: Array.from({ length: 12 }, () => 'jab') } : entry)) }))).toMatch(/One continuous take: THE RED HAIRED COOK hurls/);
     expect(shown('She turns.', { actionFilm: false }).line).not.toMatch(/continuous take/);
     // A short shot is not a take, and says nothing of it.
     expect(composeMangaBrief(FILM, plan({ shots })).match(/continuous take/g)).toHaveLength(1);

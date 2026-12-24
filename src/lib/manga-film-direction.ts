@@ -77,6 +77,10 @@ const LONGEST_SILENT_SHOT = 3.5;
 const SHORTEST_LONG_TAKE = 2.5;
 /** The longest the rest of them run: longer drags, however much is asked for. */
 const LONGEST_FAST_SHOT = 2.2;
+/** From this many hits on, a shot is an exchange. */
+const EXCHANGE_HITS = 4;
+/** More hits a second than this have not been seen filmed: a take that lists more says no number. */
+const MOST_HITS_A_SECOND = 3;
 /** A plan with less than this share of the hits it was asked for goes back: one that is a hit or two short is not worth the time. */
 const ENOUGH_HITS = 0.8;
 /** The longest a shot runs with nothing in it that hits. */
@@ -422,9 +426,26 @@ export function slownessOf(answer: Readonly<Record<string, unknown>>, plan: Mang
 // The review
 // ---------------------------------------------------------------------------------------------
 
-/** What shows a fault sorts before it, and the fault before the act that puts it right. */
+/** What a reviewer may call a blow that the story does not have, which is no fault. */
+const ADDED = 'something added';
+
+/**
+ * What shows a fault sorts before it, and the fault before the act that puts it right. The kinds hold
+ * one for what is no fault: a reviewer with nowhere to put it called an exchange of six blows
+ * "attacks beyond the story" and wrote the shot again without them (2026-12-24).
+ */
 export const MANGA_REVIEW_SCHEMA: Record<string, unknown> = record({
-  faults: { type: 'array', items: record({ evidence: TEXT, fault: TEXT, repairedAct: TEXT, shot: NUMBER }) },
+  faults: {
+    type: 'array',
+    items: record({
+      evidence: TEXT,
+      fault: TEXT,
+      hits: { type: 'array', items: TEXT },
+      kind: { type: 'string', enum: ['wrong one', 'lands or misses wrongly', 'not shown', 'wrong winner', ADDED] },
+      repairedAct: TEXT,
+      shot: NUMBER,
+    }),
+  },
 });
 
 /**
@@ -439,13 +460,16 @@ export const MANGA_REVIEW_PROMPT = [
   '- the wrong one with the upper hand at the end.',
   'Movement that joins two acts, and blows that are blocked, dodged or glance off, are the director\'s to add, however many, and are never a fault. Neither is a camera, a timing, a small detail of a pose, or a matter of taste.',
   'evidence: the words of the story and the words of the shot that contradict each other. fault: what is wrong, in at most fifteen words.',
+  `kind: which of the four it is, in that order: "wrong one", "lands or misses wrongly", "not shown", "wrong winner". "${ADDED}" when the shot only has more in it than the story: that is wanted, and nothing is changed for it.`,
+  'hits: every hit in the act as you write it again, one entry each, in at most five words. Keep all the shot has.',
   'shot: the number of the shot to put right; for an act no shot shows, the shot it belongs in. One entry for each shot: when several things are wrong with it, its one repairedAct puts them all right.',
   'repairedAct: the whole of what happens in that shot, written again with the fault put right and everything else kept, every blow of it too, at most 45 words, in the present tense and at full speed. Characters only by the names in the story, spelled exactly so, with nothing of how they look. No camera, no times, no spoken words, nothing in quotation marks.',
   'An empty list is the usual answer. Answer with JSON in the given schema.',
 ].join('\n');
 
-export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan): string {
-  return `The story:\n${story}\n\nThe shots:\n${shotLines(film, plan).map((line, index) => `Shot ${index + 1}. ${line}`).join('\n')}`;
+export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan, left: readonly string[] = []): string {
+  const still = left.length ? `\n\nStill to put right, with every hit of the shot kept:\n${left.map((fault) => `- ${fault}`).join('\n')}` : '';
+  return `The story:\n${story}\n\nThe shots:\n${shotLines(film, plan).map((line, index) => `Shot ${index + 1}. ${line}`).join('\n')}${still}`;
 }
 
 /** The plan with the acts the reviewer put right, what was wrong with them, and what a second look is `left` for. */
@@ -453,21 +477,31 @@ export function repairMangaPlan(
   plan: MangaFilmPlan,
   answer: Readonly<Record<string, unknown>>,
   film: Pick<DirectedFilm, 'cast' | 'moments'>,
+  { last = false }: Readonly<{ last?: boolean }> = {},
 ): { plan: MangaFilmPlan; faults: string[]; left: string[] } {
   const lines = filmLines(film.moments);
-  const repaired = new Map<number, string>();
+  const repaired = new Map<number, Readonly<{ act: string; hits?: number }>>();
   const left: string[] = [];
   const faults = records(answer.faults).flatMap((entry) => {
     const at = Math.round(Number(entry.shot)) - 1;
     const act = spellScreenNames(textOf(entry.repairedAct), film.cast);
     if (!act || !plan.shots[at]) return [];
     const said = `Shot ${at + 1}: ${textOf(entry.fault)}`;
+    if (entry.kind === ADDED) return [];
+    const hits = Array.isArray(entry.hits) ? entry.hits.filter((hit) => textOf(hit)).length : undefined;
+    // The pace is the hits: putting a story right does not take an exchange out of it. Asked twice, the
+    // story comes first.
+    const had = plan.shots[at].hits ?? 0;
+    if (!last && hits !== undefined && had >= EXCHANGE_HITS && hits < had - 1) {
+      left.push(said);
+      return [];
+    }
     // Two whole acts for one shot cannot both be its act.
     if (repaired.has(at)) {
       left.push(said);
       return [];
     }
-    repaired.set(at, act);
+    repaired.set(at, { act, ...(hits === undefined || plan.shots[at].hits === undefined ? {} : { hits }) });
     return [said];
   });
   return {
@@ -475,7 +509,10 @@ export function repairMangaPlan(
     left,
     plan: {
       ...plan,
-      shots: plan.shots.map((shot, index) => (repaired.has(index) ? { ...shot, ...seenSpeaking(repaired.get(index)!, shot.camera, shot.says.map((at) => lines[at])) } : shot)),
+      shots: plan.shots.map((shot, index) => {
+        const put = repaired.get(index);
+        return put ? { ...shot, ...put, ...seenSpeaking(put.act, shot.camera, shot.says.map((at) => lines[at])) } : shot;
+      }),
     },
   };
 }
@@ -565,8 +602,9 @@ const TAKE_ALREADY_TOLD = new RegExp(`\\b(?:in )?(?:one|a single|a) (?:single |u
 function actOf({ act, hits = 0, seconds, says }: MangaShot, action: boolean): string {
   if (!action) return act;
   const told = act.replace(TAKE_ALREADY_TOLD, '').trim() || act;
-  const isTake = says.length === 0 && hits >= 4 && seconds > LONGEST_FAST_SHOT;
-  return isTake ? `One continuous take, ${hits} hits in ${clock(seconds)} seconds: ${told}` : told;
+  const isTake = says.length === 0 && hits >= EXCHANGE_HITS && seconds > LONGEST_FAST_SHOT;
+  if (!isTake) return told;
+  return `One continuous take${hits <= seconds * MOST_HITS_A_SECOND ? `, ${hits} hits in ${clock(seconds)} seconds` : ''}: ${told}`;
 }
 
 /** The shots as the film model reads them: by the clock, each with its lines word for word. */
