@@ -12,9 +12,22 @@ Moved unchanged from `AGENTS.md` on 2026-10-18 so it loads only where it applies
 A browser-only operator console living in the same Next.js app under the
 `src/app/admin/(console)/` route group; `/admin/login` sits outside the group so
 it renders without the console chrome. Areas: overview (reuses the
-`/api/ops/*` collectors), moderation queue, support, updates and the roadmap, users & credits,
-generations, posts, revenue, payouts, referrals, operator activity, system. (`/admin/content` was
-split into Generations and Posts on 2026-12-25 and redirects to Posts.)
+`/api/ops/*` collectors), insights, moderation queue, support (the contact form's messages too),
+updates and the roadmap, users & credits, generations, posts, revenue, payouts, referrals, operator
+activity, system. (`/admin/content` was split into Generations and Posts on 2026-12-25 and redirects
+to Posts; the contact queue left System for Support the same day, and its old address follows it.)
+
+- **It is read by the owner, not by a developer** (2026-12-25: "find is there anything that we can
+  add to improve our admin panel"). Alerts, jobs and reasons are said in plain words:
+  `admin-alert-words.ts` gives every alert code a title, a next step and whose it is (the owner's, a
+  developer's, nobody's), and `admin-job-words.ts` names the background jobs. A new alert code or
+  job without words fails its test. The alert's own message stays one press away.
+- **Overview leads with "Needs you"**: only what is waiting on the operator, most urgent first, each
+  row a link to where it is dealt with. A new queue that waits for a person gets a row there, and
+  a way to say "looked at, nothing to change": without one its row never goes.
+- **System** lists the runs that did something. What a job skips with when there was nothing to do is
+  `ADMIN_IDLE_SKIP_REASONS` (`admin-job-words.ts`); `runs=all` shows those too, and `runs=failed` the
+  failures alone, whole errors and all, which is where an alert about a job leads.
 
 - **Lists and filters** (owner, 2026-12-25: "including more filters to the
   users, to see generations, posts and so on"): Users, Generations, Posts and
@@ -29,6 +42,20 @@ split into Generations and Posts on 2026-12-25 and redirects to Posts.)
   (`admin-generations-service.ts`, `admin-posts-service.ts`) through
   `runPagedQuery`, whose page past the end lands on the first. Free text goes
   into a PostgREST filter only through `admin-postgrest-text.ts`.
+- **Insights** (`/admin/insights`, `admin-insights-service.ts`) is the last 7, 30 or 90 days against
+  the same stretch before. The counting is SQL (`admin_insights`, `admin_new_account_steps`,
+  `admin_model_usage`, `admin_feature_usage`): over people, never over ids. The period is the filters'
+  own rolling window, so a figure and the list it links to agree; days are India's, so the first and
+  the last are days in part and drawn lighter. "Active" leans on `app_opened`, recorded only since
+  December 2026, so it is compared with an earlier stretch only when that one was recorded whole.
+- **Our own accounts** are the ones an operator marks under Actions on a person's page
+  (`admin_own_accounts`, `POST /api/admin/users/own`) and the official account, which always is.
+  Insights leaves them out unless asked (`ours=1`), Generations, Posts and Revenue can
+  (`whose=others`), and Users lists either side (`state=own`, `state=others`). `admin_list_own_accounts` says who they are;
+  a function that counts joins to it, and `admin_is_own`, a column of `posts` and `generations` to
+  PostgREST, is for a list's filter, since it costs a lookup for each row.
+- **What counts as an order for money** is `admin_money_orders`: Revenue's rules, once, for the
+  functions that need them. A checkout opened and left is `unpaid`, money given back is `returned`.
 - **One person is several ids.** What a guest made keeps the guest's `user_id`
   after it signs in, so a person's page (tabs: Overview, Generations, Posts,
   Credits & purchases, Actions) counts and lists over `memberIds`, never the
@@ -163,7 +190,8 @@ split into Generations and Posts on 2026-12-25 and redirects to Posts.)
   write the append-only `referral_review_events` trail in the same transaction
   (mandatory reason, reviewer from the session). The abuse guard writes its own
   blocks there as `source = 'system'`, and never overwrites an operator's
-  decision. A blocked referral writes no purchase event, so an unblock is paid
+  decision. Keeping the guard's block is a decision too ("Keep blocked": the same
+  block, now the operator's), which takes it off "Needs you". A blocked referral writes no purchase event, so an unblock is paid
   by the hourly reconciliation, not by the console. Taking back credits already
   paid is a credit adjustment. The runbook's "The abuse guard and the
   operator's controls" has the rules.

@@ -357,6 +357,7 @@ const SERVICE_ROUTES = [
   '/api/admin/moderation/subject-reports',
   '/api/admin/users/sanctions',
   '/api/admin/users/referral-partner',
+  '/api/admin/users/own',
   '/api/admin/moderation/generations',
   '/api/admin/contact',
   '/api/admin/support',

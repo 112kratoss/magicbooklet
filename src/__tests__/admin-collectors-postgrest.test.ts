@@ -8,8 +8,11 @@ import { collectAdminOverview } from '@/lib/admin-overview-service';
 import { collectAdminRevenueReport } from '@/lib/admin-revenue-service';
 import { collectAdminSystemSnapshot } from '@/lib/admin-system-service';
 import { collectAdminActivity } from '@/lib/admin-activity-service';
+import { countOpenContactMessages, listAdminContactMessages } from '@/lib/admin-contact-service';
 import { listAdminFailureGroups, listAdminGenerations, listAdminModelCounts } from '@/lib/admin-generations-service';
+import { collectAdminInsights } from '@/lib/admin-insights-service';
 import { openAdminMedia } from '@/lib/admin-media-service';
+import { listAdminOwnAccounts, setAdminOwnAccount } from '@/lib/admin-own-account-service';
 import { listAdminPosts } from '@/lib/admin-posts-service';
 import { searchAdminConsole } from '@/lib/admin-search-service';
 import { getAdminUserDetail, searchAdminUsers } from '@/lib/admin-users-service';
@@ -92,6 +95,7 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
   afterEach(async () => {
     // Its reviewer is kept by the table's own rule, so the rows go before the account does.
     await db.query('delete from public.admin_media_views where reviewer_id=$1', [owner]);
+    await db.query('delete from public.admin_own_accounts where marked_by=$1', [owner]);
     await db.query('delete from public.transactions where id=any($1::uuid[])', [transactionIds]);
     await db.query('delete from public.backend_job_runs where id=any($1::uuid[])', [jobIds]);
     await db.query('delete from public.generation_model_catalog_releases where id=any($1::uuid[])', [catalogIds]);
@@ -205,6 +209,23 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     expect(system.jobSummaries.find(row => row.jobName === name)).toMatchObject({
       runCount24h: 1001, failureCount24h: 1, lastStatus: 'failed',
     });
+  });
+
+  it('leaves the runs with nothing to do out of the recent ones, keeps a skip that gave no reason, and lists failures alone', async () => {
+    const name = 'audit-skips-' + randomUUID();
+    const runs = [
+      ['skipped', null], ['skipped', 'no_due_jobs'], ['skipped', 'already_running'], ['failed', null], ['succeeded', null],
+    ] as const;
+    for (const [index, [status, reason]] of runs.entries()) {
+      const id = randomUUID(); jobIds.push(id);
+      await db.query("insert into public.backend_job_runs(id,job_name,route,request_id,lock_owner,status,skip_reason,started_at) values($1,$2,'/audit/local',$3,$2,$4,$5,$6)", [id, name, id, status, reason, new Date(now.getTime() + index)]);
+    }
+    const listed = async (view?: 'failed' | 'all') => (await collectAdminSystemSnapshot(admin, { now, runs: view })).recentRuns
+      .filter(row => row.jobName === name).map(row => [row.status, row.skipReason]);
+    const latestFirst = [...runs].reverse();
+    expect(await listed()).toEqual(latestFirst.filter(([, reason]) => reason !== 'no_due_jobs'));
+    expect(await listed('all')).toEqual(latestFirst);
+    expect(await listed('failed')).toEqual([['failed', null]]);
   });
 
   it('denies the daily job summary RPC to an anonymous API client', async () => {
@@ -400,6 +421,42 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     expect(counts).toEqual([{ model, total: 13, failed: 12 }, { model: null, total: 1, failed: 1 }]);
   });
 
+  // The mark, the lists' filter and the counts are three readings of one rule.
+  it('leaves out what our own accounts made, in the lists, the counts and Insights alike', async () => {
+    const model = 'audit-own-' + randomUUID();
+    const guest = (await admin.auth.admin.createUser({ email: 'collector-' + randomUUID() + '@audit.invalid', password: randomUUID(), email_confirm: true })).data.user!.id;
+    otherUsers.push(guest);
+    await db.query("update public.profiles set merged_into_user_id=$2, merged_at=now(), identity_state='merged' where id=$1", [guest, owner]);
+    for (const maker of [owner, guest]) {
+      const id = randomUUID();
+      generationIds.push(id);
+      await db.query("insert into public.generations(id,user_id,status,model,cost,category,error_message,created_at) values($1,$2,'failed',$3,5,'image','Refused',$4)", [id, maker, model, new Date(now.getTime() - 60_000)]);
+    }
+    const post = await insertPost({ format: 'text' });
+    const since = new Date(now.getTime() - 3600_000).toISOString();
+    const read = async (withoutOwn: boolean) => ({
+      listed: (await listAdminGenerations(admin, { model, withoutOwn })).total,
+      counted: (await listAdminModelCounts(admin, since, undefined, withoutOwn)).find(row => row.model === model)?.total ?? 0,
+      failed: (await listAdminFailureGroups(admin, { since, limit: 50, withoutOwn })).groups.find(group => group.model === model)?.failed ?? 0,
+      posted: ids((await listAdminPosts(admin, { term: post, withoutOwn })).posts),
+      insights: (await collectAdminInsights(admin, { includeOwn: !withoutOwn })).models.find(row => row.model === model)?.runs ?? 0,
+    });
+    const everyone = { listed: 2, counted: 2, failed: 2, posted: [post], insights: 2 };
+    expect(await read(true)).toEqual(everyone);
+
+    expect(await setAdminOwnAccount(admin, { userId: guest, reviewerId: owner, own: true })).toBe('linked_guest');
+    for (let press = 0; press < 2; press += 1) expect(await setAdminOwnAccount(admin, { userId: owner, reviewerId: owner, own: true })).toBe('saved');
+    expect((await listAdminOwnAccounts(admin)).filter(account => account.userId === owner)).toEqual([{ userId: owner, isOfficial: false }]);
+    expect(await read(true)).toEqual({ listed: 0, counted: 0, failed: 0, posted: [], insights: 0 });
+    expect(await read(false)).toEqual(everyone);
+    expect((await searchAdminUsers(admin, { term: owner, state: 'own' })).total).toBe(1);
+    expect((await searchAdminUsers(admin, { term: guest, state: 'others' })).total).toBe(0);
+
+    expect(await setAdminOwnAccount(admin, { userId: owner, reviewerId: owner, own: false })).toBe('saved');
+    expect(await read(true)).toEqual(everyone);
+    expect(await setAdminOwnAccount(admin, { userId: randomUUID(), reviewerId: owner, own: true })).toBe('not_found');
+  });
+
   it('writes the look at something kept from others before answering with it, and at nothing else', async () => {
     const kept = await insertGeneration({ prompt: 'A fox at night' });
     const shown = await insertGeneration({ prompt: 'A fox in snow' });
@@ -453,11 +510,12 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     contactIds.push(randomUUID(), randomUUID());
     const handledAt = new Date(now.getTime() - 1000);
     await db.query("insert into public.contact_messages(id,name,email,subject,message,handled_at,handled_by,handled_note) values($1,'Local fixture','fixture@audit.invalid','Open fixture','Open body',null,null,null),($2,'Local fixture','fixture@audit.invalid','Handled fixture','Handled body',$3,$4,'Fixture triage')", [contactIds[0], contactIds[1], handledAt, owner]);
-    const open = await collectAdminSystemSnapshot(admin, { now });
-    const handled = await collectAdminSystemSnapshot(admin, { now, contactFilter: 'handled' });
-    expect(open.contactMessages.map(row => row.id)).toEqual([contactIds[0]]);
-    expect(handled.contactMessages.map(row => row.id)).toEqual([contactIds[1]]);
-    expect(handled.contactMessages[0].message).toBe('Handled body');
+    const open = await listAdminContactMessages(admin, { offset: 0, filter: 'open' });
+    const handled = await listAdminContactMessages(admin, { offset: 0, filter: 'handled' });
+    expect(open.messages.map(row => row.id)).toEqual([contactIds[0]]);
+    expect(await countOpenContactMessages(admin)).toBe(1);
+    expect(handled.messages.map(row => row.id)).toEqual([contactIds[1]]);
+    expect(handled.messages[0].message).toBe('Handled body');
     const activity = await collectAdminActivity(admin);
     expect(activity.entries.find(row => row.id === 'contact-' + contactIds[1])).toMatchObject({ reviewerId: owner, rationale: 'Fixture triage' });
     expect(activity.entries.some(row => row.id === 'contact-' + contactIds[0])).toBe(false);
@@ -466,7 +524,7 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
   });
 
   it('does not expose private collector tables to an anonymous API client', async () => {
-    for (const table of ['admin_credit_adjustments', 'admin_media_views', 'admin_sessions', 'backend_job_runs', 'contact_messages']) {
+    for (const table of ['admin_credit_adjustments', 'admin_media_views', 'admin_own_accounts', 'admin_sessions', 'backend_job_runs', 'contact_messages']) {
       const result = await anon.from(table).select('*').limit(1);
       expect(result.error).not.toBeNull();
       expect(result.data ?? []).toEqual([]);
@@ -474,8 +532,11 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
   });
 
   it('denies the console’s lists of people and failures to an anonymous API client', async () => {
-    for (const name of ['admin_list_users', 'admin_generation_model_counts', 'admin_generation_failure_groups']) {
+    for (const name of ['admin_list_users', 'admin_generation_model_counts', 'admin_generation_failure_groups', 'admin_list_own_accounts', 'admin_money_orders', 'admin_app_error_groups']) {
       expect((await anon.rpc(name)).error).not.toBeNull();
+    }
+    for (const name of ['admin_insights', 'admin_new_account_steps', 'admin_model_usage', 'admin_feature_usage']) {
+      expect((await anon.rpc(name, { p_since: now.toISOString() })).error).not.toBeNull();
     }
   });
 

@@ -36,7 +36,7 @@ export function statusTone(status: string): AdminStatusTone {
   if (['warning', 'pending', 'processing', 'created', 'reviewing', 'starting', 'shadow', 'skipped'].includes(normalized)) {
     return 'warning';
   }
-  if (['degraded', 'failed', 'error', 'open', 'cancelled', 'canceled', 'refunded', 'hidden', 'taken_down'].includes(normalized)) {
+  if (['degraded', 'failed', 'error', 'open', 'cancelled', 'canceled', 'refunded', 'revoked', 'hidden', 'taken_down'].includes(normalized)) {
     return 'danger';
   }
   return 'neutral';
@@ -45,10 +45,18 @@ export function statusTone(status: string): AdminStatusTone {
 /**
  * A payment row's status as an operator should read it. A Razorpay order is
  * `created` when checkout opened and stays so when the buyer never paid, so
- * "created" read like a purchase that went through.
+ * "created" read like a purchase that went through. `revoked` is what an app
+ * purchase becomes once its store refunds it.
  */
 export function paymentStatusLabel(status: string): string {
-  return status.toLowerCase() === 'created' ? 'not paid' : status;
+  const labels: Record<string, string> = { created: 'not paid', revoked: 'refunded' };
+  return labels[status.toLowerCase()] ?? status;
+}
+
+/** A new email to someone. An address may hold what a link reads as its own: ?, & or %. */
+export function mailtoHref(address: string, subject?: string): string {
+  const to = encodeURIComponent(address).replace('%40', '@');
+  return `mailto:${to}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
 }
 
 /**
@@ -82,14 +90,16 @@ export function adminPublicPostHref(post: {
 export const NO_PUBLIC_POST_PAGE = 'Not on show: private, link only, hidden by moderation or awaiting review.';
 
 export function StatusBadge({ status, tone }: { status: string; tone?: AdminStatusTone }) {
+  const words = status.replace(/_/g, ' ');
+
   return (
     <span
       className={clsx(
-        'inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold capitalize',
+        'inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold',
         TONE_CLASSES[tone ?? statusTone(status)],
       )}
     >
-      {status.replace(/_/g, ' ') || '—'}
+      {words ? words[0].toUpperCase() + words.slice(1) : '—'}
     </span>
   );
 }
@@ -124,7 +134,7 @@ export function StatCard({
 }: {
   label: string;
   value: string | number;
-  hint?: string;
+  hint?: ReactNode;
   icon?: LucideIcon;
   tone?: AdminStatusTone;
   /** Where the rows behind the figure are listed. */
@@ -146,6 +156,31 @@ export function StatCard({
     </Surface>
   );
   return href ? <Link href={href} className="ui-focus-ring block rounded-2xl">{card}</Link> : card;
+}
+
+/** One view of a page out of a few (a period, a queue), as a row of links. */
+export function ChoiceLinks({
+  label,
+  choices,
+}: {
+  /** What is being chosen, for a screen reader. */
+  label: string;
+  choices: Array<{ href: string; label: string; current: boolean }>;
+}) {
+  return (
+    <nav aria-label={label} className="flex flex-wrap gap-1.5">
+      {choices.map((choice) => (
+        <Link
+          key={choice.href}
+          href={choice.href}
+          aria-current={choice.current ? 'true' : undefined}
+          className={clsx('ui-button ui-focus-ring', choice.current ? 'ui-button-primary' : 'ui-button-secondary')}
+        >
+          {choice.label}
+        </Link>
+      ))}
+    </nav>
+  );
 }
 
 /** A person by name, linking to their page. The name comes from `loadAdminPeople`; without one the id stands in. */
@@ -271,6 +306,7 @@ export function Pagination({
   total,
   offsetParam = 'offset',
   otherParams = {},
+  hash = '',
   noun = 'rows',
 }: {
   basePath: string;
@@ -279,6 +315,8 @@ export function Pagination({
   total: number;
   offsetParam?: string;
   otherParams?: Record<string, string>;
+  /** The part of the page the list is in ("#contact"), or a press lands at the top. */
+  hash?: string;
   /** Plural; a total of exactly one drops its final "s" ("1 user", not "1 users"). */
   noun?: string;
 }) {
@@ -299,7 +337,7 @@ export function Pagination({
       query.delete(offsetParam);
     }
     const queryString = query.toString();
-    return queryString ? `${basePath}?${queryString}` : basePath;
+    return `${basePath}${queryString ? `?${queryString}` : ''}${hash}`;
   }
 
   // A single page needs no controls, but the count still reassures the operator
@@ -388,6 +426,15 @@ export function formatRelative(value: string | null | undefined, now = new Date(
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `${hours}h ago`;
   return `${Math.round(hours / 24)}d ago`;
+}
+
+/** How long something takes or has waited, in its largest useful unit: "45 s", "12 min", "5 h", "7 days". */
+export function formatSpan(seconds: number): string {
+  if (seconds < 90) return `${Math.round(seconds)} s`;
+  const minutes = seconds / 60;
+  if (minutes < 90) return `${Math.round(minutes)} min`;
+  const hours = minutes / 60;
+  return hours < 48 ? `${Math.round(hours)} h` : `${Math.round(hours / 24)} days`;
 }
 
 export function formatSubunits(subunits: number | null | undefined, currency = 'INR'): string {

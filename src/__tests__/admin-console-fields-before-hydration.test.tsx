@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { PostReportActions, SubjectReportActions } from '@/app/admin/(console)/moderation/ModerationActions';
 import { PayoutActions } from '@/app/admin/(console)/payouts/PayoutActions';
 import { ReferralReviewActions } from '@/app/admin/(console)/referrals/ReferralReviewActions';
-import { ContactTriageControls } from '@/app/admin/(console)/system/ContactTriageControls';
+import { ContactTriageControls } from '@/app/admin/(console)/support/ContactTriageControls';
 import { CreditAdjustmentForm } from '@/app/admin/(console)/users/[userId]/CreditAdjustmentForm';
 import { UserSanctionForm } from '@/app/admin/(console)/users/[userId]/UserSanctionForm';
 import { TYPED_BEFORE_HYDRATION_CAPTURE } from '@/lib/typed-before-hydration';
@@ -115,7 +115,7 @@ describe('admin console fields filled in before the page’s script ran', () => 
 
   it('a referral is blocked with the reason filled in early', async () => {
     const container = hydrateAfter(
-      <ReferralReviewActions attributionId="a1" rewardState="eligible" inviterCode={{ id: 'c1', enabled: true }} />,
+      <ReferralReviewActions attributionId="a1" rewardState="eligible" blockedByGuard={false} inviterCode={{ id: 'c1', enabled: true }} />,
       (page) => {
         fillIn(field(page, 'input[aria-label="Decision reason"]'), EARLY);
       },
@@ -131,7 +131,7 @@ describe('admin console fields filled in before the page’s script ran', () => 
 
   it('an invite link is switched off by its own id, with the reason filled in early', async () => {
     hydrateAfter(
-      <ReferralReviewActions attributionId="a1" rewardState="blocked" inviterCode={{ id: 'c1', enabled: true }} />,
+      <ReferralReviewActions attributionId="a1" rewardState="blocked" blockedByGuard={false} inviterCode={{ id: 'c1', enabled: true }} />,
       (page) => {
         fillIn(field(page, 'input[aria-label="Decision reason"]'), EARLY);
       },

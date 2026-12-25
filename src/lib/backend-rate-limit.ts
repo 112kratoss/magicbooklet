@@ -140,6 +140,13 @@ export const ADMIN_USER_SANCTION_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** Marking an account as one of ours: it changes what the console counts and nothing else. */
+export const ADMIN_OWN_ACCOUNT_RATE_LIMIT = {
+  scope: 'admin-own-account',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const ADMIN_REFERRAL_PARTNER_RATE_LIMIT = {
   scope: 'admin-referral-partner',
   limit: 30,
