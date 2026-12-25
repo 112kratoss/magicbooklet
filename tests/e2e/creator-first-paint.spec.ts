@@ -46,7 +46,7 @@ test.describe('scripts off: the server’s HTML', () => {
   test('the motion creator opens on the catalog default', async ({ page }) => {
     await page.goto('/create-motion', COLD_PAGE);
 
-    await expect(modelChip(page)).toHaveText('Kling 2.6Stable');
+    await expect(modelChip(page)).toHaveText('Kling 2.6');
     await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 720P · Add motion');
   });
 
@@ -54,7 +54,7 @@ test.describe('scripts off: the server’s HTML', () => {
     // The /create image starter's link.
     await page.goto('/create-image?model=nano-banana-2&aspectRatio=4:5', COLD_PAGE);
 
-    await expect(modelChip(page)).toHaveText('Nano Banana 2.0Recommended');
+    await expect(modelChip(page)).toHaveText('Nano Banana 2.0');
     await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 1K · 4:5 · JPG');
     await expect(barNote(page)).toHaveText(/^New accounts get 25 free creditsThis run \d+ · leaves \d+$/);
   });
@@ -62,7 +62,7 @@ test.describe('scripts off: the server’s HTML', () => {
   test('the image creator opens on the catalog default, priced', async ({ page }) => {
     await page.goto('/create-image', COLD_PAGE);
 
-    await expect(modelChip(page)).toHaveText('Nano Banana 2.0Recommended');
+    await expect(modelChip(page)).toHaveText('Nano Banana 2.0');
     // The output format is the descriptor's, which the page reads with its catalog: the opening's until then.
     await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: 1K · AUTO · JPG');
     await expect(barNote(page)).toHaveText('New accounts get 25 free creditsThis run 8 · leaves 17');
