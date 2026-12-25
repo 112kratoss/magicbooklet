@@ -1,4 +1,5 @@
 import {
+  IMAGE_MODELS,
   clampVideoDuration,
   type ImageModelId,
   type MotionModelId,
@@ -11,7 +12,6 @@ import {
 import {
   createCanvasEdge,
   createWorkflowNode,
-  isSeedance2VideoModel,
   normalizeNodeData,
   normalizeWorkflowGraph,
   type AudioInputNodeData,
@@ -31,6 +31,7 @@ import {
   type WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
 import { offeredWorkflowModels, readNamedWorkflowModel } from '@/lib/workflow-assistant-models';
+import { assistantVideoInputs } from '@/lib/workflow-assistant-video-inputs';
 import type { WorkflowAspectRatio } from '@/lib/workflow-blueprint';
 import type {
   WorkflowAssistantProposalDiff,
@@ -983,6 +984,11 @@ export function createWorkflowAssistantGraphProposal({
       )
     );
 
+    // Read as the step keeps it: Veo's inputs follow its mode, and "std" is not one of its modes.
+    const videoInputs = assistantVideoInputs(
+      normalizeNodeData('video-generate', { model: blueprint.deliveryPlan.primaryModel, mode: 'std' } as Partial<WorkflowNodeData>) as VideoGenerateNodeData,
+      shot,
+    );
     const videoNode = registerNode(
       createAssistantNode(
         existingRoleMap,
@@ -995,7 +1001,10 @@ export function createWorkflowAssistantGraphProposal({
           subtitle: shot.title,
           model: blueprint.deliveryPlan.primaryModel,
           aspectRatio: blueprint.deliveryPlan.aspectRatio,
-          duration: clampVideoDuration(blueprint.deliveryPlan.primaryModel, shot.duration),
+          duration: clampVideoDuration(
+            blueprint.deliveryPlan.primaryModel,
+            Math.min(shot.duration, videoInputs.mostSeconds ?? shot.duration),
+          ),
           mode: 'std',
           sound: shot.referenceAudioSlotKeys.length === 0,
           resolution: '720p',
@@ -1045,7 +1054,6 @@ export function createWorkflowAssistantGraphProposal({
       createCanvasEdge(motionPromptNode.id, 'text', motionNode.id, 'prompt')
     );
 
-    const videoNeedsReferenceImages = isSeedance2VideoModel(blueprint.deliveryPlan.primaryModel);
     const imageReferenceSlotKeys = [
       ...shot.referenceImageSlotKeys,
       ...[
@@ -1054,56 +1062,20 @@ export function createWorkflowAssistantGraphProposal({
       ].filter((slotKey): slotKey is string => Boolean(slotKey)),
     ];
 
-    imageReferenceSlotKeys.forEach((slotKey) => {
+    // As many as the still's model takes, which can be none (Z-Image).
+    [...new Set(imageReferenceSlotKeys)].slice(0, IMAGE_MODELS[blueprint.deliveryPlan.stillImageModel].maxImages).forEach((slotKey) => {
       const slotNode = slotNodeByKey.get(slotKey);
-      if (!slotNode || slotNode.type !== 'image-input') {
-        return;
-      }
-
-      assistantEdges.push(createCanvasEdge(slotNode.id, 'image', imageNode.id, 'image-reference'));
-
-      if (videoNeedsReferenceImages) {
-        assistantEdges.push(createCanvasEdge(slotNode.id, 'image', videoNode.id, 'reference-image'));
+      if (slotNode?.type === 'image-input') {
+        assistantEdges.push(createCanvasEdge(slotNode.id, 'image', imageNode.id, 'image-reference'));
       }
     });
 
-    if (!videoNeedsReferenceImages) {
-      if (shot.startSlotKey) {
-        const startNode = slotNodeByKey.get(shot.startSlotKey);
-        if (startNode?.type === 'image-input') {
-          assistantEdges.push(createCanvasEdge(startNode.id, 'image', videoNode.id, 'start-frame'));
-        }
+    for (const { slotKey, targetHandle } of videoInputs.inputs) {
+      const source = slotKey === null ? imageNode : slotNodeByKey.get(slotKey);
+      const media = targetHandle === 'reference-video' ? 'video' : targetHandle === 'reference-audio' ? 'audio' : 'image';
+      if (source && (slotKey === null || source.type === `${media}-input`)) {
+        assistantEdges.push(createCanvasEdge(source.id, media, videoNode.id, targetHandle));
       }
-
-      if (shot.endSlotKey) {
-        const endNode = slotNodeByKey.get(shot.endSlotKey);
-        if (endNode?.type === 'image-input') {
-          assistantEdges.push(createCanvasEdge(endNode.id, 'image', videoNode.id, 'end-frame'));
-        }
-      }
-
-      shot.referenceImageSlotKeys.forEach((slotKey) => {
-        const slotNode = slotNodeByKey.get(slotKey);
-        if (slotNode?.type === 'image-input') {
-          assistantEdges.push(createCanvasEdge(slotNode.id, 'image', videoNode.id, 'reference-image'));
-        }
-      });
-    }
-
-    if (videoNeedsReferenceImages) {
-      shot.referenceVideoSlotKeys.forEach((slotKey) => {
-        const slotNode = slotNodeByKey.get(slotKey);
-        if (slotNode?.type === 'video-input') {
-          assistantEdges.push(createCanvasEdge(slotNode.id, 'video', videoNode.id, 'reference-video'));
-        }
-      });
-
-      shot.referenceAudioSlotKeys.forEach((slotKey) => {
-        const slotNode = slotNodeByKey.get(slotKey);
-        if (slotNode?.type === 'audio-input') {
-          assistantEdges.push(createCanvasEdge(slotNode.id, 'audio', videoNode.id, 'reference-audio'));
-        }
-      });
     }
 
     const motionImageSlotKey = shot.startSlotKey || shot.referenceImageSlotKeys[0] || imageReferenceSlotKeys[0] || null;

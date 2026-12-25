@@ -23,12 +23,14 @@ const NICKNAMES: ReadonlyArray<readonly [name: string, kind: GenerationModelKind
   ['kling 3 video', 'video', 'kling-3.0-video'],
   ['grok video', 'video', 'grok-imagine-video'],
   ['xai video', 'video', 'grok-imagine-video'],
-  ['chatgpt image', 'image', 'gpt-image-2'],
-  ['chat gpt image', 'image', 'gpt-image-2'],
+  ['gpt image', 'image', 'gpt-image-2'],
   ['grok', 'image', 'grok-imagine-image'],
   ['grok imagine image', 'image', 'grok-imagine-image'],
   ['xai image', 'image', 'grok-imagine-image'],
-  ['flux 2', 'image', 'flux-2-pro'],
+  // Versions that several models share: the current one, and of two current ones the cheaper.
+  ['gpt image 2.5', 'image', 'gpt-image-2.5-sunburst'],
+  ['seedream 5', 'image', 'seedream-5-pro'],
+  ['ltx 2.5', 'video', 'ltx-2.5-fast'],
 ];
 
 /** Models a workflow can be built on: a retired one is offered nowhere and never read. */
@@ -38,27 +40,43 @@ const OFFERED: readonly NamedModel[] = ([['video', VIDEO_MODELS], ['image', IMAG
   ))
   .filter(({ id }) => !isRetiredGenerationModel(id));
 
-/** Lower case, one space between words, and 2 for 2.0: "Seedance-2.0 Mini" and "seedance 2 mini" are one name. */
+/** Lower case, one space between words, and 2 for 2.0: "Seedance-2.0 (Mini)" and "seedance 2 mini" are one name. */
 function plainWords(value: string): string {
   return value
     .toLowerCase()
+    .replace(/\bchat[\s_-]?gpt\b/g, 'gpt')
     .replace(/\bversion\b/g, ' ')
+    .replace(/\((\w+)\)/g, ' $1 ')
     .replace(/[_/\s-]+/g, ' ')
     .replace(/([a-z])\.(?=\d)/g, '$1 ')
-    .replace(/(\d)\.0(?![\d.])/g, '$1')
+    .replace(/(\d)\.0(?!\d|\.\d)/g, '$1')
     .trim();
 }
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** An id as it is written, dashes and all: "seedance-2-5" is Seedance 2.5, and "Seedance 2 5" is not. The longest first. */
+/** An id as it is written, joined by dashes, dots or underscores: "seedance-2-5" is Seedance 2.5, and "Seedance 2 5" is not. The longest first. */
 const IDS = [...OFFERED]
   .sort((left, right) => right.id.length - left.id.length)
-  .map(({ id, displayName }) => ({ displayName, pattern: new RegExp(`(?<![a-z0-9.-])${literal(id)}(?![a-z0-9-]|\\.\\d)`, 'g') }));
+  .map(({ id, displayName }) => ({
+    displayName,
+    pattern: new RegExp(`(?<![a-z0-9._-])${id.split(/[.-]/).join('[._-]')}(?![a-z0-9_-]|\\.\\d)`, 'g'),
+  }));
+
+/**
+ * A name without its last word, where that leaves a version only this model has: "Kling 4.5" is
+ * Kling 4.5 Preview, and "PixVerse V6" is a model of its own, not PixVerse V6 Max.
+ */
+const SHORT_NAMES = OFFERED.flatMap(({ kind, id, displayName }) => {
+  const short = plainWords(displayName).split(' ').slice(0, -1).join(' ');
+  const shared = OFFERED.some((other) => other.id !== id && `${plainWords(other.displayName)} `.startsWith(`${short} `));
+  return /\d/.test(short) && !shared ? [[short, kind, id] as const] : [];
+});
 
 /** A name with its spaces optional ("nanobanana pro"), and not the start of a longer number ("Seedance 2" in "Seedance 2.5"). */
 const NAMES = [
   ...OFFERED.map(({ kind, id, displayName }) => [plainWords(displayName), kind, id] as const),
+  ...SHORT_NAMES,
   ...NICKNAMES,
 ].map(([name, kind, id]) => ({
   kind,
