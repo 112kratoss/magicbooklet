@@ -77,7 +77,7 @@ type Lens = Pick<CameraState, 'position' | 'pan' | 'tilt' | 'roll' | 'vfov'>;
  * A camera's projection for a frame of the given aspect (width / height), with its axes worked
  * out once: a report projects hundreds of points through each sample's camera.
  */
-function projectorOf(camera: Lens, aspect: number) {
+export function projectorOf(camera: Lens, aspect: number) {
   const basis = cameraBasis(camera.pan, camera.tilt, camera.roll);
   const tanV = Math.tan(camera.vfov / 2);
   const tanH = tanV * aspect;
@@ -98,7 +98,7 @@ function projectorOf(camera: Lens, aspect: number) {
   };
   return { basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
 }
-type Projector = ReturnType<typeof projectorOf>;
+export type Projector = ReturnType<typeof projectorOf>;
 
 /** Project a world point through a camera state for a frame of the given aspect (width / height). */
 export function projectPoint(camera: Lens, aspect: number, p: V3): Projection {
@@ -432,7 +432,7 @@ function uprightView(
  * cut by the near plane and the frame's four sides. Empty when none of it shows. A face larger
  * than the picture, with the picture inside it, comes back as the picture's own four corners.
  */
-function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
+export function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   // Each side of the picture as a test a point passes when it is on the picture's side of it.
   const sides: ((c: V3) => number)[] = [
     (c) => c.z - NEAR,
