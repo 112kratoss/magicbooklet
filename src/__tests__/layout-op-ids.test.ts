@@ -33,6 +33,15 @@ describe('an id nobody has', () => {
     for (const id of ['car', 'kid', 'box', 'street']) for (const [near] of asset(id).matchAll(/"(?:prop|vehicle|person|animal|nature)\.[^"]+"/gu)) expect(near!.replace(/([a-z])([A-Z])/gu, '$1 $2').toLowerCase().split(/[^a-z]+/u), id).toContain(id);
     for (const word of ['shoppingCart', 'kiddiePool', 'tree"']) for (const id of ['car', 'kid', 'street']) expect(asset(id)).not.toContain(word);
     expect(asset('office')).toBe('"office" is not an asset id: "env.office" is a set, which set_environment takes');
+    // The inside of a car is no answer to somebody who wants a car; asked for as a set, it is.
+    expect(asset('car')).not.toContain('env.');
+    expect(asset('interior')).toContain('are sets');
+    expect(set('car')).toContain('env.carInterior');
+    for (const id of ['bus', 'boat', 'plane', 'house']) expect(asset(id), id).not.toMatch(/Interior|Cabin/u);
+    expect(asset('carInterior')).toContain('env.carInterior');
+    // Another word of a set's name asks for the set.
+    expect(asset('city')).toBe('"city" is not an asset id: "env.cityStreet" is a set, which set_environment takes');
+    expect(asset('subway')).toBe('"subway" is not an asset id: "env.subwayPlatform" is a set, which set_environment takes');
     // Whatever is offered can be placed.
     for (const kit of LAYOUT_KIT_IDS) for (const [, id] of asset(kit.split('.').at(-1)!).split('did you mean')[1]?.matchAll(/"([^"]+)"/gu) ?? []) expect(LAYOUT_KIT_IDS.has(id!), kit).toBe(false);
   });

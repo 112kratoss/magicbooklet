@@ -29,6 +29,10 @@ const points = (presetId: string) => applied(presetId).map((pose) => ({ ...pose,
 const lowest = ({ at, y }: ReturnType<typeof points>[number]): number =>
   y + Math.min(...[at.foot, at.knee, at.hand, at.elbow].flatMap((pair) => [pair.L.y, pair.R.y]), at.pelvis.y - 0.1 * rig.s, at.chest.y - 0.1 * rig.s, at.head.y - rig.headR);
 
+/** Written again in layout-motions-own.ts, and held by the body as it is drawn in layout-motions-own.test.ts. */
+const OWN = ['crawl-fast-military', 'slide-under', 'low-sweep'];
+const IDS = MOTION_PRESETS.map((preset) => preset.id);
+
 describe('a motion of the library, put on the timeline', () => {
   it.each(['jab-cross', 'point-ahead', 'clap', 'grapple-shove', 'open-door', 'shoot-squirt-gun', 'applause'])('%s: the hands work in front of the person', (presetId) => {
     const reach = Math.min(...points(presetId).flatMap(({ at }) => [at.hand.L.z - at.chest.z, at.hand.R.z - at.chest.z]));
@@ -64,7 +68,8 @@ describe('a motion of the library, put on the timeline', () => {
   ] as const)('%s: a %s goes out to its own side', (presetId, part, farther) => {
     expect(Math.max(...out(presetId, part, 'L'), ...out(presetId, part, 'R'))).toBeGreaterThan(farther);
   });
-  it.each(MOTION_PRESETS.map((preset) => preset.id))('%s: no foot crosses the body', (presetId) => {
+  // But a sweep, which goes across.
+  it.each(IDS.filter((id) => id !== 'low-sweep'))('%s: no foot crosses the body', (presetId) => {
     expect(Math.min(...out(presetId, 'foot', 'L'), ...out(presetId, 'foot', 'R'))).toBeGreaterThan(-0.05);
   });
 
@@ -83,7 +88,7 @@ describe('a motion of the library, put on the timeline', () => {
     }
   });
 
-  it.each(MOTION_PRESETS.map((preset) => preset.id))('%s: never in the floor, and on it unless the motion leaps', (presetId) => {
+  it.each(IDS.filter((id) => !OWN.includes(id)))('%s: never in the floor, and on it unless the motion leaps', (presetId) => {
     for (const pose of points(presetId)) {
       expect(lowest(pose)).toBeGreaterThan(-0.02);
       if (pose.y < 0.005) expect(lowest(pose)).toBeLessThan(0.02);
@@ -119,8 +124,6 @@ describe('a pose of the library in the drawing code’s signs', () => {
   });
 
   it('writes no -0, which a stored layout would give back as 0', () => {
-    // A crawl draws one knee up at a time, ahead of the hips and not behind them.
-    expect(drawnJoints({ torsoX: 1.3, hipLX: 0.2, hipRX: 0.9, kneeL: 0.3, kneeR: 1.6 }, 'crawl-fast-military')).toMatchObject({ hipLX: 0.2, hipRX: 0.9 });
     expect(Object.is(drawnJoints({ torsoX: 0 }).torsoX, 0)).toBe(true);
   });
 

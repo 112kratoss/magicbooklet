@@ -181,7 +181,7 @@ interface PersonJoints {
   elbowR: THREE.Group
   legLen: number
   scale: number
-  baseLean: number // constant lean (elderly); above 0 is drawn leaning back
+  baseLean: number // constant lean (elderly); below 0 is drawn leaning ahead
   face?: FaceHead // a sculpted head whose face is posed (Magic Booklet)
 }
 
@@ -295,7 +295,7 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
   const legL = mkLeg(-1)
   const legR3 = mkLeg(1)
 
-  const baseLean = assetId === 'person.elderly' ? 0.18 : 0
+  const baseLean = assetId === 'person.elderly' ? -0.18 : 0
 
   const j: PersonJoints = {
     root,
@@ -460,6 +460,9 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.root.rotation.x += ov.bodyPitch ?? 0
     j.root.position.y += ov.bodyLift ?? 0
   }
+  // Magic Booklet: a stoop is of somebody on their feet. Lying down, an older
+  // person is as flat as anyone.
+  j.torso.rotation.x += j.baseLean * (Math.max(0, Math.cos(j.root.rotation.x)) - 1)
   j.face?.setPose(ov, t, input.who)
 }
 
