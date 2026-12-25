@@ -239,6 +239,15 @@ export function isLayoutPlainText(value: unknown, maxLength: number): value is s
   );
 }
 
+/** What some readers of a text take for the end of a line, beside the control characters. */
+const OTHER_LINE_ENDS = /[\u0085\u2028\u2029]/;
+const SOMETHING_TO_READ = /[\p{L}\p{N}\p{P}\p{S}]/u;
+
+/** Plain text that goes into a prompt as one line of it: something to read, and nothing that begins another line. */
+export function isLayoutPromptText(value: unknown, maxLength: number): value is string {
+  return isLayoutPlainText(value, maxLength) && SOMETHING_TO_READ.test(value) && !OTHER_LINE_ENDS.test(value);
+}
+
 export const LAYOUT_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 
 /** Whether a gait means anything for this: people and animals have one, everything else just moves. */

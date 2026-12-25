@@ -268,10 +268,10 @@ export function layoutStudioKeyTargetOf(element: Element | null): LayoutStudioKe
 
 /**
  * Whether the field that has the focus is one the creator may be typing something for the layout
- * into: a text, a number or a search of the studio's. The assistant's box is not one. It is the
- * studio's only text area, and it takes the focus when its panel opens and after every message, so
- * an empty box nobody types in would hold an agent's clip back for as long as the panel is open.
- * What is typed there is kept in any case: the box is read-only while the frames are drawn.
+ * into: a text, a number or a search of the studio's. The assistant's box is not one. It takes the
+ * focus when its panel opens and after every message, so an empty box nobody types in would hold an
+ * agent's clip back for as long as the panel is open. What is typed there is kept in any case: the
+ * box is read-only while the frames are drawn.
  */
 export function layoutFieldTakesTyping(field: Element | null): boolean {
   if (field === null || field.closest('[data-layout-studio-assistant]') !== null) return false;

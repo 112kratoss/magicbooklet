@@ -114,7 +114,7 @@ const CAPTION = 20;
 const PLAN_CUT_M = 2.2;
 
 const whatItIs = (added: string): string =>
-  `Drawn on the server from the studio's own models, in the plain look the exported clip has, with ${added} added. It is not the clip. The set's light and fog show in neither.`;
+  `Drawn on the server from the studio's own models, in the plain look the exported clip has, with ${added} added. It is not the clip. Both are evenly lit: the set's light and fog, its lamps, and a main light that was moved or coloured show in neither.`;
 
 /** As it is told, and as it may be sent back: rounded down, so the end of a shot is never past its end. */
 const seconds = (time: number): number => Math.floor(time * 100 + 1e-6) / 100;

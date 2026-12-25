@@ -303,6 +303,12 @@ Also changed:
   `SCENE_SUN_TARGET_NAME`, `SCENE_AIDS_NAME`), all for
   `src/lib/layout-view-looks.ts`, which draws the clean frame from this scene
   and has to find them.
+- **A scene's own light.** The main light takes `environment.sunColor` where a
+  layout has one, else the preset's as before, and up to four lamps
+  (`environment.lamps`) are drawn by `src/lib/layout-light-view.ts`, which this
+  class calls when the environment changes and as time is applied. With no lamps
+  no light is made. The two fields are declared beside the engine's own in
+  `src/lib/layout-light.ts`, so `engine/types.ts` is as it came.
 
 ## Footwork
 

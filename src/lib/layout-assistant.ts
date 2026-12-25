@@ -66,6 +66,13 @@ export const LAYOUT_ASSISTANT_LIMITS = {
  */
 export const LAYOUT_ASSISTANT_WITHHELD_OPS: readonly string[] = ['create_shot', 'create_scene'];
 /**
+ * Fields of an operation the assistant is not offered and may not send. It is never shown the
+ * creator's pictures, so a picture from it would be a guess: they choose one in the studio, by eye.
+ */
+export const LAYOUT_ASSISTANT_WITHHELD_FIELDS: Readonly<Record<string, { fields: readonly string[]; note: string }>> = {
+  set_look: { fields: ['generationId'], note: 'Here it takes words alone: the creator chooses a picture in the studio, under Looks.' },
+};
+/**
  * What the assistant's model sends to be given the fields of operations its message only names
  * (layout-op-groups.ts): `{"op": "show_operations", "names": ["perform_fight"]}`. Not an operation of
  * a layout: the service answers it once, beside the one correction, and the parser never sees it.
@@ -73,6 +80,17 @@ export const LAYOUT_ASSISTANT_WITHHELD_OPS: readonly string[] = ['create_shot', 
 export const LAYOUT_ASSISTANT_SHOW_OP = 'show_operations';
 export const LAYOUT_ASSISTANT_WITHHELD_WORDS =
   'The studio shows one shot of one scene: making another shot or scene is not available here yet. Send no operations for it, and say so in reply, with what can be done in the open shot instead.';
+
+/** Why an operation of the assistant's is not taken, whatever the parser would say of it, or null where it may go on. */
+export function layoutAssistantWithheldWords(operation: unknown): string | null {
+  if (typeof operation !== 'object' || operation === null) return null;
+  const name = (operation as { op?: unknown }).op;
+  if (typeof name !== 'string') return null;
+  if (LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name)) return LAYOUT_ASSISTANT_WITHHELD_WORDS;
+  const withheld = Object.prototype.hasOwnProperty.call(LAYOUT_ASSISTANT_WITHHELD_FIELDS, name) ? LAYOUT_ASSISTANT_WITHHELD_FIELDS[name]! : null;
+  const sent = withheld?.fields.filter((field) => field in operation) ?? [];
+  return sent.length > 0 ? `leave out ${sent.join(', ')}. ${withheld!.note} Say so in reply.` : null;
+}
 
 export interface LayoutAssistantTurn {
   role: 'user' | 'assistant';
