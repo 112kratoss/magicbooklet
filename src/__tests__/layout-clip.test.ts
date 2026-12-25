@@ -159,6 +159,23 @@ describe('a clip too heavy for this server', () => {
     expect(await estimateLayoutClipMs(doc, 'sh1', 1)).toBeLessThan(Infinity);
   });
 
+  it.each([
+    ['2,000 people of four crowds', Array.from({ length: 4 }, (_, index) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: `mob${index}`, count: 500, x: (index % 2) * 24 - 12, z: -8 - Math.floor(index / 2) * 22, doing: 'cheer' }))],
+    ['forty things of 24 parts each', Array.from({ length: 39 }, (_, index) => ({ op: 'build_object', sceneId: 'sc1', entityId: `tower${index}`, x: (index % 8) * 3 - 10.5, z: -Math.floor(index / 8) * 3 - 2, parts: Array.from({ length: 24 }, (_none, part) => ({ shape: (['cylinder', 'sphere', 'ring', 'cone'] as const)[part % 4], size: { x: 1.6, y: 0.5, z: 1.6 }, y: part * 0.4 })) }))],
+  ] as const)('takes the time of %s to draw them, and is told so', async (_, things) => {
+    // The mean of three goes, since both are timed as they are drawn.
+    const timed = async (doc: LayoutDoc) => [await estimateLayoutClipMs(doc, 'sh1', 3), await estimateLayoutClipMs(doc, 'sh1', 3), await estimateLayoutClipMs(doc, 'sh1', 3)].sort((one, other) => one - other)[1]!;
+    const [bare, full] = [made(1), made(1, [...things])];
+    const { width, height } = scriptOfShot(full, 'sh1').plan;
+    const { work, coarse } = new PictureStage(full.scenes[0]!, full.scenes[0]!.shots[0]!).frameAt(0.5, { width, height, coverage: false });
+    expect(coarse).toBe(false);
+    expect(work).toBeLessThan(LAYOUT_CLIP_FRAME_WORK * 0.6);
+    expect(new LayoutClipPainter(full, { width: 320, height: 180 }).draw({ shotId: 'sh1', time: 0.5 })).not.toEqual(new LayoutClipPainter(bare, { width: 320, height: 180 }).draw({ shotId: 'sh1', time: 0.5 }));
+    const [least, told] = [await timed(bare), await timed(full)];
+    expect(told).toBeGreaterThan(least * 1.3);
+    expect(told).toBeLessThan(Infinity);
+  });
+
   it('is stopped where such a frame comes only in the middle, and nothing of it is kept', async () => {
     const mayGoOn = vi.fn(goOn);
     const stopped = await makeLayoutClip({ doc: clouds(60, 0.5), shotId: 'sh1', mayGoOn }).catch((error: unknown) => error);

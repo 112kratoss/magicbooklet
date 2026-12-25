@@ -89,8 +89,20 @@ export function sizedView(
   return hits === 0 ? null : { screen: { x: x / hits, y: y / hits }, covers: hits / (GRID.across * GRID.down) };
 }
 
-/** Its box on the ground for the overlap check, from its own origin; and whether it is hollow. */
-export const sizedBox = (entity: Entity): LayoutBox => layoutEntityBox(entity);
+/** A person or an animal, one of them. */
+export const isAlive = ({ assetId }: Pick<Entity, 'assetId'>): boolean => ['people', 'animals'].includes(assetSpec(assetId).category);
+
+/** Longer than it is wide: its footprint is half its length, along the way it faces. */
+export function hasLength(assetId: string): boolean {
+  const { motion } = assetSpec(assetId);
+  return motion === 'wheeled' || motion === 'rail' || motion === 'flying' || motion === 'quadruped';
+}
+
+/** Half the room the catalogue has for a stand-in along the ground, metres: all that is known of how wide a person or an animal is. */
+export function roughHalves({ assetId, transform: { scale } }: Pick<Entity, 'assetId' | 'transform'>): { x: number; z: number } {
+  const half = assetSpec(assetId).footprint * scale;
+  return { x: hasLength(assetId) ? Math.max(0.25, half * 0.4) : half, z: half };
+}
 
 /** A box that stands on the ground, turned about the upright: what the overlap check compares. */
 export interface StandingBox {

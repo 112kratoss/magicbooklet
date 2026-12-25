@@ -5,7 +5,7 @@
  * The stand-ins are drawn by the vendored viewport, which loads three.js, so the server cannot ask
  * it. These are its measures written down, and `layout-entity-size.test.ts` builds every one and
  * holds this table to what is drawn. The engine's catalogue has a rough height and radius of its
- * own, which the framing rules and the shot report of an ordinary stand-in go by. Sets are not here
+ * own, which the framing rules of an ordinary stand-in go by, and the shot report but for who is in what. Sets are not here
  * (layout-set-floors.ts).
  */
 export type LayoutAssetExtent = readonly [number, number, number, number, number, number];

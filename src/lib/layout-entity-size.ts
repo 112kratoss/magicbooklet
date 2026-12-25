@@ -91,8 +91,9 @@ export const isOrdinaryScale = (scale: number): boolean => scale >= ORDINARY_SCA
 
 /**
  * Whether this thing has a size of its own making: a size by axis, a list of parts, a scale past the
- * ordinary, or a kind that came with real sizes. The shot report and the view treat only these by
- * their real box, so a layout that holds none reads and draws as it did before there were any.
+ * ordinary, or a kind that came with real sizes. The framing, the view and most of the shot report
+ * treat only these by their real box, so a layout that holds none draws and reads as it did before
+ * there were any. Who is in what is asked of everything as it is drawn (`layout-built-overlap.ts`).
  */
 export function isSizedThing(entity: Sized): boolean {
   const { scale } = entity.transform;

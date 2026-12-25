@@ -1,6 +1,8 @@
 /**
- * Whether something meets a built thing (`build_object`): one of its parts, and not only the room
- * between them, so that a gate can be walked through. What the shot report calls an overlap.
+ * Whether two things of a layout are in each other, by what is drawn of them: a built thing
+ * (`build_object`) by its parts, so that a gate can be walked through, a stand-in that is mostly air
+ * by its own (`layout-asset-solids.ts`), and any other by the box it is drawn in. People and animals
+ * are bodies. What the shot report calls an overlap.
  *
  * What it may cost is counted, never timed (`LAYOUT_OVERLAP_TRIES`), so the same layout is judged the
  * same on a busy server. Two that have not moved against each other are looked at once in a shot,
@@ -9,11 +11,13 @@
  * not hide who walks through a wall in another; then there is no answer, and whoever asks says so.
  */
 
+import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import type { Entity, V3 } from '@/vendor/blockout/engine/types';
 
+import { LAYOUT_ASSET_SOLIDS, LAYOUT_ROUND_ASSETS } from './layout-asset-solids';
 import { crowdOf, crowdPeople, FIGURE_M, isLayoutCrowd } from './layout-crowd';
-import { layoutEntitySolids, solidsBox, turned, type LayoutSolid } from './layout-entity-size';
-import { solidTest, type StandingBox } from './layout-size-report';
+import { isLayoutShape, layoutEntityBox, layoutEntitySolids, partSolid, solidsBox, storedSize, turned, type LayoutSolid } from './layout-entity-size';
+import { isAlive, roughHalves, solidTest, type StandingBox } from './layout-size-report';
 
 /** The most tries of one report, a tenth of a second on the dev Mac. An arena of 24 rings with 37 people walking in it takes 430,000. */
 export const LAYOUT_OVERLAP_TRIES = 1_500_000;
@@ -21,15 +25,19 @@ export const LAYOUT_OVERLAP_TRIES = 1_500_000;
 export const LAYOUT_OVERLAP_OWN_TRIES = 2_000;
 /** What a comparison of two boxes or two solids costs, in tries: a try is about the cheapest look there is. */
 const BOXES_TRIES = 25;
+/** What it costs to have the scene as it stands at one more moment. */
+const MOMENT_TRIES = 1_000;
+/** How many times the time between two looks is halved, to see whether one went through the other in it. */
+const HALVED = 6;
 
 /** How much of a body's box counts as the body. */
 const BODY = 0.85;
-/** A built thing is as large as it was built, but for this much a side: what touches it or leans on it is not in it. */
+/** A thing is as large as it was built or is drawn, but for this much a side: what touches it or leans on it is not in it. */
 const TOUCH_M = 0.05;
 /** How much of half a box counts. */
 type Counts = (half: number) => number;
 const ofBody: Counts = (half) => half * BODY;
-const ofBuilt: Counts = (half) => half - Math.min(TOUCH_M, half * (1 - BODY));
+const ofThing: Counts = (half) => half - Math.min(TOUCH_M, half * (1 - BODY));
 const allOf: Counts = (half) => half;
 /** How wide and deep each of a crowd is, as half of it, metres at its scale 1; and how high the seat is of one who sits. */
 const [PERSON_M, SEAT_M] = [0.2, 0.5];
@@ -41,13 +49,28 @@ const POST_M = 0.6;
 const OFF_THE_ROUND = 1 / 8;
 /** Two that have moved no more than this against each other, metres and radians, stand as they did. */
 const STILL = 1e-3;
+/** Two share at least this much height, metres, or the one stands on the other. */
+const SHARED_M = 0.1;
+/** How deep a tree may stand in what was built for it to be planted in, metres. */
+const ROOTED_M = 0.5;
+/** How high somebody steps, metres for a grown person: a stair, a kerb, the edge of a stage. */
+const STEP_M = 0.32;
+/** How high wheels go over what is in their way, metres. */
+const KERB_M = 0.25;
+/** The steepest a car is driven up, as its rise over its run. */
+const DRIVEN_UP = 0.6;
+/** How far ahead of whoever walks the next steps may already be higher, metres. */
+const AHEAD_M = 0.5;
 
 /**
  * How deep what counts of two boxes is in each other: the share of the smaller one that is in the
  * other, along the way that parts them soonest. Null where they are apart (separating axes).
  */
-function boxesDeep(a: StandingBox, b: StandingBox, ofA: Counts = ofBody, ofB: Counts = ofBody): number | null {
-  if (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) < 0.1) return null;
+function boxesDeep(a: StandingBox, b: StandingBox, ofA: Counts = ofBody, ofB: Counts = ofBody, shared = SHARED_M): number | null {
+  if (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) < shared) return null;
+  // Most are nowhere near each other, which is cheaper seen first.
+  const [dx, dz, near] = [a.cx - b.cx, a.cz - b.cz, a.halfLength + a.halfWidth + b.halfLength + b.halfWidth];
+  if (dx * dx + dz * dz > near * near) return null;
   const share = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1 - b0, b1 - a0) / Math.min(a1 - a0, b1 - b0);
   let deep = Math.min(1, share(a.y0, a.y1, b.y0, b.y1));
   const axes = (box: StandingBox) => {
@@ -118,14 +141,19 @@ function farthest({ kind, centre, axes, half }: Convex, direction: V3): V3 {
 /**
  * Whether two solids are in each other (Gilbert, Johnson and Keerthi): whether the origin is in what
  * is left when every place of the one is taken from every place of the other. `simplex` closes in on it,
- * the newest corner last.
+ * the newest corner last. With `later`, whether the first meets any place between the second and it.
  */
-function convexMeet(a: Convex, b: Convex): boolean {
+function convexMeet(a: Convex, b: Convex, later?: Convex): boolean {
+  const ofB = (way: V3): V3 => {
+    const one = farthest(b, way);
+    const other = later && farthest(later, way);
+    return other && dot(other, way) > dot(one, way) ? other : one;
+  };
   let direction = minus(b.centre, a.centre);
   if (dot(direction, direction) < 1e-12) return true;
   let simplex: V3[] = [];
   for (let round = 0; round < 40; round++) {
-    const corner = minus(farthest(a, direction), farthest(b, minus(ORIGIN, direction)));
+    const corner = minus(farthest(a, direction), ofB(minus(ORIGIN, direction)));
     if (dot(corner, direction) < 0) return false;
     simplex.push(corner);
     const next = towardsOrigin(simplex);
@@ -159,9 +187,17 @@ function towardsOrigin(simplex: readonly V3[]): { simplex: V3[]; direction: V3 }
   return null;
 }
 
-/** A solid of a built thing on the thing's own axes. */
+/** A solid of a thing on the thing's own axes. */
 interface StandingPart {
   box: StandingBox;
+  /** The same as wide and as long as counts, for an upright box. */
+  counted: StandingBox;
+  /** Half its size along its own axes, all of it. */
+  full: V3;
+  /** One of several: it counts however thin it is, and is stepped on where it is low. */
+  fine: boolean;
+  /** How high a step of it is, of the Library's stairs: whoever climbs them steps that high. */
+  rise: number;
   /** Its own axes, and half of what counts of it along each. */
   axes: Axes;
   half: V3;
@@ -191,24 +227,69 @@ function ringPieces({ centre, axes, half }: Convex, band: number): Convex[] {
   });
 }
 
-/** What a built thing is made of: a gate is two posts and what is over them, and a way through. */
-function standingParts(entity: Entity): StandingPart[] {
-  return layoutEntitySolids(entity).map((solid) => {
-    const { shape, centre, size, turn } = solid;
-    const upright = turn.x === 0 && turn.z === 0;
-    const { min, max } = upright ? { min: { x: centre.x - size.x / 2, y: centre.y - size.y / 2, z: centre.z - size.z / 2 }, max: { x: centre.x + size.x / 2, y: centre.y + size.y / 2, z: centre.z + size.z / 2 } } : solidsBox([solid]);
-    const box = { cx: centre.x, cz: centre.z, heading: upright ? turn.y : 0, halfLength: (max.z - min.z) / 2, halfWidth: (max.x - min.x) / 2, y0: min.y, y1: max.y };
-    const rows = turned(turn);
-    const axes = (['x', 'y', 'z'] as const).map((axis): V3 => ({ x: rows[0][axis], y: rows[1][axis], z: rows[2][axis] })) as [V3, V3, V3];
-    const half = { x: ofBuilt(size.x / 2), y: ofBuilt(size.y / 2), z: ofBuilt(size.z / 2) };
-    const whole: Convex = { kind: shape === 'ring' ? 'box' : KINDS[shape], centre, axes, half, reach: shape === 'sphere' ? Math.max(half.x, half.y, half.z) : Math.hypot(half.x, half.y, half.z) };
-    const band = Math.min(half.z * 2, (half.x * 2) / 3, (half.y * 2) / 3);
-    let pieces: readonly Convex[] | undefined;
-    const part = { box, axes, half, whole, pieces: () => (pieces ??= shape === 'ring' ? ringPieces(whole, band) : [whole]) };
-    const isPole = (shape === 'cylinder' || shape === 'capsule') && Math.max(size.x, size.z) <= POST_M;
-    if (upright && (shape === 'box' || isPole)) return { ...part, half: { ...half, y: Infinity } };
-    return { ...part, solid: { holds: solidTest(solid), ...(shape === 'ring' ? { hole: { x: half.x - band, y: half.y - band } } : {}) } };
-  });
+/** One solid as it is looked at. */
+function standingPart(solid: LayoutSolid, fine: boolean, rise: number): StandingPart {
+  const { shape, centre, size, turn } = solid;
+  const upright = turn.x === 0 && turn.z === 0;
+  const { min, max } = upright ? { min: { x: centre.x - size.x / 2, y: centre.y - size.y / 2, z: centre.z - size.z / 2 }, max: { x: centre.x + size.x / 2, y: centre.y + size.y / 2, z: centre.z + size.z / 2 } } : solidsBox([solid]);
+  const box = { cx: centre.x, cz: centre.z, heading: upright ? turn.y : 0, halfLength: (max.z - min.z) / 2, halfWidth: (max.x - min.x) / 2, y0: min.y, y1: max.y };
+  const rows = turned(turn);
+  const axes = (['x', 'y', 'z'] as const).map((axis): V3 => ({ x: rows[0][axis], y: rows[1][axis], z: rows[2][axis] })) as [V3, V3, V3];
+  const full = { x: size.x / 2, y: size.y / 2, z: size.z / 2 };
+  const half = { x: ofThing(full.x), y: ofThing(full.y), z: ofThing(full.z) };
+  const whole: Convex = { kind: shape === 'ring' ? 'box' : KINDS[shape], centre, axes, half, reach: shape === 'sphere' ? Math.max(half.x, half.y, half.z) : Math.hypot(half.x, half.y, half.z) };
+  const band = Math.min(half.z * 2, (half.x * 2) / 3, (half.y * 2) / 3);
+  let pieces: readonly Convex[] | undefined;
+  const part = { box, counted: box, full, fine, rise, axes, half, whole, pieces: () => (pieces ??= shape === 'ring' ? ringPieces(whole, band) : [whole]) };
+  const isPole = (shape === 'cylinder' || shape === 'capsule') && Math.max(size.x, size.z) <= POST_M;
+  if (upright && (shape === 'box' || isPole)) return { ...part, counted: { ...box, halfWidth: half.x, halfLength: half.z }, half: { ...half, y: Infinity } };
+  return { ...part, solid: { holds: solidTest(solid), ...(shape === 'ring' ? { hole: { x: half.x - band, y: half.y - band } } : {}) } };
+}
+
+/** What a thing is made of: a gate is two posts and what is over them, and a way through. */
+interface Made {
+  parts: readonly StandingPart[];
+  /** More than one solid, each looked at for itself. */
+  several: boolean;
+  /** Its thinnest solid, metres: nothing goes through it between two looks without going farther than that. */
+  thin: number;
+}
+
+function madeOf(entity: Entity): Made {
+  const { assetId, transform, params } = entity;
+  const airy = entity.parts || storedSize(params) ? undefined : LAYOUT_ASSET_SOLIDS[assetId];
+  const solids = airy ? airy.map((part) => partSolid(part, transform.scale)) : layoutEntitySolids(entity);
+  const several = entity.parts !== undefined || airy !== undefined;
+  if (!several && !isLayoutShape(assetId)) {
+    // What stands on it was put at the height the catalogue has for it, which may be under what is drawn.
+    const [{ centre, size }] = solids as [LayoutSolid];
+    const [foot, top] = [centre.y - size.y / 2, Math.min(centre.y + size.y / 2, entityHeight(assetId, transform.scale, params))];
+    if (top > foot) solids[0] = { ...solids[0]!, shape: LAYOUT_ROUND_ASSETS.has(assetId) ? 'cylinder' : 'box', centre: { ...centre, y: (foot + top) / 2 }, size: { ...size, y: top - foot } };
+  }
+  const rise = airy && assetId === 'prim.stairs' ? solids[0]!.size.y : 0;
+  const parts = solids.map((solid) => standingPart(solid, several, rise));
+  return { parts, several, thin: Math.min(...parts.map(({ whole: { half } }) => 2 * Math.min(half.x, half.y, half.z))) };
+}
+
+/** How steep a part is that can be driven up, as its rise over its run; 0 for a level one, and for one that cannot. */
+function rampOf({ whole: { kind }, axes, full }: StandingPart): number {
+  const level = axes[1].y;
+  const steep = kind === 'wedge' && level > 0.999 ? full.y / full.z : kind === 'box' && level > 0.8 ? Math.sqrt(Math.max(0, 1 - level * level)) / level : 0;
+  return steep <= DRIVEN_UP ? steep : 0;
+}
+
+/** The top of a part where it is nearest to a place: how high that is, and how far off along the ground. */
+function nearestTop({ box, whole: { kind, centre }, axes, full }: StandingPart, { x, z }: V3): { y: number; far: number } {
+  if ((kind === 'box' || kind === 'wedge') && axes[1].y > 0.8) {
+    const lift = kind === 'box' ? full.y : 0;
+    const [dx, dz] = [x - centre.x - axes[1].x * lift, z - centre.z - axes[1].z * lift];
+    const off = (axis: V3, most: number) => Math.max(-most, Math.min(most, (dx * axis.x + dz * axis.z) / (axis.x * axis.x + axis.z * axis.z)));
+    const [across, length] = [off(axes[0], full.x), off(axes[2], full.z)];
+    const top = along(centre, axes, { x: across, y: kind === 'box' ? full.y : (-full.y * length) / full.z, z: length });
+    return { y: top.y, far: Math.hypot(top.x - x, top.z - z) };
+  }
+  const [sin, cos, dx, dz] = [Math.sin(box.heading), Math.cos(box.heading), x - box.cx, z - box.cz];
+  return { y: box.y1, far: Math.hypot(Math.max(0, Math.abs(dx * cos - dz * sin) - box.halfWidth), Math.max(0, Math.abs(dx * sin + dz * cos) - box.halfLength)) };
 }
 
 interface Place {
@@ -252,7 +333,29 @@ function boxesApart(a: Convex, b: Convex): boolean {
   return false;
 }
 
-/** What is held against a built thing, on the thing's own axes: a box, or round and upright. */
+/** What a body gets over: how high, and how much more of what is a little ahead of it. */
+interface Steps {
+  up: number;
+  /** How much higher for each metre ahead, and for how many of them. How steep wheels go is the ramp's to say. */
+  slope: number;
+  ahead: number;
+  wheels?: true;
+}
+
+/** What a person or an animal steps on, and wheels go over. */
+function stepsOf(entity: Entity): Steps | undefined {
+  const { assetId, transform: { scale }, params } = entity;
+  const { category, motion } = assetSpec(assetId);
+  if (isLayoutCrowd(entity) || category === 'people') return { up: STEP_M * scale, slope: 1, ahead: AHEAD_M * scale };
+  if (category === 'animals') {
+    // As high as its own legs allow, which are about half of one on four of them.
+    const up = Math.max(0.2 * scale, entityHeight(assetId, scale, params) * (motion === 'biped' ? STEP_M / FIGURE_M : 0.3));
+    return { up, slope: 1, ahead: Math.min(AHEAD_M, up) };
+  }
+  return motion === 'wheeled' || motion === 'rail' ? { up: KERB_M * scale, slope: 0, ahead: Infinity, wheels: true } : undefined;
+}
+
+/** What is held against the parts of a thing, on the thing's own axes: a box, or round and upright. */
 interface Body {
   box: StandingBox;
   counts: Counts;
@@ -261,21 +364,22 @@ interface Body {
   /** The middle of what of it is looked at, and half of that each way. */
   middle: V3;
   half: V3;
-  /** Somebody is round: beside a wall and turned to it by half a quarter they do not have a corner in it. So is a ball or a tree. */
+  /** Somebody is round: beside a wall and turned to it by half a quarter they do not have a corner in it. So is a ball or a barrel. */
   round: boolean;
   whole: Convex;
+  steps?: Steps;
 }
 
-const ROUND: ReadonlySet<string> = new Set(['prim.sphere', 'prim.cylinder', 'prim.cone', 'prim.capsule', 'prop.tree']);
-const isRound = ({ assetId }: Entity): boolean => assetId.startsWith('person.') || ROUND.has(assetId);
+const ROUND: ReadonlySet<string> = new Set(['prim.sphere', 'prim.cylinder', 'prim.cone', 'prim.capsule']);
+const isRound = ({ assetId }: Entity): boolean => assetId.startsWith('person.') || ROUND.has(assetId) || LAYOUT_ROUND_ASSETS.has(assetId);
 
-function bodyOf(box: StandingBox, counts: Counts, round: boolean): Body {
+function bodyOf(box: StandingBox, counts: Counts, round: boolean, steps?: Steps): Body {
   const tall = box.y1 - box.y0;
   const [sin, cos] = [Math.sin(box.heading), Math.cos(box.heading)];
   const middle = { x: box.cx, y: box.y0 + (tall * (FROM + TO)) / 2, z: box.cz };
   const half = { x: counts(box.halfWidth), y: (tall * (TO - FROM)) / 2, z: counts(box.halfLength) };
   const axes: Axes = [{ x: cos, y: 0, z: -sin }, { x: 0, y: 1, z: 0 }, { x: sin, y: 0, z: cos }];
-  return { box, counts, sin, cos, middle, half, round, whole: { kind: round ? 'round' : 'box', centre: middle, axes, half, reach: Math.hypot(half.x, half.y, half.z) } };
+  return { box, counts, sin, cos, middle, half, round, ...(steps ? { steps } : {}), whole: { kind: round ? 'round' : 'box', centre: middle, axes, half, reach: Math.hypot(half.x, half.y, half.z) } };
 }
 
 /** On the body's own axes, from its middle. */
@@ -300,8 +404,35 @@ function isClear({ box, axes, half: size, whole, solid }: StandingPart, { middle
   return solid?.hole !== undefined && Math.hypot((away(x) + spans(x)) / solid.hole.x, (away(y) + spans(y)) / solid.hole.y) < 1;
 }
 
+/** The scene at one moment, as a report has it: the box and the place of everything that is there. */
+export interface OverlapLook {
+  t: number;
+  boxes: ReadonlyMap<string, StandingBox>;
+  states: ReadonlyMap<string, Place>;
+}
+
+/** A standing box on the axes of what stands at a place. */
+function onAxesOf(box: StandingBox, { position, heading }: Place): StandingBox {
+  const { x, z, turn } = against({ position: { x: box.cx, y: 0, z: box.cz }, heading: box.heading }, { position: { ...position, y: 0 }, heading });
+  return { ...box, cx: x, cz: z, heading: turn, y0: box.y0 - position.y, y1: box.y1 - position.y };
+}
+
+/** How near a solid's middle comes to a place on its way from one place to the next. */
+function nearestOnWay(from: V3, to: V3, place: V3): number {
+  const [way, off] = [minus(to, from), minus(place, from)];
+  const share = Math.max(0, Math.min(1, dot(off, way) / (dot(way, way) || 1)));
+  return Math.hypot(off.x - way.x * share, off.y - way.y * share, off.z - way.z * share);
+}
+
+/** A person or an animal; the crowd is asked for by its people. */
+const isBodied = (entity: Entity): boolean => isAlive(entity) || isLayoutCrowd(entity);
+
 export class BuiltOverlaps {
-  private readonly built: ReadonlyMap<string, StandingPart[]>;
+  /** What everything is made of but people, animals and crowds. */
+  private readonly made: ReadonlyMap<string, Made>;
+  private readonly built: ReadonlySet<string>;
+  /** How tall each animal is drawn, metres. */
+  private readonly tall: ReadonlyMap<string, number>;
   /** Of two whose boxes meet and whose parts do not: how they stood when that was found. */
   private readonly apart = new Map<string, Against>();
   /** What two have spent of the tries of their own. */
@@ -311,60 +442,174 @@ export class BuiltOverlaps {
 
   /** `spent` is the report's own count of its tries. */
   constructor(entities: readonly Entity[], private readonly spent: { tries: number } = { tries: 0 }) {
-    this.built = new Map(entities.filter((entity) => entity.parts !== undefined).map((entity) => [entity.id, standingParts(entity)]));
+    this.made = new Map(entities.filter((entity) => !isBodied(entity)).map((entity) => [entity.id, madeOf(entity)]));
+    this.tall = new Map(entities.filter(({ assetId }) => assetSpec(assetId).category === 'animals').map((entity) => [entity.id, layoutEntityBox(entity).max.y]));
+    this.built = new Set(entities.filter((entity) => entity.parts !== undefined).map(({ id }) => id));
   }
 
+  /** Whether it is a built thing. */
   has(id: string): boolean {
     return this.built.has(id);
   }
 
-  /** Whether a place, on a built thing's own axes, is inside one of its parts. */
-  holds(id: string, place: V3): boolean {
-    return this.built.get(id)!.some(({ box, solid }) => place.y >= box.y0 && place.y <= box.y1 && (solid ? solid.holds(place) : inBox(place, box)));
+  /** Whether either of two is looked at by what it is made of; two bodies are not. */
+  knows(a: string, b: string): boolean {
+    return this.made.has(a) || this.made.has(b);
   }
 
-  /** How deep two are in each other by their boxes, null where these are apart. A crowd is all there beside a built thing, where each of it is looked at. */
+  /** Whether a place, on a thing's own axes, is inside one of its parts. */
+  holds(id: string, place: V3): boolean {
+    return this.made.get(id)!.parts.some(({ box, solid }) => place.y >= box.y0 && place.y <= box.y1 && (solid ? solid.holds(place) : inBox(place, box)));
+  }
+
+  /** How deep two are in each other by their boxes, null where these are apart. A crowd is all there beside a thing, where each of it is looked at. */
   deep(a: Entity, b: Entity, boxA: StandingBox, boxB: StandingBox): number | null {
-    if (!this.built.has(a.id) && !this.built.has(b.id)) return boxesDeep(boxA, boxB);
-    return boxesDeep(boxA, boxB, this.counts(a), this.counts(b));
+    if (!this.knows(a.id, b.id)) return boxesDeep(boxA, boxB);
+    const least = (entity: Entity, box: StandingBox): number => (this.made.get(entity.id)?.several ? leastShared(box) : SHARED_M);
+    return boxesDeep(this.asTall(a, boxA), this.asTall(b, boxB), this.counts(a), this.counts(b), Math.min(least(a, boxA), least(b, boxB)));
+  }
+
+  /** The rough box of an animal, as tall as it is drawn: the catalogue has a horse as high as its back. */
+  private asTall({ id }: Entity, box: StandingBox): StandingBox {
+    const tall = this.tall.get(id);
+    return tall !== undefined && box.y0 + tall > box.y1 ? { ...box, y1: box.y0 + tall } : box;
   }
 
   private counts(entity: Entity): Counts {
-    return this.built.has(entity.id) ? ofBuilt : isLayoutCrowd(entity) ? allOf : ofBody;
+    return this.made.has(entity.id) ? ofThing : isLayoutCrowd(entity) ? allOf : ofBody;
+  }
+
+  /** Whether something is held against the other's parts in one piece: a body, and an ordinary thing beside a built one. */
+  private isWhole({ id }: Entity, other: Entity): boolean {
+    const made = this.made.get(id);
+    return !made || (!made.several && this.built.has(other.id));
+  }
+
+  private partsOf({ id }: Entity): readonly StandingPart[] {
+    return this.made.get(id)!.parts;
+  }
+
+  /** The parts of both, the second standing so high over the first; but for the built floor a stand-in stands on, and the soil of a tree. */
+  private bothParts(a: Entity, b: Entity, y: number): [readonly StandingPart[], readonly StandingPart[]] {
+    const [ours, theirs] = [this.partsOf(a), this.partsOf(b)];
+    if (this.built.has(a.id) === this.built.has(b.id)) return [ours, theirs];
+    const { assetId, transform } = this.built.has(a.id) ? b : a;
+    const foot = assetId === 'prop.tree' ? ROOTED_M * transform.scale : SHARED_M;
+    return this.built.has(a.id) ? [ours.filter(({ box }) => box.y1 - y > foot), theirs] : [ours, theirs.filter(({ box }) => box.y1 + y > foot)];
+  }
+
+  private bodyOn(entity: Entity, box: StandingBox, place: Place): Body {
+    return bodyOf(onAxesOf(this.asTall(entity, box), place), this.counts(entity), isRound(entity), stepsOf(entity));
   }
 
   /**
-   * Of two whose boxes meet, whether they are in each other: in what a built thing is made of, where
-   * it was built. Null where the report has spent its tries, and only their boxes are known to meet.
+   * Of two whose boxes meet, whether they are in each other: in what a thing is made of, where it
+   * stands. Null where the report has spent its tries, and only their boxes are known to meet.
    */
   meet(pair: string, a: Entity, b: Entity, boxes: readonly [StandingBox, StandingBox], places: readonly [Place, Place]): boolean | null {
-    const [ofA, ofB] = [this.built.get(a.id), this.built.get(b.id)];
-    if (!ofA && !ofB) return true;
+    if (!this.knows(a.id, b.id)) return true;
     const now = against(places[1], places[0]);
     const before = this.apart.get(pair);
     if (before && isStill(before, now)) return false;
     const from = Math.max(this.spent.tries, LAYOUT_OVERLAP_TRIES);
     const own = this.own.get(pair) ?? 0;
     this.until = from + LAYOUT_OVERLAP_OWN_TRIES - own;
-    const meet = ofA && ofB ? this.partsMeet(ofA, ofB, now) : ofA ? this.meets(ofA, b, boxes[1], places) : this.meets(ofB!, a, boxes[0], [places[1], places[0]]);
+    const meet = this.isWhole(b, a) ? this.meets(this.partsOf(a), b, boxes[1], places) : this.isWhole(a, b) ? this.meets(this.partsOf(b), a, boxes[0], [places[1], places[0]]) : this.partsMeet(...this.bothParts(a, b, now.y), now);
     if (this.spent.tries > from) this.own.set(pair, own + this.spent.tries - from);
     if (meet === false) this.apart.set(pair, now);
     return meet;
   }
 
-  /** Whether any part of one built thing is in a part of another. Null where the tries end before. */
+  /** How far one of two goes against the other, metres, before it could have gone through it unseen. */
+  thin(a: Entity, b: Entity): number {
+    const of = (entity: Entity): number => {
+      const { x, z } = roughHalves(entity);
+      return this.made.get(entity.id)?.thin ?? 2 * ofBody(isLayoutCrowd(entity) ? PERSON_M * entity.transform.scale : Math.min(x, z));
+    };
+    return of(a) + of(b);
+  }
+
+  /**
+   * When one of two went through the other between two looks that found them apart, and whether that
+   * is known or the tries ended before it was; null where neither did. `at` is the scene at a moment
+   * between them: the time is halved until neither could have. It is asked of the way they go, and
+   * not of how they turn, which whoever goes back the way they came does in no time at all.
+   */
+  passed(pair: string, a: Entity, b: Entity, from: OverlapLook, to: OverlapLook, at: (t: number) => OverlapLook, left = HALVED): { t: number; known: boolean } | null {
+    const [start, end] = [standingAt(from, a, b), standingAt(to, a, b)];
+    if (!start || !end) return null;
+    const [was, is] = [start, end].map(({ places: [one, other] }) => minus(other.position, one.position)) as [V3, V3];
+    if (Math.hypot(is.x - was.x, is.y - was.y, is.z - was.z) <= this.thin(a, b)) return null;
+    this.spent.tries += 2;
+    const middles = [...start.boxes, ...end.boxes].map(({ cx, cz, y0, y1 }): V3 => ({ x: cx, y: (y0 + y1) / 2, z: cz })) as [V3, V3, V3, V3];
+    const reach = end.boxes.reduce((sum, { halfWidth, halfLength, y0, y1 }) => sum + Math.hypot(halfWidth, halfLength, (y1 - y0) / 2), 0);
+    if (nearestOnWay(minus(middles[1], middles[0]), minus(middles[3], middles[2]), ORIGIN) > reach) return null;
+    if (this.spent.tries >= LAYOUT_OVERLAP_TRIES) return { t: to.t, known: false };
+    // Turned as they were at the one look, and as they are at the other.
+    const turns = start.places.every(({ heading }, index) => Math.abs(heading - end.places[index]!.heading) < STILL) ? [end] : [start, end];
+    if (!turns.some((turn) => this.mayPass(a, b, slid(turn, start), slid(turn, end)))) return null;
+    if (left === 0) return { t: to.t, known: true };
+    this.spent.tries += MOMENT_TRIES;
+    const middle = at((from.t + to.t) / 2);
+    const then = standingAt(middle, a, b);
+    if (then && this.deep(a, b, ...then.boxes) !== null) {
+      const meet = this.meet(pair, a, b, then.boxes, then.places);
+      if (meet !== false) return { t: middle.t, known: meet === true };
+    }
+    return this.passed(pair, a, b, from, middle, at, left - 1) ?? this.passed(pair, a, b, middle, to, at, left - 1);
+  }
+
+  /** Whether what counts of the one meets anything on the straight way of the other from where it was to where it is. */
+  private mayPass(a: Entity, b: Entity, start: Standing, end: Standing): boolean {
+    const swept = (part: StandingPart, was: Convex, is: Convex): boolean => {
+      this.spent.tries++;
+      if (nearestOnWay(was.centre, is.centre, part.whole.centre) > part.whole.reach + was.reach) return false;
+      this.spent.tries += 2 * BOXES_TRIES;
+      if (!convexMeet(part.whole, was, is)) return false;
+      if (part.pieces().length === 1) return true;
+      this.spent.tries += BOXES_TRIES * part.pieces().length;
+      return part.pieces().some((piece) => convexMeet(piece, was, is));
+    };
+    if (!this.isWhole(b, a)) {
+      if (this.isWhole(a, b)) return this.mayPass(b, a, turnedAbout(start), turnedAbout(end));
+      const [was, is] = [start, end].map(({ places }) => against(places[1], places[0])) as [Against, Against];
+      const [ours, theirs] = this.bothParts(a, b, is.y);
+      return theirs.some(({ whole }) => ours.some((part) => swept(part, moved(whole, was), moved(whole, is))));
+    }
+    const parts = this.partsOf(a);
+    const bodies = [start, end].map(({ boxes, places }) => (isLayoutCrowd(b) ? peopleOf(b, against(places[1], places[0])) : [this.bodyOn(b, boxes[1], places[0])])) as [Body[], Body[]];
+    this.spent.tries += bodies[0].length;
+    const slopes = bodies.map(([body]) => this.climbs(parts, body!));
+    return parts.some((part) => bodies[0].some((was, index) => {
+      const is = bodies[1][index]!;
+      return isLevelWith(part, was, slopes[0]!) && isLevelWith(part, is, slopes[1]!) && swept(part, was.whole, is.whole);
+    }));
+  }
+
+  /** How much higher for each metre ahead a part may be that a body still gets over: for wheels, as steep as the ramp they are on. */
+  private climbs(parts: readonly StandingPart[], body: Body): number {
+    const { steps, middle, half, box } = body;
+    if (!steps?.wheels) return steps?.slope ?? 0;
+    this.spent.tries += parts.length;
+    return Math.max(0, ...parts.map((part) => {
+      const steep = rampOf(part);
+      if (steep === 0) return 0;
+      const top = nearestTop(part, middle);
+      return top.y - box.y0 <= steps.up && top.far <= half.z ? steep : 0;
+    }));
+  }
+
+  /** Whether any part of one thing is in a part of another. Null where the tries end before. */
   private partsMeet(parts: readonly StandingPart[], others: readonly StandingPart[], theirs: Against): boolean | null {
     this.spent.tries += others.length;
-    const turned = { ...theirs, x: 0, y: 0, z: 0 };
-    const move = (one: Convex): Convex => ({ ...one, centre: movedBy(one.centre, theirs), axes: [movedBy(one.axes[0], turned), movedBy(one.axes[1], turned), movedBy(one.axes[2], turned)] });
-    const moved = others.map(({ whole }) => move(whole));
+    const placed = others.map(({ whole }) => moved(whole, theirs));
     for (const part of parts) {
-      for (const [index, other] of moved.entries()) {
+      for (const [index, other] of placed.entries()) {
         if (this.spent.tries >= this.until) return null;
         if (!this.solidsMeet(part.whole, other, false)) continue;
         // The box of a ring is met by whoever is in its hole; its pieces are not.
         const [ours, its] = [part.pieces(), others[index]!.pieces()];
-        const theirPieces = its.length > 1 ? its.map(move) : [other];
+        const theirPieces = its.length > 1 ? its.map((piece) => moved(piece, theirs)) : [other];
         if (its.length > 1) this.spent.tries += its.length;
         for (const one of ours) {
           if (this.spent.tries >= this.until) return null;
@@ -388,29 +633,41 @@ export class BuiltOverlaps {
 
   /** Whether something is in one of these parts. Null where the tries end before one is found. */
   private meets(parts: readonly StandingPart[], entity: Entity, box: StandingBox, [place, itsPlace]: readonly [Place, Place]): boolean | null {
-    const middle = against({ position: { x: box.cx, y: 0, z: box.cz }, heading: box.heading }, { position: { ...place.position, y: 0 }, heading: place.heading });
-    const whole = bodyOf({ ...box, cx: middle.x, cz: middle.z, heading: middle.turn, y0: box.y0 - place.position.y, y1: box.y1 - place.position.y }, this.counts(entity), isRound(entity));
+    const whole = this.bodyOn(entity, box, place);
+    const slope = this.climbs(parts, whole);
     let people: Body[] | null = null;
     for (const part of parts) {
       if (this.spent.tries >= this.until) return null;
-      if (!this.reaches(part, whole)) continue;
       if (!isLayoutCrowd(entity)) {
-        if (this.isIn(part, whole)) return true;
+        if (this.reaches(part, whole, slope) && this.isIn(part, whole)) return true;
         continue;
       }
-      people ??= peopleOf(entity, against(itsPlace, place));
+      if (!this.reaches(part, whole)) continue;
+      people ??= this.peopleNear(parts, peopleOf(entity, against(itsPlace, place)));
       for (const person of people) {
         if (this.spent.tries >= this.until) return null;
-        if (this.reaches(part, person) && this.isIn(part, person)) return true;
+        if (this.reaches(part, person, slope) && this.isIn(part, person)) return true;
       }
     }
     return false;
   }
 
-  /** Whether a part's box meets a body's, the cheapest look first. */
-  private reaches(part: StandingPart, body: Body): boolean {
+  /** Those of a crowd who are within reach of a thing at all: nobody else is held against each of its parts. */
+  private peopleNear(parts: readonly StandingPart[], people: readonly Body[]): Body[] {
+    this.spent.tries += parts.length + people.length;
+    const sides = parts.map(({ box: { cx, cz, halfWidth, halfLength, heading } }) => {
+      const [sin, cos] = [Math.abs(Math.sin(heading)), Math.abs(Math.cos(heading))];
+      const [x, z] = [halfWidth * cos + halfLength * sin, halfWidth * sin + halfLength * cos];
+      return { x0: cx - x, x1: cx + x, z0: cz - z, z1: cz + z };
+    });
+    const [x0, x1, z0, z1] = [Math.min(...sides.map((side) => side.x0)), Math.max(...sides.map((side) => side.x1)), Math.min(...sides.map((side) => side.z0)), Math.max(...sides.map((side) => side.z1))];
+    return people.filter(({ middle: { x, z }, half }) => x + half.x > x0 && x - half.x < x1 && z + half.z > z0 && z - half.z < z1);
+  }
+
+  /** Whether a part's box meets a body's, the cheapest look first. `slope` is what the body climbs; a crowd as a whole climbs nothing. */
+  private reaches(part: StandingPart, body: Body, slope?: number): boolean {
     this.spent.tries++;
-    const { box, solid } = part;
+    const { counted, solid } = part;
     if (solid) {
       const { x, y, z } = inBody(body, part.whole.centre);
       if (Math.hypot(Math.max(0, Math.abs(x) - body.half.x), Math.max(0, Math.abs(y) - body.half.y), Math.max(0, Math.abs(z) - body.half.z)) > part.whole.reach) return false;
@@ -418,13 +675,57 @@ export class BuiltOverlaps {
     }
     if (isClear(part, body)) return false;
     this.spent.tries += BOXES_TRIES;
-    return boxesDeep(body.box, box, body.counts, solid ? allOf : ofBuilt) !== null;
+    return isLevelWith(part, body, slope) && boxesDeep(body.box, counted, body.counts, allOf, part.fine ? leastShared(part.box) : SHARED_M) !== null;
   }
 
   /** Whether a body whose box meets a part's is in the part. */
   private isIn({ solid, pieces }: StandingPart, body: Body): boolean {
     return !solid || pieces().some((piece) => this.solidsMeet(piece, body.whole, true));
   }
+}
+
+/** Two as they stand at a look: their boxes, and their places. */
+interface Standing {
+  boxes: readonly [StandingBox, StandingBox];
+  places: readonly [Place, Place];
+}
+/** Two at a look; null where either is not there. */
+function standingAt({ boxes, states }: OverlapLook, a: Entity, b: Entity): Standing | null {
+  const [boxA, boxB, placeA, placeB] = [boxes.get(a.id), boxes.get(b.id), states.get(a.id), states.get(b.id)];
+  return boxA && boxB && placeA && placeB ? { boxes: [boxA, boxB], places: [placeA, placeB] } : null;
+}
+/** Two turned as they are at one look, where they are at another. */
+function slid(turned: Standing, { places }: Standing): Standing {
+  const [one, other] = turned.places.map(({ heading, position }, index) => {
+    const [box, to] = [turned.boxes[index]!, places[index]!.position];
+    const by = minus(to, position);
+    return { box: { ...box, cx: box.cx + by.x, cz: box.cz + by.z, y0: box.y0 + by.y, y1: box.y1 + by.y }, place: { heading, position: to } };
+  }) as [{ box: StandingBox; place: Place }, { box: StandingBox; place: Place }];
+  return { boxes: [one.box, other.box], places: [one.place, other.place] };
+}
+const turnedAbout = ({ boxes, places }: Standing): Standing => ({ boxes: [boxes[1], boxes[0]], places: [places[1], places[0]] });
+
+/** How much of its height something has to share with a thing or a part of it to be in it: a rail or a table top has less than most. */
+const leastShared = ({ y0, y1 }: StandingBox): number => Math.min(SHARED_M, (y1 - y0) / 2);
+
+/** Whether a part is in the way of a body at the height it is at: not what it stands on or steps over, and not what is over its head. */
+function isLevelWith(part: StandingPart, { box, steps, middle }: Body, slope?: number): boolean {
+  const { y0, y1 } = part.box;
+  const shared = Math.min(y1, box.y1) - Math.max(y0, box.y0);
+  if (!part.fine) return shared >= SHARED_M;
+  if (shared < leastShared(part.box)) return false;
+  if (y1 - box.y0 <= SHARED_M || box.y1 - y0 <= SHARED_M) return false;
+  if (!steps || slope === undefined) return true;
+  // What is too steep to be driven up is as high as its top, wherever wheels come to it.
+  const top = nearestTop(part, middle);
+  const high = steps.wheels && rampOf(part) === 0 ? y1 : top.y;
+  return high - box.y0 > Math.max(steps.up, part.rise) + Math.min(top.far, steps.ahead) * slope + 1e-6;
+}
+
+/** A solid of one thing on the axes of another it stands so against. */
+function moved(one: Convex, theirs: Against): Convex {
+  const turned = { ...theirs, x: 0, y: 0, z: 0 };
+  return { ...one, centre: movedBy(one.centre, theirs), axes: [movedBy(one.axes[0], turned), movedBy(one.axes[1], turned), movedBy(one.axes[2], turned)] };
 }
 
 /** A place of one thing on the axes of another it stands so against. */
@@ -445,7 +746,7 @@ function peopleOf(entity: Entity, { x, y, z, turn }: Against): Body[] {
     halfWidth: half,
     y0: y + (crowd.doing === 'sit' ? SEAT_M * scale : 0),
     y1: y + person.tall * FIGURE_M * scale,
-  }, ofBody, true));
+  }, ofBody, true, stepsOf(entity)));
 }
 
 function inBox(p: V3, { cx, cz, heading, halfLength, halfWidth }: StandingBox): boolean {

@@ -1095,15 +1095,22 @@ order by created_at desc;
   back; up to 8,000 characters in one answer, past which it says `part_count` alone, and `marks_of`
   naming the thing gives them. The report judges people by the parts and not by the box round them
   (a gate can be walked through), and takes what somebody sits or lies on for a seat, near where they
-  do. A built thing counts at the size it was built, less 5 cm a side at the most (`TOUCH_M`), so what
-  touches it or leans on it is not in it; each of a crowd is held against its parts, and two built
-  things part against part. That check has a most of tries a report (`LAYOUT_OVERLAP_TRIES`, `layout-built-overlap.ts`):
+  do. A thing counts at the size it was built or is drawn, less 5 cm a side at the most (`TOUCH_M`), so
+  what touches it or leans on it is not in it: the Library's stand-ins by the box they are drawn in,
+  and those that are mostly air (a tree, a streetlight, a bus shelter, a plane) by their own solids
+  (`layout-asset-solids.ts`). People and animals count as rough bodies, each of a crowd for itself, and
+  two built things part against part. What reaches no higher over somebody's feet than 0.32 m at their
+  size is stepped on, an animal steps as high as its legs allow, and wheels go up a built ramp and over
+  a kerb. In a long shot, or for whoever is quick, the way from one look to the next is held against a
+  thing too, and the time between them halved until neither could have gone through the other
+  (`BuiltOverlaps.passed`); a turn on the spot is not. That check has a most of tries a report (`LAYOUT_OVERLAP_TRIES`, `layout-built-overlap.ts`):
   forty things of 24 rings in one place took 52 seconds before it had one. Two that have not moved
   against each other are looked at once; past the limit they are judged by their boxes, in one
   warning that says so, never as a problem. People, animals and vehicles are looked at first, in the
   whole shot, then things against things, those of the fewest parts first. Each two have 2,000 tries of
   their own past the limit (`LAYOUT_OVERLAP_OWN_TRIES`), so that a busy corner does not hide who walks
-  through a wall in another, and the warning names the pair whose boxes are deepest in each other. A `color` goes
+  through a wall in another, and the warning names a pair with somebody in it first, then the one whose
+  boxes are deepest in each other. A `color` goes
   with a `label`: sent with none, on a thing that has none, it is refused.
 - **`add_crowd` is 2 to 600 people as one entity** (`layout-crowd.ts`): how they stand (`block`,
   `rows`, `ring`, `line`, `scattered`), the room they take and what they do (`stand`, `cheer`,

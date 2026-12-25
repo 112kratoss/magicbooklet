@@ -25,12 +25,12 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, type LayoutScene } from './layout-doc-limits';
-import { layoutEntityBox, isSizedThing, layoutEntityReach } from './layout-entity-size';
+import { layoutEntityBox, isSizedThing, layoutEntityReach, type LayoutBox } from './layout-entity-size';
 import { crowdChests, crowdOf, crowdRoom, CROWD_COUNT, CROWD_SIDE_M, isLayoutCrowd } from './layout-crowd';
 import { setFloorOf, stageOf } from './layout-stages';
-import { BuiltOverlaps } from './layout-built-overlap';
+import { BuiltOverlaps, type OverlapLook } from './layout-built-overlap';
 import { NEAR_M, nearestSeen } from './layout-view-range';
-import { crowdPastFloor, hasKnownSize, insideSolids, isHuge, isOpenShape, meetsCrowd, metresWords, setShowsScale, sizeWords, sizedBox, sizedView, type StandingBox } from './layout-size-report';
+import { crowdPastFloor, hasKnownSize, hasLength, insideSolids, isAlive, isHuge, isOpenShape, meetsCrowd, metresWords, roughHalves, setShowsScale, sizeWords, sizedView, type StandingBox } from './layout-size-report';
 import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { asOnceDrawn, hasMannequinRig, headOf, mannequinRig, stagedBody } from './layout-mannequin';
@@ -327,15 +327,10 @@ function widthShare(assetId: string): number {
   return footprint >= 6 ? 0.2 : 0.4;
 }
 
-/** Longer than it is wide: its footprint is half its length, along the way it faces. */
-function hasLength(assetId: string): boolean {
-  const { motion } = assetSpec(assetId);
-  return motion === 'wheeled' || motion === 'rail' || motion === 'flying' || motion === 'quadruped';
-}
-
-function boxOf(entity: Entity, position: V3, heading: number): Box {
-  if (isSizedThing(entity)) {
-    const { min, max } = sizedBox(entity);
+/** Its box as it is drawn; a person's or an animal's as rough as the catalogue has it. */
+function boxOf(entity: Entity, position: V3, heading: number, drawn?: LayoutBox): Box {
+  if (isSizedThing(entity) || !isAlive(entity)) {
+    const { min, max } = drawn ?? layoutEntityBox(entity);
     const [x, z] = [(min.x + max.x) / 2, (min.z + max.z) / 2];
     return {
       cx: position.x + x * Math.cos(heading) + z * Math.sin(heading),
@@ -347,20 +342,17 @@ function boxOf(entity: Entity, position: V3, heading: number): Box {
       y1: position.y + max.y,
     };
   }
-  const spec = assetSpec(entity.assetId);
-  const fp = spec.footprint * entity.transform.scale;
-  const elongated = hasLength(entity.assetId);
-  const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
-  return {
-    cx: position.x,
-    cz: position.z,
-    heading,
-    halfLength: fp,
-    halfWidth: elongated ? Math.max(0.25, fp * 0.4) : fp,
-    y0: position.y,
-    y1: position.y + h,
-  };
+  return roughBoxOf(entity, position, heading);
 }
+
+/** The room the catalogue has for a stand-in, which is wider than what is drawn of most. */
+function roughBoxOf(entity: Entity, position: V3, heading: number): Box {
+  const { x, z } = roughHalves(entity);
+  return { cx: position.x, cz: position.z, heading, halfLength: z, halfWidth: x, y0: position.y, y1: position.y + entityHeight(entity.assetId, entity.transform.scale, entity.params) };
+}
+
+/** The room it is held to take up by an effect on it, and by whoever sits on it: rough, as both were made by. */
+const roomOf = (entity: Entity, position: V3, heading: number): Box => (isSizedThing(entity) ? boxOf(entity, position, heading) : roughBoxOf(entity, position, heading));
 
 /** A place of the scene on a thing's own axes, from its origin. */
 function fromOwnOrigin(p: V3, position: V3, heading: number): V3 {
@@ -716,6 +708,8 @@ export function buildLayoutShotReport(
   const tooTall = new Map<string, { t: number; top: number }>();
   const pastFloor = new Map<string, { t: number; people: number }>();
   const built = new BuiltOverlaps(solid, opts.spent);
+  /** The box each is drawn in, which no moment changes. */
+  const drawn = new Map(solid.map((e) => [e.id, layoutEntityBox(e)]));
   /** Pairs only their boxes are known of, the report having spent its tries. */
   const roughSeen = new Map<string, number>();
   // A built thing against another thing waits until everybody has been looked at in the whole shot, so
@@ -723,8 +717,7 @@ export function buildLayoutShotReport(
   const lives = (e: Entity): boolean => ['people', 'animals', 'vehicles'].includes(assetSpec(e.assetId).category);
   const waiting = solid.flatMap((a, i) => (lives(a) || isOpenShape(a) ? [] : solid.slice(i + 1).flatMap((b) => (lives(b) || isOpenShape(b) || !(built.has(a.id) || built.has(b.id)) || riding.has(pairKey(a.id, b.id)) ? [] : [{ k: pairKey(a.id, b.id), a, b }]))));
   const waits = new Set(waiting.map(({ k }) => k));
-  const anyBuilt = solid.some(({ id }) => built.has(id));
-  const moments: { t: number; boxes: ReadonlyMap<string, Box>; states: ReadonlyMap<string, EntityState> }[] = [];
+  const moments: (OverlapLook & { states: ReadonlyMap<string, EntityState> })[] = [];
   // A camera beside a toy is rightly this low; one that dips under its own keys is not.
   const sunk = shot.camera.mountEntityId ? 0.05 : Math.min(0.05, ...shot.camera.marks.map((mark) => mark.position.y / 2));
   const offFloor = new Map<string, { t: number; by: number; x: number; z: number }>();
@@ -756,8 +749,8 @@ export function buildLayoutShotReport(
         camera: cam.position,
         project: (point) => projectPoint(cam, aspect, point),
         subjects: named.flatMap((e) => {
-          const box = boxes.get(e.id);
           const at = states.get(e.id);
+          const box = at && boxes.has(e.id) ? roomOf(e, at.position, at.heading) : undefined;
           const head = at && hasMannequinRig(e.assetId) ? headOf(stagedBody(e, at)) : undefined;
           return box ? [{ id: e.id, x: box.cx, y: (box.y0 + box.y1) / 2, z: box.cz, halfWidth: box.halfWidth, halfHeight: (box.y1 - box.y0) / 2, ...(head ? { head } : {}) }] : [];
         }),
@@ -801,7 +794,7 @@ export function buildLayoutShotReport(
         lastPos.delete(e.id);
         continue;
       }
-      boxes.set(e.id, boxOf(e, s.position, s.heading));
+      boxes.set(e.id, boxOf(e, s.position, s.heading, drawn.get(e.id)));
       if (s.position.y < -0.02 && !belowSeen.has(e.id)) belowSeen.set(e.id, t);
       const spec = assetSpec(e.assetId);
       if (floor && isLayoutCrowd(e)) {
@@ -841,8 +834,8 @@ export function buildLayoutShotReport(
         if (top !== null && s.speed > top * LAYOUT_LIMITS.flagSpeedFactor && !drivenSeen.has(e.id)) drivenSeen.set(e.id, { t, v: s.speed, top });
       }
       if (e.id !== shot.camera.mountEntityId && pointInBox(cam.position, boxes.get(e.id)!) && !insideSeen.has(e.id)) {
-        const own = isSizedThing(e) ? fromOwnOrigin(cam.position, s.position, s.heading) : null;
-        if (!own || (built.has(e.id) ? built.holds(e.id, own) : insideSolids(e, own))) insideSeen.set(e.id, t);
+        const own = fromOwnOrigin(cam.position, s.position, s.heading);
+        if (built.knows(e.id, e.id) ? built.holds(e.id, own) : !isSizedThing(e) || insideSolids(e, own)) insideSeen.set(e.id, t);
       }
     }
     for (let i = 0; i < solid.length; i++) {
@@ -868,7 +861,7 @@ export function buildLayoutShotReport(
         if (overlapSeen.has(k) || roughSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
         const meet: boolean | null = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : built.deep(a, b, ba, bb) !== null
-          && (built.has(a.id) || built.has(b.id) ? built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]) : meetsCrowd(a, b, (e) => states.get(e.id)) !== false);
+          && (built.knows(a.id, b.id) ? built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]) : meetsCrowd(a, b, (e) => states.get(e.id)) !== false);
         if (meet === false || takesSeat(a, b, states) || takesSeat(b, a, states)) continue;
         if (meet) overlapSeen.set(k, t);
         else roughSeen.set(k, t);
@@ -886,7 +879,7 @@ export function buildLayoutShotReport(
       }
     }
     if (watch) watchEffects(watch, t, cam, states, boxes);
-    if (anyBuilt) moments.push({ t, boxes, states });
+    moments.push({ t, boxes, states });
   }
   const partsOf = ({ a, b }: { a: Entity; b: Entity }): number => (a.parts?.length ?? 1) + (b.parts?.length ?? 1);
   for (const { k, a, b } of [...waiting].sort((one, other) => partsOf(one) - partsOf(other))) {
@@ -899,7 +892,41 @@ export function buildLayoutShotReport(
       break;
     }
   }
-  if (waits.size > 0) {
+  // Who is quick, or in a long shot, may go through a wall between two looks: past what they could not
+  // have gone through unseen, the way from the one look to the next is held against it too.
+  const between = new Map<number, OverlapLook>();
+  const lookAt = (t: number): OverlapLook => {
+    const known = between.get(t);
+    if (known) return known;
+    const states = new Map(evaluator.evaluate(t).entities.map((s) => [s.entityId, s]));
+    const look = { t, states, boxes: new Map(solid.flatMap((e) => (states.has(e.id) && isThere(e, t) ? [[e.id, boxOf(e, states.get(e.id)!.position, states.get(e.id)!.heading, drawn.get(e.id))] as const] : []))) };
+    between.set(t, look);
+    return look;
+  };
+  /** The farthest each goes from one look to the next. */
+  const strides = solid.map(({ id }) => moments.reduce((most, { states }, index) => {
+    const [is, was] = [states.get(id)?.position, moments[index - 1]?.states.get(id)?.position];
+    return is && was ? Math.max(most, Math.hypot(is.x - was.x, is.y - was.y, is.z - was.z)) : most;
+  }, 0));
+  let anyPassed = false;
+  for (const [i, a] of solid.entries()) {
+    for (let j = i + 1; j < solid.length; j++) {
+      const b = solid[j]!;
+      const k = pairKey(a.id, b.id);
+      if (!built.knows(a.id, b.id) || strides[i]! + strides[j]! <= built.thin(a, b)) continue;
+      if (overlapSeen.has(k) || roughSeen.has(k) || seatedPairs.has(k) || riding.has(k) || isOpenShape(a) || isOpenShape(b) || (fighting.has(a.id) && fighting.has(b.id))) continue;
+      for (let index = 1; index < moments.length; index++) {
+        const [from, to] = [moments[index - 1]!, moments[index]!];
+        const passed = built.passed(k, a, b, from, to, lookAt);
+        if (!passed || [from, to].some(({ states }) => takesSeat(a, b, states) || takesSeat(b, a, states))) continue;
+        anyPassed = true;
+        if (passed.known) overlapSeen.set(k, passed.t);
+        else roughSeen.set(k, to.t);
+        break;
+      }
+    }
+  }
+  if (waits.size > 0 || anyPassed) {
     // Written out as they were met: by the moment, and at one moment in the scene's own order.
     const nth = new Map(solid.map((e, index) => [e.id, index]));
     const place = (k: string): number => {
@@ -933,7 +960,7 @@ export function buildLayoutShotReport(
       for (const mark of tracks.find((track) => track.entityId === personId)?.marks ?? []) {
         if (mark.gait !== 'sit' && mark.gait !== 'lie') continue;
         const there = evaluator.evaluate(Math.min(mark.time, shot.duration)).entities.find((state) => state.entityId === seatId);
-        if (there && pointInBox({ ...mark.position, y: there.position.y }, boxOf(seat, there.position, there.heading))) seatedPairs.add(k);
+        if (there && pointInBox({ ...mark.position, y: there.position.y }, roomOf(seat, there.position, there.heading))) seatedPairs.add(k);
       }
     }
   }
@@ -976,8 +1003,9 @@ export function buildLayoutShotReport(
     return { a, b, parts: partsOf({ a: byId.get(a)!, b: byId.get(b)! }), ...met.reduce((deepest, one) => (one.deep > deepest.deep ? one : deepest)) };
   });
   if (rough.length > 0) {
-    // The likeliest to be in each other is named: the deepest, and of those the one with the fewest parts, since what has many has air between them.
-    const { a, b, t } = rough.reduce((best, one) => ((one.deep - best.deep || best.parts - one.parts) > 0 ? one : best));
+    // Somebody comes first. Then the likeliest to be in each other: the deepest, and of those the one with the fewest parts, since what has many has air between them.
+    const bodies = ({ a, b }: { a: string; b: string }): number => ([a, b].some((id) => isAlive(byId.get(id)!) || isLayoutCrowd(byId.get(id)!)) ? 1 : 0);
+    const { a, b, t } = rough.reduce((best, one) => ((bodies(one) - bodies(best) || one.deep - best.deep || best.parts - one.parts) > 0 ? one : best));
     problems.push({
       kind: 'overlap',
       severity: 'warning',

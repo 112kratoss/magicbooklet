@@ -18,7 +18,10 @@ import saved from './fixtures/layout-before-sizes.json';
 // ordinary scales, some of them moving. A saved layout keeps what it holds, so it must still be
 // taken, read, reported on and drawn as it was. The digests are from the code without the sizes, last
 // on 2026-12-25, with faces, hidden people and clips drawn by the server in it: a change of theirs
-// changes these, and one that only gives things sizes does not.
+// changes these, and one that only gives things sizes does not. The reports are since then without the
+// overlaps nobody would see: a couch was held to be as deep as it is wide, and a tree as wide as its
+// crown from the ground up. Held against the models as they are drawn, 178 such lines of this layout
+// went, none of two that are more than 10 cm in each other, and 6 came.
 const doc = saved as unknown as LayoutDoc;
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -65,7 +68,7 @@ describe('a layout saved before things had sizes', () => {
   it('is read and reported on in the same words', () => {
     const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id));
     expect(digest(JSON.stringify(viewLayout(doc)))).toBe('542b42dd0480d83f861596e37cc882c5df002f62e1bac940dc4f7e9317720c82');
-    expect(digest(JSON.stringify(shots.flatMap((shot) => reportShots(doc, [shot], { now: () => 0 }))))).toBe('2c90f6ac53bf222c5f2409098a3b766aa9406096abcdca65b3c4039460307f55');
+    expect(digest(JSON.stringify(shots.flatMap((shot) => reportShots(doc, [shot], { now: () => 0 }))))).toBe('9d411b9bd72a226b6aba76460ac904856c4cacd0ef8db39b5a9f46ceef89efdd');
   });
 
   it('is drawn the same, piece by piece', () => {
