@@ -54,7 +54,7 @@ describe('where a camera jumps inside a shot', () => {
     expect(said(crash)).toEqual([]);
     expect(cameraWords(viewLayoutShot(crash, 'sh1'))).toMatch(/holds still until 3 s\. Then it quickly pushes forward, 3\.8 m, .*, from 3 to 3\.3 s\. Then it holds still\.$/u);
     const over = apply(placed, { op: 'apply_camera_move', shotId: 'sh1', presetId: 'flyover', subjectId: 'june', fromS: 3, toS: 5 });
-    expect(cameraWords(viewLayoutShot(over, 'sh1'))).toMatch(/holds still until 3 s\. Then it jumps to another place at 3 s, as a cut does\. Then it quickly .*, from 3 to 5 s\. Then it holds still\.$/u);
+    expect(cameraWords(viewLayoutShot(over, 'sh1'))).toMatch(/holds still until 3 s\. Then it jumps to another place at 3 s, as a cut does\. Then it quickly pushes forward, .* to 5 s\. Then it holds still\.$/u);
     // One frame among them that goes ten times as far, or the other way, is a jump all the same.
     const row = (...xs: number[]) => withKeys([{ time: 0, x: 0 }, ...xs.map((x, index) => ({ time: 2 + index / 24, x }))]);
     expect(jumps(row(0, 0.5, 1, 1.5, 2, 2.5))).toEqual([]);
