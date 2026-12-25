@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { landedBlows } from '@/lib/layout-effects-blows';
 import { buildLayoutHandoff } from '@/lib/layout-handoff';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -22,7 +23,14 @@ const misses = (of: LayoutDoc) => buildLayoutShotReport(of, 'sh1').problems.filt
 describe('a fight with an older person, saved before they stooped ahead', () => {
   it('reads as it did, in the report and in the prompt', () => {
     expect(buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message)).toEqual(saved.problems);
-    expect(blows(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action)).toBe(blows(saved.action));
+    expect(blows(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action!)).toBe(blows(saved.action));
+  });
+
+  it('takes an effect on each blow that the report has land, and keeps it there', () => {
+    const { hits } = buildLayoutShotReport(doc, 'sh1');
+    const landed = hits.filter((hit) => hit.outcome !== 'dodged' && hit.outcome !== 'ducked');
+    expect(landed.length).toBeGreaterThan(1);
+    expect(landedBlows(doc.scenes[0]!).map((blow) => [blow.by, blow.on, blow.move])).toEqual(landed.map((hit) => [hit.by, hit.on, hit.move]));
   });
 
   it('is still told of a blow that no longer reaches, once somebody is moved', () => {

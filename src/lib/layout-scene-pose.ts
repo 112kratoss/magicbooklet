@@ -29,6 +29,8 @@ export interface StandInPose {
   time: number;
   /** Radians a joint is turned on top of the gait's pose. */
   overrides?: Record<string, number>;
+  /** Whose body it is, for what differs from one person to the next. */
+  who?: string;
 }
 
 /** A stand-in as it is drawn: its entity, what was built for it, and the object that is moved. */
@@ -91,7 +93,7 @@ export function poseStandIns(
     }
     const stride = GAITS[gait].strideLength * Math.max(entity.transform.scale, 0.2);
     const phase = stride > 0 ? (es.distanceTravelled / stride) % 1 : 0;
-    built.animate?.({ gait, phase, speed: es.speed, distance: es.distanceTravelled, time, overrides });
+    built.animate?.({ gait, phase, speed: es.speed, distance: es.distanceTravelled, time, overrides, who: entity.id });
   }
 }
 

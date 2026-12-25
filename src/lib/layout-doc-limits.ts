@@ -17,11 +17,14 @@ import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
+
+import type { FaceBeat } from './layout-face';
 import { RIGS } from '@/vendor/blockout/engine/rigs';
 import type {
   ActorMark,
   AspectId,
   BlockingTake,
+  Entity,
   EntityTrack,
   GaitId,
   LightingPresetId,
@@ -35,6 +38,8 @@ import type {
 } from '@/vendor/blockout/engine/types';
 
 import type { FightHit } from './layout-fight';
+import type { LayoutEffect } from './layout-effects';
+import type { LayoutPresenceSpan } from './layout-presence';
 
 /**
  * A layout document: the engine's project document, held to the rules of layout-doc-validator.ts,
@@ -56,6 +61,8 @@ export interface LayoutActorMark extends ActorMark {
 export interface LayoutEntityTrack extends EntityTrack {
   marks: LayoutActorMark[];
   markSeq: number;
+  /** What a person does over their marks (layeredJoints in the engine): a face (layout-face.ts). */
+  layers?: { face?: FaceBeat[] };
 }
 export interface LayoutBlockingTake extends Omit<BlockingTake, 'tracks'> {
   tracks: LayoutEntityTrack[];
@@ -66,7 +73,14 @@ export interface LayoutShotCamera extends ShotCamera {
 export interface LayoutShot extends Omit<Shot, 'camera'> {
   camera: LayoutShotCamera;
 }
-export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots'> {
+export interface LayoutEntity extends Entity {
+  /** When it is there (layout-presence.ts). Left out, for the whole shot. */
+  presence?: LayoutPresenceSpan[];
+}
+export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots' | 'entities'> {
+  entities: LayoutEntity[];
+  /** Fire, smoke, weather (layout-effects.ts). Left out where there are none, and never an empty list. */
+  effects?: LayoutEffect[];
   blocking: LayoutBlockingTake[];
   shots: LayoutShot[];
 }
@@ -97,6 +111,9 @@ export const LAYOUT_LIMITS = {
   entitiesPerScene: 40,
   marksPerTrack: 200,
   marksPerOp: 60,
+  /** Beats of one person's face, one a second for the longest shot, and of everybody's in a layout: each is looked at in every shot. */
+  faceBeats: 60,
+  faceBeatsPerDoc: 600,
   cameraMarksPerShot: 100,
   cameraMarksPerOp: 40,
   /** The highest number a mark's id may carry: six digits, the most its id shape holds. */
@@ -153,6 +170,12 @@ export const LAYOUT_LIMITS = {
   fightBeats: 60,
   /** Fights one batch may set, of any kind: the longest, for eight people, takes about a tenth of a second to work out on a developer's Mac, and three times that on a CI runner. */
   fightsPerBatch: 4,
+  /** Times one thing may come and go in a scene. */
+  presenceSpans: 4,
+  effectsPerScene: 24,
+  effectSizeMinM: 0.1,
+  effectSizeMaxM: 200,
+  effectLengthMinS: 0.1,
   /** How many problems the validator lists before it stops reading a document. */
   issues: 40,
 } as const;
@@ -255,3 +278,7 @@ export function layoutMovesByGait(assetId: string): boolean {
   const { category } = assetSpec(assetId);
   return category === 'people' || category === 'animals';
 }
+
+/** The expressions everybody in a layout is given, counted. */
+export const layoutFaceBeats = (doc: Pick<LayoutDoc, 'scenes'>): number =>
+  doc.scenes.reduce((all, { blocking }) => all + blocking.reduce((some, { tracks }) => some + tracks.reduce((sum, { layers }) => sum + (layers?.face?.length ?? 0), 0), 0), 0);

@@ -171,6 +171,8 @@ describe('a face in shadow', () => {
     expect(kinds(build(back))).toMatchObject([{ severity: 'warning', entityIds: ['june'], message: expect.stringMatching(/JUNE's face is in shadow .* set_light/u) }]);
     expect(kinds(build(back, light({ lamps: [{ lampId: 'fill', x: 0.5, y: 1.8, z: 1.5 }] })))).toEqual([]);
     expect(kinds(build(light({ from: { shotId: 'sh1', side: 'front_left' } })))).toEqual([]);
+    // Nor of who is not there yet: the shot is over before they come.
+    expect(kinds(build(back, { op: 'set_presence', entityId: 'june', spans: [{ fromS: 60 }] }))).toEqual([]);
   });
 
   it('is never said of a light nobody set', () => {

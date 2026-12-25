@@ -68,6 +68,14 @@ function studio(more: Partial<LayoutStudioState> = {}, actions: Partial<LayoutSt
 afterEach(cleanup);
 
 describe("Deliver's panel", () => {
+  it('gives the sentence that says what an effect\'s colour stands for, and nothing where there is none', () => {
+    const { controller, show, store } = studio();
+    render(show(<LayoutDeliverPanel />));
+    expect(document.querySelector('[data-layout-studio-effect-words]')).toBeNull();
+    act(() => void controller.commit('Snow', [{ op: 'set_effect', sceneId: store.getState().sceneId!, effectId: 'snow', kind: 'snow' }]));
+    expect(document.querySelector('[data-layout-studio-effect-words]')!.textContent).toContain('the white shapes are snow');
+  });
+
   it('offers the models a layout clip is for, the documented one first and chosen, with what it asks', () => {
     const { store, deliver, show } = studio();
     render(show(<LayoutDeliverPanel />));

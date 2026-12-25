@@ -77,12 +77,38 @@ describe('the notes a message is sent with', () => {
     ['Light her from behind, warm and low', 'direction'],
     ['Haz que Ana diga hola a los tres segundos', 'direction'],
     ['彼女に赤いコートを着せて', 'direction'],
+    ['Ana smiles, then bursts into tears', 'face'],
+    ['she is delighted', 'face'],
+    ['he looks proud', 'face'],
+    ['make her blush', 'face'],
+    ['Give her a scared expression', 'face'],
+    ['June closes her eyes', 'face'],
+    ['Ben is furious and then worried', 'face'],
+    ['June nods, then shakes her head', 'face'],
+    ['She sobs and gasps', 'face'],
+    ['He raises an eyebrow, bored', 'face'],
+    ['Haz que Ana sonría', 'face'],
+    ['アナが笑う', 'face'],
+    ['Ana ağlasın', 'face'],
+    ['Er schreit und weint', 'face'],
+    ['Она улыбается', 'face'],
+    ['Ela sorri para a câmera', 'face'],
+    ['Make it snow hard', 'effects'],
+    ['The car explodes behind them at 3 seconds', 'effects'],
+    ['She vanishes at 4 s', 'effects'],
+    ['He fires a beam at the tank', 'effects'],
+    ['Pon humo detrás de Ana', 'effects'],
+    ['Une explosion derrière eux', 'effects'],
+    ['Asap keluar dari mobil', 'effects'],
+    ['बारिश करो', 'effects'],
+    ['Кенджи исчезает в дыму', 'effects'],
+    ['雨を降らせて', 'effects'],
   ])('are there for "%s"', (message, group) => {
     expect(chosenFor(message)).toContain(group);
   });
 
   it('are not sent for a word that only begins or ends alike', () => {
-    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して']) {
+    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid', 'Do it asap, and closer', 'Explore another angle', 'A better apparel shop', 'Поставь его лучше сюда', 'आगे बढ़ो', '火车在左边', '연기자를 왼쪽으로']) {
       expect(chosenFor(message), message).toEqual([]);
     }
   });
@@ -138,8 +164,28 @@ describe('the words of other languages', () => {
     ['Kenji runs after June', ['routines']],
     ['She pushes him over', ['fight']],
     ['Push in on June', []],
+    ['They sit round a campfire', ['effects']],
+    ['A bonfire on the beach', ['effects']],
+    ['A wildfire behind the hills', ['effects']],
+    ['Steam comes off the coffee', ['effects']],
+    ['It starts to drizzle', ['effects']],
+    ['They walk through a blizzard', ['effects']],
+    ['Bo throws a grenade', ['effects']],
+    ['Sie sitzen am Lagerfeuer', ['effects']],
+    ['Una hoguera en la playa', ['effects']],
+    ['Una fogata en el bosque', ['effects']],
   ])('are read for what they say: %s', (message, groups) => {
     expect(chosenFor(message)).toEqual(groups);
+  });
+
+  it.each([
+    ['A close-up of June from the left', 'face'],
+    ['Stell den Wein auf den Tisch', 'face'],
+    ['Schreib den Titel um', 'face'],
+    ['وجه الكاميرا إلى اليسار', 'face'],
+    ['叫他往左走', 'face'],
+  ])('are not read for a word of another meaning: %s', (message, group) => {
+    expect(chosenFor(message)).not.toContain(group);
   });
 });
 

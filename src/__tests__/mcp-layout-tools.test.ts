@@ -122,6 +122,23 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
   return { call, raw, service, user, records, enforce, context };
 }
 
+describe('who is hidden, in every answer with a report', () => {
+  const screen = { op: 'add_entity', sceneId: 'sc1', entityId: 'screen', assetId: 'prim.wall', x: 0, z: 2 };
+  const view = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.4, z: 6, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } };
+  const HIDDEN = /PROBLEMS: Ana is hidden by Wall segment \(screen\) for the whole shot/u;
+
+  it('is told by create_layout, edit_layout and get_layout', async () => {
+    const created = await harness().call('create_layout', { title: 'Jetty', ops: [place, view, screen] });
+    const edited = await harness({ doc: staged(place, view) }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [screen] });
+    const read = await harness({ doc: staged(place, view, screen) }).call('get_layout', { layout_id: LAYOUT });
+    for (const answer of [created, edited, read]) {
+      expect(answer.failed).toBe(false);
+      expect(answer.text).toMatch(HIDDEN);
+    }
+    expect((await harness({ doc: staged(place, view) }).call('get_layout', { layout_id: LAYOUT })).text).toContain('PROBLEMS: none');
+  });
+});
+
 describe('the layout tools an agent is offered', () => {
   it('are on the full server only, and the posting server says nothing of layouts', () => {
     const names = MCP_LAYOUT_TOOLS.map((tool) => tool.name);
@@ -155,11 +172,12 @@ describe('the layout tools an agent is offered', () => {
     expect(edit.inputSchema.safeParse({ ...args, docVersion: 4 }).success).toBe(false);
   });
 
-  it('write the names of the operations once, and have room for fifty more', () => {
+  it('write the names of the operations once, and have room for sixty of them in all', () => {
     const listed = JSON.stringify(MCP_LAYOUT_TOOLS.map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }) })));
     for (const op of LAYOUT_OP_NAMES) expect(listed.split(`"${op}"`), op).toHaveLength(2);
     const each = LAYOUT_OP_NAMES.join('').length / LAYOUT_OP_NAMES.length + '"",'.length;
-    expect(listed.length + 50 * each).toBeLessThan(12_000);
+    // A capacity, and not so many more than there are: each lane that lands uses some of the sixty.
+    expect(listed.length + Math.max(0, 60 - LAYOUT_OP_NAMES.length) * each).toBeLessThan(12_000);
   });
 
   it('hold a name to the same operations wherever one is given, and refuse another with all of them', () => {
@@ -180,8 +198,8 @@ describe('list_layout_assets', () => {
   it('gives an overview, a search and an operation’s fields', async () => {
     const { call, enforce } = harness();
     const overview = await call('list_layout_assets');
-    expect(overview.data.counts.people).toBe(4);
-    expect(overview.text).toMatch(/4 people/u);
+    expect(overview.data.counts.people).toBe(5);
+    expect(overview.text).toMatch(/5 people/u);
     expect(overview.text).toContain('over_shoulder');
 
     const found = await call('list_layout_assets', { search: 'sedan' });
@@ -367,6 +385,15 @@ describe('list_layouts and get_layout', () => {
     const asked = await call('get_layout', { layout_id: LAYOUT, marks_of: Array.from({ length: 20 }, (_, i) => `d-${i + 1}`) });
     expect(asked.data.truncated).toBeUndefined();
     expect(asked.data.left_out[0]).toMatch(/marks did not fit/u);
+    // Expressions are counted with the marks, and the operation that sets them replaces them all.
+    const faces = staged(
+      { op: 'stage_routine', shotId: 'sh1', kind: 'dance', performers: 30, idPrefix: 'd', x: 0, z: 0, formationChange: true },
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'act', assetId: 'person.actor', x: 9, z: 9 },
+      { op: 'perform_face', shotId: 'sh1', entityId: 'act', beats: [{ atS: 1, expression: 'smile' }] },
+    );
+    expect((await harness({ doc: faces }).call('get_layout', { layout_id: LAYOUT })).data.left_out).toEqual([
+      "It has many marks: name entities or shots in marks_of for theirs. Expressions (face) are counted with them, and perform_face replaces a person's whole list: read theirs before you change one.",
+    ]);
     expect(JSON.stringify(asked.data).length).toBeLessThan(MCP_RESULT_CHARACTER_CAP);
   });
 });
@@ -401,9 +428,11 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
     expect(read.data.reports[0].problems).toEqual([]);
     expect(read.data.reports[0].warnings).toEqual([
+      // The hydrant and a sign stand behind the car nearest the camera, and CAR 1 drives up the lane before CAR 2, which no line said then.
+      { kind: 'hidden', severity: 'warning', message: expect.stringMatching(/^(?=.*HYDRANT)(?=.*SIGN 7)(?=.*CAR 2).* are hidden by others in the shot for most of the shot or all of it: .*, unless that is meant$/u) },
       { kind: 'off_floor', severity: 'warning', message: expect.stringMatching(/^off the floor of City street, .*: TAXI from 0s, .*CAR 1 from 0s, .*CAR 2 from 0s, .*CAR 3 from 0s/u) },
     ]);
-    expect(read.text).toMatch(/PROBLEMS: none\nWARNINGS \(advice\): off the floor of City street/u);
+    expect(read.text).toMatch(/PROBLEMS: none\nWARNINGS \(advice\): .*HYDRANT.* are hidden .*; off the floor of City street/u);
   });
 
   it('names the subjects it leaves out and how to ask, and then gives the place in frame of each', async () => {
@@ -432,8 +461,8 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     expect(problems).toHaveLength(12);
     expect(report.length).toBeLessThanOrEqual(shotReport.LAYOUT_REPORT_RENDER_LIMIT);
     const lines = report.split('\n');
-    expect(lines.at(-1)).toBe(`WARNINGS (advice): ${warnings[0]!.message}`);
-    expect(warnings[0]!.message).toMatch(/^off the floor of City street, .*CAR 3 from 0s, as far as \(-1\.9, -62\)$/u);
+    expect(lines.at(-1)).toBe(`WARNINGS (advice): ${warnings.map(({ message }) => message).join('; ')}`);
+    expect(warnings.at(-1)!.message).toMatch(/^off the floor of City street, .*CAR 3 from 0s, as far as \(-1\.9, -62\)$/u);
     // The first few problems, whole, and where the rest are.
     const [, given, more] = /^PROBLEMS: (.*); and (\d+) more \(the problems list has the first 12\)$/u.exec(lines.at(-2)!)!;
     const said = given!.split('; ');
@@ -813,7 +842,7 @@ describe('a clip of a layout, asked for and waited for', () => {
   });
 
   it('is an open studio’s where the server does not draw it, and says why', async () => {
-    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
+    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['too_heavy', /too much close to the camera[^]*with fewer things or effects there[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
       const { call, wake } = asking({ by: 'studio', why });
       const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
       expect(data.drawn_by, why).toBe('studio');
@@ -953,6 +982,20 @@ describe('a clip of a layout, asked for and waited for', () => {
     const givenUp = waitOn([{ created_at, status: 'expired', error_code: 'editor_gone' }], true);
     expect((await givenUp.wait(30)).text).toContain(STUDIO);
     expect(givenUp.isServers).not.toHaveBeenCalled();
+  });
+
+  it('says what the colours of its effects stand for, of the version the clip was drawn from alone', async () => {
+    const made = { kind: 'ready', url: 'https://signed.test/clip', expiresInSeconds: 3600, export: { shotId: 'sh1', durationS: 7, fps: 24, aspect: '16:9', width: 1280, height: 720, clipBytes: 900, clipPath: 'uploads/clip.mp4' } };
+    const burning = staged({ op: 'set_effect', sceneId: 'sc1', effectId: 'burn', kind: 'fire', at: { x: 0, z: 0 } });
+    const opening = async (docVersion: number) => {
+      const h = waiting([{ status: 'done', export_id: REVISION }], made);
+      Object.assign(h.context.services, { readLayoutProject: vi.fn(async () => ({ ok: true, status: 200, body: { layout: { docVersion, doc: burning } } })) });
+      const { data, text } = await h.wait();
+      expect(text).toContain(data.prompt_opening.text);
+      return data.prompt_opening.text as string;
+    };
+    expect(await opening(4)).toMatch(/Take no colour.*the bright orange shapes are fire\. Make them real/u);
+    expect(await opening(5)).not.toContain('orange');
   });
 
   it('comes as an input create_media takes, with what the prompt opens with', async () => {

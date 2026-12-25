@@ -16,9 +16,11 @@ export type ViewSelection =
   | { kind: 'camera' }
   /** One mark of a subject, or one key of the camera (`entityId: 'camera'`), picked on the timeline. */
   | { kind: 'mark'; entityId: string; markId: string }
+  /** One of the scene's effects: a fire, the snow. */
+  | { kind: 'effect'; effectId: string }
   | null;
 
-/** What the next press on the ground does, when it does anything. */
+/** What the next press on the ground does, when it does anything. An effect is placed under its library id, "effect.fire". */
 export type ViewTool = { kind: 'place'; assetId: string } | { kind: 'mark' } | null;
 
 export type ViewPreviewSize = 'off' | 'small' | 'medium' | 'large';
@@ -69,7 +71,7 @@ export interface ViewEntityMove {
 
 export type ViewportGesture =
   /** A press on a subject, the camera or nothing. `additive` is a shift-press. */
-  | { kind: 'picked'; target: { kind: 'entity'; entityId: string } | { kind: 'camera' } | null; additive: boolean }
+  | { kind: 'picked'; target: { kind: 'entity'; entityId: string } | { kind: 'camera' } | { kind: 'effect'; effectId: string } | null; additive: boolean }
   /** The place tool was pressed on the ground. `keepTool` asks for another of the same. */
   | { kind: 'placed'; assetId: string; x: number; y: number; z: number; keepTool: boolean }
   /** The mark tool was pressed on the ground for the selected subject. */
@@ -87,6 +89,8 @@ export type ViewportGesture =
     }
   /** A gizmo drag ended, or the selection was dropped to the ground. One entry per subject moved. */
   | { kind: 'moved'; moves: ViewEntityMove[] }
+  /** An effect that stands in a place of its own was dragged this far, metres. */
+  | { kind: 'effectMoved'; effectId: string; dx: number; dy: number; dz: number }
   /** The camera's body was dragged at this time. */
   | { kind: 'cameraMoved'; time: number; x: number; y: number; z: number; pan: number; tilt: number; roll: number };
 

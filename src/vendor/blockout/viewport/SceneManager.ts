@@ -32,6 +32,9 @@ import {
   type ViewportHostState
 } from '@/lib/layout-view-host'
 import { entityLabelKey, entityVisualKey, environmentKey, overlayKey } from '@/lib/layout-view-diff'
+import { LayoutTimedLayer } from '@/lib/layout-effects-view'
+import { beforeHeadsAreDrawn } from '@/lib/layout-face-head'
+import { withSpokenMouths } from '@/lib/layout-face-speech'
 import { aimShotCamera, followParents, poseStandIns, trackedEntityIds } from '@/lib/layout-scene-pose'
 import { createViewGlide, VIEW_DAMPING_AT_60, type ViewGlide } from '@/lib/layout-view-glide'
 import {
@@ -178,6 +181,9 @@ export class SceneManager {
   })
   private normalMaterial = new THREE.MeshNormalMaterial()
 
+  /** Magic Booklet: subjects that appear and fade, and effects. */
+  private timed = new LayoutTimedLayer(this.scene)
+
   private raf = 0
   private lastFrameAt = 0
   // Upstream drew every frame of every second. The view now draws when
@@ -213,6 +219,8 @@ export class SceneManager {
     configureRenderer(this.renderer, 'editor')
 
     this.scene.background = new THREE.Color(0x1a1c20)
+    // Magic Booklet: whichever camera a page is drawn through, not from inside somebody's head.
+    this.scene.onBeforeRender = (_renderer, _scene, camera) => beforeHeadsAreDrawn(this.visuals.values(), camera)
 
     this.freeCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 500)
     this.freeCam.position.set(9, 7, 9)
@@ -435,6 +443,7 @@ export class SceneManager {
         m.dispose()
       }
     })
+    this.timed.dispose()
     this.depthMaterial.dispose()
     this.normalMaterial.dispose()
     this.visuals.clear()
@@ -483,6 +492,7 @@ export class SceneManager {
     const shot = shotOf(s)
     this.docScene = docScene
     this.shot = shot
+    this.timed.sync(docScene, shot)
     this.evaluator = docScene && shot ? new ShotEvaluator(docScene, shot) : null
 
     // --- diff entities
@@ -809,7 +819,7 @@ export class SceneManager {
       u.sunPosition!.value.copy(sunDir).normalize()
     }
 
-    this.scene.fog = env.fog > 0.01 ? new THREE.FogExp2(p.bg, env.fog * 0.06) : null
+    this.timed.setSceneFog(env.fog > 0.01 ? new THREE.FogExp2(p.bg, env.fog * 0.06) : null, { ambient: p.ambient, sun: p.sun, background: p.bg })
   }
 
   /* ------------------------------ interaction --------------------------- */
@@ -925,7 +935,7 @@ export class SceneManager {
     }
 
     // 2) Mark dropping
-    if (!s.readOnly && s.tool?.kind === 'mark' && s.selection) {
+    if (!s.readOnly && s.tool?.kind === 'mark' && s.selection && s.selection.kind !== 'effect') {
       const point = this.groundHit()
       if (point) {
         if (s.selection.kind === 'entity') {
@@ -950,7 +960,7 @@ export class SceneManager {
     // 3) Selection
     const pickables: THREE.Object3D[] = []
     // What is out of sight in the free view is not there to be pressed.
-    for (const [id, v] of this.visuals) if (s.lookThrough || !s.hidden.includes(id)) pickables.push(v.root)
+    for (const [id, v] of this.visuals) if ((s.lookThrough || !s.hidden.includes(id)) && this.timed.shows(id)) pickables.push(v.root)
     // Not through the shot's camera: the body stands exactly where that camera
     // is, a raycaster does not ask whether a thing is drawn, and its lens was
     // the nearest hit of almost every press, so no subject could be picked.
@@ -959,6 +969,11 @@ export class SceneManager {
     // Label sprites float above heads — picking through them selects what
     // the user actually aimed at.
     const hit = hits.find((h) => !(h.object instanceof THREE.Sprite))
+    const effect = this.timed.pick(this.raycaster)
+    if (effect && (!hit || effect.distance < hit.distance)) {
+      this.host.report({ kind: 'picked', target: { kind: 'effect', effectId: effect.effectId }, additive: false })
+      return
+    }
     if (hit) {
       let o: THREE.Object3D | null = hit.object
       while (o) {
@@ -998,7 +1013,7 @@ export class SceneManager {
     // hidden table stands would be left in the air. Through the shot's camera
     // everything is drawn, and is a surface.
     const { hidden, lookThrough } = this.currentState()
-    for (const [id, v] of this.visuals) if (lookThrough || !hidden.includes(id)) meshes.push(v.root)
+    for (const [id, v] of this.visuals) if ((lookThrough || !hidden.includes(id)) && this.timed.shows(id)) meshes.push(v.root)
     const hits = down.intersectObjects(meshes, true).filter((h) => !(h.object instanceof THREE.Sprite))
     return hits.length > 0 ? Math.max(0, hits[0]!.point.y) : 0
   }
@@ -1016,13 +1031,21 @@ export class SceneManager {
     }
     if (sel.kind === 'mark') return sel.entityId === 'camera' ? this.cameraBody : (this.visuals.get(sel.entityId)?.root ?? null)
     if (sel.kind === 'camera') return this.cameraBody
+    if (sel.kind === 'effect') return this.timed.chosenRoom
     return null
+  }
+
+  /** Magic Booklet: an effect faces no way, so its handles are those that move it, whatever the mode is. */
+  private gizmoMode: 'translate' | 'rotate' = 'translate'
+  private applyGizmoMode(): void {
+    this.transform.setMode(this.currentState().selection?.kind === 'effect' ? 'translate' : this.gizmoMode)
   }
 
   /** Set the gizmo mode; entities rotate around Y only (they stay upright). */
   setGizmoMode(mode: 'translate' | 'rotate'): void {
     this.needsRender = true
-    this.transform.setMode(mode)
+    this.gizmoMode = mode
+    this.applyGizmoMode()
     this.applyGizmoAxisLimits()
   }
 
@@ -1042,8 +1065,11 @@ export class SceneManager {
 
   private syncSelection(): void {
     const s = this.currentState()
-    const obj = this.selectedObject()
     this.transform.detach()
+    this.timed.choose(s.selection?.kind === 'effect' ? s.selection.effectId : null)
+    if (s.selection?.kind === 'effect') this.applyTime(s.time)
+    this.applyGizmoMode()
+    const obj = this.selectedObject()
     this.selectionBox.visible = false
     for (const box of this.extraSelectionBoxes) {
       this.overlay.remove(box)
@@ -1060,6 +1086,7 @@ export class SceneManager {
       const kitOnly = selectedEntityIds(s.selection).every((id) => isKitAsset(this.visuals.get(id)?.entity.assetId))
       if (isEntitySel && !kitOnly) this.transform.attach(obj)
       if (s.selection?.kind === 'camera') this.transform.attach(this.cameraBody)
+      if (s.selection?.kind === 'effect' && this.timed.chosenMoves) this.transform.attach(obj)
       this.applyGizmoAxisLimits()
     }
     if (obj && !outOfSight) {
@@ -1135,6 +1162,7 @@ export class SceneManager {
   /** Snapshot doc transforms of every selected entity when a drag starts. */
   private beginGizmoDrag(): void {
     const s = this.currentState()
+    if (s.selection?.kind === 'effect' && this.transform.dragging) this.timed.hold()
     const ids = selectedEntityIds(s.selection).filter((id) => !isKitAsset(this.visuals.get(id)?.entity.assetId))
     if (ids.length === 0) {
       this.dragStart = null
@@ -1185,6 +1213,13 @@ export class SceneManager {
       const pos = this.cameraBody.position
       const e = new THREE.Euler().setFromQuaternion(this.cameraBody.quaternion, 'YXZ')
       this.host.report({ kind: 'cameraMoved', time: s.time, x: pos.x, y: pos.y, z: pos.z, pan: e.y, tilt: e.x, roll: e.z })
+      return
+    }
+
+    if (sel.kind === 'effect') {
+      const moved = this.timed.letGo()
+      if (moved) this.host.report({ kind: 'effectMoved', effectId: moved.effectId, dx: moved.by.x, dy: moved.by.y, dz: moved.by.z })
+      this.requestRender()
       return
     }
 
@@ -1502,7 +1537,10 @@ export class SceneManager {
       const visual = this.visuals.get(id)
       if (visual) box.expandByObject(visual.root)
     }
-    if (box.isEmpty() && s.selection) box.expandByObject(this.cameraBody)
+    const effectRoom = s.selection?.kind === 'effect' ? this.timed.chosenRoom : null
+    if (effectRoom) box.expandByObject(effectRoom)
+    // Weather has no place: everything is fitted, as with nothing selected.
+    if (box.isEmpty() && s.selection && s.selection.kind !== 'effect') box.expandByObject(this.cameraBody)
     if (box.isEmpty()) {
       for (const [id, visual] of this.visuals) {
         if (!isKitAsset(visual.entity.assetId) && !s.hidden.includes(id)) box.expandByObject(visual.root)
@@ -1547,7 +1585,7 @@ export class SceneManager {
   /** Draws the subjects the studio has put out of sight (`show`), or leaves them out. */
   private showHidden(show: boolean): void {
     const hidden = this.currentState().hidden
-    for (const [id, visual] of this.visuals) visual.root.visible = show || !hidden.includes(id)
+    for (const [id, visual] of this.visuals) visual.root.visible = (show || !hidden.includes(id)) && this.timed.shows(id)
   }
 
   /* --------------------------- camera commands -------------------------- */
@@ -1589,8 +1627,8 @@ export class SceneManager {
   /* ------------------------------- playback ----------------------------- */
 
   private applyTime(t: number): void {
-    if (!this.evaluator || !this.shot) return
-    const state = this.evaluator.evaluate(t)
+    if (!this.evaluator || !this.docScene || !this.shot) return
+    const state = withSpokenMouths(this.evaluator.evaluate(t), this.docScene, this.shot, t)
 
     // An active gizmo drag owns this object's transform: re-applying the
     // evaluator pose every frame would freeze the drag in place. Same for
@@ -1641,6 +1679,8 @@ export class SceneManager {
       this.cameraBody.position.copy(this.shotCam.position)
       this.cameraBody.rotation.copy(this.shotCam.rotation)
     }
+
+    this.timed.apply(t, this.shotCam.position, (id) => this.visuals.get(id)?.root ?? null)
   }
 
   private loop = (): void => {
@@ -1862,8 +1902,9 @@ export class SceneManager {
     }
   ): void {
     // A clip is of the layout, not of what the studio has put out of sight.
-    this.showHidden(true)
+    // After the shot is put at t, which says who is there then.
     this.applyTime(t)
+    this.showHidden(true)
     // Editor aids must never reach an export. All of them hang under this one
     // group: grid, marks, paths, camera body, every selection box, the gizmo.
     const overlayWas = this.overlay.visible
@@ -1894,6 +1935,7 @@ export class SceneManager {
     // box it would swamp the depth/normal passes (background, not geometry).
     const skyWas = this.sky.visible
     if (pass !== 'clean') this.sky.visible = false
+    const effectsBack = pass === 'clean' ? null : this.timed.standAside()
     const bgWas = this.scene.background
     const fogWas = this.scene.fog
     if (pass === 'depth') {
@@ -1928,6 +1970,7 @@ export class SceneManager {
     this.scene.background = bgWas
     this.scene.fog = fogWas
     this.sky.visible = skyWas
+    effectsBack?.()
     // Restore the editor selection tint.
     this.tintedMaterials.forEach((t, i) => {
       const w = tintWas[i]

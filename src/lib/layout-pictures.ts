@@ -7,6 +7,8 @@ import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import sharp from './image-decoder';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { pictureEffectWords, planEffectWords } from './layout-effects-picture';
+import { isInThePicture, subjectsAShotIsAbout } from './layout-hidden';
 import { LETTER_HEIGHT, LETTER_WIDTH, drawLine, fillBox, write, writingWidth, type Canvas, type Tone } from './layout-picture-letters';
 import { PictureOverBudget, drawPicture, type PictureFrame } from './layout-picture-raster';
 import { PictureStage } from './layout-picture-stage';
@@ -48,6 +50,8 @@ export const LAYOUT_PICTURE_LIMITS = {
   poseSubjectWork: 100,
   poseMarkWork: 2,
   posesATurn: 50,
+  /** What moving one sculpted head costs in a frame, in the same samples: a body's joints cost next to nothing. */
+  headWork: 25_000,
   /** Names written in one frame. */
   names: 12,
   /** The most lines of what is hidden, and the least hidden that is worth one. */
@@ -55,13 +59,6 @@ export const LAYOUT_PICTURE_LIMITS = {
   seenHidden: 0.25,
   /** Hidden this much, a subject is lost to sight, and said to be whoever it is. */
   lost: 0.97,
-  /**
-   * The least of the frame a subject fills to be worth a line, and of itself that is inside the
-   * frame; or it fills this much of the frame, a close-up of which most is outside.
-   */
-  seenCovers: 0.0005,
-  seenWithin: 0.5,
-  closeCovers: 0.02,
   /** Seconds between two points of a path on a plan, beside its marks. */
   pathStepS: 0.2,
   /** Seconds a mark must be from the moments a path already goes through to have one of its own. */
@@ -84,7 +81,7 @@ export interface HiddenSubject {
   at_s: number;
   /** Of what is inside the frame of it. */
   hidden_percent: number;
-  /** What hides the most of it: an entity's id, or 'set'. */
+  /** What hides the most of it: an entity's id, an effect's, or 'set'. */
   behind: string;
   /** How much that alone hides. */
   behind_percent: number;
@@ -146,14 +143,6 @@ function sizeOf(shot: LayoutShot, longest: number): { width: number; height: num
   return { width: Math.round(wide), height: Math.round(wide / aspect) };
 }
 
-/** The subjects a shot is about: those with a label and those asked for, or all where that is none. Never the set. */
-function aboutOf(scene: LayoutScene, asked: readonly string[] = []): ReadonlySet<string> {
-  const kit = layoutKitId(scene.id);
-  const all = scene.entities.filter((entity) => entity.id !== kit);
-  const about = all.filter((entity) => entity.label || asked.includes(entity.id));
-  return new Set((about.length > 0 ? about : all).map((entity) => entity.id));
-}
-
 type Plate = { left: number; top: number; right: number; bottom: number };
 
 /**
@@ -202,12 +191,12 @@ type Hiding = HiddenSubject & { first: boolean; area: number };
 
 function hiddenIn(frame: PictureFrame, scene: LayoutScene, shotId: string, time: number, about: ReadonlySet<string>): Hiding[] {
   const kit = layoutKitId(scene.id);
-  const { seenHidden, lost, seenCovers, seenWithin, closeCovers } = LAYOUT_PICTURE_LIMITS;
+  const { seenHidden, lost } = LAYOUT_PICTURE_LIMITS;
   return [...frame.subjects].flatMap(([id, { covers, hidden, hiddenBy, within }]) => {
     const first = about.has(id);
     // Anybody lost to sight is told of, and of the ones the shot is about anybody much hidden.
     if (id === kit || hidden < (first ? seenHidden : lost)) return [];
-    if (covers < closeCovers && (covers < seenCovers || within < seenWithin)) return [];
+    if (!isInThePicture({ covers, within })) return [];
     const [most] = hiddenBy;
     return [{
       shot_id: shotId,
@@ -362,7 +351,7 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   const path = pathTimes(scene, shot, actors.length);
   for (const [index, time] of path.times.entries()) {
     if (index % LAYOUT_PICTURE_LIMITS.posesATurn === 0) await turn();
-    stage.poseAt(time);
+    stage.placeAt(time);
     for (const { id, root } of actors) paths.get(id)!.push(root.position.clone());
     cameraPath.push({ at: stage.camera.position.clone(), ...wedgeOf(stage.camera) });
   }
@@ -389,7 +378,7 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   eye.position.set(middle.x, Math.max(200, bounds.max.y + 50), middle.z);
   // Straight down, with -z up the page and +x to the right.
   eye.rotation.set(-Math.PI / 2, 0, 0);
-  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork - path.work });
+  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork - path.work - stage.heads * LAYOUT_PICTURE_LIMITS.headWork });
   // Looked for before anything of ours is drawn over it.
   const hidden = hiddenIn(canvas, scene, shot.id, 0, about);
   const onPage = ({ x, z }: { x: number; z: number }): [number, number] => [((x - middle.x) / metresWide + 0.5) * width, ((z - middle.z) / metresHigh + 0.5) * height];
@@ -470,7 +459,7 @@ const boxedWords = (boxed: Iterable<string>): string => {
 export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureRequest): Promise<LayoutPictures> {
   if (request.kind === 'above') {
     const { scene, shot } = findShot(doc, request.shotId);
-    const { canvas, metres, hidden, path, outside, boxed } = await planOf(scene, shot, aboutOf(scene, request.about));
+    const { canvas, metres, hidden, path, outside, boxed } = await planOf(scene, shot, subjectsAShotIsAbout(scene, request.about));
     const worst = worstOf(hidden);
     const drawn = [{ shot_id: shot.id, at_s: 0 }];
     return {
@@ -484,6 +473,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
       words: [
         `PICTURE: shot ${shot.id} from straight above, as it starts: -z is up the page and +x to the right. The short black stroke on a subject is the way it faces; a line is where it goes, ending in a square. Orange is the camera, its path and the edges of what it takes in, fainter at the shot's end. The bar is ${metres} m. A ceiling is left off, and what is under a roof, a shelf or a tree is covered by it. ${whatItIs('a floor grid (1 m), paths and entity ids')}`,
         hiddenWords(worst, true),
+        planEffectWords(scene),
         outside.length ? `Outside this page: ${someOf(outside)}.` : '',
         canvas.coarse ? 'Drawn coarse, since so much stands on this page.' : '',
         // Marks nearer than the least gap are one moment on any page: only what a limit left out is told.
@@ -505,7 +495,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
   let left: number = LAYOUT_PICTURE_LIMITS.work;
   for (const shotId of shotIds) {
     const { scene, shot } = findShot(doc, shotId);
-    const about = aboutOf(scene, several ? [] : request.about);
+    const about = subjectsAShotIsAbout(scene, several ? [] : request.about);
     const times = several
       ? [0, shot.duration]
       : (request.at ? [...new Set(request.at)] : Array.from({ length: LAYOUT_PICTURE_LIMITS.shotFrames }, (_, index) => (index / (LAYOUT_PICTURE_LIMITS.shotFrames - 1)) * shot.duration));
@@ -519,6 +509,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
       try {
         if (left <= 0) throw new PictureOverBudget(0);
         if (!stage) boxed.push(...(stage = new PictureStage(scene, shot)).boxed);
+        left -= stage.heads * LAYOUT_PICTURE_LIMITS.headWork;
         frame = stage.frameAt(time, { ...size, floor: true, budget: Math.min(left, LAYOUT_PICTURE_LIMITS.frameWork) });
       } catch (error) {
         if (!(error instanceof PictureOverBudget)) throw error;
@@ -550,6 +541,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
     words: [
       `PICTURE: ${which}, through the shot's camera. ${whatItIs('a floor grid (1 m), thirds and entity ids')}`,
       hiddenWords(worst),
+      pictureEffectWords([...new Set(shotIds.map((id) => findShot(doc, id).scene))]),
       notDrawn.length ? `Not in the picture: ${someOf(notDrawn, 12)}. One picture holds ${LAYOUT_PICTURE_LIMITS.shots} shots, and has a limit to how much it draws: ask for these by themselves.` : '',
       coarse.length ? `Drawn coarse, since so much fills them: ${someOf(coarse.map((one) => `${one.shot_id} at ${one.at_s} s`))}.` : '',
       unnamed > 0 ? `Up to ${unnamed} of the subjects in a frame have no name on it, for want of room.` : '',

@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendInfo } from '@/lib/backend-logger';
 import { editLayoutWithOps, findLandedLayoutBatch } from '@/lib/layout-agent-service';
-import { reportShots } from '@/lib/layout-agent-view';
+import { loadLayoutHidden, reportShots } from '@/lib/layout-agent-view';
 import {
   LAYOUT_ASSISTANT_KEY_PATTERN,
   LAYOUT_ASSISTANT_LIMITS,
@@ -153,10 +153,10 @@ function historyThatFits(history: readonly LayoutAssistantTurn[], build: (turns:
 }
 
 /** What the open shot's report finds wrong in a layout the assistant has just changed. */
-function problemsOf(doc: LayoutDoc, shotId: string): LayoutAssistantProblem[] {
+async function problemsOf(doc: LayoutDoc, shotId: string): Promise<LayoutAssistantProblem[]> {
   try {
     const shot = doc.scenes.some((scene) => scene.shots.some((candidate) => candidate.id === shotId)) ? shotId : doc.scenes[0]!.shots[0]!.id;
-    return reportShots(doc, [shot])
+    return reportShots(doc, [shot], { hidden: await loadLayoutHidden() })
       .flatMap((report) => [...report.problems, ...report.warnings].map((problem) => ({ shotId: report.shot_id, severity: problem.severity, message: problem.message })))
       .slice(0, LAYOUT_ASSISTANT_LIMITS.problems);
   } catch (error) {
@@ -347,7 +347,7 @@ export async function answerLayoutAssistantMessage({
   }
 
   const groups = layoutAssistantOpGroups(layout.doc, request);
-  const view = viewLayoutForAssistant(layout.doc, request.shotId, groups);
+  const view = viewLayoutForAssistant(layout.doc, request.shotId, groups, await loadLayoutHidden());
   const system = buildLayoutAssistantSystemPrompt();
   const { json } = view;
   /** The message with the notes of these groups, and as many earlier turns as fit. */
@@ -472,7 +472,7 @@ export async function answerLayoutAssistantMessage({
       reply: result.reply,
       applied: result.kind === 'applied' ? result.applied : [],
       docVersion: changed ? changed.docVersion : layout.docVersion,
-      problems: changed ? problemsOf(changed.doc, view.shotId) : [],
+      problems: changed ? await problemsOf(changed.doc, view.shotId) : [],
     };
     type Settled = { kind: 'done'; charge: NonNullable<LayoutAssistantAnswer['charge']> } | { kind: 'amount' } | { kind: 'unknown' };
     /**

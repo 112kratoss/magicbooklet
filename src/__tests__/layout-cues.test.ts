@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { viewLayout } from '@/lib/layout-agent-view';
-import { cuePromptWords, cueReportLine, mouthOpenAt, spokenSeconds, type LayoutCue } from '@/lib/layout-cues';
+import { cuePromptWords, cueReportLine, mouthAt, spokenSeconds, type LayoutCue } from '@/lib/layout-cues';
 import { createLayoutDoc, serializeLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
@@ -178,7 +178,7 @@ describe('how long a line takes', () => {
 
 describe('the mouth', () => {
   const said: LayoutCue[] = [{ id: 'l1', kind: 'line', at: 2, length: 2, by: 'june', text: 'Where were you today' }];
-  const over = (list: LayoutCue[], who = 'june') => Array.from({ length: 401 }, (_, index) => mouthOpenAt(list, who, index / 100));
+  const over = (list: LayoutCue[], who = 'june') => Array.from({ length: 401 }, (_, index) => mouthAt(list, who, index / 100).open);
 
   it('moves only while its own person speaks, between shut and wide', () => {
     const open = over(said);
@@ -202,5 +202,30 @@ describe('the mouth', () => {
     expect(over(said)).toEqual(over(said));
     const open = over(said);
     expect(Math.max(...open.map((value, index) => Math.abs(value - (open[index - 1] ?? 0))))).toBeLessThan(0.25);
+  });
+
+  it('goes on to the end of a line in a script with no spaces, and shuts at its stops', () => {
+    const lines = {
+      chinese: '我们应该早点离开这里因为他们马上就要来了而且他们不会听我们说的任何话你明白吗',
+      japanese: 'もっと早くここを出るべきだった彼らはもうすぐ来るし私たちの話なんて聞いてくれない',
+      thai: 'เราน่าจะออกไปจากที่นี่ตั้งแต่ชั่วโมงก่อนเพราะพวกเขากำลังจะมาแล้วและจะไม่ฟังเรา',
+    };
+    for (const [script, text] of Object.entries(lines)) {
+      const length = spokenSeconds(text);
+      const open = Array.from({ length: Math.floor(length * 100) }, (_, index) => mouthAt([{ id: 'l1', kind: 'line', at: 0, by: 'june', text }], 'june', index / 100).open);
+      const last = open.findLastIndex((value) => value > 0.02) / 100;
+      expect(length, script).toBeGreaterThan(4);
+      expect(length - last, script).toBeLessThan(0.2);
+    }
+    const stop = Array.from({ length: 200 }, (_, index) => mouthAt([{ id: 'l1', kind: 'line', at: 0, length: 2, by: 'june', text: '等等，快走' }], 'june', index / 100).open);
+    // Two signs, a stop, two signs: shut for longer in the middle than between two signs.
+    expect(stop.slice(80, 105).filter((value) => value === 0).length).toBeGreaterThan(10);
+  });
+
+  it('says when a line is being said, coming and going with it', () => {
+    const saying = (t: number) => mouthAt(said, 'june', t).saying;
+    expect([1.9, 2, 3, 4].map(saying)).toEqual([0, 0, 1, 0]);
+    expect(saying(2.06)).toBeCloseTo(0.5);
+    expect(saying(3.94)).toBeCloseTo(0.5);
   });
 });

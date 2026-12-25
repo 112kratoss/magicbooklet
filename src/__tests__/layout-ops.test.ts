@@ -64,7 +64,7 @@ describe('a fresh layout', () => {
   });
 
   it('has a line of documentation for every operation', () => {
-    expect(LAYOUT_OP_NAMES).toHaveLength(33);
+    expect(LAYOUT_OP_NAMES).toHaveLength(37);
     expect(Object.keys(LAYOUT_OP_DOCS).sort()).toEqual([...LAYOUT_OP_NAMES].sort());
   });
 });

@@ -45,6 +45,56 @@ describe('the pictures of a layout', () => {
     expect(wide.drawn.map((one) => one.at_s)).toEqual([0, 1.6, 3.2, 4.8, 6.4, 8]);
   });
 
+  it('has the effects of a shot in its frames, says what of them it leaves out, and holds the heaviest', async () => {
+    const effect = (effectId: string, kind: string, more: Record<string, unknown> = {}) => ({ op: 'set_effect', sceneId: 'sc1', effectId, kind, ...more });
+    const ana = [add('ana', 'person.woman', 0, 0), camera('sh1', 0, 6)];
+    const orange = async (doc: LayoutDoc, at: number) => {
+      const { image } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [at] });
+      const { data } = await pixels(image.data);
+      let count = 0;
+      for (let index = 0; index < data.length; index += 3) if (data[index]! > 200 && data[index + 1]! < 190 && data[index + 2]! < 90) count++;
+      return count;
+    };
+    const boom = made([...ana, effect('boom', 'explosion', { at: { x: 1, z: 0 }, startS: 2, sizeM: 3 })]);
+    expect([await orange(boom, 1), (await orange(boom, 2.4)) > 1000]).toEqual([0, true]);
+    // Somebody who is not there yet is not in the frame, and has no name on it.
+    const away = made([...ana, { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 4 }] }]);
+    const seen = (time: number) => new PictureStage(away.scenes[0]!, away.scenes[0]!.shots[0]!).frameAt(time, { width: 200, height: 112 }).subjects.has('ana');
+    expect([seen(1), seen(5)]).toEqual([false, true]);
+
+    const heaviest = made([
+      ...ana,
+      ...Array.from({ length: 20 }, (_, index) => effect(`e${index}`, ['explosion', 'fire', 'smoke', 'lightning'][index % 4]!, { at: { x: (index % 5) - 2, z: -index / 4 }, startS: 0, strength: 1, lengthS: 8 })),
+      effect('s', 'snow', { strength: 1 }), effect('r', 'rain', { strength: 1 }), effect('w', 'fog'),
+    ]);
+    const all = await drawLayoutPictures(heaviest, { kind: 'shot', shotId: 'sh1' });
+    expect(all.drawn).toHaveLength(LAYOUT_PICTURE_LIMITS.shotFrames);
+    expect(all.notDrawn).toEqual([]);
+    expect(all.words).toMatch(/A fog effect is drawn.*Snow and rain are thinner here/u);
+    expect((await drawLayoutPictures(heaviest, { kind: 'above', shotId: 'sh1' })).words).toMatch(/Effects are not on a plan/u);
+    expect((await drawLayoutPictures(made(ana), { kind: 'shot', shotId: 'sh1' })).words).not.toMatch(/fog effect|Effects are|thinner/u);
+  });
+
+  it('counts whoever stands in smoke, or far off in fog, as hidden by it, and nobody by rain', async () => {
+    const effect = (effectId: string, kind: string, more: Record<string, unknown>) => ({ op: 'set_effect', sceneId: 'sc1', effectId, kind, ...more });
+    const seen = async (z: number, ...effects: Record<string, unknown>[]) => {
+      const doc = made([add('ana', 'person.woman', 0, z), camera('sh1', 0, 6), ...effects]);
+      const { hidden, words } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [3] });
+      return { hidden, seen: words.split('\n').find((line) => line.startsWith('SEEN'))! };
+    };
+    expect((await seen(0)).hidden).toEqual([]);
+    const smoke = await seen(0, effect('cloud', 'smoke', { at: { x: 0, z: 0 }, startS: 0, sizeM: 4, strength: 1 }));
+    expect(smoke.hidden).toEqual([expect.objectContaining({ entity_id: 'ana', behind: 'cloud' })]);
+    expect(smoke.hidden[0]!.hidden_percent).toBeGreaterThan(60);
+    expect(smoke.seen).toMatch(/ana.*cloud/u);
+    // Beside the smoke she is seen, and so is somebody near in a fog that swallows the far end.
+    expect((await seen(0, effect('cloud', 'smoke', { at: { x: 9, z: -4 }, startS: 0, sizeM: 1 }))).hidden).toEqual([]);
+    const fog = effect('mist', 'fog', { strength: 1 });
+    expect((await seen(3, fog)).hidden).toEqual([]);
+    expect((await seen(-3, fog)).hidden).toEqual([expect.objectContaining({ entity_id: 'ana', behind: 'mist', hidden_percent: 100 })]);
+    expect((await seen(0, effect('wet', 'rain', { strength: 1 }))).hidden).toEqual([]);
+  });
+
   it('shows twelve shots at most and names the rest', async () => {
     const doc = made([add('ana', 'person.woman', 0, 0), camera('sh1', 0, 6), ...shots(11)]);
     const all = doc.scenes[0]!.shots.map((shot) => shot.id);
@@ -212,7 +262,7 @@ describe('what a picture may cost', () => {
       expect(validateLayoutDoc(doc)).toEqual([]);
       return doc;
     };
-    const posed = vi.spyOn(PictureStage.prototype, 'poseAt');
+    const posed = vi.spyOn(PictureStage.prototype, 'placeAt');
     let [before, longest, done] = [0, 0, false];
     const watch = () => {
       longest = Math.max(longest, posed.mock.calls.length - before);
@@ -223,8 +273,8 @@ describe('what a picture may cost', () => {
       setImmediate(watch);
       const plan = await drawLayoutPictures(crowd(200), { kind: 'above', shotId: 'sh1' });
       done = true;
-      // No more than fifty moments, and the two the plan itself is drawn from, between two turns of other calls.
-      expect(longest).toBeLessThanOrEqual(52);
+      // No more than fifty moments between two turns of other calls.
+      expect(longest).toBeLessThanOrEqual(50);
       const work = posed.mock.calls.length * (40 * LAYOUT_PICTURE_LIMITS.poseSubjectWork + 40 * 200 * LAYOUT_PICTURE_LIMITS.poseMarkWork);
       expect(work).toBeLessThan(LAYOUT_PICTURE_LIMITS.poseWork * 1.05);
       expect(plan.words).toMatch(/Not in the paths: \d{4} marks, each less than 0\.\d+ s from a moment that is\./u);
@@ -236,7 +286,7 @@ describe('what a picture may cost', () => {
 
   it('goes through every mark of an ordinary shot, and says nothing of it', async () => {
     const times = [1.23, 1.31, 4.01, 5.77];
-    const posed = vi.spyOn(PictureStage.prototype, 'poseAt');
+    const posed = vi.spyOn(PictureStage.prototype, 'placeAt');
     const { words } = await drawLayoutPictures(made([
       { op: 'update_shot', shotId: 'sh1', durationS: 8 }, add('ana', 'person.woman', 0, 0), run('ana', [[0, 0, 0], ...times.map((time, index): [number, number, number] => [time, index % 2, 1])]), camera('sh1', 0, 6),
     ]), { kind: 'above', shotId: 'sh1' });
@@ -244,6 +294,29 @@ describe('what a picture may cost', () => {
     posed.mockRestore();
     expect(moments).toEqual(expect.arrayContaining([0, ...times, 8]));
     expect(words).not.toContain('Not in the paths');
+  });
+
+  it('works out a path without moving a face, and counts heads in what a frame may cost', async () => {
+    const face = (id: string) => ({ op: 'perform_face', shotId: 'sh1', entityId: id, beats: Array.from({ length: 16 }, (_, index) => ({ atS: index * 0.5, expression: index % 2 ? 'scream' : 'smile', overS: 0.5 })) });
+    const doc = made([add('ana', 'person.actor', 0, 0, { label: 'Ana' }), add('bo', 'person.actor', 1, 0), run('ana', [[0, 0, 0], [7, 3, 1]]), face('ana'), face('bo'), camera('sh1', 0, 6)]);
+    const moved = vi.spyOn(PictureStage.prototype, 'poseAt');
+    const frames = vi.spyOn(PictureStage.prototype, 'frameAt');
+    try {
+      await drawLayoutPictures(doc, { kind: 'above', shotId: 'sh1' });
+      // Only the moment the plan is drawn from has its faces, however many the paths go through.
+      expect(moved.mock.calls.every(([time]) => time === 0)).toBe(true);
+      expect(moved.mock.calls.length).toBeLessThanOrEqual(2);
+      const { drawn } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1' });
+      expect(drawn).toHaveLength(6);
+      const { work, frameWork, headWork } = LAYOUT_PICTURE_LIMITS;
+      const spent = frames.mock.results.reduce((sum, { value }) => sum + (value as { work: number }).work, 0);
+      expect(spent).toBeLessThan(work);
+      expect(frames.mock.calls[0]![1].budget).toBe(Math.min(work - 2 * headWork, frameWork));
+      expect(new PictureStage(doc.scenes[0]!, doc.scenes[0]!.shots[0]!).heads).toBe(2);
+    } finally {
+      moved.mockRestore();
+      frames.mockRestore();
+    }
   });
 
   it('says nothing of a fight’s marks that fall together: no limit left them out', async () => {

@@ -78,6 +78,8 @@ export interface LayoutStudioKey {
 export interface LayoutStudioKeyTarget {
   /** The focused element takes typing: a text field, a select, anything editable. */
   editable: boolean;
+  /** It is a list to choose from: it has nothing of its own to undo, so undo and redo are the studio's. */
+  choice?: boolean;
   /** The focused element is pressed by Space or Enter itself: a button, a link, a tab. */
   pressable: boolean;
   /** The focused element moves by the arrow keys itself: a range, a radio group, a tab list. */
@@ -90,7 +92,8 @@ export interface LayoutStudioKeyTarget {
 const PAD_AS_ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 
 export function layoutStudioCommandFor(key: LayoutStudioKey, target: LayoutStudioKeyTarget): LayoutStudioCommand | null {
-  if (key.isComposing || target.editable) return null;
+  if (key.isComposing) return null;
+  if (target.editable && !(target.choice && (key.ctrlKey || key.metaKey) && !key.altKey && ['z', 'y'].includes(key.key.toLowerCase()))) return null;
   // The number pad is the view's, as 3D tools have it: 1 front, 3 right, 7 top, with Ctrl the far
   // side, 0 the camera and the point the selection. Read by the physical key: its digits are the
   // top row's to `key`, which are the studio's steps.
@@ -263,7 +266,7 @@ export function layoutStudioKeyTargetOf(element: Element | null): LayoutStudioKe
     (element as HTMLElement).isContentEditable === true;
   const pressable = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || isChoiceInput || role === 'button' || role === 'tab';
   const ownsArrows = isRange || type === 'radio' || role === 'radio' || role === 'tab' || role === 'slider' || role === 'option';
-  return { editable, pressable, ownsArrows, ...(tag === 'VIDEO' || tag === 'AUDIO' ? { media: true } : {}) };
+  return { editable, pressable, ownsArrows, ...(tag === 'SELECT' ? { choice: true } : {}), ...(tag === 'VIDEO' || tag === 'AUDIO' ? { media: true } : {}) };
 }
 
 /**

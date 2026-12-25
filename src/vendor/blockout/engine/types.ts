@@ -160,9 +160,22 @@ export interface CameraMark extends MarkBase {
   focusDistance?: number
 }
 
+/**
+ * Magic Booklet: one beat of a pose that lies over what the marks do. It takes
+ * `over` seconds to arrive, is reached at `time` and is held until the next one
+ * starts to arrive. `joints` are added to the body's.
+ */
+export interface PoseBeat {
+  time: number
+  over: number
+  joints: Record<string, number>
+}
+
 export interface EntityTrack {
   entityId: string
   marks: ActorMark[]
+  /** Magic Booklet: poses over the marks, by what they are of (layeredJoints in evaluate.ts). */
+  layers?: { [layer: string]: PoseBeat[] | undefined }
 }
 
 /**
