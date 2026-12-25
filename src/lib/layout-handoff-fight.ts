@@ -60,8 +60,17 @@ interface Blow {
   short: number | null;
 }
 
+/** Those of a shot are asked for by each cut of a film that shows it, and are the same for all of them. */
+const known = new WeakMap<LayoutShotView['evaluator'], Blow[]>();
+
 /** The blows of a scene by this shot's clock, each at the mark of whoever strikes it: a cut of a film between two of them is in the fight all the same. */
 function blowsOf(view: LayoutShotView): Blow[] {
+  const blows = known.get(view.evaluator) ?? findBlows(view);
+  known.set(view.evaluator, blows);
+  return blows;
+}
+
+function findBlows(view: LayoutShotView): Blow[] {
   const entityOf = (id: string) => view.scene.entities.find((entity) => entity.id === id);
   return (view.scene.blocking[0]?.tracks ?? []).flatMap(({ entityId: by, marks }) =>
     marks.flatMap(({ hit, time: t }): Blow[] => {

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { useWebGenerationModelCatalog } from '@/lib/generation-model-client';
-import { filmEffectPromptWords, shotEffectPromptWords } from '@/lib/layout-effects-moments';
+import { filmEffectPromptWordsInSteps, shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';
@@ -12,10 +12,12 @@ import { filmOfLength } from '@/lib/layout-film-edit';
 import { layoutFilmById, planLayoutFilm } from '@/lib/layout-film-frames';
 import { filmInput } from '@/lib/layout-film-ops';
 import { planLayoutFilmExport } from '@/lib/layout-film-source';
+import type { InSteps } from '@/lib/layout-in-steps';
 import { layoutHandOffAddress } from '@/lib/layout-studio-deliver';
 import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
+import { useLayoutWork } from '@/lib/use-layout-work';
 import { shotOf } from '@/lib/layout-view-host';
 
 import { layoutModelLine } from '../../../ugc-mobile/lib/layout-reference/layout-reference';
@@ -89,7 +91,15 @@ export default function LayoutDeliverPanel() {
   const askedFilmId = useLayoutStudio((studio) => studio.deliverFilmId);
   // A film that was undone, or removed by an agent, leaves the shot to be delivered.
   const film = askedFilmId ? layoutFilmById(doc, askedFilmId) : null;
-  const effectWords = useMemo(() => (doc && film ? filmEffectPromptWords(doc, film) : doc && shotId ? shotEffectPromptWords(doc, shotId) : ''), [doc, film, shotId]);
+  const sayEffects = useMemo((): (() => InSteps<string>) | null => {
+    if (!doc) return null;
+    if (film) return () => filmEffectPromptWordsInSteps(doc, film);
+    if (!shotId) return null;
+    return function* () {
+      return shotEffectPromptWords(doc, shotId);
+    };
+  }, [doc, film, shotId]);
+  const { value: effectWords } = useLayoutWork(sayEffects);
   const filmPlan = useMemo(() => (doc && film ? planLayoutFilm(doc, film) : null), [doc, film]);
   const filmId = filmPlan ? filmPlan.filmId : null;
   const what = filmId ? 'film' : 'shot';

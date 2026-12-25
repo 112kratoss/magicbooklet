@@ -182,14 +182,44 @@ const withoutLayers = (scene: LayoutScene): LayoutScene => ({
   blocking: scene.blocking.map((take) => ({ ...take, tracks: take.tracks.map((track) => (track.layers ? { ...track, layers: undefined } : track)) })),
 });
 
-/** A shot, or the `window` of it that a cut of a film shows: `last` is the moment of its last frame, where that is known. */
-export function viewLayoutShot(doc: LayoutDoc, shotId: string, window?: { from: number; to: number; last?: number }): LayoutShotView {
-  const stored = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
-  if (!stored) throw new Error(`no shot "${shotId}"`);
+/** What a cut of a film shows of a shot: `last` is the moment of its last frame, where that is known. */
+export interface LayoutShotWindow {
+  from: number;
+  to: number;
+  last?: number;
+}
+
+const through = (whole: LayoutShotView, { from, to, last = to }: LayoutShotWindow): LayoutShotView => ({ ...whole, shot: { ...whole.shot, duration: last }, from, leaves: to });
+
+/** A shot, or the `window` of it that a cut of a film shows. */
+export const viewLayoutShot = (doc: LayoutDoc, shotId: string, window?: LayoutShotWindow): LayoutShotView => layoutShotViewer(doc)(shotId, window);
+
+/**
+ * The same for many cuts of one layout, one after the other: a shot is opened once, however often a
+ * film comes back to it, what was played of it is remembered, and shots of one scene share the paths
+ * of everybody in it. It holds for as long as the layout is this object.
+ */
+export function layoutShotViewer(doc: LayoutDoc): (shotId: string, window?: LayoutShotWindow) => LayoutShotView {
+  const opened = new Map<string, LayoutShotView>();
+  const inScene = new Map<string, ShotEvaluator>();
+  return (shotId, window) => {
+    let whole = opened.get(shotId);
+    if (!whole) {
+      const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
+      if (!scene) throw new Error(`no shot "${shotId}"`);
+      whole = openShot(scene, shotId, inScene.get(scene.id));
+      opened.set(shotId, whole);
+      if (!inScene.has(scene.id)) inScene.set(scene.id, whole.evaluator);
+    }
+    return window ? through(whole, window) : whole;
+  };
+}
+
+function openShot(stored: LayoutScene, shotId: string, built: ShotEvaluator | undefined): LayoutShotView {
   const shot = stored.shots.find((candidate) => candidate.id === shotId)!;
   const entities = entitiesInShot(stored, shot);
   const scene: LayoutScene = entities === stored.entities ? stored : { ...stored, entities };
-  const evaluator = new ShotEvaluator(scene, shot);
+  const evaluator = new ShotEvaluator(scene, shot, built);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const byId = new Map(scene.entities.map((entity) => [entity.id, entity]));
   const subjects = scene.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId) && (entity.label !== undefined || isMover(entity) || goesSomewhere(scene, entity)));
@@ -211,9 +241,8 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string, window?: { from: 
   const isThere = (entityId: string, time: number): boolean => byId.has(entityId) && isPresentAt(byId.get(entityId)!.presence, time);
   return {
     scene,
-    shot: window ? { ...shot, duration: window.last ?? window.to } : shot,
-    from: window?.from ?? 0,
-    ...(window ? { leaves: window.to } : {}),
+    shot,
+    from: 0,
     subjects,
     at,
     stateOf,

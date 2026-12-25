@@ -17,6 +17,7 @@
  */
 
 import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment } from './layout-handoff-moments';
+import type { InSteps } from './layout-in-steps';
 
 /** Whose figures the first frame still gives. */
 export type FrameFigures = 'all' | 'largest' | 'none';
@@ -124,7 +125,7 @@ function stepsOf(parts: readonly PartToShorten[]): Step[] {
  * takes, or nothing is left that may go. `measure` puts the prompt together and is asked a few times
  * only: what a step saves is counted from the piece it takes away.
  */
-export function shorten(parts: readonly PartToShorten[], most: number, measure: () => PromptSize): void {
+export function* shorten(parts: readonly PartToShorten[], most: number, measure: () => PromptSize): InSteps<void> {
   let next = 0;
   let steps: Step[] | null = null;
   for (;;) {
@@ -137,6 +138,7 @@ export function shorten(parts: readonly PartToShorten[], most: number, measure: 
       words -= less.words;
       over -= less.characters;
       next++;
+      yield;
     }
     if (next === from) return;
   }

@@ -19,6 +19,7 @@ import { cameraJumpsIn, cameraTold, type CameraTold } from './layout-handoff-cam
 import { type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { countWords, everythingKept, figuresGone, keptEveryMove, roomLeft, shorten, type FrameFigures, type Kept, type PartToShorten } from './layout-handoff-shorten';
+import { allAtOnce } from './layout-in-steps';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
 import { isEverSeen, tellLooks, withoutAt, type LayoutLooksTold, type LayoutPictureTold, type LayoutPlaceLook } from './layout-handoff-looks';
 import { cuePromptWords } from './layout-cues';
@@ -479,7 +480,7 @@ export function buildLayoutHandoff(doc: LayoutDoc, shotId: string, model: Layout
     const prompt = written();
     return { prompt, words: countWords(prompt) - own - told.camera()!.uncounted, over: model.asSent(prompt, pictures).length - model.mostCharacters };
   };
-  shorten([told], most, measure);
+  allAtOnce(shorten([told], most, measure));
   let { prompt } = measure();
   // Last, the size of the picture, its side and its height, where there is room and no move or blow was
   // left out: a clip shows them, and without one the first frame's own words do.

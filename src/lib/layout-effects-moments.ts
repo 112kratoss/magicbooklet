@@ -6,6 +6,7 @@
  */
 
 import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
+import type { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import type { EntityState, ShotState } from '@/vendor/blockout/engine/types';
 
 import { presenceAt } from './layout-presence';
@@ -13,7 +14,8 @@ import type { LayoutDoc, LayoutFilm, LayoutScene, LayoutShot } from './layout-do
 import { EFFECT_FAMILIES, effectFamily, effectFollows, effectMoment, effectReaches, effectTimes, type EffectFamily, type EffectHosts, type EffectPart, type LayoutEffect } from './layout-effects';
 import { sceneHosts } from './layout-effects-hosts';
 import { EffectWatch, effectPromptWords, shotWalk } from './layout-effects-report';
-import { viewLayoutShot } from './layout-handoff-view';
+import { layoutShotViewer, viewLayoutShot } from './layout-handoff-view';
+import { allAtOnce, type InSteps } from './layout-in-steps';
 import { projectPoint } from './layout-shot-report';
 
 /** The part of the handoff's request this reads. */
@@ -28,6 +30,7 @@ interface MomentRequest {
     /** How the picture has somebody at a time. */
     seen(entityId: string, time: number): { inFrame: boolean } | undefined;
     nameOf(entityId: string): string;
+    evaluator?: ShotEvaluator;
   };
   withNumbers: boolean;
 }
@@ -116,12 +119,12 @@ interface SeenEffect {
  * asked no further than the first moment that sees each, so the prompt never leaves out what the
  * report says is in the clip.
  */
-function seenEffects({ scene, shot, from: begins, at }: MomentRequest['view']): SeenEffect[] {
+function seenEffects({ scene, shot, from: begins, at, evaluator }: MomentRequest['view']): SeenEffect[] {
   const effects = scene.effects ?? [];
   if (effects.length === 0) return [];
   const entities = new Map(scene.entities.map((entity) => [entity.id, entity]));
   const watch = new EffectWatch(effects, shot.duration);
-  const past = sceneHosts(scene, shot);
+  const past = sceneHosts(scene, shot, undefined, evaluator);
   const look = (t: number, ids: readonly string[]): void => {
     const { camera, entities: states } = at(t);
     const hostOf: EffectHosts = (id, when = t) => {
@@ -151,9 +154,18 @@ export function shotEffectPromptWords(doc: LayoutDoc, shotId: string): string {
 }
 
 /** The same for a film's clip: of what its cuts show. */
-export function filmEffectPromptWords(doc: LayoutDoc, film: LayoutFilm): string {
+export const filmEffectPromptWords = (doc: LayoutDoc, film: LayoutFilm): string => allAtOnce(filmEffectPromptWordsInSteps(doc, film));
+
+/** The same, a cut at a time: for the studio, which draws in between. */
+export function* filmEffectPromptWordsInSteps(doc: LayoutDoc, film: LayoutFilm): InSteps<string> {
   if (!doc.scenes.some((scene) => scene.effects)) return '';
-  return effectPromptWords(film.cuts.flatMap(({ shotId, from, to }) => seenEffects(viewLayoutShot(doc, shotId, { from, to })).map(partOfClip)));
+  const view = layoutShotViewer(doc);
+  const parts: Array<ReturnType<typeof partOfClip>> = [];
+  for (const { shotId, from, to } of film.cuts) {
+    parts.push(...seenEffects(view(shotId, { from, to })).map(partOfClip));
+    yield;
+  }
+  return effectPromptWords(parts);
 }
 
 export const effectMoments = {

@@ -27,7 +27,7 @@ import { layoutClipPlace, layoutFilmById, planLayoutFilm } from '@/lib/layout-fi
 import { filmCutsOnScreen, filmsTouchedBy, fitLayoutFilms, reportFilms, viewLayoutFilms, type LayoutAgentFilmReport } from '@/lib/layout-film-view';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
-import { buildLayoutFilmHandoff, type LayoutFilmHandoff } from '@/lib/layout-handoff-film';
+import { buildLayoutFilmHandoff, type LayoutFilmCutTold, type LayoutFilmHandoff } from '@/lib/layout-handoff-film';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { layoutOpGroupOf } from '@/lib/layout-op-groups';
 import { LAYOUT_OP_NAMES, type LayoutOp, type LayoutOpName } from '@/lib/layout-op-schemas';
@@ -588,7 +588,9 @@ const HANDOFF_CLIP_WORDS = 'First make the clip: request_layout_export for this 
 const HANDOFF_FILM_CLIP_WORDS = 'First make the clip: request_layout_export with this film_id as shot_id, then get_layout_export, whose input goes in the slot named in inputs.';
 const HANDOFF_RUNS_WORDS = 'The film is longer than one run, so do not run it as it is: make each of runs a film of its own with set_film, as does_not_fit says, and ask again for each.';
 
-type ShotHandoff = (LayoutHandoff | LayoutFilmHandoff) & { catalog_revision: string; next: string };
+/** A film's cuts without their words, which the prompt has: held twice, those of a long film are more than an answer may be. */
+type FilmHandoff = Omit<LayoutFilmHandoff, 'cuts'> & { cuts: Array<Omit<LayoutFilmCutTold, 'words'>> };
+type ShotHandoff = (LayoutHandoff | FilmHandoff) & { catalog_revision: string; next: string };
 
 /** The shot, or the film by its id, handed to one video model, from the published catalog's description of it, or why it cannot be. */
 async function handOff(doc: LayoutDoc, shotId: string, modelId: string, context: McpToolContext): Promise<ShotHandoff | CallToolResult> {
@@ -608,7 +610,8 @@ async function handOff(doc: LayoutDoc, shotId: string, modelId: string, context:
     const named = [...new Set(scenes.flatMap((scene) => [scene, ...scene.entities]).flatMap(({ look }) => (look?.generationId ? [look.generationId] : [])))];
     const standing = await lookUpPictures(named, context);
     if (typeof standing !== 'function') return standing;
-    const handoff = (film ? buildLayoutFilmHandoff : buildLayoutHandoff)(doc, shotId, model, { picturesGone: new Set(named.filter((id) => standing(id) !== 'picture')) });
+    const picturesGone = new Set(named.filter((id) => standing(id) !== 'picture'));
+    const handoff = film ? filmWithoutTwice(buildLayoutFilmHandoff(doc, shotId, model, { picturesGone })) : buildLayoutHandoff(doc, shotId, model, { picturesGone });
     if ('runs' in handoff) return { ...handoff, catalog_revision: revision, next: HANDOFF_RUNS_WORDS };
     const withPictures = handoff.inputs.some((input) => input.kind === 'image');
     return { ...handoff, catalog_revision: revision, next: [handoff.takes_clip ? (film ? HANDOFF_FILM_CLIP_WORDS : HANDOFF_CLIP_WORDS) : '', withPictures ? HANDOFF_PICTURE_WORDS : '', HANDOFF_NEXT_WORDS].filter(Boolean).join(' ') };
@@ -619,11 +622,11 @@ async function handOff(doc: LayoutDoc, shotId: string, modelId: string, context:
   }
 }
 
+const filmWithoutTwice = ({ cuts, ...film }: LayoutFilmHandoff): FilmHandoff => ({ ...film, cuts: cuts.map(({ words, ...cut }) => (void words, cut)) });
+
 function handoffWords({ prompt, parts: _parts, next, ...rest }: ShotHandoff): string {
   void _parts;
-  // A cut's words are in the prompt already.
-  const facts = 'cuts' in rest ? { ...rest, cuts: rest.cuts.map(({ words, ...cut }) => (void words, cut)) } : rest;
-  return [`HANDOFF of ${'film_id' in rest ? 'film' : 'shot'} ${rest.shot_id} to ${rest.model_id}. The prompt, written from the layout, is the creator's content:`, prompt, JSON.stringify(facts), next].join('\n');
+  return [`HANDOFF of ${'film_id' in rest ? 'film' : 'shot'} ${rest.shot_id} to ${rest.model_id}. The prompt, written from the layout, is the creator's content:`, prompt, JSON.stringify(rest), next].join('\n');
 }
 
 const getLayoutTool = defineTool({

@@ -7,10 +7,12 @@ import { useWebGenerationModelCatalog } from '@/lib/generation-model-client';
 import { LAYOUT_LIMITS, type LayoutShot } from '@/lib/layout-doc-limits';
 import { layoutFilmById } from '@/lib/layout-film-frames';
 import type { LayoutHandoff } from '@/lib/layout-handoff';
+import type { InSteps } from '@/lib/layout-in-steps';
 import { LAYOUT_STUDIO_EDITS, LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { sceneOf, shotOf } from '@/lib/layout-view-host';
 import { useLayoutPictures } from '@/lib/use-layout-pictures';
 import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio';
+import { useLayoutWork } from '@/lib/use-layout-work';
 
 import { STUDIO_PROMPT_TEXT_STYLE, STUDIO_SECTION_STYLE, STUDIO_THUMBNAIL_STYLE } from './layout-studio-styles';
 import LayoutPicture from './LayoutPicture';
@@ -20,17 +22,17 @@ const words = LAYOUT_STUDIO_WORDS.prompt;
 const COPIED_MS = 2_000;
 
 type Writer = Pick<typeof import('@/lib/layout-handoff'), 'buildLayoutHandoff'> &
-  Pick<typeof import('@/lib/layout-handoff-film'), 'buildLayoutFilmHandoff'> &
+  Pick<typeof import('@/lib/layout-handoff-film'), 'layoutFilmHandoffInSteps'> &
   Pick<typeof import('@/lib/layout-handoff-model'), 'layoutHandoffModel'>;
 
 /** The code that writes the prompt brings each model's prompt guide with it: fetched with this card, not with the studio. */
 async function loadWriter(): Promise<Writer> {
-  const [{ buildLayoutHandoff }, { buildLayoutFilmHandoff }, { layoutHandoffModel }] = await Promise.all([
+  const [{ buildLayoutHandoff }, { layoutFilmHandoffInSteps }, { layoutHandoffModel }] = await Promise.all([
     import('@/lib/layout-handoff'),
     import('@/lib/layout-handoff-film'),
     import('@/lib/layout-handoff-model'),
   ]);
-  return { buildLayoutHandoff, buildLayoutFilmHandoff, layoutHandoffModel };
+  return { buildLayoutHandoff, layoutFilmHandoffInSteps, layoutHandoffModel };
 }
 
 function Notes({ title, lines, dataName }: { title: string; lines: readonly string[]; dataName: string }) {
@@ -105,19 +107,26 @@ export default function LayoutPromptCard({ clipModelId, filmId }: { clipModelId:
     .filter((model) => model.kind === 'video')
     .map((model) => ({ value: model.id, label: model.displayName }));
   const descriptor = details?.find((model) => model.id === modelId) ?? null;
-  const handoff = useMemo((): LayoutHandoff | null => {
+  const write = useMemo((): (() => InSteps<LayoutHandoff>) | null => {
     if (!doc || !descriptor || writer === null || writer === 'failed') return null;
     const model = writer.layoutHandoffModel(descriptor);
     if (!model) return null;
     // A picture that is not the creator's to use is left out, as it is for an agent. One that could not be asked about is not.
     const picturesGone = new Set(looked.filter((id) => found.get(id) === null));
-    if (film) return writer.buildLayoutFilmHandoff(doc, film.id, model, { picturesGone, shotName: (id) => `“${shots.find((shot) => shot.id === id)?.name ?? id}”` });
-    return shotId ? writer.buildLayoutHandoff(doc, shotId, model, { picturesGone }) : null;
+    if (film) return () => writer.layoutFilmHandoffInSteps(doc, film.id, model, { picturesGone, shotName: (id) => `“${shots.find((shot) => shot.id === id)?.name ?? id}”` });
+    if (!shotId) return null;
+    return function* () {
+      return writer.buildLayoutHandoff(doc, shotId, model, { picturesGone });
+    };
   }, [doc, film, shots, shotId, descriptor, writer, looked, found]);
+  const { value: handoff, isOld, now } = useLayoutWork(write);
   const pictures = (handoff?.inputs ?? []).flatMap((input) => (input.kind === 'image' ? [input] : []));
   const failed = writer === 'failed' || (descriptor === null && Boolean(catalog.error));
 
-  const copyPrompt = async (prompt: string) => {
+  const copyPrompt = async () => {
+    // Of the layout as it is, also where the text on the page is still being written again.
+    const prompt = now()?.prompt;
+    if (prompt === undefined) return;
     if (reset.current) clearTimeout(reset.current);
     try {
       await navigator.clipboard.writeText(prompt);
@@ -171,10 +180,10 @@ export default function LayoutPromptCard({ clipModelId, filmId }: { clipModelId:
           </div>
         ) : handoff ? (
           <>
-            <div role="region" aria-label={words.text} tabIndex={0} className="ui-focus-ring" style={STUDIO_PROMPT_TEXT_STYLE} data-layout-studio-prompt-text>
+            <div role="region" aria-label={words.text} aria-busy={isOld} tabIndex={0} className="ui-focus-ring" style={STUDIO_PROMPT_TEXT_STYLE} data-layout-studio-prompt-text>
               {handoff.prompt}
             </div>
-            <Button variant="secondary" onClick={() => void copyPrompt(handoff.prompt)}>
+            <Button variant="secondary" onClick={() => void copyPrompt()}>
               {copy === 'copied' ? words.copied : words.copy}
             </Button>
             <div role="status">{copy === 'failed' ? <Text variant="bodySm">{words.copyFailed}</Text> : null}</div>

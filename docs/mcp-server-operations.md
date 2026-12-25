@@ -903,16 +903,21 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   looks out at. ACTION is made of moments, and
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
-  steps between the blows left to it; the lightest are left out when the prompt is longer than the model
-  works best with, and `left_out` says which. The size, the side and the height give way before a
-  move or a blow does. That the camera holds still never does, and nothing is left out for it. The
+  steps between the blows left to it. When the prompt is longer than the model works best with, figures
+  go before anything anybody does (`layout-handoff-shorten.ts`): details and the last frame, then where
+  each move ends, then the camera's metres, degrees and lens, then the per cent and the share of the
+  height in the first frame, and only then a move, the lightest first. `left_out` says what went. That
+  the camera holds still never does, nor the creator's own words, nor the seconds of a film's cuts. The
   jolts of the camera and its focus have their seconds there, for a model that takes the clip too ("The
   blast shakes the camera at 4 s"), and a camera that is jolted "stays in its place" and does not "hold
-  still". A jump of the camera is told as one. It invents nothing: `missing` lists the goal, looks and sounds the layout does not hold. With
+  still". A jump of the camera is told as one, and so is a whip, with who is in the picture after it; of
+  a camera with more than four moves the smallest go with their neighbours, and one that goes along with
+  somebody is one sentence. It invents nothing: `missing` lists the goal, looks and sounds the layout does not hold. With
   a film's id as `shot_id` it is one prompt with a part for each cut (`layout-handoff-film.ts`), each
   with its seconds in the film and a camera of its own, and what the film says once (looks, sound)
-  once; `cuts` lists the parts, and `runs` says where to part a film that is longer than the model
-  makes in one run. The studio's Deliver writes the same words. Where someone in the shot has a
+  once; `cuts` lists the parts with their seconds (their words are in the prompt), and `runs` says where
+  to part a film that is longer than the model makes in one run, only into lengths the model has
+  (`run_s`). The studio's Deliver writes the same words. Where someone in the shot has a
   picture, the prompt calls it by an @name (`@june`) and `inputs` gives its slot, `handle`, `label`
   and `generation_id`, with no address: the agent gets that from `get_generation`. Every `@` of the
   creator's own words is taken

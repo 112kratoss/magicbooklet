@@ -16,9 +16,8 @@ const GRID_S = 1 / 120;
 /** Moments remembered: a streak holds about thirty, and what is played is not asked for again. */
 const REMEMBERED = 256;
 
-/** Answers for the time asked, or for `now()` where none is. It holds for as long as the scene and the shot are these objects. */
-export function sceneHosts(scene: LayoutScene, shot: LayoutShot, now: () => number = () => 0): EffectHosts {
-  const evaluator = new ShotEvaluator(scene, shot);
+/** Answers for the time asked, or for `now()` where none is. It holds for as long as the scene and the shot are these objects, and takes the evaluator of whoever has one of them. */
+export function sceneHosts(scene: LayoutScene, shot: LayoutShot, now: () => number = () => 0, evaluator: ShotEvaluator = new ShotEvaluator(scene, shot)): EffectHosts {
   const entities = new Map(entitiesInShot(scene, shot).map((entity) => [entity.id, entity]));
   const moments = new Map<number, Map<string, EntityState>>();
   return (entityId, at): EffectHost | null => {

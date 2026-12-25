@@ -1161,6 +1161,8 @@ describe('get_layout with for_model', () => {
     expect(got.text).toContain('HANDOFF of film fm1 to happywan');
     // Its cuts' words are in the prompt, and not said again beside it.
     expect(got.text.split('Shot 2 (3-9 s)')).toHaveLength(2);
+    expect(got.data.handoff.prompt).toContain('Shot 2 (3-9 s)');
+    expect(JSON.stringify(got.data.handoff).split('Shot 2 (3-9 s)')).toHaveLength(2);
 
     const long = await withCatalog({ doc: film(8, 0.2) }).call('get_layout', ask);
     expect(long.data.handoff.runs).toHaveLength(2);

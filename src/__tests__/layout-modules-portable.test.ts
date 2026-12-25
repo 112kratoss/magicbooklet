@@ -72,6 +72,7 @@ const MODULES = [
   'layout-direction-report.ts',
   'layout-handoff-fight.ts',
   'layout-handoff-film.ts',
+  'layout-in-steps.ts',
   'layout-handoff-film-runs.ts',
 ];
 
