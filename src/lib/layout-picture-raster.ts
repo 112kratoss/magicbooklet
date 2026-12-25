@@ -83,6 +83,8 @@ export interface PictureRequest {
   mayBeCoarse?: boolean;
   /** Whether to say how much of each subject is seen (`PictureFrame.subjects`). Default true. */
   coverage?: boolean;
+  /** Whether there is to be a picture at all. Without, `rgb` is empty and only what is seen of whom is worked out, for about a quarter less. Default true. */
+  colours?: boolean;
 }
 
 const SHADES = 256;
@@ -256,6 +258,7 @@ class RunMaker {
     private readonly samples: number,
     private readonly light: Light,
     private readonly palette: Palette,
+    private readonly coloured: boolean,
   ) {
     this.viewAll = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewAll);
@@ -340,7 +343,7 @@ class RunMaker {
     const positions = geometry.getAttribute('position');
     const normals = geometry.getAttribute('normal');
     const index = geometry.getIndex();
-    const lit = !isUnlit(material);
+    const lit = this.coloured && !isUnlit(material);
     const eachFlat = kind === 'triangles' && lit && (!normals || (material as THREE.MeshLambertMaterial).flatShading === true);
     this.toClip.multiplyMatrices(this.viewAll, this.model);
     this.turn.getNormalMatrix(this.model);
@@ -391,8 +394,8 @@ class RunMaker {
     const own = surfaceColour(material).clone();
     if (tint) own.multiply(tint);
     const glow = lit ? this.glowOf(material) : null;
-    const vertexColours = (material as THREE.MeshLambertMaterial).vertexColors ? geometry.getAttribute('color') : undefined;
-    const flatColour = vertexColours ? -1 : this.palette.of(own, lit, glow);
+    const vertexColours = this.coloured && (material as THREE.MeshLambertMaterial).vertexColors ? geometry.getAttribute('color') : undefined;
+    const flatColour = vertexColours ? -1 : this.coloured ? this.palette.of(own, lit, glow) : 0;
     const mixed = new THREE.Color();
     const colourOf = (...vertex: number[]): number => {
       if (!vertexColours) return flatColour;
@@ -427,7 +430,7 @@ class RunMaker {
         local.push(shared ? vertexOf(position) : position - first);
       }
       const whole = local.every((vertex) => this.inFront(seen, vertex));
-      const colour = colourOf(...local.map((vertex) => (shared ? vertex : vertexOf(first + vertex))));
+      const colour = vertexColours ? colourOf(...local.map((vertex) => (shared ? vertex : vertexOf(first + vertex)))) : flatColour;
       if (whole) {
         for (const vertex of local) {
           let kept = cache ? cache[vertex]! : -1;
@@ -734,7 +737,7 @@ function resolve(colour: Float32Array, wide: number, high: number, width: number
 
 /** Draws the scene as it stands. Whoever poses it has done so, and the camera is where it looks from. */
 export function drawPicture({
-  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true,
+  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true,
 }: PictureRequest): PictureFrame {
   let wide = width * samples;
   let high = height * samples;
@@ -744,7 +747,7 @@ export function drawPicture({
 
   const light = lightOf(scene);
   const palette = new Palette(light.most);
-  const maker = new RunMaker(camera, wide, high, samples, light, palette);
+  const maker = new RunMaker(camera, wide, high, samples, light, palette, colours);
   const ownerOf = new Map<THREE.Object3D, number>(subjects.map((subject, index) => [subject.root, index + 1]));
   const gather = (object: THREE.Object3D, owner: number): void => {
     if (!object.visible) return;
@@ -780,8 +783,9 @@ export function drawPicture({
   }
 
   const count = wide * high;
-  const colour = new Float32Array(count * 3);
-  if (floor) drawFloor(camera, colour, wide, high, width, height);
+  const colour = new Float32Array(colours ? count * 3 : 0);
+  // With no colours there is nothing to paint on.
+  if (floor && colours) drawFloor(camera, colour, wide, high, width, height);
   else if (scene.background instanceof THREE.Color) {
     const background = scene.background;
     const tone = [toByte(background.r), toByte(background.g), toByte(background.b)];
@@ -806,6 +810,7 @@ export function drawPicture({
         if (near <= nearest[sample]!) continue;
         nearest[sample] = near;
         front[sample] = run.owner;
+        if (!colours) continue;
         const at = palette.at(tone, shadeOf(light, over));
         colour[sample * 3] = bytes[at]!;
         colour[sample * 3 + 1] = bytes[at + 1]!;
@@ -819,6 +824,7 @@ export function drawPicture({
       for (let sample = from; sample <= to; sample++, nearness += nearer, light += lighter, over += overer) {
         if (Math.fround(nearness) < nearest[sample]!) continue;
         if (run.covers) front[sample] = run.owner;
+        if (!colours) continue;
         const at = palette.at(tone, shadeOf(light, over));
         for (let channel = 0; channel < 3; channel++) {
           const under = colour[sample * 3 + channel]!;
@@ -832,7 +838,7 @@ export function drawPicture({
   return {
     width,
     height,
-    rgb: resolve(colour, wide, high, width, height),
+    rgb: colours ? resolve(colour, wide, high, width, height) : new Uint8Array(0),
     subjects: coverage ? coverageOf(subjects, maker, front, farthest, wide, high) : new Map(),
     coarse: share < 1,
     work: workAt(share),

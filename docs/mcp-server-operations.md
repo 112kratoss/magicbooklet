@@ -988,6 +988,18 @@ order by created_at desc;
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
+- **A report says who is hidden behind something** (`layout-hidden.ts`), since the rest of it reads the
+  layout alone and calls somebody behind a wall "in-frame 100%". The shot is drawn small, with no
+  colours, at five moments, and at thirteen where somebody may be hidden for long. Of the subjects
+  `SEEN` tells of (where nobody is labelled: the people, animals and vehicles), one nine tenths hidden
+  whenever in the frame is a problem that names what is in the way; hidden for six tenths of that time
+  or more, a warning with the seconds; a wall walked past, nothing. Two are advice all the same: a rider
+  hidden by what they ride in, and the back of a crowd in which nobody is named. Agents get it from
+  `create_layout`, `edit_layout` and `get_layout`, and the chat assistant before its change and after.
+  What it may cost is counted for all of an answer's reports together (`LAYOUT_HIDDEN_LIMITS.work`): under
+  0.1 s of the dev Mac at the most, about a tenth of that for two people. A shot past it, or one that
+  could not be drawn (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of
+  "PROBLEMS: none".
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text

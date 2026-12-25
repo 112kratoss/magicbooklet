@@ -285,16 +285,16 @@ describe("the layout studio's lazy boundary", () => {
     expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).not.toContain('@/lib/layout-pictures');
   });
 
-  it('has one file that loads the drawing code, counting the studio\'s own', () => {
+  it('has two files that load the drawing code, counting the studio\'s own: for a picture, and for who a report says is hidden', () => {
     // The check above passes over the studio's files, and some of them the chat's route loads.
     const doors = (read: ImportReader = importsOf): string[] =>
       sourcesUnder(SRC)
         .filter((file) => read(file).dynamic.some((specifier) => {
           const target = resolveLocal(specifier, file);
-          return target !== null && /^lib\/layout-picture/u.test(relative(target));
+          return target !== null && /^lib\/layout-(picture|hidden)/u.test(relative(target));
         }))
         .map(relative);
-    expect(doors()).toEqual(['lib/mcp-server-service.ts']);
+    expect(doors()).toEqual(['lib/layout-agent-view.ts', 'lib/mcp-server-service.ts']);
     const second = 'lib/layout-agent-service.ts';
     expect(doors((asked) => {
       const real = importsOf(asked);

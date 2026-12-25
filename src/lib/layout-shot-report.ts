@@ -192,7 +192,11 @@ export type LayoutProblemKind =
   | 'tips_over'
   | 'face_in_shadow'
   | 'line_timing'
-  | 'speaker_unseen';
+  | 'speaker_unseen'
+  /** Behind something for the whole shot, or most of it (layout-hidden.ts). */
+  | 'hidden'
+  /** It could not be told whether anybody is: never read as nobody. */
+  | 'hidden_unknown';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -1292,7 +1296,8 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   const without = r.lines.slice(plan.lines).map((line) => line.name);
   if (without.length) lines.push(`(left out: ${plan.leftOutLines ? without.join(', ') : `${without.length} lines`}${asked ? '. Too long for one report' : askWords ? `. ${askWords}` : ''})`);
   const { problems, warnings } = layoutProblemsAndWarnings(r);
-  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : 'none'}`);
+  const none = warnings.some(({ kind }) => kind === 'hidden_unknown') ? 'none found, but who is hidden is not known (see WARNINGS)' : 'none';
+  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : none}`);
   if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings, plan.warnings, 'warnings')}`);
   return lines.join('\n');
 }

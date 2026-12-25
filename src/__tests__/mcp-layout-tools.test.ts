@@ -122,6 +122,23 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
   return { call, raw, service, user, records, enforce, context };
 }
 
+describe('who is hidden, in every answer with a report', () => {
+  const screen = { op: 'add_entity', sceneId: 'sc1', entityId: 'screen', assetId: 'prim.wall', x: 0, z: 2 };
+  const view = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.4, z: 6, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } };
+  const HIDDEN = /PROBLEMS: Ana is hidden by Wall segment \(screen\) for the whole shot/u;
+
+  it('is told by create_layout, edit_layout and get_layout', async () => {
+    const created = await harness().call('create_layout', { title: 'Jetty', ops: [place, view, screen] });
+    const edited = await harness({ doc: staged(place, view) }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [screen] });
+    const read = await harness({ doc: staged(place, view, screen) }).call('get_layout', { layout_id: LAYOUT });
+    for (const answer of [created, edited, read]) {
+      expect(answer.failed).toBe(false);
+      expect(answer.text).toMatch(HIDDEN);
+    }
+    expect((await harness({ doc: staged(place, view) }).call('get_layout', { layout_id: LAYOUT })).text).toContain('PROBLEMS: none');
+  });
+});
+
 describe('the layout tools an agent is offered', () => {
   it('are on the full server only, and the posting server says nothing of layouts', () => {
     const names = MCP_LAYOUT_TOOLS.map((tool) => tool.name);
@@ -399,11 +416,16 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
 
   it('says which cars stand off the floor, as advice', async () => {
     const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
-    expect(read.data.reports[0].problems).toEqual([]);
+    // The hydrant and a sign stand behind the car nearest the camera, which no line said then.
+    expect(read.data.reports[0].problems.map(({ kind, message }: { kind: string; message: string }) => `${kind}: ${message.split(' for ')[0]}`)).toEqual([
+      'hidden: HYDRANT is hidden by HERO', 'hidden: SIGN 7 is hidden by HERO and more',
+    ]);
     expect(read.data.reports[0].warnings).toEqual([
+      // CAR 1 drives up the lane before it.
+      { kind: 'hidden', severity: 'warning', message: expect.stringMatching(/^CAR 2 is hidden by CAR 1 for about \d\.\d of the shot's 8 s/u) },
       { kind: 'off_floor', severity: 'warning', message: expect.stringMatching(/^off the floor of City street, .*: TAXI from 0s, .*CAR 1 from 0s, .*CAR 2 from 0s, .*CAR 3 from 0s/u) },
     ]);
-    expect(read.text).toMatch(/PROBLEMS: none\nWARNINGS \(advice\): off the floor of City street/u);
+    expect(read.text).toMatch(/PROBLEMS: HYDRANT is hidden .*\nWARNINGS \(advice\): .*; off the floor of City street/u);
   });
 
   it('names the subjects it leaves out and how to ask, and then gives the place in frame of each', async () => {
@@ -432,8 +454,8 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     expect(problems).toHaveLength(12);
     expect(report.length).toBeLessThanOrEqual(shotReport.LAYOUT_REPORT_RENDER_LIMIT);
     const lines = report.split('\n');
-    expect(lines.at(-1)).toBe(`WARNINGS (advice): ${warnings[0]!.message}`);
-    expect(warnings[0]!.message).toMatch(/^off the floor of City street, .*CAR 3 from 0s, as far as \(-1\.9, -62\)$/u);
+    expect(lines.at(-1)).toBe(`WARNINGS (advice): ${warnings.map(({ message }) => message).join('; ')}`);
+    expect(warnings.at(-1)!.message).toMatch(/^off the floor of City street, .*CAR 3 from 0s, as far as \(-1\.9, -62\)$/u);
     // The first few problems, whole, and where the rest are.
     const [, given, more] = /^PROBLEMS: (.*); and (\d+) more \(the problems list has the first 12\)$/u.exec(lines.at(-2)!)!;
     const said = given!.split('; ');

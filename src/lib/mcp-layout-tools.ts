@@ -19,7 +19,7 @@ import {
   type LayoutCatalogueItem,
 } from '@/lib/layout-agent-catalogue';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
-import { LAYOUT_CREATOR_WORDS, layoutIds, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
+import { LAYOUT_CREATOR_WORDS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
@@ -248,11 +248,11 @@ const askForSubjects = (shotId: string): string => `get_layout with shot_id ${sh
  * The reports of these shots, or none. A layout that was saved is saved whatever happens to its
  * report, so a report that fails is logged and left out, and never fails the call that wrote.
  */
-function reportsOf(doc: LayoutDoc, shotIds: readonly string[], { reportOn, ops = [] }: { reportOn?: readonly string[]; ops?: readonly LayoutOp[] } = {}): LayoutAgentReport[] | null {
+async function reportsOf(doc: LayoutDoc, shotIds: readonly string[], { reportOn, ops = [] }: { reportOn?: readonly string[]; ops?: readonly LayoutOp[] } = {}): Promise<LayoutAgentReport[] | null> {
   try {
     // What was just changed is what is read for: the lines of its features are the last to be left out.
     const first = ops.flatMap(({ op }) => layoutOpGroupOf(op) ?? []);
-    return reportShots(doc, shotIds, { reportOn, askWords: askForSubjects, first });
+    return reportShots(doc, shotIds, { reportOn, askWords: askForSubjects, first, hidden: await loadLayoutHidden() });
   } catch (error) {
     logBackendError('mcp_layout_report_failed', { error });
     return null;
@@ -317,11 +317,11 @@ const CHANGED_BY = { user: 'creator', assistant: 'assistant', agent: 'agent' } a
  * answer was lost can see whether its edit is there before it does anything more. Only the last
  * change has a name: with more than one since the version it named, its own may be under it.
  */
-function versionConflict(
+async function versionConflict(
   { layout, lastChange }: Extract<LayoutOpsResult, { kind: 'conflict' }>,
   shotIds: readonly string[],
   named: number,
-): CallToolResult {
+): Promise<CallToolResult> {
   const by = lastChange ? CHANGED_BY[lastChange.actor] : null;
   const changes = layout.docVersion - named;
   return toolFailure(
@@ -337,7 +337,7 @@ function versionConflict(
         ? `There were ${changes} changes since doc_version ${named}. If this call is a retry, your own edit may be among them: look for it before you send anything relative again, such as shift_marks, or it is applied twice.`
         : '',
       'Call get_layout, work out your change again from what the layout holds, and send it with that doc_version.',
-      reportWords(reportsOf(layout.doc, shotIds), shotIds),
+      reportWords(await reportsOf(layout.doc, shotIds), shotIds),
     ].filter(Boolean).join('\n'),
     { layout_id: layout.id, doc_version: layout.docVersion, changed_by: by, changed_at: lastChange?.at ?? null, untrusted_fields: ['message'] },
   );
@@ -446,15 +446,15 @@ const appliedLine = (line: string): string => {
 };
 
 /** What an answer says of a layout it wrote: where it is now and what the camera sees. */
-function writtenLayout(
+async function writtenLayout(
   result: Extract<LayoutOpsResult, { ok: true }>,
   shotIds: readonly string[],
   opening: string,
   context: McpToolContext,
   ops: readonly LayoutOp[],
-): CallToolResult {
+): Promise<CallToolResult> {
   const { layout } = result;
-  const reports = reportsOf(layout.doc, shotIds, { ops });
+  const reports = await reportsOf(layout.doc, shotIds, { ops });
   const unreported = reports ? unreportedWords(reports, shotIds) : '';
   return toolSuccess(
     [opening, reportWords(reports, shotIds), `The person can open it at ${studioUrl(context, layout.id)}.`].join('\n'),
@@ -470,7 +470,7 @@ function writtenLayout(
   );
 }
 
-function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: readonly LayoutOp[], docVersion: number, layoutId?: string, again?: string): CallToolResult {
+async function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: readonly LayoutOp[], docVersion: number, layoutId?: string, again?: string): Promise<CallToolResult> {
   if (result.kind === 'operations') return operationsRefusal(result.errors, layoutId);
   if (result.kind === 'service') return serviceRefusal(result.failure, layoutId, again);
   // Nothing was written: the layout as it stands is also the one the batch would have been
@@ -651,7 +651,7 @@ const getLayoutTool = defineTool({
             ? { kind: 'shot', shotId: reported, about: reportOn, ...(picturesAt ? { at: [...picturesAt].sort((a, b) => a - b) } : {}) }
             : null;
     const view = viewLayout(doc, { sceneId, marksOf });
-    const reports = reportsOf(doc, [reported], { reportOn });
+    const reports = await reportsOf(doc, [reported], { reportOn });
     const notes = [
       view.marksOnRequest ? 'It has many marks: name entities or shots in marks_of for theirs.' : '',
       view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.` : '',
@@ -712,7 +712,7 @@ const editLayoutTool = defineTool({
     if (!result.ok) return refusalOf(result, ops as LayoutOp[], docVersion, layoutId);
     const { layout } = result;
     const touched = shotsTouchedBy(ops as LayoutOp[], layout.doc, result.before);
-    const answer = writtenLayout(
+    const answer = await writtenLayout(
       result,
       touched,
       result.replayed

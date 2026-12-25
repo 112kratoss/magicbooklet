@@ -18,7 +18,7 @@ import { aimShotCamera, followParents, poseStandIns, trackedEntityIds, type Pose
 import { applyFlatLook } from './layout-view-looks';
 
 /** What a frame is drawn at, and what it may cost. */
-export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'coverage'>;
+export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'coverage' | 'colours'>;
 
 /**
  * What stands in for an entity whose builder failed: a box of the size the catalogue gives it, so a
@@ -81,6 +81,28 @@ export class PictureStage {
     poseStandIns(this.standIns, state, time, this.tracked);
     followParents(this.standIns, this.tracked);
     aimShotCamera(this.camera, state.camera, this.shot);
+  }
+
+  /**
+   * Hides, for the frames after it, whatever cannot stand between the camera and one of these at
+   * `time`, going by the ball around each: what is left draws them as hidden as the whole scene
+   * does. Answers whom it left.
+   */
+  showWhatMayHide(time: number, whom: ReadonlySet<string>): string[] {
+    this.poseAt(time);
+    this.scene.updateMatrixWorld();
+    const eye = this.camera.position;
+    const balls = this.subjects.map(({ id, root }) => {
+      const ball = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
+      const away = ball.center.sub(eye);
+      const distance = away.length();
+      return { id, root, away: away.normalize(), nearest: distance - ball.radius, farthest: distance + ball.radius, wide: distance > ball.radius ? Math.asin(ball.radius / distance) : Math.PI };
+    });
+    const theirs = balls.filter(({ id }) => whom.has(id));
+    for (const ball of balls) {
+      ball.root.visible = whom.has(ball.id) || theirs.some((one) => ball.nearest < one.farthest && ball.away.angleTo(one.away) <= ball.wide + one.wide);
+    }
+    return balls.filter(({ root }) => root.visible).map(({ id }) => id);
   }
 
   /** The frame the shot's own camera sees at `time`. Its shape is the size's, as the clip's is. */
