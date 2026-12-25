@@ -116,6 +116,17 @@ describe('the console’s list of posts', () => {
       .toEqual([`in("user_id",["${OWNER}"])`, 'eq("category","text")', 'gte("created_at","2026-12-01T00:00:00.000Z")']);
   });
 
+  it('leaves out what our own accounts posted only when asked, and after every cheaper filter', async () => {
+    const asked: string[] = [];
+    await listAdminPosts(client([], asked), { withoutOwn: true, state: 'reported', kind: 'image', term: 'cat', sort: 'views' });
+    expect(filtersOf(asked).at(-1)).toBe('not("admin_is_own","is",true)');
+    expect(filtersOf(asked)).toHaveLength(4);
+
+    asked.length = 0;
+    await listAdminPosts(client([], asked), { withoutOwn: false });
+    expect(filtersOf(asked)).toEqual([]);
+  });
+
   it('sorts by what was asked, newest first among equals', async () => {
     const orders = async (sort?: 'newest' | 'views' | 'reports') => {
       const asked: string[] = [];

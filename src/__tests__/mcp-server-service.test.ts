@@ -355,6 +355,10 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     createLayoutFromOps: vi.fn() as unknown as McpToolServices['createLayoutFromOps'],
     editLayoutWithOps: vi.fn() as unknown as McpToolServices['editLayoutWithOps'],
     drawLayoutPictures: vi.fn() as unknown as McpToolServices['drawLayoutPictures'],
+    chooseLayoutClipDrawer: vi.fn() as unknown as McpToolServices['chooseLayoutClipDrawer'],
+    wakeLayoutClipDrawing: vi.fn() as unknown as McpToolServices['wakeLayoutClipDrawing'],
+    isLayoutClipThisServers: vi.fn(async () => false),
+    estimateLayoutClipMs: vi.fn() as unknown as McpToolServices['estimateLayoutClipMs'],
     requestLayoutExport: vi.fn() as unknown as McpToolServices['requestLayoutExport'],
     countAgentLayoutExportRequestsSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentLayoutExportRequestsSince'],
     readLayoutExportRequest: vi.fn() as unknown as McpToolServices['readLayoutExportRequest'],
@@ -868,7 +872,11 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
     expect(toolFailureCode(quoted)).toBe('INVALID_REQUEST');
     expect(text(quoted)).toContain('imageReferences: Reference images supports up to 10.');
     expect(text(quoted)).toMatch(/Check the settings and input_counts against get_model\.$/u);
-    expect(structured(quoted).error).toMatchObject({ field_errors: { imageReferences: 'Reference images supports up to 10.' } });
+    // Said once: the count of all pictures is a rule's name and no slot. The data keeps both.
+    expect(text(quoted)).not.toContain('images: ');
+    expect(structured(quoted).error).toMatchObject({
+      field_errors: { imageReferences: 'Reference images supports up to 10.', images: 'Muse Video 2.0 requires at most 10 images.' },
+    });
 
     const started = await tool('create_media').handle(museRun(11), context);
     expect(toolFailureCode(started)).toBe('INVALID_REQUEST');
@@ -954,6 +962,36 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
     expect(await refused({ slot: 'subjectImages', kind: 'image', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.handle': expect.any(String) } });
     expect(await refused({ slot: 'characters', kind: 'character', url })).toMatchObject({ code: 'INVALID_REQUEST', field_errors: { 'inputs.0.asset_id': expect.any(String) } });
     expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  it('says no sentence of a refusal twice', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    // Shots of 10 s under a length of 5 s: the message and its field end in the same advice.
+    const result = await tool('create_media').handle({
+      ...museRun(0),
+      settings: { duration: 5 },
+      shots: [{ prompt: 'She waits.', duration: 5 }, { prompt: 'The taxi stops.', duration: 5 }],
+    }, context);
+    expect(toolFailureCode(result)).toBe('INVALID_REQUEST');
+    expect(text(result)).toContain("settings.duration: The run's length must equal its shots' total.");
+    expect(text(result).split('Update the app, then generate again.')).toHaveLength(2);
+    expect(startVideo).not.toHaveBeenCalled();
+
+    // A slot and the rule that counts it say the same: once, after both names.
+    const over = await tool('quote_generation').handle({ kind: 'video', model_id: 'gemini-omni-video', input_counts: { images: 8 } }, context);
+    const words = 'Gemini Omni supports seven reference slots; videos use two and characters use one.';
+    expect(structured(over).error).toMatchObject({ field_errors: { imageReferences: words, references: words } });
+    expect(text(over)).toContain(`imageReferences, references: ${words}`);
+    expect(text(over).split(words)).toHaveLength(2);
+  });
+
+  it('leaves out the count of all pictures beside the slot, and keeps what else that rule says', async () => {
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog });
+    const none = await tool('quote_generation').handle({ kind: 'video', model_id: 'vidu-q4', settings: { referenceMode: 'elements' } }, context);
+    expect(structured(none).error).toMatchObject({ field_errors: { imageReferences: expect.any(String), images: expect.any(String) } });
+    expect(text(none)).toContain('imageReferences: Reference images requires at least 1.');
+    expect(text(none)).toContain('images: Vidu Q4 needs a start frame or at least one reference picture.');
   });
 
   it('gives slot keys, not mode keys, as its examples of a slot', () => {

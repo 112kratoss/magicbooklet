@@ -169,7 +169,7 @@ describe('admin moderation queue page', () => {
     expect(html).toContain(`href="/admin/users/${CREATOR_ID}"`);
     expect(html).toContain('>Mira<');
     expect(html).toContain('Created by');
-    expect(html).toContain('stolen content');
+    expect(html).toContain('Stolen content');
     // Resolving a template report is the take-down; a comment report keeps its own control.
     expect(html).toContain('Take down template');
     expect(html).toContain('Complete any required manual safety action before resolving.');
@@ -249,7 +249,7 @@ describe('admin moderation queue page', () => {
     const html = visibleText(await renderPageToHtml(await AdminModerationPage()));
 
     expect(html).toContain('The reported generation has since been deleted.');
-    expect(html).toContain('>removed<');
+    expect(html).toContain('>Removed<');
     expect(html).toContain('>Restore<');
   });
 
