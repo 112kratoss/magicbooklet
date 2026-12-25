@@ -66,6 +66,8 @@ describe('a framing goes by what is drawn of a person', () => {
         expect(right.right, `${assetId} in ${size}`).toBeLessThan(1);
         expect(left.right, `${assetId} in ${size}`).toBeGreaterThan(-1);
         expect(crown.up, `${assetId} in ${size}`).toBeLessThanOrEqual(1);
+        // As close under the top edge as in a wide one, also where the frame steps back to have all of the head.
+        expect(crown.up, `${assetId} in ${size}`).toBeGreaterThan(0.85);
       }
     }
   });

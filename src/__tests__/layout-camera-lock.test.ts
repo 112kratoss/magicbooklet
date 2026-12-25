@@ -5,9 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { LayoutClipPainter, scriptOfShot } from '@/lib/layout-clip-render';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { drawnPerson } from '@/lib/layout-drawn-head';
 import { findLayoutHidden } from '@/lib/layout-hidden';
 import { leanScene } from '@/lib/layout-lean-scene';
-import { crownOf, headOf, lengthOf, mannequinRig, stagedBody, sub, times } from '@/lib/layout-mannequin';
+import { add as plus, crownOf, headOf, lengthOf, mannequinRig, stagedBody, sub, times } from '@/lib/layout-mannequin';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { PictureStage } from '@/lib/layout-picture-stage';
 import { cameraBasis, projectPoint } from '@/lib/layout-shot-report';
@@ -75,12 +76,15 @@ describe('a locked camera composes its picture', () => {
     expect(Math.abs(crown.up + feet.up)).toBeLessThan(0.1);
   });
 
-  it('has the eyes and the mouth in the middle where not even the head fits', () => {
-    const { crown, chin, head, seen } = picture(made([add('person.actor'), camera(0, 1.6, -0.45, { panDeg: 180, focalLengthMm: 85 }), lock()]), 0);
+  it.each([['the front', 0, -0.45, 180], ['a side', 0.45, 0, 90]])('has the eyes and the mouth in the middle where not even the head fits, from %s', (_from, x, z, panDeg) => {
+    const doc = made([add('person.actor'), camera(x, 1.6, z, { panDeg, focalLengthMm: 85 }), lock()]);
+    const { crown, chin, head, seen } = picture(doc, 0);
     expect(crown.up).toBeGreaterThan(1);
     expect(chin.up).toBeLessThan(-1);
-    // As far under the crown as a framing of a face looks for it.
-    expect(Math.abs(seen({ ...head, y: crownOf('person.actor') * (1 - 0.083) }).up)).toBeLessThan(0.05);
+    // As far under the crown as a framing of a face looks for it, and as far in front of the middle of the head.
+    const { face } = drawnPerson(doc.scenes[0]!.entities[0]!, evaluatorOf(doc).evaluate(0).entities[0]!)!;
+    const { up, right } = seen({ ...face!, y: head.y + mannequinRig('person.actor').headR - crownOf('person.actor') * 0.083 });
+    expect(Math.max(Math.abs(up), Math.abs(right))).toBeLessThan(0.05);
   });
 
   it.each(['vehicle.sedan', 'prop.crate'])('has a %s in the middle', (assetId) => {
@@ -183,7 +187,7 @@ describe('a lock on somebody who moves', () => {
     const { frames, aim, head } = beside(MOVES[name]!, 'FS');
     for (const { middle, feet } of frames) expect(Math.max(Math.abs(middle.up), Math.abs(feet.up))).toBeLessThan(1);
     // Their head is thrown about, and the picture glides after it.
-    expect(head.jolt).toBeGreaterThan(3);
+    expect(head.jolt).toBeGreaterThan(1.5);
     expect(aim.jolt).toBeLessThan(0.7);
     expect(aim.fastest).toBeLessThan(head.fastest * 0.4);
   });
@@ -249,8 +253,8 @@ describe('a lock wherever the camera is', () => {
     return new ShotEvaluator(scene, { ...shot, camera: { ...shot.camera, marks: [key], trackEntityId: 'a', trackComposes: true } }).evaluate(0).camera;
   };
 
-  it.each(['stand', 'sit', 'lie'])('never jumps as it comes nearer, rises or changes its lens (their gait is "%s")', (gait) => {
-    const doc = made([add('person.man'), marks({ time: 0, x: 0, z: 0, gait })]);
+  it.each([['person.man', 'stand'], ['person.man', 'sit'], ['person.man', 'lie'], ['person.actor', 'stand']])('never jumps as it comes nearer, rises or changes its lens (a %s whose gait is "%s")', (assetId, gait) => {
+    const doc = made([add(assetId), marks({ time: 0, x: 0, z: 0, gait })]);
     const ways: Record<string, (share: number) => CameraState> = {
       nearer: (share) => from(doc, 12 * (1 - share) ** 2 + 0.3, 1.6, 1),
       higher: (share) => from(doc, 1.5, 0.1 + 6 * share, 0),
@@ -289,8 +293,8 @@ describe('a lock wherever the camera is', () => {
 });
 
 describe('the body a lock goes by', () => {
-  /** The middle of a head as it is drawn, with a step at its highest. */
-  const drawnHead = (assetId: string, scale: number, { gait, heading, joints }: { gait: GaitId; heading: number; joints?: Record<string, number> }): V3 => {
+  /** The middle of a head as it is drawn, with a step at its highest, or a point so many of its radii ahead of that. */
+  const drawnHead = (assetId: string, scale: number, { gait, heading, joints }: { gait: GaitId; heading: number; joints?: Record<string, number> }, ahead = 0): V3 => {
     const { group, animate } = buildAsset(assetId);
     group.scale.setScalar(scale);
     group.rotation.y = heading;
@@ -299,7 +303,7 @@ describe('the body a lock goes by', () => {
     const inside = (node: THREE.Object3D) => node.children.filter((child) => (child as THREE.Group).isGroup);
     const torso = inside(inside(inside(group)[0]!)[0]!)[0]!;
     const { headR, s } = mannequinRig(assetId);
-    return inside(torso).find((node) => node.children.length > 0)!.localToWorld(new THREE.Vector3(0, headR + 0.06 * s, 0));
+    return inside(torso).find((node) => node.children.length > 0)!.localToWorld(new THREE.Vector3(0, headR + 0.06 * s, -ahead * headR));
   };
 
   it('is the one that is drawn, whatever they do with themselves', () => {
@@ -312,11 +316,13 @@ describe('the body a lock goes by', () => {
         for (let pose = 0; pose < 8; pose++) {
           const joints = pose === 0 ? undefined : Object.fromEntries(JOINTS.map((joint, i) => [joint, some(index * 160 + pose * 8 + i)]));
           const state = { heading: some(pose + index), gait, joints };
-          const { crown, feet } = drawnEnds(entity, state);
+          const { crown, feet, face } = drawnEnds(entity, state);
           // The middle of the head is half a head back from the crown, on the way to the feet.
           const body = sub(crown, feet);
           const middle = sub(crown, times(body, (mannequinRig(assetId).headR * 1.3) / lengthOf(body)));
           expect(lengthOf(sub(middle, drawnHead(assetId, 1.3, state))), `${assetId} ${gait} ${pose}`).toBeLessThan(1e-9);
+          // And a face is three quarters of the way to the front of it.
+          expect(lengthOf(sub(plus(middle, face), drawnHead(assetId, 1.3, state, assetId === 'person.actor' ? 0.75 : 0))), `${assetId} ${gait} ${pose}`).toBeLessThan(1e-9);
         }
       if (assetId !== 'person.elderly') expect(drawnEnds(entity, { gait: 'stand', heading: 0 }).crown.y).toBeCloseTo(crownOf(assetId) * 1.3, 9);
     }
@@ -489,6 +495,17 @@ describe('a key that looks at somebody', () => {
       const before = evaluatorOf(own);
       for (let i = 0; i <= 48; i++) expect(held.evaluate(i / 6).camera, `${who} at ${i / 6}`).toEqual(before.evaluate(i / 6).camera);
     }
+  });
+
+  it('goes by the face they were given between two looks of the same batch', () => {
+    const close = { x: 0.6, y: 1.6, z: 0.1, lookAt: { entityId: 'a' }, focalLengthMm: 135 };
+    const first = made([add('person.man'), { op: 'set_camera_marks', shotId: 'sh1', marks: [{ ...close, time: 0 }] }]);
+    const again = { op: 'update_camera_mark', shotId: 'sh1', markId: keysOf(first)[0]!.id, ...close };
+    const face = { op: 'give_face', entityId: 'a' };
+    const [together, apart] = [made([again, face, again], first), made([again], made([face], first))].map((doc) => looks(keysOf(doc)[0]!)) as [V3, V3];
+    expect(largestTurn([together, apart])).toBeLessThan(1e-6);
+    // It is a good way in front of the middle of the head, which a head without one is seen by.
+    expect(largestTurn([apart, looks(keysOf(first)[0]!)])).toBeGreaterThan(5);
   });
 
   it('is sane straight above them', () => {

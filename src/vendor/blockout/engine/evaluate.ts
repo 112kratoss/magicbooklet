@@ -585,7 +585,7 @@ export class ShotEvaluator {
     return composedAim(entity, quick, calm, from.position, from.pan, Math.tan(from.vfov / 2), ASPECT_RATIOS[aspect])
   }
 
-  /** Magic Booklet: the bodies cameras are aimed at, each at the steps of the shot (pure per document). */
+  /** Magic Booklet: the bodies cameras are aimed at, each at the steps of the shot (pure per document), by who they are and what they are drawn as. */
   private trackedBodies = new Map<string, Map<number, TrackedBody>>()
 
   /**
@@ -593,8 +593,10 @@ export class ShotEvaluator {
    * `steps`-th step, the same one whatever time was asked for before.
    */
   private bodyAbout(entity: Entity, time: number, steps: number): TrackedBody {
-    const read = this.trackedBodies.get(entity.id) ?? new Map<number, TrackedBody>()
-    this.trackedBodies.set(entity.id, read)
+    // Somebody can be given a face, and with it another body, by an operation that leaves them where they are.
+    const who = `${entity.id} ${entity.assetId} ${entity.transform.scale}`
+    const read = this.trackedBodies.get(who) ?? new Map<number, TrackedBody>()
+    this.trackedBodies.set(who, read)
     const nearest = Math.round(time / (steps * BODY_STEP_S))
     const u = time / (steps * BODY_STEP_S) - nearest
     const weights = [(0.5 - u) ** 2 / 2, 0.75 - u * u, (0.5 + u) ** 2 / 2]
@@ -616,7 +618,7 @@ export class ShotEvaluator {
       return body
     })
     const curve = (part: keyof TrackedBody): V3 => blended(bodies.map((body) => body[part]), weights)
-    return { place: curve('place'), crown: curve('crown'), feet: curve('feet') }
+    return { place: curve('place'), crown: curve('crown'), feet: curve('feet'), face: curve('face') }
   }
 
   /** Speed sanity warnings for every travel leg in the shot's blocking. */
@@ -770,14 +772,21 @@ const FILL = 0.92;
 const FACE = 0.083;
 const TOP = 0.04;
 const HALF_HEAD = 0.06;
+/** The narrower side of a frame that a whole head just fits, and of one that is of the eyes and the mouth: shares of a height too. */
+const HEAD_FITS = 0.136;
+const FACE_FITS = 0.085;
 /** The person with a face: as tall as the catalogue says, where the others are drawn 0.14 of their scale taller. */
 const FACED = 'person.actor';
 
-/** Where a body stands and, from there, where its crown and its feet are, in the scene's directions. */
+/**
+ * Where a body stands and, from there, where its crown and its feet are, in the scene's directions;
+ * and how far in front of the middle of its head the eyes and the mouth are, if it has them.
+ */
 interface TrackedBody {
   place: V3;
   crown: V3;
   feet: V3;
+  face: V3;
 }
 
 const blended = (points: readonly V3[], weights: readonly number[]): V3 => {
@@ -800,11 +809,13 @@ function drawnHeight({ assetId, transform, params }: Entity): number {
 
 /**
  * The crown and the feet of a person as `buildPerson` and `animatePerson` draw them
- * (viewport/builders.ts), from where they stand; the top and the foot of anything else.
+ * (viewport/builders.ts), from where they stand, and the way from the middle of the head to the face
+ * of one who has a face; the top and the foot of anything else.
  */
-export function drawnEnds(entity: Entity, { gait, heading, joints }: Pick<EntityState, 'gait' | 'heading' | 'joints'>): { crown: V3; feet: V3 } {
+export function drawnEnds(entity: Entity, { gait, heading, joints }: Pick<EntityState, 'gait' | 'heading' | 'joints'>): Omit<TrackedBody, 'place'> {
   const { assetId, transform } = entity;
-  if (!assetId.startsWith('person.')) return { crown: { x: 0, y: drawnHeight(entity), z: 0 }, feet: { x: 0, y: 0, z: 0 } };
+  const nowhere: V3 = { x: 0, y: 0, z: 0 };
+  if (!assetId.startsWith('person.')) return { crown: { x: 0, y: drawnHeight(entity), z: 0 }, feet: nowhere, face: nowhere };
   const tall = assetSpec(assetId).height;
   const s = tall / 1.78;
   const legs = tall * 0.47;
@@ -824,16 +835,20 @@ export function drawnEnds(entity: Entity, { gait, heading, joints }: Pick<Entity
   const of = (joint: string): number => joints?.[joint] ?? 0;
   // An older person stoops ahead, the less the further their body tips over.
   const stoop = assetId === 'person.elderly' ? -0.18 * Math.max(0, Math.cos(tip + of('bodyPitch'))) : 0;
-  const neck = turned({ x: 0, y: headR + 0.06 * s, z: 0 }, of('headX'), of('headY'), -of('headZ'));
-  const trunk = turned({ ...neck, y: neck.y + back }, stoop + lean + of('torsoX'), of('torsoY'), -of('torsoZ'));
-  const head = turned({ ...trunk, y: trunk.y + legs + 0.08 * s }, tip + of('bodyPitch'), 0, 0);
+  const byHead = (p: V3): V3 => turned(p, of('headX'), of('headY'), -of('headZ'));
+  const byTrunk = (p: V3): V3 => turned(p, stoop + lean + of('torsoX'), of('torsoY'), -of('torsoZ'));
+  const byBody = (p: V3): V3 => turned(p, tip + of('bodyPitch'), 0, 0);
+  const neck = byHead({ x: 0, y: headR + 0.06 * s, z: 0 });
+  const trunk = byTrunk({ ...neck, y: neck.y + back });
+  const head = byBody({ ...trunk, y: trunk.y + legs + 0.08 * s });
+  const face = assetId === FACED ? byBody(byTrunk(byHead({ x: 0, y: 0, z: -0.75 * headR }))) : nowhere;
   const raised = lift + of('bodyLift');
   // Their feet are on the ground, or off it by as much as the body is raised.
   const feet = { x: 0, y: Math.max(0, raised), z: behind };
   const up = { x: head.x, y: head.y + raised + (steps[gait] ?? 0) - feet.y, z: head.z };
   const crown = blended([feet, up], [1, 1 + headR / Math.max(1e-6, Math.hypot(up.x, up.y, up.z))]);
   const inScene = (p: V3): V3 => turned(blended([p], [transform.scale]), 0, heading, 0);
-  return { crown: inScene(crown), feet: inScene(feet) };
+  return { crown: inScene(crown), feet: inScene(feet), face: inScene(face) };
 }
 
 /**
@@ -863,7 +878,9 @@ function composedAim(entity: Entity, quick: TrackedBody, calm: TrackedBody, from
     const holds = 2 * halfView * Math.max(0, Math.hypot(to.x, to.y, to.z) - nearer);
     const close = aimOn(quick, holds, aspect, least);
     const calmly = Math.min(1, Math.max(0, close.room - 0.5));
-    to = blended([close.at, aimOn(calm, holds, aspect, least).at, from], [1 - calmly, calmly, -1]);
+    // From a side, a face is well in front of the middle of its head: there where the head does not fit.
+    const facing = 1 - smoothstep(((holds * Math.min(1, aspect)) / height - FACE_FITS) / (HEAD_FITS - FACE_FITS));
+    to = blended([close.at, aimOn(calm, holds, aspect, least).at, quick.face, from], [1 - calmly, calmly, facing, -1]);
   }
   const distance = Math.hypot(to.x, to.y, to.z);
   // Straight over its aim or under it, and inside a head, no way to turn is the right one: there the

@@ -428,9 +428,11 @@ so high that their feet are cut under an empty sky. A camera that says
   the person who has a face as far as the middle of it. So a body that fits is in
   the middle, a crown keeps a little headroom, and a face that does not fit is
   seen by its eyes and its mouth.
+  From a side those are well in front of the middle of the head: the aim goes over
+  to them as the narrower side of the frame gets too small for all of the head.
   Of a car, or anything else that reaches further than a metre, `H` is measured
   halfway to its near end, or it would lose its roof.
-- Crown and feet are those of the body as it is drawn, in every gait and pose,
+- Crown, feet and face are those of the body as it is drawn, in every gait and pose,
   a step at its highest (`drawnEnds`): the proportions of `viewport/builders.ts`
   a second time, which `src/__tests__/layout-camera-lock.test.ts` holds to it.
 - The body is read every 0.15 s of the shot, and the aim goes along a smooth curve

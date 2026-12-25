@@ -323,11 +323,16 @@ export function frameSubjectsPose(
   const direction = { x: -Math.sin(turned), z: -Math.cos(turned) };
   const ofFace = size === 'ECU' && subjects.length === 1 && subjects[0]!.face;
   const closest = subjects.length === 1 && subjects[0]!.face ? tallest * (1 - FACE_BELOW_CROWN) : frameSubject('ECU', tallest, sensor, focal, aspect).targetHeight;
-  const aim = size === 'ECU' ? closest : framing.targetHeight;
+  let aim = size === 'ECU' ? closest : framing.targetHeight;
   const wide = ASPECT_RATIOS[aspect];
   // What a tall picture must not cut at its sides: the eyes of a face that fills it, and else the head.
   const sides = ofFace ? tallest * FACE_ACROSS : drawn && size !== 'ECU' ? 2 * drawn.headRadius * AROUND_A_HEAD : 0;
-  distance = Math.max(distance, sides / (2 * Math.tan(verticalFov(sensor, focal, aspect) / 2) * wide));
+  const forSides = sides / (2 * Math.tan(verticalFov(sensor, focal, aspect) / 2) * wide);
+  if (forSides > distance) {
+    // What a frame that steps back for them holds more of goes under the head: over it there is as little as in the other sizes, and a lock keeps it so.
+    if (size !== 'ECU') aim = tallest - ((tallest - aim) * forSides) / distance;
+    distance = forSides;
+  }
   let target: V3 = { x: mid.x, y: mid.y + aim, z: mid.z };
   let level = target.y;
   // How much of a way goes across the picture, which a tall frame is narrow for, and how much of it toward the camera, where all is seen larger.
