@@ -46,20 +46,31 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * repinning HELD and android-config.test.ts's range to the new versions in
  * the same commit.
  *
- * HELD is empty: the 0.1.8 hold (expo 55.0.31, expo-updates 55.0.30,
- * expo-auth-session 55.0.18, expo-dev-client 55.0.40, from #180) was taken by
- * the 0.1.9 release bump (#763: expo 55.0.32, expo-updates 55.0.33,
- * expo-auth-session 55.0.19, expo-dev-client 55.0.41), and ota-targets.json
- * recorded those 0.1.9 builds. The 0.1.10 builds (iOS 63, Android 82) held
- * nothing, and neither did the 0.1.11 builds (Android 84, iOS 66), the
- * 0.2.0 builds (Android 85, iOS 67) or the 0.2.1 builds (Android 86, iOS 68),
- * which ota-targets.json records. Fill it
- * again, with HELD_FOR set to the version in users' hands, when Expo next
- * ships a patch release main should not take until a store build.
+ * HELD keeps 0.2.4 on 0.2.3's Expo versions. The 0.2.4 release bump (#1202)
+ * took Expo's patches of the day, and @expo/metro-config 58.0.29 among them
+ * made Android build 89 crash on every launch (release-bundle-load-order.test.ts
+ * has the cause and fails on that version). The builds that replaced it were cut
+ * with the versions below, so they share 0.2.3's runtime fingerprints. The next
+ * release bump must move past each one: it can, once that test passes on the new
+ * versions and a release build has been opened on both phones.
+ *
+ * Earlier holds: 0.1.8's (#180) was taken by the 0.1.9 release bump (#763), and
+ * 0.1.10 to 0.2.3 held nothing. Fill it again, with HELD_FOR set to the version in
+ * users' hands, when Expo next ships a patch release main should not take until a
+ * store build.
  */
 const DURABLE = ['react-native'];
-const HELD_FOR = '0.2.1';
-const HELD: Record<string, string> = {};
+const HELD_FOR = '0.2.4';
+const HELD: Record<string, string> = {
+  expo: '58.1.4',
+  '@expo/metro-config': '58.0.28',
+  '@expo/ui': '58.2.0',
+  'expo-auth-session': '58.0.20',
+  'expo-linking': '58.0.17',
+  'expo-router': '58.1.1',
+  'expo-splash-screen': '58.0.15',
+  'expo-updates': '58.0.24',
+};
 
 /** Whether `version` (x.y.z, any pre-release ignored) comes after `than`. */
 function isLater(version: string | undefined, than: string) {
