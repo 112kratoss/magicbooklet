@@ -892,11 +892,15 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   (`layout-handoff-model.ts`), so it counts against the catalog reads' limit too. A model that takes a
   reference clip gets the clip's slot and a prompt that opens by saying what the clip is; one that
   takes none gets the places, sizes and camera moves as numbers in words. CAMERA is told to both
-  (`layout-handoff-camera.ts`): the size of the picture, which is the shot report's own, its side and
-  its height, from whatever the one it shows stands on, and when the camera holds still, since a model
-  left to itself drifts and no clip says "hold still". Still is measured in the picture: nothing in it
-  slides or grows by more than 2% of its width. A camera that rides on something is told by its keys
-  there: fixed to it, or its way round it. ACTION is made of moments, and
+  (`layout-handoff-camera.ts`): the size of the picture, its side and its height, and when the camera
+  holds still, since a model left to itself drifts and no clip says "hold still". Of a person the size
+  is a film set's, by the shot report's own measure; of a car, an animal or a thing it is the share of
+  the picture that it takes as it is drawn (`layout-handoff-frame.ts`, whose sizes a test measures off
+  the models). The height is from what a person or a vehicle stands on, a stage or a roof, and of a
+  thing from the floor under whatever holds it. Still is measured in the picture: nothing in it, near
+  or far, slides or grows by more than 2% of its width between any two moments. A camera that rides on
+  something is told by its keys there, fixed to it or its way round it, and one inside a car by what it
+  looks out at. ACTION is made of moments, and
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
   steps between the blows left to it; the lightest are left out when the prompt is longer than the model

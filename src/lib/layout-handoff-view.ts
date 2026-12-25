@@ -13,6 +13,7 @@ import type { ActorMark, CameraState, Entity, EntityState, ShotState, V3 } from 
 import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { drawnPerson } from './layout-drawn-head';
 import { liesAt } from './layout-fight';
+import { isBeside, isInside } from './layout-handoff-frame';
 import { mix } from './layout-mannequin';
 import { projectPoint, seenAsDrawn, sizeFromFill } from './layout-shot-report';
 
@@ -35,8 +36,6 @@ export interface LayoutSubjectSeen {
   /** Which way it is turned, seen from the camera. */
   facing: 'front' | 'back' | 'left' | 'right';
   metresAway: number;
-  /** How far ahead of the camera the nearest of it is. */
-  metresAhead: number;
 }
 
 export interface LayoutShotView {
@@ -51,6 +50,8 @@ export interface LayoutShotView {
   bodyOf(entityId: string, time: number): Readonly<Record<string, number>>;
   /** What plays the shot: a feature that needs another of the same scene takes its paths over. */
   evaluator: ShotEvaluator;
+  /** Everything that stands there at a moment, but for the set it stands in. */
+  thingsAt(time: number): ReadonlyArray<{ entity: Entity; state: EntityState }>;
   /** How a subject looks from the camera at a moment. Undefined where it is not in the scene. */
   seen(entityId: string, time: number): LayoutSubjectSeen | undefined;
   /** What the prompt calls it: its label, or "the sedan", told apart from others of its kind. */
@@ -121,6 +122,7 @@ function see(camera: CameraState, aspect: number, entity: Entity, state: EntityS
   const turned = -Math.atan2(forward.x * to.z - forward.z * to.x, forward.x * to.x + forward.z * to.z) * DEGREES;
   const whole = box.every(inPicture);
   const asDrawn = drawn && seenAsDrawn(camera, aspect, drawn, height, within.length > 0);
+  const beside = assetSpec(entity.assetId).category !== 'people' && isBeside(entity, { position, heading }, camera.position);
   return {
     inFrame: within.length > 0 || Boolean(asDrawn?.inFrame),
     across: asDrawn?.screen?.x ?? (middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5),
@@ -131,7 +133,7 @@ function see(camera: CameraState, aspect: number, entity: Entity, state: EntityS
     // A face can fill the picture with its crown above it.
     topIn: inPicture(top) || Boolean(drawn && [drawn.head, drawn.face ?? drawn.head].some((place) => inPicture(projectPoint(camera, aspect, place)))),
     bottomIn: inPicture(bottom),
-    facing: Math.abs(turned) < 50 ? 'front' : Math.abs(turned) > 130 ? 'back' : turned > 0 ? 'left' : 'right',
+    facing: !beside && Math.abs(turned) < 50 ? 'front' : !beside && Math.abs(turned) > 130 ? 'back' : turned > 0 ? 'left' : 'right',
     metresAway: Math.hypot(to.x, camera.position.y - (drawn?.low ? drawn.head.y : position.y + height / 2), to.z),
     metresAhead: Math.max(NEAR, Math.min(...box.map((point) => point.depth))),
   };
@@ -200,6 +202,11 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
       if (!bodies.has(time)) bodies.set(time, new Map((bare ??= new ShotEvaluator(withoutLayers(scene), shot, evaluator)).evaluate(time).entities.map((state) => [state.entityId, state.joints ?? {}])));
       return bodies.get(time)!.get(entityId) ?? {};
     },
+    thingsAt: (time) =>
+      at(time).entities.flatMap((state) => {
+        const entity = byId.get(state.entityId);
+        return entity && !LAYOUT_KIT_IDS.has(entity.assetId) ? [{ entity, state }] : [];
+      }),
     seen(entityId, time) {
       const entity = byId.get(entityId);
       const state = stateOf(entityId, time);
@@ -256,21 +263,23 @@ export const isLying = (state: EntityState | undefined): boolean => state !== un
 /** The same, with somebody who falls: that gait draws them flat from its first moment. */
 const isOnTheGround = (state: EntityState | undefined): boolean => isLying(state) || state?.gait === 'fall';
 
-/** Whether a camera looks so steeply down that it sees no side of anybody, nor how tall they are. */
-export const looksStraightDown = ({ tilt }: CameraState): boolean => tilt * DEGREES <= -75;
+/** Whether a camera looks so steeply down, or up, that it sees no side of anybody, nor how tall they are. */
+export const looksSteeply = ({ tilt }: CameraState): boolean => Math.abs(tilt) * DEGREES >= 75;
 
 /** How a subject reads at a moment: "on the right (77% across), from behind, head to toe, about half the frame's height". */
 export function lookWords(view: LayoutShotView, entity: Entity, time: number, withNumbers: boolean): string | null {
-  const seen = view.seen(entity.id, time);
+  const [seen, state] = [view.seen(entity.id, time), view.stateOf(entity.id, time)];
+  // From the driver's seat a car has no place in the picture, nor a back.
+  if (state && isInside(entity, state, view.at(time).camera.position)) return 'around the camera';
   if (!seen?.inFrame) return null;
   const { category } = assetSpec(entity.assetId);
   const words = [placeWords(seen.across, withNumbers)];
   // Which way they are turned and how tall they stand is of somebody on their feet.
-  if (isOnTheGround(view.stateOf(entity.id, time))) return [...words, 'lying down'].join(', ');
-  if (['people', 'animals', 'vehicles'].includes(category) && !looksStraightDown(view.at(time).camera)) {
+  if (isOnTheGround(state)) return [...words, 'lying down'].join(', ');
+  if (['people', 'animals', 'vehicles'].includes(category) && !looksSteeply(view.at(time).camera)) {
     words.push({ front: 'facing us', back: 'from behind', left: 'facing left', right: 'facing right' }[seen.facing]);
   }
-  if (view.stateOf(entity.id, time)?.gait === 'sit') words.push('sitting');
+  if (state?.gait === 'sit') words.push('sitting');
   return (withNumbers ? [...words, ...sizeWords(view, entity, time)] : words).join(', ');
 }
 
@@ -283,7 +292,7 @@ export function sizeWords(view: LayoutShotView, entity: Entity, time: number): s
   const state = view.stateOf(entity.id, time);
   if (!seen?.inFrame) return [];
   if (isOnTheGround(state)) return ['lying down'];
-  if (looksStraightDown(view.at(time).camera)) return [];
+  if (looksSteeply(view.at(time).camera)) return [];
   // Of somebody who sits, their height says less than what the picture has of them, once it cuts them.
   const sits = state?.gait === 'sit' && !(seen.topIn && !seen.bottomIn && seen.tall >= CUT_AT_THE_WAIST);
   if (assetSpec(entity.assetId).category === 'people' && !sits) {

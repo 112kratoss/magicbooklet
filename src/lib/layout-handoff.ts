@@ -140,8 +140,9 @@ function standInWords(view: LayoutShotView): string {
       const alone = colour !== null && colours.filter((other) => other === colour).length === 1;
       if (!entity.label) return [];
       const kind = assetSpec(entity.assetId).category === 'people' ? 'figure' : assetSpec(entity.assetId).promptNoun.replace(/^an? /u, '');
-      const look = lookWords(view, entity, 0, false);
-      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind} ${look ?? 'that comes in later'}`];
+      const { rig, mountEntityId } = view.shot.camera;
+      const unseen = rig === 'carMount' && mountEntityId === entity.id ? 'that carries the camera' : 'that comes in later';
+      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind} ${lookWords(view, entity, 0, false) ?? unseen}`];
     })
     .map(sentence)
     .join(' ');
