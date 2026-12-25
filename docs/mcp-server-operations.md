@@ -910,7 +910,8 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   three.js builds the studio's own models, `layout-scene-pose.ts` stands them as the studio does,
   and `layout-picture-raster.ts` draws them in the plain look a clip has. What a clip has not is
   added: a floor grid, the frame's thirds and each subject's id. Ids and never labels: a label is
-  the creator's words. The set's light and fog show in neither, and the answer says so. One PNG an
+  the creator's words. Both are evenly lit, so the set's light and fog, its lamps and a main light that
+  was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. One PNG an
   answer, 512 KB at most. A picture that fails is left out, said to be, and logged as
   `mcp_layout_picture_failed`; the call answers all the same, so an edit that was saved never reads
   as failed. `layout-studio-pictures.spec.ts` holds the drawing to the studio's: outlines, colours

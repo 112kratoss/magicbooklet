@@ -1011,6 +1011,35 @@ describe('get_layout with for_model', () => {
     expect(got.data.handoff.next).toMatch(/^First make the clip: request_layout_export/u);
   });
 
+  it('is answered beside a picture of the shot in one call: the words tell the lamps, and the picture says it draws none', async () => {
+    const lit = staged(place, walk, camera, { op: 'set_light', sceneId: 'sc1', lamps: [{ lampId: 'neon', x: 1, y: 2, z: 1, color: '#ff2d95' }] });
+    const ask = { layout_id: LAYOUT, for_model: 'muse-video-2.0', pictures: 'shot' };
+    const h = withCatalog({ doc: lit });
+    const both = await h.raw('get_layout', ask);
+    expect(both.isError).toBeFalsy();
+    expect(both.content.map((block) => block.type)).toEqual(['text', 'text', 'image']);
+    expect(both.structuredContent).toMatchObject({
+      handoff: { model_id: 'muse-video-2.0', shot_id: 'sh1', prompt: expect.stringMatching(/LIGHT: .*lamp/u) },
+      picture: { drawn: expect.arrayContaining([{ shot_id: 'sh1', at_s: 8 }]), about: expect.stringMatching(/its lamps, and a main light that was moved or coloured show in neither/u) },
+      reports: expect.any(Array),
+      untrusted_fields: expect.arrayContaining(['label', 'prompt']),
+    });
+    expect(h.enforce.mock.calls.map(([, limit]) => limit.scope)).toEqual(['agent:layout-read', 'agent:catalog-read', 'agent:layout-picture']);
+    // What the words say of the picture is so: with the lamp or without, it is the same picture.
+    const image = (result: typeof both) => (result.content.find((block) => block.type === 'image') as { data: string }).data;
+    expect(image(both)).toBe(image(await withCatalog({ doc: staged(place, walk, camera) }).raw('get_layout', ask)));
+
+    // A model there is not is refused before anything is drawn or counted as a picture.
+    const refused = withCatalog({ doc: lit });
+    const none = await refused.raw('get_layout', { ...ask, for_model: 'no-such-model' });
+    expect(none.isError).toBe(true);
+    expect(refused.enforce.mock.calls.map(([, limit]) => limit.scope)).not.toContain('agent:layout-picture');
+    // And a picture that cannot be drawn takes nothing from the handoff.
+    const broken = withCatalog({ doc: lit });
+    broken.context.services.drawLayoutPictures = async () => { throw new Error('no picture'); };
+    expect((await broken.raw('get_layout', ask)).structuredContent).toMatchObject({ handoff: { shot_id: 'sh1' }, picture: { about: expect.stringMatching(/could not be drawn/u) } });
+  });
+
   it('is left out, and the catalog not read, unless asked for', async () => {
     const h = withCatalog();
     const got = await h.call('get_layout', { layout_id: LAYOUT });
