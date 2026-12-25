@@ -548,6 +548,7 @@ describe('what comes after a fight', () => {
     expect(hurried).toEqual([expect.objectContaining({ severity: 'error', entityIds: ['a'], message: expect.stringMatching(/^a slides along the ground from 2\.7s to 3\.4s: .* need 1 s to get up/u) })]);
   });
 
+  const springsUp = (doc: LayoutDoc) => buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'springs_up').map((problem) => problem.message);
   const slid = (doc: LayoutDoc) => told(doc).filter((message) => message.includes('slides'));
   /** `a` on their back at x 0 or so, from 2.7 s. */
   const floored = (more: object = {}) => staged([lasting(12), person('a', 0, 0, more), before[1], fight([{ atS: 2, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' }])]);
@@ -714,6 +715,10 @@ describe('what comes after a fight', () => {
       expect(told(staged([goes(at, x, { z, gait: 'stand' })], on))).toEqual([]);
     }
     expect(change(staged([goes(3.3, x, { z, gait: 'stand' })], down), mark.id, 'walk')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('move their mark at 3.3 s to 4.1 s or later') }] });
+    const crowded = staged([goes(3.3, x, { z }), goes(3.5, x, { z, gait: 'lie' })], down);
+    expect(change(crowded, mark.id, 'stand')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('move their mark at 3.3 s to 4.8 s or later') }] });
+    expect(springsUp(staged([{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: trackOf(crowded).find((one) => one.time === 3.3)!.id, time: 4.8 }], crowded))).toEqual([]);
+    expect(change(staged([goes(3.3, x, { z }), goes(3.6, x - 0.2, { z })], down), mark.id, 'stand')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('remove their marks at 3.3, 3.6 s, which come too soon, and add one at 4.1 s or later') }] });
     // Knocked down twice, the fight has them up in between.
     const twice = staged([lasting(12), ...before.slice(0, 2), fight([1.61, 6.34].map((atS) => ({ atS, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' as const })))]);
     const first = trackOf(twice).find(liesAt)!;
@@ -729,7 +734,7 @@ describe('what comes after a fight', () => {
   it('says that somebody springs up where the next mark comes too soon to get up for', () => {
     const down = floored();
     const { x, z } = lies(down).position;
-    const springs = (doc: LayoutDoc) => buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'springs_up').map((problem) => problem.message);
+    const springs = springsUp;
     for (const time of [3, 3.3, 3.6]) expect(springs(staged([goes(time, x, { z, gait: 'stand' })], down)), `at ${time}`).toEqual([expect.stringMatching(/^a springs up off the ground from 2\.7s to 3(\.\d)?s: getting up takes 1 s and a step, .* at least 1\.3 s after they lie still$/u)]);
     // In one place a second is enough; with a step to take it is not.
     for (const time of [3.8, 4]) {
