@@ -234,6 +234,23 @@ describe('small untruths', () => {
     expect(loose.join(' ')).toContain('The line “We have to go now, before they come back here” takes about 4 s to say, and the film ends 0.4 s after it begins: it may be cut off.');
   });
 
+  it('tells a face only where the cut has it in the picture, and as it is by then', () => {
+    // She stands before the camera and is shocked, and walks out of the picture with that face.
+    const ops: Op[] = [
+      lasts(8),
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.actor', x: 0, z: 0, headingDeg: 180, label: 'ANA' },
+      camera(0, 2),
+      { op: 'perform_face', shotId: 'sh1', entityId: 'ana', beats: [{ atS: 1, expression: 'shock' }] },
+      { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 4, x: 0, z: 0, gait: 'stand' }, { time: 6, x: 6, z: 0, gait: 'walk' }] },
+    ];
+    for (const model of [WORDS, CLIP]) {
+      const [comes, stays, gone] = cutsOf(ops, [{ shotId: 'sh1', from: 0, to: 2 }, { shotId: 'sh1', from: 2, to: 4 }, { shotId: 'sh1', from: 6.5, to: 8 }], model);
+      expect(comes).toMatch(/1 s, ANA freezes in shock/u);
+      expect(stays).toMatch(/2 s, ANA is frozen in shock/u);
+      expect(gone).not.toMatch(/shock/u);
+    }
+  });
+
   it('does not turn a head back that it never said was turned, and does not burst again what burst a second ago', () => {
     const turned: Op[] = [lasts(6), put('kai', 0, 0), { op: 'give_face', entityId: 'kai' }, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: -1.6, panDeg: 180, tiltDeg: 0, focalLengthMm: 50 } }, { op: 'perform_face', shotId: 'sh1', entityId: 'kai', beats: [{ atS: 1, expression: 'neutral', headTurnDeg: 40 }, { atS: 4, expression: 'neutral', headTurnDeg: 0 }] }];
     const [back] = cutsOf(turned, [{ shotId: 'sh1', from: 3, to: 6 }]);

@@ -3,12 +3,12 @@
  * missed less than what somebody does: nobody's move, act, fall, blow or expression goes while a
  * number that could go is still there. In this order, until it fits:
  *
- * 1. details, and then the last frame (where a move ends is in ACTION too);
+ * 1. details, as an expression that nobody can see, and then the last frame (where a move ends is in ACTION too);
  * 2. how each move ends: where, and how large;
  * 3. the camera's metres, degrees and millimetres: what it does stays;
  * 4. in the first frame, the per cent and the share of the height, of all but the two largest and
  *    then of everybody;
- * 5. only then a move, the lightest first, and last what the shot is about: the heavier the moment,
+ * 5. only then a move, the lightest first and those of whoever has no name before them all, and last what the shot is about: the heavier the moment,
  *    the further over its best length the prompt may go to keep it.
  *
  * A shot is one part, and a film has one for each cut: they are shortened together, the shortest cut
@@ -89,7 +89,7 @@ function stepsOf(parts: readonly PartToShorten[]): Step[] {
       return saved(before, part.frameText(part.kept));
     },
   });
-  const isDetail = ({ moment }: (typeof all)[number]): boolean => moment.weight < LAYOUT_MOMENT_WEIGHT.move;
+  const isDetail = ({ moment }: (typeof all)[number]): boolean => moment.weight < LAYOUT_MOMENT_WEIGHT.extra;
   return [
     ...all.filter(isDetail).map(drop),
     ...byLength.filter(({ kept }) => kept.lastFrame).map((part) => reframe(part, () => (part.kept.lastFrame = false))),
@@ -152,7 +152,7 @@ export function roomLeft(parts: readonly PartToShorten[], most: number): number 
 }
 
 /** Whether nothing that somebody does was left out. */
-export const keptEveryMove = (parts: readonly PartToShorten[]): boolean => parts.every(({ kept }) => [...kept.gone].every(({ weight }) => weight < LAYOUT_MOMENT_WEIGHT.move));
+export const keptEveryMove = (parts: readonly PartToShorten[]): boolean => parts.every(({ kept }) => [...kept.gone].every(({ weight }) => weight < LAYOUT_MOMENT_WEIGHT.extra));
 
 /** Whose cuts, in a film: " of shots 1 and 3". */
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);

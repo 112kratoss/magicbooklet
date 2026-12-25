@@ -98,6 +98,22 @@ describe('a prompt with no room for all of it', () => {
     expect([...states]).toEqual(expect.arrayContaining(['1111', '0111', '0011', '0001', '0000']));
   });
 
+  it('keeps the walk of somebody with no name while a figure stays, and lets it go before the walk of one who has', () => {
+    const crowd = applyLayoutOps(createLayoutDoc(), OPS.map((op) => (op.op === 'add_entity' && op.entityId === 'cy' ? { ...op, label: undefined } : op)));
+    if (!crowd.ok) throw new Error(JSON.stringify(crowd.errors));
+    let went = 0;
+    for (let most = 260; most >= 20; most -= 4) {
+      const { prompt } = buildLayoutHandoff(crowd.doc, 'sh1', best(most));
+      const { lastFrame, ends, camera, frame } = figures(prompt);
+      if (/man walks/u.test(prompt)) continue;
+      went++;
+      expect([lastFrame, ends, camera, frame], prompt).toEqual([false, false, false, 0]);
+    }
+    expect(went).toBeGreaterThan(0);
+    const first = Array.from({ length: 60 }, (_, index) => buildLayoutHandoff(crowd.doc, 'sh1', best(260 - index * 4)).left_out).find((left) => left.some((line) => / walks /u.test(line)))!;
+    expect(first.filter((line) => / walks /u.test(line))).toEqual([expect.stringMatching(/man walks/u)]);
+  });
+
   it('is held to the characters the provider takes, the figures first there too', () => {
     const whole = buildLayoutHandoff(doc, 'sh1', best(5000)).prompt;
     for (const share of [0.9, 0.7, 0.5]) {

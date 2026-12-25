@@ -22,7 +22,9 @@ export const LAYOUT_MOMENT_WEIGHT = {
   story: 100,
   /** Someone goes somewhere, sits, falls. */
   move: 60,
-  /** True, and not missed: a guard raised, a car far off. */
+  /** The same of whoever has no name: before anybody else's move, and after the figures. */
+  extra: 40,
+  /** True, and not missed: a guard raised, a smile that nobody can see. */
   detail: 20,
 } as const;
 

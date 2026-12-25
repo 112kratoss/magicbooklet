@@ -31,7 +31,7 @@ const POSES: Partial<Record<GaitId, string>> = { sit: 'sits down', lie: 'lies do
 
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 const hasBody = (entity: Entity): boolean => ['people', 'animals'].includes(assetSpec(entity.assetId).category);
-const weightOf = (entities: readonly Entity[]): number => (entities.some((entity) => entity.label) ? LAYOUT_MOMENT_WEIGHT.move : LAYOUT_MOMENT_WEIGHT.detail);
+const weightOf = (entities: readonly Entity[]): number => (entities.some((entity) => entity.label) ? LAYOUT_MOMENT_WEIGHT.move : LAYOUT_MOMENT_WEIGHT.extra);
 
 function verbOf(entity: Entity, gait: GaitId): string {
   const { category, motion } = assetSpec(entity.assetId);
