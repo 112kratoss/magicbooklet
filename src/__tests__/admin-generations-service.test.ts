@@ -151,6 +151,19 @@ describe('the console’s list of generations', () => {
     expect(await reasonOf()).toEqual([]);
   });
 
+  it('leaves out our own accounts’ runs only when asked, and after every cheaper filter', async () => {
+    const asked: string[] = [];
+    await listAdminGenerations(client([], asked), {
+      withoutOwn: true, status: 'failed', reach: 'private', model: 'Kling 4.5', reason: 'Refused', term: 'cat',
+    });
+    expect(filtersOf(asked).at(-1)).toBe('not("admin_is_own","is",true)');
+    expect(filtersOf(asked)).toHaveLength(7);
+
+    asked.length = 0;
+    await listAdminGenerations(client([], asked), { withoutOwn: false });
+    expect(filtersOf(asked)).toEqual([]);
+  });
+
   it('never finds a private one by its title or prompt', async () => {
     const asked: string[] = [];
     await listAdminGenerations(client([], asked), { term: 'cat' });
@@ -200,7 +213,20 @@ describe('the counts the Generations page reads', () => {
 
     expect(counts).toEqual([{ model: 'Kling 4.5', total: 40, failed: 26 }, { model: null, total: 2, failed: 2 }]);
     expect(asked).toEqual([
-      `rpc(admin_generation_model_counts,{"p_since":"2026-12-01T00:00:00.000Z","p_user_ids":["${OWNER}","${GUEST}"]})`,
+      `rpc(admin_generation_model_counts,{"p_since":"2026-12-01T00:00:00.000Z","p_user_ids":["${OWNER}","${GUEST}"],"p_without_own":false})`,
+    ]);
+  });
+
+  it('leaves our own accounts’ runs out of the counts when the list does', async () => {
+    const asked: string[] = [];
+    await listAdminModelCounts(client([], asked), undefined, undefined, true);
+    await listAdminFailureGroups(client([], asked), { withoutOwn: true });
+    await listAdminFailureGroups(client([], asked));
+
+    expect(asked).toEqual([
+      'rpc(admin_generation_model_counts,{"p_since":null,"p_user_ids":null,"p_without_own":true})',
+      'rpc(admin_generation_failure_groups,{"p_since":null,"p_limit":8,"p_without_own":true})',
+      'rpc(admin_generation_failure_groups,{"p_since":null,"p_limit":8,"p_without_own":false})',
     ]);
   });
 

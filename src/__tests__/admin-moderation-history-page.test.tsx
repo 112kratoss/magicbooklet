@@ -109,19 +109,39 @@ function history(overrides: Record<string, unknown> = {}) {
 }
 
 describe('admin moderation history page', () => {
-  it('renders the decision, the reviewer name and the rationale an appeal needs', async () => {
+  it('renders the decision, the reviewer name and the reason an appeal needs', async () => {
     collectAdminModerationHistoryMock.mockResolvedValue(history());
 
     const html = await renderPageToHtml(
       await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
     );
 
-    expect(html).toContain('take down');
+    expect(html).toContain('Take down');
     expect(html).toContain('Violates policy section 4.2.');
     expect(html).toContain('Ops One');
     expect(html).toContain('A reported post');
     // The decision timestamp, not the report timestamp.
     expect(html).toContain('2 Aug 2026');
+  });
+
+  // One row says why someone reported it, the next why the operator decided as they did: two things under one word read as one.
+  it('tells the operator’s reason apart from what the report was for', async () => {
+    collectAdminModerationHistoryMock.mockResolvedValue(history());
+
+    const page = new DOMParser().parseFromString(await renderPageToHtml(
+      await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
+    ), 'text/html');
+
+    for (const [table, reportedFor, reason] of [
+      [0, 'Nudity', 'Reason Violates policy section 4.2.'],
+      [1, 'Harassment', 'Reason No note recorded'],
+    ] as const) {
+      const { rows } = page.querySelectorAll('table')[table];
+      const column = [...rows[0].cells].findIndex((cell) => cell.textContent === 'Reported for');
+      expect(rows[1].cells[column].textContent).toBe(reportedFor);
+      expect(rows[2].textContent).toBe(reason);
+    }
+    expect(page.body.textContent).not.toMatch(/rationale/i);
   });
 
   it('links a decided post to its page, which lives at /showcase/<id>', async () => {
@@ -188,7 +208,7 @@ describe('admin moderation history page', () => {
       await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
     );
 
-    expect(html).toContain('harassment');
+    expect(html).toContain('Harassment');
     expect(html).toContain('No note recorded');
   });
 
