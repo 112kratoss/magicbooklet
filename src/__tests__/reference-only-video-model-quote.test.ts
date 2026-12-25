@@ -1,7 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import omniRelease from '../../config/generation-model-catalog/releases/2026-12-16-kie-sync.json';
-import museRelease from '../../config/generation-model-catalog/releases/2026-12-25-muse-magi-mobile.json';
 import {
   CatalogError,
   GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
@@ -472,11 +473,24 @@ describe('a run of reference pictures with no referenceMode, to the provider', (
 // Production quotes from the published release, not from the code catalog: the descriptor and the
 // pricing of the newest manifest entry of each model, as the release holds them.
 describe('the released entries of these models', () => {
+  type Manifest = { release: { revision: string; basedOnRevision: string }; entries: Array<{ modelId: string; publicDescriptor: unknown }> };
+  const folder = path.resolve(process.cwd(), 'config/generation-model-catalog/releases');
+  const manifests = readdirSync(folder).filter((file) => file.endsWith('.json')).map((file) => JSON.parse(readFileSync(path.join(folder, file), 'utf8')) as Manifest);
+  /** How many releases it stands on: the order they publish in, which file names of one day do not give. */
+  const age = ({ release }: Manifest): number => {
+    const base = manifests.find((manifest) => manifest.release.revision === release.basedOnRevision);
+    return base ? age(base) + 1 : 0;
+  };
+  const newestEntryOf = (modelId: string) => manifests
+    .filter((manifest) => manifest.entries.some((entry) => entry.modelId === modelId))
+    .sort((one, other) => age(one) - age(other)).at(-1)!
+    .entries.find((entry) => entry.modelId === modelId)!;
+
   it.each([
-    { modelId: 'muse-video-2.0', entry: museRelease.entries, most: 10 },
-    { modelId: 'gemini-omni-video', entry: omniRelease.entries, most: 7 },
-  ])('prices $modelId with its most pictures and no referenceMode', ({ modelId, entry, most }) => {
-    const released = entry.find((candidate) => candidate.modelId === modelId)!;
+    { modelId: 'muse-video-2.0', most: 10 },
+    { modelId: 'gemini-omni-video', most: 7 },
+  ])('prices $modelId with its most pictures and no referenceMode', ({ modelId, most }) => {
+    const released = newestEntryOf(modelId);
     const release = {
       catalog: { ...catalog, models: [released.publicDescriptor as unknown as GenerationModelDescriptor] },
       operations: new Map([[modelId, released as unknown as GenerationModelOperationalConfig]]),

@@ -796,20 +796,33 @@ async function quote(context: McpToolContext, body: GenerationModelQuoteInput) {
 /**
  * A refusal in the words an agent reads, with the fields it turns on: its own message says only
  * that something is wrong ("Some model settings are no longer available."), and the field is what
- * to change. Nothing is said twice: not a sentence the message holds already, nor the count of
- * all pictures (`images`, a rule's name and no slot) beside the slot that is over. `field_errors`
- * carries every field beside it, for a client that reads data.
+ * to change. No sentence is said twice: one the message holds is not said again, and one that
+ * several fields hold is said once, after all their names (a slot and the rule that counts it:
+ * `videoReferences, videos: …`). The plain count of all pictures (`images`, a rule's name and no
+ * slot) is left out beside `imageReferences`; other words of that rule are advice, and stay.
+ * `field_errors` carries every field beside it, for a client that reads data.
  */
 function refusalWithFields(message: string, fieldErrors: unknown): string {
   if (!isRecord(fieldErrors)) return message;
   const said = new Set(sentencesOf(message));
-  const named = Object.entries(fieldErrors).flatMap(([field, words]) => {
-    if (typeof words !== 'string' || (field === 'images' && 'imageReferences' in fieldErrors)) return [];
-    const news = sentencesOf(words).filter((sentence) => !said.has(sentence));
-    return news.length > 0 ? [`${field}: ${news.join(' ')}`] : [];
-  });
-  return [message, ...named].join(' ');
+  const fieldsOf = new Map<string, string[]>();
+  for (const [field, words] of Object.entries(fieldErrors)) {
+    if (typeof words !== 'string') continue;
+    if (field === 'images' && 'imageReferences' in fieldErrors && PLAIN_PICTURE_COUNT.test(words)) continue;
+    for (const sentence of new Set(sentencesOf(words))) {
+      if (!said.has(sentence)) fieldsOf.set(sentence, [...(fieldsOf.get(sentence) ?? []), field]);
+    }
+  }
+  const sentencesFor = new Map<string, string[]>();
+  for (const [sentence, fields] of fieldsOf) {
+    const names = fields.join(', ');
+    sentencesFor.set(names, [...(sentencesFor.get(names) ?? []), sentence]);
+  }
+  return [message, ...[...sentencesFor].map(([names, sentences]) => `${names}: ${sentences.join(' ')}`)].join(' ');
 }
+
+/** The rule on all pictures where it only counts them: "… requires at most 10 images.", "… supports up to 5 reference images." */
+const PLAIN_PICTURE_COUNT = /(?:requires at (?:most|least)|supports up to) \d+ (?:reference )?images\.$/u;
 
 const sentencesOf = (words: string): string[] => words.split(/(?<=[.!?])\s+/u).filter(Boolean);
 

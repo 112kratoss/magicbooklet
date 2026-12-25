@@ -1162,9 +1162,10 @@ no price of these two models reads the mode.
 
 A refusal of a run's settings or inputs names the field in the sentence the agent reads, not only
 in `field_errors`: `INVALID_REQUEST: Some model settings are no longer available.
-imageReferences: Reference images supports up to 10. …`. It leaves out what it has said already: a
-sentence of the refusal's own, and the count of all pictures (`images`, a rule's name and no slot)
-beside the slot that is over. `field_errors` keeps every field. A slot is named in `create_media.inputs[]`
+imageReferences: Reference images supports up to 10. …`. It says each sentence once: not again what
+the refusal itself said, and what two fields share after both names (`videoReferences, videos: …`).
+The plain count of all pictures (`images`, a rule's name and no slot) is left out beside
+`imageReferences`; other words of that rule are advice and stay. `field_errors` keeps every field. A slot is named in `create_media.inputs[]`
 by its own key (`imageReferences`), not by its input mode's (`references`): the mode's key is
 answered `… does not support the references input.`
 

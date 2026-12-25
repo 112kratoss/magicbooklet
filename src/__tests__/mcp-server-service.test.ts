@@ -973,6 +973,21 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
     expect(text(result)).toContain("settings.duration: The run's length must equal its shots' total.");
     expect(text(result).split('Update the app, then generate again.')).toHaveLength(2);
     expect(startVideo).not.toHaveBeenCalled();
+
+    // A slot and the rule that counts it say the same: once, after both names.
+    const over = await tool('quote_generation').handle({ kind: 'video', model_id: 'gemini-omni-video', input_counts: { images: 8 } }, context);
+    const words = 'Gemini Omni supports seven reference slots; videos use two and characters use one.';
+    expect(structured(over).error).toMatchObject({ field_errors: { imageReferences: words, references: words } });
+    expect(text(over)).toContain(`imageReferences, references: ${words}`);
+    expect(text(over).split(words)).toHaveLength(2);
+  });
+
+  it('leaves out the count of all pictures beside the slot, and keeps what else that rule says', async () => {
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog });
+    const none = await tool('quote_generation').handle({ kind: 'video', model_id: 'vidu-q4', settings: { referenceMode: 'elements' } }, context);
+    expect(structured(none).error).toMatchObject({ field_errors: { imageReferences: expect.any(String), images: expect.any(String) } });
+    expect(text(none)).toContain('imageReferences: Reference images requires at least 1.');
+    expect(text(none)).toContain('images: Vidu Q4 needs a start frame or at least one reference picture.');
   });
 
   it('gives slot keys, not mode keys, as its examples of a slot', () => {
