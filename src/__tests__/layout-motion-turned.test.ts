@@ -55,6 +55,22 @@ describe('somebody turned after they were given a motion', () => {
     expect(marksOf(round)).toEqual(marksOf(doc));
   });
 
+  it.each(['crawl', 'soccer-kick', 'leap-gap', 'combat-roll', 'fall-backwards'])('%s: what they do where it left them turns with it, and where they go from there does not', (id) => {
+    const alone = doing(id);
+    const { time, position } = marksOf(alone).at(-1)!;
+    const later = (after: number, mark: object): LayoutOp => ({ op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: time + after, ...mark } }) as LayoutOp;
+    const doc = edited(alone, lasting(20), later(2, { x: position.x, z: position.z, gait: 'sit' }), later(4, { x: position.x + 0.1, z: position.z, gait: 'stand', faceHeadingDeg: 30 }), later(8, { x: 5, z: 5, gait: 'walk' }));
+    const turned = edited(doc, turn(90));
+    const own = marksOf(turned).filter((mark) => !mark.keepFacing);
+    const left = marksOf(turned).filter((mark) => mark.keepFacing && !mark.fallen).at(-1)!.position;
+    expect(own.map((mark) => Math.hypot(mark.position.x - left.x, mark.position.z - left.z) < 0.11)).toEqual([true, true, false]);
+    expect(own[1]!.arriveHeading! * (180 / Math.PI)).toBeCloseTo(120);
+    expect(own[2]).toEqual(marksOf(doc).at(-1));
+    // Turned back they are as before; a facing somebody was told is kept to a millionth.
+    const facings = (of: LayoutDoc) => marksOf(of).map((mark) => ({ ...mark, arriveHeading: mark.arriveHeading === undefined ? null : Math.round(mark.arriveHeading * 1e5) }));
+    expect(facings(edited(turned, turn(0)))).toEqual(facings(doc));
+  });
+
   it('leaves alone where they were told to walk, before it and after it', () => {
     const doc = edited(
       createLayoutDoc(),

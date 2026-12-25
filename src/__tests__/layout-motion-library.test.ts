@@ -115,6 +115,22 @@ describe('every motion of the library', () => {
     }
   });
 
+  it.each(MOTION_PRESETS.map(({ id }) => id))('%s: told to sit or lie down some time after it, they do it then', (presetId) => {
+    const doc = played([lasting(12), person('man', 1), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['man'], presetId }]);
+    const scene = doc.scenes[0]!;
+    const { position } = scene.blocking[0]!.tracks[0]!.marks.at(-1)!;
+    for (const gait of ['sit', 'lie', 'fall']) {
+      const then = applyLayoutOps(doc, [lasting(20), { op: 'add_mark', shotId: 'sh1', entityId: 'man', mark: { time: 16, x: position.x, y: position.y, z: position.z, gait } }]);
+      if (!then.ok) throw new Error(JSON.stringify(then.errors));
+      const evaluator = new ShotEvaluator(then.doc.scenes[0]!, then.doc.scenes[0]!.shots[0]!);
+      const at = (t: number) => evaluator.evaluate(t).entities.find((state) => state.entityId === 'man')!;
+      expect([12.5, 14, 15.5, 15.9].map((t) => at(t).gait), gait).toEqual(['stand', 'stand', 'stand', 'stand']);
+      // Whoever lies on their face already, and is told to lie or to fall, stays as they are.
+      const { gait: does, joints } = at(16.5);
+      expect(does === gait || (gait !== 'sit' && Math.abs(joints?.bodyPitch ?? 0) > 1), `${gait}, ${does}`).toBe(true);
+    }
+  });
+
   const moving = MOTION_PRESETS.filter((preset) => afterMotion(preset.id) === null && Math.abs(preset.keyframes.at(-1)!.move?.forward ?? 0) > 0.05);
   it('has motions that go somewhere', () => expect(moving.length).toBeGreaterThan(6));
   it.each(moving.map((preset) => preset.id))('%s: goes on from where it got to at each repeat', (presetId) => {

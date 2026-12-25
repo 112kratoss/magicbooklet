@@ -208,19 +208,23 @@ const holdsMotion = (marks: readonly LayoutActorMark[]): boolean => marks.some((
 
 /**
  * The marks of somebody who is turned by so much where they stand: the motion they were given turns
- * with them, about that place. Where they were told to walk, and a chase, stay as they are; that
- * nobody is fighting is the caller's to know. The same list where there is nothing to turn.
+ * with them, about that place, and with it what they do where it left them, such as sitting down
+ * there. Where they were told to walk, and a chase, stay as they are; that nobody is fighting is the
+ * caller's to know. The same list where there is nothing to turn.
  */
-export function turnedWith<Mark extends LayoutActorMark>(marks: readonly Mark[], about: V3, by: number): readonly Mark[] {
+export function turnedWith<Mark extends LayoutActorMark>(marks: readonly Mark[], about: V3, by: number, scale: number): readonly Mark[] {
   if (by === 0 || !holdsMotion(marks)) return marks;
   const [c, s] = [Math.cos(by), Math.sin(by)];
+  let left: V3 | null = null;
   return marks.map((mark) => {
-    if (!mark.keepFacing || mark.arriveHeading === undefined) return mark;
+    if (mark.keepFacing && mark.arriveHeading !== undefined) left = mark.position;
+    else if (left && !staysAt(left, mark, scale)) left = null;
+    if (!left) return mark;
     const [x, z] = [mark.position.x - about.x, mark.position.z - about.z];
-    const facing = mark.arriveHeading + by;
+    const facing = mark.arriveHeading === undefined ? undefined : mark.arriveHeading + by;
     return {
       ...mark,
-      arriveHeading: tidied(Math.abs(facing) > Math.PI * 2 ? facing - Math.sign(facing) * Math.PI * 2 : facing),
+      ...(facing === undefined ? {} : { arriveHeading: tidied(Math.abs(facing) > Math.PI * 2 ? facing - Math.sign(facing) * Math.PI * 2 : facing) }),
       position: { ...mark.position, x: tidied(about.x + x * c + z * s), z: tidied(about.z - x * s + z * c) },
     };
   });
@@ -264,6 +268,7 @@ const THERE_M = 0.15;
 /** No way is shorter than a moment, however quick they are, seconds. */
 const STEP_S = 0.3;
 const WALK_MS = 1.4;
+const staysAt = (from: V3, next: ActorMark, scale: number): boolean => Math.hypot(next.position.x - from.x, next.position.z - from.z) <= THERE_M * scale && !next.via?.length;
 
 /**
  * The marks that get somebody up from the pose a motion left them in, before a mark that has them on
@@ -279,7 +284,7 @@ export function getsUpFromPose({ assetId, scale }: Pick<MotionMover, 'assetId' |
   if (strays(low.joints) || ![0.25, 0.5, 0.75].some((u) => strays(blend(low.joints!, {}, u)))) return [];
   const from = low.time + low.hold;
   const far = Math.hypot(next.position.x - low.position.x, next.position.z - low.position.z);
-  const there = far <= THERE_M * scale && !next.via?.length;
+  const there = staysAt(low.position, next, scale);
   const walks = there ? 0 : Math.max(STEP_S, far / (WALK_MS * scale));
   const lasts = Math.min(WAY_S, next.time - from - walks);
   const seconds = lasts >= WAY_S / 2 ? lasts : Math.min(WAY_S / 2, (next.time - from) / 2);

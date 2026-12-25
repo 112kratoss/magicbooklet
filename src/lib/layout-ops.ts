@@ -1311,7 +1311,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       for (const take of scene.blocking) {
         if (take.tracks.some((track) => track.marks.some((mark) => mark.hit && (track.entityId === entity.id || mark.hit.on === entity.id)))) continue;
         const marks = marksOf(take, entity);
-        const turned = turnedWith(marks, to, entity.transform.rotationY - faced);
+        const turned = turnedWith(marks, to, entity.transform.rotationY - faced, entity.transform.scale);
         if (turned !== marks) setTrack(scene, take, entity, [...turned]);
       }
       // How soon somebody has to get up goes with their size.
