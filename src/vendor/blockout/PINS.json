@@ -42,7 +42,7 @@
       "upstreamPath": "src/engine/camera-moves.ts",
       "upstreamGitBlob": "1f1055ba17dbe3be0e45fb0b32561de4a971b063",
       "upstreamSha256": "45840dd155da9ca28f37e0ce96397f590ba1455393707e3897d44cbe67823f45",
-      "sha256": "45840dd155da9ca28f37e0ce96397f590ba1455393707e3897d44cbe67823f45"
+      "sha256": "7fc32f34bb311a7115f64bed9aef88b39693436bb25d37bb0d367433c5b93e06"
     },
     "engine/camera.ts": {
       "upstreamPath": "src/engine/camera.ts",
@@ -66,7 +66,7 @@
       "upstreamPath": "src/engine/evaluate.ts",
       "upstreamGitBlob": "4a39a3d93d5522a02af3a31d395354a95d5fe397",
       "upstreamSha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b",
-      "sha256": "85f86ac5a95de8fc7efdd4362dc44481f7afda921504fb17a6a672dfadaf9944"
+      "sha256": "887b2fd43fe60bd3c673e182d7ac10b8aca7f61d4559a9248e3900557b347265"
     },
     "engine/gaits.ts": {
       "upstreamPath": "src/engine/gaits.ts",

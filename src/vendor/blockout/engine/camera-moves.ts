@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * Camera-move preset library for Blockout — one-click classic camera moves.
  *
@@ -38,6 +39,11 @@ export interface CameraMoveContext {
   /** Live camera state at t=0 — presets should START near this where sensible. */
   camera: { x: number; y: number; z: number; pan: number; tilt: number; focalLength: number }
   duration: number
+  /**
+   * Magic Booklet: the pan and tilt with which a camera at this place, through this lens, composes its
+   * picture on the subject at time t. A move that sets no aim lock (`track: false`) aims its keys with it.
+   */
+  composedAt?(cam: P3, t: number, focalLength: number): { pan: number; tilt: number }
 }
 
 export interface CameraMarkSpec {
@@ -111,6 +117,12 @@ function aim(cam: P3, target: P3): { pan: number; tilt: number } {
   const pan = headingOf({ x: dx, y: 0, z: dz })
   const tilt = Math.atan2(dy, hypot2(dx, dz))
   return { pan, tilt }
+}
+
+/** Magic Booklet: the aim of a key that no lock overrides, from where the key will stand: the app's (`composedAt`), or else the aim point's. */
+function aimOfKey(ctx: CameraMoveContext, cam: P3, t: number, focalLength: number): { pan: number; tilt: number } {
+  const composed = ctx.composedAt?.(floorClampSpec(cam, isAirborne(ctx)), t, focalLength)
+  return composed ?? aim(cam, aimPoint(ctx.subjectAt(t), ctx.subjectHeight))
 }
 
 /** Horizontal distance from camera to subject aim point. */
@@ -830,9 +842,7 @@ const staticPanAcross: CameraMovePreset = {
     const last = ts.length - 1
     return ts.map((t, i) => {
       const u = t / ctx.duration
-      const s = ctx.subjectAt(t)
-      const target = aimPoint(s, ctx.subjectHeight)
-      const base = aim(cam, target)
+      const base = aimOfKey(ctx, cam, t, ctx.camera.focalLength)
       const pan = base.pan - spread + 2 * spread * u
       const edge = i === 0 || i === last
       return {
@@ -859,8 +869,7 @@ const whipPan: CameraMovePreset = {
   generate(ctx) {
     const cam: P3 = { x: ctx.camera.x, y: ctx.camera.y, z: ctx.camera.z }
     const airborne = isAirborne(ctx)
-    const s0 = ctx.subjectAt(0)
-    const base = aim(cam, aimPoint(s0, ctx.subjectHeight))
+    const base = aimOfKey(ctx, cam, 0, ctx.camera.focalLength)
     const whip = Math.PI / 2 // 90°
     const dur = ctx.duration
     const mid = dur / 2
@@ -914,10 +923,8 @@ const slowTiltReveal: CameraMovePreset = {
       const s = ctx.subjectAt(t)
       // Ground point a little in front of the camera → subject aim point.
       const groundTarget: P3 = { x: s.x, y: 0, z: s.z }
-      const headTarget = aimPoint(s, ctx.subjectHeight)
       const startTilt = aim(cam, groundTarget).tilt
-      const endTilt = aim(cam, headTarget).tilt
-      const pan = aim(cam, headTarget).pan
+      const { pan, tilt: endTilt } = aimOfKey(ctx, cam, t, ctx.camera.focalLength)
       const tilt = startTilt + (endTilt - startTilt) * u
       const edge = i === 0 || i === last
       return {
@@ -1017,9 +1024,7 @@ const snapZoomPunch: CameraMovePreset = {
     return pts.map((p, i) => {
       const tt = i > 0 && p.t <= pts[i - 1]!.t ? pts[i - 1]!.t + 0.001 : p.t
       pts[i]!.t = tt
-      const s = ctx.subjectAt(tt)
-      const target = aimPoint(s, ctx.subjectHeight)
-      const base = aim(cam, target)
+      const base = aimOfKey(ctx, cam, tt, p.fl)
       const edge = i === 0 || i === last
       return {
         time: tt,
@@ -1389,9 +1394,7 @@ const crashZoomOut: CameraMovePreset = {
     return pts.map((p, i) => {
       const tt = i > 0 && p.t <= pts[i - 1]!.t ? pts[i - 1]!.t + 0.001 : p.t
       pts[i]!.t = tt
-      const s = ctx.subjectAt(tt)
-      const target = aimPoint(s, ctx.subjectHeight)
-      const base = aim(cam, target)
+      const base = aimOfKey(ctx, cam, tt, p.fl)
       const edge = i === 0 || i === last
       return {
         time: tt,

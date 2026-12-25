@@ -24,6 +24,7 @@
 
 import { ACTION_PRESETS } from '@/vendor/blockout/engine/action-presets';
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
+import { verticalFov } from '@/vendor/blockout/engine/camera';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 import {
   buildRoutine,
@@ -277,6 +278,16 @@ class BatchMotion {
   entityAt(scene: Scene, shot: Shot, entityId: string, t: number): Placed | null {
     const state = this.stateAt(scene, shot, entityId, t);
     return state ? { position: state.position, heading: state.heading } : null;
+  }
+
+  /** The pan and tilt a lock on an entity has at t, for a camera at `from` in the world: what a key that looks at it is written with. */
+  lookAt(scene: Scene, shot: Shot, entity: Entity, from: V3, t: number, focalLength: number): { pan: number; tilt: number } {
+    const { position } = this.stateAt(scene, shot, entity.id, t)!;
+    const { evaluator, marks } = this.prepared.get(scene)!.get(entity.id)!;
+    // It goes by the body at three moments about t, and at three further apart.
+    this.spend(6 * (Math.ceil(marks / 200) + 1));
+    const camera = { position: from, pan: aimAngles(from, position).pan, vfov: verticalFov(shot.camera.sensorId, focalLength, shot.aspect) };
+    return evaluator.composedLook(entity, position, t, camera, shot.aspect);
   }
 
   /**
@@ -887,35 +898,28 @@ function joinRoutine(entity: Entity, routine: ActorMark[], shot: Shot, kind: str
   return fitRoutine(entity, [approach, ...routine.filter((mark) => mark.time >= arrive + 0.1)], shot);
 }
 
-/** Where a camera aims to look at an entity at time t: 0.8 of the way up it, as upstream aims. */
-function aimPointOf(motion: BatchMotion, scene: Scene, shot: Shot, entityId: string, t: number): V3 {
-  const entity = entityInScene(scene, entityId, 'lookAt.entityId');
-  const position = motion.entityAt(scene, shot, entityId, t)?.position ?? entity.transform.position;
-  const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
-  return { x: position.x, y: position.y + height * 0.8, z: position.z };
-}
-
 type LookAt = NonNullable<LayoutCameraMarkInput['lookAt']>;
 
 /**
- * The pan and tilt a key at `stored` needs to look at something at time t, as the camera stores
- * them. A camera that rides a vehicle is aimed from where it is in the world, and its pan is kept
- * as a turn from its vehicle's heading.
+ * The pan and tilt a key needs to look at something from where it is, at its time and through its
+ * lens, as the camera stores them. An entity is composed in the picture as a lock on it would have
+ * it. A camera that rides a vehicle is aimed from where it is in the world, and its pan is kept as a
+ * turn from its vehicle's heading.
  */
 function lookAtAngles(
   motion: BatchMotion,
   scene: Scene,
   shot: Shot,
-  stored: V3,
+  { position, time, focalLength }: Pick<CameraMark, 'position' | 'time' | 'focalLength'>,
   lookAt: LookAt,
-  t: number,
 ): { pan: number; tilt: number } {
-  const target = 'entityId' in lookAt ? aimPointOf(motion, scene, shot, lookAt.entityId, t) : lookAt;
-  const mount = mountAt(motion, scene, shot, t);
-  if (!mount) return aimAngles(stored, target);
-  const from = keyInWorld(mount, { position: stored, pan: 0 } as CameraMark).position;
-  const aim = aimAngles(from, target);
-  return { pan: aim.pan - mount.heading, tilt: aim.tilt };
+  const mount = mountAt(motion, scene, shot, time);
+  const from = keyInWorld(mount, { position, pan: 0 } as CameraMark).position;
+  const aim =
+    'entityId' in lookAt
+      ? motion.lookAt(scene, shot, entityInScene(scene, lookAt.entityId, 'lookAt.entityId'), from, time, focalLength)
+      : aimAngles(from, lookAt);
+  return { pan: aim.pan - (mount?.heading ?? 0), tilt: aim.tilt };
 }
 
 function toCameraMark(
@@ -926,8 +930,9 @@ function toCameraMark(
   fallbackFocal: number,
 ): CameraMark {
   const position = { x: input.x, y: input.y, z: input.z };
+  const focalLength = input.focalLengthMm ?? fallbackFocal;
   const aim = input.lookAt
-    ? lookAtAngles(motion, scene, shot, position, input.lookAt, input.time)
+    ? lookAtAngles(motion, scene, shot, { position, time: input.time, focalLength }, input.lookAt)
     : { pan: toRad(input.panDeg!), tilt: toRad(input.tiltDeg!) };
   return {
     id: '',
@@ -939,7 +944,7 @@ function toCameraMark(
     pan: aim.pan,
     tilt: aim.tilt,
     roll: toRad(input.rollDeg ?? 0),
-    focalLength: input.focalLengthMm ?? fallbackFocal,
+    focalLength,
   };
 }
 
@@ -1885,15 +1890,15 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.x !== undefined) next.position.x = op.x;
       if (op.y !== undefined) next.position.y = op.y;
       if (op.z !== undefined) next.position.z = op.z;
+      if (op.focalLengthMm !== undefined) next.focalLength = op.focalLengthMm;
       if (op.lookAt !== undefined) {
-        // Aimed from where the key now is, at where the subject is at the key's time.
-        Object.assign(next, lookAtAngles(motion, scene, shot, next.position, op.lookAt, next.time));
+        // Aimed from where the key now is, through its lens, at where the subject is at the key's time.
+        Object.assign(next, lookAtAngles(motion, scene, shot, next, op.lookAt));
       } else {
         if (op.panDeg !== undefined) next.pan = toRad(op.panDeg);
         if (op.tiltDeg !== undefined) next.tilt = toRad(op.tiltDeg);
       }
       if (op.rollDeg !== undefined) next.roll = toRad(op.rollDeg);
-      if (op.focalLengthMm !== undefined) next.focalLength = op.focalLengthMm;
       if (op.holdS !== undefined) next.hold = op.holdS;
       if (op.easeIn !== undefined) next.easeIn = op.easeIn;
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
@@ -1981,6 +1986,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           focalLength: camera.focalLength,
         },
         duration,
+        composedAt: (from, t, focalLength) => motion.lookAt(scene, shot, subject, { ...from, y: clampCameraHeight(from.y) }, t, focalLength),
       });
       // The engine's moves are written in the world. Each key is kept under the camera's ceiling
       // and, for a camera that rides a vehicle, stored as its offset from the vehicle at that time.

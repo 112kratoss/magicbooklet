@@ -115,10 +115,10 @@ describe('what a batch may cost (finding 1)', () => {
     // 42 ms on the dev Mac, where it took 1,470 before. (That it is one reading, on any machine,
     // is counted in layout-ops-batch-work.test.ts.)
     expect(ms).toBeLessThan(1000);
-    // And aims them right: each key looks at where its subject is at the key's time.
+    // And aims them right: each key looks at where its subject is at the key's time, by the steady line of their way, which here turns back every 0.3 s.
     const key = shotOf((result as { doc: LayoutDoc }).doc).camera.marks[3]!;
     const subject = new ShotEvaluator(doc.scenes[0]!, shotOf(doc)).evaluate(key.time).entities.find((e) => e.entityId === 'e3')!;
-    expect(key.pan).toBeCloseTo(Math.atan2(-(subject.position.x - 0), -(subject.position.z - -10)), 6);
+    expect(key.pan).toBeCloseTo(Math.atan2(-(subject.position.x - 0), -(subject.position.z - -10)), 2);
   });
 
   it.each([

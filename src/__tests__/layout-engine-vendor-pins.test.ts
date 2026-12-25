@@ -86,6 +86,7 @@ describe('the vendored layout engine is what its pins say', () => {
     // The files we changed are the ones whose recorded upstream blob id nothing else checks.
     expect(changed).toEqual([
       'engine/assets.ts',
+      'engine/camera-moves.ts',
       'engine/choreography.ts',
       'engine/evaluate.ts',
       'engine/motions.ts',

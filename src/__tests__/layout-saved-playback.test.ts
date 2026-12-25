@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import { layoutFeaturesOf } from '@/lib/layout-features';
+import { applyLayoutOps } from '@/lib/layout-ops';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
@@ -133,5 +134,45 @@ describe('a camera locked on somebody before a lock composed its picture', () =>
     expect(off(new ShotEvaluator(scene, shot))).toBeLessThan(1e-12);
     // And a lock set now does not, or this would hold nothing.
     expect(off(new ShotEvaluator(scene, { ...shot, camera: { ...shot.camera, trackComposes: true } }))).toBeGreaterThan(0.05);
+  });
+});
+
+// The keys of a snap zoom on a fighter, and between them one told to look at the other, before a key
+// that looks at somebody composed its picture (2026-12-25): the time, the pan and the tilt they were
+// written with then. A key keeps what it was written with.
+const KEYED_BEFORE = [
+  [0, 0.9934084183953089, -0.03216192680131955],
+  [2, 0.858192604896306, -0.06217873744058962],
+  [3.85, 1.015314818010264, -0.030086143992759665],
+  [4, 1.0247590404871678, -0.02950578860796602],
+  [4.15, 1.0304030940420645, -0.029157688317383187],
+  [8, 1.083969985763164, -0.02693980861421184],
+];
+
+describe('keys that looked at somebody before such a key composed its picture', () => {
+  const doc = structuredClone(saved) as unknown as LayoutDoc;
+  const { camera } = doc.scenes[0]!.shots[0]!;
+  camera.rigIntensity = 0;
+  camera.markSeq = KEYED_BEFORE.length;
+  camera.marks = KEYED_BEFORE.map(([time, pan, tilt], i) => ({ id: `sh1.c${i + 1}`, time: time!, hold: 0, easeIn: 0.25, easeOut: 0.25, position: { x: 4, y: 1.6, z: 3 }, pan: pan!, tilt: tilt!, roll: 0, focalLength: 35 }));
+
+  it('stay as they were written as the layout is played and worked on', () => {
+    const worked = applyLayoutOps(doc, [
+      { op: 'update_camera_mark', shotId: 'sh1', markId: 'sh1.c5', focalLengthMm: 85 },
+      { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 6, x: 3, y: 1.6, z: 2, lookAt: { entityId: 'f-1' } } },
+      { op: 'set_camera_options', shotId: 'sh1', rig: 'sticks' },
+      { op: 'move_entity', entityId: 'f-1', x: 1 },
+      { op: 'update_shot', shotId: 'sh1', durationS: 9 },
+    ]);
+    if (!worked.ok) throw new Error(JSON.stringify(worked.errors));
+    for (const { scenes } of [doc, worked.doc]) {
+      const shot = scenes[0]!.shots[0]!;
+      const evaluator = new ShotEvaluator(scenes[0]!, shot);
+      for (const [time, pan, tilt] of KEYED_BEFORE) {
+        expect(shot.camera.marks.find((key) => key.time === time), `${time}`).toMatchObject({ pan, tilt });
+        const played = evaluator.evaluate(time!).camera;
+        expect([played.pan, played.tilt].map((angle) => angle.toFixed(12)), `${time}`).toEqual([pan, tilt].map((angle) => angle!.toFixed(12)));
+      }
+    }
   });
 });

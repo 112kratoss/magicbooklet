@@ -2,8 +2,10 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { LayoutClipPainter, scriptOfShot } from '@/lib/layout-clip-render';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { findLayoutHidden } from '@/lib/layout-hidden';
 import { leanScene } from '@/lib/layout-lean-scene';
 import { crownOf, headOf, lengthOf, mannequinRig, stagedBody, sub, times } from '@/lib/layout-mannequin';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -313,6 +315,126 @@ describe('the body a lock goes by', () => {
         }
       if (assetId !== 'person.elderly') expect(drawnEnds(entity, { gait: 'stand', heading: 0 }).crown.y).toBeCloseTo(crownOf(assetId) * 1.3, 9);
     }
+  });
+});
+
+describe('a lock in what a server makes of a shot', () => {
+  /** The layout with a camera that stands still where the evaluator has it at this time, locked on nobody. */
+  const stoodStill = (doc: LayoutDoc, time: number): LayoutDoc => {
+    const { position, pan, tilt, roll, focalLength } = evaluatorOf(doc).evaluate(time).camera;
+    const still = structuredClone(doc);
+    const { sensorId, rig, seed, markSeq } = still.scenes[0]!.shots[0]!.camera;
+    const key = { id: 'sh1.c1', time: 0, hold: 0, easeIn: 0, easeOut: 0, position, pan, tilt, roll, focalLength };
+    still.scenes[0]!.shots[0]!.camera = { sensorId, rig, rigIntensity: 0, seed, markSeq, marks: [key] };
+    return still;
+  };
+  /** The same layout as it was stored before a lock composed its picture. */
+  const before = (doc: LayoutDoc): LayoutDoc => {
+    const old = structuredClone(doc);
+    delete old.scenes[0]!.shots[0]!.camera.trackComposes;
+    return old;
+  };
+
+  it("is the evaluator's own camera in every frame of its clip, and in the still of the end", () => {
+    const runs = marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 1, x: 0, z: 0, gait: 'stand' }, { time: 4, x: 3, z: -9, gait: 'run' }, { time: 5, x: 3, z: -9, gait: 'sit' });
+    const doc = made([add('person.actor'), runs, move('crash-in')]);
+    const { frames, end } = scriptOfShot(doc, 'sh1');
+    const painter = (of: LayoutDoc) => new LayoutClipPainter(of, { width: 192, height: 108 });
+    const [clip, old] = [painter(doc), painter(before(doc))];
+    for (const frame of [...frames.filter((_, i) => i % 24 === 0), end]) {
+      const drawn = Buffer.from(clip.draw(frame));
+      expect(drawn.equals(Buffer.from(painter(stoodStill(doc, frame.time)).draw(frame))), `${frame.time}`).toBe(true);
+      expect(drawn.equals(Buffer.from(old.draw(frame))), `${frame.time}`).toBe(false);
+    }
+  });
+
+  it('shows the report of who is hidden what the evaluator films: a face over a wall, not the wall', () => {
+    const wall = add('prim.wall', { entityId: 'wall', z: 1, scale: 0.6 });
+    const doc = made([add('person.man', { label: 'ANA' }), wall, camera(0, 1.6, 3, { panDeg: 0, focalLengthMm: 85 }), lock()]);
+    const found = (of: LayoutDoc) => findLayoutHidden(of, ['sh1']).get('sh1')!.map(({ message }) => message);
+    expect(found(doc)).toEqual([]);
+    expect(found(stoodStill(doc, 0))).toEqual([]);
+    expect(found(before(doc))).toEqual([expect.stringMatching(/^ANA is hidden by Wall segment/u)]);
+    expect(found(stoodStill(before(doc), 0))).toEqual(found(before(doc)));
+  });
+});
+
+describe('a key that looks at somebody', () => {
+  const keysOf = (doc: LayoutDoc) => doc.scenes[0]!.shots[0]!.camera.marks;
+  /** What each key gives the camera, and what a lock on "a" would, from there and through that lens. */
+  const besideLock = (doc: LayoutDoc) => {
+    const [keyed, held] = [evaluatorOf(doc), evaluatorOf(made([lock()], doc))];
+    return keysOf(doc).map(({ time }) => ({ time, key: keyed.evaluate(time).camera, lock: held.evaluate(time).camera }));
+  };
+  const WHO: Record<string, object[]> = {
+    'stands there': [add('person.man')],
+    'sits down': [add('person.man'), marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 3, x: 0, z: 0, gait: 'stand' }, { time: 3.9, x: 0, z: 0, gait: 'sit' })],
+    'walks by': [add('person.actor'), marks({ time: 0, x: -2, z: 0, gait: 'stand' }, { time: 7, x: 2, z: 1, gait: 'walk' })],
+  };
+  const DEGREE = Math.PI / 180;
+
+  it.each(Object.keys(WHO))('in a move without a lock composes on somebody who %s as a lock would there and then', (who) => {
+    for (const presetId of ['snap-zoom-punch', 'crash-zoom-out', 'static-pan-across', 'whip-pan']) {
+      const keys = besideLock(made([...WHO[who]!, move(presetId)]));
+      const { duration } = createLayoutDoc().scenes[0]!.shots[0]!;
+      for (const { time, key, lock: held } of keys) {
+        // A pan goes by them, from 25 degrees on one side to 25 on the other; a whip leaves them, from how it held them at the start.
+        const aside = presetId === 'static-pan-across' ? (50 * time) / duration - 25 : presetId === 'whip-pan' && time > duration / 2 ? 90 : 0;
+        const meant = presetId === 'whip-pan' ? keys[0]!.lock : held;
+        expect(key.tilt, `${presetId} at ${time}`).toBeCloseTo(meant.tilt, 9);
+        expect(key.pan, `${presetId} at ${time}`).toBeCloseTo(meant.pan + aside * DEGREE, 9);
+      }
+    }
+  });
+
+  it.each(['snap-zoom-punch', 'crash-zoom-out'])('has all of them in the wide end of a %s, and a whole head in every picture of it', (presetId) => {
+    const doc = made([add('person.man'), move(presetId)]);
+    const evaluator = evaluatorOf(doc);
+    const frames = Array.from({ length: 241 }, (_, i) => picture(doc, i / 30, evaluator));
+    const wide = frames[presetId === 'snap-zoom-punch' ? 0 : 240]!;
+    expect(Math.abs(wide.crown.up + wide.feet.up)).toBeLessThan(0.1);
+    for (const [i, { crown, chin }] of frames.entries()) {
+      expect(crown.up, `${i}`).toBeLessThan(1);
+      expect(chin.up, `${i}`).toBeGreaterThan(0.3);
+    }
+  });
+
+  it('in a slow tilt begins on their feet and ends composed', () => {
+    for (const who of Object.keys(WHO)) {
+      const doc = made([...WHO[who]!, move('slow-tilt-reveal')]);
+      const keys = besideLock(doc);
+      expect(Math.abs(picture(doc, 0).feet.up), who).toBeLessThan(0.05);
+      expect(keys.at(-1)!.key.tilt, who).toBeCloseTo(keys.at(-1)!.lock.tilt, 9);
+      for (const { key, lock: held } of keys) expect(key.pan, who).toBeCloseTo(held.pan, 9);
+      for (const [i, { key }] of keys.slice(1).entries()) if (who === 'stands there') expect(key.tilt).toBeGreaterThan(keys[i]!.key.tilt);
+    }
+  });
+
+  it('set by hand composes for its own time and through its own lens', () => {
+    const from = { x: 3, y: 1.5, z: 1, lookAt: { entityId: 'a' } };
+    for (const who of Object.keys(WHO)) {
+      const doc = made([...WHO[who]!, { op: 'set_camera_marks', shotId: 'sh1', marks: [{ ...from, time: 0, focalLengthMm: 24 }, { ...from, time: 4.5, focalLengthMm: 85 }, { ...from, time: 8 }] }]);
+      const zoomed = made([{ op: 'update_camera_mark', shotId: 'sh1', markId: keysOf(doc)[0]!.id, x: 1.2, lookAt: { entityId: 'a' }, focalLengthMm: 135 }], doc);
+      for (const { time, key, lock: held } of [doc, zoomed].flatMap(besideLock)) expect(largestTurn([looks(key), looks(held)]), `${who} at ${time}`).toBeLessThan(1e-6);
+    }
+  });
+
+  it('composes from a car it rides, and on somebody changed since in the same batch', () => {
+    const truck = [
+      add('vehicle.pickup', { entityId: 'truck', x: 6, z: 6 }),
+      { op: 'set_marks', shotId: 'sh1', entityId: 'truck', marks: [{ time: 0, x: 6, z: 6 }, { time: 8, x: -8, z: 9 }] },
+      { op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId: 'truck', rigIntensity: 0 },
+    ];
+    const look = (time: number, more: object = {}) => ({ op: 'add_camera_mark', shotId: 'sh1', mark: { time, x: 0, y: 1.8, z: 0, lookAt: { entityId: 'a' }, ...more } });
+    const ridden = made([add('person.man'), ...truck, look(0), look(5, { focalLengthMm: 85 })]);
+    const grown = made([add('person.child'), camera(3, 1.5, 1, { panDeg: undefined, tiltDeg: undefined, lookAt: { entityId: 'a' } }), { op: 'move_entity', entityId: 'a', scale: 1.8 }, look(4, { x: 2 })]);
+    for (const { time, key, lock: held } of [...besideLock(ridden), besideLock(grown).at(-1)!]) expect(largestTurn([looks(key), looks(held)]), `${time}`).toBeLessThan(1e-6);
+  });
+
+  it('is sane straight above them', () => {
+    const { pan, tilt } = keysOf(made([add('person.man'), camera(0, 8, 0, { panDeg: undefined, tiltDeg: undefined, lookAt: { entityId: 'a' } })]))[0]!;
+    expect(Number.isFinite(pan)).toBe(true);
+    expect(tilt).toBeCloseTo(-Math.PI / 2, 6);
   });
 });
 

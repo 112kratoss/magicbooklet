@@ -73,13 +73,18 @@ build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Fifteen of the twenty-two files are byte-identical to the pinned commit. Seven
+Fourteen of the twenty-two files are byte-identical to the pinned commit. Eight
 are changed, and each says so in its first line:
 
 - `engine/assets.ts`: one asset added to the catalogue, `person.actor`, the
   stand-in with a face ("A stand-in with a face" below). Nothing else in the
   file differs.
 
+- `engine/camera-moves.ts`: the five moves that set no aim lock (`static-pan-across`,
+  `whip-pan`, `slow-tilt-reveal`, `snap-zoom-punch`, `crash-zoom-out`) aim their keys
+  where the app says, if it does (`CameraMoveContext.composedAt`), in place of 0.8 of
+  the subject's height ("A lock that composes its picture" below). Nothing else in
+  the file differs.
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
   named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
   style `robot` is gone from `DanceStyle`, `DANCE_VOCAB`, the style check in
@@ -430,6 +435,11 @@ so high that their feet are cut under an empty sky. A camera that says
 
 `src/lib/layout-ops.ts` says it of every lock it sets. A lock stored without it
 aims as it did, which `src/__tests__/layout-saved-playback.test.ts` holds.
+
+A key that is written to look at somebody without a lock, by hand (`lookAt`) or by
+one of the five moves that set none, gets the pan and tilt a lock would have at that
+moment, from that place and through that lens (`composedLook`). A key keeps what it was
+written with, so the keys of a saved layout stay as they are.
 
 ## Removed motion presets
 

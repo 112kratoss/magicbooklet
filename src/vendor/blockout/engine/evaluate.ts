@@ -525,17 +525,13 @@ export class ShotEvaluator {
       }
     }
 
-    // Magic Booklet: the lock that composes its picture, at the same point (`composedAim` below).
+    // Magic Booklet: the lock that composes its picture, at the same point.
     const vfov = verticalFov(cam.sensorId, focalLength, this.shot.aspect)
     if (cam.trackEntityId && cam.trackComposes) {
       const subject = entities.find((e) => e.entityId === cam.trackEntityId)
       const docEntity = this.scene.entities.find((e) => e.id === cam.trackEntityId)
       if (subject && docEntity) {
-        const quick = this.bodyAbout(docEntity, time, 1)
-        const calm = this.bodyAbout(docEntity, time, CALM_STEPS)
-        // Only somebody on their own feet has steps to be calm over: a car, or whoever rides it, is followed exactly.
-        if (!docEntity.assetId.startsWith('person.') || docEntity.attachedTo) quick.place = calm.place = subject.position
-        const aim = composedAim(docEntity, quick, calm, position, pan, Math.tan(vfov / 2), ASPECT_RATIOS[this.shot.aspect])
+        const aim = this.composedLook(docEntity, subject.position, time, { position, pan, vfov }, this.shot.aspect)
         pan = aim.pan
         tilt = aim.tilt
         if (focusDistance !== undefined) focusDistance = Math.max(0.3, aim.distance)
@@ -558,20 +554,40 @@ export class ShotEvaluator {
     }
   }
 
-  /** Magic Booklet: the locked subject's body at the steps of the shot (pure per document). */
-  private trackedBodies = new Map<number, TrackedBody>()
+  /**
+   * Magic Booklet: the pan and the tilt with which a camera composes its picture on an entity that is at
+   * this place then (`composedAim` below): what a lock says at every moment, and a key that is aimed once.
+   */
+  composedLook(
+    entity: Entity,
+    place: V3,
+    time: number,
+    from: Pick<CameraState, 'position' | 'pan' | 'vfov'>,
+    aspect: Shot['aspect']
+  ): { pan: number; tilt: number; distance: number } {
+    const quick = this.bodyAbout(entity, time, 1)
+    const calm = this.bodyAbout(entity, time, CALM_STEPS)
+    // Only somebody on their own feet has steps to be calm over: a car, or whoever rides it, is followed exactly.
+    if (!entity.assetId.startsWith('person.') || entity.attachedTo) quick.place = calm.place = place
+    return composedAim(entity, quick, calm, from.position, from.pan, Math.tan(from.vfov / 2), ASPECT_RATIOS[aspect])
+  }
+
+  /** Magic Booklet: the bodies cameras are aimed at, each at the steps of the shot (pure per document). */
+  private trackedBodies = new Map<string, Map<number, TrackedBody>>()
 
   /**
-   * Magic Booklet: the locked subject's body about a time: on a smooth curve (a quadratic B-spline)
-   * along every `steps`-th step, the same one whatever time was asked for before.
+   * Magic Booklet: a body about a time: on a smooth curve (a quadratic B-spline) along every
+   * `steps`-th step, the same one whatever time was asked for before.
    */
   private bodyAbout(entity: Entity, time: number, steps: number): TrackedBody {
+    const read = this.trackedBodies.get(entity.id) ?? new Map<number, TrackedBody>()
+    this.trackedBodies.set(entity.id, read)
     const nearest = Math.round(time / (steps * BODY_STEP_S))
     const u = time / (steps * BODY_STEP_S) - nearest
     const weights = [(0.5 - u) ** 2 / 2, 0.75 - u * u, (0.5 + u) ** 2 / 2]
     const bodies = [-1, 0, 1].map((side) => {
       const step = (nearest + side) * steps
-      let body = this.trackedBodies.get(step)
+      let body = read.get(step)
       if (!body) {
         // Where it is depends on what it rides or boards, and on nobody else.
         const needed = new Set([entity.id])
@@ -582,7 +598,7 @@ export class ShotEvaluator {
         }
         const state = this.entitiesAt(step * BODY_STEP_S, needed).find((e) => e.entityId === entity.id)!
         body = { place: state.position, ...drawnEnds(entity, state) }
-        this.trackedBodies.set(step, body)
+        read.set(step, body)
       }
       return body
     })
