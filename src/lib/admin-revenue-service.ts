@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readBoundedAdminRows } from '@/lib/admin-bounded-query';
+import { loadAdminOwnUserIds } from '@/lib/admin-own-account-service';
 
 /**
  * Read models for the admin Revenue area.
@@ -61,9 +62,11 @@ export type AdminRevenueRail = {
 /**
  * Which orders the list shows. `money` is every order that is or was to be paid
  * with money, paid or not: a free recipe unlock writes a $0 'paid' order, and
- * some 150 a month of those buried the few real sales.
+ * some 150 a month of those buried the few real sales. `unpaid` is a checkout
+ * opened and not paid; money refused or given back is `failed`. `web` and `app`
+ * are what Insights counts as web checkouts, paid or not, and as app purchases.
  */
-export const ADMIN_REVENUE_ORDER_VIEWS = ['money', 'paid', 'unpaid', 'unlocks', 'all'] as const;
+export const ADMIN_REVENUE_ORDER_VIEWS = ['money', 'paid', 'unpaid', 'failed', 'web', 'app', 'unlocks', 'all'] as const;
 export type AdminRevenueOrderView = (typeof ADMIN_REVENUE_ORDER_VIEWS)[number];
 
 export type AdminRevenueOrder = {
@@ -83,6 +86,8 @@ export type AdminRevenueReport = {
   windowDays: AdminRevenueWindow;
   since: string;
   rails: AdminRevenueRail[];
+  /** How many people the `unpaid` orders belong to. A deleted account's order names nobody. */
+  unpaidPeople: number;
   recentOrders: AdminRevenueOrder[];
   /** Orders across all rails in the window that the chosen view lists, so a pager knows its bounds. */
   orderTotal: number;
@@ -119,7 +124,8 @@ function isCreditUnlockOrder(orderReference: unknown): boolean {
 }
 
 const SUCCESS_STATUSES = new Set(['success', 'paid', 'completed', 'succeeded', 'active']);
-const FAILURE_STATUSES = new Set(['failed', 'cancelled', 'canceled', 'refunded', 'reversed', 'expired']);
+// `revoked` is a purchase the App Store or Google Play refunded.
+const FAILURE_STATUSES = new Set(['failed', 'cancelled', 'canceled', 'refunded', 'reversed', 'revoked', 'expired']);
 
 function classify(status: string): 'succeeded' | 'failed' | 'pending' {
   const normalized = status.toLowerCase();
@@ -201,6 +207,8 @@ export async function collectAdminRevenueReport(
     orderOffset?: number;
     orderPageSize?: number;
     orderView?: AdminRevenueOrderView;
+    /** Leaves out what our own accounts bought. */
+    withoutOwn?: boolean;
   } = {},
 ): Promise<AdminRevenueReport> {
   const windowDays = options.windowDays ?? 30;
@@ -215,6 +223,7 @@ export async function collectAdminRevenueReport(
     marketplaceOrders,
     bundleOrders,
     wallets,
+    ownUserIds,
   ] = await Promise.all([
     readBoundedAdminRows((from, to) => client
       .from('transactions')
@@ -259,39 +268,40 @@ export async function collectAdminRevenueReport(
     // Return aggregate amounts from one database snapshot, without a Data API
     // row cap silently dropping creator wallets from the operator's totals.
     client.rpc('admin_creator_wallet_totals'),
+    options.withoutOwn ? loadAdminOwnUserIds(client) : new Set<string>(),
   ]);
 
   if (wallets.error) throw wallets.error;
 
-  const creditRows = creditTransactions.rows;
-  const mobileRows = mobileTransactions.rows;
-  const marketplaceRows = marketplaceOrders.rows;
-  const bundleRows = bundleOrders.rows;
+  const creditRows = creditTransactions.rows.filter((row) => !ownUserIds.has(String(row.user_id)));
+  const mobileRows = mobileTransactions.rows.filter((row) => !ownUserIds.has(String(row.user_id)));
+  const marketplaceRows = marketplaceOrders.rows.filter((row) => !ownUserIds.has(String(row.buyer_user_id)));
+  const bundleRows = bundleOrders.rows.filter((row) => !ownUserIds.has(String(row.buyer_user_id)));
   const walletTotals = (wallets.data ?? {}) as Record<string, unknown>;
 
   const rails: AdminRevenueRail[] = [
-    summarizeRail('razorpay-credits', 'Credit purchases (web)', creditRows.map((row) => ({
+    summarizeRail('razorpay-credits', 'Credits bought on the web', creditRows.map((row) => ({
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount === 'number' ? row.amount : null,
       currency: String(row.currency ?? 'INR'),
       credits: typeof row.credits === 'number' ? row.credits : null,
     }))),
-    // "Nominal list price" because mobile amounts are the catalog's INR price,
-    // not what the store charged the buyer; the store-reported price captured
-    // from RevenueCat webhooks lives on `mobile_store_transactions`.
-    summarizeRail('mobile-iap', 'Mobile in-app purchases (nominal list price)', mobileRows.map((row) => ({
+    // "List price" because mobile amounts are the catalog's INR price, not what
+    // the store charged the buyer; the store-reported price captured from
+    // RevenueCat webhooks lives on `mobile_store_transactions`.
+    summarizeRail('mobile-iap', 'Bought in the app (at list price)', mobileRows.map((row) => ({
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
       currency: String(row.currency ?? 'INR'),
       credits: typeof row.credits === 'number' ? row.credits : null,
     }))),
-    summarizeRail('marketplace', 'Marketplace assets', marketplaceRows.map((row) => ({
+    summarizeRail('marketplace', 'Marketplace', marketplaceRows.map((row) => ({
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
       currency: String(row.currency ?? 'INR'),
       paidWithCredits: isCreditUnlockOrder(row.razorpay_order_id),
     }))),
-    summarizeRail('resource-bundles', 'Post resource bundles', bundleRows.map((row) => ({
+    summarizeRail('resource-bundles', 'Recipes', bundleRows.map((row) => ({
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
       currency: String(row.currency ?? 'INR'),
@@ -346,15 +356,18 @@ export async function collectAdminRevenueReport(
     })),
   ].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 
-  const orderView = options.orderView ?? 'money';
-  const recentOrders = orders.filter((order) => {
-    if (orderView === 'all') return true;
-    if (orderView === 'unlocks') return order.isUnlock;
+  const ordersIn = (view: AdminRevenueOrderView) => orders.filter((order) => {
+    if (view === 'all') return true;
+    if (view === 'unlocks') return order.isUnlock;
     if (order.isUnlock) return false;
-    if (orderView === 'paid') return classify(order.status) === 'succeeded';
-    if (orderView === 'unpaid') return classify(order.status) !== 'succeeded';
+    if (view === 'paid') return classify(order.status) === 'succeeded';
+    if (view === 'unpaid') return classify(order.status) === 'pending';
+    if (view === 'failed') return classify(order.status) === 'failed';
+    if (view === 'web') return order.rail !== 'mobile-iap';
+    if (view === 'app') return order.rail === 'mobile-iap' && classify(order.status) === 'succeeded';
     return true;
   });
+  const recentOrders = ordersIn(options.orderView ?? 'money');
 
   // This rail merge is paged in memory rather than by `.range()`, so it has to
   // reproduce runPagedQuery's fallback itself: an offset past the end shows the
@@ -365,6 +378,7 @@ export async function collectAdminRevenueReport(
     windowDays,
     since,
     rails,
+    unpaidPeople: new Set(ordersIn('unpaid').flatMap((order) => order.userId ?? [])).size,
     recentOrders: recentOrders.slice(effectiveOrderOffset, effectiveOrderOffset + orderPageSize),
     orderTotal: recentOrders.length,
     orderOffset: effectiveOrderOffset,

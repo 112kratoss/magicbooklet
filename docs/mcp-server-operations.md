@@ -1044,24 +1044,30 @@ order by created_at desc;
 - **A report says who is hidden behind something** (`layout-hidden.ts`), since the rest of it reads the
   layout alone and calls somebody behind a wall "in-frame 100%". The shot is drawn small, with no
   colours, at five moments; at thirteen where two in a row lose somebody; and every half second where
-  it may be that it shows nobody. It is about the labelled and whoever `report_on` names, and about the
-  people, animals and vehicles too where only things are labelled, or nothing is. Hidden is nine tenths
-  or more. Agents are told to fix every problem, so only one thing is a problem: everybody the shot is
-  about who comes into the frame is hidden whenever they are in it, by the set or by things, at every
-  half second. Anybody else hidden for six tenths of their time in the frame or more is a warning that
-  ends in "unless that is meant" (a killer behind a curtain, somebody in a bathtub), with one line for
-  all who are hidden by somebody else the shot is about (a queue, an embrace). Nothing is said of a
-  wall walked past, of whoever is attached to what hides them, any number of steps up, or of unnamed
-  people behind each other. Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
+  it may be that it shows nobody. It is about the labelled, and about the people, animals and vehicles
+  too where only things are labelled, or nothing is; whoever `report_on` names is looked for and told of
+  as well, and changes nothing else. Hidden is nine tenths or more. Agents are told to fix every
+  problem, so two things only are problems, both proved at every half second. One: everybody the shot
+  is about who comes into the frame is hidden whenever they are in it, by the set or by things, and no
+  labelled thing is in plain sight either (a product, a machine). Two: somebody who strikes or is struck
+  in the shot is hidden by the set for all of it, whoever else is seen. Its words end in "unless the shot
+  is not about them, or they are meant to be hidden", and whoever would fill under 1.25 % of the frame
+  with nothing before them is never one (people in a house seen from outside). Anybody else hidden for
+  six tenths of their time in the frame or more is a warning that ends in "unless that is meant" (a
+  killer behind a curtain, somebody in a bathtub), with one line for all who are hidden by somebody else
+  the shot is about (a queue, an embrace). Nothing is said of a wall walked past, of whoever is attached
+  to what hides them, any number of steps up, or of unnamed people behind people and cars behind cars.
+  Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
   chat assistant before its change and after. `findLayoutHidden` is the one door to it.
   What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
   marks and the points between them with it: an equal share for each shot, then what is left to the one
   that needs the least. On the dev Mac (M4, 2026-12-25) that came to 5 to 25 ms for a few people,
-  0.13 s for a crowd of 40, 0.16 s at the most for 40 of any one model, and 0.24 s for the heaviest
+  0.15 s for a crowd of 40, 0.18 s at the most for 40 of any one model, and 0.26 s for the heaviest
   layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
-  reports take 0.34 s without it. A shot the work does not reach, or one that could not be drawn
-  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", and
-  nothing is claimed of it.
+  reports take 0.38 s without it. A shot the work does not reach, or one that could not be drawn
+  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", with
+  "read this shot alone" only where the work would then reach. Whoever was hidden at each of the looks
+  it did have is a warning, "at every moment looked at".
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
@@ -1272,8 +1278,9 @@ as its default. `quote_generation` and `create_media` read a run that states no 
 by its inputs (the catalog's quote, `normalizeDescriptorSettings` in
 `src/lib/generation-model-catalog.ts`, which both tools and both creators price a run with):
 
-- On a model that lists the control, pictures, clips and tracks make it a references run. A run of
-  a start frame and an end frame says `referenceMode: "frames"`.
+- On a model that lists the control, pictures, clips and tracks make it a references run. In
+  `quote_generation`, which counts pictures by kind, a run of a start frame and an end frame says
+  `referenceMode: "frames"`; `create_media` reads that off the slots it names.
 - On a video model with reference slots and no frame slot, which lists no control, they make it a
   references run too. Today those are Muse Video 2.0 and Gemini Omni Video
   (`reference-only-video-model-quote.test.ts` reads the list off the catalog).
@@ -1284,11 +1291,14 @@ start frame and an end frame make: on production `quote_generation` refused Muse
 six pictures unless `settings.referenceMode: "elements"` was sent, a setting `get_model` does not
 list for it. One and two pictures were priced, at the same price. A mode the request states is
 left as it is, so the website and the app, which always state one, price and start as before, and
-no price reads the mode.
+no price of these two models reads the mode.
 
 A refusal of a run's settings or inputs names the field in the sentence the agent reads, not only
 in `field_errors`: `INVALID_REQUEST: Some model settings are no longer available.
-imageReferences: Reference images supports up to 10. …`. A slot is named in `create_media.inputs[]`
+imageReferences: Reference images supports up to 10. …`. It says each sentence once: not again what
+the refusal itself said, and what two fields share after both names (`videoReferences, videos: …`).
+The plain count of all pictures (`images`, a rule's name and no slot) is left out beside
+`imageReferences`; other words of that rule are advice and stay. `field_errors` keeps every field. A slot is named in `create_media.inputs[]`
 by its own key (`imageReferences`), not by its input mode's (`references`): the mode's key is
 answered `… does not support the references input.`
 
