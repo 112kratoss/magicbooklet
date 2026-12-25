@@ -891,7 +891,10 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   link, and the same answer for the same layout. It reads the model's published description
   (`layout-handoff-model.ts`), so it counts against the catalog reads' limit too. A model that takes a
   reference clip gets the clip's slot and a prompt that opens by saying what the clip is; one that
-  takes none gets the places, sizes and camera as numbers in words. ACTION is made of moments, and
+  takes none gets the places, sizes and camera moves as numbers in words. CAMERA is told to both
+  (`layout-handoff-camera.ts`): the size of the picture, its side and its height, and whether the
+  camera holds still, for the whole shot or until its first move, since a model left to itself drifts
+  and no clip says "hold still". ACTION is made of moments, and
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
   steps between the blows left to it; the lightest are left out when the prompt is longer than the model

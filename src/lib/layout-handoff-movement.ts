@@ -8,10 +8,9 @@ import { assetSpec } from '@/vendor/blockout/engine/assets';
 import type { Entity, GaitId } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_MOMENT_WEIGHT, type LayoutFootwork, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
-import { isLying, marksOf, placeWords, SAME_PLACE_M, sizeWords, type LayoutShotView } from './layout-handoff-view';
+import { isLying, marksOf, placeWords, SAME_PLACE_M, sizeWords, STEP_S, timesOf, type LayoutShotView } from './layout-handoff-view';
 import { cameraBasis } from './layout-shot-report';
 
-const STEP_S = 0.1;
 const SAME_TIME = 1e-6;
 /** Slower than this is standing, metres a second. */
 const MOVING = 0.15;
@@ -32,12 +31,6 @@ const POSES: Partial<Record<GaitId, string>> = { sit: 'sits down', lie: 'lies do
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 const hasBody = (entity: Entity): boolean => ['people', 'animals'].includes(assetSpec(entity.assetId).category);
 const weightOf = (entities: readonly Entity[]): number => (entities.some((entity) => entity.label) ? LAYOUT_MOMENT_WEIGHT.move : LAYOUT_MOMENT_WEIGHT.detail);
-
-/** When a shot is looked at: a tenth of a second apart, its two ends among them. Always the same moments, since the view works each out once. */
-function timesOf({ shot }: LayoutShotView): number[] {
-  const steps = Math.max(1, Math.round(shot.duration / STEP_S));
-  return Array.from({ length: steps + 1 }, (_, step) => (shot.duration * step) / steps);
-}
 
 function verbOf(entity: Entity, gait: GaitId): string {
   const { category, motion } = assetSpec(entity.assetId);

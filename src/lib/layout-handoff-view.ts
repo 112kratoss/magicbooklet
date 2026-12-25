@@ -49,7 +49,8 @@ export interface LayoutShotView {
   nameOf(entityId: string): string;
 }
 
-const isMover = (entity: Entity): boolean => ['people', 'animals', 'vehicles'].includes(assetSpec(entity.assetId).category);
+/** Somebody or something that goes about: a person, an animal, a vehicle. */
+export const isMover = (entity: Entity): boolean => ['people', 'animals', 'vehicles'].includes(assetSpec(entity.assetId).category);
 
 /** Nearer than this to where it was is the same place, metres. */
 export const SAME_PLACE_M = 0.4;
@@ -116,6 +117,15 @@ function see(camera: CameraState, aspect: number, entity: Entity, position: V3, 
     facing: Math.abs(turned) < 50 ? 'front' : Math.abs(turned) > 130 ? 'back' : turned > 0 ? 'left' : 'right',
     metresAway: Math.hypot(to.x, camera.position.y - position.y - height / 2, to.z),
   };
+}
+
+/** The time between two looks at a shot. */
+export const STEP_S = 0.1;
+
+/** When a shot is looked at: a tenth of a second apart, its two ends among them. Always the same moments, since the view works each out once. */
+export function timesOf({ shot }: LayoutShotView): number[] {
+  const steps = Math.max(1, Math.round(shot.duration / STEP_S));
+  return Array.from({ length: steps + 1 }, (_, step) => (shot.duration * step) / steps);
 }
 
 const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
@@ -220,7 +230,7 @@ export function lookWords(view: LayoutShotView, entity: Entity, time: number, wi
   // Which way they are turned and how tall they stand is of somebody on their feet.
   if (isLying(view.stateOf(entity.id, time))) return [...words, 'lying down'].join(', ');
   if (['people', 'animals', 'vehicles'].includes(category)) {
-    words.push({ front: 'facing us', back: 'from behind', left: 'in profile, facing left', right: 'in profile, facing right' }[seen.facing]);
+    words.push({ front: 'facing us', back: 'from behind', left: 'facing left', right: 'facing right' }[seen.facing]);
   }
   if (view.stateOf(entity.id, time)?.gait === 'sit') words.push('sitting');
   return (withNumbers ? [...words, ...sizeWords(view, entity, time)] : words).join(', ');

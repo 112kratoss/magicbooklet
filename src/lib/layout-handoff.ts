@@ -148,15 +148,12 @@ function standInWords(view: LayoutShotView): string {
 
 function shotPart(view: LayoutShotView, withNumbers: boolean, withLastFrame: boolean): string {
   const { shot, scene } = view;
-  const first = view.at(0).camera;
   const kit = scene.entities.find((entity) => LAYOUT_KIT_IDS.has(entity.assetId));
-  const place = kit ? [`The place is ${assetSpec(kit.assetId).promptNoun}`] : [];
+  const place = kit ? [assetSpec(kit.assetId).promptNoun] : [];
   if (!withNumbers) return [...place.map(sentence), standInWords(view)].filter(Boolean).join(' ');
-  const tilt = (first.tilt * 180) / Math.PI;
-  const lens = `${Math.round(first.focalLength)} mm lens, the camera ${Math.round(first.position.y * 10) / 10} m above the ground${tilt > 12 ? ', looking up' : tilt < -12 ? ', looking down' : ''}`;
   const opening = frameWords(view, 0, true);
   const closing = frameWords(view, shot.duration, true);
-  const lines = [...place, lens, opening.length ? `First frame: ${opening.join('; ')}` : 'First frame: nobody in view'];
+  const lines = [...place, opening.length ? `First frame: ${opening.join('; ')}` : 'First frame: nobody in view'];
   // Where the picture ends as it began, once is enough.
   if (withLastFrame && closing.join() !== opening.join()) lines.push(closing.length ? `Last frame: ${closing.join('; ')}` : 'Last frame: nobody in view');
   return lines.map(sentence).join(' ');
@@ -174,7 +171,7 @@ const momentWords = ({ atS, lengthS, words }: LayoutMoment): string =>
 
 /* ---------------------------------------- what is loose --------------------------------------- */
 
-function looseWords(view: LayoutShotView, withNumbers: boolean): string[] {
+function looseWords(view: LayoutShotView, withNumbers: boolean, handsTold: ReadonlySet<string | null>): string[] {
   const end = view.shot.duration;
   const { told } = toldSubjects(view);
   const seen = told.flatMap((entity) => {
@@ -188,7 +185,11 @@ function looseWords(view: LayoutShotView, withNumbers: boolean): string[] {
     loose.push(`Left and right: at the end ${view.nameOf(left.entity.id)} is left of ${view.nameOf(right.entity.id)}.`);
   }
   const people = told.filter((entity) => assetSpec(entity.assetId).category === 'people');
-  if (people.length > 0) loose.push('Hands: the layout does not say which hand does what. Say it if it matters.');
+  const untold = people.filter((entity) => !handsTold.has(entity.id));
+  if (untold.length > 0) {
+    const whose = untold.length === people.length ? 'does what' : `${list(untold.map((entity) => view.nameOf(entity.id)))} ${untold.length === 1 ? 'uses' : 'use'}`;
+    loose.push(`Hands: the layout does not say which hand ${whose}. Say it if it matters.`);
+  }
   return loose;
 }
 
@@ -269,7 +270,7 @@ export function buildLayoutHandoff(
   const parts: LayoutHandoff['parts'] = { goal: goalPart(view), ...(looks.words ? { looks: looks.words } : {}), shot: shotPart(view, withNumbers, true) };
   // In words alone, there is nothing to refer to.
   const titles = looks.pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };
-  if (withNumbers) parts.camera = cameraWords(view);
+  parts.camera = cameraWords(view, withNumbers);
   parts.light = lightPromptWords(
     layoutLightFacts({
       environment: scene.environment,
@@ -330,7 +331,7 @@ export function buildLayoutHandoff(
   if (sent > model.mostCharacters) {
     doesNotFit.push(`The prompt is ${sent} characters${sent > prompt.length ? `, ${sent - prompt.length} of them the lines a run adds to say which picture is whose,` : ''} and ${model.name} takes ${model.mostCharacters}: shorten it by ${sent - model.mostCharacters}.`);
   }
-  const loose = looseWords(view, withNumbers);
+  const loose = looseWords(view, withNumbers, new Set(moments.flatMap((moment) => (moment.tellsHand ? [moment.who] : []))));
   if (countWords(prompt) > most) loose.push(`Length: the prompt is ${countWords(prompt)} words, and ${model.name} works best with ${most} or fewer for ${secondsWords(shot.duration)} s.`);
 
   const room = (model.pictures?.max ?? 0) - looks.pictures.length;
