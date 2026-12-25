@@ -114,7 +114,7 @@ function seenIn(view: LayoutShotView, id: string, { from, to }: Pick<Leg, 'from'
 function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): string | null {
   const gap = (other: Entity, time: number) => {
     const [a, b] = [view.stateOf(entity.id, time), view.stateOf(other.id, time)];
-    if (!a || !b) return Infinity;
+    if (!a || !b || !view.isThere(other.id, time)) return Infinity;
     const sizes = [entity, other].reduce((sum, one) => sum + assetSpec(one.assetId).footprint * one.transform.scale, 0);
     return Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) - sizes;
   };
@@ -334,6 +334,7 @@ function bodyMoves(view: LayoutShotView, entity: Entity, legs: readonly Leg[]): 
   for (let step = 1; step < times.length; step++) {
     const [start, end] = [times[step - 1]!, times[step]!];
     const [before, now] = [view.stateOf(entity.id, start), view.stateOf(entity.id, end)];
+    if (!view.isThere(entity.id, start) || !view.isThere(entity.id, end)) continue;
     if (!before || !now || isLying(before) || isLying(now) || legs.some(({ from, to }) => end > from && start < to)) continue;
     const [was, is] = [view.bodyOf(entity.id, start), view.bodyOf(entity.id, end)];
     const turned = [...new Set([...Object.keys(was), ...Object.keys(is)])].reduce((all, joint) => all + Math.abs((is[joint] ?? 0) - (was[joint] ?? 0)), 0);

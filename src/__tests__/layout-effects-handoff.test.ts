@@ -67,3 +67,38 @@ it('has whatever is not there yet play no part in what the camera shows: not bef
     }
   }
 });
+
+/** ACTION of 8 s with Ana and Ben, who stand 1.5 m apart before the camera. */
+function actionOf(ops: unknown[]): string {
+  const applied = applyLayoutOps(createLayoutDoc(), [
+    { op: 'update_shot', shotId: 'sh1', durationS: 8 },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.woman', x: -0.75, z: 0, headingDeg: 180, label: 'ANA' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'ben', assetId: 'person.man', x: 0.75, z: 0, headingDeg: 180, label: 'BEN' },
+    { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 7, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 28 } },
+    ...ops,
+  ]);
+  if (!applied.ok) throw new Error(JSON.stringify(applied.errors));
+  return buildLayoutHandoff(applied.doc, 'sh1', on('happywan')).parts.action!;
+}
+const there = (entityId: string, span: object) => ({ op: 'set_presence', entityId, spans: [span] });
+
+it.each([
+  ['with the end of the shot', { fromS: 0, toS: 8, fadeOutS: 4 }, '4 to 8 s, ANA fades away.'],
+  ['past it', { fromS: 0, toS: 10, fadeOutS: 4 }, '6 to 8 s, ANA begins to fade away.'],
+  ['from its start', { fromS: 0, fadeInS: 3 }, '0 to 3 s, ANA slowly fades into view.'],
+  ['just before the end', { fromS: 0, toS: 7.9, fadeOutS: 4 }, '3.9 to 7.9 s, ANA fades away.'],
+  ['never: a cut at the end', { fromS: 0, toS: 8 }, 'Nobody moves from their place.'],
+])('tells who fades %s', (_, span, words) => {
+  expect(actionOf([there('ana', span)])).toBe(words);
+});
+
+it('has nobody move on the spot before they are there or after they are gone, or walk up to somebody who is gone', () => {
+  const dance = { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['ben'], presetId: 'jumping-jacks', startS: 0 };
+  expect(actionOf([dance])).toMatch(/^0 to [\d.]+ s, BEN moves on the spot\./u);
+  const [late, early] = [actionOf([dance, there('ben', { fromS: 5 })]), actionOf([dance, there('ben', { fromS: 0, toS: 2 })])];
+  expect(late).toMatch(/^5 s, BEN appears\./u);
+  expect(early).toMatch(/^0 to (?:1\.9|2) s, BEN moves on the spot\. 2 s, BEN is gone\.$/u);
+  const walks = { op: 'set_marks', shotId: 'sh1', entityId: 'ben', marks: [{ time: 0, x: 3, z: 0, gait: 'walk' }, { time: 4, x: -0.2, z: 0, gait: 'walk' }] };
+  expect(actionOf([walks])).toContain('up to ANA');
+  expect(actionOf([walks, there('ana', { fromS: 0, toS: 2 })])).not.toContain('up to ANA');
+});
