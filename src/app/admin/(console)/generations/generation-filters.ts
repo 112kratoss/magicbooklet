@@ -21,8 +21,12 @@ import type { FilterSelect } from '../FilterBar';
 
 export type GenerationFilterParams = Partial<Record<'q' | 'status' | 'type' | 'model' | 'reach' | 'when' | 'reason', string>>;
 
-/** How "no reason was recorded" travels in the address, where an empty value means no filter. */
-export const NO_REASON = 'none';
+/**
+ * How "none was recorded" travels in the address, of a reason or of a model,
+ * where an empty value means no filter. No group's reason can be this: every
+ * number in one is written `[n]`.
+ */
+export const NOT_RECORDED = '0';
 
 /** The Generations list's address, read once for the query, the bar and the pager. */
 export function readGenerationFilters(params: GenerationFilterParams): {
@@ -39,8 +43,8 @@ export function readGenerationFilters(params: GenerationFilterParams): {
   const reach = pickParam(params.reach, ADMIN_GENERATION_REACHES);
   const when = pickParam(params.when, ADMIN_WINDOWS);
   const model = textParam(params.model, 120);
-  // Not trimmed: a reason is matched as it was stored.
-  const reason = (firstParam(params.reason) ?? '').slice(0, FAILURE_REASON_LENGTH);
+  // Not trimmed, and cut by letters as the database cuts it: a reason is matched whole.
+  const reason = [...(firstParam(params.reason) ?? '')].slice(0, FAILURE_REASON_LENGTH).join('');
 
   return {
     filters: {
@@ -48,9 +52,9 @@ export function readGenerationFilters(params: GenerationFilterParams): {
       status,
       medium,
       reach,
-      model: model || undefined,
+      model: model === NOT_RECORDED ? null : model || undefined,
       since: adminWindowSince(when),
-      reason: reason === NO_REASON ? '' : reason || undefined,
+      reason: reason === NOT_RECORDED ? '' : reason || undefined,
     },
     search,
     when,
@@ -86,8 +90,13 @@ export function readGenerationFilters(params: GenerationFilterParams): {
         options: [
           { value: '', label: 'Any' },
           // One picked before stays a choice though it has not run in this window.
-          ...(model && !models.some((entry) => entry.model === model) ? [{ value: model, label: `${model} (0)` }] : []),
-          ...models.map((entry) => ({ value: entry.model, label: `${entry.model} (${entry.total.toLocaleString()})` })),
+          ...(model && !models.some((entry) => (entry.model ?? NOT_RECORDED) === model)
+            ? [{ value: model, label: `${model === NOT_RECORDED ? 'Not recorded' : model} (0)` }]
+            : []),
+          ...models.map((entry) => ({
+            value: entry.model ?? NOT_RECORDED,
+            label: `${entry.model ?? 'Not recorded'} (${entry.total.toLocaleString()})`,
+          })),
         ],
       },
       {

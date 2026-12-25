@@ -117,7 +117,7 @@ function queue() {
     openCount: 2,
     oldestOpenAt: '2026-10-15T02:00:00.000Z',
     generations: new Map(),
-    postThumbs: new Map(),
+    posts: new Map(),
     people: new Map([[CREATOR_ID, { id: CREATOR_ID, displayName: 'Mira', username: 'mira' }]]),
   };
 }
@@ -206,7 +206,8 @@ describe('admin moderation queue page', () => {
 
     expect(html).toContain('A reported comment');
     expect(html).not.toContain('href="/showcase/80000000-0000-4000-8000-000000000008"');
-    expect(html).toContain('No public page');
+    expect(html).toContain('href="/admin/posts?q=80000000-0000-4000-8000-000000000008"');
+    expect(html).toContain('>Find the post<');
   });
 
   // Two generation reports sat open for a week showing an id and nothing else.
@@ -252,30 +253,54 @@ describe('admin moderation queue page', () => {
     expect(html).toContain('>Restore<');
   });
 
-  it('shows a reported post’s picture and names its author', async () => {
-    const postId = 'c1000000-0000-4000-8000-00000000000c';
-    collectAdminModerationQueueMock.mockResolvedValue({
+  const REPORTED_POST_ID = 'c1000000-0000-4000-8000-00000000000c';
+  /** A queue holding one report about a post, whose row the Posts page would draw as `row`. */
+  function postReportQueue(row: Record<string, unknown> | null) {
+    return {
       ...queue(),
       subjectReports: [],
       postReports: [{
         id: 'c2000000-0000-4000-8000-00000000000c',
-        postId,
+        postId: REPORTED_POST_ID,
         bundleId: null,
         reporterUserId: REPORTER_ID,
         reason: 'violence',
         details: null,
         status: 'open',
         createdAt: '2026-10-15T02:00:00.000Z',
-        post: { id: postId, userId: CREATOR_ID, title: 'Kung fu cats', visibility: 'public', reviewStatus: 'visible', reportCount: 1 },
+        // What the report itself reads, the title of a private post included.
+        post: row && { id: REPORTED_POST_ID, userId: CREATOR_ID, title: 'Kung fu cats', visibility: row.visibility, reviewStatus: 'visible', reportCount: 1 },
       }],
-      postThumbs: new Map([[postId, { state: 'shown', kind: 'video', url: 'https://media.example/cats.webp', blur: null }]]),
-    });
+      posts: new Map(row ? [[REPORTED_POST_ID, {
+        id: REPORTED_POST_ID, userId: CREATOR_ID, title: 'Kung fu cats', titleCovered: false, reviewStatus: 'visible', archivedAt: null,
+        thumb: { state: 'shown', kind: 'video', url: 'https://media.example/cats.webp', blur: null }, ...row,
+      }]] : []),
+    };
+  }
+
+  it('shows a reported post’s picture and names its author', async () => {
+    collectAdminModerationQueueMock.mockResolvedValue(postReportQueue({ visibility: 'public' }));
 
     const html = visibleText(await renderPageToHtml(await AdminModerationPage()));
 
     expect(html).toContain('aria-label="Open Kung fu cats"');
     expect(html).toContain('src="https://media.example/cats.webp"');
     expect(html).toContain('>Mira<');
+    expect(html).toContain(`href="/showcase/${REPORTED_POST_ID}"`);
+  });
+
+  it('covers a reported post that is private, its title included, and says when one is gone', async () => {
+    collectAdminModerationQueueMock.mockResolvedValue(postReportQueue({
+      visibility: 'private', title: null, titleCovered: true, thumb: { state: 'covered', kind: 'video', url: null, blur: null },
+    }));
+    const html = visibleText(await renderPageToHtml(await AdminModerationPage()));
+
+    expect(html).toContain('aria-label="Open Private post. Not on show, so opening it is recorded"');
+    expect(html).not.toContain('Kung fu cats');
+    expect(html).not.toContain('href="/showcase/');
+
+    collectAdminModerationQueueMock.mockResolvedValue(postReportQueue(null));
+    expect(visibleText(await renderPageToHtml(await AdminModerationPage()))).toContain('Deleted post');
   });
 
   it('takes the template down from the queue and says what that did', async () => {

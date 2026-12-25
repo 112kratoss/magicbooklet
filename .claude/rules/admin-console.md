@@ -33,22 +33,32 @@ split into Generations and Posts on 2026-12-25 and redirects to Posts.)
   after it signs in, so a person's page (tabs: Overview, Generations, Posts,
   Credits & purchases, Actions) counts and lists over `memberIds`, never the
   account's id alone. Every form that changes the account is under Actions.
-- **What is not on show stays covered** (owner, 2026-12-25). A creation that is
-  not public, or a post that is private, hidden, archived, taken down or
-  sensitive, is listed by what happened to it. The page gets its stored blur
-  and no address, and a creation's title and prompt are neither sent nor
-  matched by a search (a post's title is; its body is not). Opening one goes
-  through `POST /api/admin/media/open`, which writes who looked at whose to
-  `admin_media_views` first and hands nothing over when that write fails. The
-  table is append-only, to the server as well. Operator activity lists the
-  looks under "Private media opened", and only there. `admin-media-service.ts`
-  holds the rule (`isGenerationOnShow`, `isPostOnShow`); a new page that shows
-  someone's work takes its pictures from it, and a new column of theirs asks
-  it first.
-- **Failures** are grouped by model and reason (`admin_generation_failure_groups`,
-  which writes `[n]` for a number and `[id]` for an id so that one fault is one
-  row). `failureReasonPattern` turns a reason back into the runs it counted:
-  change the two together, or the link lists another number than it says.
+- **What is not on show stays covered** (owner, 2026-12-25). On show means
+  everyone can see it now, uncovered: a post that is public, visible to
+  moderation, not archived and not sensitive, and a creation that such a post
+  holds, as its own or as one of several. Anything else is listed by what
+  happened to it, a link-only post and one flagged for review included. The page gets its stored
+  blur and no address, and its words are neither sent nor matched by a search.
+  A post's title is the one exception: it is printed and found while the
+  creator keeps the post public, one moderation holds included, and covered
+  otherwise (`readTitle`), because a private creation's post is titled with the
+  opening of its prompt. Opening one goes through `POST /api/admin/media/open`,
+  which writes who looked at whose to `admin_media_views` first and hands
+  nothing over when that write fails. The table is append-only, to the server
+  as well. Operator activity pages through the looks under "Private media
+  opened", and lists them only there.
+- **The rule itself is SQL**, `admin_on_show` over a row of `posts` or of
+  `generations`, so PostgREST reads it as a column of either: `on_show:admin_on_show`
+  in a select, `admin_on_show.is.true` in a filter (after the words it goes
+  with, since it costs a lookup for each row it is asked of). Never read
+  `generations.is_public` for this: it stays true while a post is flagged, and
+  is never true for a creation that only a post of several shows. A new page
+  that shows someone's work takes its pictures from `admin-media-service.ts`,
+  and a new column of theirs asks `isOnShow` first.
+- **Failures** are grouped by model and reason. `admin_failure_reason` writes
+  `[n]` for a number and `[id]` for an id so that one fault is one row; the
+  groups are counted by it and a group's link lists by it, so the two agree.
+  In the address `0` stands for "none was recorded", of a reason or a model.
 - **Search** (⌘K, or the button at the top) finds people, posts and generations
   from any page through `POST /api/admin/search`; it is counted by
   `admin-console-read` in `backend-rate-limit.ts`, with the opener.
@@ -56,7 +66,10 @@ split into Generations and Posts on 2026-12-25 and redirects to Posts.)
   `DateCell`), never by the server's or the browser's own zone.
 - What an action did is said through `useAdminNotice()` in the console's corner
   notice, not in the row: a decided report leaves the queue, and a line in it
-  that says "ACTION STILL REQUIRED" left with it.
+  that says "ACTION STILL REQUIRED" left with it. Call `say(null)` as an action
+  begins, which takes a finished answer away. One that says "STILL REQUIRED" or
+  "STILL ON SHOW" stays until it is closed, or until a later answer with the
+  same link takes its place.
 
 - **Support** (`/admin/support`, owner 2026-11-21: "first do a simple version";
   2026-11-22: "make the functionalities close to whatsapp as much as

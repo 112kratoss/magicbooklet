@@ -225,6 +225,17 @@ describe('collectAdminModerationHistory', () => {
     expect(history.subjectReports[0].reviewedBy).toBe(UNKNOWN_REVIEWER_ID);
   });
 
+  // The report's own read carries the title whatever the post is now; the page prints this one.
+  it('reads the decided posts’ titles, covering those their creators do not have public', async () => {
+    const titleOf = async (post: Record<string, unknown>) => (await collectAdminModerationHistory(createClient({
+      post_reports: [RESOLVED_POST_REPORT], moderation_reports: [], posts: [{ ...POST_ROW, ...post }],
+    }))).postTitles.get(POST_ID);
+
+    expect(await titleOf({})).toMatchObject({ title: 'A reported post', titleCovered: false });
+    expect(await titleOf({ visibility: 'private' })).toMatchObject({ title: null, titleCovered: true, visibility: 'private' });
+    expect(await titleOf({ archived_at: '2026-08-03T00:00:00.000Z' })).toMatchObject({ title: null, titleCovered: true });
+  });
+
   it('skips the profile lookup entirely when no page row has a reviewer', async () => {
     const calls: Call[] = [];
     const client = createClient({ post_reports: [], moderation_reports: [] }, {}, calls);

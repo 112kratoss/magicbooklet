@@ -242,7 +242,7 @@ async function main() {
   if (missing > 0) console.log(`${missing} post(s) had no cover to render.`);
   console.log('\nOpen it and look for what the Terms forbid (section 7, and section 8: a paid item featuring');
   console.log("someone else's characters or brands, a post presented as official). Fan art alone stays up.");
-  console.log('Hide or take a post down from /admin → Content, which records who did it and why; never by SQL.');
+  console.log('Hide or take a post down from /admin → Posts, which records who did it and why; never by SQL.');
 }
 
 main().catch((error) => {

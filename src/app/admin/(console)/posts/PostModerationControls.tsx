@@ -166,6 +166,7 @@ export function PostModerationControls({
 
     setSubmitting(true);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch('/api/admin/moderation/posts', {
@@ -189,7 +190,7 @@ export function PostModerationControls({
         return;
       }
 
-      say({ text: describeOutcome(payload) });
+      say({ text: describeOutcome(payload), link: { href: `/admin/posts?q=${postId}`, label: 'See the post' } });
       setSubmissionId(crypto.randomUUID());
       setSelected(null);
       setReason('');

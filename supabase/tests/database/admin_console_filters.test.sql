@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(45);
+select plan(67);
 
 -- Who may call, and how.
 select ok(not has_function_privilege('anon','public.admin_list_users(text,text,text,text,text,text,timestamptz,text,integer,integer)','EXECUTE'), 'anonymous cannot list people');
@@ -9,6 +9,15 @@ select ok(not has_function_privilege('authenticated','public.admin_list_users(te
 select ok(has_function_privilege('service_role','public.admin_list_users(text,text,text,text,text,text,timestamptz,text,integer,integer)','EXECUTE'), 'the console''s service role can');
 select ok(not has_function_privilege('authenticated','public.admin_generation_model_counts(timestamptz,uuid[])','EXECUTE'), 'a signed-in client cannot count models');
 select ok(not has_function_privilege('authenticated','public.admin_generation_failure_groups(timestamptz,integer)','EXECUTE'), 'a signed-in client cannot read failures');
+select ok(not has_function_privilege('authenticated','public.admin_on_show(public.posts)','EXECUTE'), 'a signed-in client cannot ask what the console covers');
+select ok(not has_function_privilege('authenticated','public.admin_on_show(public.generations)','EXECUTE'), 'of a creation either');
+select ok(not has_function_privilege('authenticated','public.admin_failure_reason(public.generations)','EXECUTE'), 'nor read a run''s reason');
+select ok(
+  has_function_privilege('service_role','public.admin_on_show(public.posts)','EXECUTE')
+    and has_function_privilege('service_role','public.admin_on_show(public.generations)','EXECUTE')
+    and has_function_privilege('service_role','public.admin_failure_reason(public.generations)','EXECUTE'),
+  'the console''s service role can ask all three'
+);
 select ok(not has_table_privilege('authenticated','public.admin_media_views','SELECT'), 'a signed-in client cannot read the record of what was opened');
 select ok(not has_table_privilege('anon','public.admin_media_views','SELECT'), 'nor can anyone signed out');
 select ok(has_table_privilege('service_role','public.admin_media_views','INSERT'), 'the console can add to the record');
@@ -107,6 +116,99 @@ select is(
 select is(
   (select array[reason, failed::text, people::text] from public.admin_generation_failure_groups(now() - interval '10 days', 50) where model='filterprobe-model'),
   array['Task [id] took [n] seconds', '2', '2'], 'the same failure is one group whatever its ids and numbers'
+);
+
+-- A group's link lists the runs whose reason is the group's, so what is counted and what is listed must
+-- agree for reasons that contain one another, hold a mark or a space at an end, are cut, or are missing.
+insert into public.generations(user_id,status,model,cost,refunded,error_message,created_at,category)
+select 'b6f10003-0000-4000-8000-000000000003', 'failed', failure.model, 1, true, failure.message, now() - interval '1 hour', 'image'
+from (values
+  ('filterprobe-reasons', 'Request failed with status 502'),
+  ('filterprobe-reasons', 'Request failed with status 503'),
+  ('filterprobe-reasons', 'Request failed with status 502: Bad Gateway'),
+  ('filterprobe-reasons', '500'),
+  ('filterprobe-reasons', '* is required'),
+  ('filterprobe-reasons', 'seed is required'),
+  ('filterprobe-reasons', 'none'),
+  ('filterprobe-reasons', null),
+  ('filterprobe-reasons', ''),
+  ('filterprobe-reasons', repeat('x', 199) || ' and more'),
+  ('filterprobe-reasons', repeat('x', 199) || ' and other words'),
+  (null, 'Request failed with status 502')
+) as failure(model, message);
+create temp view reason_groups as
+  select model, reason, failed from public.admin_generation_failure_groups(now() - interval '2 hours', 50)
+  where model = 'filterprobe-reasons' or model is null;
+select is(
+  (select count(*) from reason_groups as counted where counted.failed <> (
+    select count(*) from public.generations as listed
+    where listed.status = 'failed' and listed.created_at >= now() - interval '2 hours'
+      and listed.model is not distinct from counted.model and listed.admin_failure_reason = counted.reason
+  )),
+  0::bigint, 'every group lists exactly the runs it counted'
+);
+select is(
+  (select array_agg(failed::text || ' ' || left(reason, 30) order by reason collate "C") from reason_groups where model is not null),
+  array['2 ', '1 * is required', '2 Request failed with status [n]', '1 Request failed with status [n]', '1 [n]', '1 none', '1 seed is required', '2 ' || repeat('x', 30)],
+  'a missing reason is one group, and one reason inside another is its own'
+);
+select is(
+  (select max(char_length(public.admin_failure_reason(run))) from public.generations as run where run.model = 'filterprobe-reasons'),
+  200, 'a reason is cut at two hundred letters'
+);
+select is(
+  (select array[total, failed] from public.admin_generation_model_counts(now() - interval '2 hours', array['b6f10003-0000-4000-8000-000000000003']::uuid[]) where model is null),
+  array[1::bigint, 1::bigint], 'runs that recorded no model are counted as such'
+);
+
+-- On show means everyone can see it now.
+insert into public.generations(id,user_id,status,model,cost,created_at,category,is_public,output_url) values
+  ('b6f40001-0000-4000-8000-000000000001','b6f10001-0000-4000-8000-000000000001','succeeded','filterprobe-show',1,now(),'image',false,'generated_images/a/1.png'),
+  ('b6f40002-0000-4000-8000-000000000002','b6f10001-0000-4000-8000-000000000001','succeeded','filterprobe-show',1,now(),'image',false,'generated_images/a/2.png');
+insert into public.posts(id,user_id,visibility,category,post_format,title,source_kind,generation_id,showcase_asset_path,created_at) values
+  ('b6f50001-0000-4000-8000-000000000001','b6f10001-0000-4000-8000-000000000001','public','image','media','Own post','magicbooklet','b6f40001-0000-4000-8000-000000000001','showcase/b6f40001-0000-4000-8000-000000000001/a.webp',now()),
+  ('b6f50002-0000-4000-8000-000000000002','b6f10001-0000-4000-8000-000000000001','public','image','media','One of several','magicbooklet',null,'showcase/b6f40002-0000-4000-8000-000000000002/a.webp',now());
+insert into public.post_media(post_id,media_kind,storage_path,sort_order,generation_id,media_key) values
+  ('b6f50002-0000-4000-8000-000000000002','image','showcase/b6f40002-0000-4000-8000-000000000002/a.webp',0,'b6f40002-0000-4000-8000-000000000002','item-1');
+create function pg_temp.shown(p_change text default null) returns text language plpgsql as $$
+declare v_answer text;
+begin
+  if p_change is not null then execute format('update public.posts set %s where id in (%L, %L)', p_change, 'b6f50001-0000-4000-8000-000000000001', 'b6f50002-0000-4000-8000-000000000002'); end if;
+  select concat_ws(' ',
+    (select string_agg(public.admin_on_show(post)::text, ' ' order by post.id) from public.posts as post where post.id in ('b6f50001-0000-4000-8000-000000000001','b6f50002-0000-4000-8000-000000000002')),
+    (select string_agg(public.admin_on_show(made)::text, ' ' order by made.id) from public.generations as made where made.model = 'filterprobe-show')
+  ) into v_answer;
+  return v_answer;
+end;
+$$;
+select is(pg_temp.shown(), 'true true true true', 'a public post is, and the creations it holds, its own or one of several');
+select is(pg_temp.shown($$review_status = 'flagged'$$), 'false false false false', 'one held for review is not');
+select is(
+  (select is_public from public.generations where id = 'b6f40001-0000-4000-8000-000000000001'),
+  true, 'though its creation''s own flag still says public'
+);
+select is(
+  (select public_post_count from public.admin_list_users('b6f10001-0000-4000-8000-000000000001','all')),
+  1::bigint, 'nor is it counted among the public posts'
+);
+select is(pg_temp.shown($$review_status = 'hidden'$$), 'false false false false', 'one moderation hid is not');
+select is(pg_temp.shown($$review_status = 'visible'$$), 'true true true true', 'one it restored is again');
+select is(pg_temp.shown($$visibility = 'unlisted'$$), 'false false false false', 'one for whoever has its link is not');
+select is(pg_temp.shown($$visibility = 'private'$$), 'false false false false', 'a private one is not');
+select is(pg_temp.shown($$visibility = 'public', archived_at = now()$$), 'false false false false', 'one its creator took down is not');
+select is(pg_temp.shown($$archived_at = null$$), 'true true true true', 'one put back is again');
+update public.generations set archived_at = now() where id = 'b6f40001-0000-4000-8000-000000000001';
+select is(pg_temp.shown(), 'true true false true', 'a creation put away is not, whatever its post');
+update public.generations set moderation_removed_at = now() where id = 'b6f40002-0000-4000-8000-000000000002';
+select is(pg_temp.shown(), 'true true false false', 'nor is one an operator removed');
+update public.generations set archived_at = null, moderation_removed_at = null where model = 'filterprobe-show';
+select is(
+  (select public.admin_on_show(made) from public.generations as made where made.id = 'b6f20002-0000-4000-8000-000000000002'),
+  false, 'a creation no post holds is not'
+);
+select is(
+  (select public.admin_on_show(jsonb_populate_record(post, '{"is_nsfw": true}')) from public.posts as post where post.id = 'b6f50001-0000-4000-8000-000000000001'),
+  false, 'a mature post is not: people see it behind its cover'
 );
 
 insert into public.admin_media_views(reviewer_id,subject_type,subject_id,owner_user_id)

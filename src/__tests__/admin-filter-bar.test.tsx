@@ -119,11 +119,23 @@ describe('the console’s filter bar', () => {
     const { rerender } = render(bar({ status: 'failed' }));
     fireEvent.input(field(), { target: { value: 'half a wo' } });
     fireEvent.click(screen.getByRole('link', { name: 'Clear filters' }));
+    expect(field()).toHaveValue('');
     rerender(bar());
+    expect(field()).toHaveValue('');
 
     // Nothing was typed since, so an address with a search in it shows again.
     rerender(bar({ q: 'x' }));
     expect(field()).toHaveValue('x');
+  });
+
+  // The address holds no search before or after, so nothing else would empty the box.
+  it('empties the field on Clear when only a reason was set', () => {
+    const { rerender } = render(bar({}, { carry: { reason: 'Task [id] failed' } }));
+    fireEvent.input(field(), { target: { value: 'half a wo' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Clear filters' }));
+    rerender(bar());
+
+    expect(field()).toHaveValue('');
   });
 
   it('applies a choice made before its script ran', async () => {

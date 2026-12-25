@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   listAdminGenerations: vi.fn(),
 }));
 vi.mock('@/lib/admin-users-service', () => ({ searchAdminUsers: mocks.searchAdminUsers }));
-vi.mock('@/lib/admin-posts-service', () => ({ listAdminPosts: mocks.listAdminPosts }));
+vi.mock('@/lib/admin-posts-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/admin-posts-service')>()),
+  listAdminPosts: mocks.listAdminPosts,
+}));
 vi.mock('@/lib/admin-generations-service', () => ({ listAdminGenerations: mocks.listAdminGenerations }));
 vi.mock('@/lib/admin-people', () => ({
   loadAdminPeople: async () => new Map([['u1', { id: 'u1', displayName: null, username: 'mira' }]]),
@@ -36,14 +39,20 @@ describe('the console’s search', () => {
       { id: 'u1', displayName: 'Mira', username: 'mira', isGuest: false, email: 'mira@example.com' },
       { id: 'u2', displayName: null, username: 'creator-2', isGuest: true, email: null },
     ] });
-    mocks.listAdminPosts.mockResolvedValue({ posts: [{ id: 'p1', title: null, userId: 'u1' }] });
+    mocks.listAdminPosts.mockResolvedValue({ posts: [
+      { id: 'p1', title: null, titleCovered: false, userId: 'u1' },
+      { id: 'p2', title: null, titleCovered: true, visibility: 'private', archivedAt: null, userId: 'u1' },
+    ] });
 
     expect(await searchAdminConsole(client, ' mir ')).toEqual({
       people: [
         { id: 'u1', title: 'Mira', detail: '@mira', href: '/admin/users/u1' },
         { id: 'u2', title: 'Guest', detail: '@creator-2 · Guest', href: '/admin/users/u2' },
       ],
-      posts: [{ id: 'p1', title: 'Untitled', detail: 'By @mira', href: '/admin/posts?q=p1' }],
+      posts: [
+        { id: 'p1', title: 'Untitled post', detail: 'By @mira', href: '/admin/posts?q=p1' },
+        { id: 'p2', title: 'Private post', detail: 'By @mira', href: '/admin/posts?q=p2' },
+      ],
       generations: [],
     });
     expect(mocks.searchAdminUsers).toHaveBeenCalledWith(client, { term: 'mir', limit: 5 });

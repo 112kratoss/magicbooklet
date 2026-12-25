@@ -6,6 +6,7 @@ import { Surface, Text } from '@/components/DesignSystem';
 import type { AdminGenerationRow } from '@/lib/admin-generations-service';
 import { collectAdminModerationQueue } from '@/lib/admin-moderation-service';
 import type { AdminPerson } from '@/lib/admin-people';
+import { adminPostName } from '@/lib/admin-posts-service';
 import { createServiceClient } from '@/lib/server-helpers';
 
 import { EmptyState, NO_PUBLIC_POST_PAGE, PageHeader, PersonLink, StatCard, StatusBadge, adminPostHref, adminPublicPostHref, formatRelative, formatTimestamp, shortId } from '../AdminUi';
@@ -117,67 +118,64 @@ export default async function AdminModerationPage() {
           <EmptyState message="No open post reports." />
         ) : (
           <div className="flex flex-col gap-3">
-            {queue.postReports.map((report) => (
-              <Surface key={report.id} variant="card" padding="md">
-                <div className="flex flex-wrap items-start gap-4">
-                  {report.post && queue.postThumbs.has(report.post.id) ? (
-                    <MediaThumb
-                      subject="post"
-                      id={report.post.id}
-                      thumb={queue.postThumbs.get(report.post.id)!}
-                      label={report.post.title || 'Untitled post'}
-                      size="lg"
-                    />
-                  ) : null}
-                  <div className="min-w-[230px] flex-1">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <StatusBadge status={report.reason} tone="warning" />
-                          <StatusBadge status={report.status} />
-                          <Text as="span" variant="caption">{formatRelative(report.createdAt)}</Text>
-                        </div>
-                        <Text as="p" variant="label" className="mt-2 truncate">
-                          {report.post?.title || 'Untitled post'}
-                        </Text>
-                      </div>
-                      {report.post && adminPublicPostHref(report.post) ? (
-                        <Link
-                          href={adminPostHref(report.postId)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="ui-button ui-button-secondary ui-focus-ring shrink-0"
-                        >
-                          View post
-                          <ExternalLink className="h-4 w-4" aria-hidden />
-                        </Link>
-                      ) : null}
-                    </div>
-
-                    {report.details ? (
-                      <blockquote className="mt-3 rounded-xl border-l-2 border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-3 py-2">
-                        <Text variant="bodySm">{report.details}</Text>
-                      </blockquote>
+            {queue.postReports.map((report) => {
+              const post = report.post ? queue.posts.get(report.post.id) : undefined;
+              const name = post ? adminPostName(post) : 'Deleted post';
+              const href = post ? adminPublicPostHref(post) : null;
+              return (
+                <Surface key={report.id} variant="card" padding="md">
+                  <div className="flex flex-wrap items-start gap-4">
+                    {post ? (
+                      <MediaThumb subject="post" id={post.id} thumb={post.thumb} label={name} size="lg" />
                     ) : null}
+                    <div className="min-w-[230px] flex-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge status={report.reason} tone="warning" />
+                            <StatusBadge status={report.status} />
+                            <Text as="span" variant="caption">{formatRelative(report.createdAt)}</Text>
+                          </div>
+                          <Text as="p" variant="label" className="mt-2 truncate">{name}</Text>
+                        </div>
+                        {href ? (
+                          <Link
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="ui-button ui-button-secondary ui-focus-ring shrink-0"
+                          >
+                            View post
+                            <ExternalLink className="h-4 w-4" aria-hidden />
+                          </Link>
+                        ) : null}
+                      </div>
 
-                    <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                      <Field label="Author">
-                        <PersonLink userId={report.post?.userId} person={report.post ? queue.people.get(report.post.userId) : null} />
-                      </Field>
-                      <Field label="Visibility">{report.post?.visibility ?? '—'}</Field>
-                      <Field label="Review status">{report.post?.reviewStatus ?? '—'}</Field>
-                      <Field label="Report count">{report.post?.reportCount ?? '—'}</Field>
-                      <Field label="Reported at">{formatTimestamp(report.createdAt)}</Field>
-                      <Field label="Bundle">{report.bundleId ? shortId(report.bundleId) : '—'}</Field>
-                      <Field label="Report id"><span className="font-mono text-xs">{shortId(report.id)}</span></Field>
-                      <Field label="Post id"><span className="font-mono text-xs">{shortId(report.postId)}</span></Field>
+                      {report.details ? (
+                        <blockquote className="mt-3 rounded-xl border-l-2 border-[var(--ui-border-default)] bg-[var(--ui-surface-inset)] px-3 py-2">
+                          <Text variant="bodySm">{report.details}</Text>
+                        </blockquote>
+                      ) : null}
+
+                      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                        <Field label="Author">
+                          <PersonLink userId={report.post?.userId} person={report.post ? queue.people.get(report.post.userId) : null} />
+                        </Field>
+                        <Field label="Visibility">{report.post?.visibility ?? '—'}</Field>
+                        <Field label="Review status">{report.post?.reviewStatus ?? '—'}</Field>
+                        <Field label="Report count">{report.post?.reportCount ?? '—'}</Field>
+                        <Field label="Reported at">{formatTimestamp(report.createdAt)}</Field>
+                        <Field label="Bundle">{report.bundleId ? shortId(report.bundleId) : '—'}</Field>
+                        <Field label="Report id"><span className="font-mono text-xs">{shortId(report.id)}</span></Field>
+                        <Field label="Post id"><span className="font-mono text-xs">{shortId(report.postId)}</span></Field>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <PostReportActions reportId={report.id} />
-              </Surface>
-            ))}
+                  <PostReportActions reportId={report.id} postId={report.postId} />
+                </Surface>
+              );
+            })}
           </div>
         )}
       </section>
@@ -232,9 +230,9 @@ export default async function AdminModerationPage() {
                           Open post
                         </Link>
                       ) : (
-                        <span title={NO_PUBLIC_POST_PAGE}>
-                          <Text as="span" variant="caption">No public page</Text>
-                        </span>
+                        <Link href={`/admin/posts?q=${report.comment.postId}`} title={NO_PUBLIC_POST_PAGE} className="text-xs underline">
+                          Find the post
+                        </Link>
                       )}
                     </div>
                     <Text variant="bodySm" className="mt-1.5 whitespace-pre-wrap text-[var(--ui-text-secondary)]">

@@ -55,6 +55,13 @@ export function FilterBar({ action, search, selects, keep = {}, carry = {} }: Fi
   const hasFilter = Boolean(search?.value) || Object.keys(carry).length > 0 || selects.some((select) => select.value);
   const clearQuery = new URLSearchParams(keep).toString();
 
+  /** The box is emptied here: with no search in the address before or after, nothing else would. */
+  function clear() {
+    typing.current = false;
+    const field = formRef.current?.elements.namedItem('q');
+    if (field instanceof HTMLInputElement) field.value = '';
+  }
+
   function apply(form: HTMLFormElement) {
     typing.current = false;
     startTransition(() => router.push(addressFrom(action, form)));
@@ -149,7 +156,7 @@ export function FilterBar({ action, search, selects, keep = {}, carry = {} }: Fi
       {hasFilter ? (
         <Link
           href={clearQuery ? `${action}?${clearQuery}` : action}
-          onClick={() => { typing.current = false; }}
+          onClick={clear}
           className="ui-button ui-button-ghost ui-focus-ring min-h-10! py-1!"
         >
           Clear filters

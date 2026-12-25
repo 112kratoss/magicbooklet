@@ -71,7 +71,7 @@ describe('admin console fields filled in before the page’s script ran', () => 
   const sentBody = (call = 0) => JSON.parse(mocks.fetch.mock.calls[call][1].body as string);
 
   it('a post report decides with the note typed early', async () => {
-    const container = hydrateAfter(<PostReportActions reportId="r1" />, (page) => {
+    const container = hydrateAfter(<PostReportActions reportId="r1" postId="post-1" />, (page) => {
       fillIn(field(page, '#note-r1'), EARLY);
     });
 
@@ -94,7 +94,7 @@ describe('admin console fields filled in before the page’s script ran', () => 
   });
 
   it('a report note takes only typing: text no input event brought is not taken', () => {
-    hydrateAfter(<PostReportActions reportId="r3" />, (page) => {
+    hydrateAfter(<PostReportActions reportId="r3" postId="post-1" />, (page) => {
       field<HTMLTextAreaElement>(page, '#note-r3').value = 'Put back by the browser';
     });
 

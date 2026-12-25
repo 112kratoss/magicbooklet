@@ -38,7 +38,7 @@ const WINDOWS: AdminRevenueWindow[] = [7, 30, 90];
 
 const RAIL_LABELS: Record<string, string> = {
   'razorpay-credits': 'Credits (web)',
-  'mobile-iap': 'Credits (app)',
+  'mobile-iap': 'App purchases',
   marketplace: 'Marketplace',
   'resource-bundles': 'Post resources',
 };
@@ -200,7 +200,7 @@ export default async function AdminRevenuePage({
             options: [
               { value: '', label: 'Money orders' },
               { value: 'paid', label: 'Paid' },
-              { value: 'unpaid', label: 'Not paid' },
+              { value: 'unpaid', label: 'Unpaid, failed or refunded' },
               { value: 'unlocks', label: 'Free and credit unlocks' },
               { value: 'all', label: 'Everything' },
             ],

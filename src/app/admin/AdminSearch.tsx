@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Loader2, Search } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -20,6 +20,11 @@ const LIST_ID = 'admin-search-results';
 
 type Answer = { term: string; hits: AdminSearchAnswer | null; error: string | null };
 
+/** Every result, in the order the list draws them. */
+function allHits(hits: AdminSearchAnswer): AdminSearchHit[] {
+  return GROUPS.flatMap((group) => hits[group.key]);
+}
+
 function optionId(hit: AdminSearchHit): string {
   return `admin-search-${hit.id}`;
 }
@@ -30,6 +35,8 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
   const [term, setTerm] = useState('');
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [selected, setSelected] = useState(0);
+  /** Enter was pressed on these words before their answer came: it opens the first result when it does. */
+  const enterWaits = useRef(false);
   const wanted = term.trim();
   const asks = wanted.length >= MIN_LETTERS;
 
@@ -39,6 +46,25 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
   }, []);
+
+  function close() {
+    const dialog = dialogRef.current;
+    if (dialog?.open && typeof dialog.close === 'function') dialog.close();
+    else onClosed();
+  }
+
+  function open(hit: AdminSearchHit) {
+    close();
+    router.push(hit.href);
+  }
+
+  const takeAnswer = useEffectEvent((next: Answer) => {
+    setAnswer(next);
+    setSelected(0);
+    const [first] = next.hits ? allHits(next.hits) : [];
+    if (enterWaits.current && first) open(first);
+    enterWaits.current = false;
+  });
 
   useEffect(() => {
     if (!asks) return undefined;
@@ -54,11 +80,10 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
         const body = await readJsonResponse<AdminSearchAnswer & { error?: string }>(response);
         if (controller.signal.aborted) return;
         const read = response.ok && Array.isArray(body.people);
-        setAnswer({ term: wanted, hits: read ? body : null, error: read ? null : body.error ?? 'Search failed. Try again.' });
-        setSelected(0);
+        takeAnswer({ term: wanted, hits: read ? body : null, error: read ? null : body.error ?? 'Search failed. Try again.' });
       } catch {
         if (!controller.signal.aborted) {
-          setAnswer({ term: wanted, hits: null, error: 'Search failed. Check your connection.' });
+          takeAnswer({ term: wanted, hits: null, error: 'Search failed. Check your connection.' });
         }
       }
     }, TYPING_PAUSE_MS);
@@ -72,19 +97,8 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
   // the one that is for these words.
   const waiting = asks && answer?.term !== wanted;
   const hits = asks ? answer?.hits ?? null : null;
-  const flat: AdminSearchHit[] = hits ? GROUPS.flatMap((group) => hits[group.key]) : [];
+  const flat = hits ? allHits(hits) : [];
   const active = flat[selected];
-
-  function close() {
-    const dialog = dialogRef.current;
-    if (dialog?.open && typeof dialog.close === 'function') dialog.close();
-    else onClosed();
-  }
-
-  function open(hit: AdminSearchHit) {
-    close();
-    router.push(hit.href);
-  }
 
   function move(step: number) {
     if (flat.length === 0) return;
@@ -115,12 +129,18 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
           aria-controls={flat.length > 0 ? LIST_ID : undefined}
           aria-activedescendant={active ? optionId(active) : undefined}
           value={term}
-          onChange={(event) => setTerm(event.target.value)}
+          onChange={(event) => {
+            enterWaits.current = false;
+            setTerm(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault();
               move(event.key === 'ArrowDown' ? 1 : -1);
-            } else if (event.key === 'Enter' && !waiting && active) {
+            } else if (event.key === 'Enter' && waiting) {
+              event.preventDefault();
+              enterWaits.current = true;
+            } else if (event.key === 'Enter' && active) {
               event.preventDefault();
               open(active);
             }

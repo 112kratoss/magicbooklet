@@ -5,17 +5,29 @@ import { collectAdminActivity } from '@/lib/admin-activity-service';
 
 /** The equality filters each table was read with, as "table.column=value". */
 const filters: string[] = [];
+/** The tables read, in order. */
+const tables: string[] = [];
 
 function client(rows: Record<string, Array<Record<string, unknown>>>) {
   filters.length = 0;
+  tables.length = 0;
   return {
     from(table: string) {
-      const result = { data: rows[table] ?? [], error: null };
+      tables.push(table);
+      const all = rows[table] ?? [];
+      const result = { data: all, error: null };
       const builder: Record<string, unknown> = {};
       const chain = () => builder;
       Object.assign(builder, {
         select: chain,
         not: chain,
+        gte: (column: string, value: unknown) => {
+          filters.push(`${table}.${column}>=${String(value)}`);
+          return builder;
+        },
+        range: (from: number, to: number) => Promise.resolve({
+          data: all.slice(from, to + 1), error: null, count: all.length, status: 200,
+        }),
         eq: (column: string, value: unknown) => {
           filters.push(`${table}.${column}=${String(value)}`);
           return builder;
@@ -207,12 +219,33 @@ describe('collectAdminActivity', () => {
   it('keeps private media opened out of the decisions, and lists it when asked', async () => {
     const decisions = await collectAdminActivity(client(SOURCES));
     expect(decisions.entries.some((entry) => entry.kind === 'media-view')).toBe(false);
+    expect(tables).not.toContain('admin_media_views');
 
     const looks = await collectAdminActivity(client(SOURCES), { kind: 'media-view' });
     expect(looks.entries).toMatchObject([
       { action: 'opened a private generation', summary: 'Generation abcdef12…', subjectUserId: 'u2', reviewerId: 'r1' },
       { action: 'opened a private post', summary: 'Post fedcba21…', subjectUserId: null },
     ]);
+  });
+
+  // Looks are the one record an evening of reviewing fills past any cap, so all of it has to be reachable.
+  it('pages every private item opened, past the newest 250', async () => {
+    const looks = Array.from({ length: 620 }, (_, index) => ({
+      id: `v${index}`, reviewer_id: 'r1', subject_type: 'generation', subject_id: `abcdef12-${index}`,
+      owner_user_id: 'u2', created_at: '2026-08-18T13:00:00.000Z',
+    }));
+    const read = (options: { offset?: number; since?: string }) => (
+      collectAdminActivity(client({ ...SOURCES, admin_media_views: looks }), { kind: 'media-view', pageSize: 50, ...options })
+    );
+
+    const last = await read({ offset: 600 });
+    expect(last).toMatchObject({ total: 620, offset: 600, pageSize: 50, truncated: false });
+    expect(last.entries.map((entry) => entry.id)).toEqual(looks.slice(600).map((look) => `media-view-${look.id}`));
+
+    // An address past the end lands on the first page, as every list of the console does.
+    expect((await read({ offset: 5000 })).offset).toBe(0);
+    await read({ since: '2026-08-18T00:00:00.000Z' });
+    expect(filters).toEqual(['admin_media_views.created_at>=2026-08-18T00:00:00.000Z']);
   });
 
   it('flags a capped source only where what it left out would be listed', async () => {
@@ -239,11 +272,13 @@ describe('collectAdminActivity', () => {
         Object.assign(builder, {
           select: chain, not: chain, eq: chain, order: chain,
           limit: () => Promise.resolve({ data: null, error: new Error('permission denied') }),
+          range: () => Promise.resolve({ data: null, error: new Error('permission denied'), count: null, status: 403 }),
         });
         return builder;
       },
     } as unknown as SupabaseClient;
 
     await expect(collectAdminActivity(failing)).rejects.toThrow(/permission denied/);
+    await expect(collectAdminActivity(failing, { kind: 'media-view' })).rejects.toThrow(/permission denied/);
   });
 });

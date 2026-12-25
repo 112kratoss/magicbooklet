@@ -2,7 +2,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 
 import {
-  failureReasonPattern,
   listAdminFailureGroups,
   listAdminGenerations,
   listAdminModelCounts,
@@ -19,7 +18,7 @@ const GUEST = '30000000-0000-4000-8000-000000000003';
  */
 function client(rows: Array<Record<string, unknown>>, asked: string[] = [], rpcAnswer: unknown = []) {
   const builder: Record<string, unknown> = {};
-  for (const method of ['select', 'in', 'eq', 'is', 'not', 'or', 'like', 'gte', 'order']) {
+  for (const method of ['select', 'in', 'eq', 'is', 'not', 'or', 'gte', 'order']) {
     builder[method] = (...args: unknown[]) => {
       asked.push(`${method}(${args.map((arg) => JSON.stringify(arg)).join(',')})`);
       return builder;
@@ -54,7 +53,7 @@ function row(overrides: Record<string, unknown> = {}) {
     status: 'succeeded',
     category: 'image',
     creation_mode: null,
-    is_public: true,
+    on_show: true,
     archived_at: null,
     moderation_removed_at: null,
     preview_url: `generated_images/${OWNER}/preview.webp`,
@@ -77,9 +76,9 @@ describe('the console’s list of generations', () => {
   it('shows a public one whole, and keeps a private one’s words and address back', async () => {
     const { generations } = await listAdminGenerations(client([
       row(),
-      row({ id: '10000000-0000-4000-8000-000000000002', is_public: false }),
-      row({ id: '10000000-0000-4000-8000-000000000003', moderation_removed_at: '2026-12-21T00:00:00.000Z' }),
-      row({ id: '10000000-0000-4000-8000-000000000004', archived_at: '2026-12-21T00:00:00.000Z' }),
+      row({ id: '10000000-0000-4000-8000-000000000002', on_show: false }),
+      // Its own flag still says public while its post waits for review.
+      row({ id: '10000000-0000-4000-8000-000000000003', on_show: false, is_public: true }),
     ]));
 
     expect(generations[0]).toMatchObject({
@@ -99,7 +98,7 @@ describe('the console’s list of generations', () => {
   it('tells a motion run from a video, and a run with no file from one with', async () => {
     const { generations } = await listAdminGenerations(client([
       row({ category: 'video', creation_mode: 'motion' }),
-      row({ category: 'video', status: 'failed', output_url: null, preview_url: null, error_message: 'Refused', is_public: false }),
+      row({ category: 'video', status: 'failed', output_url: null, preview_url: null, error_message: 'Refused', on_show: false }),
     ]));
 
     expect(generations[0].medium).toBe('motion');
@@ -128,15 +127,28 @@ describe('the console’s list of generations', () => {
     expect(await filters({ status: 'running' })).toEqual(['in("status",["pending","waiting","processing"])']);
     expect(await filters({ medium: 'motion' })).toEqual(['eq("creation_mode","motion")']);
     expect(await filters({ medium: 'video' })).toEqual(['eq("category","video")', 'is("creation_mode",null)']);
-    expect(await filters({ reach: 'public' }))
-      .toEqual(['is("moderation_removed_at",null)', 'is("archived_at",null)', 'eq("is_public",true)']);
+    expect(await filters({ reach: 'public' })).toEqual(['is("admin_on_show",true)']);
     expect(await filters({ reach: 'private' }))
-      .toEqual(['is("moderation_removed_at",null)', 'or("is_public.not.is.true,archived_at.not.is.null")']);
+      .toEqual(['is("moderation_removed_at",null)', 'not("admin_on_show","is",true)']);
     expect(await filters({ reach: 'removed' })).toEqual(['not("moderation_removed_at","is",null)']);
     expect(await filters({ model: 'Kling 4.5', since: '2026-12-01T00:00:00.000Z' }))
       .toEqual(['eq("model","Kling 4.5")', 'gte("created_at","2026-12-01T00:00:00.000Z")']);
-    expect(await filters({ reason: '' })).toEqual(['or("error_message.is.null,error_message.eq.\\"\\"")']);
-    expect(await filters({ reason: undefined })).toEqual([]);
+    // The runs that recorded no model are a choice of their own, and no choice is none.
+    expect(await filters({ model: null })).toEqual(['is("model",null)']);
+    expect(await filters({ model: undefined })).toEqual([]);
+  });
+
+  // The link once read the reason back as a pattern, and "status [n]" also listed "status 502: Bad Gateway".
+  it('lists a failure group by the very words it was counted by', async () => {
+    const reasonOf = async (reason?: string) => {
+      const asked: string[] = [];
+      await listAdminGenerations(client([], asked), { reason });
+      return filtersOf(asked);
+    };
+
+    expect(await reasonOf('Task [id] failed: code [n]')).toEqual(['eq("admin_failure_reason","Task [id] failed: code [n]")']);
+    expect(await reasonOf('')).toEqual(['eq("admin_failure_reason","")']);
+    expect(await reasonOf()).toEqual([]);
   });
 
   it('never finds a private one by its title or prompt', async () => {
@@ -144,13 +156,13 @@ describe('the console’s list of generations', () => {
     await listAdminGenerations(client([], asked), { term: 'cat' });
 
     const [search] = filtersOf(asked);
-    // Every condition on the words sits behind the one that it is on show.
+    // The words of a creation count only beside the condition that it is on show.
     const words = JSON.parse(search.slice(3, -1)) as string;
     expect(words).toBe([
       'model.ilike."*cat*"',
       'error_message.ilike."*cat*"',
-      'and(is_public.is.true,archived_at.is.null,moderation_removed_at.is.null,title.ilike."*cat*")',
-      'and(is_public.is.true,archived_at.is.null,moderation_removed_at.is.null,prompt.ilike."*cat*")',
+      'and(title.ilike."*cat*",admin_on_show.is.true)',
+      'and(prompt.ilike."*cat*",admin_on_show.is.true)',
     ].join(','));
   });
 
@@ -178,30 +190,15 @@ describe('the console’s list of generations', () => {
   });
 });
 
-describe('a failure group’s reason, read back as a pattern', () => {
-  it('lets the marks stand for anything, and nothing else', () => {
-    expect(failureReasonPattern('Task [id] failed: code [n]')).toBe('Task % failed: code %');
-    expect(failureReasonPattern('100% [sic] a_b')).toBe('100\\% [sic] a\\_b');
-  });
-
-  it('goes on past the length the reason was cut at, and never matches half a mark', () => {
-    const cut = (text: string) => failureReasonPattern(text.padStart(200, 'x'));
-
-    expect(cut('the rest')).toMatch(/xthe rest%$/);
-    for (const half of ['[', '[n', '[i', '[id']) expect(cut(`code ${half}`), half).toMatch(/xcode %$/);
-    // One that fits is matched whole.
-    expect(failureReasonPattern('code [')).toBe('code [');
-  });
-});
-
 describe('the counts the Generations page reads', () => {
   it('asks for one person’s models by every id of theirs', async () => {
     const asked: string[] = [];
     const counts = await listAdminModelCounts(
-      client([], asked, [{ model: 'Kling 4.5', total: '40', failed: '26' }]), '2026-12-01T00:00:00.000Z', [OWNER, GUEST],
+      client([], asked, [{ model: 'Kling 4.5', total: '40', failed: '26' }, { model: null, total: '2', failed: '2' }]),
+      '2026-12-01T00:00:00.000Z', [OWNER, GUEST],
     );
 
-    expect(counts).toEqual([{ model: 'Kling 4.5', total: 40, failed: 26 }]);
+    expect(counts).toEqual([{ model: 'Kling 4.5', total: 40, failed: 26 }, { model: null, total: 2, failed: 2 }]);
     expect(asked).toEqual([
       `rpc(admin_generation_model_counts,{"p_since":"2026-12-01T00:00:00.000Z","p_user_ids":["${OWNER}","${GUEST}"]})`,
     ]);

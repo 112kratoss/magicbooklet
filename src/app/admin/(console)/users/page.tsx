@@ -73,8 +73,10 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
   await requireAdminIdentity();
   const params = await searchParams;
   const term = textParam(params.q, 128);
-  // Left out, the service picks: accounts for the bare list, everyone for a search.
-  const requestedKind = pickParam(params.kind, ADMIN_USER_KINDS);
+  // Left out, the service picks: accounts for the bare list, everyone for a
+  // search. So without a search, accounts is no choice, and the bar offers none.
+  const chosenKind = pickParam(params.kind, ADMIN_USER_KINDS);
+  const requestedKind = !term && chosenKind === 'registered' ? undefined : chosenKind;
   const activity = pickParam(params.activity, ADMIN_USER_ACTIVITIES);
   const money = pickParam(params.money, ADMIN_USER_MONEY);
   const state = pickParam(params.state, ADMIN_USER_STATES);

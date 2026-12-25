@@ -2,6 +2,8 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { runPagedQuery } from '@/lib/admin-paged-query';
+
 /**
  * A single "who did what" feed across every operator action.
  *
@@ -15,6 +17,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * in memory and paged from the merged list, the same way the revenue rails are.
  * `PER_SOURCE_LIMIT` bounds each fetch; `truncated` reports when a source hit
  * it, because a quietly capped audit log is worse than none.
+ *
+ * Opening something that is not on show is the exception. Looks are many and
+ * decisions few: mixed in, a day's review would bury the decisions, and the
+ * newest `PER_SOURCE_LIMIT` would be all there was to read. So they are listed
+ * only when asked for, a page at a time from their own table.
  */
 
 const PER_SOURCE_LIMIT = 250;
@@ -81,12 +88,52 @@ function creditSummary(row: Record<string, unknown>): string {
   return parts.join(', ') || 'no balance change';
 }
 
+async function collectMediaViews(
+  client: SupabaseClient,
+  { offset, pageSize, since }: { offset: number; pageSize: number; since?: string },
+): Promise<AdminActivityFeed> {
+  const page = await runPagedQuery<Record<string, unknown>>((from, to) => {
+    let query = client
+      .from('admin_media_views')
+      .select('id, reviewer_id, subject_type, subject_id, owner_user_id, created_at', { count: 'exact' });
+    if (since) query = query.gte('created_at', since);
+    return query
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to);
+  }, { offset, pageSize });
+
+  return {
+    entries: page.rows.map((row) => {
+      const isPost = row.subject_type === 'post';
+      return {
+        id: `media-view-${row.id}`,
+        kind: 'media-view' as const,
+        at: String(row.created_at ?? ''),
+        reviewerId: (row.reviewer_id as string | null) ?? null,
+        action: isPost ? 'opened a private post' : 'opened a private generation',
+        subjectUserId: (row.owner_user_id as string | null) ?? null,
+        summary: `${isPost ? 'Post' : 'Generation'} ${String(row.subject_id ?? '').slice(0, 8)}…`,
+        summaryUntil: null,
+        rationale: null,
+      };
+    }),
+    total: page.total,
+    offset: page.offset,
+    pageSize,
+    truncated: false,
+  };
+}
+
 export async function collectAdminActivity(
   client: SupabaseClient,
   options: { offset?: number; pageSize?: number; kind?: AdminActivityKind; since?: string } = {},
 ): Promise<AdminActivityFeed> {
   const pageSize = Math.min(Math.max(options.pageSize ?? 50, 1), 200);
   const requestedOffset = Math.max(options.offset ?? 0, 0);
+  if (options.kind === 'media-view') {
+    return collectMediaViews(client, { offset: requestedOffset, pageSize, since: options.since });
+  }
 
   const [
     credits,
@@ -98,7 +145,6 @@ export async function collectAdminActivity(
     generations,
     contact,
     referralReviews,
-    mediaViews,
   ] = await Promise.all([
     client
       .from('admin_credit_adjustments')
@@ -154,11 +200,6 @@ export async function collectAdminActivity(
       .eq('source', 'operator')
       .order('created_at', { ascending: false })
       .limit(PER_SOURCE_LIMIT),
-    client
-      .from('admin_media_views')
-      .select('id, reviewer_id, subject_type, subject_id, owner_user_id, created_at')
-      .order('created_at', { ascending: false })
-      .limit(PER_SOURCE_LIMIT),
   ]);
 
   const creditRows = rows(credits);
@@ -170,7 +211,6 @@ export async function collectAdminActivity(
   const generationRows = rows(generations);
   const contactRows = rows(contact);
   const referralReviewRows = rows(referralReviews);
-  const mediaViewRows = rows(mediaViews);
 
   const sources: AdminActivityEntry[][] = [
     creditRows.map((row) => ({
@@ -278,24 +318,11 @@ export async function collectAdminActivity(
       summaryUntil: null,
       rationale: (row.reason as string | null) ?? null,
     })),
-    mediaViewRows.map((row) => ({
-      id: `media-view-${row.id}`,
-      kind: 'media-view' as const,
-      at: String(row.created_at ?? ''),
-      reviewerId: (row.reviewer_id as string | null) ?? null,
-      action: row.subject_type === 'post' ? 'opened a private post' : 'opened a private generation',
-      subjectUserId: (row.owner_user_id as string | null) ?? null,
-      summary: `${row.subject_type === 'post' ? 'Post' : 'Generation'} ${String(row.subject_id ?? '').slice(0, 8)}…`,
-      summaryUntil: null,
-      rationale: null,
-    })),
   ];
 
-  // Looks are many and decisions few, so opening private media is listed only
-  // when it is asked for; mixed in, a day's review would bury the decisions.
   const since = options.since ? Date.parse(options.since) : null;
   const listed = sources.map((source) => source.filter((entry) => (
-    (options.kind ? entry.kind === options.kind : entry.kind !== 'media-view')
+    (!options.kind || entry.kind === options.kind)
     && (since === null || Date.parse(entry.at) >= since)
   )));
   const entries = listed.flat().sort((left, right) => right.at.localeCompare(left.at));

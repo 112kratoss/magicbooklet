@@ -56,6 +56,15 @@ describe('GenerationModerationControls', () => {
     expect(refreshMock).toHaveBeenCalledOnce();
   });
 
+  it('leads to the creation itself when it leaves no hidden post to look at', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(true, { status: 'applied', action: 'remove', hiddenPostIds: [] })));
+
+    render(<GenerationModerationControls generationId={GENERATION_ID} isRemoved={false} />, { wrapper: AdminNoticeHost });
+    confirm('Remove', 'Reason for removing', 'Confirm removal');
+
+    expect(await screen.findByRole('link', { name: 'See the generation' })).toHaveAttribute('href', `/admin/generations?q=${GENERATION_ID}`);
+  });
+
   it('keeps the form and its key when the posts could not all be hidden, so the next press finishes that removal', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ...answer(false, { error: 'The creation is removed, but 1 post that holds it could not be hidden. Press the button again to finish.' }), status: 500 })

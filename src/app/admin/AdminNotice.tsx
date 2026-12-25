@@ -1,49 +1,71 @@
 'use client';
 
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { X } from 'lucide-react';
 import clsx from 'clsx';
 
+/** `link` opens what the action was taken on, or what it leaves to look at. */
 export type AdminNotice = { text: string; link?: { href: string; label: string } };
 
-const SayContext = createContext<(notice: AdminNotice) => void>(() => undefined);
+/** Null when an action begins: the answer to the one before it is not this one's. */
+type Say = (notice: AdminNotice | null) => void;
+
+const SayContext = createContext<Say>(() => undefined);
 
 /** Says what an action did, in the corner of the console. */
 export const useAdminNotice = () => useContext(SayContext);
+
+/** "ACTION STILL REQUIRED" and "STILL ON SHOW": the case is not closed. */
+const isUnfinished = (notice: AdminNotice) => /\bSTILL (REQUIRED|ON SHOW)\b/.test(notice.text);
 
 /**
  * The console's corner notice. An action often takes its own row off the page:
  * a decided report leaves the queue, a restored post leaves the Hidden list.
  * Said in the row, the answer left with it, the line that names what is still
- * to be done included. Here it stays, from page to page, until it is closed or
- * the next action's takes its place.
+ * to be done included. Here it stays, from page to page, until the next action
+ * begins, and one that still asks for something until it is closed or a later
+ * answer about the same thing takes its place.
  */
 export function AdminNoticeHost({ children }: { children: ReactNode }) {
-  const [notice, setNotice] = useState<AdminNotice | null>(null);
-  // "ACTION STILL REQUIRED" and "STILL ON SHOW": the case is not closed.
-  const unfinished = notice ? /\bSTILL (REQUIRED|ON SHOW)\b/.test(notice.text) : false;
+  const [notices, setNotices] = useState<Array<AdminNotice & { id: number }>>([]);
+  const lastId = useRef(0);
+  const say = useCallback<Say>((notice) => {
+    lastId.current += 1;
+    const id = lastId.current;
+    setNotices((current) => [
+      ...current.filter((earlier) => isUnfinished(earlier) && !(notice?.link && earlier.link?.href === notice.link.href)),
+      ...(notice ? [{ ...notice, id }] : []),
+    ]);
+  }, []);
 
   return (
-    <SayContext.Provider value={setNotice}>
+    <SayContext.Provider value={say}>
       {children}
-      {notice ? (
-        <div className="fixed inset-x-4 bottom-4 z-50 ml-auto flex max-w-sm items-start gap-2 rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] py-2 pl-4 pr-2 shadow-[0_18px_60px_rgba(0,0,0,0.55)]">
-          <p
-            role="status"
-            className={clsx('max-h-[40vh] flex-1 overflow-y-auto py-1.5 text-sm font-semibold', unfinished ? 'text-[#ffc46b]' : 'text-[#5ee9a4]')}
-          >
-            {notice.text}
-            {notice.link ? <> <Link href={notice.link.href} className="underline">{notice.link.label}</Link></> : null}
-          </p>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            aria-label="Close this notice"
-            className="ui-focus-ring flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)]"
-          >
-            <X className="h-4 w-4" aria-hidden />
-          </button>
+      {notices.length > 0 ? (
+        <div className="fixed inset-x-4 bottom-4 z-50 ml-auto max-h-[60svh] max-w-sm overflow-y-auto rounded-2xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] shadow-[0_18px_60px_rgba(0,0,0,0.55)]">
+          {notices.map((notice, index) => (
+            <div
+              key={notice.id}
+              className={clsx('flex items-start gap-2 py-2 pl-4 pr-2', index > 0 && 'border-t border-[var(--ui-border-subtle)]')}
+            >
+              <p
+                role="status"
+                className={clsx('min-w-0 flex-1 break-words py-1.5 text-sm font-semibold', isUnfinished(notice) ? 'text-[#ffc46b]' : 'text-[#5ee9a4]')}
+              >
+                {notice.text}
+                {notice.link ? <> <Link href={notice.link.href} className="underline">{notice.link.label}</Link></> : null}
+              </p>
+              <button
+                type="button"
+                onClick={() => setNotices((current) => current.filter((other) => other.id !== notice.id))}
+                aria-label="Close this notice"
+                className="ui-focus-ring flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)]"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+          ))}
         </div>
       ) : null}
     </SayContext.Provider>

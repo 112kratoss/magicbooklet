@@ -9,6 +9,7 @@ import {
   collectAdminModerationHistory,
   type AdminModerationHistory,
 } from '@/lib/admin-moderation-service';
+import { adminPostName, type AdminPostTitle } from '@/lib/admin-posts-service';
 import { createServiceClient } from '@/lib/server-helpers';
 
 import {
@@ -49,6 +50,23 @@ function ReviewerCell({
       {name ? <div className="font-semibold text-[var(--ui-text-secondary)]">{name}</div> : null}
       <span className="font-mono text-[11px] text-[var(--ui-text-faint)]">{shortId(reviewerId)}</span>
     </div>
+  );
+}
+
+/** The post by its title; one that is not on show by what it is, linked to where it can be opened. */
+function DecidedPost({ report, title }: {
+  report: AdminModerationHistory['postReports'][number];
+  title: AdminPostTitle | undefined;
+}) {
+  if (!report.post || !title) return <>Deleted post</>;
+  const name = adminPostName(title);
+  if (title.titleCovered) {
+    return <Link href={`/admin/posts?q=${report.postId}`} className="underline">{name}</Link>;
+  }
+  return adminPublicPostHref(report.post) ? (
+    <Link href={adminPostHref(report.postId)} target="_blank" rel="noreferrer" className="underline">{name}</Link>
+  ) : (
+    <span title={NO_PUBLIC_POST_PAGE}>{name}</span>
   );
 }
 
@@ -127,13 +145,7 @@ export default async function AdminModerationHistoryPage({
                   </Td>
                   <Td className="border-b-0"><StatusBadge status={report.reason} tone="warning" /></Td>
                   <Td className="border-b-0" truncateWidth={220}>
-                    {report.post && adminPublicPostHref(report.post) ? (
-                      <Link href={adminPostHref(report.postId)} target="_blank" rel="noreferrer" className="underline">
-                        {report.post.title || 'Untitled post'}
-                      </Link>
-                    ) : (
-                      <span title={NO_PUBLIC_POST_PAGE}>{report.post?.title || 'Untitled post'}</span>
-                    )}
+                    <DecidedPost report={report} title={history.postTitles.get(report.postId)} />
                   </Td>
                   <Td className="border-b-0">
                     <ReviewerCell reviewerId={report.reviewedBy} reviewers={history.reviewers} />

@@ -201,6 +201,7 @@ function postRow(overrides: Record<string, unknown> = {}) {
     id: '30000000-0000-4000-8000-000000000003',
     userId: CREATOR_ID,
     title: 'Kung fu cats',
+    titleCovered: false,
     visibility: 'public',
     reviewStatus: 'visible',
     archivedAt: null,
@@ -230,14 +231,15 @@ describe('admin posts page', () => {
     expect(html).toContain('21 Mar 2026, 01:30 IST');
   });
 
-  it('does not link a post that has no public page', async () => {
+  it('links only a post everyone can open', async () => {
+    const covered = { title: null, titleCovered: true, thumb: { state: 'covered', kind: 'image', url: null, blur: null } };
     listAdminPostsMock.mockResolvedValue({
       posts: [
-        postRow({ id: '80000000-0000-4000-8000-000000000008', title: 'Private one', visibility: 'private' }),
+        postRow({ id: '80000000-0000-4000-8000-000000000008', visibility: 'private', ...covered }),
         postRow({ id: '90000000-0000-4000-8000-000000000009', title: 'Hidden one', reviewStatus: 'hidden' }),
-        postRow({ id: 'a0000000-0000-4000-8000-00000000000a', title: 'Unlisted one', visibility: 'unlisted' }),
+        postRow({ id: 'a0000000-0000-4000-8000-00000000000a', visibility: 'unlisted', ...covered }),
         postRow({ id: 'b0000000-0000-4000-8000-00000000000b', title: 'Flagged one', reviewStatus: 'flagged' }),
-        postRow({ id: 'c0000000-0000-4000-8000-00000000000c', title: 'Archived one', archivedAt: '2026-04-01T00:00:00.000Z' }),
+        postRow({ id: 'c0000000-0000-4000-8000-00000000000c', archivedAt: '2026-04-01T00:00:00.000Z', ...covered }),
       ],
       total: 5,
       offset: 0,
@@ -245,13 +247,14 @@ describe('admin posts page', () => {
 
     const html = await htmlOf(AdminPostsPage);
 
-    expect(html).not.toContain('href="/showcase/80000000-0000-4000-8000-000000000008"');
-    expect(html).not.toContain('href="/showcase/90000000-0000-4000-8000-000000000009"');
-    expect(html).toContain('href="/showcase/a0000000-0000-4000-8000-00000000000a"');
-    // A flagged post awaits review; the public page reads visible posts only.
-    expect(html).not.toContain('href="/showcase/b0000000-0000-4000-8000-00000000000b"');
-    expect(html).not.toContain('href="/showcase/c0000000-0000-4000-8000-00000000000c"');
-    for (const title of ['Private one', 'Hidden one', 'Archived one']) expect(html).toContain(title);
+    // A flagged post awaits review; the public page reads visible posts only. A link-only page would answer,
+    // and opening it that way would leave no record.
+    expect(html).not.toContain('href="/showcase/');
+    for (const title of ['Hidden one', 'Flagged one']) expect(html).toContain(title);
+    expect(html.match(/>Open it to read the title\.</g)).toHaveLength(3);
+    for (const name of ['Private post', 'Link-only post', 'Archived post']) {
+      expect(html).toContain(`aria-label="Open ${name}. Not on show, so opening it is recorded"`);
+    }
     expect(html).toContain('>needs review<');
     expect(html).toContain('>archived<');
   });
@@ -327,7 +330,7 @@ describe('admin generations page', () => {
 
     const html = await htmlOf(AdminGenerationsPage);
 
-    expect(html).toContain('Private. Open it to read the prompt.');
+    expect(html).toContain('Open it to read the prompt.');
     expect(html).toContain('src="data:image/png;base64,AAAA"');
     expect(html).toContain('Not on show, so opening it is recorded');
     expect(html).not.toContain('https://media.example');
@@ -367,8 +370,8 @@ describe('admin generations page', () => {
     expect(html).toContain('>Task … failed: code …<');
     expect(html).toContain('50% of 40');
     expect(html).toContain('href="/admin/generations?status=failed&amp;model=Kling+4.5&amp;when=24h&amp;reason=Task+%5Bid%5D+failed%3A+code+%5Bn%5D"');
-    // An empty value would be no filter, so "no reason" travels as a word.
-    expect(html).toContain('href="/admin/generations?status=failed&amp;when=24h&amp;reason=none"');
+    // An empty value would be no filter, so what was not recorded travels as a value no reason or model has.
+    expect(html).toContain('href="/admin/generations?status=failed&amp;model=0&amp;when=24h&amp;reason=0"');
     expect(html).toContain('The 2 most common of 9 reasons.');
     expect(html).toContain('Task 12 failed: code 500');
   });
@@ -385,8 +388,35 @@ describe('admin generations page', () => {
     expect(html).toContain('Failed with: <span class="text-[var(--ui-text-primary)]">Task … failed: code …</span>');
     expect(html).toContain('<input type="hidden" name="reason" value="Task [id] failed: code [n]"/>');
 
-    await htmlOf(AdminGenerationsPage, { status: 'failed', reason: 'none' });
+    await htmlOf(AdminGenerationsPage, { status: 'failed', reason: '0' });
     expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ reason: '' }));
+    // "none" is a reason a provider can give.
+    await htmlOf(AdminGenerationsPage, { status: 'failed', reason: 'none' });
+    expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ reason: 'none' }));
+  });
+
+  it('offers the runs that recorded no model as a choice, and reads the choice back', async () => {
+    listAdminModelCountsMock.mockResolvedValue([...models, { model: null, total: 3, failed: 3 }]);
+    listAdminGenerationsMock.mockResolvedValue({ generations: [], total: 0, offset: 0 });
+
+    const html = await htmlOf(AdminGenerationsPage, { model: '0' });
+    expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ model: null }));
+    expect(html).toContain('<option value="0" selected="">Not recorded (3)</option>');
+
+    await htmlOf(AdminGenerationsPage);
+    expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ model: undefined }));
+  });
+
+  // The database cuts a reason by letters. Cut by JavaScript's units, one with an emoji before the
+  // cut lost its last letters here and its link listed nothing.
+  it('reads a long reason back to the letter, as the database cut it', async () => {
+    listAdminModelCountsMock.mockResolvedValue(models);
+    listAdminGenerationsMock.mockResolvedValue({ generations: [], total: 0, offset: 0 });
+    const reason = `🎬🎬 ${'x'.repeat(197)}`;
+    expect([...reason]).toHaveLength(200);
+
+    await htmlOf(AdminGenerationsPage, { status: 'failed', reason });
+    expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ reason }));
   });
 });
 
@@ -431,6 +461,20 @@ describe('admin users page', () => {
     expect(html).toContain('<option value="" selected="">Accounts</option><option value="guests">Guests</option><option value="all">Accounts and guests</option>');
     expect(html).toContain('1 account');
     expect(html).not.toContain('1 accounts');
+  });
+
+  // Without a search the list is accounts already: said again in the address, the choice read as a
+  // filter to clear, and the next pages carried it.
+  it('reads Accounts without a search as no choice, and with one as the choice it is', async () => {
+    searchAdminUsersMock.mockResolvedValue({ users: [], total: 0, offset: 0, kind: 'registered' });
+
+    const plain = await htmlOf(AdminUsersPage, { kind: 'registered' });
+    expect(chosen(plain, 'kind')).toBe('');
+    expect(plain).not.toContain('Clear filters');
+
+    const searched = await htmlOf(AdminUsersPage, { kind: 'registered', q: 'ann' });
+    expect(chosen(searched, 'kind')).toBe('registered');
+    expect(searchAdminUsersMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ kind: 'registered', term: 'ann' }));
   });
 
   it('shows what each person has done, linking to it', async () => {

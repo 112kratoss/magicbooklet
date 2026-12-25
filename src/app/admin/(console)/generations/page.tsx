@@ -16,7 +16,7 @@ import { createServiceClient } from '@/lib/server-helpers';
 import { DataTable, EmptyState, PageHeader, Pagination, Td, formatRelative, parseOffset } from '../AdminUi';
 import { FilterBar } from '../FilterBar';
 import { GenerationsTable } from './GenerationsTable';
-import { NO_REASON, readGenerationFilters, type GenerationFilterParams } from './generation-filters';
+import { NOT_RECORDED, readGenerationFilters, type GenerationFilterParams } from './generation-filters';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,12 +44,12 @@ function FailureGroups({
       <Text as="h2" variant="cardTitle" className="mb-3">Why they failed</Text>
       <DataTable columns={['Reason', 'Model', 'Failed', 'Share of the model’s runs', 'People', 'Latest']}>
         {groups.map((group) => {
-          const run = group.model ? runs.get(group.model) : undefined;
+          const run = runs.get(group.model);
           const query = new URLSearchParams({
             status: 'failed',
-            ...(group.model ? { model: group.model } : {}),
+            model: group.model ?? NOT_RECORDED,
             ...(when ? { when } : {}),
-            reason: group.reason || NO_REASON,
+            reason: group.reason || NOT_RECORDED,
           });
           return (
             <tr key={`${group.model}-${group.reason}`} className="hover:bg-[var(--ui-surface-2)]">
@@ -88,7 +88,7 @@ export default async function AdminGenerationsPage({
   // The reasons open with the failures, and step aside once one is picked or
   // the list is narrowed by something they are not counted by.
   const showsReasons = filters.status === 'failed' && filters.reason === undefined
-    && !search && !filters.medium && !filters.model && !filters.reach;
+    && !search && !filters.medium && filters.model === undefined && !filters.reach;
 
   const [list, models, failures] = await Promise.all([
     listAdminGenerations(client, {

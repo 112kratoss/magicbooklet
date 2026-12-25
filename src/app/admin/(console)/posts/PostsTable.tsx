@@ -2,7 +2,7 @@ import Link from 'next/link';
 
 import { Text } from '@/components/DesignSystem';
 import type { AdminPerson } from '@/lib/admin-people';
-import type { AdminPostRow } from '@/lib/admin-posts-service';
+import { adminPostName, type AdminPostRow } from '@/lib/admin-posts-service';
 
 import {
   DataTable,
@@ -32,19 +32,21 @@ export function PostsTable({
   return (
     <DataTable columns={['', 'Title', 'Posted', 'State', 'Views', 'Reports', ...(people ? ['By'] : []), 'Moderation']}>
       {posts.map((post) => {
-        const href = post.archivedAt ? null : adminPublicPostHref(post);
+        const href = adminPublicPostHref(post);
         return (
           <tr key={post.id} className="hover:bg-[var(--ui-surface-2)]">
             <Td>
-              <MediaThumb subject="post" id={post.id} thumb={post.thumb} label={post.title || 'Untitled post'} />
+              <MediaThumb subject="post" id={post.id} thumb={post.thumb} label={adminPostName(post)} />
             </Td>
             <Td truncateWidth={260}>
-              {href ? (
+              {post.titleCovered ? (
+                <Text as="span" variant="caption">Open it to read the title.</Text>
+              ) : href ? (
                 <Link href={href} target="_blank" rel="noreferrer" className="text-[var(--ui-text-primary)] underline">
-                  {post.title || 'Untitled'}
+                  {post.title ?? 'Untitled'}
                 </Link>
               ) : (
-                <span title={post.archivedAt ? 'Its creator took it down.' : NO_PUBLIC_POST_PAGE}>{post.title || 'Untitled'}</span>
+                <span title={NO_PUBLIC_POST_PAGE}>{post.title ?? 'Untitled'}</span>
               )}
             </Td>
             <Td><DateCell value={post.createdAt} /></Td>

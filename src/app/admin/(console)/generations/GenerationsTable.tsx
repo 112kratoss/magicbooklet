@@ -60,7 +60,7 @@ export function GenerationsTable({
                 ) : generation.prompt ? (
                   <span className="line-clamp-2" title={generation.prompt}>{generation.prompt}</span>
                 ) : (
-                  <Text as="span" variant="caption">{generation.onShow ? 'No prompt' : 'Private. Open it to read the prompt.'}</Text>
+                  <Text as="span" variant="caption">{generation.onShow ? 'No prompt' : 'Open it to read the prompt.'}</Text>
                 )}
               </div>
             </Td>

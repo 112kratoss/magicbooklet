@@ -79,6 +79,7 @@ describe('PostModerationControls', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/STILL ON SHOW: 2 other posts of this creator show the same creation/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See the post' })).toHaveAttribute('href', `/admin/posts?q=${POST_ID}`);
   });
 
   // A creation's own post hidden by hand has to be able to come back before its removed creation

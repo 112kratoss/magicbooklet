@@ -5,13 +5,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { UUID_PATTERN } from '@/lib/admin-filter-params';
 import {
   GENERATION_MEDIA_COLUMNS,
+  ON_SHOW_FILTER,
   UNREAD_THUMB,
   buildGenerationThumbs,
-  isGenerationOnShow,
+  isOnShow,
   type AdminThumb,
 } from '@/lib/admin-media-service';
 import { runPagedQuery } from '@/lib/admin-paged-query';
-import { containsFilterValue, escapeLike } from '@/lib/admin-postgrest-text';
+import { containsFilterValue } from '@/lib/admin-postgrest-text';
 
 /**
  * The console's list of generations: everyone's on /admin/generations, one
@@ -38,7 +39,7 @@ const STATUS_VALUES: Record<AdminGenerationStatus, string[]> = {
 
 const MAX_LIMIT = 100;
 
-/** Where `admin_generation_failure_groups` cuts a reason. */
+/** Where `admin_failure_reason` cuts a reason. */
 export const FAILURE_REASON_LENGTH = 200;
 
 export type AdminGenerationFilters = {
@@ -47,10 +48,11 @@ export type AdminGenerationFilters = {
   status?: AdminGenerationStatus;
   medium?: AdminGenerationMedium;
   reach?: AdminGenerationReach;
-  model?: string;
+  /** Null is the runs that recorded none. */
+  model?: string | null;
   /** An ISO time. */
   since?: string;
-  /** A failure group's reason as `admin_generation_failure_groups` words it; '' is "no reason recorded". */
+  /** A failure group's reason, as `admin_failure_reason` words it; '' is "no reason recorded". */
   reason?: string;
   term?: string;
 };
@@ -82,9 +84,6 @@ export type AdminGenerationList = {
   offset: number;
 };
 
-/** `isGenerationOnShow`, for inside an `or` list. */
-const ON_SHOW = 'is_public.is.true,archived_at.is.null,moderation_removed_at.is.null';
-
 const LIST_COLUMNS =
   `${GENERATION_MEDIA_COLUMNS}, model, creation_mode, cost, refunded, title, prompt, error_message, created_at` as const;
 
@@ -95,7 +94,7 @@ async function toGenerationRows(
   const thumbs = await buildGenerationThumbs(client, rows);
   return rows.map((row) => {
     const id = String(row.id);
-    const onShow = isGenerationOnShow(row);
+    const onShow = isOnShow(row);
     return {
       id,
       userId: (row.user_id as string | null) ?? null,
@@ -114,15 +113,6 @@ async function toGenerationRows(
       thumb: thumbs.get(id) ?? UNREAD_THUMB,
     };
   });
-}
-
-/** What `[n]` and `[id]` stand for in a failure group's reason is anything at all. */
-export function failureReasonPattern(reason: string): string {
-  // The group's reason is cut at 200 characters, so a full one has more to it,
-  // and may end inside one of the two marks.
-  const cut = reason.length >= FAILURE_REASON_LENGTH;
-  const pattern = escapeLike(cut ? reason.replace(/\[(?:n|id?)?$/, '') : reason).replace(/\[(?:n|id)\]/g, '%');
-  return cut ? `${pattern}%` : pattern;
 }
 
 export async function listAdminGenerations(
@@ -145,13 +135,13 @@ export async function listAdminGenerations(
     if (options.medium === 'motion') query = query.eq('creation_mode', 'motion');
     else if (options.medium) query = query.eq('category', options.medium).is('creation_mode', null);
     if (options.reach === 'removed') query = query.not('moderation_removed_at', 'is', null);
-    else if (options.reach === 'public') query = query.is('moderation_removed_at', null).is('archived_at', null).eq('is_public', true);
-    // `is_public` may be null, which is private too and which `eq` would skip.
-    else if (options.reach === 'private') query = query.is('moderation_removed_at', null).or('is_public.not.is.true,archived_at.not.is.null');
-    if (options.model) query = query.eq('model', options.model);
+    else if (options.reach === 'public') query = query.is('admin_on_show', true);
+    else if (options.reach === 'private') query = query.is('moderation_removed_at', null).not('admin_on_show', 'is', true);
+    if (options.model === null) query = query.is('model', null);
+    else if (options.model) query = query.eq('model', options.model);
     if (options.since) query = query.gte('created_at', options.since);
-    if (options.reason === '') query = query.or('error_message.is.null,error_message.eq.""');
-    else if (options.reason) query = query.like('error_message', failureReasonPattern(options.reason));
+    // The very words the group was counted by, so its link lists its own runs and no others.
+    if (options.reason !== undefined) query = query.eq('admin_failure_reason', options.reason);
 
     if (UUID_PATTERN.test(term)) {
       query = query.or(`id.eq.${term},user_id.eq.${term}`);
@@ -162,8 +152,8 @@ export async function listAdminGenerations(
       query = query.or([
         `model.ilike.${value}`,
         `error_message.ilike.${value}`,
-        `and(${ON_SHOW},title.ilike.${value})`,
-        `and(${ON_SHOW},prompt.ilike.${value})`,
+        `and(title.ilike.${value},${ON_SHOW_FILTER})`,
+        `and(prompt.ilike.${value},${ON_SHOW_FILTER})`,
       ].join(','));
     }
 
@@ -196,7 +186,8 @@ export async function loadAdminGenerations(
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-export type AdminModelCount = { model: string; total: number; failed: number };
+/** `model` is null for the runs that recorded none. */
+export type AdminModelCount = { model: string | null; total: number; failed: number };
 
 /** Every model that ran since a moment, for everyone or one person's ids, most used first. */
 export async function listAdminModelCounts(
@@ -210,7 +201,7 @@ export async function listAdminModelCounts(
   });
   if (error) throw error;
   return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
-    model: String(row.model),
+    model: (row.model as string | null) ?? null,
     total: Number(row.total ?? 0),
     failed: Number(row.failed ?? 0),
   }));

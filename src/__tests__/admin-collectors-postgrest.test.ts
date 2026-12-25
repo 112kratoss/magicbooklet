@@ -241,21 +241,23 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     await anon.auth.signOut();
   });
 
-  type PostFixture = { visibility?: string; reviewStatus?: string; title?: string; body?: string; archived?: boolean; format?: 'text' | 'media' };
+  type PostFixture = { visibility?: string; reviewStatus?: string; title?: string; body?: string; archived?: boolean; format?: 'text' | 'media'; creation?: string };
+  /** `creation` makes it that creation's own post, a media one. */
   const insertPost = async (fixture: PostFixture = {}) => {
     const id = randomUUID(); postIds.push(id);
-    await db.query("insert into public.posts(id,user_id,visibility,category,source_kind,post_format,review_status,title,body,archived_at,created_at,showcase_asset_path) values($1,$2,$3,'image','magicbooklet',$9,$4,$5,$6,$7,$8,$10)", [
-      id, owner, fixture.visibility ?? 'public', fixture.reviewStatus ?? 'visible', fixture.title ?? null, fixture.body ?? 'Local collector fixture', fixture.archived ? now : null, now, fixture.format ?? 'text',
-      fixture.format === 'media' ? `showcase/${id}/first.mp4` : null,
+    const format = fixture.format ?? (fixture.creation ? 'media' : 'text');
+    await db.query("insert into public.posts(id,user_id,visibility,category,source_kind,post_format,review_status,title,body,archived_at,created_at,showcase_asset_path,generation_id) values($1,$2,$3,'image','magicbooklet',$9,$4,$5,$6,$7,$8,$10,$11)", [
+      id, owner, fixture.visibility ?? 'public', fixture.reviewStatus ?? 'visible', fixture.title ?? null, fixture.body ?? 'Local collector fixture', fixture.archived ? now : null, now, format,
+      format === 'media' ? `showcase/${id}/first.mp4` : null, fixture.creation ?? null,
     ]);
     return id;
   };
-  type GenerationFixture = { status?: string; isPublic?: boolean | null; archived?: boolean; removed?: boolean; prompt?: string; error?: string; model?: string; daysOld?: number };
+  type GenerationFixture = { status?: string; archived?: boolean; removed?: boolean; prompt?: string; error?: string; model?: string | null; daysOld?: number; file?: string };
   const insertGeneration = async (fixture: GenerationFixture = {}) => {
     const id = randomUUID(); generationIds.push(id);
-    await db.query("insert into public.generations(id,user_id,status,model,category,is_public,archived_at,moderation_removed_at,prompt,error_message,created_at) values($1,$2,$3,$4,'image',$5,$6,$7,$8,$9,$10)", [
-      id, owner, fixture.status ?? 'succeeded', fixture.model ?? 'audit-inert', fixture.isPublic === undefined ? false : fixture.isPublic,
-      fixture.archived ? now : null, fixture.removed ? now : null, fixture.prompt ?? null, fixture.error ?? null, new Date(now.getTime() - (fixture.daysOld ?? 0) * 86400_000),
+    await db.query("insert into public.generations(id,user_id,status,model,category,archived_at,moderation_removed_at,prompt,error_message,created_at,output_url) values($1,$2,$3,$4,'image',$5,$6,$7,$8,$9,$10)", [
+      id, owner, fixture.status ?? 'succeeded', fixture.model === undefined ? 'audit-inert' : fixture.model,
+      fixture.archived ? now : null, fixture.removed ? now : null, fixture.prompt ?? null, fixture.error ?? null, new Date(now.getTime() - (fixture.daysOld ?? 0) * 86400_000), fixture.file ?? null,
     ]);
     return id;
   };
@@ -286,20 +288,26 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     expect(ids((await listAdminPosts(admin, { ...mine, state: 'public' })).posts)).not.toContain(archivedId);
   });
 
-  it('finds a post by the letters typed, and one that is not on show by its title alone', async () => {
+  it('finds a post by the letters typed, and none by words its row keeps back', async () => {
     const mine = { userIds: [owner] };
     const marked = await insertPost({ title: '50% off, "soon" (v2) \\ a_b', body: 'Open words' });
     const plain = await insertPost({ title: '50 off soon v2 axb', body: 'Other words' });
     const kept = await insertPost({ visibility: 'private', title: 'Quiet title', body: 'Kept words' });
-    await insertPost({ archived: true, title: 'Gone title', body: 'Kept words' });
+    await insertPost({ visibility: 'unlisted', title: 'Quiet title', body: 'Kept words' });
+    await insertPost({ archived: true, title: 'Quiet title', body: 'Kept words' });
+    // Its title is how the operator tells it apart; what it says is no longer read by everyone.
+    const held = await insertPost({ reviewStatus: 'flagged', title: 'Held title', body: 'Kept words' });
     const find = async (term: string) => ids((await listAdminPosts(admin, { ...mine, term })).posts);
     expect(await find('50% off, "soon" (v2) \\ a_b')).toEqual([marked]);
     expect(await find('a_b')).toEqual([marked]);
     expect(await find('),visibility.eq.private')).toEqual([]);
     expect((await find('words')).sort()).toEqual([marked, plain].sort());
     expect(await find('Kept words')).toEqual([]);
-    expect(await find('Quiet title')).toEqual([kept]);
+    expect(await find('Quiet title')).toEqual([]);
+    expect(await find('Held title')).toEqual([held]);
     expect(await find(kept)).toEqual([kept]);
+    const covered = (await listAdminPosts(admin, { ...mine, state: 'private' })).posts;
+    expect(covered.map(row => [row.title, row.titleCovered])).toEqual([[null, true]]);
   });
 
   it('draws a post by its first item, and one that is not on show without its picture', async () => {
@@ -310,11 +318,15 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
         postId, `${folder}/${postId}/second.png`, `${folder}/${postId}/second.webp`, `${folder}/${postId}/first.mp4`, `${folder}/${postId}/first.webp`,
       ]);
     }
+    // A creation posted as Private stores no item: it is drawn from the creation.
+    const creation = await insertGeneration({ file: `generated_images/${owner}/full.png` });
+    const own = await insertPost({ creation, visibility: 'private' });
     const posts = (await listAdminPosts(admin, { userIds: [owner] })).posts;
     const thumb = (id: string) => posts.find(row => row.id === id)!.thumb;
     expect(thumb(shown)).toMatchObject({ state: 'shown', kind: 'video' });
     expect(thumb(shown).url).toContain(`/showcase/${shown}/first.webp`);
     expect(thumb(kept)).toEqual({ state: 'covered', kind: 'video', url: null, blur: null });
+    expect(thumb(own)).toEqual({ state: 'covered', kind: 'image', url: null, blur: null });
   });
 
   it('lists every running generation and excludes older failures from daily counters', async () => {
@@ -328,22 +340,34 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     expect(overview.counters.failedGenerations24h).toBe(before.counters.failedGenerations24h + 1);
   });
 
-  it('reads who can see a generation from every flag, and never finds a kept one by its prompt', async () => {
+  it('reads who can see a generation from the posts that hold it, and never finds a kept one by its prompt', async () => {
     const mine = { userIds: [owner] };
-    const shown = await insertGeneration({ isPublic: true, prompt: 'A fox in snow' });
-    const kept = await insertGeneration({ isPublic: false, prompt: 'A fox at night' });
-    // The column may be null, which nobody can see either.
-    const unset = await insertGeneration({ isPublic: null, prompt: 'A fox at noon' });
-    const archived = await insertGeneration({ isPublic: true, archived: true, prompt: 'A fox at dawn' });
-    const removed = await insertGeneration({ removed: true, prompt: 'A fox at dusk' });
+    const make = async (time: string, post: PostFixture | null, fixture: GenerationFixture = {}) => {
+      const creation = await insertGeneration({ prompt: `A fox at ${time}`, ...fixture });
+      if (post) await insertPost({ creation, ...post });
+      return creation;
+    };
+    const shown = await make('noon', {});
+    // One of several in a post: its own is_public never becomes true.
+    const among = await make('dawn', null);
+    const several = await insertPost({ format: 'media' });
+    await db.query("insert into public.post_media(post_id,media_kind,storage_path,sort_order,generation_id,media_key) values($1,'image',$2,0,$3,'item-1')", [several, `showcase/${among}/first.webp`, among]);
+    const kept = [
+      await make('night', null), await make('dusk', { visibility: 'private' }), await make('one', { visibility: 'unlisted' }),
+      // Restored with a report open: nobody can read the post, and the creation still calls itself public.
+      await make('two', { reviewStatus: 'flagged' }), await make('three', { archived: true }), await make('four', null, { archived: true }),
+    ];
+    expect((await db.query('select is_public from public.generations where id=$1', [kept[3]])).rows).toEqual([{ is_public: true }]);
+    const removed = await make('five', null, { removed: true });
+
     const reach = async (value: 'public' | 'private' | 'removed') => ids((await listAdminGenerations(admin, { ...mine, reach: value })).generations).sort();
-    expect(await reach('public')).toEqual([shown]);
-    expect(await reach('private')).toEqual([kept, unset, archived].sort());
+    expect(await reach('public')).toEqual([shown, among].sort());
+    expect(await reach('private')).toEqual([...kept].sort());
     expect(await reach('removed')).toEqual([removed]);
     const found = await listAdminGenerations(admin, { ...mine, term: 'fox' });
-    expect(found.generations.map(row => [row.id, row.prompt])).toEqual([[shown, 'A fox in snow']]);
+    expect(found.generations.map(row => row.prompt).sort()).toEqual(['A fox at dawn', 'A fox at noon']);
     const all = await listAdminGenerations(admin, mine);
-    expect(all.generations.filter(row => row.id !== shown).map(row => [row.prompt, row.thumb.state])).toEqual(Array(4).fill([null, 'covered']));
+    expect(all.generations.filter(row => !row.onShow).map(row => [row.prompt, row.thumb.state])).toEqual(Array(7).fill([null, 'covered']));
   });
 
   it('counts a failure reason and lists exactly the runs it counted', async () => {
@@ -352,22 +376,30 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     const errors = [
       `Task ${randomUUID()} took 31 seconds: 100% of a_b`, `Task ${randomUUID()} took 7 seconds: 100% of a_b`,
       'Task done: 100% of a_b', long, long + 'And more.', null, '',
+      // One reason inside another, and marks the address or a pattern could read as its own.
+      'Request failed with status 502', 'Request failed with status 502: Bad Gateway', 'none', '0', ' * "is", (required) ',
     ];
     for (const error of errors) await insertGeneration({ status: 'failed', model, error: error ?? undefined });
     await insertGeneration({ model });
-    const { groups } = await listAdminFailureGroups(admin, { since: new Date(now.getTime() - 60_000).toISOString(), limit: 25 });
+    await insertGeneration({ status: 'failed', model: null, error: 'none' });
+    const since = new Date(now.getTime() - 60_000).toISOString();
+    const { groups } = await listAdminFailureGroups(admin, { since, limit: 50 });
     const mine = groups.filter(group => group.model === model);
-    expect(mine.map(group => group.failed).sort()).toEqual([1, 2, 2, 2]);
-    for (const group of mine) {
-      const listed = await listAdminGenerations(admin, { status: 'failed', model, reason: group.reason });
+    expect(mine.map(group => group.failed).sort()).toEqual([1, 1, 1, 1, 1, 1, 2, 2, 2]);
+    const unnamed = groups.filter(group => group.model === null);
+    expect(unnamed.map(group => group.reason)).toContain('none');
+    for (const group of [...mine, ...unnamed]) {
+      const listed = await listAdminGenerations(admin, { status: 'failed', since, model: group.model, reason: group.reason });
       expect([group.reason, listed.total]).toEqual([group.reason, group.failed]);
     }
-    expect((await listAdminModelCounts(admin, undefined, [owner])).find(row => row.model === model)).toEqual({ model, total: 8, failed: 7 });
+    const counts = await listAdminModelCounts(admin, undefined, [owner]);
+    expect(counts).toEqual([{ model, total: 13, failed: 12 }, { model: null, total: 1, failed: 1 }]);
   });
 
   it('writes the look at something kept from others before answering with it, and at nothing else', async () => {
     const kept = await insertGeneration({ prompt: 'A fox at night' });
-    const shown = await insertGeneration({ isPublic: true, prompt: 'A fox in snow' });
+    const shown = await insertGeneration({ prompt: 'A fox in snow' });
+    await insertPost({ creation: shown });
     const post = await insertPost({ visibility: 'private', body: 'Kept words' });
     const views = async () => (await db.query('select subject_type,subject_id,owner_user_id from public.admin_media_views where reviewer_id=$1 order by created_at', [owner])).rows;
     expect(await openAdminMedia(admin, { subject: 'generation', id: shown, reviewerId: owner })).toMatchObject({ recorded: false, text: 'A fox in snow', media: [] });
@@ -383,6 +415,10 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     await expect(openAdminMedia(admin, { subject: 'generation', id: kept, reviewerId: randomUUID() })).rejects.toMatchObject({ code: '23503' });
     const listed = (await collectAdminActivity(admin, { kind: 'media-view' })).entries.filter(row => row.reviewerId === owner);
     expect(listed).toHaveLength(2);
+    // A page at a time, with the true total behind it.
+    const pages = await Promise.all([0, 1].map(offset => collectAdminActivity(admin, { kind: 'media-view', pageSize: 1, offset })));
+    expect(pages.flatMap(page => page.entries.map(row => row.id))).toEqual(listed.map(row => row.id));
+    expect(pages[1].total).toBeGreaterThanOrEqual(2);
     expect((await collectAdminActivity(admin)).entries.filter(row => row.reviewerId === owner)).toEqual([]);
   });
 

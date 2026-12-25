@@ -12,15 +12,16 @@ import { readJsonResponse } from '@/lib/read-json-response';
 
 type Opened = AdminOpenedMedia & { owner: AdminPerson | null };
 
-const KIND_ICONS = { image: ImageIcon, video: Play, audio: AudioLines } as const;
+const KIND_ICONS = { image: ImageIcon, video: Play, audio: AudioLines, text: FileText } as const;
+
+const UNFINISHED_RUN = new Set(['pending', 'waiting', 'processing']);
 
 /** Why there is nothing to look at, when there is nothing. A post of text alone needs no reason. */
 function missingFileNote(opened: Opened): string | null {
-  if (opened.media.length > 0) return null;
-  if (opened.subject === 'post') return opened.text ? null : 'This post has no file and no text.';
+  if (opened.media.length > 0 || !opened.hasFile) return null;
   if (opened.status === 'failed') return 'This run failed, so it made no file.';
-  if (opened.status === 'succeeded' || opened.status === 'completed') return 'Its file was deleted or taken down.';
-  return 'It is still being made.';
+  if (opened.status && UNFINISHED_RUN.has(opened.status)) return 'It is still being made.';
+  return 'Its file was deleted or taken down.';
 }
 
 function OpenedMedia({ opened, label }: { opened: Opened; label: string }) {
@@ -161,7 +162,8 @@ export function MediaThumb({
   const iconSize = size === 'lg' ? 'h-6 w-6' : 'h-4 w-4';
   const covered = thumb.state === 'covered';
   const picture = thumb.url ?? thumb.blur;
-  const Icon = thumb.kind ? KIND_ICONS[thumb.kind] : subject === 'post' ? FileText : ImageOff;
+  const hasFile = thumb.kind !== null && thumb.kind !== 'text';
+  const Icon = thumb.kind ? KIND_ICONS[thumb.kind] : ImageOff;
 
   return (
     <>
@@ -173,7 +175,7 @@ export function MediaThumb({
         title={covered ? 'Not on show. Opening it is recorded.' : 'Open'}
         className={clsx(
           'ui-focus-ring relative block shrink-0 overflow-hidden border bg-[var(--ui-surface-2)] text-[var(--ui-text-faint)]',
-          thumb.kind ? 'border-[var(--ui-border-subtle)]' : 'border-dashed border-[var(--ui-border-default)]',
+          hasFile ? 'border-[var(--ui-border-subtle)]' : 'border-dashed border-[var(--ui-border-default)]',
           box,
         )}
       >
@@ -181,7 +183,7 @@ export function MediaThumb({
           // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed address, or a data URL
           <img src={picture} alt="" loading="lazy" className="h-full w-full object-cover" />
         ) : null}
-        {thumb.kind && covered ? (
+        {hasFile && covered ? (
           <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
             <EyeOff className={iconSize} aria-hidden />
           </span>

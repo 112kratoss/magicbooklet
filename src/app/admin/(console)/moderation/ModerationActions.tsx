@@ -8,7 +8,7 @@ import { Text } from '@/components/DesignSystem';
 import type { SubjectReportTargetType } from '@/lib/moderation-ops';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 
-import { useAdminNotice } from '../../AdminNotice';
+import { useAdminNotice, type AdminNotice } from '../../AdminNotice';
 
 type PostAction = 'take_down' | 'dismiss';
 type SubjectAction = 'resolve' | 'dismiss';
@@ -78,7 +78,7 @@ function describeOutcome(payload: Outcome): string {
   return parts.join(' ');
 }
 
-function useDecision(endpoint: string) {
+function useDecision(endpoint: string, link?: AdminNotice['link']) {
   const router = useRouter();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +87,7 @@ function useDecision(endpoint: string) {
   async function submit(body: Record<string, unknown>, label: string) {
     setPending(label);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch(endpoint, {
@@ -101,7 +102,7 @@ function useDecision(endpoint: string) {
         return;
       }
 
-      say({ text: describeOutcome(payload) });
+      say({ text: describeOutcome(payload), link });
       router.refresh();
     } catch {
       setError('Action failed. Check your connection and try again.');
@@ -113,8 +114,11 @@ function useDecision(endpoint: string) {
   return { pending, error, submit };
 }
 
-export function PostReportActions({ reportId }: { reportId: string }) {
-  const { pending, error, submit } = useDecision('/api/admin/moderation/post-reports');
+export function PostReportActions({ reportId, postId }: { reportId: string; postId: string }) {
+  const { pending, error, submit } = useDecision(
+    '/api/admin/moderation/post-reports',
+    { href: `/admin/posts?q=${postId}`, label: 'See the post' },
+  );
   const [note, setNote] = useState('');
   // The queue is drawn on the server, and a note typed before the page's script ran never reached
   // this state: the box showed it while the actions stayed disabled (2026-11-06).

@@ -4,10 +4,16 @@
 -- 1. admin_list_users: the Users list with what each person has done, so it can
 --    be narrowed and sorted by it. admin_search_users (20261114050722) stays for
 --    the build that is live while this one deploys.
--- 2. admin_generation_model_counts and admin_generation_failure_groups: which
---    models ran, and why runs failed, for the Generations page.
--- 3. admin_media_views: one row each time an operator opens a private creation
---    or post, which the console keeps covered until it is asked for.
+-- 2. admin_on_show: whether everyone can see a post or a creation now. Anything
+--    else the console keeps covered until it is asked for.
+-- 3. admin_failure_reason, admin_generation_model_counts and
+--    admin_generation_failure_groups: which models ran, and why runs failed,
+--    for the Generations page.
+-- 4. admin_media_views: one row each time an operator opens something that is
+--    not on show.
+--
+-- admin_on_show and admin_failure_reason take a row of their table, so the Data
+-- API reads each as a column of it, in a select and in a filter alike.
 --
 -- A guest who signs up is linked to the account (profiles.merged_into_user_id)
 -- and the work done as a guest keeps the guest's user_id for good, so everything
@@ -159,7 +165,11 @@ BEGIN
   posted AS (
     SELECT
       members.person_id,
-      count(*) FILTER (WHERE post.visibility = 'public' AND post.archived_at IS NULL) AS public_total,
+      -- A mature one counts: it is public, behind its cover.
+      count(*) FILTER (
+        WHERE post.visibility = 'public' AND post.review_status = 'visible'
+          AND post.archived_at IS NULL AND post.tombstoned_at IS NULL
+      ) AS public_total,
       max(post.created_at) AS last_at
     FROM members
     JOIN public.posts AS post ON post.user_id = members.user_id
@@ -335,9 +345,58 @@ REVOKE ALL ON FUNCTION public.admin_list_users(text, text, text, text, text, tex
 GRANT EXECUTE ON FUNCTION public.admin_list_users(text, text, text, text, text, text, timestamp with time zone, text, integer, integer)
   TO service_role;
 
+-- Whether everyone can see this post now, uncovered.
+CREATE FUNCTION public.admin_on_show(post public.posts)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = pg_catalog, public
+AS $function$
+  SELECT post.visibility = 'public'
+    AND post.review_status = 'visible'
+    AND post.archived_at IS NULL
+    AND post.tombstoned_at IS NULL
+    AND post.is_nsfw IS NOT TRUE;
+$function$;
+
+REVOKE ALL ON FUNCTION public.admin_on_show(public.posts) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_on_show(public.posts) TO service_role;
+
+-- Whether everyone can see this creation now: a post on show holds it, as its
+-- own or as one of several. Read from the posts rather than from
+-- generations.is_public, which stays true while a post is held for review and is
+-- never true for a creation that only a post of several shows.
+CREATE FUNCTION public.admin_on_show(generation public.generations)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = pg_catalog, public
+AS $function$
+  SELECT generation.archived_at IS NULL
+    AND generation.moderation_removed_at IS NULL
+    AND (
+      EXISTS (
+        SELECT 1
+        FROM public.posts AS post
+        WHERE post.generation_id = generation.id
+          AND public.admin_on_show(post)
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM public.post_media AS item
+        JOIN public.posts AS post ON post.id = item.post_id
+        WHERE item.generation_id = generation.id
+          AND public.admin_on_show(post)
+      )
+    );
+$function$;
+
+REVOKE ALL ON FUNCTION public.admin_on_show(public.generations) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_on_show(public.generations) TO service_role;
+
 -- Every model that has run since a moment, for everyone or for one person's
 -- identities, with how its runs ended: the model filter's choices, and what a
--- failure count is out of.
+-- failure count is out of. Runs that recorded no model are the null one.
 CREATE FUNCTION public.admin_generation_model_counts(
   p_since timestamp with time zone DEFAULT NULL,
   p_user_ids uuid[] DEFAULT NULL
@@ -353,8 +412,7 @@ AS $function$
     count(*) AS total,
     count(*) FILTER (WHERE generation.status = 'failed') AS failed
   FROM public.generations AS generation
-  WHERE generation.model IS NOT NULL
-    AND (p_since IS NULL OR generation.created_at >= p_since)
+  WHERE (p_since IS NULL OR generation.created_at >= p_since)
     AND (p_user_ids IS NULL OR generation.user_id = ANY (p_user_ids))
   GROUP BY generation.model
   ORDER BY count(*) DESC, generation.model;
@@ -363,10 +421,32 @@ $function$;
 REVOKE ALL ON FUNCTION public.admin_generation_model_counts(timestamp with time zone, uuid[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_generation_model_counts(timestamp with time zone, uuid[]) TO service_role;
 
--- Failed runs since a moment, by model and reason. A provider writes a request
+-- Why a run failed, in the words its group goes by. A provider writes a request
 -- id or a size into the same sentence each time, so ids and numbers are replaced
--- by [id] and [n]; the console reads those two back as "anything" when it lists
--- one group's runs.
+-- by [id] and [n]. Empty when no reason was recorded. The groups are counted by
+-- this and the console lists one group's runs by it, so the two always agree.
+CREATE FUNCTION public.admin_failure_reason(generation public.generations)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog, public
+AS $function$
+  SELECT left(
+    regexp_replace(
+      regexp_replace(
+        coalesce(generation.error_message, ''),
+        '[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}', '[id]', 'g'
+      ),
+      '[0-9]+', '[n]', 'g'
+    ),
+    200
+  );
+$function$;
+
+REVOKE ALL ON FUNCTION public.admin_failure_reason(public.generations) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_failure_reason(public.generations) TO service_role;
+
+-- Failed runs since a moment, by model and reason.
 CREATE FUNCTION public.admin_generation_failure_groups(
   p_since timestamp with time zone DEFAULT NULL,
   p_limit integer DEFAULT 12
@@ -394,16 +474,7 @@ AS $function$
   FROM (
     SELECT
       generation.model,
-      left(
-        regexp_replace(
-          regexp_replace(
-            coalesce(generation.error_message, ''),
-            '[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}', '[id]', 'g'
-          ),
-          '[0-9]+', '[n]', 'g'
-        ),
-        200
-      ) AS reason,
+      public.admin_failure_reason(generation) AS reason,
       coalesce(profile.merged_into_user_id, generation.user_id) AS person_id,
       generation.created_at
     FROM public.generations AS generation
@@ -419,7 +490,7 @@ $function$;
 REVOKE ALL ON FUNCTION public.admin_generation_failure_groups(timestamp with time zone, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_generation_failure_groups(timestamp with time zone, integer) TO service_role;
 
--- One row each time an operator opens something its creator keeps private. The
+-- One row each time an operator opens something that is not on show. The
 -- thing itself is named without a foreign key, so deleting it leaves the record
 -- that it was opened.
 CREATE TABLE public.admin_media_views (
@@ -442,4 +513,4 @@ REVOKE ALL ON TABLE public.admin_media_views FROM PUBLIC, anon, authenticated, s
 GRANT SELECT, INSERT ON TABLE public.admin_media_views TO service_role;
 
 COMMENT ON TABLE public.admin_media_views IS
-  'Each time an operator opened a private creation or post from /admin. Append-only.';
+  'Each time an operator opened a creation or post that is not on show from /admin. Append-only.';

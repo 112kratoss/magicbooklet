@@ -5,7 +5,7 @@
  * both, so a term can never widen a search or add a condition to it.
  */
 
-export function escapeLike(term: string): string {
+function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, (character) => `\\${character}`);
 }
 

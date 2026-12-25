@@ -21,7 +21,7 @@ function opened(overrides: Record<string, unknown> = {}) {
   return {
     subject: 'generation', id: ID, ownerUserId: 'u1', owner: { id: 'u1', displayName: 'Mira', username: 'mira' },
     title: null, text: 'A cat learning kung fu', model: 'Nano Banana', status: 'succeeded', errorMessage: null,
-    createdAt: '2026-12-20T10:00:00.000Z', recorded: true,
+    createdAt: '2026-12-20T10:00:00.000Z', recorded: true, hasFile: true,
     media: [{ kind: 'image', url: 'https://signed.example/full.png', poster: null }],
     ...overrides,
   };
@@ -94,13 +94,29 @@ describe('a picture in a console list', () => {
   });
 
   it('opens a post of text on its words, with no word of a missing file', async () => {
-    fetchMock.mockResolvedValue(answer(opened({ subject: 'post', title: 'My guide', text: 'Step one', media: [], recorded: false })));
-    render(<MediaThumb subject="post" id={ID} thumb={{ ...SHOWN, kind: null, url: null }} label="My guide" />);
+    fetchMock.mockResolvedValue(answer(opened({ subject: 'post', title: 'My guide', text: 'Step one', media: [], hasFile: false, recorded: false })));
+    render(<MediaThumb subject="post" id={ID} thumb={{ ...SHOWN, kind: 'text', url: null }} label="My guide" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open My guide' }));
 
     expect(await screen.findByText('Step one')).toBeInTheDocument();
     expect(screen.queryByText(/no file|deleted/)).toBeNull();
+  });
+
+  // A private post without items opened on words alone, as if it had never held a picture.
+  it('says why a post or a run that should have a file has none', async () => {
+    const note = async (answered: Record<string, unknown>) => {
+      fetchMock.mockResolvedValue(answer(opened({ media: [], ...answered })));
+      render(<MediaThumb subject="post" id={ID} thumb={{ ...COVERED, kind: null, blur: null }} label="Private post" />);
+      fireEvent.click(screen.getByRole('button', { name: /^Open Private post/ }));
+      await screen.findByText('A cat learning kung fu');
+      const said = screen.queryByText(/deleted or taken down|still being made/)?.textContent;
+      cleanup();
+      return said;
+    };
+
+    expect(await note({ subject: 'post', status: 'private' })).toBe('Its file was deleted or taken down.');
+    expect(await note({ subject: 'generation', status: 'processing' })).toBe('It is still being made.');
   });
 
   it('says what went wrong and tries again', async () => {

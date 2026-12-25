@@ -121,6 +121,7 @@ export function GenerationModerationControls({
     if (!step || reason.trim().length < 3 || pending) return;
     setPending(true);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch('/api/admin/moderation/generations', {
@@ -138,7 +139,12 @@ export function GenerationModerationControls({
       }
 
       const { text, pointsToHiddenPosts } = describeCreationOutcome(step, payload as Outcome);
-      say({ text, ...(pointsToHiddenPosts ? { link: { href: '/admin/posts?state=hidden', label: 'Hidden posts' } } : {}) });
+      say({
+        text,
+        link: pointsToHiddenPosts
+          ? { href: '/admin/posts?state=hidden', label: 'Hidden posts' }
+          : { href: `/admin/generations?q=${generationId}`, label: 'See the generation' },
+      });
       setReason('');
       setStep(null);
       setSubmission({ key: crypto.randomUUID(), step: null });

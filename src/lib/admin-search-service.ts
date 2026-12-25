@@ -5,7 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { UUID_PATTERN } from '@/lib/admin-filter-params';
 import { listAdminGenerations } from '@/lib/admin-generations-service';
 import { loadAdminPeople, type AdminPerson } from '@/lib/admin-people';
-import { listAdminPosts } from '@/lib/admin-posts-service';
+import { adminPostName, listAdminPosts } from '@/lib/admin-posts-service';
 import { searchAdminUsers } from '@/lib/admin-users-service';
 
 /**
@@ -52,7 +52,7 @@ export async function searchAdminConsole(client: SupabaseClient, rawTerm: string
     })),
     posts: posts.posts.map((post) => ({
       id: post.id,
-      title: post.title || 'Untitled',
+      title: adminPostName(post),
       detail: `By ${personName(people.get(post.userId))}`,
       href: `/admin/posts?q=${post.id}`,
     })),

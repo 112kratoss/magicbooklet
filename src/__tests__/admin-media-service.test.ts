@@ -5,8 +5,6 @@ import { setBackendLogSink } from '@/lib/backend-logger';
 import {
   buildGenerationThumbs,
   buildPostThumbs,
-  isGenerationOnShow,
-  isPostOnShow,
   openAdminMedia,
 } from '@/lib/admin-media-service';
 
@@ -23,7 +21,7 @@ const GENERATION: Row = {
   user_id: OWNER,
   status: 'succeeded',
   category: 'image',
-  is_public: false,
+  on_show: false,
   archived_at: null,
   moderation_removed_at: null,
   preview_url: `generated_images/${OWNER}/preview.webp`,
@@ -45,8 +43,10 @@ const POST: Row = {
   visibility: 'private',
   review_status: 'visible',
   archived_at: null,
-  tombstoned_at: null,
   is_nsfw: false,
+  on_show: false,
+  generation_id: null,
+  output_url: null,
   title: 'Kung fu cats',
   description: 'Two cats',
   body: null,
@@ -56,6 +56,7 @@ const POST: Row = {
 
 const PRIVATE_ITEM: Row = {
   media_kind: 'image',
+  external_url: null,
   storage_path: `private-posts/${OWNER}/full.png`,
   preview_storage_path: `private-posts/${OWNER}/preview.webp`,
   thumb_storage_path: `private-posts/${OWNER}/thumb.webp`,
@@ -84,6 +85,7 @@ function client(tables: Record<string, Row[]>, options: { insertError?: string; 
         in: () => builder,
         order: () => builder,
         limit: () => Promise.resolve(answer()),
+        then: (resolve: (value: unknown) => unknown) => Promise.resolve(answer()).then(resolve),
         maybeSingle: () => {
           log.push(`read ${table}`);
           return Promise.resolve({ data: rows[0] ?? null, error: null });
@@ -114,25 +116,6 @@ let restoreLog: () => void;
 beforeEach(() => { restoreLog = setBackendLogSink(() => undefined); });
 afterEach(() => restoreLog());
 
-describe('what is on show to everyone', () => {
-  it('a creation is while a public post holds it, and it was neither put away nor removed', () => {
-    expect(isGenerationOnShow({ ...GENERATION, is_public: true })).toBe(true);
-    expect(isGenerationOnShow({ ...GENERATION, is_public: null })).toBe(false);
-    expect(isGenerationOnShow({ ...GENERATION, is_public: true, archived_at: '2026-12-21T00:00:00.000Z' })).toBe(false);
-    expect(isGenerationOnShow({ ...GENERATION, is_public: true, moderation_removed_at: '2026-12-21T00:00:00.000Z' })).toBe(false);
-  });
-
-  it('a post is while its page answers and draws it uncovered', () => {
-    const shown = { ...POST, visibility: 'public' };
-    expect(isPostOnShow(shown)).toBe(true);
-    expect(isPostOnShow({ ...shown, visibility: 'unlisted' })).toBe(true);
-    for (const change of [
-      { visibility: 'private' }, { review_status: 'hidden' }, { review_status: 'flagged' },
-      { archived_at: '2026-12-21T00:00:00.000Z' }, { tombstoned_at: '2026-12-21T00:00:00.000Z' }, { is_nsfw: true },
-    ]) expect(isPostOnShow({ ...shown, ...change }), JSON.stringify(change)).toBe(false);
-  });
-});
-
 describe('the pictures of a list', () => {
   it('gives a private creation its blur and signs nothing for it', async () => {
     const { supabase, log } = client({});
@@ -142,13 +125,26 @@ describe('the pictures of a list', () => {
     expect(log).toEqual([]);
   });
 
+  // Which ones those are is the database's answer (`admin_on_show`), held by its pgTAP file.
+  it('draws what the database says is on show, and covers a row it gave no answer for', async () => {
+    const { supabase, log } = client({});
+    const thumbs = await buildGenerationThumbs(supabase, [
+      // What the creation says of itself is not enough: its post may be held for review.
+      { ...GENERATION, id: 'a', is_public: true, on_show: undefined },
+      { ...GENERATION, id: 'b', is_public: true, on_show: null },
+    ]);
+
+    expect([...thumbs.values()].map((thumb) => [thumb.state, thumb.url])).toEqual([['covered', null], ['covered', null]]);
+    expect(log).toEqual([]);
+  });
+
   it('signs a public creation’s preview, and a picture’s own file when it has no preview', async () => {
     const { supabase } = client({});
     const thumbs = await buildGenerationThumbs(supabase, [
-      { ...GENERATION, is_public: true },
-      { ...GENERATION, id: 'b', is_public: true, preview_url: null },
+      { ...GENERATION, on_show: true },
+      { ...GENERATION, id: 'b', on_show: true, preview_url: null },
       // A clip without a poster has no picture to draw; its file is no picture.
-      { ...GENERATION, id: 'c', is_public: true, preview_url: null, category: 'video', output_url: `generated_videos/${OWNER}/clip.mp4` },
+      { ...GENERATION, id: 'c', on_show: true, preview_url: null, category: 'video', output_url: `generated_videos/${OWNER}/clip.mp4` },
     ]);
 
     expect(thumbs.get(ID)?.url).toBe(`https://signed.example/${OWNER}/preview.webp`);
@@ -160,7 +156,7 @@ describe('the pictures of a list', () => {
     const { supabase } = client({});
     const other = '90000000-0000-4000-8000-000000000009';
     const thumbs = await buildGenerationThumbs(supabase, [
-      { ...GENERATION, is_public: true, preview_url: `generated_images/${other}/preview.webp` },
+      { ...GENERATION, on_show: true, preview_url: `generated_images/${other}/preview.webp` },
     ]);
 
     expect(thumbs.get(ID)?.url).toBeNull();
@@ -168,11 +164,11 @@ describe('the pictures of a list', () => {
 
   it('draws the blur when a file could not be signed, rather than fail the list', async () => {
     const creation = client({}, { signError: 'storage is down' });
-    expect((await buildGenerationThumbs(creation.supabase, [{ ...GENERATION, is_public: true }])).get(ID))
+    expect((await buildGenerationThumbs(creation.supabase, [{ ...GENERATION, on_show: true }])).get(ID))
       .toMatchObject({ state: 'shown', url: null, blur: expect.stringMatching(/^data:/) });
 
     const post = client({ posts: [POST], post_media: [PRIVATE_ITEM] }, { signError: 'storage is down' });
-    expect((await buildPostThumbs(post.supabase, [{ ...POST, visibility: 'public' }])).get(ID))
+    expect((await buildPostThumbs(post.supabase, [{ ...POST, on_show: true }])).get(ID))
       .toMatchObject({ state: 'shown', url: null, blur: expect.stringMatching(/^data:/) });
   });
 
@@ -183,9 +179,36 @@ describe('the pictures of a list', () => {
     expect(covered.log).toEqual(['read posts']);
 
     const words = client({});
-    expect((await buildPostThumbs(words.supabase, [{ ...POST, post_format: 'text', visibility: 'public' }])).get(ID))
-      .toEqual({ state: 'shown', kind: null, url: null, blur: null });
+    expect((await buildPostThumbs(words.supabase, [{ ...POST, post_format: 'text', on_show: true }])).get(ID))
+      .toEqual({ state: 'shown', kind: 'text', url: null, blur: null });
     expect(words.log).toEqual([]);
+  });
+
+  // A creation posted as Private stores no item of its own: every one of them drew an empty square.
+  it('draws a post that stores no item from its creation, covered by its own state and not the creation’s', async () => {
+    const post = { ...POST, generation_id: 'g1' };
+    const tables = { posts: [post], post_media: [], generations: [{ ...GENERATION, id: 'g1', on_show: true }] };
+
+    const covered = client(tables);
+    expect((await buildPostThumbs(covered.supabase, [post])).get(ID))
+      .toEqual({ state: 'covered', kind: 'image', url: null, blur: expect.stringMatching(/^data:/) });
+    expect(covered.log).toEqual(['read posts', 'read generations']);
+
+    const shown = client(tables);
+    expect((await buildPostThumbs(shown.supabase, [{ ...post, on_show: true }])).get(ID))
+      .toMatchObject({ state: 'shown', kind: 'image', url: `https://signed.example/${OWNER}/preview.webp` });
+  });
+
+  it('draws one whose creation is gone from the file it names, and one that names none as missing', async () => {
+    const gone = { ...POST, on_show: true, generation_id: 'g1' };
+    const { supabase } = client({ posts: [gone], post_media: [], generations: [] });
+    const thumbs = await buildPostThumbs(supabase, [
+      { ...gone, output_url: `generated_images/${OWNER}/kept.png` },
+      { ...gone, id: 'b' },
+    ]);
+
+    expect(thumbs.get(ID)).toMatchObject({ kind: 'image', url: `https://signed.example/${OWNER}/kept.png` });
+    expect(thumbs.get('b')).toEqual({ state: 'shown', kind: null, url: null, blur: null });
   });
 });
 
@@ -220,7 +243,7 @@ describe('opening one', () => {
   });
 
   it('records nothing for what everyone can see', async () => {
-    const { supabase, log } = client({ generations: [{ ...GENERATION, is_public: true }] });
+    const { supabase, log } = client({ generations: [{ ...GENERATION, on_show: true }] });
     const opened = await openAdminMedia(supabase, { subject: 'generation', id: ID, reviewerId: REVIEWER });
 
     expect(opened?.recorded).toBe(false);
@@ -251,6 +274,43 @@ describe('opening one', () => {
       ['video', `https://signed.example/private-posts/${OWNER}/small.mp4`],
     ]);
     expect(log[1]).toBe(`record ${JSON.stringify({ reviewer_id: REVIEWER, subject_type: 'post', subject_id: ID, owner_user_id: OWNER })}`);
+  });
+
+  it('opens a post that stores no item on its creation’s file, once the look is recorded', async () => {
+    const { supabase, log } = client({
+      posts: [{ ...POST, generation_id: 'g1' }],
+      post_media: [],
+      generations: [{ ...GENERATION, id: 'g1' }],
+    });
+    const opened = await openAdminMedia(supabase, { subject: 'post', id: ID, reviewerId: REVIEWER });
+
+    expect(opened).toMatchObject({
+      recorded: true, hasFile: true, media: [{ kind: 'image', url: `https://signed.example/${OWNER}/full.png` }],
+    });
+    expect(log.map((entry) => entry.split(' ').slice(0, 2).join(' ')).slice(0, 4))
+      .toEqual(['read posts', expect.stringMatching(/^record /), 'read post_media', 'read generations']);
+  });
+
+  it('opens an item kept as an address, only from its creator’s own folder', async () => {
+    const item = { ...PRIVATE_ITEM, storage_path: null, preview_storage_path: null };
+    const { supabase } = client({
+      posts: [{ ...POST, on_show: true }],
+      post_media: [
+        { ...item, external_url: `generated_images/${OWNER}/older.png` },
+        { ...item, external_url: 'generated_images/90000000-0000-4000-8000-000000000009/other.png' },
+      ],
+    });
+    const opened = await openAdminMedia(supabase, { subject: 'post', id: ID, reviewerId: REVIEWER });
+
+    expect(opened?.media).toEqual([{ kind: 'image', url: `https://signed.example/${OWNER}/older.png`, poster: null }]);
+  });
+
+  it('opens a post of text on its words, and looks for no file', async () => {
+    const { supabase, log } = client({ posts: [{ ...POST, post_format: 'text', on_show: true, body: 'Step one' }] });
+    const opened = await openAdminMedia(supabase, { subject: 'post', id: ID, reviewerId: REVIEWER });
+
+    expect(opened).toMatchObject({ hasFile: false, text: 'Step one', media: [], recorded: false });
+    expect(log).toEqual(['read posts']);
   });
 
   it('answers null for one that no longer exists, and records nothing', async () => {

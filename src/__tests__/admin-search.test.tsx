@@ -87,7 +87,10 @@ describe('the console’s search from any page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('waits on Enter for the answer to the words on screen', async () => {
+  const ZED = { people: [{ id: 'u9', title: 'Zed', detail: '', href: '/admin/users/u9' }], posts: [], generations: [] };
+
+  /** Finds "mir", then types over it with "zed" and leaves that answer on its way. */
+  async function typeAhead() {
     fetchMock.mockResolvedValueOnce(answer(PEOPLE));
     render(<AdminSearch />);
     const field = await openAndType('mir');
@@ -96,13 +99,45 @@ describe('the console’s search from any page', () => {
     let resolve: (value: unknown) => void = () => undefined;
     fetchMock.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     fireEvent.change(field, { target: { value: 'zed' } });
+    const sent = () => waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    return { field, sent, arrive: async (body: unknown) => {
+      await sent();
+      await act(async () => resolve(answer(body)));
+    } };
+  }
+
+  // Someone who types a name and presses Enter is quicker than the answer: the key used to be lost.
+  it('takes one Enter, pressed before the answer to the words on screen has come', async () => {
+    const { field, arrive } = await typeAhead();
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(push).not.toHaveBeenCalled();
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    await act(async () => resolve(answer({ people: [{ id: 'u9', title: 'Zed', detail: '', href: '/admin/users/u9' }], posts: [], generations: [] })));
-    fireEvent.keyDown(field, { key: 'Enter' });
+    await arrive(ZED);
     expect(push).toHaveBeenCalledExactlyOnceWith('/admin/users/u9');
+  });
+
+  it('forgets an early Enter once more is typed, or when nothing was found', async () => {
+    const { field, sent, arrive } = await typeAhead();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await sent();
+    fetchMock.mockResolvedValue(answer(ZED));
+    fireEvent.change(field, { target: { value: 'zed a' } });
+    // The answer to the words before is dropped, Enter or not.
+    await act(async () => arrive(PEOPLE));
+    await screen.findByRole('option', { name: /Zed/ });
+    expect(push).not.toHaveBeenCalled();
+    cleanup();
+
+    fetchMock.mockReset();
+    const second = await typeAhead();
+    fireEvent.keyDown(second.field, { key: 'Enter' });
+    await second.arrive({ people: [], posts: [], generations: [] });
+    expect(push).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValue(answer(ZED));
+    fireEvent.change(second.field, { target: { value: 'zed b' } });
+    await screen.findByRole('option', { name: /Zed/ });
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('opens a result that is clicked', async () => {
