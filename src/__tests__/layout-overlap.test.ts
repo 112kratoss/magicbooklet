@@ -28,6 +28,9 @@ const box = (x: number, y: number, z: number, more: Op = {}): Op => ({ shape: 'b
 /** Straight through what stands in the middle. */
 const through = (parts: readonly Op[], assetId: string): number => overlaps([build('it', parts), add('a', assetId, 0, 5), go('a', [0, 0, 5], [6, 0, -5])]).length;
 
+/** Whatever goes on four legs, or flies on them. */
+const FOUR_LEGGED = ASSET_CATALOG.filter(({ category, motion }) => category === 'animals' && motion !== 'biped').map(({ id }) => id);
+
 describe('what is stepped on and driven up', () => {
   it.each([[0.17, 0.28], [0.2, 0.25], [0.15, 0.4]])('lets whoever has legs stand on, walk up and run down built stairs of %s by %s m', (rise, tread) => {
     const stairs = build('stairs', Array.from({ length: 10 }, (_, step) => box(2, rise * (step + 1), tread, { z: -step * tread })));
@@ -38,6 +41,15 @@ describe('what is stepped on and driven up', () => {
       for (const before of [0, 0.1, 0.25, 0.5]) expect(overlaps([stairs, ana, go('ana', [0, 0, tread / 2 + before], [6, 0, ...top])]), `${who} from ${before}`).toEqual([]);
       expect(overlaps([stairs, ana, go('ana', [0, 0, ...top, 'run'], [3, 0, tread / 2 + 0.3, 0, 'run'])]), who).toEqual([]);
     }
+  });
+
+  it.each(FOUR_LEGGED)('lets %s up a long stair from the ground before it, with its nose over many steps, and not on through the wall behind it', (id) => {
+    const [tread, rise, count] = [0.3, 0.17, 24];
+    const stair = Array.from({ length: count }, (_, step) => box(6, rise * (step + 1), tread, { z: -step * tread }));
+    const up = (past = 0) => [add('it', id, 0, 6), go('it', [0, 0, 6], [2, 0, tread / 2], [7.5, 0, -(count - 1) * tread - past, rise * count])];
+    expect(overlaps([build('stair', stair), ...up()])).toEqual([]);
+    const wall = box(6, 12, 0.2, { z: -(count - 0.5) * tread - 0.1 });
+    expect(overlaps([build('stair', [...stair.slice(1), wall]), ...up(0.3)])).toHaveLength(1);
   });
 
   it.each([5, 10, 15])('lets wheels up a built ramp of %s degrees onto what it leads to, and not into the back of it', (degrees) => {
@@ -51,6 +63,11 @@ describe('what is stepped on and driven up', () => {
         expect(overlaps([build('ramp', parts), add('car', car, 0, -13), go('car', [0, 0, -13], [5, 0, 2])]), `${car} from behind, ${name}`).toHaveLength(1);
       }
     }
+  });
+
+  it('has a wedge that is steeper than half a quarter as high as its top, from its low side too', () => {
+    const into = (high: number, long: number, deep: number) => overlaps([build('it', [{ shape: 'wedge', size: { x: 4, y: high, z: long } }]), add('ana', 'person.woman', 0, long / 2 + 0.2 - deep)]).length;
+    expect([into(3, 0.4, 0.1), into(3, 2.9, 0.2), into(1, 4, 0.2), into(1, 4, 0.8)]).toEqual([1, 1, 0, 0]);
   });
 
   it('stops everybody at a wall and a crate, and whoever is as tall as it at a table', () => {
@@ -85,6 +102,23 @@ describe('what stands beside what', () => {
 
   it('tells of furniture and vehicles a hand or more into a wall', () => {
     for (const id of ['furniture.couch', 'furniture.bed', 'furniture.desk', 'vehicle.sedan', 'vehicle.bus', 'vehicle.truck', 'vehicle.motorcycle']) expect(atTheWalls(id, -0.25), id).toBe(4);
+  });
+
+  it.each(FOUR_LEGGED)('tells of %s with a hand of its snout or its tail in a wall, and not a hand before it', (id) => {
+    const [, , , , nose, tail] = LAYOUT_ASSET_EXTENTS[id]!;
+    const at = (deep: number) => [[-nose, 0], [tail, 180]].map(([reach, headingDeg]) => overlaps([build('wall', [box(30, 12, 0.2)]), add('it', id, 0, 0.1 + reach! - deep, { headingDeg })]).length);
+    expect([at(0.1), at(-0.05)]).toEqual([[1, 1], [0, 0]]);
+  });
+
+  it('tells of one of another size as soon, for its size', () => {
+    const [, , , , nose] = LAYOUT_ASSET_EXTENTS['animal.horse']!;
+    const at = (scale: number, deep: number) => overlaps([build('wall', [box(60, 30, 0.2)]), add('it', 'animal.horse', 0, 0.1 - nose * scale - deep, { scale })]).length;
+    expect([0.5, 2, 8].map((scale) => [at(scale, 0.1), at(scale, -0.05)])).toEqual([[1, 0], [1, 0], [1, 0]]);
+  });
+
+  it('leaves room for people about an animal: whoever leads it stands at its head', () => {
+    const near = (x: number, z: number) => overlaps([add('horse', 'animal.horse', 0, 0), add('ana', 'person.woman', x, z)]).length;
+    expect([near(0.4, -1.7), near(0, -2.4), near(0.8, 0), near(0, 0.2)]).toEqual([0, 0, 0, 1]);
   });
 
   it('has a wall as thick as it is drawn, for whoever is before it and for a camera', () => {

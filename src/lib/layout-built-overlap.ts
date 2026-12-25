@@ -16,8 +16,8 @@ import type { Entity, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_ASSET_SOLIDS, LAYOUT_ROUND_ASSETS } from './layout-asset-solids';
 import { crowdOf, crowdPeople, FIGURE_M, isLayoutCrowd } from './layout-crowd';
-import { isLayoutShape, layoutEntityBox, layoutEntitySolids, partSolid, solidsBox, storedSize, turned, type LayoutSolid } from './layout-entity-size';
-import { isAlive, roughHalves, solidTest, type StandingBox } from './layout-size-report';
+import { isLayoutShape, isSizedThing, layoutEntityBox, layoutEntitySolids, partSolid, solidsBox, storedSize, turned, type LayoutSolid } from './layout-entity-size';
+import { animalLength, hasLength, isAlive, roughHalves, solidTest, type AnimalLength, type StandingBox } from './layout-size-report';
 
 /** The most tries of one report, a tenth of a second on the dev Mac. An arena of 24 rings with 37 people walking in it takes 430,000. */
 export const LAYOUT_OVERLAP_TRIES = 1_500_000;
@@ -34,11 +34,13 @@ const HALVED = 6;
 const BODY = 0.85;
 /** A thing is as large as it was built or is drawn, but for this much a side: what touches it or leans on it is not in it. */
 const TOUCH_M = 0.05;
-/** How much of half a box counts. */
-type Counts = (half: number) => number;
+/** How much of half a box counts, across it or along its length. */
+type Counts = (half: number, isLength?: boolean) => number;
 const ofBody: Counts = (half) => half * BODY;
 const ofThing: Counts = (half) => half - Math.min(TOUCH_M, half * (1 - BODY));
 const allOf: Counts = (half) => half;
+/** An animal is as long as it is drawn, and how wide it is is only roughly known. */
+const ofAnimal: Counts = (half, isLength) => (isLength ? ofThing(half) : ofBody(half));
 /** How wide and deep each of a crowd is, as half of it, metres at its scale 1; and how high the seat is of one who sits. */
 const [PERSON_M, SEAT_M] = [0.2, 0.5];
 /** The heights of a body that are looked at, as shares of it: not the soles, which are on what it stands on, nor the crown. */
@@ -79,7 +81,7 @@ function boxesDeep(a: StandingBox, b: StandingBox, ofA: Counts = ofBody, ofB: Co
   };
   const corners = (box: StandingBox, counts: Counts) => {
     const [f, r] = axes(box) as [{ x: number; z: number }, { x: number; z: number }];
-    const l = counts(box.halfLength);
+    const l = counts(box.halfLength, true);
     const w = counts(box.halfWidth);
     return [
       { x: box.cx + f.x * l + r.x * w, z: box.cz + f.z * l + r.z * w },
@@ -278,6 +280,9 @@ function rampOf({ whole: { kind }, axes, full }: StandingPart): number {
   return steep <= DRIVEN_UP ? steep : 0;
 }
 
+/** Whether a wedge rises more than it runs, which nobody walks up. */
+const isSteep = ({ whole: { kind }, axes, full }: StandingPart): boolean => kind === 'wedge' && axes[1].y > 0.999 && full.y > full.z;
+
 /** The top of a part where it is nearest to a place: how high that is, and how far off along the ground. */
 function nearestTop({ box, whole: { kind, centre }, axes, full }: StandingPart, { x, z }: V3): { y: number; far: number } {
   if ((kind === 'box' || kind === 'wedge') && axes[1].y > 0.8) {
@@ -340,6 +345,12 @@ interface Steps {
   slope: number;
   ahead: number;
   wheels?: true;
+  /** Long enough to have its nose over the next steps but one of a stair. */
+  long?: true;
+}
+interface Climb extends Pick<Steps, 'slope' | 'ahead'> {
+  /** How high over its feet something long gets step by step, and how far ahead its nose is. */
+  stairs?: { high: number; nose: number };
 }
 
 /** What a person or an animal steps on, and wheels go over. */
@@ -350,7 +361,7 @@ function stepsOf(entity: Entity): Steps | undefined {
   if (category === 'animals') {
     // As high as its own legs allow, which are about half of one on four of them.
     const up = Math.max(0.2 * scale, entityHeight(assetId, scale, params) * (motion === 'biped' ? STEP_M / FIGURE_M : 0.3));
-    return { up, slope: 1, ahead: Math.min(AHEAD_M, up) };
+    return { up, slope: 1, ahead: Math.min(AHEAD_M, up), ...(hasLength(assetId) ? { long: true } : {}) };
   }
   return motion === 'wheeled' || motion === 'rail' ? { up: KERB_M * scale, slope: 0, ahead: Infinity, wheels: true } : undefined;
 }
@@ -364,6 +375,8 @@ interface Body {
   /** The middle of what of it is looked at, and half of that each way. */
   middle: V3;
   half: V3;
+  /** Where its feet are, from which it steps: an animal has its middle a little before or behind them. */
+  feet: V3;
   /** Somebody is round: beside a wall and turned to it by half a quarter they do not have a corner in it. So is a ball or a barrel. */
   round: boolean;
   whole: Convex;
@@ -373,13 +386,14 @@ interface Body {
 const ROUND: ReadonlySet<string> = new Set(['prim.sphere', 'prim.cylinder', 'prim.cone', 'prim.capsule']);
 const isRound = ({ assetId }: Entity): boolean => assetId.startsWith('person.') || ROUND.has(assetId) || LAYOUT_ROUND_ASSETS.has(assetId);
 
-function bodyOf(box: StandingBox, counts: Counts, round: boolean, steps?: Steps): Body {
+function bodyOf(box: StandingBox, counts: Counts, round: boolean, steps?: Steps, ahead = 0): Body {
   const tall = box.y1 - box.y0;
   const [sin, cos] = [Math.sin(box.heading), Math.cos(box.heading)];
   const middle = { x: box.cx, y: box.y0 + (tall * (FROM + TO)) / 2, z: box.cz };
-  const half = { x: counts(box.halfWidth), y: (tall * (TO - FROM)) / 2, z: counts(box.halfLength) };
+  const half = { x: counts(box.halfWidth), y: (tall * (TO - FROM)) / 2, z: counts(box.halfLength, true) };
   const axes: Axes = [{ x: cos, y: 0, z: -sin }, { x: 0, y: 1, z: 0 }, { x: sin, y: 0, z: cos }];
-  return { box, counts, sin, cos, middle, half, round, ...(steps ? { steps } : {}), whole: { kind: round ? 'round' : 'box', centre: middle, axes, half, reach: Math.hypot(half.x, half.y, half.z) } };
+  const feet = { x: middle.x - ahead * sin, y: box.y0, z: middle.z - ahead * cos };
+  return { box, counts, sin, cos, middle, half, feet, round, ...(steps ? { steps } : {}), whole: { kind: round ? 'round' : 'box', centre: middle, axes, half, reach: Math.hypot(half.x, half.y, half.z) } };
 }
 
 /** On the body's own axes, from its middle. */
@@ -424,6 +438,7 @@ function nearestOnWay(from: V3, to: V3, place: V3): number {
   return Math.hypot(off.x - way.x * share, off.y - way.y * share, off.z - way.z * share);
 }
 
+const middleOf = ({ nose, tail }: AnimalLength): number => (nose + tail) / 2;
 /** A person or an animal; the crowd is asked for by its people. */
 const isBodied = (entity: Entity): boolean => isAlive(entity) || isLayoutCrowd(entity);
 
@@ -431,8 +446,8 @@ export class BuiltOverlaps {
   /** What everything is made of but people, animals and crowds. */
   private readonly made: ReadonlyMap<string, Made>;
   private readonly built: ReadonlySet<string>;
-  /** How tall each animal is drawn, metres. */
-  private readonly tall: ReadonlyMap<string, number>;
+  /** How tall each animal is drawn, metres, and from where to where; and whether its box is the one it is drawn in already. */
+  private readonly animals: ReadonlyMap<string, { tall: number; length: AnimalLength | null; isDrawn: boolean }>;
   /** Of two whose boxes meet and whose parts do not: how they stood when that was found. */
   private readonly apart = new Map<string, Against>();
   /** What two have spent of the tries of their own. */
@@ -443,7 +458,7 @@ export class BuiltOverlaps {
   /** `spent` is the report's own count of its tries. */
   constructor(entities: readonly Entity[], private readonly spent: { tries: number } = { tries: 0 }) {
     this.made = new Map(entities.filter((entity) => !isBodied(entity)).map((entity) => [entity.id, madeOf(entity)]));
-    this.tall = new Map(entities.filter(({ assetId }) => assetSpec(assetId).category === 'animals').map((entity) => [entity.id, layoutEntityBox(entity).max.y]));
+    this.animals = new Map(entities.filter(({ assetId }) => assetSpec(assetId).category === 'animals').map((entity) => [entity.id, { tall: layoutEntityBox(entity).max.y, length: animalLength(entity), isDrawn: isSizedThing(entity) }]));
     this.built = new Set(entities.filter((entity) => entity.parts !== undefined).map(({ id }) => id));
   }
 
@@ -466,17 +481,26 @@ export class BuiltOverlaps {
   deep(a: Entity, b: Entity, boxA: StandingBox, boxB: StandingBox): number | null {
     if (!this.knows(a.id, b.id)) return boxesDeep(boxA, boxB);
     const least = (entity: Entity, box: StandingBox): number => (this.made.get(entity.id)?.several ? leastShared(box) : SHARED_M);
-    return boxesDeep(this.asTall(a, boxA), this.asTall(b, boxB), this.counts(a), this.counts(b), Math.min(least(a, boxA), least(b, boxB)));
+    return boxesDeep(this.asDrawn(a, boxA), this.asDrawn(b, boxB), this.counts(a), this.counts(b), Math.min(least(a, boxA), least(b, boxB)));
   }
 
-  /** The rough box of an animal, as tall as it is drawn: the catalogue has a horse as high as its back. */
-  private asTall({ id }: Entity, box: StandingBox): StandingBox {
-    const tall = this.tall.get(id);
-    return tall !== undefined && box.y0 + tall > box.y1 ? { ...box, y1: box.y0 + tall } : box;
+  /**
+   * The rough box of an animal beside a thing, as tall and as long as it is drawn: the catalogue has a
+   * horse as high as its back, and a third as long as it is from its nose to its tail. Beside people
+   * and other animals it stays rough: whoever leads a horse stands at its head.
+   */
+  private asDrawn({ id }: Entity, box: StandingBox): StandingBox {
+    const animal = this.animals.get(id);
+    if (!animal) return box;
+    const { tall, length, isDrawn } = animal;
+    const y1 = Math.max(box.y1, box.y0 + tall);
+    if (!length || isDrawn) return { ...box, y1 };
+    const off = middleOf(length);
+    return { ...box, y1, cx: box.cx + off * Math.sin(box.heading), cz: box.cz + off * Math.cos(box.heading), halfLength: (length.tail - length.nose) / 2 };
   }
 
   private counts(entity: Entity): Counts {
-    return this.made.has(entity.id) ? ofThing : isLayoutCrowd(entity) ? allOf : ofBody;
+    return this.made.has(entity.id) ? ofThing : isLayoutCrowd(entity) ? allOf : this.animals.get(entity.id)?.length ? ofAnimal : ofBody;
   }
 
   /** Whether something is held against the other's parts in one piece: a body, and an ordinary thing beside a built one. */
@@ -499,7 +523,8 @@ export class BuiltOverlaps {
   }
 
   private bodyOn(entity: Entity, box: StandingBox, place: Place): Body {
-    return bodyOf(onAxesOf(this.asTall(entity, box), place), this.counts(entity), isRound(entity), stepsOf(entity));
+    const length = this.animals.get(entity.id)?.length;
+    return bodyOf(onAxesOf(this.asDrawn(entity, box), place), this.counts(entity), isRound(entity), stepsOf(entity), length ? middleOf(length) : 0);
   }
 
   /**
@@ -541,8 +566,9 @@ export class BuiltOverlaps {
     const [was, is] = [start, end].map(({ places: [one, other] }) => minus(other.position, one.position)) as [V3, V3];
     if (Math.hypot(is.x - was.x, is.y - was.y, is.z - was.z) <= this.thin(a, b)) return null;
     this.spent.tries += 2;
-    const middles = [...start.boxes, ...end.boxes].map(({ cx, cz, y0, y1 }): V3 => ({ x: cx, y: (y0 + y1) / 2, z: cz })) as [V3, V3, V3, V3];
-    const reach = end.boxes.reduce((sum, { halfWidth, halfLength, y0, y1 }) => sum + Math.hypot(halfWidth, halfLength, (y1 - y0) / 2), 0);
+    const drawn = ({ boxes: [one, other] }: Standing): [StandingBox, StandingBox] => [this.asDrawn(a, one), this.asDrawn(b, other)];
+    const middles = [...drawn(start), ...drawn(end)].map(({ cx, cz, y0, y1 }): V3 => ({ x: cx, y: (y0 + y1) / 2, z: cz })) as [V3, V3, V3, V3];
+    const reach = drawn(end).reduce((sum, { halfWidth, halfLength, y0, y1 }) => sum + Math.hypot(halfWidth, halfLength, (y1 - y0) / 2), 0);
     if (nearestOnWay(minus(middles[1], middles[0]), minus(middles[3], middles[2]), ORIGIN) > reach) return null;
     if (this.spent.tries >= LAYOUT_OVERLAP_TRIES) return { t: to.t, known: false };
     // Turned as they were at the one look, and as they are at the other.
@@ -579,24 +605,36 @@ export class BuiltOverlaps {
     const parts = this.partsOf(a);
     const bodies = [start, end].map(({ boxes, places }) => (isLayoutCrowd(b) ? peopleOf(b, against(places[1], places[0])) : [this.bodyOn(b, boxes[1], places[0])])) as [Body[], Body[]];
     this.spent.tries += bodies[0].length;
-    const slopes = bodies.map(([body]) => this.climbs(parts, body!));
+    const climbs = bodies.map(([body]) => this.climbs(parts, body!));
     return parts.some((part) => bodies[0].some((was, index) => {
       const is = bodies[1][index]!;
-      return isLevelWith(part, was, slopes[0]!) && isLevelWith(part, is, slopes[1]!) && swept(part, was.whole, is.whole);
+      return isLevelWith(part, was, climbs[0]!) && isLevelWith(part, is, climbs[1]!) && swept(part, was.whole, is.whole);
     }));
   }
 
-  /** How much higher for each metre ahead a part may be that a body still gets over: for wheels, as steep as the ramp they are on. */
-  private climbs(parts: readonly StandingPart[], body: Body): number {
-    const { steps, middle, half, box } = body;
-    if (!steps?.wheels) return steps?.slope ?? 0;
+  /**
+   * How much higher for each metre ahead a part may be that a body still gets over: for wheels, as
+   * steep as the ramp they are on. An animal has its nose over the third step before its feet are on
+   * the first, and gets as high as one step leads to the next.
+   */
+  private climbs(parts: readonly StandingPart[], body: Body): Climb {
+    const { steps, middle, half, feet, box } = body;
+    if (!steps) return { slope: 0, ahead: 0 };
+    if (!steps.wheels && !steps.long) return steps;
     this.spent.tries += parts.length;
-    return Math.max(0, ...parts.map((part) => {
+    if (steps.long) {
+      const nose = half.z + Math.hypot(middle.x - feet.x, middle.z - feet.z);
+      const tops = parts.map((part) => ({ ...nearestTop(part, feet), up: Math.max(steps.up, part.rise) })).filter(({ far }) => far <= nose).sort((a, b) => a.far - b.far || a.y - b.y);
+      const high = tops.reduce((level, { y, up }) => (y - box.y0 <= level + up + 1e-6 ? Math.max(level, y - box.y0) : level), 0);
+      return { ...steps, stairs: { high, nose } };
+    }
+    const slope = Math.max(0, ...parts.map((part) => {
       const steep = rampOf(part);
       if (steep === 0) return 0;
       const top = nearestTop(part, middle);
       return top.y - box.y0 <= steps.up && top.far <= half.z ? steep : 0;
     }));
+    return { slope, ahead: steps.ahead };
   }
 
   /** Whether any part of one thing is in a part of another. Null where the tries end before. */
@@ -634,19 +672,19 @@ export class BuiltOverlaps {
   /** Whether something is in one of these parts. Null where the tries end before one is found. */
   private meets(parts: readonly StandingPart[], entity: Entity, box: StandingBox, [place, itsPlace]: readonly [Place, Place]): boolean | null {
     const whole = this.bodyOn(entity, box, place);
-    const slope = this.climbs(parts, whole);
+    const climb = this.climbs(parts, whole);
     let people: Body[] | null = null;
     for (const part of parts) {
       if (this.spent.tries >= this.until) return null;
       if (!isLayoutCrowd(entity)) {
-        if (this.reaches(part, whole, slope) && this.isIn(part, whole)) return true;
+        if (this.reaches(part, whole, climb) && this.isIn(part, whole)) return true;
         continue;
       }
       if (!this.reaches(part, whole)) continue;
       people ??= this.peopleNear(parts, peopleOf(entity, against(itsPlace, place)));
       for (const person of people) {
         if (this.spent.tries >= this.until) return null;
-        if (this.reaches(part, person, slope) && this.isIn(part, person)) return true;
+        if (this.reaches(part, person, climb) && this.isIn(part, person)) return true;
       }
     }
     return false;
@@ -664,8 +702,8 @@ export class BuiltOverlaps {
     return people.filter(({ middle: { x, z }, half }) => x + half.x > x0 && x - half.x < x1 && z + half.z > z0 && z - half.z < z1);
   }
 
-  /** Whether a part's box meets a body's, the cheapest look first. `slope` is what the body climbs; a crowd as a whole climbs nothing. */
-  private reaches(part: StandingPart, body: Body, slope?: number): boolean {
+  /** Whether a part's box meets a body's, the cheapest look first. `climb` is what the body climbs; a crowd as a whole climbs nothing. */
+  private reaches(part: StandingPart, body: Body, climb?: Climb): boolean {
     this.spent.tries++;
     const { counted, solid } = part;
     if (solid) {
@@ -675,7 +713,7 @@ export class BuiltOverlaps {
     }
     if (isClear(part, body)) return false;
     this.spent.tries += BOXES_TRIES;
-    return isLevelWith(part, body, slope) && boxesDeep(body.box, counted, body.counts, allOf, part.fine ? leastShared(part.box) : SHARED_M) !== null;
+    return isLevelWith(part, body, climb) && boxesDeep(body.box, counted, body.counts, allOf, part.fine ? leastShared(part.box) : SHARED_M) !== null;
   }
 
   /** Whether a body whose box meets a part's is in the part. */
@@ -709,17 +747,18 @@ const turnedAbout = ({ boxes, places }: Standing): Standing => ({ boxes: [boxes[
 const leastShared = ({ y0, y1 }: StandingBox): number => Math.min(SHARED_M, (y1 - y0) / 2);
 
 /** Whether a part is in the way of a body at the height it is at: not what it stands on or steps over, and not what is over its head. */
-function isLevelWith(part: StandingPart, { box, steps, middle }: Body, slope?: number): boolean {
+function isLevelWith(part: StandingPart, { box, steps, feet }: Body, climb?: Climb): boolean {
   const { y0, y1 } = part.box;
   const shared = Math.min(y1, box.y1) - Math.max(y0, box.y0);
   if (!part.fine) return shared >= SHARED_M;
   if (shared < leastShared(part.box)) return false;
   if (y1 - box.y0 <= SHARED_M || box.y1 - y0 <= SHARED_M) return false;
-  if (!steps || slope === undefined) return true;
-  // What is too steep to be driven up is as high as its top, wherever wheels come to it.
-  const top = nearestTop(part, middle);
-  const high = steps.wheels && rampOf(part) === 0 ? y1 : top.y;
-  return high - box.y0 > Math.max(steps.up, part.rise) + Math.min(top.far, steps.ahead) * slope + 1e-6;
+  if (!steps || !climb) return true;
+  // What is too steep to be driven or walked up is as high as its top, wherever they come to it.
+  const top = nearestTop(part, feet);
+  const high = (steps.wheels ? rampOf(part) === 0 : isSteep(part)) ? y1 : top.y;
+  const ahead = climb.stairs && high - box.y0 <= climb.stairs.high ? climb.stairs.nose : climb.ahead;
+  return high - box.y0 > Math.max(steps.up, part.rise) + Math.min(top.far, ahead) * climb.slope + 1e-6;
 }
 
 /** A solid of one thing on the axes of another it stands so against. */

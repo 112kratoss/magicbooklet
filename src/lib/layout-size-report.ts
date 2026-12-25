@@ -104,6 +104,18 @@ export function roughHalves({ assetId, transform: { scale } }: Pick<Entity, 'ass
   return { x: hasLength(assetId) ? Math.max(0.25, half * 0.4) : half, z: half };
 }
 
+/** From where to where an animal reaches along its own length as it is drawn, metres on its own axes: its nose is before it, so less than 0. */
+export interface AnimalLength {
+  nose: number;
+  tail: number;
+}
+/** Null for whoever is no animal, and for a giant on two legs. */
+export function animalLength(entity: Pick<Entity, 'assetId' | 'params' | 'transform'>): AnimalLength | null {
+  if (assetSpec(entity.assetId).category !== 'animals' || !hasLength(entity.assetId)) return null;
+  const { min, max } = layoutEntityBox(entity);
+  return { nose: min.z, tail: max.z };
+}
+
 /** A box that stands on the ground, turned about the upright: what the overlap check compares. */
 export interface StandingBox {
   cx: number;

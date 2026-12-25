@@ -308,6 +308,23 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
  * behind them.
  */
 const middle = new THREE.Vector3();
+const places = new THREE.Matrix4();
+
+/**
+ * Where the middle of a shape is on its own axes; of a crowd, each of whom is a copy in it, the mean of
+ * where they all are. An effect's bits are copies too, all over the scene, and have no middle to go by.
+ */
+function middleOf(shape: THREE.Object3D): THREE.Vector3 {
+  const { geometry } = shape as { geometry?: THREE.BufferGeometry };
+  if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
+  middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0));
+  const { isInstancedMesh, frustumCulled, count, instanceMatrix } = shape as THREE.InstancedMesh;
+  if (!isInstancedMesh || !frustumCulled || count === 0) return middle;
+  // The mean of the places of all is the place by the mean of all, and there are thousands in a crowd.
+  const mean = places.elements.fill(0);
+  for (let at = 0; at < count * 16; at++) mean[at % 16]! += instanceMatrix.array[at]! / count;
+  return middle.applyMatrix4(places);
+}
 
 /** The shapes somebody is made of, without those that only hide what is behind them. */
 export function shapesOf(root: THREE.Object3D): THREE.Mesh[] {
@@ -325,11 +342,6 @@ export function shapesOf(root: THREE.Object3D): THREE.Mesh[] {
  */
 export function awayFrom(camera: THREE.Camera, shapes: readonly THREE.Object3D[]): number {
   let sum = 0;
-  for (const shape of shapes) {
-    const { geometry } = shape as { geometry?: THREE.BufferGeometry };
-    if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
-    middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0)).applyMatrix4(shape.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
-    sum -= middle.z;
-  }
+  for (const shape of shapes) sum -= middleOf(shape).applyMatrix4(shape.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
   return sum / Math.max(1, shapes.length);
 }

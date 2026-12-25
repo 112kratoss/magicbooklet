@@ -1121,8 +1121,9 @@ order by created_at desc;
   near an edge of it, so a stage, a step and a wall are none (`layout-seats.ts`). A thing counts at the size it was built or is drawn, less 5 cm a side at the most (`TOUCH_M`), so
   what touches it or leans on it is not in it: the Library's stand-ins by the box they are drawn in,
   and those that are mostly air (a tree, a streetlight, a bus shelter, a plane) by their own solids
-  (`layout-asset-solids.ts`). People and animals count as rough bodies, each of a crowd for itself, and
-  two built things part against part. What reaches no higher over somebody's feet than 0.32 m at their
+  (`layout-asset-solids.ts`). People and animals count as rough bodies, each of a crowd for itself, but
+  an animal beside a thing is as long as it is drawn, from its nose to its tail, and goes up stairs with
+  its nose over the third step. Two built things are held part against part. What reaches no higher over somebody's feet than 0.32 m at their
   size is stepped on, an animal steps as high as its legs allow, and wheels go up a built ramp and over
   a kerb. In a long shot, or for whoever is quick, the way from one look to the next is held against a
   thing too, and the time between them halved until neither could have gone through the other

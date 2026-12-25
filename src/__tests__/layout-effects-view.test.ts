@@ -196,6 +196,18 @@ describe('somebody half there, in the clip', () => {
     expect([away('bo'), away('ana'), away('pair')]).toEqual([8, 9.8, 8.5].map((wanted) => expect.closeTo(wanted, 5)));
   });
 
+  it('is laid by where its people are where it is a crowd, and an effect by where it always was', () => {
+    const { camera } = stage();
+    camera.updateMatrixWorld();
+    const copies = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 4);
+    [-1, -2, -6].forEach((z, index) => copies.setMatrixAt(index, new THREE.Matrix4().makeTranslation(0, 0, z)));
+    copies.count = 3;
+    const alone = awayFrom(camera, [new THREE.Object3D()]);
+    expect(awayFrom(camera, [copies]) - alone).toBeCloseTo(3, 5);
+    copies.frustumCulled = false;
+    expect(awayFrom(camera, [copies])).toBeCloseTo(alone, 5);
+  });
+
   it('takes the lines on a face with it, over the skin they are drawn on, and gives them back', () => {
     const { scene, roots, timed, camera, ana, subjects } = stage({ ops: [comesIn('ana')] });
     const { head } = buildFaceHead({ height: 0.25, chinY: 0, shoulderWidth: 0.4 });
