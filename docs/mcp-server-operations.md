@@ -1097,7 +1097,9 @@ order by created_at desc;
   forty things of 24 rings in one place took 52 seconds before it had one. Two that have not moved
   against each other are looked at once; past the limit they are judged by their boxes, in one
   warning that says so, never as a problem. People, animals and vehicles are looked at first, in the
-  whole shot, then things against things, those of the fewest parts first. A `color` goes
+  whole shot, then things against things, those of the fewest parts first. Each two have 3,000 tries of
+  their own past the limit (`LAYOUT_OVERLAP_OWN_TRIES`), so that a busy corner does not hide who walks
+  through a wall in another, and the warning names the pair whose boxes are deepest in each other. A `color` goes
   with a `label`: sent with none, on a thing that has none, it is refused.
 - **`add_crowd` is 2 to 600 people as one entity** (`layout-crowd.ts`): how they stand (`block`,
   `rows`, `ring`, `line`, `scattered`), the room they take and what they do (`stand`, `cheer`,

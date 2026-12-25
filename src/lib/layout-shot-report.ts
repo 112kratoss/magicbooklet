@@ -28,7 +28,7 @@ import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, ty
 import { layoutEntityBox, isSizedThing, layoutEntityReach } from './layout-entity-size';
 import { crowdChests, crowdOf, crowdRoom, CROWD_COUNT, CROWD_SIDE_M, isLayoutCrowd } from './layout-crowd';
 import { setFloorOf, stageOf } from './layout-stages';
-import { BODY, BuiltOverlaps, boxesOverlap } from './layout-built-overlap';
+import { BODY, BuiltOverlaps, boxesDeep, boxesOverlap } from './layout-built-overlap';
 import { NEAR_M, nearestSeen } from './layout-view-range';
 import { crowdPastFloor, hasKnownSize, insideSolids, isHuge, isOpenShape, meetsCrowd, metresWords, setShowsScale, sizeWords, sizedBox, sizedView, type StandingBox } from './layout-size-report';
 import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
@@ -723,6 +723,7 @@ export function buildLayoutShotReport(
   const lives = (e: Entity): boolean => ['people', 'animals', 'vehicles'].includes(assetSpec(e.assetId).category);
   const waiting = solid.flatMap((a, i) => (lives(a) || isOpenShape(a) ? [] : solid.slice(i + 1).flatMap((b) => (lives(b) || isOpenShape(b) || !(built.has(a.id) || built.has(b.id)) || riding.has(pairKey(a.id, b.id)) ? [] : [{ k: pairKey(a.id, b.id), a, b }]))));
   const waits = new Set(waiting.map(({ k }) => k));
+  const anyBuilt = solid.some(({ id }) => built.has(id));
   const moments: { t: number; boxes: ReadonlyMap<string, Box>; states: ReadonlyMap<string, EntityState> }[] = [];
   // A camera beside a toy is rightly this low; one that dips under its own keys is not.
   const sunk = shot.camera.mountEntityId ? 0.05 : Math.min(0.05, ...shot.camera.marks.map((mark) => mark.position.y / 2));
@@ -864,13 +865,13 @@ export function buildLayoutShotReport(
           if (!built.has(a.id) && !built.has(b.id) && boxesOverlap(ba, bb, BODY)) seatedPairs.add(k);
           continue;
         }
-        if (overlapSeen.has(k)) continue;
+        if (overlapSeen.has(k) || roughSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
         const meet: boolean | null = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, BODY) && meetsCrowd(a, b, (e) => states.get(e.id)) !== false
           && (isLayoutCrowd(a) || isLayoutCrowd(b) || built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]));
         if (meet === false || takesSeat(a, b, states) || takesSeat(b, a, states)) continue;
         if (meet) overlapSeen.set(k, t);
-        else if (!roughSeen.has(k)) roughSeen.set(k, t);
+        else roughSeen.set(k, t);
       }
     }
     for (const e of labelled) {
@@ -885,7 +886,7 @@ export function buildLayoutShotReport(
       }
     }
     if (watch) watchEffects(watch, t, cam, states, boxes);
-    if (waits.size > 0) moments.push({ t, boxes, states });
+    if (anyBuilt) moments.push({ t, boxes, states });
   }
   const partsOf = ({ a, b }: { a: Entity; b: Entity }): number => (a.parts?.length ?? 1) + (b.parts?.length ?? 1);
   for (const { k, a, b } of [...waiting].sort((one, other) => partsOf(one) - partsOf(other))) {
@@ -905,11 +906,9 @@ export function buildLayoutShotReport(
       const [one, other] = k.split('|').map((id) => nth.get(id)!) as [number, number];
       return Math.min(one, other) * solid.length + Math.max(one, other);
     };
-    for (const seen of [overlapSeen, roughSeen]) {
-      const inOrder = [...seen].sort(([a, from], [b, until]) => from - until || place(a) - place(b));
-      seen.clear();
-      for (const [k, t] of inOrder) seen.set(k, t);
-    }
+    const inOrder = [...overlapSeen].sort(([a, from], [b, until]) => from - until || place(a) - place(b));
+    overlapSeen.clear();
+    for (const [k, t] of inOrder) overlapSeen.set(k, t);
   }
   // A flash is over between two samples: each that was missed is looked at in its own middle.
   for (const { t, effectId } of watch?.missed() ?? []) {
@@ -970,14 +969,19 @@ export function buildLayoutShotReport(
       t: round3(t),
     });
   }
-  const rough = [...roughSeen].filter(([k]) => !overlapSeen.has(k));
-  if (rough.length > 0) {
-    const [[k, t]] = rough as [[string, number]];
+  const rough = [...roughSeen].filter(([k]) => !overlapSeen.has(k)).map(([k, from]) => {
     const [a, b] = k.split('|') as [string, string];
+    // How deep they get by their boxes: where their tries ended, and at every eighth moment after it.
+    const met = moments.filter(({ t }, index) => t === from || (t > from && index % 8 === 0)).map(({ t, boxes }) => ({ t, deep: boxes.has(a) && boxes.has(b) ? (boxesDeep(boxes.get(a)!, boxes.get(b)!, BODY) ?? 0) : 0 }));
+    return { a, b, parts: partsOf({ a: byId.get(a)!, b: byId.get(b)! }), ...met.reduce((deepest, one) => (one.deep > deepest.deep ? one : deepest)) };
+  });
+  if (rough.length > 0) {
+    // The likeliest to be in each other is named: the deepest, and of those the one with the fewest parts, since what has many has air between them.
+    const { a, b, t } = rough.reduce((best, one) => ((one.deep - best.deep || best.parts - one.parts) > 0 ? one : best));
     problems.push({
       kind: 'overlap',
       severity: 'warning',
-      message: `${name(a)} and ${name(b)} may be in each other at ${round1(t)}s${rough.length > 1 ? `, and so may ${rough.length - 1} more ${rough.length > 2 ? 'pairs' : 'pair'}` : ''}: judged roughly, by the room each takes up and not by its parts, since there are too many built things in one place to look at every part`,
+      message: `${name(a)} and ${name(b)} may be in each other at ${round1(t)}s${rough.length > 1 ? `, and so may ${rough.length - 1} more ${rough.length > 2 ? 'pairs' : 'pair'}` : ''}: judged roughly, by the room each takes up and not by its parts, since there is too much in and around the built things here to look at every part`,
       entityIds: [a, b],
       t: round3(t),
     });

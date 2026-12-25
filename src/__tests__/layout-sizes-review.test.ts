@@ -7,7 +7,7 @@ import { viewLayout } from '@/lib/layout-agent-view';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
-import { LAYOUT_OVERLAP_TRIES } from '@/lib/layout-built-overlap';
+import { LAYOUT_OVERLAP_OWN_TRIES, LAYOUT_OVERLAP_TRIES } from '@/lib/layout-built-overlap';
 import { layoutEntityBox, partSolid, solidsBox, storedPart } from '@/lib/layout-entity-size';
 import { layoutFeaturesOf } from '@/lib/layout-features';
 import { viewLayoutShot } from '@/lib/layout-handoff-view';
@@ -97,8 +97,8 @@ describe('what a report may cost where built things are in one place', () => {
   it.each([['rings', rings, wander], ['balls in a circle', circle, wander], ['parts that miss each other', missed, tremble]] as const)('has a most of tries for forty of 24 %s that move', (_, parts, place) => {
     const { tries } = report(heap([...parts], place));
     expect(tries).toBeGreaterThan(0);
-    // Two things more at the most: the one pair it was looking at.
-    expect(tries).toBeLessThan(LAYOUT_OVERLAP_TRIES + 2 * 24 * 300);
+    // Past it each of the 780 pairs has a few of its own, and ends with the part it is looking at.
+    expect(tries).toBeLessThan(LAYOUT_OVERLAP_TRIES + 780 * (LAYOUT_OVERLAP_OWN_TRIES + 300));
   });
 
   it('judges by their boxes past it, and says so in one warning', () => {
@@ -122,6 +122,48 @@ describe('what a report may cost where built things are in one place', () => {
     expect(overlaps.map(({ severity, message }) => `${severity} ${message}`)).toEqual([expect.stringMatching(/^error (?:ANA and GATE|GATE and ANA) overlap at 5\d(?:\.\d)?s$/u), expect.stringMatching(/^warning B\d+ and B\d+ may be .*judged roughly/u)]);
   });
 
+  /** Ana walks through a wall far from the rest, at the end of a shot of 24 s. */
+  const WALL = [build('wall', [box(0.4, 3, 6)], { x: 70 }), add('ana', 'person.woman', 64, 0), walk('ana', [0, 64, 0], [19, 66, 0], [24, 74, 0])];
+  const ANA = expect.stringMatching(/^error (?:ANA and WALL|WALL and ANA) overlap at 2\d(?:\.\d)?s$/u);
+  /** What is told of a built thing: those who walk about bump into each other too. */
+  const told = (doc: LayoutDoc, { overlaps }: ReturnType<typeof report>) => {
+    const isBuilt = new Set(doc.scenes[0]!.entities.filter(({ parts }) => parts !== undefined).map(({ id }) => id));
+    return overlaps.filter(({ entityIds }) => entityIds.some((id) => isBuilt.has(id))).map(({ severity, message }) => `${severity} ${message}`);
+  };
+
+  it.each([[24, 40], [6, 30]])('passes over the %i rings of an arena for thirty who walk in it, and tells of who walks through a wall elsewhere', (rings, across) => {
+    const arena = build('arena', PARTS.slice(0, rings).map((k) => ({ shape: 'ring', size: { x: across + k * 2, y: across + k * 2, z: 0.8 }, y: k * 0.5, turnDeg: { x: 90 } })));
+    const pitch = (index: number, leg: number): [number, number] => [9 * Math.sin(index * 5 + leg * 2), 9 * Math.cos(index * 3 + leg)];
+    const strollers = FORTY.slice(10).flatMap((index) => [add(`p${index}`, 'person.man', ...pitch(index, 0)), walk(`p${index}`, ...[0, 1, 2, 3].map((leg): [number, number, number] => [leg * 8, ...pitch(index, leg)]))]);
+    const doc = ok([{ op: 'update_shot', shotId: 'sh1', durationS: 24 }, arena, ...strollers, ...WALL]);
+    const seen = report(doc);
+    expect(told(doc, seen)).toEqual([ANA]);
+    expect(seen.tries).toBeLessThan(LAYOUT_OVERLAP_TRIES / 5);
+
+  });
+
+  it('tells who stands in the band of a ring from who stands in its hole, however it is turned', () => {
+    const stands = (x: number, turnDeg: Op) => problems(ok([build('ring', [{ shape: 'ring', size: { x: 6, y: 6, z: 0.8 }, turnDeg }]), add('ben', 'person.man', x, 0)]), 'overlap').length;
+    for (const turnDeg of [{ x: 90 }, { x: 80, y: 10 }, { x: 100, z: 20 }]) {
+      expect([0, 1, 1.8].map((x) => stands(x, turnDeg)), JSON.stringify(turnDeg)).toEqual([0, 0, 0]);
+      expect([2.4, 2.6].map((x) => stands(x, turnDeg)), JSON.stringify(turnDeg)).toEqual([1, 1]);
+    }
+  });
+
+  it('leaves each two a few tries past the most, and names the likeliest of the pairs it judges roughly', () => {
+    // Thirty who shift about at the corner of a round tower's box, outside the tower. P6 is the deepest in the box.
+    const tower = build('tower', PARTS.map((k) => ({ shape: 'cylinder', size: { x: 8 - k * 0.01, y: 3, z: 8 - k * 0.01 } })));
+    const corner = (index: number, mark: number): [number, number] => {
+      const at = (index === 6 ? 3.1 : 3.46) + ((index * 7 + mark * (index + 3)) % 5) * 0.008;
+      return [at, at];
+    };
+    const queue = FORTY.slice(0, 30).flatMap((index) => [add(`p${index}`, 'person.man', ...corner(index, 0)), walk(`p${index}`, ...Array.from({ length: 30 }, (_, mark): [number, number, number] => [(mark * 24) / 29, ...corner(index, mark)]))]);
+    const doc = ok([{ op: 'update_shot', shotId: 'sh1', durationS: 24 }, tower, ...queue, ...WALL]);
+    const seen = report(doc);
+    expect(seen.tries).toBeGreaterThan(LAYOUT_OVERLAP_TRIES);
+    expect(told(doc, seen)).toEqual([ANA, expect.stringMatching(/^warning (?:P6 and TOWER|TOWER and P6) may be in each other at .* too much in and around the built things here to look at every part$/u)]);
+  });
+
   it('and then on the things of the fewest parts, and writes out what it found in the order it was met', () => {
     const crates = [build('crate', [box(1, 1, 1)], { x: 20 }), build('chest', [box(1, 1, 1)], { x: 20.3 })];
     const doc = ok([{ op: 'update_shot', shotId: 'sh1', durationS: 60 }, ...FORTY.slice(4).map((index) => build(`b${index}`, missed)), ...crates]);
@@ -131,6 +173,11 @@ describe('what a report may cost where built things are in one place', () => {
     // Three pairs at the first moment and one later: by the moment, then by their place in the scene.
     const few = ok([build('a', [box(1, 1, 1)]), add('ana', 'person.woman', 0, 0), build('b', [box(1, 1, 1), box(1, 1, 1)]), add('ben', 'person.man', 0, 9), walk('ben', [0, 0, 9], [5, 0, 0])]);
     expect(problems(few, 'overlap').map((message) => message.replace(/ overlap at .*/u, ''))).toEqual(['A and ANA', 'A and B', 'ANA and B', 'A and BEN', 'B and BEN', 'ANA and BEN']);
+  });
+
+  it('tells of a car a hand into the side of a barrel, and not of one beside it', () => {
+    const beside = (x: number) => problems(ok([build('barrel', [{ shape: 'cylinder', size: { x: 0.7, y: 1.2, z: 0.7 } }]), add('car', 'vehicle.sedan', x, 0)]), 'overlap').length;
+    expect([0.95, 1.25].map(beside)).toEqual([1, 0]);
   });
 
   it('finds a leaning pole as thin as a finger wherever it is walked into', () => {

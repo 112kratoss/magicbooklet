@@ -5,7 +5,8 @@
  * What it may cost is counted, never timed (`LAYOUT_OVERLAP_TRIES`), so the same layout is judged the
  * same on a busy server. Two that have not moved against each other are looked at once in a shot,
  * however many moments it has. Things that keep moving through each other can still ask for more than
- * a report may take: past the limit there is no answer, and whoever asks says so.
+ * a report may take. Past the limit each two have a few tries of their own, so that one busy corner does
+ * not hide who walks through a wall in another; then there is no answer, and whoever asks says so.
  */
 
 import type { Entity, V3 } from '@/vendor/blockout/engine/types';
@@ -15,6 +16,8 @@ import { solidTest, type StandingBox } from './layout-size-report';
 
 /** The most tries of one report: about a fifth of a second on the dev Mac. */
 export const LAYOUT_OVERLAP_TRIES = 3_000_000;
+/** What two may still spend on each other past it. */
+export const LAYOUT_OVERLAP_OWN_TRIES = 3_000;
 /** What a comparison of two boxes costs, in tries: a try is one place, or one line, looked for in a solid or a body. */
 const BOXES_TRIES = 25;
 
@@ -29,9 +32,14 @@ const CHORDS = 16;
 /** Two that have moved no more than this against each other, metres and radians, stand as they did. */
 const STILL = 1e-3;
 
-/** 2D oriented-box overlap (separating axes), both boxes shrunk by `shrink`. */
-export function boxesOverlap(a: StandingBox, b: StandingBox, shrink: number): boolean {
-  if (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) < 0.1) return false;
+/**
+ * How deep two boxes are in each other, both shrunk by `shrink`: the share of the smaller one that is in
+ * the other, along the way that parts them soonest. Null where they are apart (separating axes).
+ */
+export function boxesDeep(a: StandingBox, b: StandingBox, shrink: number): number | null {
+  if (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) < 0.1) return null;
+  const share = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1 - b0, b1 - a0) / Math.min(a1 - a0, b1 - b0);
+  let deep = Math.min(1, share(a.y0, a.y1, b.y0, b.y1));
   const axes = (box: StandingBox) => {
     const f = { x: -Math.sin(box.heading), z: -Math.cos(box.heading) };
     return [f, { x: -f.z, z: f.x }];
@@ -52,10 +60,14 @@ export function boxesOverlap(a: StandingBox, b: StandingBox, shrink: number): bo
   for (const axis of [...axes(a), ...axes(b)]) {
     const pa = ca.map((c) => c.x * axis.x + c.z * axis.z);
     const pb = cb.map((c) => c.x * axis.x + c.z * axis.z);
-    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
+    const [a0, a1, b0, b1] = [Math.min(...pa), Math.max(...pa), Math.min(...pb), Math.max(...pb)];
+    if (a1 < b0 || b1 < a0) return null;
+    deep = Math.min(deep, share(a0, a1, b0, b1));
   }
-  return true;
+  return deep;
 }
+
+export const boxesOverlap = (a: StandingBox, b: StandingBox, shrink: number): boolean => boxesDeep(a, b, shrink) !== null;
 
 type Line = readonly [V3, V3];
 
@@ -71,6 +83,10 @@ interface StandingPart {
     /** How thick it is about those lines. */
     thick: number;
     inside: (place: V3) => boolean;
+    /** Its own axes, half its size along each, and half of the hole of a ring. */
+    axes: readonly [V3, V3, V3];
+    half: V3;
+    hole?: { x: number; y: number };
   };
 }
 
@@ -104,7 +120,11 @@ function standingParts(entity: Entity): StandingPart[] {
     const isItsBox = upright && (shape === 'box' || ((shape === 'cylinder' || shape === 'capsule') && Math.max(size.x, size.z) <= POST_M));
     if (isItsBox) return { box };
     const reach = shape === 'sphere' ? Math.max(size.x, size.y, size.z) / 2 : Math.hypot(size.x, size.y, size.z) / 2;
-    return { box, solid: { centre, reach, ...linesOf(solid), inside: solidTest(solid) } };
+    const rows = turned(turn);
+    const axes = (['x', 'y', 'z'] as const).map((axis): V3 => ({ x: rows[0][axis], y: rows[1][axis], z: rows[2][axis] })) as [V3, V3, V3];
+    const half = { x: size.x / 2, y: size.y / 2, z: size.z / 2 };
+    const band = Math.min(size.z, size.x / 3, size.y / 3);
+    return { box, solid: { centre, reach, ...linesOf(solid), inside: solidTest(solid), axes, half, ...(shape === 'ring' ? { hole: { x: half.x - band, y: half.y - band } } : {}) } };
   });
 }
 
@@ -145,10 +165,32 @@ function lineMeets(from: V3, to: V3, half: V3): boolean {
   return true;
 }
 
+/**
+ * Whether all of a body is past one side of a solid, or in the hole of a ring: whoever stands in an
+ * arena is within reach of every ring of it. `middle` and `half` are of what of the body is looked at.
+ */
+function isClear({ centre, axes, half: size, hole }: NonNullable<StandingPart['solid']>, middle: V3, half: V3, sin: number, cos: number): boolean {
+  const [dx, dy, dz] = [middle.x - centre.x, middle.y - centre.y, middle.z - centre.z];
+  const [x, y, z] = axes.map((axis) => ({
+    away: Math.abs(dx * axis.x + dy * axis.y + dz * axis.z),
+    spans: half.x * Math.abs(cos * axis.x - sin * axis.z) + half.y * Math.abs(axis.y) + half.z * Math.abs(sin * axis.x + cos * axis.z),
+  })) as [Side, Side, Side];
+  if (x.away - x.spans > size.x || y.away - y.spans > size.y || z.away - z.spans > size.z) return true;
+  return hole !== undefined && Math.hypot((x.away + x.spans) / hole.x, (y.away + y.spans) / hole.y) < 1;
+}
+interface Side {
+  away: number;
+  spans: number;
+}
+
 export class BuiltOverlaps {
   private readonly built: ReadonlyMap<string, StandingPart[]>;
   /** Of two whose boxes meet and whose parts do not: how they stood when that was found. */
   private readonly apart = new Map<string, Against>();
+  /** What two have spent of the tries of their own. */
+  private readonly own = new Map<string, number>();
+  /** Where the look that is being taken ends, in the report's tries. */
+  private until = Infinity;
 
   /** `spent` is the report's own count of its tries. */
   constructor(entities: readonly Entity[], private readonly spent: { tries: number } = { tries: 0 }) {
@@ -174,13 +216,18 @@ export class BuiltOverlaps {
     const now = against(places[1], places[0]);
     const before = this.apart.get(pair);
     if (before && isStill(before, now)) return false;
-    if (this.spent.tries >= LAYOUT_OVERLAP_TRIES) return null;
-    if ((!ofA || this.meets(ofA, boxes[1], places[0])) && (!ofB || this.meets(ofB, boxes[0], places[1]))) return true;
-    this.apart.set(pair, now);
-    return false;
+    const from = Math.max(this.spent.tries, LAYOUT_OVERLAP_TRIES);
+    const own = this.own.get(pair) ?? 0;
+    this.until = from + LAYOUT_OVERLAP_OWN_TRIES - own;
+    let meet = ofA ? this.meets(ofA, boxes[1], places[0]) : true;
+    if (meet && ofB) meet = this.meets(ofB, boxes[0], places[1]);
+    if (this.spent.tries > from) this.own.set(pair, own + this.spent.tries - from);
+    if (meet === false) this.apart.set(pair, now);
+    return meet;
   }
 
-  private meets(parts: readonly StandingPart[], body: StandingBox, place: Place): boolean {
+  /** Null where the tries end before a part of it is found that the body is in. */
+  private meets(parts: readonly StandingPart[], body: StandingBox, place: Place): boolean | null {
     const middle = against({ position: { x: body.cx, y: 0, z: body.cz }, heading: body.heading }, { position: { ...place.position, y: 0 }, heading: place.heading });
     const own: StandingBox = { ...body, cx: middle.x, cz: middle.z, heading: middle.turn, y0: body.y0 - place.position.y, y1: body.y1 - place.position.y };
     const [sin, cos] = [Math.sin(own.heading), Math.cos(own.heading)];
@@ -192,11 +239,13 @@ export class BuiltOverlaps {
       const [dx, dz] = [p.x - own.cx, p.z - own.cz];
       return { x: dx * cos - dz * sin, y: p.y - height, z: dx * sin + dz * cos };
     };
-    return parts.some(({ box, solid }) => {
+    const meetsPart = ({ box, solid }: StandingPart): boolean => {
       this.spent.tries++;
       if (solid) {
         const { x, y, z } = inBody(solid.centre);
         if (Math.hypot(Math.max(0, Math.abs(x) - half.x), Math.max(0, Math.abs(y) - half.y), Math.max(0, Math.abs(z) - half.z)) > solid.reach) return false;
+        this.spent.tries++;
+        if (isClear(solid, { x: own.cx, y: height, z: own.cz }, half, sin, cos)) return false;
       } else if (Math.hypot(box.cx - own.cx, box.cz - own.cz) > Math.hypot(own.halfLength, own.halfWidth) + Math.hypot(box.halfLength, box.halfWidth)) {
         return false;
       }
@@ -205,10 +254,15 @@ export class BuiltOverlaps {
       if (!solid) return true;
       this.spent.tries += solid.lines.length;
       if (solid.lines.some(([from, to]) => lineMeets(inBody(from), inBody(to), half))) return true;
-      // Its line is as good as all of it, where it is thin beside the body.
-      if (solid.thick <= Math.min(half.x, half.z)) return false;
+      // Its line is as good as all of it, where it is thinner than the places are apart.
+      if (solid.thick <= Math.min(half.x, half.z) / 2) return false;
       return this.placeIn(solid.inside, box, own, sin, cos);
-    });
+    };
+    for (const part of parts) {
+      if (this.spent.tries >= this.until) return null;
+      if (meetsPart(part)) return true;
+    }
+    return false;
   }
 
   /** Whether any of a body is inside a solid: a grid of places through its box. */
