@@ -4,6 +4,7 @@ import { frameSubjectsPose, type LayoutFramingRequest } from '@/lib/layout-camer
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { add, crownOf, headOf, mannequinRig, stagedBody } from '@/lib/layout-mannequin';
 import { applyLayoutOps } from '@/lib/layout-ops';
+import { PictureStage } from '@/lib/layout-picture-stage';
 import { ASPECT_RATIOS, verticalFov } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator, drawnEnds } from '@/vendor/blockout/engine/evaluate';
 import type { Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
@@ -138,6 +139,26 @@ describe('a framing goes by what is drawn of a person', () => {
         expect(share('b', over), `${name}, the far one`).toBeGreaterThan(0.95);
         expect(share('a', over), `${name}, the near one`).toBeGreaterThan(0.45);
         for (const size of ['MS', 'MCU'] as const) for (const id of ['a', 'b']) expect(share(id, { subjectIds: ['a', 'b'], size }), `${name} in ${size}, ${id}`).toBeGreaterThan(near === 'person.child' ? 0.3 : 0.95);
+      }
+    }
+  });
+
+  it('sees a child over the shoulder of somebody taller, however low the two are', () => {
+    for (const near of ['person.man', 'person.woman']) {
+      for (const [gait, apart] of [['sit', 0.6], ['sit', 1.2], ['crouch', 1.2], ['stand', 0.6], ['stand', 1.2]] as const) {
+        const made = applyLayoutOps(createLayoutDoc({ docId: 'low', name: 'Low' }), [
+          { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: near, x: 0, z: 0, label: 'A' },
+          { op: 'add_entity', sceneId: 'sc1', entityId: 'b', assetId: 'person.child', x: 0, z: -apart, label: 'B' },
+          { op: 'set_marks', shotId: 'sh1', entityId: 'a', marks: [{ time: 0, x: 0, z: 0, gait, faceHeadingDeg: 0 }] },
+          { op: 'set_marks', shotId: 'sh1', entityId: 'b', marks: [{ time: 0, x: 0, z: -apart, gait, faceHeadingDeg: 180 }] },
+          { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a', 'b'], angle: 'over_shoulder' },
+        ] as never);
+        if (!made.ok) throw new Error(JSON.stringify(made.errors));
+        const scene = made.doc.scenes[0]!;
+        const drawn = new PictureStage(scene, scene.shots[0]!).frameAt(0, { width: 160, height: 90, floor: false, colours: false, coverage: true }).subjects!;
+        // The body below may be behind them; four fifths of the child behind them was the face too.
+        expect(drawn.get('b')!.hidden, `${near}, ${gait}, ${apart} m`).toBeLessThan(0.5);
+        expect(drawn.get('a')!.covers, `${near}, ${gait}, ${apart} m`).toBeGreaterThan(0.15);
       }
     }
   });

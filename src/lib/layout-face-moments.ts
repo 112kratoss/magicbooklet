@@ -58,8 +58,8 @@ const together = (said: readonly string[]): string => (said.length < 2 ? said.jo
 function headWords(faces: readonly LayoutShotFace[]): string[][] {
   const heads = faces.map(headOf);
   const words: string[][] = faces.map(() => []);
-  /** What is told of a head begins at how it was last seen: from a turn made out of the picture there is no turning back. */
-  const before = faces.map((_, index) => faces.slice(0, index).findLastIndex((face) => !face.headOut));
+  /** What is told of a head begins at how it was last seen, be it that they came into the picture with it so: from a turn made out of the picture there is no turning back. */
+  const before = faces.map((_, index) => faces.slice(0, index).findLastIndex((face) => !face.headOut || face.seen !== 'out'));
   const change = (index: number, way: 'turn' | 'dip' | 'tilt') => heads[index]![way] - (heads[before[index]!]?.[way] ?? 0);
   /** The last of the changes from here that go to and fro, one soon after another. */
   const toAndFro = (first: number, way: 'turn' | 'dip'): number => {

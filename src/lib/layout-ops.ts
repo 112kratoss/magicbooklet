@@ -76,7 +76,7 @@ import { libraryPose } from './layout-motion-pose';
 import { getsUpFromPose, keptOnTheFloor, motionMarks, risesOffTheFloor, turnedWith } from './layout-motion-play';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
 import { leanScene } from './layout-lean-scene';
-import { isSeat } from './layout-seats';
+import { isSatOn } from './layout-seats';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import { FACE_ASSET_IDS, faceBeats, hasFace, type FaceBeat } from './layout-face';
@@ -205,10 +205,11 @@ type Placed = { position: V3; heading: number };
 const marksIn = (tracks: readonly { marks: readonly unknown[] }[]): number =>
   tracks.reduce((sum, track) => sum + track.marks.length, 0);
 
-/** Operations that change a camera, a shot or a name, and nothing about where an entity is. */
+/** Operations that change a camera, a shot, a name or a face, and nothing about where an entity is. */
 const LEAVES_MOVEMENT_ALONE: ReadonlySet<LayoutOpName> = new Set<LayoutOpName>([
   'create_scene',
   'set_label',
+  'give_face',
   'create_shot',
   'update_shot',
   'delete_shot',
@@ -764,6 +765,9 @@ function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: Fight
   const slower = plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
   return slower + comesDown(people, plan.marks);
 }
+
+/** Somebody told to sit or lie this near a seat's middle, at its own size, is on it, metres: further off they are on the floor beside it. */
+const ON_A_SEAT_M = 0.6;
 
 /** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
 const FIGHT_HALF_M = 0.6;
@@ -1359,7 +1363,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       // A motion they were given is done the way they face; a fight is the way it was staged.
       const isSeated = ({ gait, position }: LayoutActorMark): boolean =>
         (gait === 'sit' || gait === 'lie') &&
-        scene.entities.some(({ assetId, transform: seat }) => isSeat({ assetId }) && Math.hypot(position.x - seat.position.x, position.z - seat.position.z) <= assetSpec(assetId).footprint * seat.scale);
+        scene.entities.some(({ assetId, transform: seat }) => isSatOn(assetId) && Math.hypot(position.x - seat.position.x, position.z - seat.position.z) <= Math.min(assetSpec(assetId).footprint, ON_A_SEAT_M) * seat.scale);
       for (const take of scene.blocking) {
         if (take.tracks.some((track) => track.marks.some((mark) => mark.hit && (track.entityId === entity.id || mark.hit.on === entity.id)))) continue;
         const marks = marksOf(take, entity);
@@ -1641,7 +1645,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const before = { ...scene, entities: scene.entities.map((one) => (one === entity ? { ...one } : one)) };
       Object.assign(entity, { transform, assetId: actor! });
       // An arm of theirs is a little shorter all the same.
-      const lost = blowsLostBy(before, scene, entity.id);
+      const longest = scene.shots.reduce((most, shot) => (shot.duration > most.duration ? shot : most));
+      const lost = blowsLostBy(before, scene, entity.id, (id, t) => motion.stateAt(scene, longest, id, t));
       return lost > 0 ? `${describeLayoutOp(op)}. ${lost === 1 ? 'One blow of their fight does' : `${lost} blows of their fight do`} not reach any more: send all the beats of that fight again, in one perform_fight` : undefined;
     }
     case 'stage_routine': {

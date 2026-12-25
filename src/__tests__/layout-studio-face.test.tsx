@@ -179,6 +179,18 @@ describe('a face set by hand', () => {
     done();
   });
 
+  it('keeps the place of the focus while the creator is in another window', () => {
+    const { studio, reached, done } = withThree();
+    act(() => screen.getByRole('button', { name: 'Go to 3 s · Angry' }).focus());
+    fireEvent.blur(document.activeElement!);
+    act(() => void studio.controller.undo());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Go to 2 s · Shock' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Delete' });
+    expect(reached).not.toHaveBeenCalled();
+    expect(studio.face()).toEqual([[1, 'smile']]);
+    done();
+  });
+
   it('says so where a face given to somebody in a fight leaves a blow short', () => {
     const studio = withActor();
     const { sceneId, shotId } = studio.store.getState();

@@ -196,9 +196,12 @@ export function frameSubjectsPose(
     }
     // Upstream's numbers: 0.75 m behind the near subject, 0.45 m aside, at 0.92 of its height.
     const side = { x: bz, z: -bx };
+    // High enough that the near one's shoulder is under the line to the face of somebody lower, a child for one.
+    const share = 0.75 / (0.75 + length);
+    const over = (near.pos.y + near.height * 0.88 - (far.pos.y + far.height * 0.88) * share) / (1 - share);
     const position = {
       x: near.pos.x + bx * 0.75 + side.x * 0.45,
-      y: clampCameraHeight(near.pos.y + near.height * 0.92),
+      y: clampCameraHeight(Math.max(near.pos.y + near.height * 0.92, Math.min(over, near.pos.y + near.height * 1.4))),
       z: near.pos.z + bz * 0.75 + side.z * 0.45,
     };
     const look = { x: far.pos.x, y: far.pos.y + far.height * 0.88, z: far.pos.z };
