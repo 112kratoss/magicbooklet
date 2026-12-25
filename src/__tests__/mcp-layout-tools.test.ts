@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { logBackendError } from '@/lib/backend-logger';
 import {
   AGENT_LAYOUT_READ_RATE_LIMIT,
   AGENT_LAYOUT_WRITE_RATE_LIMIT,
@@ -18,6 +19,7 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
+import { LAYOUT_REPORT_LINES } from '@/lib/layout-report-lines';
 import * as shotReport from '@/lib/layout-shot-report';
 import { LAYOUT_AXES_WORDS, LAYOUT_EXPORT_WAIT_MAX_SECONDS, MCP_LAYOUT_TOOLS, measuredClipSeconds } from '@/lib/mcp-layout-tools';
 import {
@@ -145,6 +147,26 @@ describe('the layout tools an agent is offered', () => {
     expect(edit.inputSchema.safeParse({ ...args, ops: [{ op: 'run_code' }] }).success).toBe(false);
     expect(edit.inputSchema.safeParse({ ...args, ops: Array.from({ length: 81 }, () => walk) }).success).toBe(false);
     expect(edit.inputSchema.safeParse({ ...args, docVersion: 4 }).success).toBe(false);
+  });
+
+  it('write the names of the operations once, and have room for fifty more', () => {
+    const listed = JSON.stringify(MCP_LAYOUT_TOOLS.map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }) })));
+    for (const op of LAYOUT_OP_NAMES) expect(listed.split(`"${op}"`), op).toHaveLength(2);
+    const each = LAYOUT_OP_NAMES.join('').length / LAYOUT_OP_NAMES.length + '"",'.length;
+    expect(listed.length + 50 * each).toBeLessThan(12_000);
+  });
+
+  it('hold a name to the same operations wherever one is given, and refuse another with all of them', () => {
+    const tool = (name: string) => MCP_LAYOUT_TOOLS.find((one) => one.name === name)!.inputSchema;
+    for (const op of LAYOUT_OP_NAMES) {
+      expect(tool('create_layout').safeParse({ ops: [{ op, anything: 1 }] }).success, op).toBe(true);
+      expect(tool('list_layout_assets').safeParse({ operations: [op] }).success, op).toBe(true);
+    }
+    for (const [name, args] of [['create_layout', { ops: [{ op: 'run_code' }] }], ['list_layout_assets', { operations: ['run_code'] }], ['create_layout', { ops: [{}] }]] as const) {
+      const refused = tool(name).safeParse(args);
+      expect(refused.success, name).toBe(false);
+      if (JSON.stringify(args).includes('run_code')) expect(refused.error!.issues[0]!.message).toContain(LAYOUT_OP_NAMES.join(', '));
+    }
   });
 });
 
@@ -295,6 +317,63 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     expect(said).toEqual(problems.slice(0, said.length).map((problem) => problem.message));
     expect(said.length).toBeGreaterThan(1);
     expect(said.length + Number(more)).toBeGreaterThan(12);
+  });
+
+  it('gives a fight whole when it is asked for by name, and refuses the name in a shot with none', async () => {
+    const fought = staged({ op: 'update_shot', shotId: 'sh1', durationS: 30 }, { op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: 'f', x: 0, z: 0, seed: 3 });
+    const { call } = harness({ doc: fought });
+    const read = await call('get_layout', { layout_id: LAYOUT });
+    expect(read.data.reports[0].report).toMatch(/^FIGHT 60 moves.* and \d+ more \(in the hits list\)$/mu);
+    const asked = await call('get_layout', { layout_id: LAYOUT, report_on: ['FIGHT'] });
+    const line = /^FIGHT 60 moves.*$/mu.exec(asked.data.reports[0].report)![0];
+    expect(line.split(/[,;] /u).length).toBeGreaterThanOrEqual(60);
+    expect(line).not.toContain(' more (in the hits list)');
+    const none = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT, report_on: ['FIGHT'] });
+    expect(none.text).toMatch(/no report_on "FIGHT"/u);
+  });
+
+  it('gives the report where the lines of a feature fail, logs why, and names the lines there are', async () => {
+    const registry = LAYOUT_REPORT_LINES as Record<string, unknown>;
+    const why = new Error('no smoke');
+    registry.effects = () => {
+      throw why;
+    };
+    try {
+      vi.mocked(logBackendError).mockClear();
+      const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
+      expect(read.data.reports[0].report).toContain('EFFECTS: could not be worked out');
+      expect(vi.mocked(logBackendError).mock.calls).toEqual([['layout_report_line_failed', { error: why, group: 'effects', line: 'EFFECTS' }]]);
+      const asked = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT, report_on: ['SMOKE'] });
+      expect(asked.text).toContain('has no report_on "SMOKE" (its report\'s lines are EFFECTS)');
+    } finally {
+      delete registry.effects;
+    }
+  });
+
+  it('keeps the line of the feature an edit has just set, and gives a line it left out by its name', async () => {
+    const line = (name: string) => () => [{ name, says: `${name.toLowerCase()} `.repeat(name === 'SMOKE' ? 90 : 20).trim() }];
+    const registry = LAYOUT_REPORT_LINES as Record<string, unknown>;
+    Object.assign(registry, { smoke: line('SMOKE'), fight: line('BLOWS') });
+    try {
+      const doc = street([{ ...place, x: 0, z: 0 }, { ...place, entityId: 'ben', label: 'Ben', x: 1, z: 0 }]);
+      const read = await harness({ doc }).call('get_layout', { layout_id: LAYOUT });
+      expect(read.data.reports[0].lines_not_shown).toContain('BLOWS');
+      const edited = await harness({ doc }).call('edit_layout', {
+        layout_id: LAYOUT,
+        doc_version: 4,
+        ops: [{ op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 2, by: 'ana', on: 'ben', move: 'jab', outcome: 'lands' }] }],
+      });
+      const { report, lines_not_shown: left } = edited.data.reports[0] as { report: string; lines_not_shown: string[] };
+      expect(report).toContain('\nBLOWS: blows blows');
+      expect(left).toEqual(['SMOKE']);
+      expect(report).toContain('(left out: SMOKE. get_layout with shot_id sh1 and report_on (up to 20 ids) gives theirs)');
+      const asked = await harness({ doc }).call('get_layout', { layout_id: LAYOUT, report_on: ['SMOKE', 'ana'] });
+      expect(asked.data.reports[0].report).toMatch(/\[ana person\.woman\][^]*\nSMOKE: smoke smoke/u);
+      expect(asked.data.reports[0].report).not.toContain('BLOWS');
+    } finally {
+      delete registry.smoke;
+      delete registry.fight;
+    }
   });
 
   it('gives twenty at once inside a bound, one with no label too, and refuses an id that is not in the shot', async () => {

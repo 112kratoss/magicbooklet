@@ -841,7 +841,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
-| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids) makes the report of those subjects alone. |
+| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
 | `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
@@ -912,14 +912,37 @@ order by created_at desc;
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
   connected agent would carry in every conversation. `edit_layout` names the 30 operations and
-  passes their fields through; the server's own parser judges them.
+  passes their fields through; the server's own parser judges them. The names are written once, in
+  `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
+  one with the whole list. A test keeps the seven tools under 12,000 characters.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
   that read "PROBLEMS: none". The report of a shot stays under 1,500 characters, so for a crowd it
   leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
-  under 6,000 characters. Where that is not enough the PROBLEMS line gives fewer messages and says
+  under 6,000 characters. A feature can give lines of its own (`layout-report-lines.ts`): each is
+  whole or left out, the lines of what an edit has just set go after the others, those left out are named in the
+  text and in `lines_not_shown`, and `report_on` takes the name (`FIGHT` for as many moves of a fight as 6,000 characters hold). In such
+  a report the moves of a fight nobody asked for are cut to eight and what was asked for goes last.
+  The order in which a report over its length gives things up is `renderPlans` in
+  `layout-shot-report.ts`: detail of the subjects, subjects past the fourth, the features' lines from
+  the last one, subjects past the second, the lines just set, moves of a fight past the eighth. Where that is not enough the PROBLEMS line gives fewer messages and says
   that the list has the rest, so that the WARNINGS line, the last, is not cut.
+- **The studio's assistant is told of an operation used now and then only when it may need it.**
+  Its prompt is paid for with every message, so it has the everyday operations in full and the
+  others as one line each. Their fields and lists come as NOTES at the top of a message, by group
+  (`LAYOUT_OP_GROUPS` in `layout-op-groups.ts`): the groups whose words are in the request, then those
+  of the last two turns, then those whose features the open scene uses, 4,000 bytes in all. The words
+  are English, with the beginnings of the same words in the commonest other languages (`abroad`), and
+  none of them is sent. A model that needs other notes asks with `show_operations`, which the service
+  answers once; an operation sent without its notes gets them with its refusal. Whatever it asked, its
+  answer may be corrected once: a message is three rounds and four calls at most, inside the same time
+  and hold. A round costs the creator about two credits, so a request in a language with no words here
+  costs that much more when it needs notes, and nothing more when it does not. The text every message
+  has is held to 22,500 bytes: a new operation goes into every message unless it is named in a group,
+  which then costs it one line.
+  `npm run eval:layout-assistant` asks a real model whether it asks or guesses; it says what it would
+  send, and spends provider credits only with `--confirm`.
 - **A fight is told move by move.** Where a shot has one (`perform_fight`, or a routine of kind
   `fight`) the report has a FIGHT line and the answer the same as `hits`: the second, who at whom,
   the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
@@ -929,15 +952,31 @@ order by created_at desc;
   ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
   half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
   Where people cannot keep the pace asked for, the edit's progress line says what it came to.
+- **A ready-made motion is turned the right way as it is applied, and a stored one is not.** The
+  vendored library writes shoulders, elbows, backs and most hips opposite to how the figure is
+  drawn, so until 2026-12-24 a punch or a bow was drawn behind the person, and a fall ended at hip
+  height. `layout-motion-pose.ts` turns the pose and puts it on the floor when
+  `apply_motion_preset`, `apply_action_preset`, `stage_routine` or `choreograph_entities` writes the
+  marks. A layout made before plays as it did; applying the motion again brings the new poses.
+- **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
+  and the rest behind them, nobody faster than about 7.5 m/s. Until 2026-12-24 it ran away from the
+  heading. A shot under 3.5 s is run only, with no catch and no giving up. Of people already in the
+  scene the first runs the way they face, unless somebody after them stands there: then away from
+  them, and the edit's progress line says so.
 - **A fight leaves room for what comes next.** A fighter's footwork ends a second after their last
   beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
   ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
   standing (`getsUp` in `layout-fight.ts`), and one told to `lie` there lies as they fell; where there
-  is no time to get up the report says `slides_lying`, or `springs_up` where they stay in one place. A
-  mark of the fall itself cannot be given a standing gait: the refusal says from when one can be
-  added. The marks that are worked out carry `fallen` and are never the truth: every operation starts from the marks somebody gave (`givenMarks` in `layout-ops.ts`) and
-  `setTrack` works the rest out again, so moving or removing the later mark leaves none behind. An
-  agent sees them as `getting_up`, and changing one is refused with the mark it follows from.
+  is no time to get up the report says `slides_lying`, or `springs_up` where they go no farther than a
+  step. A mark of the fall itself cannot be given a standing gait, unless it is moved in the same
+  operation to where there is time: the refusal says from when one can be added, which mark comes too
+  soon, or from when the fight has them up already. The marks that are worked out carry `fallen` and
+  are never the truth: every operation starts from the marks somebody gave (`givenMarks` in
+  `layout-ops.ts`) and `setTrack` works the rest out again, so moving or removing the later mark
+  leaves none behind. An agent sees them as `getting_up`, and changing one is refused with the mark it
+  follows from.
+  Told to be on their feet between two falls, somebody stays up until the next blow: the fight's own
+  getting-up there is dropped, and a stored layout that still has both is reported as `tips_over`.
 - **A fight is on one level**: whoever stands more than a step above the lowest of them comes down to
   it, as soon as the shot starts. That never costs a beat: where there is no time for it they are down
   there from 0 s. The edit's progress line and the report's `FIGHT` line say whom a fight brings down.
@@ -958,14 +997,25 @@ order by created_at desc;
   the code. A fight with more in it than a track holds is refused at `beats`, with how many of
   them fit. One batch sets at most four fights (`fightsPerBatch`), so that no batch holds the
   server for long.
-- **After a release that adds a field to the layout document, an open studio tab must be reloaded,
-  and the release is rolled forward, not back.** The document's validator is strict: a page or a
-  server from before the field refuses every edit of a layout that has it ("is not a field of a
-  layout") and draws it wrongly. Nothing stored is lost. The fights told beat by beat (`hit`,
-  `keepFacing` and the joints `bodyPitch` and `bodyLift`) are such a release: a tab open since before
-  it must be reloaded once an agent sets a fight in its layout, before it is edited or a clip is
-  exported from it; and with the server rolled back, layouts with a new fight cannot be edited until
-  it is rolled forward again. The page does not ask for the reload itself.
+- **A release that lets a layout hold something new gives it a name, and is rolled forward, not
+  back.** The document's validator is strict: a page or a server from before the field refuses every
+  edit of a layout that has it ("is not a field of a layout") and draws it wrongly. Nothing stored is
+  lost. So the server names the features a document uses beside it, in every answer that carries one
+  to a page (`features`, worked out from the document by `layout-features.ts` and never stored), and
+  a studio tab that is told a name its own code does not know puts the layout away and asks for a
+  reload ("Reload to open this layout"): it plays, edits and exports nothing of it. With unsaved
+  work the usual choice comes first, so the copy can still be kept. A new field or value of the
+  document is one line at the end of `LAYOUT_FEATURES`, and `layout-features.test.ts` fails without
+  it. So is a wider range of a number, which the line gives with the old one (`beyond: { scale:
+  [0.25, 4] }`: a scale outside it is what uses the feature). More of a feature that has shipped is a
+  new name, since open tabs know the old one. What a name cannot say is a raised cap on how many of
+  something there are: an open tab then plays the layout and refuses its edits. Two cases are not
+  covered. A tab opened before the release that added the names asks for nothing: once an agent sets
+  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or one of the 101 ready-made motions
+  of 178 that store `bodyPitch` or `bodyLift` in its layout, it must be reloaded by hand before it is
+  edited or a clip is exported from it. And with the server rolled back, layouts with something newer cannot be
+  edited, and a reload does not help, until it is rolled forward again. A server that has the fight
+  but not the names knows every field above, so a roll back of the names alone harms no layout.
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
   drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and

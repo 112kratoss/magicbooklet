@@ -898,3 +898,81 @@ describe('answers that were lost, and writers that came between', () => {
     expect(store.getState()).toMatchObject({ loadState: 'failed', layoutId: 'layout-7' });
   });
 });
+
+// A tab stays open over releases, and what an agent, the assistant or another tab stores meanwhile
+// may use something this page's code has never heard of (layout-features.ts).
+describe('a layout that uses something this page does not know', () => {
+  const stored = { layoutId: 'layout-1', docVersion: 4, saveState: 'saved' as const };
+  const loaded = (features: string[] | undefined): LayoutLoadAnswer => ({ ok: true, id: 'layout-1', title: 'Newer', docVersion: 6, doc: createLayoutDoc(), ...(features ? { features } : {}) });
+  /** Nothing of the layout is open, nothing holds the reload back, and nothing here can write to it any more. */
+  const isPutAway = async ({ store, controller, api, saves, wait }: ReturnType<typeof studio>) => {
+    expect(store.getState()).toMatchObject({ loadState: 'outdated', doc: null, playing: false, selection: null, layoutId: 'layout-1', saveState: 'saved', saveProblem: null, saveFailing: false });
+    expect(saves.leavingLosesWork()).toBe(false);
+    expect(layoutLeavingNeedsAnAnswer(store.getState())).toBe(false);
+    api.save.mockClear();
+    controller.undo();
+    controller.redo();
+    controller.setLabel('kenji', 'Mine');
+    await wait();
+    await saves.flush({ leaving: true });
+    expect(store.getState().doc).toBeNull();
+    expect(api.save).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  };
+
+  it('is not opened', async () => {
+    const world = studio({ layoutId: null, doc: null, loadState: 'loading' });
+    world.store.setState({ layoutId: 'layout-1' });
+    world.api.load.mockResolvedValue(loaded(['fight', 'from-tomorrow']));
+    await world.saves.open('layout-1');
+    await isPutAway(world);
+  });
+
+  it('is not taken from an agent, and the older version that was open can no longer be edited or played', async () => {
+    const world = studio(stored);
+    world.controller.setLabel('kenji', 'K');
+    await world.wait();
+    world.store.setState({ playing: true, selection: { kind: 'entity', entityId: 'kenji' } });
+    world.api.load.mockResolvedValue(loaded(['from-tomorrow']));
+    expect(await world.saves.takeAgentChange(6)).toBe('outdated');
+    await isPutAway(world);
+  });
+
+  it('is not taken from the assistant’s answer, nor read for it', async () => {
+    const answered = studio(stored);
+    expect(await answered.saves.takeAssistantChange({ docVersion: 5, title: 'T', doc: createLayoutDoc(), features: ['from-tomorrow'] })).toBe('outdated');
+    await isPutAway(answered);
+    const read = studio(stored);
+    read.api.load.mockResolvedValue(loaded(['from-tomorrow']));
+    expect(await read.saves.takeAssistantChange({ docVersion: 6 })).toBe('outdated');
+    await isPutAway(read);
+  });
+
+  it('never takes the creator’s unsaved work with it: the choice comes first, and the copy can still be kept', async () => {
+    const world = studio(stored);
+    world.api.load.mockResolvedValue(loaded(['from-tomorrow']));
+    world.controller.setLabel('kenji', 'Mine');
+    const mine = world.store.getState().doc;
+    expect(await world.saves.takeAgentChange(6)).toBe('asked');
+    expect(world.store.getState()).toMatchObject({ doc: mine, loadState: 'ready', saveState: 'conflict' });
+    expect(await world.saves.keepMineAsCopy()).toBe(true);
+    expect(world.store.getState()).toMatchObject({ doc: mine, loadState: 'ready', saveState: 'saved' });
+
+    const other = studio(stored);
+    other.api.load.mockResolvedValue(loaded(['from-tomorrow']));
+    other.api.save.mockResolvedValueOnce({ ok: false, reason: 'conflict', docVersion: 6 });
+    other.controller.setLabel('kenji', 'Mine');
+    await other.wait();
+    expect(await other.saves.loadNewer()).toBe('outdated');
+    await isPutAway(other);
+  });
+
+  it('is told from one that uses only what the page knows, or whose server names nothing', async () => {
+    for (const features of [undefined, [], ['fight']]) {
+      const { store, api, saves } = studio(stored);
+      api.load.mockResolvedValue(loaded(features));
+      expect(await saves.takeAgentChange(6)).toBe('taken');
+      expect(store.getState()).toMatchObject({ loadState: 'ready', docVersion: 6 });
+    }
+  });
+});

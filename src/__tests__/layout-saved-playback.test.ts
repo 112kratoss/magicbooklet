@@ -10,6 +10,7 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
 import saved from './fixtures/layout-fight-before-beats.json';
+import savedMotions from './fixtures/layout-motions-before-turned.json';
 
 // A fight staged by the engine's own routine and stored before fights were made of beats
 // (2026-12-24). A saved layout keeps its marks, so it must open and play as it did: the digest is of
@@ -57,5 +58,27 @@ describe('a fight saved before fights were made of beats', () => {
 
   it('plays, pose for pose, as it did, but for the elbows of a walk', () => {
     expect(played(doc)).toBe(PLAYED_BEFORE);
+  });
+});
+
+// Five ready-made motions, a dance and a foot chase, stored by the code as it was before the
+// library's bends were turned the right way as they are applied and the chase was rewritten
+// (2026-12-24). The marks hold the poses they were given then, back to front as they are, and a
+// layout somebody has already filmed from must not change under them. Taken again on purpose with the
+// fight's, for the elbows of a walk, a jog and a run and the lean of a run, which its chase and its
+// dance have: with those three lines alone put back, this code still gave the digest before,
+// efce6536bca27767e2308f78fe2cc8a509e0f89786fb768baa4d5608a95b26a1.
+const MOTIONS_PLAYED_BEFORE = 'bd4844c0ae0a03e34a726af45eaba2afcc609e0976b4ba30524be8fa7d5d6cf5';
+
+describe('motions saved before the library was turned the right way', () => {
+  const doc = savedMotions as unknown as LayoutDoc;
+
+  it('still opens: the validator takes it as it is', () => {
+    expect(validateLayoutDoc(doc)).toEqual([]);
+    expect(doc.scenes[0]!.blocking[0]!.tracks).toHaveLength(10);
+  });
+
+  it('plays, pose for pose, as it did, but for the elbows and the lean of whoever travels', () => {
+    expect(played(doc)).toBe(MOTIONS_PLAYED_BEFORE);
   });
 });

@@ -17,6 +17,7 @@ import {
 import { requireRegisteredUser } from '@/lib/account-identity';
 import { LAYOUT_ASSISTANT_LIMITS } from '@/lib/layout-assistant';
 import { answerLayoutAssistantMessage } from '@/lib/layout-assistant-service';
+import { withLayoutFeatures } from '@/lib/layout-features';
 import { authenticateRequest, createServiceClient } from '@/lib/server-helpers';
 
 /**
@@ -143,7 +144,7 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
           // the cool-down is for asking a model, and this asks none.
           try {
             const repeat = await resolved.answerLayoutAssistantMessage({ ...ask, repeatOnly: true });
-            if (repeat.notARepeat !== true) return respond(NextResponse.json(repeat.body, { status: repeat.status }));
+            if (repeat.notARepeat !== true) return respond(NextResponse.json(withLayoutFeatures(repeat.body), { status: repeat.status }));
           } catch (failure) {
             logBackendError('layout_assistant_repeat_lookup_failed', { error: failure });
           }
@@ -167,7 +168,7 @@ export function createLayoutAssistantRouteHandlers({ dependencies }: { dependenc
             }
           }
         }
-        return respond(NextResponse.json(result.body, { status: result.status }));
+        return respond(NextResponse.json(withLayoutFeatures(result.body), { status: result.status }));
       } catch (error) {
         // The counts stay here too: what the message asked and cost is not known.
         // The service answers its own failures. One it did not foresee is still the assistant's to

@@ -52,8 +52,8 @@ export const LAYOUT_ASSISTANT_LIMITS = {
    */
   outputTokensPerSecond: 250,
   /**
-   * The most a model is asked for one message: the answer and, when its batch was refused, one
-   * correction, each asked of the second writer when the first one failed.
+   * The most a model is asked for one message: the answer, the notes it may ask for once and the
+   * one correction it may be given, with a call of the second writer where the first one failed.
    */
   modelCalls: 4,
 } as const;
@@ -65,6 +65,12 @@ export const LAYOUT_ASSISTANT_LIMITS = {
  * sold to the creator in the studio's own panel. To be given back when the studio can switch shots.
  */
 export const LAYOUT_ASSISTANT_WITHHELD_OPS: readonly string[] = ['create_shot', 'create_scene'];
+/**
+ * What the assistant's model sends to be given the fields of operations its message only names
+ * (layout-op-groups.ts): `{"op": "show_operations", "names": ["perform_fight"]}`. Not an operation of
+ * a layout: the service answers it once, beside the one correction, and the parser never sees it.
+ */
+export const LAYOUT_ASSISTANT_SHOW_OP = 'show_operations';
 export const LAYOUT_ASSISTANT_WITHHELD_WORDS =
   'The studio shows one shot of one scene: making another shot or scene is not available here yet. Send no operations for it, and say so in reply, with what can be done in the open shot instead.';
 

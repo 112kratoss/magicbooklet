@@ -454,6 +454,78 @@ describe('the report as a whole', () => {
     expect(text.split('\n')[0]).toBe('SHOT sh1 "1A" 8s 24fps 16:9 super35 rig:sticks entities:30');
   });
 
+  it('leaves out the lines of features whole, the last first, names them, and keeps longest those just changed', () => {
+    const crowd = build([...Array.from({ length: 12 }, (_, i) => person(`p${i}`, i, 0, { label: `PERSON NUMBER ${i}` })), cameraAt(0, 1.6, 12, { x: 5, y: 1, z: 0 })]);
+    const long = (word: string) => () => [{ name: word.toUpperCase(), says: `${word} `.repeat(60).trim(), whole: `${word} in full` }];
+    const linesOf = { effects: long('smoke'), light: long('lamp'), audio: long('rain') };
+    const report = buildLayoutShotReport(crowd, 'sh1', { linesOf });
+    expect(report.lines.map(({ name, group }) => [name, group])).toEqual([['SMOKE', 'effects'], ['LAMP', 'light'], ['RAIN', 'audio']]);
+    const read = (options: Parameters<typeof renderLayoutShot>[1] = {}) => renderLayoutShot(report, options);
+
+    const usual = read({ askWords: 'ask' });
+    expect(usual.text.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
+    expect(usual.linesNotShown.length).toBeGreaterThan(0);
+    expect(usual.linesNotShown).toEqual(['SMOKE', 'LAMP', 'RAIN'].slice(3 - usual.linesNotShown.length));
+    expect(usual.text).toContain(`\n(left out: ${usual.linesNotShown.join(', ')}. ask)\nPROBLEMS: `);
+    // Whole or not at all.
+    for (const { name, says } of report.lines) expect(usual.text.includes(`\n${name}: ${says}\n`)).toBe(!usual.linesNotShown.includes(name));
+
+    const changed = read({ first: ['audio'] });
+    expect(changed.linesNotShown).not.toContain('RAIN');
+    expect(changed.text).toContain('\nRAIN: rain rain');
+
+    const asked = read({ only: ['LAMP'] });
+    expect(asked.text).toContain('\nLAMP: lamp in full\n');
+    expect(asked.text).not.toMatch(/SMOKE|RAIN|left out|PERSON NUMBER 1 /u);
+    // A person who was asked about comes without the lines, and none is said to be left out.
+    expect(read({ only: ['p1'] })).toMatchObject({ linesNotShown: [] });
+    // A shot with room for them has them all.
+    const calm = renderLayoutShot(buildLayoutShotReport(build([cameraAt(0, 1.6, 12, { x: 5, y: 1, z: 0 })]), 'sh1', { linesOf }));
+    expect(calm.linesNotShown).toEqual([]);
+  });
+
+  it('keeps the warnings whatever the features say, and gives a line that is asked for before the moves of a fight', () => {
+    const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`f${i}`, () => [{ name: `FEATURE${String.fromCharCode(65 + i)}`, says: 'word '.repeat(12).trim() }]]));
+    const fought = build([
+      { op: 'update_shot', shotId: 'sh1', durationS: 60 },
+      ...[0, 10, 20].map((x, i) => ({ op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: `f${i}`, x, z: 0, seed: i })),
+      cameraAt(0, 1.6, 12, { x: 5, y: 1, z: 0 }),
+    ]);
+    const report = buildLayoutShotReport(fought, 'sh1', { linesOf: { ...many, effects: () => [{ name: 'EFFECTS', says: 'smoke '.repeat(300).trim() }] } });
+    expect(report.hits.length).toBeGreaterThan(100);
+    report.problems.push({ kind: 'overlap', severity: 'warning', message: 'a word of advice' });
+    const usual = renderLayoutShot(report);
+    expect(usual.text.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
+    expect(usual.text.split('\n').at(-1)).toBe('WARNINGS (advice): a word of advice');
+    expect(usual.text).toMatch(/\n\(left out: \d+ lines\)\n|\n\(left out: FEATURE/u);
+
+    const asked = renderLayoutShot(report, { only: ['EFFECTS'], askWords: 'ask' });
+    expect(asked.linesNotShown).toEqual([]);
+    expect(asked.text).toContain('\nEFFECTS: smoke smoke');
+    expect(asked.text).toMatch(/\nFIGHT \d+ moves.*; and \d+ more /u);
+    const both = renderLayoutShot(report, { only: ['EFFECTS', 'FIGHT'] });
+    expect(both.linesNotShown).toEqual([]);
+    expect(both.text.length).toBeGreaterThan(asked.text.length);
+    // One no report has room for is not advised to be asked for again.
+    const huge = buildLayoutShotReport(fought, 'sh1', { linesOf: { effects: () => [{ name: 'EFFECTS', says: 'x'.repeat(7_000) }] } });
+    expect(renderLayoutShot(huge, { only: ['EFFECTS'], askWords: 'ask' }).text).toContain('(left out: 1 lines. Too long for one report)');
+  });
+
+  it('is given where the lines of a feature fail, and says which', () => {
+    const report = buildLayoutShotReport(createLayoutDoc(), 'sh1', {
+      linesOf: {
+        bad: () => {
+          throw new Error('no');
+        },
+        good: () => [{ name: 'GOOD', says: 'here' }],
+      },
+    });
+    expect(report.lines).toEqual([
+      { name: 'BAD', says: 'could not be worked out', group: 'bad', error: new Error('no') },
+      { name: 'GOOD', says: 'here', group: 'good' },
+    ]);
+  });
+
   it('never cuts a line in two, with the longest words a layout takes and every kind of fault in it', () => {
     const long = (word: string, i: number, length: number) => `${word}-${i}-`.padEnd(length, 'x');
     const crowd = build([

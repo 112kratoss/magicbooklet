@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
+import { viewLayout } from '@/lib/layout-agent-view';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_LIMITS, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
@@ -212,19 +213,59 @@ describe('what a batch may cost (finding 1)', () => {
     }
   });
 
+  // However many stand above it, a fight is planned twice at most. Against the same fight on level
+  // ground, since both are as slow as the machine is: planned again for each person it took seven
+  // times as long.
+  it('takes no more than a few times as long for people on a roof as for the same on the ground', () => {
+    const batch = (roof: number) => [
+      ...Array.from({ length: 32 }, (_, i) => ({ op: 'move_entity', entityId: `e${i}`, x: ((i % 8) >> 1) * 6 + (i % 2) * 1.1, y: i % 8 === 0 ? 0 : roof, z: (i >> 3) * 30 })),
+      ...Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, (_, f) => ({
+        op: 'perform_fight',
+        shotId: 'sh1',
+        beats: [
+          ...Array.from({ length: 56 }, (_beat, i) => ({ atS: Math.round((1 + (i >> 2) * 0.95) * 100) / 100, by: `e${f * 8 + (i % 4) * 2}`, on: `e${f * 8 + (i % 4) * 2 + 1}`, move: 'jab' })),
+          ...[25, 31, 37].map((atS, i) => ({ atS, by: `e${f * 8 + i * 2 + 2}`, on: `e${f * 8}`, move: 'jab' })),
+        ],
+      })),
+    ];
+    const doc = sceneAtTheCaps();
+    const least = (roof: number) =>
+      Math.min(
+        ...Array.from({ length: 5 }, () => {
+          const { result, ms } = timed(() => run(batch(roof), doc));
+          expect(result.ok ? [] : result.errors).toEqual([]);
+          return ms;
+        }),
+      );
+    least(0);
+    const [level, high] = [least(0), least(30)];
+    expect(high / level, `${Math.round(high)} ms against ${Math.round(level)} ms`).toBeLessThan(4);
+  });
+
+  it('lets somebody who was carried below the floor off, and their vehicle be removed', () => {
+    const people = [{ op: 'add_entity', sceneId: 'sc1', entityId: 'pickup', assetId: 'vehicle.pickup', x: 0, y: 20, z: 0 }, person('a', 0, 0)];
+    const low = run([...people, { op: 'attach_entity', entityId: 'a', parentId: 'pickup' }, { op: 'move_entity', entityId: 'pickup', y: 0 }]);
+    if (!low.ok) throw new Error(JSON.stringify(low.errors));
+    for (const op of [{ op: 'attach_entity', entityId: 'a', parentId: null }, { op: 'remove_entity', entityId: 'pickup' }]) {
+      const off = applyLayoutOps(low.doc, [op]);
+      if (!off.ok) throw new Error(JSON.stringify(off.errors));
+      expect(off.doc.scenes[0]!.entities.find((entity) => entity.id === 'a')!.transform.position.y).toBe(0);
+    }
+  });
+
   it('refuses more fights than a batch may set, whichever way they are asked for, at the first one over', () => {
     // 80 of them took 14.8 s on the dev Mac.
-    const people = [person('a', 0, 0), person('b', 1.2, 0)];
+    const people = [person('a', 0, 0), person('b', 1.2, 0), person('c', 20, 0), person('d', 21.2, 0)];
     const three = [
       { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'a', on: 'b', move: 'jab' }] },
       { op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'fight' },
       { op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: 'f', x: 9, z: 0 },
     ];
     const fights = [...three, ...three].slice(0, LAYOUT_LIMITS.fightsPerBatch);
-    fights[3] = { ...three[0]! };
+    fights[3] = { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'c', on: 'd', move: 'jab' }] };
     expect(run([...people, ...fights]).ok).toBe(true);
     expect(refused([...people, ...fights, three[1]!])).toEqual([
-      { index: 2 + LAYOUT_LIMITS.fightsPerBatch, op: 'choreograph_entities', message: 'one batch sets at most 4 fights; send the others in another batch' },
+      { index: 4 + LAYOUT_LIMITS.fightsPerBatch, op: 'choreograph_entities', message: 'one batch sets at most 4 fights; send the others in another batch' },
     ]);
     // Dances are not fights.
     expect(run([...people, ...Array.from({ length: 10 }, () => ({ op: 'choreograph_entities', shotId: 'sh1', entityIds: ['a', 'b'], kind: 'dance' }))]).ok).toBe(true);
@@ -628,5 +669,51 @@ describe('small things (findings 8 and 9)', () => {
     const moved = ok([{ op: 'move_entity', entityId: 'p', x: 10, z: 0.6 }], riding);
     expect(where(moved)).toEqual({ x: 10, z: 0.6 });
     expect(moved.scenes[0]!.entities.find((entity) => entity.id === 'p')!.attachedTo).toBe('car');
+  });
+
+  // Found 2026-12-24: a rider's written place stays behind when its vehicle moves, and the next
+  // operation on the rider began from it, five metres back.
+  describe('a rider whose vehicle has moved since', () => {
+    const crate = { op: 'add_entity', sceneId: 'sc1', entityId: 'crate', assetId: 'prim.cube', x: 20, z: 1 };
+    const carried = ok([
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'cart', assetId: 'vehicle.sedan', x: 20, z: 0 },
+      crate,
+      { op: 'attach_entity', entityId: 'crate', parentId: 'cart' },
+      { op: 'move_entity', entityId: 'cart', x: 25, headingDeg: 90 },
+    ]);
+    const drawn = (doc: LayoutDoc, t = 0, id = 'crate') => {
+      const { position } = new ShotEvaluator(doc.scenes[0]!, shotOf(doc)).evaluate(t).entities.find((entity) => entity.entityId === id)!;
+      return [position.x, position.y, position.z].map((value) => Math.round(value * 100) / 100 + 0);
+    };
+    const after = (...ops: Parameters<typeof ok>[0]) => ok(ops, carried);
+
+    it('is moved from where it is drawn', () => {
+      expect(drawn(carried)).toEqual([26, 0, 0]);
+      expect(drawn(after({ op: 'move_entity', entityId: 'crate', y: 1 }))).toEqual([26, 1, 0]);
+      expect(drawn(after({ op: 'move_entity', entityId: 'crate', z: 3 }))).toEqual([26, 0, 3]);
+      // Lifted and carried on: still in its seat.
+      expect(drawn(after({ op: 'move_entity', entityId: 'crate', y: 1 }, { op: 'move_entity', entityId: 'cart', x: 30 }))).toEqual([31, 1, 0]);
+    });
+
+    it('stays there when it is taken off, or what it rides is removed, or it is put on something else', () => {
+      expect(drawn(after({ op: 'attach_entity', entityId: 'crate', parentId: null }))).toEqual([26, 0, 0]);
+      expect(drawn(after({ op: 'remove_entity', entityId: 'cart' }))).toEqual([26, 0, 0]);
+      expect(drawn(after(person('p', 0, 0), { op: 'attach_entity', entityId: 'crate', parentId: 'p' }))).toEqual([26, 0, 0]);
+    });
+
+    it('sets off from there when it is given a mark', () => {
+      expect(drawn(after({ op: 'add_mark', shotId: 'sh1', entityId: 'crate', mark: { time: 3, x: 30, z: 0 } }))).toEqual([26, 0, 0]);
+    });
+
+    it('is where a rider of its own is seated from', () => {
+      const stacked = after({ ...crate, entityId: 'box', x: 26, y: 1, z: 0 }, { op: 'attach_entity', entityId: 'box', parentId: 'crate' });
+      expect(drawn(stacked, 0, 'box')).toEqual([26, 1, 0]);
+      expect(drawn(ok([{ op: 'move_entity', entityId: 'cart', x: 27 }, { op: 'move_entity', entityId: 'box', y: 2 }], stacked), 0, 'box')).toEqual([28, 2, 0]);
+    });
+
+    it('is said to be there to an agent', () => {
+      const view = viewLayout(carried).scenes[0] as { entities: { entity_id: string; x: number; z: number; heading_deg: number }[] };
+      expect(view.entities.find((entity) => entity.entity_id === 'crate')).toMatchObject({ x: 26, z: 0, heading_deg: 90 });
+    });
   });
 });

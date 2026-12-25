@@ -319,13 +319,18 @@ Booklet's fights (`src/lib/layout-fight.ts`, 2026-12-24) need both:
   (negative: knees bent). They are blended between marks as every joint is.
 
 A mark with none of these plays exactly as it did, which
-`src/__tests__/layout-fight-saved.test.ts` holds for a fight staged before them.
-The engine's own fight routine (`engine/choreography.ts`) is unchanged.
+`src/__tests__/layout-saved-playback.test.ts` holds for a fight staged before them.
+The engine's own fight and foot chase (`engine/choreography.ts`) are unchanged, and
+no longer used: `src/lib/layout-fight-routine.ts` and `src/lib/layout-chase.ts` are.
 
 One thing to know before writing a pose: the notes in `engine/motions.ts` say a
 negative shoulder or hip raises the limb to the front. As `viewport/builders.ts`
 draws it, a negative one swings it to the back, where the toes do not point.
-The library's own moves are left as they are; a new pose follows the drawing
+They say a positive sideways shoulder or hip takes the limb out to its side; drawn,
+it goes across the body.
+The library's own file is left as it is, and so is every stored layout: a motion is
+turned the right way, and put on the floor, as it is applied
+(`src/lib/layout-motion-pose.ts`). A new pose follows the drawing
 (`src/lib/layout-mannequin.ts`).
 
 ## Removed motion presets

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { FileQuestion, MonitorUp, TriangleAlert } from 'lucide-react';
+import { FileQuestion, MonitorUp, RefreshCw, TriangleAlert } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
@@ -494,6 +494,29 @@ export default function LayoutStudioClient({
             <Button variant="secondary" href={layoutStudioAddress(null)} prefetch={false}>
               {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
             </Button>
+          }
+          className="max-w-xl"
+        />
+      </div>
+    );
+  }
+
+  if (loadState === 'outdated') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[var(--ui-bg-page)] p-6" data-layout-studio="outdated">
+        <StatusCallout
+          icon={RefreshCw}
+          title={LAYOUT_STUDIO_WORDS.outdated.title}
+          body={LAYOUT_STUDIO_WORDS.outdated.body}
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" onClick={() => window.location.reload()}>
+                {LAYOUT_STUDIO_WORDS.outdated.reload}
+              </Button>
+              <Button variant="secondary" href={layoutStudioAddress(null)} prefetch={false}>
+                {LAYOUT_STUDIO_WORDS.notFound.toLayouts}
+              </Button>
+            </div>
           }
           className="max-w-xl"
         />

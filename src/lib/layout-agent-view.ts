@@ -11,11 +11,12 @@
  * (LAYOUT_CREATOR_WORDS), and who shows them to a model says so.
  */
 
+import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
 import { layoutEntityPlace } from './layout-ops';
-import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
+import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
 
 /**
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
@@ -316,6 +317,8 @@ export interface LayoutAgentReport {
   hits_per_second?: number;
   /** The ids of the labelled subjects the text had no room for, when there are any. */
   not_shown?: string[];
+  /** The names of the features' lines it had no room for (layout-report-lines.ts), when there are any. */
+  lines_not_shown?: string[];
 }
 
 export type LayoutAgentProblem = Pick<LayoutProblem, 'kind' | 'severity' | 'message'>;
@@ -325,11 +328,16 @@ const saidOf = (found: readonly LayoutProblem[]): LayoutAgentProblem[] =>
 
 export interface ReportShotsOptions {
   now?: () => number;
-  /** Report on these subjects, labelled or not, and on no other. */
+  /** Report on these subjects, labelled or not, and on no other; and on these lines, by name. */
   reportOn?: readonly string[];
+  /** The groups of operations just used: their lines are the last to be left out. */
+  first?: readonly string[];
   /** How the reader asks for the subjects a shot's text leaves out (`renderLayoutShot`). */
   askWords?: (shotId: string) => string;
 }
+
+/** The names a report on this shot can be asked for in `reportOn`, beside its subjects' ids: `FIGHT`, `EFFECTS`. */
+export const reportLineNamesOf = (doc: LayoutDoc, shotId: string): string[] => layoutReportLineNames(buildLayoutShotReport(doc, shotId));
 
 /**
  * The reports of the first few of these shots, each short text with its problems beside it: at most
@@ -339,14 +347,16 @@ export interface ReportShotsOptions {
 export function reportShots(
   doc: LayoutDoc,
   shotIds: readonly string[],
-  { now = () => performance.now(), reportOn, askWords }: ReportShotsOptions = {},
+  { now = () => performance.now(), reportOn, askWords, first }: ReportShotsOptions = {},
 ): LayoutAgentReport[] {
   const began = now();
   const reports: LayoutAgentReport[] = [];
   for (const shotId of shotIds.slice(0, LAYOUT_REPORTS_PER_ANSWER)) {
     if (reports.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
     const report = buildLayoutShotReport(doc, shotId, { includeUnlabelled: reportOn !== undefined });
-    const { text, notShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId) });
+    // The report is given all the same, and only here is there somebody who can put the fault right.
+    for (const line of report.lines) if (line.error !== undefined) logBackendError('layout_report_line_failed', { error: line.error, group: line.group, line: line.name });
+    const { text, notShown, linesNotShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId), first });
     const { problems, warnings } = layoutProblemsAndWarnings(report);
     reports.push({
       shot_id: shotId,
@@ -355,6 +365,7 @@ export function reportShots(
       warnings: saidOf(warnings),
       ...(report.hits.length ? { hits: report.hits.slice(0, LAYOUT_HITS_PER_REPORT), hits_per_second: report.hitsPerSecond } : {}),
       ...(notShown.length ? { not_shown: notShown } : {}),
+      ...(linesNotShown.length ? { lines_not_shown: linesNotShown } : {}),
     });
   }
   return reports;

@@ -36,8 +36,12 @@ export interface LayoutStudioNotice {
   n: number;
 }
 
-/** Whether the layout the page was opened on is here yet. The sample is `ready` at once. */
-export type LayoutLoadState = 'ready' | 'loading' | 'missing' | 'failed';
+/**
+ * Whether the layout the page was opened on is here yet. The sample is `ready` at once. `outdated`:
+ * it uses something this page's code does not know (layout-features.ts), so nothing of it is open
+ * and the page is to be reloaded.
+ */
+export type LayoutLoadState = 'ready' | 'loading' | 'missing' | 'failed' | 'outdated';
 
 /** Where the making of a layout clip stands. */
 export type LayoutDeliverPhase = 'idle' | 'checking' | 'unsupported' | 'drawing' | 'ready' | 'cancelled' | 'failed';

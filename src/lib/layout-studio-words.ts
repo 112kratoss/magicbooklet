@@ -446,6 +446,12 @@ export const LAYOUT_STUDIO_WORDS = {
     body: 'Check your connection, then try again.',
     retry: 'Try again',
   },
+  /** The layout uses something added to the studio after this page was opened. Draft: not yet read by the owner. */
+  outdated: {
+    title: 'Reload to open this layout',
+    body: 'Layout Studio has been updated since you opened this page, and this layout uses something new. It is saved as it is.',
+    reload: 'Reload the page',
+  },
 
   library: {
     title: 'Add to the scene',

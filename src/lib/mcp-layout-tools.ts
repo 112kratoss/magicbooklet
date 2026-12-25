@@ -16,9 +16,10 @@ import {
   type LayoutCatalogueItem,
 } from '@/lib/layout-agent-catalogue';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
-import { LAYOUT_CREATOR_WORDS, layoutIds, reportShots, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
+import { LAYOUT_CREATOR_WORDS, layoutIds, reportLineNamesOf, reportShots, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { layoutStudioAddress } from '@/lib/layout-list';
+import { layoutOpGroupOf } from '@/lib/layout-op-groups';
 import { LAYOUT_OP_NAMES, type LayoutOp, type LayoutOpName } from '@/lib/layout-op-schemas';
 import type { LayoutServiceResult } from '@/lib/layout-project-service';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from '@/lib/layout-set-floors';
@@ -80,10 +81,18 @@ const LAYOUT_ID = z.uuid().describe('The layout_id create_layout or list_layouts
 const CREATE_KEY = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/u, 'a UUID');
 const PLAIN = (max: number) => z.string().trim().refine((value) => isLayoutPlainText(value, max), `1 to ${max} characters of plain text`);
 const TITLE = PLAIN(LAYOUT_LIMITS.nameLength);
-/** An operation as the tool list has it: its name, and fields the server's own parser judges. */
-const OPERATIONS = z
-  .array(z.looseObject({ op: z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]]) }))
-  .max(LAYOUT_LIMITS.opsPerBatch);
+/**
+ * An operation's name. Every connected agent carries the tool list in every conversation, so the
+ * names are written out in it once, in `edit_layout`; the other tools take a word, held to the same
+ * names here, and are refused with all of them.
+ */
+const OP_NAME = z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]]);
+const NOT_AN_OPERATION = `not an operation (they are: ${LAYOUT_OP_NAMES.join(', ')})`;
+const OP_NAME_ELSEWHERE = z
+  .string(NOT_AN_OPERATION)
+  .refine((name): name is LayoutOpName => (LAYOUT_OP_NAMES as readonly string[]).includes(name), NOT_AN_OPERATION);
+/** Operations as the tool list has them: a name, and fields the server's own parser judges. */
+const operations = <Name extends z.ZodType<LayoutOpName>>(name: Name) => z.array(z.looseObject({ op: name })).max(LAYOUT_LIMITS.opsPerBatch);
 const OPERATIONS_WORDS = `Operations in order, at most ${LAYOUT_LIMITS.opsPerBatch}, each {op, ...its fields}. Get an operation's fields from list_layout_assets with operations before you first use it.`;
 
 type Limit = typeof AGENT_LAYOUT_READ_RATE_LIMIT | typeof AGENT_LAYOUT_WRITE_RATE_LIMIT;
@@ -193,9 +202,11 @@ const askForSubjects = (shotId: string): string => `get_layout with shot_id ${sh
  * The reports of these shots, or none. A layout that was saved is saved whatever happens to its
  * report, so a report that fails is logged and left out, and never fails the call that wrote.
  */
-function reportsOf(doc: LayoutDoc, shotIds: readonly string[], reportOn?: readonly string[]): LayoutAgentReport[] | null {
+function reportsOf(doc: LayoutDoc, shotIds: readonly string[], { reportOn, ops = [] }: { reportOn?: readonly string[]; ops?: readonly LayoutOp[] } = {}): LayoutAgentReport[] | null {
   try {
-    return reportShots(doc, shotIds, { reportOn, askWords: askForSubjects });
+    // What was just changed is what is read for: the lines of its features are the last to be left out.
+    const first = ops.flatMap(({ op }) => layoutOpGroupOf(op) ?? []);
+    return reportShots(doc, shotIds, { reportOn, askWords: askForSubjects, first });
   } catch (error) {
     logBackendError('mcp_layout_report_failed', { error });
     return null;
@@ -275,8 +286,8 @@ const listLayoutAssetsTool = defineTool({
   inputSchema: z.object({
     kind: z.enum(LAYOUT_CATALOGUE_KINDS).optional().describe('Only this kind.'),
     search: z.string().max(100).optional().describe('Words an item must all have: "sofa", "orbit", "car".'),
-    operations: z.array(z.enum(LAYOUT_OP_NAMES as [LayoutOpName, ...LayoutOpName[]])).min(1).max(10).optional()
-      .describe('Up to 10 operations to give the fields of. kind and search are then not read.'),
+    operations: z.array(OP_NAME_ELSEWHERE).min(1).max(10).optional()
+      .describe('Up to 10 operations, by the names edit_layout lists, to give the fields of. kind and search are then not read.'),
     limit: z.int().min(1).max(100).optional().describe('Items per page (default 40).'),
     cursor: z.string().regex(/^\d{1,4}$/u).optional().describe('next_cursor from the previous page.'),
   }),
@@ -358,9 +369,10 @@ function writtenLayout(
   shotIds: readonly string[],
   opening: string,
   context: McpToolContext,
+  ops: readonly LayoutOp[],
 ): CallToolResult {
   const { layout } = result;
-  const reports = reportsOf(layout.doc, shotIds);
+  const reports = reportsOf(layout.doc, shotIds, { ops });
   const unreported = reports ? unreportedWords(reports, shotIds) : '';
   return toolSuccess(
     [opening, reportWords(reports, shotIds), `The person can open it at ${studioUrl(context, layout.id)}.`].join('\n'),
@@ -399,7 +411,7 @@ const createLayoutTool = defineTool({
     idempotency_key: CREATE_KEY.optional()
       .describe('Leave it out unless you can make a random UUID of your own. Only to retry this exact call: send one with the first call and the same one with its retry, never with another layout.'),
     title: TITLE.optional().describe(`What to call it, at most ${LAYOUT_LIMITS.nameLength} characters.`),
-    ops: OPERATIONS.optional().describe(OPERATIONS_WORDS),
+    ops: operations(OP_NAME_ELSEWHERE).optional().describe('Operations as edit_layout takes them.'),
   }),
   async handle({ idempotency_key: createKey, title, ops }, context) {
     const limited = await refuseOverLimit(context, AGENT_LAYOUT_WRITE_RATE_LIMIT);
@@ -421,6 +433,7 @@ const createLayoutTool = defineTool({
         ? `This idempotency_key had already made a layout, ${layout.id}, and here it is as it stands now, at doc_version ${layout.docVersion}. No layout was made and none of this call's ops were applied. If you meant a new layout, call again without the key; to change this one, read it with get_layout first.`
         : `Made layout ${layout.id}, at doc_version ${layout.docVersion}${result.applied.length ? `, with ${result.applied.length} operations applied` : ''}. No credits were spent.`,
       context,
+      (ops ?? []) as LayoutOp[],
     );
   },
 });
@@ -465,7 +478,7 @@ const getLayoutTool = defineTool({
     marks_of: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(20).optional()
       .describe('Entity ids, for their marks, and shot ids, for their camera keys.'),
     report_on: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(REPORT_ON_MAX).optional()
-      .describe('Subject ids to report on alone, labelled or not, such as not_shown.'),
+      .describe('Subject ids to report on alone, labelled or not, such as not_shown; or a line by its name, such as FIGHT or lines_not_shown.'),
   }),
   async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf, report_on: reportOn }, context) {
     const limited = await refuseOverLimit(context, AGENT_LAYOUT_READ_RATE_LIMIT);
@@ -486,10 +499,12 @@ const getLayoutTool = defineTool({
     const reported = shotId ?? (sceneId ? doc.scenes.find((scene) => scene.id === sceneId)! : doc.scenes[0]!).shots[0]!.id;
     const filmed = doc.scenes.find((scene) => scene.shots.some((shot) => shot.id === reported))!;
     const subjects = new Set(filmed.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId)).map((entity) => entity.id));
-    const notFilmed = (reportOn ?? []).filter((id) => !subjects.has(id)).map((id) => `report_on ${JSON.stringify(id)}`);
-    if (notFilmed.length > 0) return refuseIds(`The scene of shot ${reported} has no ${notFilmed.join(', ')}`);
+    const others = (reportOn ?? []).filter((id) => !subjects.has(id));
+    const lines = others.length > 0 ? reportLineNamesOf(doc, reported) : [];
+    const notFilmed = others.filter((name) => !lines.includes(name)).map((id) => `report_on ${JSON.stringify(id)}`);
+    if (notFilmed.length > 0) return refuseIds(`The scene of shot ${reported} has no ${notFilmed.join(', ')}${lines.length > 0 ? ` (its report's lines are ${lines.join(', ')})` : ''}`);
     const view = viewLayout(doc, { sceneId, marksOf });
-    const reports = reportsOf(doc, [reported], reportOn);
+    const reports = reportsOf(doc, [reported], { reportOn });
     const notes = [
       view.marksOnRequest ? 'It has many marks: name entities or shots in marks_of for theirs.' : '',
       view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.` : '',
@@ -524,7 +539,7 @@ const editLayoutTool = defineTool({
   inputSchema: z.strictObject({
     layout_id: LAYOUT_ID,
     doc_version: z.int().min(1).max(2 ** 31 - 1).describe('The doc_version your last answer about this layout gave.'),
-    ops: OPERATIONS.optional().describe(OPERATIONS_WORDS),
+    ops: operations(OP_NAME).optional().describe(OPERATIONS_WORDS),
     title: TITLE.optional().describe('A new title for the layout.'),
   }),
   async handle({ layout_id: layoutId, doc_version: docVersion, ops = [], title }, context) {
@@ -553,6 +568,7 @@ const editLayoutTool = defineTool({
         ? `This edit had already landed: layout ${layoutId} is at doc_version ${layout.docVersion}. Nothing was written again.`
         : `Layout ${layoutId} is at doc_version ${layout.docVersion}, with ${ops.length} operation${ops.length === 1 ? '' : 's'} applied${title === undefined ? '' : ' and a new title'}. No credits were spent.`,
       context,
+      ops as LayoutOp[],
     );
   },
 });

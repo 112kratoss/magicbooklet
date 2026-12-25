@@ -20,6 +20,9 @@ const MODULES = [
   'layout-doc-limits.ts',
   'layout-doc-validator.ts',
   'layout-doc.ts',
+  'layout-features.ts',
+  'layout-chase.ts',
+  'layout-motion-pose.ts',
   'layout-fight-moves.ts',
   'layout-fight-routine.ts',
   'layout-fight.ts',
@@ -27,6 +30,7 @@ const MODULES = [
   'layout-op-schemas.ts',
   'layout-ops.ts',
   'layout-projects.ts',
+  'layout-report-lines.ts',
   'layout-scene-pose.ts',
   'layout-shot-report.ts',
 ];
