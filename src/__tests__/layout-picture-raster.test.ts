@@ -101,6 +101,35 @@ describe('drawing a scene with no GPU', () => {
     expect(glowing[1]).toBeGreaterThan(200);
   });
 
+  it('shades a shape whose corners are greys evenly from corner to corner, as a page does, and leaves alone a colour that says so', () => {
+    // Two triangles, white at the top and half as light at the foot: their colour is straight from the material, or through the page's tones.
+    const drawn = (corners: readonly number[], material: THREE.Material) => {
+      const geometry = new THREE.PlaneGeometry(3, 3);
+      // Its corners: top left, top right, foot left, foot right.
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(corners, 3));
+      return draw([named('ball', new THREE.Mesh(geometry, material))]);
+    };
+    const greys = [1, 1, 0.5, 0.5].flatMap((grey) => [grey, grey, grey]);
+    const plain = (toneMapped: boolean) => new THREE.MeshBasicMaterial({ color: 0xff7a1c, vertexColors: true, toneMapped });
+    const bytes = (share: number) => new THREE.Color(0xff7a1c).multiplyScalar(share).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+    const frame = drawn(greys, plain(false));
+    for (const y of [0.3, 0.5, 0.7]) {
+      // The plane is 3 m high, 5 m off, in a frame that sees `high` metres there.
+      const high = 2 * 5 * Math.tan((eye().fov * Math.PI) / 360);
+      const { r, g, b } = bytes(0.75 + (((0.5 - y) * high) / 3) * 0.5);
+      for (const x of [0.4, 0.6]) pixel(frame, x, y).forEach((value, channel) => expect(Math.abs(value - [r, g, b][channel]! * 255), `${x}, ${y}`).toBeLessThan(2.5));
+    }
+    // Through the page's tones the same orange is another.
+    expect(middle(drawn(greys, plain(true)))).not.toEqual(middle(frame));
+    // Under a light the grey is a share of it.
+    const lit = (share: number) => middle(drawn(Array.from({ length: 12 }, () => share), surface(0x808080, { vertexColors: true })));
+    expect(lit(0.5)[0]!).toBeLessThan(lit(1)[0]! - 20);
+    expect(lit(1)).toEqual(middle(draw([named('ball', new THREE.Mesh(new THREE.PlaneGeometry(3, 3), surface(0x808080)))])));
+    // Corners of other colours are one colour a triangle, as before.
+    const coloured = pixel(drawn([1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1], new THREE.MeshBasicMaterial({ vertexColors: true })), 0.45, 0.45);
+    expect(coloured[1]).toBeLessThan(40);
+  });
+
   it('lets a see-through thing show what is behind it, hides nothing by it, and adds a glow', () => {
     const wall = named('wall', box(3, surface(0xff0000), -2));
     const glass = named('glass', box(1, surface(0x0000ff, { transparent: true, opacity: 0.5 }), 2));
@@ -245,6 +274,20 @@ describe('drawing a scene with no GPU', () => {
     const [wallInFog, bodyInFog] = [middle(draw([wall], { haze })), middle(draw([body, wall], { haze }))];
     const both = middle(draw([body, wall], { haze, ...near }));
     both.forEach((value, channel) => expect(Math.abs(value - (wallInFog[channel]! * 0.6 + bodyInFog[channel]! * 0.4))).toBeLessThanOrEqual(1.5));
+  });
+
+  it('calls nobody hidden by what is behind them, where two who fade are one before the other', () => {
+    const wall = named('wall', box(8, surface(0x808080), -8));
+    const [ana, ben] = [named('ana', box(1, surface(0xff0000), -1)), named('ben', box(1.4, surface(0x0000ff), 1))];
+    const seen = (anas: number, bens: number) => draw([wall, ana, ben], { fades: new Map([['ana', anas], ['ben', bens]]) }).subjects;
+    for (const [anas, bens] of [[0.5, 0.5], [0.86, 0.5], [0.2, 0.1]] as const) {
+      expect(seen(anas, bens).get('ana')).toMatchObject({ hidden: 0, hiddenBy: [] });
+      expect(seen(anas, bens).get('ben')).toMatchObject({ hidden: 0, hiddenBy: [] });
+    }
+    // One who is all but there does hide who is behind them, and a wall before both hides both.
+    expect(seen(0.5, 0.86).get('ana')!.hiddenBy).toEqual([{ id: 'ben', share: 1 }]);
+    const before = draw([named('gate', box(3, surface(0x808080), 2)), ana, ben], { fades: new Map([['ana', 0.5], ['ben', 0.5]]) }).subjects;
+    expect([before.get('ana')!.hiddenBy, before.get('ben')!.hiddenBy]).toEqual([[{ id: 'gate', share: 1 }], [{ id: 'gate', share: 1 }]]);
   });
 
   it('names whose copies stand in front, and measures nobody for a veil', () => {

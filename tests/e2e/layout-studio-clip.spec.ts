@@ -76,6 +76,22 @@ function sizes(): LayoutDoc {
   return result.doc;
 }
 
+/**
+ * Two who fade at once, one before the other, and nothing else: a car that points at the camera and
+ * somebody beside its boot, who is seen through it. Laid in another order, that one is missing.
+ */
+function through(isDeeThere = true): LayoutDoc {
+  const result = applyLayoutOps(createLayoutDoc({ docId: 'through', name: 'Through' }), [
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'car', assetId: 'vehicle.sedan', x: 0, z: 0, headingDeg: 180, label: 'Car', color: '#f2c14e' },
+    ...(isDeeThere ? [{ op: 'add_entity', sceneId: 'sc1', entityId: 'dee', assetId: 'person.actor', x: 0.9, z: -1.6, headingDeg: 180, label: 'Dee', color: '#23235b' }] : []),
+    { op: 'update_shot', shotId: 'sh1', durationS: 2 },
+    ...(isDeeThere ? ['car', 'dee'] : ['car']).map((entityId) => ({ op: 'set_presence', entityId, spans: [{ fromS: 0, toS: 1.8, fadeOutS: 1.6 }] })),
+    { op: 'set_camera', shotId: 'sh1', mark: { x: 0.4, y: 1.4, z: 6, lookAt: { x: 0.6, y: 0.9, z: -1 }, focalLengthMm: 75 } },
+  ]);
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return result.doc;
+}
+
 /** The server's clip, written as the server writes it. */
 async function serverClip(doc: LayoutDoc, shotId: string, file: string) {
   const { plan, frames } = scriptOfShot(doc, shotId);
@@ -145,7 +161,7 @@ function readFile(file: string) {
 }
 
 test('a clip made on the server is the clip the studio makes, frame for frame', async ({ page }, info) => {
-  const docs: Record<string, LayoutDoc> = { walk: walk(), goes: goes(), sizes: sizes(), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
+  const docs: Record<string, LayoutDoc> = { walk: walk(), goes: goes(), sizes: sizes(), through: through(), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
   test.setTimeout(EXTRA_DOCS ? 900_000 : 360_000);
   await page.context().addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
   await page.goto('/create-layout?new=sample', { timeout: 0 });
@@ -199,6 +215,11 @@ test('a clip made on the server is the clip the studio makes, frame for frame', 
     expect(worst, `${name}, frame ${same.indexOf(worst)}`).toBeLessThan(FRAME_ERROR);
     // Frames that are not each other's are told apart, so a clip that lagged would fail.
     if (name === 'walk') expect([...late].sort((a, b) => a - b)[late.length >> 1]!).toBeGreaterThan(worst * 2);
+    // And one who is lost behind the car would be seen to be missing.
+    if (name === 'through') {
+      const [both, carAlone] = [doc, through(false)].map((one) => Buffer.from(new LayoutClipPainter(one, plan).draw({ shotId, time: 1 })));
+      expect(apart(both!, carAlone!)).toBeGreaterThan(FRAME_ERROR * 2);
+    }
   }
   console.log(numbers.join('\n'));
 });

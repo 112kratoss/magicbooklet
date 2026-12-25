@@ -22,7 +22,7 @@
  */
 import * as THREE from 'three';
 
-import { BEFORE_DRAWN_KEY, type BeforeDrawn } from './layout-view-looks';
+import { BEFORE_DRAWN_KEY, awayFrom, shapesOf, type BeforeDrawn } from './layout-view-looks';
 
 /** Something in the scene that is named in a picture: every mesh under `root` is its. */
 export interface PictureSubject {
@@ -106,6 +106,8 @@ export interface PictureRequest {
   budget?: number;
   /** Whether it may be drawn coarser to stay within that. Default true. */
   mayBeCoarse?: boolean;
+  /** Only what it would cost (`PictureFrame.work`), for a small part of that: nothing is drawn, and nobody is looked for. */
+  measureOnly?: boolean;
   /** Whether to say how much of each subject is seen (`PictureFrame.subjects`). Default true. */
   coverage?: boolean;
   /** Whether there is to be a picture at all. Without, `rgb` is empty and only what is seen of whom is worked out, for about a quarter less. Default true. */
@@ -189,28 +191,35 @@ function lightOf(scene: THREE.Scene): Light {
   return light;
 }
 
+/** What the shade of a surface is: the light on it, a grey of its own that changes from corner to corner, or none, for one that is one colour all over. */
+type Shading = 'light' | 'grey' | 'none';
+
 /** A colour with how it takes light, resolved to bytes a shade at a time as shades are met. */
 class Palette {
   private readonly byKey = new Map<string, number>();
-  private readonly colours: { r: number; g: number; b: number; lit: boolean; glow: number[] }[] = [];
+  private size = 0;
   private table = new Float32Array(0);
 
   constructor(private readonly most: number) {}
 
-  of(colour: THREE.Color, lit: boolean, glow: THREE.Color | null): number {
+  /** `toned`: whether it goes through the page's tone mapping, as all does but what says it does not. */
+  of(colour: THREE.Color, shading: Shading, glow: THREE.Color | null, toned: boolean): number {
     const glows = glow ? [glow.r, glow.g, glow.b] : [0, 0, 0];
-    const key = `${colour.r},${colour.g},${colour.b},${lit},${glows.join()}`;
+    const key = `${colour.r},${colour.g},${colour.b},${shading},${toned},${glows.join()}`;
     const known = this.byKey.get(key);
     if (known !== undefined) return known;
-    const index = this.colours.length;
-    this.colours.push({ r: colour.r, g: colour.g, b: colour.b, lit, glow: glows });
+    const index = this.size++;
     this.byKey.set(key, index);
-    const table = new Float32Array(this.colours.length * SHADES * 3);
+    const table = new Float32Array(this.size * SHADES * 3);
     table.set(this.table);
     for (let shade = 0; shade < SHADES; shade++) {
       // Lambert: a surface gives back its colour over pi of the light that falls on it.
-      const level = lit ? ((shade / (SHADES - 1)) * this.most) / Math.PI : 1;
-      toneToBytes(colour.r * level + glows[0]!, colour.g * level + glows[1]!, colour.b * level + glows[2]!, table, (index * SHADES + shade) * 3);
+      const share = shade / (SHADES - 1);
+      const level = shading === 'light' ? (share * this.most) / Math.PI : shading === 'grey' ? share : 1;
+      const [r, g, b] = [colour.r * level + glows[0]!, colour.g * level + glows[1]!, colour.b * level + glows[2]!];
+      const at = (index * SHADES + shade) * 3;
+      if (toned) toneToBytes(r, g, b, table, at);
+      else table.set([toByte(r), toByte(g), toByte(b)], at);
     }
     this.table = table;
     return index;
@@ -273,6 +282,18 @@ const isUnlit = (material: THREE.Material): boolean =>
   material instanceof THREE.LineBasicMaterial ||
   material instanceof THREE.PointsMaterial ||
   material instanceof THREE.ShaderMaterial;
+
+const greys = new WeakMap<object, Float32Array | null>();
+/** The colours of a shape's corners where every one of them is a grey, 0 to 1: a shade like the light's, that changes evenly from corner to corner. Null for any other. */
+function greysOf(colours: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): Float32Array | null {
+  let found = greys.get(colours);
+  if (found === undefined) {
+    found = Float32Array.from({ length: colours.count }, (_, at) => colours.getX(at));
+    if (found.some((grey, at) => grey < 0 || grey > 1 || colours.getY(at) !== grey || colours.getZ(at) !== grey)) found = null;
+    greys.set(colours, found);
+  }
+  return found;
+}
 
 class RunMaker {
   readonly runs: Run[] = [];
@@ -417,6 +438,8 @@ class RunMaker {
     const normals = geometry.getAttribute('normal');
     const index = geometry.getIndex();
     const lit = this.coloured && !isUnlit(material);
+    const ofCorners = this.coloured && (material as THREE.MeshLambertMaterial).vertexColors ? geometry.getAttribute('color') : undefined;
+    const grey = ofCorners ? greysOf(ofCorners) : null;
     const eachFlat = kind === 'triangles' && lit && (!normals || (material as THREE.MeshLambertMaterial).flatShading === true);
     this.toClip.multiplyMatrices(this.viewAll, this.model);
     this.turn.getNormalMatrix(this.model);
@@ -443,8 +466,8 @@ class RunMaker {
         place(vertex, vertex);
         if (lit && normals) {
           this.normal.fromBufferAttribute(normals, vertex).applyMatrix3(this.turn).normalize();
-          seen[vertex * FIELDS + 4] = this.lightOn(this.normal);
-        }
+          seen[vertex * FIELDS + 4] = this.lightOn(this.normal) * (grey ? grey[vertex]! : 1);
+        } else if (grey) seen[vertex * FIELDS + 4] = grey[vertex]!;
       }
     } else {
       const a = new THREE.Vector3();
@@ -460,17 +483,21 @@ class RunMaker {
         c.fromBufferAttribute(positions, k).applyMatrix4(this.model);
         this.normal.crossVectors(c.sub(b), a.sub(b)).normalize();
         const level = this.lightOn(this.normal);
-        for (let corner = 0; corner < 3; corner++) seen[(at + corner) * FIELDS + 4] = level;
+        [i, j, k].forEach((vertex, corner) => {
+          seen[(at + corner) * FIELDS + 4] = level * (grey ? grey[vertex]! : 1);
+        });
       }
     }
 
     const own = surfaceColour(material).clone();
     if (tint) own.multiply(tint);
     const glow = lit ? this.glowOf(material) : null;
-    const vertexColours = this.coloured && (material as THREE.MeshLambertMaterial).vertexColors ? geometry.getAttribute('color') : undefined;
-    const flatColour = vertexColours ? -1 : this.coloured ? this.palette.of(own, lit, glow) : 0;
+    const toned = material.toneMapped !== false;
+    const shading: Shading = lit ? 'light' : grey ? 'grey' : 'none';
+    const vertexColours = grey ? undefined : ofCorners;
+    const flatColour = vertexColours ? -1 : this.coloured ? this.palette.of(own, shading, glow, toned) : 0;
     const mixed = new THREE.Color();
-    const toneKey = vertexColours ? `${geometry.id},${own.r},${own.g},${own.b},${lit},${glow?.getHex()}` : '';
+    const toneKey = vertexColours ? `${geometry.id},${own.r},${own.g},${own.b},${lit},${toned},${glow?.getHex()}` : '';
     const tones = this.tones.get(toneKey) ?? new Map<number, number>();
     if (vertexColours) this.tones.set(toneKey, tones);
     const colourOf = (at: number, vertex: () => number[]): number => {
@@ -483,7 +510,7 @@ class RunMaker {
       // One colour a primitive, in 32 steps a channel: enough to tell parts apart, and a bounded palette.
       const mean = (read: (at: number) => number): number => Math.round((vertex.reduce((sum, at) => sum + read(at), 0) / vertex.length) * 31) / 31;
       mixed.setRGB(mean((at) => vertexColours.getX(at)), mean((at) => vertexColours.getY(at)), mean((at) => vertexColours.getZ(at)));
-      return this.palette.of(mixed.multiply(own), lit, glow);
+      return this.palette.of(mixed.multiply(own), shading, glow, toned);
     };
 
     const offset = material.polygonOffset && kind === 'triangles' ? Math.sign(material.polygonOffsetFactor + material.polygonOffsetUnits) : 0;
@@ -865,7 +892,7 @@ function resolve(colour: Float32Array, wide: number, high: number, width: number
 
 /** Draws the scene as it stands. Whoever poses it has done so, and the camera is where it looks from. */
 export function drawPicture({
-  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true, veils = [], haze = null, fades, leftOut,
+  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, measureOnly = false, coverage = true, colours = true, veils = [], haze = null, fades, leftOut,
 }: PictureRequest): PictureFrame {
   let wide = width * samples;
   let high = height * samples;
@@ -884,6 +911,8 @@ export function drawPicture({
   const maker = new RunMaker(camera, wide, high, samples, light, palette, colours, copies, leftOut);
   const ownerOf = new Map<THREE.Object3D, number>(subjects.map((subject, index) => [subject.root, index + 1]));
   const found: { object: Drawable; owner: number; cut: number | null }[] = [];
+  /** The shape each run is of, where somebody fades: the order goes by it. */
+  const shapeOf = new Map<Run, THREE.Object3D>();
   const gather = (object: THREE.Object3D, owner: number): void => {
     // First, since it may say whether the part is drawn at all.
     (object.userData[BEFORE_DRAWN_KEY] as BeforeDrawn | undefined)?.(camera, height);
@@ -898,7 +927,11 @@ export function drawPicture({
   const walksOf = (owner: number): number => (coverage && owner > 0 && owner <= subjects.length ? 2 : 1) + (fadeOf.has(owner) ? 1 : 0);
   const least = found.reduce((sum, { object, owner, cut }) => sum + (cut === null ? maker.leastCost(object) * walksOf(owner) : 0), 0);
   if (least > budget) throw new PictureOverBudget(least);
-  for (const { object, owner, cut } of found) maker.add(object, owner, cut);
+  for (const { object, owner, cut } of found) {
+    const before = maker.runs.length;
+    maker.add(object, owner, cut);
+    if (fades?.size) for (const run of maker.runs.slice(before)) shapeOf.set(run, object);
+  }
 
   // What it would cost, known before a sample is drawn.
   let [grows, rows, fixed] = [(haze ? 4 : 2) * wide * high, 0, 0];
@@ -910,6 +943,7 @@ export function drawPicture({
     fixed += cost.fixed * walks;
   }
   const workAt = (share: number): number => grows * share * share + rows * share + fixed;
+  if (measureOnly) return { width, height, rgb: new Uint8Array(0), subjects: new Map(), coarse: false, work: workAt(1) };
   const share = COARSER.find((one) => (one === 1 || mayBeCoarse) && workAt(one) <= budget);
   if (share === undefined) throw new PictureOverBudget(workAt(1));
   if (share < 1) {
@@ -961,6 +995,9 @@ export function drawPicture({
     });
   }
 
+  /** How near whatever `front` names is, where somebody fades: what is behind them may still be named there. */
+  const frontAt = fadeOf.size > 0 ? nearest.slice() : null;
+
   // Over what is solid, before anything is laid over that: each of those is as far off as it is.
   const clear = new Set([...(haze?.seenThrough ?? [])].map((id) => numberOf.get(id)));
   if (haze && colours) {
@@ -983,15 +1020,17 @@ export function drawPicture({
       const tone = toneOf(run, primitive);
       for (let sample = from; sample <= to; sample++, nearness += nearer, light += lighter, over += overer) {
         if (Math.fround(nearness) < nearest[sample]!) continue;
-        if (run.covers) front[sample] = run.owner;
+        if (run.covers) {
+          front[sample] = run.owner;
+          if (frontAt) frontAt[sample] = nearness;
+        }
         if (colours) lay(sample, palette.at(tone, shadeOf(light, over)), nearness, opacity, run.adds, run.owner);
       }
     });
   };
 
   // Whoever fades is made up apart, nearest surface by nearest surface, and then laid over the rest.
-  const ghosts = fadeOf.size > 0 ? new Uint16Array(count) : null;
-  const own = ghosts ? { nearness: new Float32Array(count), at: new Uint32Array(count) } : null;
+  const own = fadeOf.size > 0 ? { nearness: new Float32Array(count), at: new Uint32Array(count) } : null;
   const drawFading = (owner: number, runs: readonly Run[]): void => {
     const amount = fadeOf.get(owner)!;
     let [top, bottom] = [high, -1];
@@ -1014,25 +1053,40 @@ export function drawPicture({
       if (near === 0) continue;
       own!.nearness[sample] = 0;
       nearest[sample] = near;
-      ghosts![sample] = owner;
-      if (amount >= VEIL) front[sample] = owner;
+      if (amount >= VEIL) {
+        front[sample] = owner;
+        frontAt![sample] = near;
+      }
       if (colours) lay(sample, own!.at[sample]!, near, amount, false, owner);
     }
   };
 
-  // The farthest first, whoever fades among the glass.
-  const layers = maker.runs.filter((run) => !run.hides).map((run) => ({ rank: run.rank, far: run.far, draw: () => drawThrough(run) }));
-  for (const owner of fadeOf.keys()) {
-    const runs = maker.runs.filter((run) => run.hides && run.owner === owner);
-    if (runs.length > 0) layers.push({ rank: 0, far: Math.min(...runs.map((run) => run.far)), draw: () => drawFading(owner, runs) });
+  const through = maker.runs.filter((run) => !run.hides);
+  if (fadeOf.size === 0) for (const run of through.sort((a, b) => a.rank - b.rank || a.far - b.far)) drawThrough(run);
+  else {
+    // As the studio lays them (`awayFrom`): the farthest first, whoever fades among the glass, and their own glass on them.
+    const layers = through.filter((run) => run.rank !== 0 || !fadeOf.has(run.owner)).map((run) => ({ rank: run.rank, away: awayFrom(camera, [shapeOf.get(run)!]), draw: () => drawThrough(run) }));
+    for (const owner of fadeOf.keys()) {
+      const runs = maker.runs.filter((run) => run.owner === owner);
+      if (runs.length === 0) continue;
+      const glass = runs.filter((run) => !run.hides && run.rank === 0).sort((a, b) => a.far - b.far);
+      layers.push({
+        rank: 0,
+        away: awayFrom(camera, shapesOf(subjects[owner - 1]!.root)),
+        draw: () => {
+          drawFading(owner, runs.filter((run) => run.hides));
+          glass.forEach(drawThrough);
+        },
+      });
+    }
+    for (const layer of layers.sort((a, b) => a.rank - b.rank || b.away - a.away)) layer.draw();
   }
-  for (const layer of layers.sort((a, b) => a.rank - b.rank || a.far - b.far)) layer.draw();
 
   return {
     width,
     height,
     rgb: colours ? resolve(colour, wide, high, width, height) : new Uint8Array(0),
-    subjects: coverage ? coverageOf(subjects, owners, maker, front, ghosts, farthest, wide, high, haze) : new Map(),
+    subjects: coverage ? coverageOf(subjects, owners, maker, front, frontAt, farthest, wide, high, haze) : new Map(),
     coarse: share < 1,
     work: workAt(share),
   };
@@ -1075,7 +1129,7 @@ function withinOf(reach: { left: number; right: number; bottom: number; top: num
 }
 
 /** How much of the frame each subject's outline fills, and what stands in front of it. */
-function coverageOf(subjects: readonly PictureSubject[], owners: readonly string[], { runs, reach }: RunMaker, front: Uint16Array, ghosts: Uint16Array | null, farthest: number, wide: number, high: number, haze: PictureHaze | null): Map<string, SubjectCoverage> {
+function coverageOf(subjects: readonly PictureSubject[], owners: readonly string[], { runs, reach }: RunMaker, front: Uint16Array, frontAt: Float32Array | null, farthest: number, wide: number, high: number, haze: PictureHaze | null): Map<string, SubjectCoverage> {
   const found = new Map<string, SubjectCoverage>();
   const met = new Uint16Array(front.length);
   const byOwner = new Map<number, Run[]>();
@@ -1104,8 +1158,8 @@ function coverageOf(subjects: readonly PictureSubject[], owners: readonly string
           if (row < top) top = row;
           if (row > bottom) bottom = row;
           const before = front[sample]!;
-          // Nothing solid at all is there, or it is the subject's own: it is seen.
-          if (before !== owner && before !== 0 && ghosts?.[sample] !== owner) others.set(before, (others.get(before) ?? 0) + 1);
+          // Nothing solid at all is there, it is the subject's own, or it is behind one who fades: it is seen.
+          if (before !== owner && before !== 0 && (!frontAt || frontAt[sample]! > nearness)) others.set(before, (others.get(before) ?? 0) + 1);
           else if (nearness < lost) others.set(hazeOwner, (others.get(hazeOwner) ?? 0) + 1);
         }
       });

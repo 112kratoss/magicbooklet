@@ -101,7 +101,9 @@ describe('a person whose height is given in metres', () => {
     const [tall, natural] = [at(TALL), at(NATURAL)];
     for (const time of [0.5, 1, 2, 3, 5]) {
       const [one, other] = [sides(drawn(tall, time)('ana')), sides(drawn(natural, time)('ana'))];
-      for (const side of ['low', 'tall', 'long'] as const) expect(one[side] / TALL, `${side} at ${time} s`).toBeCloseTo(other[side] / NATURAL, 2);
+      for (const side of ['tall', 'long'] as const) expect(one[side] / TALL, `${side} at ${time} s`).toBeCloseTo(other[side] / NATURAL, 2);
+      // Kept on the floor to the same few centimetres (`keptOnTheFloor`), which for a giant is nearer to it in proportion.
+      expect(Math.abs(one.low / TALL), `low at ${time} s`).toBeLessThan(Math.abs(other.low / NATURAL) + 0.005);
     }
   });
 

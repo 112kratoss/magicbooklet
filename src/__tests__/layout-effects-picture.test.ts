@@ -83,6 +83,25 @@ describe('what comes and goes in a picture drawn with no browser', () => {
     expect(chestAt(1)).toBe(away);
   });
 
+  it('shows somebody half there through a long thing half there that they stand beside, as the studio lays the two', () => {
+    // A car that points at the camera. Its boot is farther than Ana, and its middle is not.
+    const fades = (entityId: string) => ({ op: 'set_presence', entityId, spans: [{ fromS: 0, toS: 4, fadeOutS: 4 }] });
+    const car = { op: 'add_entity', sceneId: 'sc1', entityId: 'car', assetId: 'vehicle.sedan', x: 0, z: 0, headingDeg: 180, label: 'Car', color: '#2f6fde' };
+    const camera = { op: 'set_camera', shotId: 'sh1', mark: { x: 1.4, y: 1.4, z: 7, lookAt: { x: -0.4, y: 0.8, z: 0 }, focalLengthMm: 40 } };
+    const beside = [{ op: 'move_entity', entityId: 'ana', x: -1, z: -1.6 }, { op: 'set_label', entityId: 'ana', label: 'Ana', color: '#d33f49' }];
+    const size = { width: 160, height: 90 };
+    const at = (time: number, ...ops: unknown[]) => {
+      const [scene] = build(...beside, car, camera, ...ops).scenes;
+      return new PictureStage(scene!, scene!.shots[0]!).frameAt(time, size).rgb;
+    };
+    const away = { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 9 }] };
+    const [both, carAlone, whole, nothing] = [at(2, fades('ana'), fades('car')), at(2, away, fades('car')), at(2, away), at(2, away, { op: 'remove_entity', entityId: 'car' })];
+    const differs = (one: Uint8Array, other: Uint8Array, pixel: number) => [0, 1, 2].some((channel) => Math.abs(one[pixel * 3 + channel]! - other[pixel * 3 + channel]!) > 8);
+    const pixels = Array.from({ length: size.width * size.height }, (_, pixel) => pixel);
+    const throughTheCar = pixels.filter((pixel) => differs(whole, nothing, pixel) && differs(both, carAlone, pixel));
+    expect(throughTheCar.length).toBeGreaterThan(60);
+  });
+
   it('holds to its own room with every effect a scene may have', () => {
     const bolts = Array.from({ length: 21 }, (_, i) => effect(`e${i}`, i % 2 ? 'lightning' : 'explosion', { at: { x: i, z: 0 }, startS: 0.5, strength: 1 }));
     const [puffs, rods, flakes, boltPuffs, boltRods] = staged(build(...bolts, effect('s', 'snow', { strength: 1 }), effect('r', 'rain', { strength: 1 }))).show(0.6);

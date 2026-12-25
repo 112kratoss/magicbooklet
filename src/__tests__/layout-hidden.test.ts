@@ -41,14 +41,16 @@ const shotIdsOf = (doc: LayoutDoc) => doc.scenes.flatMap((scene) => scene.shots.
 const words = ({ severity, message }: LayoutProblem) => `${severity}: ${message}`;
 const found = (doc: LayoutDoc, asked?: string[]) => findLayoutHidden(doc, ['sh1'], asked).get('sh1')!;
 const said = (doc: LayoutDoc, asked?: string[]) => found(doc, asked).map(words);
-const NOT_WORKED_OUT = words(hiddenNotWorkedOut(true));
+/** The note of a shot the work did not reach, and what could be told all the same. */
+const IS_NOTE = /^warning: who is hidden was not (fully )?worked out/u;
+const label = (text: string) => ({ label: text });
 
 /** The rooftop fight whose report said that all was well: both are behind the building on the roof. */
-const rooftopFight = (mark: Record<string, unknown>, [red, blue] = [-0.85, 0.25]) => made(
+const rooftopFight = (mark: Record<string, unknown>, [red, blue] = [-0.85, 0.25], more: unknown[] = []) => made(
   { op: 'set_environment', sceneId: 'sc1', kit: 'env.rooftop' },
   add('red', 'person.man', red!, 0, { headingDeg: -90, label: 'RED' }), add('blue', 'person.man', blue!, 0, { headingDeg: 90, label: 'BLUE' }),
   { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 0.8, by: 'red', on: 'blue', move: 'jab', at: 'head', outcome: 'blocked' }, { atS: 1.6, by: 'blue', on: 'red', move: 'cross', at: 'body', outcome: 'lands' }] },
-  camera(mark),
+  camera(mark), ...more,
 );
 const BEHIND_THE_ROOF_HOUSE = { x: 4.549, y: 0.2, z: 4.549, panDeg: 45, tiltDeg: 6.1, focalLengthMm: 35 };
 const IN_THE_OPEN = { x: -0.3, y: 0.8, z: 5.6, lookAt: { x: -0.3, y: 0.95, z: 0 }, focalLengthMm: 28 };
@@ -111,12 +113,52 @@ describe('a problem: a shot that shows nobody it is about', () => {
     expect(without!.report).toMatch(/RED \[red person\.man\] in-frame 100%/u);
     expect(without!.report).toContain('PROBLEMS: none');
     const [report] = reportShots(hidden, ['sh1'], { hidden: await loadLayoutHidden() });
-    expect(report!.report).toContain('PROBLEMS: RED and BLUE are hidden by the set for the whole shot: move the camera or what stands in the way');
+    expect(report!.report).toContain('PROBLEMS: RED and BLUE are hidden by the set for the whole shot: move the camera or what stands in the way, unless the shot is not about them, or they are meant to be hidden');
     expect(report!.problems[0]).toMatchObject({ kind: 'hidden', severity: 'error' });
     expect(found(hidden)[0]!.entityIds).toEqual(['red', 'blue']);
     expect(said(rooftopFight(IN_THE_OPEN))).toEqual([]);
-    // With one of the two in sight the shot does show the fight.
-    expect(said(rooftopFight(BEHIND_THE_ROOF_HOUSE, [-0.6, 0.6]))).toEqual([expect.stringMatching(/^warning: RED is hidden by the set for most of the shot or all of it: .*, unless that is meant$/u)]);
+  });
+
+  it('but not of the fight behind a shot cut into it, of a product or of who looks on', () => {
+    const before = (asset: string, name: string, more: object = {}) => rooftopFight(BEHIND_THE_ROOF_HOUSE, undefined, [add('one', asset, 3.807, 3.029, { ...label(name), ...more })]);
+    for (const doc of [before('prim.cube', 'Product', { scale: 0.4 }), before('person.woman', 'Ana', { headingDeg: -135 })]) {
+      expect(said(doc)).toEqual([expect.stringMatching(/^warning: RED and BLUE are hidden by the set .*, unless that is meant$/u)]);
+    }
+  });
+
+  it('and of the one fighter the set hides for all of it, whoever else is seen', () => {
+    // The two as they stood in the first of these reports: BLUE is seen past the roof house.
+    const stood = (...more: unknown[]) => rooftopFight(BEHIND_THE_ROOF_HOUSE, [-0.6, 0.6], more);
+    const RED = [expect.stringMatching(/^error: RED is hidden by the set for the whole shot: .*, unless the shot is not about them, or they are meant to be hidden$/u)];
+    expect(said(stood())).toEqual(RED);
+    expect(said(stood(lasts(40)))).toEqual(RED);
+    // Without the fight it is one of two people in a set, and advice.
+    const still = made({ op: 'set_environment', sceneId: 'sc1', kit: 'env.rooftop' }, add('red', 'person.man', -0.6, 0, label('RED')), add('blue', 'person.man', 0.6, 0, label('BLUE')), camera(BEHIND_THE_ROOF_HOUSE));
+    expect(said(still)).toEqual([expect.stringMatching(/^warning: RED is hidden by the set/u)]);
+    // And behind a thing it is as anybody is.
+    const hits = { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'red', on: 'blue', move: 'jab', at: 'head', outcome: 'lands' }] };
+    const behindAWall = made(add('wall', 'prim.wall', -0.9, 2, { scale: 0.7 }), add('red', 'person.man', -0.6, 0, { ...label('RED'), headingDeg: -90 }), add('blue', 'person.man', 0.6, 0, { ...label('BLUE'), headingDeg: 90 }), hits, camera({ x: 0.4, y: 1.2, z: 6, lookAt: { x: -0.1, y: 1, z: 0 }, focalLengthMm: 28 }));
+    expect(said(behindAWall)).toEqual([expect.stringMatching(/^warning: RED is hidden by Wall segment/u)]);
+  });
+
+  it('but not of people in a house that is the shot, nor of anybody that small', () => {
+    const inside = (z: number) => made({ op: 'set_environment', sceneId: 'sc1', kit: 'env.houseFull' }, add('ana', 'person.woman', -0.6, 0, label('Ana')), add('ben', 'person.man', 0.6, 0, label('Ben')), camera({ x: 0, y: 2, z, lookAt: { x: 0, y: 1.5, z: 0 }, focalLengthMm: 35 }));
+    expect(said(inside(14))).toEqual([expect.stringMatching(/^warning: Ana and Ben are hidden by the set .*, unless that is meant$/u)]);
+    // Near enough for them to be what it is about, it is.
+    expect(said(inside(9))).toEqual([expect.stringMatching(/^error: Ana and Ben are hidden by the set/u)]);
+  });
+
+  it('nor of somebody behind a named thing in plain sight, or beside one', () => {
+    const product = (more: Record<string, unknown>) => made(add('ana', 'person.woman', 0, -1.2, label('Ana')), add('product', 'prop.crate', 0, 0.6, { scale: 1.6, ...more }), camera({ x: 0, y: 0.6, z: 2.6, lookAt: { x: 0, y: 0.6, z: 0 }, focalLengthMm: 35 }));
+    expect(said(product(label('Product')))).toEqual([expect.stringMatching(/^warning: Ana is hidden by Product .*, unless that is meant$/u)]);
+    expect(said(product({}))).toEqual([expect.stringMatching(/^error: Ana is hidden by/u)]);
+    const beside = (more: Record<string, unknown>, z = 0) => made(wall(0, 2), ana, add('machine', 'prop.vendingMachine', 2.6, z, more), camera(WIDE));
+    expect(said(beside(label('Machine')))).toEqual([expect.stringMatching(/^warning: Ana is hidden by Wall segment/u)]);
+    expect(said(beside({}))).toEqual([expect.stringMatching(/^error: Ana is hidden by Wall segment/u)]);
+  });
+
+  it('and is said with a way out of the only one named, who may be hiding', () => {
+    expect(said(made(add('drape', 'furniture.curtain', 0, 0), add('killer', 'person.man', 0, -0.5, label('Killer')), front(5)))).toEqual(['error: Killer is hidden by Curtain (drape) for the whole shot: move the camera or what stands in the way, unless the shot is not about them, or they are meant to be hidden']);
   });
 
   it('is proved for a shot of any length, as far as the work goes', () => {
@@ -138,10 +180,23 @@ describe('a problem: a shot that shows nobody it is about', () => {
   it('is of people, animals and vehicles where only things have a label', () => {
     const doc = (x: number, z: number) => made(wall(0, 2), ...people(3, (index) => [(index - 1) / 2, 0]), add('case', 'prop.briefcase', x, z, { label: 'Case' }), camera(WIDE));
     expect(said(doc(3, 1))).toEqual([expect.stringMatching(/^warning: Man \(p0\), Man \(p1\) and Man \(p2\) are hidden by Wall segment \(wall\) for most of the shot or all of it: .*unless that is meant$/u)]);
-    expect(said(doc(0.2, 0.4))).toEqual([expect.stringMatching(/^error: .*Man \(p0\), Man \(p1\) and Man \(p2\) are hidden/u)]);
+    expect(said(doc(0.2, 0.4))).toEqual([expect.stringMatching(/^error: Man \(p0\), Man \(p1\) and Man \(p2\) are hidden/u), expect.stringMatching(/^warning: Case is hidden/u)]);
   });
 
-  it('is of the labelled and of whoever is asked about, or of the people where nobody is', () => {
+  it('is the same whoever is asked about, who is told of all the same', () => {
+    const three = (ben?: string) => made(add('wall', 'prim.wall', -1, 2), add('ana', 'person.woman', -1, 0), add('ben', 'person.man', 1.5, 0, ben ? label(ben) : {}), add('cam', 'person.man', 2.6, 0), camera(WIDE));
+    const HERS = [expect.stringMatching(/^warning: Woman \(ana\) is hidden by Wall segment \(wall\) .*, unless that is meant$/u)];
+    expect(said(three())).toEqual(HERS);
+    expect(said(three(), ['ana'])).toEqual(HERS);
+    expect(said(three('Ben'))).toEqual([]);
+    expect(said(three('Ben'), ['ana'])).toEqual(HERS);
+    const alone = made(wall(0, 2), ana, add('ben', 'person.man', 3, 0), camera(WIDE));
+    expect(said(alone)).toEqual([expect.stringMatching(/^error: Ana is hidden/u)]);
+    // Ben, asked about and in plain sight, is still not what the shot is about.
+    expect(said(alone, ['ben'])).toEqual(said(alone));
+  });
+
+  it('is of the labelled, or of the people where nobody is, and advice of whoever else is asked about', () => {
     const stood = (label?: string) => made(wall(0, 2), add('ana', 'person.woman', -0.4, 0), add('ben', 'person.man', 3, 0, label ? { label } : {}), add('box', 'prop.crate', 0.5, 0), front(8, 24));
     // Ana has no label where Ben has one: only a report on her tells.
     expect(said(stood('Ben'))).toEqual([]);
@@ -197,7 +252,7 @@ describe('nothing', () => {
     expect(said(made(ana, add('shield', 'prim.wall', 0, 0.5, { label: 'Shield', scale: 0.8 }), attach('shield', 'ana'), front(4)))).toEqual([]);
     // Not because she is in sight there.
     const held = made(ana, add('shield', 'prim.wall', 0, 0.5, { label: 'Shield', scale: 0.8 }), front(4));
-    expect(said(held)).toEqual([expect.stringMatching(/^error: Ana is hidden by Shield/u)]);
+    expect(said(held)).toEqual([expect.stringMatching(/^warning: Ana is hidden by Shield/u)]);
   });
 
   it('says nothing of a wall crossed half way, nor of stepping out from behind one', () => {
@@ -229,6 +284,14 @@ describe('a crowd', () => {
     expect(said(inAQueue(5))).toEqual([]);
     expect(said(inAQueue(8))).toEqual([]);
     expect(said(made(add('a', 'person.man', -1.6, 1), add('b', 'person.woman', -0.9, 1), ...[0, 1, 2, 3].map((index) => add(`car${index}`, 'vehicle.sedan', 1.6, -index * 5)), camera({ x: 1.2, y: 1.4, z: 7, lookAt: { x: 0.6, y: 1, z: 0 }, focalLengthMm: 28 })))).toEqual([]);
+  });
+
+  it.each([['vehicle.van', 8, 1.2], ['vehicle.bus', 9, 1.2], ['vehicle.sedan', 7, 0.6]])('is told of somebody unnamed behind an unnamed %s, which is not of their kind', (assetId, z, y) => {
+    const behind = (...who: unknown[]) => made(add('ride', assetId, 0, 1.5, { headingDeg: 90 }), ...who, camera({ x: 0, y, z, lookAt: { x: 0, y: y - 0.1, z: 0 }, focalLengthMm: 35 }));
+    expect(said(behind(add('kid', 'person.child', 0, -0.4)))).toEqual([expect.stringMatching(/^warning: Child \(kid\) is hidden by .*\(ride\) .*, unless that is meant$/u)]);
+    expect(said(behind(add('kid', 'person.child', 0, -0.4), add('two', 'person.child', 0.1, -0.9)))).toEqual([expect.stringMatching(/^warning: Child \(kid\) and Child \(two\) are hidden by/u)]);
+    // A car behind it is of its kind.
+    expect(said(behind(add('kid', 'person.child', 0, 3.2), add('low', 'vehicle.motorcycle', 0, -0.6, { headingDeg: 90 })))).toEqual([]);
   });
 
   it('is no problem beside a wall, and those of it who are behind one are advice', () => {
@@ -266,7 +329,9 @@ describe('what is built, a crowd as one, and creatures', () => {
   const fans = (count: number, z: number, more: Record<string, unknown> = {}) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: 'fans', count, x: 0, z, ...more });
 
   it('hide somebody as anything does, and only a wall is a problem', () => {
-    expect(said(made(ana, built('gate', [box(4, 3, 0.3)], 0, 2), front(6)), ['ana'])).toEqual([expect.stringMatching(/^error: Ana is hidden by GATE .*for the whole shot/u)]);
+    expect(said(made(ana, { ...built('gate', [box(4, 3, 0.3)], 0, 2), label: undefined }, front(6)), ['ana'])).toEqual([expect.stringMatching(/^error: Ana is hidden by .*\(gate\) for the whole shot/u)]);
+    // With a name the shot may be of the gate, which is in plain sight.
+    expect(said(made(ana, built('gate', [box(4, 3, 0.3)], 0, 2), front(6)), ['ana'])).toEqual([expect.stringMatching(/^warning: Ana is hidden by GATE .*, unless that is meant$/u)]);
     expect(said(made(ana, add('wall', 'prim.wall', 0, 2, { size: { x: 4, y: 3, z: 0.2 } }), front(6)))).toEqual([expect.stringMatching(/^error: Ana is hidden by Wall segment/u)]);
     expect(said(made(ana, add('horse', 'animal.ridingHorse', 0, 5), front(14)))).toEqual([expect.stringMatching(/^warning: Ana is hidden by Horse \(horse\) .*, unless that is meant$/u)]);
     // She is seen between the legs of a larger one.
@@ -313,7 +378,7 @@ describe('what it may cost', () => {
   const rows = (count: number, kit: string, shots: number) => made({ op: 'set_environment', sceneId: 'sc1', kit }, ...people(count, (index) => [((index % 6) - 2.5) * 0.8, -Math.floor(index / 6) * 0.9], 'P'), front(5, 28), ...sameShots(shots));
 
   it('is one amount for all of an answer’s shots, counted and not timed, and past it nothing is claimed', () => {
-    for (const work of [1, 50_000, 500_000, 1_500_000]) expect(findLayoutHidden(behind(), ['sh1'], [], work).get('sh1')).toEqual([hiddenNotWorkedOut(true)]);
+    for (const work of [1, 50_000, 100_000]) expect(findLayoutHidden(behind(), ['sh1'], [], work).get('sh1')).toEqual([expect.objectContaining({ kind: 'hidden_unknown', message: 'who is hidden was not worked out, as this shot is too full or too long: look at it' })]);
     expect(readFileSync('src/lib/layout-hidden.ts', 'utf8')).not.toMatch(/performance\.now|Date\.now|new Date/u);
   });
 
@@ -323,14 +388,33 @@ describe('what it may cost', () => {
     const answer = findLayoutHidden(heavy, ['sh1', 'sh2', 'sh3', 'light']);
     expect(answer.get('light')!.map(words)).toEqual([expect.stringMatching(/^error: Ana is hidden by Wall segment/u)]);
     // What to do is said, and it is true: nothing about there being too much in the shot.
-    expect(answer.get('sh3')).toEqual([hiddenNotWorkedOut(false)]);
-    expect(hiddenNotWorkedOut(false).message).toBe('who is hidden was not worked out: read this shot alone to have it worked out');
+    for (const shotId of ['sh1', 'sh2', 'sh3']) expect(answer.get(shotId)![0]!.kind).toBe('hidden_unknown');
+  });
+
+  it('keeps the looks that were made: who was hidden at each of them is told of in those words, as advice', () => {
+    const AT_EACH = /^warning: Ana is hidden by Wall segment \(wall\) at every moment looked at: .*, unless that is meant$/u;
+    const cut = (doc: LayoutDoc, work: number) => findLayoutHidden(doc, ['sh1'], [], work).get('sh1')!.map(words);
+    // Cut short in the proof, and in the closer looks before it.
+    for (const work of [2_600_000, 1_100_000]) expect(cut(made(lasts(30), wall(0, 2), ana, camera(WIDE)), work)).toEqual([expect.stringMatching(/^warning: who is hidden was not fully worked out, as this shot is too full or too long: look at it$/u), expect.stringMatching(AT_EACH)]);
+    // Seen at the last of the five: for how long she is hidden is not known, and not told.
+    expect(cut(made(lasts(8), wall(0, 2), ana, walks('ana', [[0, 0, 0], [5.8, 0, 0], [7.5, 4, 0]]), camera(WIDE)), 1_100_000)).toEqual(['warning: who is hidden was not worked out, as this shot is too full or too long: look at it']);
+  });
+
+  it('says to read a shot alone only where that would do', () => {
+    for (const doc of [rows(12, 'env.houseExterior', 4), rows(38, 'env.houseExterior', 4), rows(38, 'env.forest', 4), rows(38, 'env.cityStreet', 2)]) {
+      for (const [shotId, lines] of findLayoutHidden(doc, shotIdsOf(doc))) {
+        const note = lines.map(words).find((line) => IS_NOTE.test(line));
+        if (!note) continue;
+        const alone = findLayoutHidden(doc, [shotId]).get(shotId)!.map(words);
+        expect([shotId, /read this shot alone/u.test(note)]).toEqual([shotId, !alone.some((line) => IS_NOTE.test(line))]);
+      }
+    }
   });
 
   it('is enough for a few people in a set, four shots at once, and for a dozen read alone', () => {
     const four = rows(4, 'env.houseFull', 4);
-    for (const lines of findLayoutHidden(four, shotIdsOf(four)).values()) expect(lines.map(words)).not.toContain(words(hiddenNotWorkedOut(false)));
-    for (const kit of ['env.houseExterior', 'env.cityStreet']) expect(said(rows(12, kit, 1))).not.toContain(NOT_WORKED_OUT);
+    for (const lines of findLayoutHidden(four, shotIdsOf(four)).values()) expect(lines.map(words).filter((line) => IS_NOTE.test(line))).toEqual([]);
+    for (const kit of ['env.houseExterior', 'env.cityStreet']) expect(said(rows(12, kit, 1)).filter((line) => IS_NOTE.test(line))).toEqual([]);
   });
 
   it('is not spent on building a scene again that is known to be too heavy for what is left', () => {
@@ -338,7 +422,7 @@ describe('what it may cost', () => {
     try {
       const doc = made(...people(40, (index) => [(index % 8) * 0.7 - 2.4, -Math.floor(index / 8) * 0.8]), front(6), ...sameShots(4));
       const answer = findLayoutHidden(doc, shotIdsOf(doc), [], 8_000_000);
-      expect([...answer.values()]).toEqual(Array.from({ length: 4 }, () => [hiddenNotWorkedOut(false)]));
+      expect([...answer.values()]).toEqual(Array.from({ length: 4 }, () => [expect.objectContaining({ kind: 'hidden_unknown' })]));
       // One look told what the others would cost, and no other shot of the scene was begun.
       expect(poses).toHaveBeenCalledTimes(1);
     } finally {
@@ -353,7 +437,7 @@ describe('what it may cost', () => {
     })));
     try {
       const heavy = walked(60, 8);
-      expect(findLayoutHidden(heavy, ['sh1'], [], 14_000_000).get('sh1')).toEqual([hiddenNotWorkedOut(true)]);
+      expect(findLayoutHidden(heavy, ['sh1'], [], 14_000_000).get('sh1')).toEqual([hiddenNotWorkedOut({ alone: false })]);
       expect(poses).not.toHaveBeenCalled();
       findLayoutHidden(walked(2, 0), ['sh1'], [], 14_000_000);
       expect(poses).toHaveBeenCalled();

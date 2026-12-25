@@ -1,5 +1,5 @@
 /**
- * Where someone sits on or in a thing: the seats of a car, the back of a horse, the cushions of a
+ * Where someone sits on or in a thing, and what counts as a seat: the seats of a car, the back of a horse, the cushions of a
  * couch. On the thing's own axes, metres from its origin: x across (left is -x), y up, and it faces -z.
  * `y` is the surface sat on, so a sitter's hips are about 0.1 m above it.
  *
@@ -8,7 +8,10 @@
  * its belly (`quadrupedPose(...).frames.belly`, layout-creatures.ts).
  */
 
-import type { Entity } from '@/vendor/blockout/engine/types';
+import { assetSpec } from '@/vendor/blockout/engine/assets';
+import type { Entity, V3 } from '@/vendor/blockout/engine/types';
+
+import { layoutEntitySolids, solidsBox } from './layout-entity-size';
 
 export interface LayoutSeat {
   /** How a person names it: 'saddle', 'front-left', 'middle'. */
@@ -69,3 +72,40 @@ export function layoutSeats({ assetId, transform: { scale } }: Pick<Entity, 'ass
 
 /** Every asset someone can sit on or in. */
 export const LAYOUT_SEATED_ASSETS: readonly string[] = Object.keys(SEATS);
+
+/** Something a person sits or lies on: the furniture, and the props that have a seat. What was built is one only where it is like one (`isSatOn`). */
+export const isSeat = ({ assetId }: Pick<Entity, 'assetId'>): boolean => {
+  const { category } = assetSpec(assetId);
+  return category === 'furniture' || (category === 'props' && Object.hasOwn(SEATS, assetId));
+};
+
+/** What people lie or sit in the middle of, and has no seat of its own above. */
+const LAIN_ON: ReadonlySet<string> = new Set(['bathtub', 'hospitalBed', 'crib'].map((name) => `furniture.${name}`));
+/** Told to sit or lie this near the middle of something, or this near one of its seats, somebody is on it, metres at its own size: further off they are on the floor beside it. */
+const [ON_IT_M, ON_A_SEAT_M] = [0.6, 0.3];
+/** How high over their feet what was built is under whoever sits on it, metres for a grown person: a step is lower, and higher is a stage or a wall they are in. */
+const [LEAST_SEAT_M, MOST_SEAT_M] = [0.25, 0.8];
+/** And how far they may be from an edge of it: a floor that goes on all round them is no seat, however high. */
+const FROM_AN_EDGE_M = 1.1;
+
+/**
+ * Whether somebody of this size who sits or lies at a place is on this thing, where it stands: not a
+ * rug, a desk or a lamp, beside which they are on the floor, and of what was built not a stage or stairs.
+ */
+export function isSatOn(thing: Entity, { position, heading }: { position: V3; heading: number }, place: V3, size: number): boolean {
+  const [dx, dz] = [place.x - position.x, place.z - position.z];
+  const { scale } = thing.transform;
+  // On its own axes.
+  const [x, z] = [dx * Math.cos(heading) - dz * Math.sin(heading), dx * Math.sin(heading) + dz * Math.cos(heading)];
+  if (thing.parts) {
+    const feet = place.y - position.y;
+    const under = layoutEntitySolids(thing)
+      .map((solid) => solidsBox([solid]))
+      .filter(({ min, max }) => x >= min.x && x <= max.x && z >= min.z && z <= max.z && min.y <= feet + MOST_SEAT_M * size);
+    const top = Math.max(-Infinity, ...under.map(({ max }) => max.y)) - feet;
+    if (top < LEAST_SEAT_M * size || top > MOST_SEAT_M * size) return false;
+    return under.some(({ min, max }) => max.y - feet === top && Math.min(x - min.x, max.x - x, z - min.z, max.z - z) <= FROM_AN_EDGE_M * size);
+  }
+  if (!LAIN_ON.has(thing.assetId) && !Object.hasOwn(SEATS, thing.assetId)) return false;
+  return Math.hypot(x, z) <= Math.min(assetSpec(thing.assetId).footprint, ON_IT_M) * scale || layoutSeats(thing).some((seat) => Math.hypot(x - seat.x, z - seat.z) <= ON_A_SEAT_M * scale);
+}

@@ -6,6 +6,20 @@
 
 import type { LayoutBlockingTake, LayoutScene } from './layout-doc-limits';
 
+/** Everybody who rides `id` or whom they ride, or boards them at a mark, at however many removes, and `id`. */
+export function ridesWith(scene: LayoutScene, take: LayoutBlockingTake | undefined, id: string): Set<string> {
+  const beside = new Map<string, string[]>();
+  const join = (a: string, b: string | undefined) => {
+    if (b === undefined) return;
+    for (const [one, other] of [[a, b], [b, a]] as const) beside.set(one, [...(beside.get(one) ?? []), other]);
+  };
+  for (const entity of scene.entities) join(entity.id, entity.attachedTo);
+  for (const track of take?.tracks ?? []) for (const mark of track.marks) join(track.entityId, mark.attachTo);
+  const together = new Set([id]);
+  for (const each of together) for (const other of beside.get(each) ?? []) together.add(other);
+  return together;
+}
+
 export function leanScene(scene: LayoutScene, take: LayoutBlockingTake, entityIds: readonly (string | undefined)[]): LayoutScene {
   const needed = new Set<string>();
   const ahead = [...entityIds];

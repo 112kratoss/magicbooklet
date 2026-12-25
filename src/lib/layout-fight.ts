@@ -563,9 +563,6 @@ export interface PosedFighter {
   joints: Joints;
 }
 
-/** A blow that ends nearer than this to where it was aimed has reached, metres on somebody of scale 1. */
-export const BLOW_REACHES_M = 0.15;
-
 /** How far from where it was aimed a blow ends, metres, with both as they stand at its moment. */
 export function blowMissesBy(by: PosedFighter, on: PosedFighter, hit: Pick<FightHit, 'move' | 'at' | 'outcome'>): number {
   const move = fightMove(hit.move);

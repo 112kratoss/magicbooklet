@@ -18,7 +18,7 @@
  */
 
 import { describeLayoutOperations, layoutCatalogueOverview, searchLayoutCatalogue, type LayoutCatalogueKind } from './layout-agent-catalogue';
-import { reportShots, viewLayout, type LayoutAgentReport } from './layout-agent-view';
+import { countedFacesWords, reportShots, viewLayout, type LayoutAgentReport } from './layout-agent-view';
 import type { LayoutHiddenFinder } from './layout-hidden';
 import { LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_SHOW_OP, LAYOUT_ASSISTANT_WITHHELD_FIELDS, LAYOUT_ASSISTANT_WITHHELD_OPS, layoutAssistantReplyText, type LayoutAssistantTurn } from './layout-assistant';
 import type { LayoutDoc } from './layout-doc-limits';
@@ -226,10 +226,11 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string, fir
   const fits = (json: string) => json.length <= LAYOUT_ASSISTANT_LIMITS.viewCharacters;
   const entityIds = scene.entities.map((entity) => entity.id);
   const sceneIds = [...entityIds, ...scene.shots.map((shot) => shot.id)];
-  const SOME = 'Marks and camera keys are counted (mark_count, key_count) and not all given.';
-  const OPEN_SHOT = 'Marks and camera keys are counted (mark_count, key_count); those of the open shot and of its scene\'s entities are given.';
-  const CAMERA = 'Marks and camera keys are counted (mark_count, key_count); only the open shot\'s camera keys are given.';
-  const NONE = 'Marks and camera keys are counted (mark_count, key_count) and not given.';
+  const faces = countedFacesWords(doc);
+  const SOME = 'Marks and camera keys are counted (mark_count, key_count) and not all given.' + faces;
+  const OPEN_SHOT = 'Marks and camera keys are counted (mark_count, key_count); those of the open shot and of its scene\'s entities are given.' + faces;
+  const CAMERA = 'Marks and camera keys are counted (mark_count, key_count); only the open shot\'s camera keys are given.' + faces;
+  const NONE = 'Marks and camera keys are counted (mark_count, key_count) and not given.' + faces;
   /** What a view says of its own marks: nothing where all it was asked for are in it. */
   const short = (view: ReturnType<typeof viewLayout>, line: string): string | null => (view.marksOmitted > 0 || view.marksOnRequest ? line : null);
 

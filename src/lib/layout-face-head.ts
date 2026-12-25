@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import { FACE_CHANNELS, hasFace, type FaceChannel } from '@/lib/layout-face';
-import { BEFORE_DRAWN_KEY, FLAT_ACCENT_KEY, type BeforeDrawn, type FlatAccent } from '@/lib/layout-view-looks';
+import { BEFORE_DRAWN_KEY, FLAT_ACCENT_KEY, THERE_KEY, type BeforeDrawn, type FlatAccent } from '@/lib/layout-view-looks';
 import type { Entity } from '@/vendor/blockout/engine/types';
 
 const DEG = Math.PI / 180;
@@ -70,7 +70,11 @@ function tabled(knots: readonly number[], values: readonly number[], u: number):
   );
 }
 
+/** How far in the neck's lowest ring is drawn: it is under the shoulders, and a tilt that lifts it out must not show the neck from inside. */
+const TUCKED_IN = 0.72;
+
 function ringAt(u: number): { a: number; f: number; k: number; n: number } {
+  if (u < RING_U[0]) return { a: RING_A[0] * TUCKED_IN, f: RING_F[0] * TUCKED_IN, k: RING_K[0] * TUCKED_IN, n: RING_N[0] };
   if (u <= CROWN_FROM) {
     return {
       a: tabled(RING_U, RING_A, u),
@@ -446,7 +450,7 @@ function headShape(height: number, chinY: number): HeadShape {
 export interface FaceHead {
   /** The head and neck: goes under the mannequin's head joint, at the base of the neck. */
   head: THREE.Group;
-  /** The slope from the neck to the shoulders: goes on the torso, at the same place. */
+  /** The slope from the neck to the shoulders, and what is in the neck: goes on the torso, at the same place. */
   yoke: THREE.Mesh;
   /** Pose the face. `pose` is a body's joints with the face over them, of which only the face's channels are read, and `who` whose it is: no two people blink together. */
   setPose(pose: Record<string, number> | undefined, time: number, who?: string): void;
@@ -502,7 +506,15 @@ function skin(color = SKIN): THREE.MeshLambertMaterial {
 
 function yokeShape(height: number, shoulderWidth: number): THREE.BufferGeometry {
   // Rings from the neck's base out and down to the shoulders: height below the neck, half-width, half-depth.
+  // Above them a dome inside the neck, a little narrower than it: the neck is stiff and turns with the
+  // head, so thrown back its front comes off the shoulders, and through there one would see the sky.
   const rings: [number, number, number][] = [
+    [0.205 * height, 0, 0],
+    [0.19 * height, 0.09 * height, 0.08 * height],
+    [0.15 * height, 0.16 * height, 0.145 * height],
+    [0.1 * height, 0.205 * height, 0.187 * height],
+    [0.05 * height, 0.228 * height, 0.208 * height],
+    [0.0, 0.235 * height, 0.215 * height],
     [0.0, 0.255 * height, 0.24 * height],
     [-0.018, 0.36 * height, 0.27 * height],
     [-0.04, shoulderWidth * 0.36, 0.34 * height],
@@ -599,7 +611,7 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
       place.set(0, chinY + height / 2, 0).applyMatrix4(lines.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
       const away = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? Math.max(1e-6, -place.z) : 1;
       const tall = (height * lines.matrixWorld.getMaxScaleOnAxis() * camera.projectionMatrix.elements[5]! * pixelsHigh) / (2 * away);
-      lines.material.opacity = WIRE_OPACITY * Math.min(1, Math.max(0, (tall - WIRE_GONE_PX) / (WIRE_FROM_PX - WIRE_GONE_PX)));
+      lines.material.opacity = WIRE_OPACITY * ((lines.userData[THERE_KEY] as number | undefined) ?? 1) * Math.min(1, Math.max(0, (tall - WIRE_GONE_PX) / (WIRE_FROM_PX - WIRE_GONE_PX)));
     };
     const page = new THREE.Vector4();
     lines.onBeforeRender = (renderer, _scene, camera) => fade(camera, renderer.getCurrentViewport(page).w);

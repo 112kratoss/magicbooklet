@@ -177,6 +177,49 @@ export function bodyPoints(rig: MannequinRig, joints: Joints): BodyPoints {
   };
 }
 
+/** What is drawn round the bones, for the 1.78 m reference person: how thick each limb is, and the boxes of the hips and a foot, by halves (builders.ts, `buildPerson`). */
+const DRAWN = { thigh: 0.075, shin: 0.064, upperArm: 0.055, forearm: 0.0495, torso: 0.17, hips: { up: 0.02, y: 0.09, z: 0.1 }, foot: { up: 0.03, ahead: 0.05, x: 0.075, y: 0.03, z: 0.11 } } as const;
+/** A limb is a capsule of 0.7 of its bone, in the middle of it. */
+const CAPSULE_ENDS = [0.15, 0.85] as const;
+
+/** How low what is drawn of somebody in this pose is, metres over the ground they are on: their toes, a shin's thickness and a back too, which their joints say nothing of. */
+export function drawnLows(rig: MannequinRig, joints: Joints): { trunk: number; arms: number; legs: Readonly<Record<Side, number>> } {
+  const { s } = rig;
+  const at = bodyPoints(rig, joints);
+  // The way the feet point is where a shin a quarter turn further ahead would go.
+  const kicked = bodyPoints(rig, { ...joints, kneeL: of(joints, 'kneeL') - Math.PI / 2, kneeR: of(joints, 'kneeR') - Math.PI / 2 });
+  const capsule = (from: V3, to: V3, thick: number): number => Math.min(...CAPSULE_ENDS.map((u) => mix(from, to, u).y)) - thick * s;
+  const pitch = of(joints, 'bodyPitch');
+  const shoulders = mix(at.shoulder.L, at.shoulder.R, 0.5);
+  // The chest is 0.55 of the way up the back and the shoulders 0.92.
+  const back = times(sub(shoulders, at.chest), 1 / 0.37);
+  const trunk = Math.min(
+    at.pelvis.y + (DRAWN.hips.up * Math.cos(pitch) - DRAWN.hips.y * Math.abs(Math.cos(pitch)) - DRAWN.hips.z * Math.abs(Math.sin(pitch))) * s,
+    capsule(sub(at.chest, times(back, 0.55)), add(at.chest, times(back, 0.45)), DRAWN.torso),
+    at.head.y - rig.headR,
+  );
+  const arm = (side: Side): number => Math.min(capsule(at.shoulder[side], at.elbow[side], DRAWN.upperArm), capsule(at.elbow[side], at.hand[side], DRAWN.forearm));
+  const leg = (side: Side): number => {
+    const down = times(sub(at.foot[side], at.knee[side]), 1 / rig.lowerLeg);
+    const ahead = times(sub(kicked.foot[side], kicked.knee[side]), 1 / rig.lowerLeg);
+    // Only how far each of its edges goes up or down counts, and the third is across the other two.
+    const across = down.z * ahead.x - down.x * ahead.z;
+    const { foot } = DRAWN;
+    return Math.min(
+      at.foot[side].y + (-foot.up * down.y + foot.ahead * ahead.y - foot.x * Math.abs(across) - foot.y * Math.abs(down.y) - foot.z * Math.abs(ahead.y)) * s,
+      capsule(at.hip[side], at.knee[side], DRAWN.thigh),
+      capsule(at.knee[side], at.foot[side], DRAWN.shin),
+    );
+  };
+  return { trunk, arms: Math.min(arm('L'), arm('R')), legs: { L: leg('L'), R: leg('R') } };
+}
+
+/** The lowest of all that is drawn of them. */
+export function lowestDrawn(rig: MannequinRig, joints: Joints): number {
+  const { trunk, arms, legs } = drawnLows(rig, joints);
+  return Math.min(trunk, arms, legs.L, legs.R);
+}
+
 /* ------------------------------------- places to pose -------------------------------------- */
 
 /** The two-piece limb that hangs down -y and ends at `target`: its swing, its spread and its bend. */

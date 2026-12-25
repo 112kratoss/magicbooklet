@@ -12,7 +12,7 @@ import { BOLT_IN_FOG, FOG_COLOUR, FOG_HORIZON_M, SCENE_PARTICLES, effectBoundsAt
 import { sceneHosts } from './layout-effects-hosts';
 import { putSceneEffects } from './layout-effects-shape';
 import { PRESENT_ENOUGH, entitiesInShot, presenceAt } from './layout-presence';
-import { DEPTH_ONLY_KEY, FLAT_LOOK_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, SCENE_SKY_NAME, freeFlatLook } from './layout-view-looks';
+import { DEPTH_ONLY_KEY, FLAT_LOOK_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, SCENE_SKY_NAME, THERE_KEY, awayFrom, freeFlatLook, shapesOf } from './layout-view-looks';
 
 /** Where the view has somebody at this moment: the root everything of theirs hangs under. */
 export type RootOf = (entityId: string) => THREE.Object3D | null;
@@ -25,13 +25,15 @@ interface Fade {
   root: THREE.Object3D;
   /** Each mesh, with the copy that fills the depth buffer before it. */
   parts: { mesh: THREE.Mesh; depth: THREE.Mesh; castShadow: boolean }[];
+  /** What is drawn on them in lines, as on the skin of a face: it hides nothing. */
+  lines: THREE.Line[];
 }
 interface MaterialBefore {
   transparent: boolean;
   opacity: number;
 }
 
-const wornBy = (mesh: THREE.Mesh): THREE.Material[] => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]);
+const wornBy = ({ material }: THREE.Mesh | THREE.Line): THREE.Material[] => (Array.isArray(material) ? material : [material]);
 /** Whether three.js draws it with what can be seen through, after all that cannot. */
 const seeThrough = (object: THREE.Object3D): boolean => {
   const { material } = object as { material?: THREE.Material | THREE.Material[] };
@@ -84,25 +86,35 @@ class SubjectFades {
     for (const { mesh, depth, castShadow } of fade.parts) {
       const worn = wornBy(mesh);
       // Glass stays glass: with its depth drawn, what is behind it would be gone.
-      const glass = worn.some((material) => (this.before.get(material) ?? material).transparent);
+      const glass = this.isGlass(mesh);
       for (const material of worn) this.fadeMaterial(material, whole ? 1 : amount);
       const offset = worn.find((material) => material.polygonOffset)?.polygonOffsetFactor ?? 0;
       depth.material = this.depths[Math.sign(offset) + 1]!;
       depth.visible = !whole && !glass;
       mesh.castShadow = castShadow && amount >= PRESENT_ENOUGH;
     }
+    for (const line of fade.lines) {
+      line.userData[THERE_KEY] = whole ? 1 : amount;
+      for (const material of wornBy(line)) this.fadeMaterial(material, whole ? 1 : amount);
+    }
     if (whole || amount <= GONE) this.half.delete(fade);
     else this.half.add(fade);
   }
 
+  /** Whether it could be seen through before anybody faded. */
+  private isGlass(object: THREE.Mesh | THREE.Line): boolean {
+    return wornBy(object).some((material) => (this.before.get(material) ?? material).transparent);
+  }
+
   private begin(root: THREE.Object3D): Fade {
-    const meshes: THREE.Mesh[] = [];
+    const lines: THREE.Line[] = [];
     root.traverse((object) => {
-      if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh);
+      if ((object as THREE.Line).isLine) lines.push(object as THREE.Line);
     });
     return {
       root,
-      parts: meshes.map((mesh) => {
+      lines,
+      parts: shapesOf(root).map((mesh) => {
         const depth = depthOf(mesh, this.depths[1]);
         depth.userData[DEPTH_ONLY_KEY] = true;
         depth.raycast = () => {};
@@ -131,7 +143,8 @@ class SubjectFades {
 
   /**
    * For one drawing by this camera, the order of whatever can be seen through while somebody is half
-   * there: from the farthest to the nearest, and of each who fades the depth before the colour.
+   * there: from the farthest to the nearest, and of each who fades the depth before the colour, and
+   * their own glass and lines last, which lie on the rest of them.
    * three.js orders by the middle of each mesh, which cannot say either. The places are between 0
    * and 1, so all that has an order of its own (the pale behind a fog, the handles) keeps it.
    */
@@ -139,31 +152,21 @@ class SubjectFades {
     this.putBack();
     for (const fade of this.half) if (!fade.root.parent) this.half.delete(fade);
     if (this.half.size === 0) return;
-    const middle = new THREE.Vector3();
-    const awayOf = (objects: readonly THREE.Object3D[]): number => {
-      let sum = 0;
-      for (const object of objects) {
-        const { geometry } = object as { geometry?: THREE.BufferGeometry };
-        if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
-        middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0)).applyMatrix4(object.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
-        sum -= middle.z;
-      }
-      return sum / Math.max(1, objects.length);
-    };
     const layers: { away: number; steps: THREE.Object3D[][] }[] = [];
     const taken = new Set<THREE.Object3D>();
     for (const { root, parts } of this.half) {
       if (!root.visible) continue;
       const own: THREE.Object3D[] = [];
+      const onThem: THREE.Object3D[] = [];
       root.traverseVisible((object) => {
         taken.add(object);
-        if (!object.userData[DEPTH_ONLY_KEY] && seeThrough(object)) own.push(object);
+        if (!object.userData[DEPTH_ONLY_KEY] && seeThrough(object)) (this.isGlass(object as THREE.Mesh) ? onThem : own).push(object);
       });
-      layers.push({ away: awayOf(parts.map(({ mesh }) => mesh)), steps: [parts.map(({ depth }) => depth), own] });
+      layers.push({ away: awayFrom(camera, parts.map(({ mesh }) => mesh)), steps: [parts.map(({ depth }) => depth), own, onThem] });
     }
     scene.traverseVisible((object) => {
       if (object.renderOrder !== 0 || taken.has(object) || object.name === SCENE_GROUND_NAME || object.name === SCENE_SKY_NAME || !seeThrough(object)) return;
-      layers.push({ away: awayOf([object]), steps: [[object]] });
+      layers.push({ away: awayFrom(camera, [object]), steps: [[object]] });
     });
     const steps = layers.sort((a, b) => b.away - a.away).flatMap((layer) => layer.steps);
     steps.forEach((objects, index) => {

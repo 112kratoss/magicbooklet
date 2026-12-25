@@ -62,7 +62,7 @@ describe('the features a layout uses', () => {
       { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'sit-down' },
     ]);
     if (!applied.ok) throw new Error(JSON.stringify(applied));
-    expect(layoutFeaturesOf(applied.doc)).toEqual(['groundedPoses']);
+    expect(layoutFeaturesOf(applied.doc)).toEqual(['footwork', 'groundedPoses']);
   });
 
   it('names things in metres, stand-ins, stages and crowds, each by itself', () => {

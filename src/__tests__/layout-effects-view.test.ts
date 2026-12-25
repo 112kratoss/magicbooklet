@@ -7,9 +7,10 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutScene, LayoutShot } from '@/lib/layout-doc-limits';
 import { BOLT_IN_FOG, FOG_COLOUR } from '@/lib/layout-effects';
 import { LayoutTimedLayer } from '@/lib/layout-effects-view';
+import { buildFaceHead } from '@/lib/layout-face-head';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { presenceAt } from '@/lib/layout-presence';
-import { DEPTH_ONLY_KEY, FLAT_BACKGROUND, SCENE_EFFECTS_NAME, applyFlatLook, freeFlatLook, type FlatLookSubject } from '@/lib/layout-view-looks';
+import { BEFORE_DRAWN_KEY, DEPTH_ONLY_KEY, FLAT_BACKGROUND, SCENE_EFFECTS_NAME, applyFlatLook, awayFrom, freeFlatLook, shapesOf, type BeforeDrawn, type FlatLookSubject } from '@/lib/layout-view-looks';
 
 type Rgb = [number, number, number];
 
@@ -181,6 +182,52 @@ describe('somebody half there, in the clip', () => {
     const glass = new THREE.Color().setHSL(0, 0, 0.85);
     expectPixel(seen(4), mixed([WALL, 1], [ANA, 0.5], [glass, 0.4]));
     expectPixel(seen(-2), mixed([WALL, 1], [glass, 0.4], [ANA, 0.5]));
+  });
+
+  it('is laid by where the middle of them is, as a clip that the server draws is', () => {
+    // Bo is as long as a car: his far end is behind Ana, and his middle before her.
+    const { roots, camera, bo, put, box } = stage();
+    (bo.children[0]!.children[0] as THREE.Mesh).geometry = new THREE.BoxGeometry(1, 1, 8);
+    const pair = put('pair', 0, box(1), box(1));
+    (pair.children[0]!.children[0] as THREE.Mesh).position.z = 3;
+    camera.updateMatrixWorld();
+    for (const root of roots.values()) root.updateMatrixWorld(true);
+    const away = (id: string) => awayFrom(camera, shapesOf(roots.get(id)!));
+    expect([away('bo'), away('ana'), away('pair')]).toEqual([8, 9.8, 8.5].map((wanted) => expect.closeTo(wanted, 5)));
+  });
+
+  it('takes the lines on a face with it, over the skin they are drawn on, and gives them back', () => {
+    const { scene, roots, timed, camera, ana, subjects } = stage({ ops: [comesIn('ana')] });
+    const { head } = buildFaceHead({ height: 0.25, chinY: 0, shoulderWidth: 0.4 });
+    (ana.children[0] as THREE.Group).add(head);
+    camera.position.z = 2;
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    const lines = head.children.find((child): child is THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> => (child as THREE.LineSegments).isLineSegments)!;
+    const skin = head.children.find((child) => (child as THREE.Mesh).isMesh)!;
+    const drawing = [null, scene, camera] as unknown as Parameters<THREE.Object3D['onBeforeRender']>;
+    /** How strong the lines are as this frame is drawn, and what is drawn after what. */
+    const frame = (t: number) => {
+      timed.apply(t, camera.position, (id) => roots.get(id) ?? null);
+      scene.onBeforeRender(...drawing);
+      (lines.userData[BEFORE_DRAWN_KEY] as BeforeDrawn)(camera, 720);
+      const drawn = { strength: lines.material.opacity, places: [skin.children.find((child) => child.userData[DEPTH_ONLY_KEY]), skin, lines].map((object) => object?.renderOrder ?? 0) };
+      scene.onAfterRender(...drawing);
+      return drawn;
+    };
+    const whole = frame(3).strength;
+    expect(whole).toBeGreaterThan(0.1);
+    for (const look of ['editor', 'clip']) {
+      const undo = look === 'clip' ? applyFlatLook({ scene, subjects }) : () => {};
+      for (const t of [0.2, 1, 1.8]) {
+        const { strength, places } = frame(t);
+        expect(strength / whole, `${look} at ${t}`).toBeCloseTo(presenceAt([{ from: 0, fadeIn: 2, fadeOut: 0 }], t), 6);
+        expect(places[0]).toBeLessThan(places[1]!);
+        expect(places[1]).toBeLessThan(places[2]!);
+      }
+      undo();
+      expect(frame(3)).toEqual({ strength: whole, places: [0, 0, 0] });
+    }
   });
 
   it('keeps the skin of a face, which lies a hair behind its own lines, and what is painted a hair before it', () => {

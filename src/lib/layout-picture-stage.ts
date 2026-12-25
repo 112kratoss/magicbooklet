@@ -23,7 +23,7 @@ import { applyFlatLook } from './layout-view-looks';
 import { viewRange } from './layout-view-range';
 
 /** What a frame is drawn at, and what it may cost. */
-export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'coverage' | 'colours'>;
+export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'measureOnly' | 'coverage' | 'colours'>;
 
 /**
  * What stands in for an entity whose builder failed: a box of its real size, so a thing that cannot

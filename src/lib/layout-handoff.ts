@@ -23,6 +23,7 @@ import { stageWords, whatItIs } from './layout-handoff-size';
 import { introducedAs, lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
 import { tellLooks, withoutAt, type LayoutPictureTold } from './layout-handoff-looks';
 import { cuePromptWords } from './layout-cues';
+import { hasFace } from './layout-face';
 import { colourWord, layoutLightFacts, lightPromptWords } from './layout-light';
 
 /** What the handoff asks of a model, read off its published description (layout-handoff-model.ts). */
@@ -142,9 +143,10 @@ function standInWords(view: LayoutShotView): string {
       const alone = colour !== null && colours.filter((other) => other === colour).length === 1;
       if (!entity.label) return [];
       const kind = isLayoutCrowd(entity) ? 'crowd' : assetSpec(entity.assetId).category === 'people' ? 'figure' : assetSpec(entity.assetId).promptNoun.replace(/^an? /u, '');
-      const look = lookWords(view, entity, 0, false);
       const what = whatItIs(entity);
-      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind}${what ? `, ${what},` : ''} ${look ?? 'that comes in later'}`];
+      const { rig, mountEntityId } = view.shot.camera;
+      const unseen = rig === 'carMount' && mountEntityId === entity.id ? 'that carries the camera' : 'that comes in later';
+      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind}${what ? `, ${what},` : ''} ${lookWords(view, entity, 0, false) ?? unseen}`];
     })
     .map(sentence)
     .join(' ');
@@ -271,7 +273,9 @@ export function buildLayoutHandoff(
   let moments = answers.flatMap((answer) => answer.moments).sort((a, b) => a.atS - b.atS || b.weight - a.weight || (a.words < b.words ? -1 : a.words > b.words ? 1 : 0));
 
   const labelled = view.subjects.filter((entity) => entity.label).slice(0, MOST_SUBJECTS);
-  const looks = tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, labelled, picturesGone);
+  // The stand-in with a face is only "a person": with no label, nothing says who is filmed.
+  const anybody = toldSubjects(view).told.filter((entity) => !entity.label && hasFace(entity.assetId));
+  const looks = tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, [...labelled, ...anybody], picturesGone);
   const parts: LayoutHandoff['parts'] = { goal: goalPart(view), ...(looks.words ? { looks: looks.words } : {}), shot: shotPart(view, withNumbers, true) };
   // In words alone, there is nothing to refer to.
   const titles = looks.pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };

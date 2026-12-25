@@ -16,7 +16,7 @@ import { entityHeight } from '@/vendor/blockout/engine/assets';
 import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
 import { givenPart, isSizedThing, storedSize } from './layout-entity-size';
-import type { LayoutDoc, LayoutEntity, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { layoutFaceBeats, type LayoutDoc, type LayoutEntity, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import type { LayoutEffect, LayoutEffectAnchor } from './layout-effects';
 import { hiddenByEffectsLines } from './layout-effects-report';
 import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
@@ -301,6 +301,10 @@ const marksOf = (doc: LayoutDoc): number =>
       scene.shots.reduce((sum, shot) => sum + shot.camera.marks.length, 0),
     0,
   );
+
+/** What a view that counts a list of expressions says of them, or nothing where nobody has any: the list is replaced whole. */
+export const countedFacesWords = (doc: LayoutDoc): string =>
+  layoutFaceBeats(doc) > 0 ? ' Expressions (face) are counted with them, and perform_face replaces a person\'s whole list: read theirs before you change one.' : '';
 
 export interface LayoutView {
   scenes: View[];

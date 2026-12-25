@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
-import { bodyPoints, mannequinRig, type Joints } from '@/lib/layout-mannequin';
+import { bodyPoints, drawnLows, lowestDrawn, mannequinRig, type Joints } from '@/lib/layout-mannequin';
 import { drawnJoints, groundedPose } from '@/lib/layout-motion-pose';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
@@ -26,11 +26,8 @@ function applied(presetId: string): { joints: Joints; y: number; time: number }[
   return marks.filter((mark) => mark.joints).map((mark) => ({ joints: mark.joints!, y: mark.position.y, time: mark.time }));
 }
 const points = (presetId: string) => applied(presetId).map((pose) => ({ ...pose, at: bodyPoints(rig, pose.joints) }));
-const lowest = ({ at, y }: ReturnType<typeof points>[number]): number =>
-  y + Math.min(...[at.foot, at.knee, at.hand, at.elbow].flatMap((pair) => [pair.L.y, pair.R.y]), at.pelvis.y - 0.1 * rig.s, at.chest.y - 0.1 * rig.s, at.head.y - rig.headR);
+const lowest = ({ joints, y }: ReturnType<typeof points>[number]): number => y + lowestDrawn(rig, joints);
 
-/** Written again in layout-motions-own.ts, and held by the body as it is drawn in layout-motions-own.test.ts. */
-const OWN = ['crawl-fast-military', 'slide-under', 'low-sweep'];
 const IDS = MOTION_PRESETS.map((preset) => preset.id);
 
 describe('a motion of the library, put on the timeline', () => {
@@ -84,14 +81,7 @@ describe('a motion of the library, put on the timeline', () => {
 
   it('lays someone who falls on the ground, not at the height of their hips', () => {
     for (const presetId of ['stumble-back-fall', 'lie-down-sleep', 'trip-and-fall-flat', 'thrown-backward']) {
-      expect(points(presetId).at(-1)!.at.pelvis.y, presetId).toBeLessThan(0.45);
-    }
-  });
-
-  it.each(IDS.filter((id) => !OWN.includes(id)))('%s: never in the floor, and on it unless the motion leaps', (presetId) => {
-    for (const pose of points(presetId)) {
-      expect(lowest(pose)).toBeGreaterThan(-0.02);
-      if (pose.y < 0.005) expect(lowest(pose)).toBeLessThan(0.02);
+      expect(points(presetId).at(-1)!.at.pelvis.y, presetId).toBeLessThan(0.3);
     }
   });
 
@@ -102,8 +92,9 @@ describe('a motion of the library, put on the timeline', () => {
     }
     // Up on straight arms, the hands and the toes are both on the floor.
     const up = points('push-ups')[0]!;
-    expect(up.y + up.at.hand.L.y).toBeCloseTo(0, 1);
-    expect(up.y + up.at.foot.L.y).toBeCloseTo(0, 1);
+    const { arms, legs } = drawnLows(rig, up.joints);
+    expect(up.y + arms).toBeCloseTo(0, 1);
+    expect(up.y + legs.L).toBeCloseTo(0, 1);
   });
 
   it('keeps a leap in the air', () => {

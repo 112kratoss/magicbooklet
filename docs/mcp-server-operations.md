@@ -892,11 +892,15 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   (`layout-handoff-model.ts`), so it counts against the catalog reads' limit too. A model that takes a
   reference clip gets the clip's slot and a prompt that opens by saying what the clip is; one that
   takes none gets the places, sizes and camera moves as numbers in words. CAMERA is told to both
-  (`layout-handoff-camera.ts`): the size of the picture, which is the shot report's own, its side and
-  its height, from whatever the one it shows stands on, and when the camera holds still, since a model
-  left to itself drifts and no clip says "hold still". Still is measured in the picture: nothing in it
-  slides or grows by more than 2% of its width. A camera that rides on something is told by its keys
-  there: fixed to it, or its way round it. ACTION is made of moments, and
+  (`layout-handoff-camera.ts`): the size of the picture, its side and its height, and when the camera
+  holds still, since a model left to itself drifts and no clip says "hold still". Of a person the size
+  is a film set's, by the shot report's own measure; of a car, an animal or a thing it is the share of
+  the picture that it takes as it is drawn (`layout-handoff-frame.ts`, whose sizes a test measures off
+  the models). The height is from what a person or a vehicle stands on, a stage or a roof, and of a
+  thing from the floor under whatever holds it. Still is measured in the picture: nothing in it, near
+  or far, slides or grows by more than 2% of its width between any two moments. A camera that rides on
+  something is told by its keys there, fixed to it or its way round it, and one inside a car by what it
+  looks out at. ACTION is made of moments, and
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
   steps between the blows left to it; the lightest are left out when the prompt is longer than the model
@@ -956,10 +960,19 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 - **A clip is drawn by this server** (`layout-server-clip.ts`), so nothing has to be open. The request
   is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
   version the layout is at. Then who draws it is chosen, once, and the answer says which:
-  - Five of the clip's frames, spread over the shot, are drawn, and the whole is worked out from their
-    mean, after one that is not timed (it builds the models). Over 200 seconds, it is a studio's, and
-    so is a shot of this version that this server ran out of time on before. So is one with a frame of more work than `LAYOUT_CLIP_FRAME_WORK`,
-    about half a second's: a clip is never drawn coarser, and a frame holds the server without a break.
+  - The whole shot is asked what its frames would be of work, which draws nothing and takes a few
+    milliseconds a frame (`estimateLayoutClipMs`): in the middle of each of 24 parts or more, cut where
+    effects and people come and go, and where each effect is at its largest, 0.1 to 0.6 seconds after it
+    begins. Five frames are then drawn and timed, or one for each kind of part where there are more, and
+    each counts for as much of the shot as there is of its kind, so a storm between two looks is in it.
+    Over 200 seconds, it is a studio's (`too_long`), and so is a shot of this version that this server
+    ran out of time on before. On the dev Mac (2026-12-25) what is promised is 10 to 35% above what the
+    drawing takes, and asking takes 0.1 to 0.7 seconds, 2.4 for 36 people with faces and 24 explosions.
+  - One with a frame of more work than nine tenths of `LAYOUT_CLIP_FRAME_WORK`, about half a second's, is
+    a studio's from the beginning (`too_heavy`), and the agent is told that too much is close to the
+    camera: a clip is never drawn coarser, and a frame holds the server without a break. A frame between
+    those asked can still be past the limit, where a camera goes through a fire in a moment, say: the
+    drawing then stops there, as below.
   - The site's day is counted: 60 clips a UTC day for everybody together
     (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
     cannot be made, it is a studio's. The worst day is 60 drawings stopped at 240 seconds, four hours
@@ -1047,8 +1060,9 @@ order by created_at desc;
 - **A face lies over the marks.** `perform_face` writes a stand-in's expressions beside its marks and
   never into them, so an agent can send a walk or a motion and a face in either order, and changing
   one leaves the other. The operation lists its sixteen expressions, so a wrong one is refused with
-  all of them. `give_face` turns any other person into the stand-in with a face, marks and lines
-  kept. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
+  all of them. `give_face` turns any other person into the stand-in with a face, as tall as they were
+  drawn, marks and lines kept; its answer says how many blows of a fight of theirs do not reach any
+  more. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
   Its answer's report has a FACES line: each expression, its second, and the best view the camera has
   of it until the next (`CU front`, `CU front from 5`, `WS behind`, `out of frame`). The warning
   `face_unseen` means no shot of the scene shows that face well enough to read. A shot is not cut or
@@ -1056,28 +1070,36 @@ order by created_at desc;
 - **A report says who is hidden behind something** (`layout-hidden.ts`), since the rest of it reads the
   layout alone and calls somebody behind a wall "in-frame 100%". The shot is drawn small, with no
   colours, at five moments; at thirteen where two in a row lose somebody; and every half second where
-  it may be that it shows nobody. It is about the labelled and whoever `report_on` names, and about the
-  people, animals and vehicles too where only things are labelled, or nothing is. Hidden is nine tenths
-  or more. Agents are told to fix every problem, so only one thing is a problem: everybody the shot is
-  about who comes into the frame is hidden whenever they are in it, by the set or by things, at every
-  half second. Anybody else hidden for six tenths of their time in the frame or more is a warning that
-  ends in "unless that is meant" (a killer behind a curtain, somebody in a bathtub), with one line for
-  all who are hidden by somebody else the shot is about (a queue, an embrace). Nothing is said of a
-  wall walked past, of whoever is attached to what hides them, any number of steps up, of unnamed
-  people behind each other, or of anybody while they are not there (`set_presence`). It draws no
-  effects: whoever smoke, fire or fog hides the report tells of by itself, in the same words
-  (`hiddenByEffectsLines` in `layout-effects-report.ts`), and never of somebody told of here. Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
+  it may be that it shows nobody. It is about the labelled, and about the people, animals and vehicles
+  too where only things are labelled, or nothing is; whoever `report_on` names is looked for and told of
+  as well, and changes nothing else. Hidden is nine tenths or more. Agents are told to fix every
+  problem, so two things only are problems, both proved at every half second. One: everybody the shot
+  is about who comes into the frame is hidden whenever they are in it, by the set or by things, and no
+  labelled thing is in plain sight either (a product, a machine). Two: somebody who strikes or is struck
+  in the shot is hidden by the set for all of it while another who fights is seen (a shot cut into a
+  fight shows none of them, and is about something else). Its words end in "unless the shot
+  is not about them, or they are meant to be hidden", and whoever would fill under 1.25 % of the frame
+  with nothing before them is never one (people in a house seen from outside). Anybody else hidden for
+  six tenths of their time in the frame or more is a warning that ends in "unless that is meant" (a
+  killer behind a curtain, somebody in a bathtub), with one line for all who are hidden by somebody else
+  the shot is about (a queue, an embrace). Nothing is said of a wall walked past, of whoever is attached
+  to what hides them, any number of steps up, of unnamed people behind people and cars behind cars, or of
+  anybody while they are not there (`set_presence`). It draws no effects: whoever smoke, fire or fog
+  hides the report tells of by itself, in the same words (`hiddenByEffectsLines` in
+  `layout-effects-report.ts`), and never of somebody told of here.
+  Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
   chat assistant before its change and after. `findLayoutHidden` is the one door to it.
   What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
   marks and the points between them with it: an equal share for each shot, then what is left to the one
   that needs the least. A crowd (`add_crowd`) is one thing that hides and is hidden, and of one nobody
   asked about only whoever can stand in front of somebody is drawn: 20 ms for 600 people, 33 ms for the
   2,000 a scene may hold. On the dev Mac (M4, 2026-12-25) the rest came to 5 to 25 ms for a few people,
-  0.13 s for a crowd of 40, 0.16 s at the most for 40 of any one model, and 0.24 s for the heaviest
+  0.15 s for a crowd of 40, 0.18 s at the most for 40 of any one model, and 0.26 s for the heaviest
   layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
-  reports take 0.34 s without it. A shot the work does not reach, or one that could not be drawn
-  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", and
-  nothing is claimed of it.
+  reports take 0.38 s without it. A shot the work does not reach, or one that could not be drawn
+  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", with
+  "read this shot alone" only where the work would then reach. Whoever was hidden at each of the looks
+  it did have is a warning, "at every moment looked at".
 - **Things have real sizes** (2026-12-24). `add_entity` and `move_entity` take `heightM`, how tall
   in metres, for anything, and `size` (`x` across, `y` tall, `z` along) for a shape alone; one of
   `scale`, `heightM` and `size` at a time. A thing may be 0.02 to 100 times its natural size, stand
@@ -1095,7 +1117,8 @@ order by created_at desc;
   back; up to 8,000 characters in one answer, past which it says `part_count` alone, and `marks_of`
   naming the thing gives them. The report judges people by the parts and not by the box round them
   (a gate can be walked through), and takes what somebody sits or lies on for a seat, near where they
-  do. A thing counts at the size it was built or is drawn, less 5 cm a side at the most (`TOUCH_M`), so
+  do: the Library's seats, and what was built where it is as high under them as a seat and they are
+  near an edge of it, so a stage, a step and a wall are none (`layout-seats.ts`). A thing counts at the size it was built or is drawn, less 5 cm a side at the most (`TOUCH_M`), so
   what touches it or leans on it is not in it: the Library's stand-ins by the box they are drawn in,
   and those that are mostly air (a tree, a streetlight, a bus shelter, a plane) by their own solids
   (`layout-asset-solids.ts`). People and animals count as rough bodies, each of a crowd for itself, and
@@ -1168,7 +1191,8 @@ order by created_at desc;
   the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
   `hits_per_second`. A long fight's line gives its first moves and says how many are left; `hits`
   has up to 120, and the line says so where there are more. `blow_misses` is the problem that says
-  somebody's marks were changed after the fight was set, so that a blow no longer reaches. A
+  somebody was changed after the fight was set (their marks, or their body with `give_face`), so that
+  a blow no longer reaches. A
   ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
   half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
   Where people cannot keep the pace asked for, the edit's progress line says what it came to.
@@ -1178,11 +1202,27 @@ order by created_at desc;
   height. `layout-motion-pose.ts` turns the pose and puts it on the floor when
   `apply_motion_preset`, `apply_action_preset`, `stage_routine` or `choreograph_entities` writes the
   marks. A layout made before plays as it did; applying the motion again brings the new poses.
-  Three motions are written again in `layout-motions-own.ts`, since the library's could not be drawn
-  (2026-12-25): `crawl-fast-military`, `slide-under` and `low-sweep`. Their poses are close together
-  and each is on the floor, and one that travels goes on from where it was at each repeat, where the
-  library's goes back to its start. Told to start later (`startS`), they stand until half a second
-  before it and then go down. A later mark that has them on their feet gets them up first, in marks
+  `layout-motion-play.ts` plays all 178 (2026-12-25): each mark is footwork that keeps the way the
+  person was placed, so nobody turns away and no walk is drawn under a push-up; one that travels goes
+  on from where it got to at each repeat; and there is one more pose wherever a limb would pass
+  through the floor, or the body hang over it, on the way between two. Somebody who falls backwards
+  lies on their back, and not on their feet with the back in the air. A dance and a foot chase get
+  the poses between as well, and somebody on a stage dances up there. `layout-motion-library.test.ts`
+  holds every motion to 5 cm of the floor for all four people at three sizes, and to the way they
+  were placed. Six motions are written again in `layout-motions-own.ts`, since the library's could
+  not be drawn: `crawl`, `crawl-fast-military`, `slide-under`, `slide-feet-first`, `sit-ups` and
+  `low-sweep`. Not held to the floor yet: a fight, whose toes are 5 to 17 cm in it in most poses, and
+  the engine's own run, both of whose feet are up to 46 cm over it in the middle of a stride.
+  A motion that is a single act is played once, and then the person stands there relaxed, or stays as
+  it left them where that is what it is (seated, on the ground, arms folded): `layout-motion-once.ts`
+  lists them with the reasons, and `list_layout_assets` gives `plays: "once"`. What goes on by itself
+  repeats until the shot ends: dances, crawls, rolls, exercises, punches at the air. Until then every
+  motion repeated, and somebody who stepped into a kick walked on through the ball. Turning the person
+  (`move_entity` with `headingDeg`) turns the motion with them, and what they do where it left them
+  (sit down, lie there); a seat stays where it is, and they turn on it. A fight, a dance, a chase, the
+  walks around the motion and a way they were told to look stay as they were set.
+  Told to start later (`startS`), they stand until half a second
+  before it and then go down; with under 0.3 s to spare they begin in the first pose. A later mark that has them on their feet gets them up first, in marks
   that say so (`fallen: 'rises'`, `getting_up` to an agent), as after a fall: so does an edit of
   somebody's marks in a layout saved before, where a pose of theirs would go through the floor.
 - **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
@@ -1239,8 +1279,8 @@ order by created_at desc;
   new name, since open tabs know the old one. What a name cannot say is a raised cap on how many of
   something there are: an open tab then plays the layout and refuses its edits. Two cases are not
   covered. A tab opened before the release that added the names asks for nothing: once an agent sets
-  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or one of the 101 ready-made motions
-  of 178 that store `bodyPitch` or `bodyLift` in its layout, it must be reloaded by hand before it is
+  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or a ready-made motion
+  (`keepFacing`, `bodyPitch`, `bodyLift`) in its layout, it must be reloaded by hand before it is
   edited or a clip is exported from it. And with the server rolled back, layouts with something newer cannot be
   edited, and a reload does not help, until it is rolled forward again. After a rollback to before
   light, cues and looks (2026-12-25), the older code refuses to edit a layout that holds any of them
