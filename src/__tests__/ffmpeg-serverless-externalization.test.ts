@@ -81,7 +81,7 @@ describe('what the MCP route ships', () => {
     // three.js is bundled with the code that asks for it. As an external package it would be a file
     // to trace, and one that goes missing answers no picture, quietly, since a failed one is left out.
     expect(nextConfig).not.toMatch(/serverExternalPackages:\s*\[[^\]]*["']three["']/);
-    expect(source('src/lib/layout-pictures.ts')).toContain("import sharp from 'sharp';");
+    expect(source('src/lib/layout-pictures.ts')).toContain("import sharp from './image-decoder';");
     // An import() with its path written out, which is what a bundler can follow.
     expect(source('src/lib/mcp-server-service.ts')).toContain("import('@/lib/layout-pictures')");
     expect(nextConfig).toMatch(/"\/api\/mcp": \[[^\]]*\.\.\.SHARP_TRACE[^\]]*\]/);

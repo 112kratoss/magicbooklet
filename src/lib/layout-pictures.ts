@@ -1,10 +1,10 @@
 import 'server-only';
 
-import sharp from 'sharp';
 import * as THREE from 'three';
 
 import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 
+import sharp from './image-decoder';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import { LETTER_HEIGHT, LETTER_WIDTH, drawLine, fillBox, write, writingWidth, type Canvas, type Tone } from './layout-picture-letters';
