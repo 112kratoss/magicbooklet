@@ -64,6 +64,8 @@ export const LAYOUT_FEATURES = {
   onwardSets: { keys: ['goesOnM'] },
   /** A furnished home (layout-home-models.ts). */
   home: { values: { assetId: ['env.home'] } },
+  /** A lock on a subject that composes its picture (`composedAim` in the engine's evaluate.ts). */
+  composedAim: { keys: ['trackComposes'] },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;

@@ -42,8 +42,9 @@ describe('the features a layout uses', () => {
   it('names a fight told beat by beat, and nothing in a layout from before there was one', () => {
     expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses']);
     expect(layoutFeaturesOf(savedFight)).toEqual([]);
-    // Its street goes on, as every street chosen now does; one that was saved before does not.
-    expect(layoutFeaturesOf(buildSampleLayout())).toEqual(['onwardSets']);
+    // Its street goes on, as every street chosen now does; one that was saved before does not. Its orbit follows
+    // somebody, with a lock that composes its picture.
+    expect(layoutFeaturesOf(buildSampleLayout())).toEqual(['onwardSets', 'composedAim']);
     expect(layoutFeaturesOf(createLayoutDoc())).toEqual([]);
   });
 

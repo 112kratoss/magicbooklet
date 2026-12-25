@@ -251,6 +251,12 @@ describe('references and structure', () => {
       (doc) => (camera(doc).trackEntityId = 'ghost'),
       /trackEntityId: names an entity that is not in the scene/,
     );
+    // The mark of a lock that composes its picture, without a lock, and as something else than true.
+    expectRefused((doc) => {
+      delete camera(doc).trackEntityId;
+      camera(doc).trackComposes = true;
+    }, /trackComposes: is true beside a trackEntityId, or left out/);
+    expectRefused((doc) => Object.assign(camera(doc), { trackEntityId: 'ana', trackComposes: false }), /trackComposes: is true beside a trackEntityId, or left out/);
     expectRefused(
       (doc) => (camera(doc).mountEntityId = 'ghost'),
       /mountEntityId: names an entity that is not in the scene/,

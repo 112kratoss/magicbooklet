@@ -705,7 +705,7 @@ function checkShot(
       cameraPath,
       '',
       ['sensorId', 'rig', 'rigIntensity', 'seed', 'marks', 'markSeq'],
-      ['mountEntityId', 'trackEntityId'],
+      ['mountEntityId', 'trackEntityId', 'trackComposes'],
     )
   ) {
     issues.oneOf(camera.sensorId, cameraPath, '.sensorId', LAYOUT_SENSOR_IDS);
@@ -718,6 +718,9 @@ function checkShot(
       const entity = typeof target === 'string' ? entities.get(target) : undefined;
       if (!entity) issues.add(`${cameraPath}.${field}`, 'names an entity that is not in the scene');
       else if (entity.isKit) issues.add(`${cameraPath}.${field}`, 'cannot be the environment kit');
+    }
+    if (camera.trackComposes !== undefined && (camera.trackComposes !== true || camera.trackEntityId === undefined)) {
+      issues.add(`${cameraPath}.trackComposes`, 'is true beside a trackEntityId, or left out');
     }
     const mounted = camera.rig === 'carMount';
     if (mounted && camera.mountEntityId === undefined) {

@@ -10,7 +10,7 @@
  */
 
 import { assetSpec, entityHeight, giantPace } from './assets'
-import { verticalFov } from './camera'
+import { ASPECT_RATIOS, verticalFov } from './camera'
 import { easedProgress, lerp, lerpAngle, smoothstep } from './easing'
 import { GAITS, checkSpeed, type SpeedVerdict } from './gaits'
 import { Path, headingOf } from './path'
@@ -191,13 +191,15 @@ export class ShotEvaluator {
 
   /**
    * Magic Booklet: `built` is another evaluator of the same document, whose paths are taken over where
-   * it has the very same list of marks. They are most of what one costs, in time and in memory.
+   * it has the very same list of marks. They are most of what one costs, in time and in memory. The
+   * bodies its cameras have been aimed at are shared where it is of the very same scene.
    */
   constructor(scene: Scene, shot: Shot, built?: ShotEvaluator) {
     this.scene = scene
     this.shot = shot
     this.cameraLegs = shot.camera.marks.length >= 2 ? buildLegs(shot.camera.marks) : []
     this.rigNoise = new RigNoise(shot.camera.rig, shot.camera.seed)
+    if (built?.scene === scene && built.shot.blockingTakeId === shot.blockingTakeId) this.trackedBodies = built.trackedBodies
 
     const take = scene.blocking.find((b) => b.id === shot.blockingTakeId) ?? scene.blocking[0]
     const tracked = new Set<string>()
@@ -305,9 +307,17 @@ export class ShotEvaluator {
 
   evaluate(t: number): ShotState {
     const time = Math.min(Math.max(0, t), this.shot.duration)
+    const entities = this.entitiesAt(time)
+    return { time, camera: this.evaluateCamera(time, entities), entities }
+  }
+
+  /** Magic Booklet: everyone at time t, or only those named, without the camera. */
+  entitiesAt(t: number, only?: ReadonlySet<string>): EntityState[] {
+    const time = Math.min(Math.max(0, t), this.shot.duration)
     const entities: EntityState[] = []
 
     for (const { entity, marks, legs } of this.entityLegs.values()) {
+      if (only && !only.has(entity.id)) continue
       const r = evaluateTrack(marks, legs, time)
       const arriveHeading = r.atMark?.arriveHeading
       const heading =
@@ -344,6 +354,7 @@ export class ShotEvaluator {
     }
 
     for (const entity of this.staticEntities) {
+      if (only && !only.has(entity.id)) continue
       entities.push({
         entityId: entity.id,
         position: entity.transform.position,
@@ -366,7 +377,7 @@ export class ShotEvaluator {
       }
     }
 
-    return { time, camera: this.evaluateCamera(time, entities), entities }
+    return entities
   }
 
   /**
@@ -510,7 +521,7 @@ export class ShotEvaluator {
     // before rig noise so handheld/steadicam texture still layers on top.
     // If marks set a focusDistance, focus is pulled to the subject's live
     // distance; deep focus (undefined) stays deep.
-    if (cam.trackEntityId) {
+    if (cam.trackEntityId && !cam.trackComposes) {
       const subject = entities.find((e) => e.entityId === cam.trackEntityId)
       const docEntity = this.scene.entities.find((e) => e.id === cam.trackEntityId)
       if (subject && docEntity) {
@@ -529,6 +540,19 @@ export class ShotEvaluator {
       }
     }
 
+    // Magic Booklet: the lock that composes its picture, at the same point.
+    const vfov = verticalFov(cam.sensorId, focalLength, this.shot.aspect)
+    if (cam.trackEntityId && cam.trackComposes) {
+      const subject = entities.find((e) => e.entityId === cam.trackEntityId)
+      const docEntity = this.scene.entities.find((e) => e.id === cam.trackEntityId)
+      if (subject && docEntity) {
+        const aim = this.composedLook(docEntity, subject.position, time, { position, pan, vfov }, this.shot)
+        pan = aim.pan
+        tilt = aim.tilt
+        if (focusDistance !== undefined) focusDistance = Math.max(0.3, aim.distance)
+      }
+    }
+
     const noise = this.rigNoise.offsetAt(time, cam.rigIntensity)
     return {
       position: {
@@ -541,8 +565,71 @@ export class ShotEvaluator {
       roll: roll + noise.droll,
       focalLength,
       focusDistance,
-      vfov: verticalFov(cam.sensorId, focalLength, this.shot.aspect)
+      vfov
     }
+  }
+
+  /**
+   * Magic Booklet: the pan and the tilt with which a camera composes its picture on an entity that is at
+   * this place then (`composedAim` below): what a lock says at every moment, and a key that is aimed once.
+   * `shot` is the one it is for, which can be another of the same take than this evaluator was made for.
+   */
+  composedLook(
+    entity: Entity,
+    place: V3,
+    time: number,
+    from: Pick<CameraState, 'position' | 'pan' | 'vfov'>,
+    shot: Pick<Shot, 'aspect' | 'duration'>
+  ): { pan: number; tilt: number; distance: number } {
+    const quick = this.bodyAbout(entity, time, 1, shot.duration)
+    const calm = this.bodyAbout(entity, time, CALM_STEPS, shot.duration)
+    // Only somebody on their own feet has steps to be calm over: a car, or whoever rides it, is followed exactly.
+    if (!entity.assetId.startsWith('person.') || entity.attachedTo) quick.place = calm.place = place
+    return composedAim(entity, quick, calm, from.position, from.pan, Math.tan(from.vfov / 2), ASPECT_RATIOS[shot.aspect])
+  }
+
+  /** Magic Booklet: the bodies cameras are aimed at, each by the times it was read at (pure per document), by who they are and what they are drawn as. */
+  private trackedBodies = new Map<string, Map<number, TrackedBody>>()
+
+  /**
+   * Magic Booklet: a body about a time: on a smooth curve (a quadratic B-spline) along every
+   * `steps`-th step, the same one whatever time was asked for before. Before the shot and after its
+   * `end` they go on as they went: held at a cut, the curve would fall behind whoever is on the move there.
+   */
+  private bodyAbout(entity: Entity, time: number, steps: number, end: number): TrackedBody {
+    // Somebody can be given a face, and with it another body, by an operation that leaves them where they are.
+    const who = `${entity.id} ${entity.assetId} ${entity.transform.scale}`
+    const read = this.trackedBodies.get(who) ?? new Map<number, TrackedBody>()
+    this.trackedBodies.set(who, read)
+    const bodyAt = (at: number): TrackedBody => {
+      const known = read.get(at)
+      if (known) return known
+      // Where it is depends on what it rides or boards, and on nobody else.
+      const needed = new Set([entity.id])
+      for (const id of needed) {
+        const carrier = this.scene.entities.find((e) => e.id === id)?.attachedTo
+        if (carrier) needed.add(carrier)
+        for (const mark of this.boardMarks.get(id) ?? []) needed.add(mark.attachTo!)
+      }
+      const state = this.entitiesAt(at, needed).find((e) => e.entityId === entity.id)!
+      const body = { place: state.position, ...drawnEnds(entity, state) }
+      read.set(at, body)
+      return body
+    }
+    const nearest = Math.round(time / (steps * BODY_STEP_S))
+    const u = time / (steps * BODY_STEP_S) - nearest
+    const weights = [(0.5 - u) ** 2 / 2, 0.75 - u * u, (0.5 + u) ** 2 / 2]
+    const bodies = [-1, 0, 1].map((side) => {
+      const at = (nearest + side) * steps * BODY_STEP_S
+      const cut = Math.min(Math.max(0, at), end)
+      const body = bodyAt(cut)
+      if (at === cut) return body
+      // As far past the cut as they were from it so long on its other side.
+      const across = bodyAt(Math.min(Math.max(0, 2 * cut - at), end))
+      return { ...body, place: blended([body.place, across.place], [2, -1]) }
+    })
+    const curve = (part: keyof TrackedBody): V3 => blended(bodies.map((body) => body[part]), weights)
+    return { place: curve('place'), crown: curve('crown'), feet: curve('feet'), face: curve('face') }
   }
 
   /** Speed sanity warnings for every travel leg in the shot's blocking. */
@@ -680,4 +767,151 @@ export function layeredJoints(
     joints[key] = Math.min(most, Math.max(-most, sum));
   }
   return joints;
+}
+
+// Magic Booklet: a lock that composes its picture (`trackComposes`).
+// Upstream's lock aims at one height whatever the frame holds: close to somebody that is their
+// chest, and from afar it leaves them low in the frame. This one aims as the named shot sizes do
+// (`frameSubject` in camera.ts): at the middle of a body that fits, else as far under its crown as
+// leaves a little headroom, and never over its face. It goes by the body as it is drawn, so it
+// follows whoever leans, sits or falls; and along a smooth curve, smoother the more room the frame
+// has around the body, so that no step and no blow shakes the picture. Pure, with no memory.
+/** Seconds from one reading of the body to the next, and how many of them the calmer curve takes at a time. */
+const BODY_STEP_S = 0.15;
+const CALM_STEPS = 4;
+/** The most of the frame a body fills, as in the named sizes. */
+const FILL = 0.92;
+/** Shares of a height: how far under the crown a face is, the least the aim is under any other, and half a head. */
+const FACE = 0.083;
+const TOP = 0.04;
+const HALF_HEAD = 0.06;
+/** The least it is under the top of a long thing, which need not be over its middle (a plane's is its fin): as high as upstream's lock aims. */
+const LONG_TOP = 0.2;
+/** The narrower side of a frame that a whole head just fits, and of one that is of the eyes and the mouth: shares of a height too. */
+const HEAD_FITS = 0.136;
+const FACE_FITS = 0.085;
+/** The person with a face: as tall as the catalogue says, where the others are drawn 0.14 of their scale taller. */
+const FACED = 'person.actor';
+
+/**
+ * Where a body stands and, from there, where its crown and its feet are, in the scene's directions;
+ * and how far in front of the middle of its head the eyes and the mouth are, if it has them.
+ */
+interface TrackedBody {
+  place: V3;
+  crown: V3;
+  feet: V3;
+  face: V3;
+}
+
+const blended = (points: readonly V3[], weights: readonly number[]): V3 => {
+  const sum: V3 = { x: 0, y: 0, z: 0 };
+  for (let i = 0; i < points.length; i++) {
+    sum.x += points[i]!.x * weights[i]!;
+    sum.y += points[i]!.y * weights[i]!;
+    sum.z += points[i]!.z * weights[i]!;
+  }
+  return sum;
+};
+
+/** A vector turned as the renderer turns one: about z, then y, then x. */
+function turned({ x, y, z }: V3, aboutX: number, aboutY: number, aboutZ: number): V3 {
+  const x1 = x * Math.cos(aboutZ) - y * Math.sin(aboutZ);
+  const y1 = x * Math.sin(aboutZ) + y * Math.cos(aboutZ);
+  const z1 = z * Math.cos(aboutY) - x1 * Math.sin(aboutY);
+  return { x: x1 * Math.cos(aboutY) + z * Math.sin(aboutY), y: y1 * Math.cos(aboutX) - z1 * Math.sin(aboutX), z: y1 * Math.sin(aboutX) + z1 * Math.cos(aboutX) };
+}
+
+/** How tall an entity stands as it is drawn. */
+function drawnHeight({ assetId, transform, params }: Entity): number {
+  return entityHeight(assetId, transform.scale, params) * (assetId.startsWith('person.') && assetId !== FACED ? 1 + 0.14 / 1.78 : 1);
+}
+
+/**
+ * The crown and the feet of a person as `buildPerson` and `animatePerson` draw them
+ * (viewport/builders.ts), from where they stand, and the way from the middle of the head to the face
+ * of one who has a face; the top and the foot of anything else.
+ */
+export function drawnEnds(entity: Entity, { gait, heading, joints }: Pick<EntityState, 'gait' | 'heading' | 'joints'>): Omit<TrackedBody, 'place'> {
+  const { assetId, transform } = entity;
+  const nowhere: V3 = { x: 0, y: 0, z: 0 };
+  if (!assetId.startsWith('person.')) return { crown: { x: 0, y: drawnHeight(entity), z: 0 }, feet: nowhere, face: nowhere };
+  const tall = assetSpec(assetId).height;
+  const s = tall / 1.78;
+  const legs = tall * 0.47;
+  const headR = tall * 0.065;
+  const back = tall - legs - headR * 2 - (assetId === FACED ? 0.14 * s : 0);
+  // What a gait does with the trunk: its lean, its tip onto the ground, and how far it is raised and set back.
+  const gaits: Partial<Record<GaitId, readonly [number, number, number, number]>> = {
+    run: [-0.15, 0, 0, 0],
+    crouch: [-0.3, 0, -0.3 * legs, 0],
+    sit: [0, 0, 0.45 * s - legs, 0],
+    lie: [0, -Math.PI / 2, 0.18 * s, 0.5 * legs],
+    fall: [0, 1.4, 0.25 * s, -0.3 * legs],
+  };
+  const [lean, tip, lift, behind] = gaits[gait] ?? [0, 0, 0, 0];
+  // Every step raises the head by this much and lets it down again: it is taken at its highest.
+  const steps: Partial<Record<GaitId, number>> = { walk: 0.02, jog: 0.04, run: 0.06 };
+  const of = (joint: string): number => joints?.[joint] ?? 0;
+  // An older person stoops ahead, the less the further their body tips over.
+  const stoop = assetId === 'person.elderly' ? -0.18 * Math.max(0, Math.cos(tip + of('bodyPitch'))) : 0;
+  const byHead = (p: V3): V3 => turned(p, of('headX'), of('headY'), -of('headZ'));
+  const byTrunk = (p: V3): V3 => turned(p, stoop + lean + of('torsoX'), of('torsoY'), -of('torsoZ'));
+  const byBody = (p: V3): V3 => turned(p, tip + of('bodyPitch'), 0, 0);
+  const neck = byHead({ x: 0, y: headR + 0.06 * s, z: 0 });
+  const trunk = byTrunk({ ...neck, y: neck.y + back });
+  const head = byBody({ ...trunk, y: trunk.y + legs + 0.08 * s });
+  const face = assetId === FACED ? byBody(byTrunk(byHead({ x: 0, y: 0, z: -0.75 * headR }))) : nowhere;
+  const raised = lift + of('bodyLift');
+  // Their feet are on the ground, or off it by as much as the body is raised.
+  const feet = { x: 0, y: Math.max(0, raised), z: behind };
+  const up = { x: head.x, y: head.y + raised + (steps[gait] ?? 0) - feet.y, z: head.z };
+  const crown = blended([feet, up], [1, 1 + headR / Math.max(1e-6, Math.hypot(up.x, up.y, up.z))]);
+  const inScene = (p: V3): V3 => turned(blended([p], [transform.scale]), 0, heading, 0);
+  return { crown: inScene(crown), feet: inScene(feet), face: inScene(face) };
+}
+
+/**
+ * Where on a body to aim, in a frame that holds so many metres from its top to its bottom there; and
+ * how much of the body's length that is.
+ */
+function aimOn({ place, crown, feet }: TrackedBody, holds: number, aspect: number, least: number): { at: V3; room: number } {
+  const down = blended([feet, crown], [1, -1]);
+  const length = Math.max(1e-6, Math.hypot(down.x, down.y, down.z));
+  // Of a body that lies across it, a frame taller than it is wide holds less.
+  const upright = Math.abs(down.y) / length;
+  const shows = holds * (upright + (1 - upright) * Math.min(1, aspect));
+  const under = Math.min(length / 2, Math.max(least, (shows * FILL) / 2));
+  return { at: blended([place, crown, down], [1, 1, under / length]), room: shows / length };
+}
+
+/** The pan and the tilt of a lock that composes, for a camera whose keys have this pan, and how far off its aim is. */
+function composedAim(entity: Entity, quick: TrackedBody, calm: TrackedBody, from: V3, keyPan: number, halfView: number, aspect: number): { pan: number; tilt: number; distance: number } {
+  const height = drawnHeight(entity);
+  const reach = entity.assetId.startsWith('person.') ? 0 : assetSpec(entity.assetId).footprint * entity.transform.scale;
+  const least = height * (entity.assetId === FACED ? FACE : reach > 1 ? LONG_TOP : TOP);
+  // The near side of a car is a good deal nearer than its middle, and it would lose its roof.
+  const nearer = reach > 1 ? reach / 2 : 0;
+  // What the frame holds goes by how far off the aim is, and the aim by what the frame holds.
+  let to = blended([quick.place, quick.crown, from], [1, 1, -1]);
+  for (let pass = 0; pass < 3; pass++) {
+    const holds = 2 * halfView * Math.max(0, Math.hypot(to.x, to.y, to.z) - nearer);
+    const close = aimOn(quick, holds, aspect, least);
+    const calmly = Math.min(1, Math.max(0, close.room - 0.5));
+    // From a side, a face is well in front of the middle of its head: there where the head does not fit.
+    const facing = 1 - smoothstep(((holds * Math.min(1, aspect)) / height - FACE_FITS) / (HEAD_FITS - FACE_FITS));
+    to = blended([close.at, aimOn(calm, holds, aspect, least).at, quick.face, from], [1 - calmly, calmly, facing, -1]);
+  }
+  const distance = Math.hypot(to.x, to.y, to.z);
+  // Straight over its aim or under it, and inside a head, no way to turn is the right one: there the
+  // keys' own pan holds, and gives way as the aim gets to one side. It gives way with a turn, so
+  // that whoever walks straight under a camera turns the picture round and does not flip it. In a
+  // tall frame they get to 0.9 of the way to its side for a few frames; begun nearer to the middle,
+  // the turn would be of up to 110 degrees in one frame, which looks like a cut.
+  const aside = Math.max(Math.min(0.5, halfView) * distance, height * HALF_HEAD);
+  const off = Math.min(1, Math.hypot(to.x, to.z) / aside);
+  const keep = aside * (1 - smoothstep(off));
+  const pan = headingOf({ x: to.x - Math.sin(keyPan + off) * keep, y: 0, z: to.z - Math.cos(keyPan + off) * keep });
+  const ahead = -to.x * Math.sin(pan) - to.z * Math.cos(pan);
+  return { pan, tilt: Math.atan2(to.y, Math.max(0, ahead, height * HALF_HEAD - Math.abs(to.y))), distance };
 }

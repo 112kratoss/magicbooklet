@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createLayoutDoc, serializeLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { crownOf } from '@/lib/layout-mannequin';
 import { applyLayoutOps, type LayoutApplyResult } from '@/lib/layout-ops';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 
@@ -444,10 +445,13 @@ describe('update_camera_mark changes one key', () => {
   });
 
   it("aims at a subject from where the key now is, at where the subject is at the key's time", () => {
-    // Ana is at x = -1 at 3 s (half way from -2 at 2 s to 0 at 4 s), 1.65 m tall, and the aim is at 0.8 of that height.
+    // Ana is at x = -1 at 3 s (half way from -2 at 2 s to 0 at 4 s). All of her fits in the frame there, so the aim is at
+    // the middle of her, from the ground to her crown, which a step of her walk raises by 2 cm.
     const aimed = second(ok(update({ x: -1, z: 5, lookAt: { entityId: 'a' } })));
     expect(aimed.pan).toBeCloseTo(0, 6);
-    expect(aimed.tilt).toBeCloseTo(Math.atan2(1.65 * 0.8 - 1.6, 5), 6);
+    expect(aimed.tilt).toBeCloseTo(Math.atan2((crownOf('person.woman') + 0.02) / 2 - 1.6, 5), 6);
+    // Through a longer lens given with it, it is higher up on her.
+    expect(second(ok(update({ x: -1, z: 5, lookAt: { entityId: 'a' }, focalLengthMm: 85 }))).tilt).toBeGreaterThan(aimed.tilt + 0.05);
     const atPoint = second(ok(update({ lookAt: { x: 8, y: 1.6, z: 8 } })));
     expect(atPoint.pan).toBeCloseTo(-Math.PI / 2, 6);
     expect(atPoint.tilt).toBeCloseTo(0, 6);

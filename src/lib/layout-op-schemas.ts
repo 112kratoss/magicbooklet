@@ -682,9 +682,9 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   set_camera_options:
     'sensor, rig (sticks, dolly, steadicam, handheld, crane, drone, carMount), rig shake, and mountEntityId, the vehicle a carMount camera rides (kept only on that rig). Changing the rig or the vehicle leaves the camera where it is. On carMount, the x, y, z of a camera key are offsets from the vehicle',
   apply_camera_move: 'a camera-move preset built around a subject over the whole shot (replaces camera keys)',
-  aim_lock: 'keep the camera pointed at a subject whatever its keys say; null turns it off',
+  aim_lock: 'keep the camera pointed at a subject, well framed whatever its keys say; null turns it off',
   frame_subject:
-    'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept only where it is on the one subject framed, the size is MS or EWS and the angle is not top_down, and is let go otherwise',
+    'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept where it is on the one subject framed and the angle is not top_down, else let go',
   set_light: 'where the main light comes from, its height and colour, and up to four lamps',
   set_cues: 'what is heard in a shot: lines of dialogue, sounds and music, each at a time of the shot',
   set_look: 'how a subject, or the place, is to look in the finished shot: in words, by one of the creator\'s own pictures, or both',

@@ -220,6 +220,12 @@ export interface ShotCamera {
    * subject when no mark sets a focusDistance.
    */
   trackEntityId?: string
+  /**
+   * Magic Booklet: the lock composes its picture (`composedAim` in evaluate.ts):
+   * it aims by how much of the subject the frame holds, and follows their head.
+   * Without it the aim is upstream's, 0.8 of the way up whatever the frame holds.
+   */
+  trackComposes?: true
   marks: CameraMark[]
 }
 

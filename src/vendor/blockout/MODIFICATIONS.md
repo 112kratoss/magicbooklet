@@ -73,7 +73,7 @@ build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Fifteen of the twenty-two files are byte-identical to the pinned commit. Seven
+Fourteen of the twenty-two files are byte-identical to the pinned commit. Eight
 are changed, and each says so in its first line:
 
 - `engine/assets.ts`: one asset added to the catalogue, `person.actor`, the
@@ -81,6 +81,11 @@ are changed, and each says so in its first line:
   built thing, a height read from a size by axis, and `giantPace` ("Real sizes"
   below); and the stand-ins named in "Added stand-ins". Nothing else in the file
   differs.
+- `engine/camera-moves.ts`: the five moves that set no aim lock (`static-pan-across`,
+  `whip-pan`, `slow-tilt-reveal`, `snap-zoom-punch`, `crash-zoom-out`) aim their keys
+  where the app says, if it does (`CameraMoveContext.composedAt`), in place of 0.8 of
+  the subject's height ("A lock that composes its picture" below). Nothing else in
+  the file differs.
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
   named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
   style `robot` is gone from `DanceStyle`, `DANCE_VOCAB`, the style check in
@@ -95,18 +100,24 @@ are changed, and each says so in its first line:
   track's `layers` are added to the pose of whoever has them, last, after the
   marks, the boardings and the riders (`layeredJoints`, in the same file); a head
   goes no further with its layers than a neck does. A track with none is
-  evaluated as before. A track's marks are no longer sorted each time it is
+  evaluated as before. An aim lock that says `trackComposes` aims by how much of
+  its subject the frame holds, and one that does not aims as before ("A lock that
+  composes its picture" below). For it `evaluate` has its first half, everyone's
+  state without the camera, in `entitiesAt`, which can be asked for some of them
+  alone. A track's marks are no longer sorted each time it is
   asked where somebody is: its legs are in order already, and the result is the
   same. An evaluator can take over the paths another one of the same document has
-  built (the third argument of `ShotEvaluator`), and `cameraOver` works a shot's
-  camera out over entities that are worked out already; neither changes a result.
+  built (the third argument of `ShotEvaluator`), and of the very same scene the
+  bodies its cameras were aimed at; and `cameraOver` works a shot's camera out over
+  entities that are worked out already. Neither changes a result.
   Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
 - `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
-  the note on `joints`, `PoseBeat`, and `layers` on an entity's track; and an
-  entity may have `parts` ("Real sizes" below). Nothing else in the file differs.
+  the note on `joints`, `PoseBeat`, `layers` on an entity's track, and
+  `ShotCamera.trackComposes`; and an entity may have `parts` ("Real sizes" below).
+  Nothing else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
@@ -474,6 +485,49 @@ which adds the rest of a street, an alley or a hallway where the entity's
 `engine/assets.ts` lists one set more, `env.home`, drawn by
 `src/lib/layout-home-models.ts`. Upstream's `env.houseInterior` and
 `env.houseFull` are drawn as before and are not offered in the Library.
+
+## A lock that composes its picture
+
+Upstream's aim lock points the camera four fifths of the way up its subject,
+whatever the frame holds: at the chest of somebody it is close to, and from afar
+so high that their feet are cut under an empty sky. A camera that says
+`trackComposes: true` beside its `trackEntityId` aims as the named shot sizes do
+(2026-12-25, `composedAim` in `engine/evaluate.ts`):
+
+- The aim is on the line from the subject's crown to their feet, and under the
+  crown by `min(L / 2, max(f, 0.46 H))`: `H` is how much the frame holds from its
+  top to its bottom at that distance and through that lens, `L` the length of the
+  body and `f` the least it is ever under the crown: a 25th of a height, and on
+  the person who has a face as far as the middle of it. So a body that fits is in
+  the middle, a crown keeps a little headroom, and a face that does not fit is
+  seen by its eyes and its mouth.
+  From a side those are well in front of the middle of the head: the aim goes over
+  to them as the narrower side of the frame gets too small for all of the head.
+  Of a car, or anything else that reaches further than a metre, `H` is measured
+  halfway to its near end, or it would lose its roof, and `f` is a fifth of its
+  height: the top of a plane is its fin, with the sky under it, so nothing that long
+  is aimed at higher than upstream's lock would.
+- Crown, feet and face are those of the body as it is drawn, in every gait and pose,
+  a step at its highest (`drawnEnds`): the proportions of `viewport/builders.ts`
+  a second time, which `src/__tests__/layout-camera-lock.test.ts` holds to it.
+- The body is read every 0.15 s of the shot, and the aim goes along a smooth curve
+  by those readings; by every fourth of them where the frame has room around the
+  body. It depends on the time asked for and on nothing before it. Before the shot
+  and after its end they go on as they went, so that whoever runs through a cut is
+  not left behind before it. What is driven, and whoever rides it, has no steps to
+  smooth and is followed exactly.
+- Right over its subject or under it, a camera keeps the pan of its own keys, and the
+  picture turns round as it passes. In a frame taller than it is wide they get to 0.9
+  of the way to its side for a few frames then. A turn begun nearer to the middle
+  would keep them from there only by going too fast to be seen as one.
+
+`src/lib/layout-ops.ts` says it of every lock it sets. A lock stored without it
+aims as it did, which `src/__tests__/layout-saved-playback.test.ts` holds.
+
+A key that is written to look at somebody without a lock, by hand (`lookAt`) or by
+one of the five moves that set none, gets the pan and tilt a lock would have at that
+moment of its shot, from that place and through that lens (`composedLook`). A key keeps
+what it was written with, so the keys of a saved layout stay as they are.
 
 ## Removed motion presets
 

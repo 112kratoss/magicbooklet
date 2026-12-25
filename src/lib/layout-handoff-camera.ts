@@ -27,6 +27,14 @@ const STILL = 0.02;
 const FAR_M = 1000;
 /** From here on each part of a move is told. Of a move with nothing this large in it, its largest part is. */
 const PART = { metres: 0.15, degrees: 3, lensMm: 1.5 };
+/** Less than this, degrees, is no turn beside a move of another kind: the keys of one picture, each aimed at somebody who nods, differ by as much. */
+const LEAST_TURN = 1;
+/** But one that moves the picture by more than this share of its longer side is, through a long lens. */
+const NUDGE = 0.08;
+/** A camera that looks down or up by this much at some moment, degrees, passes over what it looks at, or under it. */
+const STRAIGHT_DOWN = 80;
+/** There, from this much on, a pan turns the picture round and not the way it looks. */
+const STEEP = 55;
 /** A camera at rest for less than this before its first move, or after its last, is not told to hold. */
 const HOLD_S = 0.3;
 /** Nor for less than this between two of them. */
@@ -397,8 +405,9 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     known.set(time, stance);
     return stance;
   };
+  const unturned = (a: CameraState, b: CameraState): CameraState => ({ ...b, pan: a.pan, tilt: a.tilt });
   // Turning to keep somebody in its aim is no move of its own.
-  const own = (a: CameraState, b: CameraState): CameraState => (aimed ? { ...b, pan: a.pan, tilt: a.tilt } : b);
+  const own = (a: CameraState, b: CameraState): CameraState => (aimed ? unturned(a, b) : b);
 
   const grid = timesOf(view);
   const during = ({ from, to }: Stretch): number[] => [...grid.filter((time) => time > from && time < to), to];
@@ -433,7 +442,14 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
   const carried = mount === undefined && camera.rig === 'carMount' && camera.mountEntityId !== undefined;
   const all = carried ? [...keyed, ...between(keyed).filter(({ from, to }) => to > from)].sort((a, b) => a.from - b.from) : keyed;
   // A leg that would take a whole shot's length to be seen to move takes it nowhere.
-  const legs = slidesOver({ from: 0, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / duration + 1e-9)) : [];
+  const moving = slidesOver({ from: 0, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / duration + 1e-9)) : [];
+  // Nor do those that only turn it, where all of them between two moves of another kind come to no turn, and to little in the picture.
+  const others = moving.filter((leg) => slidesBy(leg, 0.1, (time) => unturned(at(leg.from), at(time))) > 1e-6);
+  const turned = (a: CameraState, b: CameraState): number => Math.hypot(degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt));
+  const held = (others.length > 0 ? between(others) : []).filter(
+    (stretch) => during(stretch).every((time) => turned(at(stretch.from), at(time)) < LEAST_TURN) && slidesBy(stretch, FAR_M, at) <= NUDGE * Math.max(1, 1 / aspect),
+  );
+  const legs = moving.filter((leg) => !held.some(({ from, to }) => from <= leg.from && leg.to <= to));
   const rests = between(legs).filter(({ from, to }) => to - from >= (from === 0 || to === duration ? HOLD_S : WAIT_S));
   const played = (time: number): CameraState => view.at(time).camera;
 
@@ -462,10 +478,13 @@ function moveWords(path: readonly CameraState[], { from, to }: Stretch, aimed: b
   const straight = Math.hypot(ahead, side, moved.y);
   // Step by step: the way it went, which is longer than the straight line where it goes round something, and how far round.
   let [metres, sideways, turned] = [0, 0, 0];
+  // Passing over somebody whom it keeps in its aim it turns half round, and goes round nothing. From high up beside them it does go round them.
+  const over = path.some(({ tilt }) => Math.abs(tilt) * DEGREES > STRAIGHT_DOWN);
   for (const [index, q] of path.slice(1).entries()) {
     const p = path[index]!;
     const across = cameraBasis(p.pan, 0, 0).right;
     metres += Math.hypot(q.position.x - p.position.x, q.position.y - p.position.y, q.position.z - p.position.z);
+    if (over && Math.max(Math.abs(p.tilt), Math.abs(q.tilt)) * DEGREES > STEEP) continue;
     sideways += (q.position.x - p.position.x) * across.x + (q.position.z - p.position.z) * across.z;
     turned += degreesFrom(p.pan, q.pan);
   }

@@ -24,6 +24,7 @@
 
 import { ACTION_PRESETS } from '@/vendor/blockout/engine/action-presets';
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
+import { verticalFov } from '@/vendor/blockout/engine/camera';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 import {
   buildRoutine,
@@ -499,12 +500,25 @@ class BatchMotion {
       ofScene.set(entityId, entry);
     }
     this.spend(Math.ceil(entry.marks / 200) + 1);
-    return entry.evaluator.evaluate(t).entities.find((candidate) => candidate.entityId === entityId) ?? null;
+    return entry.evaluator.entitiesAt(t).find((candidate) => candidate.entityId === entityId) ?? null;
   }
 
   entityAt(scene: Scene, shot: Shot, entityId: string, t: number): Placed | null {
     const state = this.stateAt(scene, shot, entityId, t);
     return state ? { position: state.position, heading: state.heading } : null;
+  }
+
+  /**
+   * The pan and tilt a lock on an entity has at t, for a camera at `from` in the world: what a key that looks at it is
+   * written with. A lock near straight above goes by the pan of the key (`keyPan`), if there is one.
+   */
+  lookAt(scene: Scene, shot: Shot, entity: Entity, from: V3, t: number, focalLength: number, keyPan?: number): { pan: number; tilt: number } {
+    const { position } = this.stateAt(scene, shot, entity.id, t)!;
+    const { evaluator, marks } = this.prepared.get(scene)!.get(entity.id)!;
+    // It goes by the body at three moments about t, and at three further apart.
+    this.spend(6 * (Math.ceil(marks / 200) + 1));
+    const camera = { position: from, pan: keyPan ?? aimAngles(from, position).pan, vfov: verticalFov(shot.camera.sensorId, focalLength, shot.aspect) };
+    return evaluator.composedLook(entity, position, t, camera, shot);
   }
 
   /**
@@ -562,13 +576,18 @@ function keyOnMount(mount: Placed | null, key: CameraMark): CameraMark {
 }
 
 /**
- * The framings an aim lock on their subject is kept under. A lock aims at four fifths of its
- * subject's height in the catalogue: near where a medium shot aims (0.775 of the height they are
- * drawn at, which is up to a tenth more), and near enough for an extreme wide
- * one, whose picture is four times the subject's height. A full shot and a wide one aim at the
- * middle, and a closer one at the face.
+ * Locks a camera's aim on somebody, or lets go of it. A lock set now composes its picture
+ * (`trackComposes`); one that was stored without that aims as it always did, until it is set again.
  */
-const FOLLOWING_SIZES: ReadonlySet<string> = new Set(['EWS', 'MS']);
+function lockAim(camera: Shot['camera'], subjectId: string | undefined): void {
+  if (subjectId === undefined) {
+    delete camera.trackEntityId;
+    delete camera.trackComposes;
+  } else {
+    camera.trackEntityId = subjectId;
+    camera.trackComposes = true;
+  }
+}
 
 /** A key an operation worked out in the world, as this shot's camera stores it at the key's time. */
 function storeWorldKey(motion: BatchMotion, scene: Scene, shot: Shot, key: CameraMark): CameraMark {
@@ -1128,35 +1147,28 @@ const ROOM_FOR_MORE = 20;
 const onTheFloor = (entity: Entity, marks: ActorMark[]): ActorMark[] =>
   keptOnTheFloor(marks, { assetId: entity.assetId, scale: entity.transform.scale, floorY: entity.transform.position.y }, LIMITS.marksPerTrack - ROOM_FOR_MORE);
 
-/** Where a camera aims to look at an entity at time t: 0.8 of the way up it, as upstream aims. */
-function aimPointOf(motion: BatchMotion, scene: Scene, shot: Shot, entityId: string, t: number): V3 {
-  const entity = entityInScene(scene, entityId, 'lookAt.entityId');
-  const position = motion.entityAt(scene, shot, entityId, t)?.position ?? entity.transform.position;
-  const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
-  return { x: position.x, y: position.y + height * 0.8, z: position.z };
-}
-
 type LookAt = NonNullable<LayoutCameraMarkInput['lookAt']>;
 
 /**
- * The pan and tilt a key at `stored` needs to look at something at time t, as the camera stores
- * them. A camera that rides a vehicle is aimed from where it is in the world, and its pan is kept
- * as a turn from its vehicle's heading.
+ * The pan and tilt a key needs to look at something from where it is, at its time and through its
+ * lens, as the camera stores them. An entity is composed in the picture as a lock on it would have
+ * it. A camera that rides a vehicle is aimed from where it is in the world, and its pan is kept as a
+ * turn from its vehicle's heading.
  */
 function lookAtAngles(
   motion: BatchMotion,
   scene: Scene,
   shot: Shot,
-  stored: V3,
+  { position, time, focalLength }: Pick<CameraMark, 'position' | 'time' | 'focalLength'>,
   lookAt: LookAt,
-  t: number,
 ): { pan: number; tilt: number } {
-  const target = 'entityId' in lookAt ? aimPointOf(motion, scene, shot, lookAt.entityId, t) : lookAt;
-  const mount = mountAt(motion, scene, shot, t);
-  if (!mount) return aimAngles(stored, target);
-  const from = keyInWorld(mount, { position: stored, pan: 0 } as CameraMark).position;
-  const aim = aimAngles(from, target);
-  return { pan: aim.pan - mount.heading, tilt: aim.tilt };
+  const mount = mountAt(motion, scene, shot, time);
+  const from = keyInWorld(mount, { position, pan: 0 } as CameraMark).position;
+  const aim =
+    'entityId' in lookAt
+      ? motion.lookAt(scene, shot, entityInScene(scene, lookAt.entityId, 'lookAt.entityId'), from, time, focalLength)
+      : aimAngles(from, lookAt);
+  return { pan: aim.pan - (mount?.heading ?? 0), tilt: aim.tilt };
 }
 
 function toCameraMark(
@@ -1167,8 +1179,9 @@ function toCameraMark(
   fallbackFocal: number,
 ): CameraMark {
   const position = { x: input.x, y: input.y, z: input.z };
+  const focalLength = input.focalLengthMm ?? fallbackFocal;
   const aim = input.lookAt
-    ? lookAtAngles(motion, scene, shot, position, input.lookAt, input.time)
+    ? lookAtAngles(motion, scene, shot, { position, time: input.time, focalLength }, input.lookAt)
     : { pan: toRad(input.panDeg!), tilt: toRad(input.tiltDeg!) };
   return {
     id: '',
@@ -1180,7 +1193,7 @@ function toCameraMark(
     pan: aim.pan,
     tilt: aim.tilt,
     roll: toRad(input.rollDeg ?? 0),
-    focalLength: input.focalLengthMm ?? fallbackFocal,
+    focalLength,
   };
 }
 
@@ -1612,7 +1625,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       for (const shot of scene.shots) {
         delete shot.cues;
         shot.camera.marks = [];
-        delete shot.camera.trackEntityId;
+        lockAim(shot.camera, undefined);
         delete shot.camera.mountEntityId;
         if (shot.camera.rig === 'carMount') shot.camera.rig = 'sticks';
       }
@@ -1793,7 +1806,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }
       let lines = 0;
       for (const shot of scene.shots) {
-        if (shot.camera.trackEntityId === entity.id) delete shot.camera.trackEntityId;
+        if (shot.camera.trackEntityId === entity.id) lockAim(shot.camera, undefined);
         lines += dropCues(shot, (cue) => cue.by === entity.id);
       }
       // With them go the effects on them, those that go to them, and those on a blow of theirs.
@@ -2297,15 +2310,15 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.x !== undefined) next.position.x = op.x;
       if (op.y !== undefined) next.position.y = op.y;
       if (op.z !== undefined) next.position.z = op.z;
+      if (op.focalLengthMm !== undefined) next.focalLength = op.focalLengthMm;
       if (op.lookAt !== undefined) {
-        // Aimed from where the key now is, at where the subject is at the key's time.
-        Object.assign(next, lookAtAngles(motion, scene, shot, next.position, op.lookAt, next.time));
+        // Aimed from where the key now is, through its lens, at where the subject is at the key's time.
+        Object.assign(next, lookAtAngles(motion, scene, shot, next, op.lookAt));
       } else {
         if (op.panDeg !== undefined) next.pan = toRad(op.panDeg);
         if (op.tiltDeg !== undefined) next.tilt = toRad(op.tiltDeg);
       }
       if (op.rollDeg !== undefined) next.roll = toRad(op.rollDeg);
-      if (op.focalLengthMm !== undefined) next.focalLength = op.focalLengthMm;
       if (op.holdS !== undefined) next.hold = op.holdS;
       if (op.easeIn !== undefined) next.easeIn = op.easeIn;
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
@@ -2376,6 +2389,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const camera = motion.cameraAt(scene, shot, 0);
       const duration = shot.duration;
       const placed = subject.transform;
+      const composedAt = (from: V3, t: number, focalLength: number, keyPan?: number) =>
+        motion.lookAt(scene, shot, subject, { ...from, y: clampCameraHeight(scene, from.y) }, t, focalLength, keyPan);
       const specs = moveAtSubjectScale(subject, {
         subjectAt: (t) => {
           const evaluated = motion.entityAt(scene, shot, subject.id, Math.min(Math.max(t, 0), duration));
@@ -2393,36 +2408,52 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           focalLength: camera.focalLength,
         },
         duration,
+        composedAt,
       }, (context) => preset.generate(context));
+      const keys = specs.map(
+        (spec): CameraMark => ({
+          id: '',
+          time: Math.min(Math.max(0, spec.time), duration),
+          hold: spec.hold,
+          easeIn: spec.easeIn,
+          easeOut: spec.easeOut,
+          position: { ...spec.position },
+          pan: spec.pan,
+          tilt: spec.tilt,
+          roll: spec.roll,
+          focalLength: Math.min(LIMITS.focalMaxMm, Math.max(LIMITS.focalMinMm, spec.focalLength)),
+        }),
+      );
+      if (preset.track) {
+        // Under a lock nobody sees where a key looks. It looks where the lock does, so that taking the lock off leaves the
+        // picture. Within 30 degrees of straight above somebody a lock goes by the pans of its keys (`composedAim`): a move
+        // with a key there keeps its own, or the lock would turn another way round over their head.
+        const aims = keys.map((key) => composedAt(key.position, key.time, key.focalLength, key.pan));
+        const over = aims.some(({ tilt }) => Math.abs(tilt) > Math.PI / 3);
+        for (const [i, { pan, tilt }] of aims.entries()) {
+          const key = keys[i]!;
+          if (!over) key.pan = pan;
+          // As far down as the lock looks, along the pan the key has.
+          key.tilt = Math.atan2(Math.sin(tilt), Math.cos(tilt) * Math.max(0, Math.cos(pan - key.pan)));
+        }
+      }
       // The engine's moves are written in the world. Each key is kept under the camera's ceiling
       // and, for a camera that rides a vehicle, stored as its offset from the vehicle at that time.
       setCameraMarks(
         shot,
-        specs.map((spec) =>
-          storeWorldKey(motion, scene, shot, {
-            id: '',
-            time: Math.min(Math.max(0, spec.time), duration),
-            hold: spec.hold,
-            easeIn: spec.easeIn,
-            easeOut: spec.easeOut,
-            position: { ...spec.position },
-            pan: spec.pan,
-            tilt: spec.tilt,
-            roll: spec.roll,
-            focalLength: Math.min(LIMITS.focalMaxMm, Math.max(LIMITS.focalMinMm, spec.focalLength)),
-          }),
-        ),
+        keys.map((key) => storeWorldKey(motion, scene, shot, key)),
       );
       // A move that follows its subject also locks the aim on it, as the preset says.
-      if (preset.track) shot.camera.trackEntityId = subject.id;
-      else delete shot.camera.trackEntityId;
+      lockAim(shot.camera, preset.track ? subject.id : undefined);
       return;
     }
     case 'aim_lock': {
       const { scene, shot } = findShot(doc, op.shotId);
-      if (op.subjectId === null) delete shot.camera.trackEntityId;
-      else shot.camera.trackEntityId = subjectInScene(scene, op.subjectId, 'subjectId').id;
-      return;
+      const { trackEntityId, trackComposes } = shot.camera;
+      lockAim(shot.camera, op.subjectId === null ? undefined : subjectInScene(scene, op.subjectId, 'subjectId').id);
+      // The same lock again is another one where the first was stored without composing.
+      if (trackEntityId === undefined || trackEntityId !== op.subjectId || trackComposes) return;
+      return `${describeLayoutOp(op)}, framed better than by the older lock it had: the picture changes`;
     }
     case 'frame_subject': {
       const { scene, shot } = findShot(doc, op.shotId);
@@ -2437,16 +2468,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }));
       // A camera move may have locked the aim on a subject, and a locked aim overrides every
       // key's pan and tilt. Left on somebody else, this framing would move the camera and go on
-      // looking at them. Left on the subject framed it aims at four fifths of their height
-      // whatever the size asked for: right where the framing aims there too, where it keeps the
-      // camera turning with someone who walks, and wrong elsewhere (a close-up of the chest, a
-      // full shot from the shins up). From straight above it would turn the picture, its pan
-      // being the way from the camera to a subject right under it. So the lock stays only where
-      // it changes nothing of the picture asked for (the operation's line in the catalogue says so).
+      // looking at them. On the one subject framed it aims as the framing does, in every size,
+      // and keeps the camera turning with someone who walks. A view from straight above would
+      // tilt after them and be one no more. So the lock stays on whoever is framed alone, but
+      // for that one angle (the operation's line in the catalogue says so).
       const locked = shot.camera.trackEntityId;
-      const follows =
-        locked !== undefined && op.subjectIds.length === 1 && op.subjectIds[0] === locked && op.angle !== 'top_down' && !pose.headLow && FOLLOWING_SIZES.has(op.size ?? 'MS');
-      if (!follows) delete shot.camera.trackEntityId;
+      const follows = op.subjectIds.length === 1 && op.subjectIds[0] === locked && op.angle !== 'top_down';
+      lockAim(shot.camera, follows ? locked : undefined);
       // The pose is where the camera stands in the world at `at`, so on a vehicle it is written as
       // an offset from where the vehicle is then. A framing that replaces the keys is one key at
       // the start that holds that offset: written from the vehicle's place at 0 s, it would be out

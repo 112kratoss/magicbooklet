@@ -122,6 +122,24 @@ describe('an evaluator', () => {
     }
   });
 
+  it.each([['who ride one another', true], ['on their own feet', false]])('gives the same with the bodies another shot was aimed at, a longer one too, of people %s', (_who, rides) => {
+    const composing = heavy({ actors: 3, marks: 12, shots: 2, expressions: 2, lengthS: 12, rides, locked: true }).scenes[0]!;
+    for (const shot of composing.shots) shot.camera.trackComposes = true;
+    // It ends in the middle of a walk, and between two of the moments a body is read at.
+    composing.shots[1]!.duration = 7.31;
+    const built = new ShotEvaluator(composing, composing.shots[0]!);
+    for (let t = 0; t <= 12; t += 0.35) built.evaluate(t);
+    const [own, shared] = [new ShotEvaluator(composing, composing.shots[1]!), new ShotEvaluator(composing, composing.shots[1]!, built)];
+    for (let t = 0; t <= 8; t += 0.35) {
+      expect(shared.evaluate(t)).toEqual(own.evaluate(t));
+      expect(shared.cameraOver(built.evaluate(Math.min(t, 7.31)).entities, t)).toEqual(own.evaluate(t).camera);
+    }
+    // Of a scene in which they go elsewhere it takes none.
+    const moved = structuredClone(composing);
+    for (const { marks } of moved.blocking[0]!.tracks) for (const mark of marks) mark.position.x += 5;
+    expect(new ShotEvaluator(moved, moved.shots[1]!, built).evaluate(3)).toEqual(new ShotEvaluator(moved, moved.shots[1]!).evaluate(3));
+  });
+
   it('takes no path over from a list of marks that is not the very same one', () => {
     const moved = structuredClone(scene);
     for (const mark of moved.blocking[0]!.tracks[0]!.marks) mark.position.x += 5;
