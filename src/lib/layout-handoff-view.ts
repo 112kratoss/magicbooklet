@@ -292,13 +292,13 @@ const isOnTheGround = (state: EntityState | undefined): boolean => isLying(state
 export const looksSteeply = ({ tilt }: CameraState): boolean => Math.abs(tilt) * DEGREES >= 75;
 
 /** How a subject reads at a moment: "on the right (77% across), from behind, head to toe, about half the frame's height". */
-export function lookWords(view: LayoutShotView, entity: Entity, time: number, withNumbers: boolean): string | null {
+export function lookWords(view: LayoutShotView, entity: Entity, time: number, withNumbers: boolean, withFigures = withNumbers): string | null {
   const [seen, state] = [view.seen(entity.id, time), view.stateOf(entity.id, time)];
   // From the driver's seat a car has no place in the picture, nor a back.
   if (state && view.isThere(entity.id, time) && isInside(entity, state, view.at(time).camera.position)) return 'around the camera';
   if (!seen?.inFrame) return null;
   const { category } = assetSpec(entity.assetId);
-  const words = [placeWords(seen.across, withNumbers)];
+  const words = [placeWords(seen.across, withFigures)];
   // Which way they are turned and how tall they stand is of somebody on their feet.
   if (isOnTheGround(state)) return [...words, 'lying down'].join(', ');
   if (['people', 'animals', 'vehicles'].includes(category) && !looksSteeply(view.at(time).camera)) {
@@ -306,14 +306,15 @@ export function lookWords(view: LayoutShotView, entity: Entity, time: number, wi
   }
   if (state?.gait === 'sit') words.push('sitting');
   if (state?.gait === 'crouch') words.push('crouching');
-  return (withNumbers ? [...words, ...sizeWords(view, entity, time)] : words).join(', ');
+  return (withNumbers ? [...words, ...sizeWords(view, entity, time, withFigures)] : words).join(', ');
 }
 
 /**
  * How large a subject is and what cuts it, for a model that is not shown the clip: "head to toe",
  * "about half the frame's height"; "about a third of the frame's height", "cut by the left edge".
+ * Without figures, what of them is in the picture and not how tall that is.
  */
-export function sizeWords(view: LayoutShotView, entity: Entity, time: number): string[] {
+export function sizeWords(view: LayoutShotView, entity: Entity, time: number, withFigures = true): string[] {
   const seen = view.seen(entity.id, time);
   const state = view.stateOf(entity.id, time);
   if (!seen?.inFrame) return [];
@@ -323,9 +324,9 @@ export function sizeWords(view: LayoutShotView, entity: Entity, time: number): s
   const sits = state?.gait === 'sit' && !(seen.topIn && !seen.bottomIn && seen.tall >= CUT_AT_THE_WAIST);
   if (assetSpec(entity.assetId).category === 'people' && !sits) {
     const body = seen.topIn && seen.bottomIn ? 'head to toe' : bodyWords(seen);
-    return seen.tall <= 1.05 ? [body, tallWords(seen.tall)] : [body];
+    return withFigures && seen.tall <= 1.05 ? [body, tallWords(seen.tall)] : [body];
   }
-  return [tallWords(seen.tall), ...(seen.cutBy ? [`cut by the ${seen.cutBy} edge`] : [])];
+  return [...(withFigures ? [tallWords(seen.tall)] : []), ...(seen.cutBy ? [`cut by the ${seen.cutBy} edge`] : [])];
 }
 
 /** Somebody who is this many times as tall as the picture is cut above the legs. */

@@ -34,6 +34,8 @@ export interface LayoutMoment {
   /** The subject it is of, or null for one of the whole picture (rain starts). */
   who: string | null;
   words: string;
+  /** The same with no figure in it, where `words` has any: told when a prompt has no room for more. What happens is in both. */
+  short?: string;
   /** One of LAYOUT_MOMENT_WEIGHT, or a number between. */
   weight: number;
   /** The words say which hand `who` does it with: "a left jab". Whoever has no such moment is listed as loose. */

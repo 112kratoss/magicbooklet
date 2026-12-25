@@ -31,12 +31,22 @@ const PART = { metres: 0.15, degrees: 3, lensMm: 1.5 };
 const HOLD_S = 0.3;
 /** Nor for less than this between two of them. */
 const WAIT_S = 1;
-/** Moves told one by one; those of a camera with more are told together, by where it first leaves and last comes to. */
+/** Moves told one by one. Of a camera with more, the smallest go with the ones beside them: never a whip or a jump. */
 const MOST_LEGS = 4;
+/** Less than this share of all a camera does is no move of its own, nor is what is over in less time than HOLD_S and not quick. */
+const SMALL = 0.1;
 /** A key nearer to the next than this, in frames, is no leg of its own. */
 const SAME_FRAME = 0.5;
 /** Through a key a camera goes on with one move: the cosine of the ways before and after it, of the way it set out and the last, and how many times faster it may become. */
 const GOES_ON = { way: 0.8, since: 0.5, faster: 5 };
+/** Metres a second from which a move is quick, and how many times faster than what came before it a quick one is a move of its own: a slow push and then a crash. */
+const QUICK = { pace: 3, faster: 2.5 };
+/** A whip: it turns at least so far and so fast, degrees and degrees a second, and goes nowhere, metres. */
+const WHIP = { degrees: 30, pace: 120, metres: 1 };
+/** A camera goes along with somebody who goes at least so far, metres, where it stays beside them but for this share of their way, and has them this near the middle of the picture. */
+const ALONG = { metres: 1, drift: 0.35, across: 0.35, ahead: 0.6 };
+/** It passes over somebody it comes this near above, from further off than that on both sides, metres. */
+const OVER = { above: 1, beside: 1.5 };
 /** A move is seen in so many steps at least, however short it is: a whole turn in a quarter of a second is no turn in two. */
 const LEAST_STEPS = 10;
 /** A hand that shakes less than this is not seen to. */
@@ -248,7 +258,7 @@ function insideWords(view: LayoutShotView, main: Entity | undefined, vehicle: En
  * "Wide shot from the side, at hip height", with the lens and the metres for a model that is not shown
  * the clip; and `brief`, what is left of it where there is no room: the lens and the metres.
  */
-function framingWords(view: LayoutShotView, moves: boolean, withNumbers: boolean): { opening: string; brief: string } {
+function framingWords(view: LayoutShotView, moves: boolean, withNumbers: boolean, withFigures: boolean): { opening: string; brief: string } {
   const begins = view.from;
   const { camera } = view.at(begins);
   const shown = shownAt(view, begins);
@@ -277,13 +287,13 @@ function framingWords(view: LayoutShotView, moves: boolean, withNumbers: boolean
   }
   const looks = [
     straight || Math.abs(tilt) <= 12 ? '' : tilt > 0 ? 'looking up' : 'looking down',
-    withNumbers && Math.abs(roll) >= 5 ? `tipped ${degreesWords(roll)} to one side` : '',
+    withNumbers && Math.abs(roll) >= 5 ? `tipped ${withFigures ? `${degreesWords(roll)} ` : ''}to one side` : '',
   ];
-  const lens = withNumbers ? `${Math.round(camera.focalLength)} mm lens` : '';
-  const high = straight ? (withNumbers ? `${height.metres} up` : '') : `${height.words}${withNumbers ? ` (${height.metres})` : ''}`;
+  const lens = withFigures ? `${Math.round(camera.focalLength)} mm lens` : '';
+  const high = straight ? (withFigures ? `${height.metres} up` : '') : `${height.words}${withFigures ? ` (${height.metres})` : ''}`;
   return {
     opening: [shot, insideWords(view, main, vehicle), lens, high, ...looks].filter(Boolean).join(', '),
-    brief: withNumbers ? [lens, `${height.metres} up`, straight ? `looking straight ${tilt > 0 ? 'up' : 'down'}` : '', ...looks].filter(Boolean).join(', ') : '',
+    brief: withNumbers ? [lens, withFigures ? `${height.metres} up` : '', straight ? `looking straight ${tilt > 0 ? 'up' : 'down'}` : '', ...looks].filter(Boolean).join(', ') : '',
   };
 }
 
@@ -324,6 +334,52 @@ function slides(first: CameraState, later: readonly CameraState[], far: number, 
   return Math.max(most - least, ...spans.map(({ left, right, low, high }) => Math.hypot(right - left, high - low)));
 }
 
+const lengthOf = (places: ReadonlyArray<{ x: number; z: number }>): number => places.slice(1).reduce((sum, place, index) => sum + Math.hypot(place.x - places[index]!.x, place.z - places[index]!.z), 0);
+
+/** Whom the camera goes along with all through a stretch, and on which side of the way they go, whichever way they face: "follows JUNE". Null: it goes its own way. */
+function goesWith(view: LayoutShotView, times: readonly number[]): string | null {
+  const cameras = times.map((time) => view.at(time).camera.position);
+  const went = lengthOf(cameras);
+  const beside = view.subjects.filter(isMover).flatMap((entity) => {
+    const places = times.flatMap((time) => view.stateOf(entity.id, time)?.position ?? []);
+    if (places.length < times.length) return [];
+    const own = lengthOf(places);
+    if (own < ALONG.metres || went < own / 2) return [];
+    const off = places.map((place, index) => ({ x: cameras[index]!.x - place.x, z: cameras[index]!.z - place.z }));
+    if (off.some(({ x, z }) => Math.hypot(x - off[0]!.x, z - off[0]!.z) > own * ALONG.drift)) return [];
+    const seen = times.map((time) => view.seen(entity.id, time));
+    if (!seen.every((one) => one?.inFrame && Math.abs(one.across - 0.5) <= ALONG.across)) return [];
+    const [from, to] = [places[0]!, places[places.length - 1]!];
+    const near = Math.hypot(off[0]!.x, off[0]!.z);
+    const ahead = (off[0]!.x * (to.x - from.x) + off[0]!.z * (to.z - from.z)) / (near * Math.hypot(to.x - from.x, to.z - from.z) || 1);
+    return [{ entity, near, does: ahead > ALONG.ahead ? 'goes along ahead of' : ahead < -ALONG.ahead ? 'follows' : 'goes along beside' }];
+  });
+  const rank = ({ entity }: (typeof beside)[number]): number => (entity.id === view.shot.camera.trackEntityId ? 0 : entity.label ? 1 : 2);
+  const [first] = beside.sort((a, b) => rank(a) - rank(b) || a.near - b.near);
+  return first ? `${first.does} ${view.nameOf(first.entity.id)}` : null;
+}
+
+/** Whom it passes over on a stretch: "passes over JUNE". */
+function passesOver(view: LayoutShotView, times: readonly number[]): string | null {
+  const cameras = times.map((time) => view.at(time).camera.position);
+  const [first, last] = [cameras[0]!, cameras[cameras.length - 1]!];
+  const under = view.subjects.filter(isPerson).find((entity) => {
+    const states = times.map((time) => view.stateOf(entity.id, time)?.position);
+    if (states.some((place) => place === undefined)) return false;
+    const off = states.map((place, index) => ({ x: cameras[index]!.x - place!.x, z: cameras[index]!.z - place!.z, up: cameras[index]!.y - place!.y - tallOf(entity) }));
+    const [a, b] = [off[0]!, off[off.length - 1]!];
+    if (Math.hypot(a.x, a.z) < OVER.beside || Math.hypot(b.x, b.z) < OVER.beside || a.x * b.x + a.z * b.z >= 0) return false;
+    // Between two looks a fast one can have gone by: the nearest of the line from one to the next.
+    return off.slice(1).some((q, index) => {
+      const p = off[index]!;
+      const [dx, dz] = [q.x - p.x, q.z - p.z];
+      const share = Math.min(1, Math.max(0, -(p.x * dx + p.z * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(p.x + dx * share, p.z + dz * share) < OVER.above && p.up + (q.up - p.up) * share > -0.1;
+    });
+  });
+  return under && Math.hypot(last.x - first.x, last.z - first.z) > 0 ? `passes over ${view.nameOf(under.id)}` : null;
+}
+
 /** What the camera's keys do with it, stretch by stretch: in the scene, or on what carries it. */
 interface Path {
   /** How far it goes in all, step by step, metres: a turn counts as the way round something a few metres off. */
@@ -335,10 +391,14 @@ interface Path {
   /** The same as the moves they are: one move goes through many keys, and two that a wait, a halt or a jump parts are two, as are two ways. */
   moves: Stretch[];
   jumpOf(leg: Stretch): LayoutCameraJump | undefined;
+  /** Whether it is a whip: a turn so fast that all between is a blur. */
+  isWhip(leg: Stretch): boolean;
+  /** How much it does on one, in metres: what a turn or a zoom does to something a few metres off counts as metres. */
+  farOf(leg: Stretch): number;
   /** When it stays where it is for long enough to be told. */
   rests: Stretch[];
   /** What it does on one, in words, and whether any of it is large. How fast is by the seconds it `lasts` on screen, its own where none are given. */
-  tell(leg: Stretch, lasts?: number): { words: string; large: boolean };
+  tell(leg: Stretch, lasts?: number, withFigures?: boolean): { words: string; large: boolean };
   /** Whether the picture itself stays as it is through a rest, shake and aim and all. */
   holds(rest: Stretch): boolean;
   /** Whether it turns through a rest, to keep somebody in its aim. */
@@ -431,15 +491,49 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
   };
   const alike = (a: readonly number[], b: readonly number[]): number => a.reduce((sum, by, index) => sum + by * b[index]!, 0) / (Math.hypot(...a) * Math.hypot(...b) || 1);
   const halts = new Set(camera.path === 'flow' ? [] : keys.filter(({ easeIn, easeOut }) => easeIn > 0 || easeOut > 0).map(({ time }) => time));
-  const tell = (leg: Stretch, lasts = leg.to - leg.from) => moveWords(stepsOf(leg).map(at), lasts, aimed, (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
+  const company = new Map<string, string | null>();
+  /** With whom it goes, or over whom: on what carries it, it goes nowhere by itself. */
+  const companyOf = (leg: Stretch): string | null => {
+    const key = `${leg.from} ${leg.to}`;
+    if (mount !== undefined || camera.rig === 'carMount') return null;
+    if (!company.has(key)) {
+      const all = stepsOf(leg);
+      const some = all.length <= 12 ? all : Array.from({ length: 12 }, (_, step) => all[Math.round((step * (all.length - 1)) / 11)]!);
+      company.set(key, goesWith(view, some) ?? passesOver(view, some));
+    }
+    return company.get(key)!;
+  };
+  const tell = (leg: Stretch, lasts = leg.to - leg.from, withFigures = true) => moveWords(stepsOf(leg).map(at), lasts, aimed, withFigures, companyOf(leg), (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
+  const isWhip = ({ from, to }: Stretch): boolean => {
+    const [a, b] = [at(from), own(at(from), at(to))];
+    const turns = Math.max(Math.abs(degreesFrom(a.pan, b.pan)), Math.abs(degreesFrom(a.tilt, b.tilt)));
+    return turns >= WHIP.degrees && turns >= WHIP.pace * (to - from) && Math.hypot(b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z) <= WHIP.metres;
+  };
+  const farOf = (leg: Stretch): number => wayOf(leg).far;
+  const allOf = legs.reduce((sum, leg) => sum + (jumpOf(leg) ? 0 : farOf(leg)), 0);
+  /** Too little of all it does to be told by itself, or too short, and not quick. */
+  const isSmall = (leg: Stretch): boolean => {
+    const far = farOf(leg);
+    return far < allOf * SMALL || (leg.to - leg.from < HOLD_S && far < QUICK.pace * (leg.to - leg.from));
+  };
   const moves: Stretch[] = [];
   /** The leg that gave the move its way. */
   let led = legs[0];
+  /** The last leg of it that was a way of its own: a nudge aside between two pushes does not part them. */
+  let going = legs[0];
   for (const [index, leg] of legs.entries()) {
     const [before, move] = [legs[index - 1], moves.at(-1)];
     const isOneMove = (): boolean => {
-      if (!before || !led || !move || leg.from - before.to > 1e-6 || jumpOf(before) || jumpOf(leg)) return false;
+      if (!before || !led || !going || !move || leg.from - before.to > 1e-6 || jumpOf(before) || jumpOf(leg)) return false;
       if (Math.min(leg.to - leg.from, before.to - before.from) * view.shot.fps < SAME_FRAME) return true;
+      const [last, next, first] = [wayOf(going), wayOf(leg), wayOf(led)];
+      // A whip is one with nothing but the rest of the same turn.
+      if (isWhip(before) || isWhip(leg)) return isWhip(before) && isWhip(leg) && alike(wayOf(before).way, next.way) >= GOES_ON.way;
+      if (isSmall(leg)) return true;
+      if (isSmall(move)) {
+        led = leg;
+        return true;
+      }
       if (halts.has(before.to)) return false;
       // How a move sets off and how it ends is part of it, where it is too little to be told by itself.
       const isLast = !legs[index + 1] || legs[index + 1]!.from - leg.to > 1e-6;
@@ -448,15 +542,29 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
         led = leg;
         return true;
       }
-      const [last, next, first] = [wayOf(before), wayOf(leg), wayOf(led)];
       const [slow, fast] = [Math.hypot(...last.way), Math.hypot(...next.way)].sort((a, b) => a - b);
-      const samePace = fast! < slow! * GOES_ON.faster || Math.min(last.far, next.far) < PART.metres;
+      const samePace = fast! < slow! * (fast! >= QUICK.pace && slow! < QUICK.pace ? QUICK.faster : GOES_ON.faster) || Math.min(last.far, next.far) < PART.metres;
       return samePace && alike(last.way, next.way) >= GOES_ON.way && alike(first.way, next.way) >= GOES_ON.since;
     };
-    if (isOneMove()) move!.to = leg.to;
-    else {
+    if (isOneMove()) {
+      move!.to = leg.to;
+      if (!isSmall(leg)) going = leg;
+    } else {
       moves.push({ ...leg });
       led = leg;
+      going = leg;
+    }
+  }
+  // Beside somebody who walks it makes one move, whatever it takes to stay there.
+  const alone = (leg: Stretch): boolean => Boolean(jumpOf(leg)) || isWhip(leg);
+  for (let first = 0; first < moves.length; first++) {
+    let last = first;
+    while (moves[last + 1] && moves[last + 1]!.from - moves[last]!.to < HOLD_S && !alone(moves[last]!) && !alone(moves[last + 1]!)) last++;
+    for (; last > first; last--) {
+      const all = { from: moves[first]!.from, to: moves[last]!.to };
+      if (!companyOf(all)?.match(/^(?:goes|follows)/u)) continue;
+      moves.splice(first, last - first + 1, all);
+      break;
     }
   }
   const rests = between(legs).filter(({ from, to }) => to - from >= (from === begins || to === duration ? HOLD_S : WAIT_S));
@@ -472,6 +580,8 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     legs,
     moves,
     jumpOf,
+    isWhip,
+    farOf,
     rests,
     tell,
     holds: (rest) => slidesBy(rest, FAR_M, played) <= STILL && slidesBy(rest, nearest(rest), played) <= STILL,
@@ -479,8 +589,13 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
   };
 }
 
+/** Going round something is going aside, of all the way it goes, by this share at least: a push into a face that drifts aside is a push. */
+const ASIDE = 0.6;
+/** Turned further than this on a straight line, it goes past what it looks at, or over it, and not round it. */
+const PAST_DEGREES = 110;
+
 /** What a leg does, in words: each part that is large enough to tell, or the one that is seen most. */
-function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, slid: (a: CameraState, ...later: CameraState[]) => number): { words: string; large: boolean } {
+function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, withFigures: boolean, company: string | null, slid: (a: CameraState, ...later: CameraState[]) => number): { words: string; large: boolean } {
   const [a, b] = [path[0]!, path[path.length - 1]!];
   const { forward, right } = cameraBasis(a.pan, 0, 0);
   const moved = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
@@ -498,30 +613,36 @@ function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, 
   }
   const [pan, tilt, roll] = [degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt), degreesFrom(a.roll, b.roll)];
   const zoom = b.focalLength - a.focalLength;
+  const by = (figure: string, before = ' '): string => (withFigures ? `${before}${figure}` : '');
   const pace = metres / Math.max(0.1, lasts);
   const adverb = pace < 0.7 ? 'slowly ' : pace > 3 ? 'quickly ' : '';
-  // Turning against its own travel is going round what it looks at.
-  const circles = Math.abs(sideways) >= 0.8 && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways);
+  // Turning against its own travel is going round what it looks at, where it goes mostly aside and not in a straight line past it.
+  const bent = Math.sin(Math.min(Math.PI, Math.abs(turned) / DEGREES / 2)) / (Math.abs(turned) / DEGREES / 2 || 1);
+  const goesPast = Math.abs(turned) >= PAST_DEGREES && Math.abs(turned) < 330 && straight / (metres || 1) > (1 + bent) / 2;
+  const circles = Math.abs(sideways) >= Math.max(0.8, metres * ASIDE) && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways) && !goesPast;
   const ways = [
     Math.abs(ahead) >= straight * 0.3 ? (ahead > 0 ? 'pushes forward' : 'pulls back') : '',
     Math.abs(side) >= straight * 0.3 ? `slides to the ${side > 0 ? 'right' : 'left'}` : '',
     Math.abs(moved.y) >= straight * 0.3 ? (moved.y > 0 ? 'rises' : 'sinks') : '',
   ].filter(Boolean);
-  const travels = circles
-    ? `${adverb}circles to the ${sideways > 0 ? 'right' : 'left'}, ${Math.abs(turned) >= 330 ? 'all the way round' : `${metresWords(metres)} round`}`
-    : `${adverb}${ways.join(' and ')}, ${metresWords(metres)}`;
+  const travels = company
+    ? `${adverb}${company}${by(metresWords(metres), ', ')}`
+    : circles
+      ? `${adverb}circles to the ${sideways > 0 ? 'right' : 'left'}${Math.abs(turned) >= 330 ? ', all the way round' : by(`${metresWords(metres)} round`, ', ')}`
+      : `${adverb}${ways.join(' and ')}${by(metresWords(metres), ', ')}`;
   const parts: Array<{ told: boolean; words: string; alone: Partial<CameraState> }> = [
-    { told: circles || straight >= PART.metres, words: travels, alone: { position: b.position } },
-    ...(aimed || circles
+    { told: circles || company !== null || straight >= PART.metres, words: travels, alone: { position: b.position } },
+    // Going along with somebody, over them or round them, it turns to keep them in the picture.
+    ...(aimed || circles || company
       ? []
       : [
-          { told: Math.abs(pan) >= PART.degrees, words: `turns ${degreesWords(pan)} to the ${pan > 0 ? 'left' : 'right'}`, alone: { pan: b.pan } },
-          { told: Math.abs(tilt) >= PART.degrees, words: `tilts ${tilt > 0 ? 'up' : 'down'} ${degreesWords(tilt)}`, alone: { tilt: b.tilt } },
+          { told: Math.abs(pan) >= PART.degrees, words: `turns${by(degreesWords(pan))} to the ${pan > 0 ? 'left' : 'right'}`, alone: { pan: b.pan } },
+          { told: Math.abs(tilt) >= PART.degrees, words: `tilts ${tilt > 0 ? 'up' : 'down'}${by(degreesWords(tilt))}`, alone: { tilt: b.tilt } },
         ]),
-    { told: Math.abs(roll) >= PART.degrees, words: Math.abs(b.roll * DEGREES) < PART.degrees ? 'levels out' : `tips ${degreesWords(roll)} to one side`, alone: { roll: b.roll } },
+    { told: Math.abs(roll) >= PART.degrees, words: Math.abs(b.roll * DEGREES) < PART.degrees ? 'levels out' : `tips${by(degreesWords(roll))} to one side`, alone: { roll: b.roll } },
     {
       told: Math.abs(zoom) >= PART.lensMm,
-      words: `zooms ${zoom > 0 ? 'in' : 'out'} from ${Math.round(a.focalLength)} to ${Math.round(b.focalLength)} mm`,
+      words: `zooms ${zoom > 0 ? 'in' : 'out'}${by(`from ${Math.round(a.focalLength)} to ${Math.round(b.focalLength)} mm`)}`,
       alone: { focalLength: b.focalLength, vfov: b.vfov },
     },
   ];
@@ -620,8 +741,9 @@ function focusWords(view: LayoutShotView, second: (time: number) => string): str
  *
  * Of a cut of a film it is the camera of that cut and no other. `clock` gives the film's second for one
  * of the shot's, and a cut whose camera holds still says so of itself: the film's others may not.
+ * Without figures it does the same, and its metres, degrees and millimetres are not said.
  */
-export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (seconds: number) => number): CameraTold {
+export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (seconds: number) => number, withFigures = withNumbers): CameraTold {
   const { from: begins, shot: { camera, duration } } = view;
   const second = (time: number): string => secondsWords(clock ? clock(time) : time);
   const aim = camera.trackEntityId;
@@ -631,8 +753,8 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   const mount = onIt.way < inScene.way - Math.max(0.01, inScene.way * 0.01) ? camera.mountEntityId : undefined;
   const shaken = camera.rig === 'handheld' && camera.rigIntensity >= LEAST_SHAKE;
   const felt = feltShakes(view.scene, view.shot, view.at, begins);
-  const { keyed, legs, moves, jumpOf, rests, tell, holds, turns } = mount === undefined ? inScene : onIt;
-  const { opening, brief } = framingWords(view, legs.length > 0, withNumbers);
+  const { keyed, legs, moves, jumpOf, isWhip, farOf, rests, tell, holds, turns } = mount === undefined ? inScene : onIt;
+  const { opening, brief } = framingWords(view, legs.length > 0, withNumbers, withFigures);
   const sentences: string[] = [];
   let counted = 0;
   const say = (words: string, counts = countWords(words)): void => {
@@ -649,21 +771,34 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   const until = (time: number): string => (time < duration ? ` until ${second(time)} s` : '');
   /** A cut made of two keys begins and ends at one time, as it is told. */
   const atOnce = ({ from, to }: Stretch): boolean => second(from) === second(to);
+  const whenOf = (leg: Stretch): string => (atOnce(leg) ? `at ${second(leg.from)} s` : `from ${second(leg.from)} to ${second(leg.to)} s`);
+  /** "whips 170° to the left, to THE FIGURE, from 6.1 to 6.3 s": who is in the picture after it is nowhere else said. */
+  const whipWords = (leg: Stretch): string => {
+    const [a, b] = [view.at(leg.from).camera, view.at(leg.to).camera];
+    const [pan, tilt] = [degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt)];
+    const way = Math.abs(pan) >= Math.abs(tilt) ? `to the ${pan > 0 ? 'left' : 'right'}` : tilt > 0 ? 'up' : 'down';
+    const [who] = shownAt(view, leg.to);
+    return `whips${withFigures ? ` ${degreesWords(Math.abs(pan) >= Math.abs(tilt) ? pan : tilt)}` : ''} ${way}${who ? `, to ${view.nameOf(who.id)}` : ''}, ${whenOf(leg)}`;
+  };
 
   if (legs.length === 0) {
     say(mount === undefined ? `The camera ${waits({ from: begins, to: duration })} throughout${clock ? ' this shot' : ''}` : `The camera is fixed to ${view.nameOf(mount)} and ${rides} with ${them}`, 0);
     if (aim !== undefined && turns({ from: begins, to: duration })) say(`It keeps ${view.nameOf(aim)} in its aim`);
   } else if (withNumbers) {
-    /** The moves with no wait as long as this between them as one, but for where the camera jumps. */
-    const together = (wait: number): Stretch[] =>
-      moves.reduce<Stretch[]>((all, move) => {
-        const last = all.at(-1);
-        if (last && move.from - last.to < wait && !jumpOf(last) && !jumpOf(move)) last.to = move.to;
-        else all.push({ ...move });
-        return all;
-      }, []);
-    // More of them than are told one by one go together, those with the least between them first.
-    const told = [moves, together(HOLD_S), together(WAIT_S)].find(({ length }) => length <= MOST_LEGS) ?? together(Infinity);
+    // More of them than are told one by one: the least goes with the one beside it, and then the next,
+    // over a wait only where there are far too many. No whip goes, and no jump: they are what is seen most.
+    const told = moves.map((move) => ({ ...move, far: farOf(move), alone: Boolean(jumpOf(move)) || isWhip(move) }));
+    while (told.length > MOST_LEGS) {
+      const wait = told.length > MOST_LEGS * 2 ? Infinity : WAIT_S;
+      const pairs = told.slice(1).flatMap((move, index) => {
+        const before = told[index]!;
+        return before.alone || move.alone || move.from - before.to >= wait ? [] : [{ index, least: Math.min(before.far, move.far) }];
+      });
+      if (pairs.length === 0) break;
+      const { index } = pairs.reduce((least, pair) => (pair.least < least.least ? pair : least));
+      const [before, move] = [told[index]!, told[index + 1]!];
+      told.splice(index, 2, { from: before.from, to: move.to, far: before.far + move.far, alone: false });
+    }
     const onTheWay = rests.filter((rest) => told.some(({ from, to }) => rest.from > from && rest.to < to));
     const moveIn = (leg: Stretch): { from: number; words: string; counts: number } => {
       const jump = jumpOf(leg);
@@ -671,8 +806,9 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
         const words = jumpWords(jump, second(leg.to));
         return { from: leg.from, words, counts: countWords(`Then it ${words}`) };
       }
-      const when = leg.from <= begins + 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : atOnce(leg) ? `at ${second(leg.from)} s` : `from ${second(leg.from)} to ${second(leg.to)} s`;
-      const { words, large } = tell(leg, clock ? clock(leg.to) - clock(leg.from) : undefined);
+      if (isWhip(leg)) return { from: leg.from, words: whipWords(leg), counts: countWords(`Then it ${whipWords(leg)}`) };
+      const when = leg.from <= begins + 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : whenOf(leg);
+      const { words, large } = tell(leg, clock ? clock(leg.to) - clock(leg.from) : undefined, withFigures);
       return { from: leg.from, words: `${words}, ${when}`, counts: large ? countWords(`Then it ${words}, ${when}`) : 0 };
     };
     // However many of a camera's many keys are told, they count as the one move they come to.
@@ -684,7 +820,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     for (const [index, { words, counts }] of steps.entries()) say(`${index === 0 ? it : 'Then it'} ${words}`, counts);
     if (onTheWay.length > 0) say(`On the way it ${waits(onTheWay[0]!)} ${onTheWay.map(({ from, to }) => `from ${second(from)} to ${second(to)} s`).join(' and ')}`, 0);
     if (aim !== undefined) say(`It keeps ${view.nameOf(aim)} in its aim`);
-  } else if (rests.length > 0 || mount !== undefined || legs.some(jumpOf)) {
+  } else if (rests.length > 0 || mount !== undefined || moves.some((move) => jumpOf(move) || isWhip(move))) {
     const clauses: string[] = [];
     let [time, moved] = [begins, false];
     const goesOn = (to: number): void => {
@@ -692,8 +828,8 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
       clauses.push(atOnce({ from: time, to }) ? `jumps${moved ? '' : ' as in the reference video'}` : `moves ${moved ? 'again' : 'as in the reference video'}${until(to)}`);
       moved = true;
     };
-    // A jump looks like a cut in the clip: a model that is not told of it makes another shot of it, or a whip.
-    const jumps = legs.flatMap((leg) => (jumpOf(leg) ? [{ ...leg, words: jumpWords(jumpOf(leg)!, second(leg.to)) }] : []));
+    // A jump looks like a cut in the clip, and a whip nearly so: a model that is not told of them makes another shot of either.
+    const jumps = moves.flatMap((leg) => (jumpOf(leg) ? [{ ...leg, words: jumpWords(jumpOf(leg)!, second(leg.to)) }] : isWhip(leg) ? [{ ...leg, words: whipWords(leg) }] : []));
     const stops = [...rests.map((rest) => ({ ...rest, words: `${waits(rest)}${until(rest.to)}` })), ...jumps].sort((a, b) => a.from - b.from);
     for (const { from, to, words } of stops) {
       goesOn(from);

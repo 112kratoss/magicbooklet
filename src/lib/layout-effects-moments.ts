@@ -36,6 +36,7 @@ interface Moment {
   lengthS: number;
   who: string | null;
   words: string;
+  short?: string;
   weight: number;
 }
 
@@ -169,15 +170,19 @@ export const effectMoments = {
       const target = effectReaches(whole);
       const effect = target !== null && presenceAt(presenceOf(target), (from + to) / 2) <= 0 ? { ...whole, to: undefined } : whole;
       const family = effectFamily(effect);
-      const { words, weight } = effect.kind === 'explosion' && effect.start < view.from - BURST_S ? AFTER_BURST : said(effect, nameOf, withNumbers, effect.start <= view.from);
+      const isOver = effect.kind === 'explosion' && effect.start < view.from - BURST_S;
+      const { words, weight } = isOver ? AFTER_BURST : said(effect, nameOf, withNumbers, effect.start <= view.from);
+      const short = isOver ? words : said(effect, nameOf, false, effect.start <= view.from).words;
       const key = withNumbers || told.has(family) ? '' : ` (${EFFECT_FAMILIES[family].word} in the clip)`;
       told.add(family);
+      // What burst or struck before a cut of a film begins does not do so again in it.
+      const ends = `${key}${effect.start < view.from && !OPENS.has(effect.kind) && !isOver ? ', already under way' : ''}`;
       return {
         atS: from,
         lengthS: to - from,
         who: effectFollows(effect),
-        // What burst or struck before a cut of a film begins does not do so again in it.
-        words: `${words}${key}${effect.start < view.from && !OPENS.has(effect.kind) && words !== AFTER_BURST.words ? ', already under way' : ''}`,
+        words: `${words}${ends}`,
+        ...(short !== words ? { short: `${short}${ends}` } : {}),
         weight,
       };
     });

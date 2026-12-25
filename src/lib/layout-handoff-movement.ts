@@ -232,14 +232,18 @@ function endWords(view: LayoutShotView, entity: Entity, time: number): string {
   return [placeWords(seen.across, true), ...size, ...whole].join(', ');
 }
 
-function moveWords(view: LayoutShotView, entity: Entity, seen: Seen, verb: string, carries: readonly Entity[], withNumbers: boolean): string {
+/** In whole, and with no more than what happens. */
+function moveWords(view: LayoutShotView, entity: Entity, seen: Seen, verb: string, carries: readonly Entity[], withNumbers: boolean): [string, string] {
   const goal = arrivesAt(view, entity, seen);
   const load = carries.length > 0 ? `, carrying ${list(carries.map(({ id }) => view.nameOf(id)))}` : '';
   const goes = `${view.nameOf(entity.id)} ${verb} ${seen.enters ? 'into the frame, ' : ''}${directionOf(view, entity.id, seen)}${load}${goal ? `, up to ${goal}` : ''}`;
-  if (seen.leaves) return `${goes}, and ${seen.enters ? 'out of it again' : 'leaves the frame'}`;
+  if (seen.leaves) {
+    const out = `${goes}, and ${seen.enters ? 'out of it again' : 'leaves the frame'}`;
+    return [out, out];
+  }
   const stops = seen.to < view.shot.duration - STEP_S;
-  if (!withNumbers) return stops ? `${goes}, and stops` : goes;
-  return `${goes}, ${stops ? 'and stops' : 'still moving at the end,'} ${endWords(view, entity, seen.to)}`;
+  const short = stops ? `${goes}, and stops` : goes;
+  return [withNumbers ? `${goes}, ${stops ? 'and stops' : 'still moving at the end,'} ${endWords(view, entity, seen.to)}` : short, short];
 }
 
 /** Whether the camera is in it, or stands on it and rides with it: then it goes nowhere in the picture. */
@@ -264,8 +268,8 @@ function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers:
       const stops = leg.to < view.shot.duration - STEP_S;
       return { atS: leg.from, lengthS: leg.to - leg.from, who: one.id, words: `${view.nameOf(entity.id)} ${verb} on, the camera on board${stops ? ', and stops' : ''}`, weight: weightOf([entity, ...carries]) };
     }
-    const words = moveWords(view, one, seen, verb, one === entity ? carries : [], withNumbers);
-    return { atS: seen.from, lengthS: seen.to - seen.from, who: one.id, words, weight: weightOf([entity, ...carries]) };
+    const [words, short] = moveWords(view, one, seen, verb, one === entity ? carries : [], withNumbers);
+    return { atS: seen.from, lengthS: seen.to - seen.from, who: one.id, words, ...(short !== words ? { short } : {}), weight: weightOf([entity, ...carries]) };
   }
   return null;
 }

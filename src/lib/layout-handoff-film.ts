@@ -13,12 +13,13 @@ import type { Entity } from '@/vendor/blockout/engine/types';
 import { cueEnd, type LayoutCue } from './layout-cues';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, type LayoutDoc, type LayoutFilm, type LayoutFilmCut } from './layout-doc-limits';
 import { filmCutMoment, filmCutScreenTime, filmRateAt, layoutFilmById, planLayoutFilm, type LayoutFilmCutPlan, type LayoutFilmPlan } from './layout-film-frames';
-import { buildLayoutHandoff, countWords, goesNext, inPromptWords, list, momentWords, oneShotWords, roomWith, tooManyCharacters, tooManyWords, type LayoutHandoff, type LayoutHandoffModel, type LayoutHandoffOptions } from './layout-handoff';
-import { cameraJumpsIn, cameraTold, type CameraTold } from './layout-handoff-camera';
+import { inPromptWords, list, oneShotWords, tellLayoutCut, tellLayoutFilmOnce, tooManyCharacters, tooManyWords, type LayoutHandoff, type LayoutHandoffModel, type LayoutHandoffOptions, type LayoutShotTold } from './layout-handoff';
+import { cameraJumpsIn } from './layout-handoff-camera';
 import { filmRuns, filmRunsWords, type LayoutFilmRun } from './layout-handoff-film-runs';
 import { isEverSeen, type LayoutPlaceLook } from './layout-handoff-looks';
-import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentAnswer, type LayoutMomentProvider } from './layout-handoff-moments';
+import type { LayoutMoment, LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
+import { countWords, figuresGone, keptEveryMove, roomLeft, shorten } from './layout-handoff-shorten';
 import { secondsWords, spanWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
 import { colourWord } from './layout-light';
 
@@ -77,25 +78,15 @@ function shownOf(moment: LayoutMoment, { from, shot: { duration: to } }: LayoutS
   return ends - begins > AT_ONCE_S ? [{ ...moment, atS: begins, lengthS: ends - begins }] : [];
 }
 
-/** The providers of one cut: each asked once however often the cut is told, for what the cut shows of its moments, less those in `gone`. */
-function within(providers: readonly LayoutMomentProvider[], gone: ReadonlySet<LayoutMoment>, kept: LayoutMoment[]): LayoutMomentProvider[] {
-  return providers.map((provider) => {
-    let answer: LayoutMomentAnswer | null = null;
-    return {
-      ...provider,
-      momentsOf(request) {
-        if (!answer) {
-          const given = provider.momentsOf(request);
-          answer = { ...given, moments: given.moments.flatMap((moment) => shownOf(moment, request.view)) };
-          kept.push(...answer.moments);
-        }
-        const moments = answer.moments.filter((moment) => !gone.has(moment));
-        // Something still moves that is no longer told, so "nobody moves" is not said.
-        return { ...answer, moments, unseen: answer.unseen || moments.length < answer.moments.length };
-      },
-    };
-  });
-}
+/** The providers of one cut, for what the cut shows of their moments. */
+const within = (providers: readonly LayoutMomentProvider[]): LayoutMomentProvider[] =>
+  providers.map((provider) => ({
+    ...provider,
+    momentsOf(request) {
+      const answer = provider.momentsOf(request);
+      return { ...answer, moments: answer.moments.flatMap((moment) => shownOf(moment, request.view)) };
+    },
+  }));
 
 /** Nobody sees the difference between two speeds this near each other. */
 const SAME_RATE = 0.05;
@@ -139,25 +130,15 @@ function headingOf(told: CutView, all: readonly CutView[]): string {
   return [`Shot ${number} (${spanWords(startS, startS + lengthS).join('-')} s)`, comesInWords(told), before ? `the camera of shot ${before.placed.number} again` : null, speedWords(told)].filter(Boolean).join(', ');
 }
 
-/** One cut's part of the prompt, as it stands: it is told again when something of it goes. */
+/** One cut's part of the prompt. */
 interface Part {
   one: CutView;
-  known: ReadonlySet<string>;
   /** Its light is the light of the cut before, which has said it. */
   sameLight: boolean;
-  providers: readonly LayoutMomentProvider[];
-  /** Every moment the cut shows, and those of them that went. */
-  moments: LayoutMoment[];
-  gone: Set<LayoutMoment>;
-  lastFrame: boolean;
-  camera: CameraTold;
+  told: LayoutShotTold;
   /** Whether there is room for the size of its picture, its side and its height. */
   opened: boolean;
-  handoff: LayoutHandoff;
 }
-
-const askFor = (doc: LayoutDoc, model: LayoutHandoffModel, { one: { view, clock }, known, providers, lastFrame }: Pick<Part, 'one' | 'known' | 'providers' | 'lastFrame'>): LayoutHandoff =>
-  buildLayoutHandoff(doc, view.shot.id, model, { providers, film: { of: 'cut', view, clock, known, lastFrame } });
 
 function partsOf(doc: LayoutDoc, cuts: readonly CutView[], model: LayoutHandoffModel, providers: readonly LayoutMomentProvider[]): Part[] {
   /** People by the colour that was theirs alone, and shots by their notes: said once in a film. */
@@ -168,19 +149,19 @@ function partsOf(doc: LayoutDoc, cuts: readonly CutView[], model: LayoutHandoffM
     const stays = cuts[index - 1]?.view.scene.id === view.scene.id;
     // The place and its light are said again only when the film comes back from somewhere else.
     const known = new Set([...told, ...(stays ? view.scene.entities.filter(({ assetId }) => LAYOUT_KIT_IDS.has(assetId)).map(({ id }) => id) : [])]);
-    const moments: LayoutMoment[] = [];
-    const gone = new Set<LayoutMoment>();
-    const asked = { one, known, providers: within(providers, gone, moments), lastFrame: model.clip === null };
-    const handoff = askFor(doc, model, asked);
-    for (const { id, label } of view.subjects) if (label && handoff.parts.shot?.includes(`${view.nameOf(id)} is the ${colourWord(label.color)} `)) told.add(id);
+    const cut = tellLayoutCut(doc, model, within(providers), { of: 'cut', view, clock: one.clock, known });
+    const { shot, light: lit } = cut.partsNow();
+    for (const { id, label } of view.subjects) if (label && shot?.includes(`${view.nameOf(id)} is the ${colourWord(label.color)} `)) told.add(id);
     told.add(view.shot.id);
-    const sameLight = stays && handoff.parts.light === light;
-    light = handoff.parts.light;
-    return { ...asked, sameLight, moments, gone, handoff, camera: cameraTold(view, model.clip === null, one.clock), opened: false };
+    const sameLight = stays && lit === light;
+    light = lit;
+    return { one, told: cut, sameLight, opened: false };
   });
 }
 
-function partWords({ one, handoff: { parts: { goal, shot, action, light } }, camera, opened, sameLight }: Part, cuts: readonly CutView[], film: LayoutFilm): string {
+function partWords({ one, told, opened, sameLight }: Part, cuts: readonly CutView[], film: LayoutFilm): string {
+  const { goal, shot, action, light } = told.partsNow();
+  const camera = told.camera()!;
   // Black is between two cuts, and each of them has half of it to tell.
   const next = cuts[one.placed.number];
   const fades = next ? (next.cut.in?.kind === 'fade' && next.placed.inFrames > 0 ? next.cut.in.s : 0) : (film.fadeOut ?? 0);
@@ -333,13 +314,13 @@ function wholeView(film: LayoutFilm, plan: LayoutFilmPlan, cuts: readonly CutVie
 const someOf = (lines: readonly string[]): string[] => (lines.length > MOST_LINES ? [...lines.slice(0, MOST_LINES), `And ${lines.length - MOST_LINES} more.`] : [...lines]);
 
 /** The same advice of many cuts said once, with whose it is: "Shots 1 and 3: Left and right: …". */
-function byShots(parts: readonly Part[], shotName: (shotId: string) => string, linesOf: (handoff: LayoutHandoff) => readonly string[]): string[] {
+function byShots(cuts: ReadonlyArray<{ one: CutView; lines: readonly string[] }>, shotName: (shotId: string) => string): string[] {
   const whose = new Map<string, LayoutFilmCutPlan[]>();
-  for (const { one, handoff } of parts) for (const line of new Set(linesOf(handoff))) whose.set(line, [...(whose.get(line) ?? []), one.placed]);
+  for (const { one, lines } of cuts) for (const line of new Set(lines)) whose.set(line, [...(whose.get(line) ?? []), one.placed]);
   return [...whose].map(([line, of]) => {
     // A time in what a cut says is missing is the shot's own, which is what its marks are put right by.
     const timed = /\d s\b/u.test(line);
-    if (of.length === parts.length && !timed) return line;
+    if (of.length === cuts.length && !timed) return line;
     const names = [...new Set(of.map(({ shotId }) => shotId))].map(shotName).join(', ');
     return `${of.length === 1 ? 'Shot' : 'Shots'} ${list(of.map(({ number }) => String(number)))}${timed ? ` (seconds of ${names})` : ''}: ${line}`;
   });
@@ -362,22 +343,18 @@ export function buildLayoutFilmHandoff(document: LayoutDoc, filmId: string, mode
   const { cues, unheard, cutShort } = filmCues(cuts, seconds, shotName);
 
   let runs: LayoutFilmRun[] | undefined;
-  const whole = buildLayoutHandoff(doc, filmId, { ...model, wordsFor: () => ({ fewest: 0, most: Infinity }), mostCharacters: Infinity }, {
-    providers: [],
-    picturesGone: options.picturesGone,
-    film: {
-      of: 'whole',
-      view: wholeView(film, plan, cuts, cues),
-      places: placesOf(cuts),
-      tooLong(lengths) {
-        const onScreen = cuts.map(({ placed, cut }) => ({ number: placed.number, startS: placed.startS, lengthS: placed.lengthS, dissolves: cut.in?.kind === 'dissolve' }));
-        const parted = filmRuns(onScreen, lengths);
-        runs = parted.map(({ from_shot, to_shot, at_s, lasts_s, run_s }) => ({ from_shot, to_shot, at_s: milli(at_s), lasts_s: milli(lasts_s), run_s }));
-        return filmRunsWords({ seconds, films: LAYOUT_LIMITS.films }, { name: model.name, longest: Math.max(...lengths) }, parted, (shot, at) => {
-          const { cut, placed } = cuts[shot - 1]!;
-          return { shot: shotName(placed.shotId), at: filmCutMoment(cut, at - placed.startS) };
-        });
-      },
+  const whole = tellLayoutFilmOnce(doc, filmId, model, options.picturesGone, {
+    of: 'whole',
+    view: wholeView(film, plan, cuts, cues),
+    places: placesOf(cuts),
+    tooLong(lengths) {
+      const onScreen = cuts.map(({ placed, cut }) => ({ number: placed.number, startS: placed.startS, lengthS: placed.lengthS, dissolves: cut.in?.kind === 'dissolve' }));
+      const parted = filmRuns(onScreen, lengths);
+      runs = parted.map(({ from_shot, to_shot, at_s, lasts_s, run_s }) => ({ from_shot, to_shot, at_s: milli(at_s), lasts_s: milli(lasts_s), run_s }));
+      return filmRunsWords({ seconds, films: LAYOUT_LIMITS.films }, { name: model.name, longest: Math.max(...lengths) }, parted, (shot, at) => {
+        const { cut, placed } = cuts[shot - 1]!;
+        return { shot: shotName(placed.shotId), at: filmCutMoment(cut, at - placed.startS) };
+      });
     },
   });
 
@@ -392,41 +369,39 @@ export function buildLayoutFilmHandoff(document: LayoutDoc, filmId: string, mode
   // Shortened as a shot is, all its cuts together: what goes next is the least of the whole film, and
   // a cut is not made to give up a blow for another's walk. The creator's own words are not counted.
   // Nor is that a camera holds still.
-  const uncounted = countWords([looks, audio, ...parts.map(({ handoff }) => handoff.parts.goal)].join(' ')) + parts.reduce((sum, { camera }) => sum + camera.uncounted, 0);
+  const told = parts.map((part) => part.told);
+  const own = countWords([looks, audio, ...told.map((cut) => cut.partsNow().goal)].join(' '));
   const { most } = model.wordsFor(seconds);
-  const leftIn = (): LayoutMoment[] => parts.flatMap(({ moments, gone }) => moments.filter((moment) => !gone.has(moment)));
-  const isOver = (text: string): boolean => model.asSent(text, pictures).length > model.mostCharacters;
-  let prompt = written();
-  for (;;) {
-    // The shortest cut's last frame is the nearest to its first.
-    const framed = parts.filter(({ lastFrame }) => lastFrame).sort((a, b) => a.one.placed.lengthS - b.one.placed.lengthS)[0];
-    const next = goesNext(leftIn(), { words: countWords(prompt) - uncounted, most, overLimit: isOver(prompt), lastFrame: framed !== undefined });
-    if (next === null) break;
-    const part = next === 'last frame' ? framed! : parts.find(({ moments }) => moments.includes(next))!;
-    if (next === 'last frame') part.lastFrame = false;
-    else part.gone.add(next);
-    part.handoff = askFor(doc, model, part);
-    prompt = written();
-  }
+  const measure = () => {
+    const prompt = written();
+    return { prompt, words: countWords(prompt) - own - told.reduce((sum, cut) => sum + cut.camera()!.uncounted, 0), over: model.asSent(prompt, pictures).length - model.mostCharacters };
+  };
+  shorten(told, most, measure);
+  let now = measure();
   // Last, the size of each cut's picture, its side and its height, as a shot has them: while there is
   // room, and where no move or blow was left out.
-  if (parts.every(({ gone }) => [...gone].every(({ weight }) => weight < LAYOUT_MOMENT_WEIGHT.move))) {
-    const room = roomWith(leftIn(), most, parts.some(({ lastFrame }) => lastFrame));
+  if (keptEveryMove(told)) {
+    const room = roomLeft(told, most);
+    let { words, over } = now;
     for (const part of parts) {
+      const { opening, brief } = part.told.camera()!;
+      const [more, longer] = [countWords(opening) - countWords(brief), opening.length - brief.length];
+      if (over + longer > 0 || words + more > room) continue;
       part.opened = true;
-      const longer = written();
-      if (!isOver(longer) && countWords(longer) - uncounted <= room) prompt = longer;
-      else part.opened = false;
+      [words, over] = [words + more, over + longer];
     }
+    now = measure();
   }
+  const { prompt } = now;
 
   const unsaid = plan.cuts.filter(({ shotId }, index) => plan.cuts.findIndex((other) => other.shotId === shotId) === index && !cuts[index]!.view.shot.notes?.trim());
   const at = cuts.slice(1).map(({ placed }) => `${secondsWords(placed.startS)} s`);
   const left = parts
-    .flatMap(({ one: { placed, clock }, gone }) => [...gone].map((moment) => ({ at: clock(moment.atS), words: `Shot ${placed.number}: ${momentWords(moment, clock)}` })))
+    .flatMap(({ one: { placed, clock }, told: { moments, kept, momentText } }) => moments.filter((moment) => kept.gone.has(moment)).map((moment) => ({ at: clock(moment.atS), words: `Shot ${placed.number}: ${momentText(moment, false)}` })))
     .sort((a, b) => a.at - b.at)
     .map(({ words }) => words);
-  const unframed = model.clip ? [] : parts.flatMap(({ lastFrame, one }) => (lastFrame ? [] : [one.placed.number]));
+  const beside = parts.map(({ one, told: cut }) => ({ one, ...cut.handoff('') }));
+  const linesOf = (which: 'loose' | 'missing') => byShots(beside.map((cut) => ({ one: cut.one, lines: cut[which] })), shotName);
   return {
     ...whole,
     film_id: filmId,
@@ -440,15 +415,19 @@ export function buildLayoutFilmHandoff(document: LayoutDoc, filmId: string, mode
     does_not_fit: [...whole.does_not_fit, ...tooManyCharacters(prompt, model, pictures)],
     loose: [
       ...(at.length > 0 ? [`Cuts: a model may cut early, late or not at all. Hold the result against ${list(at)}.`] : []),
-      ...someOf(byShots(parts, shotName, ({ loose }) => loose)),
+      ...someOf(linesOf('loose')),
       ...cutShort,
       ...tooManyWords(prompt, model, seconds),
     ],
     missing: [
       ...(unsaid.length > 0 ? [`Goal: what happens in ${list(unsaid.map(({ number, shotId }) => `shot ${number} (${shotName(shotId)})`))}, in one sentence${unsaid.length > 1 ? ' each' : ''}. Kept in a shot's notes, it is here next time.`] : []),
       ...whole.missing,
-      ...someOf(byShots(parts, shotName, ({ missing }) => missing)),
+      ...someOf(linesOf('missing')),
     ],
-    left_out: someOf([...unheard, ...left, ...(unframed.length > 0 ? [`${unframed.length === 1 ? 'Shot' : 'Shots'} ${list(unframed.map(String))}: how the last frame looks.`] : []), ...parts.flatMap(({ one, camera, opened }) => (opened || !camera.opening ? [] : [`Shot ${one.placed.number}: ${camera.opening}`]))]),
+    left_out: [
+      ...someOf([...unheard, ...left]),
+      ...figuresGone(told, (cut) => parts.find((part) => part.told === cut)!.one.placed.number),
+      ...someOf(parts.flatMap(({ one, told: cut, opened }) => (opened || !cut.camera()!.opening ? [] : [`Shot ${one.placed.number}: ${cut.camera()!.opening}`]))),
+    ],
   };
 }

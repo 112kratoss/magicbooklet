@@ -15,9 +15,10 @@ import type { Entity } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc } from './layout-doc-limits';
 import { planLayoutExport } from './layout-export-plan';
-import { cameraJumpsIn, cameraTold } from './layout-handoff-camera';
-import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
+import { cameraJumpsIn, cameraTold, type CameraTold } from './layout-handoff-camera';
+import { type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
+import { countWords, everythingKept, figuresGone, keptEveryMove, roomLeft, shorten, type FrameFigures, type Kept, type PartToShorten } from './layout-handoff-shorten';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
 import { isEverSeen, tellLooks, withoutAt, type LayoutLooksTold, type LayoutPictureTold, type LayoutPlaceLook } from './layout-handoff-looks';
 import { cuePromptWords } from './layout-cues';
@@ -86,10 +87,6 @@ const MOST_WITHOUT = 12;
 const SAME_SECONDS = 0.05;
 const SETTLED_S = 0.05;
 
-/** How far over its best length a prompt may go, as a multiple of it, to keep a moment of this weight. */
-const roomFor = (weight: number): number => (weight >= LAYOUT_MOMENT_WEIGHT.story ? 2 : weight >= LAYOUT_MOMENT_WEIGHT.move ? 1.25 : 1);
-
-export const countWords = (text: string): number => text.split(/\s+/u).filter(Boolean).length;
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 export const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
@@ -122,10 +119,19 @@ function countedWords(view: LayoutShotView, counted: readonly Entity[], time: nu
   return list([...kinds].map(([kind, count]) => `${count} other ${count === 1 ? ONE[kind] : kind}`));
 }
 
-function frameWords(view: LayoutShotView, time: number, withNumbers: boolean): string[] {
+const tallIn = (view: LayoutShotView, { id }: Entity, time: number): number => {
+  const seen = view.seen(id, time);
+  return seen?.inFrame ? seen.tall : 0;
+};
+
+/** Of a frame with fewer figures these keep theirs: the ones it is of. */
+const LARGEST = 2;
+
+function frameWords(view: LayoutShotView, time: number, figures: FrameFigures): string[] {
   const { told, counted } = toldSubjects(view);
+  const tallest = figures === 'largest' ? [...told].sort((a, b) => tallIn(view, b, time) - tallIn(view, a, time)).slice(0, LARGEST) : told;
   const lines = told.flatMap((entity) => {
-    const look = lookWords(view, entity, time, withNumbers);
+    const look = lookWords(view, entity, time, true, figures !== 'none' && tallest.includes(entity));
     return look ? [`${view.nameOf(entity.id)} ${look}`] : [];
   });
   const rest = countedWords(view, counted, time);
@@ -156,16 +162,16 @@ function standInWords(view: LayoutShotView, known = NOBODY): string {
     .join(' ');
 }
 
-function shotPart(view: LayoutShotView, withNumbers: boolean, withLastFrame: boolean, known = NOBODY): string {
+function shotPart(view: LayoutShotView, withNumbers: boolean, { lastFrame, frame }: Pick<Kept, 'lastFrame' | 'frame'>, known = NOBODY): string {
   const { shot, scene } = view;
   const kit = scene.entities.find((entity) => LAYOUT_KIT_IDS.has(entity.assetId) && !known.has(entity.id));
   const place = kit ? [assetSpec(kit.assetId).promptNoun] : [];
   if (!withNumbers) return [...place.map(sentence), standInWords(view, known)].filter(Boolean).join(' ');
-  const opening = frameWords(view, view.from, true);
-  const closing = frameWords(view, shot.duration, true);
+  const opening = frameWords(view, view.from, frame);
+  const closing = lastFrame ? frameWords(view, shot.duration, frame) : opening;
   const lines = [...place, opening.length ? `First frame: ${opening.join('; ')}` : 'First frame: nobody in view'];
   // Where the picture ends as it began, once is enough.
-  if (withLastFrame && closing.join() !== opening.join()) lines.push(closing.length ? `Last frame: ${closing.join('; ')}` : 'Last frame: nobody in view');
+  if (closing.join() !== opening.join()) lines.push(closing.length ? `Last frame: ${closing.join('; ')}` : 'Last frame: nobody in view');
   return lines.map(sentence).join(' ');
 }
 
@@ -285,8 +291,6 @@ export interface LayoutFilmCutAsked {
   clock: Clock;
   /** Ids of whom and of what the cuts before told so that it need not be told again. */
   known: ReadonlySet<string>;
-  /** Whether there is room for its last frame. What of it is left out is the film's to say, by all its cuts together. */
-  lastFrame: boolean;
 }
 
 /** What is said once for the whole of a film: how everyone looks, what is heard, the run's settings and inputs, and what does not fit. */
@@ -321,38 +325,19 @@ export function tooManyWords(prompt: string, model: LayoutHandoffModel, seconds:
   return countWords(prompt) > most ? [`Length: the prompt is ${countWords(prompt)} words, and ${model.name} works best with ${most} or fewer for ${secondsWords(seconds)} s.`] : [];
 }
 
-const lightestOf = (moments: readonly LayoutMoment[]): LayoutMoment | null =>
-  moments.reduce<LayoutMoment | null>(
-    (least, moment) => (least === null || moment.weight < least.weight || (moment.weight === least.weight && moment.lengthS < least.lengthS) ? moment : least),
-    null,
-  );
-
-/** How long a prompt may be with these moments still in it. */
-export const roomWith = (moments: readonly LayoutMoment[], most: number, lastFrame: boolean): number => most * (lastFrame ? 1 : roomFor(lightestOf(moments)?.weight ?? 0));
-
-/**
- * What goes next from a prompt of so many words, by what is missed least: details, then the last frame
- * (where a move ends is in ACTION too), then moves, and last what the shot is about. The heavier the
- * moment, the further over its best length the prompt may go to keep it. Null: the rest stays.
- */
-export function goesNext(moments: readonly LayoutMoment[], prompt: { words: number; most: number; overLimit: boolean; lastFrame: boolean }): LayoutMoment | 'last frame' | null {
-  if (!prompt.overLimit && prompt.words <= prompt.most) return null;
-  const lightest = lightestOf(moments);
-  if (prompt.lastFrame && (lightest === null || lightest.weight >= LAYOUT_MOMENT_WEIGHT.move)) return 'last frame';
-  return lightest && (prompt.overLimit || prompt.words > prompt.most * roomFor(lightest.weight)) ? lightest : null;
-}
-
-/** In the list of what went. */
-const LAST_FRAME = 'How the last frame looks.';
-
 const NO_LOOKS: LayoutLooksTold = { words: null, pictures: [], without: [], doesNotFit: [] };
 
-export function buildLayoutHandoff(
-  doc: LayoutDoc,
-  shotId: string,
-  model: LayoutHandoffModel,
-  { providers = LAYOUT_MOMENT_PROVIDERS, picturesGone = new Set(), film }: LayoutHandoffOptions = {},
-): LayoutHandoff {
+/** A shot, or a cut of a film, worked out once: how much of it is told is settled after, and nothing of it is asked again for that. */
+export interface LayoutShotTold extends PartToShorten {
+  view: LayoutShotView;
+  /** Everything but the camera, as it is kept now. */
+  partsNow(): LayoutHandoff['parts'];
+  camera(): CameraTold | null;
+  /** The handoff around a prompt: a film's is put together by layout-handoff-film.ts, of its cuts'. */
+  handoff(prompt: string): LayoutHandoff;
+}
+
+function tellShot(doc: LayoutDoc, shotId: string, model: LayoutHandoffModel, { providers = LAYOUT_MOMENT_PROVIDERS, picturesGone = new Set(), film }: LayoutHandoffOptions): LayoutShotTold & { looks: LayoutLooksTold } {
   const view = film?.view ?? viewLayoutShot(inPromptWords(doc), shotId);
   const [cut, whole] = [film?.of === 'cut' ? film : null, film?.of === 'whole' ? film : null];
   const clock = cut?.clock ?? OWN_SECONDS;
@@ -360,118 +345,161 @@ export function buildLayoutHandoff(
   const withNumbers = model.clip === null;
   const footwork = providers.flatMap((provider) => provider.footworkOf?.(view) ?? []);
   const answers = providers.map((provider) => provider.momentsOf({ view, withNumbers, footwork }));
-  let moments = answers.flatMap((answer) => answer.moments).sort((a, b) => a.atS - b.atS || b.weight - a.weight || (a.words < b.words ? -1 : a.words > b.words ? 1 : 0));
+  const moments = answers.flatMap((answer) => answer.moments).sort((a, b) => a.atS - b.atS || b.weight - a.weight || (a.words < b.words ? -1 : a.words > b.words ? 1 : 0));
 
   const labelled = view.subjects.filter((entity) => entity.label);
+  const { told } = toldSubjects(view);
   // The stand-in with a face is only "a person": with no label, nothing says who is filmed.
-  const anybody = toldSubjects(view).told.filter((entity) => !entity.label && hasFace(entity.assetId));
+  const anybody = told.filter((entity) => !entity.label && hasFace(entity.assetId));
   const looks = cut ? NO_LOOKS : tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, [...labelled, ...anybody], picturesGone, whole?.places);
-  const parts: LayoutHandoff['parts'] = { goal: goalPart(view, cut), ...(looks.words ? { looks: looks.words } : {}), shot: shotPart(view, withNumbers, cut?.lastFrame ?? true, cut?.known) };
-  // In words alone, there is nothing to refer to.
-  const titles = looks.pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };
-  // Of a cut of a film the camera is told by layout-handoff-film.ts, which has the film's room to give.
-  const camera = film ? null : cameraTold(view, withNumbers);
-  const tellCamera = (opening: string): void => {
-    parts.camera = [opening, camera?.does].filter(Boolean).join(' ');
-    if (!parts.camera) delete parts.camera;
-  };
-  tellCamera(camera?.brief ?? '');
-  parts.light = lightPromptWords(
+  const goal = goalPart(view, cut);
+  const light = lightPromptWords(
     layoutLightFacts({
       environment: scene.environment,
       first: view.at(view.from).camera,
       last: view.at(shot.duration).camera,
       stateOf: (entityId) => view.stateOf(entityId, view.from),
-      names: new Map(toldSubjects(view).told.map((entity) => [entity.id, view.nameOf(entity.id)])),
+      names: new Map(told.map((entity) => [entity.id, view.nameOf(entity.id)])),
       nameOf: view.nameOf,
     }),
   );
   const cues = cut ? [] : (shot.cues ?? []);
-  if (cues.length > 0 && model.sound !== 'none') parts.audio = cuePromptWords(cues, shot.duration, view.nameOf);
-  const dropped: LayoutMoment[] = [];
+  const audio = cues.length > 0 && model.sound !== 'none' ? cuePromptWords(cues, shot.duration, view.nameOf) : undefined;
   const poses = untoldPoses(view, new Set(answers.flatMap((answer) => answer.posesTold ?? [])));
   const nobodyMoves = moments.length === 0 && poses.length === 0 && !answers.some((answer) => answer.unseen);
+
+  const kept = everythingKept();
+  const frames = new Map<string, string>();
+  const frameText = ({ lastFrame, frame }: Kept): string => {
+    const key = `${lastFrame} ${frame}`;
+    if (!frames.has(key)) frames.set(key, shotPart(view, withNumbers, { lastFrame, frame }, cut?.known));
+    return frames.get(key)!;
+  };
+  // Asked for without its figures only where they have to go.
+  const cameras = new Map<boolean, CameraTold>();
+  const cameraOf = (withFigures: boolean): CameraTold => {
+    if (!cameras.has(withFigures)) cameras.set(withFigures, cameraTold(view, withNumbers, cut?.clock, withFigures));
+    return cameras.get(withFigures)!;
+  };
+  const camera = (): CameraTold | null => (whole ? null : cameraOf(withNumbers && kept.cameraFigures));
+  const momentText = ({ words, short, ...moment }: LayoutMoment, isShort: boolean): string => momentWords({ ...moment, words: isShort && short !== undefined ? short : words }, clock);
+
+  return {
+    view,
+    looks,
+    lengthS: shot.duration - view.from,
+    hasFigures: withNumbers,
+    moments,
+    kept,
+    momentText,
+    frameText,
+    cameraText: ({ cameraFigures }) => {
+      const { brief, does, uncounted } = cameraOf(withNumbers && cameraFigures);
+      return { text: `${brief} ${does}`, uncounted };
+    },
+    camera,
+    partsNow() {
+      const action = moments.length > 0 ? moments.filter((moment) => !kept.gone.has(moment)).map((moment) => momentText(moment, kept.short.has(moment))).join(' ') : nobodyMoves ? 'Nobody moves from their place.' : '';
+      return { goal, ...(looks.words ? { looks: looks.words } : {}), shot: frameText(kept), ...(action ? { action } : {}), light, ...(audio !== undefined ? { audio } : {}) };
+    },
+    handoff(prompt) {
+      const { settings, doesNotFit } = film?.of === 'cut' ? { settings: {}, doesNotFit: [] } : fit(view, model, looks.pictures.length, whole);
+      if (cues.length > 0 && model.sound === 'switch') settings.sound = true;
+      doesNotFit.push(...looks.doesNotFit);
+      if (cues.length > 0 && model.sound === 'none') doesNotFit.push(`${model.name} makes no sound: what is heard here has to be added afterwards.`);
+      const loose = looseWords(view, withNumbers, new Set(moments.flatMap((moment) => (moment.tellsHand && !kept.gone.has(moment) ? [moment.who] : []))));
+      if (!film) {
+        doesNotFit.push(...tooManyCharacters(prompt, model, looks.pictures));
+        loose.push(...tooManyWords(prompt, model, shot.duration));
+      }
+      const room = (model.pictures?.max ?? 0) - looks.pictures.length;
+      const without = looks.without.length > MOST_WITHOUT ? [...looks.without.slice(0, MOST_WITHOUT - 1), `${looks.without.length - MOST_WITHOUT + 1} more`] : looks.without;
+      const missing = [
+        ...(film || shot.notes?.trim() ? [] : ["Goal: what happens in this shot, in one sentence. Kept in the shot's notes, it is here next time."]),
+        ...(without.length > 0 ? [`Looks: how ${list(without)} should look when finished, in words${room > 0 ? ` or as reference pictures, ${room} at most` : ''}. The stand-ins are plain on purpose.`] : []),
+        ...(cut || model.sound === 'none' || cues.length > 0 ? [] : [`Sound: what is heard. ${model.sound === 'always' ? `${model.name} always makes sound, and makes it up where the prompt is silent.` : model.sound === 'switch' ? 'Turn the sound setting on for it.' : ''}`.trim()]),
+        ...(poses.length > 0 ? [`What ${list(poses)} ${poses.length === 1 ? 'does' : 'do'} with the body: the layout holds the poses and not the name of the motion.`] : []),
+        ...answers.flatMap((answer) => answer.missing ?? []),
+      ];
+      return {
+        model_id: model.id,
+        shot_id: shotId,
+        takes_clip: model.clip !== null,
+        prompt,
+        parts: this.partsNow(),
+        settings,
+        inputs: [
+          ...(model.clip ? [{ slot: model.clip.slot, kind: 'video' as const, from: 'request_layout_export' as const, shot_id: shotId }] : []),
+          ...looks.pictures.map(({ generationId, handle, label }) => ({ slot: model.pictures!.slot, kind: 'image' as const, from: 'get_generation' as const, generation_id: generationId, handle, label })),
+        ],
+        pictures: model.pictures,
+        does_not_fit: doesNotFit,
+        loose,
+        missing,
+        left_out: [],
+      };
+    },
+  };
+}
+
+/** One cut of a film, for layout-handoff-film.ts, which shortens all of them together. */
+export const tellLayoutCut = (doc: LayoutDoc, model: LayoutHandoffModel, providers: readonly LayoutMomentProvider[], film: LayoutFilmCutAsked): LayoutShotTold =>
+  tellShot(doc, film.view.shot.id, model, { providers, film });
+
+/** What a film says once, with no prompt of its own. */
+export const tellLayoutFilmOnce = (doc: LayoutDoc, filmId: string, model: LayoutHandoffModel, picturesGone: ReadonlySet<string> | undefined, film: LayoutFilmWhole): LayoutHandoff =>
+  tellShot(doc, filmId, model, { providers: [], picturesGone, film }).handoff('');
+
+export function buildLayoutHandoff(doc: LayoutDoc, shotId: string, model: LayoutHandoffModel, options: Omit<LayoutHandoffOptions, 'film'> = {}): LayoutHandoff {
+  const told = tellShot(doc, shotId, model, options);
+  const { shot } = told.view;
+  const { pictures } = told.looks;
+  // In words alone, there is nothing to refer to.
+  const titles = pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };
+  let opened = false;
+  const partsNow = (): LayoutHandoff['parts'] => {
+    const { opening, brief, does } = told.camera()!;
+    const camera = [opened ? opening : brief, does].filter(Boolean).join(' ');
+    return { ...told.partsNow(), ...(camera ? { camera } : {}) };
+  };
   const written = (): string => {
-    if (moments.length > 0) parts.action = moments.map((moment) => momentWords(moment, clock)).join(' ');
-    else if (nobodyMoves) parts.action = 'Nobody moves from their place.';
-    else delete parts.action;
+    const parts = partsNow();
     const body = PART_ORDER.flatMap((part) => (parts[part] ? [`${titles[part]}: ${parts[part]}`] : [])).join('\n');
     return model.clip ? `${model.clip.opening}\n\n${body}` : body;
   };
-  const sentLength = (text: string): number => model.asSent(text, looks.pictures).length;
 
   // Shortened until it is a length the model works well with. The creator's own words (their note, how
   // everyone looks, what is heard) are not counted: saying that June wears a red raincoat is no
   // reason to leave out where she walks. Nor is that the camera holds still: it is never left out, and
   // nothing is left out for it. A film is shortened as a whole, by its own module.
   const { most } = model.wordsFor(shot.duration);
-  const uncounted = countWords([shot.notes, parts.looks, parts.audio].join(' ')) + (camera?.uncounted ?? 0);
-  let prompt = written();
-  let lastFrame = withNumbers;
-  while (!film) {
-    const next = goesNext(moments, { words: countWords(prompt) - uncounted, most, overLimit: sentLength(prompt) > model.mostCharacters, lastFrame });
-    if (next === null) break;
-    if (next === 'last frame') {
-      lastFrame = false;
-      parts.shot = shotPart(view, withNumbers, false);
-    } else {
-      dropped.push(next);
-      moments = moments.filter((moment) => moment !== next);
-    }
-    prompt = written();
-  }
+  const { looks, audio } = told.partsNow();
+  const own = countWords([shot.notes, looks, audio].join(' '));
+  const measure = () => {
+    const prompt = written();
+    return { prompt, words: countWords(prompt) - own - told.camera()!.uncounted, over: model.asSent(prompt, pictures).length - model.mostCharacters };
+  };
+  shorten([told], most, measure);
+  let { prompt } = measure();
   // Last, the size of the picture, its side and its height, where there is room and no move or blow was
   // left out: a clip shows them, and without one the first frame's own words do.
-  let opened = dropped.every((moment) => moment.weight < LAYOUT_MOMENT_WEIGHT.move);
-  if (opened && camera) {
-    tellCamera(camera.opening);
-    const longer = written();
-    opened = sentLength(longer) <= model.mostCharacters && countWords(longer) - uncounted <= roomWith(moments, most, lastFrame);
-    if (opened) prompt = longer;
-    else tellCamera(camera.brief);
+  if (keptEveryMove([told])) {
+    opened = true;
+    const longer = measure();
+    if (longer.over <= 0 && longer.words <= roomLeft([told], most)) prompt = longer.prompt;
+    else opened = false;
   }
 
-  const { settings, doesNotFit } = fit(view, model, looks.pictures.length, whole);
-  if (cues.length > 0 && model.sound === 'switch') settings.sound = true;
-  doesNotFit.push(...looks.doesNotFit);
-  if (cues.length > 0 && model.sound === 'none') doesNotFit.push(`${model.name} makes no sound: what is heard here has to be added afterwards.`);
-  const loose = looseWords(view, withNumbers, new Set(moments.flatMap((moment) => (moment.tellsHand ? [moment.who] : []))));
-  if (!film) {
-    doesNotFit.push(...tooManyCharacters(prompt, model, looks.pictures));
-    loose.push(...tooManyWords(prompt, model, shot.duration));
-  }
-
-  const room = (model.pictures?.max ?? 0) - looks.pictures.length;
-  const missing = [
-    ...(film || shot.notes?.trim() ? [] : ['Goal: what happens in this shot, in one sentence. Kept in the shot\'s notes, it is here next time.']),
-    ...(looks.without.length > 0
-      ? [`Looks: how ${list(looks.without.length > MOST_WITHOUT ? [...looks.without.slice(0, MOST_WITHOUT - 1), `${looks.without.length - MOST_WITHOUT + 1} more`] : looks.without)} should look when finished, in words${room > 0 ? ` or as reference pictures, ${room} at most` : ''}. The stand-ins are plain on purpose.`]
-      : []),
-    ...(cut || model.sound === 'none' || cues.length > 0 ? [] : [`Sound: what is heard. ${model.sound === 'always' ? `${model.name} always makes sound, and makes it up where the prompt is silent.` : model.sound === 'switch' ? 'Turn the sound setting on for it.' : ''}`.trim()]),
-    ...(poses.length > 0 ? [`What ${list(poses)} ${poses.length === 1 ? 'does' : 'do'} with the body: the layout holds the poses and not the name of the motion.`] : []),
-    ...answers.flatMap((answer) => answer.missing ?? []),
-  ];
+  const dropped = told.moments.filter((moment) => told.kept.gone.has(moment));
+  const { opening } = told.camera()!;
   return {
-    model_id: model.id,
-    shot_id: shotId,
-    takes_clip: model.clip !== null,
-    prompt,
-    parts,
-    settings,
-    inputs: [
-      ...(model.clip ? [{ slot: model.clip.slot, kind: 'video' as const, from: 'request_layout_export' as const, shot_id: shotId }] : []),
-      ...looks.pictures.map(({ generationId, handle, label }) => ({ slot: model.pictures!.slot, kind: 'image' as const, from: 'get_generation' as const, generation_id: generationId, handle, label })),
-    ],
-    pictures: model.pictures,
-    does_not_fit: doesNotFit,
-    loose,
-    missing,
+    ...told.handoff(prompt),
+    parts: partsNow(),
     left_out: [
-      ...dropped.sort((a, b) => a.atS - b.atS).slice(0, MOST_LEFT_OUT).map((moment) => momentWords(moment, clock)),
+      ...dropped.slice(0, MOST_LEFT_OUT).map((moment) => told.momentText(moment, false)),
       ...(dropped.length > MOST_LEFT_OUT ? [`And ${dropped.length - MOST_LEFT_OUT} more moments.`] : []),
-      ...(withNumbers && !film && !lastFrame ? [LAST_FRAME] : []),
-      ...(opened || !camera ? [] : [camera.opening]),
+      ...figuresGone([told]),
+      ...(opened || !opening ? [] : [opening]),
     ],
   };
 }
-
