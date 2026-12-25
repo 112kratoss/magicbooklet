@@ -67,6 +67,19 @@ const hiddenOnly = (durationS: number, from: number, to: number) => made(
   walks('wall', [[0, 6, 2], ...(from > 0.3 ? [[from - 0.1, 6, 2] as [number, number, number]] : []), [from + 0.1, 0, 2], [to - 0.1, 0, 2], [to + 0.1, 6, 2]]),
 );
 
+describe('what is seen through', () => {
+  it.each([
+    ['a net', [add('goal', 'prop.soccerGoal', 0, 0), add('ana', 'person.woman', 0, 0.6, label('ANA'))], { x: 0, y: 1.2, z: 6 }],
+    ['a railing', [add('gazebo', 'prop.gazebo', 0, 0), add('ana', 'person.woman', 0, 0, label('ANA'))], { x: 0.4, y: 1.4, z: 5 }],
+    ['a fence', [add('fence', 'prop.fence', 0, 1), add('ana', 'person.woman', 0, 0, label('ANA'))], { x: 0, y: 1.2, z: 5 }],
+    ['the panes of a shelter', [add('shelter', 'prop.busShelter', 0, 0), add('ana', 'person.woman', 0, 0.1, label('ANA'))], { x: 0, y: 1.4, z: 5 }],
+    ['the fence of the cemetery', [{ op: 'set_environment', sceneId: 'sc1', kit: 'env.cemetery' }, add('ana', 'person.woman', 13.7, 0, label('ANA'))], { x: 8, y: 1.6, z: 0 }],
+  ] as const)('hides nobody: %s', (_, ops, from) => {
+    const to = ops.at(-1) as { x: number; z: number };
+    expect(said(made(...ops, camera({ ...from, lookAt: { x: to.x, y: 1, z: to.z }, focalLengthMm: 30 })))).toEqual([]);
+  });
+});
+
 describe('smoke, fog and whoever is away', () => {
   const smoke = { op: 'set_effect', sceneId: 'sc1', effectId: 'sm', kind: 'smoke', at: { x: 0, z: 2 }, sizeM: 6, strength: 1 };
   const reported = async (doc: LayoutDoc) => {
