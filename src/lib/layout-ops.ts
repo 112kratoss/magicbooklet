@@ -69,6 +69,7 @@ import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, g
 import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
+import { ownMotionMarks } from './layout-motions-own';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
@@ -1289,8 +1290,10 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const entity = subjectInScene(scene, op.entityId);
       const marks = marksOf(take, entity);
       const current = namedMark(take, entity, op.markId);
-      const getsThemUp = op.gait !== undefined && liesAt(current) && !staysDown(op.gait);
-      if (getsThemUp && op.time === undefined) refuseSpringingUp(take, entity, current, shot);
+      // Lying there because they fell, or because they were told to stay down where they had fallen.
+      const stored = take.tracks.find((track) => track.entityId === entity.id)!.marks.find((mark) => mark.id === current.id)!;
+      const getsThemUp = op.gait !== undefined && liesAt(stored) && !staysDown(op.gait);
+      if (getsThemUp && liesAt(current) && op.time === undefined) refuseSpringingUp(take, entity, current, shot);
       const next: LayoutActorMark = { ...current, position: { ...current.position } };
       if (op.time !== undefined) {
         checkMarkTimes([op.time], shot, 'time');

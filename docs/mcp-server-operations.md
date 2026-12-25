@@ -989,6 +989,10 @@ order by created_at desc;
   height. `layout-motion-pose.ts` turns the pose and puts it on the floor when
   `apply_motion_preset`, `apply_action_preset`, `stage_routine` or `choreograph_entities` writes the
   marks. A layout made before plays as it did; applying the motion again brings the new poses.
+  Three motions are written again in `layout-motions-own.ts`, since the library's could not be drawn
+  (2026-12-25): `crawl-fast-military`, `slide-under` and `low-sweep`. Their poses are close together
+  and each is on the floor, and one that travels goes on from where it was at each repeat, where the
+  library's goes back to its start.
 - **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
   and the rest behind them, nobody faster than about 7.5 m/s. Until 2026-12-24 it ran away from the
   heading. A shot under 3.5 s is run only, with no catch and no giving up. Of people already in the
@@ -997,7 +1001,8 @@ order by created_at desc;
 - **A fight leaves room for what comes next.** A fighter's footwork ends a second after their last
   beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
   ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
-  standing (`getsUp` in `layout-fight.ts`), and one told to `lie` there lies as they fell; where there
+  standing (`getsUp` in `layout-fight.ts`), facing as they did where that mark is within 0.15 m of
+  where they lie and gives no facing, and one told to `lie` there lies as they fell; where there
   is no time to get up the report says `slides_lying`, or `springs_up` where they go no farther than a
   step. A mark of the fall itself cannot be given a standing gait, unless it is moved in the same
   operation to where there is time: the refusal says from when one can be added, which mark comes too
