@@ -16,7 +16,7 @@ const OTHERS = {
   man: [14, 1127, -0.242, -0.004, -0.17, 0.242, 1.92, 0.17],
   woman: [14, 1127, -0.224, -0.003, -0.158, 0.224, 1.78, 0.158],
   child: [14, 1127, -0.163, -0.002, -0.115, 0.163, 1.294, 0.115],
-  elderly: [14, 1127, -0.228, -0.003, -0.151, 0.228, 1.798, 0.26],
+  elderly: [14, 1127, -0.228, -0.003, -0.26, 0.228, 1.798, 0.14],
 };
 const build = () => buildFaceHead({ height: 0.22, chinY: 0.057, shoulderWidth: 0.4 });
 const surfaceOf = (head: THREE.Group) => head.children.find((child) => (child as THREE.Mesh).isMesh) as THREE.Mesh;
