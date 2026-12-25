@@ -128,6 +128,6 @@ describe('a stage in a prompt', () => {
     expect(words('env.openGround', { surface: 'white' })).toBe('an open plain white floor');
     expect(words('env.room', { widthM: 12, depthM: 8, heightM: 3 })).toBe('a room 12 m by 8 m, 3 m high, with a floor of wooden boards');
     expect(words('env.forest')).toBeNull();
-    expect(told(CLIP, { op: 'set_environment', sceneId: 'sc1', kit: 'env.openGround', surface: 'snow', backdrop: 'trees' }, ahead).parts.shot).toContain('The place is open ground of snow with a line of trees in the distance.');
+    expect(told(CLIP, { op: 'set_environment', sceneId: 'sc1', kit: 'env.openGround', surface: 'snow', backdrop: 'trees' }, ahead).parts.shot).toContain('Open ground of snow with a line of trees in the distance.');
   });
 });

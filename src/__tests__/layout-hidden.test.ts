@@ -260,6 +260,53 @@ describe('a crowd', () => {
   });
 });
 
+describe('what is built, a crowd as one, and creatures', () => {
+  const box = (w: number, h: number, d: number, at: Record<string, number> = {}) => ({ shape: 'box', size: { x: w, y: h, z: d }, ...at });
+  const built = (entityId: string, parts: object[], x = 0, z = 0) => ({ op: 'build_object', sceneId: 'sc1', entityId, label: entityId.toUpperCase(), x, z, parts });
+  const fans = (count: number, z: number, more: Record<string, unknown> = {}) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: 'fans', count, x: 0, z, ...more });
+
+  it('hide somebody as anything does, and only a wall is a problem', () => {
+    expect(said(made(ana, built('gate', [box(4, 3, 0.3)], 0, 2), front(6)), ['ana'])).toEqual([expect.stringMatching(/^error: Ana is hidden by GATE .*for the whole shot/u)]);
+    expect(said(made(ana, add('wall', 'prim.wall', 0, 2, { size: { x: 4, y: 3, z: 0.2 } }), front(6)))).toEqual([expect.stringMatching(/^error: Ana is hidden by Wall segment/u)]);
+    expect(said(made(ana, add('horse', 'animal.ridingHorse', 0, 5), front(14)))).toEqual([expect.stringMatching(/^warning: Ana is hidden by Horse \(horse\) .*, unless that is meant$/u)]);
+    // She is seen between the legs of a larger one.
+    expect(said(made(ana, add('titan', 'animal.elephant', 0, 5), front(14)))).toEqual([]);
+    expect(said(made(add('ana', 'person.woman', 0, -6, { label: 'Ana' }), fans(60, 0), front(9)))).toEqual([expect.stringMatching(/^warning: Ana is hidden by Crowd \(fans\) .*, unless that is meant$/u)]);
+    expect(said(made(ana, fans(60, -6), front(6)))).toEqual([]);
+  });
+
+  it('tells a hut somebody stands in from a tub they lie in, by how tall each was built', () => {
+    const walls = (tall: number) => [box(3, tall, 0.1, { z: 1.5 }), box(3, tall, 0.1, { z: -1.5 }), box(0.1, tall, 3, { x: 1.5 }), box(0.1, tall, 3, { x: -1.5 })];
+    const lying = { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 0, z: 0, gait: 'lie' }] };
+    expect(said(made(ana, { ...built('hut', walls(2.6)), label: undefined }, front(7)))).toEqual([expect.stringMatching(/^error: Ana is hidden by/u)]);
+    expect(said(made(ana, lying, { ...built('tub', walls(0.8)), label: undefined }, front(7)))).toEqual([expect.stringMatching(/^warning: Ana is hidden by .*, unless that is meant$/u)]);
+  });
+
+  it('leaves out of a crowd whoever stands in front of nobody asked about, and finds the same', () => {
+    const doc = made(add('ana', 'person.woman', 0.3, -4, { label: 'Ana' }), fans(200, 0, { doing: 'cheer' }), front(12));
+    const [scene] = doc.scenes;
+    const size = { width: 160, height: 90, samples: 1 };
+    const stage = new PictureStage(scene!, scene!.shots[0]!);
+    const whole = [0, 1, 2.5].map((time) => new PictureStage(scene!, scene!.shots[0]!).frameAt(time, size));
+    for (const [index, time] of [0, 1, 2.5].entries()) {
+      expect(stage.showWhatMayHide(time, new Set(['ana']))).toEqual(['ana', 'fans']);
+      const fewer = stage.frameAt(time, size);
+      expect(fewer.subjects.get('ana')).toEqual(whole[index]!.subjects.get('ana'));
+      expect(fewer.work).toBeLessThan(whole[index]!.work / 2);
+    }
+    expect(whole[0]!.subjects.get('ana')!.hidden).toBeGreaterThan(0.3);
+    // Asked about the crowd itself, all of it is drawn.
+    stage.showWhatMayHide(2.5, new Set(['ana', 'fans']));
+    expect(stage.frameAt(2.5, size).subjects.get('fans')).toEqual(whole[2]!.subjects.get('fans'));
+  });
+
+  it('is worked out for as many people as a crowd and a scene may hold', () => {
+    expect(said(made(ana, fans(600, -14), front(9)))).toEqual([]);
+    const full = Array.from({ length: 3 }, (_, index) => ({ ...fans(600, -16), entityId: `fans${index}`, x: (index - 1) * 26 }));
+    expect(said(made(ana, ...full, front(9)))).toEqual([]);
+  });
+});
+
 describe('what it may cost', () => {
   const behind = () => made(wall(0, 4), ana, camera(WIDE));
   const sameShots = (count: number, durationS = 6) => Array.from({ length: count - 1 }, (_, index) => [{ op: 'create_shot', sceneId: 'sc1', shotId: `sh${index + 2}`, durationS }, front(5, 28, `sh${index + 2}`)]).flat();

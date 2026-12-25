@@ -816,7 +816,7 @@ export function buildLayoutShotReport(
         if (by > reach && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
       }
       if (ceiling !== undefined) {
-        const top = s.position.y + (isSizedThing(e) ? layoutEntityBox(e).max.y : entityHeight(e.assetId, e.transform.scale, e.params));
+        const top = s.position.y + layoutEntityBox(e).max.y;
         if (top > ceiling + 0.02 && top > (tooTall.get(e.id)?.top ?? 0) + 0.01) tooTall.set(e.id, { t: tooTall.get(e.id)?.t ?? t, top });
       }
       const prev = lastPos.get(e.id);

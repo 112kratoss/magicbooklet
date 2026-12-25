@@ -141,6 +141,24 @@ describe('a clip too heavy for this server', () => {
     expect(frame.work).toBeLessThan(LAYOUT_CLIP_FRAME_WORK / 2);
   });
 
+  it('nor is the largest crowd a scene may hold, before a city, with a giant and what is built', async () => {
+    const crowd = (entityId: string, count: number, x: number, z: number) => ({ op: 'add_crowd', sceneId: 'sc1', entityId, count, x, z, doing: 'cheer' });
+    const doc = made(1, [
+      { op: 'set_environment', sceneId: 'sc1', kit: 'env.openGround', widthM: 400, depthM: 400, surface: 'grass', backdrop: 'city' },
+      ...[-1, 0, 1].map((side) => crowd(`mob${side + 1}`, 600, side * 22, -14)), crowd('front', 200, 0, 2),
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'titan', assetId: 'animal.giant', x: 0, z: -50, heightM: 30 },
+      { op: 'build_object', sceneId: 'sc1', entityId: 'tower', x: 20, z: -40, parts: Array.from({ length: 24 }, (_, index) => ({ shape: 'cylinder', y: index, size: { x: 5, y: 1, z: 5 } })) },
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 6, z: 22, lookAt: { x: 0, y: 4, z: -14 }, focalLengthMm: 20 } },
+    ]);
+    const { width, height } = scriptOfShot(doc, 'sh1').plan;
+    const stage = new PictureStage(doc.scenes[0]!, doc.scenes[0]!.shots[0]!);
+    const { subjects } = stage.frameAt(0.5, { width: 320, height: 180, samples: 1 });
+    for (const id of ['mob0', 'mob1', 'mob2', 'front', 'titan', 'tower']) expect(subjects.get(id)!.covers, id).toBeGreaterThan(0.001);
+    expect(stage.frameAt(0.5, { width, height, coverage: false }).work).toBeLessThan(LAYOUT_CLIP_FRAME_WORK * 0.6);
+    // Its time is told from frames of its own, crowds and all, and never as without end.
+    expect(await estimateLayoutClipMs(doc, 'sh1', 1)).toBeLessThan(Infinity);
+  });
+
   it('is stopped where such a frame comes only in the middle, and nothing of it is kept', async () => {
     const mayGoOn = vi.fn(goOn);
     const stopped = await makeLayoutClip({ doc: clouds(60, 0.5), shotId: 'sh1', mayGoOn }).catch((error: unknown) => error);

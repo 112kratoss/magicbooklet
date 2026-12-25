@@ -103,7 +103,11 @@ export function buildCrowd(assetId: string, params: Entity['params'], scenePeopl
       block(seats, i, 0, 0.21, 0.14, 0.42 * body.seated + 1e-6, 0.42 * body.seated + 1e-6, 0.42 * body.seated + 1e-6);
       if (body.seated > 0) seats.visible = true;
     });
-    for (const mesh of [torsos, heads, limbs, feet, seats]) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [torsos, heads, limbs, feet, seats]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      // Worked out again by whoever asks for it: the one before was of the poses before.
+      mesh.boundingBox = null;
+    }
   };
   animate({ gait: 'stand', phase: 0, speed: 0, distance: 0, time: 0 });
   return { group, height: FIGURE_M, animate, setTint: tintSolids(group) };

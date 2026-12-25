@@ -47,6 +47,8 @@ export class PictureStage {
   readonly subjects: PictureSubject[] = [];
   /** Whom the frames are of, where not of everybody (`showWhatMayHide`). */
   private kept: ReadonlySet<string> | null = null;
+  /** And who of a crowd they are not of, by the mesh each is a copy in. */
+  private leftOut: ReadonlyMap<THREE.Object3D, Uint8Array> = new Map();
   /** Entities drawn as a box because their own model could not be built. */
   readonly boxed: string[] = [];
   private readonly standIns = new Map<string, PosedStandIn>();
@@ -119,23 +121,40 @@ export class PictureStage {
   /**
    * Hides, for the frames after it, whatever cannot stand between the camera and one of these at
    * `time`, going by the ball around each: what is left draws them as hidden as the whole scene
-   * does. Answers whom it left.
+   * does. Of a crowd it hides everyone who cannot, each limb by itself. Answers whom it left.
    */
   showWhatMayHide(time: number, whom: ReadonlySet<string>): string[] {
     this.poseAt(time);
     this.scene.updateMatrixWorld();
     const eye = this.camera.position;
     // Whoever is not there then hides nobody.
-    const balls = this.subjects.filter(({ id }) => this.effects.thereAt(id, time) > 0).map(({ id, root }) => {
-      const ball = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
-      const away = ball.center.sub(eye);
+    const seenFromHere = ({ center, radius }: THREE.Sphere) => {
+      const away = center.sub(eye);
       const distance = away.length();
-      return { id, root, away: away.normalize(), nearest: distance - ball.radius, farthest: distance + ball.radius, wide: distance > ball.radius ? Math.asin(ball.radius / distance) : Math.PI };
-    });
+      return { away: away.normalize(), nearest: distance - radius, farthest: distance + radius, wide: distance > radius ? Math.asin(radius / distance) : Math.PI };
+    };
+    const balls = this.subjects.filter(({ id }) => this.effects.thereAt(id, time) > 0)
+      .map(({ id, root }) => ({ id, root, ...seenFromHere(new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere())) }));
     const theirs = balls.filter(({ id }) => whom.has(id));
-    const kept = balls.filter((ball) => whom.has(ball.id) || theirs.some((one) => ball.nearest < one.farthest && ball.away.angleTo(one.away) <= ball.wide + one.wide)).map(({ id }) => id);
-    this.kept = new Set(kept);
-    return kept;
+    const mayHide = (ball: ReturnType<typeof seenFromHere>): boolean => theirs.some((one) => ball.nearest < one.farthest && ball.away.angleTo(one.away) <= ball.wide + one.wide);
+    const left = balls.filter((ball) => whom.has(ball.id) || mayHide(ball));
+    this.kept = new Set(left.map(({ id }) => id));
+    const leftOut = new Map<THREE.Object3D, Uint8Array>();
+    const [ball, place] = [new THREE.Sphere(), new THREE.Matrix4()];
+    for (const { id, root } of left) {
+      if (whom.has(id)) continue;
+      root.traverse((object) => {
+        const copies = object as THREE.InstancedMesh;
+        if (!copies.isInstancedMesh) return;
+        if (!copies.geometry.boundingSphere) copies.geometry.computeBoundingSphere();
+        leftOut.set(copies, Uint8Array.from({ length: copies.count }, (_, index) => {
+          copies.getMatrixAt(index, place);
+          return mayHide(seenFromHere(ball.copy(copies.geometry.boundingSphere!).applyMatrix4(place.premultiply(copies.matrixWorld)))) ? 0 : 1;
+        }));
+      });
+    }
+    this.leftOut = leftOut;
+    return left.map(({ id }) => id);
   }
 
   /** Whether one is over the floor of the other, by their middle or by where they were put, as somebody is who lies in a bed or sits in a car. Where the last pose has them. */
@@ -172,7 +191,7 @@ export class PictureStage {
     const shown = effects ? this.effects.show(time, this.camera.position, (id) => this.standIns.get(id)?.root ?? null) : {};
     this.camera.aspect = size.width / size.height;
     this.camera.updateProjectionMatrix();
-    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, fades, ...shown, ...size });
+    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, fades, leftOut: this.leftOut, ...shown, ...size });
   }
 }
 

@@ -16,8 +16,9 @@ import saved from './fixtures/layout-before-sizes.json';
 // A layout stored on 2026-12-24, before shapes had sizes, things could be built of parts, or a
 // stand-in could be larger than four times its own size: every stand-in of the catalogue, at
 // ordinary scales, some of them moving. A saved layout keeps what it holds, so it must still be
-// taken, read, reported on and drawn as it was. The digests are from the code of main without the
-// sizes, last on 2026-12-25: how a seated person faces had changed there (#1184), nothing else.
+// taken, read, reported on and drawn as it was. The digests are from the code without the sizes, last
+// on 2026-12-25, with faces, hidden people and clips drawn by the server in it: a change of theirs
+// changes these, and one that only gives things sizes does not.
 const doc = saved as unknown as LayoutDoc;
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -64,10 +65,10 @@ describe('a layout saved before things had sizes', () => {
   it('is read and reported on in the same words', () => {
     const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id));
     expect(digest(JSON.stringify(viewLayout(doc)))).toBe('542b42dd0480d83f861596e37cc882c5df002f62e1bac940dc4f7e9317720c82');
-    expect(digest(JSON.stringify(shots.flatMap((shot) => reportShots(doc, [shot], { now: () => 0 }))))).toBe('e97429e658c11d1dca85e8cc69a2f8d38b06def495eafe3c59514270b26cbcfc');
+    expect(digest(JSON.stringify(shots.flatMap((shot) => reportShots(doc, [shot], { now: () => 0 }))))).toBe('2c90f6ac53bf222c5f2409098a3b766aa9406096abcdca65b3c4039460307f55');
   });
 
   it('is drawn the same, piece by piece', () => {
-    expect(digest(drawn(doc))).toBe('4df3d31b68acbab576dbeae8020bed3ec2ece1f63718b45cf0d9c6731d761c0f');
+    expect(digest(drawn(doc))).toBe('c189b75ea9cefd8ac904911184378ffb7344a86c92f2edb51cf5f01d060997be');
   });
 });

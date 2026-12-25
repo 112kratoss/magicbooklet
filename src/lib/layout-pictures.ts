@@ -378,7 +378,7 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   // Over everything that stands there, so that nothing tall is cut open.
   const tops = scene.entities.map((entity) => layoutEntityBox(entity).max.y + entity.transform.position.y);
   const over = Math.max(200, bounds.max.y + 50, ...tops.map((top) => top + 50));
-  const eye = new THREE.OrthographicCamera(-metresWide / 2, metresWide / 2, metresHigh / 2, -metresHigh / 2, 0.1, over + 5000);
+  const eye = new THREE.OrthographicCamera(-metresWide / 2, metresWide / 2, metresHigh / 2, -metresHigh / 2, 0.1, 5000);
   eye.position.set(middle.x, over, middle.z);
   // Straight down, with -z up the page and +x to the right.
   eye.rotation.set(-Math.PI / 2, 0, 0);

@@ -119,7 +119,7 @@ describe('what a report may cost where built things are in one place', () => {
     const moved = ok([...FORTY.slice(2).map((index) => walk(`b${index}`, ...Array.from({ length: 30 }, (_, mark): [number, number, number] => [(mark * 60) / 29, ...tremble(index, mark)]))), walk('ana', [0, 22, 9], [50, 22, 9], [58, 22, 0])], doc);
     const { tries, overlaps } = report(moved);
     expect(tries).toBeGreaterThanOrEqual(LAYOUT_OVERLAP_TRIES);
-    expect(overlaps.filter(({ severity, entityIds }) => severity !== 'error' || entityIds.includes('ana')).map(({ severity, message }) => `${severity} ${message}`)).toEqual([expect.stringMatching(/^error (?:ANA and GATE|GATE and ANA) overlap at 5\d(?:\.\d)?s$/u), expect.stringMatching(/^warning B\d+ and B\d+ may be .*judged roughly/u)]);
+    expect(overlaps.filter(({ severity, entityIds }) => severity !== 'error' || entityIds?.includes('ana')).map(({ severity, message }) => `${severity} ${message}`)).toEqual([expect.stringMatching(/^error (?:ANA and GATE|GATE and ANA) overlap at 5\d(?:\.\d)?s$/u), expect.stringMatching(/^warning B\d+ and B\d+ may be .*judged roughly/u)]);
   });
 
   /** Ana walks through a wall far from the rest, at the end of a shot of 24 s. */
@@ -128,7 +128,7 @@ describe('what a report may cost where built things are in one place', () => {
   /** What is told of a built thing: those who walk about bump into each other too. */
   const told = (doc: LayoutDoc, { overlaps }: ReturnType<typeof report>) => {
     const isBuilt = new Set(doc.scenes[0]!.entities.filter(({ parts }) => parts !== undefined).map(({ id }) => id));
-    return overlaps.filter(({ entityIds }) => entityIds.some((id) => isBuilt.has(id))).map(({ severity, message }) => `${severity} ${message}`);
+    return overlaps.filter(({ entityIds }) => entityIds?.some((id) => isBuilt.has(id))).map(({ severity, message }) => `${severity} ${message}`);
   };
 
   it.each([[24, 40], [6, 30]])('passes over the %i rings of an arena for thirty who walk in it, and tells of who walks through a wall elsewhere', (rings, across) => {
@@ -168,7 +168,7 @@ describe('what a report may cost where built things are in one place', () => {
     const crates = [build('crate', [box(1, 1, 1)], { x: 20 }), build('chest', [box(1, 1, 1)], { x: 20.3 })];
     const doc = ok([{ op: 'update_shot', shotId: 'sh1', durationS: 60 }, ...FORTY.slice(4).map((index) => build(`b${index}`, cones(index))), ...crates]);
     const moved = ok([...FORTY.slice(4).map((index) => walk(`b${index}`, ...Array.from({ length: 30 }, (_, mark): [number, number, number] => [(mark * 60) / 29, ...tremble(index, mark)]))), walk('chest', [0, 30, 0], [50, 30, 0], [58, 20.3, 0])], doc);
-    expect(report(moved).overlaps.filter(({ severity, entityIds }) => severity !== 'error' || entityIds.includes('chest')).map(({ severity }) => severity)).toEqual(['error', 'warning']);
+    expect(report(moved).overlaps.filter(({ severity, entityIds }) => severity !== 'error' || entityIds?.includes('chest')).map(({ severity }) => severity)).toEqual(['error', 'warning']);
 
     // Three pairs at the first moment and one later: by the moment, then by their place in the scene.
     const few = ok([build('a', [box(1, 1, 1)]), add('ana', 'person.woman', 0, 0), build('b', [box(1, 1, 1), box(1, 1, 1)]), add('ben', 'person.man', 0, 9), walk('ben', [0, 0, 9], [5, 0, 0])]);

@@ -145,7 +145,7 @@ describe("the studio's held transform", () => {
     const modal = createLayoutStudioModal(store, say);
     const { view } = fakeView();
     modal.attachView(view);
-    for (const selection of [{ kind: 'entity', entityId: 'fans' }, { kind: 'entities', entityIds: ['kenji', 'fans'] }] as const) {
+    for (const selection of [{ kind: 'entity' as const, entityId: 'fans' }, { kind: 'entities' as const, entityIds: ['kenji', 'fans'] }]) {
       store.setState({ selection });
       expect(modal.begin('size')).toBe(false);
       expect(say).toHaveBeenLastCalledWith(LAYOUT_STUDIO_WORDS.hold.crowdSize, 'refused');

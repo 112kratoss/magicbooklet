@@ -1070,7 +1070,9 @@ order by created_at desc;
   chat assistant before its change and after. `findLayoutHidden` is the one door to it.
   What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
   marks and the points between them with it: an equal share for each shot, then what is left to the one
-  that needs the least. On the dev Mac (M4, 2026-12-25) that came to 5 to 25 ms for a few people,
+  that needs the least. A crowd (`add_crowd`) is one thing that hides and is hidden, and of one nobody
+  asked about only whoever can stand in front of somebody is drawn: 20 ms for 600 people, 33 ms for the
+  2,000 a scene may hold. On the dev Mac (M4, 2026-12-25) the rest came to 5 to 25 ms for a few people,
   0.13 s for a crowd of 40, 0.16 s at the most for 40 of any one model, and 0.24 s for the heaviest
   layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
   reports take 0.34 s without it. A shot the work does not reach, or one that could not be drawn
@@ -1113,6 +1115,9 @@ order by created_at desc;
   ("142 of 200"), and how many stand past the floor of their set, with what it holds. How finely
   each person is drawn goes with how many the whole scene has, so 2,000 can be drawn however they
   are divided.
+  The server's clip draws a crowd, what is built, the creatures and the three stages as the studio's
+  does (0.1 to 0.7 of 255 apart, 2026-12-25), and a clip's time is told by drawing five of its frames,
+  so a crowd is in it: 11 s for four seconds of 600 people, 22 s for six seconds of 1,800.
 - **Three sets take a size** (`layout-stages.ts`): `env.openGround` (10 m to 4 km a side),
   `env.room` and `env.corridor`, with `widthM`, `depthM`, a `surface`, and `heightM` indoors or a
   `backdrop` outdoors, all sent with `set_environment`. A field left out keeps what the stage has.

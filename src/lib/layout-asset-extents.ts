@@ -14,7 +14,7 @@ export const LAYOUT_ASSET_EXTENTS: Readonly<Record<string, LayoutAssetExtent>> =
   'person.man': [-0.24, 0.24, 0, 1.92, -0.17, 0.17],
   'person.woman': [-0.22, 0.22, 0, 1.78, -0.16, 0.16],
   'person.child': [-0.16, 0.16, 0, 1.29, -0.11, 0.11],
-  'person.elderly': [-0.23, 0.23, 0, 1.8, -0.15, 0.26],
+  'person.elderly': [-0.23, 0.23, 0, 1.8, -0.26, 0.14],
   'person.actor': [-0.23, 0.23, 0, 1.72, -0.16, 0.16],
   'animal.dog': [-0.17, 0.17, 0.02, 0.7, -0.75, 0.63],
   'animal.cat': [-0.08, 0.08, 0.01, 0.33, -0.35, 0.29],

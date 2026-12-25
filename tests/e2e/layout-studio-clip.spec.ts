@@ -57,6 +57,25 @@ function goes(): LayoutDoc {
   return result.doc;
 }
 
+/** What has a size of its own: a crowd between a built gate and a tower with colours of its own, an army behind it, and a dragon over open ground before a city. */
+function sizes(): LayoutDoc {
+  const post = (x: number) => ({ shape: 'box', x, y: 0, z: 0, size: { x: 1.2, y: 5, z: 1.2 } });
+  const result = applyLayoutOps(createLayoutDoc({ docId: 'sizes', name: 'Sizes' }), [
+    { op: 'set_environment', sceneId: 'sc1', kit: 'env.openGround', widthM: 300, depthM: 300, surface: 'sand', backdrop: 'city' },
+    { op: 'build_object', sceneId: 'sc1', entityId: 'gate', x: -5, z: -4, parts: [post(-2.5), post(2.5), { shape: 'wedge', x: 0, y: 5, z: 0, size: { x: 6.2, y: 1.5, z: 2 }, color: '#8a3b2e' }] },
+    { op: 'build_object', sceneId: 'sc1', entityId: 'tower', x: 6, z: -8, label: 'Tower', color: '#3f8f5b', parts: [{ shape: 'cylinder', size: { x: 4, y: 9, z: 4 } }, { shape: 'ring', y: 5, size: { x: 5.4, y: 5.4, z: 0.6 }, turnDeg: { x: 90 } }, { shape: 'cone', y: 9, size: { x: 5, y: 4, z: 5 }, color: '#5b4632' }] },
+    { op: 'add_crowd', sceneId: 'sc1', entityId: 'mob', count: 60, x: 0, z: -3, doing: 'cheer', label: 'Mob', color: '#2f6fde' },
+    { op: 'add_crowd', sceneId: 'sc1', entityId: 'army', count: 400, x: 0, z: -30, arrangement: 'rows' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'dragon', assetId: 'animal.dragon', x: 0, z: -20, y: 9, label: 'Dragon', color: '#d33f49' },
+    { op: 'update_shot', shotId: 'sh1', durationS: 2 },
+    { op: 'set_marks', shotId: 'sh1', entityId: 'army', marks: [{ time: 0, x: 0, z: -32, gait: 'walk' }, { time: 2, x: 0, z: -29.5, gait: 'walk' }] },
+    { op: 'set_marks', shotId: 'sh1', entityId: 'dragon', marks: [{ time: 0, x: -4, z: -26, y: 11, gait: 'run' }, { time: 2, x: 3, z: -12, y: 8, gait: 'run' }] },
+    { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 2.4, z: 12, lookAt: { x: 0, y: 4, z: -8 }, focalLengthMm: 24 } },
+  ]);
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return result.doc;
+}
+
 /** The server's clip, written as the server writes it. */
 async function serverClip(doc: LayoutDoc, shotId: string, file: string) {
   const { plan, frames } = scriptOfShot(doc, shotId);
@@ -126,7 +145,7 @@ function readFile(file: string) {
 }
 
 test('a clip made on the server is the clip the studio makes, frame for frame', async ({ page }, info) => {
-  const docs: Record<string, LayoutDoc> = { walk: walk(), goes: goes(), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
+  const docs: Record<string, LayoutDoc> = { walk: walk(), goes: goes(), sizes: sizes(), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
   test.setTimeout(EXTRA_DOCS ? 900_000 : 360_000);
   await page.context().addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
   await page.goto('/create-layout?new=sample', { timeout: 0 });

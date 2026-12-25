@@ -49,7 +49,7 @@ function middlePixel(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Rgb {
   for (const { object, material } of [...list.opaque, ...list.transparent]) {
     object.onBeforeRender(...drawing);
     const hits: THREE.Intersection[] = [];
-    THREE.Mesh.prototype.raycast.call(object, ray, hits);
+    ((object as THREE.InstancedMesh).isInstancedMesh ? THREE.InstancedMesh : THREE.Mesh).prototype.raycast.call(object as THREE.InstancedMesh, ray, hits);
     const away = Math.min(...hits.map((hit) => hit.distance));
     if (!Number.isFinite(away) || (material.depthTest && away > nearest + 1e-6)) continue;
     if (material.colorWrite) pixel.lerp((material as THREE.MeshBasicMaterial).color, material.transparent ? material.opacity : 1);
@@ -135,6 +135,25 @@ describe('somebody half there, in the clip', () => {
     expectPixel(clip(1), mixed([WALL, 1], [ANA, 0.5]));
     expectPixel(clip(1.5), mixed([WALL, 1], [ANA, presenceAt([{ from: 0, fadeIn: 2, fadeOut: 0 }], 1.5)]));
     expectPixel(clip(3), mixed([ANA, 1]));
+  });
+
+  it('shows a crowd as one too, though everybody in it is a copy of the same few meshes, and as it moves', () => {
+    const { scene, put, clip, bo } = stage({ ops: [comesIn('bo'), { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 5 }] }] });
+    scene.remove(bo);
+    // Nobody stands where the mesh itself is.
+    const copies = (size: number, ...places: number[]): THREE.InstancedMesh => {
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(size, size, 0.2), new THREE.MeshLambertMaterial(), places.length);
+      places.forEach((z, index) => mesh.setMatrixAt(index, new THREE.Matrix4().setPosition(0, 0, z)));
+      return mesh;
+    };
+    const [bodies, arms] = [copies(1, 1, 2), copies(0.5, 1.4, 2.4)];
+    put('bo', 0, bodies, arms);
+    expectPixel(clip(1), mixed([WALL, 1], [BO, 0.5]));
+    arms.setMatrixAt(1, new THREE.Matrix4().setPosition(0, 0, 3.5));
+    arms.instanceMatrix.needsUpdate = true;
+    arms.boundingSphere = null;
+    expectPixel(clip(1), mixed([WALL, 1], [BO, 0.5]));
+    expectPixel(clip(3), mixed([BO, 1]));
   });
 
   it('shows whoever stands behind them, and is shown behind somebody else half there, whichever was listed first', () => {

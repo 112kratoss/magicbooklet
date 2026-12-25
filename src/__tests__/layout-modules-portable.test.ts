@@ -64,6 +64,7 @@ const MODULES = [
   'layout-light.ts',
   'layout-look.ts',
   'layout-direction-group.ts',
+  'layout-make-group.ts',
   'layout-handoff-looks.ts',
   'layout-direction-report.ts',
   'layout-handoff-fight.ts',

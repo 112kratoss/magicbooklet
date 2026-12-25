@@ -117,6 +117,8 @@ export interface PictureRequest {
    * what is behind them as one, so that nobody's far arm shows through their chest.
    */
   fades?: ReadonlyMap<string, number>;
+  /** Of a mesh drawn many times over, the copies that are not to be drawn: those at the places where this is 1. */
+  leftOut?: ReadonlyMap<THREE.Object3D, Uint8Array>;
 }
 
 const SHADES = 256;
@@ -299,6 +301,7 @@ class RunMaker {
     private readonly coloured: boolean,
     /** Whose each copy of these is, where it is not the owner its mesh hangs under. */
     private readonly ownerOfCopy: ReadonlyMap<THREE.Object3D, (index: number) => number>,
+    private readonly leftOut: PictureRequest['leftOut'],
   ) {
     this.viewAll = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewAll);
@@ -318,8 +321,10 @@ class RunMaker {
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     const instanced = object as unknown as THREE.InstancedMesh;
     const near = this.frustum.planes[5]!;
+    const leftOut = this.leftOut?.get(object);
     let whole = 0;
     for (let index = 0; index < (instanced.isInstancedMesh ? instanced.count : 1); index++) {
+      if (leftOut?.[index]) continue;
       if (instanced.isInstancedMesh) instanced.getMatrixAt(index, this.model);
       else this.model.identity();
       this.sphere.copy(geometry.boundingSphere!).applyMatrix4(this.model.premultiply(object.matrixWorld));
@@ -338,7 +343,9 @@ class RunMaker {
     if (instanced.isInstancedMesh === true) {
       const tint = new THREE.Color();
       const whose = this.ownerOfCopy.get(object);
+      const leftOut = this.leftOut?.get(object);
       for (let index = 0; index < instanced.count; index++) {
+        if (leftOut?.[index]) continue;
         instanced.getMatrixAt(index, this.model);
         this.model.premultiply(object.matrixWorld);
         if (instanced.instanceColor) instanced.getColorAt(index, tint);
@@ -858,7 +865,7 @@ function resolve(colour: Float32Array, wide: number, high: number, width: number
 
 /** Draws the scene as it stands. Whoever poses it has done so, and the camera is where it looks from. */
 export function drawPicture({
-  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true, veils = [], haze = null, fades,
+  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true, veils = [], haze = null, fades, leftOut,
 }: PictureRequest): PictureFrame {
   let wide = width * samples;
   let high = height * samples;
@@ -874,7 +881,7 @@ export function drawPicture({
   const copies = new Map<THREE.Object3D, (index: number) => number>(
     veils.map(({ mesh, parts }) => [mesh, (index) => numberOf.get(parts.find((part) => index < part.upTo)?.id ?? '') ?? 0]),
   );
-  const maker = new RunMaker(camera, wide, high, samples, light, palette, colours, copies);
+  const maker = new RunMaker(camera, wide, high, samples, light, palette, colours, copies, leftOut);
   const ownerOf = new Map<THREE.Object3D, number>(subjects.map((subject, index) => [subject.root, index + 1]));
   const found: { object: Drawable; owner: number; cut: number | null }[] = [];
   const gather = (object: THREE.Object3D, owner: number): void => {
