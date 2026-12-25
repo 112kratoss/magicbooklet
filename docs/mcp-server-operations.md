@@ -1034,7 +1034,10 @@ order by created_at desc;
   Three motions are written again in `layout-motions-own.ts`, since the library's could not be drawn
   (2026-12-25): `crawl-fast-military`, `slide-under` and `low-sweep`. Their poses are close together
   and each is on the floor, and one that travels goes on from where it was at each repeat, where the
-  library's goes back to its start.
+  library's goes back to its start. Told to start later (`startS`), they stand until half a second
+  before it and then go down. A later mark that has them on their feet gets them up first, in marks
+  that say so (`fallen: 'rises'`, `getting_up` to an agent), as after a fall: so does an edit of
+  somebody's marks in a layout saved before, where a pose of theirs would go through the floor.
 - **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
   and the rest behind them, nobody faster than about 7.5 m/s. Until 2026-12-24 it ran away from the
   heading. A shot under 3.5 s is run only, with no catch and no giving up. Of people already in the

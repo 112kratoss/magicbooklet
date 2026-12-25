@@ -109,7 +109,8 @@ are changed, and each says so in its first line:
   them lean back by it, from 2026-12-25, and lies as flat as anyone: the stoop
   goes as the body tips over. In a layout saved before, an older person is drawn
   with their back 0.36 rad (21 degrees) further ahead, in a fight too, where
-  their blows end lower than they were aimed until it is staged again. The notes on
+  their blows end lower than they were aimed until it is staged again; the report
+  and the prompt still tell those blows as they were aimed. The notes on
   `AnimInput.overrides` give each joint the sign it is drawn with; those at the
   top of `engine/motions.ts` are upstream's and are not to be trusted for signs.
   `animatePerson` also reads two more pose channels, `bodyPitch` and `bodyLift`
@@ -328,7 +329,13 @@ Booklet's fights (`src/lib/layout-fight.ts`, 2026-12-24) need both:
   from the last way they travelled. After footwork that is the wrong way round:
   somebody knocked down, or backing off, travelled backwards. So a mark at the
   same place after footwork keeps the facing the footwork ended with, and they
-  stand on the way to it instead of holding a stride (2026-12-25).
+  stand on the way to it instead of holding a stride (2026-12-25). Three things
+  are drawn otherwise by it in a layout saved before, all of them for somebody at
+  the place where a fight, a fall or a chase left them: the way they face there;
+  their legs on the way to the first mark there; and, where that mark gives a
+  facing, that they stand as the footwork left them and turn at the mark. Only the
+  first mark there is put right: on the way to a second one in the same place they
+  hold a stride still, as upstream has it.
 - `joints` may hold `bodyPitch`, the whole body tipped about the ground it stands
   on in radians (positive: onto its back), and `bodyLift`, its height in metres
   (negative: knees bent). They are blended between marks as every joint is.
