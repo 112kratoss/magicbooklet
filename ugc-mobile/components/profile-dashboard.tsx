@@ -30,6 +30,7 @@ import { ActivityIndicator, PanResponder, Platform, Pressable, Share, Text, useW
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PostViewCountChip, withSpokenViewCount } from '@/components/post-view-count';
+import { ProjectChip, withSpokenProject } from '@/components/project-chip';
 import { StableMediaImage } from '@/components/media-preview';
 import { useSketchesStillWhileScrolling } from '@/components/media-sketch';
 import { ReturnedVideoCornerMark } from '@/components/returned-video-corner-mark';
@@ -39,7 +40,7 @@ import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { getShowcasePlaybackUrl } from '@/lib/showcase-media';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
-import { PostTogetherBar, PostTogetherSwitch, PostTogetherTileMark, postTogetherTileLabel } from '@/components/post-together';
+import { POST_TOGETHER_BAR_ROOM, PostTogetherBar, PostTogetherSwitch, PostTogetherTileMark, postTogetherTileLabel } from '@/components/post-together';
 import { PushOfferCard } from '@/components/push-offer-card';
 import { Reveal } from '@/components/reveal';
 import { ProfileGridSkeleton } from '@/components/skeleton';
@@ -57,7 +58,7 @@ import { getGenerationKind, getGenerationLabel } from '@/lib/generation-media';
 import { haptic } from '@/lib/haptics';
 import { MULTI_CREATION_MIN_ITEMS } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { usePostTogetherBackKey } from '@/lib/post-together-back-key';
-import { postTogetherHref, postTogetherPosition, usePostTogetherSelection, type PostTogetherSelection } from '@/lib/post-together-selection';
+import { newProjectHref, postTogetherHref, postTogetherPosition, usePostTogetherSelection, type PostTogetherSelection } from '@/lib/post-together-selection';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
 import { formatOutputCount, immersiveViewerHref, profileMediaFeedHref, textPostViewerHref } from '@/lib/immersive-preview-view-model';
 import { MotionView, usePressMotion } from '@/lib/motion';
@@ -132,6 +133,7 @@ import {
 import { readableColumnMaxWidth } from '@/lib/window-class';
 import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
+import { useProjectCoverRefresh } from '@/lib/use-project-cover-refresh';
 import { useCreatorPayoutState } from '@/lib/use-creator-payout-state';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { useAppShell, useContentFrame } from '@/lib/use-content-frame';
@@ -434,6 +436,11 @@ export function ProfileDashboard({
   const activePostCards = useMemo(() => allPostCards.filter((card) => !card.isArchived), [allPostCards]);
   const archivedPostCards = useMemo(() => allPostCards.filter((card) => card.isArchived), [allPostCards]);
   const postCards = postsScope === 'archived' ? archivedPostCards : activePostCards;
+  const refreshPostsHead = useCallback(() => refreshMediaHead('Posts'), [refreshMediaHead]);
+  useProjectCoverRefresh(
+    isFocused && activeTab === 'Posts' && postCards.some((card) => card.isCoverOnItsWay),
+    refreshPostsHead
+  );
   const profile = profileQuery.data;
   const wallet = getWalletCardContent(payoutQuery);
   const creditBalance = fresherCreditBalance({
@@ -646,8 +653,9 @@ export function ProfileDashboard({
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  // "Post together" (owner, 2026-12-22): offered to an account looking at its finished creations,
-  // once two of them can go in a post. A guest has no posts, and Failed and Archived hold none.
+  // Select, for a post of several or a project (owner, 2026-12-22 and 2026-12-23): offered to an
+  // account looking at its finished creations, once two of them can go in a post. A guest has no
+  // posts, and Failed and Archived hold none.
   const postTogetherOffered = Boolean(user)
     && activeTab === 'Creations'
     && creationsScope === 'active'
@@ -687,7 +695,7 @@ export function ProfileDashboard({
   // failed runs wait under their own chip.
   const guestHasCreations = allCreationCards.length > 0 || renderingCreations.length > 0;
   const scopeControl = activeTab === 'Creations' ? (
-    // The filter, and at the row's end the way to post several creations together.
+    // The filter, and at the row's end the way to choose several creations.
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <ProfileMediaScopeControl
@@ -1100,7 +1108,8 @@ function ProfileMediaList({
         contentContainerStyle={{
           paddingTop: topInset + 12,
           paddingHorizontal: gridLayout.listPadding,
-          paddingBottom: contentBottomPadding + 20,
+          // Clear of the bar that floats over the grid while creations are being chosen.
+          paddingBottom: contentBottomPadding + 20 + (postTogether ? POST_TOGETHER_BAR_ROOM : 0),
         }}
       />
       </BookPullArea>
@@ -1119,6 +1128,7 @@ function ProfileMediaList({
             // the post, so Back from it returns to them (`post-together-selection`).
             router.push(postTogetherHref(postTogether.ids) as never);
           }}
+          onProject={() => router.push(newProjectHref(postTogether.ids) as never)}
         />
       ) : null}
     </View>
@@ -1851,10 +1861,13 @@ function ProfileMediaTile({
   const accessibilityLabel = choosing
     ? postTogetherTileLabel({ title: item.title, position: choosing.position, refusal: choosing.refusal, full: choosing.full })
     : isSavedTile
-    ? `${item.label}, ${item.title}, ${countLabel} likes`
+    ? withSpokenProject(`${item.label}, ${item.title}, ${countLabel} likes`, item.project ?? null)
     // A tile with views says them too, as its chip draws them (post view
     // counts): a Post's own, and a Creation's, which are its linked post's.
-    : withSpokenViewCount(`${item.label}, ${item.title}, ${getProfileTileState(item).label}${outputsLabel ? `, ${outputsLabel}` : ''}`, item.viewLabels);
+    : withSpokenViewCount(
+      withSpokenProject(`${item.label}, ${item.title}, ${getProfileTileState(item).label}${outputsLabel ? `, ${outputsLabel}` : ''}`, item.project ?? null),
+      item.viewLabels,
+    );
   // UIKit captures this view at its laid-out size. A simultaneous press scale
   // shifts the zoom source.
   const motion = usePressMotion(nativeZoomTile, { scale: appTheme.motion.scale.pressed });
@@ -1936,10 +1949,11 @@ function ProfileMediaTile({
       >
         <ProfileGalleryPreview item={item} height={height} watchdog={mediaWatchdog} />
         {/* The shade keeps the corner marks legible over a picture. An audio
-            or text plate has no picture, and under the shade its own words went
-            grey. A Saved tile keeps it: its like count is plain type over the
-            tile, with no chip of its own, and was white on a white plate. */}
-        {item.previewKind === 'audio' || (item.previewKind === 'text' && !isSavedTile) ? null : (
+            or text plate has no picture, nor has a cover on its way, and under
+            the shade its own words went grey. A Saved tile keeps it: its like
+            count is plain type over the tile, with no chip of its own, and was
+            white on a white plate. */}
+        {item.isCoverOnItsWay || item.previewKind === 'audio' || (item.previewKind === 'text' && !isSavedTile) ? null : (
           <LinearGradient
             colors={[hexWithAlpha(mediaColors.mediaGround, 0), hexWithAlpha(mediaColors.mediaGround, 0.16), mediaColors.mediaScrimStrong]}
             locations={[0, 0.48, 1]}
@@ -2048,6 +2062,7 @@ function ProfileSavedFeedOverlay({
           {countLabel}
         </Text>
       </View>
+      {item.project ? <ProjectChip project={item.project} countOnly style={{ position: 'absolute', left: 8, bottom: 8 }} /> : null}
     </View>
   );
 }
@@ -2210,6 +2225,14 @@ function ProfileMinimalMediaOverlay({ item }: { item: ProfileMediaCard }) {
           </Text>
         </View>
       ) : null}
+      {/* A project's shots, where a run's files are counted: its cover is one file. */}
+      {item.project ? (
+        <ProjectChip
+          project={item.project}
+          countOnly
+          style={{ position: 'absolute', top: item.mediaKind === 'video' ? 8 + 28 + 4 : 8, right: 8 }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -2254,6 +2277,10 @@ function ProfileGalleryPreview({
         ) : null}
       </View>
     );
+  }
+
+  if (item.isCoverOnItsWay) {
+    return <ProfileCoverOnItsWay label={item.previewStatusLabel} height={height} />;
   }
 
   if (item.mediaKind === 'video' && item.mediaUrl) {
@@ -2340,6 +2367,20 @@ function ProfileTextPreview({ item, height }: { item: ProfileMediaCard; height: 
           lineHeight: TEXT_POST_PLATE_BODY_LINE_HEIGHT,
         })}
       />
+    </View>
+  );
+}
+
+/** A project's tile until its cover is made (`useProjectCoverRefresh`), under the count in its corner. */
+function ProfileCoverOnItsWay({ label, height }: { label: string | undefined; height: number }) {
+  const theme = useAppTheme();
+  return (
+    <View
+      testID="profile-cover-on-its-way"
+      style={{ height, alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 36, paddingHorizontal: 8, backgroundColor: theme.colors.surfaceInset }}
+    >
+      <ActivityIndicator size="small" color={theme.colors.muted} />
+      <Text numberOfLines={1} style={{ alignSelf: 'stretch', textAlign: 'center', color: theme.colors.muted, fontSize: 11, fontWeight: '800' }}>{label}</Text>
     </View>
   );
 }

@@ -112,6 +112,10 @@ vi.mock('@/components/ui', async (importOriginal) => {
   };
 });
 
+vi.mock('@/components/project-shots', () => ({
+  ProjectShots: (props: MockProps) => React.createElement('project-shots', props),
+}));
+
 vi.mock('@/components/post-resource-bundle-content', () => ({
   PostResourceBundleContent: (props: unknown) => {
     bundleContentProps(props);

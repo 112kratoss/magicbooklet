@@ -13,7 +13,7 @@ import { isCreationLibraryMember } from '../lib/creation-library';
 import type { ShowcaseMediaItem } from '../lib/types';
 import { creationItemLabel } from '../lib/multi-creation-post-policy/multi-creation-post-policy';
 import { creationInView, holdsCreations } from '../lib/post-creations';
-import { projectOfMedia } from '../lib/post-project-policy/post-project-policy';
+import { projectOfMedia, type ProjectEditBody } from '../lib/post-project-policy/post-project-policy';
 import { buildPostTogetherFormData } from '../lib/post-together-composer';
 import { shareCreationByLink } from '../lib/creation-share-link';
 import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS, readPostVisibilityChoice } from '../lib/post-publish-policy/post-visibility';
@@ -734,6 +734,7 @@ const extendedOperationCases: Array<{
   { key: 'getSupportRoadmap', call: (api) => api.getSupportRoadmap() },
   { key: 'reactToSupportRoadmapItem', call: (api) => api.reactToSupportRoadmapItem('item-1', '🙏') },
   { key: 'revealNsfwPost', call: (api) => api.revealNsfwPost('post-1') },
+  { key: 'saveProject', call: (api) => api.saveProject('post-1', mobileApiContract.endpoints.createPost.project.edit.request as ProjectEditBody) },
   { key: 'getGenerationDetails', call: (api) => api.getGenerationDetails('generation-1') },
   { key: 'deleteGeneration', call: (api) => api.deleteGeneration('generation-1') },
   { key: 'getSeedancePreviewFinish', call: (api) => api.getSeedancePreviewFinish('generation-1') },

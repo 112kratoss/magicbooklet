@@ -1,4 +1,4 @@
-import { CheckCircle2, Lock, MessageCircle, Repeat2, ShoppingBag } from 'lucide-react-native';
+import { CheckCircle2, Layers, Lock, MessageCircle, Repeat2, ShoppingBag } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { memo, useCallback, useContext, useState } from 'react';
 import { View } from 'react-native';
@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { FeedCardAction, FeedCardShell } from '@/components/feed-card-shell';
 import { FeedSoundButton } from '@/components/feed-sound-button';
 import { PostViewCount } from '@/components/post-view-count';
+import { ProjectChip } from '@/components/project-chip';
 import { RemixCreditLine } from '@/components/remix-credit-line';
 import { NativeMenu } from '@/components/native-menu';
 import { MediaZoomSourceView, useMediaZoomSource } from '@/components/media-zoom';
@@ -29,6 +30,7 @@ import { buildImmersiveShowcaseItems } from '@/lib/immersive-preview-view-model'
 import type { NativeMenuModel } from '@/lib/native-menu';
 import { remixWithModelLabel } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { creationInView, feedCardMediaIndex, holdsCreations } from '@/lib/post-creations';
+import { PROJECT_WORDS, projectOfMedia, shotCountLabel } from '@/lib/post-project-policy/post-project-policy';
 import { readRemixCredit } from '@/lib/remix-credit/remix-credit';
 import { getShowcasePreviewMediaItems } from '@/lib/showcase-media';
 import type { ShowcaseMediaItem } from '@/lib/types';
@@ -54,6 +56,7 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   onComments,
   commentsOpen,
   onCommentControlRef,
+  onOpenShots,
   onRemix,
   onShare,
   onAssetPress,
@@ -85,6 +88,8 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   commentsOpen?: boolean;
   /** The comment control, for Home to hand focus back to when the thread beside the feed closes. */
   onCommentControlRef?: (node: View | null) => void;
+  /** On a project, in Remix's place: opens its shots. */
+  onOpenShots: () => void;
   /** Starts the remix; of a post of several creations, the one in view (its id is given). */
   onRemix: (generationId?: string) => void;
   onShare: () => void;
@@ -130,7 +135,9 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   const [placeInPost, setPlaceInPost] = useState({ postId: card.id, index: 0 });
   const mediaIndex = feedCardMediaIndex(placeInPost, card.id);
   const setMediaIndex = (index: number) => setPlaceInPost({ postId: card.id, index });
-  const severalCreations = holdsCreations(mediaItems);
+  // A project leads to its shots where another post offers Remix: each shot has its own there.
+  const project = projectOfMedia(mediaItems);
+  const severalCreations = !project && holdsCreations(mediaItems);
   const creationShown = creationInView(mediaItems, mediaIndex);
   // Home's speaker (lib/feed-sound.ts): over a clip that is playing and has
   // sound to give. Only such a card listens to the choice, so a toggle draws
@@ -212,6 +219,7 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
             videoContentFit="cover"
             videoSound={carriesSound && !soundMuted}
           />
+          {project ? <ProjectChip project={project} style={{ position: 'absolute', right: 10, top: 10 }} /> : null}
         </MediaZoomSourceView>
       ) : null}
       mediaOverlay={carriesSound && playing ? (
@@ -259,7 +267,14 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
           {/* Drawn for every post that can be remixed, whoever is looking: the
               tap takes a free unlock on its way, and a paid one opens its sheet,
               which the lock and the price say before the tap. */}
-          {card.remixAccess ? (
+          {project ? (
+            <FeedCardAction
+              accessibilityLabel={`${PROJECT_WORDS.seeShots}: ${card.title}, ${shotCountLabel(project.shotCount)}`}
+              icon={<Layers size={appTheme.icon.compact} color={theme.colors.faint} />}
+              label={shotCountLabel(project.shotCount)}
+              onPress={onOpenShots}
+            />
+          ) : card.remixAccess ? (
             <FeedCardAction
               accessibilityLabel={creationShown && card.remixAccess !== 'paid-unlock'
                 ? remixWithModelLabel(creationShown.modelLabel)

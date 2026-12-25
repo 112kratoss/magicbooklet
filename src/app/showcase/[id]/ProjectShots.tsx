@@ -30,8 +30,9 @@ import {
   shotName,
   shotPlaceLabel,
 } from '../../../../ugc-mobile/lib/post-project-policy/post-project-policy';
+import { promptOfShot, SHOTS_SHOWN_FIRST } from '../../../../ugc-mobile/lib/post-project-policy/project-page';
 
-import { addressWithShot, promptOfShot, shotGridRatio, shotOfAddress, SHOTS_SHOWN_FIRST } from './project-shots';
+import { addressWithShot, shotGridRatio, shotOfAddress } from './project-shots';
 import type { RecipeRemixOffer } from './recipe-panel-props';
 
 /**

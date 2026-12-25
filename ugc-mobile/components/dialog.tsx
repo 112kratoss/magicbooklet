@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
@@ -34,18 +34,25 @@ import { useAppTheme } from '@/lib/theme-context';
  */
 export function DialogHost() {
   const [presentation, setPresentation] = useState<DialogPresentation | null>(null);
+  // The one on show, as the next one finds it: two can be asked before a render.
+  const shown = useRef<DialogPresentation | null>(null);
 
-  useEffect(() => registerDialogPresenter(setPresentation), []);
+  // A dialog that goes settles the promise its caller is holding. Always: one
+  // that closed without settling would leave an `await showConfirmDialog(...)`
+  // hanging for the life of the app. That holds for one another takes the place
+  // of too: there is one surface, so nobody can answer the first any more, and
+  // it is answered as every other way out answers it, not confirmed. (iOS keeps
+  // both alerts up, one over the other, and each gets its own answer.)
+  const show = useCallback((next: DialogPresentation | null, confirmed = false) => {
+    const before = shown.current;
+    shown.current = next;
+    setPresentation(next);
+    if (before?.kind === 'confirm') before.settle(confirmed);
+    else before?.settle();
+  }, []);
+  const answer = (confirmed: boolean) => show(null, confirmed);
 
-  // Answering closes the surface *and* settles the promise the caller is
-  // holding. Both, always: a dialog that closed without settling would leave an
-  // `await showConfirmDialog(...)` hanging for the life of the app.
-  const answer = (confirmed: boolean) => {
-    if (!presentation) return;
-    setPresentation(null);
-    if (presentation.kind === 'confirm') presentation.settle(confirmed);
-    else presentation.settle();
-  };
+  useEffect(() => registerDialogPresenter((next) => show(next)), [show]);
 
   return (
     <Modal

@@ -721,7 +721,8 @@ export function useViewerActionHandlers({
       });
       return;
     }
-    if (action === 'view-details') {
+    // A project's shots lead its details page.
+    if (action === 'view-details' || action === 'view-shots') {
       onDetails();
     }
   };

@@ -6,6 +6,7 @@ import { currentInviteShareCode } from './invite-share-code-state';
 import { withInviteShareCode } from './invite-share-link/invite-share-link';
 import { SEEDANCE_PREVIEW_WORDS } from './seedance-preview/seedance-preview';
 import { postName } from './placeholder-title';
+import { PROJECT_WORDS, projectOfMedia, shotCountLabel } from './post-project-policy/post-project-policy';
 import { POST_VISIBILITY_WORDS, SHARE_CREATION_LINK_LABEL } from './post-publish-policy/post-visibility';
 import type { ShareLink } from './share-sheet-content';
 import { getShowcaseMediaPreviewUrl } from './showcase-media';
@@ -207,7 +208,8 @@ export function buildShareUrl(
   inviteCode: string | null = currentInviteShareCode()
 ): string {
   return withInviteShareCode(
-    `${siteUrl.replace(/\/$/, '')}${path}?s=${encodeURIComponent(sourceSurface)}`,
+    // A shot of a project is named in the path's own query (`?shot=3`).
+    `${siteUrl.replace(/\/$/, '')}${path}${path.includes('?') ? '&' : '?'}s=${encodeURIComponent(sourceSurface)}`,
     inviteCode
   );
 }
@@ -380,6 +382,8 @@ export function getViewerActionLabel(action: string, sourceType?: ImmersivePrevi
       return sourceType === 'showcase' ? 'Remix' : 'Recreate';
     case 'unlock-remix':
       return 'Remix';
+    case 'view-shots':
+      return PROJECT_WORDS.seeShots;
     case 'publish':
       return 'Post this creation';
     case 'share-link':
@@ -701,9 +705,17 @@ export function getViewerActionSlots(item: ImmersivePreviewItem): ViewerActionSl
   if (item.canShare) {
     slots.push({ id: 'share', action: 'share', label: 'Share' });
   }
-  slots.push({ id: 'details', action: 'view-details', label: 'Details' });
 
-  if (available.has('unlock-remix')) {
+  const project = available.has('view-shots') ? projectOfMedia(item.mediaItems) : null;
+  if (!project) slots.push({ id: 'details', action: 'view-details', label: 'Details' });
+  if (project) {
+    // A project leads to its shots, each with a Remix of its own (owner, 2026-12-23). They stand
+    // on the details page, which this one button opens.
+    const shots = shotCountLabel(project.shotCount);
+    slots.push({
+      id: 'create', action: 'view-shots', label: shots, a11yLabel: `${PROJECT_WORDS.seeShots}, ${shots}`, tone: 'primary',
+    });
+  } else if (available.has('unlock-remix')) {
     slots.push({ id: 'create', action: 'unlock-remix', label: 'Remix', tone: 'primary' });
   } else if (available.has('recreate')) {
     slots.push({ id: 'create', action: 'recreate', label: getViewerItemActionLabel('recreate', item), tone: 'primary' });

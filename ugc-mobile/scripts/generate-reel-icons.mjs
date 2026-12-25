@@ -34,6 +34,7 @@ const variants = [
   ['repeat-2', 'Repeat2', 26, '#050505', 'none', false],
   ['globe', 'Globe', 26, '#050505', 'none', false],
   ['lock', 'Lock', 26, '#050505', 'none', false],
+  ['layers', 'Layers', 26, '#050505', 'none', false],
   // Back (each platform's shape) and the sound control, where they stand on the
   // top shade with no surface of their own (`components/viewer-top-control.tsx`).
   ['chevron-left', 'ChevronLeft', 24, '#ffffff', 'none', true],

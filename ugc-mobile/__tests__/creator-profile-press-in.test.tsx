@@ -273,6 +273,7 @@ describe("a finger resting on a Home card's creator", () => {
           onSave={vi.fn()}
           onComments={vi.fn()}
           onRemix={vi.fn()}
+          onOpenShots={vi.fn()}
           onShare={vi.fn()}
           onAssetPress={vi.fn()}
         />,

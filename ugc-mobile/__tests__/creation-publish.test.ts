@@ -8,6 +8,7 @@ import {
   applyNewPostToCaches,
   describeKeptDraftOpened,
   describeNewPostSaved,
+  invalidateEditedPostCaches,
   invalidatePostCaches,
   publishCreationDraft,
   startCreationDraft,
@@ -208,6 +209,32 @@ describe('what a new post moves in the caches', () => {
     }
     // Only the Recent timeline of the feed is read again, never a ranked lane.
     expect(invalidate.mock.calls.some(([filters]) => typeof filters?.predicate === 'function')).toBe(true);
+  });
+});
+
+// The project's editor kept two of these to itself and missed the rest: after every saved edit the
+// recipe still named the old shots (review of #1169, finding 3).
+describe('what a saved edit moves in the caches', () => {
+  it('has every screen it returns to read the post again: its page, its recipe, its shots and Your Sales', async () => {
+    const queryClient = new QueryClient();
+    const mine = [
+      ['immersive-preview-source', 'profile-posts'], ['showcase-post', 'post-1', 'user-1'], ['owner-text-post', 'post-1', 'user-1'],
+      ['seller-dashboard-posts', 'user-1'], ['post-resource-bundle', 'post-1', 'recipe-1', 'user-1'], ['project', 'post-1', 'user-1', 'own'],
+    ];
+    const others = [['post-resource-bundle', 'post-2', 'recipe-2', 'user-1'], ['project', 'post-2', 'user-1', 'own']];
+    for (const queryKey of [...mine, ...others]) queryClient.setQueryData(queryKey, {});
+    await invalidateEditedPostCaches(queryClient, 'user-1', 'post-1');
+    const isStale = (queryKey: string[]) => queryClient.getQueryState(queryKey)?.isInvalidated;
+    expect(mine.filter((queryKey) => !isStale(queryKey))).toEqual([]);
+    expect(others.filter(isStale)).toEqual([]);
+  });
+
+  it('is asked of one place by the three composers', () => {
+    for (const file of ['app/post/new.tsx', 'app/post/together.tsx', 'components/project-composer.tsx']) {
+      const composer = readFileSync(join(__dirname, '..', file), 'utf8');
+      expect(composer, file).toContain('invalidateEditedPostCaches(queryClient, user?.id');
+      expect(composer, file).not.toContain("invalidateQueries({ queryKey: ['showcase-post'");
+    }
   });
 });
 

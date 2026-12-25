@@ -25,6 +25,7 @@ vi.mock('react-native', () => ({
 
 vi.mock('lucide-react-native', () => ({
   Check: (props: MockProps) => React.createElement('check-icon', props),
+  ChevronDown: (props: MockProps) => React.createElement('chevron-icon', props),
   Copy: (props: MockProps) => React.createElement('copy-icon', props),
   Download: (props: MockProps) => React.createElement('download-icon', props),
   ExternalLink: (props: MockProps) => React.createElement('external-link-icon', props),
@@ -38,6 +39,10 @@ vi.mock('lucide-react-native', () => ({
   SlidersHorizontal: (props: MockProps) => React.createElement('settings-icon', props),
   TextQuote: (props: MockProps) => React.createElement('prompt-icon', props),
   Workflow: (props: MockProps) => React.createElement('workflow-icon', props),
+}));
+
+vi.mock('@/components/ui', () => ({
+  SecondaryButton: ({ label, ...props }: MockProps) => React.createElement('pressable', { ...props, accessibilityLabel: label }, label as string),
 }));
 
 vi.mock('@/components/feed-media-frame', () => ({
@@ -131,6 +136,47 @@ describe('the locked item previews (recipe audit B-F16)', () => {
   it('says what stays private in recipe words, and names items, not resources', () => {
     const tree = renderContent(<PostResourceBundleContent lockedPreview={{ cardPreviews: [] }} resources={null} />);
     expect(textValues(tree)).toEqual(["What's inside stays private until you unlock this recipe."]);
+  });
+});
+
+// Owner, 2026-12-23: a project's prompts are each named by their shot, so none is picked by its output.
+describe('a project’s recipe', () => {
+  const shots = Array.from({ length: 8 }, (_, index) => media(`shot-${index + 1}`, `key-${index + 1}`));
+  const prompts = shots.map((shot, index) => item({
+    id: `prompt-${index + 1}`,
+    title: `Shot ${index + 1} · Kling 4.5`,
+    type: 'prompt',
+    textContent: `The words of shot ${index + 1}`,
+    scope: { kind: 'media', mediaKeys: [shot.mediaKey!] },
+    sortOrder: index,
+  }));
+  const draw = (itemsNameOutputs: boolean, onCopy = vi.fn()) => renderContent(
+    <PostResourceBundleContent
+      itemsNameOutputs={itemsNameOutputs}
+      mediaItems={shots}
+      onCopy={onCopy}
+      resources={{ promptText: null, sections: [], items: prompts } as unknown as PostResourceBundleResources}
+    />
+  );
+  const names = (tree: renderer.ReactTestRenderer) => textValues(tree).filter((text) => text.startsWith('Shot '));
+  const pictures = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => String(node.type) === 'feed-media-frame');
+
+  it('lists them by name, six before the rest, and opens each where it is pressed', () => {
+    const tree = draw(true);
+    expect(pictures(tree)).toHaveLength(0);
+    expect(names(tree)).toEqual(prompts.slice(0, 6).map((prompt) => prompt.title));
+    expect(textValues(tree)).not.toContain('The words of shot 2');
+    renderer.act(() => { pressable(tree, 'Shot 2 · Kling 4.5')!.props.onPress(); });
+    expect(textValues(tree)).toContain('The words of shot 2');
+    renderer.act(() => { pressable(tree, 'Show all 8 prompts')!.props.onPress(); });
+    expect(names(tree)).toHaveLength(8);
+    expect(pressable(tree, 'Show all 8 prompts')).toBeUndefined();
+  });
+
+  it('leaves any other recipe its picker of outputs, every prompt drawn in full', () => {
+    const tree = draw(false);
+    expect(pictures(tree).length).toBeGreaterThan(0);
+    expect(textValues(tree)).toEqual(expect.arrayContaining(['The words of shot 1', 'The words of shot 8']));
   });
 });
 

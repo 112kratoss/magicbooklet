@@ -12,12 +12,12 @@ import type { EditablePostDraft } from '@/app/post/new/post-editor-types';
 import NewPostClient from '@/app/post/new/NewPostClient';
 import PostTogetherComposer from '@/app/post/new/PostTogetherComposer';
 import ProjectComposer from '@/app/post/new/ProjectComposer';
-import { savedShot } from '@/app/post/new/project-shot-drafts';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
 import { postHasCreationItems } from '@/lib/post-creation-items';
 import { postTogetherEditorReturnPath } from '@/lib/post-together-submit';
 import { createServiceClient } from '@/lib/server-helpers';
 import { MULTI_CREATION_WORDS, multiCreationStory } from '../../../../../ugc-mobile/lib/multi-creation-post-policy/multi-creation-post-policy';
+import { projectBase, savedFinalCut, savedShot } from '../../../../../ugc-mobile/lib/post-project-policy/project-draft';
 import { readPostVisibilityChoice } from '../../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 type EditPostPageProps = {
@@ -129,8 +129,7 @@ export default async function EditPostPage({ params, searchParams }: EditPostPag
 
   // A project has an editor of its own: its shots and final cut change too (owner, 2026-12-23).
   if (post.projectShots) {
-    const cover = post.mediaItems[0];
-    const finalCut = cover?.projectRole === 'final_cut' ? cover : null;
+    const finalCut = savedFinalCut(post.mediaItems);
     return (
       <AuthProvider
         initialSession={auth.session}
@@ -157,10 +156,7 @@ export default async function EditPostPage({ params, searchParams }: EditPostPag
                 durationSeconds: finalCut.durationSeconds,
               },
             } : null,
-            base: [
-              ...(finalCut ? [{ mediaId: finalCut.id, title: null }] : []),
-              ...post.projectShots.map((shot) => ({ mediaId: shot.id, title: shot.shotTitle ?? null })),
-            ],
+            base: projectBase(finalCut, post.projectShots),
           }}
         />
       </AuthProvider>

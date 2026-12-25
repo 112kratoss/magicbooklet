@@ -233,3 +233,17 @@ export async function invalidatePostCaches(queryClient: QueryClient, userId: str
     queryClient.invalidateQueries({ queryKey: ['home-shelf'] }),
   ]);
 }
+
+/** The screens a saved edit can return to, which still hold the post as it was. */
+export async function invalidateEditedPostCaches(queryClient: QueryClient, userId: string | null | undefined, postId: string) {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['immersive-preview-source'] }),
+    queryClient.invalidateQueries({ queryKey: ['showcase-post', postId] }),
+    queryClient.invalidateQueries({ queryKey: ['owner-text-post', postId] }),
+    queryClient.invalidateQueries({ queryKey: ['seller-dashboard-posts', userId] }),
+    // The post page keeps its recipe for a minute, and showed the price and cards from before the save.
+    queryClient.invalidateQueries({ queryKey: ['post-resource-bundle', postId] }),
+    // A project's shots are read apart from the post (`projectQueryKeys`).
+    queryClient.invalidateQueries({ queryKey: ['project', postId] }),
+  ]);
+}

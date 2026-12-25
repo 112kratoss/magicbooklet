@@ -3,6 +3,7 @@ import type { ShowcaseFeedItem } from '@/lib/types';
 import { formatCompactCount, formatRelativeTime } from './home-view-model';
 import { MODEL_DISPLAY_NAMES } from './model-display-names';
 import { postName } from './placeholder-title';
+import { projectOfMedia } from './post-project-policy/post-project-policy';
 import { madeWithBadge, type MadeWithBadge } from './source-tool-brand/source-tool-brand';
 import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import type { ShowcaseFeedFilters } from './showcase-feed-query';
@@ -182,7 +183,9 @@ export function showcaseToHomeFeedCard(
   const preview = cover?.preview;
   const creatorName = item.creator.name || item.creator.username || 'Creator';
   const title = homeCardTitle(item, previewKind);
-  const remixAccess = getShowcaseRemixAccess(item);
+  // A project is remixed a shot at a time, from its shots (owner, 2026-12-23): its card offers
+  // those in Remix's place, whatever its cover shows.
+  const remixAccess = projectOfMedia(item.mediaItems) ? null : getShowcaseRemixAccess(item);
   // A remix behind a paid unlock is sold from its own pill: the lock, and the
   // price where "Remix" would be. A second pill for the price would not fit
   // beside it on a phone, and both would open the same unlock.

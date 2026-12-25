@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/api-client';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '@/lib/creator-profile-opening';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
+import type { NsfwReveal } from '@/lib/use-nsfw-reveal';
+import { projectQueryKey } from '@/lib/use-project-shots';
 import type { ViewerActionCallbacks } from '@/lib/use-viewer-action-handlers';
 import { getViewerSafetyActions } from '@/lib/viewer-actions';
 
@@ -29,6 +31,7 @@ const mocks = vi.hoisted(() => ({
       shareShowcasePost: vi.fn(),
       recordShareVisit: vi.fn(),
       resolveShowcasePost: vi.fn(),
+      revealNsfwPost: vi.fn(),
     },
     user: { id: 'viewer-1' } as { id: string } | null,
     identityUserId: 'viewer-1' as string | null,
@@ -62,6 +65,7 @@ const mocks = vi.hoisted(() => ({
   // The post's view (post view counts): the app in front, and what the page reports.
   appState: { currentState: 'active', addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   reportPostView: vi.fn(() => true),
+  queryClient: { getQueryData: vi.fn(), setQueryData: vi.fn() },
 }));
 
 vi.mock('react-native', () => {
@@ -148,7 +152,7 @@ vi.mock('@tanstack/react-query', () => ({
           ? mocks.ownerPost
           : { data: undefined, isError: false, error: null, refetch: vi.fn() };
   },
-  useQueryClient: () => ({}),
+  useQueryClient: () => mocks.queryClient,
 }));
 
 vi.mock('@/lib/auth', () => ({ useAuth: () => mocks.auth }));
@@ -298,6 +302,14 @@ function textValues(tree: renderer.ReactTestRenderer) {
   return byType(tree, 'text').flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
 }
 
+/** What the page hands the notice: the original it holds, and the way to it and back. */
+const notice = (tree: renderer.ReactTestRenderer) => byType(tree, 'nsfw-post-notice')[0]!.props.reveal as NsfwReveal;
+
+async function reveal(tree: renderer.ReactTestRenderer, item: unknown) {
+  mocks.auth.api.revealNsfwPost.mockResolvedValue({ success: true, item });
+  await renderer.act(() => notice(tree).show());
+}
+
 function actionLabels(tree: renderer.ReactTestRenderer) {
   return byType(tree, 'feed-card-action').map((node) => node.props.label as string);
 }
@@ -338,7 +350,7 @@ describe('a covered NSFW post', () => {
     expect(textValues(tree)).not.toContain('Mature content');
   });
 
-  it('keeps save and share, and holds the thread back until the post is revealed', () => {
+  it('keeps save and share, and holds the thread back until the post is revealed', async () => {
     showPost(coveredPost());
     const tree = renderScreen();
 
@@ -347,20 +359,19 @@ describe('a covered NSFW post', () => {
     expect(comments().props.unavailableMessage).toBe('Comments appear once you reveal this post.');
     // Save and Share; no Comment for a thread it cannot open, no Details.
     expect(actionLabels(tree)).toEqual(['2', 'Share']);
-    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details', 'comment']);
+    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details', 'view-shots', 'comment']);
     expect(byType(tree, 'post-details-page')).toHaveLength(0);
 
-    const notice = byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean) => void)(true); });
+    await reveal(tree, textPost({ isNsfw: true, nsfwRevealed: true }));
 
     expect(comments().props.enabled).toBe(true);
     expect(comments().props.unavailableMessage).toBeNull();
-    expect(actionLabels(tree)).toEqual(['2', '3', 'Share']);
-    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual(['view-details']);
+    expect(actionLabels(tree)).toEqual(['2', '3', 'Share', 'Details']);
+    expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual([]);
 
     // Hidden again (Hide, the ten-minute expiry, the app leaving the
     // foreground): the thread goes with the post.
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean) => void)(false); });
+    renderer.act(() => notice(tree).hide());
     expect(comments().props.enabled).toBe(false);
   });
 
@@ -630,6 +641,57 @@ describe('a shared link', () => {
   });
 });
 
+// Owner, 2026-12-23: a project's shots have addresses of their own (`?shot=3`), as on the website.
+describe('a link to a shot of a project', () => {
+  const project = (over: Record<string, unknown> = {}) => textPost({
+    category: 'video',
+    postFormat: 'media',
+    mediaKind: 'video',
+    mediaUrl: 'https://cdn.example.test/cut.mp4',
+    mediaItems: [{ id: 'cut', url: 'https://cdn.example.test/cut.mp4', mediaKind: 'video', project: { shotCount: 24, hasFinalCut: true } }],
+    ...over,
+  });
+  const landing = () => {
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => { tree = renderer.create(React.createElement(ShowcaseDetailScreen)); });
+    return byType(tree, 'redirect')[0]!.props.href;
+  };
+
+  it('keeps the shot, and what the link was shared with, on the way to the post page', () => {
+    mocks.params = { id: 'post-1', shot: '3', s: 'showcase-reel', r: '30b5f916c7aa' };
+    expect(landing()).toBe('/post/post-1?s=showcase-reel&r=30b5f916c7aa&shot=3');
+    // The website's own link to all of them.
+    mocks.params = { id: 'post-1', '#': 'shots' };
+    expect(landing()).toBe('/post/post-1?page=details');
+  });
+
+  it('opens on that shot, and counts as a visit to the post', () => {
+    mocks.params = { id: 'post-1', shot: '3', s: 'showcase-reel' };
+    showPost(project());
+    expect(byType(renderScreen(), 'redirect')[0]!.props.href).toBe('/post/shots/post-1?shot=3');
+    expect(mocks.auth.api.recordShareVisit).toHaveBeenCalledWith('post-1', 'showcase-reel');
+  });
+
+  // Review of #1169, finding 18: the shot read it all again, behind a second spinner.
+  it('hands that shot the project it has just read', () => {
+    mocks.params = { id: 'post-1', shot: '1' };
+    showPost(project({ projectShots: [{ id: 'shot-1', url: 'https://cdn.example.test/1.mp4', mediaKind: 'video' }] }));
+    renderScreen();
+    expect(mocks.queryClient.setQueryData).toHaveBeenCalledWith(
+      projectQueryKey('post-1', 'viewer-1', false),
+      expect.objectContaining({ showcasePostId: 'post-1', projectShots: [expect.objectContaining({ id: 'shot-1' })] }),
+    );
+  });
+
+  it('opens the project itself for a shot it has not got, and a post that is no project', () => {
+    for (const [shot, post] of [['25', project()], ['0', project()], ['x', project()], ['1', project({ mediaItems: [] })]] as const) {
+      mocks.params = { id: 'post-1', shot };
+      showPost(post);
+      expect(byType(renderScreen(), 'redirect')[0]!.props.href).toMatchObject({ pathname: '/viewer' });
+    }
+  });
+});
+
 describe('an old link', () => {
   // Old links name a generation; the web's post page has always followed one
   // to its post (src/lib/public-posts.ts), and the app asks the same resolver.
@@ -776,12 +838,11 @@ describe('a revealed NSFW post with a recipe', () => {
     showPost(coveredPost());
   });
 
-  it('offers Details once revealed, drawn from the revealed post and its recipe', () => {
+  it('offers Details once revealed, drawn from the revealed post and its recipe', async () => {
     const tree = renderScreen();
     expect(detailsPage(tree)).toBeUndefined();
 
-    const notice = byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean, item: unknown) => void)(true, revealedPost()); });
+    await reveal(tree, revealedPost());
 
     expect(actionLabels(tree)).toContain('Details');
     expect(byType(tree, 'viewer-actions-menu')[0]!.props.excludeActions).toEqual([]);
@@ -789,22 +850,20 @@ describe('a revealed NSFW post with a recipe', () => {
     expect(item.details?.unlock).toMatchObject({ resourceId: 'asset-7', accessMode: 'paid', priceLabel: '900 credits' });
   });
 
-  it("opens Details at the recipe from the notice's own button", () => {
+  it("opens Details at the recipe from the notice's own button", async () => {
     const tree = renderScreen();
-    const notice = byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice.props.onRevealedChange as (revealed: boolean, item: unknown) => void)(true, revealedPost()); });
+    await reveal(tree, revealedPost());
 
     renderer.act(() => { (byType(tree, 'nsfw-post-notice')[0]!.props.onOpenRecipe as () => void)(); });
     expect(detailsPage(tree)?.props).toMatchObject({ active: true, initialSection: 'resources' });
   });
 
-  it('takes Details away with the post when it is covered again', () => {
+  it('takes Details away with the post when it is covered again', async () => {
     const tree = renderScreen();
-    const notice = () => byType(tree, 'nsfw-post-notice')[0]!;
-    renderer.act(() => { (notice().props.onRevealedChange as (revealed: boolean, item: unknown) => void)(true, revealedPost()); });
-    renderer.act(() => { (notice().props.onOpenRecipe as () => void)(); });
+    await reveal(tree, revealedPost());
+    renderer.act(() => { (byType(tree, 'nsfw-post-notice')[0]!.props.onOpenRecipe as () => void)(); });
 
-    renderer.act(() => { (notice().props.onRevealedChange as (revealed: boolean, item: unknown) => void)(false, null); });
+    renderer.act(() => notice(tree).hide());
     expect(detailsPage(tree)).toBeUndefined();
     expect(actionLabels(tree)).not.toContain('Details');
     expect(pressable(tree, 'Go back')).toBeDefined();
