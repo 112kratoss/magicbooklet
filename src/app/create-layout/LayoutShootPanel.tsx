@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { LAYOUT_ASPECT_IDS, LAYOUT_GAIT_IDS, LAYOUT_SHOT_SIZE_IDS, LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { liesAt } from '@/lib/layout-fight';
 import { layoutMarkToolSelection } from '@/lib/layout-studio-commands';
 import { subjectName } from '@/lib/layout-studio-controller';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -111,8 +112,8 @@ export default function LayoutShootPanel() {
     if (state.selection?.kind !== 'mark' || state.selection.entityId === CAMERA_LANE_ID) return null;
     const { entityId, markId } = state.selection;
     const mark = takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks.find((candidate) => candidate.id === markId);
-    // One told to lie where they fell is stored in the pose of the fall: what was chosen is Lie down.
-    return mark?.fallen === 'lies' ? 'lie' : (mark?.gait ?? null);
+    // Whoever lies there reads Lie down, whatever gait the pose of a fall is stored with.
+    return mark && liesAt(mark) ? 'lie' : (mark?.gait ?? null);
   });
   const mark = selection?.kind === 'mark' && markTime !== null ? selection : null;
 

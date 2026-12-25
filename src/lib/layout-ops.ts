@@ -452,16 +452,33 @@ function namedMark(take: BlockingTake, entity: Entity, markId: string): LayoutAc
 
 const staysDown = (gait: GaitId | undefined): boolean => gait === 'lie' || gait === 'fall';
 
-/** A mark that is a part of a fall cannot have them standing: they would be on their feet in the middle of it. */
-function refuseSpringingUp(entity: Entity, marks: readonly LayoutActorMark[], current: LayoutActorMark, shot: Shot): never {
-  const from = marks.findIndex((mark) => mark.id === current.id);
-  const after = marks.slice(from).findIndex((mark) => !liesAt(mark));
-  const last = marks[after < 0 ? marks.length - 1 : from + after - 1]!;
-  const soonest = Math.ceil((last.time + last.hold + UP_AND_A_STEP_S) * 10 - 1e-6) / 10;
-  throw new ApplyError(
-    `"${entity.label?.text ?? entity.id}" is down on the ground at ${current.time} s: to get them up, add a mark at ${soonest} s or later with that gait${soonest > shot.duration ? ` (the shot ends at ${shot.duration} s: lengthen it first)` : ''}`,
-    'gait',
-  );
+/** Whether somebody told to lie at a mark lies there as they fell, and not up in the air or by way of somewhere else: for those they get up and go. */
+const liesWhereTheyFell = (from: V3, mark: Pick<LayoutActorMark, 'position' | 'via'>, scale: number): boolean =>
+  !mark.via && Math.abs(mark.position.y - from.y) <= STEP_DOWN_M && Math.hypot(mark.position.x - from.x, mark.position.y - from.y, mark.position.z - from.z) <= LYING_TRAVEL_M * scale;
+
+/**
+ * A mark that is a part of a fall cannot have them standing: they would be on their feet in the
+ * middle of it. The time given is after all of their lying there, and where something has them up
+ * before that, or a mark comes too soon to get up for, it is that which is named.
+ */
+function refuseSpringingUp(take: BlockingTake, entity: Entity, current: LayoutActorMark, shot: Shot): never {
+  const stored = take.tracks.find((track) => track.entityId === entity.id)!.marks;
+  let at = stored.findIndex((mark) => mark.id === current.id);
+  while (stored[at + 1] && stored[at + 1]!.fallen !== 'rises' && liesAt(stored[at + 1]!)) at++;
+  const after = stored.slice(at + 1);
+  const seconds = (time: number) => Math.round(time * 100) / 100;
+  const soonest = Math.ceil((stored[at]!.time + stored[at]!.hold + UP_AND_A_STEP_S) * 10 - 1e-6) / 10;
+  const next = after.find((mark) => mark.fallen !== 'rises');
+  const gotUp = after[0]?.fallen === 'rises' || (next && (next.joints || next.keepFacing));
+  const up = gotUp && after.find((mark) => mark.fallen !== 'rises' && Math.abs(mark.joints?.bodyPitch ?? 0) < 0.05);
+  const instead =
+    up && (next!.joints || next!.keepFacing || up.time <= soonest)
+      ? `they are on their feet by ${seconds(up.time)} s already, so change what comes after that`
+      : next && !gotUp && next.time < soonest
+        ? `to have them on their feet, move their mark at ${seconds(next.time)} s to ${soonest} s or later`
+        : `to have them on their feet, add a mark at ${soonest} s or later with that gait`;
+  const late = soonest > shot.duration && !instead.startsWith('they') ? ` (the shot ends at ${shot.duration} s: lengthen it first)` : '';
+  throw new ApplyError(`"${entity.label?.text ?? entity.id}" is lying at ${seconds(current.time)} s: ${instead}${late}`, 'gait');
 }
 
 /**
@@ -479,10 +496,7 @@ function afterFalls(entity: Entity, marks: LayoutActorMark[]): LayoutActorMark[]
     // A fall and a getting up are written pose by pose: only a mark that is neither is for someone standing.
     const posed = mark.joints && lying && mark.time - lying.time <= RISE_SECONDS;
     if (lying && liesAt(lying) && !liesAt(mark) && !posed) {
-      const { x, y, z } = lying.position;
-      // There, and not up in the air or by way of somewhere else: for those they get up and go.
-      const there = !mark.via && Math.abs(mark.position.y - y) <= STEP_DOWN_M && Math.hypot(mark.position.x - x, mark.position.z - z) <= LYING_TRAVEL_M * scale;
-      if (staysDown(mark.gait) && !mark.joints && there) {
+      if (staysDown(mark.gait) && !mark.joints && liesWhereTheyFell(lying.position, mark, scale)) {
         done.push({ ...mark, gait: 'stand', arriveHeading: mark.arriveHeading ?? lying.arriveHeading ?? 0, keepFacing: true, joints: { ...lying.joints }, fallen: 'lies' });
         continue;
       }
@@ -1225,9 +1239,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const entity = subjectInScene(scene, op.entityId);
       const marks = marksOf(take, entity);
       const current = namedMark(take, entity, op.markId);
-      if (op.gait !== undefined && liesAt(current) && !staysDown(op.gait)) refuseSpringingUp(entity, marks, current, shot);
-      /** Told to lie where it lies already, a mark keeps the pose of the fall. */
-      const gait = liesAt(current) ? undefined : op.gait;
+      const getsThemUp = op.gait !== undefined && liesAt(current) && !staysDown(op.gait);
+      if (getsThemUp && op.time === undefined) refuseSpringingUp(take, entity, current, shot);
       const next: LayoutActorMark = { ...current, position: { ...current.position } };
       if (op.time !== undefined) {
         checkMarkTimes([op.time], shot, 'time');
@@ -1239,9 +1252,6 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.x !== undefined) next.position.x = op.x;
       if (op.y !== undefined) next.position.y = op.y;
       if (op.z !== undefined) next.position.z = op.z;
-      // A gait or a heading of its own is what the mark does from now on, footwork or not.
-      if (gait !== undefined || op.faceHeadingDeg === null) delete next.keepFacing;
-      if (gait !== undefined) next.gait = gait;
       if (op.holdS !== undefined) next.hold = op.holdS;
       if (op.easeIn !== undefined) next.easeIn = op.easeIn;
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
@@ -1249,12 +1259,22 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       else if (op.faceHeadingDeg !== undefined) next.arriveHeading = toRad(op.faceHeadingDeg);
       if (op.via === null || op.via?.length === 0) delete next.via;
       else if (op.via !== undefined) next.via = op.via.map((p) => ({ x: p.x, y: p.y ?? 0, z: p.z }));
-      setTrack(
-        scene,
-        take,
-        entity,
-        marks.map((mark) => (mark.id === current.id ? next : mark)),
-      );
+      // Told to lie where it lies already, a mark keeps the pose of the fall.
+      const gait = op.gait !== undefined && liesAt(current) && staysDown(op.gait) && liesWhereTheyFell(current.position, next, entity.transform.scale) ? undefined : op.gait;
+      // A gait or a heading of its own is what the mark does from now on, footwork or not.
+      if (gait !== undefined || op.faceHeadingDeg === null) delete next.keepFacing;
+      if (gait !== undefined) {
+        next.gait = gait;
+        if (liesAt(next)) delete next.joints;
+      }
+      const changed = marks.map((mark) => (mark.id === current.id ? next : mark));
+      if (getsThemUp) {
+        // Moved to a later time in the same operation, it is one to get up for, where there is time.
+        const played = afterFalls(entity, withStartMark(entity, changed));
+        const before = played[played.findIndex((mark) => mark.id === current.id) - 1];
+        if (before && liesAt(before)) refuseSpringingUp(take, entity, current, shot);
+      }
+      setTrack(scene, take, entity, changed);
       return;
     }
     case 'remove_mark': {

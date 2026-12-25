@@ -212,6 +212,35 @@ describe('what a batch may cost (finding 1)', () => {
     }
   });
 
+  // However many stand above it, a fight is planned twice at most. Against the same fight on level
+  // ground, since both are as slow as the machine is: planned again for each person it took seven
+  // times as long.
+  it('takes no more than a few times as long for people on a roof as for the same on the ground', () => {
+    const batch = (roof: number) => [
+      ...Array.from({ length: 32 }, (_, i) => ({ op: 'move_entity', entityId: `e${i}`, x: ((i % 8) >> 1) * 6 + (i % 2) * 1.1, y: i % 8 === 0 ? 0 : roof, z: (i >> 3) * 30 })),
+      ...Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, (_, f) => ({
+        op: 'perform_fight',
+        shotId: 'sh1',
+        beats: [
+          ...Array.from({ length: 56 }, (_beat, i) => ({ atS: Math.round((1 + (i >> 2) * 0.95) * 100) / 100, by: `e${f * 8 + (i % 4) * 2}`, on: `e${f * 8 + (i % 4) * 2 + 1}`, move: 'jab' })),
+          ...[25, 31, 37].map((atS, i) => ({ atS, by: `e${f * 8 + i * 2 + 2}`, on: `e${f * 8}`, move: 'jab' })),
+        ],
+      })),
+    ];
+    const doc = sceneAtTheCaps();
+    const least = (roof: number) =>
+      Math.min(
+        ...Array.from({ length: 5 }, () => {
+          const { result, ms } = timed(() => run(batch(roof), doc));
+          expect(result.ok ? [] : result.errors).toEqual([]);
+          return ms;
+        }),
+      );
+    least(0);
+    const [level, high] = [least(0), least(30)];
+    expect(high / level, `${Math.round(high)} ms against ${Math.round(level)} ms`).toBeLessThan(4);
+  });
+
   it('refuses more fights than a batch may set, whichever way they are asked for, at the first one over', () => {
     // 80 of them took 14.8 s on the dev Mac.
     const people = [person('a', 0, 0), person('b', 1.2, 0)];
