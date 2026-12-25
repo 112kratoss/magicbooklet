@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import {
   DEFAULT_WORKFLOW_ASSISTANT_BLUEPRINT,
+  buildWorkflowAssistantSystemPrompt,
   createWorkflowAssistantGraphProposal,
   extractWorkflowAssistantBlueprintFromResponse,
   getWorkflowAssistantPreviewNodeStates,
@@ -138,6 +140,54 @@ describe('workflow assistant helpers', () => {
     });
 
     expect(blueprint.deliveryPlan.primaryModel).toBe('seedance-2');
+  });
+
+  it.each([
+    ['the assistant answers it', 'Seedance 2 Mini', 'Build a city timelapse.'],
+    ['only the person names it', 'not-a-model', 'Build a city timelapse with Seedance 2 Mini.'],
+  ])('builds on Seedance 2 Mini, never on Seedance 2, when %s', (_who, primaryModel, latestUserMessage) => {
+    const blueprint = sanitizeWorkflowAssistantBlueprint({
+      deliveryPlan: {
+        primaryModel: primaryModel as never,
+        stillImageModel: 'nano-banana-pro',
+        motionModel: 'kling-3.0',
+        aspectRatio: '9:16',
+      },
+    }, { latestUserMessage });
+    expect(blueprint.deliveryPlan.primaryModel).toBe('seedance-2-mini');
+
+    const { proposedGraph } = createWorkflowAssistantGraphProposal({ currentGraph: createEmptyGraph(), blueprint });
+    expect(proposedGraph.nodes.find((node) => node.type === 'video-generate')?.data).toMatchObject({ model: 'seedance-2-mini' });
+  });
+
+  it('builds a step the model can run on every video model a person can name', () => {
+    const { models } = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
+    for (const model of models.filter(({ kind }) => kind === 'video')) {
+      const blueprint = sanitizeWorkflowAssistantBlueprint({
+        deliveryPlan: { primaryModel: model.id as never, stillImageModel: 'nano-banana-pro', motionModel: 'kling-3.0', aspectRatio: '9:16' },
+      }, { latestUserMessage: 'Build it.' });
+      const { proposedGraph } = createWorkflowAssistantGraphProposal({ currentGraph: createEmptyGraph(), blueprint });
+      const data = proposedGraph.nodes.find((node) => node.type === 'video-generate')!.data as unknown as Record<string, unknown>;
+      expect(data.model).toBe(model.id);
+      for (const control of model.controls) {
+        const value = data[control.key];
+        if (value === undefined) continue;
+        if (control.type === 'choice') expect(control.options.map((option) => String(option.value)), `${model.id} ${control.key}`).toContain(String(value));
+        if (control.type === 'integer') {
+          expect(value, `${model.id} ${control.key}`).toBeGreaterThanOrEqual(control.min);
+          expect(value, `${model.id} ${control.key}`).toBeLessThanOrEqual(control.max);
+        }
+      }
+    }
+  });
+
+  it('tells the assistant a named model may be any on offer, by its id', () => {
+    const prompt = buildWorkflowAssistantSystemPrompt({
+      currentCanvasSummary: '', assistantRegionSummary: '', recentMessages: [], latestUserMessage: 'Use Seedance 2 Mini.',
+    });
+    expect(prompt).toContain('seedance-2-mini (Seedance 2 Mini)');
+    expect(prompt).toContain('kling-4.5-preview (Kling 4.5 Preview)');
+    expect(prompt).not.toContain('seedance-1.5-pro');
   });
 
   it('builds no workflow on Seedance 1.5 Pro, which Kie retired, even when asked for it by name', () => {

@@ -8,6 +8,7 @@ import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
 import type { LayoutHandoff } from '@/lib/layout-handoff';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { sceneOf, shotOf } from '@/lib/layout-view-host';
+import { modelSelectOptions } from '@/lib/model-select-options';
 import { useLayoutPictures } from '@/lib/use-layout-pictures';
 import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio';
 
@@ -84,9 +85,7 @@ export default function LayoutPromptCard({ clipModelId }: { clipModelId: string 
   }, []);
 
   const details = catalog.catalog?.models;
-  const options = (catalog.summaries ?? [])
-    .filter((model) => model.kind === 'video')
-    .map((model) => ({ value: model.id, label: model.displayName }));
+  const options = modelSelectOptions((catalog.summaries ?? []).filter((model) => model.kind === 'video'));
   const descriptor = details?.find((model) => model.id === modelId) ?? null;
   const handoff = useMemo((): LayoutHandoff | null => {
     if (!doc || !shotId || !descriptor || writer === null || writer === 'failed') return null;

@@ -30,6 +30,7 @@ import {
   type WorkflowNodeData,
   type WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
+import { offeredWorkflowModels, readNamedWorkflowModel } from '@/lib/workflow-assistant-models';
 import type { WorkflowAspectRatio } from '@/lib/workflow-blueprint';
 import type {
   WorkflowAssistantProposalDiff,
@@ -205,84 +206,21 @@ function normalizeAssistantAssetKind(value: unknown): WorkflowAssistantAssetKind
   return value === 'video' || value === 'audio' ? value : 'image';
 }
 
-function normalizeAssistantModelAliasValue(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[_/]+/g, ' ')
-    .replace(/\bversion\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-const VIDEO_MODEL_ALIASES: Array<{ id: VideoModelId; patterns: RegExp[] }> = [
-  { id: 'grok-imagine-video', patterns: [/\bgrok(?:\s|-)?imagine(?:\s|-)?video\b/i, /\bgrok(?:\s|-)?video\b/i, /\bxai(?:\s|-)?video\b/i] },
-  { id: 'seedance-2-fast', patterns: [/\bseedance(?:\s|-)?2(?:\.0)?(?:\s|-)?fast\b/i] },
-  { id: 'seedance-2', patterns: [/\bseedance(?:\s|-)?2(?:\.0)?\b/i] },
-  { id: 'kling-3.0-video', patterns: [/\bkling(?:\s|-)?3\.0(?:\s|-)?cinematic\b/i, /\bkling(?:\s|-)?3\.0(?:\s|-)?video\b/i, /\bkling(?:\s|-)?3\.0\b/i] },
-  { id: 'veo-3.1', patterns: [/\bveo(?:\s|-)?3\.1\b/i] },
-];
-
-const IMAGE_MODEL_ALIASES: Array<{ id: ImageModelId; patterns: RegExp[] }> = [
-  { id: 'grok-imagine-image', patterns: [/\bgrok(?:\s|-)?imagine(?:\s|-)?image\b/i, /\bgrok(?:\s|-)?imagine\b/i, /\bgrok\b/i, /\bxai(?:\s|-)?image\b/i] },
-  { id: 'gpt-image-2', patterns: [/\bgpt(?:\s|-)?image(?:\s|-)?2\b/i, /\bchatgpt(?:\s|-)?image\b/i, /\bchat(?:\s|-)?gpt(?:\s|-)?image\b/i] },
-  { id: 'nano-banana-2-lite', patterns: [/\bnano(?:\s|-)?banana(?:\s|-)?2(?:\.0)?(?:\s|-)?lite\b/i] },
-  { id: 'nano-banana-2', patterns: [/\bnano(?:\s|-)?banana(?:\s|-)?2(?:\.0)?\b/i] },
-  { id: 'nano-banana-pro', patterns: [/\bnano(?:\s|-)?banana(?:\s|-)?pro\b/i] },
-  { id: 'seedream-5-pro', patterns: [/\bseedream(?:\s|-)?5(?:\.0)?(?:\s|-)?pro\b/i] },
-  { id: 'flux-2-pro', patterns: [/\bflux(?:\s|-)?2(?:\.0)?(?:\s|-)?pro\b/i, /\bflux(?:\s|-)?2(?:\.0)?\b/i] },
-  { id: 'z-image', patterns: [/\bz(?:\s|-)?image\b/i] },
-];
-
-const MOTION_MODEL_ALIASES: Array<{ id: MotionModelId; patterns: RegExp[] }> = [
-  { id: 'kling-3.0', patterns: [/\bkling(?:\s|-)?3\.0\b/i] },
-  { id: 'kling-2.6', patterns: [/\bkling(?:\s|-)?2\.6\b/i] },
-];
-
-function matchModelAlias<T extends string>(
-  value: unknown,
-  aliases: Array<{ id: T; patterns: RegExp[] }>
-): T | null {
-  if (typeof value !== 'string' || !value.trim()) {
-    return null;
-  }
-
-  const normalizedValue = normalizeAssistantModelAliasValue(value);
-  for (const alias of aliases) {
-    if (alias.patterns.some((pattern) => pattern.test(normalizedValue))) {
-      return alias.id;
-    }
-  }
-
-  return null;
-}
-
-function detectExplicitWorkflowVideoModelRequest(value: string): VideoModelId | null {
-  return matchModelAlias(value, VIDEO_MODEL_ALIASES);
-}
-
 function normalizeWorkflowAssistantImageModel(value: unknown): ImageModelId {
-  return matchModelAlias(value, IMAGE_MODEL_ALIASES) ?? 'nano-banana-pro';
+  return readNamedWorkflowModel(value, 'image') ?? 'nano-banana-pro';
 }
 
 function normalizeWorkflowAssistantVideoModel(value: unknown, latestUserMessage: string): VideoModelId {
-  const explicitResponseModel = matchModelAlias(value, VIDEO_MODEL_ALIASES);
-  if (explicitResponseModel) {
-    return explicitResponseModel;
-  }
-
-  const explicitRequestedModel = detectExplicitWorkflowVideoModelRequest(latestUserMessage);
-  if (explicitRequestedModel) {
-    return explicitRequestedModel;
-  }
-
   // A before/after transformation went to Seedance 1.5 Pro until Kie retired it (2026-10-29).
   // Kling 3.0 takes the start and end frame such a workflow wires, which the Seedance 2 family's
   // workflows send as references instead.
-  return 'kling-3.0-video';
+  return readNamedWorkflowModel(value, 'video')
+    ?? readNamedWorkflowModel(latestUserMessage, 'video')
+    ?? 'kling-3.0-video';
 }
 
 function normalizeWorkflowAssistantMotionModel(value: unknown): MotionModelId {
-  return matchModelAlias(value, MOTION_MODEL_ALIASES) ?? 'kling-3.0';
+  return readNamedWorkflowModel(value, 'motion') ?? 'kling-3.0';
 }
 
 function normalizeWorkflowAssistantAspectRatio(value: unknown): WorkflowAspectRatio {
@@ -507,10 +445,14 @@ export function buildWorkflowAssistantSystemPrompt(
     'Generate a runnable workflow that uses named media placeholder slots plus prompt-driven generator nodes.',
     'The JSON schema is:',
     '{"title":string,"assistantReply":string,"changeSummary":string,"creativeStrategy":string,"narrative":string,"voiceover":string,"assetSlots":[{"slotKey":string,"kind":"image"|"video"|"audio","label":string,"purpose":string,"required":boolean}],"shots":[{"shotKey":string,"title":string,"purpose":string,"beat":string,"visualPrompt":string,"videoPrompt":string,"motionPrompt":string,"duration":number,"startSlotKey":string|null,"endSlotKey":string|null,"referenceImageSlotKeys":string[],"referenceVideoSlotKeys":string[],"referenceAudioSlotKeys":string[]}],"deliveryPlan":{"primaryModel":string,"stillImageModel":string,"motionModel":string,"aspectRatio":"9:16"|"16:9"|"1:1"}}',
-    'Use the existing models only: stillImageModel must be nano-banana-2-lite, nano-banana-2, nano-banana-pro, gpt-image-2, seedream-5-pro, flux-2-pro, z-image, or grok-imagine-image; primaryModel must be kling-3.0-video, seedance-2, seedance-2-fast, veo-3.1, or grok-imagine-video; motionModel must be kling-2.6 or kling-3.0.',
+    'Unless the user names another model, stillImageModel must be nano-banana-2-lite, nano-banana-2, nano-banana-pro, gpt-image-2, seedream-5-pro, flux-2-pro, z-image, or grok-imagine-image; primaryModel must be kling-3.0-video, seedance-2, seedance-2-fast, veo-3.1, or grok-imagine-video; motionModel must be kling-2.6 or kling-3.0.',
     'Use stable slotKey and shotKey slugs so follow-up edits can revise the same region without unnecessary churn.',
     'Every asset slot should correspond to a real image, video, or audio placeholder a user can replace later.',
-    'If the user explicitly names one of the supported models, preserve that model choice in deliveryPlan unless the request is internally contradictory.',
+    'If the user explicitly names a model, preserve that exact model in deliveryPlan unless the request is internally contradictory: never a near name, "Seedance 2 Mini" is seedance-2-mini and not seedance-2.',
+    'A named model may be any of these, answered by its id.',
+    `stillImageModel: ${offeredWorkflowModels('image')}.`,
+    `primaryModel: ${offeredWorkflowModels('video')}.`,
+    `motionModel: ${offeredWorkflowModels('motion')}.`,
     'When the request sounds like a controlled before/after transformation or same-subject transition, default toward kling-3.0-video, which takes a start and an end frame, unless another model is explicitly better.',
     'Keep prompts directly usable in the workflow builder and focused on generation-ready instructions.',
     buildWorkflowPromptFieldGuidance({
