@@ -1,0 +1,41 @@
+{
+  "objects": [
+    {"required": ["x", "y", "z"], "optional": []},
+    {"required": ["id", "assetId", "name", "transform"], "optional": ["label", "attachedTo", "attachedLocal"]},
+    {"required": ["position", "rotationY", "scale"], "optional": []},
+    {"required": ["text", "color"], "optional": []},
+    {"required": ["x", "y", "z", "rotY"], "optional": []},
+    {"required": ["entityId", "marks", "markSeq"], "optional": []},
+    {"required": ["id", "time", "hold", "easeIn", "easeOut", "position", "gait"], "optional": ["via", "arriveHeading", "joints"]},
+    {"required": ["id", "name", "duration", "fps", "aspect", "blockingTakeId", "camera"], "optional": ["notes"]},
+    {"required": ["sensorId", "rig", "rigIntensity", "seed", "marks", "markSeq"], "optional": ["mountEntityId", "trackEntityId"]},
+    {"required": ["id", "time", "hold", "easeIn", "easeOut", "position", "pan", "tilt", "roll", "focalLength"], "optional": []},
+    {"required": ["id", "name", "number", "environment", "entities", "blocking", "shots"], "optional": ["scans"]},
+    {"required": ["lighting", "sunAzimuth", "sunElevation", "fog"], "optional": []},
+    {"required": ["id", "name", "tracks"], "optional": []},
+    {"required": ["version", "id", "name", "settings", "scenes"], "optional": []},
+    {"required": ["defaultProfileId"], "optional": []},
+    {"required": ["on", "move", "at", "outcome"], "optional": []},
+    {"required": ["id", "x", "y", "z", "color", "level"], "optional": ["on"]},
+    {"required": ["id", "kind", "at", "text"], "optional": ["length", "by", "delivery"]},
+    {"required": [], "optional": ["words", "generationId"]},
+    {"required": ["time", "over", "expression", "joints"], "optional": ["strength"]},
+    {"required": ["from", "fadeIn", "fadeOut"], "optional": ["to"]},
+    {"required": ["entityId", "part"], "optional": []},
+    {"required": ["id", "kind", "start", "strength", "seed"], "optional": ["at", "to", "length", "size", "family", "blow"]},
+    {"required": ["by"], "optional": []}
+  ],
+  "joints": ["shoulderLX", "shoulderRX", "elbowL", "elbowR", "torsoX", "torsoY", "hipRX", "kneeR", "headX", "hipLX", "kneeL", "shoulderRZ", "shoulderLZ", "headY", "torsoZ", "hipRZ", "hipLZ", "headZ"],
+  "values": {
+    "assetId": ["person.man", "person.woman", "person.child", "person.elderly", "animal.dog", "animal.cat", "animal.horse", "animal.bird", "vehicle.sedan", "vehicle.suv", "vehicle.pickup", "vehicle.van", "vehicle.bus", "vehicle.truck", "vehicle.tank", "vehicle.train", "vehicle.motorcycle", "vehicle.bicycle", "vehicle.plane", "vehicle.boat", "furniture.bed", "furniture.couch", "furniture.armchair", "furniture.diningTable", "furniture.kitchenTable", "furniture.desk", "furniture.sideTable", "furniture.lamp", "furniture.chair", "furniture.stool", "furniture.bar", "furniture.counter", "furniture.shelf", "furniture.tv", "furniture.tableSetting", "furniture.door", "furniture.window", "furniture.fridge", "furniture.stove", "furniture.sinkCounter", "furniture.toilet", "furniture.bathtub", "furniture.showerStall", "furniture.officeChair", "furniture.filingCabinet", "furniture.whiteboard", "furniture.podium", "furniture.monitor", "furniture.pianoUpright", "furniture.poolTable", "furniture.hospitalBed", "furniture.wheelchair", "furniture.crib", "furniture.fireplace", "furniture.chandelier", "furniture.rug", "furniture.curtain", "furniture.bookshelfFull", "furniture.doorOpen", "prop.phone", "prop.laptop", "prop.cup", "prop.mug", "prop.bowl", "prop.plate", "prop.bottle", "prop.wineglass", "prop.book", "prop.newspaper", "prop.briefcase", "prop.suitcase", "prop.backpack", "prop.umbrella", "prop.hat", "prop.baseballBat", "prop.sword", "prop.torch", "prop.candle", "prop.lantern", "prop.pictureFrame", "prop.poster", "prop.mirror", "prop.clock", "prop.ball", "prop.balloon", "prop.microphone", "prop.guitar", "prop.camera", "prop.tripod", "prop.tree", "prop.bush", "prop.rock", "prop.streetlightSingle", "prop.trafficLight", "prop.stopSign", "prop.fireHydrant", "prop.mailbox", "prop.trashcan", "prop.dumpster", "prop.trafficCone", "prop.barrier", "prop.fence", "prop.bench", "prop.phoneBooth", "prop.atm", "prop.vendingMachine", "prop.shoppingCart", "prop.ladder", "prop.scaffold", "prop.crate", "prop.barrel", "prop.pallet", "prop.tent", "prop.campfire", "prop.poolWater", "prop.fountain", "prop.flagpole", "prop.helicopter", "prop.hotTub", "prop.bbqGrill", "prop.firepit", "prop.poolLounger", "prop.patioUmbrellaTable", "prop.picnicTable", "prop.swingSet", "prop.slide", "prop.seesaw", "prop.sandbox", "prop.trampoline", "prop.kiddiePool", "prop.basketballHoop", "prop.soccerGoal", "prop.doghouse", "prop.shed", "prop.gazebo", "prop.hammock", "prop.lawnmower", "prop.cashRegister", "prop.kiosk", "prop.gasPump", "prop.parkingMeter", "prop.busShelter", "prop.slotMachine", "prop.cloud", "prop.squirtGun", "env.houseInterior", "env.houseExterior", "env.cityStreet", "env.store", "env.nightclub", "env.office", "env.warehouse", "env.carInterior", "env.busInterior", "env.planeCabin", "env.field", "env.desert", "env.parkingLot", "env.alley", "env.rooftop", "env.restaurant", "env.hospitalRoom", "env.classroom", "env.gym", "env.courtroom", "env.subwayPlatform", "env.beach", "env.forest", "env.bar", "env.stage", "env.trainInterior", "env.boatInterior", "env.postOffice", "env.supermarket", "env.movieTheater", "env.indoorMall", "env.hotelLobby", "env.hotelRoom", "env.diner", "env.coffeeShop", "env.policeStation", "env.church", "env.schoolHallway", "env.airportTerminal", "env.casino", "env.parkingGarage", "env.stripMall", "env.outdoorMall", "env.residentialStreet", "env.downtown", "env.trainStation", "env.gasStation", "env.park", "env.playgroundPark", "env.backyard", "env.constructionSite", "env.cemetery", "env.stadium", "env.sky", "env.houseFull", "prim.cube", "prim.cylinder", "prim.ramp", "prim.wall", "prim.stairs"],
+    "gait": ["stand", "walk", "jog", "run", "sit", "lie", "crouch", "gesture", "fall"],
+    "lighting": ["day", "goldenHour", "night", "interiorWarm", "interiorCool", "club", "middaySky", "goldenHourSky", "blueHourSky"],
+    "rig": ["sticks", "dolly", "steadicam", "handheld", "crane", "drone", "carMount"],
+    "sensorId": ["super16", "super35", "fullFrame", "imax65"],
+    "aspect": ["16:9", "9:16", "2.39:1", "4:3", "1:1"],
+    "move": ["jab", "cross", "hook", "uppercut", "elbow", "knee", "front_kick", "push_kick", "high_kick", "side_kick", "roundhouse_kick", "spinning_back_kick", "low_sweep"],
+    "at": ["head", "body", "legs"],
+    "outcome": ["lands", "staggers", "knocks_down", "blocked", "dodged", "ducked"]
+  },
+  "numbers": { "scale": [0.25, 4] }
+}

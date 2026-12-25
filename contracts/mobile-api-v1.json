@@ -4377,6 +4377,91 @@
         "costCredits": 8
       }
     },
+    "quoteGenerationModels": {
+      "method": "POST",
+      "path": "/api/generation-models/quotes",
+      "auth": "none",
+      "cacheControl": "private, no-store",
+      "maxQuotes": 48,
+      "request": {
+        "quotes": [
+          {
+            "schemaVersion": 2,
+            "kind": "image",
+            "modelId": "nano-banana-2",
+            "settings": {
+              "aspectRatio": "1:1",
+              "resolution": "1K",
+              "outputFormat": "jpg"
+            },
+            "inputCounts": {
+              "images": 0,
+              "videos": 0,
+              "audios": 0,
+              "preparedAudios": 0,
+              "characters": 0
+            },
+            "inputMetadata": {
+              "slots": {},
+              "referenceVideoDurationsSeconds": []
+            },
+            "catalogRevision": "catalog-rev-1"
+          },
+          {
+            "schemaVersion": 2,
+            "kind": "video",
+            "modelId": "hailuo-2.3",
+            "settings": {
+              "aspectRatio": "Auto",
+              "mode": "standard",
+              "resolution": "768P",
+              "duration": "6",
+              "referenceMode": "frames"
+            },
+            "inputCounts": {
+              "images": 0,
+              "videos": 0,
+              "audios": 0,
+              "preparedAudios": 0,
+              "characters": 0
+            },
+            "inputMetadata": {
+              "slots": {},
+              "referenceVideoDurationsSeconds": []
+            },
+            "catalogRevision": "catalog-rev-1"
+          }
+        ]
+      },
+      "response": {
+        "quotes": [
+          {
+            "ok": true,
+            "quote": {
+              "modelId": "nano-banana-2",
+              "catalogRevision": "catalog-rev-1",
+              "normalizedSettings": {
+                "aspectRatio": "1:1",
+                "resolution": "1K",
+                "outputFormat": "jpg",
+                "googleSearch": false
+              },
+              "costCredits": 8
+            }
+          },
+          {
+            "ok": false,
+            "status": 422,
+            "code": "INVALID_MODEL_SETTINGS",
+            "error": "Some model settings are no longer available.",
+            "fieldErrors": {
+              "startFrame": "Start frame requires at least 1.",
+              "images": "Hailuo 2.3 requires a start image."
+            }
+          }
+        ]
+      }
+    },
     "listPresets": {
       "method": "GET",
       "path": "/api/presets",
@@ -4584,6 +4669,63 @@
         }
       },
       "responseVariants": {
+        "makerAskedAbout": {
+          "preset": {
+            "slug": "cosplay-transition",
+            "version": 3,
+            "name": "Cosplay transition",
+            "tagline": "Your face in any cosplay transition",
+            "description": null,
+            "outputKind": "video",
+            "aspectRatio": "9:16",
+            "demo": {
+              "before": [
+                {
+                  "kind": "image",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                  "posterUrl": null
+                },
+                {
+                  "kind": "video",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                  "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+                }
+              ],
+              "after": {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+              }
+            },
+            "boxes": [
+              {
+                "key": "photo",
+                "kind": "image",
+                "label": "Your photo",
+                "tip": "A clear head-and-shoulders photo, facing the camera.",
+                "required": true,
+                "minSeconds": null,
+                "maxSeconds": null
+              },
+              {
+                "key": "clip",
+                "kind": "video",
+                "label": "Transition video",
+                "tip": "Up to 30 seconds; the first 10 seconds are used.",
+                "required": true,
+                "minSeconds": 4,
+                "maxSeconds": 30
+              }
+            ],
+            "price": {
+              "credits": 168,
+              "followsLength": false,
+              "sampleSeconds": null
+            },
+            "staged": false,
+            "aiMaker": "Future Labs"
+          }
+        },
         "stagedForTester": {
           "preset": {
             "slug": "cosplay-transition",

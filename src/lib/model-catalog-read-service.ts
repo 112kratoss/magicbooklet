@@ -1,6 +1,6 @@
 import 'server-only';
+import { aiMakerForApps } from './app-model-maker-consent';
 import {
-  buildGenerationModelCatalog,
   projectGenerationModelDescriptor,
 } from './generation-model-catalog';
 import { parsePublishedModelDescriptor } from './generation-model-descriptor-parser';
@@ -14,6 +14,8 @@ import {
   type ModelCatalogPlatform,
   type ModelCatalogSummary,
 } from './model-catalog-transport';
+import { withModelAbout } from './model-about';
+import { buildListedGenerationModelCatalog } from './model-list-order';
 import { parseModelCatalogCurrent } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 const reads = new Map<string, { expires: number; value: Promise<unknown> }>();
@@ -56,7 +58,7 @@ function codeCatalog(platform: ModelCatalogPlatform) {
     (process.env.NODE_ENV === 'production' ? 'database' : 'code');
   // Shadow mode must never make an unpublished release public.
   return source === 'code'
-    ? buildGenerationModelCatalog({ platform, schemaVersion: 3 })
+    ? buildListedGenerationModelCatalog({ platform, schemaVersion: 3 })
     : null;
 }
 async function rpc(
@@ -123,21 +125,33 @@ export async function readModelCatalogPage(input: {
           (m.sortOrder === input.after.sortOrder && m.id > input.after.id),
       )
       .slice(0, input.limit + 1)
-      .map(catalogSummary);
+      .map((model) => withModelAbout(catalogSummary(model)));
   }
   return cached(
     `page:${JSON.stringify(input)}`,
     60 * 60_000,
     async () =>
-      (await rpc('read_model_catalog_v1_page', {
+      ((await rpc('read_model_catalog_v1_page', {
         p_revision: input.revision,
         p_platform: input.platform,
         p_kind: input.kind,
         p_after_sort: input.after?.sortOrder ?? null,
         p_after_id: input.after?.id ?? null,
         p_limit: input.limit + 1,
-      })) as ModelCatalogSummary[],
+      })) as ModelCatalogSummary[]).map(withModelAbout),
   );
+}
+/**
+ * The apps ask before a prompt goes to a company, by its name, so each model they read says who
+ * makes it. Not part of a release: it is a fact of the model this build knows for every id, and
+ * a model from a maker the app has never heard of then needs no app update.
+ */
+function withMaker<T extends { id: string }>(
+  model: T,
+  platform: ModelCatalogPlatform,
+): T & { maker?: string } {
+  const maker = platform === 'mobile' ? aiMakerForApps(model.id) : null;
+  return maker ? { ...model, maker } : model;
 }
 export async function readModelCatalogDetails(
   revision: string,
@@ -152,7 +166,9 @@ export async function readModelCatalogDetails(
         'Refresh the model catalog.',
         404,
       );
-    return code.models.filter((m) => ids.includes(m.id));
+    return code.models
+      .filter((m) => ids.includes(m.id))
+      .map((m) => withMaker(m, platform));
   }
   return cached(
     `details:${platform}:${revision}:${ids.join(',')}`,
@@ -170,16 +186,19 @@ export async function readModelCatalogDetails(
         mobileEnabled?: boolean;
       }>;
       return rows.map((row) =>
-        projectGenerationModelDescriptor(
-          parsePublishedModelDescriptor(
-            row.descriptor,
-            row.modelId,
-            row.releaseSchemaVersion,
-            // The RPC only returns rows enabled for the requested platform;
-            // the descriptor still reports both flags truthfully.
-            { web: row.webEnabled === true, mobile: row.mobileEnabled === true },
+        withMaker(
+          projectGenerationModelDescriptor(
+            parsePublishedModelDescriptor(
+              row.descriptor,
+              row.modelId,
+              row.releaseSchemaVersion,
+              // The RPC only returns rows enabled for the requested platform;
+              // the descriptor still reports both flags truthfully.
+              { web: row.webEnabled === true, mobile: row.mobileEnabled === true },
+            ),
+            3,
           ),
-          3,
+          platform,
         ),
       );
     },

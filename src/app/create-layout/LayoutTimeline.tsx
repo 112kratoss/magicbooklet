@@ -10,7 +10,9 @@ import { LAYOUT_STUDIO_WORDS, scrubberValueText, timecodeReadout } from '@/lib/l
 import { useLayoutStudio, useLayoutStudioStore } from '@/lib/use-layout-studio';
 
 import { STUDIO_TIMELINE_STYLE, STUDIO_TIMELINE_TRACKS_STYLE } from './layout-studio-styles';
+import LayoutCueStrip from './LayoutCueStrip';
 import LayoutMarkLane from './LayoutMarkLane';
+import LayoutTimedBars from './LayoutTimedBars';
 
 const SCRUBBER_STYLE = { accentColor: 'var(--ui-primary)' } as const;
 const LOOP_ON_STYLE = { color: 'var(--ui-primary)' } as const;
@@ -101,7 +103,9 @@ export default function LayoutTimeline() {
         }}
         data-layout-studio-scrubber
       />
+      <LayoutCueStrip />
       <LayoutMarkLane />
+      <LayoutTimedBars />
       </div>
       </div>
       </Surface>

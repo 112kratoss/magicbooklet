@@ -5,8 +5,16 @@ import type { LucideIcon } from 'lucide-react';
 import clsx from 'clsx';
 
 import { Surface, Text } from '@/components/DesignSystem';
+import type { AdminPerson } from '@/lib/admin-people';
 
 export type AdminStatusTone = 'ok' | 'warning' | 'danger' | 'neutral';
+
+/**
+ * A button inside a table row. The full-size one makes every row as tall as its
+ * buttons; a finger still gets 44 px. Important, because `.ui-button` sits
+ * outside the utilities layer and would win otherwise.
+ */
+export const ROW_BUTTON = 'ui-button ui-focus-ring min-h-8! whitespace-nowrap px-3! py-1! text-[12px]! pointer-coarse:min-h-11!';
 
 const TONE_CLASSES: Record<AdminStatusTone, string> = {
   ok: 'text-[#5ee9a4] bg-[rgba(94,233,164,0.12)]',
@@ -28,7 +36,7 @@ export function statusTone(status: string): AdminStatusTone {
   if (['warning', 'pending', 'processing', 'created', 'reviewing', 'starting', 'shadow', 'skipped'].includes(normalized)) {
     return 'warning';
   }
-  if (['degraded', 'failed', 'error', 'open', 'cancelled', 'canceled', 'refunded', 'hidden', 'taken_down'].includes(normalized)) {
+  if (['degraded', 'failed', 'error', 'open', 'cancelled', 'canceled', 'refunded', 'revoked', 'hidden', 'taken_down'].includes(normalized)) {
     return 'danger';
   }
   return 'neutral';
@@ -37,10 +45,18 @@ export function statusTone(status: string): AdminStatusTone {
 /**
  * A payment row's status as an operator should read it. A Razorpay order is
  * `created` when checkout opened and stays so when the buyer never paid, so
- * "created" read like a purchase that went through.
+ * "created" read like a purchase that went through. `revoked` is what an app
+ * purchase becomes once its store refunds it.
  */
 export function paymentStatusLabel(status: string): string {
-  return status.toLowerCase() === 'created' ? 'not paid' : status;
+  const labels: Record<string, string> = { created: 'not paid', revoked: 'refunded' };
+  return labels[status.toLowerCase()] ?? status;
+}
+
+/** A new email to someone. An address may hold what a link reads as its own: ?, & or %. */
+export function mailtoHref(address: string, subject?: string): string {
+  const to = encodeURIComponent(address).replace('%40', '@');
+  return `mailto:${to}${subject ? `?subject=${encodeURIComponent(subject)}` : ''}`;
 }
 
 /**
@@ -53,34 +69,37 @@ export function adminPostHref(postId: string): string {
 }
 
 /**
- * The post's public page, or null when it has none. The page reads public and
- * unlisted posts whose review status is `visible` (`public-posts.ts`), so a
- * private post, one moderation hid, and one flagged for review (restored while
- * reports were still open) answer 404 there. Unknown fields are not held
- * against a post.
+ * The post's public page, or null when not everyone can open it. The page
+ * answers 404 for a private post, one moderation hid, and one flagged for
+ * review (restored while reports were still open). It would answer for a
+ * link-only post, but the console opens that one as it opens a private one:
+ * from its picture, recorded. Unknown fields are not held against a post.
  */
 export function adminPublicPostHref(post: {
   id: string;
   visibility?: string | null;
   reviewStatus?: string | null;
+  archivedAt?: string | null;
 }): string | null {
-  if (post.reviewStatus && post.reviewStatus !== 'visible') return null;
-  if (post.visibility && post.visibility !== 'public' && post.visibility !== 'unlisted') return null;
+  if (post.archivedAt || (post.reviewStatus && post.reviewStatus !== 'visible')) return null;
+  if (post.visibility && post.visibility !== 'public') return null;
   return adminPostHref(post.id);
 }
 
-/** Said in place of a link to a post with no public page. */
-export const NO_PUBLIC_POST_PAGE = 'Private, hidden by moderation or awaiting review: it has no public page.';
+/** Said in place of a link to a post not everyone can open. */
+export const NO_PUBLIC_POST_PAGE = 'Not on show: private, link only, hidden by moderation or awaiting review.';
 
 export function StatusBadge({ status, tone }: { status: string; tone?: AdminStatusTone }) {
+  const words = status.replace(/_/g, ' ');
+
   return (
     <span
       className={clsx(
-        'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold capitalize',
+        'inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold',
         TONE_CLASSES[tone ?? statusTone(status)],
       )}
     >
-      {status.replace(/_/g, ' ') || '—'}
+      {words ? words[0].toUpperCase() + words.slice(1) : '—'}
     </span>
   );
 }
@@ -111,15 +130,18 @@ export function StatCard({
   hint,
   icon: Icon,
   tone = 'neutral',
+  href,
 }: {
   label: string;
   value: string | number;
-  hint?: string;
+  hint?: ReactNode;
   icon?: LucideIcon;
   tone?: AdminStatusTone;
+  /** Where the rows behind the figure are listed. */
+  href?: string;
 }) {
-  return (
-    <Surface variant="card" padding="md">
+  const card = (
+    <Surface variant="card" padding="md" interactive={Boolean(href)} className={href ? 'h-full' : undefined}>
       <div className="flex items-center justify-between gap-3">
         <Text as="span" variant="caption" className="uppercase tracking-[0.1em]">{label}</Text>
         {Icon ? <Icon className="h-4 w-4 text-[var(--ui-text-faint)]" aria-hidden /> : null}
@@ -132,6 +154,53 @@ export function StatCard({
       </p>
       {hint ? <Text variant="caption" className="mt-1">{hint}</Text> : null}
     </Surface>
+  );
+  return href ? <Link href={href} className="ui-focus-ring block rounded-2xl">{card}</Link> : card;
+}
+
+/** One view of a page out of a few (a period, a queue), as a row of links. */
+export function ChoiceLinks({
+  label,
+  choices,
+}: {
+  /** What is being chosen, for a screen reader. */
+  label: string;
+  choices: Array<{ href: string; label: string; current: boolean }>;
+}) {
+  return (
+    <nav aria-label={label} className="flex flex-wrap gap-1.5">
+      {choices.map((choice) => (
+        <Link
+          key={choice.href}
+          href={choice.href}
+          aria-current={choice.current ? 'true' : undefined}
+          className={clsx('ui-button ui-focus-ring', choice.current ? 'ui-button-primary' : 'ui-button-secondary')}
+        >
+          {choice.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** A person by name, linking to their page. The name comes from `loadAdminPeople`; without one the id stands in. */
+export function PersonLink({
+  userId,
+  person,
+}: {
+  userId: string | null | undefined;
+  person?: AdminPerson | null;
+}) {
+  if (!userId) return <span>—</span>;
+  const name = person?.displayName || (person?.username ? `@${person.username}` : null);
+  return (
+    <Link
+      href={`/admin/users/${userId}`}
+      title={person?.username ? `@${person.username}` : userId}
+      className={clsx('underline', name ? 'text-[var(--ui-text-primary)]' : 'font-mono text-xs')}
+    >
+      {name ?? shortId(userId)}
+    </Link>
   );
 }
 
@@ -147,6 +216,7 @@ export function DataTable({
   columns,
   children,
 }: {
+  /** Headings; an empty one is a column that needs none (a picture). */
   columns: string[];
   children: ReactNode;
 }) {
@@ -157,11 +227,11 @@ export function DataTable({
       <table className="w-full min-w-[640px] border-collapse text-left">
         <thead>
           <tr className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-surface-2)]">
-            {columns.map((column) => (
+            {columns.map((column, index) => (
               <th
-                key={column}
+                key={column || `untitled-${index}`}
                 scope="col"
-                className="whitespace-nowrap px-4 py-3 text-xs font-bold uppercase tracking-[0.08em] text-[var(--ui-text-faint)]"
+                className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.05em] text-[var(--ui-text-faint)]"
               >
                 {column}
               </th>
@@ -194,7 +264,7 @@ export function Td({
   return (
     <td
       className={clsx(
-        'border-b border-[var(--ui-border-subtle)] px-4 py-3 align-middle text-sm text-[var(--ui-text-secondary)]',
+        'border-b border-[var(--ui-border-subtle)] px-3 py-3 align-middle text-sm text-[var(--ui-text-secondary)]',
         mono && 'font-mono text-[12px] text-[var(--ui-text-muted)]',
         className,
       )}
@@ -236,6 +306,7 @@ export function Pagination({
   total,
   offsetParam = 'offset',
   otherParams = {},
+  hash = '',
   noun = 'rows',
 }: {
   basePath: string;
@@ -244,6 +315,8 @@ export function Pagination({
   total: number;
   offsetParam?: string;
   otherParams?: Record<string, string>;
+  /** The part of the page the list is in ("#contact"), or a press lands at the top. */
+  hash?: string;
   /** Plural; a total of exactly one drops its final "s" ("1 user", not "1 users"). */
   noun?: string;
 }) {
@@ -264,7 +337,7 @@ export function Pagination({
       query.delete(offsetParam);
     }
     const queryString = query.toString();
-    return queryString ? `${basePath}?${queryString}` : basePath;
+    return `${basePath}${queryString ? `?${queryString}` : ''}${hash}`;
   }
 
   // A single page needs no controls, but the count still reassures the operator
@@ -313,18 +386,33 @@ export function Pagination({
   );
 }
 
-const DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'UTC',
-});
+const TIME_ZONE = 'Asia/Kolkata';
+const DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: TIME_ZONE });
+const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: TIME_ZONE });
+const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: TIME_ZONE });
 
-/** Always rendered in UTC so operator screenshots in an incident agree. */
+/**
+ * Always India time, where the operator is (owner, 2026-12-25), whatever zone
+ * the server or the browser is in. Server logs and the database stay in UTC,
+ * five and a half hours behind.
+ */
 export function formatTimestamp(value: string | null | undefined): string {
   if (!value) return '—';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return '—';
-  return `${DATE_TIME_FORMAT.format(parsed)} UTC`;
+  return `${DATE_TIME_FORMAT.format(parsed)} IST`;
+}
+
+/** A moment in a table: the date over the time, half as wide as `formatTimestamp`'s one line. */
+export function DateCell({ value, note }: { value: string | null | undefined; /** In place of the time. */ note?: string }) {
+  const parsed = value ? new Date(value) : null;
+  if (!parsed || Number.isNaN(parsed.getTime())) return <span>—</span>;
+  return (
+    <time dateTime={parsed.toISOString()} title={formatTimestamp(value)} className="block whitespace-nowrap">
+      {DATE_FORMAT.format(parsed)}
+      <Text as="span" variant="caption" className="block">{note ?? `${TIME_FORMAT.format(parsed)} IST`}</Text>
+    </time>
+  );
 }
 
 export function formatRelative(value: string | null | undefined, now = new Date()): string {
@@ -338,6 +426,15 @@ export function formatRelative(value: string | null | undefined, now = new Date(
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `${hours}h ago`;
   return `${Math.round(hours / 24)}d ago`;
+}
+
+/** How long something takes or has waited, in its largest useful unit: "45 s", "12 min", "5 h", "7 days". */
+export function formatSpan(seconds: number): string {
+  if (seconds < 90) return `${Math.round(seconds)} s`;
+  const minutes = seconds / 60;
+  if (minutes < 90) return `${Math.round(minutes)} min`;
+  const hours = minutes / 60;
+  return hours < 48 ? `${Math.round(hours)} h` : `${Math.round(hours / 24)} days`;
 }
 
 export function formatSubunits(subunits: number | null | undefined, currency = 'INR'): string {

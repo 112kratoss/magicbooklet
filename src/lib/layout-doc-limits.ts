@@ -12,15 +12,19 @@
  */
 
 import { ACTION_PRESETS } from '@/vendor/blockout/engine/action-presets';
-import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
+import { ASSET_CATALOG, assetSpec } from '@/vendor/blockout/engine/assets';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
+
+import type { FaceBeat } from './layout-face';
 import { RIGS } from '@/vendor/blockout/engine/rigs';
 import type {
+  ActorMark,
   AspectId,
   BlockingTake,
+  Entity,
   EntityTrack,
   GaitId,
   LightingPresetId,
@@ -33,6 +37,10 @@ import type {
   ShotSizeId,
 } from '@/vendor/blockout/engine/types';
 
+import type { FightHit } from './layout-fight';
+import type { LayoutEffect } from './layout-effects';
+import type { LayoutPresenceSpan } from './layout-presence';
+
 /**
  * A layout document: the engine's project document, held to the rules of layout-doc-validator.ts,
  * with one field of ours on every list of marks. `markSeq` is the highest number that list has
@@ -40,8 +48,21 @@ import type {
  * (layout-doc.ts). The engine reads past a field it does not know, so a layout is still a project
  * to every engine function.
  */
+export interface LayoutActorMark extends ActorMark {
+  /** The blow this mark is the moment of, in a fight (layout-fight.ts). Read by the shot report; the engine reads past it. */
+  hit?: FightHit;
+  /**
+   * Worked out by us, for somebody who lies where they were knocked down, and again at every edit
+   * of their marks (`setTrack` in layout-ops.ts): a mark that gets them up in time for the next one
+   * (`rises`), or one that tells them to lie there, in the pose they fell into (`lies`).
+   */
+  fallen?: 'rises' | 'lies';
+}
 export interface LayoutEntityTrack extends EntityTrack {
+  marks: LayoutActorMark[];
   markSeq: number;
+  /** What a person does over their marks (layeredJoints in the engine): a face (layout-face.ts). */
+  layers?: { face?: FaceBeat[] };
 }
 export interface LayoutBlockingTake extends Omit<BlockingTake, 'tracks'> {
   tracks: LayoutEntityTrack[];
@@ -52,7 +73,14 @@ export interface LayoutShotCamera extends ShotCamera {
 export interface LayoutShot extends Omit<Shot, 'camera'> {
   camera: LayoutShotCamera;
 }
-export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots'> {
+export interface LayoutEntity extends Entity {
+  /** When it is there (layout-presence.ts). Left out, for the whole shot. */
+  presence?: LayoutPresenceSpan[];
+}
+export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots' | 'entities'> {
+  entities: LayoutEntity[];
+  /** Fire, smoke, weather (layout-effects.ts). Left out where there are none, and never an empty list. */
+  effects?: LayoutEffect[];
   blocking: LayoutBlockingTake[];
   shots: LayoutShot[];
 }
@@ -83,6 +111,9 @@ export const LAYOUT_LIMITS = {
   entitiesPerScene: 40,
   marksPerTrack: 200,
   marksPerOp: 60,
+  /** Beats of one person's face, one a second for the longest shot, and of everybody's in a layout: each is looked at in every shot. */
+  faceBeats: 60,
+  faceBeatsPerDoc: 600,
   cameraMarksPerShot: 100,
   cameraMarksPerOp: 40,
   /** The highest number a mark's id may carry: six digits, the most its id shape holds. */
@@ -135,6 +166,16 @@ export const LAYOUT_LIMITS = {
    */
   speedWindowS: 0.25,
   performers: { dance: 40, fight: 8, chase: 6, car_chase: 12 },
+  /** Beats one fight may be directed in: two a second for half a minute. */
+  fightBeats: 60,
+  /** Fights one batch may set, of any kind: the longest, for eight people, takes about a tenth of a second to work out on a developer's Mac, and three times that on a CI runner. */
+  fightsPerBatch: 4,
+  /** Times one thing may come and go in a scene. */
+  presenceSpans: 4,
+  effectsPerScene: 24,
+  effectSizeMinM: 0.1,
+  effectSizeMaxM: 200,
+  effectLengthMinS: 0.1,
   /** How many problems the validator lists before it stops reading a document. */
   issues: 40,
 } as const;
@@ -173,9 +214,12 @@ export const LAYOUT_FPS = [24, 25, 30] as const;
  * the ones a mannequin can show. A mark's pose comes only from a preset or a routine, never from a
  * caller, so any other key in a stored document was not written by an operation.
  */
-export const LAYOUT_JOINT_KEYS: ReadonlySet<string> = new Set(
-  MOTION_PRESETS.flatMap((preset) => preset.keyframes.flatMap((keyframe) => Object.keys(keyframe.joints))),
-);
+export const LAYOUT_JOINT_KEYS: ReadonlySet<string> = new Set([
+  ...MOTION_PRESETS.flatMap((preset) => preset.keyframes.flatMap((keyframe) => Object.keys(keyframe.joints))),
+  // The whole body's, which a fight writes (layout-mannequin.ts): its tilt, and its height in metres.
+  'bodyPitch',
+  'bodyLift',
+]);
 
 /* --------------------------------------- ids and text --------------------------------------- */
 
@@ -218,4 +262,23 @@ export function isLayoutPlainText(value: unknown, maxLength: number): value is s
   );
 }
 
+/** What some readers of a text take for the end of a line, beside the control characters. */
+const OTHER_LINE_ENDS = /[\u0085\u2028\u2029]/;
+const SOMETHING_TO_READ = /[\p{L}\p{N}\p{P}\p{S}]/u;
+
+/** Plain text that goes into a prompt as one line of it: something to read, and nothing that begins another line. */
+export function isLayoutPromptText(value: unknown, maxLength: number): value is string {
+  return isLayoutPlainText(value, maxLength) && SOMETHING_TO_READ.test(value) && !OTHER_LINE_ENDS.test(value);
+}
+
 export const LAYOUT_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+/** Whether a gait means anything for this: people and animals have one, everything else just moves. */
+export function layoutMovesByGait(assetId: string): boolean {
+  const { category } = assetSpec(assetId);
+  return category === 'people' || category === 'animals';
+}
+
+/** The expressions everybody in a layout is given, counted. */
+export const layoutFaceBeats = (doc: Pick<LayoutDoc, 'scenes'>): number =>
+  doc.scenes.reduce((all, { blocking }) => all + blocking.reduce((some, { tracks }) => some + tracks.reduce((sum, { layers }) => sum + (layers?.face?.length ?? 0), 0), 0), 0);

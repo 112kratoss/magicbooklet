@@ -1,7 +1,19 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 
-import { getAdminUserDetail, searchAdminUsers } from '@/lib/admin-users-service';
+import {
+  ADMIN_JOINED_ON,
+  ADMIN_USER_ACTIVITIES,
+  ADMIN_USER_KINDS,
+  ADMIN_USER_MONEY,
+  ADMIN_USER_SORTS,
+  ADMIN_USER_STATES,
+  getAdminUserDetail,
+  searchAdminUsers,
+} from '@/lib/admin-users-service';
 
 const USER_ID = '3f1b7c2e-6d4a-4f8b-9c1d-2a5e7b9f0c31';
 
@@ -41,12 +53,23 @@ function historyRow(n: number, entryId: string, kind: string, amount: number): H
 function creditHistoryRpc(history: HistoryRow[], calls: RpcCall[] = []) {
   return (fn: string, args: Record<string, unknown> = {}) => {
     calls.push({ fn, args });
+    if (fn === 'admin_list_users') return Promise.resolve({ data: [searchRow(USER_ID, LISTED)], error: null });
     if (fn !== 'list_credit_history') return Promise.resolve({ data: null, error: null });
     const before = args.p_before_id as string | null;
     const start = before ? history.findIndex((row) => row.entry_id === before) + 1 : 0;
     return Promise.resolve({ data: history.slice(start, start + Number(args.p_limit)), error: null });
   };
 }
+
+/** The person's own row of the Users list, which their page reads its counts from. */
+const LISTED = {
+  generation_count: 12,
+  failed_generation_count: 3,
+  public_post_count: 4,
+  open_report_count: 1,
+  joined_on: 'app',
+  last_active_at: '2026-11-20T08:00:00.000Z',
+};
 
 /**
  * Minimal PostgREST stand-in. `filterLog` records the filters applied per table
@@ -68,7 +91,10 @@ function createClient(
         select: chain,
         eq: chain,
         gte: chain,
-        in: chain,
+        in: (column: string, values: unknown[]) => {
+          filterLog[table].push(`in:${column}=${values.join(',')}`);
+          return builder;
+        },
         order: chain,
         is: (column: string, value: unknown) => {
           filterLog[table].push(`is:${column}=${String(value)}`);
@@ -260,6 +286,43 @@ describe('admin user purchase history', () => {
     await expect(getAdminUserDetail(client, USER_ID)).rejects.toThrow(/list_credit_history/);
   });
 
+  it('reads the counts from the person’s own row of the Users list, so the two pages agree', async () => {
+    const calls: RpcCall[] = [];
+    const client = createClient({ profiles: [PROFILE] }, {}, creditHistoryRpc([], calls));
+
+    const detail = await getAdminUserDetail(client, USER_ID);
+
+    expect(calls.find((call) => call.fn === 'admin_list_users')?.args)
+      .toMatchObject({ p_term: USER_ID, p_kind: 'all', p_limit: 1 });
+    expect(detail?.counts).toMatchObject({ generations: 12, failedGenerations: 3, publicPosts: 4, openReportsAgainst: 1 });
+    expect(detail?.joinedOn).toBe('app');
+    expect(detail?.lastActiveAt).toBe('2026-11-20T08:00:00.000Z');
+  });
+
+  it('counts and lists what the person made as a guest before signing up', async () => {
+    const guestId = '7a2c9e41-0b3d-4c5e-8f6a-1b2c3d4e5f60';
+    const filterLog: Record<string, string[]> = {};
+    const client = createClient({ profiles: [PROFILE, { id: guestId }] }, filterLog);
+
+    const detail = await getAdminUserDetail(client, USER_ID);
+
+    const both = `in:user_id=${USER_ID},${guestId}`;
+    expect(detail?.memberIds).toEqual([USER_ID, guestId]);
+    for (const table of ['posts', 'generations', 'transactions', 'mobile_store_transactions', 'credit_grants']) {
+      expect(filterLog[table], table).toContain(both);
+    }
+    // Follows are the account's own: a guest follows nobody and has no followers.
+    expect(filterLog.follows).toEqual([`in:following_id=${USER_ID}`, `in:follower_id=${USER_ID}`]);
+  });
+
+  it('fails the page rather than show zeros when the list does not return the person', async () => {
+    const client = createClient({ profiles: [PROFILE] }, {}, (fn: string) => Promise.resolve({
+      data: fn === 'list_credit_history' || fn === 'admin_list_users' ? [] : null, error: null,
+    }));
+
+    await expect(getAdminUserDetail(client, USER_ID)).rejects.toThrow(/admin_list_users/);
+  });
+
   it('says a guest is a guest, and which account a linked guest belongs to', async () => {
     const accountId = '5b0e8a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d';
     const base = createClient({
@@ -321,6 +384,16 @@ function searchRow(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** The last migration that defines `admin_list_users` is the one the database answers with. */
+function latestListUsersSql(): string {
+  const folder = path.resolve(process.cwd(), 'supabase/migrations');
+  for (const file of fs.readdirSync(folder).sort().reverse()) {
+    const sql = fs.readFileSync(path.join(folder, file), 'utf8');
+    if (sql.includes('FUNCTION public.admin_list_users(')) return sql;
+  }
+  throw new Error('No migration defines admin_list_users.');
+}
+
 describe('admin user search', () => {
   it('lists registered accounts by default, not every guest identity', async () => {
     // 540 of production's 620 profiles were guests, listed as "Unnamed" people.
@@ -333,11 +406,79 @@ describe('admin user search', () => {
     const result = await searchAdminUsers(client, { limit: 50 });
 
     expect(calls).toEqual([{
-      fn: 'admin_search_users',
-      args: { p_term: null, p_kind: 'registered', p_limit: 50, p_offset: 0 },
+      fn: 'admin_list_users',
+      args: {
+        p_term: null,
+        p_kind: 'registered',
+        p_activity: null,
+        p_money: null,
+        p_state: null,
+        p_joined_on: null,
+        p_joined_after: null,
+        p_sort: 'newest',
+        p_limit: 50,
+        p_offset: 0,
+      },
     }]);
     expect(result.total).toBe(80);
     expect(result.kind).toBe('registered');
+  });
+
+  it('passes every filter on, and reads back what the list shows', async () => {
+    const calls: RpcCall[] = [];
+    const client = createClient({}, {}, (fn, args = {}) => {
+      calls.push({ fn, args });
+      return Promise.resolve({
+        data: [searchRow(USER_ID, {
+          ...LISTED, email: 'ann@example.com', has_paid: true, is_suspended: true, creation_credits_spent: 140,
+        })],
+        error: null,
+      });
+    });
+
+    const { users: [user] } = await searchAdminUsers(client, {
+      activity: 'only_failed',
+      money: 'never_paid',
+      state: 'reported',
+      joinedOn: 'app',
+      joinedAfter: '2026-11-01T00:00:00.000Z',
+      sort: 'spent',
+    });
+
+    expect(calls[0].args).toMatchObject({
+      p_activity: 'only_failed',
+      p_money: 'never_paid',
+      p_state: 'reported',
+      p_joined_on: 'app',
+      p_joined_after: '2026-11-01T00:00:00.000Z',
+      p_sort: 'spent',
+    });
+    expect(user).toMatchObject({
+      email: 'ann@example.com',
+      hasPaid: true,
+      isSuspended: true,
+      joinedOn: 'app',
+      generationCount: 12,
+      failedGenerationCount: 3,
+      publicPostCount: 4,
+      creationCreditsSpent: 140,
+      openReportCount: 1,
+      lastActiveAt: '2026-11-20T08:00:00.000Z',
+    });
+  });
+
+  // The function refuses a value it does not know, and the page then fails instead of listing.
+  it.each([
+    ['p_kind', ADMIN_USER_KINDS],
+    ['p_activity', ADMIN_USER_ACTIVITIES],
+    ['p_money', ADMIN_USER_MONEY],
+    ['p_state', ADMIN_USER_STATES],
+    ['p_joined_on', ADMIN_JOINED_ON],
+    ['p_sort', ADMIN_USER_SORTS],
+  ])('offers for %s only what the database knows', (parameter, offered) => {
+    const known = latestListUsersSql().match(new RegExp(`${parameter} NOT IN \\(([^)]+)\\)`))?.[1] ?? '';
+
+    expect([...known.matchAll(/'([a-z_]+)'/g)].map((match) => match[1])).toEqual(expect.arrayContaining([...offered]));
   });
 
   it('searches every kind when a term is given, so a guest id from a report is found', async () => {

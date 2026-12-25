@@ -12,8 +12,102 @@ Moved unchanged from `AGENTS.md` on 2026-10-18 so it loads only where it applies
 A browser-only operator console living in the same Next.js app under the
 `src/app/admin/(console)/` route group; `/admin/login` sits outside the group so
 it renders without the console chrome. Areas: overview (reuses the
-`/api/ops/*` collectors), moderation queue, support, updates and the roadmap, users & credits, revenue,
-payouts, referrals, content, operator activity, system.
+`/api/ops/*` collectors), insights, moderation queue, support (the contact form's messages too),
+updates and the roadmap, users & credits, generations, posts, revenue, payouts, referrals, operator
+activity, system. (`/admin/content` was split into Generations and Posts on 2026-12-25 and redirects
+to Posts; the contact queue left System for Support the same day, and its old address follows it.)
+
+- **It is read by the owner, not by a developer** (2026-12-25: "find is there anything that we can
+  add to improve our admin panel"). Alerts, jobs and reasons are said in plain words:
+  `admin-alert-words.ts` gives every alert code a title, a next step and whose it is (the owner's, a
+  developer's, nobody's), and `admin-job-words.ts` names the background jobs. A new alert code or
+  job without words fails its test. The alert's own message stays one press away.
+- **Overview leads with "Needs you"**: only what is waiting on the operator, most urgent first, each
+  row a link to where it is dealt with, if the console has such a place. A new queue that waits for a person gets a row there, and
+  a way to say "looked at, nothing to change": without one its row never goes.
+- **System** lists the runs that did something. What a job skips with when there was nothing to do is
+  `ADMIN_IDLE_SKIP_REASONS` (`admin-job-words.ts`); `runs=all` shows those too, and `runs=failed` the
+  failures alone, whole errors and all. `job=` keeps to one job, since a job that fails at every run
+  fills the sixty rows that are listed: that is where an alert about a failed run leads, and a job's
+  count of the day, with `when=24h`.
+
+- **Lists and filters** (owner, 2026-12-25: "including more filters to the
+  users, to see generations, posts and so on"): Users, Generations, Posts and
+  Operator activity keep their filters in the address, so a filtered list can
+  be bookmarked, linked and gone Back to; the number cards and the failure
+  reasons are links into them. `FilterBar.tsx` is the one form, a plain GET
+  that works before the page has hydrated, and `admin-filter-params.ts` reads
+  the address back: a value the page does not offer is no filter, never an
+  error. Users is `admin_list_users` (one read for the list, its filters, its
+  counts and its order), and refuses a filter it does not know;
+  `admin_search_users` stays for the build that was live before it. Generations and Posts are PostgREST reads
+  (`admin-generations-service.ts`, `admin-posts-service.ts`) through
+  `runPagedQuery`, whose page past the end lands on the first. Free text goes
+  into a PostgREST filter only through `admin-postgrest-text.ts`.
+- **Insights** (`/admin/insights`, `admin-insights-service.ts`) is the last 7, 30 or 90 days against
+  the same stretch before. The counting is SQL (`admin_insights`, `admin_new_account_steps`,
+  `admin_model_usage`, `admin_feature_usage`): over people, never over ids. The period is the filters'
+  own rolling window, so a figure and the list it links to agree; days are India's, so the first and
+  the last are days in part and drawn lighter. "Active" leans on `app_opened`, recorded only since
+  December 2026, so it is compared with an earlier stretch only when that one was recorded whole.
+- **Our own accounts** are the ones an operator marks under Actions on a person's page
+  (`admin_own_accounts`, `POST /api/admin/users/own`) and the official account, which always is.
+  A mark belongs to the person: a guest's holds for the account it signs in to, and taking it off that
+  account clears both. Insights leaves ours out unless asked (`ours=1`), Generations, Posts and Revenue can
+  (`whose=others`), and Users lists either side (`state=own`, `state=others`). `admin_list_own_accounts` says who they are;
+  a function that counts joins to it, and `admin_is_own`, a column of `posts` and `generations` to
+  PostgREST, is for a list's filter, since it costs a lookup for each row.
+- **What counts as an order for money** is `admin_money_orders`: Revenue's rules, once, for the
+  functions that need them. A checkout opened and left is `unpaid`, money given back is `returned`:
+  not a sale, and not "never paid" either. An order for credits and an app purchase outlive their
+  buyer's account (a recipe's or an asset's order does not), so a count over people keeps the ones
+  that name nobody. `show=web` and `show=app` on Revenue are what Insights counts as checkouts and
+  as app purchases.
+- **One person is several ids.** What a guest made keeps the guest's `user_id`
+  after it signs in, so a person's page (tabs: Overview, Generations, Posts,
+  Credits & purchases, Actions) counts and lists over `memberIds`, never the
+  account's id alone. Every form that changes the account is under Actions.
+- **What is not on show stays covered** (owner, 2026-12-25). On show means
+  everyone can see it now, uncovered: a post that is public, visible to
+  moderation, not archived and not sensitive, and a creation that such a post
+  holds, as its own or as one of several. Anything else is listed by what
+  happened to it, a link-only post and one flagged for review included. The page gets its stored
+  blur and no address, and its words are neither sent nor matched by a search.
+  A post's title is the one exception: it is printed and found while the
+  creator keeps the post public, one moderation holds included, and covered
+  otherwise (`readTitle`), because a private creation's post is titled with the
+  opening of its prompt. Opening one goes through `POST /api/admin/media/open`,
+  which writes who looked at whose to `admin_media_views` first and hands
+  nothing over when that write fails. The table is append-only, to the server
+  as well. Operator activity pages through the looks under "Private media
+  opened", and lists them only there.
+- **The rule itself is SQL**, `admin_on_show` over a row of `posts` or of
+  `generations`, so PostgREST reads it as a column of either: `on_show:admin_on_show`
+  in a select, `admin_on_show.is.true` in a filter (after the words it goes
+  with, since it costs a lookup for each row it is asked of). Never read
+  `generations.is_public` for this: it stays true while a post is flagged, and
+  is never true for a creation that only a post of several shows. A new page
+  that shows someone's work takes its pictures from `admin-media-service.ts`,
+  and a new column of theirs asks `isOnShow` first.
+- **Failures** are grouped by model and reason. `admin_failure_reason` writes
+  `[n]` for a number and `[id]` for an id so that one fault is one row; the
+  groups are counted by it and a group's link lists by it, so the two agree.
+  In the address `0` stands for "none was recorded", of a reason or a model.
+- **Search** (⌘K, or the button at the top) finds people, posts and generations
+  from any page through `POST /api/admin/search`; it is counted by
+  `admin-console-read` in `backend-rate-limit.ts`, with the opener.
+- Times are printed in India time by `AdminUi.tsx` (`formatTimestamp`,
+  `DateCell`), never by the server's or the browser's own zone.
+- What an action did is said through `useAdminNotice()` in the console's corner
+  notice, not in the row: a decided report leaves the queue, and a line in it
+  that says "ACTION STILL REQUIRED" left with it. Every form that sends an action
+  calls `say(null)` as it begins, which takes a finished answer away
+  (`admin-notice.test.tsx` finds the forms). One that says "STILL REQUIRED" or
+  "STILL ON SHOW" stays until it is closed, until another action changes the
+  same post or creation (`about`; a dismissed report changes neither), or until
+  later actions have done all it asks: it names the posts or the creation in
+  `waitsFor`, and an action names what it took down or restored in `dealtWith`.
+  Name nothing in `waitsFor` when it also asks for work outside the console.
 
 - **Support** (`/admin/support`, owner 2026-11-21: "first do a simple version";
   2026-11-22: "make the functionalities close to whatsapp as much as
@@ -21,8 +115,8 @@ payouts, referrals, content, operator activity, system.
   from Help & support in the app or `/support` on the web. The inbox is a chat
   app's list (unread count, the latest message with its ticks, "typing…"),
   read again every 15 s while visible; the ones waiting on a reply
-  (`support_conversations.awaiting_reply`, also the menu's count) come first,
-  oldest first. The thread is the web's shared `SupportChat` as support
+  (`support_conversations.awaiting_reply`; the menu counts them with the contact
+  messages nobody has handled) come first, oldest first. The thread is the web's shared `SupportChat` as support
   (`GET /api/admin/support?conversationId=`, read again every 3 to 20 s while
   visible): a reply goes through `send_support_message` and tells the account
   with a `support_reply` alert that opens `/support`; `POST /api/admin/support`
@@ -103,12 +197,13 @@ payouts, referrals, content, operator activity, system.
   write the append-only `referral_review_events` trail in the same transaction
   (mandatory reason, reviewer from the session). The abuse guard writes its own
   blocks there as `source = 'system'`, and never overwrites an operator's
-  decision. A blocked referral writes no purchase event, so an unblock is paid
+  decision. Keeping the guard's block is a decision too ("Keep blocked": the same
+  block, now the operator's), which takes it off "Needs you". A blocked referral writes no purchase event, so an unblock is paid
   by the hourly reconciliation, not by the console. Taking back credits already
   paid is a credit adjustment. The runbook's "The abuse guard and the
   operator's controls" has the rules.
 - Creator partners (owner, 2026-12-16: "I approve in admin"): "Creator
-  partner" on a registered account's page in `/admin/users/[userId]` makes it
+  partner" under Actions on a registered account's page (`/admin/users/[userId]`) makes it
   earn 20% of its friends' top-ups instead of the program's 5%, or ends that,
   through `POST /api/admin/users/referral-partner` and
   `set_referral_partner_rate` (mandatory reason, reviewer from the session, a

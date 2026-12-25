@@ -72,6 +72,19 @@ describe('the models Deliver offers, read from the catalog', () => {
     expect(layoutClipModelFacts(changed)).toMatchObject({ name: 'Wan 2.7 (renamed)', runLengths: [3, 4, 5, 6], aspects: ['9:16'] });
   });
 
+  it('offers the lengths a run with a clip can have, which are fewer than the model has on some', () => {
+    const lengthsOf = (id: string) => layoutClipModelsFromCatalog([one(id)])[0].runLengths;
+    const upTo = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    // Wan 2.7 makes 15 s from words, and 10 s at most once it is sent a clip.
+    expect(one('wan-2.7').controls.find((control) => control.key === 'duration')).toMatchObject({ min: 2, max: 15 });
+    expect(lengthsOf('wan-2.7')).toEqual(upTo(2, 10));
+    // Wan 3.0 and its Prime tier make 30 s, and 15 with a clip.
+    expect(lengthsOf('wan-3.0')).toEqual(upTo(2, 15));
+    expect(lengthsOf('wan-3.0-prime')).toEqual(upTo(2, 15));
+    // And a model whose runs with a clip are as long as its others keeps them all.
+    expect(lengthsOf('seedance-2-5')).toEqual(upTo(4, 30));
+  });
+
   it('leaves out a clip model the layout lines have no words for', () => {
     const unknown = one('seedance-2-5');
     unknown.id = 'a-clip-model-of-tomorrow';

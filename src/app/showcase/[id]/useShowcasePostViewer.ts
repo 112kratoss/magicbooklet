@@ -266,9 +266,11 @@ export function useShowcasePostViewer({
   // The creator remixes their own creation as its owner: the server lets them whatever the recipe
   // (`resolveRemixAccess`), so it opens for them as soon as they are known, before their own read of
   // the recipe lands. Until then they were offered it to claim or to unlock (review of #847). A post
-  // with no creation (a picture made elsewhere) has nothing to remix: the server answers its Remix
-  // "Only generation-backed posts can be remixed" (`remixShowcasePostForRoute`), so nobody gets one,
-  // its creator included, whatever the page or a read of the recipe says (owner, 2026-11-17).
+  // with no creation (a picture made elsewhere) has nothing for a remix of ours to start from: the
+  // server answers its Remix "Only generation-backed posts can be remixed"
+  // (`remixShowcasePostForRoute`), so nobody gets one here, its creator included, whatever the page
+  // or a read of the recipe says (owner, 2026-11-17). Where its recipe holds a remix link, that link
+  // out is its Remix, which the page reads for itself (`getPlatformRemixOffer`, owner 2026-12-24).
   const creatorRemix = useMemo(
     () => (hasCreation ? remixForViewer(pageRemix, CREATORS_RECIPE_ACCESS) : NO_REMIX),
     [hasCreation, pageRemix],

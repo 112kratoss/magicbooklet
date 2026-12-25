@@ -68,7 +68,7 @@ export const LAYOUT_STORAGE_LIMITS = {
 } as const;
 
 /**
- * Clips an agent asks for (`layout_export_requests`), which an open studio draws. The times are the
+ * Clips an agent asks for (`layout_export_requests`), which this server or an open studio draws. The times are the
  * migration's own (`layout-export-requests-migration.test.ts` holds them together).
  */
 export const LAYOUT_EXPORT_REQUEST_LIMITS = {
@@ -84,14 +84,15 @@ export const LAYOUT_EXPORT_REQUEST_LIMITS = {
 } as const;
 
 /**
- * Why a studio made no clip, in the words it may send. `stopped`: the person stopped it.
+ * Why there is no clip, in the words whoever was to draw it may send. `stopped`: the person stopped it.
  * `editor_gone`: the studio was left with the clip half made; the database says the same of one it
  * stops hearing from. `layout_changed`: the creator changed the layout before it was drawn; the
  * database says so of a request no studio had taken. `editor_busy`: they never let go of what they
- * were doing in it.
+ * were doing in it. And two that are this server's: `too_long`, more than it draws in one clip, and
+ * `no_room`, nowhere to store it.
  */
 export const LAYOUT_EXPORT_FAILURES = [
-  'stopped', 'unsupported', 'export_failed', 'store_failed', 'editor_gone', 'layout_changed', 'editor_busy',
+  'stopped', 'unsupported', 'export_failed', 'store_failed', 'editor_gone', 'layout_changed', 'editor_busy', 'too_long', 'no_room',
 ] as const;
 export type LayoutExportFailure = (typeof LAYOUT_EXPORT_FAILURES)[number];
 
@@ -112,6 +113,8 @@ export interface LayoutExportRequestRecord extends LayoutExportRequestNotice {
   errorCode: string | null;
   /** The clip's record, once done; null again when that record was pruned. */
   exportId: string | null;
+  /** Whether anybody ever took it to draw: one who did and was not heard of again leaves it open. */
+  taken: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -142,6 +145,8 @@ export interface LayoutProjectListItem {
 
 export interface LayoutProject extends LayoutProjectListItem {
   doc: LayoutDoc;
+  /** The features the document uses, by name, in an answer to a page (layout-features.ts). Never stored. */
+  features?: string[];
 }
 
 /** A row of a layout's history. The document itself is read only by a restore. */
@@ -226,7 +231,7 @@ export const LAYOUT_API_ERROR_CODES = [
   /** The clip is already recorded as an export of another layout. A clip has one record. */
   'LAYOUT_EXPORT_CLIP_IN_USE',
   'LAYOUT_EXPORT_REQUEST_NOT_FOUND',
-  /** Another open studio is drawing it. */
+  /** Another open studio is drawing it, or this server is. */
   'LAYOUT_EXPORT_REQUEST_TAKEN',
   /** It is over: done, failed, or past its time. */
   'LAYOUT_EXPORT_REQUEST_SETTLED',
@@ -280,7 +285,21 @@ function storedNumberLength(value: number): number {
   return sign + (digits <= whole ? whole : digits + 1);
 }
 
-function storedBytes(value: unknown): number {
+/**
+ * How deep a document may nest. A layout's deepest value, a point on the way to a mark, is about
+ * ten levels down; the count below follows whatever it is given, before the validator has seen
+ * it, so without a limit its depth, and the server's stack, were the sender's to choose.
+ */
+export const LAYOUT_DOC_MAX_DEPTH = 32;
+
+/** The document nests deeper than any layout does: it is not one. */
+export class LayoutDocTooDeepError extends Error {
+  constructor() {
+    super(`a layout document nests at most ${LAYOUT_DOC_MAX_DEPTH} levels deep`);
+  }
+}
+
+function storedBytes(value: unknown, depth = 0): number {
   if (value === null || value === undefined) return 4;
   switch (typeof value) {
     case 'number':
@@ -294,18 +313,19 @@ function storedBytes(value: unknown): number {
     default:
       return 4; // What JSON cannot say (a function, a symbol) it writes `null` in a list.
   }
+  if (depth >= LAYOUT_DOC_MAX_DEPTH) throw new LayoutDocTooDeepError();
   let bytes = 2;
   let members = 0;
   if (Array.isArray(value)) {
     for (const item of value) {
-      bytes += storedBytes(item);
+      bytes += storedBytes(item, depth + 1);
       members++;
     }
   } else {
     for (const [key, member] of Object.entries(value as Record<string, unknown>)) {
       // JSON leaves a member out when its value is one it cannot say.
       if (member === undefined || typeof member === 'function' || typeof member === 'symbol') continue;
-      bytes += layoutUtf8Bytes(JSON.stringify(key)) + 2 + storedBytes(member);
+      bytes += layoutUtf8Bytes(JSON.stringify(key)) + 2 + storedBytes(member, depth + 1);
       members++;
     }
   }
@@ -318,7 +338,8 @@ function storedBytes(value: unknown): number {
  * compact JSON, a space after every `:` and `,`, and a number is written with no exponent, so a
  * document of very small numbers is far larger stored than sent. The server's cap, the tables'
  * checks and the history's byte budgets all count this one measure; the migration's pgTAP file
- * holds this function to Postgres on a document of the hard cases.
+ * holds this function to Postgres on a document of the hard cases. Throws `LayoutDocTooDeepError`
+ * for a value nested deeper than a layout can be.
  */
 export function layoutDocBytes(doc: unknown): number {
   return storedBytes(doc);

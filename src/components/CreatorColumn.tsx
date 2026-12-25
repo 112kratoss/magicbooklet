@@ -345,15 +345,10 @@ export function CreatorToolTabs({ currentToolId }: { currentToolId: CreatorToolI
 /** The model in use, which opens the model picker drawn under it. */
 export function CreatorModelChip({
   name,
-  badge,
-  badgeClassName,
   isOpen,
   onToggle,
 }: {
   name: string;
-  badge?: string | null;
-  /** The badge's gradient, as the model list gives it. */
-  badgeClassName?: string;
   isOpen: boolean;
   onToggle: () => void;
 }) {
@@ -365,14 +360,7 @@ export function CreatorModelChip({
       aria-haspopup="listbox"
       className="ui-focus-ring flex min-h-12 w-full items-center justify-between gap-3 rounded-full border border-[var(--ui-border-default)] bg-[var(--ui-surface-1)] px-4 text-left transition-colors duration-150 hover:border-[var(--ui-border-strong)] hover:bg-[var(--ui-surface-raised)]"
     >
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-sm font-bold text-[var(--ui-text-primary)]">{name}</span>
-        {badge ? (
-          <span className={clsx('shrink-0 rounded-full bg-gradient-to-r px-2 py-0.5 text-[10px] font-bold text-white', badgeClassName)}>
-            {badge}
-          </span>
-        ) : null}
-      </span>
+      <span className="min-w-0 truncate text-sm font-bold text-[var(--ui-text-primary)]">{name}</span>
       <ChevronDown
         aria-hidden
         className={clsx('h-4 w-4 shrink-0 text-[var(--ui-text-muted)] transition-transform duration-200', isOpen && 'rotate-180')}

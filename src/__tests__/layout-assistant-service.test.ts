@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import {
   LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
+  LAYOUT_ASSISTANT_LIMITS,
   LAYOUT_ASSISTANT_PRICING,
   isLayoutAssistantPricing,
   layoutAssistantCallWorstKieCredits,
@@ -17,6 +18,7 @@ import { layoutAssistantPromptBytes } from '@/lib/layout-assistant-prompt';
 import { answerLayoutAssistantMessage, type LayoutAssistantServiceDependencies } from '@/lib/layout-assistant-service';
 import { LAYOUT_ASSISTANT_USAGE, type LayoutAssistantHold, type LayoutAssistantUsage } from '@/lib/layout-assistant-usage';
 import type { LayoutAssistantAsk, LayoutAssistantAskResult } from '@/lib/layout-assistant-writer';
+import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import type { LayoutProject } from '@/lib/layout-projects';
@@ -45,14 +47,26 @@ function storage(version = 4, doc: LayoutDoc = buildSampleLayout()) {
   const readLayoutProject = vi.fn(async () => ({ ok: true as const, status: 200 as const, body: { layout: project() } }));
   const editLayoutWithOps = vi.fn(async ({ docVersion, ops, actor }: { docVersion: number; ops: readonly unknown[]; actor: string }): Promise<LayoutOpsResult> => {
     if (docVersion !== state.version) return { ok: false, kind: 'conflict', layout: project(), lastChange: null };
-    const applied = applyLayoutOps(state.doc, ops);
+    const before = state.doc;
+    const applied = applyLayoutOps(before, ops);
     if (!applied.ok) return { ok: false, kind: 'operations', errors: applied.errors };
     state.doc = applied.doc;
     state.version++;
     state.edits.push({ actor, docVersion, ops: [...ops] });
-    return { ok: true, layout: project(), applied: applied.progress, replayed: false };
+    remember();
+    return { ok: true, layout: project(), before, applied: applied.progress, replayed: false };
   });
-  return { state, readLayoutProject, editLayoutWithOps };
+  // The history: the document each version held. The real rule is asked of it (`findLandedLayoutBatch`
+  // reads one revision by its version), so what the service is told is what the real one would say.
+  const history = new Map<number, LayoutDoc>([[version, doc]]);
+  const remember = (): void => void history.set(state.version, state.doc);
+  const findLandedLayoutBatch = vi.fn(async ({ base, docVersion, ops }: { base: LayoutDoc; docVersion: number; ops: readonly unknown[] }) => {
+    const applied = applyLayoutOps(base, ops);
+    const next = history.get(docVersion + 1);
+    if (!applied.ok || !next) return { state: 'absent' as const };
+    return JSON.stringify(next) === JSON.stringify(applied.doc) ? { state: 'landed' as const, doc: applied.doc, applied: applied.progress } : { state: 'absent' as const };
+  });
+  return { state, history, remember, readLayoutProject, findLandedLayoutBatch, editLayoutWithOps };
 }
 
 /**
@@ -157,6 +171,7 @@ function world(script: Script, { balance = 500, version = 4, doc }: { balance?: 
   const models = writers(script);
   const dependencies: LayoutAssistantServiceDependencies = {
     readLayoutProject: layouts.readLayoutProject as unknown as LayoutAssistantServiceDependencies['readLayoutProject'],
+    findLandedLayoutBatch: layouts.findLandedLayoutBatch as unknown as LayoutAssistantServiceDependencies['findLandedLayoutBatch'],
     editLayoutWithOps: layouts.editLayoutWithOps as unknown as LayoutAssistantServiceDependencies['editLayoutWithOps'],
     ask: models.ask,
     usage: credits.usage,
@@ -277,6 +292,20 @@ describe('a message that changes the layout', () => {
     expect(asked.user).toContain('REQUEST\nopen shot: shot-1, in scene scene-1\nMove Kenji next to Amara.\n\nEND OF REQUEST.');
   });
 
+  it('is told who is hidden behind something, before its change and after', async () => {
+    const doc = applyLayoutOps(createLayoutDoc({ name: 'Jetty' }), [
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.woman', x: 0, z: 0, label: 'Ana' },
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'screen', assetId: 'prim.wall', x: 0, z: 2 },
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.4, z: 6, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } },
+    ]);
+    if (!doc.ok) throw new Error(JSON.stringify(doc.errors));
+    const { dependencies, models } = world([says(TERRA, { reply: 'Brighter.', ops: [{ op: 'move_entity', entityId: 'ana', x: 0.1, z: 0 }] })], { doc: doc.doc });
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(models.asked[0].user).toMatch(/PROBLEMS: Ana is hidden by Wall segment \(screen\) for the whole shot/u);
+    expect(result.body.problems).toEqual([{ shotId: 'sh1', severity: 'error', message: expect.stringMatching(/^Ana is hidden by Wall segment \(screen\)/u) }]);
+  });
+
   it('says what the open shot\'s report finds wrong after the change', async () => {
     // Amara sent far from the camera: whatever the open shot's report makes of it comes back.
     const { dependencies } = world([says(TERRA, { reply: 'Moved.', ops: [{ op: 'move_entity', entityId: 'amara', x: 400, z: 400 }] })]);
@@ -285,6 +314,8 @@ describe('a message that changes the layout', () => {
     expect(result.body.outcome).toBe('applied');
     for (const problem of result.body.problems) expect(problem).toMatchObject({ shotId: 'shot-1', severity: expect.any(String), message: expect.any(String) });
     expect(result.body.problems.length).toBeLessThanOrEqual(8);
+    // Advice is said as well as what is wrong: 400 m away is off the street's floor.
+    expect(result.body.problems).toContainEqual({ shotId: 'shot-1', severity: 'warning', message: expect.stringContaining('off the floor of City street') });
   });
 
   it('stores an answer to replay without the document', async () => {
@@ -731,6 +762,141 @@ describe('a save whose answer was lost', () => {
     expect(credits.state.released).toEqual([]);
   });
 
+  // Review of the whole feature, 2026-12-24: the repeat can fail too. The hold was given back, the
+  // page was told the message changed nothing, and sending it again applied the change twice.
+  const failure = { ok: false as const, kind: 'service' as const, failure: { ok: false as const, status: 500 as const, body: { error: 'Could not save the layout', code: 'LAYOUT_SAVE_FAILED' } } };
+
+  it('is told and charged as applied when the repeat fails as well and the history holds the change', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      // The first lands and its answer is lost; the second is not answered either.
+      if (++tries === 1) await real(input);
+      return failure;
+    }) as never;
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5 });
+    expect(result.body.layout).toMatchObject({ docVersion: 5, doc: layouts.state.doc });
+    // What changed is told, as for any applied message.
+    expect(result.body.applied.length).toBeGreaterThan(0);
+    expect(layouts.state.edits).toHaveLength(1);
+    expect(credits.state.kept).toEqual([3]);
+    expect(credits.state.released).toEqual([]);
+  });
+
+  it('is told and charged as applied when the repeat meets a newer version that somebody wrote after it landed', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        await real(input);
+        // An agent saves version 6 before the repeat arrives.
+        await real({ ...input, docVersion: 5, ops: [{ op: 'set_label', entityId: 'amara', label: 'A' }], actor: 'agent' });
+        return failure;
+      }
+      return real(input);
+    }) as never;
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    // What this message did, at the version it made: the page hears of the agent's 6 by its own way.
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5 });
+    expect(credits.state.kept).toEqual([3]);
+    expect(credits.state.released).toEqual([]);
+  });
+
+  it("is not charged for another message's change, which is one version on and the assistant's too", async () => {
+    // Two of a creator's messages can be answered at once (two tabs). The other one's save lands
+    // as version 5 by the assistant while both tries of this one fail: nothing of this one is there.
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) await real({ ...input, ops: [{ op: 'set_label', entityId: 'amara', label: 'Other message' }] });
+      return failure;
+    }) as never;
+    expect(await message({ dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+    expect(layouts.state.edits).toEqual([expect.objectContaining({ actor: 'assistant', docVersion: 4 })]);
+    expect(credits.state.kept).toEqual([]);
+    expect(credits.state.released).toHaveLength(1);
+  });
+
+  it('gives the hold back when both tries failed and the layout stands where it stood, or the history cannot be read', async () => {
+    const untouched = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    untouched.dependencies.editLayoutWithOps = vi.fn(async () => failure) as never;
+    expect(await message({ dependencies: untouched.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+    expect(untouched.credits.state.released).toHaveLength(1);
+
+    // Not known is not landed: the hold goes back, which errs on the creator's side.
+    const unread = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = unread.layouts.editLayoutWithOps;
+    let tries = 0;
+    unread.dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) await real(input);
+      return failure;
+    }) as never;
+    unread.dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state: 'unknown' as const })) as never;
+    expect(await message({ dependencies: unread.dependencies })).toMatchObject({ status: 500, unpaidAsk: true });
+    expect(unread.credits.state.released).toHaveLength(1);
+    expect(unread.credits.state.kept).toEqual([]);
+  });
+
+  it('says it cannot tell, and not that nothing changed, when the repeat is met by a newer version and the history cannot be read', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        await real(input);
+        await real({ ...input, docVersion: 5, ops: [{ op: 'set_label', entityId: 'amara', label: 'A' }], actor: 'agent' });
+        return failure;
+      }
+      return real(input);
+    }) as never;
+    dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state: 'unknown' as const })) as never;
+    const result = await message({ dependencies });
+    expect(result).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
+    expect(credits.state.kept).toEqual([]);
+    expect(credits.state.released).toHaveLength(1);
+  });
+
+  it('answers a conflict as one where somebody else wrote the next version and the first try did not land', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        // The first try never arrives; an agent writes version 5 meanwhile.
+        await real({ ...input, ops: [{ op: 'set_label', entityId: 'amara', label: 'A' }], actor: 'agent' });
+        return failure;
+      }
+      return real(input);
+    }) as never;
+    expect(await message({ dependencies })).toMatchObject({ ok: false, status: 409, body: { code: 'LAYOUT_VERSION_CONFLICT' } });
+    expect(credits.state.kept).toEqual([]);
+    expect(credits.state.released).toHaveLength(1);
+  });
+
+  it('takes a save that throws as a save that was not answered', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    const real = layouts.editLayoutWithOps;
+    let tries = 0;
+    dependencies.editLayoutWithOps = vi.fn(async (input: Parameters<typeof real>[0]) => {
+      if (++tries === 1) {
+        await real(input);
+        throw new Error('socket hang up');
+      }
+      // The layout service knows its own repeat.
+      return { ok: true as const, layout: (await layouts.readLayoutProject()).body.layout, applied: ['Moved KENJI'], replayed: true };
+    }) as never;
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    expect(result.body).toMatchObject({ outcome: 'applied', docVersion: 5 });
+    expect(credits.state.kept).toEqual([3]);
+  });
+
   it('is not sent again for a refusal the layout service means: that ends the message', async () => {
     const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     dependencies.editLayoutWithOps = vi.fn(async () => ({
@@ -950,6 +1116,126 @@ describe('a batch the parser refuses', () => {
   });
 });
 
+describe('an operation whose fields the message only names', () => {
+  const show = (names: unknown) => ({ op: 'show_operations', names });
+  const jab = { op: 'perform_fight', shotId: 'shot-1', beats: [{ atS: 1.5, by: 'kenji', on: 'amara', move: 'jab', outcome: 'lands' }] };
+
+  it('is given with them when the model asks, and nothing sent beside the asking is applied', async () => {
+    const { layouts, credits, models, dependencies } = world([
+      says(TERRA, { reply: '', ops: [moveKenji, show(['perform_fight'])] }, 0.8),
+      says(TERRA, { reply: 'Kenji lands a jab.', ops: [jab] }, 0.9),
+    ]);
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(result.body).toMatchObject({ outcome: 'applied', reply: 'Kenji lands a jab.' });
+    const [first, second] = models.asked;
+    expect(first!.user).not.toContain('NOTES (more operations');
+    expect(second!.user.startsWith('NOTES (more operations, written as in OPERATIONS)\nperform_fight(')).toBe(true);
+    expect(second!.user).toContain(first!.user);
+    expect(second!.user).toContain('They are in NOTES. Answer now, in the same form: show_operations cannot be sent again.');
+    expect(second!.system).toBe(first!.system);
+    expect(layouts.state.edits.map((edit) => edit.ops)).toEqual([[jab]]);
+    // Both calls were answered: 1.7 Kie credits at 3.
+    expect(credits.state.kept).toEqual([6]);
+  });
+
+  it('leaves the answer its one correction, before the notes or after them', async () => {
+    const early = { ...jab, beats: [{ ...jab.beats[0]!, atS: 0.1 }] };
+    const guess = { op: 'perform_fight', shotId: 'shot-1', hits: 3 };
+    for (const answers of [[show(['perform_fight']), early, jab], [moveNobody, show(['perform_fight']), jab]]) {
+      const { layouts, credits, models, dependencies } = world(answers.map((op) => says(TERRA, { reply: 'Kenji lands a jab.', ops: [op] }, 0.8)));
+      const result = await message({ dependencies });
+      if (!result.ok) throw new Error('refused');
+      expect(result.body).toMatchObject({ outcome: 'applied' });
+      expect(models.asked).toHaveLength(3);
+      expect(models.asked[2]!.user).toContain('perform_fight(');
+      // Whichever came first, the one that was refused and why are before it as it writes the last.
+      const refused = answers[0] === moveNobody ? moveNobody : early;
+      expect(models.asked[2]!.user).toContain(JSON.stringify(refused).slice(1, -1));
+      expect(models.asked[2]!.user).toMatch(/IT WAS NOT APPLIED\. Nothing changed\. What was refused:\n- operation 1 \(\w+\)/u);
+      expect(layouts.state.edits.at(-1)!.ops).toEqual([jab]);
+      // Three calls answered: 2.4 Kie credits at 3.
+      expect(credits.state.kept).toEqual([8]);
+    }
+    // One correction, and not a second.
+    const twice = world([show(['perform_fight']), early, guess, jab].map((op) => says(TERRA, { reply: 'x', ops: [op] })));
+    expect(await message({ dependencies: twice.dependencies })).toMatchObject({ ok: true, body: { outcome: 'not_applied', charge: { credits: 0 } } });
+    expect(twice.models.asked).toHaveLength(3);
+    expect(twice.models.asked[2]!.user).toContain('show_operations cannot be sent again.');
+  });
+
+  it('keeps the round where the refused answer would take the message past its limit', async () => {
+    const was = LAYOUT_ASSISTANT_LIMITS.promptBytes;
+    const limits = LAYOUT_ASSISTANT_LIMITS as { promptBytes: number };
+    const { models, dependencies } = world([
+      says(TERRA, { reply: 'नमस्ते '.repeat(3_000), ops: [moveNobody] }),
+      // The first two rounds fit, and the limit comes down to what the third takes without the long answer.
+      () => {
+        limits.promptBytes = layoutAssistantPromptBytes(models.asked[0]!.system, models.asked[0]!.user) + 6_000;
+        return says(TERRA, { reply: 'x', ops: [show(['perform_fight'])] });
+      },
+      says(TERRA, { reply: 'Kenji lands a jab.', ops: [jab] }),
+    ]);
+    try {
+      expect(await message({ dependencies })).toMatchObject({ ok: true, body: { outcome: 'applied' } });
+      expect(models.asked).toHaveLength(3);
+      expect(models.asked[2]!.user).toContain('What was refused:');
+    } finally {
+      limits.promptBytes = was;
+    }
+  });
+
+  it('is found by a loose asking too', async () => {
+    for (const op of [{ op: 'show_operations', names: 'perform_fight, stage_routine' }, { op: 'show_operations', name: 'perform_fight' }, show(['fight'])]) {
+      const { models, dependencies } = world([says(TERRA, { reply: 'x', ops: [op] }), says(TERRA, { reply: 'Done.', ops: [jab] })]);
+      expect(await message({ dependencies })).toMatchObject({ ok: true, body: { outcome: 'applied' } });
+      expect(models.asked[1]!.user).toContain('perform_fight(shotId');
+    }
+  });
+
+  it('is asked for once: asked for again it is corrected, and one that only asks changes nothing and costs nothing', async () => {
+    const { layouts, credits, models, dependencies } = world([show(['perform_fight']), show(['stage_routine']), show(['stage_routine'])].map((op) => says(TERRA, { reply: 'x', ops: [op] })));
+    const result = await message({ dependencies });
+    expect(result).toMatchObject({ ok: true, body: { outcome: 'not_applied', charge: { credits: 0 } }, unpaidAsk: true });
+    expect(models.asked).toHaveLength(3);
+    expect(models.asked[2]!.user).toContain('IT WAS NOT APPLIED: It asked for the fields of more operations a second time.');
+    expect(layouts.state.edits).toEqual([]);
+    expect(credits.state).toMatchObject({ balance: 500, released: ['it asked for notes and did not answer with them'] });
+  });
+
+  it('that is no operation is said to be none, whatever was sent as its name', async () => {
+    for (const names of [['fly_a_dragon'], 'move_entity', [{}], undefined, ['constructor']]) {
+      const { models, dependencies } = world([says(TERRA, { reply: 'x', ops: [show(names)] }), says(TERRA, { reply: 'Moved Kenji.', ops: [moveKenji] })]);
+      const result = await message({ dependencies });
+      expect(result).toMatchObject({ ok: true, body: { outcome: 'applied' } });
+      expect(models.asked[1]!.user).toContain('None of those is under MORE OPERATIONS');
+      expect(models.asked[1]!.user).not.toContain('NOTES (more operations');
+    }
+  });
+
+  it('comes with its correction when the model guessed them', async () => {
+    const { models, dependencies } = world([says(TERRA, { reply: 'x', ops: [{ op: 'perform_fight', shotId: 'shot-1', hits: 3 }] }), says(TERRA, { reply: 'Done.', ops: [jab] })]);
+    const result = await message({ dependencies });
+    expect(result).toMatchObject({ ok: true, body: { outcome: 'applied' } });
+    expect(models.asked[1]!.user.startsWith('NOTES (more operations')).toBe(true);
+    expect(models.asked[1]!.user).toContain('IT WAS NOT APPLIED. Nothing changed. What was refused:');
+  });
+
+  it('is in the first message where the request or the layout is about it, so nothing is asked twice', async () => {
+    const { models, dependencies } = world([says(TERRA, { reply: 'Kenji lands a jab.', ops: [jab] })]);
+    expect(await message({ dependencies, body: { message: 'Have Kenji punch Amara.', docVersion: 4, shotId: 'shot-1' } })).toMatchObject({ ok: true, body: { outcome: 'applied' } });
+    expect(models.asked).toHaveLength(1);
+    expect(models.asked[0]!.user.startsWith('NOTES (more operations')).toBe(true);
+  });
+
+  it('never makes more than four calls of a message', async () => {
+    const { credits, models, dependencies } = world([fails(TERRA), says(GEMINI, { reply: 'x', ops: [show(['perform_fight'])] }), fails(GEMINI), says(TERRA, { reply: 'x', ops: [moveNobody] })]);
+    expect(await message({ dependencies })).toMatchObject({ ok: true, body: { outcome: 'not_applied' } });
+    expect(models.asked.map((ask) => ask.writer)).toEqual([TERRA, GEMINI, GEMINI, TERRA]);
+    expect(credits.state.kept).toEqual([]);
+  });
+});
+
 describe('a layout that moves on while a model is asked', () => {
   it('is not changed by the answer: a conflict, and the hold given back', async () => {
     const { layouts, credits, dependencies } = world([
@@ -1025,5 +1311,88 @@ describe('a long conversation', () => {
     // The newest turn is still there; the oldest is not.
     expect(user).toContain('you: 7🎬');
     expect(user).not.toContain('creator: 0🎬');
+  });
+});
+
+// Left open by the review of the whole feature (2026-12-24): where something throws after the
+// change was saved, the hold was given back without the history being asked whether it had landed.
+describe('a message that fails after its change was saved', () => {
+  /** The ledger does not answer the first settle, and the pause before the second one throws. */
+  const failsAfterTheSave = (dependencies: LayoutAssistantServiceDependencies, usage: LayoutAssistantUsage): void => {
+    const settle = usage.settle;
+    let settles = 0;
+    usage.settle = vi.fn(async (...input: Parameters<typeof settle>) => {
+      if (++settles === 1) throw new Error('the ledger did not answer');
+      return settle(...input);
+    });
+    let pauses = 0;
+    dependencies.wait = vi.fn(async () => {
+      if (++pauses === 1) throw new Error('the pause was cut short');
+    });
+  };
+
+  it('is told and charged as applied where the history holds the change', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    failsAfterTheSave(dependencies, credits.usage);
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error(`refused: ${JSON.stringify(result.body)}`);
+    expect(result.body).toMatchObject({ outcome: 'applied', reply: 'Done.', docVersion: 5, applied: ['Moved kenji'], charge: { credits: 3 } });
+    expect(result.body.layout).toMatchObject({ docVersion: 5 });
+    // Applied once, charged once, and nothing given back: given back, the change was free, and the
+    // page was told to send the message again.
+    expect(layouts.state.edits).toHaveLength(1);
+    expect(layouts.findLandedLayoutBatch).toHaveBeenCalledTimes(1);
+    expect(credits.state.kept).toEqual([3]);
+    expect(credits.state.released).toEqual([]);
+    expect(result).not.toHaveProperty('unpaidAsk');
+    // A repeat of the message is answered from the ledger with what the first one did.
+    const again = await message({ body: { message: 'Move Kenji next to Amara.', docVersion: 4, shotId: 'shot-1' }, dependencies });
+    expect(again).toMatchObject({ ok: true, body: { outcome: 'applied', docVersion: 5, replayed: true } });
+    expect(layouts.state.edits).toHaveLength(1);
+  });
+
+  it('gives the hold back, and says it cannot tell, where the history does not hold the change or cannot be read', async () => {
+    for (const state of ['absent', 'unknown'] as const) {
+      const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+      failsAfterTheSave(dependencies, credits.usage);
+      dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state })) as never;
+      expect(await message({ dependencies }), state).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' }, unpaidAsk: true });
+      expect(credits.state.released, state).toEqual(['the message failed']);
+      expect(credits.state.kept, state).toEqual([]);
+    }
+  });
+
+  it('gives the hold back too where the history was read and what it holds cannot be made an answer of', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    failsAfterTheSave(dependencies, credits.usage);
+    // A change the history has, with a document nothing can be told of: a throw past the read.
+    dependencies.findLandedLayoutBatch = vi.fn(async () => ({ state: 'landed', doc: null, applied: [] })) as never;
+    expect(await message({ dependencies })).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' }, unpaidAsk: true });
+    expect(credits.state.released).toEqual(['the message failed']);
+    expect(credits.state.kept).toEqual([]);
+  });
+
+  it('asks the history nothing where no change was sent to be saved', async () => {
+    const { layouts, credits, dependencies } = world([says(TERRA, { reply: 'She is two metres from him.', ops: [] })]);
+    failsAfterTheSave(dependencies, credits.usage);
+    expect(await message({ dependencies })).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
+    expect(layouts.findLandedLayoutBatch).not.toHaveBeenCalled();
+    expect(credits.state.released).toEqual(['the message failed']);
+  });
+
+  it('leaves the hold where it is, and says it cannot tell, where the change landed and the message fails a second time', async () => {
+    const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
+    // Every pause throws: the settle is never heard, by the first pass or by the one after it.
+    credits.usage.settle = vi.fn(async () => {
+      throw new Error('the ledger did not answer');
+    });
+    dependencies.wait = vi.fn(async () => {
+      throw new Error('the pause was cut short');
+    });
+    const result = await message({ dependencies });
+    expect(result).toMatchObject({ ok: false, status: 500, body: { code: 'LAYOUT_ASSISTANT_OUTCOME_UNKNOWN' } });
+    // Not given back by this message: the change is saved. The sweep of pending charges has it.
+    expect(credits.state.released).toEqual([]);
+    expect(result).not.toHaveProperty('unpaidAsk');
   });
 });

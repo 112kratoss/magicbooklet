@@ -1,5 +1,8 @@
 // Every word Layout Studio shows or says to a creator, in one place, so a change of wording is one
 // edit and a reviewer reads them together. No other studio file holds a sentence of its own.
+import type { LightingPresetId } from '@/vendor/blockout/engine/types';
+
+import type { LayoutLightSide } from './layout-light';
 import { formatTimecode } from './layout-studio-timeline-math';
 
 export const LAYOUT_STUDIO_NAME = 'Layout Studio';
@@ -195,6 +198,13 @@ export const LAYOUT_STUDIO_WORDS = {
   outline: {
     title: 'In this scene',
     camera: 'Camera',
+    /** The eye beside a subject. Its name is the row's own, which describes the button. */
+    hide: 'Hide in the free view',
+    show: 'Show in the free view',
+    hid: (count: number) => (count === 1 ? 'Hidden in the free view. The camera still sees it.' : `${count} things hidden in the free view. The camera still sees them.`),
+    shownAll: 'Everything is shown again.',
+    /** H with an effect selected. */
+    effectStays: 'An effect cannot be hidden. Its times and its strength are in the panel.',
   },
 
   view: {
@@ -203,6 +213,9 @@ export const LAYOUT_STUDIO_WORDS = {
     whichView: 'View',
     freeView: 'Free view',
     cameraView: 'Camera',
+    /** The keys for what is selected, under the view. Help has them all. */
+    keysForSubject: 'G move · R turn · S size · Shift+D copy · H hide · X remove · . fit',
+    keysForCamera: 'G move · R turn · I key here · C look through · . fit',
   },
 
   transport: {
@@ -226,6 +239,29 @@ export const LAYOUT_STUDIO_WORDS = {
   },
 
   /** Drafts of 2026-12-20 for the export pass: not yet read by the owner. */
+  /** Deliver's card with the shot written as a prompt (layout-handoff.ts). */
+  prompt: {
+    title: 'The prompt',
+    about: 'Your shot in words, to paste into any video model.',
+    model: 'Write it for',
+    goal: 'What happens in this shot',
+    goalHint: 'June hails a taxi and walks to it.',
+    text: 'Prompt',
+    copy: 'Copy the prompt',
+    copied: 'Copied',
+    copyFailed: 'It could not be copied. Select the text and copy it.',
+    loading: 'Writing the prompt',
+    failed: 'The prompt could not be written.',
+    retry: 'Write it again',
+    doesNotFit: 'Does not fit',
+    missing: 'Add to it',
+    loose: 'Check in the result',
+    leftOut: 'Left out to keep it short',
+    /** Over the pictures the prompt calls by name: the video creator gives a picture its @name from the name it is given there. */
+    pictures: 'Add these pictures, each under its @name',
+    /** "@june: JUNE" */
+    picture: (handle: string, name: string) => `${handle}: ${name}`,
+  },
   deliver: {
     viewLabel: 'The layout clip, as it will be exported',
     modelTitle: 'Make the clip for',
@@ -234,21 +270,23 @@ export const LAYOUT_STUDIO_WORDS = {
     /** The catalog could not be read: no list is offered in its place, and the clip is held to no model. */
     modelsFailed: 'The models could not be loaded, so the clip is not checked against one.',
     modelsRetry: 'Try again',
-    /** One model's limits, on its row: "Runs 4 to 15 s. Clips up to 15 s." */
-    modelRuns: (lengths: string) => `Runs ${lengths}.`,
+    /** One model's limits, under its name: "Runs 4 to 15 s with a clip. Clips up to 15 s." Some models run longer without one. */
+    modelRuns: (lengths: string) => `Runs ${lengths} with a clip.`,
     modelClipUpTo: (seconds: number) => `Clips up to ${seconds} s.`,
     clipTitle: 'The clip',
     /** "7 s · 1280 × 720 · 16:9 · 168 frames" */
     clipLine: (clip: { seconds: number; width: number; height: number; aspect: string; frames: number }) =>
       `${Math.round(clip.seconds * 100) / 100} s · ${clip.width} × ${clip.height} · ${clip.aspect} · ${clip.frames} frames`,
     clipLook: 'Grey shapes, evenly lit, a colour for each named subject. No grid, marks or labels.',
+    /** Over the sentence that says what an effect's colour stands for. */
+    effectWords: 'Effects are drawn in one colour each. Add this to your prompt:',
     fits: (model: string) => `It fits ${model}.`,
     /** Beside an Export that waits: what does not fit, and the press that fixes it, are in the card above. */
     exportNeedsFit: (model: string) => `Make the shot fit ${model} to export it.`,
     /** On a clip: the model whose limits it was held to, which the video creator opens on. */
     madeFor: (model: string) => `Made for ${model}.`,
     problems: {
-      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths}. This shot is ${seconds} s.`,
+      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths} with a clip. This shot is ${seconds} s.`,
       clipTooLong: (model: string, seconds: number, most: number) => `${model} takes a clip of up to ${most} s. This shot is ${seconds} s.`,
       clipTooShort: (model: string, seconds: number, least: number) => `${model} takes a clip of ${least} s or more. This shot is ${seconds} s.`,
       shape: (model: string, aspect: string) => `${model} has no ${aspect} shape.`,
@@ -438,6 +476,12 @@ export const LAYOUT_STUDIO_WORDS = {
     body: 'Check your connection, then try again.',
     retry: 'Try again',
   },
+  /** The layout uses something added to the studio after this page was opened. Draft: not yet read by the owner. */
+  outdated: {
+    title: 'Reload to open this layout',
+    body: 'Layout Studio has been updated since you opened this page, and this layout uses something new. It is saved as it is.',
+    reload: 'Reload the page',
+  },
 
   library: {
     title: 'Add to the scene',
@@ -450,15 +494,110 @@ export const LAYOUT_STUDIO_WORDS = {
       props: 'Props',
       shapes: 'Shapes',
       sets: 'Sets',
+      effects: 'Effects',
     },
     search: 'Search',
     none: 'Nothing by that name.',
     noSet: 'No set',
     armed: (name: string) => `Click the ground to add ${name}.`,
     placeInView: 'Add it in the middle of the view',
+    /** An effect, with one subject selected: it follows them. */
+    putOn: (name: string) => `Put it on ${name}`,
     cancel: 'Cancel',
   },
 
+  sound: {
+    title: 'Sound',
+    about: 'Lines, sounds and music go into the prompt. The clip itself is silent.',
+    kinds: { line: 'Line', sound: 'Sound', music: 'Music' },
+    /** A cue's name: "Line at 3 s". */
+    cue: (kind: string, at: number) => `${kind} at ${at} s`,
+    line: 'What they say',
+    heard: 'What is heard',
+    by: 'Who says it',
+    voiceOver: 'A voice over',
+    delivery: 'How they say it',
+    at: 'Starts at (s)',
+    soundLength: 'Length (s), 0 for a moment',
+    musicLength: 'Length (s), 0 to the end',
+    goTo: 'Go to it',
+    remove: 'Remove',
+    cancel: 'Cancel',
+    addIt: 'Add',
+    add: { line: 'Add a line', sound: 'Add a sound', music: 'Add music' },
+    write: { line: 'What do they say?', sound: 'What is heard?', music: 'What music plays?' },
+  },
+  light: {
+    title: 'Light',
+    about: 'Seen here and written into the prompt. The clip itself stays evenly lit.',
+    time: 'Time of day',
+    times: {
+      day: 'Day',
+      goldenHour: 'Golden hour',
+      night: 'Night',
+      interiorWarm: 'Indoors, warm',
+      interiorCool: 'Indoors, cool',
+      club: 'Club',
+      middaySky: 'Midday, open sky',
+      goldenHourSky: 'Golden hour, open sky',
+      blueHourSky: 'Blue hour, open sky',
+    } as Record<LightingPresetId, string>,
+    from: 'Light from',
+    notSet: 'Not chosen',
+    sides: {
+      front: 'The camera',
+      front_left: 'Camera side, left',
+      left: 'The left',
+      back_left: 'Behind, left',
+      back: 'Behind them',
+      back_right: 'Behind, right',
+      right: 'The right',
+      front_right: 'Camera side, right',
+    } as Record<LayoutLightSide, string>,
+    height: 'Height (degrees)',
+    colour: 'Colour',
+    presetColour: 'As the time of day',
+    ownColour: (hex: string) => `Its own (${hex})`,
+    colours: { '#ffffff': 'White', '#ffd9a0': 'Warm', '#9fb6d8': 'Cool', '#e5484d': 'Red', '#3b82f6': 'Blue', '#d6409f': 'Pink', '#46a758': 'Green' } as Record<string, string>,
+    lamp: (number: number) => `Lamp ${number}`,
+    addLamp: 'Add a lamp',
+    removeLamp: (number: number) => `Remove lamp ${number}`,
+    level: 'Strength',
+    levels: { '0.3': 'Dim', '0.6': 'Medium', '1': 'Strong' } as Record<string, string>,
+    on: 'Moves with',
+    onNothing: 'Nothing',
+    /** Side by side in a narrow column, so the metres are said with the third. */
+    x: 'Left / right',
+    y: 'Height (m)',
+    z: 'Forward / back',
+  },
+  looks: {
+    title: 'Looks',
+    about: 'How they look in the finished video. It goes into the prompt; the shapes here stay plain.',
+    select: 'Select a person or a thing to say how it looks.',
+    place: 'The place',
+    /** The place, inside a sentence. */
+    thePlace: 'the place',
+    inWords: 'In words',
+    hint: 'Red raincoat, black bag',
+    placeHint: 'Wet street, neon signs',
+    choose: 'Choose a picture',
+    change: 'Change',
+    takeOut: 'Take out',
+    /** Of an id that gives the creator no picture to send, whatever the reason. */
+    notThere: 'This picture cannot be used. Choose another.',
+    pictureOf: (name: string) => `The picture for ${name}`,
+    picker: {
+      title: (name: string) => `A picture for ${name}`,
+      about: 'Your finished pictures, newest first.',
+      unnamed: 'A picture',
+      none: 'You have no finished pictures yet.',
+      loading: 'Loading your pictures',
+      more: 'Load more',
+      failed: 'Could not load your pictures. Try again',
+      close: 'Close',
+    },
+  },
   inspector: {
     title: 'Selected',
     nothing: 'Select something in the scene to change it.',
@@ -468,7 +607,9 @@ export const LAYOUT_STUDIO_WORDS = {
     colour: 'Colour',
     x: 'Left / right (m)',
     z: 'Forward / back (m)',
+    y: 'Height (m)',
     facing: 'Facing',
+    facingDegrees: 'Facing (degrees)',
     facingValue: (degrees: number) => `${degrees} degrees`,
     size: 'Size',
     move: 'Move',
@@ -488,6 +629,63 @@ export const LAYOUT_STUDIO_WORDS = {
     duplicate: 'Duplicate',
     remove: 'Remove',
     set: 'The set is changed under Sets.',
+    /** When a subject is in the shot. Written by us and not yet read by the owner. */
+    appears: 'Appears at (s)',
+    goes: 'Disappears at (s)',
+    fadeIn: 'Fades in over (s)',
+    fadeOut: 'Fades out over (s)',
+    comesAndGoes: (times: number) => `Appears ${times} times in this shot.`,
+    alwaysThere: 'Keep in the whole shot',
+  },
+
+  /** An effect's fields, in the panel a subject's are in. Written by us and not yet read by the owner. */
+  effect: {
+    starts: 'Starts at (s)',
+    lasts: 'Lasts (s)',
+    untilEnd: 'Runs to the end of the shot.',
+    height: 'Height (m)',
+    width: 'Width (m)',
+    thickness: 'Thickness (m)',
+    colour: 'Colour',
+    families: { hot: 'Orange', energy: 'Cyan', air: 'White', earth: 'Brown' },
+    strength: 'Strength',
+    strengthValue: (percent: number) => `${percent} percent`,
+    follows: 'Follows',
+    ownPlace: 'Nobody, it stays in place',
+    part: 'Where on them',
+    parts: { feet: 'At the feet', middle: 'At the middle', head: 'At the head', front: 'In front of them' },
+    /** Where a beam, a shot or a bolt goes. */
+    goesTo: 'Goes to',
+    aPlace: 'A place',
+    /** For one that need not go anywhere: a flash points the way its holder faces, a bolt comes from the sky. */
+    nowhere: 'Left to itself',
+    toX: 'To: left / right (m)',
+    toZ: 'To: forward / back (m)',
+    toY: 'To: height (m)',
+    onBlow: 'Put it on a blow',
+    chooseBlow: 'Choose a blow',
+    blow: (by: string, on: string, seconds: string) => `${by} hits ${on}, ${seconds} s`,
+    weather: 'All round the camera.',
+    /** The bars under the marks: every effect, and everyone who appears or disappears. */
+    bars: 'Effects and entrances',
+    bar: (name: string, from: string, to: string) => `${name}, ${from} to ${to} s`,
+    noMarks: 'An effect has no marks. Its times are in the panel.',
+    /** The same on the Shoot step, whose panel is of marks and the camera. */
+    noMarksHere: 'An effect has no marks. Its times are in the panel of the Stage step.',
+  },
+
+  face: {
+    title: 'Expression',
+    choose: 'Choose',
+    set: 'Set now',
+    list: 'Expressions in this scene',
+    none: 'Pick an expression and set it where the playhead is. It lasts until the next one.',
+    beat: (seconds: string, name: string) => `${seconds} s · ${name}`,
+    goTo: (seconds: string, name: string) => `Go to ${seconds} s · ${name}`,
+    remove: (seconds: string, name: string) => `Remove ${name} at ${seconds} s`,
+    /** For a person whose head is a plain ball. */
+    give: 'Give them a face',
+    giveNote: 'For expressions. They keep their marks and lines.',
   },
 
   shoot: {
@@ -528,6 +726,21 @@ export const LAYOUT_STUDIO_WORDS = {
     key: (seconds: string) => `Camera key at ${seconds} s`,
   },
 
+  /** The readout of a transform the keyboard is holding (G, R, S). */
+  hold: {
+    kinds: { move: 'Move', turn: 'Turn', size: 'Size' },
+    axes: { x: 'X', y: 'Y', z: 'Z' },
+    along: (axis: string) => `along ${axis}`,
+    typing: (typed: string) => `Typed ${typed}`,
+    hint: 'Enter or click to keep · Esc or right-click to put back',
+    moveHint: 'X, Y, Z for one axis · type a number · Ctrl or ⌘ for whole steps',
+    turnHint: 'Type degrees · Ctrl or ⌘ for 5° steps',
+    sizeHint: 'Type a factor · Ctrl or ⌘ for steps of 0.1',
+    /** For the live region, when a hold begins. */
+    began: { move: 'Moving. Move the pointer, or type metres.', turn: 'Turning. Move the pointer, or type degrees.', size: 'Sizing. Move the pointer, or type a factor.' },
+    cancelled: 'Put back.',
+  },
+
   help: {
     open: 'Help',
     title: 'Layout Studio',
@@ -539,14 +752,31 @@ export const LAYOUT_STUDIO_WORDS = {
       { keys: 'Space or K', does: 'Play or pause' },
       { keys: '← →', does: 'Back or forward one frame' },
       { keys: 'Shift ← →', does: 'Back or forward one second' },
+      { keys: '↑ ↓', does: 'Next or last mark or camera key' },
       { keys: 'Home, End', does: 'Start or end of the shot' },
-      { keys: 'C', does: 'Camera or free view' },
-      { keys: '1, 2, 3', does: 'Stage, Shoot or Deliver' },
-      { keys: 'G, R', does: 'Drag to move, or to turn' },
+      { keys: 'I', does: 'Add a mark, or a camera key, at the playhead' },
       { keys: 'M', does: 'Place marks by clicking the ground' },
-      { keys: 'Delete', does: 'Remove what is selected' },
-      { keys: 'Ctrl or ⌘ + D', does: 'Duplicate' },
+      { keys: '1, 2, 3', does: 'Stage, Shoot or Deliver' },
+      { keys: 'G, R, S', does: 'Move, turn or size what is selected with the pointer' },
+      { keys: 'then X, Y, Z', does: 'Hold a move to one axis. Y is up' },
+      { keys: 'then a number', does: 'Go exactly that far: metres, degrees, or times the size' },
+      { keys: 'then Ctrl or ⌘', does: 'Whole steps. With Shift, tenths' },
+      { keys: 'Enter or click', does: 'Keep it. Esc or right-click puts it back' },
+      { keys: 'Alt + G, R, S', does: 'Back to the middle, to facing 0, or to its own size' },
+      { keys: 'A', does: 'Select everything. Alt + A, nothing. Ctrl or ⌘ + I, the rest' },
+      { keys: 'H', does: 'Hide what is selected in the free view. Shift + H, the rest. Alt + H shows all' },
+      { keys: 'Shift + D', does: 'Duplicate and move the copy' },
+      { keys: 'Ctrl or ⌘ + D', does: 'Duplicate a step aside' },
+      { keys: 'X or Delete', does: 'Remove what is selected' },
+      { keys: 'Shift + A', does: 'Search what to add' },
+      { keys: 'F2', does: 'Rename what is selected' },
+      { keys: 'C or pad 0', does: 'Camera or free view' },
+      { keys: 'Pad 1, 3, 7', does: 'Look from the front, the right or the top. With Ctrl, the far side' },
+      { keys: 'Pad 4 6 8 2', does: 'Turn the view a step. Pad 9, to the other side. + and −, closer and farther' },
+      { keys: '. or pad .', does: 'Fit the selection, or everything, in the view' },
+      { keys: 'Middle drag', does: 'Turn the view. With Shift, slide it. Wheel zooms' },
       { keys: 'Ctrl or ⌘ + Z', does: 'Undo. With Shift, redo' },
+      { keys: 'Ctrl or ⌘ + S', does: 'Save now' },
       { keys: 'Esc', does: 'Put down the tool, then the selection' },
       { keys: '?', does: 'Help' },
     ],
@@ -558,21 +788,62 @@ export const LAYOUT_STUDIO_WORDS = {
 
 /** What an edit is called, in the live region, in a toast and after "Undid" and "Redid". */
 export const LAYOUT_STUDIO_EDITS = {
+  shotNotes: 'Changed what happens in the shot',
   placed: (name: string) => `Added ${name}`,
   moved: (name: string) => `Moved ${name}`,
   movedSeveral: (count: number) => `Moved ${count} things`,
+  resizedSeveral: (count: number) => `Resized ${count} things`,
+  duplicatedSeveral: (count: number) => `Duplicated ${count} things`,
   turned: (name: string) => `Turned ${name}`,
   resized: (name: string) => `Resized ${name}`,
   removed: (name: string) => `Removed ${name}`,
   removedSeveral: (count: number) => `Removed ${count} things`,
+  /** After either of those two, where more went than what was selected: "Removed JUNE, with 2 lines they say". */
+  removedWith: (removed: string, lines: number, lamps: number, effects = 0) => {
+    const gone = [
+      lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '',
+      lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : '',
+      effects > 0 ? `${effects} ${effects === 1 ? 'effect' : 'effects'} on them` : '',
+    ].filter(Boolean);
+    return gone.length > 0 ? `${removed}, with ${[gone.slice(0, -1).join(', '), gone.at(-1)].filter(Boolean).join(' and ')}` : removed;
+  },
   duplicated: (name: string) => `Duplicated ${name}`,
   labelled: (name: string) => `Named ${name}`,
   unlabelled: (name: string) => `Removed the label of ${name}`,
   coloured: (name: string) => `Changed the colour of ${name}`,
   setChanged: 'Changed the set',
+  lightChanged: 'Changed the light',
+  lampAdded: 'Added a lamp',
+  soundChanged: 'Changed what is heard',
+  lookChanged: (name: string) => `Changed how ${name} looks`,
+  weatherAlready: (weather: string) => `${weather} is in the scene already.`,
+  /** After an edit that gave an effect a time or a place of its own. */
+  offItsBlow: (edited: string) => `${edited}. It is on no blow now.`,
+  /** After an edit that changed a fight, for the effects that were on its blows: what went, and what moved. */
+  withBlows: (edited: string, gone: readonly string[], moved: readonly string[]) => {
+    const names = (all: readonly string[]) => (all.length > 2 ? `${all.length} effects` : all.join(' and '));
+    const told = [
+      ...(gone.length > 0 ? [`${names(gone)} went with ${gone.length > 1 ? 'their blows' : 'its blow'}`] : []),
+      ...(moved.length > 0 ? [`${names(moved)} moved with ${moved.length > 1 ? 'their blows' : 'its blow'}`] : []),
+    ];
+    return told.length > 0 ? `${[edited, ...told].join('. ')}.` : edited;
+  },
+  effectPutOn: (effect: string, name: string) => `Added ${effect} on ${name}`,
+  effectChanged: (effect: string) => `Changed ${effect}`,
+  presenceChanged: (name: string) => `Changed when ${name} is there`,
+  alwaysThere: (name: string) => `${name} is there the whole shot`,
   markAdded: (name: string) => `Added a mark for ${name}`,
+  /** I, or "Add a mark here", at a moment that has one: it is left as it is, with how they get there and how long they wait. */
+  markAlreadyHere: (name: string) => `${name} has a mark at this moment already.`,
+  cameraKeyAlreadyHere: 'The camera has a key at this moment already.',
   markChanged: (name: string) => `Changed a mark of ${name}`,
   markRemoved: (name: string) => `Removed a mark of ${name}`,
+  faceSet: (expression: string, name: string, seconds: number) => `${expression} for ${name} at ${seconds} s`,
+  faceGiven: (name: string) => `${name} has a face now`,
+  /** Another body has other arms: a blow of a fight set before can end short of the one it is aimed at. */
+  faceGivenAndMisses: (name: string, blows: number) =>
+    `${name} has a face now. ${blows === 1 ? 'One blow of the fight misses' : `${blows} blows of the fight miss`} now: ask the assistant to set the fight again.`,
+  faceRemoved: (expression: string, name: string) => `Removed ${expression} from ${name}`,
   motionApplied: (motion: string, name: string) => `${name}: ${motion}`,
   cameraMoved: 'Moved the camera',
   cameraKeyAdded: 'Added a camera key',
@@ -580,6 +851,7 @@ export const LAYOUT_STUDIO_EDITS = {
   cameraKeyRemoved: 'Removed a camera key',
   cameraMoveApplied: (move: string) => `Camera move: ${move}`,
   framed: (size: string, name: string) => `Framed ${name}: ${size}`,
+  framedAndLetGo: (size: string, name: string, followed: string) => `Framed ${name}: ${size}. The camera no longer follows ${followed}.`,
   lensChanged: (mm: number) => `Lens ${mm} mm`,
   shotLength: (seconds: number) => `Shot length ${seconds} s`,
   shotShape: (aspect: string) => `Shot shape ${aspect}`,
@@ -588,6 +860,8 @@ export const LAYOUT_STUDIO_EDITS = {
   /** A change the layout's rules turned down. `reason` is the rule's own sentence. */
   refused: (reason: string) => `That change can't be made: ${reason}`,
   nothingSelected: 'Select something first.',
+  /** A key or a button pressed while the view's handles have something by the pointer. */
+  letGoFirst: 'Let go of what you are dragging first.',
   needsPerson: 'Select a person first.',
   needsView: 'The 3D view is not running, so the camera has no place to be put.',
   needsSubject: 'Add someone or something to the scene first.',

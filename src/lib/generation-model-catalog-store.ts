@@ -9,7 +9,6 @@ import {
   CatalogError,
   GENERATION_MODEL_CATALOG_DESCRIPTOR_SCHEMA_VERSION,
   GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
-  buildGenerationModelCatalog,
   projectGenerationModelDescriptor,
   quoteGenerationModel,
   type CatalogPlatform,
@@ -26,6 +25,7 @@ import {
   buildCodeGenerationModelOperations,
   type GenerationModelOperationalConfig,
 } from '@/lib/generation-model-runtime';
+import { buildListedGenerationModelCatalog } from '@/lib/model-list-order';
 import { createServiceClient } from '@/lib/server-helpers';
 
 export type GenerationModelCatalogSource = 'code' | 'shadow' | 'database';
@@ -317,7 +317,7 @@ function projectDatabaseRelease(
 
 function codeSnapshot(platform: CatalogPlatform, schemaVersion: number): PublishedGenerationModelCatalogSnapshot {
   return {
-    catalog: buildGenerationModelCatalog({ platform, schemaVersion }),
+    catalog: buildListedGenerationModelCatalog({ platform, schemaVersion }),
     operations: new Map(buildCodeGenerationModelOperations().map((entry) => [entry.modelId, entry])),
     source: 'code',
     releaseId: null,

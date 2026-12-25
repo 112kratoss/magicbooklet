@@ -210,7 +210,8 @@ function legacyFallbackAffordances(
       // seedance-2-5-flash is sent no clip yet.
       maxDurationSeconds: modelId === 'seedance-2-5-flash'
         ? null
-        : modelId === 'seedance-2-5' || modelId === 'seedance-2-6' || modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash'
+        : modelId === 'seedance-2-5' || modelId === 'seedance-2-6' || modelId === 'seedance-2-6-flash' || modelId === 'magi-2'
+          || modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash'
           ? 30
           : modelId === 'happywan'
             ? 45

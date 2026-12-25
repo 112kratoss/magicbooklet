@@ -3,15 +3,13 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendInfo } from '@/lib/backend-logger';
-import { editLayoutWithOps } from '@/lib/layout-agent-service';
-import { reportShots } from '@/lib/layout-agent-view';
+import { editLayoutWithOps, findLandedLayoutBatch } from '@/lib/layout-agent-service';
+import { loadLayoutHidden, reportShots } from '@/lib/layout-agent-view';
 import {
   LAYOUT_ASSISTANT_KEY_PATTERN,
   LAYOUT_ASSISTANT_LIMITS,
   LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
   LAYOUT_ASSISTANT_PRICING,
-  LAYOUT_ASSISTANT_WITHHELD_OPS,
-  LAYOUT_ASSISTANT_WITHHELD_WORDS,
   LAYOUT_ASSISTANT_WRITERS,
   isLayoutAssistantPricing,
   layoutAssistantAppliedLine,
@@ -20,6 +18,7 @@ import {
   layoutAssistantGivenUpCallKieCredits,
   layoutAssistantHoldCredits,
   layoutAssistantReplyText,
+  layoutAssistantWithheldWords,
   layoutAssistantWorstKieCredits,
   readLayoutAssistantRequest,
   type LayoutAssistantAnswer,
@@ -33,18 +32,22 @@ import {
 } from '@/lib/layout-assistant';
 import {
   buildLayoutAssistantRepairPrompt,
+  buildLayoutAssistantShownPrompt,
   buildLayoutAssistantSystemPrompt,
   buildLayoutAssistantUserPrompt,
+  layoutAssistantOpGroups,
+  layoutAssistantOpGroupsNamed,
   layoutAssistantPromptBytes,
   readLayoutAssistantAnswer,
   viewLayoutForAssistant,
+  type LayoutAssistantRefusedAnswer,
 } from '@/lib/layout-assistant-prompt';
 import { LAYOUT_ASSISTANT_USAGE, type LayoutAssistantHold, type LayoutAssistantUsage } from '@/lib/layout-assistant-usage';
 import { askLayoutAssistantWriter, type LayoutAssistantAskFunction } from '@/lib/layout-assistant-writer';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import type { LayoutOpError } from '@/lib/layout-ops';
 import { readLayoutProject } from '@/lib/layout-project-service';
-import type { LayoutProject } from '@/lib/layout-projects';
+import { summarizeLayoutDoc, type LayoutProject } from '@/lib/layout-projects';
 
 /**
  * One message to the layout assistant (plan decision 5), from the request to the charge.
@@ -99,6 +102,7 @@ export type LayoutAssistantServiceResult = ({ ok: true; status: 200; body: Layou
 
 export interface LayoutAssistantServiceDependencies {
   readLayoutProject?: typeof readLayoutProject;
+  findLandedLayoutBatch?: typeof findLandedLayoutBatch;
   editLayoutWithOps?: typeof editLayoutWithOps;
   ask?: LayoutAssistantAskFunction;
   /** Null where the ledger cannot settle by use, or the price is not set: the message is refused unasked. */
@@ -149,11 +153,11 @@ function historyThatFits(history: readonly LayoutAssistantTurn[], build: (turns:
 }
 
 /** What the open shot's report finds wrong in a layout the assistant has just changed. */
-function problemsOf(doc: LayoutDoc, shotId: string): LayoutAssistantProblem[] {
+async function problemsOf(doc: LayoutDoc, shotId: string): Promise<LayoutAssistantProblem[]> {
   try {
     const shot = doc.scenes.some((scene) => scene.shots.some((candidate) => candidate.id === shotId)) ? shotId : doc.scenes[0]!.shots[0]!.id;
-    return reportShots(doc, [shot])
-      .flatMap((report) => report.problems.map((problem) => ({ shotId: report.shot_id, severity: problem.severity, message: problem.message })))
+    return reportShots(doc, [shot], { hidden: await loadLayoutHidden() })
+      .flatMap((report) => [...report.problems, ...report.warnings].map((problem) => ({ shotId: report.shot_id, severity: problem.severity, message: problem.message })))
       .slice(0, LAYOUT_ASSISTANT_LIMITS.problems);
   } catch (error) {
     // The change is saved: a report that cannot be made must not turn its answer into a failure.
@@ -207,6 +211,7 @@ export async function answerLayoutAssistantMessage({
   dependencies?: LayoutAssistantServiceDependencies;
 }): Promise<LayoutAssistantServiceResult> {
   const read = dependencies.readLayoutProject ?? readLayoutProject;
+  const findLanded = dependencies.findLandedLayoutBatch ?? findLandedLayoutBatch;
   const edit = dependencies.editLayoutWithOps ?? editLayoutWithOps;
   const ask = dependencies.ask ?? askLayoutAssistantWriter;
   const usage = dependencies.usage === undefined ? LAYOUT_ASSISTANT_USAGE : dependencies.usage;
@@ -229,6 +234,37 @@ export async function answerLayoutAssistantMessage({
   const found = await read({ supabase, userId, projectId });
   if (!found.ok) return found;
   const { layout } = found.body;
+
+  /**
+   * This message's own change, where the layout's history shows it: the revision one version on
+   * from the one the message was made for holds the very document its operations give. Told by
+   * what the document holds, since another of the creator's messages can be answered at the same
+   * time and its change is one version on and the assistant's too. Null where the history shows
+   * something else and `unknown` where it could not be read: the hold then goes back either way,
+   * which errs on the creator's side.
+   */
+  const landedChange = async (ops: readonly unknown[]): Promise<{ layout: LayoutProject; applied: string[] } | 'unknown' | null> => {
+    // All of it: this is asked from the `catch` of the message, and a throw here, in the read or
+    // in what is made of it, would leave that `catch` with the hold neither kept nor given back.
+    try {
+      const found = await findLanded({ supabase, userId, projectId, base: layout.doc, docVersion: layout.docVersion, ops });
+      if (found.state === 'unknown') {
+        // What says a change may have gone unpaid: its save was not answered, and neither was this.
+        logBackendError('layout_assistant_landed_check_failed', { projectId, docVersion: layout.docVersion });
+        return 'unknown';
+      }
+      if (found.state === 'absent') return null;
+      const landed = {
+        layout: { ...layout, docVersion: layout.docVersion + 1, doc: found.doc, summary: summarizeLayoutDoc(found.doc), updatedAt: new Date(now()).toISOString() },
+        applied: found.applied,
+      };
+      logBackendInfo('layout_assistant_landed_change_recognised', { projectId, docVersion: layout.docVersion + 1 });
+      return landed;
+    } catch (error) {
+      logBackendError('layout_assistant_landed_check_failed', { error });
+      return 'unknown';
+    }
+  };
 
   const release = async (hold: LayoutAssistantHold, reason: string): Promise<void> => {
     try {
@@ -310,13 +346,20 @@ export async function answerLayoutAssistantMessage({
     return repeatOnly ? notARepeat() : movedOn();
   }
 
-  const view = viewLayoutForAssistant(layout.doc, request.shotId);
+  const groups = layoutAssistantOpGroups(layout.doc, request);
+  const view = viewLayoutForAssistant(layout.doc, request.shotId, groups, await loadLayoutHidden());
   const system = buildLayoutAssistantSystemPrompt();
   const { json } = view;
-  const fitted =
+  /** The message with the notes of these groups, and as many earlier turns as fit. */
+  const messageWith = (given: readonly string[]) =>
     json === null
       ? null
-      : historyThatFits(request.history, (turns) => buildLayoutAssistantUserPrompt({ view: { ...view, json }, docVersion: layout.docVersion, history: turns, message: request.message }), system);
+      : historyThatFits(
+          request.history,
+          (turns) => buildLayoutAssistantUserPrompt({ view: { ...view, json }, docVersion: layout.docVersion, history: turns, message: request.message, groups: given }),
+          system,
+        );
+  const fitted = messageWith(groups);
   if (fitted === null) {
     return refuse(422, 'LAYOUT_ASSISTANT_LAYOUT_TOO_LARGE', 'This layout is too large for the assistant. Change it by hand, or work in a layout with fewer subjects.');
   }
@@ -411,70 +454,13 @@ export async function answerLayoutAssistantMessage({
       afterMs: now() - began,
     });
 
-  try {
-    type Round = { kind: 'applied'; reply: string; layout: LayoutProject; applied: string[] } | { kind: 'answered'; reply: string } | { kind: 'refused'; raw: string; errors?: LayoutOpError[]; unreadable?: string } | { kind: 'stop'; refusal: Refusal };
-    /** One ask and what became of its answer. Null: no writer answered. */
-    const round = async (order: readonly LayoutAssistantWriterId[], user: string): Promise<{ round: Round; writer: LayoutAssistantWriterId } | null> => {
-      const answered = await askInOrder(order, user);
-      if (answered === null) return null;
-      const { writer } = answered;
-      const answer = readLayoutAssistantAnswer(answered.text);
-      if (!answer.ok) return { writer, round: { kind: 'refused', raw: answered.text, unreadable: answer.error } };
-      if (answer.ops.length === 0) return { writer, round: { kind: 'answered', reply: answer.reply } };
-      // What the assistant is not offered it may not send either: the studio could not show it.
-      const withheld = answer.ops.flatMap((op, index): LayoutOpError[] => {
-        const name = typeof op === 'object' && op !== null ? (op as { op?: unknown }).op : undefined;
-        return typeof name === 'string' && LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name) ? [{ index, op: name, message: LAYOUT_ASSISTANT_WITHHELD_WORDS }] : [];
-      });
-      if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, errors: withheld } };
-      const change = { supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' as const };
-      let edited = await edit(change);
-      // A save that landed and whose answer was lost comes back as the service's failure, and
-      // giving the hold back for it would give the change away. Sent once more, it is known as
-      // its own repeat and answered as saved; one that had not landed is saved now.
-      if (!edited.ok && edited.kind === 'service' && edited.failure.status >= 500) edited = await edit(change);
-      if (edited.ok) return { writer, round: { kind: 'applied', reply: answer.reply, layout: edited.layout, applied: edited.applied.map(layoutAssistantAppliedLine) } };
-      if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, errors: edited.errors } };
-      if (edited.kind === 'conflict') {
-        return { writer, round: { kind: 'stop', refusal: refuse(409, 'LAYOUT_VERSION_CONFLICT', CONFLICT_WORDS, { docVersion: edited.layout.docVersion }) } };
-      }
-      return { writer, round: { kind: 'stop', refusal: edited.failure } };
-    };
+  /** How a message that was answered ends: a change that was saved, or words alone. */
+  type Ended = { kind: 'applied'; reply: string; layout: LayoutProject; applied: string[] } | { kind: 'answered'; reply: string };
+  /** Every batch this message sent to be saved, with the words it came with, in order. */
+  const sent: Array<{ ops: readonly unknown[]; reply: string }> = [];
 
-    let last = await round(LAYOUT_ASSISTANT_WRITERS, fitted.user);
-    if (last?.round.kind === 'refused') {
-      const repair = buildLayoutAssistantRepairPrompt({
-        userPrompt: fitted.user,
-        previousAnswer: last.round.raw,
-        errors: last.round.errors,
-        unreadable: last.round.unreadable,
-      });
-      // The writer that answered is asked to correct its own answer first.
-      const order = [last.writer, ...LAYOUT_ASSISTANT_WRITERS.filter((writer) => writer !== last!.writer)];
-      if (layoutAssistantPromptBytes(system, repair) <= LAYOUT_ASSISTANT_LIMITS.promptBytes) last = (await round(order, repair)) ?? last;
-    }
-
-    if (last === null) {
-      await release(hold, 'no writer answered');
-      record('failed', 0);
-      return unpaid(refuse(502, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS));
-    }
-    const result = last.round;
-    if (result.kind === 'stop') {
-      await release(hold, `stopped: ${result.refusal.body.code}`);
-      record(result.refusal.body.code, 0);
-      return unpaid(result.refusal);
-    }
-    if (result.kind === 'refused') {
-      await release(hold, 'the batch was refused twice');
-      record('not_applied', 0);
-      return unpaid({
-        ok: true,
-        status: 200,
-        body: { outcome: 'not_applied', reply: NOT_APPLIED_WORDS, applied: [], docVersion: layout.docVersion, layout: null, problems: [], charge: { credits: 0, remainingCredits: null } },
-      });
-    }
-
+  /** Settles the hold for what the message used and answers it. */
+  const conclude = async (result: Ended): Promise<LayoutAssistantServiceResult> => {
     const changed = result.kind === 'applied' ? result.layout : null;
     // What the message cost. The ledger is told this as it is: it charges the hold, makes a short
     // one up from the balance of that moment, never goes above the ceiling the hold was asked
@@ -486,7 +472,7 @@ export async function answerLayoutAssistantMessage({
       reply: result.reply,
       applied: result.kind === 'applied' ? result.applied : [],
       docVersion: changed ? changed.docVersion : layout.docVersion,
-      problems: changed ? problemsOf(changed.doc, view.shotId) : [],
+      problems: changed ? await problemsOf(changed.doc, view.shotId) : [],
     };
     type Settled = { kind: 'done'; charge: NonNullable<LayoutAssistantAnswer['charge']> } | { kind: 'amount' } | { kind: 'unknown' };
     /**
@@ -544,9 +530,151 @@ export async function answerLayoutAssistantMessage({
     if (charge === null) logBackendError('layout_assistant_settle_gave_up', { holdId: hold.id, credits: cost, tries: SETTLE_TRIES });
     record(answer.outcome, charge?.credits ?? cost);
     return counted({ ok: true, status: 200, body: { ...answer, layout: changed, charge } }, true);
+  };
+
+  try {
+    type Round = Ended | { kind: 'refused'; raw: string; ops?: unknown[]; errors?: LayoutOpError[]; unreadable?: string } | { kind: 'asked'; raw: string; groups: string[] } | { kind: 'stop'; refusal: Refusal };
+    /** One ask and what became of its answer. Null: no writer answered. */
+    const round = async (order: readonly LayoutAssistantWriterId[], user: string): Promise<{ round: Round; writer: LayoutAssistantWriterId } | null> => {
+      const answered = await askInOrder(order, user);
+      if (answered === null) return null;
+      const { writer } = answered;
+      const answer = readLayoutAssistantAnswer(answered.text);
+      if (!answer.ok) return { writer, round: { kind: 'refused', raw: answered.text, unreadable: answer.error } };
+      if (answer.ops.length === 0) return { writer, round: { kind: 'answered', reply: answer.reply } };
+      // Asked for the fields of operations the message only names: nothing beside it is applied.
+      const named = layoutAssistantOpGroupsNamed(answer.ops);
+      if (named.asked) return { writer, round: { kind: 'asked', raw: answered.text, groups: named.groups } };
+      // What the assistant is not offered it may not send either: the studio could not show it.
+      const withheld = answer.ops.flatMap((op, index): LayoutOpError[] => {
+        const message = layoutAssistantWithheldWords(op);
+        return message === null ? [] : [{ index, op: (op as { op: string }).op, message }];
+      });
+      if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, ops: answer.ops, errors: withheld } };
+      const change = { supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' as const };
+      // A save that throws is a save that was not answered, like one the service says failed.
+      const tryEdit = async (): Promise<Awaited<ReturnType<typeof edit>>> => {
+        try {
+          return await edit(change);
+        } catch (error) {
+          logBackendError('layout_assistant_edit_threw', { error });
+          return { ok: false, kind: 'service', failure: { ok: false, status: 500, body: { error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' } } };
+        }
+      };
+      const unanswered = (result: Awaited<ReturnType<typeof edit>>): boolean => !result.ok && result.kind === 'service' && result.failure.status >= 500;
+      sent.push({ ops: answer.ops, reply: answer.reply });
+      let edited = await tryEdit();
+      // A save that landed and whose answer was lost comes back as the service's failure, and
+      // giving the hold back for it would give the change away. Sent once more, it is known as
+      // its own repeat and answered as saved; one that had not landed is saved now.
+      const firstUnanswered = unanswered(edited);
+      if (firstUnanswered) edited = await tryEdit();
+      // The repeat can go unanswered too, or be met by a newer version that somebody else wrote
+      // after the first one landed. Given back then, the hold was the least of it: the page was
+      // told the message changed nothing and to send it again, and the second sending applied the
+      // change a second time. So the history is asked whether this batch is what took the layout
+      // on from the version it was made for; where it is, the change is told and charged.
+      if (firstUnanswered && !edited.ok && (unanswered(edited) || edited.kind === 'conflict')) {
+        const landed = await landedChange(answer.ops);
+        if (landed !== null && landed !== 'unknown') {
+          return { writer, round: { kind: 'applied', reply: answer.reply, layout: landed.layout, applied: landed.applied.map(layoutAssistantAppliedLine) } };
+        }
+        // Not known is not "nothing was changed": a conflict would be answered in those words. The
+        // hold goes back, and the page is told it could not be told.
+        if (landed === 'unknown' && edited.kind === 'conflict') return { writer, round: { kind: 'stop', refusal: unknownOutcome() } };
+      }
+      if (edited.ok) return { writer, round: { kind: 'applied', reply: answer.reply, layout: edited.layout, applied: edited.applied.map(layoutAssistantAppliedLine) } };
+      if (edited.kind === 'operations') return { writer, round: { kind: 'refused', raw: answered.text, ops: answer.ops, errors: edited.errors } };
+      if (edited.kind === 'conflict') {
+        return { writer, round: { kind: 'stop', refusal: refuse(409, 'LAYOUT_VERSION_CONFLICT', CONFLICT_WORDS, { docVersion: edited.layout.docVersion }) } };
+      }
+      return { writer, round: { kind: 'stop', refusal: edited.failure } };
+    };
+
+    let last = await round(LAYOUT_ASSISTANT_WRITERS, fitted.user);
+    // It may ask for notes once and be corrected once, in whichever order it needs them. The calls
+    // of a message are counted for all of its rounds together (`askInOrder`), so is their time.
+    let given: readonly string[] = groups;
+    let shown = false;
+    let corrected = false;
+    let refused: LayoutAssistantRefusedAnswer | null = null;
+    while (last?.round.kind === 'refused' || last?.round.kind === 'asked') {
+      const before: Extract<Round, { kind: 'refused' | 'asked' }> = last.round;
+      const again = before.kind === 'asked' && shown;
+      if (corrected && (before.kind === 'refused' || again)) break;
+      // The notes of an operation sent without them come with its correction: its fields were a guess.
+      const wanted = before.kind === 'asked' ? before.groups : layoutAssistantOpGroupsNamed(before.ops ?? []).groups;
+      const missing = wanted.filter((group) => !given.includes(group));
+      const noted = missing.length === 0 ? messageWith(given) : messageWith([...given, ...missing]);
+      let next: string | null;
+      if (before.kind === 'asked' && !again) {
+        // Null: the notes it asked for do not fit beside the layout, and without them it could only guess.
+        // The refused answer is what gives way where the message is near the limit: the round is worth more.
+        const showing = (characters: number) => noted && buildLayoutAssistantShownPrompt(noted.user, before.groups.length > 0, refused && { ...refused, previousAnswer: refused.previousAnswer.slice(0, characters) });
+        next = showing(Infinity);
+        if (refused && next !== null && layoutAssistantPromptBytes(system, next) > LAYOUT_ASSISTANT_LIMITS.promptBytes) next = showing(500);
+        shown = true;
+      } else {
+        refused = {
+          previousAnswer: before.raw,
+          errors: before.kind === 'refused' ? before.errors : undefined,
+          unreadable: before.kind === 'refused' ? before.unreadable : 'It asked for the fields of more operations a second time.',
+        };
+        next = buildLayoutAssistantRepairPrompt({ userPrompt: (noted ?? messageWith(given) ?? fitted).user, ...refused, shown });
+        corrected = true;
+      }
+      if (noted !== null) given = [...given, ...missing];
+      if (next === null || layoutAssistantPromptBytes(system, next) > LAYOUT_ASSISTANT_LIMITS.promptBytes) break;
+      // The writer that answered is asked again first.
+      const { writer }: { writer: LayoutAssistantWriterId } = last;
+      const answered = await round([writer, ...LAYOUT_ASSISTANT_WRITERS.filter((other) => other !== writer)], next);
+      if (answered === null) break;
+      last = answered;
+    }
+
+    if (last === null) {
+      await release(hold, 'no writer answered');
+      record('failed', 0);
+      return unpaid(refuse(502, 'LAYOUT_ASSISTANT_FAILED', FAILED_WORDS));
+    }
+    const result = last.round;
+    if (result.kind === 'stop') {
+      await release(hold, `stopped: ${result.refusal.body.code}`);
+      record(result.refusal.body.code, 0);
+      return unpaid(result.refusal);
+    }
+    if (result.kind === 'refused' || result.kind === 'asked') {
+      await release(hold, result.kind === 'asked' ? 'it asked for notes and did not answer with them' : 'the batch was refused twice');
+      record('not_applied', 0);
+      return unpaid({
+        ok: true,
+        status: 200,
+        body: { outcome: 'not_applied', reply: NOT_APPLIED_WORDS, applied: [], docVersion: layout.docVersion, layout: null, problems: [], charge: { credits: 0, remainingCredits: null } },
+      });
+    }
+
+    return await conclude(result);
   } catch (error) {
-    // The hold goes back, so nothing is charged; whether a change was saved before this is not known.
     logBackendError('layout_assistant_message_failed', { error });
+    // A change may have been saved before this. Given back unasked, the hold would give it away:
+    // the page is told it cannot be told, sends the message again, and is answered that it was
+    // not charged. So the history is asked, as for a save that was not answered, whether a batch
+    // this message sent is what took the layout on; where it is, the change is told and charged.
+    for (const batch of [...sent].reverse()) {
+      const landed = await landedChange(batch.ops);
+      if (landed === 'unknown') break;
+      if (landed === null) continue;
+      try {
+        return await conclude({ kind: 'applied', reply: batch.reply, layout: landed.layout, applied: landed.applied.map(layoutAssistantAppliedLine) });
+      } catch (again) {
+        // Not given back: the change is saved. A hold still pending goes back with the sweep of
+        // pending charges, and this line is what says the message may have gone unpaid.
+        logBackendError('layout_assistant_message_failed_after_landed_change', { error: again, holdId: hold.id });
+        return counted(unknownOutcome(), true);
+      }
+    }
+    // Nothing was saved, or the history could not say: the hold goes back, which errs on the
+    // creator's side, and nothing is said of the layout or the charge.
     await release(hold, 'the message failed');
     return unpaid(unknownOutcome());
   }

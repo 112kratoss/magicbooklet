@@ -20,6 +20,7 @@ describe('mobile API CORS proxy', () => {
   it('matches mobile API paths without opening unrelated APIs', () => {
     expect(isMobileCorsPath('/api/generation-models')).toBe(true);
     expect(isMobileCorsPath('/api/generation-models/quote')).toBe(true);
+    expect(isMobileCorsPath('/api/generation-models/quotes')).toBe(true);
     expect(isMobileCorsPath('/api/app-version')).toBe(true);
     expect(isMobileCorsPath('/api/enhance-prompt')).toBe(true);
     expect(isMobileCorsPath('/api/uploads/media/sign')).toBe(true);
@@ -84,6 +85,7 @@ describe('mobile API CORS proxy', () => {
     expect(response.headers.get('Access-Control-Allow-Headers')).toContain('Authorization');
     expect(response.headers.get('Access-Control-Allow-Headers')).toContain('X-Magicbooklet-Api-Version');
     expect(response.headers.get('Access-Control-Allow-Headers')).toContain('X-Magicbooklet-Installation-Id');
+    expect(response.headers.get('Access-Control-Allow-Headers')).toContain('X-Magicbooklet-Ai-Maker');
     // How long the app waits for the enhancer (contracts/mobile-api-v1.json, enhancePrompt.clientWait).
     expect(response.headers.get('Access-Control-Allow-Headers')).toContain('X-Magicbooklet-Wait-Ms');
     expect(response.headers.get('Access-Control-Expose-Headers')).toContain('X-Magicbooklet-Min-App-Version');

@@ -25,7 +25,8 @@ export type LayoutSaveAnswer =
   | { ok: false; reason: 'missing' | 'refused' | 'failed'; code: string | null; message: string };
 
 export type LayoutLoadAnswer =
-  | { ok: true; id: string; title: string; docVersion: number; doc: LayoutDoc }
+  /** `features`: what the document uses, by name (layout-features.ts), where the server named them. */
+  | { ok: true; id: string; title: string; docVersion: number; doc: LayoutDoc; features?: readonly string[] }
   | { ok: false; reason: 'missing' | 'failed' };
 
 /** Where the layout is on the server and who took it there. */
@@ -95,6 +96,8 @@ export type LayoutExportRequestEnd = { exportId: string } | { failure: LayoutExp
 
 /** A claim holds the layout still while it is asked: past this it is given up, and asked again later. */
 const CLAIM_TIMEOUT_MS = 8_000;
+/** A save or a create of the largest layout over a slow line, with room: past it nothing is coming. */
+const SAVE_TIMEOUT_MS = 60_000;
 
 export interface LayoutStudioApi {
   create(input: { title: string; doc: LayoutDoc }, options?: LayoutCreateOptions): Promise<LayoutSaveAnswer>;
@@ -134,7 +137,7 @@ export function layoutSaveOutlivesPage(payload: unknown): boolean {
 }
 
 interface SavedBody {
-  layout?: { id?: unknown; title?: unknown; docVersion?: unknown; doc?: unknown };
+  layout?: { id?: unknown; title?: unknown; docVersion?: unknown; doc?: unknown; features?: unknown };
   replayed?: unknown;
   error?: unknown;
   code?: unknown;
@@ -169,6 +172,10 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
           ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
         },
         body,
+        // A deadline, as the questions have: a save that never settled (a machine that slept, a
+        // socket that died without an error) held every later save behind it, with no "Save
+        // again" to press. Given up, it is a save that got no answer, which is tried again.
+        signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
         // Every save small enough is one the browser finishes after the page: a creator who closes
         // the tab while a save flies has still saved. A larger one is an ordinary request, and the
         // page asks before it is left with such a save not yet landed (the save coordinator).
@@ -267,7 +274,12 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
     async version(id, options) {
       let response: Response;
       try {
-        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}?view=version${options?.agent ? '&agent=1' : ''}`, { method: 'GET' });
+        // A deadline, as the claim has: the follower asks one question at a time, so one that
+        // never settled (a sleeping machine, a changed network) would end its following for good.
+        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}?view=version${options?.agent ? '&agent=1' : ''}`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS),
+        });
       } catch {
         return { ok: false, reason: 'failed' };
       }
@@ -297,7 +309,7 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
     async load(id) {
       let response: Response;
       try {
-        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}`, { method: 'GET' });
+        response = await fetchImpl(`/api/layouts/${encodeURIComponent(id)}`, { method: 'GET', signal: AbortSignal.timeout(SAVE_TIMEOUT_MS) });
       } catch {
         return { ok: false, reason: 'failed' };
       }
@@ -313,6 +325,7 @@ export function createLayoutStudioApi(fetchImpl: LayoutFetch): LayoutStudioApi {
         title: typeof layout.title === 'string' ? layout.title : '',
         docVersion: layout.docVersion,
         doc: layout.doc as LayoutDoc,
+        ...(Array.isArray(layout.features) ? { features: layout.features.filter((name): name is string => typeof name === 'string') } : {}),
       };
     },
   };

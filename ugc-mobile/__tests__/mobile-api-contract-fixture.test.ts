@@ -591,6 +591,12 @@ const successCases: Array<{
     }),
   },
   {
+    key: 'quoteGenerationModels',
+    call: (api) => api.quoteGenerationModels(
+      mobileApiContract.endpoints.quoteGenerationModels.request.quotes as Parameters<MagicbookletApiClient['quoteGenerationModels']>[0],
+    ),
+  },
+  {
     key: 'signPostResourceFileUpload',
     call: (api) => api.signPostResourceFileUpload({
       fileName: 'prompt.txt',

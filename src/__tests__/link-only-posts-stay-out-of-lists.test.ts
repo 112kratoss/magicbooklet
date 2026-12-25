@@ -100,11 +100,9 @@ describe('link-only posts stay out of every list', () => {
       }
     }
     expect(Object.fromEntries(open)).toEqual({
-      // The operator console's "private" filter and count: everything that is not public, for
-      // an operator, behind the admin gate.
-      'lib/admin-content-service.ts': [
-        "neq('visibility', 'public')",
-        "neq('visibility', 'public')",
+      // The operator console's state filter on its own list of posts, behind the admin gate.
+      'lib/admin-posts-service.ts': [
+        "eq('visibility', options.state).is('archived_at', null)",
       ],
       // A creator's own posts, filtered by the visibility they picked: always `.eq('user_id', …)` too.
       'lib/owner-posts.ts': [

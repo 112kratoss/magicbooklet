@@ -42,6 +42,8 @@ export const ALLOWED_INLINED_ROOT_PATH_PATTERN = /^\/ROOT\/(?:$|node_modules\/ne
 export const FFMPEG_REQUIRED_ROUTE_MANIFESTS = [
   'app/api/cron/backend-jobs/route.js.nft.json',
   'app/api/cron/generation-completions/route.js.nft.json',
+  // A layout's clip, drawn and encoded on the server.
+  'app/api/cron/layout-export-draw/route.js.nft.json',
   'app/api/cron/media-preview-repair/route.js.nft.json',
   'app/api/generate/route.js.nft.json',
   'app/api/generate-video/route.js.nft.json',

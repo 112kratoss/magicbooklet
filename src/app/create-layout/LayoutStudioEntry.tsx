@@ -6,7 +6,8 @@ import { useSearchParams } from 'next/navigation';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
-import { layoutStudioInstanceFor, layoutStudioInstanceStored, readLayoutStudioOpen, type LayoutStudioInstance } from '@/lib/layout-list';
+import { layoutEntryShowsFor, type LayoutStudioInstance, layoutStudioInstanceFor, layoutStudioInstanceStored, type LayoutStudioOpen, readLayoutStudioOpen } from '@/lib/layout-list';
+import { currentLayoutEntryPlace, readLayoutShownFromEntry } from '@/lib/layout-studio-entry-state';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
 import LayoutList from './LayoutList';
@@ -51,6 +52,22 @@ function nextInstance(mounted: LayoutStudioInstance | null, told: { instance: La
 }
 
 /**
+ * The layout the studio of the history entry the page is on shows, where the entry's address says
+ * something else. Read only while a studio is mounted, which no server render has. The page's own
+ * entry under a leave question keeps its address when a layout's address is written on the
+ * question's entry: "new" once a new layout is stored, the original's once a layout is kept as a
+ * copy (`layoutStudioInstanceFor`). Back onto it has made it the browser's entry by the time the
+ * page is drawn for it. A link is drawn first, with the browser still on the entry being left:
+ * that entry's record is not the link's, and is not read as it (`layoutEntryShowsFor`). And a
+ * leave chosen at the question for this entry's own address, which the router does nothing for,
+ * takes the record away first (`forgetLayoutShownOnLeave`), so the entry is taken at its address.
+ */
+function shownOnThisEntry(mounted: LayoutStudioInstance | null, open: LayoutStudioOpen): LayoutStudioOpen | null {
+  if (!mounted || typeof window === 'undefined') return null;
+  return layoutEntryShowsFor(open, window.location.search, readLayoutShownFromEntry(currentLayoutEntryPlace()));
+}
+
+/**
  * The page's two faces. An address that names a layout (`?id=`) or asks for a new one (`?new=`)
  * is the studio; any other is the list of the creator's layouts, which needs none of the studio's
  * code. The address is read from the router, not from `window.location`: on a navigation inside
@@ -66,8 +83,10 @@ function nextInstance(mounted: LayoutStudioInstance | null, told: { instance: La
 export default function LayoutStudioEntry({ agentConnected = false }: { agentConnected?: boolean }) {
   const open = readLayoutStudioOpen(useSearchParams());
   const [mounted, tell] = useReducer(nextInstance, null);
-  // The instance for this address, kept in state so the next address is judged against it.
-  const instance = open ? layoutStudioInstanceFor(mounted, open) : mounted;
+  // The instance for this address, kept in state so the next address is judged against it. None
+  // while the list is up: the studio is gone then, and what an entry is known to show is judged
+  // against a studio that is on the page (`shownOnThisEntry`), never one remembered from before.
+  const instance = open ? layoutStudioInstanceFor(mounted, open, shownOnThisEntry(mounted, open)) : null;
   if (instance !== mounted) tell({ instance });
   // Read once by the studio, as it is made: `tell` is the same function for the page's life.
   const stored = (id: string) => tell({ stored: id });

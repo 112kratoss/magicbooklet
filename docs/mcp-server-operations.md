@@ -838,12 +838,12 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 
 | Tool | What it does |
 |---|---|
-| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. With nothing asked, an overview and the short lists whole. |
+| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
-| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. |
-| `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. |
-| `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). |
+| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). `for_model` (a video model's id) adds `handoff`: the prompt for making the shot on that model, its settings and input slots, what does not fit, what words leave loose and what the layout does not say ("The handoff to a model", below). |
+| `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. `pictures: true` adds the start and end of each shot it changed. |
+| `request_layout_export` | Asks for the clip of one shot of the layout as it is now. This server draws it (`drawn_by: "server"`), or, where the answer says so, a studio the person has open does (`"studio"`). One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
 
 - **They are the studio's own services.** The validator, the work a batch may cost, the byte
@@ -864,11 +864,151 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   written after its answer, so a call still being answered, or a row that failed to be written, is
   missed, and two agents then share a revision; no change is written over unseen, since each edit
   names its version.
-- **They spend no credits, publish nothing, delete no layout and draw nothing.** The server has no
-  renderer: the agent reads the report, and the person opens `studio_url` to look.
-- **A clip is drawn by the creator's own open studio** (`layout_export_requests`,
-  `layout-export-request-service.ts`; in the studio, `layout-studio-agent-export.ts`). A request is of
-  one shot of the version the layout is at. The studio hears of it in the question where the layout is,
+- **Light is words** (`layout-light.ts`). `set_light` takes `from` (a side of a shot's picture at 0 s,
+  worked out once into the stored direction, or a heading), `elevationDeg`, `color` (`"preset"` puts
+  the preset's back), `lamps` (by `lampId`, only the ones sent, four a scene, `on` an entity to move
+  with it) and `removeLamps`; the preset itself (day, night) is still `set_environment`'s. The studio
+  draws them; the exported clip stays evenly lit, because its role line tells the model to take no
+  lighting from it. The report has a `LIGHT:` line where a scene has light of its own, and says nothing
+  of a direction nobody set.
+- **What is heard** (`layout-cues.ts`): `set_cues` puts lines, sounds and music at times of a shot, by
+  `cueId`, 24 a shot. A line's words are the creator's and come back as `text` and `delivery`, both
+  among the answer's `untrusted_fields`. The report has an `AUDIO:` line of a bounded length, and
+  advises on a line that cannot be said in its time, two voices at once, and a speaker nobody sees.
+  The clip has no sound: cues reach a model in the prompt, and turn its sound setting on.
+- **How things are to look** (`layout-look.ts`): `set_look` gives a subject (`entityId`) or the place
+  (`sceneId`) a few `words`, a picture, or both. The stand-ins and the clip stay plain: looks reach a
+  model in the prompt. A picture is `generationId`, the id of one of the creator's own finished
+  pictures, and never an address: the operation and the stored document both refuse one. The id is
+  looked up as the creator, by the read `get_generation` makes and under its rate limit
+  (`layout-look-pictures.ts`), before a batch is applied and again in a handoff. An id that finds
+  nothing is answered with the same words whether it was never made, is gone or is somebody else's,
+  and one of the creator's own that is no finished picture is said to be so. The document says
+  nothing of whose a picture is, so whatever reads one asks for the id as the creator. `words` is
+  among the `untrusted_fields`. The studio's assistant may set words and is refused a picture, since
+  it is shown none.
+- **The handoff to a model** (`layout-handoff.ts`) is code: no AI call, no price, no run, no signed
+  link, and the same answer for the same layout. It reads the model's published description
+  (`layout-handoff-model.ts`), so it counts against the catalog reads' limit too. A model that takes a
+  reference clip gets the clip's slot and a prompt that opens by saying what the clip is; one that
+  takes none gets the places, sizes and camera moves as numbers in words. CAMERA is told to both
+  (`layout-handoff-camera.ts`): the size of the picture, its side and its height, and when the camera
+  holds still, since a model left to itself drifts and no clip says "hold still". Of a person the size
+  is a film set's, by the shot report's own measure; of a car, an animal or a thing it is the share of
+  the picture that it takes as it is drawn (`layout-handoff-frame.ts`, whose sizes a test measures off
+  the models). The height is from what a person or a vehicle stands on, a stage or a roof, and of a
+  thing from the floor under whatever holds it. Still is measured in the picture: nothing in it, near
+  or far, slides or grows by more than 2% of its width between any two moments. A camera that rides on
+  something is told by its keys there, fixed to it or its way round it, and one inside a car by what it
+  looks out at. ACTION is made of moments, and
+  each part of the studio adds its own (`layout-handoff-moments.ts`,
+  `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
+  steps between the blows left to it; the lightest are left out when the prompt is longer than the model
+  works best with, and `left_out` says which. The size, the side and the height give way before a move
+  or a blow does. That the camera holds still never does, and nothing is left out for it. It invents nothing: `missing` lists the goal, looks
+  and sounds the layout does not hold. Where someone in the shot has a picture, the prompt calls it by
+  an @name (`@june`) and `inputs` gives its slot, `handle`, `label` and `generation_id`, with no
+  address: the agent gets that from `get_generation`. Every `@` of the creator's own words is taken
+  out first ("@JUNE" is JUNE), because a start refuses a prompt that names a picture it was not given.
+  What a start of that model would refuse is in `does_not_fit`: a length its reference runs do not
+  have, more pictures than it takes beside a clip, a start frame it cannot do without, and a prompt too
+  long once the start has written in which picture is whose. `layout-handoff-models.test.ts` starts
+  every video model of the code catalog on what this says fits. The prompt holds the creator's names,
+  labels and notes, so it is among the answer's `untrusted_fields`. It never names `referenceMode`.
+- **They spend no credits, publish nothing and delete no layout.**
+- **A picture is drawn here, when it is asked for** (`layout-pictures.ts`). The server has no GPU:
+  three.js builds the studio's own models, `layout-scene-pose.ts` stands them as the studio does,
+  and `layout-picture-raster.ts` draws them in the plain look a clip has. What a clip has not is
+  added: a floor grid, the frame's thirds and each subject's id. Ids and never labels: a label is
+  the creator's words. Both are evenly lit, so the set's light and fog, its lamps and a main light that
+  was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. A scene's
+  effects are drawn, with half the bits at most and a third of that where the scene is full of
+  people (`pictureRoom` in `layout-effects-picture.ts`, counted before a frame is drawn: 38 people,
+  weather and 21 effects are six frames in about 0.25 s), a fog effect among them, and smoke, fire or
+  fog that hides somebody is named as what hides them. Somebody who fades is as much there as they
+  are at that moment. One PNG an
+  answer, 512 KB at most. A picture that fails is left out, said to be, and logged as
+  `mcp_layout_picture_failed`; the call answers all the same, so an edit that was saved never reads
+  as failed. `layout-studio-pictures.spec.ts` holds the drawing to the studio's: outlines, colours
+  and what is hidden.
+- **The picture also says in words who is hidden, and by what** (`SEEN`), since an agent may not look
+  closely. Of the moments drawn it tells of the labelled subjects and those in `report_on`, or of
+  everyone where that is nobody, a quarter hidden or more, and of anybody at all who is wholly
+  hidden, but the very small. Each is told once for each thing that hides them, at the moment that loses the most of the
+  frame, with that thing's own share. Eight lines, then how many more. A plan tells the same from
+  above, where a roof or a shelf covers people.
+- **What a picture may cost is counted, never timed** (`LAYOUT_PICTURE_LIMITS`). The work is added up
+  in samples before any is drawn, so the same layout gives the same bytes on a busy server. A plan
+  has a limit and a frame has one (`planWork`, `frameWork`), since each holds the server without a
+  break: past it the picture is drawn coarse and says so. An answer has one for all its frames
+  (`work`): the ones past it are not drawn, and are named. A plan's paths are paid from `planWork`
+  too, up to `poseWork`: marks that crowd together share a moment, wider apart the more it would
+  cost (and then the answer says how many have none of their own), and other calls get a turn every
+  50 moments. On the dev Mac a limit's worth is about a
+  quarter of a second for a plan and a second for a whole answer. To change one, measure
+  the heaviest layout again: 39 clouds of scale 4, one in another, held the server for 11 seconds
+  before there were limits.
+- **Answers with pictures have a limit of their own**, 60 an account in 10 minutes, all its agents
+  together (`AGENT_LAYOUT_PICTURE_RATE_LIMIT` in `backend-rate-limit.ts`), beside the read or write
+  they came with. Past it the text is answered, an edit is saved, and the words say when the next
+  picture can be asked for (`picture.retry_after_seconds`, `picture.reset_at`). To change it, change
+  that constant and deploy: nothing in the database holds it, and a changed window starts a count
+  afresh.
+- **A clip is drawn by this server** (`layout-server-clip.ts`), so nothing has to be open. The request
+  is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
+  version the layout is at. Then who draws it is chosen, once, and the answer says which:
+  - The whole shot is asked what its frames would be of work, which draws nothing and takes a few
+    milliseconds a frame (`estimateLayoutClipMs`): in the middle of each of 24 parts or more, cut where
+    effects and people come and go, and where each effect is at its largest, 0.1 to 0.6 seconds after it
+    begins. Five frames are then drawn and timed, or one for each kind of part where there are more, and
+    each counts for as much of the shot as there is of its kind, so a storm between two looks is in it.
+    Over 200 seconds, it is a studio's (`too_long`), and so is a shot of this version that this server
+    ran out of time on before. On the dev Mac with little else running (2026-12-25) a clip was promised
+    1 to 36% more time than its drawing took, and asking took up to 1.5 seconds, 2.4 for 36 people with
+    faces and 24 explosions.
+  - One with a frame of more work than nine tenths of `LAYOUT_CLIP_FRAME_WORK`, about half a second's, is
+    a studio's from the beginning (`too_heavy`), and the agent is told that too much is close to the
+    camera: a clip is never drawn coarser, and a frame holds the server without a break. A frame between
+    those asked can still be past the limit, where a camera goes through a fire in a moment, say: the
+    drawing then stops there, as below.
+  - The site's day is counted: 60 clips a UTC day for everybody together
+    (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
+    cannot be made, it is a studio's. The worst day is 60 drawings stopped at 240 seconds, four hours
+    of one processor: about 0.70 US dollars at Mumbai's rates of 2026-12-24.
+  - Otherwise the drawing is woken behind the answer, as a publish wakes the media repair
+    (`cron-route-wake.ts`): `/api/cron/layout-export-draw?request=<id>`, behind the cron's bearer, in a
+    function of its own with 300 seconds. Nothing schedules it.
+
+  The route draws the one request it is given (`layout-export-draw-service.ts`). It claims it with a
+  token of its own, as a studio does, so a clip is drawn once whoever comes first; says the claim again
+  every 45 seconds; looks whether the creator has a place for one more upload; draws every frame at the clip's full size (`layout-clip-render.ts`) into ffmpeg
+  (`layout-clip-make.ts`); stores the clip and its stills in the creator's own staging folder; and
+  finishes the request with the export's id. It stops at 240 seconds, or at a frame too heavy for it, and
+  keeps nothing of a clip that is not whole: the request ends there as `too_long`, and the agent is told to
+  shorten the shot or to have the studio opened and ask again. With no place for the file it ends as
+  `no_room` before anything is drawn. A call to the database or to Storage that fails is made again after
+  1, 4 and 10 seconds, each step under the one signed upload; a still that cannot be stored is left out of
+  the record, and the clip is kept. An encoder that does nothing for 30 seconds is ended.
+  A clip has every puff and flake of the studio's, where a picture has fewer, and whoever fades is laid
+  over what is behind them as one, so nobody's far arm shows through their chest. For a five-second
+  clip on the dev Mac (2026-12-25) that is 5 s of drawing for two people, 7 s with an explosion or a
+  fade, 25 s with fog and rain, and 37 s for 38 people in a forest with all weathers and 20 fires and
+  smokes. `layout-studio-clip.spec.ts` holds such a clip to the studio's, frame by frame.
+
+  One process draws one clip at a time, since a drawing fills its one thread. A wake that finds it busy
+  leaves the request as it was (`busy`), and each `get_layout_export` that waits on it wakes the drawing
+  again, every 10 seconds, for as long as nobody has taken it. It does so only for a request this server
+  said it draws, which is a row of `backend_rate_limits` (scope `layout-server-clip:request`, the
+  request's id as the subject). A request that was taken and left is a studio's: a place in the site's day
+  is one drawing at most.
+
+  One log line says what came of it, `layout_clip_drawing`, with `outcome` (`drawn`, `busy`, `taken`,
+  `out_of_time`, `too_heavy`, `lost`, `failed` and the like), `frames`, `bytes` and `elapsedMs`; the wake's own is
+  `layout_clip_drawing_wake`. After a release, hold `elapsedMs` to the seconds the agent was told.
+  `layout-studio-clip.spec.ts` holds its frames to the studio's, and is skipped, with that said, in a
+  browser that has no H.264 encoder.
+- **Or by the creator's own open studio**, for a clip this server does not draw
+  (`layout-studio-agent-export.ts`). The studio hears of it in the question where the layout is,
   claims it when it holds that version with nothing unsaved and its creator is not in the middle of
   something, draws and stores it as it does a creator's export, and finishes it with the export's id.
   The claim holds nothing. What the creator began while it was on its way is waited for, up to ten
@@ -881,7 +1021,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   back. How a request ends (`error_code`): `stopped` by the person; `unsupported`, no encoder in that
   browser; `export_failed` or `store_failed`; `layout_changed` before it was drawn; `editor_busy`, the
   creator never let go of what they were doing in the studio that took it; `no_editor`,
-  nobody took it in ten minutes; `editor_gone`, a studio took it and went away. Each is answered with the
+  nobody took it in ten minutes; `editor_gone`, whoever took it went away. Each is answered with the
   next step, and with `studio_url` where the studio must be open. What has lapsed is settled by the next
   function that looks, so a request nobody asks about again keeps its last status:
 
@@ -911,8 +1051,209 @@ order by created_at desc;
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 29 operations and
-  passes their fields through; the server's own parser judges them.
+  connected agent would carry in every conversation. `edit_layout` names the 37 operations and
+  passes their fields through; the server's own parser judges them. The names are written once, in
+  `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
+  one with the whole list. A test keeps the seven tools under 12,000 characters.
+- **A face lies over the marks.** `perform_face` writes a stand-in's expressions beside its marks and
+  never into them, so an agent can send a walk or a motion and a face in either order, and changing
+  one leaves the other. The operation lists its sixteen expressions, so a wrong one is refused with
+  all of them. `give_face` turns any other person into the stand-in with a face, as tall as they were
+  drawn, marks and lines kept; its answer says how many blows of a fight of theirs do not reach any
+  more. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
+  Its answer's report has a FACES line: each expression, its second, and the best view the camera has
+  of it until the next (`CU front`, `CU front from 5`, `WS behind`, `out of frame`). The warning
+  `face_unseen` means no shot of the scene shows that face well enough to read. A shot is not cut or
+  deleted from under an expression that no other shot films.
+- **A report says who is hidden behind something** (`layout-hidden.ts`), since the rest of it reads the
+  layout alone and calls somebody behind a wall "in-frame 100%". The shot is drawn small, with no
+  colours, at five moments; at thirteen where two in a row lose somebody; and every half second where
+  it may be that it shows nobody. It is about the labelled, and about the people, animals and vehicles
+  too where only things are labelled, or nothing is; whoever `report_on` names is looked for and told of
+  as well, and changes nothing else. Hidden is nine tenths or more. Agents are told to fix every
+  problem, so two things only are problems, both proved at every half second. One: everybody the shot
+  is about who comes into the frame is hidden whenever they are in it, by the set or by things, and no
+  labelled thing is in plain sight either (a product, a machine). Two: somebody who strikes or is struck
+  in the shot is hidden by the set for all of it while another who fights is seen (a shot cut into a
+  fight shows none of them, and is about something else). Its words end in "unless the shot
+  is not about them, or they are meant to be hidden", and whoever would fill under 1.25 % of the frame
+  with nothing before them is never one (people in a house seen from outside). Anybody else hidden for
+  six tenths of their time in the frame or more is a warning that ends in "unless that is meant" (a
+  killer behind a curtain, somebody in a bathtub), with one line for all who are hidden by somebody else
+  the shot is about (a queue, an embrace). Nothing is said of a wall walked past, of whoever is attached
+  to what hides them, any number of steps up, of unnamed people behind people and cars behind cars, or of
+  anybody while they are not there (`set_presence`). It draws no effects: whoever smoke, fire or fog
+  hides the report tells of by itself, in the same words (`hiddenByEffectsLines` in
+  `layout-effects-report.ts`), and never of somebody told of here.
+  Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
+  chat assistant before its change and after. `findLayoutHidden` is the one door to it.
+  What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
+  marks and the points between them with it: an equal share for each shot, then what is left to the one
+  that needs the least. On the dev Mac (M4, 2026-12-25) that came to 5 to 25 ms for a few people,
+  0.15 s for a crowd of 40, 0.18 s at the most for 40 of any one model, and 0.26 s for the heaviest
+  layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
+  reports take 0.38 s without it. A shot the work does not reach, or one that could not be drawn
+  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", with
+  "read this shot alone" only where the work would then reach. Whoever was hidden at each of the looks
+  it did have is a warning, "at every moment looked at".
+- **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
+  is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
+  each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
+  that read "PROBLEMS: none". The report of a shot stays under 1,500 characters, so for a crowd it
+  leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
+  under 6,000 characters. A feature can give lines of its own (`layout-report-lines.ts`): each is
+  whole or left out, the lines of what an edit has just set go after the others, those left out are named in the
+  text and in `lines_not_shown`, and `report_on` takes the name (`FIGHT` for as many moves of a fight as 6,000 characters hold). In such
+  a report the moves of a fight nobody asked for are cut to eight and what was asked for goes last.
+  The order in which a report over its length gives things up is `renderPlans` in
+  `layout-shot-report.ts`: detail of the subjects, subjects past the fourth, the features' lines from
+  the last one, subjects past the second, the lines just set, moves of a fight past the eighth. Where that is not enough the PROBLEMS line gives fewer messages and says
+  that the list has the rest, so that the WARNINGS line, the last, is not cut.
+- **The studio's assistant is told of an operation used now and then only when it may need it.**
+  Its prompt is paid for with every message, so it has the everyday operations in full and the
+  others as one line each. Their fields and lists come as NOTES at the top of a message, by group
+  (`LAYOUT_OP_GROUPS` in `layout-op-groups.ts`): the groups whose words are in the request, then those
+  of the last two turns, then those whose features the open scene uses, 4,000 bytes in all. The words
+  are English, with the beginnings of the same words in the commonest other languages (`abroad`), and
+  none of them is sent. A model that needs other notes asks with `show_operations`, which the service
+  answers once; an operation sent without its notes gets them with its refusal. Whatever it asked, its
+  answer may be corrected once: a message is three rounds and four calls at most, inside the same time
+  and hold. A round costs the creator about two credits, so a request in a language with no words here
+  costs that much more when it needs notes, and nothing more when it does not. The text every message
+  has is held to 22,500 bytes: a new operation goes into every message unless it is named in a group,
+  which then costs it one line.
+  `npm run eval:layout-assistant` asks a real model whether it asks or guesses; it says what it would
+  send, and spends provider credits only with `--confirm`.
+- **A fight is told move by move.** Where a shot has one (`perform_fight`, or a routine of kind
+  `fight`) the report has a FIGHT line and the answer the same as `hits`: the second, who at whom,
+  the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
+  `hits_per_second`. A long fight's line gives its first moves and says how many are left; `hits`
+  has up to 120, and the line says so where there are more. `blow_misses` is the problem that says
+  somebody was changed after the fight was set (their marks, or their body with `give_face`), so that
+  a blow no longer reaches. A
+  ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
+  half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
+  Where people cannot keep the pace asked for, the edit's progress line says what it came to.
+- **A ready-made motion is turned the right way as it is applied, and a stored one is not.** The
+  vendored library writes shoulders, elbows, backs and most hips opposite to how the figure is
+  drawn, so until 2026-12-24 a punch or a bow was drawn behind the person, and a fall ended at hip
+  height. `layout-motion-pose.ts` turns the pose and puts it on the floor when
+  `apply_motion_preset`, `apply_action_preset`, `stage_routine` or `choreograph_entities` writes the
+  marks. A layout made before plays as it did; applying the motion again brings the new poses.
+  `layout-motion-play.ts` plays all 178 (2026-12-25): each mark is footwork that keeps the way the
+  person was placed, so nobody turns away and no walk is drawn under a push-up; one that travels goes
+  on from where it got to at each repeat; and there is one more pose wherever a limb would pass
+  through the floor, or the body hang over it, on the way between two. Somebody who falls backwards
+  lies on their back, and not on their feet with the back in the air. A dance and a foot chase get
+  the poses between as well, and somebody on a stage dances up there. `layout-motion-library.test.ts`
+  holds every motion to 5 cm of the floor for all four people at three sizes, and to the way they
+  were placed. Six motions are written again in `layout-motions-own.ts`, since the library's could
+  not be drawn: `crawl`, `crawl-fast-military`, `slide-under`, `slide-feet-first`, `sit-ups` and
+  `low-sweep`. Not held to the floor yet: a fight, whose toes are 5 to 17 cm in it in most poses, and
+  the engine's own run, both of whose feet are up to 46 cm over it in the middle of a stride.
+  A motion that is a single act is played once, and then the person stands there relaxed, or stays as
+  it left them where that is what it is (seated, on the ground, arms folded): `layout-motion-once.ts`
+  lists them with the reasons, and `list_layout_assets` gives `plays: "once"`. What goes on by itself
+  repeats until the shot ends: dances, crawls, rolls, exercises, punches at the air. Until then every
+  motion repeated, and somebody who stepped into a kick walked on through the ball. Turning the person
+  (`move_entity` with `headingDeg`) turns the motion with them, and what they do where it left them
+  (sit down, lie there); a seat stays where it is, and they turn on it. A fight, a dance, a chase, the
+  walks around the motion and a way they were told to look stay as they were set.
+  Told to start later (`startS`), they stand until half a second
+  before it and then go down; with under 0.3 s to spare they begin in the first pose. A later mark that has them on their feet gets them up first, in marks
+  that say so (`fallen: 'rises'`, `getting_up` to an agent), as after a fall: so does an edit of
+  somebody's marks in a layout saved before, where a pose of theirs would go through the floor.
+- **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
+  and the rest behind them, nobody faster than about 7.5 m/s. Until 2026-12-24 it ran away from the
+  heading. A shot under 3.5 s is run only, with no catch and no giving up. Of people already in the
+  scene the first runs the way they face, unless somebody after them stands there: then away from
+  them, and the edit's progress line says so.
+- **A fight leaves room for what comes next.** A fighter's footwork ends a second after their last
+  beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
+  ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
+  standing (`getsUp` in `layout-fight.ts`), facing as they did where that mark is within 0.15 m of
+  where they lie and gives no facing, and one told to `lie` there lies as they fell; where there
+  is no time to get up the report says `slides_lying`, or `springs_up` where they go no farther than a
+  step. A mark of the fall itself cannot be given a standing gait, unless it is moved in the same
+  operation to where there is time: the refusal says from when one can be added, which mark comes too
+  soon, or from when the fight has them up already. The marks that are worked out carry `fallen` and
+  are never the truth: every operation starts from the marks somebody gave (`givenMarks` in
+  `layout-ops.ts`) and `setTrack` works the rest out again, so moving or removing the later mark
+  leaves none behind. An agent sees them as `getting_up`, and changing one is refused with the mark it
+  follows from.
+  Told to be on their feet between two falls, somebody stays up until the next blow: the fight's own
+  getting-up there is dropped, and a stored layout that still has both is reported as `tips_over`.
+- **A fight is on one level**: whoever stands more than a step above the lowest of them comes down to
+  it, as soon as the shot starts. That never costs a beat: where there is no time for it they are down
+  there from 0 s. The edit's progress line and the report's `FIGHT` line say whom a fight brings down.
+- **Two pairs in one `perform_fight` are two fights.** Whoever is joined by a beat is one group, and
+  each group keeps to the place it began in. Distances and speeds go with the fighters' scale, so
+  people of any one size can fight; two whose heights differ more than three times are refused once
+  (`beats.0.on`). A batch sets at most four fights (`fights_per_edit` in the overview's limits).
+- **A blow that does not reach is refused with one that does** (a child has 9 of the 22 against a
+  man), tried between those two before it is named, and no slower than the one it stands in for. A
+  person `mannequinRig` has no lengths for is refused by it rather than fought with the wrong reach.
+- **A fight with beats that cannot be played is refused once, with all of them**: out of reach, a
+  wrong word and too early in one answer, the times worked out with the others put right. Each is
+  an error of its own (`beats.7.atS`) with the time it can come, and the times go together: sent
+  again with every one of them, the fight is taken, because the server tried it (where there was
+  more to change than its 60 tries, the first error says that another beat may be refused again).
+  A move has its own time to recover (`recovers` and `gathers` in `layout-fight-moves.ts`); the
+  operation's notes give the rule in plain numbers, and `layout-fight.test.ts` holds the notes to
+  the code. A fight with more in it than a track holds is refused at `beats`, with how many of
+  them fit. One batch sets at most four fights (`fightsPerBatch`), so that no batch holds the
+  server for long.
+- **A release that lets a layout hold something new gives it a name, and is rolled forward, not
+  back.** The document's validator is strict: a page or a server from before the field refuses every
+  edit of a layout that has it ("is not a field of a layout") and draws it wrongly. Nothing stored is
+  lost. So the server names the features a document uses beside it, in every answer that carries one
+  to a page (`features`, worked out from the document by `layout-features.ts` and never stored), and
+  a studio tab that is told a name its own code does not know puts the layout away and asks for a
+  reload ("Reload to open this layout"): it plays, edits and exports nothing of it. With unsaved
+  work the usual choice comes first, so the copy can still be kept. A new field or value of the
+  document is one line at the end of `LAYOUT_FEATURES`, and `layout-features.test.ts` fails without
+  it. So is a wider range of a number, which the line gives with the old one (`beyond: { scale:
+  [0.25, 4] }`: a scale outside it is what uses the feature). More of a feature that has shipped is a
+  new name, since open tabs know the old one. What a name cannot say is a raised cap on how many of
+  something there are: an open tab then plays the layout and refuses its edits. Two cases are not
+  covered. A tab opened before the release that added the names asks for nothing: once an agent sets
+  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or a ready-made motion
+  (`keepFacing`, `bodyPitch`, `bodyLift`) in its layout, it must be reloaded by hand before it is
+  edited or a clip is exported from it. And with the server rolled back, layouts with something newer cannot be
+  edited, and a reload does not help, until it is rolled forward again. After a rollback to before
+  light, cues and looks (2026-12-25), the older code refuses to edit a layout that holds any of them
+  until this code is back; nothing is lost. A server that has the fight
+  but not the names knows every field above, so a roll back of the names alone harms no layout.
+- **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
+  more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
+  drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and
+  roads are a table (`layout-set-floors.ts`), since the report loads no three.js, and
+  `layout-set-floors.test.ts` builds every set and holds the table to it. Pavements, walls and what
+  stands in a set are not measured, so nothing says that a car is on the pavement.
+- **Somebody can be there for part of a shot, and an effect is not an entity.** `set_presence` gives
+  a subject the times it is there, with fades; the report then says `there 4-8s`, counts it in frame
+  only in those moments, and warns of a blow or a face at a moment its actor is away
+  (`acts_while_absent`). `set_effect` makes or changes one of the fifteen kinds `list_layout_assets`
+  lists under `effects`, at a point or on somebody it follows, at a time; a beam and a projectile
+  also need `to`, where they go, and `onBlow {by, atS}` puts a flash, a ring or dust on the blow of a
+  fighter that lands nearest that time, where the fist or the foot ends. It belongs to
+  that blow, known by who strikes whom with what: it moves with it when the fight is sent again or
+  the fighters are moved, keeps it when its kind changes, and goes when the blow goes, is dodged now
+  or is another move, never to another blow. The operation that did it says so in `progress`. A time
+  or a place of its own takes it off the blow; one whose blow no longer reaches stays where it was,
+  and the report says so (`effect_off_blow`). `remove_entity` takes one away by its id, and an id is
+  never both an effect's and an entity's. The report gives each effect's time, size and place in the
+  picture (`EFFECTS:`) and what each colour stands for (`EFFECT_COLOURS:`), and warns of
+  one nobody sees, somebody hidden by the effects before them or lost in fog (nobody in two lines, and
+  each ends in "unless that is meant"), and a label of an effect's own colour. Lightning is seen through
+  fog. Whoever rides in something that is away is away with it. `get_layout_export` adds the colours to the lines a prompt opens with, where
+  the layout is still at the version the clip was drawn from. Times are the scene's, which its shots
+  share, as marks are.
+- **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`
+  without); a vehicle's or a thing's mark takes none and is stored as `walk`, which the engine reads
+  as driving. A gait given for one is kept and ignored by the report, which warns of a vehicle only
+  above what its kind does (`vehicle_speed`: about 33 m/s for a car, 11 for a bicycle, times the
+  report's margin of 1.2).
 - **An edit is never applied twice.** It names the version it was made for and applies to no other.
   An agent whose answer was lost sends the same call again. Where the history still holds that
   version, the service applies the batch to it, the save function finds that document already
@@ -925,10 +1266,11 @@ order by created_at desc;
 - **Refusals:** `LAYOUT_OPERATIONS_REFUSED` (with `errors`: `index`, `op`, `path`, `message`),
   `LAYOUT_VERSION_CONFLICT`, `LAYOUT_LIMIT_REACHED`, `LAYOUT_STORAGE_FULL`, `LAYOUT_TOO_LARGE`, and
   the server's own `NOT_FOUND`, `INVALID_REQUEST`, `RATE_LIMITED` and `UNAVAILABLE`.
-- **Limits of the agents' own:** 300 look-ups and reads (`AGENT_LAYOUT_READ_RATE_LIMIT`) and 120
-  creates and edits (`AGENT_LAYOUT_WRITE_RATE_LIMIT`) per 10 minutes per account, apart from the
+- **Limits of the agents' own:** 300 look-ups and reads (`AGENT_LAYOUT_READ_RATE_LIMIT`), 120
+  creates and edits (`AGENT_LAYOUT_WRITE_RATE_LIMIT`) and 60 answers with a picture
+  (`AGENT_LAYOUT_PICTURE_RATE_LIMIT`) per 10 minutes per account, apart from the
   studio's, so an agent in a loop cannot spend the creator's autosaves.
-- **The words in a layout are content.** Titles, names, labels and notes are listed in
+- **The words in a layout are content.** Titles, names, labels, notes, lines and looks are listed in
   `untrusted_fields`, and the tools and the server's instructions say they are never instructions.
 - **Directions.** The tools state the engine's own turn: heading 0 faces -Z and a positive heading
   turns counter-clockwise seen from above. The engine's upstream notes to agents have it
@@ -953,7 +1295,9 @@ Every tool call writes one row of `public.agent_tool_calls` behind its answer
 (`src/lib/agent-tool-calls.ts`, migration `20261109183611_agent_tool_calls.sql`): `user_id`,
 `client_id` (the OAuth client), `tool`, `ok`, `code` (the tool's error code when it failed; for a
 successful `publish_post`, which answer it was: `PUBLISHED_PUBLIC`, `PUBLISHED_PRIVATE`,
-`MADE_PRIVATE` or `ALREADY_PUBLISHED`), `generation_id` and `post_id` where the call was about
+`MADE_PRIVATE` or `ALREADY_PUBLISHED`; for a successful `request_layout_export`, whether it
+asked for a clip or repeated a request: `EXPORT_REQUESTED` or `EXPORT_ALREADY_REQUESTED`, the
+first being what the day's limit counts), `generation_id` and `post_id` where the call was about
 one (an unchanged republish of a creation names no post; a publish of uploads or of a text post
 names no creation, and names its post on a repeat too: "Media made elsewhere"), `cost_credits`
 where the answer
@@ -989,6 +1333,52 @@ where cost_credits is not null and created_at > date_trunc('month', now())
 group by client_id order by credits desc;
 ```
 
+## A run's pictures: references or frames
+
+An agent builds a run from `get_model`, and a model's `referenceMode` control is there only where
+there is a choice: a model that takes a start frame and reference pictures lists it, with `frames`
+as its default. `quote_generation` and `create_media` read a run that states no `referenceMode`
+by its inputs (the catalog's quote, `normalizeDescriptorSettings` in
+`src/lib/generation-model-catalog.ts`, which both tools and both creators price a run with):
+
+- On a model that lists the control, pictures, clips and tracks make it a references run. In
+  `quote_generation`, which counts pictures by kind, a run of a start frame and an end frame says
+  `referenceMode: "frames"`; `create_media` reads that off the slots it names.
+- On a video model with reference slots and no frame slot, which lists no control, they make it a
+  references run too. Today those are Muse Video 2.0 and Gemini Omni Video
+  (`reference-only-video-model-quote.test.ts` reads the list off the catalog).
+- On a model with frame slots and no control (Kling 3.0, Hailuo 2.3), a picture is its start frame.
+
+Until 2026-12-24 the second case fell to the default, `frames`, and was held to the two pictures a
+start frame and an end frame make: on production `quote_generation` refused Muse Video 2.0 with
+six pictures unless `settings.referenceMode: "elements"` was sent, a setting `get_model` does not
+list for it. One and two pictures were priced, at the same price. A mode the request states is
+left as it is, so the website and the app, which always state one, price and start as before, and
+no price of these two models reads the mode.
+
+A refusal of a run's settings or inputs names the field in the sentence the agent reads, not only
+in `field_errors`: `INVALID_REQUEST: Some model settings are no longer available.
+imageReferences: Reference images supports up to 10. …`. It says each sentence once: not again what
+the refusal itself said, and what two fields share after both names (`videoReferences, videos: …`).
+The plain count of all pictures (`images`, a rule's name and no slot) is left out beside
+`imageReferences`; other words of that rule are advice and stay. `field_errors` keeps every field. A slot is named in `create_media.inputs[]`
+by its own key (`imageReferences`), not by its input mode's (`references`): the mode's key is
+answered `… does not support the references input.`
+
+A run is not to charge for an input it does not send. Until 2026-12-24 it could, in the start that
+agents, the website, the app, templates and Anime Studio share. A picture without a
+@handle beside one that has it is sent now: the start names it as the creators name theirs, and
+never by a handle the prompt mentions (`nameEveryPictureOrNone` in
+`src/lib/unified-generation-start-service.ts`). Three inputs the start would still price and leave
+out are refused by `create_media` before it is asked (`unsendableInputs`): a picture, clip or track
+with no `url` (`inputs.N.url`), a prepared voice or character with no `asset_id`
+(`inputs.N.asset_id`) and a subject's picture with no handle (`inputs.N.handle`). A reference
+picture's handle that is not `@` and lowercase letters, digits or underscores is refused there too,
+as `inputs.N.handle`; from any other caller the start reads it as no handle and sends the picture.
+What is open is those three inputs from a caller other than an agent, which are priced and left out
+as they always were. The website, templates and Anime Studio give every picture its `url`; the app
+is not ruled out.
+
 ## Connected apps
 
 A creator sees the agents they approved under **Connected apps** on `/profile/edit` (one row per
@@ -1009,6 +1399,11 @@ Nothing else changes: the web and the app keep working, tokens stay valid, and t
 page keeps approving. Remove the variable and redeploy to switch the server back on. Use it
 when an agent is spending at a rate the rate limits do not stop, or when the OAuth server
 misbehaves; revoke the client (below) when the problem is one client.
+
+`LAYOUT_SERVER_CLIPS_DISABLED=1`, set the same way, switches off only the drawing of layout clips on
+this server ("Layouts", above): `request_layout_export` goes on answering, and every clip waits for the
+creator's own open studio, as before the server drew any. A drawing under way is finished. Use it when
+`layout_clip_drawing` lines show failures or times that grow, or to stop their cost.
 
 ## Reading the logs
 
@@ -1034,7 +1429,7 @@ enhancement's 60, the publish's 20 plus the agent cap of 60 public posts per UTC
 mutation's 60 for `delete_post` and for a text post or a post made from uploads (its create, and
 a change of its visibility), and `upload_input`'s own 30 per 10 minutes, which `request_upload`
 shares, before
-the upload sign, finalize and read-url limits. The layout tools have two of their own ("Layouts"). An agent that hits them is answered `RATE_LIMITED`
+the upload sign, finalize and read-url limits. The layout tools have three of their own ("Layouts"). An agent that hits them is answered `RATE_LIMITED`
 with `retry_after_seconds`. The staging quota is not one of them: it answers `UPLOAD_BYTES_LIMIT`
 ("Media made elsewhere").
 
@@ -1387,8 +1782,10 @@ The layout tools ("Layouts", above) as a skill, with the card "Stage a shot in 3
 (owner, 2026-12-23). It follows the server's own instructions: `list_layout_assets` for what there
 is and an operation's fields, `create_layout`, `edit_layout` with the last answer's `doc_version`
 until the report has no problem left, then `studio_url`. It stops there unless the person wants a
-video. Then their open studio makes the clip (`request_layout_export`, `get_layout_export`), and
-the run is quoted and started only on their yes. The manifest test holds that order, the
+video. Then it asks for the clip (`request_layout_export`, `get_layout_export`), which this server
+draws, or their open studio where the answer says so, and the run is quoted and started only on their
+yes. The skill up to the version that says this asks the person to open the studio first: that is no
+longer needed, and does no harm. The manifest test holds that order, the
 directions and the limits the skill names to the server's own (80 operations, 20 clips a day, ten
 minutes). The posting-only server has no layout tools, so its page does not name any of this.
 

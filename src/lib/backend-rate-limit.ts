@@ -127,9 +127,23 @@ export const ADMIN_CONTENT_MODERATION_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** The console's search box (which asks as the operator types) and opening a covered creation. */
+export const ADMIN_CONSOLE_READ_RATE_LIMIT = {
+  scope: 'admin-console-read',
+  limit: 600,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const ADMIN_USER_SANCTION_RATE_LIMIT = {
   scope: 'admin-user-sanction',
   limit: 30,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** Marking an account as one of ours: it changes what the console counts and nothing else. */
+export const ADMIN_OWN_ACCOUNT_RATE_LIMIT = {
+  scope: 'admin-own-account',
+  limit: 60,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -484,6 +498,17 @@ export const AGENT_LAYOUT_READ_RATE_LIMIT = {
 export const AGENT_LAYOUT_WRITE_RATE_LIMIT = {
   scope: 'agent:layout-write',
   limit: 120,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
+ * Answers with a picture, of either kind of call above and beside its own count: a picture is drawn
+ * here and costs far more than the text it comes with (up to `LAYOUT_PICTURE_LIMITS.work`). Past
+ * it the text is answered and the picture refused, with when the next may be asked for.
+ */
+export const AGENT_LAYOUT_PICTURE_RATE_LIMIT = {
+  scope: 'agent:layout-picture',
+  limit: 60,
   windowSeconds: 10 * 60,
 } as const;
 

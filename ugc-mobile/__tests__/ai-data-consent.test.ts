@@ -25,6 +25,8 @@ import {
   AI_DATA_CONSENT_STORAGE_KEY,
   AI_DATA_CONSENT_TITLE,
   AI_DATA_CONSENT_VERSION,
+  aiDataConsentMessage,
+  aiMakerOfModel,
   AI_DATA_RECIPIENTS,
   AI_DATA_SHARED_ITEMS,
   AI_MODEL_MAKERS,
@@ -35,6 +37,8 @@ import {
   grantAiDataConsent,
   hasAiDataConsent,
   hydrateAiDataConsent,
+  laterMakerConsentMessage,
+  laterMakerConsentTitle,
   parseStoredAiDataConsent,
   resetAiDataConsentForTests,
   subscribeAiDataConsent,
@@ -43,6 +47,13 @@ import {
 } from '../lib/ai-data-consent';
 
 const STORED = JSON.stringify({ version: AI_DATA_CONSENT_VERSION, grantedAt: '2026-09-25T08:00:00.000Z' });
+// What a phone holds whose person allowed sharing before Meta and Sand AI joined (0.2.3, 2026-12-20).
+const BEFORE_META = JSON.stringify({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z' });
+
+/** What the app last wrote to the phone. */
+function lastStored() {
+  return JSON.parse(storage.setItem.mock.calls.at(-1)?.[1] ?? 'null') as unknown;
+}
 
 beforeEach(() => {
   resetAiDataConsentForTests();
@@ -96,19 +107,31 @@ describe('the stored answer', () => {
     expect(parseStoredAiDataConsent(null)).toBeNull();
   });
 
+  it('drops an answer older than the last time everyone was asked, and any it cannot read', () => {
+    const grantedAt = '2026-12-13T08:00:00.000Z';
+    for (const version of [1, 2, 3, 4.5, '4', null]) {
+      expect(parseStoredAiDataConsent(JSON.stringify({ version, grantedAt })), String(version)).toBeNull();
+    }
+    expect(parseStoredAiDataConsent(BEFORE_META)).toEqual({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z' });
+    // A company this build does not list was allowed by name all the same; anything that is no name is dropped.
+    expect(parseStoredAiDataConsent(JSON.stringify({ version: 4, grantedAt, also: ['Meta', 'NewCo', 'NewCo', 7, '', 'Two\nlines'] })))
+      .toEqual({ version: 4, grantedAt, also: ['Meta', 'NewCo'] });
+    expect(parseStoredAiDataConsent(JSON.stringify({ version: 4, grantedAt, also: 'Meta' }))).toEqual({ version: 4, grantedAt });
+  });
+
   it('restores an answer given before', async () => {
     storage.getItem.mockResolvedValue(STORED);
     await hydrateAiDataConsent();
 
     expect(storage.getItem).toHaveBeenCalledWith(AI_DATA_CONSENT_STORAGE_KEY);
-    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: '2026-09-25T08:00:00.000Z' });
+    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: '2026-09-25T08:00:00.000Z', stillToAsk: [], alsoAllowed: [] });
   });
 
   it('treats a failed read as no permission, so the person is asked', async () => {
     storage.getItem.mockRejectedValue(new Error('disk'));
     await hydrateAiDataConsent();
 
-    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: null });
+    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: null, stillToAsk: [], alsoAllowed: [] });
   });
 
   it('keeps an answer given while the first read was still in flight', async () => {
@@ -207,6 +230,178 @@ describe('ensureAiDataConsent', () => {
 
     await expect(ensureAiDataConsent()).resolves.toBe(true);
     expect(hasAiDataConsent()).toBe(true);
+  });
+});
+
+// Owner, 2026-12-25: a new maker is not a reason to ask everyone again. Up to version 4 it was.
+describe('a maker that joined after someone allowed sharing', () => {
+  /** The question on opening is put without being awaited, so let it settle. */
+  async function settle() {
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  }
+
+  it('is who the server says makes the model, or who its id says when the server has not', () => {
+    expect(aiMakerOfModel({ id: 'newco-video-1', maker: 'NewCo' })).toBe('NewCo');
+    expect(aiMakerOfModel({ id: 'seedance-2-mini', maker: 'ByteDance' })).toBe('ByteDance');
+    // A run saved to be checked again, or a model kept from before the server said its maker.
+    expect(aiMakerOfModel({ id: 'muse-video-2.0' })).toBe('Meta');
+    expect(aiMakerOfModel({ id: 'magi-2' })).toBe('Sand AI');
+    expect(aiMakerOfModel({ id: 'seedance-2-mini' })).toBeNull();
+    expect(aiMakerOfModel(null)).toBeNull();
+  });
+
+  it('asks nothing of them on opening a creation screen, or for any other maker’s model', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+
+    askAiDataConsentOnOpen();
+    await settle();
+    await expect(ensureAiDataConsent('ByteDance')).resolves.toBe(true);
+    // An enhance, a Seedance reference and a studio template name no maker.
+    await expect(ensureAiDataConsent()).resolves.toBe(true);
+
+    expect(dialog.showConfirmDialog).not.toHaveBeenCalled();
+    expect(getAiDataConsentSnapshot()).toEqual({
+      hydrated: true,
+      grantedAt: '2026-12-21T08:00:00.000Z',
+      stillToAsk: ['Meta', 'Sand AI'],
+      alsoAllowed: [],
+    });
+  });
+
+  it('asks about that maker alone at the first run on its model, then not again', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+    dialog.showConfirmDialog.mockResolvedValue(true);
+
+    await expect(ensureAiDataConsent('Meta')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledWith({
+      title: laterMakerConsentTitle('Meta'),
+      message: laterMakerConsentMessage('Meta'),
+      confirmLabel: 'Allow',
+      cancelLabel: 'Don’t Allow',
+    });
+    // The first answer keeps its version and date: it never covered Sand AI.
+    expect(lastStored()).toEqual({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z', also: ['Meta'] });
+
+    await expect(ensureAiDataConsent('Meta')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+
+    await expect(ensureAiDataConsent('Sand AI')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenLastCalledWith(expect.objectContaining({ title: laterMakerConsentTitle('Sand AI') }));
+    expect(lastStored()).toMatchObject({ also: ['Meta', 'Sand AI'] });
+    expect(getAiDataConsentSnapshot().stillToAsk).toEqual([]);
+  });
+
+  it('remembers that answer after a restart', async () => {
+    storage.getItem.mockResolvedValue(JSON.stringify({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z', also: ['Meta'] }));
+
+    await expect(ensureAiDataConsent('Meta')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).not.toHaveBeenCalled();
+    await expect(ensureAiDataConsent('Sand AI')).resolves.toBe(false);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing there on Don’t Allow, keeps every other maker allowed, and asks again next time', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+
+    await expect(ensureAiDataConsent('Meta')).resolves.toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(hasAiDataConsent()).toBe(true);
+    await expect(ensureAiDataConsent('ByteDance')).resolves.toBe(true);
+
+    await expect(ensureAiDataConsent('Meta')).resolves.toBe(false);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts one question, naming everyone, to someone who has not allowed sharing', async () => {
+    dialog.showConfirmDialog.mockResolvedValue(true);
+
+    await expect(ensureAiDataConsent('Meta')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: AI_DATA_CONSENT_TITLE }));
+    expect(AI_DATA_CONSENT_MESSAGE).toContain('Meta');
+    expect(getAiDataConsentSnapshot().stillToAsk).toEqual([]);
+  });
+
+  it('sends nothing when sharing is withdrawn while the question is up', async () => {
+    storage.getItem.mockResolvedValue(BEFORE_META);
+    let answerDialog!: (allowed: boolean) => void;
+    dialog.showConfirmDialog.mockReturnValue(new Promise((resolve) => { answerDialog = resolve; }));
+
+    const run = ensureAiDataConsent('Meta');
+    await vi.waitFor(() => expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1));
+    await withdrawAiDataConsent();
+    answerDialog(true);
+
+    await expect(run).resolves.toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('says what is sent, to whom, why, what never goes, and where to change it', () => {
+    for (const maker of ['Meta', 'Sand AI', 'NewCo']) {
+      const message = laterMakerConsentMessage(maker);
+      for (const part of [
+        `${maker} makes this model`,
+        'your prompt and any photos, videos or audio you add',
+        'Kie.ai',
+        `and to ${maker}`,
+        'only to make your result',
+        'never with your name or email',
+        'Settings → AI data sharing',
+      ]) {
+        expect(message).toContain(part);
+      }
+      expect(laterMakerConsentTitle(maker).endsWith('?')).toBe(true);
+      expect(laterMakerConsentTitle(maker).length).toBeLessThanOrEqual(60);
+    }
+  });
+});
+
+// Owner, 2026-12-25: "we have to change it . it should be visible". A model from a company this
+// build has never heard of runs with no app update: the server says who makes it.
+describe('a company this build does not list', () => {
+  it('is asked about by the name the server gives, once, by someone who answered before', async () => {
+    storage.getItem.mockResolvedValue(STORED);
+    dialog.showConfirmDialog.mockResolvedValue(true);
+
+    await expect(ensureAiDataConsent('NewCo')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Share your prompts and media with NewCo?',
+      message: laterMakerConsentMessage('NewCo'),
+    }));
+    expect(lastStored()).toEqual({ version: AI_DATA_CONSENT_VERSION, grantedAt: '2026-09-25T08:00:00.000Z', also: ['NewCo'] });
+    expect(getAiDataConsentSnapshot()).toMatchObject({ stillToAsk: [], alsoAllowed: ['NewCo'] });
+
+    await expect(ensureAiDataConsent('NewCo')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it('is named in the one question of someone who has not answered, and another such company still is asked about', async () => {
+    dialog.showConfirmDialog.mockResolvedValue(true);
+
+    await expect(ensureAiDataConsent('NewCo')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+    expect(dialog.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({
+      title: AI_DATA_CONSENT_TITLE,
+      message: aiDataConsentMessage(['NewCo']),
+    }));
+    expect(aiDataConsentMessage(['NewCo'])).toContain('Meta, Sand AI or NewCo.');
+    expect(lastStored()).toMatchObject({ also: ['NewCo'] });
+
+    await expect(ensureAiDataConsent('OtherCo')).resolves.toBe(true);
+    expect(dialog.showConfirmDialog).toHaveBeenLastCalledWith(expect.objectContaining({ title: laterMakerConsentTitle('OtherCo') }));
+    expect(lastStored()).toMatchObject({ also: ['NewCo', 'OtherCo'] });
+  });
+
+  it('gets nothing on Don’t Allow, and is forgotten when sharing is withdrawn', async () => {
+    storage.getItem.mockResolvedValue(STORED);
+    await expect(ensureAiDataConsent('NewCo')).resolves.toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+
+    dialog.showConfirmDialog.mockResolvedValue(true);
+    await ensureAiDataConsent('NewCo');
+    await withdrawAiDataConsent();
+    expect(getAiDataConsentSnapshot()).toEqual({ hydrated: true, grantedAt: null, stillToAsk: [], alsoAllowed: [] });
   });
 });
 

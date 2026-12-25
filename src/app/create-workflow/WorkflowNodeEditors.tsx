@@ -28,6 +28,7 @@ import CatalogAdditionalControls from '@/components/CatalogAdditionalControls';
 import RecoverableMediaVideo from '@/components/RecoverableMediaVideo';
 import { getDisplayMediaUrl } from '@/lib/media-urls';
 import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS, getImageResolutionOptions, getVideoDurationRange, getVideoElementSupport, getVideoReferenceSupport, supportsImageResolutionControl } from '@/lib/client-generation-models';
+import { modelSelectOptions } from '@/lib/model-select-options';
 import type { EnhancerContext } from '@/lib/prompt-enhancer';
 import type {
   ApprovalGateNodeData,
@@ -131,7 +132,7 @@ const AUDIO_MODEL_LABELS: Record<string, string> = {
   'sound-effect-v2': 'ElevenLabs Sound Effect V2',
 };
 
-type SelectOption = string | { value: string; label: string };
+type SelectOption = string | { value: string; label: string; group?: string };
 
 interface WorkflowCanvasInspectorProps {
   activePanel: WorkflowInspectorPanel | null;
@@ -271,6 +272,8 @@ function SelectField({
   options: SelectOption[];
   onChange: (value: string) => void;
 }) {
+  const normalized = options.map((option) => (typeof option === 'string' ? { value: option, label: option, group: undefined } : option));
+  const groups = [...new Set(normalized.map((option) => option.group ?? ''))];
   return (
     <div>
       <label className="mb-2 block text-xs uppercase tracking-[0.18em] text-zinc-500">{label}</label>
@@ -280,13 +283,13 @@ function SelectField({
         onChange={(event) => onChange(event.target.value)}
         className="w-full rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm outline-none focus:border-emerald-500/40"
       >
-        {options.map((option) => {
-          const normalized = typeof option === 'string' ? { value: option, label: option } : option;
-          return (
-            <option key={normalized.value} value={normalized.value}>
-              {normalized.label}
+        {groups.map((group) => {
+          const members = normalized.filter((option) => (option.group ?? '') === group).map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
             </option>
-          );
+          ));
+          return group ? <optgroup key={group} label={group}>{members}</optgroup> : members;
         })}
       </select>
     </div>
@@ -2080,8 +2083,9 @@ function NodeEditorContent({
 }: NodeEditorContentProps) {
   const modelCatalog = useContext(WorkflowModelCatalogContext);
   const descriptor = modelCatalog?.catalog?.models.find(model => model.id === node.data.model);
-  const getModelOptions = (kind: 'image' | 'video' | 'motion') => (modelCatalog?.summaries ?? [])
-    .filter(model => model.kind === kind).map(model => ({ value: model.id, label: model.displayName }));
+  const getModelOptions = (kind: 'image' | 'video' | 'motion') => modelSelectOptions(
+    (modelCatalog?.summaries ?? []).filter(model => model.kind === kind),
+  );
   const catalogSettings = Object.fromEntries((descriptor?.controls ?? []).map(control => [control.key,
     node.data.catalogSettings?.[control.key] ?? node.data[control.key === 'resolution' && node.type === 'motion-generate' ? 'mode' : control.key] ?? control.defaultValue,
   ])) as Record<string, string | number | boolean>;

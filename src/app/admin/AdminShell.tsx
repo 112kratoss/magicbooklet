@@ -2,41 +2,46 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   ScrollText,
   BadgeIndianRupee,
+  ChartColumn,
   Gift,
-  Images,
+  GalleryVerticalEnd,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
   Megaphone,
   ShieldAlert,
+  Sparkles,
   Users,
   Wallet,
 } from 'lucide-react';
 import clsx from 'clsx';
 
+import { AdminSearch } from '@/app/admin/AdminSearch';
 import { Text } from '@/components/DesignSystem';
 
 export type AdminNavBadges = {
   moderation?: number;
-  /** Support conversations waiting on a reply. */
+  /** Support chats waiting on a reply, and contact-form messages not handled. */
   support?: number;
 };
 
 const NAV_ITEMS = [
   { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
+  { href: '/admin/insights', label: 'Insights', icon: ChartColumn },
   { href: '/admin/moderation', label: 'Moderation', icon: ShieldAlert, badgeKey: 'moderation' as const },
   { href: '/admin/support', label: 'Support', icon: LifeBuoy, badgeKey: 'support' as const },
   { href: '/admin/updates', label: 'Updates', icon: Megaphone },
   { href: '/admin/users', label: 'Users & credits', icon: Users },
+  { href: '/admin/generations', label: 'Generations', icon: Sparkles },
+  { href: '/admin/posts', label: 'Posts', icon: GalleryVerticalEnd },
   { href: '/admin/revenue', label: 'Revenue', icon: BadgeIndianRupee },
   { href: '/admin/payouts', label: 'Payouts', icon: Wallet },
   { href: '/admin/referrals', label: 'Referrals', icon: Gift },
-  { href: '/admin/content', label: 'Content', icon: Images },
   { href: '/admin/activity', label: 'Operator activity', icon: ScrollText },
   { href: '/admin/system', label: 'System', icon: Activity },
 ];
@@ -57,6 +62,18 @@ export function AdminShell({
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const currentRef = useRef<HTMLAnchorElement>(null);
+
+  // On a phone the sections are a strip that scrolls sideways, and the open one can be out of its sight.
+  useEffect(() => {
+    const link = currentRef.current;
+    const strip = link?.parentElement;
+    if (!link || !strip) return;
+    const { left, right } = link.getBoundingClientRect();
+    const frame = strip.getBoundingClientRect();
+    if (left >= frame.left && right <= frame.right) return;
+    strip.scrollLeft += (left + right) / 2 - (frame.left + frame.right) / 2;
+  }, [pathname]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -71,7 +88,7 @@ export function AdminShell({
 
   return (
     <div className="min-h-screen bg-[var(--ui-bg-page)] lg:flex">
-      <aside className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-bg-app)] lg:min-h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
+      <aside className="border-b border-[var(--ui-border-subtle)] bg-[var(--ui-bg-app)] top-0 self-start overflow-y-auto lg:sticky lg:h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between gap-3 px-5 py-5">
           <div>
             <Text as="span" variant="caption" className="uppercase tracking-[0.14em]">
@@ -83,6 +100,10 @@ export function AdminShell({
           </div>
         </div>
 
+        <div className="px-3 pb-3">
+          <AdminSearch />
+        </div>
+
         <nav aria-label="Admin sections" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col lg:overflow-visible lg:pb-4">
           {NAV_ITEMS.map((item) => {
             const active = isActive(pathname, item.href, item.exact);
@@ -92,6 +113,7 @@ export function AdminShell({
             return (
               <Link
                 key={item.href}
+                ref={active ? currentRef : undefined}
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
                 className={clsx(

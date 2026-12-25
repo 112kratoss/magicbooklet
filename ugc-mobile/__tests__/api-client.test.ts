@@ -756,6 +756,24 @@ describe('mobile api client caching', () => {
     expect(init.signal?.aborted).toBe(true);
   });
 
+  // Without it the server starts no run on a maker the app asks about alone (app-model-maker-consent.ts).
+  it('names who makes the model on a run the person allowed, and on nothing else', async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken: async () => 'token-1',
+      fetcher: fetcher as unknown as typeof fetch,
+      clientInfo: { appVersion: '0.2.3', apiVersion: 1, catalogSchemaVersion: 3 },
+    });
+    const body = { kind: 'video', modelId: 'magi-2', catalogRevision: 'catalog-1', settings: {}, prompt: 'A reveal', inputs: [] } as never;
+    await api.startGeneration!(body, 'video:1', 'Sand AI');
+    await api.startPresetRun('on-magi', {} as never, 'preset:1', 'Sand AI');
+    await api.startGeneration!(body, 'video:2');
+
+    const named = fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-magicbooklet-ai-maker'));
+    expect(named).toEqual(['Sand%20AI', 'Sand%20AI', null]);
+  });
+
   it('gives a start two minutes before calling it unconfirmed, and every other request the client timeout', async () => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];
@@ -2074,6 +2092,45 @@ describe('mobile api client caching', () => {
     // The server prices the run alone: a token would only cost an identity check.
     expect((init.headers as Headers).get('Authorization')).toBeNull();
     expect(getAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('prices many runs in one request, without the session token, and gives it up when told to', async () => {
+    const answer = {
+      quotes: [
+        { ok: true, quote: { modelId: 'nano-banana-2', catalogRevision: 'rev-1', normalizedSettings: { resolution: '1K' }, costCredits: 8 } },
+        { ok: false, status: 422, code: 'INVALID_MODEL_SETTINGS', error: 'Some model settings are no longer available.', fieldErrors: {} },
+      ],
+    };
+    const fetcher = vi.fn(async () => jsonResponse(answer));
+    const getAccessToken = vi.fn(() => new Promise<string>(() => undefined));
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken,
+      clientInfo: { appVersion: '0.2.3', apiVersion: 1, catalogSchemaVersion: 3 },
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+    const run = (modelId: string) => ({
+      kind: 'image' as const,
+      modelId,
+      settings: { resolution: '1K' },
+      inputCounts: { images: 0, videos: 0, audios: 0 },
+      catalogRevision: 'rev-1',
+    });
+    const caller = new AbortController();
+
+    await expect(api.quoteGenerationModels([run('nano-banana-2'), run('z-image')], caller.signal)).resolves.toEqual(answer);
+
+    const [url, init] = fetcher.mock.calls[0] as unknown as [RequestInfo | URL, RequestInit];
+    expect(url).toBe('https://magicbooklet.test/api/generation-models/quotes');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ quotes: [run('nano-banana-2'), run('z-image')] });
+    expect((init.headers as Headers).get('Authorization')).toBeNull();
+    // The server prices the runs for the platform this header names.
+    expect((init.headers as Headers).get('x-magicbooklet-client')).toBe('mobile');
+    expect(getAccessToken).not.toHaveBeenCalled();
+
+    caller.abort();
+    await expect(api.quoteGenerationModels([run('nano-banana-2')], caller.signal)).rejects.toMatchObject({ name: 'ApiError', status: 0 });
   });
 
   it('sends idempotency keys on generation starts', async () => {

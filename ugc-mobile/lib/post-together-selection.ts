@@ -9,7 +9,8 @@ import { PROJECT_MAX_SHOTS } from './post-project-policy/post-project-policy';
  * a project (`post-project-policy`); the server checks each again at publish.
  *
  * The picks are kept outside the library's screen, so they are still there when the composer is
- * left by Back (changing one pick is not choosing them all again). They end on Cancel, when the
+ * left by Back (changing one pick is not choosing them all again). They end on Cancel, on
+ * Android's back key while the library is in front (`post-together-back-key.ts`), when the
  * library leaves its finished creations, and once the composer has made the post.
  */
 

@@ -36,6 +36,7 @@ export type AiModelMaker =
   | 'ShengShu'
   | 'Lightricks'
   | 'Meta'
+  | 'Sand AI'
   | 'ElevenLabs'
   | 'Anthropic';
 
@@ -88,6 +89,7 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'seedance-2-5': 'ByteDance',
   'seedance-2-6': 'ByteDance',
   'seedance-2-5-flash': 'ByteDance',
+  'seedance-2-6-flash': 'ByteDance',
   'wan-2.7': 'Alibaba',
   // Alibaba's ATH unit, revealed as the maker in April 2026.
   'happyhorse-1.1': 'Alibaba',
@@ -116,15 +118,28 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'ltx-2.5-pro': 'Lightricks',
   // Kuaishou makes Kling, as for Kling 4.0 above (docs/model-api-references/kling-4-0.md).
   'kling-4.5-preview': 'Kuaishou',
-  // Meta makes Muse. Web only, as LTX 2.5 was, until an app update names Meta in the AI-data
-  // question (docs/model-api-references/muse-video-2-0.md).
+  // Meta makes Muse (docs/model-api-references/muse-video-2-0.md).
   'muse-video-2.0': 'Meta',
+  // Sand AI makes MAGI (docs/model-api-references/magi-2.md).
+  'magi-2': 'Sand AI',
   // Voice and sound effects, in web workflows only
   'text-to-speech-turbo-2-5': 'ElevenLabs',
   'text-to-speech-multilingual-v2': 'ElevenLabs',
   'text-to-dialogue-v3': 'ElevenLabs',
   'sound-effect-v2': 'ElevenLabs',
 } as const satisfies Record<CatalogModelId, AiModelMaker>;
+
+/**
+ * Makers the apps ask about on their own, at a person's first run on one of their models: they
+ * joined after everyone was last asked about the whole list. **A maker new to the apps is added
+ * here, and needs no app update**: the apps read each model's maker from the server
+ * (`aiMakerForApps`), put the question in its name, and send that name with the run, without
+ * which the run is refused (`app-model-maker-consent.ts`).
+ *
+ * A creator's workflow template does not tell the app its models, so the app cannot ask about
+ * them, and runs none that holds one of these makers' models (`template-run-service.ts`).
+ */
+export const MAKERS_THE_APPS_ASK_ABOUT_ALONE: ReadonlySet<AiModelMaker> = new Set<AiModelMaker>(['Meta', 'Sand AI']);
 
 /**
  * "Enhance prompt" rewrites the prompt with OpenAI's GPT (`PROMPT_ENHANCER_PROVIDER_MODEL`), and
@@ -153,7 +168,8 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'PixVerse', models: 'PixVerse' },
   { maker: 'ShengShu', models: 'Vidu' },
   { maker: 'Lightricks', models: 'LTX' },
-  { maker: 'Meta', models: 'Muse Video, on the web' },
+  { maker: 'Meta', models: 'Muse Video' },
+  { maker: 'Sand AI', models: 'MAGI-2' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
   { maker: 'Anthropic', models: 'Claude, for Enhance prompt when you choose it' },
 ];

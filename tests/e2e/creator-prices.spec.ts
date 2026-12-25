@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
  * for the E2E account, which holds 25 credits:
  * - every option of the settings is priced, its total alone (in amber past the balance), and Top up takes
  *   Generate's place for a run past it;
- * - the model list prices every model at this run's settings and splits it by the balance;
+ * - the model list prices every model at this run's settings, in the catalog's places whatever the balance;
  * - a picked model opens on this run's settings where it offers them;
  * - a remix the balance cannot cover stays on its original's model and settings, with
  *   Top up in Generate's place (owner, 2026-11-01);
@@ -107,13 +107,16 @@ test('every setting and every model is priced against the balance, and a picked 
   await expect(page.getByRole('button', { name: 'Generate · 19 credits' })).toBeEnabled();
 
   await page.locator('button[aria-haspopup="listbox"]').click();
-  const fits = page.getByRole('group', { name: 'Fits your 25 credits' });
-  await expect(fits.getByRole('option', { name: /Seedance 2 Mini/ })).toContainText('19 credits480P · 5s');
-  await expect(fits.getByRole('option', { name: /^Grok Imagine Video(?! 1\.5)/ })).toContainText('7 credits480P · 6s', COLD_PAGE);
-  await expect(page.getByRole('group', { name: 'Needs more credits' }).getByRole('option', { name: /^Seedance 2\.5(?! Flash)/ }))
-    .toContainText('140 credits480P · 5s');
+  const recommended = page.getByRole('group', { name: 'Recommended' });
+  await expect(recommended.getByRole('option', { name: /^Seedance 2 Mini/ })).toContainText('19 credits480P · 5s');
+  await expect(recommended.getByRole('option', { name: /^Seedance 2\.5(?! Flash)/ })).toContainText('140 credits480P · 5s', COLD_PAGE);
 
-  await fits.getByRole('option', { name: /^Grok Imagine Video(?! 1\.5)/ }).click();
+  // Grok Imagine Video has a newer version, so it is folded away until the creator asks.
+  const grok = page.getByRole('listbox', { name: 'Older versions' }).getByRole('option', { name: /^Grok Imagine Video/ });
+  await expect(grok).toHaveCount(0);
+  await page.getByRole('button', { name: /^Older versions/ }).click();
+  await expect(grok).toContainText('7 credits480P · 6s', COLD_PAGE);
+  await grok.click();
   // The ratio carries over; the length becomes the nearest the model makes (Grok's start at 6s).
   await expect(settingsChip(page)).toHaveAccessibleName(/^Generation settings: 480P · 9:16 · 6s/);
   await expect(page.getByRole('button', { name: 'Generate · 7 credits' })).toBeEnabled();

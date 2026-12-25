@@ -8,6 +8,7 @@
 // whose answer was lost does not make a second layout. A save that was not stored keeps its reason
 // for the page to say. No React and no DOM: timers, keys and the API are handed in.
 import type { LayoutDoc } from './layout-doc-limits';
+import { unknownLayoutFeatures } from './layout-features';
 import { layoutPlaceIn, type LayoutPlace } from './layout-studio-history';
 import {
   layoutSaveOutlivesPage,
@@ -50,6 +51,8 @@ export interface LayoutAssistantChange {
   docVersion: number;
   title?: string;
   doc?: LayoutDoc;
+  /** The features the document uses, by name, where the answer named them. */
+  features?: readonly string[];
   /** The layout the change was made to. */
   layoutId?: string;
   /** The version of that layout the change was made from. */
@@ -73,17 +76,19 @@ export interface LayoutSaveCoordinator {
   /**
    * After a conflict: takes the server's newer version, dropping what was not stored. `missing`:
    * the layout is gone from the server, and what is open can only be kept as a copy. `failed`: it
-   * did not load, and the choice is still open.
+   * did not load, and the choice is still open. `outdated`: this page cannot show it, and asks to
+   * be reloaded.
    */
-  loadNewer(): Promise<'loaded' | 'missing' | 'failed'>;
+  loadNewer(): Promise<'loaded' | 'missing' | 'failed' | 'outdated'>;
   /**
    * An agent took the layout to `docVersion` on the server. With nothing unsaved here the newer
    * version is loaded in place (`taken`). With something unsaved it is never replaced: the choice a
    * refused save would have brought comes up now (`asked`). `later`: nothing could be done yet (a
    * save in flight, a clip being drawn or stored, a drag, a load that failed), and it is to be told
-   * again.
+   * again. `outdated`: the newer version uses something this page does not know, so the layout is
+   * put away and the page asks to be reloaded.
    */
-  takeAgentChange(docVersion: number): Promise<'taken' | 'asked' | 'later'>;
+  takeAgentChange(docVersion: number): Promise<'taken' | 'asked' | 'later' | 'outdated'>;
   /**
    * The assistant took the layout to `docVersion`, at the creator's own asking. The same rules as
    * an agent's change: taken in place as one step of Undo, never over something unsaved, `later`
@@ -96,7 +101,7 @@ export interface LayoutSaveCoordinator {
    * whose change it is to Undo: the assistant's, or (`elsewhere`) one made in another place that
    * a refused message found.
    */
-  takeAssistantChange(change: LayoutAssistantChange): Promise<'taken' | 'asked' | 'later' | 'elsewhere'>;
+  takeAssistantChange(change: LayoutAssistantChange): Promise<'taken' | 'asked' | 'later' | 'elsewhere' | 'outdated'>;
   /**
    * Stores what is open as a new layout: after a conflict, leaving the other as it is, or when the
    * layout was deleted elsewhere. False when the copy was not stored; the store says why.
@@ -126,12 +131,20 @@ export interface LayoutSaveCoordinator {
 /**
  * Whether leaving the studio for another page of the app has to be asked about: what is open is
  * not stored, and leaving would not store it. A save that was refused, a layout that is gone, a
- * newer version waiting for a choice, a save that failed. A change that is only unsaved, or on its
- * way, is not asked about: it is sent as the studio goes, and another page does not end a request.
+ * newer version waiting for a choice, a save that failed, and what was changed since a save failed
+ * (`saveFailing`). A change that is only unsaved, or on its way, is not asked about: it is sent as
+ * the studio goes, and another page does not end a request.
  */
-export function layoutLeavingNeedsAnAnswer(state: Pick<LayoutStudioState, 'doc' | 'readOnly' | 'saveState'>): boolean {
-  return state.doc !== null && !state.readOnly && (state.saveState === 'failed' || state.saveState === 'conflict');
+export function layoutLeavingNeedsAnAnswer(state: Pick<LayoutStudioState, 'doc' | 'readOnly' | 'saveState'> & Partial<Pick<LayoutStudioState, 'saveFailing'>>): boolean {
+  if (state.doc === null || state.readOnly) return false;
+  if (state.saveState === 'failed' || state.saveState === 'conflict') return true;
+  // An edit after a save that failed reads "unsaved" again, but nothing says the next try will
+  // land: it is asked about until a save has.
+  return state.saveFailing === true && (state.saveState === 'unsaved' || state.saveState === 'saving');
 }
+
+/** The version a layout is created at (`create_layout_project`): a later one was written by a save. */
+const LAYOUT_FIRST_DOC_VERSION = 1;
 
 /** The document as it is sent: named as the layout is titled, which is what the server stores it under. */
 const named = (doc: LayoutDoc, title: string): LayoutDoc => (doc.name === title ? doc : { ...doc, name: title });
@@ -162,6 +175,13 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
   // The key of the copy asked for after a conflict, kept until that copy is stored.
   let copyKey: string | null = null;
   let copying = false;
+  // The saves that were sent from one version and got no answer: any of them may have landed.
+  // Kept until a save from that version is answered, so that what was changed since is not taken
+  // for somebody else's change. More than one, because a save sent as the page was hidden goes
+  // without the older one being asked about first. Only a save that was really sent is listed:
+  // an autosave that stopped at an older one's second failure never left the page.
+  let unanswered: { layoutId: string; docVersion: number; sent: Array<{ doc: LayoutDoc; title: string }> } | null = null;
+  const UNANSWERED_KEPT = 6;
 
   /**
    * A new layout gets its create's key at its first change, while the page is still on the entry
@@ -193,21 +213,93 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
     store.setState({ saveState: 'saving', saveProblem: null });
     const creating = sent.layoutId === null;
     if (creating) claimCreateKey();
-    const answer: LayoutSaveAnswer =
-      sent.layoutId === null
-        ? await api.create({ title: sent.title, doc: named(doc, sent.title) }, { ...sendOptions, idempotencyKey: createKey ?? undefined })
-        : await api.save(sent.layoutId, { docVersion: sent.docVersion, doc: named(doc, sent.title) }, sendOptions);
+    let fromVersion = sent.docVersion;
+    let answer: LayoutSaveAnswer | null = null;
+    const layoutId = sent.layoutId;
+    const owed = layoutId !== null && unanswered && unanswered.layoutId === layoutId && unanswered.docVersion === sent.docVersion ? unanswered : null;
+    // The saves from this version that got no answer, other than the one about to be sent.
+    const others = owed ? owed.sent.filter((one) => one.doc !== doc || one.title !== sent.title) : [];
+    // What is open goes before them where it is itself one of those saves (the server answers it
+    // as stored if it is the one that landed, which asking about the others first would never
+    // find out), and as the page is left.
+    const openFirst = Boolean(sendOptions?.leaving) || (owed !== null && others.length < owed.sent.length);
+    /** What is open was sent and got no answer: it may have landed. */
+    let openLost = false;
+    /**
+     * Asks about the saves that got no answer, newest first, until the server takes one: it
+     * answers a save it already holds as stored, and stores one that never arrived. The version
+     * to save from then, or the answer that ends this save (somebody else did change the layout,
+     * or the server is still not answering).
+     */
+    const settleOwed = async (id: string): Promise<{ from: number } | { answer: Extract<LayoutSaveAnswer, { ok: false }> }> => {
+      let conflict: Extract<LayoutSaveAnswer, { ok: false }> | null = null;
+      for (const one of [...others].reverse()) {
+        const again = await api.save(id, { docVersion: sent.docVersion, doc: named(one.doc, one.title) }, sendOptions);
+        if (again.ok) return { from: again.docVersion };
+        // Turned down, so it never landed (too large, say, and since made smaller); a conflict
+        // says this one is not what the layout holds, and another of them may be.
+        if (again.reason === 'refused') continue;
+        if (again.reason === 'conflict') {
+          conflict = again;
+          continue;
+        }
+        return { answer: again };
+      }
+      return conflict ? { answer: conflict } : { from: sent.docVersion };
+    };
+    const settled = (from: number): void => {
+      unanswered = null;
+      fromVersion = from;
+      if (from !== sent.docVersion) store.setState({ docVersion: from });
+    };
+    const sendOpen = async (): Promise<LayoutSaveAnswer> => {
+      const answered = await (layoutId === null
+        ? api.create({ title: sent.title, doc: named(doc, sent.title) }, { ...sendOptions, idempotencyKey: createKey ?? undefined })
+        : api.save(layoutId, { docVersion: fromVersion, doc: named(doc, sent.title) }, sendOptions));
+      openLost = !answered.ok && answered.reason === 'failed';
+      return answered;
+    };
+
+    if (layoutId !== null && others.length > 0 && !openFirst) {
+      // A save from this version got no answer, and the layout has been changed since. If it
+      // landed, a save of what is open now would be answered as a conflict with the creator's own
+      // work. So it is asked about first, and the next save is made from where that leaves it.
+      const first = await settleOwed(layoutId);
+      if ('from' in first) settled(first.from);
+      else answer = first.answer;
+    }
+    answer ??= await sendOpen();
+    if (layoutId !== null && others.length > 0 && openFirst && !answer.ok && answer.reason === 'conflict') {
+      // As the page is left what is open goes first: of a page that is closing only the request
+      // begun now outlives it, and that one has to carry the newest work. But "left" is also a
+      // tab put behind another, and a page left inside the app, whose script lives on: there a
+      // conflict may be with the creator's own earlier save, which is asked about now.
+      const first = await settleOwed(layoutId);
+      if ('answer' in first) {
+        // Still a conflict, or no answer to the question: then that, and not a conflict nobody
+        // has confirmed, is how this save ended, and the saves stay to be asked about.
+        answer = first.answer;
+      } else if (first.from !== sent.docVersion) {
+        settled(first.from);
+        answer = await sendOpen();
+      }
+    }
     if (answer.ok) {
+      unanswered = null;
       const resumed = creating && keyResumed;
       if (creating) {
         createKey = null;
         keyResumed = false;
       }
-      if (resumed && answer.replayed) {
+      // A repeated create is answered with the layout as it stands. Made by this studio's own
+      // earlier try, it stands at its first version; any later one was written by somebody else
+      // (another tab, an agent), and a save from it would go over their work unseen.
+      const movedOn = creating && answer.replayed && answer.docVersion > LAYOUT_FIRST_DOC_VERSION;
+      if ((resumed && answer.replayed) || movedOn) {
         // The layout this key made exists, with work the page that made it was showing. What is
         // open here is something else: the creator chooses, as for any newer version.
         cancelTimer();
-        store.setState({ layoutId: answer.id, docVersion: answer.docVersion, saveState: 'conflict', saveProblem: null });
+        store.setState({ layoutId: answer.id, docVersion: answer.docVersion, saveState: 'conflict', saveProblem: null, saveFailing: false });
         if (!disposed) options.onStored?.(answer.id);
         return;
       }
@@ -219,7 +311,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       // Kept also once the studio has stopped: a studio left in the middle of a save still owes
       // what was changed during it, and that save is made from the version this one reached
       // (`flush`, as the page is left, waits for this answer and then sends the rest).
-      store.setState({ layoutId: answer.id, docVersion: answer.docVersion, saveState: settled ? 'saved' : 'unsaved' });
+      store.setState({ layoutId: answer.id, docVersion: answer.docVersion, saveState: settled ? 'saved' : 'unsaved', saveFailing: false });
       // The page that was left is another page now: its address is not this layout's to set, and
       // nothing is scheduled for a studio nobody is in.
       if (disposed) return;
@@ -227,24 +319,66 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       if (!settled) schedule(stale ? 0 : debounceMs);
       return;
     }
+    // Nothing is known of a save that was not answered: it may have landed.
+    // Kept under the version it was sent from, which after an older one was settled is one on
+    // from the version the store held when this began; beside any other from that version.
+    if (openLost && layoutId !== null) {
+      const same = unanswered !== null && unanswered.layoutId === layoutId && unanswered.docVersion === fromVersion ? unanswered.sent : [];
+      const all = same.some((one) => one.doc === doc && one.title === sent.title) ? same : [...same, { doc, title: sent.title }];
+      // Past the most that are kept, the oldest stays (sent while the network still worked, it
+      // is the likeliest to have landed) with the newest.
+      unanswered = { layoutId, docVersion: fromVersion, sent: all.length > UNANSWERED_KEPT ? [all[0]!, ...all.slice(1 - UNANSWERED_KEPT)] : all };
+    }
+    // A conflict or a layout that is gone settles what became of them. A save that was turned
+    // down says nothing of the others: they stay, unless they were asked about before it.
+    if (answer.reason !== 'failed' && answer.reason !== 'refused') unanswered = null;
     if (disposed) return;
     if (answer.reason === 'conflict') {
       cancelTimer();
-      store.setState({ saveState: 'conflict', saveProblem: null });
+      store.setState({ saveState: 'conflict', saveProblem: null, saveFailing: false });
       return;
     }
-    store.setState({ saveState: 'failed', saveProblem: problemOf(answer) });
+    // For a layout that is gone too: no save of it can land, and an edit would else read as
+    // merely unsaved and be left without a word.
+    store.setState({ saveState: 'failed', saveProblem: problemOf(answer), saveFailing: true });
   };
 
   /** One save at a time: a caller that arrives during one waits for it, then sends what is left. */
   const run = async (sendOptions?: LayoutSendOptions): Promise<void> => {
-    if (inFlight) await inFlight;
+    // `while`, not `if`: of two callers that waited on one save, the first to wake starts the
+    // next, and the second waits for that one too (it would else return while it flies, and a
+    // caller that asked whether the layout is saved would be told no).
+    while (inFlight) await inFlight;
     if (store.getState().saveState !== 'unsaved') return;
     cancelTimer();
     inFlight = sendOnce(sendOptions).finally(() => {
       inFlight = null;
     });
     await inFlight;
+  };
+
+  /**
+   * Whether a document from the server uses something this page's code does not know. If so the
+   * layout is put away and the page asks to be reloaded: it would play it wrongly, refuse every
+   * edit of it and export a wrong clip. Nothing is unsaved then (the callers see to that), so
+   * nothing holds the reload back.
+   */
+  const cannotShow = (from: { docVersion: number; features?: readonly string[] }): boolean => {
+    if (unknownLayoutFeatures(from.features).length === 0) return false;
+    cancelTimer();
+    unanswered = null;
+    store.setState({
+      loadState: 'outdated',
+      doc: null,
+      docVersion: from.docVersion,
+      selection: null,
+      tool: null,
+      playing: false,
+      saveState: 'saved',
+      saveProblem: null,
+      saveFailing: false,
+    });
+    return true;
   };
 
   const openStored = async (id: string): Promise<LayoutLoadAnswer> => {
@@ -255,6 +389,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       store.setState({ loadState: answer.reason });
       return answer;
     }
+    if (cannotShow(answer)) return answer;
     const scene = answer.doc.scenes[0];
     options.replaceDocument(answer.doc, {
       loadState: 'ready',
@@ -263,6 +398,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       docVersion: answer.docVersion,
       saveState: 'saved',
       saveProblem: null,
+      saveFailing: false,
       sceneId: scene?.id ?? null,
       shotId: scene?.shots[0]?.id ?? null,
     });
@@ -307,6 +443,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       if (after === 'unsaved') return askAboutNewer();
       // A save of their own landed meanwhile, or a version still older came back.
       if (answer.docVersion <= store.getState().docVersion) return 'later';
+      if (cannotShow(answer)) return 'outdated';
       options.takeDocument(
         answer.doc,
         { title: answer.title, docVersion: answer.docVersion, saveState: 'saved', saveProblem: null, ...placeIn(answer.doc) },
@@ -326,7 +463,8 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       const before = standing();
       if (before === 'later') return 'later';
       if (before === 'unsaved') return askAboutNewer();
-      let taken = change.doc && change.title !== undefined ? { doc: change.doc, title: change.title, docVersion: change.docVersion } : null;
+      let taken: { doc: LayoutDoc; title: string; docVersion: number; features?: readonly string[] } | null =
+        change.doc && change.title !== undefined ? { doc: change.doc, title: change.title, docVersion: change.docVersion, features: change.features } : null;
       if (taken === null) {
         const answer = await api.load(id);
         if (elsewhere()) return 'elsewhere';
@@ -336,6 +474,7 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
         if (answer.docVersion <= store.getState().docVersion) return 'later';
         taken = answer;
       }
+      if (cannotShow(taken)) return 'outdated';
       options.takeDocument(
         taken.doc,
         { title: taken.title, docVersion: taken.docVersion, saveState: 'saved', saveProblem: null, ...placeIn(taken.doc) },
@@ -350,6 +489,10 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       }
       // `run` waits for a save in flight and then sends what it left unsaved.
       if (store.getState().saveState === 'unsaved' || inFlight) await run(sendOptions);
+      // A create answered as a repeat stored nothing of what is open, and in a studio that has
+      // been left no timer sends it: it goes now, from the version the repeat named.
+      const left = store.getState();
+      if (sendOptions?.leaving && left.saveState === 'unsaved' && left.layoutId !== null && state.layoutId === null) await run(sendOptions);
     },
     async ensureSaved() {
       const before = store.getState();
@@ -375,14 +518,17 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       if (!answer.ok) {
         if (answer.reason !== 'missing') return 'failed';
         // There is no newer version any more: the layout is gone, and says so.
-        store.setState({ saveState: 'failed', saveProblem: { kind: 'missing' } });
+        store.setState({ saveState: 'failed', saveProblem: { kind: 'missing' }, saveFailing: true });
         return 'missing';
       }
+      if (cannotShow(answer)) return 'outdated';
+      unanswered = null;
       options.replaceDocument(answer.doc, {
         title: answer.title,
         docVersion: answer.docVersion,
         saveState: 'saved',
         saveProblem: null,
+        saveFailing: false,
         ...placeIn(answer.doc),
       });
       return 'loaded';
@@ -414,16 +560,20 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
         return false;
       }
       copyKey = null;
+      unanswered = null;
+      // A repeated copy that has moved on since it was made was changed by somebody else: see `sendOnce`.
+      const movedOn = answer.replayed && answer.docVersion > LAYOUT_FIRST_DOC_VERSION;
       const settled = store.getState().doc === doc && !answer.replayed;
       store.setState({
         layoutId: answer.id,
         docVersion: answer.docVersion,
         title,
-        saveState: settled ? 'saved' : 'unsaved',
+        saveState: movedOn ? 'conflict' : settled ? 'saved' : 'unsaved',
         saveProblem: null,
+        saveFailing: false,
       });
       options.onStored?.(answer.id);
-      if (!settled) schedule(answer.replayed ? 0 : debounceMs);
+      if (!settled && !movedOn) schedule(answer.replayed ? 0 : debounceMs);
       return true;
     },
     leavingLosesWork() {
@@ -457,6 +607,8 @@ export function createLayoutSaveCoordinator(options: LayoutSaveCoordinatorOption
       options.onStored?.(answer.id);
       if (answer.replayed) {
         // The first create landed: the layout is there, with the work that was sent with it and after.
+        // Named before it is read, so that a read that fails can be tried again by its id.
+        store.setState({ layoutId: answer.id });
         await openStored(answer.id);
         return;
       }

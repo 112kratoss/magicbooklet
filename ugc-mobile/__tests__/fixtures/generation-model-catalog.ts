@@ -111,8 +111,8 @@ const seedanceReferenceModeIs = (value: 'frames' | 'elements') => [
 ];
 
 /**
- * Seedance 1.5 Pro as the production mobile catalog publishes it (revision pixverse-mobile-20261008): the
- * guided first video's starting model. Its duration is a choice of strings, and nothing in a run needs a picture.
+ * Seedance 1.5 Pro as the production mobile catalog publishes it (revision pixverse-mobile-20261008). Its
+ * duration is a choice of strings, and nothing in a run needs a picture.
  */
 export const seedance15ProModel = model('seedance-1.5-pro', 'video', 'Seedance 1.5 Pro', {
   sortOrder: 20,

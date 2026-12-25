@@ -118,6 +118,43 @@ describe('bounded public catalog reads', () => {
     const servedSubjects = (served as typeof klingO3).inputModes?.find((mode) => mode.key === 'subjects');
     expect(servedSubjects?.slots[0]).toMatchObject({ key: 'subjectImages', max: 12, maxNamed: 3 });
   });
+  it('tells the apps who makes each model, from a stored release or the code catalog, and not the web', async () => {
+    // The apps ask about a company by this name before a prompt goes to it, so a new company's
+    // model needs no app update (ugc-mobile/lib/ai-data-consent.ts).
+    const muse = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 3 })
+      .models.find((model) => model.id === 'muse-video-2.0')!;
+    rpc.mockResolvedValue({
+      data: [{ modelId: muse.id, releaseSchemaVersion: 2, webEnabled: true, mobileEnabled: true, descriptor: muse }],
+      error: null,
+    });
+    expect((await readModelCatalogDetails('published', [muse.id], 'mobile'))[0]).toMatchObject({ id: muse.id, maker: 'Meta' });
+    expect((await readModelCatalogDetails('published', [muse.id], 'web'))[0]).not.toHaveProperty('maker');
+
+    vi.stubEnv('GENERATION_MODEL_CATALOG_SOURCE', 'code');
+    const { revision } = await readModelCatalogCurrent('mobile');
+    expect((await readModelCatalogDetails(revision, [muse.id], 'mobile'))[0]).toMatchObject({ id: muse.id, maker: 'Meta' });
+  });
+  it('says in a sentence what each listed model is, on both platforms, from a stored release or the code catalog', async () => {
+    // The published line is short ("Newer version: PixVerse V7"), and the model list is searched by more than it says.
+    rpc.mockResolvedValue({
+      data: [
+        { id: 'pixverse-v6', kind: 'video', displayName: 'PixVerse V6', description: 'Newer version: PixVerse V7', badge: null, recommended: false, sortOrder: 20_100 },
+        { id: 'published-after-this-deploy', kind: 'video', displayName: 'Later', description: 'As it was published', badge: null, recommended: false, sortOrder: 10_100 },
+      ],
+      error: null,
+    });
+    const page = { kind: 'video', after: null, limit: 32 } as const;
+    for (const platform of ['web', 'mobile'] as const) {
+      const [pixverse, later] = await readModelCatalogPage({ ...page, platform, revision: 'published' });
+      expect(pixverse).toMatchObject({ description: 'Newer version: PixVerse V7', about: expect.stringContaining('start frame') });
+      expect(later.about).toBe('As it was published');
+    }
+
+    vi.stubEnv('GENERATION_MODEL_CATALOG_SOURCE', 'code');
+    const { revision } = await readModelCatalogCurrent('web');
+    const listed = await readModelCatalogPage({ ...page, platform: 'web', revision, limit: 50 });
+    expect(listed.every((model) => model.about && model.about !== model.description)).toBe(true);
+  });
   it('evicts old request entries when the bounded server cache fills', async () => {
     rpc.mockResolvedValue({ data: [], error: null });
     const page = (revision: string) =>

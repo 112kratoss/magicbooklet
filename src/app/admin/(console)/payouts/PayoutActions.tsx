@@ -8,10 +8,17 @@ import { BadgeCheck, Ban } from 'lucide-react';
 import { Text } from '@/components/DesignSystem';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
+import { useAdminNotice } from '../../AdminNotice';
+
 type PayoutAction = 'mark_paid' | 'reject';
+
+const INPUT_CLASSES = 'ui-focus-ring w-full rounded-xl border border-[var(--ui-border-default)] '
+  + 'bg-[var(--ui-surface-inset)] px-3 py-2 text-sm text-[var(--ui-text-primary)] '
+  + 'placeholder:text-[var(--ui-text-faint)]';
 
 export function PayoutActions({ requestId, amountUsd }: { requestId: string; amountUsd: string }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const [note, setNote] = useState('');
   const [reference, setReference] = useState('');
   // The queue is drawn on the server, and what was typed before the page's script ran never
@@ -26,6 +33,7 @@ export function PayoutActions({ requestId, amountUsd }: { requestId: string; amo
   const submit = async (action: PayoutAction) => {
     setPending(action);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch('/api/admin/payouts', {
@@ -62,7 +70,7 @@ export function PayoutActions({ requestId, amountUsd }: { requestId: string; amo
           value={reference}
           onChange={(event) => setReference(event.target.value)}
           placeholder="Bank reference / UTR"
-          className="ui-input"
+          className={INPUT_CLASSES}
           aria-label="Payout reference"
         />
         <input
@@ -71,7 +79,7 @@ export function PayoutActions({ requestId, amountUsd }: { requestId: string; amo
           value={note}
           onChange={(event) => setNote(event.target.value)}
           placeholder="Note (required to reject)"
-          className="ui-input"
+          className={INPUT_CLASSES}
           aria-label="Payout note"
         />
       </div>

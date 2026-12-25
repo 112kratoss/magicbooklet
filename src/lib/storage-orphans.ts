@@ -198,6 +198,8 @@ const RECIPE_COPY_SOURCES = 'where passed-on recipe copies came from: it names o
 /** Every other table, and why it is not read for references. */
 export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   account_deletion_wallet_records: NO_TEXT,
+  admin_media_views: 'ids and which kind of thing was opened',
+  admin_own_accounts: NO_TEXT,
   // The app's own authorization server for MCP: requests, grants and token hashes hold ids,
   // hashes and times; a client holds its name, site and redirect URIs.
   agent_oauth_authorizations: OAUTH_SERVER,

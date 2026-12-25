@@ -5,7 +5,7 @@
  * assistant's cost at Kie was measured before its price was set).
  */
 
-import { LAYOUT_ASSISTANT_LIMITS, type LayoutAssistantWriterId } from './layout-assistant';
+import { LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_SHOW_OP, LAYOUT_ASSISTANT_WITHHELD_OPS, type LayoutAssistantWriterId } from './layout-assistant';
 import { LAYOUT_OP_NAMES } from './layout-op-schemas';
 
 export const LAYOUT_ASSISTANT_ENDPOINTS: Record<LayoutAssistantWriterId, string> = {
@@ -33,12 +33,17 @@ const TERRA_SCHEMA = {
   required: ['reply', 'ops_json'],
 } as const;
 
+/** What the assistant may answer with: every operation but the ones withheld from it, and the one that asks for notes. */
+export const LAYOUT_ASSISTANT_OP_NAMES: readonly string[] = [...LAYOUT_OP_NAMES.filter((name) => !LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name)), LAYOUT_ASSISTANT_SHOW_OP];
+
 /** Loose on purpose: the server's parser is the judge of an operation's fields. */
 const GEMINI_SCHEMA = {
   type: 'object',
   properties: {
     reply: { type: 'string' },
-    ops: { type: 'array', items: { type: 'object', properties: { op: { type: 'string', enum: LAYOUT_OP_NAMES } }, required: ['op'] } },
+    // The operations the assistant is offered, as the prompt lists them: a withheld one named here
+    // was an answer the service refused and a second call the creator paid for.
+    ops: { type: 'array', items: { type: 'object', properties: { op: { type: 'string', enum: LAYOUT_ASSISTANT_OP_NAMES } }, required: ['op'] } },
   },
   required: ['reply', 'ops'],
 } as const;

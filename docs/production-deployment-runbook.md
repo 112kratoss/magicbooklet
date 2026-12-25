@@ -95,6 +95,11 @@ Optional alert delivery can be enabled with `BACKEND_ALERT_DELIVERY_URL`, plus o
 (`/api/mcp` and its posting-only form, `/api/mcp/posts`): `1` answers every call 503 with `Retry-After` before any token is
 read. Leave it unset; see `docs/mcp-server-operations.md`.
 
+`LAYOUT_SERVER_CLIPS_DISABLED` is the optional switch for the layout clips this server draws for an
+agent (`/api/cron/layout-export-draw`): `1` leaves every clip an agent asks for to the creator's own
+open Layout Studio, and the agent is told to have it opened. Leave it unset; see "The kill switch"
+in `docs/mcp-server-operations.md`.
+
 `PROMPT_ENHANCER_FALLBACK_DISABLED` is the optional kill switch for the prompt enhancer's second
 writer. Enhance asks GPT 6.1 Terra, on Kie's Responses endpoint (the first writer since 2026-12-17,
 when Kie's Gemini endpoint had failed for hours on four days in two weeks); when an ask fails on
@@ -1111,7 +1116,7 @@ The guard cannot tell one person with two devices on two networks from two peopl
 
 #### Creator partners
 
-An inviter earns the program's rate (5%) of every top-up a friend makes. An operator can make a registered account a **creator partner** under "Creator partner" on its page in Users & credits (owner, 2026-12-16: "LETS GO WITH 20", "I approve in admin"). A partner then earns 20% instead (`CREATOR_PARTNER_INVITER_REWARD_BPS` in `src/lib/admin-referral-partner-service.ts`), and their Invite & Earn screen on the web and in the app says 20%, since both print the dashboard's rate. "End creator partner" puts the account back on the program's rate. Each decision needs a reason and is appended to `referral_partner_rates` (migration `20261216115516`), whose newest row is the account's rate; the page lists the decisions.
+An inviter earns the program's rate (5%) of every top-up a friend makes. An operator can make a registered account a **creator partner** under "Creator partner" on the Actions tab of its page in Users & credits (owner, 2026-12-16: "LETS GO WITH 20", "I approve in admin"). A partner then earns 20% instead (`CREATOR_PARTNER_INVITER_REWARD_BPS` in `src/lib/admin-referral-partner-service.ts`), and their Invite & Earn screen on the web and in the app says 20%, since both print the dashboard's rate. "End creator partner" puts the account back on the program's rate. Each decision needs a reason and is appended to `referral_partner_rates` (migration `20261216115516`), whose newest row is the account's rate; the page lists the decisions.
 
 - The rate is the one in force **when the friend paid**, read by `settle_referral_purchase_rewards` (or the program's, if that is ever higher). A top-up settled late, for example one the hourly job pays after an unblock, is paid at the rate of the day it was bought.
 - A reward keeps the rate it was paid at (`referral_rewards.rate_bps`), so a refund after the partnership ends takes back exactly what was paid.
@@ -1156,6 +1161,8 @@ select generation_id, public.settle_generation_start_failed(
 ) from public.generation_queued_submissions;
 select count(*) from public.generation_queued_submissions;
 ```
+
+**Rolling back past the fights told beat by beat (Layout Studio).** A build from before them refuses every edit of a layout that has a new fight, and draws it wrongly. Nothing stored is lost, but reloading the page does not help while the old build is live: roll forward with a fix instead (`docs/mcp-server-operations.md`, "After a release that adds a field to the layout document").
 
 ### Database Recovery
 
@@ -1211,7 +1218,7 @@ migrations over destructive rollback.
 | `ORPHANED_MEDIA_SHELL_POSTS` | Any media/mixed post older than 1 hour with no `post_media` rows | Publishing creates the post private, writes media, then promotes; a failed media write triggers a compensating `posts.delete()` whose own failure is only warned. Read `failed_to_remove_post_after_media_failure` / `failed_to_remove_post_after_source_tool_metadata_failure` logs for the underlying cause. Each row is private with zero media and unreachable by any reader. Before deleting, confirm the matching `failed_to_remove_*` log line exists — a media post from the gallery migration's own release window (2026-06-09) can be a legacy single-asset post rather than a shell. Then delete the `posts` rows — no storage sweep is needed. |
 | `SHELL_POST_PROBE_FAILED` | The shell-post probe read could not run | Check grants and policies on `public.posts` and `public.post_media`; the probe reads through a `post_media!left(id)` anti-join and a revoke on either table breaks it. |
 | Moderation queue age or volume | Oldest report reaches 4 hours, or 10 reports remain open | Page the staffed moderation role, review the oldest/highest-risk reports first, and follow `docs/moderation-operations.md`. A 24-hour-old report or 25 open reports is degraded. |
-| `UPLOAD_RECLAIM_BACKLOG` | Eligible-but-unreclaimed rows reach 24h (warning) or 48h (degraded), 20,000 rows, or the sample cap | Age is measured from when a row became **actionable** (`greatest(expires_at, reclaim_after)`), not from when its signed URL expired — the two are ~46 hours apart for a never-consumed reservation. Two whole daily runs have to pass before this degrades. **Count the right table with the right job:** this alert reads `upload_byte_reservations` via `get_upload_reclaim_health`, which `reclaimExpiredUploadReservations` drains inside **`operational-data-retention`** — *not* `media-upload-reclaim`, which sweeps `media_upload_intents`. A reclaim job that reports `skipped: no_reclaimable_media_uploads` every night is consistent with this alert firing, and is not evidence the backlog has no consumer. Read the retention run's `expiredUploadReservationFailures` against `expiredUploadReservationsHandled` first: equal non-zero numbers with `expiredUploadObjectsDeleted: 0` mean every claim is being rejected, and `upload_reservation_state_transition_failed` logs carry the database's reason. Reservations stuck in `finalized`/`consumed` with `reclaim_not_before` still NULL have never passed a first claim. |
+| `UPLOAD_RECLAIM_BACKLOG` | Eligible-but-unreclaimed rows reach 24h (warning) or 96h (degraded), 20,000 rows, or the sample cap | Age is measured from when a row became **actionable** (`greatest(expires_at, reclaim_after)`), not from when its signed URL expired — the two are ~46 hours apart for a never-consumed reservation. Four daily runs have to pass before this degrades. **Count the right table with the right job:** this alert reads `upload_byte_reservations` via `get_upload_reclaim_health`, which `reclaimExpiredUploadReservations` drains inside **`operational-data-retention`** — *not* `media-upload-reclaim`, which sweeps `media_upload_intents`. A reclaim job that reports `skipped: no_reclaimable_media_uploads` every night is consistent with this alert firing, and is not evidence the backlog has no consumer. Read the retention run's `expiredUploadReservationFailures` against `expiredUploadReservationsHandled` first: equal non-zero numbers with `expiredUploadObjectsDeleted: 0` mean every claim is being rejected, and `upload_reservation_state_transition_failed` logs carry the database's reason. Reservations stuck in `finalized`/`consumed` with `reclaim_not_before` still NULL have never passed a first claim. |
 | `UPLOAD_RECLAIM_WITHHELD` | Any eligible never-consumed staged upload while abandoned reclaim is not effective | Not an incident and never self-clearing: `MEDIA_UPLOAD_RECLAIM_ABANDONED` plus the code-controlled minimum app version deliberately withhold these rows from the sweep, so no run can collect them. The number is the storage cost of leaving the gate closed. Clear it only by completing the rollout in [Staged Upload Reclaim](#staged-upload-reclaim) — never by widening the health query. |
 | Missing environment capability | Any item in backend health `environment.missing` | Treat as a release blocker for the affected capability and restore the production variable. |
 | Spend anomaly | Daily provider spend or failed paid cost exceeds its configured budget | Disable new paid work for the affected provider, preserve reconciliation, and investigate pricing or abuse. |
@@ -1297,7 +1304,9 @@ These are known gaps, consciously left open under the no-third-party, no-paid-ad
   no crash vendor: the JS errors it catches (its root error boundary, its global
   JS error handler, an unhandled rejection) are sent to `POST /api/mobile/client-errors`
   and kept 30 days in `mobile_client_errors`, and nothing alerts on them, so read
-  that table when looking into an app fault. Review native iOS crashes in App Store
+  them under System in the admin console (`/admin/system`, "Errors in the app":
+  the last 7 days; older reports are in the table alone)
+  when looking into an app fault. Review native iOS crashes in App Store
   Connect and Android crashes in Google Play Console. Backend faults are also covered by
   `backend-health` and the watchdog.
 - **No log drain.** Vercel function logs expire with the plan's retention, so post-incident reconstruction is limited to that window. When an incident happens, capture the relevant logs *before* they age out. The app emits single-line structured JSON via `backend-logger`, so copying the raw lines out of the Vercel log view preserves everything needed.

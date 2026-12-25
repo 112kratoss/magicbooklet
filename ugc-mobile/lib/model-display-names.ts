@@ -49,6 +49,7 @@ export const MODEL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'seedance-2-5': 'Seedance 2.5',
   'seedance-2-6': 'Seedance 2.6',
   'seedance-2-5-flash': 'Seedance 2.5 Flash',
+  'seedance-2-6-flash': 'Seedance 2.6 Flash',
   'kling-o3': 'Kling O3',
   'minimax-h3': 'MiniMax H3',
   'gemini-omni-1.1-flash': 'Gemini Omni 1.1 Flash',
@@ -76,4 +77,5 @@ export const MODEL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'pixverse-v7': 'PixVerse V7',
   'muse-video-2.0': 'Muse Video 2.0',
   'ideogram-4.6-dev': 'Ideogram 4.6 Dev',
+  'magi-2': 'MAGI-2',
 };

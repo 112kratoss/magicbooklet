@@ -53,7 +53,7 @@ interface LayoutServer {
   /** What the next PATCH is answered with, once: a newer version on the server. */
   conflictNext: boolean;
   /** Stored layouts by id: what a GET answers. */
-  stored: Map<string, { title: string; docVersion: number; doc: unknown; changedBy?: 'user' | 'agent' }>;
+  stored: Map<string, { title: string; docVersion: number; doc: unknown; changedBy?: 'user' | 'agent'; features?: string[] }>;
   /** Where the page asked after a layout's version (`?view=version`), each question's address. */
   versionAsked: string[];
 }
@@ -536,6 +536,133 @@ test.describe('Layout Studio', () => {
     expect(await askStudio(page, (studio) => studio.contexts())).toBe(2);
   });
 
+  test("a scene's own light is drawn in the studio, and never in the clip", async ({ page }) => {
+    await openStudio(page);
+    const doc = await askStudio(page, (studio) => studio.state().doc as unknown as LayoutDoc);
+    const scene = doc.scenes[0];
+    const lit = (fields: Record<string, unknown>): LayoutDoc => {
+      const light = Object.keys(fields).length > 0 ? [{ op: 'set_light', sceneId: scene.id, ...fields }] : [];
+      const result = applyLayoutOps(doc, [{ op: 'set_environment', sceneId: scene.id, lighting: 'night' }, ...light]);
+      if (!result.ok) throw new Error(JSON.stringify(result.errors));
+      return result.doc;
+    };
+    const frames = async (name: string, next: LayoutDoc) => {
+      await askStudio(page, (studio, given) => studio.setState({ doc: given }), next);
+      await twoFrames(page);
+      const [editor, flat] = await askStudio(
+        page,
+        async (studio, size) => [await studio.cleanFrame({ time: 2.5, look: 'editor', ...size }), await studio.cleanFrame({ time: 2.5, look: 'flat', ...size })],
+        FRAME,
+      );
+      if (EVIDENCE_DIR) fs.writeFileSync(path.join(EVIDENCE_DIR, `light-${name}.png`), Buffer.from(editor.png.split(',')[1], 'base64'));
+      return { editor: editor.sha256, flat: flat.sha256 };
+    };
+    if (EVIDENCE_DIR) fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+
+    const from = (side: string) => ({ from: { shotId: scene.shots[0].id, side }, elevationDeg: 25 });
+    const plain = await frames('night', lit({}));
+    const back = await frames('back-left', lit({ ...from('back_left'), color: '#9fb6d8' }));
+    const front = await frames('front-right', lit({ ...from('front_right'), color: '#9fb6d8' }));
+    const lamps = await frames('lamps', lit({ ...from('back_left'), lamps: [{ lampId: 'warm', x: 0.5, y: 2.4, z: 1, level: 1, on: 'amara' }, { lampId: 'red', x: -1, y: 2, z: 1, color: '#e5484d', level: 1, on: 'kenji' }] }));
+    expect(new Set([plain, back, front, lamps].map(({ editor }) => editor)).size).toBe(4);
+    expect(new Set([plain, back, front, lamps].map(({ flat }) => flat)).size).toBe(1);
+    // Taken out again, the view is what it was before there were any.
+    expect(await frames('night-again', lit({}))).toEqual(plain);
+    await saveEvidence(page, 'light-card');
+  });
+
+  test('light, lines and looks set in the panels reach the prompt Deliver writes', async ({ page }) => {
+    // The creator's library: a clip, which is no picture to choose, and two pictures.
+    const RAINCOAT = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const drawn = (colour: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#c9ced6"/><circle cx="150" cy="110" r="50" fill="#8a5a44"/><path d="M70 390 L95 185 H205 L230 390 Z" fill="${colour}"/></svg>`;
+    const library = [
+      { id: 'aaaaaaaa-0000-4000-8000-000000000003', category: 'video', title: 'A clip', colour: '#000000' },
+      { id: RAINCOAT, category: 'image', title: 'Red raincoat', colour: '#d92d20' },
+      { id: 'aaaaaaaa-0000-4000-8000-000000000002', category: 'image', title: 'Blue coat', colour: '#2563eb' },
+    ].map(({ colour, ...creation }) => ({ ...creation, status: 'succeeded', prompt: null, output_url: `https://media.example/${creation.id}.png`, preview_url: `https://media.example/${creation.id}.svg`, colour }));
+    await page.route(/https:\/\/media\.example\//, (route) => {
+      const one = library.find(({ id }) => route.request().url().includes(id))!;
+      return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: drawn(one.colour) });
+    });
+    const asked: string[] = [];
+    await page.route(/\/api\/generations\?/, (route) => {
+      if (route.request().headers().authorization !== SESSION_BEARER) return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+      const params = new URL(route.request().url()).searchParams;
+      asked.push(params.toString());
+      const ids = params.get('ids')?.split(',');
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ generations: library.filter(({ id }) => !ids || ids.includes(id)), pagination: { nextCursor: null } }) });
+    });
+    await openStudio(page);
+    const step = (name: string) => page.getByRole('radio', { name }).click();
+    const card = async (selector: string, name: string) => {
+      await page.locator(selector).scrollIntoViewIfNeeded();
+      await saveEvidence(page, name);
+    };
+    await step('Stage');
+    await page.getByRole('combobox', { name: 'Time of day' }).selectOption('goldenHour');
+    await page.getByRole('combobox', { name: 'Light from' }).selectOption('left');
+    await page.getByRole('button', { name: 'Add a lamp' }).click();
+    await card('[data-layout-studio-light]', '30-light-card');
+
+    await page.getByRole('button', { name: /^AMARA/ }).first().click();
+    const looks = page.locator('[data-layout-studio-looks]');
+    await looks.getByRole('group', { name: 'AMARA' }).getByRole('textbox', { name: 'In words' }).fill('red raincoat, black bag');
+    await looks.getByRole('group', { name: 'The place' }).getByRole('textbox', { name: 'In words' }).fill('wet street, neon signs');
+    await looks.getByRole('group', { name: 'AMARA' }).getByRole('button', { name: 'Choose a picture' }).click();
+    const picker = page.getByRole('dialog', { name: 'A picture for AMARA' });
+    await expect(picker.getByRole('listitem')).toHaveCount(2);
+    await saveEvidence(page, '34-picture-picker');
+    await picker.getByRole('button', { name: 'Red raincoat' }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(looks.getByRole('img', { name: 'The picture for AMARA' })).toBeVisible();
+    await card('[data-layout-studio-looks]', '35-look-card');
+
+    await step('Shoot');
+    await page.getByRole('button', { name: 'Add a line' }).click();
+    await page.getByRole('textbox', { name: 'What do they say?' }).fill('Wait for me!');
+    await page.getByRole('textbox', { name: 'What do they say?' }).press('Enter');
+    await page.getByRole('combobox', { name: 'Who says it' }).selectOption('amara');
+    const sound = page.locator('[data-layout-studio-sound]');
+    // Cancel is pressed with words in the field, which the press takes the focus out of: nothing is added.
+    await sound.getByRole('button', { name: 'Add music' }).click();
+    const music = sound.getByRole('textbox', { name: 'What music plays?' });
+    await expect(music).toBeFocused();
+    await page.keyboard.type('slow piano <3');
+    await page.keyboard.press('Enter');
+    await expect(music).toHaveAccessibleDescription(/can't be made: .*angle brackets/);
+    await expect(music).toHaveValue('slow piano <3');
+    await sound.getByRole('button', { name: 'Cancel' }).click();
+    await expect(music).toHaveCount(0);
+    await expect(sound.getByRole('button', { name: 'Add music' })).toBeFocused();
+    await expect(page.locator('[data-layout-studio-cues] span')).toHaveCount(1);
+    await card('[data-layout-studio-sound]', '31-sound-card');
+
+    await step('Deliver');
+    const prompt = page.locator('[data-layout-studio-prompt-text]');
+    await expect(prompt).toContainText('LIGHT: Golden hour, warm low sun. The main light is', COLD_PAGE);
+    await expect(prompt).toContainText('AMARA: “Wait for me!”');
+    const goal = page.getByRole('textbox', { name: 'What happens in this shot' });
+    await goal.fill('Amara runs for the taxi');
+    await goal.blur();
+    await expect(prompt).toContainText('GOAL: Amara runs for the taxi.');
+    await goal.fill('');
+    await goal.blur();
+    await expect(prompt).not.toContainText('Amara runs for the taxi');
+    await expect(goal).toHaveValue('');
+    await page.getByRole('combobox', { name: 'Write it for' }).selectOption('muse-video-2.0');
+    await expect(prompt).toContainText('First frame:');
+    await expect(prompt).toContainText('REFERENCES: @amara is AMARA: red raincoat, black bag. The place: wet street, neon signs.');
+    await expect(page.locator('[data-layout-studio-prompt-notes="pictures"] li')).toHaveText(['@amara: AMARA']);
+    // What the layout holds of the picture is its id: no address goes into it, or out to be saved.
+    const doc = JSON.stringify(await askStudio(page, (studio) => studio.state().doc));
+    expect(doc).toContain(`"generationId":"${RAINCOAT}"`);
+    expect(doc).not.toContain('media.example');
+    expect(asked.length).toBeGreaterThan(0);
+    await card('[data-layout-studio-prompt]', '32-prompt-card');
+    await page.getByRole('button', { name: 'Copy the prompt' }).scrollIntoViewIfNeeded();
+    await saveEvidence(page, '33-prompt-copy');
+  });
+
   test('placing and dropping to the ground work beside a labelled subject', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -584,6 +711,671 @@ test.describe('Layout Studio', () => {
     await page.mouse.move(from.x + 120, from.y + 30, { steps: 6 });
     await page.mouse.up();
     expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+  });
+
+  test("a press through the shot's camera picks the subject it lands on, and a press on the corner preview is not the scene's", async ({ page }) => {
+    await openStudio(page);
+    const selection = () => askStudio(page, (studio) => studio.state().selection);
+    const amara = () => askStudio(page, (studio) => studio.subject('amara')!);
+    const canvas = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+
+    // The corner preview, lower right in the free view. A press on it reached the orientation
+    // helper, which is not drawn while the preview is, and swung the view round to an axis.
+    const drawnBefore = (await amara()).page;
+    await page.mouse.click(canvas.x + canvas.width - 14 - 60, canvas.y + canvas.height - 14 - 34);
+    await page.waitForTimeout(700);
+    const drawnAfter = (await amara()).page;
+    expect(drawnAfter.x).toBeCloseTo(drawnBefore.x, 0);
+    expect(drawnAfter.y).toBeCloseTo(drawnBefore.y, 0);
+    expect(await selection()).toBeNull();
+
+    // Through the camera. Its own body stands exactly where it is and was the nearest thing under
+    // almost every press, so the press picked the camera; and the press was measured on the whole
+    // canvas, where the picture is letterboxed.
+    await page.keyboard.press('c');
+    await expect.poll(() => askStudio(page, (studio) => studio.state().lookThrough)).toBe(true);
+    const seen = (await amara()).body;
+    await page.mouse.click(seen.x, seen.y);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'amara' });
+    await saveEvidence(page, '07b-picked-through-the-camera');
+  });
+
+  test('G, R and S take hold of the selection: the pointer leads, an axis and a number narrow it, and it is kept or put back', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await standInLayoutServer(page);
+    await openStudio(page);
+    type Transform = { position: { x: number; y: number; z: number }; rotationY: number; scale: number };
+    const kenji = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as { scenes: { entities: { id: string; transform: Transform }[] }[] };
+        return doc.scenes[0].entities.find((entity) => entity.id === 'kenji')!.transform;
+      });
+    const drawn = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const selection = () => askStudio(page, (studio) => studio.state().selection);
+    const hold = page.locator('[data-layout-studio-hold]');
+    const notice = page.locator('[data-layout-studio-notice]');
+    const start = await kenji();
+
+    await page.getByRole('button', { name: 'KENJI' }).click();
+    // The point fits the selection in the view, so everything below happens well inside it.
+    await page.keyboard.press('.');
+    let at = (await drawn()).page;
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    expect(Math.abs(at.x - (box.x + box.width / 2))).toBeLessThan(box.width / 4);
+
+    // G: he follows the pointer over the ground, and nothing is written until it is kept.
+    await page.mouse.move(at.x + 40, at.y + 40);
+    await page.keyboard.press('g');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'move');
+    await page.mouse.move(at.x - 60, at.y + 90, { steps: 4 });
+    const followed = await drawn();
+    expect(Math.hypot(followed.x - start.position.x, followed.z - start.position.z)).toBeGreaterThan(0.1);
+    expect(await kenji()).toEqual(start);
+    // X and a number: exactly two metres along it, wherever the pointer is.
+    await page.keyboard.press('x');
+    await page.keyboard.type('2');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold-axis', 'x');
+    await expect(hold).toContainText('X 2 m');
+    await saveEvidence(page, '07b-held-move');
+    await page.keyboard.press('Enter');
+    await expect(hold).toHaveCount(0);
+    await expect(notice).toHaveText('Moved KENJI');
+    const moved = await kenji();
+    expect(moved.position.x).toBeCloseTo(start.position.x + 2, 6);
+    expect(moved.position.z).toBe(start.position.z);
+
+    // R and a number, put back with Esc: nothing is changed, and he is still selected.
+    await page.keyboard.press('r');
+    await page.keyboard.type('90');
+    await expect(hold).toContainText('90°');
+    await page.keyboard.press('Escape');
+    await expect(hold).toHaveCount(0);
+    expect(await kenji()).toEqual(moved);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+
+    // S by the pointer, twice as far from him as it was, kept by a press that picks nothing.
+    await page.keyboard.press('.');
+    at = (await drawn()).page;
+    await page.mouse.move(at.x + 50, at.y);
+    await page.keyboard.press('s');
+    await page.mouse.move(at.x + 100, at.y, { steps: 4 });
+    // Twice as far, give or take the pixel a pointer's place is rounded to.
+    await expect(hold).toContainText(/× (1\.9\d|2|2\.0\d)(?!\d)/);
+    // A typed factor takes over from the pointer, which can then go anywhere.
+    await page.keyboard.type('2');
+    await expect(hold).toContainText('Typed 2');
+    // Kept by a press on a button of the bar, which is the hold's and not the button's: the step stays.
+    const shoot = (await page.getByRole('radio', { name: 'Shoot' }).boundingBox())!;
+    await page.mouse.click(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2);
+    await expect(hold).toHaveCount(0);
+    await expect(notice).toHaveText('Resized KENJI');
+    expect((await kenji()).scale).toBe(2);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+    expect((await askStudio(page, (studio) => studio.state().mode))).toBe('stage');
+    // The press after it is its own again.
+    await page.mouse.click(shoot.x + shoot.width / 2, shoot.y + shoot.height / 2);
+    expect((await askStudio(page, (studio) => studio.state().mode))).toBe('shoot');
+    await page.keyboard.press('1');
+    await page.mouse.move(at.x + 100, at.y);
+
+    // The right button puts a hold back.
+    await page.keyboard.press('g');
+    await page.mouse.move(at.x + 160, at.y + 60, { steps: 3 });
+    await page.mouse.click(at.x + 160, at.y + 60, { button: 'right' });
+    await expect(hold).toHaveCount(0);
+    expect((await kenji()).position).toEqual(moved.position);
+
+    // Shift+D leaves a copy where he stands and hands it to the pointer at once. Put back, the
+    // copy is taken out again, and he is the selection as before: none is left standing in him.
+    const copy = page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'Man' });
+    await page.keyboard.press('Shift+D');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'move');
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'man-1' });
+    await expect(copy).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(copy).toHaveCount(0);
+    expect(await selection()).toEqual({ kind: 'entity', entityId: 'kenji' });
+    // Kept, it is one step of Undo for the copy and the move together... the copy, then the move.
+    await page.keyboard.press('Shift+D');
+    await page.keyboard.press('x');
+    await page.keyboard.type('1');
+    await page.keyboard.press('Enter');
+    await expect(copy).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(copy).toHaveCount(0);
+
+    // A press that keeps a hold over a field does not put the caret in it: the next key is a key.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const nameField = page.getByLabel('Name', { exact: true });
+    const field = (await nameField.boundingBox())!;
+    await page.keyboard.press('g');
+    await page.keyboard.press('x');
+    await page.keyboard.type('1');
+    await page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
+    await expect(hold).toHaveCount(0);
+    await expect(nameField).not.toBeFocused();
+    await page.keyboard.press('ControlOrMeta+z');
+
+    // Each kept hold is one step of Undo.
+    await page.keyboard.press('ControlOrMeta+z');
+    expect((await kenji()).scale).toBe(1);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await kenji()).toEqual(start);
+
+    // A hold begun from his row, the pointer still on it and off the view: it starts from there,
+    // so a little move of the pointer is a little move of his, not the way from the view to the row.
+    // A turn, which is measured on the page alone: a little way down the row is a few degrees,
+    // not none (the pointer is heard off the view) and not the angle from the view to the row.
+    await page.keyboard.press('Alt+a');
+    const row = page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' });
+    await row.click();
+    const on = (await row.boundingBox())!;
+    await page.keyboard.press('r');
+    await expect(hold).toHaveAttribute('data-layout-studio-hold', 'turn');
+    await page.mouse.move(on.x + on.width / 2, on.y + on.height / 2 + 14, { steps: 2 });
+    const turned = Math.abs(parseFloat((await hold.locator('[data-layout-studio-hold-value]').innerText()).replace('−', '-')));
+    expect(turned).toBeGreaterThan(0);
+    expect(turned).toBeLessThan(15);
+    await page.keyboard.press('Escape');
+    expect(await kenji()).toEqual(start);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a rider dragged alone leaves its parent where it is, and a drag carries the whole selection and whoever rides it', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const sample = await askStudio(page, (studio) => studio.state());
+    const put = (entityId: string, assetId: string, x: number, more: Record<string, unknown> = {}) => ({ op: 'add_entity', sceneId: sample.sceneId, entityId, assetId, x, z: 4, ...more });
+    // The rider is listed before what it rides, on a plain floor and clear of the sample's people.
+    const staged = applyLayoutOps(sample.doc as LayoutDoc, [
+      put('crate', 'prim.cube', 20, { y: 1 }), put('cart', 'prim.cube', 20), put('post', 'prim.cube', 23), { op: 'attach_entity', entityId: 'crate', parentId: 'cart' },
+    ]);
+    if (!staged.ok) throw new Error(JSON.stringify(staged.errors));
+    server.stored.set('stored-3', { title: 'A cart', docVersion: 1, doc: staged.doc });
+    await openStudio(page, '/create-layout?id=stored-3');
+    const where = (id: string) => askStudio(page, (studio, of) => studio.subject(of), id).then((subject) => subject!);
+    const all = async () => ({ crate: await where('crate'), cart: await where('cart'), post: await where('post') });
+    const select = async (...entityIds: string[]) => {
+      await askStudio(page, (studio, ids) => studio.setState({ selection: ids.length > 1 ? { kind: 'entities', entityIds: ids } : { kind: 'entity', entityId: ids[0] } }), entityIds);
+      await page.keyboard.press('.');
+      await expect.poll(() => askStudio(page, (studio) => studio.atRest())).toBe(true);
+      expect((await where(entityIds.at(-1)!)).gizmo).toBe(true);
+    };
+    /** Carries the gizmo of the last one selected off, and leaves the button down. */
+    const drag = async (id: string) => {
+      const { page: at } = await where(id);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x + 70, at.y + 12, { steps: 6 });
+    };
+    type Places = Awaited<ReturnType<typeof all>>;
+    const gone = (now: Places, was: Places, id: keyof Places) => [now[id].x - was[id].x, now[id].z - was[id].z] as const;
+    const expectTogether = (now: Places, was: Places, one: keyof Places, other: keyof Places) => {
+      const [a, b] = [gone(now, was, one), gone(now, was, other)];
+      expect(Math.hypot(...a), `${one} was carried`).toBeGreaterThan(0.2);
+      expect(Math.hypot(a[0] - b[0], a[1] - b[1]), `${other} goes with ${one}`).toBeLessThan(0.001);
+    };
+
+    // The rider by itself, before anything it rides has moved: it goes with the hand, not back to its
+    // place on the cart, which stays.
+    await select('crate');
+    const first = await all();
+    await drag('crate');
+    await expect.poll(async () => Math.hypot(...gone(await all(), first, 'crate')), 'the rider goes with the hand').toBeGreaterThan(0.2);
+    const lifted = await all();
+    expect(gone(lifted, first, 'cart')).toEqual([0, 0]);
+    await page.mouse.up();
+    await expect.poll(async () => server.stored.get('stored-3')!.docVersion, { timeout: 15_000 }).toBe(2);
+    const seated = await all();
+    expect(gone(seated, first, 'cart')).toEqual([0, 0]);
+    expect(Math.hypot(...gone(seated, lifted, 'crate')), 'the rider stays where it was let go').toBeLessThan(0.05);
+
+    // The cart and the post are selected, and the gizmo is on the post. The crate is only a rider.
+    await select('cart', 'post');
+    await drag('post');
+    await expect.poll(async () => Math.hypot(...gone(await all(), seated, 'crate')), 'the rider is drawn where the drag has its cart').toBeGreaterThan(0.2);
+    const held = await all();
+    expectTogether(held, seated, 'post', 'cart');
+    expectTogether(held, seated, 'cart', 'crate');
+    await page.mouse.up();
+    await expect.poll(async () => server.stored.get('stored-3')!.docVersion, { timeout: 15_000 }).toBe(3);
+    const kept = await all();
+    expectTogether(kept, seated, 'post', 'cart');
+    expectTogether(kept, seated, 'cart', 'crate');
+  });
+
+  test('the number pad looks from the front and from the top, and A selects every subject', async ({ page }) => {
+    await openStudio(page);
+    const places = async () => {
+      const [amara, kenji] = await askStudio(page, (studio) => [studio.subject('amara')!.page, studio.subject('kenji')!.page]);
+      return { amara, kenji };
+    };
+    // The view turns about its centre, which is drawn at the middle of the canvas: Amara stands
+    // right of it and toward the viewer (x 4.8, z 8), Kenji right of it and a little away (x 5.6, z -1).
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+    // From the top, forward is up the page: she is drawn below the middle and he above it.
+    await page.keyboard.press('Numpad7');
+    let seen = await places();
+    expect(seen.amara.y).toBeGreaterThan(middle.y);
+    expect(seen.kenji.y).toBeLessThan(middle.y);
+    // From the front, right is the page's right: both stand right of the middle.
+    await page.keyboard.press('Numpad1');
+    seen = await places();
+    expect(seen.amara.x).toBeGreaterThan(middle.x);
+    expect(seen.kenji.x).toBeGreaterThan(middle.x);
+    // The pad's 9 goes round to the other side, as Ctrl+1 does: both are left of it.
+    await page.keyboard.press('Numpad9');
+    seen = await places();
+    expect(seen.amara.x).toBeLessThan(middle.x);
+    expect(seen.kenji.x).toBeLessThan(middle.x);
+    await page.keyboard.press('Numpad1');
+    await page.keyboard.press('Control+Numpad1');
+    expect((await places()).kenji.x).toBeCloseTo(seen.kenji.x, 0);
+    // From the right, toward the viewer is the page's left: she is left of the middle and he right of it.
+    await page.keyboard.press('Numpad3');
+    seen = await places();
+    expect(seen.amara.x).toBeLessThan(middle.x);
+    expect(seen.kenji.x).toBeGreaterThan(middle.x);
+    // A step of the pad's 6 turns the view, and + brings it closer: he is drawn farther from the middle.
+    const before = seen.kenji;
+    await page.keyboard.press('NumpadAdd');
+    seen = await places();
+    expect(Math.abs(seen.kenji.x - middle.x)).toBeGreaterThan(Math.abs(before.x - middle.x));
+    await page.keyboard.press('Numpad6');
+    expect((await places()).kenji.x).not.toBeCloseTo(seen.kenji.x, 0);
+
+    await page.keyboard.press('a');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toEqual({ kind: 'entities', entityIds: ['amara', 'kenji', 'car'] });
+    await page.keyboard.press('Alt+a');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+  });
+
+  test('H puts the selection out of sight in the free view alone, and the camera is held as a subject is', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const notice = page.locator('[data-layout-studio-notice]');
+    const frame = (look: 'editor' | 'flat') => askStudio(page, (studio, given) => studio.cleanFrame({ time: 0, width: 320, height: 180, look: given }), look);
+    const before = await frame('flat');
+
+    await outline.getByRole('button', { name: 'AMARA' }).click();
+    await expect(page.locator('[data-layout-studio-keys="subject"]')).toBeVisible();
+    await page.keyboard.press('h');
+    await expect(notice).toHaveText('Hidden in the free view. The camera still sees it.');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+    await expect(outline.locator('[data-layout-studio-eye="hidden"]')).toHaveCount(1);
+    await saveEvidence(page, '07c-hidden-in-free-view');
+    // The clip is of the layout, not of what the studio has put out of sight: the same frame, to the pixel.
+    expect((await frame('flat')).sha256).toBe(before.sha256);
+    // Nothing of it is an edit: the sample is still the sample, with nothing to save or undo.
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Sample layout');
+    await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Alt+h');
+    await expect(notice).toHaveText('Everything is shown again.');
+    await expect(outline.locator('[data-layout-studio-eye="hidden"]')).toHaveCount(0);
+
+    // The camera: G, an axis and a number move it, and the move is its key's.
+    type Key = { time: number; position: { x: number; y: number; z: number } };
+    const cameraKeys = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as { scenes: { shots: { camera: { marks: Key[] } }[] }[] };
+        return doc.scenes[0].shots[0].camera.marks.map((key) => ({ time: key.time, position: key.position }));
+      });
+    const keysBefore = await cameraKeys();
+    await outline.getByRole('button', { name: 'Camera' }).click();
+    await expect(page.locator('[data-layout-studio-keys="camera"]')).toBeVisible();
+    await page.keyboard.press('g');
+    await page.keyboard.press('y');
+    await page.keyboard.type('1');
+    await expect(page.locator('[data-layout-studio-hold]')).toContainText('Y 1 m');
+    await page.keyboard.press('Enter');
+    await expect(notice).toHaveText('Moved the camera');
+    const keysAfter = await cameraKeys();
+    expect(keysAfter[0].position.y).toBeCloseTo(keysBefore[0].position.y + 1, 6);
+    expect(keysAfter[0].position.x).toBeCloseTo(keysBefore[0].position.x, 6);
+    // S has nothing to size on a camera: it is a move, and Esc puts it back.
+    await page.keyboard.press('s');
+    await expect(page.locator('[data-layout-studio-hold]')).toHaveAttribute('data-layout-studio-hold', 'move');
+    await page.keyboard.press('Escape');
+    expect(await cameraKeys()).toEqual(keysAfter);
+  });
+
+  test('Undo waits for a gizmo drag to end: the drag is kept where the hand left it, and is the step Undo then takes back', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        return doc.scenes[0]!.entities.find((entity) => entity.id === 'kenji')!.transform.position.x;
+      });
+    /** Takes hold of the gizmo on KENJI, and carries it off. The button stays down. */
+    const drag = async () => {
+      const { page: at } = await kenji();
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x + 60, at.y + 10, { steps: 6 });
+    };
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    const start = await kenji();
+    expect(start.gizmo).toBe(true);
+    const placed = await stored();
+
+    // A first drag, kept: the step an Undo pressed too early would take back.
+    await drag();
+    await page.mouse.up();
+    await expect.poll(stored).not.toBeCloseTo(placed, 1);
+    const first = await stored();
+
+    // A second drag, and Ctrl/Cmd+Z with the button still down. Nothing is undone under the hand.
+    const drawnFirst = (await kenji()).x;
+    await drag();
+    const carried = (await kenji()).x;
+    expect(carried).not.toBeCloseTo(drawnFirst, 1);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await stored()).toBeCloseTo(first, 6);
+    expect((await kenji()).x).toBeCloseTo(carried, 2);
+    // The hand goes on, and lets go: he is where it left him, moved from where the first drag left
+    // him by as far as the hand carried him.
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x + 30, at.y + 5, { steps: 3 });
+    const left = (await kenji()).x;
+    await page.mouse.up();
+    await expect.poll(stored).not.toBeCloseTo(first, 1);
+    expect((await kenji()).x).toBeCloseTo(left, 1);
+    expect((await stored()) - first).toBeCloseTo(left - drawnFirst, 1);
+
+    // Each drag is a step: Undo takes the second back, then the first.
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await stored()).toBeCloseTo(first, 6);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await stored()).toBeCloseTo(placed, 6);
+    expect((await kenji()).x).toBeCloseTo(start.x, 2);
+  });
+
+  // The review of that fix (2026-12-24): the gizmo's own "held" is put down only by a release it
+  // takes for its own, a pointerup of the first button. Let go under another button, the browser
+  // tells the last release as that button's: the drag never ended, was never kept, and Undo and
+  // Redo then did nothing, in silence, until a whole new click on the view.
+  test('a gizmo drag let go under another button is ended and kept, and Undo says why it waits and then answers', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        return doc.scenes[0]!.entities.find((entity) => entity.id === 'kenji')!.transform.position.x;
+      });
+    const notice = page.locator('[data-layout-studio-notice]');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    expect((await kenji()).gizmo).toBe(true);
+    const placed = await stored();
+
+    // Held by the first button and carried; Undo under the hand waits, and says so.
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 60, at.y + 10, { steps: 6 });
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(notice).toHaveText('Let go of what you are dragging first.');
+    expect(await stored()).toBeCloseTo(placed, 6);
+
+    // The second button goes down, the first comes up, then the second.
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.up({ button: 'left' });
+    await page.mouse.up({ button: 'right' });
+    // The drag is over: where the hand left him is kept, as one step.
+    await expect.poll(stored).not.toBeCloseTo(placed, 1);
+    await expect(notice).toHaveText('Moved KENJI');
+    // And Undo answers.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(stored).toBeCloseTo(placed, 6);
+    await expect(notice).toHaveText('Undid: Moved KENJI');
+  });
+
+  // The check of those fixes (2026-12-24, late). A field writes as it loses the focus, and a press
+  // on the view takes the focus only after the gizmo has taken hold: the field's write met a held
+  // gizmo, was refused, and what had been typed was gone.
+  test('a name still in its field is kept when the next press is on the gizmo, and that press moves nothing', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        const entity = doc.scenes[0]!.entities.find((candidate) => candidate.id === 'kenji')!;
+        return { label: entity.label?.text ?? null, x: entity.transform.position.x };
+      });
+    const notice = page.locator('[data-layout-studio-notice]');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    expect((await kenji()).gizmo).toBe(true);
+    const placed = (await stored()).x;
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('BOSS');
+    await expect(name).toBeFocused();
+    // Straight from the field to the gizmo, no Enter: a press and a short carry. The name is
+    // written, and the press is spent on that: the handles under it are not yet drawn for the
+    // layout as it now is.
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y + 6, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => (await stored()).label).toBe('BOSS');
+    expect((await stored()).x).toBeCloseTo(placed, 6);
+    // The next press is the gizmo's, as any press on it is.
+    const { page: again } = await kenji();
+    await page.mouse.move(again.x, again.y);
+    await page.mouse.down();
+    await page.mouse.move(again.x + 60, again.y + 10, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(async () => (await stored()).x).not.toBeCloseTo(placed, 1);
+    await expect(notice).toHaveText('Moved BOSS');
+  });
+
+  // Ending a drag as the window is left switched the free view's own controls on again with the
+  // button still down, and they had heard that press too: the next move swung the view round.
+  test('a window left in the middle of a gizmo drag does not swing the view: the drag goes on and is kept at the release', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const kenji = async () => (await askStudio(page, (studio) => studio.subject('kenji')))!;
+    const amara = async () => (await askStudio(page, (studio) => studio.subject('amara')))!;
+    const stored = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as LayoutDoc;
+        return doc.scenes[0]!.entities.find((entity) => entity.id === 'kenji')!.transform.position.x;
+      });
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    expect((await kenji()).gizmo).toBe(true);
+    const placed = await stored();
+    const stood = (await amara()).page;
+
+    const { page: at } = await kenji();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 60, at.y + 10, { steps: 6 });
+    // The window is left with the button down (another app comes to the front), and the hand
+    // moves on.
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.mouse.move(at.x + 140, at.y + 40, { steps: 8 });
+    // The view has not turned: someone the hand never touched is drawn where she was.
+    const now = (await amara()).page;
+    expect(Math.abs(now.x - stood.x)).toBeLessThan(2);
+    expect(Math.abs(now.y - stood.y)).toBeLessThan(2);
+    // Nothing is written under the hand, and the release keeps the move.
+    expect(await stored()).toBeCloseTo(placed, 6);
+    await page.mouse.up();
+    await expect.poll(stored).not.toBeCloseTo(placed, 1);
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Moved KENJI');
+  });
+
+  // Four fixes of the feature review (2026-12-24) that were live with no browser check of their own.
+
+  test('the box round a selected subject is drawn where the subject is after a jump of the playhead', async ({ page }) => {
+    await openStudio(page);
+    const canvas = page.locator('canvas[data-layout-studio-canvas]');
+    const amara = async () => (await askStudio(page, (studio) => studio.subject('amara')))!;
+    const frames = () => askStudio(page, (studio) => studio.counts().frames);
+    const atRest = () => expect.poll(() => askStudio(page, (studio) => studio.atRest()), { timeout: 15_000 }).toBe(true);
+    /** The view as it was last drawn: a picture of the page, which asks the view for nothing. */
+    const drawn = async () => (await canvas.screenshot()).toString('base64');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'AMARA' }).click();
+    // The pointer off the view from here on: over it, a move lights the gizmo and asks for a frame.
+    await page.mouse.move(4, 4);
+    await atRest();
+    const stood = await amara();
+
+    // To the shot's last moment, where her walk has taken her across the picture. One frame is
+    // drawn for it, the one the box used to be a frame behind in: fitted after a frame was drawn,
+    // it stayed where she had stood until something else asked for another.
+    const before = await frames();
+    await page.keyboard.press('End');
+    await atRest();
+    expect((await frames()) - before).toBe(1);
+    const stands = await amara();
+    const box = (await canvas.boundingBox())!;
+    /** A subject's place in the picture: her feet, and a metre of her height in pixels there. */
+    const placeOf = (subject: typeof stands) => ({ x: subject.page.x - box.x, y: subject.page.y - box.y, metre: Math.abs(subject.page.y - subject.body.y) });
+    const [was, is] = [placeOf(stood), placeOf(stands)];
+    // Where she is now is in the picture, whole, and well away from where she stood.
+    expect(is.x).toBeGreaterThan(is.metre);
+    expect(is.x).toBeLessThan(box.width - is.metre);
+    expect(is.y).toBeGreaterThan(2.1 * is.metre);
+    expect(is.y).toBeLessThan(box.height - 0.4 * is.metre);
+    expect(Math.hypot(is.x - was.x, is.y - was.y)).toBeGreaterThan(3 * is.metre);
+    const selected = await drawn();
+    // Still that one frame: nothing drew the box again between the jump and the picture.
+    expect((await frames()) - before).toBe(1);
+    // The same moment with nothing selected: the box is in the first picture and not in this one.
+    await page.keyboard.press('Alt+a');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+    await atRest();
+    const plain = await drawn();
+
+    const boxLines = await page.evaluate(
+      async ({ selected, plain, at, canvasWidth }) => {
+        const pixels = async (png: string) => {
+          const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+          context.drawImage(bitmap, 0, 0);
+          return { data: context.getImageData(0, 0, bitmap.width, bitmap.height).data, width: bitmap.width, height: bitmap.height };
+        };
+        const [a, b] = [await pixels(selected), await pixels(plain)];
+        const scale = a.width / canvasWidth;
+        // The box's own colour (0xf5a524) and its softened edges.
+        const amber = (data: Uint8ClampedArray, index: number): boolean => {
+          const [r, g, blue] = [data[index]!, data[index + 1]!, data[index + 2]!];
+          return r >= 150 && g >= 100 && g <= 190 && blue <= 90 && r - g >= 30 && r - blue >= 90;
+        };
+        // Round her: from over her head to under her feet, a metre either side.
+        const [top, bottom] = [Math.round((at.y - 2.1 * at.metre) * scale), Math.round((at.y + 0.4 * at.metre) * scale)];
+        const [left, right] = [Math.round((at.x - at.metre) * scale), Math.round((at.x + at.metre) * scale)];
+        let roundHer = 0;
+        for (let row = Math.max(0, top); row <= Math.min(a.height - 1, bottom); row++) {
+          for (let column = Math.max(0, left); column <= Math.min(a.width - 1, right); column++) {
+            const index = (row * a.width + column) * 4;
+            // Amber the selection brought: in the picture with her selected and not in the other.
+            if (amber(a.data, index) && !amber(b.data, index)) roundHer++;
+          }
+        }
+        return roundHer;
+      },
+      { selected, plain, at: is, canvasWidth: box.width },
+    );
+    // Round her, where she is: the box's edges. Left where she stood, there was none of it here.
+    expect(boxLines).toBeGreaterThan(60);
+  });
+
+  test('a press on a mark in the lane puts the mark tool down', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const state = () => askStudio(page, (studio) => studio.state() as unknown as { tool: { kind: string } | null; selection: unknown; time: number });
+    const marks = () =>
+      askStudio(page, (studio) => {
+        const doc = studio.state().doc as { scenes: { blocking: { tracks: { entityId: string; marks: unknown[] }[] }[] }[] };
+        return doc.scenes[0]!.blocking[0]!.tracks.find((track) => track.entityId === 'amara')!.marks.length;
+      });
+    await page.keyboard.press('2');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'AMARA' }).click();
+    const tool = page.getByRole('button', { name: 'Place marks by clicking the ground' });
+    await tool.click();
+    expect((await state()).tool).toEqual({ kind: 'mark' });
+    const before = await marks();
+
+    // A mark on the lane is picked to be worked on. Left up, the tool had a mark for its
+    // selection, which it cannot mark, and its next press on the ground did nothing.
+    const lane = page.getByRole('group', { name: 'Marks of AMARA' });
+    await lane.getByRole('button', { name: 'Mark at 5 s' }).click();
+    expect(await state()).toMatchObject({ tool: null, selection: { kind: 'mark', entityId: 'amara' }, time: 5 });
+    await expect(page.locator('[data-layout-studio-armed]')).toHaveCount(0);
+    // A press on the ground is then a press on the ground: no mark is dropped.
+    const box = (await page.locator('canvas[data-layout-studio-canvas]').boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.8);
+    expect(await marks()).toBe(before);
+
+    // Taken up again from a selected mark, the tool is its subject's.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'AMARA' }).click();
+    await lane.getByRole('button', { name: 'Mark at 5 s' }).click();
+    await tool.click();
+    expect(await state()).toMatchObject({ tool: { kind: 'mark' }, selection: { kind: 'entity', entityId: 'amara' } });
+  });
+
+  test("Enter that accepts an input method's text stays in Name, and the Enter after it names the subject", async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    await outline.getByRole('button', { name: 'KENJI' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await name.fill('');
+    // An input method at work: letters held as a composition until a conversion is accepted.
+    const input = await page.context().newCDPSession(page);
+    await input.send('Input.imeSetComposition', { text: 'けんじ', selectionStart: 3, selectionEnd: 3 });
+    await expect(name).toHaveValue('けんじ');
+    // The Enter that accepts the conversion. It left the field: the name was saved as it stood,
+    // and the next letters went to the studio's keys.
+    await page.keyboard.press('Enter');
+    await expect(name).toBeFocused();
+    await expect(outline.getByRole('button', { name: 'KENJI' })).toBeVisible();
+    expect((await askStudio(page, (studio) => studio.state())).saveState).toBe('local');
+    // Accepted, and typed on: still the field's.
+    await input.send('Input.insertText', { text: '健二' });
+    await page.keyboard.type(' K');
+    await expect(name).toHaveValue('健二 K');
+    await expect(name).toBeFocused();
+    // The Enter after it is the field's own: the subject is named.
+    await page.keyboard.press('Enter');
+    await expect(outline.getByRole('button', { name: '健二 K' })).toBeVisible();
+    await expect(page.locator('[data-layout-studio-notice]')).toHaveText('Named 健二 K');
+  });
+
+  test('Save now sends a save that failed again', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    // The server is down for the first create.
+    let down = 1;
+    await page.route(/\/api\/layouts$/, async (route) => {
+      if (route.request().method() !== 'POST' || down === 0) return route.fallback();
+      down -= 1;
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' }) });
+    });
+    await openStudio(page);
+    const save = page.locator('[data-layout-studio-save]');
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'KENJI' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('DRIVER');
+    await page.getByLabel('Name', { exact: true }).press('Enter');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+    expect(server.calls).toEqual([]);
+
+    // Ctrl/Cmd+S, with the focus on the view. It sent only what was unsaved, and a save that
+    // failed is not that: the key did nothing until something else was changed.
+    await page.locator('canvas[data-layout-studio-canvas]').focus();
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(['POST /api/layouts']);
+    await expect(page).toHaveURL(/\/create-layout\?id=e2e-layout-1$/);
   });
 
   test('draws nothing while nothing changes', async ({ page }) => {
@@ -777,6 +1569,9 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-title]')).toHaveText('Street crossing (copy)');
     expect(server.stored.get('e2e-layout-1')!.title).toBe('Changed elsewhere');
     await expect(outline.getByRole('button', { name: 'MINE TOO' })).toBeVisible();
+    // And it is the same studio, with its steps still to undo: the copy's address once made a new
+    // one, opened from the server with nothing to take back.
+    await expect(page.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-disabled', 'true');
     // The copy's own next save keeps its name: the server names a layout after its document, and
     // the copy's document is sent under the copy's name.
     await rename('MINE TOO', 'MINE STILL');
@@ -794,6 +1589,119 @@ test.describe('Layout Studio', () => {
     await expect(outline.getByRole('button', { name: 'MINE STILL' })).toBeVisible();
     await expect(saved).toHaveText('Saved');
     await expect(page.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  // The same fault as a new layout first stored under the leave question (layout-studio-library.spec.ts),
+  // by another road: the copy's address is written on the question's entry, and the page's own
+  // entry under it goes on naming the original. Back with unsaved work stepped onto that entry,
+  // and the page opened the original there: the copy's studio went, and its work with it.
+  test('a layout kept as a copy while the leave question is up is asked about at Back, and keeps its work on a no', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    // Saves the server does not answer, when the test says so.
+    let down = false;
+    await page.route(/\/api\/layouts\/[^/?]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH' || !down) return route.fallback();
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' }) });
+    });
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const save = page.locator('[data-layout-studio-save]');
+    const rename = async (from: string, to: string) => {
+      const row = outline.getByRole('button', { name: from });
+      if ((await row.getAttribute('aria-pressed')) !== 'true') await row.click();
+      await page.getByLabel('Name', { exact: true }).fill(to);
+      await page.getByLabel('Name', { exact: true }).press('Enter');
+      await expect(outline.getByRole('button', { name: to })).toBeVisible();
+    };
+    await rename('KENJI', 'ONE');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-1$/);
+
+    // Changed somewhere else: a choice to make, and leaving is asked about from here on.
+    server.conflictNext = true;
+    await rename('ONE', 'MINE');
+    const conflict = page.locator('[data-layout-studio-conflict]');
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await conflict.getByRole('button', { name: 'Keep mine as a copy' }).click();
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+
+    // A later change to the copy that cannot be stored, and Back.
+    down = true;
+    await rename('MINE', 'LATER');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+    const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Leave without saving?' });
+    await page.goBack();
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(question).toHaveCount(0);
+    // The copy's studio, on the copy's address, with what was not stored still in it.
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+    await expect(outline.getByRole('button', { name: 'LATER' })).toBeVisible();
+    expect(await askStudio(page, (studio) => studio.state().layoutId)).toBe('e2e-layout-2');
+    await expect(page.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  // The review of that fix (2026-12-24): what the entry under the question was kept as showing
+  // outlived a leave. The entry under a copy's question still names the original, so a link to
+  // the original, answered "Leave", stepped back onto it and found the copy's studio kept there:
+  // the original's address, the copy's studio, its unsaved work and no question left to ask.
+  test('a link to the original of a copy, pressed with unsaved work and answered Leave, opens the original', async ({ page }) => {
+    test.setTimeout(120_000);
+    const server = await standInLayoutServer(page);
+    let down = false;
+    await page.route(/\/api\/layouts\/[^/?]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH' || !down) return route.fallback();
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Failed to save the layout.', code: 'LAYOUT_STORAGE_FAILED' }) });
+    });
+    await openStudio(page);
+    const outline = page.locator('[data-layout-studio-outline]');
+    const save = page.locator('[data-layout-studio-save]');
+    const rename = async (from: string, to: string) => {
+      const row = outline.getByRole('button', { name: from });
+      if ((await row.getAttribute('aria-pressed')) !== 'true') await row.click();
+      await page.getByLabel('Name', { exact: true }).fill(to);
+      await page.getByLabel('Name', { exact: true }).press('Enter');
+      await expect(outline.getByRole('button', { name: to })).toBeVisible();
+    };
+    await rename('KENJI', 'ONE');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-1$/);
+    server.conflictNext = true;
+    await rename('ONE', 'MINE');
+    const conflict = page.locator('[data-layout-studio-conflict]');
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await conflict.getByRole('button', { name: 'Keep mine as a copy' }).click();
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\?id=e2e-layout-2$/);
+    // A later change to the copy that cannot be stored: leaving is asked about.
+    down = true;
+    await rename('MINE', 'LATER');
+    await expect(save).toHaveAttribute('data-layout-studio-save', 'failed', { timeout: 15_000 });
+
+    // A link to the original, as any link on the page is.
+    await page.evaluate(() => {
+      const link = document.createElement('a');
+      link.href = '/create-layout?id=e2e-layout-1';
+      link.id = 'to-the-original';
+      link.textContent = 'The original';
+      document.body.append(link);
+    });
+    await page.locator('#to-the-original').evaluate((link: HTMLAnchorElement) => link.click());
+    const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Leave without saving?' });
+    await expect(question).toBeVisible();
+    await question.getByRole('button', { name: 'Leave' }).click();
+
+    // The original's studio on the original's address: the copy, and what it had not stored, are left.
+    await expect(page).toHaveURL(/\?id=e2e-layout-1$/);
+    await expect.poll(() => askStudio(page, (studio) => studio.state().layoutId), { timeout: 15_000 }).toBe('e2e-layout-1');
+    await expect(outline.getByRole('button', { name: 'LATER' })).toHaveCount(0);
+    await expect(page.locator('[data-layout-studio-save]')).toHaveAttribute('data-layout-studio-save', 'saved', { timeout: 15_000 });
+    // Nothing is asked on the way out of it.
+    down = false;
+    await page.goBack();
+    await expect(question).toHaveCount(0);
   });
 
   test('opens a stored layout by the id in the address, and says when there is none', async ({ page }) => {
@@ -820,6 +1728,191 @@ test.describe('Layout Studio', () => {
     const missing = page.locator('[data-layout-studio="missing"]');
     await expect(missing).toContainText('This layout is not here', COLD_PAGE);
     await expect(missing.getByRole('link', { name: 'Your layouts' })).toHaveAttribute('href', '/create-layout');
+  });
+
+  test('a layout changed to use something newer than the page is put away, and the page asks for a reload', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const doc = await askStudio(page, (studio) => structuredClone(studio.state().doc));
+    server.stored.set('stored-1', { title: 'Changed since', docVersion: 4, doc });
+    await openStudio(page, '/create-layout?id=stored-1');
+    await page.evaluate(() => {
+      window.localStorage.setItem('magicbooklet:agent-connected-at', String(Date.now()));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    // An agent on a newer release stores what this page's code has no name for.
+    server.stored.set('stored-1', { title: 'Changed since', docVersion: 5, doc, changedBy: 'agent', features: ['fight', 'from-tomorrow'] });
+    const outdated = page.locator('[data-layout-studio="outdated"]');
+    await expect(outdated).toContainText('Reload to open this layout', { timeout: 15_000 });
+    // Nothing of the layout is on the page: no view to play, no panel to edit it in, no export.
+    await expect(page.locator('[data-layout-studio-title]')).toHaveCount(0);
+    await expect(page.locator('canvas')).toHaveCount(0);
+    await saveEvidence(page, '21-reload-to-open');
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.waitForTimeout(2_500);
+    expect(server.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+
+    // The newer page knows it: the reload asks nothing first, and opens the layout as it is stored.
+    server.stored.set('stored-1', { title: 'Changed since', docVersion: 5, doc, changedBy: 'agent', features: ['fight'] });
+    await outdated.getByRole('button', { name: 'Reload the page' }).click();
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('Changed since', COLD_PAGE);
+    await expect(page.locator('[data-layout-studio="ready"]')).toBeVisible();
+  });
+
+  test('a stand-in with a face is drawn, and its face moves from one beat of perform_face to the next', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    // Staged as an agent stages it: the sample's scene emptied, the stand-in, two beats, a close-up.
+    const sample = (await askStudio(page, (studio) => studio.state().doc)) as LayoutDoc;
+    const sceneId = sample.scenes[0].id;
+    const shotId = sample.scenes[0].shots[0].id;
+    const staged = applyLayoutOps(sample, [
+      { op: 'reset_scene', sceneId },
+      { op: 'set_environment', sceneId, kit: 'none' },
+      { op: 'add_entity', sceneId, entityId: 'ana', assetId: 'person.actor', x: 0, z: 0, label: 'ANA' },
+      {
+        op: 'perform_face',
+        shotId,
+        entityId: 'ana',
+        beats: [
+          { atS: 0.5, expression: 'grin' },
+          { atS: 2.6, expression: 'scream', headTiltDeg: 8 },
+        ],
+      },
+      { op: 'frame_subject', shotId, subjectIds: ['ana'], size: 'CU', angle: 'front', height: 'eye' },
+    ]);
+    expect(staged.ok, JSON.stringify(staged.ok ? [] : staged.errors)).toBe(true);
+    if (!staged.ok) return;
+    server.stored.set('face-1', { title: 'A face', docVersion: 2, doc: staged.doc });
+
+    await openStudio(page, '/create-layout?id=face-1');
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('A face');
+    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'ANA' })).toBeVisible();
+
+    // Two moments inside the grin and one inside the scream, none of them in a blink (every 3.7 s).
+    const frame = (time: number) => askStudio(page, (studio, [at, size]) => studio.cleanFrame({ time: at, look: 'flat', ...size }), [time, FRAME] as const);
+    const apart = (a: number, b: number) =>
+      askStudio(
+        page,
+        (studio, [first, second, size]) => studio.cleanFrameDifference({ time: first, look: 'flat' }, { time: second, look: 'flat' }, size),
+        [a, b, FRAME] as const,
+      );
+    const grin = await frame(1);
+    const scream = await frame(3.3);
+    expect(grin.colours).toBeGreaterThan(8);
+    expect(scream.sha256).not.toBe(grin.sha256);
+    const held = await apart(1, 1.2);
+    const changed = await apart(1, 3.3);
+    expect(changed).toBeGreaterThan(0.2);
+    expect(held).toBeLessThan(changed / 3);
+    if (EVIDENCE_DIR) {
+      fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+      for (const [name, shot] of [['face-grin', grin], ['face-scream', scream]] as const) {
+        fs.writeFileSync(path.join(EVIDENCE_DIR, `${name}.png`), Buffer.from(shot.png.split(',')[1], 'base64'));
+      }
+      const large = await askStudio(page, (studio) => studio.cleanFrame({ time: 3.3, look: 'editor', width: 1280, height: 720 }));
+      fs.writeFileSync(path.join(EVIDENCE_DIR, 'face-scream-editor-720p.png'), Buffer.from(large.png.split(',')[1], 'base64'));
+      // For a build's record: the face across the beats in both looks, the Library's row, and the
+      // stand-in held by G, R and S and hidden by H. Each hold is put back, so nothing here is an edit.
+      for (const look of ['editor', 'flat'] as const) {
+        for (const time of [0.1, 1, 2.1, 3.3]) {
+          const still = await askStudio(page, (studio, [at, chosen, size]) => studio.cleanFrame({ time: at, look: chosen, ...size }), [time, look, FRAME] as const);
+          fs.writeFileSync(path.join(EVIDENCE_DIR, `face-beats-${look}-${String(time).replace('.', '_')}.png`), Buffer.from(still.png.split(',')[1], 'base64'));
+        }
+      }
+      await page.getByText('Actor with a face', { exact: true }).scrollIntoViewIfNeeded();
+      await saveEvidence(page, 'face-library');
+      await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'ANA' }).click();
+      await page.keyboard.press('.');
+      const at = (await askStudio(page, (studio) => studio.subject('ana')))!.page;
+      const hold = page.locator('[data-layout-studio-hold]');
+      for (const [key, name, dx, dy] of [['g', 'move', -120, 60], ['r', 'turn', 140, 0], ['s', 'size', 160, 0]] as const) {
+        await page.mouse.move(at.x + 50, at.y);
+        await page.keyboard.press(key);
+        await expect(hold).toHaveAttribute('data-layout-studio-hold', /.+/);
+        await page.mouse.move(at.x + 50 + dx, at.y + dy, { steps: 4 });
+        await saveEvidence(page, `face-held-${name}`);
+        await page.keyboard.press('Escape');
+        await expect(hold).toHaveCount(0);
+      }
+      await page.keyboard.press('h');
+      await saveEvidence(page, 'face-hidden');
+      await page.keyboard.press('Alt+h');
+    }
+    await saveEvidence(page, 'face-studio-page');
+    // Opening and looking are not edits.
+    expect(server.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+  });
+
+  test('a face plays over a walk, and is set by hand in the inspector', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const sample = (await askStudio(page, (studio) => studio.state().doc)) as LayoutDoc;
+    const sceneId = sample.scenes[0].id;
+    const shotId = sample.scenes[0].shots[0].id;
+    // The walk first and the face after it, with the camera going backwards in front of her.
+    const walked = applyLayoutOps(sample, [
+      { op: 'reset_scene', sceneId },
+      { op: 'set_environment', sceneId, kit: 'none' },
+      { op: 'add_entity', sceneId, entityId: 'ana', assetId: 'person.actor', x: 0, z: 4, label: 'ANA' },
+      { op: 'set_marks', shotId, entityId: 'ana', marks: [{ time: 0, x: 0, z: 4, gait: 'walk' }, { time: 6, x: 0, z: -4, gait: 'walk' }] },
+      {
+        op: 'set_camera_marks',
+        shotId,
+        marks: [0, 6].map((time) => ({ time, x: 0.5, y: 1.5, z: 4 - (time / 6) * 8 - 1.7, panDeg: 164, tiltDeg: 0, focalLengthMm: 35, easeIn: 0.25, easeOut: 0.25 })),
+      },
+    ]);
+    expect(walked.ok, JSON.stringify(walked.ok ? [] : walked.errors)).toBe(true);
+    if (!walked.ok) return;
+    const faced = applyLayoutOps(walked.doc, [
+      { op: 'perform_face', shotId, entityId: 'ana', beats: [{ atS: 1, expression: 'smile' }, { atS: 3, expression: 'shock', overS: 0.2 }, { atS: 4.6, expression: 'angry', headTurnDeg: 25 }] },
+    ]);
+    expect(faced.ok, JSON.stringify(faced.ok ? [] : faced.errors)).toBe(true);
+    if (!faced.ok) return;
+    server.stored.set('walk-1', { title: 'A walk', docVersion: 2, doc: walked.doc });
+    server.stored.set('walk-2', { title: 'A walk with a face', docVersion: 2, doc: faced.doc });
+
+    const at = [0.6, 2, 3.4, 5.2] as const;
+    const frames = async (id: string) => {
+      await openStudio(page, `/create-layout?id=${id}`);
+      // The canvas is there before the layout is.
+      await expect(page.locator('[data-layout-studio-title]')).toHaveText(id === 'walk-1' ? 'A walk' : 'A walk with a face');
+      const shots = [];
+      for (const time of at) shots.push(await askStudio(page, (studio, [t, size]) => studio.cleanFrame({ time: t, look: 'flat', ...size }), [time, FRAME] as const));
+      return shots;
+    };
+    const plain = await frames('walk-1');
+    const acted = await frames('walk-2');
+    // Before the first beat the two are one picture, to the pixel: the walk is untouched. After it the face is another.
+    expect(acted[0].sha256).toBe(plain[0].sha256);
+    for (const index of [1, 2, 3]) expect(acted[index].sha256, `at ${at[index]} s`).not.toBe(plain[index].sha256);
+    if (EVIDENCE_DIR) {
+      fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+      for (const look of ['editor', 'flat'] as const) {
+        for (const time of at) {
+          const still = await askStudio(page, (studio, [t, chosen, size]) => studio.cleanFrame({ time: t, look: chosen, ...size }), [time, look, FRAME] as const);
+          fs.writeFileSync(path.join(EVIDENCE_DIR, `walk-face-${look}-${String(time).replace('.', '_')}.png`), Buffer.from(still.png.split(',')[1], 'base64'));
+        }
+      }
+    }
+
+    // By hand: an expression at the playhead, saved, and taken back by Undo with the walk where it was.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'ANA' }).click();
+    const panel = page.locator('[data-layout-studio-face]');
+    await expect(panel.locator('[data-face-beat]')).toHaveCount(3);
+    await askStudio(page, (studio) => studio.setState({ time: 2.5, playing: false }));
+    await panel.getByLabel('Expression', { exact: true }).selectOption('laugh');
+    await panel.getByRole('button', { name: 'Set now' }).click();
+    await expect(panel.locator('[data-face-beat="2.5"]')).toContainText('Laugh');
+    await saveEvidence(page, 'walk-face-inspector');
+    await expect.poll(() => server.calls.filter((call) => call.method === 'PATCH').length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(panel.locator('[data-face-beat]')).toHaveCount(3);
+    const kept = (await askStudio(page, (studio) => studio.state().doc)) as LayoutDoc;
+    expect(kept.scenes[0].blocking[0].tracks.find((track) => track.entityId === 'ana')!.marks).toEqual(
+      faced.doc.scenes[0].blocking[0].tracks.find((track) => track.entityId === 'ana')!.marks,
+    );
   });
 
   test('an agent’s change to the open layout is drawn within seconds, said, and taken back by Undo', async ({ page }) => {
@@ -1347,6 +2440,84 @@ test.describe('Layout Studio', () => {
     expect(server.calls.filter((call) => call.path.endsWith('/exports'))).toEqual([]);
     // The view is the clip again, at the playhead.
     await expect(page.locator('canvas[data-layout-studio-clip-canvas]')).toBeVisible();
+  });
+
+  test('an effect is put on the ground, picked, and drawn the same twice, and weather takes one press', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const effects = () => askStudio(page, (studio) => (studio.state().doc as { scenes: { effects?: unknown[] }[] }).scenes[0].effects ?? []);
+    const still = (time = 2) => askStudio(page, async (studio, at) => (await studio.cleanFrame({ time: at, width: 640, height: 360, look: 'flat' })).sha256, time);
+    const bare = await still();
+    const bareEarly = await still(0.5);
+
+    // Beside Kenji, where the ground is empty.
+    const kenji = await askStudio(page, (studio) => studio.subject('kenji')!);
+    const metre = kenji.page.y - kenji.body.y;
+    const spot = { x: kenji.page.x + metre * 1.5, y: kenji.page.y };
+    await page.locator('[data-layout-studio-field="library-group"]').selectOption('effects');
+    await page.locator('[data-asset="effect.fire"]').click();
+    await page.mouse.click(spot.x, spot.y);
+    await expect.poll(effects).toMatchObject([{ id: 'fire-1', kind: 'fire', start: 0 }]);
+    expect(await askStudio(page, (studio) => studio.state().selection)).toEqual({ kind: 'effect', effectId: 'fire-1' });
+    if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, 'effect-selected.png') });
+
+    // Let go of, it is picked again by a press on its flames.
+    await page.keyboard.press('Escape');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+    await page.mouse.click(spot.x, spot.y - metre * 0.4);
+    expect(await askStudio(page, (studio) => studio.state().selection)).toEqual({ kind: 'effect', effectId: 'fire-1' });
+
+    // An effect faces no way, so it has the handles that move it while the studio is set to turn, too:
+    // they are in the middle of its room, half as high as it is (a fire is 1.5 m).
+    await page.keyboard.press('r');
+    expect(await askStudio(page, (studio) => (studio.state() as { gizmo?: string }).gizmo)).toBe('rotate');
+    const put = (await effects())[0] as { at: { x: number; z: number } };
+    await page.mouse.move(spot.x, spot.y - metre * 0.75);
+    await page.mouse.down();
+    await page.mouse.move(spot.x + 60, spot.y - metre * 0.75, { steps: 6 });
+    await page.mouse.up();
+    // Whichever handle is under the pointer, the one along x or the one along z: how far it went over the ground.
+    await expect
+      .poll(async () => {
+        const { at } = (await effects())[0] as typeof put;
+        return Math.hypot(at.x - put.at.x, at.z - put.at.z);
+      })
+      .toBeGreaterThan(0.2);
+    await page.keyboard.press('Control+z');
+    await expect.poll(effects).toMatchObject([{ id: 'fire-1', at: put.at }]);
+    await page.keyboard.press('g');
+
+    // Beside the lamp it is out of the shot's picture. On Amara, who the shot is of, it is in it.
+    expect(await still()).toBe(bare);
+    await page.locator('[data-layout-studio-field="effect-follows"]').selectOption('amara');
+    await expect.poll(effects).toMatchObject([{ id: 'fire-1', at: { entityId: 'amara', part: 'feet' } }]);
+    const burning = await still();
+    expect(burning).not.toBe(bare);
+    expect(await still()).toBe(burning);
+
+    await page.locator('[data-asset="effect.snow"]').click();
+    await expect.poll(effects).toHaveLength(2);
+    expect(await still()).not.toBe(burning);
+    await expect(page.locator('[data-bar="snow-1"]')).toBeVisible();
+    if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, 'effects-studio.png') });
+
+    // Taken out again, nothing of either is left in the clip.
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expect.poll(effects).toEqual([]);
+    expect(await still()).toBe(bare);
+
+    // With somebody selected a beam goes on them and at the next one along, for its own second.
+    await page.mouse.click(kenji.body.x, kenji.body.y);
+    await page.locator('[data-asset="effect.beam"]').click();
+    await page.getByRole('button', { name: /^Put it on/ }).click();
+    await expect.poll(effects).toMatchObject([{ kind: 'beam', at: { entityId: 'kenji', part: 'front' }, to: { part: 'middle' }, start: 0, length: 1 }]);
+    const firing = await still(0.5);
+    expect(firing).not.toBe(bareEarly);
+    expect(await still(0.5)).toBe(firing);
+    expect(await still()).toBe(bare);
+    if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, 'effect-beam.png') });
   });
 
   test('help names the keys and carries the credit', async ({ page }) => {

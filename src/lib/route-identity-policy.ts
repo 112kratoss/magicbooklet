@@ -347,6 +347,8 @@ const PUBLIC_ROUTES = [
 /** Cron, webhooks, ops and the admin console: no end-user identity involved. */
 const SERVICE_ROUTES = [
   '/api/admin/session',
+  '/api/admin/search',
+  '/api/admin/media/open',
   '/api/admin/users/credits',
   '/api/admin/payouts',
   '/api/admin/referrals',
@@ -355,6 +357,7 @@ const SERVICE_ROUTES = [
   '/api/admin/moderation/subject-reports',
   '/api/admin/users/sanctions',
   '/api/admin/users/referral-partner',
+  '/api/admin/users/own',
   '/api/admin/moderation/generations',
   '/api/admin/contact',
   '/api/admin/support',
@@ -367,6 +370,8 @@ const SERVICE_ROUTES = [
   '/api/cron/generation-completions',
   '/api/cron/generation-model-verification',
   '/api/cron/kie-account-balance',
+  // No scheduled job: request_layout_export wakes it for the one clip it names.
+  '/api/cron/layout-export-draw',
   '/api/cron/media-preview-repair',
   '/api/cron/media-upload-reclaim',
   '/api/cron/mobile-push-receipts',

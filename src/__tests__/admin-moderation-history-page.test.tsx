@@ -25,6 +25,7 @@ vi.mock('next/link', () => ({
 
 import AdminModerationHistoryPage from '@/app/admin/(console)/moderation/history/page';
 
+const POST_ID = '20000000-0000-4000-8000-000000000002';
 const REVIEWER_ID = '30000000-0000-4000-8000-000000000003';
 const UNKNOWN_REVIEWER_ID = '60000000-0000-4000-8000-000000000006';
 
@@ -57,7 +58,7 @@ function history(overrides: Record<string, unknown> = {}) {
   return {
     postReports: [{
       id: '10000000-0000-4000-8000-000000000001',
-      postId: '20000000-0000-4000-8000-000000000002',
+      postId: POST_ID,
       bundleId: null,
       reporterUserId: null,
       reason: 'nudity',
@@ -70,7 +71,7 @@ function history(overrides: Record<string, unknown> = {}) {
       resolutionAction: 'take_down',
       resolutionNote: 'Violates policy section 4.2.',
       post: {
-        id: '20000000-0000-4000-8000-000000000002',
+        id: POST_ID,
         userId: '50000000-0000-4000-8000-000000000005',
         title: 'A reported post',
         visibility: 'public',
@@ -98,6 +99,7 @@ function history(overrides: Record<string, unknown> = {}) {
       comment: null,
     }],
     reviewers: { [REVIEWER_ID]: { username: 'operator', displayName: 'Ops One' } },
+    postTitles: new Map([[POST_ID, { title: 'A reported post', titleCovered: false, visibility: 'public', archivedAt: null }]]),
     totals: { postReports: 120, subjectReports: 1 },
     pageSize: 25,
     postOffset: 0,
@@ -107,19 +109,39 @@ function history(overrides: Record<string, unknown> = {}) {
 }
 
 describe('admin moderation history page', () => {
-  it('renders the decision, the reviewer name and the rationale an appeal needs', async () => {
+  it('renders the decision, the reviewer name and the reason an appeal needs', async () => {
     collectAdminModerationHistoryMock.mockResolvedValue(history());
 
     const html = await renderPageToHtml(
       await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
     );
 
-    expect(html).toContain('take down');
+    expect(html).toContain('Take down');
     expect(html).toContain('Violates policy section 4.2.');
     expect(html).toContain('Ops One');
     expect(html).toContain('A reported post');
     // The decision timestamp, not the report timestamp.
     expect(html).toContain('2 Aug 2026');
+  });
+
+  // One row says why someone reported it, the next why the operator decided as they did: two things under one word read as one.
+  it('tells the operator’s reason apart from what the report was for', async () => {
+    collectAdminModerationHistoryMock.mockResolvedValue(history());
+
+    const page = new DOMParser().parseFromString(await renderPageToHtml(
+      await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
+    ), 'text/html');
+
+    for (const [table, reportedFor, reason] of [
+      [0, 'Nudity', 'Reason Violates policy section 4.2.'],
+      [1, 'Harassment', 'Reason No note recorded'],
+    ] as const) {
+      const { rows } = page.querySelectorAll('table')[table];
+      const column = [...rows[0].cells].findIndex((cell) => cell.textContent === 'Reported for');
+      expect(rows[1].cells[column].textContent).toBe(reportedFor);
+      expect(rows[2].textContent).toBe(reason);
+    }
+    expect(page.body.textContent).not.toMatch(/rationale/i);
   });
 
   it('links a decided post to its page, which lives at /showcase/<id>', async () => {
@@ -137,7 +159,7 @@ describe('admin moderation history page', () => {
       await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
     );
 
-    expect(html).toContain('href="/showcase/20000000-0000-4000-8000-000000000002"');
+    expect(html).toContain(`href="/showcase/${POST_ID}"`);
     expect(html).not.toContain('href="/post/');
   });
 
@@ -148,9 +170,34 @@ describe('admin moderation history page', () => {
       await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
     );
 
-    expect(html).not.toContain('href="/showcase/20000000-0000-4000-8000-000000000002"');
-    expect(html).toContain('title="Private, hidden by moderation or awaiting review: it has no public page."');
+    expect(html).not.toContain(`href="/showcase/${POST_ID}"`);
+    expect(html).toContain('title="Not on show: private, link only, hidden by moderation or awaiting review."');
     expect(html).toContain('A reported post');
+  });
+
+  // The decision's own record reads the title whatever became of the post; the page prints the Posts page's.
+  it('names a post its creator took down or made private by what it is, linked to where it can be opened', async () => {
+    const covered = async (state: Record<string, unknown>) => {
+      const base = history();
+      collectAdminModerationHistoryMock.mockResolvedValue(history({
+        postReports: [{ ...base.postReports[0], post: { ...base.postReports[0].post, reviewStatus: 'visible', visibility: state.visibility } }],
+        postTitles: new Map([[POST_ID, { title: null, titleCovered: true, archivedAt: null, ...state }]]),
+      }));
+      return renderPageToHtml(await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }));
+    };
+
+    for (const [state, name] of [
+      [{ visibility: 'private' }, 'Private post'],
+      [{ visibility: 'unlisted' }, 'Link-only post'],
+      [{ visibility: 'public', archivedAt: '2026-08-03T00:00:00.000Z' }, 'Archived post'],
+    ] as const) {
+      const html = await covered(state);
+      expect(html).toContain(`href="/admin/posts?q=${POST_ID}" class="underline">${name}<`);
+      expect(html).not.toContain('A reported post');
+    }
+
+    collectAdminModerationHistoryMock.mockResolvedValue(history({ postTitles: new Map() }));
+    expect(await renderPageToHtml(await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }))).toContain('Deleted post');
   });
 
   // A reviewer with no profile row must not drop the decision from the record.
@@ -161,7 +208,7 @@ describe('admin moderation history page', () => {
       await AdminModerationHistoryPage({ searchParams: Promise.resolve({}) }),
     );
 
-    expect(html).toContain('harassment');
+    expect(html).toContain('Harassment');
     expect(html).toContain('No note recorded');
   });
 

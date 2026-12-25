@@ -64,7 +64,7 @@ describe('a fresh layout', () => {
   });
 
   it('has a line of documentation for every operation', () => {
-    expect(LAYOUT_OP_NAMES).toHaveLength(29);
+    expect(LAYOUT_OP_NAMES).toHaveLength(37);
     expect(Object.keys(LAYOUT_OP_DOCS).sort()).toEqual([...LAYOUT_OP_NAMES].sort());
   });
 });
@@ -90,6 +90,16 @@ describe('what the operations refuse', () => {
     expectRejected(preset('apply_motion_preset', { entityIds: ['a'], presetId: 'nope' }), /motion preset/);
     expectRejected(preset('apply_action_preset', { entityId: 'a', presetId: 'nope' }), /action preset/);
     expectRejected(preset('apply_camera_move', { subjectId: 'a', presetId: 'nope' }), /camera move/);
+  });
+
+  it('a mark of a person or an animal that does not say how they get there, by its place in the batch', () => {
+    const { gait: _left, ...noGait } = walkTo('a', 2, 1).mark;
+    void _left;
+    const mark = { op: 'add_mark', shotId: 'sh1', entityId: 'a', mark: noGait };
+    expectRejected([person('a', 0, 0), mark], /"a" .*needs a gait/);
+    expectRejected([{ ...person('a', 0, 0), assetId: 'animal.dog' }, mark], /"a" .*needs a gait/);
+    const list = applyLayoutOps(base(), [person('a', 0, 0), { op: 'set_marks', shotId: 'sh1', entityId: 'a', marks: [walkTo('a', 0, 0).mark, noGait] }]);
+    expect(list.ok ? [] : list.errors).toMatchObject([{ index: 1, op: 'set_marks', path: 'marks.1.gait' }]);
   });
 
   it('a motion preset or a dance style that was removed from the engine, by name', () => {
@@ -235,6 +245,13 @@ describe('a batch applies whole or not at all', () => {
     expect(serializeLayoutDoc(doc)).toBe(before);
     next.scenes[0]!.blocking[0]!.tracks[0]!.marks[0]!.position.x = 99;
     expect(serializeLayoutDoc(doc)).toBe(before);
+  });
+
+  it('takes a shot\'s notes out with null, and leaves the shot as one that never had any', () => {
+    const noted = ok(applyLayoutOps(base(), [{ op: 'update_shot', shotId: 'sh1', notes: 'June hails a taxi' }]));
+    expect(noted.scenes[0]!.shots[0]!.notes).toBe('June hails a taxi');
+    expect(ok(applyLayoutOps(noted, [{ op: 'update_shot', shotId: 'sh1', notes: null }]))).toEqual(base());
+    expectRejected([{ op: 'update_shot', shotId: 'sh1', notes: '' }], /notes/);
   });
 
   it('says what each operation did, one plain line each', () => {
@@ -454,5 +471,23 @@ describe('the same operations give the same bytes', () => {
     expect(serializeLayoutDoc(ok(applyLayoutOps(base(), [op])))).toBe(one);
     expect(serializeLayoutDoc(ok(applyLayoutOps(base(), [reordered])))).toBe(one);
     expect(serializeLayoutDoc(ok(applyLayoutOps(base(), [{ ...op, seed: 12345 }])))).not.toBe(one);
+  });
+});
+
+describe('a mark of a vehicle', () => {
+  const car = { ...person('car', 0, 0), assetId: 'vehicle.sedan' };
+  const drive = { op: 'add_mark', shotId: 'sh1', entityId: 'car', mark: { time: 8, x: 0, z: -40 } };
+  const marks = (ops: unknown[]) => ok(applyLayoutOps(base(), ops)).scenes[0]!.blocking[0]!.tracks[0]!.marks;
+
+  it('asks for no gait, and is stored as the engine’s own word for a thing that drives', () => {
+    // A stored mark always has a gait; "a car walk just means drive" (gaits.ts).
+    expect(marks([car, drive]).map((mark) => mark.gait)).toEqual(['stand', 'walk']);
+    expect(marks([car, { op: 'set_marks', shotId: 'sh1', entityId: 'car', marks: [{ time: 0, x: 0, z: 0 }, drive.mark] }]).map((mark) => mark.gait)).toEqual(['walk', 'walk']);
+    const applied = applyLayoutOps(base(), [car, drive]);
+    expect(applied.ok && applied.progress.at(-1)).toBe('Marked car at 8s');
+  });
+
+  it('keeps a gait it was given, so a document saved with one reads the same', () => {
+    expect(marks([car, { ...drive, mark: { ...drive.mark, gait: 'run' } }])[1]!.gait).toBe('run');
   });
 });

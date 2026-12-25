@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,7 +11,7 @@ import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
 import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import { IDLE_LAYOUT_DELIVER, type LayoutDeliveredClip, type LayoutStudioState } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
-import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
+import { LayoutStudioActionsProvider, LayoutStudioProvider, type LayoutStudioActions } from '@/lib/use-layout-studio';
 import { shotOf } from '@/lib/layout-view-host';
 
 import { sampleStudioStore } from './layout-studio-test-support';
@@ -33,14 +33,14 @@ beforeEach(() => {
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-function studio(more: Partial<LayoutStudioState> = {}) {
+function studio(more: Partial<LayoutStudioState> = {}, actions: Partial<LayoutStudioActions> = {}) {
   const store = sampleStudioStore({ mode: 'deliver', layoutId: 'layout-1', docVersion: 2, saveState: 'saved', ...more });
   const controller = createLayoutStudioController(store);
   const deliver = { warm: vi.fn(), start: vi.fn(async () => {}), cancel: vi.fn(), store: vi.fn(async () => {}) } as unknown as LayoutDeliver;
   const saves = {} as LayoutSaveCoordinator;
   const show = (children: ReactNode) => (
     <LayoutStudioProvider value={store}>
-      <LayoutStudioActionsProvider value={{ controller, saves, deliver }}>{children}</LayoutStudioActionsProvider>
+      <LayoutStudioActionsProvider value={{ controller, saves, deliver, ...actions }}>{children}</LayoutStudioActionsProvider>
     </LayoutStudioProvider>
   );
   const clip = (extra: Partial<LayoutDeliveredClip> = {}): LayoutDeliveredClip => ({
@@ -68,6 +68,14 @@ function studio(more: Partial<LayoutStudioState> = {}) {
 afterEach(cleanup);
 
 describe("Deliver's panel", () => {
+  it('gives the sentence that says what an effect\'s colour stands for, and nothing where there is none', () => {
+    const { controller, show, store } = studio();
+    render(show(<LayoutDeliverPanel />));
+    expect(document.querySelector('[data-layout-studio-effect-words]')).toBeNull();
+    act(() => void controller.commit('Snow', [{ op: 'set_effect', sceneId: store.getState().sceneId!, effectId: 'snow', kind: 'snow' }]));
+    expect(document.querySelector('[data-layout-studio-effect-words]')!.textContent).toContain('the white shapes are snow');
+  });
+
   it('offers the models a layout clip is for, the documented one first and chosen, with what it asks', () => {
     const { store, deliver, show } = studio();
     render(show(<LayoutDeliverPanel />));
@@ -79,7 +87,7 @@ describe("Deliver's panel", () => {
     expect(options.length).toBeGreaterThan(5);
     // What the chosen model asks of a clip, and the video creator's own sentence for it.
     const card = document.querySelector('[data-layout-studio-models]')!;
-    expect(card.textContent).toMatch(/Runs \d+ to \d+ s\./);
+    expect(card.textContent).toMatch(/Runs \d+ to \d+ s with a clip\. Clips up to \d+ s\./);
     expect(screen.getByText('Seedance 2.5 follows a layout clip: its camera, positions and timing.')).toBeTruthy();
     // The encoder is fetched as the panel opens.
     expect(deliver.warm).toHaveBeenCalledTimes(1);
@@ -181,7 +189,7 @@ describe("Deliver's panel", () => {
     expect(shotOf(store.getState())!.aspect).toBe('16:9');
 
     const length = document.querySelector('[data-layout-studio-problem="length"]') as HTMLElement;
-    expect(length.textContent).toMatch(/Seedance 2\.5 runs \d+ to \d+ s\. This shot is 7\.5 s\./);
+    expect(length.textContent).toMatch(/Seedance 2\.5 runs \d+ to \d+ s with a clip\. This shot is 7\.5 s\./);
     // 7.5 s is as near to 8 as to 7: the shorter is offered, and the walk that ends at 7 s allows it.
     fireEvent.click(within(length).getByRole('button', { name: 'Set the shot to 7 s' }));
     expect(shotOf(store.getState())!.duration).toBe(7);
@@ -189,6 +197,31 @@ describe("Deliver's panel", () => {
     // Each press was an edit like any other.
     act(() => controller.undo());
     expect(shotOf(store.getState())!.duration).toBe(7.5);
+  });
+
+  it('says before anything is pressed that a shot is longer than any run the model makes with a clip', () => {
+    // Wan 2.7 makes 15 s from words and 10 s from a clip: a 12 s clip for it was made, and then refused.
+    const { store, controller, deliver, show } = studio({ deliverModelId: 'wan-2.7' });
+    act(() => controller.setShot({ durationS: 12 }));
+    render(show(<LayoutDeliverPanel />));
+    expect(document.querySelector('[data-layout-studio-models]')!.textContent).toContain('Runs 2 to 10 s with a clip.');
+    const length = document.querySelector('[data-layout-studio-problem="length"]') as HTMLElement;
+    expect(length.textContent).toContain('Wan 2.7 runs 2 to 10 s with a clip. This shot is 12 s.');
+    const press = () => screen.getByRole('button', { name: 'Export layout clip' }) as HTMLButtonElement;
+    expect(press().disabled).toBe(true);
+    expect(screen.getByText('Make the shot fit Wan 2.7 to export it.')).toBeTruthy();
+
+    fireEvent.click(within(length).getByRole('button', { name: 'Set the shot to 10 s' }));
+    expect(shotOf(store.getState())!.duration).toBe(10);
+    expect(document.querySelector('[data-layout-studio-problem]')).toBeNull();
+    fireEvent.click(press());
+    expect(deliver.start).toHaveBeenCalledWith(expect.objectContaining({ durationS: 10 }), { model: expect.objectContaining({ id: 'wan-2.7' }) });
+
+    // One frame past the longest clip a model takes is past it too.
+    act(() => store.setState({ deliverModelId: 'seedance-2-5' }));
+    act(() => controller.setShot({ durationS: 30.04 }));
+    expect(document.querySelector('[data-layout-studio-problem="length"]')!.textContent).toContain('Seedance 2.5 takes a clip of up to 30 s. This shot is 30.04 s.');
+    expect(press().disabled).toBe(true);
   });
 
   it('exports only a shot the chosen model can take', () => {
@@ -259,7 +292,7 @@ describe("Deliver's panel", () => {
     expect(within(actions).queryByRole('link', { name: 'Use in the video creator' })).toBeNull();
     expect(within(actions).getByText('Saving the clip to your account')).toBeTruthy();
 
-    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     // Stored a moment after it was made, as it mostly is: the line that takes the first one's
     // place still says the clip was made, so neither fact is lost to the other. Short enough for
     // the bar's one line: at its first length the bar cut it before "saved" at 125% text.
@@ -276,6 +309,14 @@ describe("Deliver's panel", () => {
     expect(within(actions).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
       '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
     );
+
+    // The studio comes to show another layout with this clip still in hand (a copy kept after a
+    // conflict, then Undo): the export is the first layout's, and is read through it.
+    act(() => store.setState({ layoutId: 'layout-2' }));
+    expect(within(actions).getByRole('link', { name: 'Use in the video creator' }).getAttribute('href')).toBe(
+      '/create-video?layout=export-1&layoutOf=layout-1&model=seedance-2-5&aspectRatio=16%3A9',
+    );
+    act(() => store.setState({ layoutId: 'layout-1' }));
 
     // The clip was made for Seedance 2.5 and held to its limits: picking another model afterwards
     // does not send this clip there.
@@ -331,7 +372,7 @@ describe("Deliver's panel", () => {
     act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'drawing', done: 3, total: 168 } }));
     expect(actions()).toEqual(['Cancel']);
 
-    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     // The clip's card joins the column and is scrolled to.
     expect(scrolled).toHaveBeenCalledTimes(1);
     expect(scrolled).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
@@ -382,7 +423,7 @@ describe("Deliver's panel", () => {
     // The pressed button gives way to "Saving the clip": the focus stays with the actions.
     act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'storing' } }));
     expect(document.activeElement).toBe(card);
-    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...store.getState().deliver, storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     expect(store.getState().notice).toMatchObject({ text: 'The clip is saved to your account.', tone: 'done' });
     expect(document.activeElement).toBe(card);
 
@@ -424,7 +465,7 @@ describe("Deliver's panel", () => {
     // Focus somewhere else in the studio is left alone when the clip arrives.
     const select = screen.getByRole('combobox', { name: 'Make the clip for' });
     select.focus();
-    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     expect(document.activeElement).toBe(select);
 
     // The player and the stills hold the clip's shape before they have loaded.
@@ -435,7 +476,7 @@ describe("Deliver's panel", () => {
   it('says when the layout has changed since the clip was made, and takes the way to the creator away', () => {
     const { store, controller, show, clip } = studio();
     render(show(<LayoutDeliverPanel />));
-    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1' } }));
+    act(() => store.setState({ deliver: { ...IDLE_LAYOUT_DELIVER, phase: 'ready', clip: clip(), storing: 'stored', exportId: 'export-1', exportLayoutId: 'layout-1' } }));
     expect(screen.getByRole('link', { name: 'Use in the video creator' })).toBeTruthy();
     act(() => controller.setLabel('kenji', 'LATER'));
     expect(screen.getByText('The layout has changed since this clip was made.')).toBeTruthy();
@@ -511,5 +552,78 @@ describe('Deliver in the studio', () => {
     const { show } = studio();
     render(show(<LayoutMarkLane />));
     expect(document.querySelector('[data-layout-studio-lane]')!.textContent).toBe('');
+  });
+});
+
+describe("Deliver's prompt", () => {
+  const VIDEO = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models.filter((model) => model.kind === 'video');
+  const text = () => document.querySelector('[data-layout-studio-prompt-text]')?.textContent ?? '';
+  beforeEach(() => {
+    Object.assign(served, { catalog: { models: VIDEO }, summaries: VIDEO });
+  });
+  afterEach(() => {
+    Object.assign(served, { summaries: undefined });
+  });
+
+  it('is written for the clip\'s model, and for any other video model chosen, clip or none', async () => {
+    const { store, show } = studio();
+    render(show(<LayoutDeliverPanel />));
+    await waitFor(() => expect(text()).toMatch(/^Video 1 is the layout reference/));
+    const select = screen.getByRole('combobox', { name: 'Write it for' }) as HTMLSelectElement;
+    expect(select.value).toBe('seedance-2-5');
+    fireEvent.change(select, { target: { value: 'muse-video-2.0' } });
+    await waitFor(() => expect(text()).toMatch(/^GOAL: /));
+    expect(text()).toMatch(/AMARA in the centre \(50% across\)/);
+    expect(document.querySelector('[data-layout-studio-prompt-notes="does-not-fit"]')!.textContent).toMatch(/takes no reference clip/);
+    // The clip's own model is left as it was.
+    expect(store.getState().deliverModelId).toBeNull();
+    // Nothing a person reads names a tool of an agent's.
+    expect(document.querySelector('[data-layout-studio-prompt]')!.textContent).not.toMatch(/_|undefined/);
+  });
+
+  it('keeps what happens in the shot as its notes, in one line, and writes the prompt again with it', async () => {
+    const { store, show } = studio();
+    render(show(<LayoutDeliverPanel />));
+    const field = screen.getByRole('textbox', { name: 'What happens in this shot' }) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'Amara crosses\n to Kenji' } });
+    fireEvent.blur(field);
+    expect(shotOf(store.getState())!.notes).toBe('Amara crosses to Kenji');
+    await waitFor(() => expect(text()).toContain('GOAL: Amara crosses to Kenji. One continuous 7 s shot'));
+    // Emptied, it is gone from the layout and from the prompt, and is not put back.
+    const goal = () => screen.getByRole('textbox', { name: 'What happens in this shot' }) as HTMLTextAreaElement;
+    fireEvent.change(goal(), { target: { value: '' } });
+    fireEvent.blur(goal());
+    expect(shotOf(store.getState())).not.toHaveProperty('notes');
+    expect(goal().value).toBe('');
+    await waitFor(() => expect(text()).toContain('GOAL: One continuous 7 s shot'));
+  });
+
+  it('lists the pictures it calls by name, and calls none that is not the creator\'s', async () => {
+    const JUNE = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const THEIRS = 'aaaaaaaa-0000-4000-8000-000000000009';
+    const find = vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, id === THEIRS ? null : { id, name: '', src: `https://media.example/${id}.png` }])));
+    const { controller, show } = studio({}, { pictures: { page: vi.fn(), find } });
+    controller.setLook('amara', { words: 'red raincoat', generationId: JUNE });
+    controller.setLook('kenji', { words: 'grey suit', generationId: THEIRS });
+    render(show(<LayoutDeliverPanel />));
+    await waitFor(() => expect(text()).toContain('KENJI: grey suit.'));
+    expect(text()).toContain('REFERENCES: @amara is AMARA: red raincoat. KENJI: grey suit.');
+    const listed = document.querySelector('[data-layout-studio-prompt-notes="pictures"]')!;
+    expect([...listed.querySelectorAll('li')].map((one) => one.textContent)).toEqual(['@amara: AMARA']);
+    expect(listed.querySelector('img')!.getAttribute('src')).toContain(JUNE);
+    expect(document.querySelector('[data-layout-studio-prompt-notes="does-not-fit"]')!.textContent).toContain('There is no picture to send for KENJI');
+  });
+
+  it('is copied with one press, and says when it could not be', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    render(studio().show(<LayoutDeliverPanel />));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy the prompt' }));
+    await screen.findByRole('button', { name: 'Copied' });
+    expect(writeText).toHaveBeenCalledWith(text());
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'Copied' }));
+    await screen.findByText(LAYOUT_STUDIO_WORDS.prompt.copyFailed);
+    vi.unstubAllGlobals();
   });
 });

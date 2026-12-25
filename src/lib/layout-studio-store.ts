@@ -7,6 +7,7 @@
 // playing) changes every frame while a shot plays, which is why nothing drawn by React selects
 // `time`: the playhead and the timecode are written straight to the page by a subscriber.
 import type { LayoutDoc } from './layout-doc-limits';
+import type { LayoutModalHud } from './layout-studio-modal';
 import {
   sceneOf,
   selectedEntityIds,
@@ -35,8 +36,12 @@ export interface LayoutStudioNotice {
   n: number;
 }
 
-/** Whether the layout the page was opened on is here yet. The sample is `ready` at once. */
-export type LayoutLoadState = 'ready' | 'loading' | 'missing' | 'failed';
+/**
+ * Whether the layout the page was opened on is here yet. The sample is `ready` at once. `outdated`:
+ * it uses something this page's code does not know (layout-features.ts), so nothing of it is open
+ * and the page is to be reloaded.
+ */
+export type LayoutLoadState = 'ready' | 'loading' | 'missing' | 'failed' | 'outdated';
 
 /** Where the making of a layout clip stands. */
 export type LayoutDeliverPhase = 'idle' | 'checking' | 'unsupported' | 'drawing' | 'ready' | 'cancelled' | 'failed';
@@ -77,6 +82,11 @@ export interface LayoutDeliverState {
   storeProblem: 'clipInUse' | null;
   /** The export's record on the server: what the video creator opens on. */
   exportId: string | null;
+  /**
+   * The layout that record belongs to. The studio can come to show another one with the same clip
+   * still in hand (a copy kept after a conflict), and an export is read through its own layout.
+   */
+  exportLayoutId: string | null;
 }
 
 /**
@@ -131,7 +141,7 @@ export function layoutExportIsUnfinished(state: Pick<LayoutStudioState, 'agentEx
   return layoutExportIsDrawing(state) || storing === 'storing' || canBeSentAgain;
 }
 
-export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null };
+export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null, exportLayoutId: null };
 
 export interface LayoutStudioState extends ViewportHostState {
   title: string;
@@ -145,6 +155,8 @@ export interface LayoutStudioState extends ViewportHostState {
   loadState: LayoutLoadState;
   /** What a drag of the gizmo does: move the selection, or turn it. */
   gizmo: 'translate' | 'rotate';
+  /** The transform the keyboard is holding (layout-studio-modal.ts), as the view's readout shows it, or null. */
+  modal: LayoutModalHud | null;
   /** The stored layout's id, or null while the layout lives only on this page. */
   layoutId: string | null;
   /** The stored layout's version as the server last gave it: a save names it, and a stale one is refused. */
@@ -152,6 +164,11 @@ export interface LayoutStudioState extends ViewportHostState {
   saveState: LayoutSaveState;
   /** Set with `failed`, and with `conflict` when the copy asked for could not be made. */
   saveProblem: LayoutSaveProblem | null;
+  /**
+   * A save failed and none has landed since. An edit turns `failed` back into `unsaved`, which
+   * says nothing of whether the next try will land, so leaving is asked about while this stands.
+   */
+  saveFailing: boolean;
   canUndo: boolean;
   canRedo: boolean;
   notice: LayoutStudioNotice | null;
@@ -190,10 +207,12 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     deliverModelId: null,
     loadState: 'ready',
     gizmo: 'translate',
+    modal: null,
     layoutId: null,
     docVersion: 0,
     saveState: 'local',
     saveProblem: null,
+    saveFailing: false,
     canUndo: false,
     canRedo: false,
     notice: null,
@@ -209,6 +228,7 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     pipSize: 'small',
     showMarks: true,
     showPaths: true,
+    hidden: [],
     playing: false,
     time: 0,
     loop: true,
@@ -265,6 +285,7 @@ export function selectionAfterPick(
 ): ViewSelection {
   if (!target) return additive ? selection : null;
   if (target.kind === 'camera') return { kind: 'camera' };
+  if (target.kind === 'effect') return { kind: 'effect', effectId: target.effectId };
   if (!additive) return { kind: 'entity', entityId: target.entityId };
   const held = selectedEntityIds(selection);
   const next = held.includes(target.entityId) ? held.filter((id) => id !== target.entityId) : [...held, target.entityId];
@@ -319,7 +340,14 @@ export function createViewportHost(
         const state = store.getState();
         // A press meant for a tool, or on another shot than the creator's, picks nothing of theirs.
         if (agentClipIsDrawing(state) && (state.tool || forView(state).shotId !== state.shotId || forView(state).sceneId !== state.sceneId)) return;
-        store.setState({ selection: selectionAfterPick(store.getState().selection, gesture.target, gesture.additive) });
+        const picked = gesture.target?.kind === 'entity' ? gesture.target.entityId : null;
+        store.setState({
+          selection: selectionAfterPick(store.getState().selection, gesture.target, gesture.additive),
+          // Through the shot's camera every subject is drawn and can be pressed. One that was out
+          // of sight in the free view comes back into it: what is selected can be moved and
+          // removed, and nothing is that cannot be seen.
+          ...(picked !== null && state.hidden.includes(picked) ? { hidden: state.hidden.filter((id) => id !== picked) } : {}),
+        });
         return;
       }
       if (store.getState().readOnly) return;

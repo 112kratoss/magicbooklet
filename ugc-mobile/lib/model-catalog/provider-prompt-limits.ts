@@ -91,6 +91,8 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   // bytedance/seedance-2-6 (:160) and -2-5-flash (:162): `maxLength: 20480`, no minimum.
   'seedance-2-6': { maxLength: 20480 },
   'seedance-2-5-flash': { maxLength: 20480 },
+  // bytedance/seedance-2-6-flash (:160, read 2026-12-24): the same.
+  'seedance-2-6-flash': { maxLength: 20480 },
   // Read 2026-12-13: Kie takes 20,000 characters for these too.
   'wan-3.0': { maxLength: 20000 }, // wan/3-0-video:99-102
   'wan-3.0-prime': { maxLength: 20000 }, // wan/3-0-video-prime:99-102
@@ -125,6 +127,7 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   // muse/video-2-0:142-157: 1–32,000 characters; held to the ceiling, which is under it.
   'muse-video-2.0': { maxLength: 20480 },
   'ideogram-4.6-dev': { maxLength: 5000 }, // ideogram/v4-6-dev-text-to-image:246-249; v4-6-dev-edit:265-268
+  'magi-2': { maxLength: 15000 }, // magi-2/text-to-video:92-93; image-to-video:112,123; reference-to-video:99-100 (read 2026-12-24)
 };
 
 /** The rule a model's provider sets on its prompt, or null where only the shared limit applies. */

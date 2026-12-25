@@ -12,6 +12,7 @@ import {
     loadPublishedGenerationModelCatalog,
     quotePublishedGenerationModel,
 } from '@/lib/generation-model-catalog-store';
+import { modelAbout } from '@/lib/model-about';
 import { PRICING_PLANS } from '@/lib/pricing';
 
 /**
@@ -51,7 +52,7 @@ export async function listPublicModels(): Promise<GenerationModelDescriptor[]> {
         platform: 'web',
         schemaVersion: GENERATION_MODEL_CATALOG_SCHEMA_VERSION,
     });
-    return snapshot.catalog.models;
+    return snapshot.catalog.models.map((model) => ({ ...model, description: modelAbout(model) }));
 }
 
 /**

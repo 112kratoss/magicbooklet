@@ -16,6 +16,7 @@ import {
 } from '@/lib/backend-rate-limit';
 import { openLayoutExportRequest, updateLayoutExportRequest } from '@/lib/layout-export-request-service';
 import { listLayoutExports, readLayoutExport, recordLayoutExport } from '@/lib/layout-export-service';
+import { withLayoutFeatures } from '@/lib/layout-features';
 import {
   createLayoutProject,
   deleteLayoutProject,
@@ -27,6 +28,7 @@ import {
   saveLayoutProject,
   type LayoutServiceResult,
 } from '@/lib/layout-project-service';
+import { requireRegisteredUser } from '@/lib/account-identity';
 import { LAYOUT_STORAGE_LIMITS, layoutUtf8Bytes } from '@/lib/layout-projects';
 import { authenticateRequest, createServiceClient, type AuthResult } from '@/lib/server-helpers';
 
@@ -85,8 +87,9 @@ type Resolved = ReturnType<typeof resolveDependencies>;
 type RateLimit = { scope: string; limit: number; windowSeconds: number };
 type Handled = { auth: AuthResult; serviceClient: ReturnType<typeof createServiceClient> };
 
+/** Every answer of these routes goes through here, so a document never reaches a page without its features named. */
 const toResponse = <Body>(result: LayoutServiceResult<Body>): Response =>
-  NextResponse.json(result.body, { status: result.status });
+  NextResponse.json(withLayoutFeatures(result.body), { status: result.status });
 
 /**
  * One request: admit the caller, count it against a limit when it changes something, run the
@@ -101,7 +104,9 @@ async function handle(
   const resolved = resolveDependencies(dependencies);
   const respond = (response: Response) => applyPrivateNoStoreApiResponseHeaders(response, request);
 
-  const auth = await resolved.authenticateRequest(request);
+  // Registered accounts alone, said here as well as at the proxy: the proxy finds a route's rule
+  // by the path as it was sent, and a path with a letter percent-encoded finds none.
+  const auth = await resolved.authenticateRequest(request, { requireIdentity: requireRegisteredUser });
   if (auth instanceof Response) return respond(auth);
   const serviceClient = resolved.createServiceClient();
 

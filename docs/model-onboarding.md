@@ -110,9 +110,20 @@ The compiler and the tests below name anything left out. This is where each fact
 | Prompt enhancer aliases, and the prompt length limit the creators warn from (`prompt-enhancer-model-limits.test.ts` fails until each playbook's `budget.maxChars` and label match) | `src/lib/prompt-enhancer-model-limits.ts` | `MODEL_ALIASES`, `ENHANCER_PROMPT_LIMITS` |
 | "Made with" attribution | `src/lib/source-tools.ts` | `APP_SOURCE_TOOL` |
 | The model's name in the app: feed cards, Details, the composer's Made with (`src/__tests__/app-model-display-names.test.ts` fails until it matches the browser copy) | `ugc-mobile/lib/model-display-names.ts` | `MODEL_DISPLAY_NAMES` |
+| Its place in the model lists, the word beside its name and the line under it (`model-list-order.test.ts` fails until every offered model has one) | `src/lib/model-list-order.ts` | `MODEL_LISTS` |
 | Who receives the prompt and media: the model's maker, named in the privacy policy | `src/lib/ai-data-recipients.ts` | `AI_MODEL_MAKER_BY_MODEL_ID` |
 
-A maker the app has not named before needs two more entries, because App Review requires the app and the privacy policy to name everyone who receives a person's data (guidelines 5.1.1(i) and 5.1.2(i)): `AI_MODEL_MAKERS` in `src/lib/ai-data-recipients.ts`, and `AI_MODEL_MAKERS` in `ugc-mobile/lib/ai-data-consent.ts`. Raise `AI_DATA_CONSENT_VERSION` in the same file, so every phone asks again. `src/__tests__/ai-data-recipients.test.ts` fails until both lists are complete.
+A maker new to us needs no app update (owner, 2026-12-25), but it needs three entries, because App Review requires the app and the privacy policy to name everyone who receives a person's data (guidelines 5.1.1(i) and 5.1.2(i)):
+
+- `AI_MODEL_MAKER_BY_MODEL_ID` and `AI_MODEL_MAKERS` (the policy's list) in `src/lib/ai-data-recipients.ts`. The catalog's details tell the apps each model's maker from the first (`maker`, `src/lib/model-catalog-read-service.ts`), and a one-tap template says its own (`aiMaker`).
+- `MAKERS_THE_APPS_ASK_ABOUT_ALONE` in the same file. The app asks a person about a company their answer does not cover, by the name the server sent, once, at their first run on its model, and nobody else is asked again; the run then names the company in `x-magicbooklet-ai-maker`, and `POST /api/generations` refuses it without (`src/lib/app-model-maker-consent.ts`), which stops a bundle from before that question.
+
+Spell the maker the same everywhere: another spelling is another company to the app. Keep the name to one line of at most 40 letters, digits, spaces and `. , & + / ( ) ' ’ -` (`isAiMakerName` in `ugc-mobile/lib/model-catalog/protocol.ts`): the app drops any other, so it could not ask, and every run would be refused. When the app is next updated for some other reason, add the maker to `AI_MODEL_MAKERS` in `ugc-mobile/lib/ai-data-consent.ts` with a line in its `LATER_MAKERS`, and raise `AI_DATA_CONSENT_VERSION`: a first answer then names it with the rest. `src/__tests__/ai-data-recipients.test.ts` fails until the server's lists are complete.
+
+Ask the owner three things about the lists before you write its row
+([The model lists](generation-model-catalog-operations.md#the-model-lists)): is it a pick, and in
+place of which one; which model does it make an older version; and which model loses `New`, once four
+carry it. The answers change other models' rows, so those models go in the release too (`--models`).
 
 Only when it applies:
 
@@ -230,8 +241,6 @@ know. A mobile release is needed only for:
 - a new control type, input slot kind or role, or constraint type;
 - a new model kind;
 - a `minClientSchemaVersion` above what the shipped apps read;
-- a change to the guided first video's starter model that the starter no longer fits (see "Changing a model
-  we already run");
 - a new default model for a tool, a new name for one, or a new published default for one of its settings
   (`APP_CREATOR_OPENINGS` in `ugc-mobile/lib/app-creator-opening/`, which the creators draw before their catalog
   arrives; see "Changing a model we already run").
@@ -258,15 +267,11 @@ A new price, cap or option follows the same path without the id work: change the
 release that lists only the changed model, pin it with a manifest test, deploy, then stage and
 publish.
 
-The app's guided first video starts on a pinned model and the settings that set its price, sized to fit
-the welcome credits (`ugc-mobile/lib/guided-creation-starter.ts`). The file lists starters in order and
-the first the catalog still carries is used, so dropping a model from the catalog moves new accounts to the
-next one, or to the catalog default, with no app release (since 2026-10-28 one starter: Seedance 2 Mini at
-480p for 5 s, where the default video opens too). A release that reprices a listed starter, renames or
-retypes a control one pins, or takes one off mobile changes what a new account's first video costs: keep each
-within the `welcome_credits_v1` grant (`src/__tests__/guided-first-video-starter-price.test.ts` prices them
-with the code catalog, and the catalog's default video at its own defaults) or change the starters in the
-same piece of work (an app OTA).
+The app's guided first video, a new account's first run, opens on the catalog's default video model at its
+published settings, so a release that changes the default changes it too, with no app update (since 2026-12-25;
+a bundle from before that starts on Seedance 2 Mini at 480p for 5 s, written into the app). A new account has
+only its welcome credits, so keep the default within the `welcome_credits_v1` grant
+(`src/__tests__/default-video-price.test.ts` prices it with the code catalog).
 
 The catalog's default model is also the one each creator opens on when nothing else chose one. The web
 creators draw it from their first paint: each page's server reads the published default, or a link's model,
@@ -293,7 +298,8 @@ setting keeps its model. So a changed default reaches existing accounts' untouch
 
 - `docs/audits/model-onboarding-audit-2026-08-16.md`: why the registration tests and the
   exhaustive video checks exist.
-- `docs/audits/kie-new-models-2026-12-21.md`: the latest scan of Kie models we do not run yet
-  (the 2026-10-07, 2026-11-05, 2026-11-14, 2026-12-12 and 2026-12-19 scans are beside it).
+- `docs/audits/kie-new-models-2026-12-24.md`: the latest scan of Kie models we do not run yet
+  (the 2026-10-07, 2026-11-05, 2026-11-14, 2026-12-12, 2026-12-19 and 2026-12-21 scans are beside
+  it).
 - Worked examples: GPT Image 2.5 (#148, two image tiers on the declarative adapter) and commit
   `c4ab9b10` (seven models, video included).

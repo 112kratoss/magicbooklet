@@ -176,7 +176,7 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
   // MB" (bytedance/seedance-2:179-196, -2-fast:179-196, -2-mini:179-196, -2-5:184-201).
   // Seedance 1.5 Pro (delisted on Kie's site 2026-10-20; its API still runs it): input_urls
   // "Max File Size: 10MB", from the captured page (docs/model-api-references/bytedance/
-  // seedance-1.5-pro.md:80-84), the last one Kie published. It is the guided first video.
+  // seedance-1.5-pro.md:80-84), the last one Kie published.
   // The field carries a run's reference pictures or its frames.
   'bytedance/seedance-1.5-pro': [limit('input_urls', 'image', 10)],
   'bytedance/seedance-2': SEEDANCE_2_LIMITS,
@@ -187,6 +187,16 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
   // -2-5-flash:205, read 2026-12-21).
   'bytedance/seedance-2-6': SEEDANCE_2_LIMITS,
   'bytedance/seedance-2-5-flash': SEEDANCE_2_LIMITS,
+  // Seedance 2.6 Flash: "Single image less than 30 MB" (bytedance/seedance-2-6-flash:201, read
+  // 2026-12-24).
+  'bytedance/seedance-2-6-flash': SEEDANCE_2_LIMITS,
+  // MAGI-2: each frame and each reference picture "up to 30 MB" by the form on its market page
+  // (kie.ai/magi-2, read 2026-12-24); its spec pages name no size.
+  'magi-2/image-to-video': [
+    limit('first_frame_url', 'frame', 30),
+    limit('last_frame_url', 'frame', 30),
+  ],
+  'magi-2/reference-to-video': [limit('reference_image_urls', 'reference', 30)],
   // MiniMax H3: each frame "single image size not exceeding 30 MB"
   // (minimax-h3/image-to-video:98-104, :111-114); each reference "cannot exceed 30 MB"
   // (minimax-h3/reference-to-video:109-115).

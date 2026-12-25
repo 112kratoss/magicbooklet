@@ -29,7 +29,9 @@
  *   closed tab still ask.
  * - `onLeave` (optional): runs when the person answers the question with a
  *   leave, as the page starts to go, for anything the page drops on its way
- *   out. It does not run for `leave()`.
+ *   out. It is told where the leave goes where the guard knows it, a link's
+ *   own address (path, search and fragment), and null for Back and for a way
+ *   out it was only handed to run. It does not run for `leave()`.
  *
  * Returns `leave(navigate)`, for the page's own ways out once its work is
  * safe or the person has already said to drop it (a save that moves on,
@@ -40,7 +42,8 @@
  * While `isDirty`, the guard covers:
  * - Back, and a phone browser's back swipe: a guard entry for the same
  *   address sits on top of the page's own, Back takes it off without
- *   leaving, and the question is asked there. A leave finishes the Back.
+ *   leaving, and the question is asked once the guard is back on its own
+ *   entry. A leave finishes the Back.
  * - Every link in the document: an unmodified click on a same-origin link to
  *   another address is held before any handler of the link runs, and a leave
  *   follows it by the router (a new tab or a download is not held). The app
@@ -75,7 +78,7 @@ export interface LeaveGuardOptions {
   question: ConfirmationRequest;
   historyKey: string;
   guardBack?: boolean;
-  onLeave?: () => void;
+  onLeave?: (to: string | null) => void;
 }
 
 export interface LeaveGuard {
@@ -178,8 +181,10 @@ export function useLeaveGuard({
   const leaveGuardIdRef = useRef<string | null>(null);
   // Where the page itself is going once Back has taken the guard entry off.
   const afterLeaveGuardPopRef = useRef<(() => void) | null>(null);
+  // A Back was undone by a Forward onto the guard entry, and its question waits for that to land.
+  const askOnGuardEntryRef = useRef(false);
   const askToLeave = useEffectEvent(() => askToConfirm(question));
-  const reportLeaving = useEffectEvent(() => onLeave?.());
+  const reportLeaving = useEffectEvent((to: string | null) => onLeave?.(to));
 
   // Every way out (a save, Skip for now, a confirmed link, a confirmed Back)
   // steps off the guard entry before it moves on: left under the next page,
@@ -214,7 +219,7 @@ export function useLeaveGuard({
 
     // A leave goes off the guard entry first, with the page's own
     // `beforeunload` quiet while the way out chosen starts.
-    const askThenLeave = (navigate: () => void) => {
+    const askThenLeave = (navigate: () => void, to: string | null = null) => {
       void askToLeave().then((confirmed) => {
         if (!confirmed) return;
 
@@ -225,7 +230,7 @@ export function useLeaveGuard({
           }, 0);
           navigate();
         });
-        reportLeaving();
+        reportLeaving(to);
       });
     };
 
@@ -269,7 +274,7 @@ export function useLeaveGuard({
       askThenLeave(() => {
         publishNavigationStartTo(href);
         router.push(href);
-      });
+      }, href);
     };
 
     const releaseWayOuts = holdWayOutsWith((navigate) => {
@@ -332,11 +337,47 @@ export function useLeaveGuard({
         return;
       }
       const guardId = readLeaveGuardId(event.state, historyKey);
+      // The Forward a guarded Back was answered with has landed: the question is asked here, on
+      // the guard's own entry. The page's entry under it need not have the same address (a page
+      // that took a new one while guarded wrote it on the entry on top), and a question is put
+      // away when history leaves the address it was asked at. Only on the guard's entry: a
+      // popstate for any other is not that Forward (a second Back came in first, or a jump), and
+      // is handled below as it always was, with nothing asked over a page that is not this one.
+      const askedFor = askOnGuardEntryRef.current;
+      askOnGuardEntryRef.current = false;
+      if (askedFor && guardId) {
+        holdGuardEntry(guardId);
+        if (!isDirtyRef.current) {
+          // Saved, or emptied, while the Forward was on its way: there is nothing to ask about.
+          // Off the guard entry, then the Back that was asked for.
+          leave(() => window.history.back(), { byBack: true });
+          return;
+        }
+        void askToLeave().then((confirmed) => {
+          if (!confirmed || !leaveGuardEntryRef.current) return;
+          // Asked and answered: the page this Back reaches may be another site.
+          allowDirtyNavigationRef.current = true;
+          // Off the guard entry, then the Back that was asked for.
+          leave(() => window.history.back(), { byBack: true });
+          reportLeaving(null);
+        });
+        return;
+      }
       if (guardId) {
         holdGuardEntry(guardId);
         return;
       }
-      if (!leaveGuardEntryRef.current) return;
+      if (!leaveGuardEntryRef.current) {
+        // The page's own entry, reached with nothing holding the guard and its work still
+        // unsaved: two Backs ran before the Forward the first was answered with, which then
+        // landed here, or a jump past the page came back onto it. The guard's entry is still the
+        // one after this, so the page goes back onto it (held there, below) with nothing asked:
+        // this is an arrival. Left here, the next Back went with no question.
+        if (isDirtyRef.current && readLeaveGuardId(event.state, pageKeyFor(historyKey)) === leaveGuardIdRef.current && leaveGuardIdRef.current) {
+          window.history.forward();
+        }
+        return;
+      }
       leaveGuardEntryRef.current = false;
       // Only Back onto the page's entry under the guard's is the guard's own.
       // Any other entry is a jump further, with nothing to ask or undo: away
@@ -357,22 +398,16 @@ export function useLeaveGuard({
         window.history.back();
         return;
       }
-      // Forward onto the guard entry, still the one after this, while the
-      // question is up, so another Back asks again (answering this one "stay")
-      // rather than leaving. Forward, not the entry pushed again: Chrome takes
-      // an entry added in a popstate (no user activation since the Back) for
-      // history manipulation, and its own Back button then skipped every entry
-      // of the page, out of the site (archive/web-history-follow-ups-2026-10-23).
+      // Forward onto the guard entry, still the one after this, where the
+      // question is asked once it lands (above), so another Back asks again
+      // (answering this one "stay") rather than leaving. Forward, not the
+      // entry pushed again: Chrome takes an entry added in a popstate (no user
+      // activation since the Back) for history manipulation, and its own Back
+      // button then skipped every entry of the page, out of the site
+      // (archive/web-history-follow-ups-2026-10-23).
+      askOnGuardEntryRef.current = true;
       window.history.forward();
       leaveGuardEntryRef.current = true;
-      void askToLeave().then((confirmed) => {
-        if (!confirmed || !leaveGuardEntryRef.current) return;
-        // Asked and answered: the page this Back reaches may be another site.
-        allowDirtyNavigationRef.current = true;
-        // Off the guard entry, then the Back that was asked for.
-        leave(() => window.history.back(), { byBack: true });
-        reportLeaving();
-      });
     };
 
     window.addEventListener('popstate', handlePopState);

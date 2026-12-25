@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * Asset catalog — engine-side metadata for every built-in library item.
  * The renderer maps each id to a procedural grey-box builder; the engine
@@ -41,6 +42,8 @@ export const ASSET_CATALOG: AssetSpec[] = [
   A('person.woman', 'Woman', 'people', 1.65, 0.28, 1, 'biped', 'a woman'),
   A('person.child', 'Child', 'people', 1.2, 0.22, 0.8, 'biped', 'a child'),
   A('person.elderly', 'Elderly person', 'people', 1.68, 0.3, 0.6, 'biped', 'an elderly person'),
+  // Magic Booklet: a mannequin with a sculpted head whose face can be posed (src/lib/layout-face.ts).
+  A('person.actor', 'Actor with a face', 'people', 1.72, 0.3, 1, 'biped', 'a person'),
 
   // Animals
   A('animal.dog', 'Dog', 'animals', 0.6, 0.35, 1.8, 'quadruped', 'a dog'),

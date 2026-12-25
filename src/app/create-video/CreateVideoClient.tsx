@@ -122,11 +122,16 @@ import {
     withoutLayoutClip,
 } from '@/lib/creator-layout-reference';
 import {
+    addressNamesLayoutHandOff,
     addressWithoutLayoutHandOff,
+    forgetLayoutHandOffWaiting,
+    keepLayoutHandOffWaiting,
     LAYOUT_HAND_OFF_WORDS,
     layoutHandOffOpening,
     layoutHandOffStanding,
+    layoutHandOffStillWaiting,
     readLayoutHandOff,
+    readLayoutHandOffWaiting,
 } from '@/lib/layout-handoff-client';
 import { CreatorDoneLayout, CreatorDownloadButton, CreatorPostedNext, CreatorPublishPanel, useCreatorPublish } from '@/components/CreatorPublish';
 import { creatorCanvasFollowsRun, creatorCanvasPhase, creatorCanvasSettledStatus, creatorCanvasTitle } from '@/lib/creator-canvas-phase';
@@ -164,6 +169,7 @@ import {
     type WebGenerationStartResponse,
 } from '@/lib/generation-model-client';
 import { catalogInputTooShort, catalogRunQuoteInput, catalogSettingsAtControlDefaults, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { modelSearchText } from '../../../ugc-mobile/lib/model-list-sections/model-list-sections';
 import {
     creatorPromptViolation,
     promptLengthMeter,
@@ -1591,8 +1597,7 @@ function VideoCreator({
     const filteredVideoModelOptions = normalizedModelSearchQuery
         ? videoModelOptions.filter((modelOption) => {
             const searchableModelText = [
-                modelOption.displayName,
-                modelOption.description,
+                modelSearchText(modelOption),
                 modelOption.supportsMultiShot ? 'multi-shot multi shot' : '',
                 modelOption.supportsSound ? 'sound audio' : '',
                 modelOption.supportsFixedLens ? 'fixed lens' : '',
@@ -3779,9 +3784,19 @@ function VideoCreator({
         window.history.replaceState(window.history.state, '', addressWithoutLayoutHandOff(`${window.location.pathname}${window.location.search}`));
     });
     useEffect(() => {
-        if (layoutHandOffRefusal) sayLayoutHandOffRefusedEvent(layoutHandOffRefusal);
+        // Only while the address still names it: Back to this page draws it again with what it
+        // was opened with, after the address lost the hand-off (`addressNamesLayoutHandOff`).
+        if (layoutHandOffRefusal && addressNamesLayoutHandOff(window.location.search)) sayLayoutHandOffRefusedEvent(layoutHandOffRefusal);
     }, [layoutHandOffRefusal]);
     const layoutHandOffStartedRef = useRef(false);
+    /** The tab's session storage, or null where the tab may not use it. */
+    const tabStorage = (): Storage | null => {
+        try {
+            return window.sessionStorage;
+        } catch {
+            return null;
+        }
+    };
     const [layoutHandOffClipId, setLayoutHandOffClipId] = useState<string | null>(null);
     const savedFilesAreBack = mediaRestoredFor !== null && mediaRestoredFor.owner === draftOwner;
     const takeLayoutHandOff = async (exportId: string, layoutId: string) => {
@@ -3801,6 +3816,8 @@ function VideoCreator({
         await saveMediaReferences('video', limit > 0 ? [clip, ...others].slice(0, limit) : [clip, ...others]);
         setPickNotice(null);
         setLayoutHandOffClipId(clip.id);
+        // Kept by the tab until the clip is marked: Back to this page draws it afresh.
+        keepLayoutHandOffWaiting(tabStorage(), exportId, clip.id);
         window.history.replaceState(window.history.state, '', addressWithoutLayoutHandOff(`${window.location.pathname}${window.location.search}`));
     };
     const takeLayoutHandOffEvent = useEffectEvent(takeLayoutHandOff);
@@ -3808,6 +3825,18 @@ function VideoCreator({
         if (!layoutHandOffExportId || !layoutHandOffLayoutId || layoutHandOffStartedRef.current) return;
         if (!draftReady || !savedFilesAreBack) return;
         layoutHandOffStartedRef.current = true;
+        // Taken once: the address lost the hand-off when the clip was read, and Back to this page
+        // draws it again with what it was first opened with. The clip is the saved draft's by then,
+        // and where it was still waiting to be marked as the layout, it goes on waiting.
+        if (!addressNamesLayoutHandOff(window.location.search)) {
+            const waiting = readLayoutHandOffWaiting(tabStorage(), layoutHandOffExportId);
+            // Only while no clip is the layout: one that got the mark since (a later hand-off, or
+            // by hand) keeps it, and this clip is an ordinary one.
+            const still = layoutHandOffStillWaiting(waiting, referenceVideosRef.current);
+            if (still) setLayoutHandOffClipId(still);
+            else if (waiting) forgetLayoutHandOffWaiting(tabStorage(), layoutHandOffExportId);
+            return;
+        }
         void takeLayoutHandOffEvent(layoutHandOffExportId, layoutHandOffLayoutId);
     }, [layoutHandOffExportId, layoutHandOffLayoutId, draftReady, savedFilesAreBack]);
     // The mark goes on once the page has drawn the clip on a model that takes one: the model's
@@ -3819,6 +3848,7 @@ function VideoCreator({
     const layoutWaitNoticeRef = useRef<string | null>(null);
     const markHandedOffClipEvent = useEffectEvent((clipId: string) => {
         setLayoutHandOffClipId(null);
+        if (layoutHandOffExportId) forgetLayoutHandOffWaiting(tabStorage(), layoutHandOffExportId);
         const said = layoutWaitNoticeRef.current;
         layoutWaitNoticeRef.current = null;
         if (said) setPickNotice((current) => (current === said ? null : current));
@@ -6514,7 +6544,10 @@ function VideoCreator({
                 : referenceKeepWords(pageTally.frames, tally.frames, 'frame');
         return {
             id: modelOption.id,
+            sortOrder: modelOption.sortOrder,
+            recommended: modelOption.recommended,
             name: modelOption.displayName,
+            word: modelOption.badge || null,
             description: modelOption.description,
             price: isSelected
                 ? listedFromQuote(quoteState)
@@ -6565,16 +6598,16 @@ function VideoCreator({
                                     }}
                                     searchLabel="Search video models"
                                     searchPlaceholder="Search video models..."
-                                    resultListLabel="Video models"
                                     resultCount={filteredVideoModelOptions.length}
                                     accent="rose"
                                     footer={<CreatorModelPickerFoot />}
                                 >
                                     <CreatorModelPickerRows
+                                        label="Video models"
                                         rows={pickerRows}
+                                        searching={Boolean(normalizedModelSearchQuery)}
                                         selectedId={selectedModel}
                                         balance={listBalance}
-                                        balanceLabel={isVisitor ? `the ${listBalance} free credits` : `your ${listBalance} credits`}
                                         accent="video"
                                         onSelect={(id) => handleSelectModel(id as VideoModelId)}
                                     />

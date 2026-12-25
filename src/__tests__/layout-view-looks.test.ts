@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
+  FLAT_ACCENT_KEY,
   applyFlatLook,
   configureRenderer,
   FLAT_BACKGROUND,
@@ -137,6 +138,41 @@ describe('the flat look of a layout clip', () => {
     const wall = colourOf(parts.setWall);
     expect(wall.r).toBeCloseTo(wall.g, 6);
     expect(wall.g).toBeCloseTo(wall.b, 6);
+  });
+
+  it('keeps a part marked as an accent lighter or darker than its subject, labelled or not, and puts it back', () => {
+    // A face's eyes, teeth and the inside of its mouth: in one colour a face cannot be read.
+    const parts = build();
+    const teeth = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0xe4e4e8 }));
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0x242428 }));
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0xececf0 }));
+    teeth.userData[FLAT_ACCENT_KEY] = 'light';
+    eye.userData[FLAT_ACCENT_KEY] = 'light';
+    mouth.userData[FLAT_ACCENT_KEY] = 'dark';
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0x55555d }));
+    brow.userData[FLAT_ACCENT_KEY] = 'shade';
+    parts.subjects[1].root.add(teeth, mouth, eye, brow);
+    const plain = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0x242428 }));
+    plain.userData[FLAT_ACCENT_KEY] = 'dark';
+    parts.subjects[2].root.add(plain);
+    const were = [teeth.material, mouth.material, plain.material, brow.material];
+
+    const undo = applyFlatLook({ scene: parts.scene, subjects: () => parts.subjects });
+    const lightness = (mesh: THREE.Mesh) => colourOf(mesh).getHSL({ h: 0, s: 0, l: 0 }).l;
+    expect(lightness(teeth)).toBeGreaterThan(lightness(parts.labelledBody) + 0.2);
+    expect(lightness(mouth)).toBeLessThan(lightness(parts.labelledBody) * 0.5);
+    // A brow is darker than the face and lighter than an open mouth, and lies in the face's surface.
+    expect(lightness(brow)).toBeLessThan(lightness(parts.labelledBody) * 0.75);
+    expect(lightness(brow)).toBeGreaterThan(lightness(mouth));
+    expect((brow.material as THREE.Material).polygonOffset).toBe(true);
+    expect((mouth.material as THREE.Material).polygonOffset).toBe(false);
+    expect(eye.material).toBe(teeth.material);
+    expect(lightness(plain)).toBeLessThan(lightness(parts.unlabelled) * 0.5);
+    // The body is still one colour.
+    expect(colourOf(parts.labelledBody).getHexString()).toBe('d8453a');
+
+    undo();
+    expect([teeth.material, mouth.material, plain.material, brow.material]).toEqual(were);
   });
 
   it('lights evenly, with no fog, no sky ground and the scene own lights off', () => {

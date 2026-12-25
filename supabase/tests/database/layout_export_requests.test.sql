@@ -171,6 +171,10 @@ select is(pg_temp.finish(14, 95, pg_temp.clip('drawn', 3)), 'export_mismatch', '
 select is(pg_temp.finish(14, 95, pg_temp.clip('drawn-two', 2)), 'finished', 'the version asked for is');
 
 -- The day's number, and the rows kept.
+-- A day is a UTC day, and the six requests above are one day's only where midnight is not among them:
+-- request 1 was put 31 minutes back, so in the first half hour of a day it was yesterday's (CI failed
+-- on that at 00:10 and 00:29). An hour from now is never before today's midnight, whenever this runs.
+update public.layout_export_requests set created_at = now() + interval '1 hour';
 select is(pg_temp.ask(15, 3, 'sh1', pg_temp.layout(), 6) ->> 'status', 'limit', 'past the day''s number a request is refused');
 update public.layout_export_requests set created_at = now() - interval '2 days' where id = pg_temp.id(1);
 select is(pg_temp.ask(15, 3, 'sh1', pg_temp.layout(), 6) ->> 'status', 'requested', 'yesterday''s do not count');

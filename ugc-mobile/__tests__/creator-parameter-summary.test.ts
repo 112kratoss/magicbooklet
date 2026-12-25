@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { APP_CREATOR_OPENINGS } from '@/lib/app-creator-opening/app-creator-opening';
-import { creatorParameterSummary } from '@/lib/creator-parameter-summary';
+import { creatorParameterSummary, creatorRunShortSummary } from '@/lib/creator-parameter-summary';
 import type { CatalogChoiceControl } from '@/lib/generation-model-catalog';
 import { createOpeningCreationDraft } from '@/lib/generation-model-draft';
 import { createDefaultCreationDraft, type MediaDraft } from '@/lib/media-creation-view-model';
@@ -91,5 +91,26 @@ describe('the motion bar summary', () => {
   it('asks for the motion while there is no clip, whatever length the draft holds', () => {
     const draft = { ...createDefaultCreationDraft('motion'), duration: 10 };
     expect(creatorParameterSummary(draft, null)).toBe('720P · Add motion');
+  });
+});
+
+describe('what a model row says its price is for', () => {
+  const model = { controls: [modeControl] };
+
+  it('reads a video\'s resolution and length, by the mode\'s label where that names one', () => {
+    const draft = { ...createDefaultCreationDraft('video'), resolution: '480p' };
+    expect(creatorRunShortSummary(draft, { controls: [] })).toBe('480P · 5s');
+    expect(creatorRunShortSummary({ ...draft, mode: 'pro' }, model)).toBe('1080P · 5s');
+    expect(creatorRunShortSummary({
+      ...draft,
+      isMultiShot: true,
+      multiPrompts: [{ id: 'shot-1', prompt: '', duration: 3 }, { id: 'shot-2', prompt: '', duration: 4.6 }],
+    }, model)).toBe('480P · 8s');
+  });
+
+  it('reads a picture\'s resolution alone, and a motion run as its bar does', () => {
+    expect(creatorRunShortSummary({ ...createDefaultCreationDraft('image'), resolution: '2K' }, { controls: [] })).toBe('2K');
+    const motion = { ...createDefaultCreationDraft('motion'), mode: '1080p' as const, referenceVideo: clip(7.2) };
+    expect(creatorRunShortSummary(motion, { controls: [] })).toBe('1080P · 8s');
   });
 });

@@ -136,6 +136,17 @@ describe('how much of a scene a batch works out', () => {
     }
   });
 
+  it('a face for everybody in a fight of forty, whose every blow is looked at again', () => {
+    const fight = structuredClone(doc);
+    fight.scenes[0]!.blocking[0]!.tracks.forEach((track, who) =>
+      track.marks.slice(1).forEach((mark) => Object.assign(mark, { gait: 'stand', keepFacing: true, arriveHeading: 0, joints: { torsoX: 0.1 }, hit: { on: `e${(who + 1) % 40}`, move: 'jab', at: 'head', outcome: 'lands' } })),
+    );
+    const result = applyLayoutOps(fight, Array.from({ length: 40 }, (_, i) => ({ op: 'give_face', entityId: `e${i}` })));
+    expect(marksPrepared()).toBeGreaterThan(0);
+    expect(marksPrepared()).toBeLessThanOrEqual(LAYOUT_LIMITS.batchWork / 4);
+    if (!result.ok) expect(result.errors).toEqual([expect.objectContaining({ message: expect.stringMatching(/smaller batches/) })]);
+  });
+
   it('a batch on a scene of ordinary size is nowhere near the budget, however it is ordered', () => {
     const staged = applyLayoutOps(createLayoutDoc(), [{ op: 'stage_routine', shotId: 'sh1', kind: 'dance', performers: 30, idPrefix: 'd', x: 0, z: 0 }]);
     if (!staged.ok) throw new Error(JSON.stringify(staged.errors));
