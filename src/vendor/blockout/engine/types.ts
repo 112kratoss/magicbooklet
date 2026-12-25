@@ -236,7 +236,10 @@ export interface ShotCamera {
    * stopping. Absent, it comes to a stop at every key, as upstream's does.
    */
   path?: 'flow'
-  /** Magic Booklet: moments the camera is shaken, over whatever its rig does. Absent, there are none. */
+  /**
+   * Magic Booklet: moments the camera is shaken, over whatever its rig does. Absent, only what is
+   * heavy in the scene shakes it; with an empty list, nothing does.
+   */
   shakes?: CameraShake[]
   marks: CameraMark[]
 }

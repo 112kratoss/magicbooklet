@@ -576,8 +576,13 @@ export class ShotEvaluator {
 
     const noise = this.rigNoise.offsetAt(time, cam.rigIntensity)
     if (shaken && this.isShaken(time)) {
-      for (const shake of this.shakes) {
-        const by = shake.offsetAt(time, position, entities)
+      // However many there are at once, they throw it no further than the one of them that is at
+      // its fullest would, at full strength and right at it.
+      const felt = this.shakes.filter((shake) => shake.isOn(time)).map((shake) => ({ shake, amount: shake.amountAt(time, position, entities) }))
+      const all = felt.reduce((sum, { shake, amount }) => sum + amount * shake.throws, 0)
+      const most = Math.max(...felt.map(({ shake }) => shake.swellAt(time) * shake.throws))
+      for (const { shake, amount } of felt) {
+        const by = shake.offsetAt(time, all > most ? (amount * most) / all : amount)
         noise.dx += by.dx
         noise.dy += by.dy
         noise.dz += by.dz
@@ -1095,15 +1100,26 @@ export interface ShakeSource {
   at?: V3 | { entityId: string }
   /** Metres. */
   reach?: number
+  /** The effect of the scene it comes from. Absent, it is one of the camera's own. */
+  by?: { id: string; kind: string }
 }
 
 /**
  * Magic Booklet: everything that shakes this shot's camera, in the shot's own seconds: its own
  * shakes, and whatever in the scene is heavy enough to be felt. The one place a source is added.
+ * An empty list of its own is a camera that nothing shakes, the scene neither.
  */
 export function layoutShakesAt(scene: Scene, shot: Shot): ShakeSource[] {
+  const { shakes = [] } = shot.camera
   const { effects = [] } = scene as Scene & { effects?: FeltEffect[] }
-  return [...(shot.camera.shakes ?? []), ...effects.flatMap(joltOf)]
+  return shot.camera.shakes?.length === 0 ? [] : [...shakes, ...effects.flatMap(joltOf)]
+}
+
+/** Magic Booklet: how much of a shake reaches a camera, 0 to 1, at its fullest. */
+export function shakeReaching({ at: place, reach = 8, strength }: ShakeSource, camera: V3, entities: readonly EntityState[]): number {
+  const from = place && 'entityId' in place ? entities.find((one) => one.entityId === place.entityId)?.position : place
+  const far = from ? Math.hypot(camera.x - from.x, camera.y - from.y, camera.z - from.z) / reach : 0
+  return strength / (1 + far * far)
 }
 
 /**
@@ -1111,6 +1127,7 @@ export function layoutShakesAt(scene: Scene, shot: Shot): ShakeSource[] {
  * (`scene.effects`), and the engine knows no more of them than this.
  */
 interface FeltEffect {
+  id: string
   kind: string
   start: number
   /** 0 to 1. */
@@ -1121,12 +1138,12 @@ interface FeltEffect {
 }
 
 /** An explosion, a shockwave and lightning that strikes: the bigger, the harder, the longer and from farther off. */
-function joltOf({ kind, start, strength, size = 6, at }: FeltEffect): ShakeSource[] {
+function joltOf({ id, kind, start, strength, size = 6, at }: FeltEffect): ShakeSource[] {
   if (!at || !['explosion', 'shockwave', 'lightning'].includes(kind)) return []
   // The size of lightning is how thick it is.
   const heavy = 0.35 + (kind === 'lightning' ? 6 : size) * 0.06
   const reach = 8 + (kind === 'lightning' ? 6 : size) * 5
-  return [{ time: start, duration: Math.min(1.2, heavy), strength: Math.min(1, heavy * (0.6 + 0.6 * strength)), feel: 'hit', at, reach }]
+  return [{ time: start, duration: Math.min(1.2, heavy), strength: Math.min(1, heavy * (0.6 + 0.6 * strength)), feel: 'hit', at, reach, by: { id, kind } }]
 }
 
 /** What each feel does at strength 1: how far in metres and radians, how fast in Hz. */
@@ -1138,9 +1155,12 @@ const SHAKE_FEELS = {
 /** One shake's movement: a pure function of the shot's time, seeded as the rig's noise is, and by its own time, so that one put in before it leaves it as it was. */
 class ShakeNoise {
   private channels: FractalNoise1D[]
+  /** How far it throws the camera beside a hit as strong. */
+  readonly throws: number
 
   constructor(private source: ShakeSource, seed: number) {
-    const { octaves } = SHAKE_FEELS[source.feel]
+    const { octaves, posAmp } = SHAKE_FEELS[source.feel]
+    this.throws = posAmp / SHAKE_FEELS.hit.posAmp
     this.channels = Array.from({ length: 6 }, (_, c) => new FractalNoise1D(seed + 7919 * (Math.round(source.time * 1000) + 1), c + 1, octaves))
   }
 
@@ -1148,17 +1168,21 @@ class ShakeNoise {
     return time >= this.source.time && time < this.source.time + this.source.duration
   }
 
-  offsetAt(time: number, camera: V3, entities: EntityState[]): RigOffset {
-    const { source } = this
-    const feel = SHAKE_FEELS[source.feel]
-    const u = (time - source.time) / source.duration
-    if (!this.isOn(time)) return { dx: 0, dy: 0, dz: 0, dpan: 0, dtilt: 0, droll: 0 }
-    // A hit is at its fullest in its first moment and has settled by its end; a rumble comes and goes.
-    const swell = source.feel === 'hit' ? (1 - u) ** 2 : Math.sin(Math.PI * u)
-    const { at: place } = source
-    const from = place && 'entityId' in place ? entities.find((one) => one.entityId === place.entityId)?.position : place
-    const far = from ? Math.hypot(camera.x - from.x, camera.y - from.y, camera.z - from.z) / (source.reach ?? 8) : 0
-    const amount = (source.strength * swell) / (1 + far * far)
+  /** A hit is at its fullest in its first moment and has settled by its end; a rumble comes and goes. */
+  swellAt(time: number): number {
+    if (!this.isOn(time)) return 0
+    const u = (time - this.source.time) / this.source.duration
+    return this.source.feel === 'hit' ? (1 - u) ** 2 : Math.sin(Math.PI * u)
+  }
+
+  /** How much of it a camera feels at a time, 0 to 1. */
+  amountAt(time: number, camera: V3, entities: EntityState[]): number {
+    return shakeReaching(this.source, camera, entities) * this.swellAt(time)
+  }
+
+  offsetAt(time: number, amount: number): RigOffset {
+    const feel = SHAKE_FEELS[this.source.feel]
+    if (amount === 0) return { dx: 0, dy: 0, dz: 0, dpan: 0, dtilt: 0, droll: 0 }
     const at = (channel: number): number => this.channels[channel]!.sample(time, feel.frequency)
     return {
       dx: at(0) * feel.posAmp * amount,

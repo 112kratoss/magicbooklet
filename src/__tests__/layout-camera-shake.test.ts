@@ -107,9 +107,77 @@ describe('an explosion near the camera', () => {
     const near = burst({ x: 0, y: 0, z: 0 });
     const still = { travelM: 0, turnDeg: 0, moved: false };
     expect([near, placed].map((doc) => buildLayoutShotReport(doc, 'sh1').camera)).toEqual([expect.objectContaining(still), expect.objectContaining(still)]);
-    expect(cameraWords(viewLayoutShot(near, 'sh1'))).toBe(cameraWords(viewLayoutShot(placed, 'sh1')));
+    // Told as what shakes it, by both kinds of prompt, and of a camera that is shaken nobody says that it holds still.
+    const words = (doc: LayoutDoc) => [true, false].map((withNumbers) => cameraWords(viewLayoutShot(doc, 'sh1'), withNumbers));
+    for (const said of words(placed)) expect(said).toContain('The camera holds still throughout.');
+    for (const said of words(near)) {
+      expect(said).toContain('The camera stays in its place throughout. The blast shakes the camera at 2 s.');
+      expect(said).not.toContain('holds still');
+    }
+    // One that is too far off to be seen in the picture is not told.
+    expect(words(burst({ x: 0, y: 0, z: -300 }))).toEqual(words(placed));
     const moved = (doc: LayoutDoc) => apply(doc, { op: 'apply_camera_move', shotId: 'sh1', subjectId: 'a', presetId: 'slow-push-in', fromS: 2, toS: 4 }).scenes[0]!.shots[0]!.camera.marks.map((mark) => ({ ...mark, id: '' }));
     expect(moved(near)).toEqual(moved(placed));
+  });
+
+  // Review of the prompt and the shaking camera, 16.
+  it('is stopped by an empty list, which is stored and goes with the camera; null leaves it to the scene', () => {
+    const near = burst({ x: 0, y: 0, z: 0 });
+    const stilled = applyLayoutOps(near, [{ op: 'set_camera_shakes', shotId: 'sh1', shakes: [] }, { op: 'create_shot', sceneId: 'sc1', shotId: 'b', copyCameraFrom: 'sh1' }]);
+    if (!stilled.ok) throw new Error(JSON.stringify(stilled.errors));
+    expect(stilled.progress[0]).toBe('Stopped the camera shaking, by effects too');
+    expect(stilled.doc.scenes[0]!.shots.map(({ camera }) => camera.shakes)).toEqual([[], []]);
+    expect(validateLayoutDoc(JSON.parse(JSON.stringify(stilled.doc)))).toEqual([]);
+    expect(hardest(stilled.doc)).toBe(0);
+    expect(cameraWords(viewLayoutShot(stilled.doc, 'sh1'))).toBe(cameraWords(viewLayoutShot(placed, 'sh1')));
+    const lines = (doc: LayoutDoc) => renderLayoutReport(buildLayoutShotReport(doc, 'sh1')).split('\n').filter((line) => line.startsWith('SHAKES'));
+    expect([near, stilled.doc, placed].map(lines)).toEqual([['SHAKES: hit at 2s (boom)'], ['SHAKES: none: nothing shakes this camera, effects neither'], []]);
+    expect(serializeLayoutDoc(apply(stilled.doc, { op: 'delete_shot', shotId: 'b' }, { op: 'set_camera_shakes', shotId: 'sh1', shakes: null }))).toBe(serializeLayoutDoc(near));
+  });
+
+  it('is said by the edit that puts it there, where a camera of the scene lets it, and of nothing light', () => {
+    const said = (doc: LayoutDoc, kind: string) => {
+      const done = applyLayoutOps(doc, [{ op: 'set_effect', sceneId: 'sc1', effectId: 'e', kind, startS: 1, at: { x: 0, y: 0, z: 0 } }]);
+      return done.ok ? done.progress[0] : JSON.stringify(done.errors);
+    };
+    expect(said(placed, 'explosion')).toBe('Added e (explosion) at 1s; it shakes a camera near it by itself, until set_camera_shakes with shakes [] stops that');
+    expect(said(placed, 'fire')).toBe('Added e (fire) at 1s');
+    expect(said(apply(placed, { op: 'set_camera_shakes', shotId: 'sh1', shakes: [] }), 'explosion')).toBe('Added e (explosion) at 1s');
+  });
+
+  // Review of the prompt and the shaking camera, 17.
+  it('with others at that moment throws the camera no further than one of full strength right at it', () => {
+    const camera = { x: 0, y: 1.5, z: 5 };
+    const effect = (kind: string, index: number, at: Record<string, number>, strength = 1) => ({ op: 'set_effect', sceneId: 'sc1', effectId: `${kind}-${index}`, kind, startS: 2, at, strength, sizeM: 12 });
+    const worst = (...ops: Array<Record<string, unknown>>) => {
+      const [with_, without] = [cameraOf(apply(placed, ...ops)), cameraOf(placed)];
+      const over = Array.from({ length: 60 }, (_, step) => 2 + step / 48).map((t) => [with_(t), without(t)] as const);
+      const most = (of: (a: ReturnType<typeof with_>, b: ReturnType<typeof with_>) => number) => Math.max(...over.map(([a, b]) => Math.abs(of(a, b))));
+      return { x: most((a, b) => a.position.x - b.position.x), y: most((a, b) => a.position.y - b.position.y), pan: most((a, b) => a.pan - b.pan), roll: most((a, b) => a.roll - b.roll) };
+    };
+    const one = worst(effect('explosion', 0, camera));
+    const all = worst(...Array.from({ length: 24 }, (_, index) => effect(index % 2 ? 'shockwave' : 'explosion', index, camera)), { op: 'set_camera_shakes', shotId: 'sh1', shakes: [{ atS: 2, strength: 1 }, { atS: 2, strength: 1, feel: 'rumble' }] });
+    for (const axis of ['x', 'y', 'pan', 'roll'] as const) expect(all[axis]).toBeLessThanOrEqual(one[axis] * 1.02);
+    expect(all.x).toBeGreaterThan(0.02);
+  });
+
+  // Review of the prompt and the shaking camera, 18.
+  it('changes nothing of what the report reads of the picture', () => {
+    const near = burst({ x: 0, y: 0, z: 0 });
+    const read = (doc: LayoutDoc) => {
+      const { problems, camera: way, ...rest } = buildLayoutShotReport(doc, 'sh1');
+      return JSON.stringify({ problems, way, samples: (rest as Record<string, unknown>).samples, subjects: (rest as Record<string, unknown>).subjects });
+    };
+    expect(read(near)).toBe(read(apply(near, { op: 'set_camera_shakes', shotId: 'sh1', shakes: [] })));
+  });
+
+  it('is told as one jolt with the shockwave of the same moment, and as still under way in a window that begins in it', () => {
+    const both = apply(burst({ x: 0, y: 0, z: 0 }), { op: 'set_effect', sceneId: 'sc1', effectId: 'ring', kind: 'shockwave', startS: 2, at: { x: 0, y: 0, z: 0 } }, { op: 'set_camera_shakes', shotId: 'sh1', shakes: [{ atS: 4, durationS: 2, feel: 'rumble', strength: 1 }, { atS: 1 }] });
+    const words = (window?: { from: number; to: number }) => cameraWords(viewLayoutShot(both, 'sh1', window)).replace(/^.*?(?=The camera)/u, '');
+    expect(words()).toBe('The camera stays in its place throughout. The camera jolts at 1 s. The blast shakes the camera at 2 s. The camera trembles from 4 to 6 s.');
+    expect(words({ from: 2.1, to: 3.9 })).toBe('The camera stays in its place throughout. The blast still shakes the camera at the start.');
+    expect(words({ from: 4.5, to: 5.5 })).toBe('The camera stays in its place throughout. The camera trembles throughout.');
+    expect(words({ from: 2.9, to: 3.9 })).toBe('The camera holds still throughout.');
   });
 
   it('leaves the shakes after it as they were', () => {
@@ -119,10 +187,10 @@ describe('an explosion near the camera', () => {
 });
 
 describe('set_camera_shakes', () => {
-  it('replaces the shot’s shakes, and with none leaves a layout stored as one that never had any', () => {
+  it('replaces the shot’s shakes, and with null leaves a layout stored as one that never had any', () => {
     const doc = shaken([{ atS: 3 }]);
     expect(validateLayoutDoc(JSON.parse(JSON.stringify(doc)))).toEqual([]);
-    expect(serializeLayoutDoc(shaken([], doc))).toBe(serializeLayoutDoc(buildSampleLayout()));
+    expect(serializeLayoutDoc(apply(doc, { op: 'set_camera_shakes', shotId: 'shot-1', shakes: null }))).toBe(serializeLayoutDoc(buildSampleLayout()));
   });
 
   it('refuses a shake past the shot, and a shot made shorter than its shakes', () => {

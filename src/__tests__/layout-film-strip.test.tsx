@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import LayoutShootPanel from '@/app/create-layout/LayoutShootPanel';
 import LayoutTimeline from '@/app/create-layout/LayoutTimeline';
 import LayoutViewGuides, { LayoutGuidesButton } from '@/app/create-layout/LayoutViewGuides';
+import { applyLayoutOps } from '@/lib/layout-ops';
 import { runLayoutStudioCommand, runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
 import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
@@ -70,6 +71,27 @@ describe('a shake of the camera, in the camera card', () => {
     expect(shakes()).toEqual([{ time: 4, duration: 1.5, strength: 0.6, feel: 'rumble' }]);
     press('Remove this shake');
     expect(shakes()).toBeUndefined();
+  });
+
+  it('says what of the scene shakes it by itself, and stops that and lets it again', () => {
+    const { store } = studio({ time: 2 });
+    const state = () => document.querySelector('[data-layout-studio-shakes-by-effects]')?.getAttribute('data-layout-studio-shakes-by-effects');
+    const shakes = () => store.getState().doc!.scenes[0]!.shots[0]!.camera.shakes;
+    expect(state()).toBeUndefined();
+    const { doc } = store.getState();
+    const burst = applyLayoutOps(doc!, [{ op: 'set_effect', sceneId: 'scene-1', effectId: 'boom', kind: 'explosion', startS: 3, at: { x: 0, y: 0, z: 0 } }]);
+    if (!burst.ok) throw new Error(JSON.stringify(burst.errors));
+    act(() => store.setState({ doc: burst.doc }));
+    expect(screen.getByText(/shake a camera near them by themselves: here at 3 s\./u)).toBeTruthy();
+    press('Keep this camera still');
+    expect([shakes(), state()]).toEqual([[], 'off']);
+    press('Let them shake it');
+    expect([shakes(), state()]).toEqual([undefined, 'on']);
+    // With a shake of its own the list is the camera's, and its last one gone leaves the scene's.
+    press('Shake the camera here');
+    expect(screen.queryByRole('button', { name: 'Keep this camera still' })).toBeNull();
+    press('Remove this shake');
+    expect([shakes(), state()]).toEqual([undefined, 'on']);
   });
 });
 

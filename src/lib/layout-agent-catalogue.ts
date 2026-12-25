@@ -249,6 +249,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   ],
   set_camera_shakes: [
     'feel: hit (the jolt of a blow or a landing: 0.4 s, full at once, then settles) or rumble (an engine or a quake: 1.5 s, swells and dies away). strength 0.5 is felt, 1 is violent. Send every shake the shot is to have; a blow lands at its time to the frame.',
+    'An explosion, a shockwave and lightning shake a camera near them by themselves. shakes [] stops all shaking, theirs too; null leaves only theirs.',
   ],
   set_focus: [
     'The first pull is who the shot opens on, sharp at once; each later one is a rack that takes overS (0.4 s unless you say). The focus is told in the report, for the prompt to say, and is not drawn: the clip stays sharp all through.',

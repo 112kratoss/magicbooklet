@@ -250,6 +250,12 @@ export const LAYOUT_STUDIO_WORDS = {
     added: 'Added a camera shake',
     changed: 'Changed a camera shake',
     removed: 'Removed a camera shake',
+    byEffects: (times: readonly number[]) => `Explosions, shockwaves and lightning shake a camera near them by themselves: here at ${times.slice(0, 6).join(', ')} s.`,
+    still: 'Keep this camera still',
+    stillWord: 'Kept the camera still',
+    stilled: 'This camera is kept still: explosions, shockwaves and lightning do not shake it.',
+    let: 'Let them shake it',
+    letWord: 'Let effects shake the camera',
   },
 
   /** Who is in focus, in Shoot's camera card. Drafts of 2026-12-24: not yet read by the owner. */

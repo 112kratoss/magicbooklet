@@ -443,9 +443,11 @@ is the same and slow motion slows it. `layoutShakesAt`, at the end of
 `engine/evaluate.ts`, is the one list of what shakes a shot's camera; a source
 with a place is felt less from farther off. An explosion, a shockwave and
 lightning among the layout's own effects (`scene.effects`, which the engine
-otherwise knows nothing of) are on it. `ShotEvaluator.evaluate(t, false)`
-is the camera without any of them, for whatever keys it, measures it or plans
-it. Every document stored without the field plays as before (`src/__tests__/layout-camera-shake.test.ts`).
+otherwise knows nothing of) are on it, unless the shot's own list is there and
+empty: then nothing shakes the camera. What shakes it at one moment is scaled
+down together where it would throw it further than one hit of full strength
+right at it. `ShotEvaluator.evaluate(t, false)` is the camera without any of
+them, for whatever keys it, measures it or plans it. Every document stored without the field plays as before (`src/__tests__/layout-camera-shake.test.ts`).
 
 ## A mark that is a part of a travel
 

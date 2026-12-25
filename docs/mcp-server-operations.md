@@ -906,8 +906,9 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   steps between the blows left to it; the lightest are left out when the prompt is longer than the model
   works best with, and `left_out` says which. The size, the side and the height give way before a
   move or a blow does. That the camera holds still never does, and nothing is left out for it. The
-  jolts and the focus set on the camera have their seconds there, and a jump of the camera is told as
-  one. It invents nothing: `missing` lists the goal, looks and sounds the layout does not hold. With
+  jolts of the camera and its focus have their seconds there, for a model that takes the clip too ("The
+  blast shakes the camera at 4 s"), and a camera that is jolted "stays in its place" and does not "hold
+  still". A jump of the camera is told as one. It invents nothing: `missing` lists the goal, looks and sounds the layout does not hold. With
   a film's id as `shot_id` it is one prompt with a part for each cut (`layout-handoff-film.ts`), each
   with its seconds in the film and a camera of its own, and what the film says once (looks, sound)
   once; `cuts` lists the parts, and `runs` says where to part a film that is longer than the model
@@ -1290,8 +1291,11 @@ order by created_at desc;
   it, and is told which films it was not shown whole; a `set_film` with cuts for one of those is refused
   (`LAYOUT_ASSISTANT_FILM_NOT_SHOWN_WORDS`), since the list would lose the cuts it did not see.
 - **Shakes are drawn and focus is told.** `set_camera_shakes` jolts the camera at moments, in the clip
-  too. So does an explosion, a shockwave or lightning, by itself, less from farther off. `set_focus` says who is in focus from when; the clip stays sharp all through, since a blur would
-  hide the positions it is there to show, and the report warns when the one in focus is out of the
+  too. So does an explosion, a shockwave or lightning, by itself, less from farther off: the edit that
+  adds one says so, the `SHAKES` line names it, and `shakes: []`, which is stored, is a camera that nothing
+  shakes, the effects neither (`null` takes only its own shakes away). All that shake it at once throw it no
+  further than one explosion of full strength right at it (`engine/evaluate.ts`). The reports read the
+  camera without them. `set_focus` says who is in focus from when; the clip stays sharp all through, since a blur would hide the positions it is there to show, and the report warns when the one in focus is out of the
   picture at any time they are (`focus_unseen`). The report has a line for each, `SHAKES` and `FOCUS`,
   which `report_on` gives whole. A shake that should follow a blow takes the blow's second from the
   report's `FIGHT` line; it is not tied to the blow, so once the fight is set again the line says which

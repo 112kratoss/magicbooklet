@@ -31,7 +31,7 @@ import {
   choreoStyles,
   type ChoreoEntitySpec,
 } from '@/vendor/blockout/engine/choreography';
-import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import { layoutShakesAt, ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { generateSequence } from '@/vendor/blockout/engine/sequences';
 import type { ActorMark, CameraMark, CameraState, Entity, EntityState, GaitId, V3 } from '@/vendor/blockout/engine/types';
 
@@ -1427,12 +1427,16 @@ function setEffect(doc: LayoutDoc, op: LayoutOpOf<'set_effect'>): string {
   };
   if (held) {
     scene.effects = scene.effects!.map((other) => (other === held.effect ? effect : other));
-    return `Changed ${op.effectId} (${kindId})${held.effect.blow && !onBlowOf ? ', which is on no blow now' : ''}`;
+    return `Changed ${op.effectId} (${kindId})${held.effect.blow && !onBlowOf ? ', which is on no blow now' : ''}${held.effect.kind === kindId ? '' : shakesToo(scene, effect)}`;
   }
   if ((scene.effects?.length ?? 0) >= LIMITS.effectsPerScene) throw new ApplyError(`a scene holds at most ${LIMITS.effectsPerScene} effects`, 'effectId');
   scene.effects = [...(scene.effects ?? []), effect];
-  return `Added ${op.effectId} (${kindId}) at ${start}s`;
+  return `Added ${op.effectId} (${kindId}) at ${start}s${shakesToo(scene, effect)}`;
 }
+
+/** Said of what is heavy enough to shake a camera by itself, where one of the scene's lets it. */
+const shakesToo = (scene: Scene, effect: LayoutEffect): string =>
+  scene.shots.some((shot) => layoutShakesAt({ ...scene, effects: [effect] } as Scene, shot).some(({ by }) => by)) ? '; it shakes a camera near it by itself, until set_camera_shakes with shakes [] stops that' : '';
 
 /** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
 function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | void {
@@ -2017,8 +2021,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           withoutSpentTravels(camera.marks.filter((mark) => mark.time <= shot.duration), camera.path).map((mark) => ({ ...mark, id: '' })),
         );
         // The same blow shakes a second camera on the same action.
-        const felt = camera.shakes?.filter((shake) => shake.time <= shot.duration) ?? [];
-        if (felt.length > 0) camera.shakes = felt;
+        const felt = camera.shakes?.filter((shake) => shake.time <= shot.duration);
+        // One that nothing shakes stays so; one whose shakes all come later is a camera like any other.
+        if (felt && (felt.length > 0 || camera.shakes!.length === 0)) camera.shakes = felt;
         else delete camera.shakes;
         shot.camera = camera;
         setFocus(shot, camera.focus?.filter((pull) => pull.time <= shot.duration));
@@ -2202,14 +2207,16 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     }
     case 'set_camera_shakes': {
       const { shot } = findShot(doc, op.shotId);
+      if (op.shakes === null) {
+        delete shot.camera.shakes;
+        return;
+      }
       const past = op.shakes.findIndex((shake) => shake.atS > shot.duration + 1e-9);
       if (past >= 0) throw new ApplyError(`a shake at ${op.shakes[past]!.atS} s lies past the end of shot "${shot.id}" (${shot.duration} s)`, `shakes.${past}.atS`);
-      if (op.shakes.length === 0) delete shot.camera.shakes;
-      else {
-        shot.camera.shakes = op.shakes
-          .map(({ atS, durationS, strength, feel = 'hit' }) => ({ time: atS, duration: durationS ?? SHAKE_LASTS_S[feel], strength: strength ?? 0.5, feel }))
-          .sort((a, b) => a.time - b.time);
-      }
+      // An empty list is kept: nothing shakes this camera, an explosion neither.
+      shot.camera.shakes = op.shakes
+        .map(({ atS, durationS, strength, feel = 'hit' }) => ({ time: atS, duration: durationS ?? SHAKE_LASTS_S[feel], strength: strength ?? 0.5, feel }))
+        .sort((a, b) => a.time - b.time);
       return;
     }
     case 'set_focus': {
@@ -2654,7 +2661,8 @@ export function describeLayoutOp(op: LayoutOp): string {
     case 'set_camera_options':
       return `Camera: ${[op.rig, op.sensor].filter(Boolean).join(', ') || 'options'}`;
     case 'set_camera_shakes':
-      return op.shakes.length ? `Shook the camera at ${op.shakes.map((shake) => `${shake.atS}s`).join(', ')}` : 'Stopped the camera shaking';
+      if (op.shakes === null) return 'Took away the shakes of the camera itself';
+      return op.shakes.length ? `Shook the camera at ${op.shakes.map((shake) => `${shake.atS}s`).join(', ')}` : 'Stopped the camera shaking, by effects too';
     case 'set_focus':
       return op.pulls.length ? `Focus: ${[...op.pulls].sort((a, b) => a.atS - b.atS).map((pull) => `${pull.on} at ${pull.atS}s`).join(', ')}` : 'Focus not said';
     case 'apply_camera_move':

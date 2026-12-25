@@ -517,7 +517,8 @@ export const LAYOUT_OPS = {
           feel: z.enum(LAYOUT_SHAKE_FEELS).optional(),
         }),
       )
-      .max(LIMITS.shakesPerShot),
+      .max(LIMITS.shakesPerShot)
+      .nullable(),
   }),
   set_focus: z.strictObject({
     op: z.literal('set_focus'),
@@ -667,7 +668,7 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   set_camera_marks: "replace the shot's camera keys ([] clears)",
   set_camera_options:
     'sensor, rig (sticks, dolly, steadicam, handheld, crane, drone, carMount), rig shake, and mountEntityId, the vehicle a carMount camera rides (kept only on that rig). Changing the rig or the vehicle leaves the camera where it is. On carMount, the x, y, z of a camera key are offsets from the vehicle. path: flow, as new shots have, halts only at a key with holdS; stops halts at every key',
-  set_camera_shakes: 'shake the camera at moments of the shot (replaces its shakes; [] clears them)',
+  set_camera_shakes: 'shake the camera at moments of the shot (replaces its shakes; [] is no shaking at all)',
   set_focus: 'who is in focus, from when (replaces the list; [] clears it)',
   apply_camera_move: 'a camera-move preset built around a subject, over the whole shot or from fromS to toS (replaces the keys there)',
   aim_lock: 'keep the camera pointed at a subject whatever its keys say; null turns it off',

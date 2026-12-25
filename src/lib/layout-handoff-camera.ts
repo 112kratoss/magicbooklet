@@ -15,6 +15,7 @@ import type { CameraState, Entity, EntityState, ShotSizeId } from '@/vendor/bloc
 
 import { layoutCameraJumps, type LayoutCameraJump } from './layout-camera-jumps';
 import type { LayoutShot } from './layout-doc-limits';
+import { feltShakes, type FeltShake } from './layout-felt-shakes';
 import { isInside, isOn, isOpenThrough, nearestInFrame, partInFrame } from './layout-handoff-frame';
 import { isLying, isMover, looksSteeply, secondsWords, timesOf, type LayoutShotView, type LayoutSubjectSeen } from './layout-handoff-view';
 import { cameraBasis, projectorOf, sizeFromFill, subjectView, type Projector } from './layout-shot-report';
@@ -547,16 +548,42 @@ export interface CameraTold {
 /** Times named one by one; past these they are only counted. */
 const MOST_TIMES = 6;
 
-/** The jolts and rumbles set on the camera. What an explosion does to it is told with the explosion. */
-function shakeWords({ from, shot: { camera, duration } }: LayoutShotView, second: (time: number) => string): string[] {
-  const felt = (camera.shakes ?? []).filter((shake) => shake.time >= from - 1e-6 && shake.time < duration);
-  const hits = [...new Set(felt.filter(({ feel }) => feel === 'hit').map(({ time }) => second(time)))];
-  const left = hits.length - MOST_TIMES;
-  const named = hits.slice(0, MOST_TIMES);
+/** What of the scene shakes a camera, as a prompt calls it. */
+const SHAKERS: Record<string, string> = { explosion: 'the blast', shockwave: 'the shockwave', lightning: 'the lightning' };
+/** Of two at one moment this one is told: a blast has a shockwave of its own. */
+const LOUDER = Object.keys(SHAKERS);
+/** Shakes this near each other are one jolt, seconds. */
+const ONE_JOLT_S = 0.1;
+
+/** What shakes the camera, each at its second: "It jolts at 1 s", "The blast shakes the camera at 4 s", and what still shakes it as a cut begins. */
+function shakeWords(view: LayoutShotView, felt: readonly FeltShake[], second: (time: number) => string): string[] {
+  const { from, shot: { duration } } = view;
+  const kindOf = ({ by }: FeltShake): number => (by ? LOUDER.indexOf(by.kind) : LOUDER.length);
+  const jolts = felt
+    .filter(({ feel }) => feel === 'hit')
+    .reduce<FeltShake[]>((all, shake) => {
+      const last = all.at(-1);
+      if (!last || shake.time - last.time >= ONE_JOLT_S) all.push(shake);
+      else if (kindOf(shake) < kindOf(last)) all[all.length - 1] = { ...shake, time: last.time };
+      return all;
+    }, []);
+  const begun = jolts.filter(({ time }) => time < from - 1e-6);
+  const own = [...new Set(jolts.filter(({ time, by }) => !by && time >= from - 1e-6).map(({ time }) => second(time)))];
+  const left = own.length - MOST_TIMES;
   const rumbles = felt.filter(({ feel }) => feel === 'rumble').slice(0, MOST_TIMES);
   return [
-    ...(hits.length > 0 ? [`It jolts at ${left > 0 ? `${named.join(', ')} s and ${left} more ${left === 1 ? 'time' : 'times'}` : `${named.join(', ').replace(/, ([^,]*)$/u, ' and $1')} s`}`] : []),
-    ...rumbles.map((shake) => `It trembles from ${second(shake.time)} to ${second(Math.min(duration, shake.time + shake.duration))} s`),
+    ...(begun.length > 0 ? [`${begun.at(-1)!.by ? SHAKERS[begun.at(-1)!.by!.kind] : 'a jolt'} still shakes the camera at the start`] : []),
+    ...(own.length > 0 ? [`the camera jolts at ${left > 0 ? `${own.slice(0, MOST_TIMES).join(', ')} s and ${left} more ${left === 1 ? 'time' : 'times'}` : `${own.join(', ').replace(/, ([^,]*)$/u, ' and $1')} s`}`] : []),
+    ...LOUDER.flatMap((kind) => {
+      const times = [...new Set(jolts.filter(({ time, by }) => by?.kind === kind && time >= from - 1e-6).map(({ time }) => second(time)))].slice(0, MOST_TIMES);
+      return times.length > 0 ? [`${SHAKERS[kind]} shakes the camera at ${times.join(', ').replace(/, ([^,]*)$/u, ' and $1')} s`] : [];
+    }),
+    ...rumbles.map(({ time, ends }) => {
+      const [starts, stops] = [time > from + 0.1, ends < duration - 0.1];
+      const at = second(Math.max(from, time));
+      const when = !starts && !stops ? 'throughout' : !starts ? `until ${second(ends)} s` : !stops ? `from ${at} s` : at === second(ends) ? `at ${at} s` : `from ${at} to ${second(ends)} s`;
+      return `the camera trembles ${when}`;
+    }),
   ];
 }
 
@@ -588,6 +615,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   // On what stands, or left behind by what drives off, it is a camera like any other.
   const mount = onIt.way < inScene.way - Math.max(0.01, inScene.way * 0.01) ? camera.mountEntityId : undefined;
   const shaken = camera.rig === 'handheld' && camera.rigIntensity >= LEAST_SHAKE;
+  const felt = feltShakes(view.scene, view.shot, view.at, begins);
   const { keyed, legs, moves, jumpOf, rests, tell, holds, turns } = mount === undefined ? inScene : onIt;
   const { opening, brief } = framingWords(view, legs.length > 0, withNumbers);
   const sentences: string[] = [];
@@ -600,8 +628,9 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   const carrier = view.scene.entities.find(({ id }) => id === mount);
   const [rides, them] = carrier && assetSpec(carrier.assetId).category === 'people' ? ['moves', 'them'] : ['rides', 'it'];
   const it = mount === undefined ? 'The camera' : `The camera ${rides} with ${view.nameOf(mount)} and`;
-  /** In one place it may still shake in a hand, or turn after whoever is in its aim. */
-  const waits = (rest: Stretch): string => (mount !== undefined ? `is fixed to ${them}` : shaken || !holds(rest) ? 'stays in its place' : 'holds still');
+  /** In one place it may still shake in a hand or be jolted, or turn after whoever is in its aim. */
+  const waits = (rest: Stretch): string =>
+    mount !== undefined ? `is fixed to ${them}` : shaken || felt.some(({ time, ends }) => time < rest.to && ends > rest.from) || !holds(rest) ? 'stays in its place' : 'holds still';
   const until = (time: number): string => (time < duration ? ` until ${second(time)} s` : '');
   /** A cut made of two keys begins and ends at one time, as it is told. */
   const atOnce = ({ from, to }: Stretch): boolean => second(from) === second(to);
@@ -657,7 +686,8 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     say(`${it} ${clauses.join(', then ')}`);
   }
   if (shaken) say('Handheld, with a natural shake');
-  if (withNumbers) for (const words of shakeWords(view, second)) say(words);
+  // A clip shows a jolt and not what it is of, and a model may take it for a cut or smooth it away.
+  for (const words of shakeWords(view, felt, second)) say(words);
   // No clip shows what is in focus, so a model that is shown one is told of it too.
   const focus = focusWords(view, second);
   if (focus) say(focus);

@@ -708,7 +708,7 @@ function shownInOtherShots(scene: LayoutScene, shot: Shot, missing: readonly Ent
     const evaluator = new ShotEvaluator(scene, other);
     const aspect = ASPECT_RATIOS[other.aspect];
     for (let i = 0; i < ELSEWHERE_SAMPLES && shown.size < missing.length; i++) {
-      const { camera, entities } = evaluator.evaluate((other.duration * i) / (ELSEWHERE_SAMPLES - 1));
+      const { camera, entities } = evaluator.evaluate((other.duration * i) / (ELSEWHERE_SAMPLES - 1), false);
       for (const entity of missing) {
         if (shown.has(entity.id)) continue;
         const state = entities.find((candidate) => candidate.entityId === entity.id);
@@ -807,10 +807,10 @@ export function buildLayoutShotReport(
       only,
     );
 
-  // How far the camera goes is said of its own way, as a plan draws it: a jolt takes it nowhere.
+  // All of it is read off the camera's own way, as a plan draws it: a jolt takes it nowhere, and nobody out of the picture is in it for one.
   for (const t of fineTimes) {
-    const state = evaluator.evaluate(t);
-    const cam = evaluator.isShaken(t) ? evaluator.evaluate(t, false).camera : state.camera;
+    const state = evaluator.evaluate(t, false);
+    const cam = state.camera;
     if (prevCam) {
       camTravel += Math.hypot(
         cam.position.x - prevCam.position.x,
@@ -824,8 +824,7 @@ export function buildLayoutShotReport(
     yMax = Math.max(yMax, cam.position.y);
     fMin = Math.min(fMin, cam.focalLength);
     fMax = Math.max(fMax, cam.focalLength);
-    // A jolt near the floor is stopped at 0.05 m, which a sum of its height and the jolt can miss by a rounding.
-    if (state.camera.position.y < 0.05 - 1e-6 && !belowSeen.has('camera')) belowSeen.set('camera', t);
+    if (cam.position.y < 0.05 - 1e-6 && !belowSeen.has('camera')) belowSeen.set('camera', t);
 
     const states = new Map(state.entities.map((s) => [s.entityId, s]));
     const boxes = new Map<string, Box>();
@@ -912,7 +911,7 @@ export function buildLayoutShotReport(
   }
   // A flash is over between two samples: each that was missed is looked at in its own middle.
   for (const { t, effectId } of watch?.missed() ?? []) {
-    const state = evaluator.evaluate(t);
+    const state = evaluator.evaluate(t, false);
     const states = new Map(state.entities.map((s) => [s.entityId, s]));
     const boxes = new Map(named.flatMap((e) => (states.has(e.id) && isThere(e, t) ? [[e.id, boxOf(e, states.get(e.id)!.position, states.get(e.id)!.heading)] as const] : [])));
     watchEffects(watch!, t, state.camera, states, boxes, effectId);
@@ -1123,7 +1122,7 @@ export function buildLayoutShotReport(
     const ends = Math.min(pulls[index + 1]?.time ?? shot.duration, shot.duration);
     const there = Math.min(pull.time + pull.duration, ends);
     const outAt = (t: number): boolean => {
-      const state = evaluator.evaluate(t);
+      const state = evaluator.evaluate(t, false);
       const subject = state.entities.find((candidate) => candidate.entityId === pull.entityId);
       return subject !== undefined && (!isThere(entity, t) || !subjectView(state.camera, aspect, entity, subject).inFrame);
     };
@@ -1261,7 +1260,7 @@ export function buildLayoutShotReport(
   const camSamples: CameraSample[] = [];
   const subjectSamples = new Map<string, SubjectSample[]>(labelled.map((e) => [e.id, []]));
   for (const t of times) {
-    const state = evaluator.evaluate(t);
+    const state = evaluator.evaluate(t, false);
     const cam = state.camera;
     camSamples.push({
       t,
@@ -1314,7 +1313,7 @@ export function buildLayoutShotReport(
   const cues = shot.cues ?? [];
   const calls = (id: string) => (byId.has(id) ? name(id) : id);
   const advice = cueAdvice(cues, shot.duration, calls, (id, t) => {
-    const state = evaluator.evaluate(t);
+    const state = evaluator.evaluate(t, false);
     const speaker = state.entities.find((one) => one.entityId === id);
     if (!speaker || !isThere(byId.get(id)!, t)) return 'out_of_frame';
     const looks = subjectView(state.camera, aspect, byId.get(id)!, speaker);

@@ -4,9 +4,8 @@
  */
 
 import { entityHeight } from '@/vendor/blockout/engine/assets';
-import type { CameraShake } from '@/vendor/blockout/engine/types';
-
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
+import { feltShakes, type FeltShake } from './layout-felt-shakes';
 import { layoutBlowTimes, isOnBlow } from './layout-fight-blows';
 import type { LayoutReportLine, LayoutReportLines } from './layout-report-lines';
 
@@ -22,7 +21,8 @@ function line<Moment>(name: string, moments: readonly Moment[], short: (moment: 
 }
 
 /** A jolt in a shot with a fight that is on none of its blows: as one is that was set for a blow, and the fight then set again. */
-function offBlow(blows: readonly number[], shake: CameraShake): string {
+function offBlow(blows: readonly number[], shake: Pick<FeltShake, 'time' | 'feel' | 'by'>): string {
+  if (shake.by) return ` (${shake.by.id})`;
   if (shake.feel !== 'hit' || blows.length === 0 || isOnBlow(blows, shake.time)) return '';
   const nearest = blows.reduce((best, time) => (Math.abs(time - shake.time) < Math.abs(best - shake.time) ? time : best));
   return ` (on no blow: the nearest is at ${seconds(nearest)})`;
@@ -31,10 +31,13 @@ function offBlow(blows: readonly number[], shake: CameraShake): string {
 export const cameraMomentLines: LayoutReportLines = ({ scene, shot, evaluator }) => {
   // The engine knows nothing of a blow or of a focus: the document's scene and shot do.
   const blows = layoutBlowTimes(scene as LayoutScene, shot);
+  // Its own, all of them, and those of the scene's effects that are seen from where it is.
+  const shakes = [...(shot.camera.shakes ?? []).map((shake): Pick<FeltShake, 'time' | 'duration' | 'strength' | 'feel' | 'by'> => shake), ...feltShakes(scene as LayoutScene, shot as LayoutShot, (time) => evaluator.evaluate(time, false)).filter(({ by }) => by)];
   return [
+    ...(shot.camera.shakes?.length === 0 ? [{ name: 'SHAKES', says: 'none: nothing shakes this camera, effects neither', whole: 'none: nothing shakes this camera, effects neither' }] : []),
     ...line(
       'SHAKES',
-      shot.camera.shakes ?? [],
+      shakes.sort((a, b) => a.time - b.time),
       (shake) => `${shake.feel} at ${seconds(shake.time)}${offBlow(blows, shake)}`,
       (shake) => `${shake.feel} at ${seconds(shake.time)} for ${seconds(shake.duration)}, strength ${Number(shake.strength.toFixed(2))}${offBlow(blows, shake)}`,
     ),
@@ -44,7 +47,7 @@ export const cameraMomentLines: LayoutReportLines = ({ scene, shot, evaluator })
       (pull) => `${pull.entityId} from ${seconds(pull.time)}`,
       (pull) => {
         // How far off they are as the focus arrives, or as the shot ends where it would arrive later.
-        const state = evaluator.evaluate(Math.min(pull.time + pull.duration, shot.duration));
+        const state = evaluator.evaluate(Math.min(pull.time + pull.duration, shot.duration), false);
         const there = state.entities.find((one) => one.entityId === pull.entityId);
         const entity = scene.entities.find((one) => one.id === pull.entityId);
         const from = state.camera.position;
