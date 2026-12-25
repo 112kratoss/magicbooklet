@@ -109,6 +109,30 @@ describe('what a report may cost where built things are in one place', () => {
     expect(report(heap(rings, wander)).overlaps.every(({ severity }) => severity === 'error')).toBe(true);
   });
 
+  it('spends them on people first: who walks into a post at the end is told as ever, beside a heap past the most', () => {
+    const doc = ok([
+      { op: 'update_shot', shotId: 'sh1', durationS: 60 },
+      ...FORTY.slice(2).map((index) => build(`b${index}`, missed)),
+      build('gate', GATE, { x: 20 }),
+      add('ana', 'person.woman', 22, 9),
+    ]);
+    const moved = ok([...FORTY.slice(2).map((index) => walk(`b${index}`, ...Array.from({ length: 30 }, (_, mark): [number, number, number] => [(mark * 60) / 29, ...tremble(index, mark)]))), walk('ana', [0, 22, 9], [50, 22, 9], [58, 22, 0])], doc);
+    const { tries, overlaps } = report(moved);
+    expect(tries).toBeGreaterThanOrEqual(LAYOUT_OVERLAP_TRIES);
+    expect(overlaps.map(({ severity, message }) => `${severity} ${message}`)).toEqual([expect.stringMatching(/^error (?:ANA and GATE|GATE and ANA) overlap at 5\d(?:\.\d)?s$/u), expect.stringMatching(/^warning B\d+ and B\d+ may be .*judged roughly/u)]);
+  });
+
+  it('and then on the things of the fewest parts, and writes out what it found in the order it was met', () => {
+    const crates = [build('crate', [box(1, 1, 1)], { x: 20 }), build('chest', [box(1, 1, 1)], { x: 20.3 })];
+    const doc = ok([{ op: 'update_shot', shotId: 'sh1', durationS: 60 }, ...FORTY.slice(4).map((index) => build(`b${index}`, missed)), ...crates]);
+    const moved = ok([...FORTY.slice(4).map((index) => walk(`b${index}`, ...Array.from({ length: 30 }, (_, mark): [number, number, number] => [(mark * 60) / 29, ...tremble(index, mark)]))), walk('chest', [0, 30, 0], [50, 30, 0], [58, 20.3, 0])], doc);
+    expect(report(moved).overlaps.map(({ severity }) => severity)).toEqual(['error', 'warning']);
+
+    // Three pairs at the first moment and one later: by the moment, then by their place in the scene.
+    const few = ok([build('a', [box(1, 1, 1)]), add('ana', 'person.woman', 0, 0), build('b', [box(1, 1, 1), box(1, 1, 1)]), add('ben', 'person.man', 0, 9), walk('ben', [0, 0, 9], [5, 0, 0])]);
+    expect(problems(few, 'overlap').map((message) => message.replace(/ overlap at .*/u, ''))).toEqual(['A and ANA', 'A and B', 'ANA and B', 'A and BEN', 'B and BEN', 'ANA and BEN']);
+  });
+
   it('finds a leaning pole as thin as a finger wherever it is walked into', () => {
     const missedAt = Array.from({ length: 20 }, (_, index) => index).filter((index) => {
       const lean = 20 + (index % 10) * 5;

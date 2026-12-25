@@ -718,6 +718,12 @@ export function buildLayoutShotReport(
   const built = new BuiltOverlaps(solid, opts.spent);
   /** Pairs only their boxes are known of, the report having spent its tries. */
   const roughSeen = new Map<string, number>();
+  // A built thing against another thing waits until everybody has been looked at in the whole shot, so
+  // that the tries are spent first on who walks into something. Then those of the fewest parts first.
+  const lives = (e: Entity): boolean => ['people', 'animals', 'vehicles'].includes(assetSpec(e.assetId).category);
+  const waiting = solid.flatMap((a, i) => (lives(a) || isOpenShape(a) ? [] : solid.slice(i + 1).flatMap((b) => (lives(b) || isOpenShape(b) || !(built.has(a.id) || built.has(b.id)) || riding.has(pairKey(a.id, b.id)) ? [] : [{ k: pairKey(a.id, b.id), a, b }]))));
+  const waits = new Set(waiting.map(({ k }) => k));
+  const moments: { t: number; boxes: ReadonlyMap<string, Box>; states: ReadonlyMap<string, EntityState> }[] = [];
   // A camera beside a toy is rightly this low; one that dips under its own keys is not.
   const sunk = shot.camera.mountEntityId ? 0.05 : Math.min(0.05, ...shot.camera.marks.map((mark) => mark.position.y / 2));
   const offFloor = new Map<string, { t: number; by: number; x: number; z: number }>();
@@ -845,7 +851,7 @@ export function buildLayoutShotReport(
         const k = pairKey(a.id, b.id);
         // A pair already told is not looked at again, but for the seat: the boxes of a person and
         // their seat meet on the way to it, before the gait says they sit.
-        if (riding.has(k) || seatedPairs.has(k) || isOpenShape(a) || isOpenShape(b)) continue;
+        if (waits.has(k) || riding.has(k) || seatedPairs.has(k) || isOpenShape(a) || isOpenShape(b)) continue;
         const ba = boxes.get(a.id),
           bb = boxes.get(b.id);
         if (!ba || !bb) continue;
@@ -879,6 +885,31 @@ export function buildLayoutShotReport(
       }
     }
     if (watch) watchEffects(watch, t, cam, states, boxes);
+    if (waits.size > 0) moments.push({ t, boxes, states });
+  }
+  const partsOf = ({ a, b }: { a: Entity; b: Entity }): number => (a.parts?.length ?? 1) + (b.parts?.length ?? 1);
+  for (const { k, a, b } of [...waiting].sort((one, other) => partsOf(one) - partsOf(other))) {
+    for (const { t, boxes, states } of moments) {
+      const [ba, bb] = [boxes.get(a.id), boxes.get(b.id)];
+      if (!ba || !bb || !boxesOverlap(ba, bb, BODY)) continue;
+      const meet = built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]);
+      if (meet === false) continue;
+      (meet ? overlapSeen : roughSeen).set(k, t);
+      break;
+    }
+  }
+  if (waits.size > 0) {
+    // Written out as they were met: by the moment, and at one moment in the scene's own order.
+    const nth = new Map(solid.map((e, index) => [e.id, index]));
+    const place = (k: string): number => {
+      const [one, other] = k.split('|').map((id) => nth.get(id)!) as [number, number];
+      return Math.min(one, other) * solid.length + Math.max(one, other);
+    };
+    for (const seen of [overlapSeen, roughSeen]) {
+      const inOrder = [...seen].sort(([a, from], [b, until]) => from - until || place(a) - place(b));
+      seen.clear();
+      for (const [k, t] of inOrder) seen.set(k, t);
+    }
   }
   // A flash is over between two samples: each that was missed is looked at in its own middle.
   for (const { t, effectId } of watch?.missed() ?? []) {

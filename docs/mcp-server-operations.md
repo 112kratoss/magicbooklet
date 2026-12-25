@@ -1096,7 +1096,8 @@ order by created_at desc;
   do. That check has a most of tries a report (`LAYOUT_OVERLAP_TRIES`, `layout-built-overlap.ts`):
   forty things of 24 rings in one place took 52 seconds before it had one. Two that have not moved
   against each other are looked at once; past the limit they are judged by their boxes, in one
-  warning that says so, never as a problem. A `color` goes
+  warning that says so, never as a problem. People, animals and vehicles are looked at first, in the
+  whole shot, then things against things, those of the fewest parts first. A `color` goes
   with a `label`: sent with none, on a thing that has none, it is refused.
 - **`add_crowd` is 2 to 600 people as one entity** (`layout-crowd.ts`): how they stand (`block`,
   `rows`, `ring`, `line`, `scattered`), the room they take and what they do (`stand`, `cheer`,
