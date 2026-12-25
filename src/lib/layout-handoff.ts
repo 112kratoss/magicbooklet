@@ -13,12 +13,14 @@
 import { assetSpec } from '@/vendor/blockout/engine/assets';
 import type { Entity } from '@/vendor/blockout/engine/types';
 
+import { crowdOf, isLayoutCrowd } from './layout-crowd';
 import { LAYOUT_KIT_IDS, type LayoutDoc } from './layout-doc-limits';
 import { planLayoutExport } from './layout-export-plan';
 import { cameraTold } from './layout-handoff-camera';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
-import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
+import { stageWords, whatItIs } from './layout-handoff-size';
+import { introducedAs, lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
 import { tellLooks, withoutAt, type LayoutPictureTold } from './layout-handoff-looks';
 import { cuePromptWords } from './layout-cues';
 import { colourWord, layoutLightFacts, lightPromptWords } from './layout-light';
@@ -113,17 +115,18 @@ function countedWords(view: LayoutShotView, counted: readonly Entity[], time: nu
     if (!view.seen(entity.id, time)?.inFrame) continue;
     const { category } = assetSpec(entity.assetId);
     const kind = { people: 'people', animals: 'animals', vehicles: 'vehicles' }[category as string] ?? 'things';
-    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+    kinds.set(kind, (kinds.get(kind) ?? 0) + (crowdOf(entity)?.count ?? 1));
   }
   const ONE: Record<string, string> = { people: 'person', animals: 'animal', vehicles: 'vehicle', things: 'thing' };
   return list([...kinds].map(([kind, count]) => `${count} other ${count === 1 ? ONE[kind] : kind}`));
 }
 
-function frameWords(view: LayoutShotView, time: number, withNumbers: boolean): string[] {
+/** `first`: what each is goes with its name, once. The last frame has them by name alone. */
+function frameWords(view: LayoutShotView, time: number, withNumbers: boolean, first = false): string[] {
   const { told, counted } = toldSubjects(view);
   const lines = told.flatMap((entity) => {
     const look = lookWords(view, entity, time, withNumbers);
-    return look ? [`${view.nameOf(entity.id)} ${look}`] : [];
+    return look ? [`${first ? introducedAs(view, entity) : view.nameOf(entity.id)} ${look}`] : [];
   });
   const rest = countedWords(view, counted, time);
   return rest ? [...lines, `${rest} in view`] : lines;
@@ -138,9 +141,10 @@ function standInWords(view: LayoutShotView): string {
       const colour = colours[index];
       const alone = colour !== null && colours.filter((other) => other === colour).length === 1;
       if (!entity.label) return [];
-      const kind = assetSpec(entity.assetId).category === 'people' ? 'figure' : assetSpec(entity.assetId).promptNoun.replace(/^an? /u, '');
+      const kind = isLayoutCrowd(entity) ? 'crowd' : assetSpec(entity.assetId).category === 'people' ? 'figure' : assetSpec(entity.assetId).promptNoun.replace(/^an? /u, '');
       const look = lookWords(view, entity, 0, false);
-      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind} ${look ?? 'that comes in later'}`];
+      const what = whatItIs(entity);
+      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind}${what ? `, ${what},` : ''} ${look ?? 'that comes in later'}`];
     })
     .map(sentence)
     .join(' ');
@@ -149,13 +153,13 @@ function standInWords(view: LayoutShotView): string {
 function shotPart(view: LayoutShotView, withNumbers: boolean, withLastFrame: boolean): string {
   const { shot, scene } = view;
   const kit = scene.entities.find((entity) => LAYOUT_KIT_IDS.has(entity.assetId));
-  const place = kit ? [assetSpec(kit.assetId).promptNoun] : [];
+  const place = kit ? [stageWords(kit) ?? assetSpec(kit.assetId).promptNoun] : [];
   if (!withNumbers) return [...place.map(sentence), standInWords(view)].filter(Boolean).join(' ');
-  const opening = frameWords(view, 0, true);
+  const opening = frameWords(view, 0, true, true);
   const closing = frameWords(view, shot.duration, true);
   const lines = [...place, opening.length ? `First frame: ${opening.join('; ')}` : 'First frame: nobody in view'];
   // Where the picture ends as it began, once is enough.
-  if (withLastFrame && closing.join() !== opening.join()) lines.push(closing.length ? `Last frame: ${closing.join('; ')}` : 'Last frame: nobody in view');
+  if (withLastFrame && closing.join() !== frameWords(view, 0, true).join()) lines.push(closing.length ? `Last frame: ${closing.join('; ')}` : 'Last frame: nobody in view');
   return lines.map(sentence).join(' ');
 }
 
@@ -174,7 +178,8 @@ const momentWords = ({ atS, lengthS, words }: LayoutMoment): string =>
 function looseWords(view: LayoutShotView, withNumbers: boolean, handsTold: ReadonlySet<string | null>): string[] {
   const end = view.shot.duration;
   const { told } = toldSubjects(view);
-  const seen = told.flatMap((entity) => {
+  // Left of a crowd is left of some of it.
+  const seen = told.filter((entity) => !isLayoutCrowd(entity)).flatMap((entity) => {
     const last = view.seen(entity.id, end);
     return last?.inFrame ? [{ entity, last }] : [];
   });
@@ -184,7 +189,7 @@ function looseWords(view: LayoutShotView, withNumbers: boolean, handsTold: Reado
   if (left && right && right.last.across - left.last.across > 0.08) {
     loose.push(`Left and right: at the end ${view.nameOf(left.entity.id)} is left of ${view.nameOf(right.entity.id)}.`);
   }
-  const people = told.filter((entity) => assetSpec(entity.assetId).category === 'people');
+  const people = told.filter((entity) => assetSpec(entity.assetId).category === 'people' && !isLayoutCrowd(entity));
   const untold = people.filter((entity) => !handsTold.has(entity.id));
   if (untold.length > 0) {
     const whose = untold.length === people.length ? 'does what' : `${list(untold.map((entity) => view.nameOf(entity.id)))} ${untold.length === 1 ? 'uses' : 'use'}`;

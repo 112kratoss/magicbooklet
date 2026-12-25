@@ -6,8 +6,9 @@
 
 import { assetSpec } from '@/vendor/blockout/engine/assets';
 import { layeredJoints } from '@/vendor/blockout/engine/evaluate';
-import type { Entity, GaitId } from '@/vendor/blockout/engine/types';
+import type { Entity, EntityState, GaitId } from '@/vendor/blockout/engine/types';
 
+import { reachToward } from './layout-handoff-size';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutFootwork, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { isLying, marksOf, placeWords, SAME_PLACE_M, sizeWords, STEP_S, timesOf, type LayoutShotView } from './layout-handoff-view';
 import { cameraBasis } from './layout-shot-report';
@@ -33,8 +34,12 @@ const list = (names: readonly string[]): string => (names.length < 2 ? names.joi
 const hasBody = (entity: Entity): boolean => ['people', 'animals'].includes(assetSpec(entity.assetId).category);
 const weightOf = (entities: readonly Entity[]): number => (entities.some((entity) => entity.label) ? LAYOUT_MOMENT_WEIGHT.move : LAYOUT_MOMENT_WEIGHT.detail);
 
-function verbOf(entity: Entity, gait: GaitId): string {
+/** Its own size over the ground at which a creature with wings has left it. */
+const ALOFT = 0.8;
+
+function verbOf(entity: Entity, { gait, position }: Pick<EntityState, 'gait' | 'position'>): string {
   const { category, motion } = assetSpec(entity.assetId);
+  if (category === 'animals' && motion === 'flying' && position.y > ALOFT * entity.transform.scale) return 'flies';
   if (category === 'people' || category === 'animals') return GAIT_VERBS[gait] ?? 'moves';
   if (motion === 'flying') return 'flies';
   return category === 'vehicles' ? 'drives' : 'moves';
@@ -115,7 +120,7 @@ function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): st
   const gap = (other: Entity, time: number) => {
     const [a, b] = [view.stateOf(entity.id, time), view.stateOf(other.id, time)];
     if (!a || !b) return Infinity;
-    const sizes = [entity, other].reduce((sum, one) => sum + assetSpec(one.assetId).footprint * one.transform.scale, 0);
+    const sizes = reachToward(entity, a.position, a.heading, b.position) + reachToward(other, b.position, b.heading, a.position);
     return Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) - sizes;
   };
   const near = view.subjects
@@ -247,7 +252,7 @@ function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers:
     const seen = seenIn(view, one.id, leg);
     if (!seen) continue;
     const state = view.stateOf(one.id, midway)!;
-    const verb = one !== entity ? 'rides' : isLying(state) ? 'slides along the ground' : verbOf(entity, state.gait);
+    const verb = one !== entity ? 'rides' : isLying(state) ? 'slides along the ground' : verbOf(entity, state);
     const words = moveWords(view, one, seen, verb, one === entity ? carries : [], withNumbers);
     return { atS: seen.from, lengthS: seen.to - seen.from, who: one.id, words, weight: weightOf([entity, ...carries]) };
   }

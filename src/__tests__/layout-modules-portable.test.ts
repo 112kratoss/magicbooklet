@@ -67,6 +67,8 @@ const MODULES = [
   'layout-handoff-looks.ts',
   'layout-direction-report.ts',
   'layout-handoff-fight.ts',
+  'layout-handoff-crowd.ts',
+  'layout-handoff-size.ts',
   'layout-size-report.ts',
 ];
 

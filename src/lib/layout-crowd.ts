@@ -374,12 +374,12 @@ function bent(top: V3, end: V3, a: number, b: number, towards: V3): [V3, V3, V3]
 }
 
 /** What a mark's gait has the crowd do: standing at a mark, they do what the crowd does. */
-const doingNow = (doing: CrowdDoing, gait: GaitId): CrowdDoing => (gait === 'lie' || gait === 'fall' ? 'stand' : gait === 'sit' ? 'sit' : gait === 'crouch' ? 'kneel' : gait === 'gesture' ? 'cheer' : doing);
+export const crowdDoingAt = (doing: CrowdDoing, gait: GaitId): CrowdDoing => (gait === 'lie' || gait === 'fall' ? 'stand' : gait === 'sit' ? 'sit' : gait === 'crouch' ? 'kneel' : gait === 'gesture' ? 'cheer' : doing);
 
 /** One person's body at a moment, on their own axes and at the figure's height: they face -z. */
 export function crowdFigure({ turn, tall, phase, inStep }: CrowdPerson, doing: CrowdDoing, moment: CrowdMoment): CrowdFigure {
   const size = (moment.scale ?? 1) * tall;
-  const now = doingNow(doing, moment.gait);
+  const now = crowdDoingAt(doing, moment.gait);
   const moving = moment.gait === 'lie' || moment.gait === 'fall' ? 0 : smooth(Math.min(1, moment.speed / size / 0.7));
   let ends = resting(now, moment.time, phase);
   if (moving > 0) {

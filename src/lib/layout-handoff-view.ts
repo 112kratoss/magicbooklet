@@ -11,8 +11,10 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import type { ActorMark, CameraState, Entity, EntityState, ShotState, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
+import { crowdOf } from './layout-crowd';
 import { liesAt } from './layout-fight';
 import { entitiesInShot, isPresentAt } from './layout-presence';
+import { crowdDoes, crowdFacesOneWay, crowdSeen, sizedAcross, sizedCorners, whatItIs, type CrowdSeen } from './layout-handoff-size';
 import { projectPoint, sizeFromFill } from './layout-shot-report';
 
 const NEAR = 0.05;
@@ -36,6 +38,8 @@ export interface LayoutSubjectSeen {
   metresAway: number;
   /** How far ahead of the camera the nearest of it is. */
   metresAhead: number;
+  /** Of a crowd: who of it is in the picture. */
+  crowd?: CrowdSeen;
 }
 
 export interface LayoutShotView {
@@ -66,6 +70,8 @@ function goesSomewhere(scene: LayoutScene, entity: Entity): boolean {
 }
 
 function corners(entity: Entity, position: V3, heading: number): V3[] {
+  const sized = sizedCorners(entity, position, heading);
+  if (sized) return sized;
   const spec = assetSpec(entity.assetId);
   const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
   if (spec.category === 'people') return [position, { ...position, y: position.y + height }];
@@ -102,6 +108,9 @@ function see(camera: CameraState, aspect: number, entity: Entity, position: V3, 
   const ahead = points.filter((point) => point.depth >= NEAR);
   const within = ahead.filter((point) => point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1);
   const middle = within.length > 0 ? within : ahead;
+  // A crowd is its people, and a wide thing more than its middle line.
+  const crowd = crowdSeen(camera, aspect, entity, position, heading);
+  const sized = within.length > 0 ? null : sizedAcross(camera, aspect, entity, position, heading);
   const box = corners(entity, position, heading).map((point) => projectPoint(camera, aspect, point));
   const [bottom, top] = [points[0]!, points[points.length - 1]!];
   const inPicture = (point: { depth: number; x: number; y: number }) => point.depth >= NEAR && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
@@ -110,10 +119,11 @@ function see(camera: CameraState, aspect: number, entity: Entity, position: V3, 
   const to = { x: camera.position.x - position.x, z: camera.position.z - position.z };
   const turned = -Math.atan2(forward.x * to.z - forward.z * to.x, forward.x * to.x + forward.z * to.z) * DEGREES;
   return {
-    inFrame: within.length > 0,
-    across: middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5,
-    tall: ahead.length > 1 ? Math.abs(ahead[0]!.y - ahead[ahead.length - 1]!.y) : 0,
-    whole: box.every(inPicture),
+    inFrame: crowd ? crowd.shown > 0 : within.length > 0 || sized !== null,
+    across: crowd?.across ?? sized ?? (middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5),
+    tall: crowd?.tall ?? (ahead.length > 1 ? Math.abs(ahead[0]!.y - ahead[ahead.length - 1]!.y) : 0),
+    whole: crowd ? crowd.shown === crowd.of : box.every(inPicture),
+    ...(crowd ? { crowd } : {}),
     cutBy: edgeOf(box.filter((point) => point.depth >= NEAR)),
     topIn: inPicture(top),
     bottomIn: inPicture(bottom),
@@ -233,18 +243,39 @@ export const isLying = (state: EntityState | undefined): boolean => state !== un
 /** Whether a camera looks so steeply down that it sees no side of anybody, nor how tall they are. */
 export const looksStraightDown = ({ tilt }: CameraState): boolean => tilt * DEGREES <= -75;
 
+/** How far a crowd reaches across the picture: "across the whole width", "on the left (0% to 41% across)". */
+function spreadWords({ across, from, to }: CrowdSeen, withNumbers: boolean): string {
+  if (from < 0.15 && to > 0.85) return 'across the whole width';
+  return withNumbers ? `${acrossWords(across)} (${Math.round(from * 100)}% to ${Math.round(to * 100)}% across)` : acrossWords(across);
+}
+
+/** How many of a crowd the picture holds, where it is not all of them: "about 150 of them in the frame". */
+function shownWords({ shown, of }: CrowdSeen): string[] {
+  if (shown === of) return [];
+  return [shown < 20 ? `${shown} of them in the frame` : `about ${Math.round(shown / 10) * 10} of them in the frame`];
+}
+
+/** Its name with what it is, the first time it is spoken of: "FANS, 200 people in rows,", "TITAN, 60 m tall,". */
+export function introducedAs(view: LayoutShotView, entity: Entity): string {
+  const what = whatItIs(entity);
+  return what ? `${view.nameOf(entity.id)}, ${what},` : view.nameOf(entity.id);
+}
+
 /** How a subject reads at a moment: "on the right (77% across), from behind, head to toe, about half the frame's height". */
 export function lookWords(view: LayoutShotView, entity: Entity, time: number, withNumbers: boolean): string | null {
   const seen = view.seen(entity.id, time);
   if (!seen?.inFrame) return null;
   const { category } = assetSpec(entity.assetId);
-  const words = [placeWords(seen.across, withNumbers)];
+  const words = [seen.crowd ? spreadWords(seen.crowd, withNumbers) : placeWords(seen.across, withNumbers)];
   // Which way they are turned and how tall they stand is of somebody on their feet.
   if (isLying(view.stateOf(entity.id, time))) return [...words, 'lying down'].join(', ');
-  if (['people', 'animals', 'vehicles'].includes(category) && !looksStraightDown(view.at(time).camera)) {
+  const crowd = crowdOf(entity);
+  if (['people', 'animals', 'vehicles'].includes(category) && (!crowd || crowdFacesOneWay(crowd)) && !looksStraightDown(view.at(time).camera)) {
     words.push({ front: 'facing us', back: 'from behind', left: 'facing left', right: 'facing right' }[seen.facing]);
   }
-  if (view.stateOf(entity.id, time)?.gait === 'sit') words.push('sitting');
+  const does = crowdDoes(entity, view.stateOf(entity.id, time));
+  if (does === 'kneel') words.push('kneeling');
+  if (does === 'sit' || (!crowd && view.stateOf(entity.id, time)?.gait === 'sit')) words.push('sitting');
   return (withNumbers ? [...words, ...sizeWords(view, entity, time)] : words).join(', ');
 }
 
@@ -257,7 +288,9 @@ export function sizeWords(view: LayoutShotView, entity: Entity, time: number): s
   const state = view.stateOf(entity.id, time);
   if (!seen?.inFrame) return [];
   if (isLying(state)) return ['lying down'];
-  if (looksStraightDown(view.at(time).camera)) return [];
+  const isFromAbove = looksStraightDown(view.at(time).camera);
+  if (seen.crowd) return [...shownWords(seen.crowd), ...(isFromAbove ? [] : [`the nearest ${tallWords(seen.tall)}`])];
+  if (isFromAbove) return [];
   if (assetSpec(entity.assetId).category === 'people' && state?.gait !== 'sit') {
     const body = seen.topIn && seen.bottomIn ? 'head to toe' : bodyWords(seen);
     return seen.tall <= 1.05 ? [body, tallWords(seen.tall)] : [body];

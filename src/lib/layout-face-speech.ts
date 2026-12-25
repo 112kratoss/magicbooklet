@@ -8,7 +8,7 @@
 import type { Scene, Shot, ShotState } from '@/vendor/blockout/engine/types';
 
 import { mouthAt } from './layout-cues';
-import { hasFace, isFaceChannel } from './layout-face';
+import { hasFace } from './layout-face';
 
 /** How far a syllable opens the jaw, of all the way: talking, and not shouting. */
 const SPOKEN_JAW = 0.45;
