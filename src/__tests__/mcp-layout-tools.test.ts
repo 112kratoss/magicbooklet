@@ -416,16 +416,13 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
 
   it('says which cars stand off the floor, as advice', async () => {
     const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
-    // The hydrant and a sign stand behind the car nearest the camera, which no line said then.
-    expect(read.data.reports[0].problems.map(({ kind, message }: { kind: string; message: string }) => `${kind}: ${message.split(' for ')[0]}`)).toEqual([
-      'hidden: HYDRANT is hidden by HERO', 'hidden: SIGN 7 is hidden by HERO and more',
-    ]);
+    expect(read.data.reports[0].problems).toEqual([]);
     expect(read.data.reports[0].warnings).toEqual([
-      // CAR 1 drives up the lane before it.
-      { kind: 'hidden', severity: 'warning', message: expect.stringMatching(/^CAR 2 is hidden by CAR 1 for about \d\.\d of the shot's 8 s/u) },
+      // The hydrant and a sign stand behind the car nearest the camera, and CAR 1 drives up the lane before CAR 2, which no line said then.
+      { kind: 'hidden', severity: 'warning', message: expect.stringMatching(/^(?=.*HYDRANT)(?=.*SIGN 7)(?=.*CAR 2).* are hidden by others in the shot for most of the shot or all of it: .*, unless that is meant$/u) },
       { kind: 'off_floor', severity: 'warning', message: expect.stringMatching(/^off the floor of City street, .*: TAXI from 0s, .*CAR 1 from 0s, .*CAR 2 from 0s, .*CAR 3 from 0s/u) },
     ]);
-    expect(read.text).toMatch(/PROBLEMS: HYDRANT is hidden .*\nWARNINGS \(advice\): .*; off the floor of City street/u);
+    expect(read.text).toMatch(/PROBLEMS: none\nWARNINGS \(advice\): .*HYDRANT.* are hidden .*; off the floor of City street/u);
   });
 
   it('names the subjects it leaves out and how to ask, and then gives the place in frame of each', async () => {

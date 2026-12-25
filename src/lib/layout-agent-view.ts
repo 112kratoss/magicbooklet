@@ -359,7 +359,7 @@ export interface ReportShotsOptions {
   first?: readonly string[];
   /** How the reader asks for the subjects a shot's text leaves out (`renderLayoutShot`). */
   askWords?: (shotId: string) => string;
-  /** Who is hidden behind something (`loadLayoutHidden`): whoever reads a report as the last word on a shot gives this. */
+  /** Who is hidden behind something (`loadLayoutHidden`), asked once for all of these shots: whoever reads a report as the last word on a shot gives this. */
   hidden?: LayoutHiddenFinder;
 }
 
@@ -368,22 +368,23 @@ export interface ReportShotsOptions {
  * three.js and is loaded here, when a report is made. Never throws: where it cannot be had or fails,
  * the report says that it is not known.
  */
-export async function loadLayoutHidden(load: () => Promise<Pick<typeof import('./layout-hidden'), 'createLayoutHiddenFinder'>> = () => import('./layout-hidden')): Promise<LayoutHiddenFinder> {
-  const unknown = (error: unknown): LayoutProblem[] => {
+export async function loadLayoutHidden(load: () => Promise<Pick<typeof import('./layout-hidden'), 'findLayoutHidden'>> = () => import('./layout-hidden')): Promise<LayoutHiddenFinder> {
+  const unknown = (error: unknown, shotIds: readonly string[]): ReadonlyMap<string, LayoutProblem[]> => {
     logBackendError('layout_hidden_failed', { error });
-    return [{ kind: 'hidden_unknown', severity: 'warning', message: 'it could not be worked out whether anybody is hidden behind something. Look at the shot before you call it right' }];
+    // In the words of the module, which may be what could not be had.
+    return new Map(shotIds.map((shotId) => [shotId, [{ kind: 'hidden_unknown', severity: 'warning', message: 'who is hidden could not be worked out: look at the shot' }]]));
   };
   try {
-    const find = (await load()).createLayoutHiddenFinder();
-    return (...asked) => {
+    const { findLayoutHidden } = await load();
+    return (doc, shotIds, asked) => {
       try {
-        return find(...asked);
+        return findLayoutHidden(doc, shotIds, asked);
       } catch (error) {
-        return unknown(error);
+        return unknown(error, shotIds);
       }
     };
   } catch (error) {
-    return () => unknown(error);
+    return (_doc, shotIds) => unknown(error, shotIds);
   }
 }
 
@@ -406,10 +407,11 @@ export function reportShots(
     if (made.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
     made.push(buildLayoutShotReport(doc, shotId, { includeUnlabelled: reportOn !== undefined }));
   }
+  const whoIsHidden = hidden?.(doc, made.map(({ shotId }) => shotId), reportOn);
   return made.map((built) => {
     const { shotId } = built;
     // First of its problems, so it is the last a report too long for them leaves out.
-    const report = hidden ? { ...built, problems: [...hidden(doc, shotId, reportOn), ...built.problems] } : built;
+    const report = whoIsHidden ? { ...built, problems: [...(whoIsHidden.get(shotId) ?? []), ...built.problems] } : built;
     // The report is given all the same, and only here is there somebody who can put the fault right.
     for (const line of report.lines) if (line.error !== undefined) logBackendError('layout_report_line_failed', { error: line.error, group: line.group, line: line.name });
     const { text, notShown, linesNotShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId), first });

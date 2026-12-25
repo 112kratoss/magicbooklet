@@ -105,6 +105,24 @@ export class PictureStage {
     return balls.filter(({ root }) => root.visible).map(({ id }) => id);
   }
 
+  /** Whether one is over the floor of the other, by their middle or by where they were put, as somebody is who lies in a bed or sits in a car. Where the last pose has them. */
+  isOver(id: string, by: string): boolean {
+    const [one, other] = [id, by].map((wanted) => this.standIns.get(wanted)?.root);
+    if (!one || !other) return false;
+    const floor = new THREE.Box3();
+    const toOther = other.matrixWorld.clone().invert();
+    other.traverse((object) => {
+      const { geometry } = object as THREE.Mesh;
+      if (!geometry) return;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      floor.union(geometry.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(toOther, object.matrixWorld)));
+    });
+    return [new THREE.Box3().setFromObject(one).getCenter(new THREE.Vector3()), one.getWorldPosition(new THREE.Vector3())].some((at) => {
+      const { x, z } = other.worldToLocal(at);
+      return x >= floor.min.x && x <= floor.max.x && z >= floor.min.z && z <= floor.max.z;
+    });
+  }
+
   /** The frame the shot's own camera sees at `time`. Its shape is the size's, as the clip's is. */
   frameAt(time: number, size: FrameSize): PictureFrame {
     this.poseAt(time);

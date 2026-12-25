@@ -990,16 +990,25 @@ order by created_at desc;
   one with the whole list. A test keeps the seven tools under 12,000 characters.
 - **A report says who is hidden behind something** (`layout-hidden.ts`), since the rest of it reads the
   layout alone and calls somebody behind a wall "in-frame 100%". The shot is drawn small, with no
-  colours, at five moments, and at thirteen where somebody may be hidden for long. Of the subjects
-  `SEEN` tells of (where nobody is labelled: the people, animals and vehicles), one nine tenths hidden
-  whenever in the frame is a problem that names what is in the way; hidden for six tenths of that time
-  or more, a warning with the seconds; a wall walked past, nothing. Two are advice all the same: a rider
-  hidden by what they ride in, and the back of a crowd in which nobody is named. Agents get it from
-  `create_layout`, `edit_layout` and `get_layout`, and the chat assistant before its change and after.
-  What it may cost is counted for all of an answer's reports together (`LAYOUT_HIDDEN_LIMITS.work`): under
-  0.1 s of the dev Mac at the most, about a tenth of that for two people. A shot past it, or one that
-  could not be drawn (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of
-  "PROBLEMS: none".
+  colours, at five moments; at thirteen where two in a row lose somebody; and every half second where
+  it may be that it shows nobody. It is about the labelled and whoever `report_on` names, and about the
+  people, animals and vehicles too where only things are labelled, or nothing is. Hidden is nine tenths
+  or more. Agents are told to fix every problem, so only one thing is a problem: everybody the shot is
+  about who comes into the frame is hidden whenever they are in it, by the set or by things, at every
+  half second. Anybody else hidden for six tenths of their time in the frame or more is a warning that
+  ends in "unless that is meant" (a killer behind a curtain, somebody in a bathtub), with one line for
+  all who are hidden by somebody else the shot is about (a queue, an embrace). Nothing is said of a
+  wall walked past, of whoever is attached to what hides them, any number of steps up, or of unnamed
+  people behind each other. Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
+  chat assistant before its change and after. `findLayoutHidden` is the one door to it.
+  What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
+  marks and the points between them with it: an equal share for each shot, then what is left to the one
+  that needs the least. On the dev Mac (M4, 2026-12-25) that came to 5 to 25 ms for a few people,
+  0.13 s for a crowd of 40, 0.16 s at the most for 40 of any one model, and 0.24 s for the heaviest
+  layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
+  reports take 0.34 s without it. A shot the work does not reach, or one that could not be drawn
+  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", and
+  nothing is claimed of it.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
