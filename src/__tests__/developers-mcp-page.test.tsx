@@ -117,14 +117,15 @@ describe('/developers/mcp', () => {
     expect(within(block('Claude Code')).getByText(/adds the server and six skills: one that posts what you just made, .* one that posts media made elsewhere, one that shares a skill, a prompt or a guide, and one that stages a shot in 3D\./)).toBeInTheDocument();
   });
 
-  it('says an agent can stage a shot in 3D: what the person gets, that the clip needs their open studio, and what it costs', () => {
+  it('says an agent can stage a shot in 3D: what the person gets, that the clip is made without them, and what it costs', () => {
     render(<McpDeveloperGuide clientIds={ALL_REGISTERED} />);
 
     const words = screen.getByRole('heading', { level: 3, name: 'Stage a shot in 3D' }).closest('article')?.textContent ?? '';
     expect(words).toContain('grey stand-ins, a camera and a timeline');
     expect(words).toContain('give you a link to watch it move');
-    // The server draws nothing: the clip is made by the studio the person has open.
-    expect(words).toMatch(/With the studio open on your computer, it can have the shot’s clip made and use it as the reference for a video\./);
+    // The server draws the clip, so nothing is asked of the person for it.
+    expect(words).toMatch(/It can then have the shot’s clip made and use it as the reference for a video\./);
+    expect(words).not.toMatch(/studio open/);
     expect(words).toMatch(/Staging spends no credits, and a video from it is quoted first like any run\.$/);
     expect(screen.getByText(/A connected agent can stage a\s+shot in 3D, make images and videos with your credits/)).toBeInTheDocument();
   });

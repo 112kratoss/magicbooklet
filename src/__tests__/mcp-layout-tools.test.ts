@@ -809,7 +809,61 @@ describe('a clip of a layout, asked for and waited for', () => {
   });
   const STUDIO = `${SITE}/create-layout?id=${LAYOUT}`;
 
-  it('is asked for as the agent that asks, and says the studio must be open', async () => {
+  /** A request that is stored, and who then draws it. */
+  const asking = (drawer: Awaited<ReturnType<McpToolContext['services']['chooseLayoutClipDrawer']>>, answer: Record<string, unknown> = {}) => {
+    const h = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row(), ...answer } }) } });
+    const choose = vi.fn<McpToolContext['services']['chooseLayoutClipDrawer']>(async () => drawer);
+    const wake = vi.fn(() => true);
+    const isServers = vi.fn(async () => drawer.by === 'server');
+    Object.assign(h.context.services, { chooseLayoutClipDrawer: choose, wakeLayoutClipDrawing: wake, isLayoutClipThisServers: isServers });
+    return { ...h, choose, wake, isServers };
+  };
+
+  it('is drawn by this server, which says so, and is woken for that one request', async () => {
+    const { call, choose, wake, context } = asking({ by: 'server', expectedSeconds: 21 });
+    const runAfterResponse = vi.fn();
+    context.runAfterResponse = runAfterResponse;
+    const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
+    expect(data).toMatchObject({ export_request_id: REQUEST, status: 'pending', drawn_by: 'server', studio_url: STUDIO });
+    expect(text).toMatch(/This server is drawing it, in about 21 s .*nothing needs to be open/u);
+    expect(text).not.toContain('ask the person to open');
+    expect(choose.mock.calls[0]![0]).toMatchObject({ request: { id: REQUEST, projectId: LAYOUT, docVersion: 4, shotId: 'sh1' }, doc: { scenes: expect.any(Array) } });
+    expect(wake).toHaveBeenCalledExactlyOnceWith({ requestId: REQUEST, runAfterResponse });
+  });
+
+  it('is an open studio’s where the server does not draw it, and says why', async () => {
+    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
+      const { call, wake } = asking({ by: 'studio', why });
+      const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
+      expect(data.drawn_by, why).toBe('studio');
+      expect(text, why).toMatch(words);
+      expect(wake).not.toHaveBeenCalled();
+    }
+    // Nothing to queue the drawing on: nobody is told it has begun.
+    const unqueued = asking({ by: 'server', expectedSeconds: 3 });
+    unqueued.wake.mockReturnValue(false);
+    expect((await unqueued.call('request_layout_export', { layout_id: LAYOUT })).data.drawn_by).toBe('studio');
+  });
+
+  it('is drawn once however often its request is repeated', async () => {
+    const { call, choose, wake } = asking({ by: 'server', expectedSeconds: 3 }, { replayed: true });
+    const { data, text } = await call('request_layout_export', { layout_id: LAYOUT, idempotency_key: KEY });
+    // Asked because the first answer was lost: this one says who draws it, and wakes a drawing that may never have begun.
+    expect(data).toMatchObject({ idempotent_replay: true, drawn_by: 'server' });
+    expect(text).toContain('This server is drawing it; nothing needs to be open.');
+    expect(wake).toHaveBeenCalledOnce();
+    // It is neither measured nor counted again.
+    expect(choose).not.toHaveBeenCalled();
+
+    const studios = asking({ by: 'studio', why: 'too_long' }, { replayed: true });
+    expect((await studios.call('request_layout_export', { layout_id: LAYOUT })).text).toContain(`ask the person to open ${STUDIO}`);
+    const begun = asking({ by: 'server' }, { replayed: true, request: row({ status: 'claimed' }) });
+    expect((await begun.call('request_layout_export', { layout_id: LAYOUT })).data).not.toHaveProperty('drawn_by');
+    for (const h of [studios, begun]) expect(h.wake).not.toHaveBeenCalled();
+  });
+
+  it('is asked for as the agent that asks, and says the studio must be open where no drawing can be woken', async () => {
+    // As in local development: no site address and no cron secret.
     const { call, service, records } = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) } });
     const { data, text } = await call('request_layout_export', { layout_id: LAYOUT, shot_id: 'sh1', idempotency_key: KEY });
     expect(data).toMatchObject({ export_request_id: REQUEST, layout_id: LAYOUT, doc_version: 4, shot_id: 'sh1', status: 'pending', settled: false, idempotent_replay: false, studio_url: STUDIO });
@@ -883,7 +937,41 @@ describe('a clip of a layout, asked for and waited for', () => {
     await once.wait();
     expect(once.sleep).not.toHaveBeenCalled();
     expect(LAYOUT_EXPORT_WAIT_MAX_SECONDS).toBe(MCP_GENERATION_WAIT_MAX_SECONDS);
-    expect((await waiting([{ status: 'claimed' }]).wait()).text).toMatch(/studio is making the clip/u);
+    expect((await waiting([{ status: 'claimed' }]).wait()).text).toMatch(/The clip is being made/u);
+  });
+
+  it('wakes this server again while nobody has taken a clip it is to draw, and never for a studio’s', async () => {
+    const waitOn = (statuses: Array<Record<string, unknown>>, servers: boolean) => {
+      const h = waiting(statuses);
+      const [wake, isServers] = [vi.fn(() => true), vi.fn(async () => servers)];
+      Object.assign(h.context.services, { wakeLayoutClipDrawing: wake, isLayoutClipThisServers: isServers });
+      return { ...h, wake, isServers };
+    };
+    const created_at = '1970-01-01T00:00:00Z';
+    const busy = waitOn([{ created_at }], true);
+    const { text } = await busy.wait(30);
+    // Asked for at 0 s, looked at every 3: at 12 s, at 24 s, and once, whose clip it is.
+    expect(busy.wake).toHaveBeenCalledTimes(2);
+    expect(busy.wake).toHaveBeenCalledWith({ requestId: REQUEST, runAfterResponse: undefined, atOnce: true });
+    expect(busy.isServers).toHaveBeenCalledOnce();
+    expect(text).toMatch(/This server draws it as soon as it is free, and nothing needs to be open/u);
+
+    const taken = waitOn([{ created_at }, { created_at, status: 'claimed' }], true);
+    expect((await taken.wait(30)).text).toMatch(/The clip is being made/u);
+    expect(taken.wake).not.toHaveBeenCalled();
+
+    const studios = waitOn([{ created_at }], false);
+    expect((await studios.wait(30)).text).toContain(`ask the person to open ${STUDIO}`);
+    expect(studios.wake).not.toHaveBeenCalled();
+    expect((await waitOn([{ created_at, claim_token: REVISION }], false).wait()).text).toMatch(/^The drawing was begun and stopped; the request waits until/u);
+
+    // This server never got to it: that is told as it was, and the studio is only the second thing to try.
+    const ranOut = await waitOn([{ created_at, status: 'expired', error_code: 'no_editor' }], true).wait(30);
+    expect(ranOut.data).toMatchObject({ status: 'expired', settled: true, reason: 'no_editor' });
+    expect(ranOut.text).toMatch(/There is no clip\. This server did not get to it in 10 minutes\. Request it again and keep calling get_layout_export while it waits\. If that happens twice, ask the person to open /u);
+    const givenUp = waitOn([{ created_at, status: 'expired', error_code: 'editor_gone' }], true);
+    expect((await givenUp.wait(30)).text).toContain(STUDIO);
+    expect(givenUp.isServers).not.toHaveBeenCalled();
   });
 
   it('comes as an input create_media takes, with what the prompt opens with', async () => {
@@ -968,6 +1056,11 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(none.text).toMatch(/The studio must be open on this layout/u);
     expect(none.text).toContain(STUDIO);
     expect((await why('expired', 'editor_gone')).text).toContain(STUDIO);
+    const tooLong = await why('failed', 'too_long');
+    expect(tooLong.data).toMatchObject({ settled: true, reason: 'too_long' });
+    expect(tooLong.text).toMatch(/more than this server draws in one clip\. Make it shorter, or put fewer things close to the camera, and request it again; or ask the person to open/u);
+    expect(tooLong.text).toContain(STUDIO);
+    expect((await why('failed', 'no_room')).text).toMatch(/no room to store it.*4 of this creator's uploads are open.*upload_input, then request it again/u);
     expect((await why('failed', 'stopped')).text).toMatch(/person stopped it.*Ask them before/u);
     expect((await why('failed', 'unsupported')).text).toMatch(/Chrome or Edge/u);
     expect((await why('failed', 'layout_changed')).text).toMatch(/as it is now/u);

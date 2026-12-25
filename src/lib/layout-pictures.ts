@@ -472,7 +472,8 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
         hiddenWords(worst, true),
         outside.length ? `Outside this page: ${someOf(outside)}.` : '',
         canvas.coarse ? 'Drawn coarse, since so much stands on this page.' : '',
-        path.marksLeftOut > 0 ? `Not in the paths: ${path.marksLeftOut} marks, each less than ${path.gapS} s from a moment that is. A plan has a limit to how much it works out.` : '',
+        // Marks nearer than the least gap are one moment on any page: only what a limit left out is told.
+        path.gapS > LAYOUT_PICTURE_LIMITS.pathGapS ? `Not in the paths: ${path.marksLeftOut} marks, each less than ${path.gapS} s from a moment that is. A plan has a limit to how much it works out.` : '',
         boxedWords(boxed),
       ].filter(Boolean).join('\n'),
     };
