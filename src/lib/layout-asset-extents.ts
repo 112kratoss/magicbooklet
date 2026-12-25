@@ -143,7 +143,7 @@ export const LAYOUT_ASSET_EXTENTS: Readonly<Record<string, LayoutAssetExtent>> =
   'prop.trampoline': [-1.5, 1.5, 0, 2.45, -1.5, 1.5],
   'prop.kiddiePool': [-0.88, 0.88, 0, 0.28, -0.9, 0.9],
   'prop.basketballHoop': [-0.6, 0.6, 0, 3.25, -0.85, 0.11],
-  'prop.soccerGoal': [-1.89, 1.89, 0, 2.5, -0.14, 1.94],
+  'prop.soccerGoal': [-1.89, 1.89, 0, 2.5, -0.06, 1.81],
   'prop.doghouse': [-0.39, 0.39, 0, 0.9, -0.44, 0.43],
   'prop.shed': [-1.04, 1.04, 0, 2.41, -0.8, 0.8],
   'prop.gazebo': [-1.27, 1.27, 0, 3.1, -1.27, 1.27],

@@ -25,6 +25,7 @@ import type { LayoutFinishedLook } from './layout-look';
 import { faceBeatInputs, type FaceBeat } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
 import { crowdOf } from './layout-crowd';
+import { goesOn } from './layout-set-onward';
 import { stageOf } from './layout-stages';
 import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemSubject, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
@@ -175,6 +176,12 @@ function sizeOf(entity: LayoutScene['entities'][number]): View {
   return scale !== 1 ? { scale } : {};
 }
 
+/** How far a street or an alley goes on. One chosen before they did ends with its floor, until its set is chosen again. */
+function onwardView(kit: LayoutScene['entities'][number] | undefined): View {
+  const onward = kit ? goesOn(kit) : null;
+  return onward ? { set_goes_on_to_z: [-onward.goesOnM, onward.goesOnM] } : {};
+}
+
 /** A stage of the creator's own size, in the fields `set_environment` takes. */
 function stageView(kit: LayoutScene['entities'][number] | undefined): View {
   const stage = kit ? stageOf(kit) : null;
@@ -194,6 +201,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
     set: scene.entities.find((entity) => entity.id === kitId)?.assetId ?? null,
     ...lookView(scene.look),
     ...stageView(scene.entities.find((entity) => entity.id === kitId)),
+    ...onwardView(scene.entities.find((entity) => entity.id === kitId)),
     lighting: scene.environment.lighting,
     ...lightView(scene.environment),
     entities: scene.entities

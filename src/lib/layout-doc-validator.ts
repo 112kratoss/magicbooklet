@@ -46,6 +46,7 @@ import {
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS } from './layout-fight-moves';
 import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
+import { GOES_ON_M, LAYOUT_ONWARD_SETS } from './layout-set-onward';
 import { LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE } from './layout-light';
 import { LAYOUT_LOOK_WORDS_LENGTH, LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS } from './layout-look';
 import { EFFECT_KIND_IDS, EFFECT_PARTS, effectFamilies, effectKind } from './layout-effects';
@@ -367,6 +368,12 @@ function checkStage(issues: Issues, entity: Dict, path: string): void {
   if (fault) issues.add(`${path}.params.${fault.field}`, fault.message);
 }
 
+/** How far a street, an alley or a hallway goes on: the one thing `params` of the engine's sets hold. */
+function checkOnward(issues: Issues, entity: Dict, path: string): void {
+  const params = issues.dict(entity.params, path, '.params');
+  if (params && issues.keys(params, path, '.params', ['goesOnM'])) issues.number(params.goesOnM, path, '.params.goesOnM', GOES_ON_M.least, GOES_ON_M.most);
+}
+
 /** How large a thing is drawn, its scale and its own size together. */
 function checkDrawnSize(issues: Issues, entity: Entity, path: string): void {
   if (entity.params !== undefined && storedSize(entity.params) === null) return;
@@ -465,6 +472,7 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
 
   if (typeof entity.assetId === 'string' && isLayoutStage(entity.assetId)) checkStage(issues, entity, path);
   else if (entity.assetId === LAYOUT_CROWD_ASSET_ID) checkCrowd(issues, entity, path);
+  else if (entity.params !== undefined && Object.hasOwn(LAYOUT_ONWARD_SETS, String(entity.assetId))) checkOnward(issues, entity, path);
   else if (entity.params !== undefined) checkSize(issues, entity, path);
   const whole = checkParts(issues, entity, path);
   if (whole && okAsset && !LAYOUT_KIT_IDS.has(entity.assetId as string) && entity.assetId !== LAYOUT_CROWD_ASSET_ID && typeof transform?.scale === 'number') checkDrawnSize(issues, entity as unknown as Entity, path);

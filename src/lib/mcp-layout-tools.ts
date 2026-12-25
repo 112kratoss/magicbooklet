@@ -34,6 +34,7 @@ import type { LayoutPictureRequest } from '@/lib/layout-pictures';
 import type { LayoutClipDrawer } from '@/lib/layout-server-clip';
 import type { LayoutServiceResult } from '@/lib/layout-project-service';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from '@/lib/layout-set-floors';
+import { layoutSetWords } from '@/lib/layout-set-places';
 import { isLayoutStage } from '@/lib/layout-stages';
 import {
   LAYOUT_EXPORT_REQUEST_LIMITS,
@@ -365,13 +366,25 @@ function itemWords({ kind, id, name, does }: LayoutCatalogueItem): string {
   return `${line}, floor ${layoutFloorWords(floor)} m${road ? `, road along ${road.along}, ${road.width} m wide, centred on ${road.along === 'z' ? 'x' : 'z'} ${road.centre}` : ''}`;
 }
 
+/** Sets told of whole in one answer: what stands in more of them than this is a page of numbers nobody asked for. */
+const SETS_TOLD_WHOLE = 4;
+
+/** What stands in each set the operations chose, for whoever has not seen it: the last one of a scene, which is the one that stays. */
+function chosenSetsWords(ops: readonly LayoutOp[]): string {
+  const chosen = new Map(ops.flatMap((op) => (op.op === 'set_environment' && op.kit !== undefined ? [[op.sceneId, op.kit] as const] : [])));
+  return [...new Set(chosen.values())].slice(0, SETS_TOLD_WHOLE).flatMap((kit) => {
+    const words = layoutSetWords(kit);
+    return words ? [`${kit}: ${words}`] : [];
+  }).join('\n');
+}
+
 const listLayoutAssetsTool = defineTool({
   name: 'list_layout_assets',
   title: 'Look up what a layout can hold',
   description: [
     'Look up what a 3D layout can hold and how to say it, for create_layout and edit_layout: people, animals, vehicles, furniture, props and shapes to place, sets, motions people perform, actions things follow, camera moves, and the operations themselves.',
     'Call it with nothing for an overview: counts, and the short lists whole (gaits, rigs, lenses\' sensors, framings, routines, limits).',
-    'Then search by words, in one kind or in all. A set gives its floor and road in metres. With operations it gives those operations\' fields: ask before you first use one, since a field it does not have is refused.',
+    'Then search by words, in one kind or in all. A set gives its floor and road in metres, and searched by its name what stands in it. With operations it gives those operations\' fields: ask before you first use one, since a field it does not have is refused.',
     'Reads only, and spends no credits.',
   ].join(' '),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -409,12 +422,18 @@ const listLayoutAssetsTool = defineTool({
     if (found.items.length === 0) {
       return toolSuccess('Nothing matches. Try fewer or other words, or call it with nothing for the kinds there are.', { items: [], total: found.total, next_cursor: null });
     }
+    const sets = found.items.filter((item) => item.kind === 'sets');
+    const told = new Map((sets.length <= SETS_TOLD_WHOLE ? sets : []).flatMap(({ id }) => {
+      const words = layoutSetWords(id);
+      return words ? [[id, words] as const] : [];
+    }));
     return toolSuccess(
       [
         `${found.total} match${found.total === 1 ? 'es' : ''}${nextCursor ? `, ${found.items.length} here; next_cursor ${nextCursor} for more` : ''}.`,
-        ...found.items.map(itemWords),
+        ...found.items.flatMap((item) => [itemWords(item), ...(told.has(item.id) ? [`  ${told.get(item.id)}`] : [])]),
+        ...(sets.length > SETS_TOLD_WHOLE ? ['Search a set by its name to read what stands in it, and where.'] : []),
       ].join('\n'),
-      { items: found.items, total: found.total, next_cursor: nextCursor },
+      { items: found.items.map((item) => (told.has(item.id) ? { ...item, stands_in_it: told.get(item.id) } : item)), total: found.total, next_cursor: nextCursor },
     );
   },
 });
@@ -466,8 +485,9 @@ async function writtenLayout(
   const { layout } = result;
   const reports = await reportsOf(layout.doc, shotIds, { ops });
   const unreported = reports ? unreportedWords(reports, shotIds) : '';
+  const sets = chosenSetsWords(ops);
   return toolSuccess(
-    [opening, reportWords(reports, shotIds), `The person can open it at ${studioUrl(context, layout.id)}.`].join('\n'),
+    [opening, ...(sets ? [sets] : []), reportWords(reports, shotIds), `The person can open it at ${studioUrl(context, layout.id)}.`].join('\n'),
     {
       ...layoutFacts(layout, context),
       applied: result.applied.map(appliedLine),

@@ -36,7 +36,7 @@
       "upstreamPath": "src/engine/assets.ts",
       "upstreamGitBlob": "e0ba5867288d7f3e319f7eaf5f94223ba8fca513",
       "upstreamSha256": "74bef85d8c02ddf7146b0750d794e6b63f51ad1d5a90351e0028713c2880a732",
-      "sha256": "71d9ec42ebb8b89d5dcdd925089fadf2ed904d1f38ebf1545f7f6a39cb0690fa"
+      "sha256": "2ffb8809909ff9d400edc7189cc27f46e8c4b659ae049492610765d1c3936b9c"
     },
     "engine/camera-moves.ts": {
       "upstreamPath": "src/engine/camera-moves.ts",
@@ -156,7 +156,7 @@
       "upstreamPath": "src/renderer/viewport/builders.ts",
       "upstreamGitBlob": "1392e2b49a60106481851555f01ca32ee1486919",
       "upstreamSha256": "3c853c288e6dc89605828544d2abe5ec059eb5250e8d937a36ad791d4f22f6ba",
-      "sha256": "d8eca6a8fafed73a1dbc18d45a55202a7758199955e024428b63ccaa3f3a71e5"
+      "sha256": "3a0ff4d145d8da5896ed1df42a9fc8d5488a6d6f35ee28b6c528fb5e5b9f8f75"
     }
   }
 }

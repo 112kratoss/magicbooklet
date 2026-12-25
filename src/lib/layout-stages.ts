@@ -9,6 +9,7 @@
 import type { Entity } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_SET_FLOORS, type LayoutSetFloor } from './layout-set-floors';
+import { goesOn } from './layout-set-onward';
 
 export const LAYOUT_SURFACES = ['grass', 'sand', 'snow', 'ice', 'water', 'dirt', 'rock', 'asphalt', 'concrete', 'wood', 'white'] as const;
 export type LayoutSurface = (typeof LAYOUT_SURFACES)[number];
@@ -76,7 +77,13 @@ export const stageParams = (stage: LayoutStage): Record<string, number | string>
 export function setFloorOf(kit: StageEntity | undefined): LayoutSetFloor | null {
   if (!kit) return null;
   const stage = stageOf(kit);
-  if (!stage) return LAYOUT_SET_FLOORS[kit.assetId] ?? null;
+  if (!stage) {
+    const floor = LAYOUT_SET_FLOORS[kit.assetId] ?? null;
+    const onward = goesOn(kit);
+    if (!floor || !onward) return floor;
+    const beside = onward.besideM ?? floor.x[1];
+    return { ...floor, x: [-beside, beside], z: [-onward.goesOnM, onward.goesOnM] };
+  }
   return { x: [-stage.widthM / 2, stage.widthM / 2], z: [-stage.depthM / 2, stage.depthM / 2] };
 }
 
@@ -90,7 +97,7 @@ export const BACKDROP_REACH = 2.15;
 export function stageRange(kit: StageEntity, { x, y, z }: { x: number; y: number; z: number }): { near: number; far: number } {
   const floor = setFloorOf(kit);
   if (!floor) return { near: Infinity, far: 0 };
-  const [halfX, halfZ] = [floor.x[1], floor.z[1]];
+  const [halfX, halfZ] = [Math.max(-floor.x[0], floor.x[1]), Math.max(-floor.z[0], floor.z[1])];
   const [dx, dz] = [Math.abs(x) - halfX, Math.abs(z) - halfZ];
   const outside = Math.hypot(Math.max(dx, 0), Math.max(dz, 0));
   const stage = stageOf(kit);

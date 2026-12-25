@@ -159,7 +159,13 @@ interface FlatPart {
   accent: FlatAccent | null;
   /** The colour the part was built in, where it keeps that whatever the subject's is. */
   own: string | null;
+  /** Looked through, as a window of the set is: the panes of a bus shelter. Water and a cloud are a body. */
+  isPane: boolean;
 }
+
+/** What is no more solid than this is a pane. */
+const PANE = 0.5;
+const isPane = (worn: THREE.Material | THREE.Material[]): boolean => !Array.isArray(worn) && worn.transparent && worn.opacity <= PANE;
 
 /**
  * What a scene's meshes wear in the flat look, one a mesh, kept from one frame to the next while the
@@ -181,9 +187,9 @@ function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readon
   freeFlatLook(scene);
   // One for all of a subject, and one for each kind of accent on it.
   const ofSubject = new Map<string, THREE.MeshLambertMaterial>();
-  const materials = parts.map(({ root, isSet, faced, accent, own }) => {
+  const materials = parts.map(({ root, isSet, faced, accent, own, isPane: pane }) => {
     if (isSet) return new THREE.MeshLambertMaterial();
-    const key = `${root.uuid} ${accent ?? own}`;
+    const key = `${root.uuid} ${accent ?? own}${pane ? ' pane' : ''}`;
     let material = ofSubject.get(key);
     if (!material) {
       material = new THREE.MeshLambertMaterial(
@@ -208,7 +214,7 @@ function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readon
 }
 
 /** Gives a kept material the look it has in this frame, before anything fades it. */
-function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent, own }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
+function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent, own, isPane: pane }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
   let transparent = false;
   let opacity = 1;
   if (isSet) {
@@ -220,6 +226,7 @@ function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, acc
   } else {
     material.color.set((accent === null ? own : null) ?? labelColor ?? FLAT_UNLABELLED_SUBJECT);
     if (accent !== null) material.color.lerp(new THREE.Color(FLAT_ACCENT_TOWARD[accent].color), FLAT_ACCENT_TOWARD[accent].share);
+    if (pane) ({ transparent, opacity } = worn as THREE.Material);
   }
   if (material.transparent !== transparent) {
     material.transparent = transparent;
@@ -281,7 +288,7 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
       if (!mesh.isMesh || mesh.userData[DEPTH_ONLY_KEY]) return;
       const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
       const own = mesh.userData[FLAT_OWN_COLOUR_KEY] as string | undefined;
-      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null, own: isSet ? null : (own ?? null) });
+      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null, own: isSet ? null : (own ?? null), isPane: !isSet && isPane(mesh.material) });
     });
   }
   const materials = flatMaterialsOf(scene, parts);

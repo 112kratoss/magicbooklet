@@ -838,7 +838,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 
 | Tool | What it does |
 |---|---|
-| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky; one that takes a size with what it `takes` instead) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
+| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky; one that takes a size with what it `takes` instead) and a street with its `road` (the axis it runs along, its centre line and its width); searched by its name, with what stands in it (`stands_in_it`, up to four sets an answer). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). `for_model` (a video model's id) adds `handoff`: the prompt for making the shot on that model, its settings and input slots, what does not fit, what words leave loose and what the layout does not say ("The handoff to a model", below). |
@@ -1154,6 +1154,29 @@ order by created_at desc;
   `backdrop` outdoors, all sent with `set_environment`. A field left out keeps what the stage has.
   A layout gives them back as `stage`; the off-the-floor warning reads the chosen size, and
   `through_ceiling` warns of a thing taller than its room.
+- **A set says what stands in it** (`layoutSetWords` in `layout-set-places.ts`): its ground, its
+  raised floors and their heights, which sides are closed, its blocks with place, size and height,
+  what is past it, and a few places for people and for a camera. It is told when a set is looked up
+  by its name, when an edit chooses it, and in the message the studio's assistant gets. Nobody
+  writes it by hand: `layout-set-measure.ts` measures the drawn meshes, and
+  `layout-set-places.test.ts` holds two tables to that, `layout-set-places.json` and
+  `layout-set-levels.json`. After a change to a set, or a new one, read what it says and write them
+  again with `npx vitest run src/__tests__/layout-set-places.test.ts -u`.
+- **Whoever is given no height stands on what is under them** (`layout-ground.ts`): a raised floor of
+  the set, a platform, stairs or a slope that was built, or the ground. It is worked out when they
+  are added, moved, marked or staged by a routine, and stored as their height, so a stored layout is
+  never raised by itself. A thing is a floor when it is 2 m broad both ways and at most 2.2 m over
+  what is under it, or a strip of 0.8 m no higher than a kerb. A table, a car and a box are none:
+  for those `y` is sent. Shapes and built things, and what flies or rides, stay as they are sent.
+- **Streets, the alley and the school hallway go on** (`layout-set-onward.ts`,
+  `layout-onward-models.ts`) to 150 m either way, the hallway to 60, and are closed there. How far is
+  stored on the set when it is chosen (`params.goesOnM`), so a layout saved before 2026-12-25 has the
+  20 to 36 m it was staged with until its set is chosen again; `get_layout` gives
+  `set_goes_on_to_z` where one goes on. `env.home` is a furnished home whose walls face in, as a
+  room's do. `env.houseInterior` and `env.houseFull` are drawn as ever and offered no more.
+- **What is looked through is drawn so**, in saved layouts too: a goal's net, the panes of a bus
+  shelter, a gazebo's railing, the cemetery's fence, and the shop windows of `env.downtown`, which
+  stood across the pavement. A net gives way: a ball in it is in nothing's way.
 - **Animals and vehicles that move as they should** (`layout-creatures.ts`,
   `layout-vehicle-models.ts`): a horse, a wolf, a big cat, an elephant, a horned beast, a giant and
   a dragon walk, run, sit, lie and fall, and there are a jet, a helicopter, a speedboat and a ship.

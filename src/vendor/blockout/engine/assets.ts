@@ -219,6 +219,8 @@ export const ASSET_CATALOG: AssetSpec[] = [
   A('env.openGround', 'Open ground', 'environment', 0.1, 20, 0, 'static', 'open ground'),
   A('env.room', 'Room', 'environment', 3, 4, 0, 'static', 'a room'),
   A('env.corridor', 'Corridor', 'environment', 2.8, 15, 0, 'static', 'a corridor'),
+  // A home to film people in, with a table laid for four, a sofa and a door (src/lib/layout-home-models.ts).
+  A('env.home', 'Home, furnished', 'environment', 2.7, 8, 0, 'static', 'a furnished home'),
   A('env.houseInterior', 'House interior', 'environment', 2.7, 6, 0, 'static', 'a house interior'),
   A('env.houseExterior', 'House exterior', 'environment', 6, 8, 0, 'static', 'a suburban house exterior'),
   A('env.cityStreet', 'City street', 'environment', 12, 20, 0, 'static', 'a city street'),

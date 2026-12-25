@@ -29,7 +29,7 @@ describe('what a layout can hold, as an agent looks it up', () => {
     const notOffered = ['prim.object', ...Object.keys(LAYOUT_RETIRED_ASSETS)];
     expect(new Set([...placed, ...sets, ...notOffered])).toEqual(LAYOUT_ASSET_IDS);
     expect(placed.length + sets.length).toBe(LAYOUT_ASSET_IDS.size - notOffered.length);
-    expect(new Set(sets)).toEqual(LAYOUT_KIT_IDS);
+    expect(new Set([...sets, ...notOffered.filter((id) => LAYOUT_KIT_IDS.has(id))])).toEqual(LAYOUT_KIT_IDS);
     expect(new Set(all('camera_moves').map((item) => item.id))).toEqual(LAYOUT_CAMERA_MOVE_IDS);
     expect(all('people')[0]).toEqual({ kind: 'people', id: 'person.man', name: 'Man', height_m: 1.78 });
   });

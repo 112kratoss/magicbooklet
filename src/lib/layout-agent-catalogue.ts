@@ -212,6 +212,8 @@ export function layoutCatalogueOverview() {
   };
 }
 
+/** For whatever places somebody (layout-ground.ts). */
+const STANDS_NOTE = 'Without y whoever it is stands on what is under them there: the ground, or a stage, a pavement, a platform or stairs, of the set or built. Never on a table, a car or a box: give y for those.';
 const AIM_NOTE = 'Give either lookAt or both panDeg and tiltDeg, not both. lookAt is {entityId} or a point {x, y, z}.';
 /** For the two operations that replace a whole list: what an agent that sends back what it read would lose. */
 const REPLACES_NOTE = 'It replaces the whole list. What you do not send goes back to its default, easing included';
@@ -222,18 +224,18 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   create_scene: ['You choose sceneId and shotId: lowercase letters, digits, "-" or "_", starting with a letter.'],
   create_shot: ['You choose shotId. Without durationS a shot is 8 s; it must be at least as long as the scene\'s last mark.'],
   set_environment: [
-    'kit is an id of kind sets, or "none". The set stands at x 0, z 0.',
+    'kit is an id of kind sets, or "none". The set stands at x 0, z 0, and the answer says what stands in it and where. Choose it before you place people: whoever is there already is not raised onto its stage.',
     LAYOUT_STAGE_NOTE,
   ],
-  add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.', LAYOUT_SIZE_NOTE],
+  add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.', STANDS_NOTE, LAYOUT_SIZE_NOTE],
   build_object: [
     'Metres: x across, y tall, z along; it faces -z. A part\'s x and z are its middle and y its lowest point, from the thing\'s own middle on the ground, 0 when left out. turnDeg turns it about its middle: size is as before the turn, y as after. z above 0 leans its top to -x, x to +z; y is counter-clockwise from above. An axle, 0.4 m up: {shape: "cylinder", size: {x: 0.2, y: 2, z: 0.2}, y: 0.4, turnDeg: {z: 90}}. A wedge is high at -z; a ring stands up and faces the front. A part\'s own colour stays in the clip; the others take the label\'s. Parts as a layout gives them go back with their scale.',
   ],
   add_crowd: [
     'x and z are the crowd\'s middle. count is needed the first time. block is a standing audience, rows an army or seats, ring a circle facing in, line a queue from front to back, scattered each their own way. The room is worked out unless given. doing is what they do where they stand; with marks they walk or run together; gait sit, crouch or gesture has them sit, kneel or cheer. Whoever acts is a stand-in beside it.',
   ],
-  move_entity: [LAYOUT_SIZE_NOTE],
-  add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
+  move_entity: [STANDS_NOTE, LAYOUT_SIZE_NOTE],
+  add_mark: ['x and z are where the entity is at that time, not a distance to move.', STANDS_NOTE],
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
   apply_motion_preset: ['presetId is an id of kind motions, and only people perform one. One whose plays is once is done once, and then they stand there; the others go on until the shot ends.'],
   apply_action_preset: ['presetId is an id of kind actions.'],

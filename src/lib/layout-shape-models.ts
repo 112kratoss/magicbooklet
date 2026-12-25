@@ -7,7 +7,7 @@ import { FLAT_OWN_COLOUR_KEY } from '@/lib/layout-view-looks';
 import type { Entity } from '@/vendor/blockout/engine/types';
 import type { BuiltAsset } from '@/vendor/blockout/viewport/builders';
 
-import { LAYOUT_SHAPES, partSolid, storedSize, type LayoutSolidShape } from './layout-entity-size';
+import { LAYOUT_SHAPES, partSolid, stairSteps, storedSize, type LayoutSolidShape } from './layout-entity-size';
 import { tintSolids } from './layout-solid-models';
 
 const GREY = 0x8a8a92;
@@ -99,12 +99,9 @@ export function solidMesh(shape: LayoutSolidShape, size: V3, color = GREY, round
   return mesh;
 }
 
-/** The most and least a step rises, and the most steps drawn. */
-const STEP = { rise: 0.18, least: 2, most: 120 } as const;
-
 /** Stairs that climb toward -z: solid steps, each about as tall as a real one. */
 function stairs(size: V3): THREE.Mesh {
-  const steps = Math.min(STEP.most, Math.max(STEP.least, Math.round(size.y / STEP.rise)));
+  const steps = stairSteps(size.y);
   const [rise, run] = [size.y / steps, size.z / steps];
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x86868e }), steps);
   const matrix = new THREE.Matrix4();

@@ -28,7 +28,8 @@
     {"required": ["shape", "position", "size"], "optional": ["turn", "color"]},
     {"required": ["widthM", "depthM", "surface", "backdrop"], "optional": []},
     {"required": ["widthM", "depthM", "heightM", "surface"], "optional": []},
-    {"required": ["count", "arrangement", "widthM", "depthM", "doing"], "optional": []}
+    {"required": ["count", "arrangement", "widthM", "depthM", "doing"], "optional": []},
+    {"required": ["goesOnM"], "optional": []}
   ],
   "joints": ["shoulderLX", "shoulderRX", "elbowL", "elbowR", "torsoX", "torsoY", "hipRX", "kneeR", "headX", "hipLX", "kneeL", "shoulderRZ", "shoulderLZ", "headY", "torsoZ", "hipRZ", "hipLZ", "headZ"],
   "values": {

@@ -32,6 +32,7 @@ const MODULES = [
   'layout-seats.ts',
   'layout-seeded.ts',
   'layout-stages.ts',
+  'layout-set-onward.ts',
   'layout-features.ts',
   'layout-chase.ts',
   'layout-motion-once.ts',

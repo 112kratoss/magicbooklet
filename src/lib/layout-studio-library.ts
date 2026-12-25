@@ -19,6 +19,7 @@ export const LAYOUT_ASSET_ALIASES: Readonly<Record<string, string>> = {
   'animal.beast': 'monster creature bear kaiju',
   'animal.giant': 'monster titan troll ogre',
   'animal.dragon': 'monster creature wyvern',
+  'env.home': 'house interior apartment flat living room dining room kitchen bedroom bathroom rooms',
   'vehicle.fighterJet': 'plane aircraft',
   'vehicle.helicopter': 'chopper aircraft',
   'vehicle.speedboat': 'motorboat',

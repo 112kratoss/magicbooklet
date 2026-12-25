@@ -38,7 +38,8 @@ describe('a stage of any size', () => {
     expect(kit(ok([set({ kit: 'env.openGround', depthM: 90 })], changed)).params).toMatchObject({ widthM: 2000, depthM: 90, surface: 'ice' });
     // Another kind of stage starts from its own.
     expect(kit(ok([set({ kit: 'env.room' })], changed)).params).toEqual({ widthM: 8, depthM: 8, heightM: 3, surface: 'wood' });
-    expect(kit(ok([set({ kit: 'env.cityStreet' })], changed)).params).toBeUndefined();
+    expect(kit(ok([set({ kit: 'env.parkingLot' })], changed)).params).toBeUndefined();
+    expect(kit(ok([set({ kit: 'env.cityStreet' })], changed)).params).toEqual({ goesOnM: 150 });
   });
 
   it('refuses what does not fit its kind, and says what does', () => {

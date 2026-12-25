@@ -458,6 +458,23 @@ feet are planted). A stage takes the sun's shadows itself, so the viewport's own
 shadow plane goes under it. Upstream's `animal.horse` and `prop.helicopter` are
 drawn as before and are not offered in the Library.
 
+## Sets and what is looked through
+
+From 2026-12-25 `viewport/builders.ts` draws four things otherwise than upstream,
+in every layout: a goal's net is strands from the bar to the ground (it was one
+flat panel that floated behind the goal), a gazebo has a railing on three sides
+(it was a plate across the whole floor), the cemetery's iron fence is bars (it
+was a solid board), and the shop windows of `env.downtown` lie along the shops
+(they stood across the pavement on one side of the street and behind the houses
+on the other). The strands and bars come from `src/lib/layout-strip-models.ts`.
+
+`buildAsset` hands a set to `carrySetOn` (`src/lib/layout-onward-models.ts`),
+which adds the rest of a street, an alley or a hallway where the entity's
+`params` say how far it goes on, and returns it untouched otherwise.
+`engine/assets.ts` lists one set more, `env.home`, drawn by
+`src/lib/layout-home-models.ts`. Upstream's `env.houseInterior` and
+`env.houseFull` are drawn as before and are not offered in the Library.
+
 ## Removed motion presets
 
 Magic Booklet ships the motion library without the presets named after

@@ -13,7 +13,7 @@
 import type { GaitId, V3 } from '@/vendor/blockout/engine/types';
 
 /** Drawn as ever where a layout has one, and offered no more: what is offered in its place. */
-export const LAYOUT_RETIRED_ASSETS: Readonly<Record<string, string>> = { 'animal.horse': 'animal.ridingHorse', 'prop.helicopter': 'vehicle.helicopter' };
+export const LAYOUT_RETIRED_ASSETS: Readonly<Record<string, string>> = { 'animal.horse': 'animal.ridingHorse', 'prop.helicopter': 'vehicle.helicopter', 'env.houseInterior': 'env.home', 'env.houseFull': 'env.home' };
 
 export interface CreatureMoment {
   gait: GaitId;

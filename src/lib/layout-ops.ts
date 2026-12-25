@@ -69,6 +69,8 @@ import {
 } from './layout-doc-limits';
 import { builtSize, isLayoutShape, LAYOUT_BUILT_ASSET_ID, layoutEntityBox, layoutHeightRange, shapeSize, sizeParams, storedPart } from './layout-entity-size';
 import { crowdFault, crowdOf, crowdSize, crowdsFault, CROWD_COUNT, isLayoutCrowd, LAYOUT_CROWD_ASSET_ID, type LayoutCrowd } from './layout-crowd';
+import { layoutGround, standsOnGround, type LayoutGround } from './layout-ground';
+import { onwardParams } from './layout-set-onward';
 import { isLayoutStage, LAYOUT_STAGES, stageFault, stageOf, stageParams, type LayoutStage } from './layout-stages';
 import { canChase, planFootChase, type ChasePerformer } from './layout-chase';
 import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, idleRiseEnds, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
@@ -352,16 +354,43 @@ function setStage(scene: Scene, op: Partial<LayoutStage>, was: Entity | undefine
   kit.params = stageParams(stage);
 }
 
+/** How high whoever is put at a place stands: as asked, or on what is under them there. */
+const heightAt = (ground: LayoutGround | null, at: { x: number; y?: number; z: number }): number => at.y ?? ground?.(at) ?? 0;
+
+/** The ground of whoever stands on it; null for what is as high as it is said to be. */
+const groundOf = (scene: Scene, entity: Entity): LayoutGround | null => (standsOnGround(entity) ? layoutGround(scene) : null);
+
+/**
+ * How high whoever stood at one place is at another: as far over what is under them there as they were
+ * over what was under them here. Whoever stood in a stage, as whoever was given no height did before
+ * this, is on it from then on; any other height below what is under them was asked for, and stays.
+ */
+function heightMoved(ground: LayoutGround, from: V3, to: { x: number; z: number }): number {
+  const [under, there] = [ground(from), ground(to)];
+  const wasAsked = from.y < under && from.y !== 0;
+  if (wasAsked || from.y < 0 || there === Math.min(under, from.y)) return from.y;
+  return toMillimetre(there + Math.max(0, from.y - under));
+}
+
+/** Said where somebody was given no height and does not stand on the ground. */
+const stoodUpWords = (entity: Entity, { y }: { y?: number }): string =>
+  y === undefined && entity.transform.position.y > 0 && entity.attachedTo === undefined ? `, ${entity.transform.position.y} m up` : '';
+
 /** Puts an entity somewhere else, or turns it, and its marks with it. */
 function moveWithMarks(scene: Scene, entity: Entity, given: { x?: number; y?: number; z?: number; headingDeg?: number }): void {
   const from = entity.transform.position;
-  const to = { x: given.x ?? from.x, y: given.y ?? from.y, z: given.z ?? from.z };
+  const ground = given.y === undefined && (given.x !== undefined || given.z !== undefined) ? groundOf(scene, entity) : null;
+  const there = { x: given.x ?? from.x, z: given.z ?? from.z };
+  const to = { ...there, y: given.y ?? (ground ? heightMoved(ground, from, there) : from.y) };
   const by = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
   entity.transform.position = to;
   if (given.headingDeg !== undefined) entity.transform.rotationY = toRad(given.headingDeg);
   // Its marks move with it, so "move Kofi a metre left" moves the whole walk.
   if (by.x !== 0 || by.y !== 0 || by.z !== 0) {
-    const shifted = (p: V3): V3 => ({ x: p.x + by.x, y: Math.max(0, p.y + by.y), z: p.z + by.z });
+    const shifted = (p: V3): V3 => {
+      const next = { x: p.x + by.x, z: p.z + by.z };
+      return { ...next, y: ground ? heightMoved(ground, p, next) : Math.max(0, p.y + by.y) };
+    };
     for (const take of scene.blocking) {
       const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
       if (!track) continue;
@@ -831,17 +860,17 @@ function keepsFaces(scene: Scene, take: BlockingTake, shot: Shot, durationS: num
   }
 }
 
-function toActorMark(input: LayoutActorMarkInput, entity: Entity, path: string): ActorMark {
+function toActorMark(input: LayoutActorMarkInput, entity: Entity, path: string, ground: LayoutGround | null): ActorMark {
   const mark = unnamed({
     time: input.time,
     hold: input.holdS ?? 0,
     easeIn: input.easeIn ?? 0.25,
     easeOut: input.easeOut ?? 0.25,
-    position: { x: input.x, y: input.y ?? 0, z: input.z },
+    position: { x: input.x, y: heightAt(ground, input), z: input.z },
     gait: storedGait(input, entity, path),
   });
   if (input.faceHeadingDeg !== undefined) mark.arriveHeading = toRad(input.faceHeadingDeg);
-  if (input.via && input.via.length > 0) mark.via = input.via.map((p) => ({ x: p.x, y: p.y ?? 0, z: p.z }));
+  if (input.via && input.via.length > 0) mark.via = input.via.map((p) => ({ x: p.x, y: heightAt(ground, p), z: p.z }));
   return mark;
 }
 
@@ -960,6 +989,7 @@ function stageFight(
     z: origin.z - right * Math.sin(origin.heading) - front * Math.cos(origin.heading),
   });
   const two = op.performers === 2;
+  const ground = layoutGround(scene);
   const people = Array.from({ length: op.performers }, (_, i): Entity => {
     const id = `${op.idPrefix}-${i + 1}`;
     if (id.length > LIMITS.idLength) throw new ApplyError(`id "${id}" is too long`, 'idPrefix');
@@ -974,7 +1004,7 @@ function stageFight(
       id,
       assetId: (two ? i === 0 : i === 0 || i % 2 === 1) ? 'person.man' : 'person.woman',
       name: own,
-      transform: { position: { x: at.x, y: 0, z: at.z }, rotationY: Math.atan2(at.x - faces.x, at.z - faces.z), scale: 1 },
+      transform: { position: { x: at.x, y: ground(at), z: at.z }, rotationY: Math.atan2(at.x - faces.x, at.z - faces.z), scale: 1 },
       ...(text ? { label: { text: text.slice(0, LIMITS.labelLength), color } } : {}),
     };
   });
@@ -1178,6 +1208,12 @@ function addEntityToScene(scene: Scene, entity: Entity): void {
   scene.entities.push(entity);
 }
 
+/** A step of a routine that was worked out on level ground, on what is under it. */
+function onGround(ground: LayoutGround, mark: ActorMark): ActorMark {
+  const up = (p: V3): V3 => ({ ...p, y: toMillimetre(p.y + ground(p)) });
+  return { ...mark, position: up(mark.position), ...(mark.via ? { via: mark.via.map(up) } : {}) };
+}
+
 function materializeRoutine(
   doc: LayoutDoc,
   scene: Scene,
@@ -1187,6 +1223,7 @@ function materializeRoutine(
   labels: string[] | undefined,
   marksOf: (entity: Entity, index: number) => ActorMark[],
 ): void {
+  const ground = layoutGround(scene);
   specs.forEach((spec, i) => {
     const entityId = `${idPrefix}-${i + 1}`;
     if (entityId.length > LIMITS.idLength) throw new ApplyError(`id "${entityId}" is too long`, 'idPrefix');
@@ -1202,7 +1239,10 @@ function materializeRoutine(
       entity.label = { text: labelText.slice(0, LIMITS.labelLength), color: spec.label?.color ?? ROUTINE_LABEL_COLOR };
     }
     addEntityToScene(scene, entity);
-    setTrack(scene, take, entity, marksOf(entity, i));
+    // The routine is worked out on level ground, and each step of it is set down on what is there.
+    const marks = marksOf(entity, i);
+    entity.transform.position.y = toMillimetre(spec.position.y + ground(spec.position));
+    setTrack(scene, take, entity, marks.map((mark) => onGround(ground, mark)));
   });
 }
 
@@ -1596,6 +1636,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
             assetId: op.kit,
             name: assetSpec(op.kit).name,
             transform: { position: { x: 0, y: 0, z: 0 }, rotationY: 0, scale: 1 },
+            // Only a set chosen now goes on: one that a layout has keeps the ends it was staged with.
+            ...given({ params: onwardParams(op.kit) }),
           });
         }
       }
@@ -1617,8 +1659,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       };
       if (op.label) entity.label = { text: op.label, color: op.color ?? DEFAULT_LABEL_COLOR };
       resize(entity, op);
+      entity.transform.position.y = heightAt(groundOf(scene, entity), op);
       addEntityToScene(scene, entity);
-      return;
+      return describeLayoutOp(op) + stoodUpWords(entity, op);
     }
     case 'add_crowd': {
       const scene = findScene(doc, op.sceneId);
@@ -1640,7 +1683,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         id: op.entityId,
         assetId: LAYOUT_CROWD_ASSET_ID,
         name,
-        transform: { position: { x: op.x, y: op.y ?? 0, z: op.z }, rotationY: toRad(op.headingDeg ?? 0), scale: 1 },
+        transform: { position: { x: op.x, y: heightAt(layoutGround(scene), op), z: op.z }, rotationY: toRad(op.headingDeg ?? 0), scale: 1 },
         params,
         ...(label ? { label } : {}),
       });
@@ -1785,7 +1828,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const existing = marksOf(take, entity);
       // A mark at a time that already has one takes its place, and its id.
       const replaced = existing.find((mark) => Math.abs(mark.time - op.mark.time) <= SAME_TIME);
-      const mark = toActorMark(op.mark, entity, 'mark');
+      const mark = toActorMark(op.mark, entity, 'mark', groundOf(scene, entity));
       setTrack(scene, take, entity, [
         ...existing.filter((other) => other !== replaced),
         replaced ? { ...mark, id: replaced.id } : mark,
@@ -1809,16 +1852,18 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         }
         next.time = op.time;
       }
+      const ground = groundOf(scene, entity);
       if (op.x !== undefined) next.position.x = op.x;
-      if (op.y !== undefined) next.position.y = op.y;
       if (op.z !== undefined) next.position.z = op.z;
+      if (op.y !== undefined) next.position.y = op.y;
+      else if (ground && (op.x !== undefined || op.z !== undefined)) next.position.y = heightMoved(ground, current.position, next.position);
       if (op.holdS !== undefined) next.hold = op.holdS;
       if (op.easeIn !== undefined) next.easeIn = op.easeIn;
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
       if (op.faceHeadingDeg === null) delete next.arriveHeading;
       else if (op.faceHeadingDeg !== undefined) next.arriveHeading = toRad(op.faceHeadingDeg);
       if (op.via === null || op.via?.length === 0) delete next.via;
-      else if (op.via !== undefined) next.via = op.via.map((p) => ({ x: p.x, y: p.y ?? 0, z: p.z }));
+      else if (op.via !== undefined) next.via = op.via.map((p) => ({ x: p.x, y: heightAt(ground, p), z: p.z }));
       // Told to lie where it lies already, a mark keeps the pose of the fall.
       const gait = op.gait !== undefined && liesAt(current) && staysDown(op.gait) && liesWhereTheyFell(current.position, next, entity.transform.scale) ? undefined : op.gait;
       // A gait or a heading of its own is what the mark does from now on, footwork or not.
@@ -1873,7 +1918,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const times = op.marks.map((mark) => mark.time);
       checkMarkTimes(times, shot, 'marks');
       if (new Set(times).size !== times.length) throw new ApplyError('two marks share a time', 'marks');
-      setTrack(scene, take, entity, op.marks.map((mark, index) => toActorMark(mark, entity, `marks.${index}`)));
+      const ground = groundOf(scene, entity);
+      setTrack(scene, take, entity, op.marks.map((mark, index) => toActorMark(mark, entity, `marks.${index}`, ground)));
       return;
     }
     case 'shift_marks': {

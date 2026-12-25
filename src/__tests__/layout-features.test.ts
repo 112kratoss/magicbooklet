@@ -42,7 +42,8 @@ describe('the features a layout uses', () => {
   it('names a fight told beat by beat, and nothing in a layout from before there was one', () => {
     expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses']);
     expect(layoutFeaturesOf(savedFight)).toEqual([]);
-    expect(layoutFeaturesOf(buildSampleLayout())).toEqual([]);
+    // Its street goes on, as every street chosen now does; one that was saved before does not.
+    expect(layoutFeaturesOf(buildSampleLayout())).toEqual(['realSizes', 'onwardSets']);
     expect(layoutFeaturesOf(createLayoutDoc())).toEqual([]);
   });
 
@@ -197,7 +198,7 @@ describe('a field or a value new to the document is a feature with a name', () =
   });
 
   it('and no name is given to what every layout may already hold, which would ask old pages to reload for nothing', () => {
-    const old = new Set([...vocabulary.joints, ...vocabulary.objects.filter((object) => !object.required.includes('outcome')).flatMap((object) => [...object.required, ...object.optional])]);
+    const old = new Set([...vocabulary.joints, ...vocabulary.objects.filter((object) => !object.required.some((key) => ['outcome', 'goesOnM'].includes(key))).flatMap((object) => [...object.required, ...object.optional])]);
     expect([...keysNamed].filter((key) => old.has(key))).toEqual([]);
     for (const [name, feature] of Object.entries(FEATURES)) {
       expect((feature.keys ?? []).length + Object.keys(feature.values ?? {}).length + Object.keys(feature.beyond ?? {}).length, name).toBeGreaterThan(0);

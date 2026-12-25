@@ -430,6 +430,34 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     { op: 'set_camera', shotId: 'sh1', mark: { x: -0.9, y: 0.74, z: 7.1, lookAt: { x: 1.15, y: 1.08, z: 0 }, focalLengthMm: 35 } },
   );
 
+  /** The same as it was saved then, before a street went on past its 30 m. */
+  const older = (placed = signs) => {
+    const doc = structuredClone(street(placed));
+    delete doc.scenes[0]!.entities.find((entity) => entity.assetId === 'env.cityStreet')!.params;
+    return doc;
+  };
+
+  it('has the cars on the street, now that it goes on, and on the pavement who stands there', async () => {
+    const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
+    expect(read.data.reports[0].warnings.map(({ kind }: { kind: string }) => kind)).toEqual(['hidden']);
+    expect(read.data.scenes[0].set_goes_on_to_z).toEqual([-150, 150]);
+    expect((await harness({ doc: older() }).call('get_layout', { layout_id: LAYOUT })).data.scenes[0]).not.toHaveProperty('set_goes_on_to_z');
+  });
+
+  it('says what stands in a set that is looked up by its name, and in the one an edit chooses', async () => {
+    const { call } = harness();
+    const stage = await call('list_layout_assets', { kind: 'sets', search: 'env.stage' });
+    expect(stage.text).toContain('Raised: 1 m up at x -6 to 6, z -1 to 7.');
+    expect(stage.data.items[0].stands_in_it).toContain('Room for people at (0, 2) 1 m up');
+    // The whole list says where to ask: it is not all of them at once.
+    const every = await call('list_layout_assets', { kind: 'sets', limit: 100 });
+    expect(every.text).toContain('Search a set by its name to read what stands in it, and where.');
+    expect(every.text).not.toContain('Raised:');
+    const chosen = await harness({ doc: staged() }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'set_environment', sceneId: 'sc1', kit: 'env.home' }] });
+    expect(chosen.text).toContain('env.home: Ground x -8 to 7, z -4 to 4.');
+    expect(chosen.text).toContain('dining table laid for four: x 3.3 to 5.1, z 0.8 to 1.6, 0.8 m high');
+  });
+
   it('gives the floor and the road of a set before anything is placed, in words and as data', async () => {
     const found = await harness().call('list_layout_assets', { kind: 'sets', search: 'street' });
     expect(found.text).toContain('env.cityStreet: City street (sets), floor x -15 to 15 and z -15 to 15 m, road along z, 8 m wide, centred on x 0');
@@ -437,7 +465,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
   });
 
   it('says which cars stand off the floor, as advice', async () => {
-    const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
+    const read = await harness({ doc: older() }).call('get_layout', { layout_id: LAYOUT });
     expect(read.data.reports[0].problems).toEqual([]);
     expect(read.data.reports[0].warnings).toEqual([
       // The hydrant and a sign stand behind the car nearest the camera, and CAR 1 drives up the lane before CAR 2, which no line said then.
@@ -468,7 +496,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
   it('keeps the advice whole in the text of a crowded shot with many problems: it gives fewer of those', async () => {
     // The same street with its signs in a heap behind the camera, under long labels.
     const heap = Array.from({ length: 8 }, (_, i) => at(`sign${i + 1}`, 'prim.cube', i === 7 ? 6 : i * 0.6, 12, `NEON SIGN NUMBER ${i + 1} OVER THE NOODLE BAR`));
-    const read = await harness({ doc: street(heap) }).call('get_layout', { layout_id: LAYOUT });
+    const read = await harness({ doc: older(heap) }).call('get_layout', { layout_id: LAYOUT });
     const { report, problems, warnings } = read.data.reports[0] as { report: string; problems: { message: string }[]; warnings: { message: string }[] };
     expect(problems).toHaveLength(12);
     expect(report.length).toBeLessThanOrEqual(shotReport.LAYOUT_REPORT_RENDER_LIMIT);

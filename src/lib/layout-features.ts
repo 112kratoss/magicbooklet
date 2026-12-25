@@ -60,6 +60,10 @@ export const LAYOUT_FEATURES = {
   stages: { values: { assetId: ['env.openGround', 'env.room', 'env.corridor'] } },
   /** Many people as one thing (layout-crowd.ts). */
   crowds: { values: { assetId: ['crowd.people'] } },
+  /** A street, an alley or a hallway that goes on past the engine's part of it (layout-set-onward.ts). */
+  onwardSets: { keys: ['goesOnM'] },
+  /** A furnished home (layout-home-models.ts). */
+  home: { values: { assetId: ['env.home'] } },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;

@@ -6,6 +6,7 @@ import { LAYOUT_ASSET_EXTENTS } from '@/lib/layout-asset-extents';
 import { LAYOUT_ASSET_SOLIDS, LAYOUT_ROUND_ASSETS } from '@/lib/layout-asset-solids';
 import { partSolid, solidsBox } from '@/lib/layout-entity-size';
 import { solidTest } from '@/lib/layout-size-report';
+import { NET_NAME } from '@/lib/layout-strip-models';
 import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
 /** How far a drawn corner may be outside, metres: a round thing is drawn with corners. */
@@ -17,7 +18,8 @@ function drawnCorners(assetId: string): THREE.Vector3[][] {
   group.updateMatrixWorld(true);
   const meshes: THREE.Vector3[][] = [];
   group.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
+    // Whoever and whatever is in a net has it give way.
+    if (!(node instanceof THREE.Mesh) || node.name === NET_NAME) return;
     const at = node.geometry.getAttribute('position') as THREE.BufferAttribute;
     meshes.push(Array.from({ length: at.count }, (_, index) => new THREE.Vector3().fromBufferAttribute(at, index).applyMatrix4(node.matrixWorld)));
   });

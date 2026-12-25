@@ -35,15 +35,15 @@ export const LAYOUT_ASSET_SOLIDS: Readonly<Record<string, readonly LayoutPart[]>
   'prop.flagpole': [pole(0, 0, 0.25, [0, 0.15]), pole(0, 0, 0.09, [0, 6.09]), box([-0.02, 0.02], [5.2, 5.9], [-1.1, 0])],
   'prop.patioUmbrellaTable': [pole(0, 0, 0.6, [0.71, 0.77]), pole(0, 0, 0.06, [0, 2.4]), pole(0, 0, 1.3, [2, 2.5])],
   'prop.busShelter': [box([-1.5, 1.5], [2.3, 2.4], [-0.7, 0.7]), box([-1.5, 1.5], [0.2, 2.2], [0.65, 0.71]), ...either((side) => box(beside(side, 1.47, 1.53), [0.2, 2.2], [-0.7, 0.7])), box([-1.2, 1.2], [0.4, 0.5], [0.2, 0.6])],
-  'prop.soccerGoal': [...either((side) => box(beside(side, 1.77, 1.89), [0, 2.44], [-0.06, 0.06])), box([-1.83, 1.83], [2.38, 2.5], [-0.06, 0.06]), leaning(box([-1.83, 1.83], [0.02, 2.42], [0.89, 0.91]), -Math.PI / 3)],
+  // Its net gives way: a ball that is in it has gone in.
+  'prop.soccerGoal': [...either((side) => box(beside(side, 1.77, 1.89), [0, 2.44], [-0.06, 0.06])), box([-1.83, 1.83], [2.38, 2.5], [-0.06, 0.06])],
   'prop.basketballHoop': [pole(0, 0, 0.11, [0, 3.05]), box([-0.6, 0.6], [2.55, 3.25], [-0.43, -0.37]), box([-0.26, 0.26], [2.57, 2.63], [-0.85, -0.35])],
-  // Its railing is drawn as a flat plate from post to post, which cuts through whoever stands in it.
   'prop.gazebo': [
     box([-1.06, 1.06], [0, 0.1], [-1.06, 1.06]),
     box([-1.27, 1.27], [2.2, 3.1], [-1.27, 1.27]),
     ...either((x) => box(beside(x, 0.94, 1.04), [0, 2.2], [0.94, 1.04])),
     ...either((x) => box(beside(x, 0.94, 1.04), [0, 2.2], [-1.04, -0.94])),
-    box([-0.99, 0.99], [0.76, 0.84], [-0.99, 0.99]),
+    ...[0.45, 0.85].flatMap((y) => [box([-0.99, 0.99], [y - 0.03, y + 0.03], [0.965, 1.015]), ...either((x) => box(beside(x, 0.965, 1.015), [y - 0.03, y + 0.03], [-0.99, 0.99]))]),
   ],
   'prop.swingSet': [
     ...either((x) => leaning(box(beside(x, 0.76, 0.84), [0, 2.3], [0.56, 0.64]), 0.25)),

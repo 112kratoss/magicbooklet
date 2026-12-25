@@ -59,6 +59,11 @@ export const LAYOUT_SHAPES: Readonly<Record<string, LayoutShapeSpec>> = {
 
 type Sized = Pick<Entity, 'assetId' | 'params' | 'parts' | 'transform'>;
 
+/** The most and least a step of stairs rises, and the most steps drawn. */
+const STEP = { rise: 0.18, least: 2, most: 120 } as const;
+/** How many steps stairs this high have, once they have a size of their own. The Library's have five of 40 cm. */
+export const stairSteps = (high: number): number => Math.min(STEP.most, Math.max(STEP.least, Math.round(high / STEP.rise)));
+
 export const isLayoutShape = (assetId: string): boolean => Object.hasOwn(LAYOUT_SHAPES, assetId);
 
 /** The size by axis stored on an entity, at scale 1; null when it has none. */

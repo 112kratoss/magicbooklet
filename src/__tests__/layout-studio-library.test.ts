@@ -12,10 +12,11 @@ describe("the layout studio's library", () => {
   it('offers every asset of the engine once, the sets in a group of their own', () => {
     const all = LAYOUT_LIBRARY_GROUPS.filter((group) => group !== 'effects').flatMap((group) => libraryItems(group, '').map((item) => item.assetId));
     expect(new Set(all).size).toBe(all.length);
-    // A built thing is made part by part, and two early stand-ins have better ones in their place.
+    // A built thing is made part by part, and two early stand-ins and two houses have better ones in their place.
     expect(new Set([...all, 'prim.object', ...Object.keys(LAYOUT_RETIRED_ASSETS)])).toEqual(new Set(LAYOUT_ASSET_IDS));
     for (const instead of Object.values(LAYOUT_RETIRED_ASSETS)) expect(all).toContain(instead);
-    expect(new Set(libraryItems('sets', '').map((item) => item.assetId))).toEqual(new Set(LAYOUT_KIT_IDS));
+    expect(new Set(libraryItems('sets', '').map((item) => item.assetId))).toEqual(new Set([...LAYOUT_KIT_IDS].filter((id) => !Object.hasOwn(LAYOUT_RETIRED_ASSETS, id))));
+    expect(libraryItems('sets', 'house interior').map((item) => item.name)).toEqual(['Home, furnished']);
     expect(libraryItems('people', '').map((item) => item.name)).toEqual(['Man', 'Woman', 'Child', 'Elderly person', 'Actor with a face', 'Crowd']);
   });
 

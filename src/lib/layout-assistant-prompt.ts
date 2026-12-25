@@ -22,8 +22,10 @@ import { countedFacesWords, reportShots, viewLayout, type LayoutAgentReport } fr
 import type { LayoutHiddenFinder } from './layout-hidden';
 import { LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_SHOW_OP, LAYOUT_ASSISTANT_WITHHELD_FIELDS, LAYOUT_ASSISTANT_WITHHELD_OPS, layoutAssistantReplyText, type LayoutAssistantTurn } from './layout-assistant';
 import type { LayoutDoc } from './layout-doc-limits';
-import { LAYOUT_COLOR_PATTERN, LAYOUT_LIMITS } from './layout-doc-limits';
+import { LAYOUT_COLOR_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import { layoutFeaturesOf } from './layout-features';
+import { goesOn } from './layout-set-onward';
+import { layoutSetWords } from './layout-set-places';
 import type { LayoutOpError } from './layout-ops';
 import { LAYOUT_OP_GROUPS, chooseLayoutOpGroups, layoutOpGroupOf, type LayoutOpGroup } from './layout-op-groups';
 import { LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
@@ -266,6 +268,9 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string, fir
     leftOut = tried.lines.filter((line): line is string => line !== null);
     break;
   }
+  const kit = scene.entities.find((entity) => LAYOUT_KIT_IDS.has(entity.assetId));
+  const set = kit && layoutSetWords(kit.assetId, goesOn(kit) !== null);
+  if (set) leftOut.push(`What stands in ${kit.assetId}: ${set}`);
   return { shotId, sceneId: scene.id, json, leftOut, reports: reportShots(doc, [shotId], { first, hidden }) };
 }
 

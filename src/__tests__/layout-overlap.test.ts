@@ -144,6 +144,19 @@ describe('what stands beside what', () => {
   });
 });
 
+describe('a goal', () => {
+  const goal = add('goal', 'prop.soccerGoal', 0, 0);
+  it('has a net that gives way: a ball in it, a keeper on the line and a camera beside it are in nothing', () => {
+    expect(overlaps([goal, add('ball', 'prop.ball', 0.6, 1.2, { y: 0.5 }), add('keeper', 'person.man', 0, 0)])).toEqual([]);
+    const beside = { op: 'set_camera', shotId: 'sh1', mark: { x: 3.4, y: 1.4, z: 0.8, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } };
+    expect(report([goal, beside]).filter(({ message }) => /inside/u.test(message))).toEqual([]);
+  });
+
+  it('has posts that do not', () => {
+    expect(overlaps([goal, add('keeper', 'person.man', 1.83, 0)])).toHaveLength(1);
+  });
+});
+
 describe('between two looks', () => {
   const WALL = build('wall', [box(8, 3, 0.2)]);
   const GATE = build('gate', [-2, 2].map((x) => box(0.4, 3, 0.4, { x })));
