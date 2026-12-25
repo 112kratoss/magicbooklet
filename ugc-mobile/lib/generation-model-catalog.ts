@@ -200,6 +200,15 @@ export interface GenerationModelQuote {
   costCredits: number;
 }
 
+/** One run's answer among many priced at once, in the place its request had: its quote, or why it has none. */
+export type GenerationModelQuoteBatchEntry =
+  | { ok: true; quote: GenerationModelQuote }
+  | { ok: false; status?: number; code: string; error: string; fieldErrors?: Record<string, string> };
+
+export interface GenerationModelQuoteBatch {
+  quotes: GenerationModelQuoteBatchEntry[];
+}
+
 export interface CatalogGenerationInputAsset {
   slot: string;
   kind: CatalogInputSlotKind;

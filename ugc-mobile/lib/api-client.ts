@@ -107,6 +107,7 @@ import {
   type CatalogGenerationRequest,
   type GenerationModelCatalog,
   type GenerationModelQuote,
+  type GenerationModelQuoteBatch,
   type GenerationModelQuoteRequest,
 } from './generation-model-catalog';
 import {
@@ -2158,6 +2159,14 @@ export function createApiClient({
       request<GenerationModelQuote>('/api/generation-models/quote', {
         method: 'POST',
         body: JSON.stringify(body),
+        signal,
+      }, { auth: false }),
+    // Many runs in one request, for a list of prices: at most `GENERATION_MODEL_QUOTE_BATCH_MAX`,
+    // each answered in its place, and without the token as the single quote is.
+    quoteGenerationModels: (quotes: GenerationModelQuoteRequest[], signal?: AbortSignal) =>
+      request<GenerationModelQuoteBatch>('/api/generation-models/quotes', {
+        method: 'POST',
+        body: JSON.stringify({ quotes }),
         signal,
       }, { auth: false }),
     // One-tap templates (`preset-policy/`, docs/plans/one-tap-templates-plan-2026-11-30.md): the

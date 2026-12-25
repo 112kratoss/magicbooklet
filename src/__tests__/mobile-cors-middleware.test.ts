@@ -20,6 +20,7 @@ describe('mobile API CORS proxy', () => {
   it('matches mobile API paths without opening unrelated APIs', () => {
     expect(isMobileCorsPath('/api/generation-models')).toBe(true);
     expect(isMobileCorsPath('/api/generation-models/quote')).toBe(true);
+    expect(isMobileCorsPath('/api/generation-models/quotes')).toBe(true);
     expect(isMobileCorsPath('/api/app-version')).toBe(true);
     expect(isMobileCorsPath('/api/enhance-prompt')).toBe(true);
     expect(isMobileCorsPath('/api/uploads/media/sign')).toBe(true);

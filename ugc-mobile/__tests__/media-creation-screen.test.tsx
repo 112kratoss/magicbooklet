@@ -57,6 +57,8 @@ const authState = vi.hoisted(() => ({
     // whether a completion push can wake it.
     getMobileNotificationPreferences: vi.fn(),
     quoteGenerationModel: vi.fn(),
+    // The model list's prices, asked for together once its sheet is at rest.
+    quoteGenerationModels: vi.fn(),
     getRemixSourceBundle: vi.fn(),
     // The free recipe a remix link's post keeps its remix behind, taken by the restore.
     unlockFreeBundle: vi.fn(),
@@ -780,6 +782,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     authState.api.startMotionGeneration.mockReset();
     authState.api.getMotionGeneration.mockReset();
     authState.api.quoteGenerationModel.mockReset();
+    authState.api.quoteGenerationModels.mockReset().mockResolvedValue({ quotes: [] });
     authState.api.getRemixSourceBundle.mockReset();
     authState.api.createMediaReadUrl.mockReset();
     authState.api.createSeedanceAsset.mockReset();
@@ -4186,6 +4189,82 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(collectText(tree.root)).toContain('GPT Image 2');
     });
 
+    describe('over a catalog a release has arranged', () => {
+      /** Two recommended models, one other current one, and two that a newer model replaced. */
+      beforeEach(() => {
+        const placed = (id: string, displayName: string, sortOrder: number, badge: string | null, description: string): GenerationModelDescriptor => ({
+          ...parityImageModel(id, displayName, 2), sortOrder, badge, description, recommended: sortOrder < 10_000,
+        });
+        catalogState.catalog = parityCatalog([
+          placed('nano-banana-2', 'Nano Banana 2.0', 10, 'Start here', 'Good at most things'),
+          placed('kling-image', 'Kling Image 4.0', 20, null, 'Stills at 2K or 4K'),
+          placed('flux', 'FLUX.3 Klein', 10_010, 'Quick', 'Low cost'),
+          placed('kling-image-old', 'Kling Image 3.0', 20_010, null, 'Newer version: Kling Image 4.0'),
+          placed('flux-old', 'FLUX.2', 20_020, null, 'Newer version: FLUX.3 Klein'),
+        ]);
+      });
+
+      /** What the sheet reads, top to bottom, under its title. */
+      const sheetText = (tree: renderer.ReactTestRenderer) => collectText(tree.root.findAll((node) => node.props.testID === 'model-picker-keyboard-area')[0]);
+      const olderFold = (tree: renderer.ReactTestRenderer) => findPressableByLabelPrefix(tree.root, 'Older versions');
+      const row = (tree: renderer.ReactTestRenderer, name: string) => findPressableByLabelPrefix(tree.root, `${name}.`);
+      const reopen = (tree: renderer.ReactTestRenderer) => renderer.act(() => { findPressableByLabelPrefix(tree.root, 'Selected model').props.onPress(); });
+
+      it('is titled alone, and draws the parts in the catalog’s order with the older versions folded', () => {
+        const tree = openPicker();
+        expect(sheetText(tree)).toEqual([
+          'Choose model',
+          'Recommended', 'Nano Banana 2.0', 'Start here', 'Good at most things', 'Kling Image 4.0', 'Stills at 2K or 4K',
+          'More models, newest first', 'FLUX.3 Klein', 'Quick', 'Low cost',
+          'Older versions (2)',
+        ]);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: false });
+
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        expect(sheetText(tree).slice(-5)).toEqual(['Older versions (2)', 'Kling Image 3.0', 'Newer version: Kling Image 4.0', 'FLUX.2', 'Newer version: FLUX.3 Klein']);
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        expect(sheetText(tree)).not.toContain('Kling Image 3.0');
+
+        // Left open, it is folded again at the next opening: the model in use is no older version.
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        renderer.act(() => { closeButton(tree).props.onPress(); });
+        reopen(tree);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: false });
+      });
+
+      it('opens unfolded on an older version in use, and holds the fold still while a pick takes the sheet away', () => {
+        const tree = openPicker();
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        renderer.act(() => { row(tree, 'FLUX.2').props.onPress(); });
+        reopen(tree);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: true });
+        expect(row(tree, 'FLUX.2').props.accessibilityState).toMatchObject({ selected: true });
+
+        animatedState.hold = true;
+        renderer.act(() => { row(tree, 'Kling Image 4.0').props.onPress(); });
+        // The model in use is a current one now, and the sheet is still sliding out over these rows.
+        expect(row(tree, 'Kling Image 4.0').props.accessibilityState).toMatchObject({ selected: true });
+        expect(sheetText(tree)).toContain('FLUX.2');
+        renderer.act(() => finishAnimations());
+        animatedState.hold = false;
+        reopen(tree);
+        expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: false });
+      });
+
+      it('searches names, words and lines as one flat list, the older versions among the results', () => {
+        const tree = openPicker();
+        const search = (query: string) => {
+          renderer.act(() => { searchField(tree).props.onChangeText(query); });
+          return sheetText(tree).slice(1);
+        };
+        expect(search('kling image')).toEqual(['Kling Image 4.0', 'Stills at 2K or 4K', 'Kling Image 3.0', 'Newer version: Kling Image 4.0']);
+        expect(search('quick')).toEqual(['FLUX.3 Klein', 'Quick', 'Low cost']);
+        expect(search('stills')).toEqual(['Kling Image 4.0', 'Stills at 2K or 4K']);
+        expect(search('nothing like it')).toEqual(['No models found.']);
+        expect(search('')[0]).toBe('Recommended');
+      });
+    });
+
     it('takes a pull from its title as from its grabber, and leaves a touch-down on its list to the scroll view', () => {
       type Config = Record<string, (...args: unknown[]) => boolean>;
       // For this case the double hands each responder's own config back as its
@@ -4318,7 +4397,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(chips(tree).map((node) => node.props.disabled)).toEqual([true, true, true, true]);
       expect(modelChip(tree)).toContain('Nano Banana 2.0');
       expect(generateButton(tree).props.disabled).toBe(true);
-      // The newest models end their kind's list: a picker opened for the wait would show the rows above.
+      // A picker opened for the wait would only shut itself, its row often below the ones in view.
       expect(collectText(tree.root)).not.toContain('Choose model');
 
       await renderer.act(async () => {
@@ -7166,6 +7245,144 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         await settle();
         expect(text(tree)).toContain('4 / 5');
         expect(storedDrafts().image.model).toBe('wide-image');
+      });
+    });
+
+    // Owner, 2026-12-25: a row of the model list says what Generate would show next if it were picked.
+    describe('the prices on the model list', () => {
+      type Run = { modelId: string; catalogRevision: string; settings: Record<string, unknown> };
+      const costs: Record<string, number> = { 'kling-3.0-video': 45, 'seedance-2': 60, 'seedance-1.5-pro': 24, 'kling-o3': 72, 'wan-2.7': 33 };
+      const quoteOf = (run: Run) => ({ modelId: run.modelId, catalogRevision: run.catalogRevision, normalizedSettings: {}, costCredits: costs[run.modelId] ?? 8 });
+      /** The runs the list has asked the prices of, a request at a time. */
+      const listed = () => authState.api.quoteGenerationModels.mock.calls.map(([runs]) => runs as Run[]);
+      const row = (tree: renderer.ReactTestRenderer, name: string) => findPressableByLabelPrefix(tree.root, `${name}.`);
+      const waiting = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => String(node.type) === 'view' && node.props.testID === 'model-row-price-pending');
+      const openList = (tree: renderer.ReactTestRenderer) => renderer.act(() => { findPressableByLabelPrefix(tree.root, 'Selected model').props.onPress(); });
+      /** The panel is laid out, its entrance plays and the sheet comes to rest. */
+      const rest = async (tree: renderer.ReactTestRenderer) => {
+        const panel = tree.root.find((node) => String(node.type) === 'view' && node.props.accessibilityViewIsModal && node.props.onLayout);
+        await renderer.act(async () => { panel.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 600 } } }); });
+        await settle();
+      };
+      const videos = () => [parityKlingVideo(), paritySeedanceVideo(), paritySeedanceOneFive(), parityKlingO3(), liveWan27()];
+
+      beforeEach(() => {
+        authState.api.quoteGenerationModel.mockImplementation(async (run: Run) => quoteOf(run));
+        authState.api.quoteGenerationModels.mockImplementation(async (runs: Run[]) => ({ quotes: runs.map((run) => ({ ok: true, quote: quoteOf(run) })) }));
+      });
+
+      it('are asked for together once the sheet is at rest, and Generate says the same after a pick without asking', async () => {
+        catalogState.catalog = parityCatalog(videos());
+        memory.set(ordinaryKey, savedDrafts({ video: { model: 'kling-3.0-video', catalogRevision: 'parity-rev', prompt: 'A slow push in' } }));
+        const tree = await open(<MediaCreationScreen initialTool="video" />);
+        expect(authState.api.quoteGenerationModel).toHaveBeenCalledTimes(1);
+
+        openList(tree);
+        await settle();
+        // Still coming in: the model in use repeats Generate's price, and the others keep the room of theirs.
+        expect(listed()).toEqual([]);
+        expect(row(tree, 'Kling 3.0 Cinematic').props.accessibilityLabel).toContain('45 credits');
+        expect(waiting(tree)).toHaveLength(8);
+
+        await rest(tree);
+        expect(listed().map((runs) => runs.map((run) => run.modelId))).toEqual([['seedance-2', 'seedance-1.5-pro', 'kling-o3', 'wan-2.7']]);
+        expect(waiting(tree)).toHaveLength(0);
+        expect(collectText(row(tree, 'Seedance 2'))).toEqual(expect.arrayContaining(['60 credits', '720P · 5s']));
+
+        await renderer.act(async () => { row(tree, 'Seedance 2').props.onPress(); });
+        await settle();
+        expect(modelChip(tree)).toContain('Seedance 2');
+        expect(generateButton(tree).props.accessibilityLabel).toContain('60 credits');
+        expect(authState.api.quoteGenerationModel).toHaveBeenCalledTimes(1);
+
+        // Opened again on the draft that pick left: priced minutes ago but for the model it left.
+        openList(tree);
+        await rest(tree);
+        expect(waiting(tree)).toHaveLength(0);
+        const requests = listed().length;
+        renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Close model picker' }).props.onPress(); });
+        openList(tree);
+        expect(waiting(tree)).toHaveLength(0);
+        await rest(tree);
+        expect(listed()).toHaveLength(requests);
+      });
+
+      it('are for the very run each pick makes, references and settings with it', async () => {
+        catalogState.catalog = parityCatalog(videos());
+        memory.set(ordinaryKey, savedDrafts({ video: {
+          model: 'kling-3.0-video', catalogRevision: 'parity-rev', prompt: 'A slow push in', duration: 9, sound: true, mode: 'pro', aspectRatio: '9:16',
+          startFrame: stagedMedia('opening'), references: [stagedMedia('girl'), stagedMedia('street'), stagedMedia('walk', 'video')],
+        } }));
+        const tree = await open(<MediaCreationScreen initialTool="video" />);
+
+        for (const [id, name] of [['seedance-2', 'Seedance 2'], ['wan-2.7', 'Wan 2.7'], ['kling-o3', 'Kling O3'], ['seedance-1.5-pro', 'Seedance 1.5 Pro'], ['kling-3.0-video', 'Kling 3.0 Cinematic']]) {
+          forgetQuotedCosts();
+          openList(tree);
+          await rest(tree);
+          const priced = listed().at(-1)!.find((run) => run.modelId === id);
+          // With the prices forgotten, Generate has to ask for the picked run itself.
+          forgetQuotedCosts();
+          authState.api.quoteGenerationModel.mockClear();
+          await renderer.act(async () => { row(tree, name).props.onPress(); });
+          await settle();
+          expect(modelChip(tree)).toContain(name);
+          expect(authState.api.quoteGenerationModel).toHaveBeenCalledTimes(1);
+          expect(JSON.stringify(authState.api.quoteGenerationModel.mock.calls[0][0])).toBe(JSON.stringify(priced));
+        }
+      });
+
+      it('wait for the details of the rows drawn alone: an older version is loaded and priced once its fold is open', async () => {
+        const lead = { ...parityImageModel('nano-banana-2', 'Nano Banana 2.0', 2), recommended: true, sortOrder: 10 };
+        const other = { ...parityImageModel('flux', 'FLUX.3 Klein', 2), sortOrder: 10_010 };
+        const older = { ...parityImageModel('flux-old', 'FLUX.2', 2), sortOrder: 20_010 };
+        const full = parityCatalog([lead, other, older]);
+        catalogState.catalog = parityCatalog([lead]);
+        catalogState.summaries = full.models;
+        const loadDetails = vi.fn(async (_ids: string[]) => full);
+        catalogState.loadDetails = loadDetails;
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        openList(tree);
+        await rest(tree);
+        expect(loadDetails.mock.calls).toEqual([[['flux']]]);
+        expect(collectText(row(tree, 'FLUX.3 Klein'))).toEqual(expect.arrayContaining(['8 credits', '1K']));
+
+        await renderer.act(async () => { findPressableByLabelPrefix(tree.root, 'Older versions').props.onPress(); });
+        await settle();
+        expect(loadDetails.mock.calls).toEqual([[['flux']], [['flux-old']]]);
+        expect(collectText(row(tree, 'FLUX.2'))).toEqual(expect.arrayContaining(['8 credits', '1K']));
+        expect(listed().map((runs) => runs.map((run) => run.modelId))).toEqual([['flux'], ['flux-old']]);
+      });
+
+      it('are nowhere on a motion list before Generate has a clip and a picture to price, and on every row after', async () => {
+        const second = { ...parityMotionModel(), id: 'kling-2.6', displayName: 'Kling 2.6', recommended: false };
+        catalogState.catalog = parityCatalog([parityMotionModel(), second]);
+        const without = await open(<MediaCreationScreen initialTool="motion" />);
+        openList(without);
+        await rest(without);
+        expect(waiting(without)).toHaveLength(0);
+        expect(listed()).toEqual([]);
+        renderer.act(() => without.unmount());
+        mountedTrees.length = 0;
+
+        memory.set(ordinaryKey, savedDrafts({ motion: { model: 'kling-3.0', catalogRevision: 'parity-rev', characterImage: stagedMedia('dancer'), referenceVideo: stagedMedia('moves', 'video') } }));
+        const tree = await open(<MediaCreationScreen initialTool="motion" />);
+        openList(tree);
+        await rest(tree);
+        expect(listed().map((runs) => runs.map((run) => run.modelId))).toEqual([['kling-2.6']]);
+        expect(collectText(row(tree, 'Kling 2.6'))).toEqual(expect.arrayContaining(['8 credits', '720P · 4s']));
+      });
+
+      it('leave a row bare and pressable when they cannot be asked for, with no error said', async () => {
+        catalogState.catalog = parityCatalog(videos());
+        authState.api.quoteGenerationModels.mockRejectedValue(new ApiError('Network request failed.', 0));
+        const tree = await open(<MediaCreationScreen initialTool="video" />);
+        openList(tree);
+        await rest(tree);
+        expect(waiting(tree)).toHaveLength(0);
+        expect(collectText(row(tree, 'Seedance 2'))).toEqual(['Seedance 2', 'Kling 3.0 test descriptor']);
+        expect(text(tree)).not.toMatch(/Tap to retry|Network request failed/);
+        await renderer.act(async () => { row(tree, 'Seedance 2').props.onPress(); });
+        expect(modelChip(tree)).toContain('Seedance 2');
       });
     });
 

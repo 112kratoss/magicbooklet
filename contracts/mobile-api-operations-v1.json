@@ -396,6 +396,11 @@
       "path": "/api/generation-models/quote",
       "auth": "none"
     },
+    "quoteGenerationModels": {
+      "method": "POST",
+      "path": "/api/generation-models/quotes",
+      "auth": "none"
+    },
     "uploadPostResourceFile": {
       "method": "POST",
       "path": "/api/posts/resource-files",

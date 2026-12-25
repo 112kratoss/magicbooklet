@@ -230,7 +230,11 @@ export class ModelCatalogSession<T extends CatalogDescriptorIdentity> {
       },
     );
   };
-  ensureDetails = async (requested: string[]) => {
+  /**
+   * `quiet` is for details nothing on screen waits for (a list's prices): it neither sets the
+   * session's error when a batch fails nor clears one that stands for another read.
+   */
+  ensureDetails = async (requested: string[], { quiet = false }: { quiet?: boolean } = {}) => {
     const revision = this.state.current?.revision;
     if (!revision) return;
     const wanted = [...new Set(requested.filter(Boolean))];
@@ -325,11 +329,11 @@ export class ModelCatalogSession<T extends CatalogDescriptorIdentity> {
                 missingIds: [
                   ...new Set([...this.state.missingIds, ...body.missingIds]),
                 ],
-                error: null,
+                ...(quiet ? null : { error: null }),
               });
               this.persist();
             } catch (error) {
-              if (this.state.current?.revision === revision)
+              if (!quiet && this.state.current?.revision === revision)
                 this.update({
                   error:
                     error instanceof Error
