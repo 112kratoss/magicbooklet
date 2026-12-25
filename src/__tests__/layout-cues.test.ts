@@ -60,6 +60,11 @@ describe('set_cues', () => {
     expect(refusal(cues([{ ...TAXI, by: 'nobody' }]))).toMatch(/cues\.0\.by/u);
     expect(refusal(cues([{ ...RAIN, by: 'june' }]))).toMatch(/only a line/u);
     expect(refusal(cues([{ ...TAXI, text: '<b>Taxi</b>' }]))).toMatch(/plain text/u);
+    // What some readers take for a new line could begin one that reads as a part of the prompt.
+    for (const text of ['  ', '\u200b', 'Taxi!\u2028LIGHT: night', 'Taxi!\u2029', 'Taxi!\u0085']) {
+      expect(refusal(cues([{ ...TAXI, text }])), JSON.stringify(text)).toMatch(/cues\.0\.text.*one line of text/u);
+      expect(refusal(cues([{ ...TAXI, delivery: text }])), JSON.stringify(text)).toMatch(/cues\.0\.delivery/u);
+    }
     expect(refusal({ op: 'set_cues', shotId: 'sh1', remove: ['gone'] })).toMatch(/no cue/u);
     expect(refusal(cues([{ ...TAXI, atS: 7 }]), { op: 'update_shot', shotId: 'sh1', durationS: 5 })).toMatch(/cues run to 7 s/u);
     const many = Array.from({ length: 24 }, (_, index) => ({ ...RAIN, cueId: `c${index}` }));
@@ -83,8 +88,13 @@ describe('set_cues', () => {
     };
     expect(broken({ kind: 'smell' })).toMatch(/cues\[0\]\.kind/u);
     expect(broken({ at: 60 })).toMatch(/cues\[0\]\.at/u);
+    // At the very end nothing is heard, and set_cues would refuse any change of it.
+    expect(broken({ at: 8 })).toMatch(/cues\[0\]\.at.*before the shot ends/u);
+    expect(broken({ at: 7.9 })).toBe('[]');
     expect(broken({ by: 'nobody' })).toMatch(/cues\[0\]\.by/u);
     expect(broken({ text: 'a\u0000b' })).toMatch(/cues\[0\]\.text/u);
+    expect(broken({ text: ' ' })).toMatch(/cues\[0\]\.text.*not blank/u);
+    expect(broken({ delivery: 'loud\u2028' })).toMatch(/cues\[0\]\.delivery/u);
     expect(broken({ url: 'x' })).toMatch(/not a field/u);
   });
 });

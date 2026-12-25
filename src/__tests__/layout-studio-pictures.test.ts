@@ -40,6 +40,38 @@ describe('the creator\'s pictures, for the studio', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('are read again before the hour an address is signed for is over, and then one that was removed is gone', async () => {
+    const minute = 60_000;
+    let time = 0;
+    let library: unknown[] = [creation(1), creation(2)];
+    const send = vi.fn(async () => answer(library));
+    const pictures = createLayoutStudioPictures(send, () => time);
+    await pictures.page(null);
+    time = 49 * minute;
+    expect((await pictures.find([id(1), id(2)])).get(id(1))!.src).toBe('https://media.example/1.webp');
+    expect(send).toHaveBeenCalledTimes(1);
+    time = 51 * minute;
+    library = [creation(1, { preview_url: 'https://media.example/1.webp?token=new' })];
+    const found = await pictures.find([id(1), id(2)]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(found.get(id(1))!.src).toBe('https://media.example/1.webp?token=new');
+    expect(found.get(id(2))).toBeNull();
+  });
+
+  it('are read again at once where one did not load, but not over and over', async () => {
+    let time = 0;
+    const send = vi.fn(async () => answer([creation(1)]));
+    const pictures = createLayoutStudioPictures(send, () => time);
+    await pictures.find([id(1)]);
+    // Just read, and it does not load: another read would give the same.
+    await pictures.find([id(1)], true);
+    expect(send).toHaveBeenCalledTimes(1);
+    time = 5 * 60_000;
+    await pictures.find([id(1)], true);
+    await pictures.find([id(1)], true);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it('are not known where the library could not be read: a failure is no answer that they are not there', async () => {
     for (const failed of [() => new Response('<html>', { status: 502 }), () => new Response('{}', { status: 200 })]) {
       const pictures = createLayoutStudioPictures(async () => failed());

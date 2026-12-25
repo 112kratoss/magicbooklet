@@ -7,6 +7,7 @@ import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { buildLayoutHandoff } from '@/lib/layout-handoff';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { applyLayoutOps } from '@/lib/layout-ops';
+import { buildLayoutShotReport } from '@/lib/layout-shot-report';
 
 const { models } = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
 const handed = (doc: LayoutDoc, modelId: string) => buildLayoutHandoff(doc, 'sh1', layoutHandoffModel(models.find((model) => model.id === modelId)!)!);
@@ -64,6 +65,25 @@ describe("a fight in a prompt's ACTION", () => {
     const up = handed(fight(down, [{ op: 'add_mark', shotId: 'sh1', entityId: 'marco', mark: { time: 7.5, x: -3, z: 0, gait: 'walk' } }]), 'muse-video-2.0');
     expect(up.parts.action).toMatch(/MARCO goes down\. [\d.]+ to [\d.]+ s, MARCO gets back up\. [\d.]+ to 7\.5 s, MARCO walks /u);
     expect(up.prompt).not.toContain('lying down');
+  });
+
+  it('says who gets back up between two blows, which no mark says', () => {
+    const doc = fight([beat(2, 'marco', 'lin', 'cross', 'head', 'knocks_down'), beat(7, 'marco', 'lin', 'hook', 'head', 'lands')]);
+    const { parts } = handed(doc, 'muse-video-2.0');
+    expect(parts.action).toMatch(/^2 s, MARCO lands a right cross on LIN's head, and LIN goes down\. 5[\d.]* to 6[\d.]* s, LIN gets back up\. 7 s, MARCO lands a left hook on LIN's head\.$/u);
+  });
+
+  it('tells a blow that no longer reaches as the miss the report calls it, and asks about it', () => {
+    const doc = fight([beat(2, 'marco', 'lin', 'jab', 'head', 'lands'), beat(3, 'marco', 'lin', 'cross', 'head', 'knocks_down')], [{ op: 'move_entity', entityId: 'marco', x: -6 }]);
+    expect(buildLayoutShotReport(doc, 'sh1').problems.map(({ kind }) => kind)).toContain('blow_misses');
+    const { parts, missing } = handed(doc, 'muse-video-2.0');
+    // What the layout plays: he strikes the air, and she falls all the same.
+    expect(parts.action).toContain("2 s, MARCO throws a left jab at LIN's head and misses. 3 s, MARCO throws a right cross at LIN's head and misses, and LIN goes down.");
+    expect(parts.action).not.toMatch(/ lands /u);
+    expect(missing.join(' ')).toMatch(/The left jab MARCO throws at LIN at 2 s ends [\d.]+ m away from them, and 1 more of theirs misses: marks were changed after the fight was set\./u);
+    // One whose fall was taken out of the layout does not go down.
+    const stands = fight([beat(3, 'marco', 'lin', 'cross', 'head', 'knocks_down')], [{ op: 'set_marks', shotId: 'sh1', entityId: 'lin', marks: [{ time: 0, x: 1, z: 0, gait: 'stand' }] }]);
+    expect(handed(stands, 'muse-video-2.0').parts.action).not.toMatch(/goes down/u);
   });
 
   it('gives up a blow that is kept out before one that lands', () => {

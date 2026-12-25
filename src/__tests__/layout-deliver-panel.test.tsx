@@ -556,6 +556,13 @@ describe("Deliver's prompt", () => {
     fireEvent.blur(field);
     expect(shotOf(store.getState())!.notes).toBe('Amara crosses to Kenji');
     await waitFor(() => expect(text()).toContain('GOAL: Amara crosses to Kenji. One continuous 7 s shot'));
+    // Emptied, it is gone from the layout and from the prompt, and is not put back.
+    const goal = () => screen.getByRole('textbox', { name: 'What happens in this shot' }) as HTMLTextAreaElement;
+    fireEvent.change(goal(), { target: { value: '' } });
+    fireEvent.blur(goal());
+    expect(shotOf(store.getState())).not.toHaveProperty('notes');
+    expect(goal().value).toBe('');
+    await waitFor(() => expect(text()).toContain('GOAL: One continuous 7 s shot'));
   });
 
   it('lists the pictures it calls by name, and calls none that is not the creator\'s', async () => {

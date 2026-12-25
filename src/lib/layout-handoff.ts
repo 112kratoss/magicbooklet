@@ -18,7 +18,7 @@ import { cameraWords } from './layout-handoff-camera';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
-import { tellLooks, withoutStrayMentions } from './layout-handoff-looks';
+import { tellLooks, withoutAt, type LayoutPictureTold } from './layout-handoff-looks';
 import { cuePromptWords } from './layout-cues';
 import { colourWord, layoutLightFacts, lightPromptWords } from './layout-light';
 
@@ -28,17 +28,23 @@ export interface LayoutHandoffModel {
   name: string;
   /** The lengths a run can have, seconds, each with the value its setting takes. */
   lengths: ReadonlyArray<{ seconds: number; value: string | number }>;
+  /** The longest run that is sent the clip or a picture, seconds. Null: as long as any other. */
+  mostSecondsWithReferences: number | null;
   /** The shapes it offers. None: it takes no shape setting. */
   aspects: readonly string[];
   /** Its slot for a reference clip, with the words that tell the model what the clip is. Null: it takes none. */
   clip: { slot: string; minSeconds: number | null; maxSeconds: number | null; opening: string } | null;
-  /** Its slot for reference pictures. Null: it takes none. */
+  /** Its slot for reference pictures, with how many a run takes beside the clip, where there is one. Null: it takes none. */
   pictures: { slot: string; max: number } | null;
+  /** A picture without which it makes nothing: one the video opens on, or that or a reference picture. Null: words are enough. */
+  needs: 'start frame' | 'start frame or picture' | null;
   sound: 'always' | 'switch' | 'none' | 'unknown';
   /** How long a prompt works best, in words, by the length of the run. */
   wordsFor(seconds: number): { fewest: number; most: number };
   /** The most characters its provider takes. */
   mostCharacters: number;
+  /** The prompt as its provider is sent it: the start writes in which picture each @name means, in the model's own way. */
+  asSent(prompt: string, pictures: readonly LayoutPictureTold[]): string;
 }
 
 export type LayoutPromptPart = 'goal' | 'looks' | 'shot' | 'action' | 'camera' | 'light' | 'audio';
@@ -82,6 +88,12 @@ const roomFor = (weight: number): number => (weight >= LAYOUT_MOMENT_WEIGHT.stor
 const countWords = (text: string): number => text.split(/\s+/u).filter(Boolean).length;
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** The layout as a prompt can say it: no "@" in any of the creator's words. Ids and colours never hold one. */
+function inPromptWords(doc: LayoutDoc): LayoutDoc {
+  const stored = JSON.stringify(doc);
+  return stored.includes('@') ? (JSON.parse(stored, (_key, value: unknown) => (typeof value === 'string' ? withoutAt(value) : value)) as LayoutDoc) : doc;
+}
 
 /* ----------------------------------------- the parts ----------------------------------------- */
 
@@ -193,7 +205,7 @@ function untoldPoses(view: LayoutShotView, told: ReadonlySet<string>): string[] 
 
 /* ----------------------------------------- the handoff ---------------------------------------- */
 
-function fit(view: LayoutShotView, model: LayoutHandoffModel): { settings: LayoutHandoff['settings']; doesNotFit: string[] } {
+function fit(view: LayoutShotView, model: LayoutHandoffModel, pictures: number): { settings: LayoutHandoff['settings']; doesNotFit: string[] } {
   const { duration, aspect } = view.shot;
   const settings: LayoutHandoff['settings'] = {};
   const doesNotFit: string[] = [];
@@ -202,14 +214,22 @@ function fit(view: LayoutShotView, model: LayoutHandoffModel): { settings: Layou
   else if (model.aspects.length === 0) doesNotFit.push(`${model.name} has no setting for the shape: the shot is ${aspect}.`);
   else doesNotFit.push(`${model.name} does not offer the shot's shape, ${aspect}. It offers ${list(model.aspects)}: change the shot's shape, so that the framing is chosen and not a crop.`);
 
-  const nearest = model.lengths.reduce<(typeof model.lengths)[number] | null>(
+  if (model.needs === 'start frame') doesNotFit.push(`${model.name} makes no video from words alone: it needs a start frame, the picture the video opens on. A layout holds none, so add one to the run.`);
+  if (model.needs === 'start frame or picture' && pictures === 0) {
+    doesNotFit.push(`${model.name} makes no video from words alone: choose a picture for how someone or the place looks, or add a start frame to the run, the picture the video opens on.`);
+  }
+
+  // Some models make a shorter video where they are sent anything beside the prompt.
+  const most = model.clip || pictures > 0 ? model.mostSecondsWithReferences : null;
+  const lengths = model.lengths.filter(({ seconds }) => most === null || seconds <= most);
+  const nearest = lengths.reduce<(typeof model.lengths)[number] | null>(
     (best, one) => (best === null || Math.abs(one.seconds - duration) < Math.abs(best.seconds - duration) ? one : best),
     null,
   );
   if (nearest) {
     settings.duration = nearest.value;
     if (Math.abs(nearest.seconds - duration) > SAME_SECONDS) {
-      doesNotFit.push(`The shot is ${secondsWords(duration)} s and the nearest run on ${model.name} is ${secondsWords(nearest.seconds)} s, so the times here would not hold. Make the shot ${secondsWords(nearest.seconds)} s.`);
+      doesNotFit.push(`The shot is ${secondsWords(duration)} s and the nearest run on ${model.name}${lengths.length < model.lengths.length ? ` with ${model.clip ? 'a clip' : 'pictures'}` : ''} is ${secondsWords(nearest.seconds)} s, so the times here would not hold. Make the shot ${secondsWords(nearest.seconds)} s.`);
     }
   }
   const { minSeconds, maxSeconds } = model.clip ?? { minSeconds: null, maxSeconds: null };
@@ -233,7 +253,7 @@ export function buildLayoutHandoff(
   model: LayoutHandoffModel,
   { providers = LAYOUT_MOMENT_PROVIDERS, picturesGone = new Set() }: LayoutHandoffOptions = {},
 ): LayoutHandoff {
-  const view = viewLayoutShot(doc, shotId);
+  const view = viewLayoutShot(inPromptWords(doc), shotId);
   const { shot, scene } = view;
   const withNumbers = model.clip === null;
   const footwork = providers.flatMap((provider) => provider.footworkOf?.(view) ?? []);
@@ -253,18 +273,22 @@ export function buildLayoutHandoff(
       last: view.at(shot.duration).camera,
       stateOf: (entityId) => view.stateOf(entityId, 0),
       names: new Map(toldSubjects(view).told.map((entity) => [entity.id, view.nameOf(entity.id)])),
+      nameOf: view.nameOf,
     }),
   );
   const cues = shot.cues ?? [];
   if (cues.length > 0 && model.sound !== 'none') parts.audio = cuePromptWords(cues, shot.duration, view.nameOf);
   const cut: LayoutMoment[] = [];
+  const poses = untoldPoses(view, new Set(answers.flatMap((answer) => answer.posesTold ?? [])));
+  const nobodyMoves = moments.length === 0 && poses.length === 0 && !answers.some((answer) => answer.unseen);
   const written = (): string => {
     if (moments.length > 0) parts.action = moments.map(momentWords).join(' ');
-    else if (cut.length === 0) parts.action = 'Nobody moves from their place.';
+    else if (nobodyMoves) parts.action = 'Nobody moves from their place.';
     else delete parts.action;
     const body = PART_ORDER.flatMap((part) => (parts[part] ? [`${titles[part]}: ${parts[part]}`] : [])).join('\n');
-    return withoutStrayMentions(model.clip ? `${model.clip.opening}\n\n${body}` : body, looks.pictures);
+    return model.clip ? `${model.clip.opening}\n\n${body}` : body;
   };
+  const sentLength = (text: string): number => model.asSent(text, looks.pictures).length;
 
   // Shortened until it is a length the model works well with, by what is missed least: details, then
   // the last frame (where a move ends is in ACTION too), then moves, and last what the shot is
@@ -277,7 +301,7 @@ export function buildLayoutHandoff(
   let lastFrame = withNumbers;
   for (;;) {
     const words = countWords(prompt) - theirs;
-    const overLimit = prompt.length > model.mostCharacters;
+    const overLimit = sentLength(prompt) > model.mostCharacters;
     const lightest = moments.reduce<LayoutMoment | null>(
       (least, moment) => (least === null || moment.weight < least.weight || (moment.weight === least.weight && moment.lengthS < least.lengthS) ? moment : least),
       null,
@@ -294,16 +318,18 @@ export function buildLayoutHandoff(
     prompt = written();
   }
 
-  const { settings, doesNotFit } = fit(view, model);
+  const { settings, doesNotFit } = fit(view, model, looks.pictures.length);
   if (cues.length > 0 && model.sound === 'switch') settings.sound = true;
   doesNotFit.push(...looks.doesNotFit);
   if (cues.length > 0 && model.sound === 'none') doesNotFit.push(`${model.name} makes no sound: what is heard here has to be added afterwards.`);
-  if (prompt.length > model.mostCharacters) doesNotFit.push(`The prompt is ${prompt.length} characters and ${model.name} takes ${model.mostCharacters}: shorten it.`);
+  const sent = sentLength(prompt);
+  if (sent > model.mostCharacters) {
+    doesNotFit.push(`The prompt is ${sent} characters${sent > prompt.length ? `, ${sent - prompt.length} of them the lines a run adds to say which picture is whose,` : ''} and ${model.name} takes ${model.mostCharacters}: shorten it by ${sent - model.mostCharacters}.`);
+  }
   const loose = looseWords(view, withNumbers);
   if (countWords(prompt) > most) loose.push(`Length: the prompt is ${countWords(prompt)} words, and ${model.name} works best with ${most} or fewer for ${secondsWords(shot.duration)} s.`);
 
   const room = (model.pictures?.max ?? 0) - looks.pictures.length;
-  const poses = untoldPoses(view, new Set(answers.flatMap((answer) => answer.posesTold ?? [])));
   const missing = [
     ...(shot.notes?.trim() ? [] : ['Goal: what happens in this shot, in one sentence. Kept in the shot\'s notes, it is here next time.']),
     ...(looks.without.length > 0
@@ -318,7 +344,7 @@ export function buildLayoutHandoff(
     shot_id: shotId,
     takes_clip: model.clip !== null,
     prompt,
-    parts: Object.fromEntries(Object.entries(parts).map(([part, words]) => [part, withoutStrayMentions(words, looks.pictures)])),
+    parts,
     settings,
     inputs: [
       ...(model.clip ? [{ slot: model.clip.slot, kind: 'video' as const, from: 'request_layout_export' as const, shot_id: shotId }] : []),

@@ -40,6 +40,7 @@ import {
   LAYOUT_SENSOR_IDS,
   LAYOUT_SHOT_SIZE_IDS,
   isLayoutPlainText,
+  isLayoutPromptText,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS, type FightMoveId } from './layout-fight-moves';
 import { FIGHT_PACE } from './layout-fight-routine';
@@ -75,6 +76,8 @@ const plainText = (max: number) =>
     .min(1)
     .max(max)
     .refine((value) => isLayoutPlainText(value, max), 'plain text only (no control characters or angle brackets)');
+/** Words a prompt is written with: a line of plain text, with something in it. */
+const promptText = (max: number) => plainText(max).refine((value) => isLayoutPromptText(value, max), 'one line of text, not blank');
 const color = z.string().regex(LAYOUT_COLOR_PATTERN, 'a colour is "#rrggbb"');
 
 /** The words of the last part of an id, in small letters and without the s of more than one: "prop.officeChair" is office, chair. */
@@ -211,8 +214,8 @@ const cue = z.strictObject({
   atS: time.optional(),
   lengthS: z.union([num(LAYOUT_CUES.shortestS, LIMITS.shotDurationMaxS), z.null()]).optional(),
   by: z.union([id, z.null()]).optional(),
-  text: plainText(LAYOUT_CUES.textLength).optional(),
-  delivery: z.union([plainText(LAYOUT_CUES.deliveryLength), z.null()]).optional(),
+  text: promptText(LAYOUT_CUES.textLength).optional(),
+  delivery: z.union([promptText(LAYOUT_CUES.deliveryLength), z.null()]).optional(),
 });
 
 /** One of a scene's lamps, by its id: a new id adds one (x, y and z are then required), an id there is changes it. */
@@ -396,7 +399,7 @@ export const LAYOUT_OPS = {
       durationS: num(LIMITS.shotDurationMinS, LIMITS.shotDurationMaxS).optional(),
       fps: z.union([z.literal(24), z.literal(25), z.literal(30)]).optional(),
       aspect: z.enum(LAYOUT_ASPECT_IDS as [AspectId, ...AspectId[]]).optional(),
-      notes: plainText(LIMITS.notesLength).optional(),
+      notes: z.union([plainText(LIMITS.notesLength), z.null()]).optional(),
     })
     .refine((op) => changesSomething(op, SHOT_FIELDS), NOTHING_TO_CHANGE),
   delete_shot: z.strictObject({ op: z.literal('delete_shot'), shotId: id }),
@@ -491,7 +494,7 @@ export const LAYOUT_OPS = {
       op: z.literal('set_look'),
       entityId: id.optional(),
       sceneId: id.optional(),
-      words: z.union([plainText(LAYOUT_LOOK_WORDS_LENGTH), z.null()]).optional(),
+      words: z.union([promptText(LAYOUT_LOOK_WORDS_LENGTH), z.null()]).optional(),
       generationId: z.union([z.string().regex(LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS), z.null()]).optional(),
     })
     .refine((op) => (op.entityId === undefined) !== (op.sceneId === undefined), 'give entityId, or sceneId for the place, and not both')
@@ -530,7 +533,7 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   perform_fight:
     'people who are in the scene fight, blow by blow: at atS the move of "by" arrives at "on", and outcome is what comes of it. Distance, footwork, facing, the reaction and the guard between are worked out (replaces the marks of everyone named)',
   create_shot: "new shot in a scene (shares the scene's blocking; its own camera)",
-  update_shot: "set the shot's duration, fps, aspect, name or notes; a shot is not cut shorter than the marks it films",
+  update_shot: "set the shot's duration, fps, aspect, name or notes (null clears them); a shot is not cut shorter than the marks it films",
   delete_shot: 'delete a shot (not the last one of a scene)',
   set_camera: 'one static camera for the whole shot (replaces camera marks)',
   add_camera_mark: 'add one camera key (position, aim, lens at a time); replaces a key at the same time',

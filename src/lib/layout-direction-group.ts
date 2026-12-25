@@ -14,7 +14,7 @@ const LIGHT_ABROAD = [
   'свет(?!оф)', 'ламп', 'фонар', 'солнц', 'тень', 'тени', 'темн', '光', '照明', 'ライト', 'ランプ', '太陽', '(?<!撮)影', '暗', '明る', '灯', '燈', '阳', '陽', '亮', '빛', '조명', '램프', '그림자', '어둡', '어두', '밝',
 ];
 const SOUND_ABROAD = [
-  'dice(?!\\p{L})', 'dicen', 'diga', 'habla', 'grita', 'susurr', 'frase', 'diálogo', 'voz', 'sonido', 'ruido', 'músic', 'canción', 'diz(?!\\p{L})', 'dizem', 'fala', 'sussurr', 'som(?!\\p{L})', 'barulho', 'dit(?!\\p{L})', 'dise', 'dire(?!\\p{L})', 'parle', 'chuchot', 'réplique', 'voix', 'bruit', 'musiqu', 'chanson',
+  'dice(?!\\p{L})', 'dicen', 'diga', 'habla', 'grita', 'susurr', 'frase', 'diálogo', 'voz', 'sonido', 'ruido', 'músic', 'canción', 'diz(?!\\p{L})', 'dizem', 'fala', 'sussurr', 'som(?!\\p{L})', 'barulho', 'dit(?!\\p{L})', 'dise(?:nt)?(?!\\p{L})', 'dire(?!\\p{L})', 'parle', 'chuchot', 'réplique', 'voix', 'bruit', 'musiqu', 'chanson',
   'sagt', 'sagen', 'spricht', 'sprechen', 'schreit', 'flüster', 'stimme', 'geräusch', 'klang', 'musik', 'dicono', 'parla', 'grida', 'battuta', 'dialogo', 'voce', 'suono', 'suoni', 'rumore', 'canzone',
   'berkata', 'bilang', 'bicara', 'berbicara', 'teriak', 'berteriak', 'berbisik', 'suara', 'bunyi', 'lagu(?!\\p{L})', 'diyor', 'söyl', 'konuş', 'bağır', 'fısılda', 'diyalog', 'sesi(?!\\p{L})', 'müzik', 'şarkı', 'bolta', 'bolti', 'bole(?!\\p{L})', 'kehta', 'kehti', 'awaaz', 'aawaz', 'gaana',
   'बोल', 'कहता', 'कहती', 'कहे', 'चिल्ला', 'फुसफुसा', 'संवाद', 'आवाज', 'संगीत', 'गाना', 'പറയ', 'പറഞ്ഞ', 'സംസാരി', 'ശബ്ദ', 'സംഗീത', 'പാട്ട്', 'சொல்', 'பேசு', 'சத்த', 'ஒலி', 'இசை', 'பாடல்', 'يقول', 'تقول', 'يتكلم', 'تتكلم', 'يصرخ', 'تصرخ', 'يهمس', 'تهمس', 'حوار', 'صوت', 'موسيقى', 'أغنية',

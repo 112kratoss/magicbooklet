@@ -29,6 +29,18 @@ export interface LayoutLooksTold {
   doesNotFit: string[];
 }
 
+/**
+ * A creator's words with no "@" in them: "@JUNE" is JUNE, "@ noon" is at noon. In a prompt an "@" is
+ * the name of a picture sent with it. A run refuses one that names none (some models, any "@" at all),
+ * and a label that reads like a picture's name would give one subject's moves to another's picture.
+ * So they are all taken out before the names of the pictures are written in, and none is left to sort.
+ */
+export const withoutAt = (words: string): string =>
+  words
+    .replace(/(^|[^\p{L}\p{N}_@])@+(?=[\p{L}\p{N}_])/gu, '$1')
+    .replace(/\s*@+\s*/gu, ' at ')
+    .trim();
+
 const THE_PLACE = 'the place';
 /** How often a shot is looked at to see who is ever in it, seconds. */
 const LOOK_STEP_S = 0.5;
@@ -98,16 +110,4 @@ export function tellLooks(view: LayoutShotView, model: { name: string; most: num
     without: [...subjects.filter((entity) => !toldIds.has(entity.id)).map((entity) => view.nameOf(entity.id)), ...(toldIds.has(scene.id) ? [] : [THE_PLACE])],
     doesNotFit,
   };
-}
-
-/** An @word as a run reads one: "@june", and never the middle of an address. */
-const MENTION = /(^|[^\w])@([a-z0-9_]+)(?=$|[^\w])/gu;
-
-/**
- * The prompt with the "@" taken off every word that names no picture of the run. A run refuses a
- * prompt that names a picture it was not given, and a creator's own words may hold an "@".
- */
-export function withoutStrayMentions(prompt: string, pictures: readonly LayoutPictureTold[]): string {
-  const known = new Set(pictures.map(({ handle }) => handle));
-  return prompt.replace(MENTION, (match, before: string, word: string) => (known.has(`@${word}`) ? match : `${before}${word}`));
 }

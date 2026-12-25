@@ -98,6 +98,21 @@ describe('what the handoff does with a shot that says little, or too much', () =
     expect(handoff.parts.action).toBe('Nobody moves from their place.');
   });
 
+  it('says that nobody moves only where that is so', () => {
+    const action = (ops: unknown[]) => buildLayoutHandoff(build(ops), 'sh1', MUSE).parts.action;
+    const cab = { op: 'add_entity', sceneId: 'sc1', entityId: 'cab', assetId: 'vehicle.sedan', x: 0, z: 0, label: 'CAB' };
+    expect(action([cab])).toBe('Nobody moves from their place.');
+    // Far behind the camera, all along: nothing to tell, and nothing to deny.
+    expect(action([cab, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: -20, panDeg: 0, tiltDeg: 0, focalLengthMm: 35 } }, { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 0, z: 0 }, { time: 6, x: 10, z: 0 }] }])).toBeUndefined();
+    const dance = buildLayoutHandoff(
+      build([{ op: 'stage_routine', shotId: 'sh1', kind: 'dance', idPrefix: 'd', performers: 3, x: 0, z: 0 }, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: 9, panDeg: 0, tiltDeg: 0, focalLengthMm: 24 } }]),
+      'sh1',
+      MUSE,
+    );
+    expect(dance.parts.action).toMatch(/^0 to [78][\d.]* s, the first man, the woman and the second man move on the spot\.$/u);
+    expect(dance.missing.join(' ')).toMatch(/What the first man, the woman and the second man do with the body/u);
+  });
+
   it('says a motion is there and has no name, unless someone tells it', () => {
     const doc = build([...TAXI, { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['june'], presetId: 'wave' }].filter((op) => (op as { entityId?: string; op: string }).op !== 'set_marks'));
     expect(buildLayoutHandoff(doc, 'sh1', MUSE).missing.join(' ')).toMatch(/What JUNE does with the body/u);

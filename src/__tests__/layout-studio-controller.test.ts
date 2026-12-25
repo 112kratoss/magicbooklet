@@ -189,6 +189,31 @@ describe("the layout studio's controller", () => {
     expect(store.getState().notice?.text).toBe('Removed 2 things');
   });
 
+  it('takes a lamp off whatever it is on, however high that stands', () => {
+    const { controller, store } = studio();
+    const lamp = () => sceneOf(store.getState())!.environment.lamps![0]!;
+    controller.moveEntity('car', { x: 499, y: 60, z: -499 });
+    controller.addLamp();
+    controller.putLampOn(lamp().id, 'car');
+    expect(lamp().on).toBe('car');
+    controller.putLampOn(lamp().id, null);
+    expect(store.getState().notice?.tone).toBe('done');
+    // As near to where it was as a lamp by itself can stand.
+    expect(lamp()).not.toHaveProperty('on');
+    expect(lamp().y).toBe(20);
+    expect(Math.abs(lamp().x)).toBeLessThanOrEqual(500);
+    expect(Math.abs(lamp().z)).toBeLessThanOrEqual(500);
+  });
+
+  it('takes out what happens in the shot, and Undo brings it back', () => {
+    const { controller, store } = studio();
+    controller.setShot({ notes: 'Amara crosses to Kenji' });
+    expect(controller.setShot({ notes: null })).toBe(true);
+    expect(shotOf(store.getState())).not.toHaveProperty('notes');
+    controller.undo();
+    expect(shotOf(store.getState())!.notes).toBe('Amara crosses to Kenji');
+  });
+
   it('says so when lines and lamps go with what was removed, and Undo brings them back', () => {
     const { controller, store } = studio();
     const { sceneId, shotId } = store.getState();

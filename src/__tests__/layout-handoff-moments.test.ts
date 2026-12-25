@@ -75,7 +75,7 @@ describe('the moments of marks', () => {
     expect(words[1]).toBe('ANA runs to the right, and leaves the frame');
   });
 
-  it('tell a sit, and nothing of who stands still, is out of sight, or is carried', () => {
+  it('tell a sit, who a car carries, and nothing of who stands still or is out of sight', () => {
     const words = moments([
       put('ana', 'person.woman', 0, 0, { label: 'ANA' }),
       marks('ana', [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 3, x: 0, z: 0, gait: 'sit' }]),
@@ -88,8 +88,55 @@ describe('the moments of marks', () => {
       marks('cab', [{ time: 0, x: 0, z: -40 }, { time: 6, x: 0, z: -20 }]),
     ]).map((moment) => moment.words);
     expect(words.filter((line) => line.startsWith('ANA'))).toEqual(['ANA sits down']);
-    expect(words.filter((line) => /BEN|DAN|sedan/u.test(line))).toEqual([]);
-    expect(words.filter((line) => line.startsWith('CAB'))).toHaveLength(1);
+    expect(words.filter((line) => /BEN|sedan/u.test(line))).toEqual([]);
+    // Whoever is carried goes with what carries them, and has no move of their own.
+    expect(words.filter((line) => line.startsWith('CAB'))).toEqual([expect.stringMatching(/^CAB drives toward us, carrying DAN, and stops /u)]);
+    expect(words.filter((line) => line.startsWith('DAN'))).toEqual([]);
+  });
+
+  it('hold a pose no longer than the shot', () => {
+    const [sit] = moments([put('ana', 'person.woman', 0, 0, { label: 'ANA' }), marks('ana', [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 6, x: 0, z: 0, gait: 'sit', holdS: 5 }])]);
+    expect([sit!.words, sit!.atS, sit!.lengthS]).toEqual(['ANA sits down', 6, 2]);
+  });
+
+  it('tell what crosses the picture between two ends outside it, for the time it is seen', () => {
+    const [drive, ...rest] = moments([put('cab', 'vehicle.sedan', -20, 0, { label: 'CAB' }), marks('cab', [{ time: 0, x: -20, z: 0 }, { time: 8, x: 30, z: 0 }])]);
+    expect(rest).toEqual([]);
+    expect(drive!.words).toBe('CAB drives into the frame, to the right, and out of it again');
+    expect(drive!.atS).toBeGreaterThan(1);
+    expect(drive!.atS + drive!.lengthS).toBeLessThan(6);
+  });
+
+  it('tell a thing nobody named that goes somewhere, and who it carries', () => {
+    const words = moments([
+      put('cart', 'prop.shoppingCart', -4, 0),
+      put('kid', 'person.child', -4, 0, { label: 'KID' }),
+      { op: 'attach_entity', entityId: 'kid', parentId: 'cart' },
+      marks('cart', [{ time: 0, x: -4, z: 0 }, { time: 6, x: 3, z: 0 }]),
+    ]).map((moment) => moment.words);
+    expect(words).toEqual([expect.stringMatching(/^the shopping cart moves to the right, carrying KID, and stops on the right/u)]);
+  });
+
+  it('tell who gets up, though no mark says so', () => {
+    const words = (from: string) => moments([put('ana', 'person.woman', 0, 0, { label: 'ANA' }), marks('ana', [{ time: 0, x: 0, z: 0, gait: from, holdS: 3 }, { time: 7, x: 0, z: 0, gait: 'stand' }])]).map((moment) => moment.words);
+    expect(words('lie')).toEqual(['ANA gets up']);
+    expect(words('sit')).toEqual(['ANA stands up']);
+    // Behind the camera it is not told, and the prompt is not to say that nobody moves.
+    const behind = build([put('ana', 'person.woman', 0, 30, { label: 'ANA' }), marks('ana', [{ time: 0, x: 0, z: 30, gait: 'sit', holdS: 3 }, { time: 7, x: 0, z: 30, gait: 'stand' }])]);
+    expect(movementMoments.momentsOf({ view: viewLayoutShot(behind, 'sh1'), withNumbers: true, footwork: [] })).toEqual({ moments: [], unseen: true });
+  });
+
+  it('say which way someone goes as the camera sees it, while it comes round them', () => {
+    const round = (to: number, walks: { time: number; x: number }[]) =>
+      moments([
+        put('ana', 'person.woman', walks[0]!.x, 0, { label: 'ANA' }),
+        marks('ana', walks.map(({ time, x }) => ({ time, x, z: 0, gait: 'walk', easeIn: 0, easeOut: 0 }))),
+        { op: 'set_camera_marks', shotId: 'sh1', marks: [{ time: 0, x: 0, y: 1.5, z: 10, panDeg: 0, tiltDeg: 0, focalLengthMm: 20 }, { time: to / 2, x: 10, y: 1.5, z: 0, panDeg: 90, tiltDeg: 0, focalLengthMm: 20 }, { time: to, x: 0, y: 1.5, z: -10, panDeg: 180, tiltDeg: 0, focalLengthMm: 20 }] },
+      ]).map((moment) => moment.words);
+    // Behind her within a second: for the rest of her way she goes to the left of the picture, and ends there.
+    expect(round(1, [{ time: 0, x: 0 }, { time: 8, x: 4 }])).toEqual([expect.stringMatching(/^ANA walks to the left, .* on the left /u)]);
+    // Half way round in the middle of it: first to the right, then to the left.
+    expect(round(8, [{ time: 0, x: -4 }, { time: 8, x: 4 }])).toEqual([expect.stringMatching(/^ANA walks to the right[^,]*, then to the left[^,]* as the camera comes round, /u)]);
   });
 
   it('are the same every time they are asked for', () => {

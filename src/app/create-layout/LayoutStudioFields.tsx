@@ -91,10 +91,17 @@ export function StudioNumberField({
   );
 }
 
+/** Words as a layout holds them: on one line, whatever was pasted. */
+export const inOneLine = (typed: string): string => typed.replace(/\s+/gu, ' ').trim();
+
+/** Not the Enter that accepts an input method's conversion: that one belongs to the words being typed. */
+export const isEnter = (event: KeyboardEvent): boolean => event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229;
+
 /**
  * Text that is written to the layout when the field is left or Enter is pressed. Every text of a
  * layout is one line: with `rows` it wraps in a taller field, and lines pasted into it are joined.
  * Emptied, it is taken out where it may be (`onClear`), and is what it was again where it may not.
+ * Words that were turned down (`onCommit` answers false) stay in the field, to be put right.
  */
 export function StudioTextField({
   label,
@@ -111,7 +118,7 @@ export function StudioTextField({
   max: number;
   rows?: number;
   placeholder?: string;
-  onCommit: (text: string) => void;
+  onCommit: (text: string) => boolean | void;
   onClear?: () => void;
   dataName: string;
 }) {
@@ -128,17 +135,17 @@ export function StudioTextField({
           readOnly: held.readOnly,
           'data-layout-studio-field': dataName,
           onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-            // Not the Enter that accepts an input method's conversion: that one belongs to the words being typed.
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (!isEnter(event)) return;
             event.preventDefault();
             event.currentTarget.blur();
           },
           onBlur: (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-            const typed = event.currentTarget.value.replace(/\s+/gu, ' ').trim();
+            const field = event.currentTarget;
+            const typed = inOneLine(field.value);
             if (typed === '' && value !== '') onClear?.();
-            else if (typed !== '' && typed !== value) onCommit(typed);
-            // As a number field does: back to what the layout holds, in case it was turned down.
-            event.currentTarget.value = value;
+            else if (typed !== '' && typed !== value && onCommit(typed) === false) return;
+            // As a number field does: what the layout holds. An edit that was made draws a new field.
+            field.value = value;
           },
         };
         // Keyed by what it shows: an undo, or words given elsewhere, puts the new ones in it.

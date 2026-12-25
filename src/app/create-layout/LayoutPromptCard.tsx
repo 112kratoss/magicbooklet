@@ -34,8 +34,8 @@ function Notes({ title, lines, dataName }: { title: string; lines: readonly stri
         {title}
       </Text>
       <ul className="flex list-disc flex-col gap-1 pl-4">
-        {lines.map((line) => (
-          <li key={line}>
+        {lines.map((line, index) => (
+          <li key={`${index} ${line}`}>
             <Text as="span" variant="bodySm">
               {line}
             </Text>
@@ -63,7 +63,7 @@ export default function LayoutPromptCard({ clipModelId }: { clipModelId: string 
   const notes = useLayoutStudio((state) => shotOf(state)?.notes ?? '');
   const scene = useLayoutStudio(sceneOf);
   const looked = useMemo(() => (scene ? [scene, ...scene.entities].flatMap(({ look }) => look?.generationId ?? []) : []), [scene]);
-  const found = useLayoutPictures(looked);
+  const { found, readAgain } = useLayoutPictures(looked);
   const [writer, setWriter] = useState<Writer | 'failed' | null>(null);
   const [tries, setTries] = useState(0);
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -123,6 +123,7 @@ export default function LayoutPromptCard({ clipModelId }: { clipModelId: string 
           rows={2}
           placeholder={words.goalHint}
           onCommit={(text) => controller.setShot({ notes: text })}
+          onClear={() => controller.setShot({ notes: null })}
           dataName="goal"
         />
         {failed ? (
@@ -156,7 +157,7 @@ export default function LayoutPromptCard({ clipModelId }: { clipModelId: string 
                 <ol className="flex flex-col gap-2 pt-2">
                   {pictures.map((input) => (
                     <li key={input.handle} className="flex items-center gap-3">
-                      <LayoutPicture picture={found.get(input.generation_id)} alt="" sizes="44px" style={STUDIO_THUMBNAIL_STYLE} />
+                      <LayoutPicture picture={found.get(input.generation_id)} alt="" sizes="44px" style={STUDIO_THUMBNAIL_STYLE} onLost={readAgain} />
                       <Text as="span" variant="bodySm" className="min-w-0">
                         {words.picture(input.handle, input.label)}
                       </Text>

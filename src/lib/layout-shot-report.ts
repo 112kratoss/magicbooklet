@@ -21,7 +21,7 @@ import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
-import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
+import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
 import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
@@ -592,6 +592,24 @@ const STANDS_BELOW_M = 0.5;
 const NAMED_PER_LINE = 6;
 /** A blow ends on the body it is aimed at when it is nearer than this to the place, metres. */
 const BLOW_REACHES_M = 0.15;
+
+/**
+ * How far from where it is aimed a blow ends as the shot plays it, metres, where it no longer reaches:
+ * somebody's marks were changed after the fight was set. Null where it does, and where it was never
+ * to (a dodge). `stateOf` is of the blow's own moment. Read by the report and by the handoff, so
+ * that a prompt never has a blow land that the report says misses.
+ */
+export function blowFallsShort(hit: Pick<LayoutShotHit, 'by' | 'on' | 'move' | 'at' | 'outcome'>, entityOf: (id: string) => Entity | undefined, stateOf: (id: string) => EntityState | undefined): number | null {
+  if (hit.outcome === 'dodged' || hit.outcome === 'ducked') return null;
+  const [by, on] = [hit.by, hit.on].map((id): PosedFighter | null => {
+    const [entity, state] = [entityOf(id), stateOf(id)];
+    if (!entity || !state || !hasMannequinRig(entity.assetId)) return null;
+    return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
+  });
+  if (!by || !on) return null;
+  const metres = blowMissesBy(by, on, hit);
+  return metres <= BLOW_REACHES_M * on.stand.scale ? null : metres;
+}
 /** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
 const FIGHTERS_MEET_M = 0.35;
 /** The longest one leg of a dive or a fall takes, seconds. */
@@ -893,16 +911,9 @@ export function buildLayoutShotReport(
   }
   const missed = new Map<string, { hit: LayoutShotHit; by: number; more: number }>();
   for (const hit of hits) {
-    if (hit.outcome === 'dodged' || hit.outcome === 'ducked') continue;
-    if (![hit.by, hit.on].every((id) => hasMannequinRig(byId.get(id)!.assetId))) continue;
     const there = evaluator.evaluate(hit.t).entities;
-    const posed = (id: string): PosedFighter => {
-      const entity = byId.get(id)!;
-      const state = there.find((one) => one.entityId === id)!;
-      return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
-    };
-    const by = blowMissesBy(posed(hit.by), posed(hit.on), hit);
-    if (by <= BLOW_REACHES_M * posed(hit.on).stand.scale) continue;
+    const by = blowFallsShort(hit, (id) => byId.get(id), (id) => there.find((one) => one.entityId === id));
+    if (by === null) continue;
     const before = missed.get(`${hit.by}|${hit.on}`);
     if (before) before.more += 1;
     else missed.set(`${hit.by}|${hit.on}`, { hit, by, more: 0 });

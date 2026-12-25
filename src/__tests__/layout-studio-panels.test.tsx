@@ -912,6 +912,23 @@ describe("the Stage step's looks", () => {
     expect(group('The place').queryByRole('img')).toBeNull();
   });
 
+  it('are read again where one does not load, and one that is gone since is said to be', async () => {
+    const find = vi
+      .fn<LayoutStudioPictures['find']>()
+      .mockResolvedValueOnce(new Map([[JUNE, picture(JUNE, '')]]))
+      .mockResolvedValueOnce(new Map([[JUNE, { ...picture(JUNE, ''), src: 'https://media.example/signed-again.png' }]]))
+      .mockResolvedValueOnce(new Map([[JUNE, null]]));
+    const { controller, show } = editing({ mode: 'stage' }, { pictures: library({ find }) });
+    act(() => void controller.setLook(null, { generationId: JUNE }));
+    render(show(<LayoutStagePanel />));
+    const shown = () => group('The place').findByRole('img');
+    fireEvent.error(await shown());
+    await waitFor(async () => expect((await shown()).getAttribute('src')).toContain('signed-again'));
+    expect(find.mock.calls).toEqual([[[JUNE], false], [[JUNE], true]]);
+    fireEvent.error(await shown());
+    expect(await group('The place').findByText('This picture cannot be used. Choose another.')).toBeTruthy();
+  });
+
   it('load more pictures, list one that moved between two pages once, and try again where that failed', async () => {
     const page = vi
       .fn<LayoutStudioPictures['page']>()
@@ -943,13 +960,21 @@ describe("the Shoot step's sound", () => {
     fireEvent.change(field, { target: { value } });
     fireEvent.blur(field);
   };
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
   it('adds a line at the playhead for who is selected, once it has words', () => {
     const { studio, controller, show } = editing({ mode: 'shoot', time: 2, selection: { kind: 'entity', entityId: 'amara' } });
     render(show(<LayoutShootPanel />));
-    fireEvent.click(screen.getByRole('button', { name: 'Add a line' }));
+    press('Add a line');
+    const field = screen.getByRole('textbox', { name: 'What do they say?' });
+    expect(document.activeElement).toBe(field);
+    press('Add');
     expect(cuesOf(studio)).toBeUndefined();
-    write(screen.getByRole('textbox', { name: 'What do they say?' }), 'Wait for me!');
+    fireEvent.change(field, { target: { value: 'Wait for\n me! ' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(cuesOf(studio)).toBeUndefined();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a line' }));
     expect(cuesOf(studio)).toEqual([{ id: 'line-1', kind: 'line', at: 2, by: 'amara', text: 'Wait for me!' }]);
 
     const line = () => within(screen.getByRole('group', { name: /^Line at/ }));
@@ -978,8 +1003,9 @@ describe("the Shoot step's sound", () => {
       ),
     );
     expect(document.querySelector('[data-layout-studio-cues]')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Add a sound' }));
-    write(screen.getByRole('textbox', { name: 'What is heard?' }), 'steady rain');
+    press('Add a sound');
+    fireEvent.change(screen.getByRole('textbox', { name: 'What is heard?' }), { target: { value: 'steady rain' } });
+    press('Add');
     const length = () => screen.getByRole('spinbutton', { name: 'Length (s), 0 for a moment' });
     write(length(), '3.5');
     expect(cuesOf(studio)).toEqual([{ id: 'sound-1', kind: 'sound', at: 0, length: 3.5, text: 'steady rain' }]);
@@ -989,12 +1015,46 @@ describe("the Shoot step's sound", () => {
     expect(cuesOf(studio)![0]).not.toHaveProperty('length');
   });
 
-  it('adds nothing when a new cue is cancelled', () => {
+  it('adds nothing when a new cue is cancelled, whatever was typed', () => {
     const { studio, show } = editing({ mode: 'shoot' });
     render(show(<LayoutShootPanel />));
-    fireEvent.click(screen.getByRole('button', { name: 'Add music' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    press('Add music');
+    const field = screen.getByRole('textbox', { name: 'What music plays?' }) as HTMLInputElement;
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: 'slow piano' } });
+    // As a press or Tab does it: the focus leaves the field for Cancel before Cancel is pressed.
+    act(() => screen.getByRole('button', { name: 'Cancel' }).focus());
+    expect(field.value).toBe('slow piano');
+    press('Cancel');
     expect(cuesOf(studio)).toBeUndefined();
-    expect(screen.getByRole('button', { name: 'Add music' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'What music plays?' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add music' }));
+  });
+
+  it('keeps the words of a cue that is turned down, new or changed, and says why', () => {
+    const { studio, show } = editing({ mode: 'shoot' });
+    render(show(<LayoutShootPanel />));
+    press('Add a line');
+    const field = () => screen.getByRole('textbox', { name: 'What do they say?' }) as HTMLInputElement;
+    const typed = 'I <3 you, wait for me at the station';
+    act(() => field().focus());
+    fireEvent.change(field(), { target: { value: typed } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(cuesOf(studio)).toBeUndefined();
+    expect(field().value).toBe(typed);
+    expect(document.activeElement).toBe(field());
+    const why = document.getElementById(field().getAttribute('aria-describedby')!)!;
+    expect(why.textContent).toMatch(/can't be made: .*angle brackets/u);
+    fireEvent.change(field(), { target: { value: 'I love you, wait for me at the station' } });
+    expect(field().getAttribute('aria-describedby')).toBeNull();
+    press('Add');
+    expect(cuesOf(studio)!.map(({ text }) => text)).toEqual(['I love you, wait for me at the station']);
+
+    const said = () => screen.getByRole('textbox', { name: 'What they say' }) as HTMLInputElement;
+    write(said(), typed);
+    expect(said().value).toBe(typed);
+    expect(studio.getState().notice).toMatchObject({ tone: 'refused', text: expect.stringMatching(/angle brackets/u) });
+    write(said(), 'Wait for me!');
+    expect(cuesOf(studio)![0]!.text).toBe('Wait for me!');
   });
 });

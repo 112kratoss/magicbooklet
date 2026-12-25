@@ -23,8 +23,11 @@ export interface LayoutPicturePage {
 export interface LayoutStudioPictures {
   /** Finished pictures, newest first. Rejects where the library could not be read. */
   page(cursor: string | null): Promise<LayoutPicturePage>;
-  /** Each of these ids: its picture, or null where there is none of the creator's to send. Rejects likewise. */
-  find(ids: readonly string[]): Promise<ReadonlyMap<string, LayoutPicture | null>>;
+  /**
+   * Each of these ids: its picture, or null where there is none of the creator's to send. Rejects
+   * likewise. `again`: an address did not load, so what is known of them is read anew.
+   */
+  find(ids: readonly string[], again?: boolean): Promise<ReadonlyMap<string, LayoutPicture | null>>;
 }
 
 const PAGE_SIZE = 48;
@@ -32,6 +35,10 @@ const PAGE_SIZE = 48;
 const ENOUGH = 12;
 const PAGES_A_PRESS = 4;
 const NAME_LENGTH = 80;
+/** An address is signed for an hour: past this it is read again, which also finds a picture that is gone. */
+const KEPT_MS = 50 * 60 * 1000;
+/** One read this lately and still not loading is a picture that does not load: reading it once more would not end. */
+const JUST_READ_MS = 60 * 1000;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '');
 
@@ -41,8 +48,8 @@ const pictureOf = (creation: OwnCreation): LayoutPicture => ({
   src: text(creation.preview_url) || String(creation.output_url),
 });
 
-export function createLayoutStudioPictures(send: LayoutFetch): LayoutStudioPictures {
-  const known = new Map<string, LayoutPicture>();
+export function createLayoutStudioPictures(send: LayoutFetch, now: () => number = Date.now): LayoutStudioPictures {
+  const known = new Map<string, { picture: LayoutPicture; readAt: number }>();
   const read = async (params: URLSearchParams): Promise<{ generations: OwnCreation[]; next: string | null }> => {
     const response = await send(`/api/generations?${params.toString()}`);
     const answer = await readJsonResponse<{ generations?: unknown; pagination?: { nextCursor?: unknown } }>(response);
@@ -61,15 +68,21 @@ export function createLayoutStudioPictures(send: LayoutFetch): LayoutStudioPictu
         next = answer.next;
         if (next === null || pictures.length >= ENOUGH) break;
       }
-      for (const picture of pictures) known.set(picture.id, picture);
+      for (const picture of pictures) known.set(picture.id, { picture, readAt: now() });
       return { pictures, next };
     },
-    async find(ids) {
-      const asked = ids.filter((id) => !known.has(id));
+    async find(ids, again = false) {
+      const readAt = now();
+      const asked = ids.filter((id) => readAt - (known.get(id)?.readAt ?? -Infinity) > (again ? JUST_READ_MS : KEPT_MS));
       if (asked.length > 0) {
-        for (const [id, creation] of await readOwnCreations(asked, read)) if (isPictureToSend(creation)) known.set(id, pictureOf(creation));
+        const own = await readOwnCreations(asked, read);
+        for (const id of asked) {
+          const creation = own.get(id);
+          if (creation && isPictureToSend(creation)) known.set(id, { picture: pictureOf(creation), readAt });
+          else known.delete(id);
+        }
       }
-      return new Map(ids.map((id) => [id, known.get(id) ?? null]));
+      return new Map(ids.map((id) => [id, known.get(id)?.picture ?? null]));
     },
   };
 }

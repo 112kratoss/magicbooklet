@@ -1730,7 +1730,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.name !== undefined) shot.name = op.name;
       if (op.fps !== undefined) shot.fps = op.fps;
       if (op.aspect !== undefined) shot.aspect = op.aspect;
-      if (op.notes !== undefined) shot.notes = op.notes;
+      if (op.notes === null) delete shot.notes;
+      else if (op.notes !== undefined) shot.notes = op.notes;
       return;
     }
     case 'delete_shot': {

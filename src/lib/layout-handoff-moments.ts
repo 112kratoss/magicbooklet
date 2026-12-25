@@ -61,6 +61,8 @@ export interface LayoutMomentAnswer {
    * motion is stored as joints with no name.
    */
   posesTold?: string[];
+  /** Something moves that no moment here tells, being out of the picture throughout: then a prompt with no moments does not say that nobody moves. */
+  unseen?: boolean;
 }
 
 export interface LayoutMomentProvider {

@@ -247,6 +247,13 @@ describe('a batch applies whole or not at all', () => {
     expect(serializeLayoutDoc(doc)).toBe(before);
   });
 
+  it('takes a shot\'s notes out with null, and leaves the shot as one that never had any', () => {
+    const noted = ok(applyLayoutOps(base(), [{ op: 'update_shot', shotId: 'sh1', notes: 'June hails a taxi' }]));
+    expect(noted.scenes[0]!.shots[0]!.notes).toBe('June hails a taxi');
+    expect(ok(applyLayoutOps(noted, [{ op: 'update_shot', shotId: 'sh1', notes: null }]))).toEqual(base());
+    expectRejected([{ op: 'update_shot', shotId: 'sh1', notes: '' }], /notes/);
+  });
+
   it('says what each operation did, one plain line each', () => {
     const result = applyLayoutOps(base(), [
       person('june', 0, 0, { label: 'June' }),

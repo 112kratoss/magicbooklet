@@ -8,7 +8,7 @@
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { CameraState, Entity, EntityState, ShotState, V3 } from '@/vendor/blockout/engine/types';
+import type { ActorMark, CameraState, Entity, EntityState, ShotState, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { liesAt } from './layout-fight';
@@ -38,7 +38,7 @@ export interface LayoutSubjectSeen {
 export interface LayoutShotView {
   scene: LayoutScene;
   shot: LayoutShot;
-  /** The subjects a prompt speaks of: those with a label, and any person, animal or vehicle. */
+  /** The subjects a prompt speaks of: those with a label, any person, animal or vehicle, and any thing whose marks take it somewhere. */
   subjects: readonly Entity[];
   /** Everything at a moment, as the engine plays it. */
   at(time: number): ShotState;
@@ -50,6 +50,16 @@ export interface LayoutShotView {
 }
 
 const isMover = (entity: Entity): boolean => ['people', 'animals', 'vehicles'].includes(assetSpec(entity.assetId).category);
+
+/** Nearer than this to where it was is the same place, metres. */
+export const SAME_PLACE_M = 0.4;
+
+export const marksOf = (scene: LayoutScene, entityId: string): readonly ActorMark[] => scene.blocking[0]?.tracks.find((track) => track.entityId === entityId)?.marks ?? [];
+
+function goesSomewhere(scene: LayoutScene, entity: Entity): boolean {
+  const marks = marksOf(scene, entity.id);
+  return marks.some(({ position: { x, y, z }, via }) => Boolean(via?.length) || Math.hypot(x - marks[0]!.position.x, y - marks[0]!.position.y, z - marks[0]!.position.z) >= SAME_PLACE_M);
+}
 
 function corners(entity: Entity, position: V3, heading: number): V3[] {
   const spec = assetSpec(entity.assetId);
@@ -130,7 +140,7 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
   const evaluator = new ShotEvaluator(scene, shot);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const byId = new Map(scene.entities.map((entity) => [entity.id, entity]));
-  const subjects = scene.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId) && (entity.label !== undefined || isMover(entity)));
+  const subjects = scene.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId) && (entity.label !== undefined || isMover(entity) || goesSomewhere(scene, entity)));
   const names = namesOf(subjects);
   // The same few moments are asked for again and again: by each subject, and by each lane's moments.
   const played = new Map<number, ShotState>();

@@ -898,10 +898,13 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   works best with, and `left_out` says which. It invents nothing: `missing` lists the goal, looks
   and sounds the layout does not hold. Where someone in the shot has a picture, the prompt calls it by
   an @name (`@june`) and `inputs` gives its slot, `handle`, `label` and `generation_id`, with no
-  address: the agent gets that from `get_generation`. An `@word` of the creator's that names no
-  picture of the run loses its `@`, because a start refuses a prompt that names a picture it was not
-  given. The prompt holds the creator's names, labels and notes, so it
-  is among the answer's `untrusted_fields`. It never names `referenceMode`.
+  address: the agent gets that from `get_generation`. Every `@` of the creator's own words is taken
+  out first ("@JUNE" is JUNE), because a start refuses a prompt that names a picture it was not given.
+  What a start of that model would refuse is in `does_not_fit`: a length its reference runs do not
+  have, more pictures than it takes beside a clip, a start frame it cannot do without, and a prompt too
+  long once the start has written in which picture is whose. `layout-handoff-models.test.ts` starts
+  every video model of the code catalog on what this says fits. The prompt holds the creator's names,
+  labels and notes, so it is among the answer's `untrusted_fields`. It never names `referenceMode`.
 - **They spend no credits, publish nothing and delete no layout.**
 - **A picture is drawn here, when it is asked for** (`layout-pictures.ts`). The server has no GPU:
   three.js builds the studio's own models, `layout-scene-pose.ts` stands them as the studio does,
@@ -1083,7 +1086,9 @@ order by created_at desc;
   a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or one of the 101 ready-made motions
   of 178 that store `bodyPitch` or `bodyLift` in its layout, it must be reloaded by hand before it is
   edited or a clip is exported from it. And with the server rolled back, layouts with something newer cannot be
-  edited, and a reload does not help, until it is rolled forward again. A server that has the fight
+  edited, and a reload does not help, until it is rolled forward again. After a rollback to before
+  light, cues and looks (2026-12-25), the older code refuses to edit a layout that holds any of them
+  until this code is back; nothing is lost. A server that has the fight
   but not the names knows every field above, so a roll back of the names alone harms no layout.
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that

@@ -35,6 +35,7 @@ import {
   LAYOUT_SENSOR_IDS,
   isLayoutId,
   isLayoutPlainText,
+  isLayoutPromptText,
   type LayoutDoc,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS } from './layout-fight-moves';
@@ -173,6 +174,12 @@ class Issues {
     return false;
   }
 
+  promptText(value: unknown, at: string, field: string, maxLength: number): value is string {
+    if (isLayoutPromptText(value, maxLength)) return true;
+    this.add(at + field, `must be 1 to ${maxLength} characters of plain text, on one line and not blank`);
+    return false;
+  }
+
   id(value: unknown, at: string, field: string): value is string {
     if (isLayoutId(value)) return true;
     this.add(at + field, 'must be an id: 1 to 32 lowercase letters, digits, "-" or "_", starting with a letter');
@@ -287,7 +294,7 @@ function checkLook(issues: Issues, value: unknown, path: string): void {
   const look = issues.dict(value, path);
   if (!look || !issues.keys(look, path, '', [], ['words', 'generationId'])) return;
   if (look.words === undefined && look.generationId === undefined) issues.add(path, 'has neither words nor a picture');
-  if (look.words !== undefined) issues.text(look.words, path, '.words', LAYOUT_LOOK_WORDS_LENGTH);
+  if (look.words !== undefined) issues.promptText(look.words, path, '.words', LAYOUT_LOOK_WORDS_LENGTH);
   if (look.generationId !== undefined && !(typeof look.generationId === 'string' && LAYOUT_PICTURE_ID_PATTERN.test(look.generationId))) {
     issues.add(`${path}.generationId`, `must be ${LAYOUT_PICTURE_ID_WORDS}`);
   }
@@ -463,10 +470,11 @@ function checkCues(issues: Issues, value: unknown, path: string, duration: numbe
       seen.add(cue.id);
     }
     issues.oneOf(cue.kind, at, '.kind', LAYOUT_CUE_KINDS);
-    issues.number(cue.at, at, '.at', 0, duration);
-    issues.text(cue.text, at, '.text', LAYOUT_CUES.textLength);
+    // At the very end of a shot nothing can be heard, and no operation puts a cue there.
+    if (issues.number(cue.at, at, '.at', 0, duration) && cue.at === duration) issues.add(`${at}.at`, 'must be before the shot ends');
+    issues.promptText(cue.text, at, '.text', LAYOUT_CUES.textLength);
     if (cue.length !== undefined) issues.number(cue.length, at, '.length', LAYOUT_CUES.shortestS, LIMITS.shotDurationMaxS);
-    if (cue.delivery !== undefined) issues.text(cue.delivery, at, '.delivery', LAYOUT_CUES.deliveryLength);
+    if (cue.delivery !== undefined) issues.promptText(cue.delivery, at, '.delivery', LAYOUT_CUES.deliveryLength);
     if (cue.kind !== 'line' && (cue.by !== undefined || cue.delivery !== undefined)) issues.add(at, 'only a line has a speaker and a delivery');
     if (cue.by === undefined) continue;
     const by = typeof cue.by === 'string' ? entities.get(cue.by) : undefined;

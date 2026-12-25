@@ -622,6 +622,18 @@ test.describe('Layout Studio', () => {
     await page.getByRole('textbox', { name: 'What do they say?' }).fill('Wait for me!');
     await page.getByRole('textbox', { name: 'What do they say?' }).press('Enter');
     await page.getByRole('combobox', { name: 'Who says it' }).selectOption('amara');
+    const sound = page.locator('[data-layout-studio-sound]');
+    // Cancel is pressed with words in the field, which the press takes the focus out of: nothing is added.
+    await sound.getByRole('button', { name: 'Add music' }).click();
+    const music = sound.getByRole('textbox', { name: 'What music plays?' });
+    await expect(music).toBeFocused();
+    await page.keyboard.type('slow piano <3');
+    await page.keyboard.press('Enter');
+    await expect(music).toHaveAccessibleDescription(/can't be made: .*angle brackets/);
+    await expect(music).toHaveValue('slow piano <3');
+    await sound.getByRole('button', { name: 'Cancel' }).click();
+    await expect(music).toHaveCount(0);
+    await expect(sound.getByRole('button', { name: 'Add music' })).toBeFocused();
     await expect(page.locator('[data-layout-studio-cues] span')).toHaveCount(1);
     await card('[data-layout-studio-sound]', '31-sound-card');
 
@@ -629,6 +641,14 @@ test.describe('Layout Studio', () => {
     const prompt = page.locator('[data-layout-studio-prompt-text]');
     await expect(prompt).toContainText('LIGHT: Golden hour, warm low sun. The main light is', COLD_PAGE);
     await expect(prompt).toContainText('AMARA: “Wait for me!”');
+    const goal = page.getByRole('textbox', { name: 'What happens in this shot' });
+    await goal.fill('Amara runs for the taxi');
+    await goal.blur();
+    await expect(prompt).toContainText('GOAL: Amara runs for the taxi.');
+    await goal.fill('');
+    await goal.blur();
+    await expect(prompt).not.toContainText('Amara runs for the taxi');
+    await expect(goal).toHaveValue('');
     await page.getByRole('combobox', { name: 'Write it for' }).selectOption('muse-video-2.0');
     await expect(prompt).toContainText('First frame:');
     await expect(prompt).toContainText('REFERENCES: @amara is AMARA: red raincoat, black bag. The place: wet street, neon signs.');

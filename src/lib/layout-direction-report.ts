@@ -19,6 +19,7 @@ export const directionReportLines: LayoutReportLines = ({ scene, shot, evaluator
       last: evaluator.evaluate(shot.duration).camera,
       stateOf: (id) => first.entities.find((state) => state.entityId === id),
       names: new Map(scene.entities.filter((entity) => entity.label).map((entity) => [entity.id, calls(entity.id)])),
+      nameOf: calls,
     }),
   );
   const cues = shot.cues ?? [];

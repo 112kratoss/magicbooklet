@@ -22,7 +22,8 @@ function Look({ entityId, title, name, look }: { entityId: string | null; title:
   const { controller, pictures } = useLayoutStudioActions();
   const [choosing, setChoosing] = useState(false);
   const generationId = look?.generationId;
-  const picture = useLayoutPictures(generationId ? [generationId] : []).get(generationId ?? '');
+  const { found, readAgain } = useLayoutPictures(generationId ? [generationId] : []);
+  const picture = found.get(generationId ?? '');
 
   return (
     <div role="group" aria-label={title} className="flex flex-col gap-2" data-layout-studio-look={entityId ?? ''}>
@@ -41,7 +42,7 @@ function Look({ entityId, title, name, look }: { entityId: string | null; title:
       />
       {generationId ? (
         <>
-          <LayoutPicture picture={picture} alt={words.pictureOf(name)} sizes="320px" style={STUDIO_PICTURE_STYLE} />
+          <LayoutPicture picture={picture} alt={words.pictureOf(name)} sizes="320px" style={STUDIO_PICTURE_STYLE} onLost={readAgain} />
           <div role="status">{picture === null ? <Text variant="bodySm">{words.notThere}</Text> : null}</div>
         </>
       ) : null}

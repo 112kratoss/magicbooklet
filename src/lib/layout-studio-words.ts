@@ -516,6 +516,7 @@ export const LAYOUT_STUDIO_WORDS = {
     goTo: 'Go to it',
     remove: 'Remove',
     cancel: 'Cancel',
+    addIt: 'Add',
     add: { line: 'Add a line', sound: 'Add a sound', music: 'Add music' },
     write: { line: 'What do they say?', sound: 'What is heard?', music: 'What music plays?' },
   },

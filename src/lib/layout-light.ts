@@ -164,8 +164,10 @@ export interface LayoutLightScene {
   first: CameraState;
   last: CameraState;
   stateOf(entityId: string): EntityState | undefined;
-  /** What to call each subject the text may name, by id. */
+  /** What to call each subject the text may say a lamp lights, by id. */
   names: ReadonlyMap<string, string>;
+  /** What to call whatever a lamp is on. */
+  nameOf(entityId: string): string;
 }
 
 /** A subject this near a lamp is said to be lit by it, metres. */
@@ -179,7 +181,7 @@ function lampPlace(at: V3, camera: CameraState): string {
 }
 
 /** What a scene's light is, as one shot sees it. */
-export function layoutLightFacts({ environment, first, last, stateOf, names }: LayoutLightScene): LayoutLightFacts {
+export function layoutLightFacts({ environment, first, last, stateOf, names, nameOf }: LayoutLightScene): LayoutLightFacts {
   const directed = lightDirectionIsSet(environment);
   const heading = sunHeadingDeg(environment);
   const overhead = isOverhead(environment.sunElevation);
@@ -212,7 +214,7 @@ export function layoutLightFacts({ environment, first, last, stateOf, names }: L
         strength: lamp.level <= 0.3 ? 'dim' : lamp.level >= 0.85 ? 'strong' : '',
         place: lampPlace(at, first),
         near: near?.name ?? null,
-        on: lamp.on ? (names.get(lamp.on) ?? lamp.on) : null,
+        on: lamp.on ? nameOf(lamp.on) : null,
       };
     }),
   };

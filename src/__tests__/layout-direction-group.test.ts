@@ -11,8 +11,8 @@ const groupsFor = (message: string, doc = createLayoutDoc()) => layoutAssistantO
 describe("light, sound and looks, as a group of the assistant's operations", () => {
   it('are called for by words that mean them, and never by "look" alone', () => {
     expect(new Set(LAYOUT_DIRECTION_GROUP.words).size).toBe(LAYOUT_DIRECTION_GROUP.words.length);
-    for (const message of ['Light her from behind', 'Then Ben says "wait"', 'She wears a red coat', 'Put the sound of rain at 3 s']) expect(groupsFor(message), message).toContain('direction');
-    for (const message of ['Make her look at Ben', 'The camera circles them slowly', 'Move the taxi two metres to the left', 'They fight for five seconds']) expect(groupsFor(message), message).not.toContain('direction');
+    for (const message of ['Light her from behind', 'Then Ben says "wait"', 'She wears a red coat', 'Put the sound of rain at 3 s', 'Il faut qu’elle dise bonjour', 'Ils disent bonjour']) expect(groupsFor(message), message).toContain('direction');
+    for (const message of ['Make her look at Ben', 'The camera circles them slowly', 'Move the taxi two metres to the left', 'They fight for five seconds', 'Diseña una calle', 'Disegna una strada']) expect(groupsFor(message), message).not.toContain('direction');
   });
 
   it.each([

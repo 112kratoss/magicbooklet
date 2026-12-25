@@ -138,6 +138,12 @@ describe('how light is told', () => {
     expect(lamp('#ff2020')).toContain('A red lamp in the middle');
   });
 
+  it('names what a lamp is on, whether or not anyone labelled it, and never by its id', () => {
+    const doc = build({ op: 'add_entity', sceneId: 'sc1', entityId: 'e_7f3', assetId: 'prop.shoppingCart', x: 2, z: -6 }, light({ lamps: [{ lampId: 'l', x: 0, y: 1, z: -2, on: 'e_7f3' }] }));
+    expect(lightPart(doc)).toMatch(/lamp on the shopping cart/u);
+    expect(lightPart(doc)).not.toContain('e_7f3');
+  });
+
   it('says where it comes from by the end, when the camera turns', () => {
     const doc = build(
       { op: 'set_camera_marks', shotId: 'sh1', marks: [{ time: 0, x: 0, y: 1.6, z: 4, panDeg: 0, tiltDeg: 0 }, { time: 8, x: 0, y: 1.6, z: 4, panDeg: 90, tiltDeg: 0 }] },
