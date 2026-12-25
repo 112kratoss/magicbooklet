@@ -35,7 +35,10 @@ const APP_ROOT = path.join(process.cwd(), 'src', 'app');
 // And on 2026-12-23 for projects, 337,456 bytes (336,924 before): the three that set
 // the editor's two columns (src/app/post/new/ProjectComposer.tsx), and the one that
 // keeps a tab's count in its name on a phone (`max-sm:sr-only`, DesignSystem.tsx).
-const SUPPLEMENT_BYTES_CEILING = 337_500;
+// And on 2026-12-25 for the admin console's lists, 338,016 bytes after trimming (341,012
+// before): the small button of a table row (`ROW_BUTTON`, AdminUi.tsx), which has to outrank
+// `.ui-button`, the filter bar's button, the menu's own height and the width of an opened picture.
+const SUPPLEMENT_BYTES_CEILING = 338_100;
 
 type CompiledSheet = {
   bytes: number;

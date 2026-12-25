@@ -29,12 +29,14 @@ const HAND_OVER = /\buse(FieldValue|Typed)BeforeHydration\(/g;
 // through: the eleven that drew fields in the server's HTML now hand them over
 // (the `*-before-script.spec.ts` specs in tests/e2e/; the admin console's, by a throwaway probe).
 const NO_HAND_OVER: Record<string, string> = {
-  'src/app/admin/(console)/content/PostModerationControls.tsx':
+  'src/app/admin/(console)/generations/GenerationModerationControls.tsx':
+    'Its reason box opens on a click of Remove or Restore.',
+  'src/app/admin/(console)/posts/PostModerationControls.tsx':
     'Its reason box opens on a click of Hide, Restore or Take down.',
   'src/app/admin/(console)/updates/AdminUpdatesConsole.tsx':
     'Draws no field until the client’s read of /api/admin/support-hub has come back; the server draws its loading line (admin-updates-console.test.tsx holds its HTML to no field).',
-  'src/app/admin/(console)/users/[userId]/GenerationModerationControls.tsx':
-    'Its reason box opens on a click of Remove or Restore.',
+  'src/app/admin/AdminSearch.tsx':
+    'Its box is in the search dialog, which opens on a press of Search or ⌘K.',
   'src/app/auth/reset-password/page.tsx':
     'The new-password fields draw once the client has read the recovery session; the server draws the check’s spinner.',
   'src/app/create-layout/LayoutAssistantPanel.tsx':

@@ -9,6 +9,8 @@ import { Ban, Link2, Link2Off, Undo2 } from 'lucide-react';
 import { Text } from '@/components/DesignSystem';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
+import { useAdminNotice } from '../../AdminNotice';
+
 type ReferralReviewAction = 'block' | 'unblock' | 'disable_link' | 'enable_link';
 
 const PENDING_LABELS: Record<ReferralReviewAction, string> = {
@@ -29,6 +31,7 @@ export function ReferralReviewActions({
   inviterCode: { id: string; enabled: boolean } | null;
 }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const [reason, setReason] = useState('');
   // The table is drawn on the server: a reason typed before the page's script
   // ran never reached this state, and the buttons stayed disabled over it.
@@ -46,6 +49,7 @@ export function ReferralReviewActions({
   const submit = async (action: ReferralReviewAction) => {
     setPending(action);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch('/api/admin/referrals', {

@@ -26,6 +26,43 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+/** The backend panels' own keys in plain words. A key added there later still reads, split into words. */
+const METRIC_LABELS: Record<string, string> = {
+  jobs: 'Background jobs',
+  schedulerDailyInvocations: 'Scheduled runs a day',
+  missingEnvironmentCapabilities: 'Missing settings',
+  generationCreditCost: 'Credits spent on generations',
+  aiUsageCreditCost: 'Credits spent on AI helpers',
+  quoteRequests: 'Price checks',
+  mediaReadRequests: 'Media requests',
+  storageBytes: 'Storage used (bytes)',
+  total: 'All alerts',
+  degraded: 'Failing',
+  warning: 'Warnings',
+  moderationOpenReports: 'Open reports',
+  moderationOldestAgeMinutes: 'Oldest report (minutes)',
+  balanceCredits: 'Balance (credits)',
+  thresholdCredits: 'Alert below (credits)',
+  episodeLevel: 'Alert level',
+  observedAt: 'Balance read',
+  lastCheckedAt: 'Last checked',
+  lastCheckError: 'Last check’s error',
+  recoveryCredits: 'Clears above (credits)',
+  consecutiveFailures: 'Failed checks in a row',
+};
+
+function metricLabel(key: string): string {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return METRIC_LABELS[key] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function metricValue(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'number') return value.toLocaleString();
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return /At$/.test(key) ? formatTimestamp(String(value)) : String(value);
+}
+
 export default async function AdminOverviewPage() {
   await requireAdminIdentity();
   const overview = await collectAdminOverview(createServiceClient());
@@ -38,49 +75,55 @@ export default async function AdminOverviewPage() {
         description="Platform counters and the live backend health, cost, and alert panels."
       />
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label="Registered users"
           value={counters.totalUsers}
           hint={`+${counters.newUsers7d} in 7 days · ${counters.guestSessions} guest sessions`}
           icon={Users}
+          href="/admin/users"
         />
-        <StatCard label="Posts" value={counters.totalPosts} hint={`+${counters.newPosts7d} in 7 days`} icon={FileImage} />
+        <StatCard label="Posts" value={counters.totalPosts} hint={`+${counters.newPosts7d} in 7 days`} icon={FileImage} href="/admin/posts" />
         <StatCard
           label="Generations 24h"
           value={counters.generations24h}
-          hint={`${counters.failedGenerations24h} failed`}
           icon={Sparkles}
-          tone={counters.failedGenerations24h > 0 ? 'warning' : 'neutral'}
+          href="/admin/generations?when=24h"
         />
+        <StatCard
+          label="Failed 24h"
+          value={counters.failedGenerations24h}
+          hint="Opens the reasons"
+          icon={AlertTriangle}
+          tone={counters.failedGenerations24h > 0 ? 'warning' : 'ok'}
+          href="/admin/generations?status=failed&when=24h"
+        />
+      </section>
+
+      <section className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label="Open reports"
           value={counters.openModerationReports}
           hint="4h review SLO"
           icon={ShieldAlert}
           tone={counters.openModerationReports > 0 ? 'danger' : 'ok'}
+          href="/admin/moderation"
         />
-      </section>
-
-      <section className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Paid orders 30d"
           value={counters.paidOrders30d}
           hint="Web (Razorpay) only · app store sales are under Revenue"
           icon={BadgeIndianRupee}
+          href="/admin/revenue"
         />
-        <Link
+        <StatCard
+          label="Referrals to review"
+          value={counters.referralsAwaitingReview}
+          hint="Blocked by the abuse guard"
+          icon={Gift}
+          tone={counters.referralsAwaitingReview > 0 ? 'warning' : 'neutral'}
           href="/admin/referrals?state=blocked"
-          className="ui-focus-ring block rounded-2xl"
-        >
-          <StatCard
-            label="Referrals to review"
-            value={counters.referralsAwaitingReview}
-            hint="Blocked by the abuse guard"
-            icon={Gift}
-            tone={counters.referralsAwaitingReview > 0 ? 'warning' : 'neutral'}
-          />
-        </Link>
+        />
       </section>
 
       <section className="mt-8">
@@ -110,7 +153,10 @@ export default async function AdminOverviewPage() {
                     <Text as="h3" variant="label">{panel.title}</Text>
                     <StatusBadge status={panel.status} />
                   </div>
-                  <Text variant="bodySm" className="mt-2">{panel.summary}</Text>
+                  {/* The alerts' summary joins its lines with " | ". */}
+                  {panel.summary.split(' | ').map((line, index) => (
+                    <Text key={index} variant="bodySm" className="mt-2 break-words">{line}</Text>
+                  ))}
                   {panel.issueCount > 0 ? (
                     <Text variant="caption" className="mt-2 text-[var(--ui-accent-danger)]">
                       {panel.issueCount} issue{panel.issueCount === 1 ? '' : 's'}
@@ -121,10 +167,10 @@ export default async function AdminOverviewPage() {
                     {Object.entries(panel.metrics).slice(0, 6).map(([key, value]) => (
                       <div key={key} className="flex items-baseline justify-between gap-3">
                         <dt>
-                          <Text as="span" variant="caption">{key}</Text>
+                          <Text as="span" variant="caption">{metricLabel(key)}</Text>
                         </dt>
                         <dd className="font-mono text-[12px] text-[var(--ui-text-secondary)]">
-                          {value === null ? '—' : String(value)}
+                          {metricValue(key, value)}
                         </dd>
                       </div>
                     ))}
@@ -146,8 +192,8 @@ export default async function AdminOverviewPage() {
           <DataTable columns={['Field', 'Value']}>
             {Object.entries(dashboard.alertDelivery as Record<string, unknown>).map(([key, value]) => (
               <tr key={key}>
-                <Td>{key}</Td>
-                <Td mono>{value === null || value === undefined ? '—' : String(value)}</Td>
+                <Td>{metricLabel(key)}</Td>
+                <Td mono>{metricValue(key, value)}</Td>
               </tr>
             ))}
           </DataTable>
@@ -164,7 +210,8 @@ export default async function AdminOverviewPage() {
             { href: '/admin/users', label: 'Users & credits' },
             { href: '/admin/revenue', label: 'Revenue' },
             { href: '/admin/payouts', label: 'Creator payouts' },
-            { href: '/admin/content', label: 'Content' },
+            { href: '/admin/generations', label: 'Generations' },
+            { href: '/admin/posts', label: 'Posts' },
             { href: '/admin/system', label: 'System' },
           ].map((link) => (
             <Link key={link.href} href={link.href} className="ui-button ui-button-secondary ui-focus-ring">

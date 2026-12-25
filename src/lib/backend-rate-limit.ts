@@ -127,6 +127,13 @@ export const ADMIN_CONTENT_MODERATION_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** The console's search box (which asks as the operator types) and opening a covered creation. */
+export const ADMIN_CONSOLE_READ_RATE_LIMIT = {
+  scope: 'admin-console-read',
+  limit: 600,
+  windowSeconds: 10 * 60,
+} as const;
+
 export const ADMIN_USER_SANCTION_RATE_LIMIT = {
   scope: 'admin-user-sanction',
   limit: 30,

@@ -7,7 +7,8 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: refreshMock }),
 }));
 
-import { PostModerationControls } from '@/app/admin/(console)/content/PostModerationControls';
+import { AdminNoticeHost } from '@/app/admin/AdminNotice';
+import { PostModerationControls } from '@/app/admin/(console)/posts/PostModerationControls';
 
 const POST_ID = '11111111-0000-4000-8000-000000000001';
 const SUBMISSION_ID = '22222222-0000-4000-8000-000000000002';
@@ -43,7 +44,7 @@ describe('PostModerationControls', () => {
       });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<PostModerationControls postId={POST_ID} reviewStatus="visible" />);
+    render(<PostModerationControls postId={POST_ID} reviewStatus="visible" />, { wrapper: AdminNoticeHost });
     fireEvent.click(screen.getByRole('button', { name: 'Take down' }));
     fireEvent.change(screen.getByLabelText('Reason (required)'), {
       target: { value: 'Confirmed policy violation.' },
@@ -71,13 +72,14 @@ describe('PostModerationControls', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<PostModerationControls postId={POST_ID} reviewStatus="visible" />);
+    render(<PostModerationControls postId={POST_ID} reviewStatus="visible" />, { wrapper: AdminNoticeHost });
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
     fireEvent.change(screen.getByLabelText('Reason (required)'), { target: { value: 'Looks wrong.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm hide' }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/STILL ON SHOW: 2 other posts of this creator show the same creation/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See the post' })).toHaveAttribute('href', `/admin/posts?q=${POST_ID}`);
   });
 
   // A creation's own post hidden by hand has to be able to come back before its removed creation
@@ -89,7 +91,7 @@ describe('PostModerationControls', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<PostModerationControls postId={POST_ID} reviewStatus="hidden" />);
+    render(<PostModerationControls postId={POST_ID} reviewStatus="hidden" />, { wrapper: AdminNoticeHost });
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
     fireEvent.change(screen.getByLabelText('Reason (required)'), { target: { value: 'Hidden by mistake.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm restore' }));

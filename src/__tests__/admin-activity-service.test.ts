@@ -5,17 +5,29 @@ import { collectAdminActivity } from '@/lib/admin-activity-service';
 
 /** The equality filters each table was read with, as "table.column=value". */
 const filters: string[] = [];
+/** The tables read, in order. */
+const tables: string[] = [];
 
 function client(rows: Record<string, Array<Record<string, unknown>>>) {
   filters.length = 0;
+  tables.length = 0;
   return {
     from(table: string) {
-      const result = { data: rows[table] ?? [], error: null };
+      tables.push(table);
+      const all = rows[table] ?? [];
+      const result = { data: all, error: null };
       const builder: Record<string, unknown> = {};
       const chain = () => builder;
       Object.assign(builder, {
         select: chain,
         not: chain,
+        gte: (column: string, value: unknown) => {
+          filters.push(`${table}.${column}>=${String(value)}`);
+          return builder;
+        },
+        range: (from: number, to: number) => Promise.resolve({
+          data: all.slice(from, to + 1), error: null, count: all.length, status: 200,
+        }),
         eq: (column: string, value: unknown) => {
           filters.push(`${table}.${column}=${String(value)}`);
           return builder;
@@ -65,6 +77,13 @@ const SOURCES = {
     id: 'rr2', attribution_id: null, referral_code_id: 'c0de0000-0000-4000-8000-000000000002',
     action: 'disable_code', reviewer_id: 'r1', reason: 'Repeated self-invites.',
     created_at: '2026-08-18T06:00:00.000Z',
+  }],
+  admin_media_views: [{
+    id: 'v1', reviewer_id: 'r1', subject_type: 'generation', subject_id: 'abcdef12-0000-4000-8000-000000000001',
+    owner_user_id: 'u2', created_at: '2026-08-18T13:00:00.000Z',
+  }, {
+    id: 'v2', reviewer_id: 'r1', subject_type: 'post', subject_id: 'fedcba21-0000-4000-8000-000000000002',
+    owner_user_id: null, created_at: '2026-08-10T13:00:00.000Z',
   }],
 };
 
@@ -182,6 +201,69 @@ describe('collectAdminActivity', () => {
     expect(feed.truncated).toBe(true);
   });
 
+  it('lists one type of action on its own', async () => {
+    const feed = await collectAdminActivity(client(SOURCES), { kind: 'post-moderation' });
+
+    expect(feed.entries.map((entry) => entry.id)).toEqual(['post-action-pa1', 'post-report-p1']);
+    expect(feed.total).toBe(2);
+  });
+
+  it('lists what was done since a moment', async () => {
+    const feed = await collectAdminActivity(client(SOURCES), { since: '2026-08-18T10:30:00.000Z' });
+
+    expect(feed.entries.map((entry) => entry.id)).toEqual(['sanction-s1', 'post-action-pa1', 'post-report-p1']);
+  });
+
+  // The console promises that opening something private is recorded, so the
+  // record has to be readable; among the decisions it would bury them.
+  it('keeps private media opened out of the decisions, and lists it when asked', async () => {
+    const decisions = await collectAdminActivity(client(SOURCES));
+    expect(decisions.entries.some((entry) => entry.kind === 'media-view')).toBe(false);
+    expect(tables).not.toContain('admin_media_views');
+
+    const looks = await collectAdminActivity(client(SOURCES), { kind: 'media-view' });
+    expect(looks.entries).toMatchObject([
+      { action: 'opened a private generation', summary: 'Generation abcdef12…', subjectUserId: 'u2', reviewerId: 'r1' },
+      { action: 'opened a private post', summary: 'Post fedcba21…', subjectUserId: null },
+    ]);
+  });
+
+  // Looks are the one record an evening of reviewing fills past any cap, so all of it has to be reachable.
+  it('pages every private item opened, past the newest 250', async () => {
+    const looks = Array.from({ length: 620 }, (_, index) => ({
+      id: `v${index}`, reviewer_id: 'r1', subject_type: 'generation', subject_id: `abcdef12-${index}`,
+      owner_user_id: 'u2', created_at: '2026-08-18T13:00:00.000Z',
+    }));
+    const read = (options: { offset?: number; since?: string }) => (
+      collectAdminActivity(client({ ...SOURCES, admin_media_views: looks }), { kind: 'media-view', pageSize: 50, ...options })
+    );
+
+    const last = await read({ offset: 600 });
+    expect(last).toMatchObject({ total: 620, offset: 600, pageSize: 50, truncated: false });
+    expect(last.entries.map((entry) => entry.id)).toEqual(looks.slice(600).map((look) => `media-view-${look.id}`));
+
+    // An address past the end lands on the first page, as every list of the console does.
+    expect((await read({ offset: 5000 })).offset).toBe(0);
+    await read({ since: '2026-08-18T00:00:00.000Z' });
+    expect(filters).toEqual(['admin_media_views.created_at>=2026-08-18T00:00:00.000Z']);
+  });
+
+  it('flags a capped source only where what it left out would be listed', async () => {
+    const many = Array.from({ length: 250 }, (_, index) => ({
+      id: `c${index}`, user_id: 'u1', reviewer_id: 'r1',
+      credits_delta: 1, promotional_credits_delta: 0, reason: 'bulk',
+      created_at: new Date(Date.UTC(2026, 7, 18, 10) - index * 60 * 60_000).toISOString(),
+    }));
+    const sources = { ...SOURCES, admin_credit_adjustments: many };
+
+    // Every row read is inside the month, so there may be more behind the cap.
+    expect((await collectAdminActivity(client(sources), { since: '2026-08-01T00:00:00.000Z' })).truncated).toBe(true);
+    // The oldest row read is older than the window: the window is complete.
+    expect((await collectAdminActivity(client(sources), { since: '2026-08-17T00:00:00.000Z' })).truncated).toBe(false);
+    // Another type's list is not short of anything.
+    expect((await collectAdminActivity(client(sources), { kind: 'payout' })).truncated).toBe(false);
+  });
+
   it('surfaces a query failure instead of reporting a partial log as complete', async () => {
     const failing = {
       from: () => {
@@ -190,11 +272,13 @@ describe('collectAdminActivity', () => {
         Object.assign(builder, {
           select: chain, not: chain, eq: chain, order: chain,
           limit: () => Promise.resolve({ data: null, error: new Error('permission denied') }),
+          range: () => Promise.resolve({ data: null, error: new Error('permission denied'), count: null, status: 403 }),
         });
         return builder;
       },
     } as unknown as SupabaseClient;
 
     await expect(collectAdminActivity(failing)).rejects.toThrow(/permission denied/);
+    await expect(collectAdminActivity(failing, { kind: 'media-view' })).rejects.toThrow(/permission denied/);
   });
 });

@@ -7,6 +7,8 @@ import clsx from 'clsx';
 
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
+import { useAdminNotice } from '../../AdminNotice';
+
 /**
  * Marks a contact enquiry dealt with, or reopens one.
  *
@@ -22,6 +24,7 @@ export function ContactTriageControls({
   isHandled: boolean;
 }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const [note, setNote] = useState('');
   // The queue is drawn on the server, and a note typed (in an enquiry opened) before the page's
   // script ran never reached this state: "Mark handled" sent an empty note (2026-11-06). A handled
@@ -34,6 +37,7 @@ export function ContactTriageControls({
   async function submit(handled: boolean) {
     setPending(true);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch('/api/admin/contact', {

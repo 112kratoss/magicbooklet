@@ -8,10 +8,13 @@ import { BadgeCheck, Ban } from 'lucide-react';
 import { Text } from '@/components/DesignSystem';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
+import { useAdminNotice } from '../../AdminNotice';
+
 type PayoutAction = 'mark_paid' | 'reject';
 
 export function PayoutActions({ requestId, amountUsd }: { requestId: string; amountUsd: string }) {
   const router = useRouter();
+  const say = useAdminNotice();
   const [note, setNote] = useState('');
   const [reference, setReference] = useState('');
   // The queue is drawn on the server, and what was typed before the page's script ran never
@@ -26,6 +29,7 @@ export function PayoutActions({ requestId, amountUsd }: { requestId: string; amo
   const submit = async (action: PayoutAction) => {
     setPending(action);
     setError(null);
+    say(null);
 
     try {
       const response = await fetch('/api/admin/payouts', {

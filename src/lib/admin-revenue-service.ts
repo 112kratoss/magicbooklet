@@ -58,8 +58,18 @@ export type AdminRevenueRail = {
   creditsIssued: number | null;
 };
 
+/**
+ * Which orders the list shows. `money` is every order that is or was to be paid
+ * with money, paid or not: a free recipe unlock writes a $0 'paid' order, and
+ * some 150 a month of those buried the few real sales.
+ */
+export const ADMIN_REVENUE_ORDER_VIEWS = ['money', 'paid', 'unpaid', 'unlocks', 'all'] as const;
+export type AdminRevenueOrderView = (typeof ADMIN_REVENUE_ORDER_VIEWS)[number];
+
 export type AdminRevenueOrder = {
   id: string;
+  /** A free or credit unlock: an order row that is not a sale. */
+  isUnlock: boolean;
   rail: AdminRevenueRail['key'];
   status: string;
   amountSubunits: number | null;
@@ -74,7 +84,7 @@ export type AdminRevenueReport = {
   since: string;
   rails: AdminRevenueRail[];
   recentOrders: AdminRevenueOrder[];
-  /** Orders across all rails in the window, so a pager knows its bounds. */
+  /** Orders across all rails in the window that the chosen view lists, so a pager knows its bounds. */
   orderTotal: number;
   orderOffset: number;
   orderPageSize: number;
@@ -190,6 +200,7 @@ export async function collectAdminRevenueReport(
     now?: Date;
     orderOffset?: number;
     orderPageSize?: number;
+    orderView?: AdminRevenueOrderView;
   } = {},
 ): Promise<AdminRevenueReport> {
   const windowDays = options.windowDays ?? 30;
@@ -288,9 +299,10 @@ export async function collectAdminRevenueReport(
     }))),
   ];
 
-  const recentOrders: AdminRevenueOrder[] = [
+  const orders: AdminRevenueOrder[] = [
     ...creditRows.map((row) => ({
       id: String(row.id),
+      isUnlock: false,
       rail: 'razorpay-credits' as const,
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount === 'number' ? row.amount : null,
@@ -301,6 +313,7 @@ export async function collectAdminRevenueReport(
     })),
     ...mobileRows.map((row) => ({
       id: String(row.id),
+      isUnlock: false,
       rail: 'mobile-iap' as const,
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
@@ -311,6 +324,7 @@ export async function collectAdminRevenueReport(
     })),
     ...marketplaceRows.map((row) => ({
       id: String(row.id),
+      isUnlock: row.amount_subunits === 0 || isCreditUnlockOrder(row.razorpay_order_id),
       rail: 'marketplace' as const,
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
@@ -321,6 +335,7 @@ export async function collectAdminRevenueReport(
     })),
     ...bundleRows.map((row) => ({
       id: String(row.id),
+      isUnlock: row.amount_subunits === 0 || isCreditUnlockOrder(row.razorpay_order_id),
       rail: 'resource-bundles' as const,
       status: String(row.status ?? ''),
       amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
@@ -330,6 +345,16 @@ export async function collectAdminRevenueReport(
       reference: (row.razorpay_payment_id as string | null) ?? null,
     })),
   ].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+
+  const orderView = options.orderView ?? 'money';
+  const recentOrders = orders.filter((order) => {
+    if (orderView === 'all') return true;
+    if (orderView === 'unlocks') return order.isUnlock;
+    if (order.isUnlock) return false;
+    if (orderView === 'paid') return classify(order.status) === 'succeeded';
+    if (orderView === 'unpaid') return classify(order.status) !== 'succeeded';
+    return true;
+  });
 
   // This rail merge is paged in memory rather than by `.range()`, so it has to
   // reproduce runPagedQuery's fallback itself: an offset past the end shows the

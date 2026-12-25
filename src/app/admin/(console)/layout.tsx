@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 
+import { AdminNoticeHost } from '@/app/admin/AdminNotice';
 import { AdminShell } from '@/app/admin/AdminShell';
 import { authenticateAdminPage } from '@/lib/admin-auth';
 import { countOpenModerationReports } from '@/lib/admin-moderation-service';
@@ -27,7 +28,7 @@ export default async function AdminConsoleLayout({ children }: { children: React
 
   return (
     <AdminShell username={auth.identity.username} badges={{ moderation: openReports, support: supportWaiting }}>
-      {children}
+      <AdminNoticeHost>{children}</AdminNoticeHost>
     </AdminShell>
   );
 }

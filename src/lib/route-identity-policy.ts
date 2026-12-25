@@ -347,6 +347,8 @@ const PUBLIC_ROUTES = [
 /** Cron, webhooks, ops and the admin console: no end-user identity involved. */
 const SERVICE_ROUTES = [
   '/api/admin/session',
+  '/api/admin/search',
+  '/api/admin/media/open',
   '/api/admin/users/credits',
   '/api/admin/payouts',
   '/api/admin/referrals',

@@ -10,6 +10,7 @@ import { createAdminSupportTransport } from '@/components/support-chat/support-c
 import { useSupportChat } from '@/components/support-chat/use-support-chat';
 
 import { supportInitials } from '../../../../../ugc-mobile/lib/support-conversation-policy/support-conversation-policy';
+import { useAdminNotice } from '../../AdminNotice';
 
 /**
  * The operator's side of one account's support thread: the shared chat, read
@@ -30,6 +31,7 @@ export function AdminSupportThread({
 }) {
   const transport = useMemo(() => createAdminSupportTransport(conversationId), [conversationId]);
   const chat = useSupportChat({ viewer: 'staff', transport });
+  const say = useAdminNotice();
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
 
@@ -38,6 +40,7 @@ export function AdminSupportThread({
   const switchStatus = async (action: 'resolve' | 'reopen') => {
     setSwitching(true);
     setSwitchError(null);
+    say(null);
     // A resolve is held to what the operator was shown: the account's latest
     // message on screen. One that came in since refuses it, so it is read first.
     const messages = chat.state.kind === 'ready' ? chat.state.messages : [];
