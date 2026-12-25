@@ -36,13 +36,13 @@ describe('a shot handed to a model that takes no clip', () => {
 
   it('says the shot with its numbers, in parts, no longer than the model works well with', () => {
     expect(handoff.parts.goal).toBe('June hails a taxi. One continuous 10 s shot, no cuts.');
-    expect(handoff.parts.shot).toMatch(/a city street\. 32 mm lens, the camera 0\.9 m above the ground\. First frame: JUNE on the right \(77% across\), from behind, head to toe/u);
+    expect(handoff.parts.shot).toMatch(/^A city street\. First frame: JUNE on the right \(77% across\), from behind, head to toe/u);
     // How large each is when it stops, and what cuts it: the one thing a model had to guess before.
     expect(handoff.parts.action).toBe(
       "0 to 5.4 s, TAXI drives toward us, up to JUNE, and stops on the left (29% across), about half the frame's height, cut by the left edge. " +
         "6.3 to 8.3 s, JUNE walks to the left and away from us, up to TAXI, and stops in the centre (54% across), head to toe, about half the frame's height.",
     );
-    expect(handoff.parts.camera).toBe('The camera slowly pushes forward, 3 m, over the whole shot.');
+    expect(handoff.parts.camera).toBe('Opens on a wide shot from behind JUNE, 32 mm lens, at hip height (0.9 m). The camera slowly pushes forward, 3 m, over the whole shot.');
     expect(handoff.parts.light).toBe('Night.');
     expect(words(handoff.prompt)).toBeLessThanOrEqual(MUSE.wordsFor(10).most);
     expect(handoff.prompt.split('\n').map((line) => line.split(':')[0])).toEqual(['GOAL', 'SHOT', 'ACTION', 'CAMERA', 'LIGHT']);
@@ -85,9 +85,10 @@ describe('a shot handed to a model that takes a clip', () => {
 
   it('opens with what the clip is, says who each stand-in is, and leaves the numbers to the clip', () => {
     expect(handoff.prompt.startsWith(`${HAPPY.clip!.opening}\n\nGOAL: `)).toBe(true);
-    expect(handoff.parts.shot).toBe('The place is a city street. JUNE is the blue figure on the right, from behind. TAXI is the red sedan car left of centre, facing us.');
+    expect(handoff.parts.shot).toBe('A city street. JUNE is the blue figure on the right, from behind. TAXI is the red sedan car left of centre, facing us.');
     expect(handoff.prompt).not.toMatch(/% across|mm lens|the frame's height|cut by|whole in frame|head to toe/u);
-    expect(handoff.parts).not.toHaveProperty('camera');
+    // The clip is the camera's path. Words add how the picture opens, and a camera that holds still (layout-handoff-camera.test.ts).
+    expect(handoff.parts.camera).toBe('Opens on a wide shot from behind JUNE, at hip height.');
     expect(handoff.inputs).toEqual([{ slot: 'videoReferences', kind: 'video', from: 'request_layout_export', shot_id: 'sh1' }]);
     expect(handoff.does_not_fit).toEqual([]);
   });
@@ -144,7 +145,8 @@ describe('what the handoff does with a shot that says little, or too much', () =
     const provider: LayoutMomentProvider = { id: 'test', momentsOf: () => ({ moments: many }) };
     const handoff = buildLayoutHandoff(build(TAXI), 'sh1', MUSE, { providers: [provider] });
     expect(handoff.prompt).toContain('the blow happens');
-    expect(words(handoff.prompt)).toBeLessThanOrEqual(MUSE.wordsFor(10).most);
+    // Of the length the model works well with, which the creator's own note is not counted against.
+    expect(words(handoff.prompt) - words('June hails a taxi')).toBeLessThanOrEqual(MUSE.wordsFor(10).most);
     expect(handoff.left_out.length).toBeGreaterThan(1);
     expect(handoff.left_out.join(' ')).not.toContain('the blow');
   });

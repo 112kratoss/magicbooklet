@@ -37,6 +37,8 @@ export function layoutMarkToolSelection(state: Pick<LayoutStudioState, 'doc' | '
     const first = selection.entityIds.find((id) => !isKitAsset(scene?.entities.find((entity) => entity.id === id)?.assetId));
     return first === undefined ? null : { kind: 'entity', entityId: first };
   }
+  // An effect has no marks: with nothing selected, a press chooses whose they are.
+  if (selection?.kind === 'effect') return null;
   return selection;
 }
 
@@ -204,6 +206,7 @@ export function runLayoutStudioEdit(
       return;
     case 'hide': {
       const next = layoutHiddenAfter(state, command.what);
+      if (!next && command.what === 'selected' && state.selection?.kind === 'effect') controller.announce(LAYOUT_STUDIO_WORDS.outline.effectStays);
       if (!next) return;
       store.setState({ hidden: next.hidden, selection: next.selection });
       controller.announce(next.newlyHidden > 0 ? LAYOUT_STUDIO_WORDS.outline.hid(next.newlyHidden) : LAYOUT_STUDIO_WORDS.outline.shownAll);

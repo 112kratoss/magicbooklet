@@ -38,14 +38,32 @@ describe("a fight in a prompt's ACTION", () => {
   it.each(['muse-video-2.0', 'happywan'])('is told blow by blow, each with what comes of it, for %s', (modelId) => {
     const { prompt, missing } = handed(doc, modelId);
     for (const words of [
-      "1.5 s, MARCO throws a left jab at LIN's head, and LIN blocks it.",
-      "2.2 s, MARCO throws a right cross at LIN's head, and LIN ducks under it.",
+      "1.5 s, MARCO throws a left jab at LIN's head; LIN blocks it.",
+      "2.2 s, MARCO throws a right cross at LIN's head; LIN ducks under it.",
       "3.2 s, LIN lands a left hook on MARCO's body.",
-      "4.4 s, LIN lands a right roundhouse kick on MARCO's head, and MARCO staggers back.",
-      "6 s, LIN lands a right side kick on MARCO's body, and MARCO goes down.",
+      "4.4 s, LIN lands a right roundhouse kick on MARCO's head; MARCO staggers back.",
+      "6 s, LIN lands a right side kick on MARCO's body; MARCO goes down.",
     ]) expect(prompt).toContain(words);
     // Their guards and falls are told by the blows: no pose is left for the creator to describe.
     expect(missing.join(' ')).not.toMatch(/\b(motion|pose)/iu);
+  });
+
+  it('leaves nobody to be asked which hand does what where their blows say it', () => {
+    const hands = (beats: unknown[], modelId = 'happywan') => handed(fight(beats), modelId).loose.filter((line) => /hand/iu.test(line));
+    const jab = beat(1.5, 'marco', 'lin', 'jab', 'head', 'lands');
+    expect(hands([jab, beat(3, 'lin', 'marco', 'hook', 'body', 'lands')])).toEqual([]);
+    expect(hands([jab, beat(3, 'lin', 'marco', 'elbow', 'head', 'lands')], 'muse-video-2.0')).toEqual([]);
+    // A foot is no hand: LIN's are still for the creator to say.
+    const kick = beat(3, 'lin', 'marco', 'side_kick', 'body', 'staggers');
+    expect(hands([jab, kick])).toEqual(['Hands: the layout does not say which hand LIN uses. Say it if it matters.']);
+    expect(hands([kick])).toEqual(['Hands: the layout does not say which hand does what. Say it if it matters.']);
+  });
+
+  it('asks again for the hands of a blow that was left out', () => {
+    const model = layoutHandoffModel(models.find(({ id }) => id === 'muse-video-2.0')!)!;
+    const { loose, left_out } = buildLayoutHandoff(doc, 'sh1', { ...model, wordsFor: () => ({ fewest: 1, most: 10 }) });
+    expect(left_out.join(' ')).toMatch(/left jab/u);
+    expect(loose.join(' ')).toMatch(/which hand does what/u);
   });
 
   it('leaves the steps between the blows to the fight, and still says who came to it', () => {
@@ -70,7 +88,7 @@ describe("a fight in a prompt's ACTION", () => {
   it('says who gets back up between two blows, which no mark says', () => {
     const doc = fight([beat(2, 'marco', 'lin', 'cross', 'head', 'knocks_down'), beat(7, 'marco', 'lin', 'hook', 'head', 'lands')]);
     const { parts } = handed(doc, 'muse-video-2.0');
-    expect(parts.action).toMatch(/^2 s, MARCO lands a right cross on LIN's head, and LIN goes down\. 5[\d.]* to 6[\d.]* s, LIN gets back up\. 7 s, MARCO lands a left hook on LIN's head\.$/u);
+    expect(parts.action).toMatch(/^2 s, MARCO lands a right cross on LIN's head; LIN goes down\. 5[\d.]* to 6[\d.]* s, LIN gets back up\. 7 s, MARCO lands a left hook on LIN's head\.$/u);
   });
 
   it('tells a blow that no longer reaches as the miss the report calls it, and asks about it', () => {
@@ -78,9 +96,9 @@ describe("a fight in a prompt's ACTION", () => {
     expect(buildLayoutShotReport(doc, 'sh1').problems.map(({ kind }) => kind)).toContain('blow_misses');
     const { parts, missing } = handed(doc, 'muse-video-2.0');
     // What the layout plays: he strikes the air, and she falls all the same.
-    expect(parts.action).toContain("2 s, MARCO throws a left jab at LIN's head and misses. 3 s, MARCO throws a right cross at LIN's head and misses, and LIN goes down.");
+    expect(parts.action).toContain("2 s, MARCO throws a left jab at LIN's head and misses. 3 s, MARCO throws a right cross at LIN's head and misses; LIN goes down.");
     expect(parts.action).not.toMatch(/ lands /u);
-    expect(missing.join(' ')).toMatch(/The left jab MARCO throws at LIN at 2 s ends [\d.]+ m away from them, and 1 more of theirs misses: marks were changed after the fight was set\./u);
+    expect(missing.join(' ')).toMatch(/The left jab MARCO throws at LIN at 2 s ends [\d.]+ m away from them, and 1 more of theirs misses: one of them was changed after the fight was set\./u);
     // One whose fall was taken out of the layout does not go down.
     const stands = fight([beat(3, 'marco', 'lin', 'cross', 'head', 'knocks_down')], [{ op: 'set_marks', shotId: 'sh1', entityId: 'lin', marks: [{ time: 0, x: 1, z: 0, gait: 'stand' }] }]);
     expect(handed(stands, 'muse-video-2.0').parts.action).not.toMatch(/goes down/u);

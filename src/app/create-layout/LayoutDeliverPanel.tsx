@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { useWebGenerationModelCatalog } from '@/lib/generation-model-client';
+import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';
@@ -18,6 +19,7 @@ import { layoutModelLine } from '../../../ugc-mobile/lib/layout-reference/layout
 import {
   STUDIO_ACTIONS_STACK_STYLE,
   STUDIO_CLIP_PLAYER_STYLE,
+  STUDIO_COPY_WHOLE_STYLE,
   STUDIO_PAIR_STYLE,
   STUDIO_PROGRESS_STYLE,
   STUDIO_REFUSED_STYLE,
@@ -71,6 +73,8 @@ export default function LayoutDeliverPanel() {
   const fps = useLayoutStudio((state) => shotOf(state)?.fps ?? 24);
   const aspect = useLayoutStudio((state) => shotOf(state)?.aspect ?? '16:9');
   const doc = useLayoutStudio((state) => state.doc);
+  const shotId = useLayoutStudio((state) => state.shotId);
+  const effectWords = useMemo(() => (doc && shotId ? shotEffectPromptWords(doc, shotId) : ''), [doc, shotId]);
   const state = useLayoutStudio((studio) => studio.deliver);
   // An agent's clip is being drawn: the layout is held, and a second export cannot begin beside it.
   const held = useLayoutStudio(agentClipIsDrawing);
@@ -220,6 +224,15 @@ export default function LayoutDeliverPanel() {
               {words.clipLine({ seconds: plan.durationS, width: plan.width, height: plan.height, aspect: plan.aspect, frames: plan.frameCount })}
             </Text>
             <Text variant="bodySm">{words.clipLook}</Text>
+            {effectWords ? (
+              <div style={STUDIO_SECTION_STYLE} data-layout-studio-effect-words>
+                <Text variant="bodySm">{words.effectWords}</Text>
+                <Text variant="bodySm">
+                  {/* One press takes the whole sentence. */}
+                  <span style={STUDIO_COPY_WHOLE_STYLE}>{effectWords}</span>
+                </Text>
+              </div>
+            ) : null}
             {model && problems.length === 0 ? <Text variant="bodySm">{words.fits(model.name)}</Text> : null}
             {model
               ? problems.map((problem) => (

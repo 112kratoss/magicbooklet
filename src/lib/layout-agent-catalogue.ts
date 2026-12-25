@@ -28,6 +28,9 @@ import {
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove } from './layout-fight-moves';
+import { EFFECT_FAMILIES, EFFECT_KINDS } from './layout-effects';
+import { FACE_ASSET_IDS, FACE_EXPRESSIONS, faceReadout } from './layout-face';
+import { afterMotion } from './layout-motion-once';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { LAYOUT_SET_FLOORS } from './layout-set-floors';
 import { libraryGroupOf } from './layout-studio-library';
@@ -41,7 +44,9 @@ export const LAYOUT_CATALOGUE_KINDS = [
   'props',
   'shapes',
   'sets',
+  'effects',
   'motions',
+  'expressions',
   'actions',
   'camera_moves',
   'operations',
@@ -77,10 +82,36 @@ function catalogue(): Entry[] {
     if (kind === 'sets') add({ kind, id: asset.id, name: asset.name, ...setMeasures(asset.id) }, 'set environment');
     else if (kind) add({ kind, id: asset.id, name: asset.name, height_m: asset.height }, asset.promptNoun);
   }
+  for (const effect of EFFECT_KINDS) {
+    add(
+      {
+        kind: 'effects',
+        id: effect.id,
+        name: effect.name,
+        does: effect.does,
+        family: effect.family,
+        colour: EFFECT_FAMILIES[effect.family].word,
+        ...('families' in effect ? { families: effect.families } : {}),
+        ...('to' in effect ? { takes_to: effect.to === 'must' ? 'needed' : 'optional' } : {}),
+        ...(effect.sizeIs ? { size_is: effect.sizeIs, usual_size_m: effect.size } : {}),
+        usual_length_s: effect.length,
+      },
+      effect.does,
+      effect.weather ? 'effect weather' : 'effect',
+    );
+  }
   for (const preset of MOTION_PRESETS) {
     add(
-      { kind: 'motions', id: preset.id, name: preset.name, category: preset.category, duration_s: preset.duration, loops: preset.loop },
+      { kind: 'motions', id: preset.id, name: preset.name, category: preset.category, duration_s: preset.duration, loops: preset.loop, ...(afterMotion(preset.id) ? { plays: 'once' } : {}) },
       preset.category,
+    );
+  }
+  for (const expression of FACE_EXPRESSIONS) {
+    add(
+      { kind: 'expressions', id: expression.id, name: expression.name, description: expression.description, face: faceReadout(expression.pose) ?? {} },
+      expression.description,
+      ...expression.also,
+      'face expression',
     );
   }
   for (const preset of ACTION_PRESETS) {
@@ -149,6 +180,10 @@ export function layoutCatalogueOverview() {
       angles: FRAME.angle.unwrap().options,
       heights: FRAME.height.unwrap().options,
     },
+    face: {
+      subjects: [...FACE_ASSET_IDS],
+      expressions: FACE_EXPRESSIONS.map(({ id }) => id),
+    },
     routines: {
       dance: { ...routine('dance'), formations: choreoFormations().map((formation) => formation.id) },
       fight: routine('fight'),
@@ -161,6 +196,7 @@ export function layoutCatalogueOverview() {
       scenes: LAYOUT_LIMITS.scenes,
       shots_per_scene: LAYOUT_LIMITS.shotsPerScene,
       entities_per_scene: LAYOUT_LIMITS.entitiesPerScene,
+      effects_per_scene: LAYOUT_LIMITS.effectsPerScene,
       shot_seconds: [LAYOUT_LIMITS.shotDurationMinS, LAYOUT_LIMITS.shotDurationMaxS],
     },
   };
@@ -179,8 +215,16 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.'],
   add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
-  apply_motion_preset: ['presetId is an id of kind motions, and only people perform one.'],
+  apply_motion_preset: ['presetId is an id of kind motions, and only people perform one. One whose plays is once is done once, and then they stand there; the others go on until the shot ends.'],
   apply_action_preset: ['presetId is an id of kind actions.'],
+  perform_face: [
+    'entityId is a person.actor; give_face makes one of any other person. The nearest of the sixteen is the one to send: happy is smile, crying is sad, scared is shock, furious is angry or shout, disgusted is snarl.',
+    'It lies over the marks: the stand-in can walk, fight or perform a motion under it, and changing those leaves the face. shift_marks does not move it.',
+    'overS is how long the change to it takes (0.3 when left out); before the first beat the face is at rest. strength 0 to 1 scales the expression.',
+    'headTurnDeg turns the head to its left when positive, as a heading does; headNodDeg lowers the chin; headTiltDeg tilts it to its right. They add to what the body does with the head.',
+    'A face is read at MS or closer, from the front or the side: the report gives the best view of each while it lasts, and says under PROBLEMS who is hidden behind something.',
+    "The mouth moves by itself with the lines they say (set_cues).",
+  ],
   apply_camera_move: ['presetId is an id of kind camera_moves.'],
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.', FIGHT_NOTE],
   choreograph_entities: ['style and ending come from the overview\'s routines.', FIGHT_NOTE],
@@ -204,6 +248,17 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'generationId is the generation_id of one of the creator\'s finished pictures (list_creations), never an address; get_layout with for_model then gives it as a reference picture with an @name.',
   ],
   update_camera_mark: ['Give lookAt or panDeg/tiltDeg, not both.'],
+  set_presence: [
+    'Each span is {fromS, toS, fadeInS, fadeOutS}: there from fromS (0 when left out) until toS (the end), coming and going over the fades, which are inside the span. A creature that comes out of the white at 6.7 s: spans [{"fromS": 6.7, "fadeInS": 1.5}].',
+    'It is kept apart from marks: a motion, a fight or new marks do not change it.',
+  ],
+  set_effect: [
+    'at and to are a point, or somebody it follows; part front: held-out hands, a gun, a car\'s nose. A new effect needs kind, at, and sceneId where at names nobody.',
+    'beam and projectile need to; a projectile arrives at startS + lengthS. lightning comes from the sky, or from to. aura and trail are on somebody. Weather takes no at or sizeM.',
+    'onBlow, in place of at and startS: that fighter\'s blow nearest atS, kept on it through edits.',
+    'From startS 0 it is under way as the shot opens. Fire, smoke, aura, trail and weather run to the end without lengthS.',
+    'The clip draws hot orange, energy cyan, air white, earth brown: say so in the prompt.',
+  ],
 };
 
 export interface LayoutOperationDescription {

@@ -42,7 +42,8 @@ export function overlayKey(scene: Scene | null, shot: Shot | null): string {
   if (!scene || !shot) return '';
   const take = scene.blocking.find((candidate) => candidate.id === shot.blockingTakeId);
   return stableText({
-    tracks: take?.tracks ?? [],
+    // The marks alone: a face over them draws no mark and no path.
+    tracks: (take?.tracks ?? []).map((track) => [track.entityId, track.marks]),
     camera: shot.camera,
     duration: shot.duration,
     entities: scene.entities.map((entity) => [

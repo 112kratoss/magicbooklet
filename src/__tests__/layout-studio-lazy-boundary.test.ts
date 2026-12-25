@@ -171,10 +171,14 @@ function boundaryOffenders(files: string[], read: ImportReader = importsOf): str
 // Two are the server's: a layout's picture is drawn there from the same models (layout-pictures).
 const MAY_IMPORT_THREE = new Set([
   'app/create-layout/LayoutViewport.tsx',
+  'lib/layout-effects-picture.ts',
+  'lib/layout-effects-view.ts',
   'lib/layout-light-view.ts',
   'lib/layout-picture-raster.ts',
   'lib/layout-picture-stage.ts',
   'lib/layout-pictures.ts',
+  // The sculpted head of a stand-in with a face, which only the viewport's builders import.
+  'lib/layout-face-head.ts',
   'lib/layout-view-looks.ts',
   'lib/layout-view-stills.ts',
   'vendor/blockout/viewport/SceneManager.ts',
@@ -293,16 +297,16 @@ describe("the layout studio's lazy boundary", () => {
     expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).not.toContain('@/lib/layout-pictures');
   });
 
-  it('has one file that loads the drawing code, counting the studio\'s own', () => {
+  it('has two files that load the drawing code, counting the studio\'s own: for a picture, and for who a report says is hidden', () => {
     // The check above passes over the studio's files, and some of them the chat's route loads.
     const doors = (read: ImportReader = importsOf): string[] =>
       sourcesUnder(SRC)
         .filter((file) => read(file).dynamic.some((specifier) => {
           const target = resolveLocal(specifier, file);
-          return target !== null && /^lib\/layout-(picture|clip)/u.test(relative(target));
+          return target !== null && /^lib\/layout-(picture|clip|hidden)/u.test(relative(target));
         }))
         .map(relative);
-    expect(doors()).toEqual(['lib/mcp-server-service.ts']);
+    expect(doors()).toEqual(['lib/layout-agent-view.ts', 'lib/mcp-server-service.ts']);
     const second = 'lib/layout-agent-service.ts';
     expect(doors((asked) => {
       const real = importsOf(asked);

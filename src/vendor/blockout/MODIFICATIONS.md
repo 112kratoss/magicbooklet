@@ -73,8 +73,12 @@ build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Sixteen of the twenty-two files are byte-identical to the pinned commit. Six
+Fifteen of the twenty-two files are byte-identical to the pinned commit. Seven
 are changed, and each says so in its first line:
+
+- `engine/assets.ts`: one asset added to the catalogue, `person.actor`, the
+  stand-in with a face ("A stand-in with a face" below). Nothing else in the
+  file differs.
 
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
   named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
@@ -85,13 +89,22 @@ are changed, and each says so in its first line:
 - `engine/evaluate.ts`: a leg whose arrival mark says `keepFacing` turns from one
   mark's heading to the next instead of facing the way it travels, stands
   instead of walking, and is warned of only past a running pace. Whoever stands
-  still after such a leg keeps the facing they came to ("Footwork" below).
+  still after such a leg keeps the facing they came to ("Footwork" below). A
+  track's `layers` are added to the pose of whoever has them, last, after the
+  marks, the boardings and the riders (`layeredJoints`, in the same file); a head
+  goes no further with its layers than a neck does. A track with none is
+  evaluated as before. A track's marks are no longer sorted each time it is
+  asked where somebody is: its legs are in order already, and the result is the
+  same. An evaluator can take over the paths another one of the same document has
+  built (the third argument of `ShotEvaluator`), and `cameraOver` works a shot's
+  camera out over entities that are worked out already; neither changes a result.
   Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
-- `engine/types.ts`: `ActorMark.keepFacing`, and the two whole-body channels
-  named in the note on `joints`. Nothing else in the file differs.
+- `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
+  the note on `joints`, `PoseBeat`, and `layers` on an entity's track. Nothing
+  else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
@@ -114,13 +127,22 @@ are changed, and each says so in its first line:
   `AnimInput.overrides` give each joint the sign it is drawn with; those at the
   top of `engine/motions.ts` are upstream's and are not to be trusted for signs.
   `animatePerson` also reads two more pose channels, `bodyPitch` and `bodyLift`
-  ("Footwork" below). Nothing else in the file differs.
+  ("Footwork" below).
+  `buildPerson` gives a stand-in with a face a sculpted head and a slope to the
+  shoulders in place of the neck and ball, and `animatePerson` hands that head the
+  pose it was given, after the joints, and whose it is (`AnimInput.who`), since no
+  two people blink together. That stand-in's torso is shorter by the
+  0.14 of its scale that upstream's neck and pelvis add above the catalogue's
+  height, so its crown stands at that height, where a close-up is aimed. Its
+  torso's capsule also ends just under the base of the neck: upstream's rises past
+  it, which a ball of a head hides and a chin would sink into.
+  Nothing else in the file differs.
 
 ## The viewport
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,930.
+from 2,505 lines to about 1,990.
 
 How it is driven:
 
@@ -144,6 +166,12 @@ How it is driven:
   shot's camera is `src/lib/layout-scene-pose.ts`: upstream's lines, moved (see
   "Code adapted from upstream outside this folder"), which `applyTime` calls and anything else that draws a layout can
   call too. What a drag holds still is decided in `applyTime`, as before.
+- **A speaker's mouth moves.** `applyTime` hands the evaluator's state through
+  `withSpokenMouths` (`src/lib/layout-face-speech.ts`), which opens the mouth of
+  a stand-in with a face to the lines the shot has them say.
+- **No picture from inside a head.** The scene's `onBeforeRender` leaves a sculpted
+  head out while the camera of that page is inside it (`beforeHeadsAreDrawn` in
+  `src/lib/layout-face-head.ts`).
 
 Removed, because the studio does not have the feature or does it elsewhere:
 
@@ -252,6 +280,15 @@ Also changed:
 - The device pixel ratio is read again whenever the canvas is measured, so a
   window moved to a screen of another density is drawn at that screen's.
   Upstream read it once.
+- **Subjects come and go, and effects are drawn.** `src/lib/layout-effects-view.ts`
+  is called when the layout changes, at the end of `applyTime`, for the scene's
+  fog and at `dispose`. A subject that is not there is not drawn, picked or
+  stood on. An effect is picked by its shape (`picked` with an effect), boxed,
+  and dragged by the gizmo where it has a place of its own (`effectMoved`), by
+  the handles that move it in Turn mode too, since it faces no way. The mark
+  tool lets an effect be. The scene's light is told with its fog, for an effect's
+  fog to be as dark as the night. The depth and normal passes leave effects out. A layout with neither is drawn as
+  it was.
 - **A transform can be held from outside the view.** `beginModal`,
   `modalSample`, `modalPivot`, `previewModal` and `endModal` let the studio's
   keys move, turn and size the selection with the pointer (G, R and S, as 3D
@@ -345,8 +382,9 @@ A track with none of these plays exactly as it did, which
 `src/__tests__/layout-saved-playback.test.ts` holds for a fight staged before them.
 The engine's own fight and foot chase (`engine/choreography.ts`) are unchanged, and
 no longer used: `src/lib/layout-fight-routine.ts` and `src/lib/layout-chase.ts` are.
-Nor are three of its motions, `crawl-fast-military`, `slide-under` and `low-sweep`:
-`src/lib/layout-motions-own.ts` has them.
+Nor are `choreographMotion` (`engine/sequences.ts`), whose work `src/lib/layout-motion-play.ts`
+does, and six of its motions, `crawl`, `crawl-fast-military`, `slide-under`,
+`slide-feet-first`, `sit-ups` and `low-sweep`: `src/lib/layout-motions-own.ts` has them.
 
 One thing to know before writing a pose: the notes in `engine/motions.ts` say a
 negative shoulder or hip raises the limb to the front. As `viewport/builders.ts`
@@ -357,6 +395,23 @@ The library's own file is left as it is, and so is every stored layout: a motion
 turned the right way, and put on the floor, as it is applied
 (`src/lib/layout-motion-pose.ts`). A new pose follows the drawing
 (`src/lib/layout-mannequin.ts`).
+
+## A stand-in with a face
+
+Upstream's people have a plain ball for a head. Magic Booklet adds one stand-in,
+`person.actor`, whose head is sculpted and whose face moves, so that a close-up
+can carry a performance (2026-12-24).
+
+- The head is Magic Booklet's own code, `src/lib/layout-face-head.ts`: rings
+  from the neck to the crown, a mouth that opens on teeth and a tongue, lids
+  and brows. It is drawn by code as every asset here is: no file is loaded and
+  nothing is random, so an export stays reproducible.
+- A face is a layer over the marks, not a part of them, so a walk or a motion
+  and a face each keep out of the other's way. Its channels are
+  `src/lib/layout-face.ts`'s (`faceSmile`, `faceJaw` and ten more, each from 0
+  to 1), and they reach the drawing code in the pose a joint's angle does.
+- The two hooks in `viewport/builders.ts` are the whole of the change to
+  upstream's drawing code, and every other asset is built as before.
 
 ## Removed motion presets
 

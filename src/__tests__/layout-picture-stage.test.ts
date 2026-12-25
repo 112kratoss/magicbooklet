@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest';
 
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { fromHead, headOf, stagedBody } from '@/lib/layout-mannequin';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { PictureStage } from '@/lib/layout-picture-stage';
 import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
 const SIZE = { width: 128, height: 72 };
@@ -32,6 +34,89 @@ describe('a layout’s shot, drawn on the server', () => {
       const stage = stageOf(doc);
       expect(stage.boxed, id).toEqual([]);
       expect(stage.frameAt(0, { width: 64, height: 36, samples: 1 }).subjects.has('one') || id === 'env.sky', id).toBe(true);
+    }
+  });
+
+  it('keeps a face on its neck and the right way up through a fall, lying there and getting up', () => {
+    const stage = stageOf(layout(
+      { op: 'update_shot', shotId: 'sh1', durationS: 8 }, add('ana', 'person.actor', 0, 0), add('bo', 'person.man', 0, -1.2, { headingDeg: 180 }),
+      { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1.5, by: 'bo', on: 'ana', move: 'uppercut', at: 'head', outcome: 'knocks_down' }, { atS: 6.5, by: 'ana', on: 'bo', move: 'jab', outcome: 'lands' }] },
+    ));
+    const { root } = stage.subjects.find(({ id }) => id === 'ana')!;
+    const head = root.getObjectByName('face-head')!;
+    const yoke = root.getObjectByName('face-yoke')!;
+    const [crown, chin, neck, chest, up, along] = Array.from({ length: 6 }, () => new THREE.Vector3());
+    let lowest = Infinity;
+    for (let time = 1; time <= 7; time += 0.05) {
+      stage.poseAt(time);
+      root.updateMatrixWorld(true);
+      const { min, max } = (head.children[0] as THREE.Mesh).geometry.boundingBox ?? new THREE.Box3().setFromBufferAttribute((head.children[0] as THREE.Mesh).geometry.getAttribute('position') as THREE.BufferAttribute);
+      head.localToWorld(crown!.set(0, max.y, 0));
+      head.localToWorld(chin!.set(0, min.y, 0));
+      yoke.localToWorld(neck!.set(0, 0, 0));
+      yoke.localToWorld(chest!.set(0, -0.1, 0));
+      const at = `at ${time.toFixed(2)} s`;
+      expect(chin!.distanceTo(neck!), at).toBeLessThan(0.06);
+      expect(up!.subVectors(crown!, chin!).normalize().dot(along!.subVectors(neck!, chest!).normalize()), at).toBeGreaterThan(0.5);
+      lowest = Math.min(lowest, crown!.y, chin!.y);
+      expect(lowest, at).toBeGreaterThan(0);
+    }
+    // They did go down.
+    expect(lowest).toBeLessThan(0.3);
+  });
+
+  it('draws a head where the report has it, looking the way it says, in every way there is of being down', () => {
+    const places: [string, Record<string, unknown>[], number][] = [
+      ...['stand', 'crouch', 'sit', 'lie', 'fall'].map((gait): [string, Record<string, unknown>[], number] => [gait, [{ op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 1, z: 2, gait }] }], 1]),
+      ['turned', [{ op: 'perform_face', shotId: 'sh1', entityId: 'ana', beats: [{ atS: 0, expression: 'smile', headTurnDeg: 50, headNodDeg: 15, headTiltDeg: 10 }] }], 1],
+      ['struck', [add('bo', 'person.man', 1, 0.8, { headingDeg: 180 }), { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1.5, by: 'bo', on: 'ana', move: 'uppercut', at: 'head', outcome: 'knocks_down' }] }], 1.75],
+      ['knocked down', [add('bo', 'person.man', 1, 0.8, { headingDeg: 180 }), { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1.5, by: 'bo', on: 'ana', move: 'uppercut', at: 'head', outcome: 'knocks_down' }] }], 4],
+    ];
+    for (const [name, ops, time] of places) {
+      const doc = layout(add('ana', 'person.actor', 1, 2, { scale: 1.1, headingDeg: name === 'struck' || name === 'knocked down' ? 0 : 40 }), ...ops);
+      const [scene] = doc.scenes;
+      const stage = stageOf(doc);
+      stage.poseAt(time);
+      const { root } = stage.subjects.find(({ id }) => id === 'ana')!;
+      root.updateMatrixWorld(true);
+      const head = root.getObjectByName('face-head')!;
+      const box = new THREE.Box3().setFromBufferAttribute((head.children[0] as THREE.Mesh).geometry.getAttribute('position') as THREE.BufferAttribute);
+      const middle = head.localToWorld(new THREE.Vector3(0, (box.min.y + box.max.y) / 2, 0));
+      const ahead = head.localToWorld(new THREE.Vector3(0, (box.min.y + box.max.y) / 2, -1));
+      const body = stagedBody(scene!.entities.find(({ id }) => id === 'ana')!, new ShotEvaluator(scene!, scene!.shots[0]!).evaluate(time).entities.find(({ entityId }) => entityId === 'ana')!);
+      expect(middle.distanceTo(headOf(body) as THREE.Vector3), name).toBeLessThan(0.06);
+      const seen = fromHead(body, ahead);
+      expect(Math.hypot(seen.x, seen.y), name).toBeLessThan(0.06);
+      expect(seen.z, name).toBeLessThan(-0.9);
+    }
+  });
+
+  it('moves the mouth of whoever says a line, as the studio does', () => {
+    const line = { op: 'set_cues', shotId: 'sh1', cues: [{ cueId: 'l1', kind: 'line', atS: 1, lengthS: 4, by: 'ana', text: 'We should have left here an hour ago' }] };
+    const stage = stageOf(layout(add('ana', 'person.actor', 0, 0), add('cam', 'person.actor', 1, 0), line));
+    const surface = (id: string) => (stage.subjects.find((one) => one.id === id)!.root.getObjectByName('face-head')!.children[0] as THREE.Mesh).geometry.getAttribute('position');
+    const mouths = (time: number) => {
+      stage.poseAt(time);
+      return ['ana', 'cam'].map((id) => Array.from(surface(id).array).join());
+    };
+    const still = mouths(0.5);
+    const said = Array.from({ length: 30 }, (_, index) => mouths(1.2 + index * 0.1));
+    expect(new Set(said.map(([ana]) => ana)).size).toBeGreaterThan(15);
+    expect(said.every(([, cam]) => cam === still[1])).toBe(true);
+    expect(mouths(5.5)).toEqual(still);
+  });
+
+  it('leaves out the head a camera is inside, and draws who stands opposite', () => {
+    const from = (y: number, assetId = 'person.actor') => {
+      const stage = stageOf(layout(add('ana', assetId, 0, 0), add('bo', 'person.man', 0, -3, { headingDeg: 180 }), camera(0, y, 0, { x: 0, y, z: -3 })));
+      const { subjects } = stage.frameAt(0, SIZE);
+      return [subjects.has('bo'), subjects.get('ana')?.covers ?? 0] as const;
+    };
+    for (const y of [1.6, 1.55, 1.5]) {
+      const [opposite, own] = from(y);
+      expect(opposite, `${y}`).toBe(true);
+      // No more of themselves than a camera in anybody else's head sees.
+      expect(own, `${y}`).toBeLessThanOrEqual(from(y, 'person.woman')[1] + 0.002);
     }
   });
 

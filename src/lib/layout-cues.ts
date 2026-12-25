@@ -165,21 +165,29 @@ export function cueAdvice(
 const VOWEL_GROUPS = /[aeiouyàâäáãåèéêëìíîïòóôöõùúûüœæ]+/giu;
 /** The syllables of a word, by its vowels: near enough for a mouth. A sign of an unspaced script is one each. */
 const syllables = (word: string): number => Math.max(1, word.match(UNSPACED)?.length ?? word.match(VOWEL_GROUPS)?.length ?? Math.ceil([...word].length / 3));
-/** A word's last share is the lips closing before the next. */
+/** A word's last share is the lips closing before the next, and never more of it than this much of one syllable: a script with no spaces is one long word. */
 const CLOSED_SHARE = 0.18;
+const CLOSED_MOST = 0.36;
+/** What ends a word for a mouth: a space, or a stop in a script that has none. */
+const BETWEEN_WORDS = /[\s、。，！？；：…]+/u;
+/** How long a mouth takes from the face it wears to talking, and back, seconds. */
+const BEGINS_S = 0.12;
 
 /**
  * How far open someone's mouth is at a moment, 0 shut to 1 wide, from the lines they say: it opens
- * once a syllable and shuts between words. Worked out from the cues alone, so the same moment always
+ * once a syllable and shuts between words. `saying` is 1 while they say one, coming and going with
+ * its first and last tenth of a second. Worked out from the cues alone, so the same moment always
  * gives the same mouth; nothing is written to a mark.
  */
-export function mouthOpenAt(cues: readonly LayoutCue[], entityId: string, t: number): number {
+export function mouthAt(cues: readonly LayoutCue[], entityId: string, t: number): { open: number; saying: number } {
   let open = 0;
+  let saying = 0;
   for (const cue of cues) {
     if (cue.kind !== 'line' || cue.by !== entityId || t <= cue.at) continue;
     const length = cue.length ?? spokenSeconds(cue.text);
     if (t >= cue.at + length) continue;
-    const words = cue.text.split(/\s+/u).filter((word) => /[\p{L}\p{N}]/u.test(word)).map(syllables);
+    saying = Math.max(saying, Math.min(1, (t - cue.at) / BEGINS_S, (cue.at + length - t) / BEGINS_S));
+    const words = cue.text.split(BETWEEN_WORDS).filter((word) => /[\p{L}\p{N}]/u.test(word)).map(syllables);
     const total = words.reduce((sum, count) => sum + count, 0);
     if (total === 0) continue;
     // Where in the line this is, counted in syllables.
@@ -189,7 +197,7 @@ export function mouthOpenAt(cues: readonly LayoutCue[], entityId: string, t: num
         place -= count;
         continue;
       }
-      const spoken = count * (1 - CLOSED_SHARE);
+      const spoken = count - Math.min(count * CLOSED_SHARE, CLOSED_MOST);
       if (place < spoken) {
         const beat = (place / spoken) * count;
         // Every other syllable is smaller, as stressed and unstressed ones are.
@@ -198,5 +206,5 @@ export function mouthOpenAt(cues: readonly LayoutCue[], entityId: string, t: num
       break;
     }
   }
-  return Math.min(1, open);
+  return { open: Math.min(1, open), saying };
 }

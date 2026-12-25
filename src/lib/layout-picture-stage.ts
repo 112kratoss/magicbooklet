@@ -9,16 +9,19 @@ import * as THREE from 'three';
 
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { Entity } from '@/vendor/blockout/engine/types';
+import type { Entity, ShotState } from '@/vendor/blockout/engine/types';
 import { buildAsset, type BuiltAsset } from '@/vendor/blockout/viewport/builders';
 
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
+import { PictureEffects, type PictureDetail } from './layout-effects-picture';
+import { hasFace } from './layout-face';
+import { withSpokenMouths, withStillFaces } from './layout-face-speech';
 import { drawPicture, type PictureFrame, type PictureRequest, type PictureSubject } from './layout-picture-raster';
 import { aimShotCamera, followParents, poseStandIns, trackedEntityIds, type PosedStandIn } from './layout-scene-pose';
 import { applyFlatLook } from './layout-view-looks';
 
 /** What a frame is drawn at, and what it may cost. */
-export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'coverage'>;
+export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'measureOnly' | 'coverage' | 'colours'>;
 
 /**
  * What stands in for an entity whose builder failed: a box of the size the catalogue gives it, so a
@@ -37,13 +40,16 @@ export class PictureStage {
   /** The shot's camera, where the last `poseAt` left it. */
   readonly camera = new THREE.PerspectiveCamera(35, 16 / 9, 0.05, 500);
   readonly subjects: PictureSubject[] = [];
+  /** Whom the frames are of, where not of everybody (`showWhatMayHide`). */
+  private kept: ReadonlySet<string> | null = null;
   /** Entities drawn as a box because their own model could not be built. */
   readonly boxed: string[] = [];
   private readonly standIns = new Map<string, PosedStandIn>();
   private readonly evaluator: ShotEvaluator;
   private readonly tracked: ReadonlySet<string>;
+  private readonly effects: PictureEffects;
 
-  constructor(layoutScene: LayoutScene, readonly shot: LayoutShot, build: typeof buildAsset = buildAsset) {
+  constructor(private readonly layoutScene: LayoutScene, readonly shot: LayoutShot, build: typeof buildAsset = buildAsset, detail: PictureDetail = 'picture') {
     for (const entity of layoutScene.entities) {
       // As the studio's clip: what is kept out of exports is not in the picture.
       if (entity.excludeFromExport) continue;
@@ -73,22 +79,87 @@ export class PictureStage {
     this.camera.rotation.order = 'YXZ';
     this.evaluator = new ShotEvaluator(layoutScene, shot);
     this.tracked = trackedEntityIds(layoutScene, shot);
+    this.effects = new PictureEffects(this.scene, layoutScene, shot, detail);
+  }
+
+  /** How many of the stand-ins have a sculpted head, which costs far more to pose than a body does. */
+  get heads(): number {
+    return [...this.standIns.values()].filter(({ entity }) => hasFace(entity.assetId)).length;
   }
 
   /** Puts everything where the shot has it, `time` seconds in. */
   poseAt(time: number): void {
-    const state = this.evaluator.evaluate(time);
+    this.poseTo(withSpokenMouths(this.evaluator.evaluate(time), this.layoutScene, this.shot, time), time);
+  }
+
+  /** The same with every face still: for where everything stands, and not for a frame. */
+  placeAt(time: number): void {
+    this.poseTo(withStillFaces(this.evaluator.evaluate(time)), time);
+  }
+
+  private poseTo(state: ShotState, time: number): void {
     poseStandIns(this.standIns, state, time, this.tracked);
     followParents(this.standIns, this.tracked);
     aimShotCamera(this.camera, state.camera, this.shot);
   }
 
-  /** The frame the shot's own camera sees at `time`. Its shape is the size's, as the clip's is. */
-  frameAt(time: number, size: FrameSize): PictureFrame {
+  /**
+   * Hides, for the frames after it, whatever cannot stand between the camera and one of these at
+   * `time`, going by the ball around each: what is left draws them as hidden as the whole scene
+   * does. Answers whom it left.
+   */
+  showWhatMayHide(time: number, whom: ReadonlySet<string>): string[] {
     this.poseAt(time);
+    this.scene.updateMatrixWorld();
+    const eye = this.camera.position;
+    // Whoever is not there then hides nobody.
+    const balls = this.subjects.filter(({ id }) => this.effects.thereAt(id, time) > 0).map(({ id, root }) => {
+      const ball = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
+      const away = ball.center.sub(eye);
+      const distance = away.length();
+      return { id, root, away: away.normalize(), nearest: distance - ball.radius, farthest: distance + ball.radius, wide: distance > ball.radius ? Math.asin(ball.radius / distance) : Math.PI };
+    });
+    const theirs = balls.filter(({ id }) => whom.has(id));
+    const kept = balls.filter((ball) => whom.has(ball.id) || theirs.some((one) => ball.nearest < one.farthest && ball.away.angleTo(one.away) <= ball.wide + one.wide)).map(({ id }) => id);
+    this.kept = new Set(kept);
+    return kept;
+  }
+
+  /** Whether one is over the floor of the other, by their middle or by where they were put, as somebody is who lies in a bed or sits in a car. Where the last pose has them. */
+  isOver(id: string, by: string): boolean {
+    const [one, other] = [id, by].map((wanted) => this.standIns.get(wanted)?.root);
+    if (!one || !other) return false;
+    const floor = new THREE.Box3();
+    const toOther = other.matrixWorld.clone().invert();
+    other.traverse((object) => {
+      const { geometry } = object as THREE.Mesh;
+      if (!geometry) return;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      floor.union(geometry.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(toOther, object.matrixWorld)));
+    });
+    return [new THREE.Box3().setFromObject(one).getCenter(new THREE.Vector3()), one.getWorldPosition(new THREE.Vector3())].some((at) => {
+      const { x, z } = other.worldToLocal(at);
+      return x >= floor.min.x && x <= floor.max.x && z >= floor.min.z && z <= floor.max.z;
+    });
+  }
+
+  /**
+   * The frame the shot's own camera sees at `time`. Its shape is the size's, as the clip's is.
+   * Without `effects` it is of people and things alone: no fire, no weather, no fog.
+   */
+  frameAt(time: number, { effects = true, ...size }: FrameSize & { effects?: boolean }): PictureFrame {
+    this.poseAt(time);
+    const fades = new Map<string, number>();
+    for (const { id, root } of this.subjects) {
+      const amount = this.effects.thereAt(id, time);
+      root.visible = amount > 0 && (this.kept?.has(id) ?? true);
+      if (amount > 0 && amount < 1) fades.set(id, amount);
+    }
+    if (!effects) this.effects.hide();
+    const shown = effects ? this.effects.show(time, this.camera.position, (id) => this.standIns.get(id)?.root ?? null) : {};
     this.camera.aspect = size.width / size.height;
     this.camera.updateProjectionMatrix();
-    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, ...size });
+    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, fades, ...shown, ...size });
   }
 }
 
