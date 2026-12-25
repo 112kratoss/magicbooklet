@@ -191,13 +191,15 @@ export class ShotEvaluator {
 
   /**
    * Magic Booklet: `built` is another evaluator of the same document, whose paths are taken over where
-   * it has the very same list of marks. They are most of what one costs, in time and in memory.
+   * it has the very same list of marks. They are most of what one costs, in time and in memory. The
+   * bodies its cameras have been aimed at are shared where it is of the very same scene.
    */
   constructor(scene: Scene, shot: Shot, built?: ShotEvaluator) {
     this.scene = scene
     this.shot = shot
     this.cameraLegs = shot.camera.marks.length >= 2 ? buildLegs(shot.camera.marks) : []
     this.rigNoise = new RigNoise(shot.camera.rig, shot.camera.seed)
+    if (built?.scene === scene && built.shot.blockingTakeId === shot.blockingTakeId) this.trackedBodies = built.trackedBodies
 
     const take = scene.blocking.find((b) => b.id === shot.blockingTakeId) ?? scene.blocking[0]
     const tracked = new Set<string>()
@@ -585,7 +587,7 @@ export class ShotEvaluator {
     return composedAim(entity, quick, calm, from.position, from.pan, Math.tan(from.vfov / 2), ASPECT_RATIOS[aspect])
   }
 
-  /** Magic Booklet: the bodies cameras are aimed at, each at the steps of the shot (pure per document), by who they are and what they are drawn as. */
+  /** Magic Booklet: the bodies cameras are aimed at, each by the times it was read at (pure per document), by who they are and what they are drawn as. */
   private trackedBodies = new Map<string, Map<number, TrackedBody>>()
 
   /**
@@ -601,8 +603,8 @@ export class ShotEvaluator {
     const u = time / (steps * BODY_STEP_S) - nearest
     const weights = [(0.5 - u) ** 2 / 2, 0.75 - u * u, (0.5 + u) ** 2 / 2]
     const bodies = [-1, 0, 1].map((side) => {
-      const step = (nearest + side) * steps
-      let body = read.get(step)
+      const at = Math.min(Math.max(0, (nearest + side) * steps * BODY_STEP_S), this.shot.duration)
+      let body = read.get(at)
       if (!body) {
         // Where it is depends on what it rides or boards, and on nobody else.
         const needed = new Set([entity.id])
@@ -611,9 +613,9 @@ export class ShotEvaluator {
           if (carrier) needed.add(carrier)
           for (const mark of this.boardMarks.get(id) ?? []) needed.add(mark.attachTo!)
         }
-        const state = this.entitiesAt(step * BODY_STEP_S, needed).find((e) => e.entityId === entity.id)!
+        const state = this.entitiesAt(at, needed).find((e) => e.entityId === entity.id)!
         body = { place: state.position, ...drawnEnds(entity, state) }
-        read.set(step, body)
+        read.set(at, body)
       }
       return body
     })
@@ -790,8 +792,13 @@ interface TrackedBody {
 }
 
 const blended = (points: readonly V3[], weights: readonly number[]): V3 => {
-  const sum = (axis: keyof V3): number => points.reduce((total, point, i) => total + point[axis] * weights[i]!, 0);
-  return { x: sum('x'), y: sum('y'), z: sum('z') };
+  const sum: V3 = { x: 0, y: 0, z: 0 };
+  for (let i = 0; i < points.length; i++) {
+    sum.x += points[i]!.x * weights[i]!;
+    sum.y += points[i]!.y * weights[i]!;
+    sum.z += points[i]!.z * weights[i]!;
+  }
+  return sum;
 };
 
 /** A vector turned as the renderer turns one: about z, then y, then x. */

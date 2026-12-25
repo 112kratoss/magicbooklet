@@ -105,8 +105,9 @@ are changed, and each says so in its first line:
   alone. A track's marks are no longer sorted each time it is
   asked where somebody is: its legs are in order already, and the result is the
   same. An evaluator can take over the paths another one of the same document has
-  built (the third argument of `ShotEvaluator`), and `cameraOver` works a shot's
-  camera out over entities that are worked out already; neither changes a result.
+  built (the third argument of `ShotEvaluator`), and of the very same scene the
+  bodies its cameras were aimed at; and `cameraOver` works a shot's camera out over
+  entities that are worked out already. Neither changes a result.
   Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in

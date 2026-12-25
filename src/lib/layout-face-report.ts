@@ -230,7 +230,8 @@ export class SceneFaces {
     if (!filmed) {
       const { mountEntityId, trackEntityId } = shot.camera;
       const follows = [...new Set([mountEntityId, trackEntityId].flatMap((id) => (id === undefined ? [] : [this.togetherWith(id)])))];
-      const evaluator = new ShotEvaluator({ ...this.scene, blocking: [] }, shot);
+      // Of the whole scene: a lock that composes looks at whom it is aimed at at moments of its own.
+      const evaluator = new ShotEvaluator(this.scene, shot, this.built);
       this.shots.set(shot, (filmed = { follows, faces: new Map(), at: once((t) => evaluator.cameraOver(follows.flatMap((each) => each.at(t)), t)) }));
     }
     return filmed;

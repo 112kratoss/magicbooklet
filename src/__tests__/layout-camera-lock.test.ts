@@ -6,12 +6,13 @@ import { LayoutClipPainter, scriptOfShot } from '@/lib/layout-clip-render';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { drawnPerson } from '@/lib/layout-drawn-head';
+import { SceneFaces } from '@/lib/layout-face-report';
 import { findLayoutHidden } from '@/lib/layout-hidden';
 import { leanScene } from '@/lib/layout-lean-scene';
 import { add as plus, crownOf, headOf, lengthOf, mannequinRig, stagedBody, sub, times } from '@/lib/layout-mannequin';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { PictureStage } from '@/lib/layout-picture-stage';
-import { cameraBasis, projectPoint } from '@/lib/layout-shot-report';
+import { cameraBasis, LAYOUT_VIEW_MEASURES, projectPoint } from '@/lib/layout-shot-report';
 import { entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject } from '@/vendor/blockout/engine/camera';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
@@ -367,6 +368,16 @@ describe('a lock in what a server makes of a shot', () => {
     expect(found(stoodStill(doc, 0))).toEqual([]);
     expect(found(before(doc))).toEqual([expect.stringMatching(/^ANA is hidden by Wall segment/u)]);
     expect(found(stoodStill(before(doc), 0))).toEqual(found(before(doc)));
+  });
+
+  it('shows the report of the faces whom the evaluator films, also where they walked off to', () => {
+    const walks = marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 5, x: 8, z: 0, gait: 'walk' });
+    const smiles = { op: 'perform_face', shotId: 'sh1', entityId: 'a', beats: [{ atS: 6.5, expression: 'smile' }] };
+    const doc = made([add('person.actor', { label: 'ANA' }), walks, smiles, camera(8, 1.6, -2, { panDeg: 180, focalLengthMm: 50 }), lock()]);
+    const found = (of: LayoutDoc, built?: ShotEvaluator) => new SceneFaces(of.scenes[0]!, LAYOUT_VIEW_MEASURES, built).in(of.scenes[0]!.shots[0]!);
+    expect(found(doc)).toEqual([expect.objectContaining({ who: 'a', seen: 'profile', size: 'MCU' })]);
+    expect(found(doc)).toEqual(found(stoodStill(doc, 7)));
+    expect(found(doc, evaluatorOf(doc))).toEqual(found(doc));
   });
 });
 
