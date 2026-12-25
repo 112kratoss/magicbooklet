@@ -79,7 +79,7 @@ import { libraryPose } from './layout-motion-pose';
 import { getsUpFromPose, keptOnTheFloor, motionMarks, risesOffTheFloor, turnedWith } from './layout-motion-play';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
 import { leanScene } from './layout-lean-scene';
-import { isSatOn } from './layout-seats';
+import { isOnSeat } from './layout-seats';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import { FACE_ASSET_IDS, faceBeats, hasFace, type FaceBeat } from './layout-face';
@@ -831,9 +831,6 @@ function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: Fight
   return slower + comesDown(people, plan.marks) + shakesLeftBehind(scene, shot, blows);
 }
 
-/** Somebody told to sit or lie this near a seat's middle, at its own size, is on it, metres: further off they are on the floor beside it. */
-const ON_A_SEAT_M = 0.6;
-
 /** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
 const FIGHT_HALF_M = 0.6;
 const FIGHT_RING_M = 1.9;
@@ -1539,8 +1536,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }
       // A motion they were given is done the way they face; a fight is the way it was staged.
       const isSeated = ({ gait, position }: LayoutActorMark): boolean =>
-        (gait === 'sit' || gait === 'lie') &&
-        scene.entities.some(({ assetId, transform: seat }) => isSatOn(assetId) && Math.hypot(position.x - seat.position.x, position.z - seat.position.z) <= Math.min(assetSpec(assetId).footprint, ON_A_SEAT_M) * seat.scale);
+        (gait === 'sit' || gait === 'lie') && scene.entities.some((seat) => isOnSeat(seat, position));
       for (const take of scene.blocking) {
         if (take.tracks.some((track) => track.marks.some((mark) => mark.hit && (track.entityId === entity.id || mark.hit.on === entity.id)))) continue;
         const marks = marksOf(take, entity);

@@ -15,7 +15,7 @@ import type { CameraState, Entity, EntityState, ShotSizeId } from '@/vendor/bloc
 
 import { layoutCameraJumps, type LayoutCameraJump } from './layout-camera-jumps';
 import type { LayoutShot } from './layout-doc-limits';
-import { isInside, isOn, nearestInFrame, partInFrame } from './layout-handoff-frame';
+import { isInside, isOn, isOpenThrough, nearestInFrame, partInFrame } from './layout-handoff-frame';
 import { isLying, isMover, looksSteeply, secondsWords, timesOf, type LayoutShotView, type LayoutSubjectSeen } from './layout-handoff-view';
 import { cameraBasis, projectorOf, sizeFromFill, subjectView, type Projector } from './layout-shot-report';
 
@@ -134,32 +134,38 @@ const vehicleRound = (view: LayoutShotView, time: number): Entity | undefined =>
 /**
  * Whom the picture is of, first whoever has most of it nearest its middle, and people before a train
  * behind them: the labelled before the others, and a thing only where nobody else is. What stands
- * large in the middle before them all is first, whatever it is. What the camera is in is never told,
- * nor the car whose bonnet it is on.
+ * large in the middle before them all is first, whatever it is, but for what they are in, on or seen
+ * through. A name on a thing or a car does not put it before somebody nobody named. What the camera
+ * is in or on is never told.
  */
 function shownAt(view: LayoutShotView, time: number): Entity[] {
   const { camera } = view.at(time);
   const { rig, mountEntityId } = view.shot.camera;
   const [lens, round] = [lensAt(view, time), vehicleRound(view, time)];
+  // Whoever stands on what carries the camera looks over it, unless they look down at it.
+  const over = camera.tilt * DEGREES > -45 ? PERSON_M : undefined;
   const all = view.subjects.flatMap((entity) => {
     const [state, seen] = [view.stateOf(entity.id, time), view.seen(entity.id, time)];
     const part = state && partInFrame(lens, entity, state);
     const person = isPerson(entity);
     // The box of a person stands on their mark, and somebody who lies is drawn beside it: of them it is enough that they are seen.
     if (!state || !seen || !view.isThere(entity.id, time) || (!part && !person) || entity === round) return [];
-    if (rig === 'carMount' && entity.id === mountEntityId && !person && isOn(entity, state, camera.position)) return [];
+    if (rig === 'carMount' && entity.id === mountEntityId && !person && isOn(entity, state, camera.position, over)) return [];
     const large = !!part && part.share >= LARGE;
     // Of a bus the middle may be out of the picture that its side fills.
     if (!seen.inFrame && (person || !large)) return [];
     const share = person ? Math.min(1, fillOf(view, entity, time)) : part!.share * BESIDE_PEOPLE;
-    return [{ entity, ahead: part?.ahead ?? seen.metresAway, central: large && part!.middle && !person, share: share * (1 - Math.abs(seen.across - 0.5)) }];
+    return [{ entity, state, person, ahead: part?.ahead ?? seen.metresAway, central: large && part!.middle && !person && !isOpenThrough(entity), share: share * (1 - Math.abs(seen.across - 0.5)) }];
   });
+  type Shown = (typeof all)[number];
+  const holds = (thing: Shown, one: Shown): boolean => !isMover(thing.entity) && isOn(thing.entity, thing.state, one.state.position);
   const named = all.filter(({ entity }) => entity.label);
-  const some = named.length > 0 ? named : all;
+  const some = named.length === 0 ? all : named.some(({ person }) => person) ? named : [...named, ...all.filter(({ person }) => person)];
   const movers = some.filter(({ entity }) => isMover(entity));
-  const first = some.filter((one) => one.central && movers.every((other) => other === one || one.ahead < other.ahead));
+  const first = some.filter((one) => one.central && movers.every((other) => other === one || (one.ahead < other.ahead && !(other.person && holds(one, other)))));
   const then = (movers.length > 0 ? movers : some).filter((one) => !first.includes(one));
-  return [first, then].flatMap((group) => group.sort((a, b) => b.share - a.share).map(({ entity }) => entity));
+  const behind = (one: Shown): number => (!one.person && then.some((other) => other.person && other.ahead < one.ahead) ? 1 : 0);
+  return [first, then].flatMap((group) => group.sort((a, b) => behind(a) - behind(b) || b.share - a.share).map(({ entity }) => entity));
 }
 
 /** Which side of somebody the camera sees. Of a thing, or of somebody lying, none. */

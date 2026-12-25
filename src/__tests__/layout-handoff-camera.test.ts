@@ -356,6 +356,8 @@ describe('a camera mounted on something', () => {
     expect(partsFor('wan-2.7', bonnet).shot).toBe('CAB is the blue sedan car that carries the camera.');
     expect(partsFor('wan-2.7').shot).toMatch(/^CAB is the (?:\S+ )?sedan car around the camera\. JUNE is /u);
     expect(partsFor('kling-3.0-turbo').shot).toMatch(/^First frame: CAB around the camera; JUNE /u);
+    // It drives, and goes nowhere in the picture.
+    for (const modelId of ['wan-2.7', 'kling-3.0-turbo']) expect(partsFor(modelId).action, modelId).toMatch(/^0 to 8 s, CAB drives on, the camera on board\./u);
     // At nobody: which way. On a van as well, and in the back of it.
     expect(on('cab', [CAR, drives], AHEAD).clip).toBe('From inside CAB, looking out ahead, at chest height. The camera is fixed to CAB and rides with it.');
     expect(on('cab', [CAR, drives], { ...AHEAD, panDeg: 90 }).clip).toMatch(/^From inside CAB, looking out to its left, /u);
@@ -371,6 +373,21 @@ describe('a camera mounted on something', () => {
     expect(on('cab', [CAR, put('ravi', 'person.man', 0.2, 0.35, 90)], { time: 0, x: -0.35, y: 1.15, z: -0.9, panDeg: 180 }).clip).toMatch(/^(?:Medium close-up|Close-up) from the front, inside CAB, /u);
     expect(on('cab', [CAR, drives, put('june', 'person.woman', -11, -1.8, 180)], { ...AHEAD, z: -1.6 }).clip).toMatch(/^Opens on a wide shot from the side, at chest height\. The camera is fixed to CAB/u);
     expect(on('cab', [CAR, drives], { ...AHEAD, z: -2, panDeg: 180 }).clip).toBe('At chest height. The camera is fixed to CAB and rides with it.');
+  });
+
+  it('is never of what carries it, from its bed or its roof at the height of eyes either, unless it looks down at it', () => {
+    const PICKUP = [put('truck', 'vehicle.pickup', 0, 0, 90), { op: 'set_marks', shotId: 'sh1', entityId: 'truck', marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: -8, z: 0 }] }, put('june', 'person.woman', -14, -2, 180)];
+    for (const y of [2.2, 2.7]) expect(on('truck', PICKUP, { time: 0, x: 0, y, z: 0.9, panDeg: 0 }).clip, `${y} m`).toMatch(/shot (?:facing JUNE|from the side|from the front), /u);
+    const down = mountedOn('truck', PICKUP, { time: 0, x: 0, y: 3, z: 0.9, panDeg: 0 });
+    down.scenes[0]!.shots[0]!.camera.marks[0]!.tilt = (-80 * Math.PI) / 180;
+    expect(toldOf(down).clip).toContain(' of TRUCK');
+  });
+
+  it('is on board of nothing that drives over it', () => {
+    for (const assetId of ['vehicle.train', 'vehicle.bus', 'vehicle.van']) {
+      const passes = [put('it', assetId, 0, -40, 180), { op: 'set_marks', shotId: 'sh1', entityId: 'it', marks: [{ time: 0, x: 0, z: -40 }, { time: 8, x: 0, z: 40 }] }, still({ y: 1.2, z: 0 })];
+      for (const model of ['wan-2.7', 'kling-3.0-turbo']) expect(handed(passes, model).parts.action, `${assetId}, ${model}`).toMatch(/IT drives toward us/u);
+    }
   });
 
   it('moves with somebody who carries it', () => {
@@ -446,6 +463,23 @@ describe('how the picture is told', () => {
     expect(first([put('june', 'person.woman', 0, -1.2, 180), put('table', 'furniture.diningTable', 0, 0, 0)], { z: 3, tiltDeg: -10 })).toBe('Full shot from the front');
     // A car that passes close before somebody across the road.
     expect(first([put('june', 'person.woman', 1.5, -14, 180), put('cab', 'vehicle.sedan', 0, 0, 90)], { z: 8 })).toBe('Close-up of CAB from the side');
+  });
+
+  it('is of the people in it, whatever small, hollow or hanging thing beside them has a name', () => {
+    const TOM = put('tom', 'person.man', 0.8, 0, 180);
+    const unnamed = (one: Record<string, unknown>) => ({ ...one, label: undefined });
+    const at = (size: string, who: unknown[], subjectIds = ['june']) => told([...who, { op: 'frame_subject', shotId: 'sh1', subjectIds, size, angle: 'front', height: 'eye' }]).clip;
+    // In the studio a thing that is given a colour is given its name with it, and people have none until they are named.
+    expect(at('MCU', [unnamed(JUNE), put('phone', 'prop.phone', 0.7, -1, 0, { y: 0.8 })])).toMatch(/^Medium close-up from the front, /u);
+    expect(at('MS', [unnamed(JUNE), unnamed(TOM), put('booth', 'prop.phoneBooth', 0.4, -3, 0)], ['june', 'tom'])).toMatch(/^(?:Medium|Full) shot from the front, /u);
+    // In a door, in a chair, under a roof or a lamp: it is before them, round them or over them, and they are who is seen.
+    expect(at('FS', [JUNE, put('door', 'furniture.doorOpen', 0, 0, 0)])).toMatch(/^Full shot from the front, /u);
+    expect(at('MS', [JUNE, TOM, put('pavilion', 'prop.gazebo', 0.4, 0, 0)], ['june', 'tom'])).toMatch(/^(?:Medium|Full) shot from the front, /u);
+    expect(at('MS', [JUNE, TOM, put('lamp', 'furniture.chandelier', 0.4, 0, 0)], ['june', 'tom'])).toMatch(/^(?:Medium|Full) shot from the front, /u);
+    const sits = { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'sit' }] };
+    expect(at('FS', [JUNE, sits, put('wheels', 'furniture.wheelchair', 0, 0, 180)])).not.toContain('WHEELS');
+    // Before a bus that fills the width.
+    expect(told([JUNE, put('bus', 'vehicle.bus', 0, -4, 90), still({ z: 12 })]).clip).toMatch(/ facing JUNE, /u);
   });
 
   it('measures the height by whom it shows, and says where it looks up, down, or straight down', () => {
