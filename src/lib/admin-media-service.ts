@@ -6,6 +6,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import { readDeletedGenerationOwnerId } from '@/lib/moderation-ops';
 import { resolveOwnedStoredMediaUrlMap } from '@/lib/owned-media-url-batch';
 import { PRIVATE_POST_MEDIA_BUCKET, postMediaStorageBucket } from '@/lib/post-media-storage';
+import { getCanonicalStoredMediaLocation } from '@/lib/storage-ownership';
 import { thumbhashDataUrl } from '@/lib/thumbhash-data-url';
 
 /**
@@ -60,8 +61,15 @@ export function isOnShow(row: Row): boolean {
   return row.on_show === true;
 }
 
+/**
+ * A file sits in the folder of whoever made it. The signer takes the owner of
+ * any row in a list for every address in it, so one that names another
+ * account's folder is dropped here.
+ */
 function generationThumbSource(row: Row): string | null {
-  return text(row.preview_url) ?? (row.category === 'image' ? text(row.output_url) : null);
+  const source = text(row.preview_url) ?? (row.category === 'image' ? text(row.output_url) : null);
+  const stored = source ? getCanonicalStoredMediaLocation(source) : null;
+  return stored && stored.filePath.split('/')[0] !== row.user_id ? null : source;
 }
 
 /** For a row whose creation or post could not be read: nothing is assumed to be public. */

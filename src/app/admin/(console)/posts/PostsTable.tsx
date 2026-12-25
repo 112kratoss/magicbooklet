@@ -71,7 +71,7 @@ export function PostsTable({
             </Td>
             {people ? <Td><PersonLink userId={post.userId} person={people.get(post.userId)} /></Td> : null}
             <Td>
-              <PostModerationControls postId={post.id} reviewStatus={post.reviewStatus} />
+              <PostModerationControls postId={post.id} creationId={post.creationId} reviewStatus={post.reviewStatus} />
             </Td>
           </tr>
         );

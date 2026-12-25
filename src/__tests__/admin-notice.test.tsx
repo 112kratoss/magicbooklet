@@ -1,13 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 import { AdminNoticeHost, useAdminNotice } from '@/app/admin/AdminNotice';
+import { GenerationModerationControls } from '@/app/admin/(console)/generations/GenerationModerationControls';
 import { PostReportActions } from '@/app/admin/(console)/moderation/ModerationActions';
+import { PostModerationControls } from '@/app/admin/(console)/posts/PostModerationControls';
 
 function Say({ text, ...rest }: { text: string; link?: { href: string; label: string }; about?: string }) {
   const say = useAdminNotice();
@@ -111,6 +113,70 @@ describe('the console’s corner notice', () => {
     if (left === 2) expect(shown()[0]).toBe('STILL ON SHOW: 2 other posts. See the post');
   });
 
+  // "STILL ON SHOW: 2 other posts. … remove the creation itself" stood beside "Creation removed. 2 posts … were hidden."
+  describe('that asks to look at other posts, or at a creation', () => {
+    const [A, B, C, CREATION] = ['post-a', 'post-b', 'post-c', 'creation-1'];
+    const hidden = (others: string[], more = {}) => ({ status: 'applied', action: 'hide', postsShowingSameCreations: others, ...more });
+    const act = async (region: string, open: string, field: string, confirm: string, answer: object) => {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => answer })));
+      const form = within(screen.getByTestId(region));
+      fireEvent.click(form.getByRole('button', { name: open }));
+      fireEvent.change(form.getByLabelText(field), { target: { value: 'Checked.' } });
+      fireEvent.click(form.getByRole('button', { name: confirm }));
+      await waitFor(() => expect(form.queryByRole('button', { name: confirm })).not.toBeInTheDocument());
+    };
+    const hide = (post: string, answer: object) => act(post, 'Hide', 'Reason (required)', 'Confirm hide', answer);
+
+    function draw(postState = 'visible', isRemoved = false) {
+      render(
+        <AdminNoticeHost>
+          {[A, B, C].map((id) => (
+            <div key={id} data-testid={id}>
+              <PostModerationControls postId={id} creationId={CREATION} reviewStatus={id === A ? postState : 'visible'} />
+            </div>
+          ))}
+          <div data-testid={CREATION}><GenerationModerationControls generationId={CREATION} isRemoved={isRemoved} /></div>
+        </AdminNoticeHost>,
+      );
+    }
+
+    it('is settled by removing the creation, which hides them', async () => {
+      draw();
+      await hide(A, hidden([B, C]));
+      expect(shown()[0]).toContain('STILL ON SHOW: 2 other posts');
+      await act(CREATION, 'Remove', 'Reason for removing', 'Confirm removal', { status: 'applied', hiddenPostIds: [B, C] });
+      expect(shown()).toEqual(['Creation removed. 2 posts that held it were hidden. Hidden posts']);
+    });
+
+    it('is settled once each of them has been hidden, and not before', async () => {
+      draw();
+      await hide(A, hidden([B, C]));
+      await hide(B, hidden([C]));
+      expect(shown()).toHaveLength(2);
+      await hide(C, hidden([]));
+      expect(shown()).toEqual(['Post hidden from public surfaces. See the post']);
+    });
+
+    it('is settled by restoring the creation a restored post was waiting for', async () => {
+      draw('hidden', true);
+      await act(A, 'Restore', 'Reason (required)', 'Confirm restore', { status: 'applied', action: 'restore', ownCreationRemoved: true });
+      expect(shown()[0]).toContain('ACTION STILL REQUIRED: this post\'s creation is still removed');
+      await act(CREATION, 'Restore', 'Reason for restoring', 'Confirm restore', { status: 'applied', restoredPostIds: [] });
+      expect(shown()).toEqual(['Creation restored. See the generation']);
+    });
+
+    it('is not settled while it also names media to revoke by hand, nor by an answer that did nothing', async () => {
+      draw();
+      await hide(A, hidden([B], { externalMediaRevocationRequired: true }));
+      await hide(B, hidden([]));
+      expect(shown()[0]).toContain('ACTION STILL REQUIRED: this post also references provider-hosted media');
+
+      await hide(C, hidden([B]));
+      await hide(B, hidden([], { status: 'already_applied' }));
+      expect(shown().filter((notice) => notice?.includes('STILL ON SHOW: 1 other post'))).toHaveLength(2);
+    });
+  });
+
   // Kept, the last answer read as this one's while this one was still on its way.
   it('takes a finished one away as the next action begins', () => {
     render(<AdminNoticeHost><Say text="Report dismissed." /><Begin /></AdminNoticeHost>);
@@ -126,10 +192,10 @@ describe('the console’s corner notice', () => {
     const senders = (fs.readdirSync(root, { recursive: true }) as string[])
       .filter((file) => file.endsWith('.tsx'))
       .filter((file) => /method: 'POST'/.test(fs.readFileSync(path.join(root, file), 'utf8')))
-      // Opening a picture decides nothing, and a chat sends "read" and "typing" by itself.
-      .filter((file) => !['MediaThumb.tsx', 'support/AdminSupportThread.tsx'].includes(file.split(path.sep).join('/')));
+      // Opening a picture decides nothing.
+      .filter((file) => file !== 'MediaThumb.tsx');
 
-    expect(senders.length).toBeGreaterThanOrEqual(10);
+    expect(senders.length).toBeGreaterThanOrEqual(11);
     for (const file of senders) expect(fs.readFileSync(path.join(root, file), 'utf8'), file).toContain('say(null)');
   });
 

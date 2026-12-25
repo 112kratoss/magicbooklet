@@ -22,7 +22,7 @@ type Outcome = {
   externalMediaRevocationRequired?: boolean;
   commentRemoved?: boolean;
   templateDisabled?: boolean;
-  postsShowingSameCreations?: unknown;
+  postsShowingSameCreations?: string[];
 };
 
 /**
@@ -107,6 +107,9 @@ function useDecision(endpoint: string, postId?: string) {
         link: postId ? { href: `/admin/posts?q=${postId}`, label: 'See the post' } : undefined,
         // Only a take-down, a repeated one included, looks again at what is left to do about the post.
         about: payload.mediaRevocationVerified ? postId : undefined,
+        // Media to revoke by hand is done with by no action here: that line stays until it is closed.
+        waitsFor: payload.externalMediaRevocationRequired ? undefined : payload.postsShowingSameCreations,
+        dealtWith: payload.status === 'taken_down' && postId ? [postId] : undefined,
       });
       router.refresh();
     } catch {

@@ -15,7 +15,7 @@ import { ROW_BUTTON } from '../AdminUi';
 type Step = 'remove' | 'restore' | 'hide_posts';
 
 type Outcome = {
-  hiddenPostIds?: unknown;
+  hiddenPostIds?: string[];
   restoredPostIds?: unknown;
   postsStillHiddenIds?: unknown;
   postsUnchecked?: unknown;
@@ -145,6 +145,7 @@ export function GenerationModerationControls({
           ? { href: '/admin/posts?state=hidden', label: 'Hidden posts' }
           : { href: `/admin/generations?q=${generationId}`, label: 'See the generation' },
         about: generationId,
+        dealtWith: step === 'restore' ? [generationId] : (payload as Outcome).hiddenPostIds,
       });
       setReason('');
       setStep(null);

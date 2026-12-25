@@ -22,7 +22,7 @@ type Outcome = {
   revokedMediaCount?: number;
   mediaRevocationVerified?: boolean;
   externalMediaRevocationRequired?: boolean;
-  postsShowingSameCreations?: unknown;
+  postsShowingSameCreations?: string[];
   ownCreationRemoved?: boolean;
 };
 
@@ -130,11 +130,20 @@ function describeOutcome(payload: Outcome): string {
   return parts.join(' ');
 }
 
+/** Nothing is named beside media to revoke by hand, which no action here does: that line stays until it is closed. */
+function leftToLookAt(payload: Outcome, creationId: string | null): string[] | undefined {
+  if (payload.externalMediaRevocationRequired) return undefined;
+  if (payload.ownCreationRemoved) return creationId ? [creationId] : undefined;
+  return payload.postsShowingSameCreations;
+}
+
 export function PostModerationControls({
   postId,
+  creationId = null,
   reviewStatus,
 }: {
   postId: string;
+  creationId?: string | null;
   reviewStatus: string;
 }) {
   const router = useRouter();
@@ -190,7 +199,14 @@ export function PostModerationControls({
         return;
       }
 
-      say({ text: describeOutcome(payload), link: { href: `/admin/posts?q=${postId}`, label: 'See the post' }, about: postId });
+      say({
+        text: describeOutcome(payload),
+        link: { href: `/admin/posts?q=${postId}`, label: 'See the post' },
+        about: postId,
+        waitsFor: leftToLookAt(payload, creationId),
+        // `already_applied` is what a spent key once did, which may have been undone since.
+        dealtWith: payload.status === 'applied' && payload.action !== 'restore' ? [postId] : undefined,
+      });
       setSubmissionId(crypto.randomUUID());
       setSelected(null);
       setReason('');

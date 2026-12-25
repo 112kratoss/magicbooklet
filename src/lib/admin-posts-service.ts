@@ -53,6 +53,8 @@ export type AdminPostFilters = {
 export type AdminPostRow = {
   id: string;
   userId: string;
+  /** The creation whose own post it is. */
+  creationId: string | null;
   /** Null for a covered one, whether or not it has a title. */
   title: string | null;
   titleCovered: boolean;
@@ -108,6 +110,7 @@ async function toPostRows(client: SupabaseClient, rows: Array<Record<string, unk
     return {
       id,
       userId: String(row.user_id ?? ''),
+      creationId: (row.generation_id as string | null) ?? null,
       ...readTitle(row),
       reviewStatus: String(row.review_status ?? ''),
       isNsfw: row.is_nsfw === true,

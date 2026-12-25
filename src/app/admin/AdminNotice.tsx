@@ -11,6 +11,10 @@ export type AdminNotice = {
   link?: { href: string; label: string };
   /** The id of the post or creation the action changed. Left out when it changed neither. */
   about?: string;
+  /** The posts, or the creation, it still asks to look at. Left out when it asks for more than that. */
+  waitsFor?: string[];
+  /** The posts the action took down, or the creation it restored: what an earlier notice may wait for. */
+  dealtWith?: string[];
 };
 
 /** Null when an action begins: the answer to the one before it is not this one's. */
@@ -29,8 +33,9 @@ const isUnfinished = (notice: AdminNotice) => /\bSTILL (REQUIRED|ON SHOW)\b/.tes
  * a decided report leaves the queue, a restored post leaves the Hidden list.
  * Said in the row, the answer left with it, the line that names what is still
  * to be done included. Here it stays, from page to page, until the next action
- * begins, and one that still asks for something until it is closed or another
- * action changes the same post or creation and says how that stands now.
+ * begins, and one that still asks for something until it is closed, or another
+ * action does what it asks, or changes the same post or creation and says how
+ * that stands now.
  */
 export function AdminNoticeHost({ children }: { children: ReactNode }) {
   const [notices, setNotices] = useState<Array<AdminNotice & { id: number }>>([]);
@@ -39,7 +44,12 @@ export function AdminNoticeHost({ children }: { children: ReactNode }) {
     lastId.current += 1;
     const id = lastId.current;
     setNotices((current) => [
-      ...current.filter((earlier) => isUnfinished(earlier) && !(notice?.about && earlier.about === notice.about)),
+      ...current.flatMap((earlier) => {
+        if (!isUnfinished(earlier) || (notice?.about && earlier.about === notice.about)) return [];
+        if (!earlier.waitsFor?.length) return [earlier];
+        const waitsFor = earlier.waitsFor.filter((each) => !notice?.dealtWith?.includes(each));
+        return waitsFor.length > 0 ? [{ ...earlier, waitsFor }] : [];
+      }),
       ...(notice ? [{ ...notice, id }] : []),
     ]);
   }, []);

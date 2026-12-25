@@ -68,9 +68,12 @@ split into Generations and Posts on 2026-12-25 and redirects to Posts.)
   notice, not in the row: a decided report leaves the queue, and a line in it
   that says "ACTION STILL REQUIRED" left with it. Every form that sends an action
   calls `say(null)` as it begins, which takes a finished answer away
-  (`admin-notice.test.tsx` lists the forms). One that says "STILL REQUIRED" or
-  "STILL ON SHOW" stays until it is closed, or until another action changes the
-  same post or creation (`about`). A dismissed report changes neither.
+  (`admin-notice.test.tsx` finds the forms). One that says "STILL REQUIRED" or
+  "STILL ON SHOW" stays until it is closed, until another action changes the
+  same post or creation (`about`; a dismissed report changes neither), or until
+  later actions have done all it asks: it names the posts or the creation in
+  `waitsFor`, and an action names what it took down or restored in `dealtWith`.
+  Name nothing in `waitsFor` when it also asks for work outside the console.
 
 - **Support** (`/admin/support`, owner 2026-11-21: "first do a simple version";
   2026-11-22: "make the functionalities close to whatsapp as much as

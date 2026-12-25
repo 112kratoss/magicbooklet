@@ -172,6 +172,18 @@ describe('the pictures of a list', () => {
       .toMatchObject({ state: 'shown', url: null, blur: expect.stringMatching(/^data:/) });
   });
 
+  // The signer is handed a page's owners together: the owner of one row answered for the address in another.
+  it('never draws a row of a list from the folder of another row’s account', async () => {
+    const other = '40000000-0000-4000-8000-000000000004';
+    const file = `generated_images/${other}/theirs.png`;
+    const { supabase } = client({ posts: [], post_media: [] });
+    const row = (id: string, userId: string) => ({ ...POST, id, user_id: userId, output_url: file, on_show: true });
+
+    const thumbs = await buildPostThumbs(supabase, [row(ID, OWNER), row(other, other)]);
+    expect(thumbs.get(ID)?.url).toBeNull();
+    expect(thumbs.get(other)?.url).toBe(`https://signed.example/${other}/theirs.png`);
+  });
+
   // Made before its creator signed up, a creation's file sits in the guest's folder for good.
   it('finds the file of a deleted creation its creator made as a guest, and no other account’s', async () => {
     const guest = '40000000-0000-4000-8000-000000000004';
