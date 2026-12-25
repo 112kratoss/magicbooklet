@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import { FACE_CHANNELS, hasFace, type FaceChannel } from '@/lib/layout-face';
-import { BEFORE_DRAWN_KEY, FLAT_ACCENT_KEY, type BeforeDrawn, type FlatAccent } from '@/lib/layout-view-looks';
+import { BEFORE_DRAWN_KEY, FLAT_ACCENT_KEY, THERE_KEY, type BeforeDrawn, type FlatAccent } from '@/lib/layout-view-looks';
 import type { Entity } from '@/vendor/blockout/engine/types';
 
 const DEG = Math.PI / 180;
@@ -599,7 +599,7 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
       place.set(0, chinY + height / 2, 0).applyMatrix4(lines.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
       const away = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? Math.max(1e-6, -place.z) : 1;
       const tall = (height * lines.matrixWorld.getMaxScaleOnAxis() * camera.projectionMatrix.elements[5]! * pixelsHigh) / (2 * away);
-      lines.material.opacity = WIRE_OPACITY * Math.min(1, Math.max(0, (tall - WIRE_GONE_PX) / (WIRE_FROM_PX - WIRE_GONE_PX)));
+      lines.material.opacity = WIRE_OPACITY * ((lines.userData[THERE_KEY] as number | undefined) ?? 1) * Math.min(1, Math.max(0, (tall - WIRE_GONE_PX) / (WIRE_FROM_PX - WIRE_GONE_PX)));
     };
     const page = new THREE.Vector4();
     lines.onBeforeRender = (renderer, _scene, camera) => fade(camera, renderer.getCurrentViewport(page).w);

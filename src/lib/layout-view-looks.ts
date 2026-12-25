@@ -137,6 +137,8 @@ export type FlatAccent = 'light' | 'dark' | 'shade';
  */
 export const BEFORE_DRAWN_KEY = 'layoutBeforeDrawn';
 export type BeforeDrawn = (camera: THREE.Camera, pixelsHigh: number) => void;
+/** A part's `userData` key for how much of its subject is there, 0 to 1, while the studio fades them: a part that sets its own opacity before it is drawn takes that share of it. */
+export const THERE_KEY = 'layoutThere';
 const FLAT_ACCENT_TOWARD: Record<FlatAccent, { color: number; share: number }> = {
   light: { color: 0xffffff, share: 0.78 },
   dark: { color: 0x000000, share: 0.8 },
