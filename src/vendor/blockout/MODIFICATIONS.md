@@ -432,23 +432,30 @@ so high that their feet are cut under an empty sky. A camera that says
   From a side those are well in front of the middle of the head: the aim goes over
   to them as the narrower side of the frame gets too small for all of the head.
   Of a car, or anything else that reaches further than a metre, `H` is measured
-  halfway to its near end, or it would lose its roof.
+  halfway to its near end, or it would lose its roof, and `f` is a fifth of its
+  height: the top of a plane is its fin, with the sky under it, so nothing that long
+  is aimed at higher than upstream's lock would.
 - Crown, feet and face are those of the body as it is drawn, in every gait and pose,
   a step at its highest (`drawnEnds`): the proportions of `viewport/builders.ts`
   a second time, which `src/__tests__/layout-camera-lock.test.ts` holds to it.
 - The body is read every 0.15 s of the shot, and the aim goes along a smooth curve
   by those readings; by every fourth of them where the frame has room around the
-  body. It depends on the time asked for and on nothing before it. What is driven,
-  and whoever rides it, has no steps to smooth and is followed exactly.
-- Right over its subject or under it, a camera keeps the pan of its own keys.
+  body. It depends on the time asked for and on nothing before it. Before the shot
+  and after its end they go on as they went, so that whoever runs through a cut is
+  not left behind before it. What is driven, and whoever rides it, has no steps to
+  smooth and is followed exactly.
+- Right over its subject or under it, a camera keeps the pan of its own keys, and the
+  picture turns round as it passes. In a frame taller than it is wide they get to 0.9
+  of the way to its side for a few frames then. A turn begun nearer to the middle
+  would keep them from there only by going too fast to be seen as one.
 
 `src/lib/layout-ops.ts` says it of every lock it sets. A lock stored without it
 aims as it did, which `src/__tests__/layout-saved-playback.test.ts` holds.
 
 A key that is written to look at somebody without a lock, by hand (`lookAt`) or by
 one of the five moves that set none, gets the pan and tilt a lock would have at that
-moment, from that place and through that lens (`composedLook`). A key keeps what it was
-written with, so the keys of a saved layout stay as they are.
+moment of its shot, from that place and through that lens (`composedLook`). A key keeps
+what it was written with, so the keys of a saved layout stay as they are.
 
 ## Removed motion presets
 

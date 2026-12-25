@@ -294,7 +294,7 @@ class BatchMotion {
     // It goes by the body at three moments about t, and at three further apart.
     this.spend(6 * (Math.ceil(marks / 200) + 1));
     const camera = { position: from, pan: keyPan ?? aimAngles(from, position).pan, vfov: verticalFov(shot.camera.sensorId, focalLength, shot.aspect) };
-    return evaluator.composedLook(entity, position, t, camera, shot.aspect);
+    return evaluator.composedLook(entity, position, t, camera, shot);
   }
 
   /**

@@ -546,7 +546,7 @@ export class ShotEvaluator {
       const subject = entities.find((e) => e.entityId === cam.trackEntityId)
       const docEntity = this.scene.entities.find((e) => e.id === cam.trackEntityId)
       if (subject && docEntity) {
-        const aim = this.composedLook(docEntity, subject.position, time, { position, pan, vfov }, this.shot.aspect)
+        const aim = this.composedLook(docEntity, subject.position, time, { position, pan, vfov }, this.shot)
         pan = aim.pan
         tilt = aim.tilt
         if (focusDistance !== undefined) focusDistance = Math.max(0.3, aim.distance)
@@ -572,19 +572,20 @@ export class ShotEvaluator {
   /**
    * Magic Booklet: the pan and the tilt with which a camera composes its picture on an entity that is at
    * this place then (`composedAim` below): what a lock says at every moment, and a key that is aimed once.
+   * `shot` is the one it is for, which can be another of the same take than this evaluator was made for.
    */
   composedLook(
     entity: Entity,
     place: V3,
     time: number,
     from: Pick<CameraState, 'position' | 'pan' | 'vfov'>,
-    aspect: Shot['aspect']
+    shot: Pick<Shot, 'aspect' | 'duration'>
   ): { pan: number; tilt: number; distance: number } {
-    const quick = this.bodyAbout(entity, time, 1)
-    const calm = this.bodyAbout(entity, time, CALM_STEPS)
+    const quick = this.bodyAbout(entity, time, 1, shot.duration)
+    const calm = this.bodyAbout(entity, time, CALM_STEPS, shot.duration)
     // Only somebody on their own feet has steps to be calm over: a car, or whoever rides it, is followed exactly.
     if (!entity.assetId.startsWith('person.') || entity.attachedTo) quick.place = calm.place = place
-    return composedAim(entity, quick, calm, from.position, from.pan, Math.tan(from.vfov / 2), ASPECT_RATIOS[aspect])
+    return composedAim(entity, quick, calm, from.position, from.pan, Math.tan(from.vfov / 2), ASPECT_RATIOS[shot.aspect])
   }
 
   /** Magic Booklet: the bodies cameras are aimed at, each by the times it was read at (pure per document), by who they are and what they are drawn as. */
@@ -592,32 +593,40 @@ export class ShotEvaluator {
 
   /**
    * Magic Booklet: a body about a time: on a smooth curve (a quadratic B-spline) along every
-   * `steps`-th step, the same one whatever time was asked for before.
+   * `steps`-th step, the same one whatever time was asked for before. Before the shot and after its
+   * `end` they go on as they went: held at a cut, the curve would fall behind whoever is on the move there.
    */
-  private bodyAbout(entity: Entity, time: number, steps: number): TrackedBody {
+  private bodyAbout(entity: Entity, time: number, steps: number, end: number): TrackedBody {
     // Somebody can be given a face, and with it another body, by an operation that leaves them where they are.
     const who = `${entity.id} ${entity.assetId} ${entity.transform.scale}`
     const read = this.trackedBodies.get(who) ?? new Map<number, TrackedBody>()
     this.trackedBodies.set(who, read)
+    const bodyAt = (at: number): TrackedBody => {
+      const known = read.get(at)
+      if (known) return known
+      // Where it is depends on what it rides or boards, and on nobody else.
+      const needed = new Set([entity.id])
+      for (const id of needed) {
+        const carrier = this.scene.entities.find((e) => e.id === id)?.attachedTo
+        if (carrier) needed.add(carrier)
+        for (const mark of this.boardMarks.get(id) ?? []) needed.add(mark.attachTo!)
+      }
+      const state = this.entitiesAt(at, needed).find((e) => e.entityId === entity.id)!
+      const body = { place: state.position, ...drawnEnds(entity, state) }
+      read.set(at, body)
+      return body
+    }
     const nearest = Math.round(time / (steps * BODY_STEP_S))
     const u = time / (steps * BODY_STEP_S) - nearest
     const weights = [(0.5 - u) ** 2 / 2, 0.75 - u * u, (0.5 + u) ** 2 / 2]
     const bodies = [-1, 0, 1].map((side) => {
-      const at = Math.min(Math.max(0, (nearest + side) * steps * BODY_STEP_S), this.shot.duration)
-      let body = read.get(at)
-      if (!body) {
-        // Where it is depends on what it rides or boards, and on nobody else.
-        const needed = new Set([entity.id])
-        for (const id of needed) {
-          const carrier = this.scene.entities.find((e) => e.id === id)?.attachedTo
-          if (carrier) needed.add(carrier)
-          for (const mark of this.boardMarks.get(id) ?? []) needed.add(mark.attachTo!)
-        }
-        const state = this.entitiesAt(at, needed).find((e) => e.entityId === entity.id)!
-        body = { place: state.position, ...drawnEnds(entity, state) }
-        read.set(at, body)
-      }
-      return body
+      const at = (nearest + side) * steps * BODY_STEP_S
+      const cut = Math.min(Math.max(0, at), end)
+      const body = bodyAt(cut)
+      if (at === cut) return body
+      // As far past the cut as they were from it so long on its other side.
+      const across = bodyAt(Math.min(Math.max(0, 2 * cut - at), end))
+      return { ...body, place: blended([body.place, across.place], [2, -1]) }
     })
     const curve = (part: keyof TrackedBody): V3 => blended(bodies.map((body) => body[part]), weights)
     return { place: curve('place'), crown: curve('crown'), feet: curve('feet'), face: curve('face') }
@@ -774,6 +783,8 @@ const FILL = 0.92;
 const FACE = 0.083;
 const TOP = 0.04;
 const HALF_HEAD = 0.06;
+/** The least it is under the top of a long thing, which need not be over its middle (a plane's is its fin): as high as upstream's lock aims. */
+const LONG_TOP = 0.2;
 /** The narrower side of a frame that a whole head just fits, and of one that is of the eyes and the mouth: shares of a height too. */
 const HEAD_FITS = 0.136;
 const FACE_FITS = 0.085;
@@ -875,9 +886,9 @@ function aimOn({ place, crown, feet }: TrackedBody, holds: number, aspect: numbe
 /** The pan and the tilt of a lock that composes, for a camera whose keys have this pan, and how far off its aim is. */
 function composedAim(entity: Entity, quick: TrackedBody, calm: TrackedBody, from: V3, keyPan: number, halfView: number, aspect: number): { pan: number; tilt: number; distance: number } {
   const height = drawnHeight(entity);
-  const least = height * (entity.assetId === FACED ? FACE : TOP);
-  // The near side of a car is a good deal nearer than its middle, and it would lose its roof.
   const reach = entity.assetId.startsWith('person.') ? 0 : assetSpec(entity.assetId).footprint * entity.transform.scale;
+  const least = height * (entity.assetId === FACED ? FACE : reach > 1 ? LONG_TOP : TOP);
+  // The near side of a car is a good deal nearer than its middle, and it would lose its roof.
   const nearer = reach > 1 ? reach / 2 : 0;
   // What the frame holds goes by how far off the aim is, and the aim by what the frame holds.
   let to = blended([quick.place, quick.crown, from], [1, 1, -1]);
@@ -892,7 +903,9 @@ function composedAim(entity: Entity, quick: TrackedBody, calm: TrackedBody, from
   const distance = Math.hypot(to.x, to.y, to.z);
   // Straight over its aim or under it, and inside a head, no way to turn is the right one: there the
   // keys' own pan holds, and gives way as the aim gets to one side. It gives way with a turn, so
-  // that whoever walks straight under a camera turns the picture round and does not flip it.
+  // that whoever walks straight under a camera turns the picture round and does not flip it. In a
+  // tall frame they get to 0.9 of the way to its side for a few frames; begun nearer to the middle,
+  // the turn would be of up to 110 degrees in one frame, which looks like a cut.
   const aside = Math.max(Math.min(0.5, halfView) * distance, height * HALF_HEAD);
   const off = Math.min(1, Math.hypot(to.x, to.z) / aside);
   const keep = aside * (1 - smoothstep(off));

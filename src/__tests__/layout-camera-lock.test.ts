@@ -14,7 +14,7 @@ import { leanScene } from '@/lib/layout-lean-scene';
 import { add as plus, crownOf, headOf, lengthOf, mannequinRig, stagedBody, sub, times } from '@/lib/layout-mannequin';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { PictureStage } from '@/lib/layout-picture-stage';
-import { cameraBasis, LAYOUT_VIEW_MEASURES, projectPoint } from '@/lib/layout-shot-report';
+import { buildLayoutShotReport, cameraBasis, LAYOUT_VIEW_MEASURES, projectPoint } from '@/lib/layout-shot-report';
 import { entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject } from '@/vendor/blockout/engine/camera';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
@@ -34,6 +34,12 @@ const move = (presetId: string) => ({ op: 'apply_camera_move', shotId: 'sh1', pr
 const lock = (subjectId: string | null = 'a') => ({ op: 'aim_lock', shotId: 'sh1', subjectId });
 const camera = (x: number, y: number, z: number, more: object = {}) => ({ op: 'set_camera', shotId: 'sh1', mark: { x, y, z, panDeg: 90, tiltDeg: 0, ...more } });
 const evaluatorOf = (doc: LayoutDoc) => new ShotEvaluator(doc.scenes[0]!, doc.scenes[0]!.shots[0]!);
+/** The same layout as it was stored before a lock composed its picture. */
+const before = (doc: LayoutDoc): LayoutDoc => {
+  const old = structuredClone(doc);
+  delete old.scenes[0]!.shots[0]!.camera.trackComposes;
+  return old;
+};
 
 /** Where "a" is in the picture: 1 is its top edge or its right one, -1 the other. */
 function picture(doc: LayoutDoc, t: number, evaluator = evaluatorOf(doc)) {
@@ -107,6 +113,17 @@ describe('a locked camera composes its picture', () => {
       expect(Math.abs(projectPoint(filmed, ASPECT_RATIOS['16:9'], entities[0]!.position).ndcX)).toBeLessThan(1e-9);
     }
     for (const time of [0, 4, 8]) expect(clearAbove(doc, time), `${time}`).toBe(true);
+  });
+
+  // The top of a plane is its fin: over the rest of it is the sky.
+  it.each(['vehicle.plane', 'vehicle.truck', 'vehicle.bus', 'vehicle.train'])('looks no higher at a %s than a lock from before, and has a good part of it in every picture', (assetId) => {
+    const flies = { op: 'set_marks', shotId: 'sh1', entityId: 'a', marks: [{ time: 0, x: 0, y: 12, z: 0 }, { time: 8, x: 0, y: 12, z: -300 }] };
+    for (const presetId of ['side-dolly-past', 'lead-the-subject', 'follow-behind', 'crane-up-reveal']) {
+      const doc = made([add(assetId, { y: 12 }), flies, move(presetId)]);
+      const [evaluator, old, stage] = [evaluatorOf(doc), evaluatorOf(before(doc)), new PictureStage(doc.scenes[0]!, doc.scenes[0]!.shots[0]!)];
+      for (let time = 0; time <= 8; time += 0.25) expect(evaluator.evaluate(time).camera.tilt, `${presetId} ${time}`).toBeLessThanOrEqual(old.evaluate(time).camera.tilt + 1e-9);
+      for (const time of [0, 2, 4, 6, 8]) expect(stage.frameAt(time, { width: 64, height: 36 }).subjects.get('a')!.covers, `${presetId} ${time}`).toBeGreaterThan(0.1);
+    }
   });
 });
 
@@ -212,6 +229,19 @@ describe('a lock on somebody who moves', () => {
     const [medium, wide] = [beside(FIGHT, 'MS').aim, beside(FIGHT, 'WS').aim];
     expect(wide.jolt).toBeLessThan(medium.jolt * 0.2);
     expect(wide.fastest).toBeLessThan(medium.fastest);
+  });
+
+  it.each(['run-forward', 'walk-forward', 'door-burst-run'])('has them in the middle up to a cut that they go through at full speed (%s)', (presetId) => {
+    const doc = made([{ op: 'update_shot', shotId: 'sh1', aspect: '9:16' }, add('person.man'), { op: 'apply_action_preset', shotId: 'sh1', entityId: 'a', presetId }, move('side-track-left')]);
+    const { duration, fps } = doc.scenes[0]!.shots[0]!;
+    // As far to a side as a head that leans into a run is from one that stands.
+    for (const time of [0, 1 / fps, 0.3, duration / 2, duration - 0.3, duration - 1 / fps, duration]) expect(Math.abs(picture(doc, time).middle.right), `${time}`).toBeLessThan(0.17);
+  });
+
+  it('is no farther from whoever dashes at a cut than they went', () => {
+    const [first, last] = [marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 0.2, x: 0, z: -2, gait: 'run' }), marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 7.8, x: 0, z: 0, gait: 'stand' }, { time: 8, x: 0, z: -2, gait: 'run' })];
+    expect(Math.abs(picture(made([add('person.man'), first, move('side-track-left')]), 0).middle.right)).toBeLessThan(0.05);
+    expect(Math.abs(picture(made([add('person.man'), last, move('side-track-left')]), 8).middle.right)).toBeLessThan(0.2);
   });
 
   it('gives a frame the same aim whatever was asked for before it', () => {
@@ -342,13 +372,6 @@ describe('a lock in what a server makes of a shot', () => {
     still.scenes[0]!.shots[0]!.camera = { sensorId, rig, rigIntensity: 0, seed, markSeq, marks: [key] };
     return still;
   };
-  /** The same layout as it was stored before a lock composed its picture. */
-  const before = (doc: LayoutDoc): LayoutDoc => {
-    const old = structuredClone(doc);
-    delete old.scenes[0]!.shots[0]!.camera.trackComposes;
-    return old;
-  };
-
   it("is the evaluator's own camera in every frame of its clip, and in the still of the end", () => {
     const runs = marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 1, x: 0, z: 0, gait: 'stand' }, { time: 4, x: 3, z: -9, gait: 'run' }, { time: 5, x: 3, z: -9, gait: 'sit' });
     const doc = made([add('person.actor'), runs, move('crash-in')]);
@@ -382,6 +405,18 @@ describe('a lock in what a server makes of a shot', () => {
     expect(found(doc, evaluatorOf(doc))).toEqual(found(doc));
   });
 
+  it.each(['sit', 'crouch', 'lie', 'fall'])('is told to have somebody whose gait is "%s" in the picture, and as large as they were asked for', (gait) => {
+    const sizes = ['WS', 'FS', 'MS', 'MCU', 'CU', 'ECU'];
+    for (const aspect of ['16:9', '9:16']) for (const size of sizes.slice(2)) for (const angle of ['front', 'three_quarter_left', 'left', 'back']) {
+      const framed = { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a'], size, angle };
+      const doc = made([{ op: 'update_shot', shotId: 'sh1', aspect }, add('person.man', { label: 'ANA' }), marks({ time: 0, x: 0, z: 0, gait }), framed, lock()]);
+      const { problems, subjects } = buildLayoutShotReport(doc, 'sh1');
+      expect(problems.map(({ message }) => message), `${size} ${angle} ${aspect}`).not.toContainEqual(expect.stringContaining('never in frame'));
+      expect(Math.abs(sizes.indexOf(subjects[0]!.samples[0]!.size!) - sizes.indexOf(size)), `${size} ${angle} ${aspect}`).toBeLessThanOrEqual(1);
+      expect(viewLayoutShot(doc, 'sh1').seen('a', 0)!.inFrame, `${size} ${angle} ${aspect}`).toBe(true);
+    }
+  });
+
   const WALKS = marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 8, x: 0, z: -8, gait: 'walk' });
   const SITS_DOWN = marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 3, x: 0, z: 0, gait: 'stand' }, { time: 4, x: 0, z: 0, gait: 'sit' });
   /** What a prompt says the camera does, for a model that is not shown the clip. */
@@ -398,6 +433,7 @@ describe('a lock in what a server makes of a shot', () => {
     expect(told(WALKS, camera(4, 1.6, 0), lock())).toBe('The camera stays in its place throughout. It keeps ANA in its aim.');
     expect(told(WALKS, move('side-track-left'))).toMatch(/^The camera slides to the right, 8 m, over the whole shot\. It keeps ANA in its aim\.$/u);
   });
+
 });
 
 describe('a key that looks at somebody', () => {
@@ -470,6 +506,20 @@ describe('a key that looks at somebody', () => {
     const ridden = made([add('person.man'), ...truck, look(0), look(5, { focalLengthMm: 85 })]);
     const grown = made([add('person.child'), camera(3, 1.5, 1, { panDeg: undefined, tiltDeg: undefined, lookAt: { entityId: 'a' } }), { op: 'move_entity', entityId: 'a', scale: 1.8 }, look(4, { x: 2 })]);
     for (const { time, key, lock: held } of [...besideLock(ridden), besideLock(grown).at(-1)!]) expect(largestTurn([looks(key), looks(held)]), `${time}`).toBeLessThan(1e-6);
+  });
+
+  it('sees somebody go on where its own shot ends, whichever shot of the batch looked at them first and however long that is by then', () => {
+    const runs = marks({ time: 0, x: 0, z: 0, gait: 'run' }, { time: 8, x: 0, z: -40, gait: 'run', easeIn: 0, easeOut: 0 });
+    const shots = [14, 8].flatMap((durationS, i) => [{ op: 'create_shot', sceneId: 'sc1', shotId: `sh${i + 2}` }, { op: 'update_shot', shotId: `sh${i + 2}`, durationS }]);
+    const key = (shotId: string, time: number) => ({ op: 'add_camera_mark', shotId, mark: { time, x: 5, y: 1.5, z: -5 * time, lookAt: { entityId: 'a' } } });
+    const start = made([add('person.man'), ...shots, runs]);
+    const ops = [key('sh1', 5), key('sh2', 7.95), { op: 'update_shot', shotId: 'sh1', durationS: 20 }, key('sh3', 7.95), key('sh1', 7.95)];
+    const together = made(ops, start);
+    expect(together).toEqual(ops.reduce((doc, op) => made([op], doc), start));
+    // They stop at 8 s in the picture that goes on, and not in the one that ends there.
+    const [longer, own, , lengthened] = [1, 2, 0, 0].map((shot) => together.scenes[0]!.shots[shot]!.camera.marks.at(-1)!.pan) as [number, number, number, number];
+    expect(lengthened).toBe(longer);
+    expect(Math.abs(own - longer)).toBeGreaterThan(0.01);
   });
 
   const HELD = CAMERA_MOVE_PRESETS.filter(({ track }) => track).map(({ id }) => id);
