@@ -225,6 +225,28 @@ describe('drawing a scene with no GPU', () => {
     expect(pixel(floor, 0.5, 0.2)[0]).toBeGreaterThan(250);
   });
 
+  it('lays somebody half there over what is behind them as one, and through a fog as pale as they are', () => {
+    // Two boxes of one body, the near before the far: only the near one shows, over the wall behind both.
+    const body = named('ana', box(1, new THREE.MeshBasicMaterial({ color: 0xff0000 })));
+    const far = box(1, new THREE.MeshBasicMaterial({ color: 0x00ff00 }), -2);
+    body.root.add(far);
+    const wall = named('wall', box(6, new THREE.MeshBasicMaterial({ color: 0x0000ff }), -8));
+    const near = { fades: new Map([['ana', 0.4]]) };
+    const alone = middle(draw([wall]));
+    const whole = middle(draw([body, wall]));
+    const mixed = middle(draw([body, wall], near));
+    expect(mixed.map((value, channel) => Math.round(Math.abs(value - (alone[channel]! + (whole[channel]! - alone[channel]!) * 0.4))))).toEqual([0, 0, 0].map(() => expect.toSatisfy((off: number) => off <= 1)));
+    expect(mixed[1]).toBeLessThan(alone[1]! + 2);
+    // Whichever was listed first, and under a pane of glass too.
+    expect(middle(draw([wall, body], near))).toEqual(mixed);
+
+    // What is behind them is as pale as the fog makes it, and what there is of them as pale as it makes them.
+    const haze = { id: 'mist', density: 0.1, colour: new THREE.Color(1, 1, 1), horizonM: 60, losesAtM: 14 };
+    const [wallInFog, bodyInFog] = [middle(draw([wall], { haze })), middle(draw([body, wall], { haze }))];
+    const both = middle(draw([body, wall], { haze, ...near }));
+    both.forEach((value, channel) => expect(Math.abs(value - (wallInFog[channel]! * 0.6 + bodyInFog[channel]! * 0.4))).toBeLessThanOrEqual(1.5));
+  });
+
   it('names whose copies stand in front, and measures nobody for a veil', () => {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 4, 0.1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 2);
     mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-0.5, 0, 2));

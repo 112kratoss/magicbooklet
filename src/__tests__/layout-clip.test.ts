@@ -71,6 +71,29 @@ describe('the frames of a clip', () => {
     expect(alone('sh1', 0).equals(alone('sh2', 0))).toBe(false);
   });
 
+  it('have as much snow as the studio’s, where a picture has less, and whoever fades is half there', () => {
+    const doc = made(2, [
+      { op: 'set_effect', sceneId: 'sc1', effectId: 'flakes', kind: 'snow', strength: 1 },
+      { op: 'set_presence', entityId: 'ball', spans: [{ fromS: 1, fadeInS: 1 }] },
+    ]);
+    const size = { width: 320, height: 180 };
+    const { scenes: [scene] } = doc;
+    const picture = new PictureStage(scene!, scene!.shots[0]!).frameAt(0.5, { ...size, coverage: false }).rgb;
+    const clear = new PictureStage({ ...scene!, effects: [] }, scene!.shots[0]!).frameAt(0.5, { ...size, coverage: false }).rgb;
+    const painter = new LayoutClipPainter(doc, size);
+    expect(apart(painter.draw({ shotId: 'sh1', time: 0.5 }), clear)).toBeGreaterThan(apart(picture, clear) * 2);
+    // The ball is red and the background is not: the reddest pixel says how much there is of it.
+    const red = (time: number) => {
+      const rgb = new LayoutClipPainter(made(2, [{ op: 'set_presence', entityId: 'ball', spans: [{ fromS: 1, fadeInS: 1 }] }]), size).draw({ shotId: 'sh1', time });
+      let most = 0;
+      for (let at = 0; at < rgb.length; at += 3) most = Math.max(most, rgb[at]! - rgb[at + 1]!);
+      return most;
+    };
+    const [none, half, all] = [red(0.5), red(1.5), red(2)];
+    expect(half).toBeGreaterThan(none + (all - none) * 0.3);
+    expect(half).toBeLessThan(none + (all - none) * 0.7);
+  });
+
   it('are timed by the mean of a few of them, to the shot’s last fifth, after one that builds the models, with a turn for others after each', async () => {
     const doc = made(5);
     const draw = vi.spyOn(LayoutClipPainter.prototype, 'draw');

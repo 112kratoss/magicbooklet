@@ -63,7 +63,7 @@ export class LayoutClipPainter {
   draw({ shotId, time }: LayoutClipFrame): Uint8Array {
     if (this.stage?.shotId !== shotId) {
       const { scene, shot } = findShot(this.doc, shotId);
-      this.stage = { shotId, stage: new PictureStage(scene, shot) };
+      this.stage = { shotId, stage: new PictureStage(scene, shot, undefined, 'clip') };
     }
     return this.stage.stage.frameAt(time, { width: this.size.width, height: this.size.height, budget: LAYOUT_CLIP_FRAME_WORK, mayBeCoarse: false, coverage: false }).rgb;
   }

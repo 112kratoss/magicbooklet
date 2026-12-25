@@ -41,6 +41,22 @@ function walk(): LayoutDoc {
   return result.doc;
 }
 
+/** What comes and goes: somebody with a face fades out before a street while an explosion goes off behind them, in a light fog and snow. */
+function goes(): LayoutDoc {
+  const effect = (effectId: string, kind: string, more: Record<string, unknown> = {}) => ({ op: 'set_effect', sceneId: 'sc1', effectId, kind, ...more });
+  const result = applyLayoutOps(createLayoutDoc({ docId: 'goes', name: 'Goes' }), [
+    { op: 'set_environment', sceneId: 'sc1', kit: 'env.cityStreet' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.actor', x: -0.6, z: 0, headingDeg: 180, label: 'Ana', color: '#d33f49' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'ben', assetId: 'person.man', x: 0.8, z: -1, headingDeg: 180, label: 'Ben', color: '#2f6fde' },
+    { op: 'update_shot', shotId: 'sh1', durationS: 2 },
+    { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 0, toS: 1.6, fadeOutS: 1.2 }] },
+    effect('boom', 'explosion', { at: { x: 0, z: -4 }, startS: 0.5 }), effect('white', 'fog', { strength: 0.2 }), effect('flakes', 'snow'),
+    { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 4, lookAt: { x: 0, y: 1.3, z: 0 }, focalLengthMm: 35 } },
+  ]);
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return result.doc;
+}
+
 /** The server's clip, written as the server writes it. */
 async function serverClip(doc: LayoutDoc, shotId: string, file: string) {
   const { plan, frames } = scriptOfShot(doc, shotId);
@@ -110,8 +126,8 @@ function readFile(file: string) {
 }
 
 test('a clip made on the server is the clip the studio makes, frame for frame', async ({ page }, info) => {
-  const docs: Record<string, LayoutDoc> = { walk: walk(), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
-  test.setTimeout(EXTRA_DOCS ? 900_000 : 240_000);
+  const docs: Record<string, LayoutDoc> = { walk: walk(), goes: goes(), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
+  test.setTimeout(EXTRA_DOCS ? 900_000 : 360_000);
   await page.context().addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
   await page.goto('/create-layout?new=sample', { timeout: 0 });
   await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible({ timeout: 90_000 });

@@ -112,6 +112,11 @@ export interface PictureRequest {
   colours?: boolean;
   veils?: readonly PictureVeil[];
   haze?: PictureHaze | null;
+  /**
+   * Subjects who are neither whole nor gone, by how much of them is there, 0 to 1. Each is laid over
+   * what is behind them as one, so that nobody's far arm shows through their chest.
+   */
+  fades?: ReadonlyMap<string, number>;
 }
 
 const SHADES = 256;
@@ -828,7 +833,7 @@ function resolve(colour: Float32Array, wide: number, high: number, width: number
 
 /** Draws the scene as it stands. Whoever poses it has done so, and the camera is where it looks from. */
 export function drawPicture({
-  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true, veils = [], haze = null,
+  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true, veils = [], haze = null, fades,
 }: PictureRequest): PictureFrame {
   let wide = width * samples;
   let high = height * samples;
@@ -855,12 +860,13 @@ export function drawPicture({
     for (const child of object.children) gather(child, mine);
   };
   gather(scene, 0);
+  const fadeOf = new Map([...(fades ?? [])].map(([id, amount]) => [numberOf.get(id) ?? 0, amount]));
 
-  // What it would cost, known before a sample is drawn. A subject's own runs are walked twice.
+  // What it would cost, known before a sample is drawn. A subject's own runs are walked twice, and those of one who fades once more.
   let [grows, rows, fixed] = [(haze ? 4 : 2) * wide * high, 0, 0];
   for (const run of maker.runs) {
     const cost = costOf(run, wide, high);
-    const walks = coverage && run.owner > 0 && run.owner <= subjects.length ? 2 : 1;
+    const walks = (coverage && run.owner > 0 && run.owner <= subjects.length ? 2 : 1) + (fadeOf.has(run.owner) ? 1 : 0);
     grows += cost.samples * walks;
     rows += cost.rows * walks * ROW_COST;
     fixed += cost.fixed * walks;
@@ -895,8 +901,7 @@ export function drawPicture({
   const farthest = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 / camera.far : 0;
   const nearest = new Float32Array(count).fill(farthest);
   const front = new Uint16Array(count);
-  const solid = maker.runs.filter((run) => run.hides);
-  const through = maker.runs.filter((run) => !run.hides).sort((a, b) => a.rank - b.rank || a.far - b.far);
+  const solid = maker.runs.filter((run) => run.hides && !fadeOf.has(run.owner));
   const bytes = palette.bytes;
   const toneOf = (run: Run, primitive: number): number => (typeof run.colours === 'number' ? run.colours : run.colours[primitive]!);
   const shadeOf = (light: number, over: number): number => Math.min(SHADES - 1, Math.max(0, Math.round((light / over) * (SHADES - 1))));
@@ -917,33 +922,79 @@ export function drawPicture({
       }
     });
   }
-  for (const run of through) {
+
+  // Over what is solid, before anything is laid over that: each of those is as far off as it is.
+  const clear = new Set([...(haze?.seenThrough ?? [])].map((id) => numberOf.get(id)));
+  if (haze && colours) {
+    layHaze(haze, colour, nearest, farthest, wide, high, floor ? groundNearness(camera) : null, clear.size > 0 ? (sample) => clear.has(front[sample]!) : null);
+  }
+  const pale = haze ? [toByte(haze.colour.r), toByte(haze.colour.g), toByte(haze.colour.b)] : [];
+  /** Lays a surface over a sample: the three bytes at `at`, this near, at this opacity, as pale as the haze before it makes it. */
+  const lay = (sample: number, at: number, nearness: number, opacity: number, adds: boolean, owner: number): void => {
+    const left = haze && !clear.has(owner) ? Math.exp(-((haze.density / nearness) ** 2)) : 1;
+    for (let channel = 0; channel < 3; channel++) {
+      const under = colour[sample * 3 + channel]!;
+      const bare = bytes[at + channel]!;
+      const own = left === 1 ? bare : adds ? bare * left : pale[channel]! + (bare - pale[channel]!) * left;
+      colour[sample * 3 + channel] = adds ? Math.min(255, under + own * opacity) : under + (own - under) * opacity;
+    }
+  };
+  const drawThrough = (run: Run): void => {
+    const opacity = run.opacity * (fadeOf.get(run.owner) ?? 1);
     eachSpan(run, wide, high, (from, to, nearness, nearer, light, lighter, over, overer, primitive) => {
       const tone = toneOf(run, primitive);
       for (let sample = from; sample <= to; sample++, nearness += nearer, light += lighter, over += overer) {
         if (Math.fround(nearness) < nearest[sample]!) continue;
         if (run.covers) front[sample] = run.owner;
-        if (!colours) continue;
-        const at = palette.at(tone, shadeOf(light, over));
-        for (let channel = 0; channel < 3; channel++) {
-          const under = colour[sample * 3 + channel]!;
-          const own = bytes[at + channel]!;
-          colour[sample * 3 + channel] = run.adds ? Math.min(255, under + own * run.opacity) : under + (own - under) * run.opacity;
-        }
+        if (colours) lay(sample, palette.at(tone, shadeOf(light, over)), nearness, opacity, run.adds, run.owner);
       }
     });
-  }
+  };
 
-  if (haze) {
-    const clear = new Set([...(haze.seenThrough ?? [])].map((id) => numberOf.get(id)));
-    layHaze(haze, colour, nearest, farthest, wide, high, floor ? groundNearness(camera) : null, clear.size > 0 ? (sample) => clear.has(front[sample]!) : null);
+  // Whoever fades is made up apart, nearest surface by nearest surface, and then laid over the rest.
+  const ghosts = fadeOf.size > 0 ? new Uint16Array(count) : null;
+  const own = ghosts ? { nearness: new Float32Array(count), at: new Uint32Array(count) } : null;
+  const drawFading = (owner: number, runs: readonly Run[]): void => {
+    const amount = fadeOf.get(owner)!;
+    let [top, bottom] = [high, -1];
+    for (const run of runs) {
+      eachSpan(run, wide, high, (from, to, nearness, nearer, light, lighter, over, overer, primitive) => {
+        const tone = toneOf(run, primitive);
+        const row = Math.floor(from / wide);
+        top = Math.min(top, row);
+        bottom = Math.max(bottom, row);
+        for (let sample = from; sample <= to; sample++, nearness += nearer, light += lighter, over += overer) {
+          const near = Math.fround(nearness);
+          if (near <= nearest[sample]! || near <= own!.nearness[sample]!) continue;
+          own!.nearness[sample] = near;
+          if (colours) own!.at[sample] = palette.at(tone, shadeOf(light, over));
+        }
+      });
+    }
+    for (let sample = top * wide; sample < (bottom + 1) * wide; sample++) {
+      const near = own!.nearness[sample]!;
+      if (near === 0) continue;
+      own!.nearness[sample] = 0;
+      nearest[sample] = near;
+      ghosts![sample] = owner;
+      if (amount >= VEIL) front[sample] = owner;
+      if (colours) lay(sample, own!.at[sample]!, near, amount, false, owner);
+    }
+  };
+
+  // The farthest first, whoever fades among the glass.
+  const layers = maker.runs.filter((run) => !run.hides).map((run) => ({ rank: run.rank, far: run.far, draw: () => drawThrough(run) }));
+  for (const owner of fadeOf.keys()) {
+    const runs = maker.runs.filter((run) => run.hides && run.owner === owner);
+    if (runs.length > 0) layers.push({ rank: 0, far: Math.min(...runs.map((run) => run.far)), draw: () => drawFading(owner, runs) });
   }
+  for (const layer of layers.sort((a, b) => a.rank - b.rank || a.far - b.far)) layer.draw();
 
   return {
     width,
     height,
     rgb: colours ? resolve(colour, wide, high, width, height) : new Uint8Array(0),
-    subjects: coverage ? coverageOf(subjects, owners, maker, front, farthest, wide, high, haze) : new Map(),
+    subjects: coverage ? coverageOf(subjects, owners, maker, front, ghosts, farthest, wide, high, haze) : new Map(),
     coarse: share < 1,
     work: workAt(share),
   };
@@ -986,7 +1037,7 @@ function withinOf(reach: { left: number; right: number; bottom: number; top: num
 }
 
 /** How much of the frame each subject's outline fills, and what stands in front of it. */
-function coverageOf(subjects: readonly PictureSubject[], owners: readonly string[], { runs, reach }: RunMaker, front: Uint16Array, farthest: number, wide: number, high: number, haze: PictureHaze | null): Map<string, SubjectCoverage> {
+function coverageOf(subjects: readonly PictureSubject[], owners: readonly string[], { runs, reach }: RunMaker, front: Uint16Array, ghosts: Uint16Array | null, farthest: number, wide: number, high: number, haze: PictureHaze | null): Map<string, SubjectCoverage> {
   const found = new Map<string, SubjectCoverage>();
   const met = new Uint16Array(front.length);
   const byOwner = new Map<number, Run[]>();
@@ -1016,7 +1067,7 @@ function coverageOf(subjects: readonly PictureSubject[], owners: readonly string
           if (row > bottom) bottom = row;
           const before = front[sample]!;
           // Nothing solid at all is there, or it is the subject's own: it is seen.
-          if (before !== owner && before !== 0) others.set(before, (others.get(before) ?? 0) + 1);
+          if (before !== owner && before !== 0 && ghosts?.[sample] !== owner) others.set(before, (others.get(before) ?? 0) + 1);
           else if (nearness < lost) others.set(hazeOwner, (others.get(hazeOwner) ?? 0) + 1);
         }
       });

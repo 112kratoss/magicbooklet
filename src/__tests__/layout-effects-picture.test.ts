@@ -7,6 +7,7 @@ import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { PictureEffects, pictureEffectWords, planEffectWords } from '@/lib/layout-effects-picture';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { PictureStage } from '@/lib/layout-picture-stage';
+import { presenceAt } from '@/lib/layout-presence';
 import { SCENE_EFFECTS_NAME } from '@/lib/layout-view-looks';
 
 const EYE = new THREE.Vector3(0, 1.6, 8);
@@ -61,9 +62,25 @@ describe('what comes and goes in a picture drawn with no browser', () => {
     expect(puffs.instanceMatrix.array).toEqual(before);
   });
 
-  it('leaves out whoever is not there yet, and brings them back', () => {
-    const { root, show } = staged(build({ op: 'set_presence', entityId: 'ana', spans: [{ fromS: 2, fadeInS: 1 }] }));
-    expect([1, 2.2, 2.8, 5].map((t) => (show(t), root.visible))).toEqual([false, false, true, true]);
+  it('leaves out whoever is not there, and draws whoever is half there as half there', () => {
+    const wall = { op: 'add_entity', sceneId: 'sc1', entityId: 'wall', assetId: 'prim.wall', x: 0, z: -2, scale: 2, label: 'Wall', color: '#ffffff' };
+    const camera = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.2, z: 5, lookAt: { x: 0, y: 1.2, z: 0 }, focalLengthMm: 50 } };
+    const { scenes } = build(wall, camera, { op: 'set_label', entityId: 'ana', label: 'Ana', color: '#202020' }, { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 2, fadeInS: 1 }] });
+    const stage = new PictureStage(scenes[0]!, scenes[0]!.shots[0]!);
+    const size = { width: 80, height: 45 };
+    /** The green of her chest. */
+    const chestAt = (t: number) => stage.frameAt(t, size).rgb[(22 * 80 + 40) * 3 + 1]!;
+    const [away, quarter, half, there] = [1, 2.25, 2.5, 5].map(chestAt);
+    expect(away! - there!).toBeGreaterThan(60);
+    const spans = [{ from: 2, fadeIn: 1, fadeOut: 0 }];
+    for (const [t, seen] of [[2.25, quarter!], [2.5, half!]] as const) expect(Math.abs(seen - (away! + (there! - away!) * presenceAt(spans, t)))).toBeLessThanOrEqual(1.5);
+    // She is measured while there is anything of her, and hides nothing while there is little.
+    const seen = (t: number) => stage.frameAt(t, size).subjects;
+    expect([1, 2.25, 5].map((t) => seen(t).has('ana'))).toEqual([false, true, true]);
+    expect(seen(2.25).get('ana')!.hidden).toBeLessThan(0.05);
+    expect([1, 2.25, 5].map((t) => seen(t).get('wall')!.hidden > 0.05)).toEqual([false, false, true]);
+    // And back again: a moment is drawn the same whatever was drawn before it.
+    expect(chestAt(1)).toBe(away);
   });
 
   it('holds to its own room with every effect a scene may have', () => {
@@ -84,8 +101,6 @@ describe('what comes and goes in a picture drawn with no browser', () => {
       // As many triangles as a stand-in has.
       for (let i = 0; i < people; i++) three.add(new THREE.Mesh(new THREE.SphereGeometry(1, 40, 21)));
       const effects = new PictureEffects(three, doc.scenes[0]!, doc.scenes[0]!.shots[0]!);
-      const before = three.children.length;
-      expect(before).toBe(people + 1);
       effects.show(1, EYE, () => null);
       const puffs = three.getObjectByName(SCENE_EFFECTS_NAME)!.children[0] as THREE.InstancedMesh;
       const at = new THREE.Matrix4();
@@ -116,7 +131,7 @@ describe('what comes and goes in a picture drawn with no browser', () => {
     expect([pictureEffectWords(plain), planEffectWords(plain[0]!)]).toEqual(['', '']);
     const { scenes } = build(effect('white', 'fog'), effect('s', 'snow'), effect('burn', 'fire', { at: { x: 1, z: 0 } }), { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 2, fadeInS: 1 }] });
     expect(pictureEffectWords(scenes)).toBe(
-      'A fog effect is drawn, as it is in the clip. Snow and rain are thinner here than in the clip. Somebody who fades is drawn whole or not at all.',
+      'A fog effect is drawn, as it is in the clip. Snow and rain are thinner here than in the clip.',
     );
     expect(planEffectWords(scenes[0]!)).toMatch(/not on a plan/u);
     expect(staged(build(effect('white', 'fog'))).show(1)).toEqual([]);

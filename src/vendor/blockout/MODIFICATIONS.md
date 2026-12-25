@@ -137,7 +137,7 @@ are changed, and each says so in its first line:
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,930.
+from 2,505 lines to about 1,990.
 
 How it is driven:
 

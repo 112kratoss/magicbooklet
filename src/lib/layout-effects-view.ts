@@ -18,8 +18,8 @@ import { DEPTH_ONLY_KEY, FLAT_LOOK_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, S
 export type RootOf = (entityId: string) => THREE.Object3D | null;
 
 /** Nearer than this much there, 1 is 1: a fade that is over leaves no half-open material behind. */
-const WHOLE = 0.999;
-const GONE = 0.001;
+export const WHOLE = 0.999;
+export const GONE = 0.001;
 
 interface Fade {
   root: THREE.Object3D;
@@ -308,6 +308,9 @@ export interface EffectRoom {
 /** The pools that hold what can be picked, or stand before somebody. A bolt's are its own, since the fog does not hide them. */
 const SHAPED = ['puffs', 'rods', 'boltPuffs', 'boltRods'] as const;
 
+/** The studio's own room, and a clip's. */
+export const STUDIO_ROOM: EffectRoom = { ...SCENE_PARTICLES, roundness: 2 };
+
 /** What is made only for a scene that has an effect. */
 export class EffectBits {
   readonly root = new THREE.Group();
@@ -325,7 +328,7 @@ export class EffectBits {
     new THREE.MeshBasicMaterial({ color: FOG_COLOUR, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false }),
   );
 
-  constructor(private readonly room: EffectRoom = { ...SCENE_PARTICLES, roundness: 2 }) {
+  constructor(private readonly room: EffectRoom = STUDIO_ROOM) {
     const plain = (fog = true) => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog });
     this.puffs = new Bits(joined(shaded(new THREE.IcosahedronGeometry(1, room.roundness))), plain(), room.puffs);
     this.rods = new Bits(shaded(new THREE.CylinderGeometry(1, 1, 2, 10, 1)), plain(), room.rods);

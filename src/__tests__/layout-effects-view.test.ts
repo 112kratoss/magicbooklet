@@ -164,6 +164,26 @@ describe('somebody half there, in the clip', () => {
     expectPixel(seen(-2), mixed([WALL, 1], [glass, 0.4], [ANA, 0.5]));
   });
 
+  it('keeps the skin of a face, which lies a hair behind its own lines, and what is painted a hair before it', () => {
+    const { scene, roots, timed, camera, ana, subjects } = stage({ ops: [comesIn('ana')] });
+    const skin = (ana.children[0] as THREE.Group).children[0] as THREE.Mesh;
+    /** Which way the depth drawn for her is pushed, as `polygonOffset` pushes a surface: towards the eye below 0. */
+    const pushOf = (): number => {
+      timed.apply(1, camera.position, (id) => roots.get(id) ?? null);
+      const { polygonOffset, polygonOffsetFactor } = (skin.children.find((child) => child.userData[DEPTH_ONLY_KEY]) as THREE.Mesh).material as THREE.Material;
+      return polygonOffset ? Math.sign(polygonOffsetFactor) : 0;
+    };
+    // Any nearer than the skin, and the skin would lie behind its own depth and never be drawn.
+    for (const push of [1, 0, -1]) {
+      skin.material = new THREE.MeshLambertMaterial({ polygonOffset: push !== 0, polygonOffsetFactor: push, polygonOffsetUnits: push });
+      expect(pushOf() + 0).toBe(push);
+    }
+    // In the clip's look too, which pushes the whole of somebody with a face back behind the lines on it.
+    const undo = applyFlatLook({ scene, subjects: () => subjects().map((subject) => ({ ...subject, assetId: 'person.actor' })) });
+    expect(((skin.material as THREE.Material).polygonOffset, pushOf())).toBe(1);
+    undo();
+  });
+
   it('leaves the order everything else is drawn in as it was', () => {
     const { clip, scene } = stage({ ops: [comesIn('ana'), comesIn('bo')] });
     clip(1);
