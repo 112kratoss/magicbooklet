@@ -11,6 +11,7 @@ import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { viewLayoutShot } from '@/lib/layout-handoff-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { buildLayoutShotReport, projectPoint } from '@/lib/layout-shot-report';
+import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 
 // A video model drifts and pushes in where nobody tells it to hold, whether it is shown the clip or not.
@@ -806,6 +807,32 @@ describe('a camera with many moves', () => {
     expect(does(JUNE, keys({ time: 0, x: -1.4, z: 4, panDeg: -20 }, { time: 12, x: 0.2, z: 1, panDeg: 12 }))).toMatch(/pushes forward(?: and slides to the right)?, 3\.4 m/u);
     // From before a car to beside it is round it.
     expect(does(JUNE, keys({ time: 0, z: 5 }, { time: 12, x: 5, z: 0, panDeg: 90 }))).toMatch(/circles to the right/u);
+  });
+
+  it('is one way round, though it comes nearer and draws back on the way, and two where it turns about', () => {
+    const at = (time: number, degrees: number, away: number) => ({ time, x: away * Math.sin((degrees * Math.PI) / 180), z: away * Math.cos((degrees * Math.PI) / 180), panDeg: degrees });
+    expect(does(JUNE, keys(at(0, 0, 4), at(3, 25, 5.5), at(6, 50, 4), at(9, 75, 5.5), at(12, 100, 4)))).toMatch(/^The camera (?:slowly )?circles to the right, 1?\d(?:\.\d)? m round, over the whole shot\.$/u);
+    expect(does(JUNE, keys(at(0, 0, 5), at(6, 60, 5), at(12, 0, 5)))).toMatch(/circles to the right, .*, from 0 to 6 s\. Then it (?:slowly )?circles to the left, .*, from 6 to 12 s\.$/u);
+  });
+
+  it('goes round somebody who walks on meanwhile, whatever way that takes it in the scene, and round nobody who walks past it', () => {
+    const walks = [JUNE, { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 12, x: 4, z: 0, gait: 'walk' }] }];
+    const at = (time: number, degrees: number) => {
+      const away = (degrees * Math.PI) / 180;
+      return { time, x: (4 * time) / 12 + 4 * Math.sin(away), z: 4 * Math.cos(away), panDeg: degrees };
+    };
+    const words = (marks: Array<Record<string, number>>) => {
+      const doc = build([{ op: 'update_shot', shotId: 'sh1', durationS: 12 }, ...walks, keys(...marks)]);
+      doc.scenes[0]!.shots[0]!.camera.trackEntityId = 'june';
+      return cameraWords(viewLayoutShot(doc, 'sh1'));
+    };
+    const round = [at(0, 0), at(3, -22.5), at(6, -45), at(9, -67.5), at(12, -90)];
+    expect(words(round)).toMatch(/circles to the left, \d(?:\.\d)? m round, over the whole shot\. It keeps JUNE in its aim\.$/u);
+    // The layout everybody opens first: a quarter of the way round somebody who walks in.
+    const sample = buildSampleLayout();
+    expect(cameraWords(viewLayoutShot(sample, sample.scenes[0]!.shots[0]!.id))).toMatch(/The camera circles to the left, 6\.5 m round, over the whole shot\. It keeps AMARA in its aim\.$/u);
+    const past = [{ time: 0, x: 2, z: 2 }, { time: 12, x: 2, z: 2.8 }];
+    expect(words(past)).not.toMatch(/circles/u);
   });
 
   it('is a slow push and then a crash, though both go the same way', () => {

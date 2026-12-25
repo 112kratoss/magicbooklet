@@ -398,7 +398,7 @@ interface Path {
   /** When it stays where it is for long enough to be told. */
   rests: Stretch[];
   /** What it does on one, in words, and whether any of it is large. How fast is by the seconds it `lasts` on screen, its own where none are given. */
-  tell(leg: Stretch, lasts?: number, withFigures?: boolean): { words: string; large: boolean };
+  tell(leg: Stretch, lasts?: number, withFigures?: boolean): MoveTold;
   /** Whether the picture itself stays as it is through a rest, shake and aim and all. */
   holds(rest: Stretch): boolean;
   /** Whether it turns through a rest, to keep somebody in its aim. */
@@ -503,7 +503,27 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     }
     return company.get(key)!;
   };
-  const tell = (leg: Stretch, lasts = leg.to - leg.from, withFigures = true) => moveWords(stepsOf(leg).map(at), lasts, aimed, withFigures, companyOf(leg), (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
+  /** How far it goes round whoever it keeps in its aim, degrees, to its right above 0: they may walk on meanwhile, so it is by where they are. */
+  const roundAimed = (leg: Stretch): number => {
+    const aim = mount === undefined ? camera.trackEntityId : undefined;
+    if (aim === undefined) return 0;
+    const stood = stepsOf(leg).map((time) => ({ camera: at(time).position, them: view.stateOf(aim, time)?.position }));
+    let [metres, aside, turned, itself] = [0, 0, 0, 0];
+    for (const [index, now] of stood.slice(1).entries()) {
+      const before = stood[index]!;
+      if (!before.them || !now.them) return 0;
+      const [a, b] = [offFrom(before.them, before.camera), offFrom(now.them, now.camera)];
+      metres += Math.hypot(b.x - a.x, b.z - a.z);
+      aside += ((b.x - a.x) * a.z - (b.z - a.z) * a.x) / (Math.hypot(a.x, a.z) || 1);
+      turned += degreesFrom(Math.atan2(a.x, a.z), Math.atan2(b.x, b.z));
+      itself += Math.hypot(now.camera.x - before.camera.x, now.camera.z - before.camera.z);
+    }
+    const away = stood.map(({ them, camera: from }) => Math.hypot(from.x - them!.x, from.z - them!.z));
+    // Where it is they who walk past it, or it that goes by them, it has gone round nobody: round somebody it stays about as far off.
+    const goes = itself >= metres / 2 && aside * Math.sign(turned) >= metres * ASIDE && Math.min(...away) >= Math.max(...away) * ROUND_AWAY;
+    return goes && Math.abs(turned) >= ROUND_DEGREES ? turned : 0;
+  };
+  const tell = (leg: Stretch, lasts = leg.to - leg.from, withFigures = true) => moveWords(stepsOf(leg).map(at), lasts, aimed, withFigures, companyOf(leg), roundAimed(leg), (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
   const isWhip = ({ from, to }: Stretch): boolean => {
     const [a, b] = [at(from), own(at(from), at(to))];
     const turns = Math.max(Math.abs(degreesFrom(a.pan, b.pan)), Math.abs(degreesFrom(a.tilt, b.tilt)));
@@ -543,26 +563,36 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
         return true;
       }
       const [slow, fast] = [Math.hypot(...last.way), Math.hypot(...next.way)].sort((a, b) => a - b);
-      const samePace = fast! < slow! * (fast! >= QUICK.pace && slow! < QUICK.pace ? QUICK.faster : GOES_ON.faster) || Math.min(last.far, next.far) < PART.metres;
+      // One fast move sets off and ends slower than it goes: only a slow one that lasts is another.
+      const lasts = Math.hypot(...last.way) < Math.hypot(...next.way) ? move.to - move.from : leg.to - leg.from;
+      const turnsQuick = fast! >= QUICK.pace && slow! < QUICK.pace && lasts >= HOLD_S;
+      const samePace = fast! < slow! * (turnsQuick ? QUICK.faster : GOES_ON.faster) || Math.min(last.far, next.far) < PART.metres;
       return samePace && alike(last.way, next.way) >= GOES_ON.way && alike(first.way, next.way) >= GOES_ON.since;
     };
     if (isOneMove()) {
       move!.to = leg.to;
-      if (!isSmall(leg)) going = leg;
+      // What sets it off is often next to nothing: the way it has is that of the first leg to amount to something.
+      if (isSmall(led!)) led = leg;
+      if (!isSmall(leg) || isSmall(going!)) going = leg;
     } else {
       moves.push({ ...leg });
       led = leg;
       going = leg;
     }
   }
-  // Beside somebody who walks it makes one move, whatever it takes to stay there.
+  // Beside somebody who walks it makes one move, whatever it takes to stay there; and round something,
+  // while it goes round the same way.
+  const goesRound = (parts: readonly Stretch[], all: Stretch): boolean => {
+    const { circles, turned } = tell(all);
+    return circles && parts.every((part) => tell(part).turned * Math.sign(turned) >= PART.degrees);
+  };
   const alone = (leg: Stretch): boolean => Boolean(jumpOf(leg)) || isWhip(leg);
   for (let first = 0; first < moves.length; first++) {
     let last = first;
     while (moves[last + 1] && moves[last + 1]!.from - moves[last]!.to < HOLD_S && !alone(moves[last]!) && !alone(moves[last + 1]!)) last++;
     for (; last > first; last--) {
       const all = { from: moves[first]!.from, to: moves[last]!.to };
-      if (!companyOf(all)?.match(/^(?:goes|follows)/u)) continue;
+      if (!companyOf(all)?.match(/^(?:goes|follows)/u) && !goesRound(moves.slice(first, last + 1), all)) continue;
       moves.splice(first, last - first + 1, all);
       break;
     }
@@ -591,11 +621,25 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
 
 /** Going round something is going aside, of all the way it goes, by this share at least: a push into a face that drifts aside is a push. */
 const ASIDE = 0.6;
+/** Round whoever it keeps in its aim, it has gone this far at least: they walk on, so it may go any way in the scene meanwhile. */
+const ROUND_DEGREES = 45;
+/** And no nearer than this of the furthest it was from them. */
+const ROUND_AWAY = 2 / 3;
 /** Turned further than this on a straight line, it goes past what it looks at, or over it, and not round it. */
 const PAST_DEGREES = 110;
+const offFrom = (them: { x: number; z: number }, from: { x: number; z: number }): { x: number; z: number } => ({ x: from.x - them.x, z: from.z - them.z });
+
+interface MoveTold {
+  words: string;
+  /** Whether any part of it is large enough to be told by itself. */
+  large: boolean;
+  /** How far it turns on its way, degrees, and whether that is round what it looks at. */
+  turned: number;
+  circles: boolean;
+}
 
 /** What a leg does, in words: each part that is large enough to tell, or the one that is seen most. */
-function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, withFigures: boolean, company: string | null, slid: (a: CameraState, ...later: CameraState[]) => number): { words: string; large: boolean } {
+function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, withFigures: boolean, company: string | null, round: number, slid: (a: CameraState, ...later: CameraState[]) => number): MoveTold {
   const [a, b] = [path[0]!, path[path.length - 1]!];
   const { forward, right } = cameraBasis(a.pan, 0, 0);
   const moved = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
@@ -619,7 +663,7 @@ function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, 
   // Turning against its own travel is going round what it looks at, where it goes mostly aside and not in a straight line past it.
   const bent = Math.sin(Math.min(Math.PI, Math.abs(turned) / DEGREES / 2)) / (Math.abs(turned) / DEGREES / 2 || 1);
   const goesPast = Math.abs(turned) >= PAST_DEGREES && Math.abs(turned) < 330 && straight / (metres || 1) > (1 + bent) / 2;
-  const circles = Math.abs(sideways) >= Math.max(0.8, metres * ASIDE) && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways) && !goesPast;
+  const circles = round !== 0 || (Math.abs(sideways) >= Math.max(0.8, metres * ASIDE) && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways) && !goesPast);
   const ways = [
     Math.abs(ahead) >= straight * 0.3 ? (ahead > 0 ? 'pushes forward' : 'pulls back') : '',
     Math.abs(side) >= straight * 0.3 ? `slides to the ${side > 0 ? 'right' : 'left'}` : '',
@@ -628,7 +672,7 @@ function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, 
   const travels = company
     ? `${adverb}${company}${by(metresWords(metres), ', ')}`
     : circles
-      ? `${adverb}circles to the ${sideways > 0 ? 'right' : 'left'}${Math.abs(turned) >= 330 ? ', all the way round' : by(`${metresWords(metres)} round`, ', ')}`
+      ? `${adverb}circles to the ${(round || sideways) > 0 ? 'right' : 'left'}${Math.abs(turned) >= 330 ? ', all the way round' : by(`${metresWords(metres)} round`, ', ')}`
       : `${adverb}${ways.join(' and ')}${by(metresWords(metres), ', ')}`;
   const parts: Array<{ told: boolean; words: string; alone: Partial<CameraState> }> = [
     { told: circles || company !== null || straight >= PART.metres, words: travels, alone: { position: b.position } },
@@ -647,10 +691,10 @@ function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, 
     },
   ];
   const told = parts.filter((part) => part.told);
-  if (told.length > 0) return { words: told.map(({ words }) => words).join(', '), large: true };
-  if (slid(a, b) < slid(a, ...path) / 2) return { words: 'moves, and comes back to where it began', large: false };
+  if (told.length > 0) return { words: told.map(({ words }) => words).join(', '), large: true, turned, circles };
+  if (slid(a, b) < slid(a, ...path) / 2) return { words: 'moves, and comes back to where it began', large: false, turned, circles };
   const [most] = parts.map(({ words, alone }) => ({ words, share: slid(a, { ...a, ...alone }) })).sort((x, y) => y.share - x.share);
-  return { words: most!.words, large: false };
+  return { words: most!.words, large: false, turned, circles };
 }
 
 /* ------------------------------------------ told ------------------------------------------- */
