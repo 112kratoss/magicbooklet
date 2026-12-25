@@ -12,7 +12,7 @@ import { BOLT_IN_FOG, FOG_COLOUR, FOG_HORIZON_M, SCENE_PARTICLES, effectBoundsAt
 import { sceneHosts } from './layout-effects-hosts';
 import { putSceneEffects } from './layout-effects-shape';
 import { PRESENT_ENOUGH, entitiesInShot, presenceAt } from './layout-presence';
-import { DEPTH_ONLY_KEY, FLAT_LOOK_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, SCENE_SKY_NAME, freeFlatLook } from './layout-view-looks';
+import { DEPTH_ONLY_KEY, FLAT_LOOK_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, SCENE_SKY_NAME, awayFrom, freeFlatLook, shapesOf } from './layout-view-looks';
 
 /** Where the view has somebody at this moment: the root everything of theirs hangs under. */
 export type RootOf = (entityId: string) => THREE.Object3D | null;
@@ -84,13 +84,9 @@ class SubjectFades {
   }
 
   private begin(root: THREE.Object3D): Fade {
-    const meshes: THREE.Mesh[] = [];
-    root.traverse((object) => {
-      if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh);
-    });
     return {
       root,
-      parts: meshes.map((mesh) => {
+      parts: shapesOf(root).map((mesh) => {
         const depth = new THREE.Mesh(mesh.geometry, this.depths[1]);
         depth.userData[DEPTH_ONLY_KEY] = true;
         depth.raycast = () => {};
@@ -127,17 +123,6 @@ class SubjectFades {
     this.putBack();
     for (const fade of this.half) if (!fade.root.parent) this.half.delete(fade);
     if (this.half.size === 0) return;
-    const middle = new THREE.Vector3();
-    const awayOf = (objects: readonly THREE.Object3D[]): number => {
-      let sum = 0;
-      for (const object of objects) {
-        const { geometry } = object as { geometry?: THREE.BufferGeometry };
-        if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
-        middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0)).applyMatrix4(object.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
-        sum -= middle.z;
-      }
-      return sum / Math.max(1, objects.length);
-    };
     const layers: { away: number; steps: THREE.Object3D[][] }[] = [];
     const taken = new Set<THREE.Object3D>();
     for (const { root, parts } of this.half) {
@@ -147,11 +132,11 @@ class SubjectFades {
         taken.add(object);
         if (!object.userData[DEPTH_ONLY_KEY] && seeThrough(object)) own.push(object);
       });
-      layers.push({ away: awayOf(parts.map(({ mesh }) => mesh)), steps: [parts.map(({ depth }) => depth), own] });
+      layers.push({ away: awayFrom(camera, parts.map(({ mesh }) => mesh)), steps: [parts.map(({ depth }) => depth), own] });
     }
     scene.traverseVisible((object) => {
       if (object.renderOrder !== 0 || taken.has(object) || object.name === SCENE_GROUND_NAME || object.name === SCENE_SKY_NAME || !seeThrough(object)) return;
-      layers.push({ away: awayOf([object]), steps: [[object]] });
+      layers.push({ away: awayFrom(camera, [object]), steps: [[object]] });
     });
     const steps = layers.sort((a, b) => b.away - a.away).flatMap((layer) => layer.steps);
     steps.forEach((objects, index) => {

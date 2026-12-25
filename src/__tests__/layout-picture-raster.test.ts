@@ -247,6 +247,20 @@ describe('drawing a scene with no GPU', () => {
     both.forEach((value, channel) => expect(Math.abs(value - (wallInFog[channel]! * 0.6 + bodyInFog[channel]! * 0.4))).toBeLessThanOrEqual(1.5));
   });
 
+  it('calls nobody hidden by what is behind them, where two who fade are one before the other', () => {
+    const wall = named('wall', box(8, surface(0x808080), -8));
+    const [ana, ben] = [named('ana', box(1, surface(0xff0000), -1)), named('ben', box(1.4, surface(0x0000ff), 1))];
+    const seen = (anas: number, bens: number) => draw([wall, ana, ben], { fades: new Map([['ana', anas], ['ben', bens]]) }).subjects;
+    for (const [anas, bens] of [[0.5, 0.5], [0.86, 0.5], [0.2, 0.1]] as const) {
+      expect(seen(anas, bens).get('ana')).toMatchObject({ hidden: 0, hiddenBy: [] });
+      expect(seen(anas, bens).get('ben')).toMatchObject({ hidden: 0, hiddenBy: [] });
+    }
+    // One who is all but there does hide who is behind them, and a wall before both hides both.
+    expect(seen(0.5, 0.86).get('ana')!.hiddenBy).toEqual([{ id: 'ben', share: 1 }]);
+    const before = draw([named('gate', box(3, surface(0x808080), 2)), ana, ben], { fades: new Map([['ana', 0.5], ['ben', 0.5]]) }).subjects;
+    expect([before.get('ana')!.hiddenBy, before.get('ben')!.hiddenBy]).toEqual([[{ id: 'gate', share: 1 }], [{ id: 'gate', share: 1 }]]);
+  });
+
   it('names whose copies stand in front, and measures nobody for a veil', () => {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 4, 0.1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 2);
     mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-0.5, 0, 2));

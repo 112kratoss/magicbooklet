@@ -21,7 +21,7 @@ import { aimShotCamera, followParents, poseStandIns, trackedEntityIds, type Pose
 import { applyFlatLook } from './layout-view-looks';
 
 /** What a frame is drawn at, and what it may cost. */
-export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'coverage' | 'colours'>;
+export type FrameSize = Pick<PictureRequest, 'width' | 'height' | 'samples' | 'floor' | 'budget' | 'mayBeCoarse' | 'measureOnly' | 'coverage' | 'colours'>;
 
 /**
  * What stands in for an entity whose builder failed: a box of the size the catalogue gives it, so a

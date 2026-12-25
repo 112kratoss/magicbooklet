@@ -41,16 +41,23 @@ function walk(): LayoutDoc {
   return result.doc;
 }
 
-/** What comes and goes: somebody with a face fades out before a street while an explosion goes off behind them, in a light fog and snow. */
+/**
+ * What comes and goes: somebody with a face fades out before a street while an explosion goes off
+ * behind them, in a light fog and snow. So do a car that points at the camera and somebody beside its
+ * boot, who is seen through it: the two are laid in one order by both, or that one is missing.
+ */
 function goes(): LayoutDoc {
   const effect = (effectId: string, kind: string, more: Record<string, unknown> = {}) => ({ op: 'set_effect', sceneId: 'sc1', effectId, kind, ...more });
   const result = applyLayoutOps(createLayoutDoc({ docId: 'goes', name: 'Goes' }), [
     { op: 'set_environment', sceneId: 'sc1', kit: 'env.cityStreet' },
-    { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.actor', x: -0.6, z: 0, headingDeg: 180, label: 'Ana', color: '#d33f49' },
-    { op: 'add_entity', sceneId: 'sc1', entityId: 'ben', assetId: 'person.man', x: 0.8, z: -1, headingDeg: 180, label: 'Ben', color: '#2f6fde' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.actor', x: -0.2, z: 0, headingDeg: 180, label: 'Ana', color: '#d33f49' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'ben', assetId: 'person.man', x: -1.3, z: -1, headingDeg: 180, label: 'Ben', color: '#2f6fde' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'car', assetId: 'vehicle.sedan', x: 1.4, z: -5, headingDeg: 180, label: 'Car', color: '#3fa34d' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'dee', assetId: 'person.woman', x: 2.5, z: -6.5, headingDeg: 180, label: 'Dee', color: '#8b4fd1' },
     { op: 'update_shot', shotId: 'sh1', durationS: 2 },
     { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 0, toS: 1.6, fadeOutS: 1.2 }] },
-    effect('boom', 'explosion', { at: { x: 0, z: -4 }, startS: 0.5 }), effect('white', 'fog', { strength: 0.2 }), effect('flakes', 'snow'),
+    ...['car', 'dee'].map((entityId) => ({ op: 'set_presence', entityId, spans: [{ fromS: 0, toS: 1.8, fadeOutS: 1.6 }] })),
+    effect('boom', 'explosion', { at: { x: -2, z: -6 }, sizeM: 3, startS: 0.5 }), effect('white', 'fog', { strength: 0.2 }), effect('flakes', 'snow'),
     { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 4, lookAt: { x: 0, y: 1.3, z: 0 }, focalLengthMm: 35 } },
   ]);
   if (!result.ok) throw new Error(JSON.stringify(result.errors));

@@ -953,10 +953,19 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 - **A clip is drawn by this server** (`layout-server-clip.ts`), so nothing has to be open. The request
   is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
   version the layout is at. Then who draws it is chosen, once, and the answer says which:
-  - Five of the clip's frames, spread over the shot, are drawn, and the whole is worked out from their
-    mean, after one that is not timed (it builds the models). Over 200 seconds, it is a studio's, and
-    so is a shot of this version that this server ran out of time on before. So is one with a frame of more work than `LAYOUT_CLIP_FRAME_WORK`,
-    about half a second's: a clip is never drawn coarser, and a frame holds the server without a break.
+  - The whole shot is asked what its frames would be of work, which draws nothing and takes a few
+    milliseconds a frame (`estimateLayoutClipMs`): in the middle of each of 24 parts or more, cut where
+    effects and people come and go, and where each effect is at its largest, 0.1 to 0.6 seconds after it
+    begins. Five frames are then drawn and timed, or one for each kind of part where there are more, and
+    each counts for as much of the shot as there is of its kind, so a storm between two looks is in it.
+    Over 200 seconds, it is a studio's (`too_long`), and so is a shot of this version that this server
+    ran out of time on before. On the dev Mac (2026-12-25) what is promised is 10 to 35% above what the
+    drawing takes, and asking takes 0.1 to 0.7 seconds, 2.4 for 36 people with faces and 24 explosions.
+  - One with a frame of more work than nine tenths of `LAYOUT_CLIP_FRAME_WORK`, about half a second's, is
+    a studio's from the beginning (`too_heavy`), and the agent is told that too much is close to the
+    camera: a clip is never drawn coarser, and a frame holds the server without a break. A frame between
+    those asked can still be past the limit, where a camera goes through a fire in a moment, say: the
+    drawing then stops there, as below.
   - The site's day is counted: 60 clips a UTC day for everybody together
     (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
     cannot be made, it is a studio's. The worst day is 60 drawings stopped at 240 seconds, four hours

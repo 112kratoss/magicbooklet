@@ -9,7 +9,7 @@ import { BOLT_IN_FOG, FOG_COLOUR } from '@/lib/layout-effects';
 import { LayoutTimedLayer } from '@/lib/layout-effects-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { presenceAt } from '@/lib/layout-presence';
-import { DEPTH_ONLY_KEY, FLAT_BACKGROUND, SCENE_EFFECTS_NAME, applyFlatLook, freeFlatLook, type FlatLookSubject } from '@/lib/layout-view-looks';
+import { DEPTH_ONLY_KEY, FLAT_BACKGROUND, SCENE_EFFECTS_NAME, applyFlatLook, awayFrom, freeFlatLook, shapesOf, type FlatLookSubject } from '@/lib/layout-view-looks';
 
 type Rgb = [number, number, number];
 
@@ -162,6 +162,18 @@ describe('somebody half there, in the clip', () => {
     const glass = new THREE.Color().setHSL(0, 0, 0.85);
     expectPixel(seen(4), mixed([WALL, 1], [ANA, 0.5], [glass, 0.4]));
     expectPixel(seen(-2), mixed([WALL, 1], [glass, 0.4], [ANA, 0.5]));
+  });
+
+  it('is laid by where the middle of them is, as a clip that the server draws is', () => {
+    // Bo is as long as a car: his far end is behind Ana, and his middle before her.
+    const { roots, camera, bo, put, box } = stage();
+    (bo.children[0]!.children[0] as THREE.Mesh).geometry = new THREE.BoxGeometry(1, 1, 8);
+    const pair = put('pair', 0, box(1), box(1));
+    (pair.children[0]!.children[0] as THREE.Mesh).position.z = 3;
+    camera.updateMatrixWorld();
+    for (const root of roots.values()) root.updateMatrixWorld(true);
+    const away = (id: string) => awayFrom(camera, shapesOf(roots.get(id)!));
+    expect([away('bo'), away('ana'), away('pair')]).toEqual([8, 9.8, 8.5].map((wanted) => expect.closeTo(wanted, 5)));
   });
 
   it('keeps the skin of a face, which lies a hair behind its own lines, and what is painted a hair before it', () => {

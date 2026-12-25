@@ -781,6 +781,7 @@ function drawerWords(drawer: LayoutClipDrawer, url: string): string {
   const why = {
     off: '',
     too_long: 'This shot would take longer to draw than this server gives one clip. ',
+    too_heavy: 'This shot has too much close to the camera for this server to draw: with fewer things or effects there, or the camera further off, it would. ',
     day_used: 'This server has drawn all the clips it draws in a UTC day. ',
   }[drawer.why];
   return `${why}${studioMustBeOpen(url)}`;
