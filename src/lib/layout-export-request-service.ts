@@ -178,7 +178,7 @@ export async function requestLayoutExport({
         // then count for a new one: the day is spent. Not one a studio is drawing now: that one
         // stands, and the layout is busy with it.
         if (waiting.doc_version !== docVersion) return drawing ? { ok: false, kind: 'busy', request: toRecord(waiting) } : { ok: false, kind: 'limit', limit: perDay };
-        return waiting.shot_id === wanted ? { ok: true, request: toRecord(waiting), replayed: true } : { ok: false, kind: 'busy', request: toRecord(waiting) };
+        return waiting.shot_id === wanted ? { ok: true, request: toRecord(waiting), replayed: true, doc } : { ok: false, kind: 'busy', request: toRecord(waiting) };
       }
     }
   }

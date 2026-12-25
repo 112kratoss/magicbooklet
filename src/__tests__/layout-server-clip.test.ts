@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { BackendRateLimitError } from '@/lib/backend-rate-limit';
+import { canWakeCronRoutes, wakeCronRoute } from '@/lib/cron-route-wake';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_EXPORT_REQUEST_LIMITS } from '@/lib/layout-projects';
 import {
@@ -69,6 +70,20 @@ describe('who draws a clip an agent asks for', () => {
     expect(LAYOUT_SERVER_CLIP_LIMITS.expectedMs).toBeLessThan(LAYOUT_SERVER_CLIP_LIMITS.stopMs);
     expect(LAYOUT_SERVER_CLIP_LIMITS.stopMs).toBeLessThanOrEqual(240_000);
     expect(LAYOUT_EXPORT_REQUEST_LIMITS.perDay * 2).toBeLessThan(LAYOUT_SERVER_CLIP_DAY_LIMIT.limit);
+  });
+});
+
+describe('a server with a setting missing', () => {
+  it.each([
+    ['no site address', { siteUrl: undefined, cronSecret: 'secret' }],
+    ['an address that is none', { siteUrl: 'magicbooklet', cronSecret: 'secret' }],
+    ['no cron secret', { siteUrl: 'https://example.com', cronSecret: ' ' }],
+  ])('leaves the clip to a studio and throws nothing: %s', async (_, settings) => {
+    const fetchImpl = vi.fn();
+    expect(canWakeCronRoutes(settings)).toBe(false);
+    expect(await choose({ canWake: () => canWakeCronRoutes(settings) }).drawer).toEqual({ by: 'studio', why: 'off' });
+    await expect(wakeCronRoute({ route: LAYOUT_EXPORT_DRAW_ROUTE, params: {}, name: 'x' }, { ...settings, fetchImpl })).resolves.toBe('not_configured');
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 

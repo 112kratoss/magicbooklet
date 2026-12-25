@@ -23,10 +23,10 @@ export type CronRouteWakeOptions = {
 function wakeSettings(options: CronRouteWakeOptions): { siteUrl: string; cronSecret: string } | null {
   const siteUrl = ('siteUrl' in options ? options.siteUrl : process.env.NEXT_PUBLIC_SITE_URL)?.trim();
   const cronSecret = ('cronSecret' in options ? options.cronSecret : process.env.CRON_SECRET)?.trim();
-  return siteUrl && cronSecret ? { siteUrl, cronSecret } : null;
+  return siteUrl && URL.canParse(siteUrl) && cronSecret ? { siteUrl, cronSecret } : null;
 }
 
-/** Whether a wake could be sent at all: there is no site address or cron secret in local development. */
+/** Whether a wake could be sent at all: there is no site address or cron secret in local development, and one that is no address is as none. */
 export const canWakeCronRoutes = (options: CronRouteWakeOptions = {}): boolean => wakeSettings(options) !== null;
 
 /**
