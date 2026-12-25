@@ -64,6 +64,8 @@ export const SCENE_SUN_TARGET_NAME = '__sunTarget';
 export const SCENE_EFFECTS_NAME = '__effects';
 /** A mesh's `userData` key: it fills the depth buffer for a subject that is fading, and has no colour in any look. */
 export const DEPTH_ONLY_KEY = 'layoutDepthOnly';
+/** On the scene's `userData` while it wears the flat look. */
+export const FLAT_LOOK_KEY = 'layoutFlatLook';
 /** The one group that holds every editor aid: grid, marks, paths, camera body, selection, gizmo. */
 export const SCENE_AIDS_NAME = '__aids';
 
@@ -227,7 +229,9 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
   const fog = scene.fog;
   scene.background = new THREE.Color(FLAT_BACKGROUND);
   scene.fog = null;
+  scene.userData[FLAT_LOOK_KEY] = true;
   undo.push(() => {
+    delete scene.userData[FLAT_LOOK_KEY];
     scene.background = background;
     scene.fog = fog;
   });

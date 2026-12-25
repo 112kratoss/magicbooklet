@@ -476,6 +476,44 @@ describe('effects that go somewhere, burst, or stay on somebody', () => {
     expect(seen).toEqual([...many.map((effect) => effect.id), 's', 'r']);
   });
 
+  it('give up their share little by little as another begins, and never in one frame', () => {
+    const effects: LayoutEffect[] = [
+      { id: 's', kind: 'snow', start: 0, strength: 1, seed: 1 },
+      { id: 'r', kind: 'rain', start: 2, strength: 1, seed: 2 },
+    ];
+    const snowAt = (t: number): number => {
+      let [flakes, snow] = [0, 0];
+      putSceneEffects(effects, t, { camera: { x: 0, y: 1.6, z: 9 }, hostOf: nobody }, () => flakes++, (id) => (id === 's' ? (snow = flakes) : 0));
+      return snow;
+    };
+    const [before, first] = [snowAt(1.99), snowAt(2.02)];
+    expect(first).toBeGreaterThan(before * 0.97);
+    // Once it rains in full the snow has given way, and no frame took more than a little of it.
+    const frames = Array.from({ length: 60 }, (_, i) => snowAt(2 + i / 24));
+    expect(frames.at(-1)).toBeLessThan(before * 0.8);
+    for (let i = 1; i < frames.length; i++) expect(frames[i - 1]! - frames[i]!).toBeLessThan(before * 0.12);
+  });
+
+  /** How many bits one effect is made of at t. */
+  const count = (effect: LayoutEffect, t: number, hostOf = nobody as Parameters<typeof putSceneEffects>[2]['hostOf']): number => {
+    let bits = 0;
+      putSceneEffects([effect], t, { camera: { x: 0, y: 1.6, z: 9 }, hostOf }, () => bits++);
+      return bits;
+    };
+  it('draw the smallest shockwave there may be', () => {
+    expect(count({ id: 'ring', kind: 'shockwave', at: { x: 0, y: 0, z: 0 }, start: 0, length: 0.6, size: 0.1, strength: 0.6, seed: 1 }, 0.2)).toBeGreaterThan(10);
+  });
+
+  it('are as many from frame to frame in a weak trail', () => {
+    const doc = apply(stage(), [
+      { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: -6, z: 0, gait: 'stand' }, { time: 4, x: 6, z: 0, gait: 'run' }] },
+      { op: 'set_effect', effectId: 'tail', kind: 'trail', at: { entityId: 'june' }, strength: 0.1 },
+    ]);
+    const tail = effectOf(doc, 'tail');
+    const pieces = Array.from({ length: 24 }, (_, i) => count(tail, 2 + i / 24, hostsOf(doc, 2 + i / 24)));
+    expect(Math.max(...pieces) - Math.min(...pieces)).toBeLessThanOrEqual(Math.max(2, Math.min(...pieces) * 0.15));
+  });
+
   it('stay inside the budget of bars too, with as many bolts as a scene may have', () => {
     const bolts: LayoutEffect[] = Array.from({ length: 24 }, (_, i) => ({ id: `bolt-${i}`, kind: 'lightning', at: { x: i, y: 0, z: 0 }, start: 0, length: 2, size: 0.2, strength: 1, seed: i }));
     const counts = { puff: 0, rod: 0, flake: 0 };
@@ -630,7 +668,7 @@ describe('what effects say in a prompt', () => {
     const [shot] = scene!.shots;
     const evaluator = new ShotEvaluator(scene!, shot!);
     const at = (time: number) => evaluator.evaluate(time);
-    return { scene: scene!, shot: shot!, at, stateOf: (id: string, time: number) => at(time).entities.find((state) => state.entityId === id), nameOf: (id: string) => names[id] ?? id };
+    return { scene: { ...scene!, entities: entitiesInShot(scene!, shot!) }, shot: shot!, at, stateOf: (id: string, time: number) => at(time).entities.find((state) => state.entityId === id), nameOf: (id: string) => names[id] ?? id };
   };
   const CAMERA = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 9, lookAt: { x: 0, y: 1.2, z: 0 }, focalLengthMm: 24 } };
 
@@ -649,6 +687,13 @@ describe('what effects say in a prompt', () => {
       [1, 'ray', 'Ray slowly fades into view'],
       [3, 'june', 'A glowing beam shoots from June into Ray (bright cyan in the clip)'],
     ]);
+  });
+
+  it('names nobody before they are there, and does not say they appear where one time follows on another', () => {
+    const told = (...ops: unknown[]) => effectMoments.momentsOf({ view: viewOf(apply(stage(), [CAMERA, ...ops]), { june: 'June' }), withNumbers: false }).moments.map(({ atS, words }) => [atS, words]);
+    const [comes, glow] = told({ op: 'set_presence', entityId: 'june', spans: [{ fromS: 5 }] }, { op: 'set_effect', effectId: 'glow', kind: 'aura', at: { entityId: 'june' } });
+    expect([comes![0], glow![0]]).toEqual([5, 5]);
+    expect(told({ op: 'set_presence', entityId: 'june', spans: [{ fromS: 0, toS: 3 }, { fromS: 3 }] })).toEqual([]);
   });
 
   it('is only of what the camera sees, and leaves the blow to the fight', () => {

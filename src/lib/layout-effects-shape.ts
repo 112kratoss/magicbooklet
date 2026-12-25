@@ -43,7 +43,7 @@ export type BitKind = 'puff' | 'rod' | 'flake';
  * One bit: the middle of it, half its width and half its length in metres, and its colour as
  * 0xrrggbb. Its length lies along `along` (of any size), or up where that is left out.
  */
-export type BitSink = (kind: BitKind, x: number, y: number, z: number, wide: number, tall: number, colour: number, along?: V3) => void;
+export type BitSink = (kind: BitKind, x: number, y: number, z: number, wide: number, tall: number, colour: number, along?: V3, /** Of a bolt of lightning, which is seen through fog. */ bolt?: boolean) => void;
 
 /** The tones of the hot family, from the heart of a flame out, and of smoke. */
 export const HOT_TONES = { core: 0xffe169, bright: 0xffa21f, main: 0xff7414, deep: 0xf04a08 } as const;
@@ -339,7 +339,7 @@ function shockwave(effect: LayoutEffect, moment: EffectMoment, { place }: Effect
   const tones = FAMILY_TONES[effectFamily(effect)];
   const radius = (effect.size! / 2) * spreadReach(moment.through);
   const wide = effect.size! * 0.022 * (1 - 0.8 * moment.through) * level;
-  if (radius < 0.02 || wide <= 0.003) return;
+  if (radius < Math.min(0.02, effect.size! * 0.1) || wide <= Math.min(0.003, effect.size! * 0.004)) return;
   // Two rings, the second behind the first, each of bars laid end to end.
   for (const [share, tone] of [[1, tones.main], [0.72, tones.bright]] as const) {
     const at = radius * share;
@@ -394,12 +394,15 @@ function aura(effect: LayoutEffect, moment: EffectMoment, { place }: EffectStand
   }
 }
 
+/** How many bits a trail has between two readings of the way: by the longest it gets, as the readings it holds now are one more or one fewer from frame to frame. */
+const trailBetween = (effect: LayoutEffect, bits: number): number => Math.max(1, Math.floor(bits / (Math.ceil(trailSeconds(effect) / TRAIL_STEP_S) + 1)));
+
 /** Dust, snow or spray left behind: loose puffs that swell and rise where they were let go, then thin. */
 function kickedUp(effect: LayoutEffect, t: number, { path, place }: EffectStand, level: number, bits: number, tones: { core: number; bright: number; main: number }, put: BitSink): void {
   // After the first, the path is read at set times, so a puff let go at one of them stays where it
   // was let go as they go on.
   const newest = Math.floor(t / TRAIL_STEP_S + 1e-6);
-  const each = Math.max(1, Math.floor(bits / path.length));
+  const each = trailBetween(effect, bits);
   const span = trailSeconds(effect);
   for (let i = 1; i + 1 < path.length; i++) {
     const [newer, older] = [path[i]!, path[i + 1]!];
@@ -431,7 +434,7 @@ function trail(effect: LayoutEffect, moment: EffectMoment, { path, place }: Effe
   const family = effectFamily(effect);
   const tones = FAMILY_TONES[family];
   if (family === 'earth' || family === 'air') return kickedUp(effect, effect.start + moment.age, { path, place, end: null, way: null }, level, bits, tones, put);
-  const between = Math.max(1, Math.floor(bits / (path.length - 1)));
+  const between = trailBetween(effect, bits);
   for (let i = path.length - 1; i > 0; i--) {
     const [older, newer] = [path[i]!, path[i - 1]!];
     const step = minus(newer, older);
@@ -543,9 +546,28 @@ export function putEffectBits(
 }
 
 /**
+ * What each effect gets of the bits it wants for all of its level, up to the whole: as much as lets
+ * them all stay inside `most`.
+ */
+function perLevel(effects: readonly { wanted: number; bounds: { level: number } }[], most: number): number {
+  if (effects.reduce((sum, one) => sum + one.wanted, 0) <= most) return Infinity;
+  let each = 0;
+  // Those that have all they want at one turn leave the more to the rest at the next.
+  for (let turn = 0; turn <= effects.length; turn++) {
+    const whole = effects.filter(({ bounds }) => bounds.level * each >= 1);
+    const rest = effects.filter((one) => !whole.includes(one));
+    const next = (most - whole.reduce((sum, one) => sum + one.wanted, 0)) / rest.reduce((sum, one) => sum + one.wanted * one.bounds.level, 1e-9);
+    if (next <= each) break;
+    each = next;
+  }
+  return each;
+}
+
+/**
  * Every effect of a scene at t, as bits, and how thick its fog is: all that a renderer of any kind
  * needs. It asks for no view, no renderer and no browser. `camera` is where the shot is filmed from.
- * Over the scene's budget (`SCENE_PARTICLES`) every effect gives up the same share of its bits.
+ * Over the scene's budget (`SCENE_PARTICLES`) every effect gives up a share of its bits, by how much
+ * of it there is: one that is only beginning takes nothing from the others in a single frame.
  * `done` is told as each effect's bits have all been put.
  */
 export function putSceneEffects(
@@ -561,12 +583,11 @@ export function putSceneEffects(
     const bounds = effectBoundsAt(effect, t, hostOf);
     return bounds.playing ? [{ effect, bounds, wanted: bitsWanted(effect), weather: effectKind(effect.kind).weather }] : [];
   });
-  const shareOf = (weather: boolean, most: number): number =>
-    Math.min(1, most / Math.max(1, playing.reduce((sum, one) => sum + (one.weather === weather ? one.wanted : 0), 0)));
-  const shares = { flakes: shareOf(true, room.flakes), puffs: shareOf(false, room.puffs) };
+  const bolt: BitSink = (kind, x, y, z, wide, tall, colour, along) => put(kind, x, y, z, wide, tall, colour, along, true);
+  const given = { flakes: perLevel(playing.filter((one) => one.weather), room.flakes), puffs: perLevel(playing.filter((one) => !one.weather), room.puffs) };
   for (const { effect, bounds, wanted, weather } of playing) {
-    const bits = Math.floor(wanted * (weather ? shares.flakes : shares.puffs));
-    putEffectBits(effect, effectMoment(effect, t), { stand: weather ? null : effectStand(effect, t, hostOf), camera, level: bounds.level, bits }, put);
+    const bits = bounds.level > 0 ? Math.floor(wanted * Math.min(1, bounds.level * (weather ? given.flakes : given.puffs))) : 0;
+    putEffectBits(effect, effectMoment(effect, t), { stand: weather ? null : effectStand(effect, t, hostOf), camera, level: bounds.level, bits }, effect.kind === 'lightning' ? bolt : put);
     done?.(effect.id);
   }
   return { fogDensity: fogsTogether(playing.map(({ bounds }) => bounds.fogDensity)) };

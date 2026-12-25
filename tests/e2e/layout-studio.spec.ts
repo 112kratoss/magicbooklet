@@ -2467,6 +2467,20 @@ test.describe('Layout Studio', () => {
     await page.mouse.click(spot.x, spot.y - metre * 0.4);
     expect(await askStudio(page, (studio) => studio.state().selection)).toEqual({ kind: 'effect', effectId: 'fire-1' });
 
+    // An effect faces no way, so it has the handles that move it while the studio is set to turn, too:
+    // they are in the middle of its room, half as high as it is (a fire is 1.5 m).
+    await page.keyboard.press('r');
+    expect(await askStudio(page, (studio) => (studio.state() as { gizmo?: string }).gizmo)).toBe('rotate');
+    const put = (await effects())[0] as { at: { x: number } };
+    await page.mouse.move(spot.x, spot.y - metre * 0.75);
+    await page.mouse.down();
+    await page.mouse.move(spot.x + 60, spot.y - metre * 0.75, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.abs(((await effects())[0] as { at: { x: number } }).at.x - put.at.x)).toBeGreaterThan(0.2);
+    await page.keyboard.press('Control+z');
+    await expect.poll(effects).toMatchObject([{ id: 'fire-1', at: put.at }]);
+    await page.keyboard.press('g');
+
     // Beside the lamp it is out of the shot's picture. On Amara, who the shot is of, it is in it.
     expect(await still()).toBe(bare);
     await page.locator('[data-layout-studio-field="effect-follows"]').selectOption('amara');

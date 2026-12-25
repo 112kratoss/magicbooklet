@@ -6,6 +6,7 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { PictureEffects, pictureEffectWords, planEffectWords } from '@/lib/layout-effects-picture';
 import { applyLayoutOps } from '@/lib/layout-ops';
+import { PictureStage } from '@/lib/layout-picture-stage';
 import { SCENE_EFFECTS_NAME } from '@/lib/layout-view-looks';
 
 const EYE = new THREE.Vector3(0, 1.6, 8);
@@ -43,7 +44,7 @@ describe('what comes and goes in a picture drawn with no browser', () => {
   it('draws an effect while it plays, on whom it follows, and the same twice', () => {
     const { three, root, show } = staged(build(effect('boom', 'explosion', { at: { entityId: 'ana' }, startS: 2 })));
     root.position.set(5, 0, 0);
-    expect(show(1)).toEqual([0, 0, 0]);
+    expect(show(1)).toEqual([0, 0, 0, 0, 0]);
     const first = show(2.5);
     expect(first[0]).toBeGreaterThan(20);
     const middle = new THREE.Box3();
@@ -67,12 +68,47 @@ describe('what comes and goes in a picture drawn with no browser', () => {
 
   it('holds to its own room with every effect a scene may have', () => {
     const bolts = Array.from({ length: 21 }, (_, i) => effect(`e${i}`, i % 2 ? 'lightning' : 'explosion', { at: { x: i, z: 0 }, startS: 0.5, strength: 1 }));
-    const [puffs, rods, flakes] = staged(build(...bolts, effect('s', 'snow', { strength: 1 }), effect('r', 'rain', { strength: 1 }))).show(0.6);
+    const [puffs, rods, flakes, boltPuffs, boltRods] = staged(build(...bolts, effect('s', 'snow', { strength: 1 }), effect('r', 'rain', { strength: 1 }))).show(0.6);
     expect(puffs).toBeGreaterThan(300);
     expect(puffs).toBeLessThanOrEqual(600);
-    expect(rods).toBeLessThanOrEqual(600);
+    expect(Math.max(rods!, boltPuffs!, boltRods!)).toBeLessThanOrEqual(600);
+    expect(boltRods).toBeGreaterThan(80);
     expect(flakes).toBeGreaterThan(700);
     expect(flakes).toBeLessThanOrEqual(1500);
+  });
+
+  it('counts what everybody is made of before it is drawn, and draws fewer and larger bits in a crowd', () => {
+    const doc = build(...Array.from({ length: 12 }, (_, i) => effect(`e${i}`, 'fire', { at: { x: i, z: 0 }, strength: 1 })));
+    const crowded = (people: number) => {
+      const three = new THREE.Scene();
+      // As many triangles as a stand-in has.
+      for (let i = 0; i < people; i++) three.add(new THREE.Mesh(new THREE.SphereGeometry(1, 40, 21)));
+      const effects = new PictureEffects(three, doc.scenes[0]!, doc.scenes[0]!.shots[0]!);
+      const before = three.children.length;
+      expect(before).toBe(people + 1);
+      effects.show(1, EYE, () => null);
+      const puffs = three.getObjectByName(SCENE_EFFECTS_NAME)!.children[0] as THREE.InstancedMesh;
+      const at = new THREE.Matrix4();
+      puffs.getMatrixAt(0, at);
+      return { triangles: (puffs.count * puffs.geometry.getIndex()!.count) / 3, wide: at.getMaxScaleOnAxis() };
+    };
+    const [few, many] = [crowded(2), crowded(38)];
+    expect(few.triangles).toBeGreaterThan(30_000);
+    expect(many.triangles).toBeLessThanOrEqual(16_000);
+    expect(many.wide / few.wide).toBeCloseTo(1.4, 2);
+  });
+
+  it('shows a bolt of lightning through a fog that hides everything else', () => {
+    const at = { x: 0, z: -40 };
+    const frame = (...ops: unknown[]) => {
+      const { scenes } = build(...ops, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 8, lookAt: { x: 0, y: 3, z: -40 }, focalLengthMm: 35 } });
+      return new PictureStage(scenes[0]!, scenes[0]!.shots[0]!).frameAt(1.02, { width: 200, height: 112, floor: true }).rgb;
+    };
+    const differs = (a: ArrayLike<number>, b: ArrayLike<number>): number => Array.from(a).reduce((most, value, index) => Math.max(most, Math.abs(value - b[index]!)), 0);
+    const fog = effect('white', 'fog', { strength: 0.9 });
+    const bare = frame(fog);
+    expect(differs(frame(fog, effect('burn', 'fire', { at, strength: 1 })), bare)).toBeLessThan(4);
+    expect(differs(frame(fog, effect('bolt', 'lightning', { at, startS: 1, sizeM: 0.6 })), bare)).toBeGreaterThan(60);
   });
 
   it('says where it falls short of the clip, and nothing where there is nothing to say', () => {

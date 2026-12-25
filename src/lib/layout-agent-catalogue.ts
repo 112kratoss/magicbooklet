@@ -254,7 +254,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   set_effect: [
     'at and to are a point, or somebody it follows; part front: held-out hands, a gun, a car\'s nose. A new effect needs kind, at, and sceneId where at names nobody.',
     'beam and projectile need to; a projectile arrives at startS + lengthS. lightning comes from the sky, or from to. aura and trail are on somebody. Weather takes no at or sizeM.',
-    'onBlow, for at and startS: the blow of that fighter nearest atS, kept on it through edits.',
+    'onBlow, in place of at and startS: that fighter\'s blow nearest atS, kept on it through edits.',
     'From startS 0 it is under way as the shot opens. Fire, smoke, aura, trail and weather run to the end without lengthS.',
     'The clip draws hot orange, energy cyan, air white, earth brown: say so in the prompt.',
   ],

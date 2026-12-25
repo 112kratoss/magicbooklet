@@ -918,8 +918,9 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   added: a floor grid, the frame's thirds and each subject's id. Ids and never labels: a label is
   the creator's words. Both are evenly lit, so the set's light and fog, its lamps and a main light that
   was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. A scene's
-  effects are drawn, with half the bits at most (`layout-effects-picture.ts`), a fog effect among
-  them, and smoke, fire or fog that hides somebody is named as what hides them. One PNG an
+  effects are drawn, with half the bits at most and a third of that where the scene is full of
+  people (`pictureRoom` in `layout-effects-picture.ts`, counted before a frame is drawn: 38 people,
+  weather and 21 effects are six frames in about 0.23 s), a fog effect among them, and smoke, fire or fog that hides somebody is named as what hides them. One PNG an
   answer, 512 KB at most. A picture that fails is left out, said to be, and logged as
   `mcp_layout_picture_failed`; the call answers all the same, so an edit that was saved never reads
   as failed. `layout-studio-pictures.spec.ts` holds the drawing to the studio's: outlines, colours
@@ -1186,13 +1187,17 @@ order by created_at desc;
   (`acts_while_absent`). `set_effect` makes or changes one of the fifteen kinds `list_layout_assets`
   lists under `effects`, at a point or on somebody it follows, at a time; a beam and a projectile
   also need `to`, where they go, and `onBlow {by, atS}` puts a flash, a ring or dust on the blow of a
-  fighter that lands nearest that time, where the fist or the foot ends. It stays on that blow when
-  the fight is sent again or the fighters are moved; where the blow is gone, is dodged now or no
-  longer reaches, the effect stays where it was and the report says so (`effect_off_blow`); `remove_entity` takes one away by its id, and an id is
+  fighter that lands nearest that time, where the fist or the foot ends. It belongs to
+  that blow, known by who strikes whom with what: it moves with it when the fight is sent again or
+  the fighters are moved, keeps it when its kind changes, and goes when the blow goes, is dodged now
+  or is another move, never to another blow. The operation that did it says so in `progress`. A time
+  or a place of its own takes it off the blow; one whose blow no longer reaches stays where it was,
+  and the report says so (`effect_off_blow`). `remove_entity` takes one away by its id, and an id is
   never both an effect's and an entity's. The report gives each effect's time, size and place in the
   picture (`EFFECTS:`) and what each colour stands for (`EFFECT_COLOURS:`), and warns of
-  one nobody sees, one that hides somebody, fog that leaves nothing of somebody, and a label of an
-  effect's own colour. `get_layout_export` adds the colours to the lines a prompt opens with, where
+  one nobody sees, somebody hidden by the effects before them (all together, one line a person), fog
+  that leaves nothing of somebody, and a label of an effect's own colour. Lightning is seen through
+  fog. Whoever rides in something that is away is away with it. `get_layout_export` adds the colours to the lines a prompt opens with, where
   the layout is still at the version the clip was drawn from. Times are the scene's, which its shots
   share, as marks are.
 - **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`

@@ -8,11 +8,11 @@
 import * as THREE from 'three';
 
 import type { LayoutEntity, LayoutScene, LayoutShot } from './layout-doc-limits';
-import { FOG_COLOUR, FOG_HORIZON_M, SCENE_PARTICLES, effectBoundsAt, effectFollows, fogClarity, type EffectHost, type EffectHosts, type LayoutEffect } from './layout-effects';
+import { BOLT_IN_FOG, FOG_COLOUR, FOG_HORIZON_M, SCENE_PARTICLES, effectBoundsAt, effectFollows, effectTimes, fogClarity, fogsTogether, type EffectHost, type EffectHosts, type LayoutEffect } from './layout-effects';
 import { sceneHosts } from './layout-effects-hosts';
 import { putSceneEffects } from './layout-effects-shape';
-import { PRESENT_ENOUGH, presenceAt } from './layout-presence';
-import { DEPTH_ONLY_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, SCENE_SKY_NAME, freeFlatLook } from './layout-view-looks';
+import { PRESENT_ENOUGH, entitiesInShot, presenceAt } from './layout-presence';
+import { DEPTH_ONLY_KEY, FLAT_LOOK_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, SCENE_SKY_NAME, freeFlatLook } from './layout-view-looks';
 
 /** Where the view has somebody at this moment: the root everything of theirs hangs under. */
 export type RootOf = (entityId: string) => THREE.Object3D | null;
@@ -185,6 +185,29 @@ function shaded(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   return geometry;
 }
 
+/** The same shape with each corner kept once: three.js makes one for every triangle that meets there, and every copy of a shape pays for them all. */
+function joined(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const positions = geometry.getAttribute('position');
+  const found = new Map<string, number>();
+  const kept: number[] = [];
+  const order = Array.from({ length: positions.count }, (_, corner) => {
+    const key = [positions.getX(corner), positions.getY(corner), positions.getZ(corner)].map((value) => Math.round(value * 1e4)).join();
+    let at = found.get(key);
+    if (at === undefined) {
+      found.set(key, (at = kept.length));
+      kept.push(corner);
+    }
+    return at;
+  });
+  const lean = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'color']) {
+    const was = geometry.getAttribute(name);
+    if (was) lean.setAttribute(name, new THREE.BufferAttribute(new Float32Array(kept.flatMap((corner) => [was.getX(corner), was.getY(corner), was.getZ(corner)])), 3));
+  }
+  geometry.dispose();
+  return lean.setIndex(order);
+}
+
 /** Many copies of one shape, written afresh each frame. */
 class Bits {
   readonly mesh: THREE.InstancedMesh;
@@ -206,7 +229,7 @@ class Bits {
   }
 
   /** One bit, `wide` across and `tall` along `along` (up, where nothing is said). */
-  put(x: number, y: number, z: number, wide: number, tall: number, colour: number, frame: readonly number[] = UPRIGHT): void {
+  put(x: number, y: number, z: number, wide: number, tall: number, colour: number, frame: readonly number[] = UPRIGHT, toward?: THREE.Color, share = 0): void {
     if (this.count >= this.most) return;
     const m = this.mesh.instanceMatrix.array;
     const at = this.count * 16;
@@ -223,7 +246,9 @@ class Bits {
     m[at + 13] = y;
     m[at + 14] = z;
     m[at + 15] = 1;
-    this.tone.setHex(colour).toArray(this.mesh.instanceColor!.array, this.count * 3);
+    this.tone.setHex(colour);
+    if (toward && share > 0) this.tone.lerp(toward, share);
+    this.tone.toArray(this.mesh.instanceColor!.array, this.count * 3);
     this.count++;
   }
 
@@ -276,15 +301,22 @@ export interface EffectRoom {
   flakes: number;
   /** How round a puff is: 2 is 180 triangles, 1 is 80. */
   roundness: number;
+  /** How much larger a puff is drawn, where there is room for few of them. */
+  swell?: number;
 }
+
+/** The pools that hold what can be picked, or stand before somebody. A bolt's are its own, since the fog does not hide them. */
+const SHAPED = ['puffs', 'rods', 'boltPuffs', 'boltRods'] as const;
 
 /** What is made only for a scene that has an effect. */
 export class EffectBits {
   readonly root = new THREE.Group();
   private readonly puffs: Bits;
   private readonly rods: Bits;
+  private readonly boltPuffs: Bits;
+  private readonly boltRods: Bits;
   /** Whose the bits are: how many there were as each effect was done, in the order they were drawn. */
-  private owners: { id: string; puffs: number; rods: number }[] = [];
+  private owners: ({ id: string } & Record<(typeof SHAPED)[number], number>)[] = [];
   private readonly flakes: Bits;
   readonly fog = new THREE.FogExp2(FOG_COLOUR, 0);
   /** Fog hides what is drawn, by its distance, and there is nothing drawn where the background shows. */
@@ -294,10 +326,12 @@ export class EffectBits {
   );
 
   constructor(private readonly room: EffectRoom = { ...SCENE_PARTICLES, roundness: 2 }) {
-    const plain = () => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-    this.puffs = new Bits(shaded(new THREE.IcosahedronGeometry(1, room.roundness)), plain(), room.puffs);
+    const plain = (fog = true) => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog });
+    this.puffs = new Bits(joined(shaded(new THREE.IcosahedronGeometry(1, room.roundness))), plain(), room.puffs);
     this.rods = new Bits(shaded(new THREE.CylinderGeometry(1, 1, 2, 10, 1)), plain(), room.rods);
-    this.flakes = new Bits(new THREE.OctahedronGeometry(1, 0), new THREE.MeshBasicMaterial({ toneMapped: false }), room.flakes);
+    this.boltPuffs = new Bits(this.puffs.mesh.geometry, plain(false), room.puffs);
+    this.boltRods = new Bits(this.rods.mesh.geometry, plain(false), room.rods);
+    this.flakes = new Bits(joined(new THREE.OctahedronGeometry(1, 0)), new THREE.MeshBasicMaterial({ toneMapped: false }), room.flakes);
     this.root.name = SCENE_EFFECTS_NAME;
     this.behind.frustumCulled = false;
     this.behind.raycast = () => {};
@@ -306,23 +340,38 @@ export class EffectBits {
     this.behind.onBeforeRender = (_renderer, _scene, camera) => {
       this.behind.matrixWorld.copyPosition(camera.matrixWorld);
     };
-    this.root.add(this.puffs.mesh, this.rods.mesh, this.flakes.mesh, this.behind);
+    this.root.add(this.puffs.mesh, this.rods.mesh, this.flakes.mesh, this.boltPuffs.mesh, this.boltRods.mesh, this.behind);
+  }
+
+  set fogColour(colour: THREE.Color) {
+    this.fog.color.copy(colour);
+    (this.behind.material as THREE.MeshBasicMaterial).color.copy(colour);
   }
 
   /** Draws the scene's effects at t, and says how thick its fog is. */
-  draw(effects: readonly LayoutEffect[], t: number, camera: THREE.Vector3, hostOf: EffectHosts): number {
+  draw(effects: readonly LayoutEffect[], t: number, camera: THREE.Vector3, hostOf: EffectHosts, density = fogOf(effects, t)): number {
     const pools = { puff: this.puffs, rod: this.rods, flake: this.flakes };
-    for (const pool of Object.values(pools)) pool.begin();
+    const bolts = { puff: this.boltPuffs, rod: this.boltRods, flake: this.flakes };
+    for (const pool of [...Object.values(pools), this.boltPuffs, this.boltRods]) pool.begin();
     this.owners = [];
-    const { fogDensity: density } = putSceneEffects(
+    const { swell = 1 } = this.room;
+    putSceneEffects(
       effects,
       t,
       { camera, hostOf },
-      (kind, x, y, z, wide, tall, colour, along) => pools[kind].put(x, y, z, wide, tall, colour, along ? frameAlong(along) : UPRIGHT),
-      (id) => this.owners.push({ id, puffs: this.puffs.count, rods: this.rods.count }),
+      (kind, x, y, z, wide, tall, colour, along, bolt) => {
+        const frame = along ? frameAlong(along) : UPRIGHT;
+        if (!bolt) {
+          const large = kind === 'puff' ? swell : 1;
+          return pools[kind].put(x, y, z, wide * large, tall * large, colour, frame);
+        }
+        const clear = density > 0 ? fogClarity(density, Math.hypot(x - camera.x, y - camera.y, z - camera.z)) : 1;
+        bolts[kind].put(x, y, z, wide, tall, colour, frame, this.fog.color, (1 - BOLT_IN_FOG) * (1 - clear));
+      },
+      (id) => this.owners.push({ id, puffs: this.puffs.count, rods: this.rods.count, boltPuffs: this.boltPuffs.count, boltRods: this.boltRods.count }),
       this.room,
     );
-    for (const pool of Object.values(pools)) pool.end();
+    for (const pool of [...Object.values(pools), this.boltPuffs, this.boltRods]) pool.end();
     this.behind.visible = density > 0;
     (this.behind.material as THREE.MeshBasicMaterial).opacity = 1 - fogClarity(density, FOG_HORIZON_M);
     return density;
@@ -330,13 +379,14 @@ export class EffectBits {
 
   /** Whose each puff and each bar is, as they were last drawn: each effect's end before `upTo`. Flakes are too small to hide anybody. */
   parts(): { mesh: THREE.InstancedMesh; parts: { id: string; upTo: number }[] }[] {
-    return (['puffs', 'rods'] as const).map((pool) => ({ mesh: this[pool].mesh, parts: this.owners.map((owner) => ({ id: owner.id, upTo: owner[pool] })) }));
+    return SHAPED.map((pool) => ({ mesh: this[pool].mesh, parts: this.owners.map((owner) => ({ id: owner.id, upTo: owner[pool] })) }));
   }
 
   /** The nearest effect under a ray, by its shape. Weather is everywhere, so it is not picked here. */
   pick(ray: THREE.Raycaster): { effectId: string; distance: number } | null {
     let nearest: { effectId: string; distance: number } | null = null;
-    for (const [pool, upTo] of [[this.puffs, 'puffs'], [this.rods, 'rods']] as const) {
+    for (const upTo of SHAPED) {
+      const pool = this[upTo];
       if (pool.count === 0) continue;
       // three.js keeps the bounds it first worked out, and the bits have moved since.
       pool.mesh.boundingSphere = null;
@@ -351,35 +401,54 @@ export class EffectBits {
   }
 
   dispose(): void {
-    this.puffs.dispose();
-    this.rods.dispose();
+    for (const pool of SHAPED) this[pool].dispose();
     this.flakes.dispose();
     this.behind.geometry.dispose();
     (this.behind.material as THREE.Material).dispose();
   }
 }
 
+/** How thick the fog of a scene's fog effects is at t, all together. */
+export const fogOf = (effects: readonly LayoutEffect[], t: number): number =>
+  fogsTogether(effects.filter((effect) => effect.kind === 'fog').map((effect) => effectBoundsAt(effect, t, () => null).fogDensity));
+
 /** Where everybody is for the effects at t: at another time where the shot has them then, and now where the view has them, which may be in a hand. */
 export const hostsAt = (t: number, entities: ReadonlyMap<string, LayoutEntity>, past: EffectHosts | null, rootOf: RootOf): EffectHosts => (id, at): EffectHost | null => {
   if (at !== undefined && Math.abs(at - t) > 1e-6) return past?.(id, at) ?? null;
   const entity = entities.get(id);
   const root = rootOf(id);
-  return entity && root ? { entity, position: root.position, heading: root.rotation.y } : null;
+  return entity && root ? { entity, position: root.position, heading: root.rotation.y, posed: () => past?.(id, t)?.posed?.() ?? null } : null;
 };
+
+/** What a light of the studio does to a fog. */
+export interface FogLight {
+  /** How strong the light from everywhere is, and the sun or the moon. */
+  ambient: number;
+  sun: number;
+  /** What is behind everything. */
+  background: number;
+}
+/** How light a fog is in it: 1 by day and indoors, and a sixth or so by the light of the moon. */
+const lightLevel = ({ ambient, sun }: FogLight): number => Math.min(1, (ambient + sun / 4) / 1.35) ** 2;
+const WHITE_FOG = new THREE.Color(FOG_COLOUR);
 
 export class LayoutTimedLayer {
   private fades: SubjectFades | null = null;
   private bits: EffectBits | null = null;
   private effects: readonly LayoutEffect[] = [];
+  private duration = 0;
   private past: EffectHosts | null = null;
   private entities = new Map<string, LayoutEntity>();
   /** Everyone who comes and goes, and those who did, until they have been made whole again. */
   private timed = new Set<string>();
   private readonly there = new Map<string, number>();
   private sceneFog: THREE.Scene['fog'] = null;
+  private readonly litFog = new THREE.Color(FOG_COLOUR);
   /** Never drawn: the room the chosen effect takes, for the selection's box and the gizmo to hold on to. */
   private readonly room = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
   private chosen: string | null = null;
+  /** Whether it was put round the chosen one: not round one that is never there in this shot. */
+  private roomFits = false;
   private heldFrom: THREE.Vector3 | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
@@ -389,8 +458,10 @@ export class LayoutTimedLayer {
 
   /** The layout changed. */
   sync(layoutScene: LayoutScene | null, shot: LayoutShot | null): void {
-    this.entities = new Map((layoutScene?.entities ?? []).map((entity) => [entity.id, entity]));
+    const entities = layoutScene && shot ? entitiesInShot(layoutScene, shot) : (layoutScene?.entities ?? []);
+    this.entities = new Map(entities.map((entity) => [entity.id, entity]));
     this.effects = layoutScene?.effects ?? [];
+    this.duration = shot?.duration ?? 0;
     this.past = layoutScene && shot && this.effects.length > 0 ? sceneHosts(layoutScene, shot) : null;
     for (const entity of this.entities.values()) if (entity.presence) this.timed.add(entity.id);
     if (this.effects.length > 0 && !this.bits) {
@@ -400,9 +471,14 @@ export class LayoutTimedLayer {
     }
   }
 
-  /** The fog the scene's own environment asks for, which an effect's fog stands in front of. */
-  setSceneFog(fog: THREE.Scene['fog']): void {
+  /**
+   * The fog the scene's own environment asks for, which an effect's fog stands in front of, and the
+   * light an effect's fog is seen in: as dark as the night in the studio's own light. A clip is
+   * evenly lit, and its fog is white.
+   */
+  setSceneFog(fog: THREE.Scene['fog'], light?: FogLight): void {
     this.sceneFog = fog;
+    if (light) this.litFog.set(FOG_COLOUR).lerp(new THREE.Color(light.background), 1 - lightLevel(light));
     if (this.scene.fog !== this.bits?.fog || !this.bits) this.scene.fog = fog;
   }
 
@@ -422,6 +498,7 @@ export class LayoutTimedLayer {
     if (!this.bits) return;
     const hostOf = hostsAt(t, this.entities, this.past, rootOf);
     const effects = this.heldFrom ? this.effects.map((effect) => (effect.id === this.chosen ? this.dragged(effect) : effect)) : this.effects;
+    this.bits.fogColour = this.scene.userData[FLAT_LOOK_KEY] ? WHITE_FOG : this.litFog;
     const density = this.bits.draw(effects, t, camera, hostOf);
     if (!this.heldFrom) this.fitRoom(t, hostOf);
     this.bits.fog.density = density;
@@ -441,11 +518,12 @@ export class LayoutTimedLayer {
   choose(effectId: string | null): void {
     this.chosen = effectId;
     this.heldFrom = null;
+    this.roomFits = false;
   }
 
   /** What stands for the chosen effect, or null for weather, which has no place. */
   get chosenRoom(): THREE.Object3D | null {
-    return this.bits && this.effects.some((effect) => effect.id === this.chosen && effect.at) ? this.room : null;
+    return this.bits && this.roomFits && this.effects.some((effect) => effect.id === this.chosen && effect.at) ? this.room : null;
   }
 
   /** Whether the chosen effect has a place of its own to be dragged from: one that follows somebody goes where they go. */
@@ -477,8 +555,10 @@ export class LayoutTimedLayer {
   private fitRoom(t: number, hostOf: EffectHosts): void {
     const effect = this.effects.find((candidate) => candidate.id === this.chosen);
     if (!effect?.at) return;
-    // One that is not playing now is shown with the room it takes once it is.
-    const box = effectBoundsAt(effect, t, hostOf).box ?? effectBoundsAt(effect, effect.start + Math.min(1, (effect.length ?? 2) / 2), hostOf).box;
+    // One that is not playing now, or whose host is away, is shown with the room it takes once it is there.
+    const there = effectTimes(effect, this.duration, (id) => this.entities.get(id)?.presence);
+    const box = effectBoundsAt(effect, t, hostOf).box ?? (there ? effectBoundsAt(effect, there.from + Math.min(1, (there.to - there.from) / 2), hostOf).box : null);
+    this.roomFits = box !== null;
     if (!box) return;
     this.room.position.set(box.x, box.y, box.z);
     this.room.scale.set(box.halfWidth * 2, box.halfHeight * 2, (box.halfDepth ?? box.halfWidth) * 2);

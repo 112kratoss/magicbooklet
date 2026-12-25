@@ -279,8 +279,10 @@ Also changed:
   is called when the layout changes, at the end of `applyTime`, for the scene's
   fog and at `dispose`. A subject that is not there is not drawn, picked or
   stood on. An effect is picked by its shape (`picked` with an effect), boxed,
-  and dragged by the gizmo where it has a place of its own (`effectMoved`). The
-  depth and normal passes leave effects out. A layout with neither is drawn as
+  and dragged by the gizmo where it has a place of its own (`effectMoved`), by
+  the handles that move it in Turn mode too, since it faces no way. The mark
+  tool lets an effect be. The scene's light is told with its fog, for an effect's
+  fog to be as dark as the night. The depth and normal passes leave effects out. A layout with neither is drawn as
   it was.
 - **A transform can be held from outside the view.** `beginModal`,
   `modalSample`, `modalPivot`, `previewModal` and `endModal` let the studio's

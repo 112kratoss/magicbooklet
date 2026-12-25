@@ -819,7 +819,7 @@ export class SceneManager {
       u.sunPosition!.value.copy(sunDir).normalize()
     }
 
-    this.timed.setSceneFog(env.fog > 0.01 ? new THREE.FogExp2(p.bg, env.fog * 0.06) : null)
+    this.timed.setSceneFog(env.fog > 0.01 ? new THREE.FogExp2(p.bg, env.fog * 0.06) : null, { ambient: p.ambient, sun: p.sun, background: p.bg })
   }
 
   /* ------------------------------ interaction --------------------------- */
@@ -935,7 +935,7 @@ export class SceneManager {
     }
 
     // 2) Mark dropping
-    if (!s.readOnly && s.tool?.kind === 'mark' && s.selection) {
+    if (!s.readOnly && s.tool?.kind === 'mark' && s.selection && s.selection.kind !== 'effect') {
       const point = this.groundHit()
       if (point) {
         if (s.selection.kind === 'entity') {
@@ -1035,10 +1035,17 @@ export class SceneManager {
     return null
   }
 
+  /** Magic Booklet: an effect faces no way, so its handles are those that move it, whatever the mode is. */
+  private gizmoMode: 'translate' | 'rotate' = 'translate'
+  private applyGizmoMode(): void {
+    this.transform.setMode(this.currentState().selection?.kind === 'effect' ? 'translate' : this.gizmoMode)
+  }
+
   /** Set the gizmo mode; entities rotate around Y only (they stay upright). */
   setGizmoMode(mode: 'translate' | 'rotate'): void {
     this.needsRender = true
-    this.transform.setMode(mode)
+    this.gizmoMode = mode
+    this.applyGizmoMode()
     this.applyGizmoAxisLimits()
   }
 
@@ -1049,9 +1056,6 @@ export class SceneManager {
       this.transform.showX = false
       this.transform.showZ = false
       this.transform.showY = true
-    } else if (this.transform.mode === 'rotate' && sel?.kind === 'effect') {
-      // An effect faces no way: there is nothing to turn.
-      this.transform.showX = this.transform.showY = this.transform.showZ = false
     } else {
       this.transform.showX = true
       this.transform.showY = true
@@ -1064,6 +1068,7 @@ export class SceneManager {
     this.transform.detach()
     this.timed.choose(s.selection?.kind === 'effect' ? s.selection.effectId : null)
     if (s.selection?.kind === 'effect') this.applyTime(s.time)
+    this.applyGizmoMode()
     const obj = this.selectedObject()
     this.selectionBox.visible = false
     for (const box of this.extraSelectionBoxes) {

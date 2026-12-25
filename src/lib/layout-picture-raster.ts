@@ -49,6 +49,8 @@ export interface PictureHaze {
   horizonM: number;
   /** Farther than this there is nothing left to see of anybody, metres. */
   losesAtM: number;
+  /** Whose shapes it is not laid over: their colours are what it leaves of them already. */
+  seenThrough?: ReadonlySet<string>;
 }
 
 export interface SubjectCoverage {
@@ -277,6 +279,8 @@ class RunMaker {
   private readonly sphere = new THREE.Sphere();
   private readonly bounds = new THREE.Box3();
   private readonly perspective: boolean;
+  /** What each primitive of a shape with colours of its own is in the palette, by the shape and what it is tinted: many copies share both. */
+  private readonly tones = new Map<string, Map<number, number>>();
   /** By owner, the rectangle its whole box fills on the page, -1..1 across what is in the frame; null once any of it is behind the camera. */
   readonly reach = new Map<number, { left: number; right: number; bottom: number; top: number } | null>();
 
@@ -429,8 +433,16 @@ class RunMaker {
     const vertexColours = this.coloured && (material as THREE.MeshLambertMaterial).vertexColors ? geometry.getAttribute('color') : undefined;
     const flatColour = vertexColours ? -1 : this.coloured ? this.palette.of(own, lit, glow) : 0;
     const mixed = new THREE.Color();
-    const colourOf = (...vertex: number[]): number => {
+    const toneKey = vertexColours ? `${geometry.id},${own.r},${own.g},${own.b},${lit},${glow?.getHex()}` : '';
+    const tones = this.tones.get(toneKey) ?? new Map<number, number>();
+    if (vertexColours) this.tones.set(toneKey, tones);
+    const colourOf = (at: number, vertex: () => number[]): number => {
       if (!vertexColours) return flatColour;
+      let tone = tones.get(at);
+      if (tone === undefined) tones.set(at, (tone = blendOf(vertexColours, vertex())));
+      return tone;
+    };
+    const blendOf = (vertexColours: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, vertex: number[]): number => {
       // One colour a primitive, in 32 steps a channel: enough to tell parts apart, and a bounded palette.
       const mean = (read: (at: number) => number): number => Math.round((vertex.reduce((sum, at) => sum + read(at), 0) / vertex.length) * 31) / 31;
       mixed.setRGB(mean((at) => vertexColours.getX(at)), mean((at) => vertexColours.getY(at)), mean((at) => vertexColours.getZ(at)));
@@ -439,10 +451,50 @@ class RunMaker {
 
     const offset = material.polygonOffset && kind === 'triangles' ? Math.sign(material.polygonOffsetFactor + material.polygonOffsetUnits) : 0;
     const nearer = offset < 0 ? PAINT_NEARER : offset > 0 ? 1 / PAINT_NEARER : 1;
+    let farthest = Infinity;
+    const through = material.transparent && (material.opacity < 1 || material.blending === THREE.AdditiveBlending);
+    const drawn = (corners: Float32Array, order: Uint32Array, colours: Uint16Array | number): void => {
+      this.runs.push({
+        kind,
+        owner,
+        corners,
+        order,
+        colours,
+        side: material.side,
+        opacity: through ? material.opacity : 1,
+        adds: material.transparent && material.blending === THREE.AdditiveBlending,
+        hides: !through,
+        covers: !through || (material.opacity >= VEIL && material.blending !== THREE.AdditiveBlending),
+        size: Math.max(1, (material as THREE.PointsMaterial).isPointsMaterial ? this.samples * 2 : this.samples),
+        far: farthest,
+        rank: object.renderOrder,
+      });
+    };
+
+    // Nearly everything is a whole shape wholly in front of the camera: its corners are the page's as they come.
+    if (kind === 'triangles' && shared && first === 0 && last === (index ? index.count : positions.count) && last % 3 === 0 && this.allInFront(seen)) {
+      const page = new Float32Array(seen.length);
+      for (let at = 0; at < seen.length; at += FIELDS) {
+        const over = 1 / seen[at + 3]!;
+        const nearness = (this.perspective ? over : 1 - seen[at + 2]! * over) * nearer;
+        farthest = Math.min(farthest, nearness);
+        page[at] = ((seen[at]! * over + 1) / 2) * this.wide;
+        page[at + 1] = ((1 - seen[at + 1]! * over) / 2) * this.high;
+        page[at + 2] = nearness;
+        page[at + 3] = seen[at + 4]! * over;
+        page[at + 4] = over;
+      }
+      const order = new Uint32Array(last);
+      for (let at = 0; at < last; at++) order[at] = vertexOf(at);
+      if (!vertexColours) return drawn(page, order, flatColour);
+      const colours = new Uint16Array(last / 3);
+      for (let at = 0; at < last; at += 3) colours[at / 3] = colourOf(at, () => [order[at]!, order[at + 1]!, order[at + 2]!]);
+      return drawn(page, order, colours);
+    }
+
     const corners: number[] = [];
     const order: number[] = [];
     const colours: number[] = [];
-    let farthest = Infinity;
     /** A corner on the page. What is behind the near plane never gets here. */
     const keep = (x: number, y: number, z: number, w: number, level: number): number => {
       const over = 1 / w;
@@ -464,7 +516,7 @@ class RunMaker {
         local.push(shared ? vertexOf(position) : position - first);
       }
       const whole = local.every((vertex) => this.inFront(seen, vertex));
-      const colour = vertexColours ? colourOf(...local.map((vertex) => (shared ? vertex : vertexOf(first + vertex)))) : flatColour;
+      const colour = !vertexColours ? flatColour : colourOf(at, () => local.map((vertex) => (shared ? vertex : vertexOf(first + vertex))));
       if (whole) {
         for (const vertex of local) {
           let kept = cache ? cache[vertex]! : -1;
@@ -504,22 +556,12 @@ class RunMaker {
       }
     }
     if (order.length === 0) return;
-    const through = material.transparent && (material.opacity < 1 || material.blending === THREE.AdditiveBlending);
-    this.runs.push({
-      kind,
-      owner,
-      corners: new Float32Array(corners),
-      order: new Uint32Array(order),
-      colours: vertexColours ? new Uint16Array(colours) : flatColour,
-      side: material.side,
-      opacity: through ? material.opacity : 1,
-      adds: material.transparent && material.blending === THREE.AdditiveBlending,
-      hides: !through,
-      covers: !through || (material.opacity >= VEIL && material.blending !== THREE.AdditiveBlending),
-      size: Math.max(1, (material as THREE.PointsMaterial).isPointsMaterial ? this.samples * 2 : this.samples),
-      far: farthest,
-      rank: object.renderOrder,
-    });
+    drawn(new Float32Array(corners), new Uint32Array(order), vertexColours ? new Uint16Array(colours) : flatColour);
+  }
+
+  private allInFront(seen: Float32Array): boolean {
+    for (let base = 0; base < seen.length; base += FIELDS) if (this.nearSide(seen, base) < 0) return false;
+    return true;
   }
 
   private nearSide(seen: Float32Array, base: number): number {
@@ -892,7 +934,10 @@ export function drawPicture({
     });
   }
 
-  if (haze) layHaze(haze, colour, nearest, farthest, wide, high, floor ? groundNearness(camera) : null);
+  if (haze) {
+    const clear = new Set([...(haze.seenThrough ?? [])].map((id) => numberOf.get(id)));
+    layHaze(haze, colour, nearest, farthest, wide, high, floor ? groundNearness(camera) : null, clear.size > 0 ? (sample) => clear.has(front[sample]!) : null);
+  }
 
   return {
     width,
@@ -916,12 +961,13 @@ function groundNearness(camera: THREE.Camera): (across: number, up: number) => n
 /** Lays a fog over the page by how far off each sample is, as three.js does: over the finished colour. */
 function layHaze(
   { density, colour: tint, horizonM }: PictureHaze, colour: Float32Array, nearest: Float32Array, farthest: number,
-  wide: number, high: number, ground: ((across: number, up: number) => number) | null,
+  wide: number, high: number, ground: ((across: number, up: number) => number) | null, isClear: ((sample: number) => boolean) | null,
 ): void {
   const pale = [toByte(tint.r), toByte(tint.g), toByte(tint.b)];
   // Nothing was drawn there, as the page keeps it: that may be a hair nearer than the number it was given.
   const nothing = Math.fround(farthest);
   for (let sample = 0; sample < nearest.length; sample++) {
+    if (isClear?.(sample)) continue;
     let nearness = nearest[sample]!;
     if (nearness <= nothing) {
       const row = Math.floor(sample / wide);

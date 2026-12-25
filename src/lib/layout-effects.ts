@@ -501,6 +501,8 @@ export const FOG_HORIZON_M = 60;
 
 /** The densities of every fog playing, as one. */
 export const fogsTogether = (densities: readonly number[]): number => Math.hypot(...densities);
+/** What a bolt of lightning keeps of its own colour however much fog is before it: it lights the fog it is in, so it is seen where a person is lost. */
+export const BOLT_IN_FOG = 0.6;
 
 /* ---------------------------------------- shaking the camera ---------------------------------------- */
 

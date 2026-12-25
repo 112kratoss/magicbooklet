@@ -5,11 +5,11 @@ import { describe, expect, it } from 'vitest';
 
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutScene, LayoutShot } from '@/lib/layout-doc-limits';
-import { FOG_COLOUR } from '@/lib/layout-effects';
+import { BOLT_IN_FOG, FOG_COLOUR } from '@/lib/layout-effects';
 import { LayoutTimedLayer } from '@/lib/layout-effects-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { presenceAt } from '@/lib/layout-presence';
-import { DEPTH_ONLY_KEY, FLAT_BACKGROUND, applyFlatLook, freeFlatLook, type FlatLookSubject } from '@/lib/layout-view-looks';
+import { DEPTH_ONLY_KEY, FLAT_BACKGROUND, SCENE_EFFECTS_NAME, applyFlatLook, freeFlatLook, type FlatLookSubject } from '@/lib/layout-view-looks';
 
 type Rgb = [number, number, number];
 
@@ -186,6 +186,79 @@ describe('somebody half there, in the clip', () => {
     expect(copies()).toEqual([true, true]);
     timed.apply(1, camera.position, (id) => roots.get(id) ?? null);
     expect(copies()).toEqual([true, false]);
+  });
+});
+
+describe('fog, in the studio and in the clip', () => {
+  const FOG = { op: 'set_effect', sceneId: 'sc1', effectId: 'fog', kind: 'fog', strength: 0.9 };
+  const NIGHT = { ambient: 0.4, sun: 0.7, background: 0x11151c };
+  const lightness = (colour: THREE.Color): number => colour.getHSL({ h: 0, s: 0, l: 0 }).l;
+
+  it('is as dark as the night in the studio, as pale as ever by day, and white in the clip', () => {
+    const { scene, timed, camera, roots, clip } = stage({ ops: [FOG] });
+    const studio = (light: typeof NIGHT) => {
+      timed.setSceneFog(null, light);
+      timed.apply(1, camera.position, (id) => roots.get(id) ?? null);
+      return lightness((scene.fog as THREE.FogExp2).color);
+    };
+    const pale = lightness(new THREE.Color(FOG_COLOUR));
+    expect(studio(NIGHT)).toBeLessThan(pale * 0.55);
+    // The clip is evenly lit, whatever the studio's light is: the pale behind the wall is the fog's own.
+    let inClip = 0;
+    timed.setSceneFog(null, NIGHT);
+    scene.onAfterRender = () => {
+      inClip = lightness((scene.fog as THREE.FogExp2).color);
+    };
+    clip(1);
+    expect(inClip).toBeCloseTo(pale, 5);
+    // And the studio is as dark again as it goes on.
+    expect(studio(NIGHT)).toBeLessThan(pale * 0.55);
+    expect(studio({ ambient: 1.15, sun: 3.2, background: 0x394048 })).toBeCloseTo(pale, 5);
+  });
+
+  it('hides a fire far off, and lets a bolt of lightning through', () => {
+    const far = { x: 0, y: 1, z: -60 };
+    const { scene, timed, camera, roots } = stage({
+      ops: [
+        FOG,
+        { op: 'set_effect', sceneId: 'sc1', effectId: 'bolt', kind: 'lightning', at: far, startS: 1 },
+        { op: 'set_effect', sceneId: 'sc1', effectId: 'burn', kind: 'fire', at: far, startS: 0 },
+      ],
+    });
+    timed.apply(1.02, camera.position, (id) => roots.get(id) ?? null);
+    const drawn = scene.getObjectByName(SCENE_EFFECTS_NAME)!.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh && child.count > 0);
+    const bolts = drawn.filter((mesh) => !(mesh.material as THREE.MeshBasicMaterial).fog);
+    expect(bolts).toHaveLength(2);
+    expect(drawn.length).toBeGreaterThan(2);
+    // What is left of its own cyan, which has no red in it to speak of, where a person is lost altogether.
+    const fog = new THREE.Color(FOG_COLOUR);
+    const seen = new THREE.Color();
+    bolts[1]!.getColorAt(3, seen);
+    expect(1 - seen.r / fog.r).toBeGreaterThan(BOLT_IN_FOG * 0.8);
+    // It is picked and told apart as any effect is.
+    scene.updateMatrixWorld();
+    const ray = new THREE.Raycaster();
+    ray.set(camera.position, new THREE.Vector3(0, 1, -60).sub(camera.position).normalize());
+    expect(timed.pick(ray)?.effectId).toBeDefined();
+  });
+
+  it('leaves the room of an effect nobody is there for unshown, and shows it where they will be', () => {
+    const { timed, camera, roots } = stage({
+      ops: [
+        { op: 'set_effect', effectId: 'glow', kind: 'aura', at: { entityId: 'ana' } },
+        { op: 'set_effect', effectId: 'ring', kind: 'aura', at: { entityId: 'bo' } },
+        { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 3 }] },
+        { op: 'set_presence', entityId: 'bo', spans: [{ fromS: 30 }] },
+      ],
+    });
+    const roomOf = (id: string) => {
+      timed.choose(id);
+      timed.apply(1, camera.position, (entityId) => roots.get(entityId) ?? null);
+      return timed.chosenRoom;
+    };
+    expect(roomOf('ring')).toBeNull();
+    expect(roomOf('glow')!.scale.y).toBeGreaterThan(1);
+    expect(roomOf('ring')).toBeNull();
   });
 });
 

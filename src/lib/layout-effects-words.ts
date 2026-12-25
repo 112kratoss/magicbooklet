@@ -5,8 +5,8 @@
 
 /** English, in small letters; a star begins longer words too. */
 export const EFFECT_WORDS: readonly string[] = [
-  'effect', 'effects', 'vfx', 'fire', 'fires', 'fiery', 'fireball*', 'flame*', 'flaming', 'burn*', 'blaz*', 'smok*', 'explode*', 'exploding', 'explosion*', 'blast*', 'bomb*', 'blow up', 'blows up', 'blowing up',
-  'rain*', 'snow*', 'fog*', 'mist', 'misty', 'storm*', 'thunder*', 'lightning', 'weather', 'dust', 'dusty', 'beam', 'beams', 'laser*', 'energy', 'aura*', 'glow*', 'trail', 'trails', 'spark', 'sparks', 'sparking',
+  'effect', 'effects', 'vfx', 'fire', 'fires', 'fiery', 'fireball*', 'campfire*', 'bonfire*', 'wildfire*', 'flame*', 'flaming', 'burn*', 'blaz*', 'smok*', 'steam', 'steams', 'steaming', 'steamy', 'explode*', 'exploding', 'explosion*', 'blast*', 'bomb*', 'grenade*', 'blow up', 'blows up', 'blowing up',
+  'rain*', 'drizzl*', 'snow*', 'blizzard*', 'fog*', 'mist', 'misty', 'storm*', 'thunder*', 'lightning', 'weather', 'dust', 'dusty', 'beam', 'beams', 'laser*', 'energy', 'aura*', 'glow*', 'trail', 'trails', 'spark', 'sparks', 'sparking',
   'gun', 'guns', 'gunfire', 'gunshot*', 'bullet*', 'shoots', 'muzzle', 'projectile*', 'missile*', 'rocket*', 'shockwave*', 'shock wave*', 'impact*', 'magic', 'spell', 'spells',
   'appear*', 'disappear*', 'vanish*', 'fades in', 'fades out', 'fade in', 'fade out', 'fading in', 'fading out', 'teleport*', 'materiali*', 'out of nowhere', 'thin air',
 ];
@@ -18,12 +18,12 @@ export const EFFECT_WORDS: readonly string[] = [
  */
 export const EFFECT_WORDS_ABROAD: readonly string[] = [
   // Spanish, Portuguese
-  'humo', 'fuego', 'incend', 'explos', 'explot', 'explod', 'estall', 'lluvia', 'llueve', 'llover', 'nieve', 'nieva', 'niebla', 'neblina', 'relámpago', 'rayos?(?!\\p{L})', 'tormentas?(?!\\p{L})', 'polvo', 'dispar(?:o|a(?!t|g))', 'balas?(?!\\p{L})', 'desaparec', 'aparec', 'desvanec',
-  'fumaça', 'fumo', 'fogo', 'chuva', 'chove', 'neve(?!r|n)', 'nevando', 'névoa', 'raios?(?!\\p{L})', 'relâmpago', 'tempestade', 'poeira', 'tiros?(?!\\p{L})',
+  'humo', 'fuego', 'hoguera', 'fogata', 'incend', 'explos', 'explot', 'explod', 'estall', 'lluvia', 'llueve', 'llover', 'nieve', 'nieva', 'niebla', 'neblina', 'relámpago', 'rayos?(?!\\p{L})', 'tormentas?(?!\\p{L})', 'polvo', 'dispar(?:o|a(?!t|g))', 'balas?(?!\\p{L})', 'desaparec', 'aparec', 'desvanec',
+  'fumaça', 'fumo', 'fogo', 'fogueira', 'chuva', 'chove', 'neve(?!r|n)', 'nevando', 'névoa', 'raios?(?!\\p{L})', 'relâmpago', 'tempestade', 'poeira', 'tiros?(?!\\p{L})',
   // French
   'fumée', 'feu(?!il|d)', 'flamme', 'pluie', 'pleut', 'pleuvoir', 'neige', 'brouillard', 'brume', 'éclairs?(?!\\p{L})', 'foudre', 'orage', 'poussière', 'dispara[iî](?!t)', 'dispara[iî]t', 'appara[iî]',
   // German
-  'rauch', 'feuer', 'brenn(?!an)', 'regen(?!er)', 'regnet', 'schnee', 'schnei', 'nebel', 'blitz', 'gewitter', 'sturm', 'staub', 'schuss', 'schieß', 'strahl', 'verschwind', 'erschein', 'taucht',
+  'rauch', 'feuer', 'lagerfeuer', 'brenn(?!an)', 'regen(?!er)', 'regnet', 'schnee', 'schnei', 'nebel', 'blitz', 'gewitter', 'sturm', 'staub', 'schuss', 'schieß', 'strahl', 'verschwind', 'erschein', 'taucht',
   // Italian
   'fuoco', 'fiamm', 'esplo', 'pioggia', 'piove', 'nevic', 'nebbia', 'fulmin', 'lampo', 'tempesta(?!d)', 'polvere', 'spara(?!\\p{L}*s)', 'raggio', 'sparisc', 'scompar', 'appare(?!n|l|c)', 'apparir',
   // Indonesian

@@ -161,6 +161,16 @@ describe('the words of other languages', () => {
     ['Kenji runs after June', ['routines']],
     ['She pushes him over', ['fight']],
     ['Push in on June', []],
+    ['They sit round a campfire', ['effects']],
+    ['A bonfire on the beach', ['effects']],
+    ['A wildfire behind the hills', ['effects']],
+    ['Steam comes off the coffee', ['effects']],
+    ['It starts to drizzle', ['effects']],
+    ['They walk through a blizzard', ['effects']],
+    ['Bo throws a grenade', ['effects']],
+    ['Sie sitzen am Lagerfeuer', ['effects']],
+    ['Una hoguera en la playa', ['effects']],
+    ['Una fogata en el bosque', ['effects']],
   ])('are read for what they say: %s', (message, groups) => {
     expect(chosenFor(message)).toEqual(groups);
   });
