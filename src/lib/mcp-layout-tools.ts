@@ -505,8 +505,8 @@ const getLayoutTool = defineTool({
   description: [
     'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, the PROBLEMS to fix and the WARNINGS, which are advice).',
     'Call it before you change a layout you did not just make or edit, and again after LAYOUT_VERSION_CONFLICT.',
-    'A layout with few marks is given with all of them. For a larger one name the entities or shots in marks_of; scene_id gives one scene alone.',
-    `Ask for pictures and look before you call a shot right. ${WORDS_ARE_CONTENT}`,
+    'One with many marks gives only those of the entities or shots in marks_of.',
+    `Look at pictures before you call a shot right. ${WORDS_ARE_CONTENT}`,
     'Reads only, and spends no credits.',
   ].join(' '),
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -519,8 +519,8 @@ const getLayoutTool = defineTool({
     report_on: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(REPORT_ON_MAX).optional()
       .describe('Subject ids to report on alone, labelled or not, such as not_shown; or a line by its name, such as FIGHT or lines_not_shown.'),
     pictures: z.enum(['shot', 'above', 'all']).optional()
-      .describe('Draw it: shot is six frames through its camera, above its plan, all the start and end of every shot.'),
-    pictures_at: z.array(z.number()).max(6).optional().describe('Seconds to draw, for shot.'),
+      .describe('Draw it: shot, six frames or those at pictures_at seconds; above, a plan; all, every shot\'s start and end.'),
+    pictures_at: z.array(z.number()).max(6).optional(),
   }),
   async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf, report_on: reportOn, pictures, pictures_at: moments }, context) {
     // An empty list names no moment, so it asks for none in particular.
@@ -602,7 +602,7 @@ const editLayoutTool = defineTool({
     doc_version: z.int().min(1).max(2 ** 31 - 1).describe('The doc_version your last answer about this layout gave.'),
     ops: operations(OP_NAME).optional().describe(OPERATIONS_WORDS),
     title: TITLE.optional().describe('A new title for the layout.'),
-    pictures: z.boolean().optional().describe('True to also see the shots you changed.'),
+    pictures: z.boolean().optional().describe('Draw the shots you changed.'),
   }),
   async handle({ layout_id: layoutId, doc_version: docVersion, ops = [], title, pictures }, context) {
     if (ops.length === 0 && title === undefined) {

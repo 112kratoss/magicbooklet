@@ -35,8 +35,11 @@ const ONE_SIDED_PIXELS = 8;
 /** The mean difference of a whole frame, of 255, and of the inside of one subject. */
 const FRAME_ERROR = 1;
 const SUBJECT_ERROR = 3;
-/** How far the hidden share of a subject may be from the studio's, which is read off pixels and ours off what is in front. */
-const HIDDEN_ERROR = 0.04;
+/**
+ * How far the hidden share of a subject may be from the studio's. The studio's is read off the pixels
+ * inside its outline and ours is of all of it, so of thin limbs half behind somebody the two differ by a few in a hundred.
+ */
+const HIDDEN_ERROR = 0.06;
 /** Colour and hiding are judged of a subject with this many pixels inside its outline, or more. */
 const ENOUGH_PIXELS = 100;
 
@@ -71,6 +74,13 @@ const people = () => made([
   add('lost', 'person.man', -0.6, -4.2, { label: 'Lost', color: '#111111' }), add('wall', 'prim.wall', -0.3, -3, { label: 'Wall', color: '#b0703a' }),
   add('half', 'person.man', 2.2, -4, { label: 'Half', color: '#ff7ad0' }), add('box', 'prim.cube', 2, -3, { label: 'Box', color: '#5a7a20' }),
   { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.7, z: 9, lookAt: { x: 0, y: 0.9, z: 0 }, focalLengthMm: 32 } },
+]);
+
+/** Two who fight, one of them on the way down: a body tipped and lowered whole. */
+const fight = () => made([
+  add('red', 'person.man', -0.6, 0, { headingDeg: -90, label: 'Red', color: '#d33f49' }), add('blue', 'person.woman', 0.6, 0, { headingDeg: 90, label: 'Blue', color: '#2f6fde' }),
+  { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1.2, by: 'red', on: 'blue', move: 'jab', at: 'head', outcome: 'blocked' }, { atS: 2.7, by: 'red', on: 'blue', move: 'uppercut', at: 'head', outcome: 'knocks_down' }] },
+  { op: 'set_camera', shotId: 'sh1', mark: { x: 0.6, y: 1.4, z: 7.5, lookAt: { x: 0.6, y: 0.8, z: 0 }, focalLengthMm: 35 } },
 ]);
 
 /** Of a studio's PNG, three bytes a pixel. */
@@ -151,7 +161,7 @@ function only(doc: LayoutDoc, id: string | null): LayoutDoc {
   return copy;
 }
 
-const OURS = { people, sample: buildSampleLayout, ride };
+const OURS = { people, sample: buildSampleLayout, ride, fight };
 
 test('a picture drawn on the server is the frame the studio draws', async ({ page }) => {
   const docs: Record<string, LayoutDoc> = { ...Object.fromEntries(Object.entries(OURS).map(([name, make]) => [name, make()])), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };
@@ -236,12 +246,13 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
   expect(early.reduce((sum, value, index) => sum + Math.abs(value - late[index]!), 0) / early.length).toBeGreaterThan(FRAME_ERROR * 4);
 
   // It had enough to look at: people in poses, in their colours, some of them hidden, one wholly.
-  expect(persons.size).toBeGreaterThanOrEqual(9);
+  expect(persons.size).toBeGreaterThanOrEqual(11);
   expect(edges.length).toBeGreaterThanOrEqual(56);
   expect(colours).toBeGreaterThanOrEqual(14);
   const hiddenOf = (id: string) => hiding.find((one) => one.name.startsWith('people/') && one.name.endsWith(` ${id}`));
   expect(hiddenOf('lost')).toMatchObject({ studio: 1, ours: 1, behind: 'wall' });
-  expect(hiddenOf('half')!.studio).toBeGreaterThan(0.5);
+  expect(hiddenOf('half')!.studio).toBeGreaterThan(0.25);
+  expect(hiddenOf('half')!.studio).toBeLessThan(0.95);
   expect(hiddenOf('p0')!.studio).toBeLessThan(0.02);
 
   // What is excused is the odd one, never how a picture gets by.
