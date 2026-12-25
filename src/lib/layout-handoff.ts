@@ -15,7 +15,7 @@ import type { Entity } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc } from './layout-doc-limits';
 import { planLayoutExport } from './layout-export-plan';
-import { cameraTold } from './layout-handoff-camera';
+import { cameraJumpsIn, cameraTold } from './layout-handoff-camera';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
@@ -81,6 +81,8 @@ export interface LayoutHandoff {
 const MOST_SUBJECTS = 6;
 /** Moments that were cut, named one by one. */
 const MOST_LEFT_OUT = 8;
+/** Those whose look nobody gave, named one by one. */
+const MOST_WITHOUT = 12;
 const SAME_SECONDS = 0.05;
 const SETTLED_S = 0.05;
 
@@ -167,17 +169,26 @@ function shotPart(view: LayoutShotView, withNumbers: boolean, withLastFrame: boo
   return lines.map(sentence).join(' ');
 }
 
-function goalPart({ shot }: LayoutShotView, cut: LayoutFilmCutAsked | null): string {
+/** What a run is asked for: one shot, and where its camera jumps, since that is a cut to whoever sees it. */
+export function oneShotWords(seconds: number, jumps: readonly number[]): string {
+  if (jumps.length === 0) return `One continuous ${secondsWords(seconds)} s shot, no cuts.`;
+  return `One ${secondsWords(seconds)} s shot, with no cut but where the camera jumps at ${list(jumps.map(secondsWords))} s.`;
+}
+
+function goalPart(view: LayoutShotView, cut: LayoutFilmCutAsked | null): string {
+  const { shot } = view;
   const notes = cut?.known.has(shot.id) ? '' : shot.notes?.trim();
   const said = notes ? (/[.!?…]$/u.test(notes) ? notes : `${notes}.`) : '';
-  return [said, cut ? '' : `One continuous ${secondsWords(shot.duration)} s shot, no cuts.`].filter(Boolean).join(' ');
+  return [said, cut ? '' : oneShotWords(shot.duration, cameraJumpsIn(view))].filter(Boolean).join(' ');
 }
 
 type Clock = (seconds: number) => number;
 const OWN_SECONDS: Clock = (seconds) => seconds;
 
-export const momentWords = ({ atS, lengthS, words }: LayoutMoment, clock: Clock): string =>
-  lengthS > SETTLED_S ? `${secondsWords(clock(atS))} to ${secondsWords(clock(atS + lengthS))} s, ${words}.` : `${secondsWords(clock(atS))} s, ${words}.`;
+export const momentWords = ({ atS, lengthS, words }: LayoutMoment, clock: Clock): string => {
+  const [begins, ends] = [secondsWords(clock(atS)), secondsWords(clock(atS + lengthS))];
+  return lengthS > SETTLED_S && begins !== ends ? `${begins} to ${ends} s, ${words}.` : `${begins} s, ${words}.`;
+};
 
 /* ---------------------------------------- what is loose --------------------------------------- */
 
@@ -244,7 +255,8 @@ function fit(view: LayoutShotView, model: LayoutHandoffModel, pictures: number, 
   );
   if (nearest && film && duration > longest + SAME_SECONDS) {
     settings.duration = nearest.value;
-    doesNotFit.push(film.tooLong(longest));
+    const offered = lengths.map(({ seconds }) => seconds).filter((seconds) => seconds <= longest && seconds >= (model.clip?.minSeconds ?? 0));
+    doesNotFit.push(film.tooLong(offered.length > 0 ? offered : [longest]));
     return { settings, doesNotFit };
   }
   if (nearest) {
@@ -282,8 +294,8 @@ export interface LayoutFilmWhole {
   of: 'whole';
   view: LayoutShotView;
   places: readonly LayoutPlaceLook[];
-  /** What to do with a film that is longer than one run can be, which is `longest` seconds: where to part it. */
-  tooLong(longest: number): string;
+  /** What to do with a film that is longer than one run can be, of these lengths in seconds: where to part it. */
+  tooLong(lengths: readonly number[]): string;
 }
 
 export interface LayoutHandoffOptions {
@@ -330,6 +342,9 @@ export function goesNext(moments: readonly LayoutMoment[], prompt: { words: numb
   return lightest && (prompt.overLimit || prompt.words > prompt.most * roomFor(lightest.weight)) ? lightest : null;
 }
 
+/** In the list of what went. */
+const LAST_FRAME = 'How the last frame looks.';
+
 const NO_LOOKS: LayoutLooksTold = { words: null, pictures: [], without: [], doesNotFit: [] };
 
 export function buildLayoutHandoff(
@@ -347,7 +362,7 @@ export function buildLayoutHandoff(
   const answers = providers.map((provider) => provider.momentsOf({ view, withNumbers, footwork }));
   let moments = answers.flatMap((answer) => answer.moments).sort((a, b) => a.atS - b.atS || b.weight - a.weight || (a.words < b.words ? -1 : a.words > b.words ? 1 : 0));
 
-  const labelled = view.subjects.filter((entity) => entity.label).slice(0, MOST_SUBJECTS);
+  const labelled = view.subjects.filter((entity) => entity.label);
   // The stand-in with a face is only "a person": with no label, nothing says who is filmed.
   const anybody = toldSubjects(view).told.filter((entity) => !entity.label && hasFace(entity.assetId));
   const looks = cut ? NO_LOOKS : tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, [...labelled, ...anybody], picturesGone, whole?.places);
@@ -430,7 +445,7 @@ export function buildLayoutHandoff(
   const missing = [
     ...(film || shot.notes?.trim() ? [] : ['Goal: what happens in this shot, in one sentence. Kept in the shot\'s notes, it is here next time.']),
     ...(looks.without.length > 0
-      ? [`Looks: how ${list(looks.without)} should look when finished, in words${room > 0 ? ` or as reference pictures, ${room} at most` : ''}. The stand-ins are plain on purpose.`]
+      ? [`Looks: how ${list(looks.without.length > MOST_WITHOUT ? [...looks.without.slice(0, MOST_WITHOUT - 1), `${looks.without.length - MOST_WITHOUT + 1} more`] : looks.without)} should look when finished, in words${room > 0 ? ` or as reference pictures, ${room} at most` : ''}. The stand-ins are plain on purpose.`]
       : []),
     ...(cut || model.sound === 'none' || cues.length > 0 ? [] : [`Sound: what is heard. ${model.sound === 'always' ? `${model.name} always makes sound, and makes it up where the prompt is silent.` : model.sound === 'switch' ? 'Turn the sound setting on for it.' : ''}`.trim()]),
     ...(poses.length > 0 ? [`What ${list(poses)} ${poses.length === 1 ? 'does' : 'do'} with the body: the layout holds the poses and not the name of the motion.`] : []),
@@ -454,6 +469,7 @@ export function buildLayoutHandoff(
     left_out: [
       ...dropped.sort((a, b) => a.atS - b.atS).slice(0, MOST_LEFT_OUT).map((moment) => momentWords(moment, clock)),
       ...(dropped.length > MOST_LEFT_OUT ? [`And ${dropped.length - MOST_LEFT_OUT} more moments.`] : []),
+      ...(withNumbers && !film && !lastFrame ? [LAST_FRAME] : []),
       ...(opened || !camera ? [] : [camera.opening]),
     ],
   };

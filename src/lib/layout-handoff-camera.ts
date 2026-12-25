@@ -337,8 +337,8 @@ interface Path {
   jumpOf(leg: Stretch): LayoutCameraJump | undefined;
   /** When it stays where it is for long enough to be told. */
   rests: Stretch[];
-  /** What it does on one, in words, and whether any of it is large. */
-  tell(leg: Stretch): { words: string; large: boolean };
+  /** What it does on one, in words, and whether any of it is large. How fast is by the seconds it `lasts` on screen, its own where none are given. */
+  tell(leg: Stretch, lasts?: number): { words: string; large: boolean };
   /** Whether the picture itself stays as it is through a rest, shake and aim and all. */
   holds(rest: Stretch): boolean;
   /** Whether it turns through a rest, to keep somebody in its aim. */
@@ -431,7 +431,7 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
   };
   const alike = (a: readonly number[], b: readonly number[]): number => a.reduce((sum, by, index) => sum + by * b[index]!, 0) / (Math.hypot(...a) * Math.hypot(...b) || 1);
   const halts = new Set(camera.path === 'flow' ? [] : keys.filter(({ easeIn, easeOut }) => easeIn > 0 || easeOut > 0).map(({ time }) => time));
-  const tell = (leg: Stretch) => moveWords(stepsOf(leg).map(at), leg, aimed, (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
+  const tell = (leg: Stretch, lasts = leg.to - leg.from) => moveWords(stepsOf(leg).map(at), lasts, aimed, (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
   const moves: Stretch[] = [];
   /** The leg that gave the move its way. */
   let led = legs[0];
@@ -480,7 +480,7 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
 }
 
 /** What a leg does, in words: each part that is large enough to tell, or the one that is seen most. */
-function moveWords(path: readonly CameraState[], { from, to }: Stretch, aimed: boolean, slid: (a: CameraState, ...later: CameraState[]) => number): { words: string; large: boolean } {
+function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, slid: (a: CameraState, ...later: CameraState[]) => number): { words: string; large: boolean } {
   const [a, b] = [path[0]!, path[path.length - 1]!];
   const { forward, right } = cameraBasis(a.pan, 0, 0);
   const moved = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
@@ -498,7 +498,7 @@ function moveWords(path: readonly CameraState[], { from, to }: Stretch, aimed: b
   }
   const [pan, tilt, roll] = [degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt), degreesFrom(a.roll, b.roll)];
   const zoom = b.focalLength - a.focalLength;
-  const pace = metres / Math.max(0.1, to - from);
+  const pace = metres / Math.max(0.1, lasts);
   const adverb = pace < 0.7 ? 'slowly ' : pace > 3 ? 'quickly ' : '';
   // Turning against its own travel is going round what it looks at.
   const circles = Math.abs(sideways) >= 0.8 && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways);
@@ -545,6 +545,13 @@ export interface CameraTold {
   uncounted: number;
 }
 
+/** A camera that is somewhere else from one frame to the next: "jumps to another place at 3 s, as a cut does". */
+const jumpWords = (jump: LayoutCameraJump, at: string): string => `jumps to ${jump.metres > 0.3 ? 'another place' : jump.degrees > 10 ? 'look another way' : 'another lens'} at ${at} s, as a cut does`;
+
+/** The seconds at which a shot's camera jumps, in what is shown of it: whoever is promised a shot with no cut is told of these. */
+export const cameraJumpsIn = ({ from, shot }: Pick<LayoutShotView, 'from' | 'shot'>): number[] =>
+  layoutCameraJumps(shot).flatMap(({ from: leaves, t }) => (t > from + 1e-6 && leaves < shot.duration - 1e-6 ? [t] : []));
+
 /** Times named one by one; past these they are only counted. */
 const MOST_TIMES = 6;
 
@@ -587,12 +594,20 @@ function shakeWords(view: LayoutShotView, felt: readonly FeltShake[], second: (t
   ];
 }
 
-/** Who is in focus, and when it goes to somebody else: "The focus is on JUNE, then goes to KENJI at 3 s". '' where it is not said. */
+/** Who is in focus, and when it goes to somebody else: "The focus is on JUNE, then goes to KENJI at 3 s". '' where it is not said, or is on nobody the picture has. */
 function focusWords(view: LayoutShotView, second: (time: number) => string): string {
   const pulls = ((view.shot as LayoutShot).camera.focus ?? []).filter(({ time }) => time < view.shot.duration);
-  const first = pulls.filter(({ time, duration }) => time + duration <= view.from + 1e-6).at(-1);
+  /** Whether the picture has whom a pull is on, from when it goes to them until the next takes it. */
+  const isShown = ({ time, entityId }: (typeof pulls)[number], index: number): boolean => {
+    const [from, to] = [Math.max(view.from, time), Math.min(view.shot.duration, pulls[index + 1]?.time ?? Infinity)];
+    return timesOf(view).some((at) => at >= from - 1e-6 && at <= to + 1e-6 && view.seen(entityId, at)?.inFrame);
+  };
+  const shown = new Set(pulls.filter(isShown));
+  const last = pulls.filter(({ time, duration }) => time + duration <= view.from + 1e-6).at(-1);
+  const first = last && shown.has(last) ? last : undefined;
   const goes = pulls
-    .slice(first ? pulls.indexOf(first) + 1 : 0)
+    .slice(last ? pulls.indexOf(last) + 1 : 0)
+    .filter((pull) => shown.has(pull))
     .slice(0, MOST_TIMES)
     .map(({ time, duration, entityId }) => `goes to ${view.nameOf(entityId)} ${duration > 0 ? `from ${second(Math.max(view.from, time))} to ${second(Math.min(view.shot.duration, time + duration))} s` : `at ${second(time)} s`}`);
   if (!first && goes.length === 0) return '';
@@ -653,11 +668,11 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     const moveIn = (leg: Stretch): { from: number; words: string; counts: number } => {
       const jump = jumpOf(leg);
       if (jump) {
-        const words = `jumps to ${jump.metres > 0.3 ? 'another place' : jump.degrees > 10 ? 'look another way' : 'another lens'} at ${second(leg.to)} s, as a cut does`;
+        const words = jumpWords(jump, second(leg.to));
         return { from: leg.from, words, counts: countWords(`Then it ${words}`) };
       }
       const when = leg.from <= begins + 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : atOnce(leg) ? `at ${second(leg.from)} s` : `from ${second(leg.from)} to ${second(leg.to)} s`;
-      const { words, large } = tell(leg);
+      const { words, large } = tell(leg, clock ? clock(leg.to) - clock(leg.from) : undefined);
       return { from: leg.from, words: `${words}, ${when}`, counts: large ? countWords(`Then it ${words}, ${when}`) : 0 };
     };
     // However many of a camera's many keys are told, they count as the one move they come to.
@@ -669,7 +684,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     for (const [index, { words, counts }] of steps.entries()) say(`${index === 0 ? it : 'Then it'} ${words}`, counts);
     if (onTheWay.length > 0) say(`On the way it ${waits(onTheWay[0]!)} ${onTheWay.map(({ from, to }) => `from ${second(from)} to ${second(to)} s`).join(' and ')}`, 0);
     if (aim !== undefined) say(`It keeps ${view.nameOf(aim)} in its aim`);
-  } else if (rests.length > 0 || mount !== undefined) {
+  } else if (rests.length > 0 || mount !== undefined || legs.some(jumpOf)) {
     const clauses: string[] = [];
     let [time, moved] = [begins, false];
     const goesOn = (to: number): void => {
@@ -677,10 +692,13 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
       clauses.push(atOnce({ from: time, to }) ? `jumps${moved ? '' : ' as in the reference video'}` : `moves ${moved ? 'again' : 'as in the reference video'}${until(to)}`);
       moved = true;
     };
-    for (const rest of rests) {
-      goesOn(rest.from);
-      clauses.push(`${waits(rest)}${until(rest.to)}`);
-      time = rest.to;
+    // A jump looks like a cut in the clip: a model that is not told of it makes another shot of it, or a whip.
+    const jumps = legs.flatMap((leg) => (jumpOf(leg) ? [{ ...leg, words: jumpWords(jumpOf(leg)!, second(leg.to)) }] : []));
+    const stops = [...rests.map((rest) => ({ ...rest, words: `${waits(rest)}${until(rest.to)}` })), ...jumps].sort((a, b) => a.from - b.from);
+    for (const { from, to, words } of stops) {
+      goesOn(from);
+      clauses.push(words);
+      time = to;
     }
     goesOn(duration);
     say(`${it} ${clauses.join(', then ')}`);

@@ -134,7 +134,7 @@ describe('holding still, measured in the picture', () => {
 
   it('gives a cut made of two keys one time', () => {
     const cut = told([JUNE, keys({ time: 0 }, { time: 4 }, { time: 4.02, z: 3 }, { time: 8, z: 3 })]);
-    expect(cut.clip).toMatch(/The camera holds still until 4 s, then jumps as in the reference video, then holds still\.$/u);
+    expect(cut.clip).toMatch(/The camera holds still until 4 s, then jumps to another place at 4 s, as a cut does, then holds still\.$/u);
     expect(cut.words).toMatch(/The camera holds still until 4 s\. Then it jumps to another place at 4 s, as a cut does\. Then it holds still\.$/u);
   });
 

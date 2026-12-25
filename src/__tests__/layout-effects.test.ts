@@ -692,7 +692,7 @@ describe('what effects say in a prompt', () => {
     const [shot] = scene!.shots;
     const evaluator = new ShotEvaluator(scene!, shot!);
     const at = (time: number) => evaluator.evaluate(time);
-    return { scene: { ...scene!, entities: entitiesInShot(scene!, shot!) }, shot: shot!, from: 0, at, stateOf: (id: string, time: number) => at(time).entities.find((state) => state.entityId === id), nameOf: (id: string) => names[id] ?? id };
+    return { scene: { ...scene!, entities: entitiesInShot(scene!, shot!) }, shot: shot!, from: 0, at, stateOf: (id: string, time: number) => at(time).entities.find((state) => state.entityId === id), seen: () => ({ inFrame: true }), nameOf: (id: string) => names[id] ?? id };
   };
   const CAMERA = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 9, lookAt: { x: 0, y: 1.2, z: 0 }, focalLengthMm: 24 } };
 

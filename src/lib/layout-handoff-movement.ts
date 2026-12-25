@@ -86,7 +86,8 @@ function legsOf(view: LayoutShotView, id: string, footwork: readonly LayoutFootw
   const [first, last] = [legs[0], legs[legs.length - 1]];
   if (first && first.from <= view.from + STEP_S * 2) first.from = view.from;
   if (last && last.to >= view.shot.duration - STEP_S * 2) last.to = view.shot.duration;
-  return legs.filter((leg) => leg.metres >= SAME_PLACE_M);
+  // Somebody in mid-stride all through a cut of a film goes somewhere, however short the cut is.
+  return legs.filter((leg) => leg.metres >= SAME_PLACE_M || (leg.from <= view.from && leg.to >= view.shot.duration));
 }
 
 interface Seen {
@@ -110,7 +111,7 @@ function seenIn(view: LayoutShotView, id: string, { from, to }: Pick<Leg, 'from'
   return { from: enters ? times[first - 1]! : from, to: leaves ? times[last + 1]! : to, enters, leaves };
 }
 
-/** The subject it comes to stand beside, which it was not beside before. */
+/** The subject it comes to stand beside, which it was not beside before, of those the picture ever has. */
 function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): string | null {
   const gap = (other: Entity, time: number) => {
     const [a, b] = [view.stateOf(entity.id, time), view.stateOf(other.id, time)];
@@ -122,7 +123,8 @@ function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): st
     .filter((other) => other.id !== entity.id && other.attachedTo !== entity.id && entity.attachedTo !== other.id && view.isThere(other.id, to))
     .map((other) => ({ other, end: gap(other, to), start: gap(other, from) }))
     .filter(({ end, start }) => end < BESIDE_M && start > end + 0.5)
-    .sort((a, b) => a.end - b.end)[0];
+    .sort((a, b) => a.end - b.end)
+    .find(({ other }) => timesOf(view).some((time) => view.seen(other.id, time)?.inFrame));
   return near ? view.nameOf(near.other.id) : null;
 }
 
@@ -216,7 +218,8 @@ function directionOf(view: LayoutShotView, id: string, { from, to }: Seen): stri
   // Depth counts where it is most of the move: a walk across the picture that bends away and back has not turned.
   const turning = (deep.reach > across.reach ? turnWords(deep.parts, true) : null) ?? turnWords(across.parts, false);
   if (turning) return turning;
-  if (net < SAME_PLACE_M) return 'and comes back to the same place';
+  // One who hardly went anywhere while they were in the picture has not come back.
+  if (net < SAME_PLACE_M && Math.max(across.reach, deep.reach) >= SAME_PLACE_M) return 'and comes back to the same place';
   const whole = sum(ways);
   return Math.hypot(whole.side, whole.away) < net / 2 ? 'on while the camera goes round' : wayWords(whole);
 }

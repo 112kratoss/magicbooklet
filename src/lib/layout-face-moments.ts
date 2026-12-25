@@ -55,11 +55,13 @@ const headOf = ({ head }: LayoutShotFace) => ({ turn: (head.headY ?? 0) * DEG, d
 const together = (said: readonly string[]): string => (said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}`);
 
 /** For each expression of one person, in order, what the head does as it comes, as things to say. */
-function headWords(faces: readonly LayoutShotFace[]): string[][] {
+function headWords(faces: readonly LayoutShotFace[], from: number): string[][] {
   const heads = faces.map(headOf);
   const words: string[][] = faces.map(() => []);
   /** What is told of a head begins at how it was last seen, be it that they came into the picture with it so: from a turn made out of the picture there is no turning back. */
   const before = faces.map((_, index) => faces.slice(0, index).findLastIndex((face) => !face.headOut || face.seen !== 'out'));
+  /** Whether a prompt has said how the head was before: of one that turned before a cut of a film began it says nothing. */
+  const isKnown = (index: number): boolean => (faces[before[index]!]?.t ?? 0) >= from;
   const change = (index: number, way: 'turn' | 'dip' | 'tilt') => heads[index]![way] - (heads[before[index]!]?.[way] ?? 0);
   /** The last of the changes from here that go to and fro, one soon after another. */
   const toAndFro = (first: number, way: 'turn' | 'dip'): number => {
@@ -98,8 +100,9 @@ function headWords(faces: readonly LayoutShotFace[]): string[][] {
     const said: string[] = [];
     /** "the head" once, and then "it". */
     const head = () => (said.some((words) => words.includes('the head')) ? 'it' : 'the head');
-    if (Math.abs(turned) >= MOVES) said.push(Math.abs(turn) < MOVES ? 'turns the head back to the front' : `turns the head to their ${turn > 0 ? 'left' : 'right'}`);
-    if (Math.abs(dipped) >= MOVES) said.push(Math.abs(dip) < MOVES ? (dipped > 0 ? 'lowers the chin again' : `lifts ${head()} again`) : dipped > 0 ? 'lowers the chin' : 'lifts the chin');
+    const again = isKnown(index) ? ' again' : '';
+    if (Math.abs(turned) >= MOVES) said.push(Math.abs(turn) < MOVES ? `turns the head ${isKnown(index) ? 'back ' : ''}to the front` : `turns the head to their ${turn > 0 ? 'left' : 'right'}`);
+    if (Math.abs(dipped) >= MOVES) said.push(Math.abs(dip) < MOVES ? (dipped > 0 ? `lowers the chin${again}` : `lifts ${head()}${again}`) : dipped > 0 ? 'lowers the chin' : 'lifts the chin');
     if (Math.abs(tilted) >= MOVES) said.push(Math.abs(tilt) < MOVES ? `straightens ${head()}` : `tilts ${head()} to their ${tilt > 0 ? 'right' : 'left'}`);
     words[index] = said;
   }
@@ -116,7 +119,7 @@ export const faceMoments: LayoutMomentProvider = {
     let unseen = false;
     for (const who of new Set(faces.map((face) => face.who))) {
       const own = faces.filter((face) => face.who === who);
-      const heads = headWords(own);
+      const heads = headWords(own, view.from);
       const lines = (shot.cues ?? []).filter((cue) => cue.kind === 'line' && cue.by === who).map((cue) => ({ from: cue.at, to: cueEnd(cue, shot.duration) }));
       const tell = (atS: number, words: string, read: boolean) =>
         moments.push({ atS, lengthS: 0, who, words: `${nameOf(who)} ${words}`, weight: read ? LAYOUT_MOMENT_WEIGHT.story : LAYOUT_MOMENT_WEIGHT.detail });

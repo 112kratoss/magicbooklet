@@ -53,7 +53,8 @@ describe('a film handed to a model in words alone', () => {
     expect(handoff.cuts.map(({ shot, shot_id, at_s, lasts_s }) => [shot, shot_id, at_s, lasts_s])).toEqual([[1, 'sh1', 0, 3], [2, 'sh2', 3, 3], [3, 'sh1', 6, 4]]);
     expect(first.words).toMatch(/^Shot 1 \(0-3 s\): June hails a taxi\. A city street\. First frame: JUNE/u);
     expect(close.words).toMatch(/^Shot 2 \(3-6 s\): First frame: /u);
-    expect(last.words).toMatch(/^Shot 3 \(6-10 s\), the camera of shot 1 again: First frame: /u);
+    // The camera of the first shot, but 90 cm further on by now: another picture.
+    expect(last.words).toMatch(/^Shot 3 \(6-10 s\): First frame: /u);
     for (const once of ['June hails a taxi', 'A city street.', 'Night.']) expect(handoff.prompt.split(once), once).toHaveLength(2);
     expect(handoff).toMatchObject({ film_id: 'fm1', shot_id: 'fm1', inputs: [], settings: { duration: 10, aspectRatio: '16:9' } });
     expect(handoff.does_not_fit.join(' ')).not.toMatch(/the times here would not hold/u);
@@ -69,8 +70,9 @@ describe('a film handed to a model in words alone', () => {
     expect(last.words).toMatch(/First frame: .*TAXI on the left \(2\d% across\), facing us, about half/u);
     // The camera's way is that of the window, not of the shot: 0.6 m of the 3, since it starts softly.
     expect(first.words).toContain('The camera slowly pushes forward, 0.6 m, over the whole shot.');
-    // Nobody the close view does not show is named in it.
-    expect(close.words).not.toMatch(/TAXI/u);
+    // Past June's shoulder the close view has the side of the cab, whose middle is outside it, until it has gone by.
+    expect(close.words).toMatch(/TAXI at the left edge \(11% across\), facing us, about half the frame's height, cut by the left edge\. Last frame: JUNE [^;.]*\./u);
+    expect(close.words).toMatch(/TAXI drives toward us, and leaves the frame/u);
   });
 
   it('names the shots that have no goal, once each, and holds the cuts against their seconds', () => {
@@ -262,7 +264,8 @@ describe('a film that is longer to tell than the model works well with', () => {
     const { prompt, left_out: left } = film({ ...ROOMY, wordsFor: () => ({ fewest: 60, most: 240 }) });
     expect(prompt).toContain('the blow happens');
     expect(prompt).toContain('the walk happens');
-    expect(words(prompt)).toBeLessThanOrEqual(250);
+    // The creator's sentence and that a camera holds still are not counted: 16 words here.
+    expect(words(prompt)).toBeLessThanOrEqual(240 + 16);
     expect(left.join(' ')).toMatch(/Shot 2: 3\.5 s, detail sh2 3 happens/u);
     expect(left.join(' ')).not.toMatch(/the blow|the walk/u);
     expect(prompt).not.toMatch(/Nobody moves/u);
@@ -279,7 +282,8 @@ describe('a film that is longer to tell than the model works well with', () => {
     const asked: Array<[string, number, number]> = [];
     const watching: LayoutMomentProvider = { id: 'watch', momentsOf: ({ view }) => (asked.push([view.shot.id, view.from, view.shot.duration]), { moments: [moment(7, 100, 'the crash')], missing: ['The crash at 7 s is 2 m off.'] }) };
     const { cuts, missing } = buildLayoutFilmHandoff(build([{ shotId: 'sh2', from: 0, to: 2 }, { shotId: 'sh1', from: 6, to: 9 }], TAXI), 'fm1', ROOMY, { providers: [watching] });
-    expect(asked).toEqual([['sh2', 0, 2], ['sh1', 6, 9]]);
+    // To the last frame of each cut, which is not the first of the next.
+    expect(asked).toEqual([['sh2', 0, expect.closeTo(2 - 1 / 24, 6)], ['sh1', 6, expect.closeTo(9 - 1 / 24, 6)]]);
     expect(cuts[0]!.words).not.toContain('the crash');
     expect(cuts[1]!.words).toContain('3 s, the crash happens');
     // What is to be put right is put right in the shot.
@@ -315,7 +319,8 @@ describe('a cut that begins after things in its shot did', () => {
     const turned = [...STREET.slice(0, -2), { op: 'perform_face', shotId: 'sh1', entityId: 'june', beats: [{ atS: 1, expression: 'sad', headTurnDeg: 40 }, { atS: 7.5, expression: 'sad' }] }];
     const [, later] = buildLayoutFilmHandoff(build([{ shotId: 'sh1', from: 0, to: 2.5 }, { shotId: 'sh1', from: 6, to: 9 }], turned), 'fm1', ROOMY).cuts.map((cut) => cut.words);
     expect(later).toMatch(/JUNE looks sad/u);
-    expect(later).toMatch(/JUNE turns the head back to the front/u);
+    // The cut never said that it was turned, so not "back".
+    expect(later).toMatch(/JUNE turns the head to the front/u);
     expect(later).not.toMatch(/to their left|to their right/u);
   });
 
@@ -341,22 +346,47 @@ describe('a film that is longer than one run', () => {
       return cut;
     });
   };
+  /** Whole seconds from 3 to 15, as most models have them. */
+  const RUNS = Array.from({ length: 13 }, (_, index) => index + 3);
   const shots = (runs: ReturnType<typeof filmRuns>) => runs.map(({ from_shot: from, to_shot: to }) => [from, to]);
 
   it('is parted at its cuts, in as few runs as will do and of about one length', () => {
-    expect(shots(filmRuns(onScreen([6, 6, 6, 6]), 15))).toEqual([[1, 2], [3, 4]]);
+    expect(shots(filmRuns(onScreen([6, 6, 6, 6]), RUNS))).toEqual([[1, 2], [3, 4]]);
     // Filled one by one, the last run would be 2 s long.
-    expect(shots(filmRuns(onScreen([5, 5, 5, 2]), 15))).toEqual([[1, 2], [3, 4]]);
-    expect(shots(filmRuns(onScreen([4, 4]), 15))).toEqual([[1, 2]]);
+    expect(shots(filmRuns(onScreen([5, 5, 5, 2]), RUNS))).toEqual([[1, 2], [3, 4]]);
+    expect(shots(filmRuns(onScreen([4, 4]), RUNS))).toEqual([[1, 2]]);
   });
 
   it('keeps a dissolve whole where it can', () => {
-    expect(shots(filmRuns(onScreen([6, 6, 6, 5]), 18))).toEqual([[1, 2], [3, 4]]);
-    expect(shots(filmRuns(onScreen([6, 6, 6, 5], [3]), 18))).toEqual([[1, 1], [2, 4]]);
+    expect(shots(filmRuns(onScreen([6, 6, 6, 5]), [...RUNS, 16, 17, 18]))).toEqual([[1, 2], [3, 4]]);
+    expect(shots(filmRuns(onScreen([6, 6, 6, 5], [3]), [...RUNS, 16, 17, 18]))).toEqual([[1, 1], [2, 4]]);
+  });
+
+  // Review of the film's prompt, 14: 9 s and 3 s on a model that makes 8 s and nothing else.
+  it('is made only in lengths the model has: a part that is none of them is run longer and cut off', () => {
+    const parts = (lengths: number[], runs: number[], dissolves: number[] = []) => filmRuns(onScreen(lengths, dissolves), runs).map(({ at_s: at, lasts_s: lasts, run_s: run }) => [at, lasts, run]);
+    expect(parts([9, 3], [8])).toEqual([[0, 8, 8], [8, 4, 8]]);
+    expect(parts([8, 5, 3], [8])).toEqual([[0, 8, 8], [8, 8, 8]]);
+    expect(parts([5, 5, 5], [6, 10])).toEqual([[0, 10, 10], [10, 5, 6]]);
+    // Whatever it is cut like, no part is longer than the run it is made in, and together they are the film.
+    let seed = 7;
+    const any = (most: number) => ((seed = (seed * 48271) % 2147483647) / 2147483647) * most;
+    for (let film = 0; film < 300; film++) {
+      const lengths = Array.from({ length: 1 + Math.floor(any(12)) }, () => Math.round((0.3 + any(12)) * 24) / 24);
+      const offered = [[8], [6, 10], [4, 6, 8], [5, 10], RUNS][film % 5]!;
+      const all = parts(lengths, offered);
+      const whole = lengths.reduce((sum, length) => sum + length, 0);
+      expect(all.reduce((sum, [, lasts]) => sum + lasts!, 0)).toBeCloseTo(whole, 6);
+      for (const [index, [at, lasts, run]] of all.entries()) {
+        expect(offered).toContain(run);
+        expect(lasts).toBeLessThanOrEqual(run! + 0.05);
+        if (index > 0) expect(at).toBeCloseTo(all[index - 1]![0]! + all[index - 1]![1]!, 6);
+      }
+    }
   });
 
   it('is parted inside a cut only where that one is longer than a run by itself', () => {
-    const runs = filmRuns(onScreen([3, 24, 3]), 15);
+    const runs = filmRuns(onScreen([3, 24, 3]), RUNS);
     expect(shots(runs)).toEqual([[1, 2], [2, 3]]);
     expect(runs.map(({ at_s: at, lasts_s: lasts }) => [at, lasts])).toEqual([[0, 15], [15, 15]]);
   });
@@ -365,8 +395,8 @@ describe('a film that is longer than one run', () => {
     const long: Op[] = [...TAXI, { op: 'update_shot', shotId: 'sh1', durationS: 40 }, { op: 'update_shot', shotId: 'sh2', durationS: 40 }];
     const model: LayoutHandoffModel = { ...HAPPY, lengths: [5, 10, 15].map((seconds) => ({ seconds, value: seconds })) };
     const film = told(model, [{ shotId: 'sh1', from: 0, to: 8 }, { shotId: 'sh2', from: 8, to: 14 }, { shotId: 'sh1', from: 14, to: 20 }, { shotId: 'sh2', from: 20, to: 24 }], long);
-    expect(film.runs).toEqual([{ from_shot: 1, to_shot: 2, at_s: 0, lasts_s: 14 }, { from_shot: 3, to_shot: 4, at_s: 14, lasts_s: 10 }]);
-    expect(film.does_not_fit).toEqual(['The film is 24 s and HappyWan makes 15 s at most in one run. Part it in 2, each a film of its own with a clip and a run of its own: shots 1 to 2 (0 to 14 s) and shots 3 to 4 (14 to 24 s).']);
+    expect(film.runs).toEqual([{ from_shot: 1, to_shot: 2, at_s: 0, lasts_s: 14, run_s: 15 }, { from_shot: 3, to_shot: 4, at_s: 14, lasts_s: 10, run_s: 10 }]);
+    expect(film.does_not_fit).toEqual(['The film is 24 s and HappyWan makes 15 s at most in one run. Part it in 2, each a film of its own with a clip and a run of its own: shots 1 to 2 (0 to 14 s, made 15 s long and cut off after 14 s) and shots 3 to 4 (14 to 24 s).']);
     expect(film.settings.duration).toBe(15);
     // One shot longer than a run, slowed: parted at a second of the shot itself.
     const one = told(model, [{ shotId: 'sh1', from: 10, to: 20, speed: [{ at: 10, rate: 0.5 }] }], long);

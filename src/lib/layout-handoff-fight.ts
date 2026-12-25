@@ -60,12 +60,12 @@ interface Blow {
   short: number | null;
 }
 
-/** The blows of a shot, each at the mark of whoever strikes it. */
+/** The blows of a scene by this shot's clock, each at the mark of whoever strikes it: a cut of a film between two of them is in the fight all the same. */
 function blowsOf(view: LayoutShotView): Blow[] {
   const entityOf = (id: string) => view.scene.entities.find((entity) => entity.id === id);
   return (view.scene.blocking[0]?.tracks ?? []).flatMap(({ entityId: by, marks }) =>
     marks.flatMap(({ hit, time: t }): Blow[] => {
-      if (!hit || t > view.shot.duration) return [];
+      if (!hit) return [];
       const { name, side, part } = fightMove(hit.move);
       return [{ t, by, hit, name: `${side === 'L' ? 'left' : 'right'} ${name}`, byHand: part === 'hand' || part === 'elbow', short: blowFallsShort({ by, ...hit }, entityOf, (id) => view.stateOf(id, t)) }];
     }),
@@ -96,6 +96,21 @@ function footworkOf(view: LayoutShotView): LayoutFootwork[] {
   });
 }
 
+/** Somebody is seen this near a blow where the picture has it, seconds. */
+const NEAR_BLOW_S = 0.3;
+/** Whether the picture has somebody at about a time. */
+const isSeen = (view: LayoutShotView, who: string, t: number): boolean =>
+  [t, t - NEAR_BLOW_S, t + NEAR_BLOW_S].some((time) => time >= view.from && time <= view.shot.duration && view.seen(who, time)?.inFrame);
+
+/** Whoever was knocked down before a cut of a film begins and is still on the way to the ground: their fall, and not the blow. */
+function fallsUnderWay(view: LayoutShotView, blows: readonly Blow[]): LayoutMoment[] {
+  return blows.flatMap((blow): LayoutMoment[] => {
+    const over = Math.min(blow.t + FALL_SECONDS, view.shot.duration);
+    if (blow.t >= view.from || over - view.from < NEAR_BLOW_S || !goesDown(view, blow) || !isSeen(view, blow.hit.on, view.from)) return [];
+    return [{ atS: view.from, lengthS: over - view.from, who: blow.hit.on, words: `${view.nameOf(blow.hit.on)} is going down from a blow`, weight: LAYOUT_MOMENT_WEIGHT.story }];
+  });
+}
+
 /** The blows that miss, for whoever writes the run to put right: one line for each two, as in the shot's report. */
 function missesOf(view: LayoutShotView, blows: readonly Blow[]): string[] {
   const missed = new Map<string, Blow[]>();
@@ -111,12 +126,21 @@ export const fightMoments: LayoutMomentProvider = {
   id: 'fight',
   footworkOf,
   momentsOf({ view }) {
-    const blows = blowsOf(view).filter(({ t }) => t >= view.from);
+    const all = blowsOf(view);
+    const inTime = all.filter(({ t }) => t >= view.from && t <= view.shot.duration);
+    // Told into a picture that has neither of the two, a blow would bring the fight into it.
+    const blows = inTime.filter(({ t, by, hit }) => isSeen(view, by, t) || isSeen(view, hit.on, t));
     const moments = blows.map((blow): LayoutMoment => {
       const { t, by, hit, name, byHand, short } = blow;
       const words = blowWords(view.nameOf(by), view.nameOf(hit.on), name, hit.at, short === null ? hit.outcome : 'misses', goesDown(view, blow));
       return { atS: t, lengthS: 0, who: by, words, weight: short === null ? WEIGHT[hit.outcome] : LAYOUT_MOMENT_WEIGHT.move, ...(byHand ? { tellsHand: true } : {}) };
     });
-    return { moments, posesTold: [...new Set(blows.flatMap(({ by, hit }) => [by, hit.on]))], missing: missesOf(view, blows) };
+    const fighting = footworkOf(view).filter(({ from, to }) => from < view.shot.duration && to > view.from);
+    return {
+      moments: [...fallsUnderWay(view, all), ...moments],
+      posesTold: [...new Set([...inTime.flatMap(({ by, hit }) => [by, hit.on]), ...fighting.map(({ who }) => who)])],
+      missing: missesOf(view, blows),
+      ...(blows.length < inTime.length || (moments.length === 0 && fighting.length > 0) ? { unseen: true } : {}),
+    };
   },
 };

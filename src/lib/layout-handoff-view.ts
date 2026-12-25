@@ -13,10 +13,10 @@ import type { ActorMark, CameraState, Entity, EntityState, ShotState, V3 } from 
 import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { drawnPerson } from './layout-drawn-head';
 import { liesAt } from './layout-fight';
-import { isBeside, isInside } from './layout-handoff-frame';
+import { isBeside, isInside, isOn, partInFrame } from './layout-handoff-frame';
 import { mix } from './layout-mannequin';
 import { entitiesInShot, isPresentAt } from './layout-presence';
-import { projectPoint, seenAsDrawn, sizeFromFill } from './layout-shot-report';
+import { projectorOf, projectPoint, seenAsDrawn, sizeFromFill } from './layout-shot-report';
 
 const NEAR = 0.05;
 const DEGREES = 180 / Math.PI;
@@ -41,10 +41,12 @@ export interface LayoutSubjectSeen {
 
 export interface LayoutShotView {
   scene: LayoutScene;
-  /** Its `duration` is where the view ends: of a cut of a film, where the cut leaves the shot. */
+  /** Its `duration` is the last moment the view shows: of a cut of a film, that of its last frame. */
   shot: LayoutShot;
   /** Where the view begins, 0 but for a cut of a film. Every time is the shot's own, in a cut too. */
   from: number;
+  /** Where a cut of a film leaves the shot, a frame after the last it shows: its looks are as far apart as a shot's. */
+  leaves?: number;
   /** The subjects a prompt speaks of: those with a label, any person, animal or vehicle, and any thing whose marks take it somewhere. */
   subjects: readonly Entity[];
   /** Everything at a moment, as the engine plays it, but for what jolts the camera. */
@@ -108,6 +110,9 @@ function edgeOf(points: ReadonlyArray<{ x: number; y: number }>): LayoutSubjectS
   return by > 0 ? edge : null;
 }
 
+/** Less of the picture than this is not worth a word, and named it would be brought in. */
+const SLIVER = 0.03;
+
 function see(camera: CameraState, aspect: number, entity: Entity, state: EntityState): LayoutSubjectSeen {
   const { position, heading } = state;
   const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
@@ -128,10 +133,13 @@ function see(camera: CameraState, aspect: number, entity: Entity, state: EntityS
   const turned = -Math.atan2(forward.x * to.z - forward.z * to.x, forward.x * to.x + forward.z * to.z) * DEGREES;
   const whole = box.every(inPicture);
   const asDrawn = drawn && seenAsDrawn(camera, aspect, drawn, height, within.length > 0);
+  // Of a car, an animal or a thing the middle may be out of a picture that has the rest of it: more than a sliver at its edge, and not of one the camera is on.
+  const part = within.length === 0 && !drawn && !isOn(entity, state, camera.position) ? partInFrame(projectorOf(camera, aspect), entity, state) : null;
+  const partly = part !== null && part.area >= SLIVER;
   const beside = assetSpec(entity.assetId).category !== 'people' && isBeside(entity, { position, heading }, camera.position);
   return {
-    inFrame: within.length > 0 || Boolean(asDrawn?.inFrame),
-    across: asDrawn?.screen?.x ?? (middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5),
+    inFrame: within.length > 0 || partly || Boolean(asDrawn?.inFrame),
+    across: partly ? part.across : (asDrawn?.screen?.x ?? (middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5)),
     // Of somebody low who is cut by the frame, how large they are says more than how high they reach.
     tall: asDrawn && !whole ? asDrawn.fill : ahead.length > 1 ? Math.abs(ahead[0]!.y - ahead[ahead.length - 1]!.y) : 0,
     whole,
@@ -148,10 +156,10 @@ function see(camera: CameraState, aspect: number, entity: Entity, state: EntityS
 export const STEP_S = 0.1;
 
 /** When a shot is looked at: a tenth of a second apart, its two ends among them. Always the same moments, since the view works each out once. */
-export function timesOf({ shot, from }: LayoutShotView): number[] {
-  const lasts = shot.duration - from;
+export function timesOf({ shot, from, leaves = shot.duration }: LayoutShotView): number[] {
+  const lasts = leaves - from;
   const steps = Math.max(1, Math.round(lasts / STEP_S));
-  return Array.from({ length: steps + 1 }, (_, step) => from + (lasts * step) / steps);
+  return Array.from({ length: steps + 1 }, (_, step) => (step === steps ? shot.duration : from + (lasts * step) / steps));
 }
 
 const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
@@ -174,8 +182,8 @@ const withoutLayers = (scene: LayoutScene): LayoutScene => ({
   blocking: scene.blocking.map((take) => ({ ...take, tracks: take.tracks.map((track) => (track.layers ? { ...track, layers: undefined } : track)) })),
 });
 
-/** A shot, or the `window` of it that a cut of a film shows. */
-export function viewLayoutShot(doc: LayoutDoc, shotId: string, window?: { from: number; to: number }): LayoutShotView {
+/** A shot, or the `window` of it that a cut of a film shows: `last` is the moment of its last frame, where that is known. */
+export function viewLayoutShot(doc: LayoutDoc, shotId: string, window?: { from: number; to: number; last?: number }): LayoutShotView {
   const stored = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
   if (!stored) throw new Error(`no shot "${shotId}"`);
   const shot = stored.shots.find((candidate) => candidate.id === shotId)!;
@@ -203,8 +211,9 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string, window?: { from: 
   const isThere = (entityId: string, time: number): boolean => byId.has(entityId) && isPresentAt(byId.get(entityId)!.presence, time);
   return {
     scene,
-    shot: window ? { ...shot, duration: window.to } : shot,
+    shot: window ? { ...shot, duration: window.last ?? window.to } : shot,
     from: window?.from ?? 0,
+    ...(window ? { leaves: window.to } : {}),
     subjects,
     at,
     stateOf,
@@ -296,6 +305,7 @@ export function lookWords(view: LayoutShotView, entity: Entity, time: number, wi
     words.push({ front: 'facing us', back: 'from behind', left: 'facing left', right: 'facing right' }[seen.facing]);
   }
   if (state?.gait === 'sit') words.push('sitting');
+  if (state?.gait === 'crouch') words.push('crouching');
   return (withNumbers ? [...words, ...sizeWords(view, entity, time)] : words).join(', ');
 }
 
@@ -330,3 +340,9 @@ function bodyWords({ topIn, tall }: LayoutSubjectSeen): string {
 
 /** Seconds as a prompt writes them: "5.5", "6". */
 export const secondsWords = (time: number): string => String(Math.round(time * 10) / 10);
+
+/** Two of them, as far apart as they are: what is over in less than a tenth is not told as "2-2 s". */
+export const spanWords = (from: number, to: number): [string, string] => {
+  const [begins, ends] = [secondsWords(from), secondsWords(to)];
+  return begins !== ends || to <= from ? [begins, ends] : [String(Math.round(from * 100) / 100), String(Math.round(to * 100) / 100)];
+};

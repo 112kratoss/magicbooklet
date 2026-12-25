@@ -120,6 +120,15 @@ describe('an explosion near the camera', () => {
     expect(moved(near)).toEqual(moved(placed));
   });
 
+  it('is felt of a shockwave and of lightning as of an explosion, the stronger the harder', () => {
+    const felt = (kind: string, strength: number) => hardest(apply(placed, { op: 'set_effect', sceneId: 'sc1', effectId: 'e', kind, startS: 2, strength, at: { x: 0, y: 0, z: 0 } }));
+    for (const kind of ['explosion', 'shockwave', 'lightning']) {
+      expect(felt(kind, 0.2)).toBeGreaterThan(0.01);
+      expect(felt(kind, 1)).toBeGreaterThan(felt(kind, 0.2) * 1.2);
+    }
+    expect(cameraWords(viewLayoutShot(apply(placed, { op: 'set_effect', sceneId: 'sc1', effectId: 'e', kind: 'lightning', startS: 2, at: { x: 0, y: 0, z: 0 } }), 'sh1'))).toContain('The lightning shakes the camera at 2 s.');
+  });
+
   // Review of the prompt and the shaking camera, 16.
   it('is stopped by an empty list, which is stored and goes with the camera; null leaves it to the scene', () => {
     const near = burst({ x: 0, y: 0, z: 0 });

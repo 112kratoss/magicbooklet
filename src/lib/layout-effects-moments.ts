@@ -25,6 +25,8 @@ interface MomentRequest {
     from: number;
     at(time: number): ShotState;
     stateOf(entityId: string, time: number): EntityState | undefined;
+    /** How the picture has somebody at a time. */
+    seen(entityId: string, time: number): { inFrame: boolean } | undefined;
     nameOf(entityId: string): string;
   };
   withNumbers: boolean;
@@ -50,6 +52,10 @@ const metres = (size: number): string => `${Math.round(size * 10) / 10} m`;
 
 /** Kinds that have words of their own for when they are there from the start. */
 const OPENS: ReadonlySet<LayoutEffect['kind']> = new Set(['fire', 'smoke', 'snow', 'rain', 'fog', 'aura', 'trail']);
+
+/** An explosion is a burst for this long, and then what it leaves in the air. */
+const BURST_S = 0.5;
+const AFTER_BURST = { words: 'Smoke and the last burning pieces of an explosion hang in the air', weight: WEIGHT.move };
 
 /** The sentence of one effect, with no time and no full stop, and how much it matters. */
 function said(effect: LayoutEffect, nameOf: (id: string) => string, withNumbers: boolean, opening: boolean): { words: string; weight: number } {
@@ -163,7 +169,7 @@ export const effectMoments = {
       const target = effectReaches(whole);
       const effect = target !== null && presenceAt(presenceOf(target), (from + to) / 2) <= 0 ? { ...whole, to: undefined } : whole;
       const family = effectFamily(effect);
-      const { words, weight } = said(effect, nameOf, withNumbers, effect.start <= view.from);
+      const { words, weight } = effect.kind === 'explosion' && effect.start < view.from - BURST_S ? AFTER_BURST : said(effect, nameOf, withNumbers, effect.start <= view.from);
       const key = withNumbers || told.has(family) ? '' : ` (${EFFECT_FAMILIES[family].word} in the clip)`;
       told.add(family);
       return {
@@ -171,28 +177,37 @@ export const effectMoments = {
         lengthS: to - from,
         who: effectFollows(effect),
         // What burst or struck before a cut of a film begins does not do so again in it.
-        words: `${words}${key}${effect.start < view.from && !OPENS.has(effect.kind) ? ', already under way' : ''}`,
+        words: `${words}${key}${effect.start < view.from && !OPENS.has(effect.kind) && words !== AFTER_BURST.words ? ', already under way' : ''}`,
         weight,
       };
     });
     // Whoever comes or goes: a prompt that names them from the start would have them there from the start.
+    // Of those the picture has when they do: told of somebody out of it, it would bring them in.
+    let away = false;
     for (const entity of scene.entities) {
+      const isShown = (time: number): boolean => {
+        const shown = [time, time + SHOWS_S].some((at) => view.seen(entity.id, Math.min(end, Math.max(view.from, at)))?.inFrame);
+        away ||= !shown;
+        return shown;
+      };
       for (const span of entity.presence ?? []) {
         const [slowIn, slowOut] = [span.fadeIn >= SHOWS_S, span.fadeOut >= SHOWS_S];
         // Cut in at the first frame they are simply there; faded in from it, or still fading as a cut of a film begins, that is seen.
-        if ((span.from > view.from || (slowIn && span.from + span.fadeIn - view.from >= SHOWS_S)) && span.from < end) {
+        if ((span.from > view.from || (slowIn && span.from + span.fadeIn - view.from >= SHOWS_S)) && span.from < end && isShown(span.from + span.fadeIn)) {
           moments.push({ atS: span.from, lengthS: Math.min(span.fadeIn, end - span.from), who: entity.id, words: `${nameOf(entity.id)} ${slowIn ? 'slowly fades into view' : 'appears'}`, weight: WEIGHT.story });
         }
-        if (span.to !== undefined && span.to < end && presenceAt(entity.presence, span.to) === 0) {
+        const stillThere = span.to === undefined ? 0 : Math.max(span.from, span.to - span.fadeOut - SHOWS_S);
+        if (span.to !== undefined && span.to > view.from && span.to < end && presenceAt(entity.presence, span.to) === 0) {
+          if (!isShown(stillThere)) continue;
           moments.push({ atS: span.to - span.fadeOut, lengthS: span.fadeOut, who: entity.id, words: `${nameOf(entity.id)} ${slowOut ? 'fades away' : 'is gone'}`, weight: WEIGHT.story });
-        } else if (span.to !== undefined && slowOut && span.to >= end && end - (span.to - span.fadeOut) >= SHOWS_S) {
+        } else if (span.to !== undefined && slowOut && span.to >= end && end - (span.to - span.fadeOut) >= SHOWS_S && isShown(stillThere)) {
           // The most usual end of all: they fade as the shot does, or have only begun to.
           const start = span.to - span.fadeOut;
           moments.push({ atS: start, lengthS: end - start, who: entity.id, words: `${nameOf(entity.id)} ${span.to > end ? 'begins to fade away' : 'fades away'}`, weight: WEIGHT.story });
         }
       }
     }
-    const unseen = (scene.effects ?? []).some((effect) => effect.start < end) && seen.length === 0;
+    const unseen = away || ((scene.effects ?? []).some((effect) => effect.start < end) && seen.length === 0);
     return { moments: moments.sort((a, b) => a.atS - b.atS), ...(unseen ? { unseen } : {}) };
   },
 };
