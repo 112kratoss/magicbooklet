@@ -91,8 +91,8 @@ are changed, and each says so in its first line:
   instead of walking, and is warned of only past a running pace
   ("Footwork" below). A track's `layers` are added to the pose of whoever has
   them, last, after the marks, the boardings and the riders (`layeredJoints`, in
-  the same file). A track with none is evaluated as before. Nothing else in the
-  file differs.
+  the same file); a head goes no further with its layers than a neck does. A
+  track with none is evaluated as before. Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
@@ -120,7 +120,8 @@ are changed, and each says so in its first line:
   ("Footwork" below).
   `buildPerson` gives a stand-in with a face a sculpted head and a slope to the
   shoulders in place of the neck and ball, and `animatePerson` hands that head the
-  pose it was given, after the joints. That stand-in's torso is shorter by the
+  pose it was given, after the joints, and whose it is (`AnimInput.who`), since no
+  two people blink together. That stand-in's torso is shorter by the
   0.14 of its scale that upstream's neck and pelvis add above the catalogue's
   height, so its crown stands at that height, where a close-up is aimed. Its
   torso's capsule also ends just under the base of the neck: upstream's rises past
@@ -158,6 +159,9 @@ How it is driven:
 - **A speaker's mouth moves.** `applyTime` hands the evaluator's state through
   `withSpokenMouths` (`src/lib/layout-face-speech.ts`), which opens the mouth of
   a stand-in with a face to the lines the shot has them say.
+- **No picture from inside a head.** The scene's `onBeforeRender` leaves a sculpted
+  head out while the camera of that page is inside it (`beforeHeadsAreDrawn` in
+  `src/lib/layout-face-head.ts`).
 
 Removed, because the studio does not have the feature or does it elsewhere:
 

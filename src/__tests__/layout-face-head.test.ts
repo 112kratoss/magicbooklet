@@ -3,14 +3,21 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { FACE_CHANNELS, FACE_EXPRESSIONS, facePoseAt } from '@/lib/layout-face';
-import { buildFaceHead } from '@/lib/layout-face-head';
-import { BEFORE_DRAWN_KEY, FLAT_ACCENT_KEY, type BeforeDrawn } from '@/lib/layout-view-looks';
+import { beforeHeadsAreDrawn, buildFaceHead } from '@/lib/layout-face-head';
+import { applyFlatLook, BEFORE_DRAWN_KEY, FLAT_ACCENT_KEY, type BeforeDrawn } from '@/lib/layout-view-looks';
 import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
 // The sculpted head is drawn by code, so its shape can be held here without a browser: that it is
 // a pure function of the pose and the time (an export depends on that), and that each channel
 // moves the part of the face it names. How it looks is checked by eye, not here.
 
+/** The other people: meshes, points, and the box they stand in, metres. */
+const OTHERS = {
+  man: [14, 1127, -0.242, -0.004, -0.17, 0.242, 1.92, 0.17],
+  woman: [14, 1127, -0.224, -0.003, -0.158, 0.224, 1.78, 0.158],
+  child: [14, 1127, -0.163, -0.002, -0.115, 0.163, 1.294, 0.115],
+  elderly: [14, 1127, -0.228, -0.003, -0.151, 0.228, 1.798, 0.26],
+};
 const build = () => buildFaceHead({ height: 0.22, chinY: 0.057, shoulderWidth: 0.4 });
 const surfaceOf = (head: THREE.Group) => head.children.find((child) => (child as THREE.Mesh).isMesh) as THREE.Mesh;
 const points = (head: THREE.Group) => Array.from(surfaceOf(head).geometry.getAttribute('position').array as Float32Array);
@@ -123,6 +130,99 @@ describe('the sculpted head', () => {
     expect(curl()).toBeLessThan(flat - 0.003);
   });
 
+  /** Looking straight at a posed face from ahead, up a line of it: at how many of two hundred places the first thing met is one of `parts`. */
+  const met = (pose: Parameters<typeof facePoseAt>[0], line: (head: THREE.Group) => { x: number; from: number; to: number; parts: THREE.Object3D[] }): number => {
+    const { head, setPose } = build();
+    setPose(facePoseAt(pose), 0);
+    head.updateMatrixWorld(true);
+    const { x, from, to, parts } = line(head);
+    return Array.from({ length: 200 }, (_, index) => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, from + ((to - from) * index) / 199, -1), new THREE.Vector3(0, 0, 1));
+      return ray.intersectObjects(head.children, true).find(({ object }) => (object as THREE.Mesh).isMesh)?.object;
+    }).filter((object) => object && parts.includes(object)).length;
+  };
+  const openEye = (pose: Parameters<typeof facePoseAt>[0]) =>
+    met(pose, (head) => {
+      const eye = head.children.find((child) => child instanceof THREE.Group && child.children.length === 4)!;
+      const radius = 0.066 * 0.22;
+      return { x: eye.position.x, from: eye.position.y - radius, to: eye.position.y + radius, parts: eye.children.slice(0, 2) };
+    });
+  const tongueOut = (pose: Parameters<typeof facePoseAt>[0]) =>
+    met(pose, (head) => {
+      const parts: THREE.Object3D[] = [];
+      head.traverse((object) => { if (((object as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined)?.color?.getHex() === 0x8f7a80) parts.push(object); });
+      expect(parts).toHaveLength(1);
+      return { x: 0, from: 0.05, to: 0.14, parts };
+    });
+
+  it('shuts, narrows and widens its eyes', () => {
+    const open = openEye({});
+    expect(open).toBeGreaterThan(50);
+    // Shut it is all lid: not a speck of the iris shows through.
+    expect(openEye({ faceBlink: 1 })).toBe(0);
+    expect(openEye({ faceSquint: 1 })).toBeLessThan(open * 0.5);
+    expect(openEye({ faceEyeWide: 1 })).toBeGreaterThan(open * 1.1);
+    for (const { id, pose } of FACE_EXPRESSIONS) {
+      if (id === 'eyes-closed') expect(openEye(pose), id).toBe(0);
+      else expect(openEye(pose), id).toBeGreaterThan(20);
+    }
+  });
+
+  it('puts its tongue out over the lip, and only then', () => {
+    expect(tongueOut({ faceTongue: 1, faceJaw: 0.6 })).toBeGreaterThan(40);
+    expect(tongueOut({})).toBe(0);
+    expect(tongueOut({ faceJaw: 0.6 })).toBe(0);
+    // Wide open, it is seen lying in the mouth.
+    expect(tongueOut({ faceJaw: 1 })).toBeLessThan(25);
+  });
+
+  it('blinks by itself, each person at a time of their own, and never as a shot opens', () => {
+    const shutAt = (who: string) => {
+      const { head, setPose } = build();
+      const eye = head.children.find((child) => child instanceof THREE.Group && child.children.length === 4)!;
+      const upper = eye.children[2]!;
+      return Array.from({ length: 24 * 8 }, (_, frame) => {
+        setPose(undefined, frame / 24, who);
+        return upper.rotation.x < 0.2 ? frame / 24 : null;
+      }).filter((time): time is number => time !== null);
+    };
+    const people = ['ana', 'bo', 'cam', 'june', 'p1', 'p2'].map(shutAt);
+    for (const times of people) {
+      expect(times.length).toBeGreaterThan(3);
+      expect(times[0]).toBeGreaterThan(0.2);
+    }
+    expect(new Set(people.map(([first]) => first)).size).toBe(people.length);
+    expect(shutAt('ana')).toEqual(people[0]);
+  });
+
+  it('faces the light as three.js would have it, in any pose', () => {
+    const { head, setPose } = build();
+    setPose(facePoseAt({ faceJaw: 1, faceSmile: 0.7, faceBrowUp: 1, faceSnarl: 0.5 }), 0);
+    const { geometry } = surfaceOf(head);
+    const ours = Array.from(geometry.getAttribute('normal').array);
+    const theirs = geometry.clone();
+    theirs.computeVertexNormals();
+    const most = Array.from(theirs.getAttribute('normal').array).reduce((worst, value, index) => Math.max(worst, Math.abs(value - ours[index]!)), 0);
+    expect(most).toBeLessThan(1e-4);
+  });
+
+  it('shares what never changes between heads of a size, and nothing that is posed or freed', () => {
+    const [a, b] = [build().head, build().head];
+    const parts = (head: THREE.Group) => {
+      const found: THREE.BufferGeometry[] = [];
+      head.traverse((object) => { if ((object as THREE.Mesh).geometry) found.push((object as THREE.Mesh).geometry); });
+      return found;
+    };
+    const [of, other] = [parts(a), parts(b)];
+    of.forEach((geometry, index) => {
+      expect(geometry).not.toBe(other[index]);
+      expect(geometry.index).not.toBe(other[index]!.index);
+      expect(geometry.index!.array).toBe(other[index]!.index!.array);
+      expect(geometry.getAttribute('position')).not.toBe(other[index]!.getAttribute('position'));
+    });
+    expect(surfaceOf(a).geometry.getAttribute('position').array).not.toBe(surfaceOf(b).geometry.getAttribute('position').array);
+  });
+
   it('holds every named expression without a stray number', () => {
     for (const expression of FACE_EXPRESSIONS) {
       const head = build();
@@ -166,6 +266,44 @@ describe('the stand-in with a face', () => {
     expect(points(found as THREE.Group)).toEqual(before);
   });
 
+  it('is left out of a picture taken from inside it, and of no other', () => {
+    const built = buildAsset('person.actor');
+    const root = new THREE.Group().add(built.group);
+    root.scale.setScalar(1.2);
+    root.position.set(2, 0, 1);
+    root.updateMatrixWorld(true);
+    const head = root.getObjectByName('face-head')!;
+    const people = [{ entity: { assetId: 'person.actor' }, root }];
+    const drawnFrom = (x: number, y: number, z: number): boolean => {
+      const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 500);
+      camera.position.set(x, y, z);
+      camera.updateMatrixWorld(true);
+      beforeHeadsAreDrawn(people, camera);
+      return head.visible;
+    };
+    const tall = built.height * 1.2;
+    // From between the eyes, from the mouth and the neck; from ahead of the nose, behind the head, and above it.
+    expect([0.94, 0.9, 0.85].map((share) => drawnFrom(2, tall * share, 1))).toEqual([false, false, false]);
+    expect([drawnFrom(2, tall * 0.94, 0.65), drawnFrom(2, tall * 0.94, 1.5), drawnFrom(2, tall * 1.2, 1), drawnFrom(2.4, tall * 0.94, 1), drawnFrom(5, 1, 5)]).toEqual([true, true, true, true, true]);
+  });
+
+  it('has its skin a hair behind the lines on it in an export, as in the editor', () => {
+    const scene = new THREE.Scene();
+    const subjects = ['person.actor', 'person.woman'].map((assetId) => ({ assetId, root: buildAsset(assetId).group, labelColor: '#2f6fde' }));
+    for (const { root } of subjects) scene.add(root);
+    const undo = applyFlatLook({ scene, subjects: () => subjects });
+    const skins = subjects.map(({ root }) => {
+      const offsets = new Set<number>();
+      root.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh && !mesh.userData[FLAT_ACCENT_KEY]) offsets.add((mesh.material as THREE.Material).polygonOffset ? (mesh.material as THREE.Material).polygonOffsetFactor : 0);
+      });
+      return [...offsets];
+    });
+    undo();
+    expect(skins).toEqual([[1], [0]]);
+  });
+
   it('casts and takes shadows with every part, as the other people do', () => {
     const without = (assetId: string) => {
       const names: string[] = [];
@@ -185,6 +323,20 @@ describe('the stand-in with a face', () => {
       if (object.name === 'face-head') named = true;
     });
     expect(named).toBe(false);
+    // Their meshes, their points and how high they stand, as they were before there was a face.
+    const shape = (assetId: string) => {
+      const { group } = buildAsset(assetId);
+      let [meshes, count] = [0, 0];
+      group.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        meshes += 1;
+        count += mesh.geometry.getAttribute('position').count;
+      });
+      const { min, max } = new THREE.Box3().setFromObject(group, true);
+      return [meshes, count, ...[min.x, min.y, min.z, max.x, max.y, max.z].map((value) => Math.round(value * 1000) / 1000)];
+    };
+    expect(Object.fromEntries(['man', 'woman', 'child', 'elderly'].map((kind) => [kind, shape(`person.${kind}`)]))).toEqual(OTHERS);
   });
 });
 

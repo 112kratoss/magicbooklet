@@ -206,7 +206,8 @@ const routineKind = z.enum(['dance', 'fight', 'chase', 'car_chase']);
 /** One beat of a face: this expression is reached at atS and lasts until the next beat. */
 const faceBeat = z.strictObject({
   atS: time,
-  expression: z.string().refine((value) => FACE_EXPRESSION_IDS.has(value), 'unknown expression id'),
+  // Listed, so that whoever writes one is told all of them, and a wrong one is refused with them.
+  expression: z.enum([...FACE_EXPRESSION_IDS] as [string, ...string[]]),
   strength: num(0, 1).optional(),
   overS: num(0, 10).optional(),
   headTurnDeg: num(-80, 80).optional(),
@@ -363,8 +364,9 @@ export const LAYOUT_OPS = {
     op: z.literal('perform_face'),
     shotId: id,
     entityId: id,
-    beats: z.array(faceBeat).max(LIMITS.faceBeats),
+    beats: z.array(faceBeat).max(LIMITS.faceBeats, `one person is given at most ${LIMITS.faceBeats} expressions; leave some out`),
   }),
+  give_face: z.strictObject({ op: z.literal('give_face'), entityId: id }),
   stage_routine: z.strictObject({
     op: z.literal('stage_routine'),
     shotId: id,
@@ -547,6 +549,7 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   apply_action_preset: 'an entity follows an action path from where it stands (replaces its marks)',
   perform_face:
     'a stand-in with a face acts with it, over whatever its marks have it do: each expression is reached at atS and lasts until the next (replaces its earlier beats, [] clears them; its marks stay)',
+  give_face: 'turn a person who has no face into a person.actor of the same height, who has one: marks, lines, label and place stay',
   stage_routine: 'spawn performers that dance, fight or chase (or cars in a car chase) for the whole shot',
   choreograph_entities:
     'give existing people a dance, fight or chase routine; someone standing too far from it to be there at once runs to it first',

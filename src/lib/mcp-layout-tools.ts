@@ -53,7 +53,7 @@ import { LAYOUT_DOCUMENTED_MODEL_IDS, layoutGrammarForModel, layoutRoleLines } f
  * batch may cost, the byte budgets and the version counter are the same, and a change is a
  * revision of the agent's own, or joins its own of the last minute. Nothing here spends a credit, publishes, or deletes a layout.
  *
- * Two things are kept out of the tool list on purpose. The fields of the 34 operations are 19 KB
+ * Two things are kept out of the tool list on purpose. The fields of the 35 operations are 19 KB
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
  * names the operations and `list_layout_assets` gives the fields of the ones asked for. And how
  * large a picture is: `get_layout` and `edit_layout` answer one only when it is asked for
@@ -369,7 +369,7 @@ const listLayoutAssetsTool = defineTool({
     kind: z.enum(LAYOUT_CATALOGUE_KINDS).optional().describe('Only this kind.'),
     search: z.string().max(100).optional().describe('Words an item must all have: "sofa", "orbit", "car".'),
     operations: z.array(OP_NAME_ELSEWHERE).min(1).max(10).optional()
-      .describe('Up to 10 operations edit_layout names, to give the fields of. kind and search are then not read.'),
+      .describe('Up to 10 operations, by the names edit_layout lists, to give the fields of. kind and search are then not read.'),
     limit: z.int().min(1).max(100).optional().describe('Items per page (default 40).'),
     cursor: z.string().regex(/^\d{1,4}$/u).optional().describe('next_cursor from the previous page.'),
   }),

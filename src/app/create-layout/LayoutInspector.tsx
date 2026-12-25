@@ -111,7 +111,7 @@ export default function LayoutInspector() {
           })}
         </div>
         {/* Keyed by whose it is: an expression chosen for one is not left chosen for the next. */}
-        {hasFace(entity.assetId) ? <LayoutFaceFields key={id} entityId={id} /> : null}
+        {entity.assetId.startsWith('person.') ? <LayoutFaceFields key={id} entityId={id} given={hasFace(entity.assetId)} /> : null}
         {/* One under the other: side by side their labels wrap in a column this narrow. */}
         <>
           <StudioNumberField

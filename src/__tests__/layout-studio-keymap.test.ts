@@ -145,6 +145,12 @@ describe("Layout Studio's keys", () => {
   it('leaves undo, delete and the rest to a field that is being typed in', () => {
     for (const key of ['g', 'r', 'm', '1', 'Delete', 'Backspace', 'Escape']) expect(layoutStudioCommandFor(press(key), inField)).toBeNull();
     expect(layoutStudioCommandFor(press('z', { metaKey: true }), inField)).toBeNull();
+    // A list to choose from has nothing of its own to undo; its letters and Delete are still its own.
+    const inList = layoutStudioKeyTargetOf(document.createElement('select'));
+    expect(layoutStudioCommandFor(press('z', { metaKey: true }), inList)).toEqual({ kind: 'undo' });
+    expect(layoutStudioCommandFor(press('z', { metaKey: true, shiftKey: true }), inList)).toEqual({ kind: 'redo' });
+    for (const key of ['z', 'x', 'Delete', 's']) expect(layoutStudioCommandFor(press(key), inList), key).toBeNull();
+    expect(layoutStudioCommandFor(press('d', { ctrlKey: true }), inList)).toBeNull();
     expect(layoutStudioCommandFor(press('d', { ctrlKey: true }), inField)).toBeNull();
   });
 

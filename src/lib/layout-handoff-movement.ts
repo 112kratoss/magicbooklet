@@ -5,6 +5,7 @@
  */
 
 import { assetSpec } from '@/vendor/blockout/engine/assets';
+import { layeredJoints } from '@/vendor/blockout/engine/evaluate';
 import type { Entity, GaitId } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_MOMENT_WEIGHT, type LayoutFootwork, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
@@ -321,16 +322,18 @@ function riseMoments(view: LayoutShotView, entity: Entity, gaits: ReadonlyArray<
 /** The stretches in which someone's limbs move and they go nowhere: a dance, a wave. A motion is stored as joints with no name, so which one is asked for (`missing`). */
 function bodyMoves(view: LayoutShotView, entity: Entity, legs: readonly Leg[]): Array<{ from: number; to: number }> {
   const times = timesOf(view);
-  // What lies over the marks (a face) has a name, and a provider that tells it.
+  // What lies over the marks (a face, and the head with it) has a name, and a provider that tells it.
   const layers = view.scene.blocking[0]?.tracks.find((track) => track.entityId === entity.id)?.layers;
-  const told = new Set(Object.values(layers ?? {}).flatMap((beats) => beats.flatMap(({ joints }) => Object.keys(joints))));
+  const told = (t: number): Record<string, number> => (layers && layeredJoints(undefined, layers, t)) ?? {};
   const stretches: Array<{ from: number; to: number }> = [];
   for (let step = 1; step < times.length; step++) {
     const [start, end] = [times[step - 1]!, times[step]!];
     const [before, now] = [view.stateOf(entity.id, start), view.stateOf(entity.id, end)];
     if (!before || !now || isLying(before) || isLying(now) || legs.some(({ from, to }) => end > from && start < to)) continue;
-    const joints = [...new Set([...Object.keys(before.joints ?? {}), ...Object.keys(now.joints ?? {})])].filter((joint) => !told.has(joint));
-    const turned = joints.reduce((all, joint) => all + Math.abs((now.joints?.[joint] ?? 0) - (before.joints?.[joint] ?? 0)), 0);
+    const joints = [...new Set([...Object.keys(before.joints ?? {}), ...Object.keys(now.joints ?? {})])];
+    const [toldBefore, toldNow] = [told(start), told(end)];
+    const own = (joint: string) => (now.joints?.[joint] ?? 0) - (toldNow[joint] ?? 0) - (before.joints?.[joint] ?? 0) + (toldBefore[joint] ?? 0);
+    const turned = joints.reduce((all, joint) => all + Math.abs(own(joint)), 0);
     if (turned / (end - start) < BODY_MOVES) continue;
     const last = stretches[stretches.length - 1];
     if (last && start - last.to < BEAT_S) last.to = end;

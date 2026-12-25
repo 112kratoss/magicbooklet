@@ -631,7 +631,11 @@ export const LAYOUT_STUDIO_WORDS = {
     list: 'Expressions in this scene',
     none: 'Pick an expression and set it where the playhead is. It lasts until the next one.',
     beat: (seconds: string, name: string) => `${seconds} s · ${name}`,
+    goTo: (seconds: string, name: string) => `Go to ${seconds} s · ${name}`,
     remove: (seconds: string, name: string) => `Remove ${name} at ${seconds} s`,
+    /** For a person whose head is a plain ball. */
+    give: 'Give them a face',
+    giveNote: 'For expressions. They keep their marks and lines.',
   },
 
   shoot: {
@@ -768,6 +772,7 @@ export const LAYOUT_STUDIO_EDITS = {
   markChanged: (name: string) => `Changed a mark of ${name}`,
   markRemoved: (name: string) => `Removed a mark of ${name}`,
   faceSet: (expression: string, name: string, seconds: number) => `${expression} for ${name} at ${seconds} s`,
+  faceGiven: (name: string) => `${name} has a face now`,
   faceRemoved: (expression: string, name: string) => `Removed ${expression} from ${name}`,
   motionApplied: (motion: string, name: string) => `${name}: ${motion}`,
   cameraMoved: 'Moved the camera',

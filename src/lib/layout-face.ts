@@ -58,6 +58,8 @@ export interface FaceExpression {
   name: string;
   /** What a person watching would call it. */
   description: string;
+  /** What else a person may call it: a search for one of these finds it. */
+  also: readonly string[];
   pose: FacePose;
 }
 
@@ -69,67 +71,76 @@ export interface FaceExpression {
  * was given, so changing a pose here changes no layout that is already saved.
  */
 export const FACE_EXPRESSIONS: readonly FaceExpression[] = [
-  { id: 'neutral', name: 'Neutral', description: 'face at rest', pose: {} },
-  { id: 'smirk', name: 'Smirk', description: 'a small closed smile', pose: { faceSmile: 0.4, faceSquint: 0.15 } },
-  { id: 'smile', name: 'Smile', description: 'a warm closed smile', pose: { faceSmile: 0.8, faceSquint: 0.3 } },
+  { id: 'neutral', name: 'Neutral', description: 'face at rest', also: ['calm', 'blank', 'serious', 'bored', 'still'], pose: {} },
+  { id: 'smirk', name: 'Smirk', description: 'a small closed smile', also: ['smug', 'sly', 'amused'], pose: { faceSmile: 0.4, faceSquint: 0.15 } },
+  { id: 'smile', name: 'Smile', description: 'a warm closed smile', also: ['happy', 'smiling', 'pleased', 'friendly', 'joy'], pose: { faceSmile: 0.8, faceSquint: 0.3 } },
   {
     id: 'grin',
     name: 'Grin',
     description: 'a wide smile showing teeth',
+    also: ['grinning', 'delighted', 'excited', 'proud'],
     pose: { faceSmile: 1, faceTeeth: 1, faceJaw: 0.1, faceSquint: 0.45, faceBrowUp: 0.1 },
   },
   {
     id: 'laugh',
     name: 'Laugh',
     description: 'mouth open in a laugh',
+    also: ['laughing', 'giggle', 'chuckle'],
     pose: { faceSmile: 1, faceTeeth: 0.9, faceJaw: 0.55, faceSquint: 0.6, faceBrowUp: 0.2 },
   },
   {
     id: 'frown',
     name: 'Frown',
     description: 'mouth turned down hard, lower lip out',
+    also: ['worried', 'confused', 'displeased', 'upset', 'disapproving'],
     pose: { faceFrown: 1, facePout: 0.6, faceBrowDown: 0.25 },
   },
-  { id: 'sad', name: 'Sad', description: 'mouth down, brows lifted', pose: { faceFrown: 0.7, faceBrowUp: 0.4, facePout: 0.25 } },
-  { id: 'pout', name: 'Pout', description: 'lips pushed out', pose: { facePout: 1, faceBrowDown: 0.2 } },
+  { id: 'sad', name: 'Sad', description: 'mouth down, brows lifted', also: ['cry', 'crying', 'sobbing', 'tears', 'sorrow', 'hurt'], pose: { faceFrown: 0.7, faceBrowUp: 0.4, facePout: 0.25 } },
+  { id: 'pout', name: 'Pout', description: 'lips pushed out', also: ['sulky', 'sulking'], pose: { facePout: 1, faceBrowDown: 0.2 } },
   {
     id: 'surprise',
     name: 'Surprise',
     description: 'brows up, eyes wide, mouth dropped open',
+    also: ['surprised', 'amazed', 'astonished', 'gasp'],
     pose: { faceJaw: 0.5, faceBrowUp: 1, faceEyeWide: 1 },
   },
   {
     id: 'shock',
     name: 'Shock',
     description: 'eyes wide, teeth bared in a tight grimace',
+    also: ['shocked', 'scared', 'afraid', 'terrified', 'horrified', 'frightened', 'fear'],
     pose: { faceTeeth: 1, faceSmile: 0.25, faceJaw: 0.12, faceEyeWide: 1, faceBrowUp: 0.6 },
   },
   {
     id: 'scream',
     name: 'Scream',
     description: 'mouth wide open, eyes wide',
+    also: ['screaming', 'terror', 'panic'],
     pose: { faceJaw: 1, faceTeeth: 0.6, faceEyeWide: 0.8, faceBrowUp: 0.35 },
   },
   {
     id: 'shout',
     name: 'Shout',
     description: 'mouth open in anger, brows down',
+    also: ['shouting', 'yell', 'rage'],
     pose: { faceJaw: 0.8, faceTeeth: 0.7, faceBrowDown: 0.9, faceSnarl: 0.5, faceSquint: 0.3 },
   },
   {
     id: 'snarl',
     name: 'Snarl',
     description: 'teeth bared, upper lip pulled up, brows down',
+    also: ['disgusted', 'sneer', 'hate', 'fierce'],
     pose: { faceTeeth: 1, faceSnarl: 1, faceBrowDown: 1, faceJaw: 0.18, faceSquint: 0.35, faceFrown: 0.3 },
   },
-  { id: 'angry', name: 'Angry', description: 'brows down, mouth tight', pose: { faceBrowDown: 1, faceFrown: 0.5, faceSquint: 0.3 } },
+  { id: 'angry', name: 'Angry', description: 'brows down, mouth tight', also: ['anger', 'furious', 'mad', 'glare', 'annoyed'], pose: { faceBrowDown: 1, faceFrown: 0.5, faceSquint: 0.3 } },
   {
     id: 'tongue-out',
     name: 'Tongue out',
     description: 'mouth open, tongue out',
+    also: ['tongue_out', 'cheeky', 'silly'],
     pose: { faceJaw: 0.6, faceTongue: 1, faceSquint: 0.4, faceBrowDown: 0.2 },
   },
-  { id: 'eyes-closed', name: 'Eyes closed', description: 'eyes shut, face at rest', pose: { faceBlink: 1 } },
+  { id: 'eyes-closed', name: 'Eyes closed', description: 'eyes shut, face at rest', also: ['eyes_closed', 'blink', 'wink', 'asleep', 'sleeping'], pose: { faceBlink: 1 } },
 ];
 
 const EXPRESSION_BY_ID = new Map(FACE_EXPRESSIONS.map((expression) => [expression.id, expression]));
@@ -252,6 +263,8 @@ export const hasFace = (assetId: string): boolean => FACE_ASSET_IDS.has(assetId)
 export const FACE_WORDS: readonly string[] = [
   'face', 'faces', 'facial', 'expression*', 'emotion*', 'smil*', 'smirk*', 'grin', 'grins', 'grinning', 'laugh*', 'frown*', 'sad', 'sadly', 'cry', 'cries', 'crying', 'tears', 'teary', 'tearful*', 'pout*', 'surpris*', 'shocked', 'scream*', 'shout*', 'yell', 'yells', 'yelling', 'snarl*',
   'angry', 'angrily', 'anger', 'scared', 'afraid', 'fear', 'fearful*', 'happy', 'happi*', 'tongue', 'blink*', 'wink*', 'eyes closed', 'closes her eyes', 'closes his eyes', 'closes their eyes',
+  'close her eyes', 'close his eyes', 'close their eyes', 'rolls her eyes', 'rolls his eyes', 'rolls their eyes', 'eyebrow*', 'furious*', 'terrif*', 'worried', 'worries', 'sob', 'sobs', 'sobbing', 'giggl*', 'gasp*', 'disgust*', 'confused', 'bored', 'sneer*', 'glares',
+  'nod', 'nods', 'nodding', 'shakes her head', 'shakes his head', 'shakes their head', 'shaking her head', 'shaking his head', 'shake her head', 'shake his head', 'looks away',
 ];
 
 /** The same in Spanish, Portuguese, French, German, Italian, Indonesian, Turkish and Hindi in Latin letters; then other scripts. */

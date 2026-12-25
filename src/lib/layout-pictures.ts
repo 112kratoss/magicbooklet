@@ -48,6 +48,8 @@ export const LAYOUT_PICTURE_LIMITS = {
   poseSubjectWork: 100,
   poseMarkWork: 2,
   posesATurn: 50,
+  /** What moving one sculpted head costs in a frame, in the same samples: a body's joints cost next to nothing. */
+  headWork: 25_000,
   /** Names written in one frame. */
   names: 12,
   /** The most lines of what is hidden, and the least hidden that is worth one. */
@@ -362,7 +364,7 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   const path = pathTimes(scene, shot, actors.length);
   for (const [index, time] of path.times.entries()) {
     if (index % LAYOUT_PICTURE_LIMITS.posesATurn === 0) await turn();
-    stage.poseAt(time);
+    stage.placeAt(time);
     for (const { id, root } of actors) paths.get(id)!.push(root.position.clone());
     cameraPath.push({ at: stage.camera.position.clone(), ...wedgeOf(stage.camera) });
   }
@@ -389,7 +391,7 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   eye.position.set(middle.x, Math.max(200, bounds.max.y + 50), middle.z);
   // Straight down, with -z up the page and +x to the right.
   eye.rotation.set(-Math.PI / 2, 0, 0);
-  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork - path.work });
+  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork - path.work - stage.heads * LAYOUT_PICTURE_LIMITS.headWork });
   // Looked for before anything of ours is drawn over it.
   const hidden = hiddenIn(canvas, scene, shot.id, 0, about);
   const onPage = ({ x, z }: { x: number; z: number }): [number, number] => [((x - middle.x) / metresWide + 0.5) * width, ((z - middle.z) / metresHigh + 0.5) * height];
@@ -518,6 +520,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
       try {
         if (left <= 0) throw new PictureOverBudget(0);
         if (!stage) boxed.push(...(stage = new PictureStage(scene, shot)).boxed);
+        left -= stage.heads * LAYOUT_PICTURE_LIMITS.headWork;
         frame = stage.frameAt(time, { ...size, floor: true, budget: Math.min(left, LAYOUT_PICTURE_LIMITS.frameWork) });
       } catch (error) {
         if (!(error instanceof PictureOverBudget)) throw error;

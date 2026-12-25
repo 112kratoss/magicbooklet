@@ -12,8 +12,9 @@
  */
 
 import * as THREE from 'three';
-import { FACE_CHANNELS, type FaceChannel } from '@/lib/layout-face';
+import { FACE_CHANNELS, hasFace, type FaceChannel } from '@/lib/layout-face';
 import { BEFORE_DRAWN_KEY, FLAT_ACCENT_KEY, type BeforeDrawn, type FlatAccent } from '@/lib/layout-view-looks';
+import type { Entity } from '@/vendor/blockout/engine/types';
 
 const DEG = Math.PI / 180;
 const SKIN = 0x94949c;
@@ -157,6 +158,8 @@ interface HeadMesh {
   wire: THREE.BufferGeometry;
   /** Positions at rest, three numbers a point. */
   rest: Float32Array;
+  /** The surface's triangles, three points each. */
+  faces: Uint16Array;
   /** How far each channel moves each point at full strength. */
   moves: Partial<Record<FaceChannel, Float32Array>>;
   /** How much of the jaw's swing each point takes. */
@@ -166,7 +169,92 @@ interface HeadMesh {
   eyes: { x: number; y: number; z: number };
 }
 
+/**
+ * What is worked out once for every head of a size: a layout may hold forty of them, and a sheet of
+ * its shots builds each again for every shot. Only plain arrays are shared. The attributes over them
+ * are each head's own, since three.js frees an attribute with the first geometry that is thrown away.
+ */
+const kept = new Map<string, unknown>();
+function once<Value>(name: string, size: readonly number[], make: () => Value): Value {
+  const key = `${name} ${size.join(' ')}`;
+  if (!kept.has(key)) kept.set(key, make());
+  return kept.get(key) as Value;
+}
+
+/** A geometry that never changes, over arrays every head of the size shares. */
+function sameFor(name: string, size: readonly number[], make: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  const first = once(name, size, make);
+  const own = new THREE.BufferGeometry();
+  for (const [attribute, { array, itemSize }] of Object.entries(first.attributes as Record<string, THREE.BufferAttribute>)) {
+    own.setAttribute(attribute, new THREE.BufferAttribute(array, itemSize));
+  }
+  if (first.index) own.setIndex(new THREE.BufferAttribute(first.index.array, 1));
+  return own;
+}
+
+/** The head at rest and what moves it, of which nothing changes as it is posed. */
+interface HeadShape extends Omit<HeadMesh, 'geometry' | 'brows' | 'lips' | 'wire'> {
+  /** Which way each point faces while the face is still. */
+  restNormals: Float32Array;
+  browFaces: Uint16Array;
+  lipFaces: Uint16Array;
+  lines: Uint16Array;
+}
+
+/**
+ * Which way each point of a surface faces, as `computeVertexNormals` has it: the sum of its
+ * triangles' own directions, the larger the more. Written out, since it was most of what a moving
+ * face costs: posing one takes half the time this way.
+ */
+function pointsFace(points: Float32Array, faces: Uint16Array, into: Float32Array): void {
+  into.fill(0);
+  for (let n = 0; n < faces.length; n += 3) {
+    const a = faces[n] * 3;
+    const b = faces[n + 1] * 3;
+    const c = faces[n + 2] * 3;
+    const x1 = points[c] - points[b];
+    const y1 = points[c + 1] - points[b + 1];
+    const z1 = points[c + 2] - points[b + 2];
+    const x2 = points[a] - points[b];
+    const y2 = points[a + 1] - points[b + 1];
+    const z2 = points[a + 2] - points[b + 2];
+    const x = y1 * z2 - z1 * y2;
+    const y = z1 * x2 - x1 * z2;
+    const z = x1 * y2 - y1 * x2;
+    into[a] += x;
+    into[a + 1] += y;
+    into[a + 2] += z;
+    into[b] += x;
+    into[b + 1] += y;
+    into[b + 2] += z;
+    into[c] += x;
+    into[c + 1] += y;
+    into[c + 2] += z;
+  }
+  for (let at = 0; at < into.length; at += 3) {
+    const length = Math.sqrt(into[at] ** 2 + into[at + 1] ** 2 + into[at + 2] ** 2) || 1;
+    into[at] /= length;
+    into[at + 1] /= length;
+    into[at + 2] /= length;
+  }
+}
+
 function buildHeadMesh(height: number, chinY: number): HeadMesh {
+  const shape = once('head', [height, chinY], () => headShape(height, chinY));
+  const position = new THREE.BufferAttribute(new Float32Array(shape.rest), 3).setUsage(THREE.DynamicDrawUsage);
+  const normal = new THREE.BufferAttribute(new Float32Array(shape.restNormals), 3).setUsage(THREE.DynamicDrawUsage);
+  // The brows, the lips and the lines are parts of one surface, and move with its points.
+  const part = (index: Uint16Array, withNormals = true) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', position);
+    if (withNormals) geometry.setAttribute('normal', normal);
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    return geometry;
+  };
+  return { ...shape, geometry: part(shape.faces), brows: part(shape.browFaces), lips: part(shape.lipFaces), wire: part(shape.lines, false) };
+}
+
+function headShape(height: number, chinY: number): HeadShape {
   const rows = ROWS.length;
   const gridCount = rows * COLUMNS;
   // The lower lip's own copies of the mouth line's points, between the corners.
@@ -312,6 +400,11 @@ function buildHeadMesh(height: number, chinY: number): HeadMesh {
     add('faceBrowDown', 0, -0.03 * bell(u, 0.575, 0.04) * bell(side, 14 * DEG, 10 * DEG), 0);
     add('faceBrowDown', 0, -0.012 * bell(u, 0.575, 0.04) * bell(side, 40 * DEG, 16 * DEG), 0);
 
+    // The skin round an eye covers most of the ball, so lids alone cannot make an eye wide.
+    const atEye = bell(side, 21 * DEG, 11 * DEG);
+    add('faceEyeWide', 0, 0.03 * atEye * bell(u, 0.548, 0.026), 0);
+    add('faceEyeWide', 0, -0.016 * atEye * bell(u, 0.452, 0.026), 0);
+
     // The jaw: everything under the mouth line at the front swings; the cheeks stretch after it,
     // and the neck and the back of the head stay.
     const frontOnly = 1 - smooth(60 * DEG, 110 * DEG, side);
@@ -322,22 +415,10 @@ function buildHeadMesh(height: number, chinY: number): HeadMesh {
     jaw[index] = (inSlit * slitShare + (1 - inSlit) * cheekShare) * frontOnly * notNeck;
   }
 
-  const geometry = new THREE.BufferGeometry();
-  const position = new THREE.BufferAttribute(new Float32Array(rest), 3);
-  position.setUsage(THREE.DynamicDrawUsage);
-  geometry.setAttribute('position', position);
-  geometry.setIndex(faces);
-  geometry.computeVertexNormals();
-  const patch = (index: number[]) => {
-    const part = new THREE.BufferGeometry();
-    part.setAttribute('position', position);
-    part.setAttribute('normal', geometry.getAttribute('normal'));
-    part.setIndex(index);
-    return part;
-  };
-  const wire = new THREE.BufferGeometry();
-  wire.setAttribute('position', position);
-  wire.setIndex(lines);
+  const still = new THREE.BufferGeometry();
+  still.setAttribute('position', new THREE.BufferAttribute(rest, 3));
+  still.setIndex(faces);
+  still.computeVertexNormals();
 
   const mouthIndex = MOUTH_ROW * COLUMNS + FRONT;
   const eyeRing = ringAt(0.5);
@@ -346,10 +427,11 @@ function buildHeadMesh(height: number, chinY: number): HeadMesh {
     ((Math.sin(eyeAngle) / eyeRing.a) ** eyeRing.n + (Math.cos(eyeAngle) / eyeRing.f) ** eyeRing.n) ** (-1 / eyeRing.n) +
     features(eyeAngle, 0.5);
   return {
-    geometry,
-    brows: patch(browFaces),
-    lips: patch(lipFaces),
-    wire,
+    restNormals: still.getAttribute('normal').array as Float32Array,
+    faces: new Uint16Array(faces),
+    browFaces: new Uint16Array(browFaces),
+    lipFaces: new Uint16Array(lipFaces),
+    lines: new Uint16Array(lines),
     rest,
     moves,
     jaw,
@@ -366,8 +448,8 @@ export interface FaceHead {
   head: THREE.Group;
   /** The slope from the neck to the shoulders: goes on the torso, at the same place. */
   yoke: THREE.Mesh;
-  /** Pose the face. `pose` is a body's joints with the face over them, of which only the face's channels are read. */
-  setPose(pose: Record<string, number> | undefined, time: number): void;
+  /** Pose the face. `pose` is a body's joints with the face over them, of which only the face's channels are read, and `who` whose it is: no two people blink together. */
+  setPose(pose: Record<string, number> | undefined, time: number, who?: string): void;
 }
 
 export interface FaceHeadOptions {
@@ -391,6 +473,17 @@ const JAW_SWING = 0.4;
 const BLINK_EVERY_S = 3.7;
 const BLINK_FOR_S = 0.16;
 
+/**
+ * How long before a shot starts somebody last blinked, seconds, by who they are: a shot never opens
+ * on a blink, and two people blink apart. The same in the studio, its clip and the server's pictures.
+ */
+function blinkedBefore(who: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < who.length; index += 1) hash = Math.imul(hash ^ who.charCodeAt(index), 16777619);
+  const share = ((hash >>> 0) % 997) / 997;
+  return BLINK_FOR_S * 2 + share * (BLINK_EVERY_S - BLINK_FOR_S * 5);
+}
+
 function tintable<T extends THREE.Mesh>(mesh: T, color: number): T {
   // The viewport's tint walks meshes that carry their first colour (`builders.ts`, `makeSetTint`).
   mesh.userData.origColor = color;
@@ -407,7 +500,7 @@ function skin(color = SKIN): THREE.MeshLambertMaterial {
   return new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 }
 
-function buildYoke(height: number, shoulderWidth: number): THREE.Mesh {
+function yokeShape(height: number, shoulderWidth: number): THREE.BufferGeometry {
   // Rings from the neck's base out and down to the shoulders: height below the neck, half-width, half-depth.
   const rings: [number, number, number][] = [
     [0.0, 0.255 * height, 0.24 * height],
@@ -440,16 +533,52 @@ function buildYoke(height: number, shoulderWidth: number): THREE.Mesh {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
+  return geometry;
+}
+
+function buildYoke(height: number, shoulderWidth: number): THREE.Mesh {
+  const geometry = sameFor('yoke', [height, shoulderWidth], () => yokeShape(height, shoulderWidth));
   const yoke = tintable(new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: SKIN_DARK })), SKIN_DARK);
   yoke.name = 'face-yoke';
   return yoke;
+}
+
+const FACE_HEAD_NAME = 'face-head';
+
+/**
+ * Whether a camera is inside a head, or so close that its near plane cuts the skin open: from there
+ * the picture is of the backs of the eyes and the dark of the mouth.
+ */
+function isInside(camera: THREE.Camera, head: THREE.Object3D, { height, chinY }: Pick<FaceHeadOptions, 'height' | 'chinY'>): boolean {
+  const eye = head.worldToLocal(new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld));
+  const near = (1.2 * ((camera as THREE.PerspectiveCamera).near ?? 0)) / Math.max(1e-6, head.matrixWorld.getMaxScaleOnAxis());
+  // The head's half-widths (`RING_A`, `RING_F`, `RING_K`), and down to the base of the neck.
+  const across = eye.x / (0.36 * height + near);
+  const along = eye.z / ((eye.z < 0 ? 0.43 : 0.45) * height + near);
+  const up = (eye.y - chinY - 0.42 * height) / (0.66 * height + near);
+  return across * across + along * along + up * up < 1;
+}
+
+/**
+ * Before a page is drawn by three.js, which has no such step for a group: each head in or out of the
+ * picture, by where this camera is. The server's pictures ask each part themselves.
+ */
+export function beforeHeadsAreDrawn(people: Iterable<{ entity: Pick<Entity, 'assetId'>; root: THREE.Object3D }>, camera: THREE.Camera): void {
+  for (const { entity, root } of people) {
+    if (!hasFace(entity.assetId)) continue;
+    const head = root.getObjectByName(FACE_HEAD_NAME);
+    (head?.userData[BEFORE_DRAWN_KEY] as BeforeDrawn | undefined)?.(camera, 0);
+  }
 }
 
 export function buildFaceHead(options: FaceHeadOptions): FaceHead {
   const { height, chinY } = options;
   const mesh = buildHeadMesh(height, chinY);
   const head = new THREE.Group();
-  head.name = 'face-head';
+  head.name = FACE_HEAD_NAME;
+  head.userData[BEFORE_DRAWN_KEY] = ((camera) => {
+    head.visible = !isInside(camera, head, options);
+  }) satisfies BeforeDrawn;
 
   const surface = tintable(new THREE.Mesh(mesh.geometry, skin()), SKIN);
   head.add(surface);
@@ -481,7 +610,7 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
   // Ears.
   const earRing = ringAt(0.45);
   for (const side of [-1, 1]) {
-    const ear = tintable(new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), skin(SKIN_DARK)), SKIN_DARK);
+    const ear = tintable(new THREE.Mesh(sameFor('ear', [], () => new THREE.SphereGeometry(1, 12, 10)), skin(SKIN_DARK)), SKIN_DARK);
     ear.scale.set(0.022 * height, 0.085 * height, 0.05 * height);
     ear.position.set(side * (earRing.a + 0.006) * height, chinY + 0.44 * height, 0.035 * height);
     ear.rotation.y = side * 0.35;
@@ -494,16 +623,16 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
   for (const side of [-1, 1]) {
     const eye = new THREE.Group();
     eye.position.set(side * mesh.eyes.x, mesh.eyes.y, mesh.eyes.z + eyeRadius * 0.84);
-    const ball = accent(new THREE.Mesh(new THREE.SphereGeometry(eyeRadius, 16, 12), new THREE.MeshLambertMaterial({ color: 0xececf0 })), 'light');
-    const iris = accent(new THREE.Mesh(new THREE.CircleGeometry(eyeRadius * 0.4, 18), new THREE.MeshLambertMaterial({ color: 0x2c2c32 })), 'dark');
-    iris.position.z = -eyeRadius * 1.005;
-    iris.rotation.y = Math.PI;
+    const ball = accent(new THREE.Mesh(sameFor('eye', [eyeRadius], () => new THREE.SphereGeometry(eyeRadius, 16, 12)), new THREE.MeshLambertMaterial({ color: 0xececf0 })), 'light');
+    const iris = accent(new THREE.Mesh(sameFor('iris', [eyeRadius], () => new THREE.SphereGeometry(eyeRadius * 1.02, 18, 5, 0, Math.PI * 2, 0, 0.41)), new THREE.MeshLambertMaterial({ color: 0x2c2c32 })), 'dark');
+    // A cap on the ball and not a flat disc, whose rim would stand out through a lid that is shut.
+    iris.rotation.x = -Math.PI / 2;
     const upper = tintable(
-      new THREE.Mesh(new THREE.SphereGeometry(eyeRadius * 1.07, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), skin()),
+      new THREE.Mesh(sameFor('upper lid', [eyeRadius], () => new THREE.SphereGeometry(eyeRadius * 1.07, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2)), skin()),
       SKIN,
     );
     const lower = tintable(
-      new THREE.Mesh(new THREE.SphereGeometry(eyeRadius * 1.06, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), skin()),
+      new THREE.Mesh(sameFor('lower lid', [eyeRadius], () => new THREE.SphereGeometry(eyeRadius * 1.06, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2)), skin()),
       SKIN,
     );
     eye.add(ball, iris, upper, lower);
@@ -511,15 +640,16 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
     lids.push({ upper, lower });
   }
 
+  const ball = () => sameFor('ball', [], () => new THREE.SphereGeometry(1, 14, 10));
   // Inside the mouth. The upper teeth stay with the skull; the rest swings with the jaw.
   const dark = new THREE.MeshLambertMaterial({ color: 0x242428 });
   const tooth = new THREE.MeshLambertMaterial({ color: 0xe4e4e8, side: THREE.DoubleSide });
-  const cavity = accent(new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), dark), 'dark');
+  const cavity = accent(new THREE.Mesh(ball(), dark), 'dark');
   cavity.scale.set(0.14 * height, 0.11 * height, 0.1 * height);
   cavity.position.set(0, mesh.mouth.y, mesh.mouth.z + 0.175 * height);
   head.add(cavity);
   const arc = (radius: number, tall: number) =>
-    new THREE.CylinderGeometry(radius * height, radius * height, tall * height, 16, 1, true, Math.PI - 1.1, 2.2);
+    sameFor('teeth', [radius * height, tall * height], () => new THREE.CylinderGeometry(radius * height, radius * height, tall * height, 16, 1, true, Math.PI - 1.1, 2.2));
   const upperTeeth = accent(new THREE.Mesh(arc(0.1, 0.034), tooth), 'light');
   upperTeeth.position.set(0, mesh.mouth.y + 0.012 * height, mesh.mouth.z + 0.126 * height);
   head.add(upperTeeth);
@@ -531,12 +661,12 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
     object.position.set(x, y - mesh.hinge.y, z - mesh.hinge.z);
     jawPivot.add(object);
   };
-  const floor = accent(new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), dark), 'dark');
+  const floor = accent(new THREE.Mesh(ball(), dark), 'dark');
   floor.scale.set(0.11 * height, 0.04 * height, 0.09 * height);
   inJaw(floor, 0, mesh.mouth.y - 0.045 * height, mesh.mouth.z + 0.16 * height);
   const lowerTeeth = accent(new THREE.Mesh(arc(0.09, 0.026), tooth), 'light');
   inJaw(lowerTeeth, 0, mesh.mouth.y - 0.013 * height, mesh.mouth.z + 0.115 * height);
-  const tongue = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshLambertMaterial({ color: 0x8f7a80 }));
+  const tongue = new THREE.Mesh(ball(), new THREE.MeshLambertMaterial({ color: 0x8f7a80 }));
   tongue.scale.set(0.058 * height, 0.017 * height, 0.085 * height);
   const tongueRest = { y: mesh.mouth.y - 0.024 * height, z: mesh.mouth.z + 0.135 * height };
   inJaw(tongue, 0, tongueRest.y, tongueRest.z);
@@ -555,11 +685,13 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
   }
 
   const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const normal = mesh.geometry.getAttribute('normal') as THREE.BufferAttribute;
   const out = position.array as Float32Array;
   const values = new Float32Array(FACE_CHANNELS.length);
-  let drawn = '';
+  // As it is built the face is still.
+  let drawn = values.join(',');
 
-  const setPose = (pose: Record<string, number> | undefined, time: number) => {
+  const setPose = (pose: Record<string, number> | undefined, time: number, who = '') => {
     for (let index = 0; index < FACE_CHANNELS.length; index += 1) {
       values[index] = clamp01(pose?.[FACE_CHANNELS[index]] ?? 0);
     }
@@ -589,7 +721,8 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
         }
       }
       position.needsUpdate = true;
-      mesh.geometry.computeVertexNormals();
+      pointsFace(out, mesh.faces, normal.array as Float32Array);
+      normal.needsUpdate = true;
     }
 
     jawPivot.rotation.x = -swing;
@@ -599,7 +732,7 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
     tongue.rotation.x = -0.4 * out01;
 
     // Lids. A blink comes by itself every few seconds unless the eyes are held wide or shut.
-    const sinceBlink = ((time % BLINK_EVERY_S) + BLINK_EVERY_S) % BLINK_EVERY_S;
+    const sinceBlink = (((time + blinkedBefore(who)) % BLINK_EVERY_S) + BLINK_EVERY_S) % BLINK_EVERY_S;
     const own = sinceBlink < BLINK_FOR_S ? 1 - Math.abs(sinceBlink / BLINK_FOR_S - 0.5) * 2 : 0;
     const wide = value('faceEyeWide');
     const shut = Math.max(value('faceBlink'), wide > 0.4 ? 0 : own);
@@ -610,7 +743,7 @@ export function buildFaceHead(options: FaceHeadOptions): FaceHead {
       lid.lower.rotation.x = -0.34 - 0.14 * wide + 0.42 * shut + 0.36 * squint;
     }
   };
-  setPose(undefined, BLINK_EVERY_S / 2);
+  setPose(undefined, 0);
 
   return { head, yoke, setPose };
 }

@@ -83,11 +83,12 @@ const fight = () => made([
   { op: 'set_camera', shotId: 'sh1', mark: { x: 0.6, y: 1.4, z: 7.5, lookAt: { x: 0.6, y: 0.8, z: 0 }, focalLengthMm: 35 } },
 ]);
 
-/** Three with faces: one near and shouting, one knocked down and lying there in shock, and one far off with no label. */
+/** Three with faces: one near and in the middle of a shouted line, one knocked down and lying there in shock, and one far off with no label. */
 const faces = () => made([
   add('ana', 'person.actor', -0.45, 0.2, { headingDeg: 190, label: 'Ana', color: '#2f6fde' }), add('extra', 'person.actor', 2.6, -5, { headingDeg: 160 }),
   add('cam', 'person.actor', 0.5, -1.6, { headingDeg: 90, label: 'Cam', color: '#e0a100' }), add('red', 'person.man', -0.7, -1.6, { headingDeg: -90, label: 'Red', color: '#d33f49' }),
   { op: 'perform_face', shotId: 'sh1', entityId: 'ana', beats: [{ atS: 0, expression: 'shout' }] }, { op: 'perform_face', shotId: 'sh1', entityId: 'cam', beats: [{ atS: 0, expression: 'shock' }] },
+  { op: 'set_cues', shotId: 'sh1', cues: [{ cueId: 'l1', kind: 'line', atS: 2.6, by: 'ana', text: 'Get away from him right now' }] },
   { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1.2, by: 'red', on: 'cam', move: 'uppercut', at: 'head', outcome: 'knocks_down' }] },
   { op: 'set_camera', shotId: 'sh1', mark: { x: 0.5, y: 2.2, z: 1.9, lookAt: { x: 0.75, y: 0.9, z: -1.2 }, focalLengthMm: 18 } },
 ]);

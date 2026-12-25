@@ -87,6 +87,14 @@ describe('what the layout assistant\'s model is told, once', () => {
     }
   });
 
+  it('holds the names of the sixteen expressions wherever it holds the operation that takes one', () => {
+    const notes = layoutOpGroupText('face');
+    const { items } = searchLayoutCatalogue({ kind: 'expressions', limit: 100, offset: 0 });
+    expect(items).toHaveLength(16);
+    for (const { id } of items) expect(notes.split(/[^a-z-]+/u), id).toContain(id);
+    expect(notes).toContain('person.actor');
+  });
+
   it('says what the string a strict form has in place of the list must hold', () => {
     // The prompt is one text for both writers and speaks of "ops"; Terra's form has only "ops_json".
     expect(system).toContain('"ops_json" in place of "ops"');

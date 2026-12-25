@@ -212,7 +212,7 @@ describe('what a picture may cost', () => {
       expect(validateLayoutDoc(doc)).toEqual([]);
       return doc;
     };
-    const posed = vi.spyOn(PictureStage.prototype, 'poseAt');
+    const posed = vi.spyOn(PictureStage.prototype, 'placeAt');
     let [before, longest, done] = [0, 0, false];
     const watch = () => {
       longest = Math.max(longest, posed.mock.calls.length - before);
@@ -223,8 +223,8 @@ describe('what a picture may cost', () => {
       setImmediate(watch);
       const plan = await drawLayoutPictures(crowd(200), { kind: 'above', shotId: 'sh1' });
       done = true;
-      // No more than fifty moments, and the two the plan itself is drawn from, between two turns of other calls.
-      expect(longest).toBeLessThanOrEqual(52);
+      // No more than fifty moments between two turns of other calls.
+      expect(longest).toBeLessThanOrEqual(50);
       const work = posed.mock.calls.length * (40 * LAYOUT_PICTURE_LIMITS.poseSubjectWork + 40 * 200 * LAYOUT_PICTURE_LIMITS.poseMarkWork);
       expect(work).toBeLessThan(LAYOUT_PICTURE_LIMITS.poseWork * 1.05);
       expect(plan.words).toMatch(/Not in the paths: \d{4} marks, each less than 0\.\d+ s from a moment that is\./u);
@@ -236,7 +236,7 @@ describe('what a picture may cost', () => {
 
   it('goes through every mark of an ordinary shot, and says nothing of it', async () => {
     const times = [1.23, 1.31, 4.01, 5.77];
-    const posed = vi.spyOn(PictureStage.prototype, 'poseAt');
+    const posed = vi.spyOn(PictureStage.prototype, 'placeAt');
     const { words } = await drawLayoutPictures(made([
       { op: 'update_shot', shotId: 'sh1', durationS: 8 }, add('ana', 'person.woman', 0, 0), run('ana', [[0, 0, 0], ...times.map((time, index): [number, number, number] => [time, index % 2, 1])]), camera('sh1', 0, 6),
     ]), { kind: 'above', shotId: 'sh1' });
@@ -244,6 +244,29 @@ describe('what a picture may cost', () => {
     posed.mockRestore();
     expect(moments).toEqual(expect.arrayContaining([0, ...times, 8]));
     expect(words).not.toContain('Not in the paths');
+  });
+
+  it('works out a path without moving a face, and counts heads in what a frame may cost', async () => {
+    const face = (id: string) => ({ op: 'perform_face', shotId: 'sh1', entityId: id, beats: Array.from({ length: 16 }, (_, index) => ({ atS: index * 0.5, expression: index % 2 ? 'scream' : 'smile', overS: 0.5 })) });
+    const doc = made([add('ana', 'person.actor', 0, 0, { label: 'Ana' }), add('bo', 'person.actor', 1, 0), run('ana', [[0, 0, 0], [7, 3, 1]]), face('ana'), face('bo'), camera('sh1', 0, 6)]);
+    const moved = vi.spyOn(PictureStage.prototype, 'poseAt');
+    const frames = vi.spyOn(PictureStage.prototype, 'frameAt');
+    try {
+      await drawLayoutPictures(doc, { kind: 'above', shotId: 'sh1' });
+      // Only the moment the plan is drawn from has its faces, however many the paths go through.
+      expect(moved.mock.calls.every(([time]) => time === 0)).toBe(true);
+      expect(moved.mock.calls.length).toBeLessThanOrEqual(2);
+      const { drawn } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1' });
+      expect(drawn).toHaveLength(6);
+      const { work, frameWork, headWork } = LAYOUT_PICTURE_LIMITS;
+      const spent = frames.mock.results.reduce((sum, { value }) => sum + (value as { work: number }).work, 0);
+      expect(spent).toBeLessThan(work);
+      expect(frames.mock.calls[0]![1].budget).toBe(Math.min(work - 2 * headWork, frameWork));
+      expect(new PictureStage(doc.scenes[0]!, doc.scenes[0]!.shots[0]!).heads).toBe(2);
+    } finally {
+      moved.mockRestore();
+      frames.mockRestore();
+    }
   });
 
   it('draws a moment asked for twice once', async () => {

@@ -984,15 +984,19 @@ order by created_at desc;
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 34 operations and
+  connected agent would carry in every conversation. `edit_layout` names the 35 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
 - **A face lies over the marks.** `perform_face` writes a stand-in's expressions beside its marks and
   never into them, so an agent can send a walk or a motion and a face in either order, and changing
-  one leaves the other. Its answer's report has a FACES line: each expression, its second, and how
-  the camera has it (`CU front`, `WS behind`, `out of frame`). The warning `face_unseen` means no
-  shot of the scene shows that face well enough to read.
+  one leaves the other. The operation lists its sixteen expressions, so a wrong one is refused with
+  all of them. `give_face` turns any other person into the stand-in with a face, marks and lines
+  kept. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
+  Its answer's report has a FACES line: each expression, its second, and the best view the camera has
+  of it until the next (`CU front`, `CU front from 5`, `WS behind`, `out of frame`). The warning
+  `face_unseen` means no shot of the scene shows that face well enough to read. A shot is not cut or
+  deleted from under an expression that no other shot films.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text

@@ -88,7 +88,10 @@ export const LAYOUT_OP_GROUPS = {
   },
   direction: LAYOUT_DIRECTION_GROUP,
   face: {
-    ops: { perform_face: 'the expressions of a person.actor, the stand-in with a face, each at its second' },
+    ops: {
+      perform_face: 'the expressions of a person.actor, the stand-in with a face, each at its second',
+      give_face: 'turns another person into a person.actor',
+    },
     words: FACE_WORDS,
     abroad: FACE_WORDS_ABROAD,
     features: ['face'],

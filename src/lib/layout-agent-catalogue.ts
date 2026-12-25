@@ -28,7 +28,7 @@ import {
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove } from './layout-fight-moves';
-import { FACE_ASSET_IDS, FACE_CHANNEL_DOCS, FACE_EXPRESSIONS, faceReadout } from './layout-face';
+import { FACE_ASSET_IDS, FACE_EXPRESSIONS, faceReadout } from './layout-face';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { LAYOUT_SET_FLOORS } from './layout-set-floors';
 import { libraryGroupOf } from './layout-studio-library';
@@ -89,6 +89,7 @@ function catalogue(): Entry[] {
     add(
       { kind: 'expressions', id: expression.id, name: expression.name, description: expression.description, face: faceReadout(expression.pose) ?? {} },
       expression.description,
+      ...expression.also,
       'face expression',
     );
   }
@@ -160,7 +161,7 @@ export function layoutCatalogueOverview() {
     },
     face: {
       subjects: [...FACE_ASSET_IDS],
-      channels: Object.fromEntries(Object.entries(FACE_CHANNEL_DOCS).map(([channel, does]) => [channel.charAt(4).toLowerCase() + channel.slice(5), does])),
+      expressions: FACE_EXPRESSIONS.map(({ id }) => id),
     },
     routines: {
       dance: { ...routine('dance'), formations: choreoFormations().map((formation) => formation.id) },
@@ -195,11 +196,11 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   apply_motion_preset: ['presetId is an id of kind motions, and only people perform one.'],
   apply_action_preset: ['presetId is an id of kind actions.'],
   perform_face: [
-    "entityId is a stand-in with a face: the overview's face.subjects. expression is an id of kind expressions.",
+    'entityId is a person.actor; give_face makes one of any other person. The nearest of the sixteen is the one to send: happy is smile, crying is sad, scared is shock, furious is angry or shout, disgusted is snarl.',
     'It lies over the marks: the stand-in can walk, fight or perform a motion under it, and changing those leaves the face. shift_marks does not move it.',
     'overS is how long the change to it takes (0.3 when left out); before the first beat the face is at rest. strength 0 to 1 scales the expression.',
     'headTurnDeg turns the head to its left when positive, as a heading does; headNodDeg lowers the chin; headTiltDeg tilts it to its right. They add to what the body does with the head.',
-    'A face is read at MS or closer, from the front or the side: the report says how each beat is seen.',
+    'A face is read at MS or closer, from the front or the side: the report gives the best view of each while it lasts, and does not see what stands in front of it.',
     "The mouth moves by itself with the lines they say (set_cues).",
   ],
   apply_camera_move: ['presetId is an id of kind camera_moves.'],

@@ -101,8 +101,9 @@ export const LAYOUT_LIMITS = {
   entitiesPerScene: 40,
   marksPerTrack: 200,
   marksPerOp: 60,
-  /** Beats of one person's face: one a second for the longest shot. */
+  /** Beats of one person's face, one a second for the longest shot, and of everybody's in a layout: each is looked at in every shot. */
   faceBeats: 60,
+  faceBeatsPerDoc: 600,
   cameraMarksPerShot: 100,
   cameraMarksPerOp: 40,
   /** The highest number a mark's id may carry: six digits, the most its id shape holds. */
@@ -261,3 +262,7 @@ export function layoutMovesByGait(assetId: string): boolean {
   const { category } = assetSpec(assetId);
   return category === 'people' || category === 'animals';
 }
+
+/** The expressions everybody in a layout is given, counted. */
+export const layoutFaceBeats = (doc: Pick<LayoutDoc, 'scenes'>): number =>
+  doc.scenes.reduce((all, { blocking }) => all + blocking.reduce((some, { tracks }) => some + tracks.reduce((sum, { layers }) => sum + (layers?.face?.length ?? 0), 0), 0), 0);

@@ -620,6 +620,8 @@ export class ShotEvaluator {
 // of marks. What a person does at the same time, such as a face, is a layer beside the marks: a list
 // of beats of its own on the same track, so whoever replaces the marks leaves the layers. They are
 // added last, so the view, an export and the report see one result. Pure, with no memory.
+/** How far a head nods, turns and tilts, radians: what a face may ask for by itself (`FACE_HEAD_LIMITS`). */
+const NECK: Readonly<Record<string, number>> = { headX: 0.8, headY: 1.4, headZ: 0.65 };
 const easeLayer = (share: number): number => share * share * (3 - 2 * share);
 
 /** One layer at a time: the beat reached last is held until the next one starts to arrive. */
@@ -645,6 +647,12 @@ export function layeredJoints(
   for (const beats of Object.values(layers)) if (beats) layerAt(beats, time, over);
   if (Object.keys(over).length === 0) return body;
   const joints = { ...body };
-  for (const key of Object.keys(over)) joints[key] = (joints[key] ?? 0) + over[key]!;
+  for (const key of Object.keys(over)) {
+    const own = joints[key] ?? 0;
+    const sum = own + over[key]!;
+    // A head the body has turned already goes no further than a neck does, unless its marks say so.
+    const most = Math.max(NECK[key] ?? Infinity, Math.abs(own));
+    joints[key] = Math.min(most, Math.max(-most, sum));
+  }
   return joints;
 }

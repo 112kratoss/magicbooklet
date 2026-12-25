@@ -39,8 +39,79 @@ describe('the moments of a face', () => {
     expect(told(staged(grin, frame('CU', 'back')))).toEqual({ moments: [], unseen: true });
   });
 
-  it('have words for every expression', () => {
-    for (const { id } of FACE_EXPRESSIONS) expect(told(staged(face({ atS: 2, expression: id }), frame('CU'))).moments[0]!.words, id).not.toMatch(/has the expression/u);
+  it('have words of its own for every expression, each the right one', () => {
+    const words = Object.fromEntries(FACE_EXPRESSIONS.map(({ id }) => [id, told(staged(face({ atS: 1, expression: id === 'neutral' ? 'smile' : 'neutral' }, { atS: 2, expression: id }), frame('CU'))).moments.at(-1)!.words]));
+    expect(words).toEqual({
+      neutral: 'ANA lets the face go still',
+      smirk: 'ANA smirks',
+      smile: 'ANA smiles warmly, lips closed',
+      grin: 'ANA breaks into a wide grin, teeth showing',
+      laugh: 'ANA laughs, mouth open',
+      frown: 'ANA frowns hard, the mouth turned down',
+      sad: 'ANA looks sad, brows lifted and mouth down',
+      pout: 'ANA pouts',
+      surprise: 'ANA looks surprised, eyes wide and mouth open',
+      shock: 'ANA freezes in shock, eyes wide and teeth bared',
+      scream: 'ANA screams, mouth wide open',
+      shout: 'ANA shouts in anger',
+      snarl: 'ANA snarls, teeth bared',
+      angry: 'ANA glares, brows down and mouth tight',
+      'tongue-out': 'ANA sticks the tongue out',
+      'eyes-closed': 'ANA closes both eyes',
+    });
+  });
+
+  const says = (doc: LayoutDoc) => told(doc).moments.map(({ atS, words }) => `${atS} ${words.replace('ANA ', '')}`);
+
+  it('tell what the head does, and an expression that stays only once', () => {
+    const turns = (expression: string, key: string, ...angles: number[]) => staged(face(...angles.map((angle, index) => ({ atS: 1 + index * 0.5, expression, [key]: angle }))), frame('CU'));
+    expect(says(turns('neutral', 'headTurnDeg', 40, -40, 40, 0))).toEqual(['1 shakes the head']);
+    expect(says(turns('smile', 'headNodDeg', 15, 0, 15, 0))).toEqual(['1 smiles warmly, lips closed and nods']);
+    expect(says(turns('neutral', 'headTurnDeg', 35, 0))).toEqual(['1 turns the head to their left', '1.5 turns the head back to the front']);
+    expect(says(turns('angry', 'headTiltDeg', -12))).toEqual(['1 glares, brows down and mouth tight and tilts the head to their left']);
+    expect(says(turns('neutral', 'headNodDeg', 25))).toEqual(['1 lowers the chin']);
+    expect(says(turns('neutral', 'headNodDeg', -25))).toEqual(['1 lifts the chin']);
+    expect(says(turns('smile', 'headTurnDeg', 3, -3, 3))).toEqual(['1 smiles warmly, lips closed']);
+    // Seconds apart it is a look one way and then the other, and not a shake.
+    expect(says(staged(face({ atS: 1, expression: 'neutral', headTurnDeg: 40 }, { atS: 4, expression: 'neutral', headTurnDeg: -40 }, { atS: 7, expression: 'neutral' }), frame('CU')))).toEqual([
+      '1 turns the head to their left', '4 turns the head to their right', '7 turns the head back to the front',
+    ]);
+  });
+
+  it('call no expression one where there is none, and say when one that stays grows', () => {
+    expect(says(staged(face({ atS: 0, expression: 'neutral' }, { atS: 2, expression: 'smile', strength: 0 }), frame('CU')))).toEqual([]);
+    expect(says(staged(face({ atS: 1, expression: 'smile', strength: 0.4 }, { atS: 3, expression: 'smile' }, { atS: 5, expression: 'smile', strength: 0.95 }), frame('CU')))).toEqual([
+      '1 smiles warmly, lips closed, only slightly', '3 smiles warmly, lips closed, more than before',
+    ]);
+  });
+
+  it('leave the mouth to the words where the person says a line of their own', () => {
+    const says1 = (expression: string, by = 'ana', atS = 1) => says(staged(face({ atS: 1, expression }), { op: 'set_cues', shotId: 'sh1', cues: [{ cueId: 'l1', kind: 'line', atS, by, text: 'Hello, it is so good to see you' }] }, frame('CU')));
+    expect(says1('smile')).toEqual(['1 smiles warmly while speaking']);
+    expect(says1('angry')).toEqual(['1 glares, brows down while speaking']);
+    expect(says1('scream')).toEqual(['1 screams the words']);
+    // Said later under the same face: the mouth is not told, and nor is speaking.
+    expect(says1('grin', 'ana', 5)).toEqual(['1 breaks into a wide grin']);
+    // Somebody else's line, and a face that has gone before the line begins, change nothing.
+    const other = staged({ op: 'add_entity', sceneId: 'sc1', entityId: 'bo', assetId: 'person.man', x: 3, z: 0 }, face({ atS: 1, expression: 'smile' }, { atS: 3, expression: 'neutral' }), { op: 'set_cues', shotId: 'sh1', cues: [{ cueId: 'l1', kind: 'line', atS: 1, by: 'bo', text: 'Hello' }, { cueId: 'l2', kind: 'line', atS: 5, by: 'ana', text: 'Hello' }] }, frame('CU'));
+    expect(says(other)[0]).toBe('1 smiles warmly, lips closed');
+  });
+
+  it('are told by the best view while they last, from when they are in it', () => {
+    const pushIn = [frame('WS'), { ...frame('CU'), atS: 5, mode: 'add_mark' }];
+    expect(told(staged(face({ atS: 0, expression: 'smile' }), ...pushIn)).moments).toEqual([expect.objectContaining({ atS: 0, weight: 100 })]);
+    // Angry since 1 s with her back to the camera, and turned round by 4 s.
+    const turned = staged(face({ atS: 1, expression: 'angry' }), { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 0, z: 0, gait: 'stand', faceHeadingDeg: 0, holdS: 3 }, { time: 4, x: 0, z: 0, gait: 'stand', faceHeadingDeg: 180 }] }, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 1.5, lookAt: { x: 0, y: 1.6, z: 0 }, focalLengthMm: 50 } });
+    const { moments } = told(turned);
+    expect(moments).toEqual([expect.objectContaining({ words: 'ANA glares, brows down and mouth tight', weight: 100 })]);
+    expect(moments[0]!.atS).toBeGreaterThan(1);
+  });
+
+  it('take nothing of what the body does out of the prompt with a turn of the head', () => {
+    const shakes = { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['ana'], presetId: 'shake-no', startS: 0 };
+    const moves = (...ops: Record<string, unknown>[]) => movementMoments.momentsOf(asked(staged(shakes, ...ops, frame('MS')))).moments;
+    expect(moves()).toHaveLength(1);
+    expect(moves(face({ atS: 7, expression: 'smile', headTurnDeg: 20 }))).toEqual(moves());
   });
 
   it('are in the prompt, and a face that changes is not called a body that moves on the spot', () => {

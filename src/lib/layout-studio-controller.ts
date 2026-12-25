@@ -153,6 +153,7 @@ export interface LayoutStudioController {
   /** Sets an expression at the playhead, in place of one that is there; and takes one away by its time. */
   setFace(entityId: string, expressionId: string): void;
   removeFace(entityId: string, time: number): void;
+  giveFace(entityId: string): void;
   applyMotion(presetId: string, presetName: string): void;
   applyCameraMove(presetId: string, presetName: string): void;
   frameSubject(size: ShotSizeId): void;
@@ -937,6 +938,9 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       if (!open || !gone) return;
       const beats = faceOf(entityId).filter((beat) => beat !== gone && beat.atS !== time);
       commit(EDITS.faceRemoved(faceExpression(gone.expression)?.name ?? gone.expression, name(entityId)), [{ op: 'perform_face', shotId: open.id, entityId, beats }]);
+    },
+    giveFace(entityId) {
+      commit(EDITS.faceGiven(name(entityId)), [{ op: 'give_face', entityId }]);
     },
     applyMotion(presetId, presetName) {
       const open = shot();

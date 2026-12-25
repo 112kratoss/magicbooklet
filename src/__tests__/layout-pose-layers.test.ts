@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
+import { FACE_HEAD_LIMITS } from '@/lib/layout-face';
 import { layeredJoints } from '@/vendor/blockout/engine/evaluate';
 import type { PoseBeat } from '@/vendor/blockout/engine/types';
 
@@ -39,5 +40,15 @@ describe('a pose over a pose', () => {
 
   it('puts one layer over another', () => {
     expect(layeredJoints(undefined, { face: beats, hands: [{ time: 0, over: 0, joints: { headY: 0.1, elbowL: 2 } }] }, 1)).toEqual({ headY: 0.5, elbowL: 2 });
+  });
+
+  it('turns a head the body has turned already no further than a neck goes, and leaves what the marks say', () => {
+    const turn = (body: number, over: number) => layeredJoints({ headY: body }, { face: [{ time: 0, over: 0, joints: { headY: over } }] }, 1)!.headY;
+    expect(turn(0.8, 1.4)).toBe(FACE_HEAD_LIMITS.headY);
+    expect(turn(-0.8, -1.4)).toBe(-FACE_HEAD_LIMITS.headY);
+    expect(turn(0.5, -0.2)).toBeCloseTo(0.3);
+    // A blow may turn it further by itself: a face neither adds to that nor takes it away.
+    expect(turn(1.9, 0.5)).toBe(1.9);
+    for (const [joint, most] of Object.entries(FACE_HEAD_LIMITS)) expect(layeredJoints({ [joint]: most }, { face: [{ time: 0, over: 0, joints: { [joint]: most } }] }, 1)![joint], joint).toBe(most);
   });
 });

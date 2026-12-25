@@ -57,6 +57,7 @@ import {
 import {
   LAYOUT_KIT_IDS,
   LAYOUT_LIMITS as LIMITS,
+  layoutFaceBeats,
   layoutMovesByGait,
   type LayoutBlockingTake as BlockingTake,
   type LayoutActorMark,
@@ -70,6 +71,7 @@ import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-move
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
+import { leanScene } from './layout-lean-scene';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import { FACE_ASSET_IDS, faceBeats, hasFace, type FaceBeat } from './layout-face';
@@ -249,23 +251,10 @@ class BatchMotion {
     this.prepared.clear();
   }
 
-  /** The scene with only the movement these entities depend on: their own tracks and those of what they ride. */
+  /** The scene with only the movement these entities depend on, and its marks. */
   private lean(scene: Scene, shot: Shot, entityIds: readonly (string | undefined)[]): { scene: Scene; marks: number } {
-    const needed = new Set<string>();
-    for (const start of entityIds) {
-      let cursor = start;
-      for (let hops = 0; cursor !== undefined && !needed.has(cursor) && hops <= scene.entities.length; hops++) {
-        needed.add(cursor);
-        const rider: string = cursor;
-        cursor = scene.entities.find((candidate) => candidate.id === rider)?.attachedTo;
-      }
-    }
-    const take = takeOf(scene, shot);
-    const tracks = take.tracks.filter((track) => needed.has(track.entityId));
-    return {
-      scene: { ...scene, blocking: scene.blocking.map((each) => (each === take ? { ...take, tracks } : each)) },
-      marks: marksIn(tracks),
-    };
+    const lean = leanScene(scene, takeOf(scene, shot), entityIds);
+    return { scene: lean, marks: marksIn(takeOf(lean, shot).tracks) };
   }
 
   /** One entity at t, as the engine plays it: null for an id the scene does not hold. */
@@ -589,9 +578,16 @@ function storedGait(input: LayoutActorMarkInput, entity: Entity, path: string): 
  * Write what a person's face does, beside their marks and never in them: whatever replaces the
  * marks leaves the face, and the other way round. Someone with neither has no track.
  */
-function setFace(take: BlockingTake, entity: Entity, beats: FaceBeat[]): void {
+function setFace(doc: LayoutDoc, take: BlockingTake, entity: Entity, beats: FaceBeat[]): void {
   let track = take.tracks.find((candidate) => candidate.entityId === entity.id);
   if (beats.length > 0) {
+    const set = layoutFaceBeats(doc) - (track?.layers?.face?.length ?? 0) + beats.length;
+    if (set > LIMITS.faceBeatsPerDoc) {
+      throw new ApplyError(
+        `a layout holds at most ${LIMITS.faceBeatsPerDoc} expressions between everybody in it, and this would make ${set}; leave some out, or clear somebody else's`,
+        'beats',
+      );
+    }
     if (!track) take.tracks.push((track = { entityId: entity.id, marks: [], markSeq: 0 }));
     track.layers = { ...track.layers, face: beats };
     return;
@@ -600,6 +596,22 @@ function setFace(take: BlockingTake, entity: Entity, beats: FaceBeat[]): void {
   delete track.layers.face;
   if (Object.keys(track.layers).length === 0) delete track.layers;
   if (!track.layers && track.marks.length === 0 && track.markSeq === 0) take.tracks = take.tracks.filter((other) => other !== track);
+}
+
+/**
+ * A shot is not cut, or deleted, from under an expression: one past the end of every shot is seen in
+ * none, and could not be set again. The shots of a scene film one performance, so the longest holds it.
+ */
+function keepsFaces(scene: Scene, take: BlockingTake, shot: Shot, durationS: number, path: string): void {
+  const filmed = Math.max(durationS, ...scene.shots.map((one) => (one === shot ? 0 : one.duration)));
+  for (const { entityId, layers } of take.tracks) {
+    const latest = layers?.face?.at(-1)?.time ?? 0;
+    if (latest <= filmed + 1e-9) continue;
+    throw new ApplyError(
+      `"${entityId}" has an expression at ${latest} s, and no shot of the scene would last that long; take that expression out first, or keep a shot of ${latest} s`,
+      path,
+    );
+  }
 }
 
 function toActorMark(input: LayoutActorMarkInput, entity: Entity, path: string): ActorMark {
@@ -1538,11 +1550,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       return;
     }
     case 'perform_face': {
-      const { scene, shot, take } = findShot(doc, op.shotId);
+      const { scene, take } = findShot(doc, op.shotId);
       const entity = entityInScene(scene, op.entityId);
       if (!hasFace(entity.assetId)) {
         throw new ApplyError(
-          `a face is performed by a stand-in that has one (${[...FACE_ASSET_IDS].join(', ')}); "${entity.id}" is ${entity.assetId}`,
+          entity.assetId.startsWith('person.')
+            ? `"${entity.id}" is ${entity.assetId}, which has no face that moves; give_face turns them into one that has, and their marks and lines stay`
+            : `a face is performed by a person, and "${entity.id}" is ${entity.assetId}`,
           'entityId',
         );
       }
@@ -1550,16 +1564,27 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const filmed = Math.max(...scene.shots.map((one) => one.duration));
       op.beats.forEach((beat, index) => {
         if (index > 0 && beat.atS < op.beats[index - 1]!.atS + 1e-3) {
-          throw new ApplyError('beats are in time order, each later than the one before it', `beats.${index}.atS`);
+          throw new ApplyError('expressions are in time order, each later than the one before it', `beats.${index}.atS`);
         }
         if (beat.atS > filmed + 1e-9) {
           throw new ApplyError(
-            `this beat lies past the end of shot "${shot.id}" (${shot.duration} s) and of every shot of its scene; lengthen the shot with update_shot first`,
+            `the expression at ${beat.atS} s lies past the end of every shot of the scene, of which the longest is ${filmed} s; make a shot longer first, or set it sooner`,
             `beats.${index}.atS`,
           );
         }
       });
-      setFace(take, entity, faceBeats(op.beats));
+      setFace(doc, take, entity, faceBeats(op.beats));
+      return;
+    }
+    case 'give_face': {
+      const { entity } = findEntity(doc, op.entityId);
+      if (hasFace(entity.assetId)) return;
+      if (!entity.assetId.startsWith('person.')) throw new ApplyError(`only a person has a face, and "${entity.id}" is ${entity.assetId}`, 'entityId');
+      const [actor] = FACE_ASSET_IDS;
+      // As tall as before, so that marks, cameras and whoever stands with them still fit.
+      const scale = (entity.transform.scale * assetSpec(entity.assetId).height) / assetSpec(actor!).height;
+      entity.transform = { ...entity.transform, scale: Math.min(LIMITS.scaleMax, Math.max(LIMITS.scaleMin, Math.round(scale * 1000) / 1000)) };
+      entity.assetId = actor!;
       return;
     }
     case 'stage_routine': {
@@ -1751,7 +1776,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       return;
     }
     case 'update_shot': {
-      const { shot, take } = findShot(doc, op.shotId);
+      const { scene, shot, take } = findShot(doc, op.shotId);
       if (op.durationS !== undefined) {
         // Only a cut is held to the marks here. Lengthening is how a shot shorter than the
         // blocking it films is mended; the document rule then says whether it is long enough.
@@ -1763,6 +1788,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
               'durationS',
             );
           }
+          keepsFaces(scene, take, shot, op.durationS, 'durationS');
           const lastCue = Math.max(0, ...(shot.cues ?? []).map((cue) => cue.at));
           if (op.durationS <= lastCue) {
             throw new ApplyError(`cues run to ${lastCue} s; move or remove them before making the shot ${op.durationS} s long`, 'durationS');
@@ -1778,8 +1804,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       return;
     }
     case 'delete_shot': {
-      const { scene, shot } = findShot(doc, op.shotId);
+      const { scene, shot, take } = findShot(doc, op.shotId);
       if (scene.shots.length <= 1) throw new ApplyError('a scene keeps at least one shot', 'shotId');
+      keepsFaces(scene, take, shot, 0, 'shotId');
       scene.shots = scene.shots.filter((existing) => existing.id !== shot.id);
       return;
     }
@@ -1979,7 +2006,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       // it changes nothing of the picture asked for (the operation's line in the catalogue says so).
       const locked = shot.camera.trackEntityId;
       const follows =
-        locked !== undefined && op.subjectIds.length === 1 && op.subjectIds[0] === locked && op.angle !== 'top_down' && FOLLOWING_SIZES.has(op.size ?? 'MS');
+        locked !== undefined && op.subjectIds.length === 1 && op.subjectIds[0] === locked && op.angle !== 'top_down' && !pose.headLow && FOLLOWING_SIZES.has(op.size ?? 'MS');
       if (!follows) delete shot.camera.trackEntityId;
       // The pose is where the camera stands in the world at `at`, so on a vehicle it is written as
       // an offset from where the vehicle is then. A framing that replaces the keys is one key at
@@ -2240,7 +2267,9 @@ export function describeLayoutOp(op: LayoutOp): string {
     case 'apply_action_preset':
       return `${op.entityId}: ${op.presetId}`;
     case 'perform_face':
-      return op.beats.length === 0 ? `Cleared ${op.entityId}'s face` : `${op.entityId} acts with its face (${op.beats.length} ${op.beats.length === 1 ? 'beat' : 'beats'})`;
+      return op.beats.length === 0 ? `Cleared ${op.entityId}'s face` : `${op.entityId} acts with their face (${op.beats.length} ${op.beats.length === 1 ? 'expression' : 'expressions'})`;
+    case 'give_face':
+      return `Gave ${op.entityId} a face that moves`;
     case 'stage_routine':
       return `Staged a ${op.kind.replace('_', ' ')} with ${op.performers}`;
     case 'choreograph_entities':

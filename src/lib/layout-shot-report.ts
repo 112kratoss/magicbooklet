@@ -12,9 +12,10 @@
  * marks (`hits`), and says when one no longer reaches because somebody's marks were changed since.
  *
  * What it cannot tell: whether one thing hides another (a car in front of a person still counts
- * the person as in frame; a picture of the shot can tell, layout-pictures.ts), what a face is doing, light and focus, the limbs of a motion preset
- * (it follows the root), and the walls of an environment kit, which is one entity to it: of a set
- * it knows only how far the floor goes (layout-set-floors.ts).
+ * the person, and their face, as in frame; a picture of the shot can tell, layout-pictures.ts),
+ * light and focus, the limbs of a motion preset (it follows the root), and the walls of an
+ * environment kit, which is one entity to it: of a set it knows only how far the floor goes
+ * (layout-set-floors.ts).
  */
 
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
@@ -30,7 +31,7 @@ import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
-import { faceIsRead, shotFaces, type ViewMeasures } from './layout-face-report';
+import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -929,21 +930,21 @@ export function buildLayoutShotReport(
       t: hit.t,
     });
   }
-  const faces = shotFaces(scene, shot, evaluator, LAYOUT_VIEW_MEASURES);
+  const sceneFaces = facesOfReport({ scene, evaluator, measures: LAYOUT_VIEW_MEASURES });
+  const faces = sceneFaces.in(shot);
   for (const who of new Set(faces.map((face) => face.who))) {
-    const own = faces.filter((face) => face.who === who);
-    if (own.some(faceIsRead)) continue;
+    const best = bestFace(faces.filter((face) => face.who === who))!;
     // The shots of a scene film one performance, so a wide one need not show what a close one does.
-    const elsewhere = scene.shots.some(
-      (other) => other !== shot && shotFaces(scene, other, new ShotEvaluator(scene, other), LAYOUT_VIEW_MEASURES).some((face) => face.who === who && faceIsRead(face)),
-    );
-    if (elsewhere) continue;
+    if (faceIsRead(best) || sceneFaces.readElsewhere(who, shot)) continue;
+    const t = best.bestFrom ?? best.t;
     problems.push({
       kind: 'face_unseen',
       severity: 'warning',
-      message: `no shot shows ${name(who)}'s face well enough to read it: here it is ${own[0]!.seen === 'out' ? 'out of frame' : own[0]!.seen === 'behind' ? 'turned away' : `too small (${own[0]!.size})`} at ${round1(own[0]!.t)}s; frame it with frame_subject at MS or closer, from the front`,
+      message: best.faceDown
+        ? `${name(who)} lies face down at ${round1(t)}s, so no camera can show the face: the gait fall lies on the back`
+        : `no shot shows ${name(who)}'s face well enough to read it: here it is ${best.seen === 'out' ? 'out of frame' : best.seen === 'behind' ? 'turned away' : `too small (${best.size})`} at ${round1(t)}s; frame ${name(who)} alone with frame_subject at MS or closer, from the front`,
       entityIds: [who],
-      t: own[0]!.t,
+      t,
     });
   }
   const moved = camTravel >= 0.25 || camTurn >= 3 || fMax / Math.max(fMin, 1e-6) >= 1.05;

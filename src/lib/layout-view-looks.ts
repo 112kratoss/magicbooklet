@@ -6,6 +6,8 @@
 // the editor showed. One function with one table cannot drift that way.
 import * as THREE from 'three';
 
+import { hasFace } from './layout-face';
+
 /**
  * `editor`: lit, with shadows, for placing and moving things. `flat`: the layout clip's look, which
  * a video model reads as layout and takes no look from: no shadows, neutral tone mapping, even
@@ -181,7 +183,11 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
     const isSet = subject.assetId.startsWith('env.');
     const solid = isSet
       ? null
-      : new THREE.MeshLambertMaterial({ color: subject.labelColor ?? FLAT_UNLABELLED_SUBJECT });
+      : new THREE.MeshLambertMaterial({
+          color: subject.labelColor ?? FLAT_UNLABELLED_SUBJECT,
+          // A face has lines drawn on its skin: as in the editor, the skin lies a hair behind them.
+          ...(hasFace(subject.assetId) ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } : {}),
+        });
     if (solid) made.push(solid);
     const accents: Partial<Record<FlatAccent, THREE.Material>> = {};
     subject.root.traverse((object) => {

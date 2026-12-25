@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LayoutCue } from '@/lib/layout-cues';
-import { withSpokenMouths } from '@/lib/layout-face-speech';
+import { withSpokenMouths, withStillFaces } from '@/lib/layout-face-speech';
 import type { EntityState } from '@/vendor/blockout/engine/types';
 
 // Whoever says a line of the shot moves their mouth, over the face they wear.
@@ -33,11 +33,29 @@ describe('the mouth of whoever speaks', () => {
 
   it('goes on over the face they wear, which is left as it is', () => {
     const open = jaws([line('ana')], 'ana', { faceJaw: 0.6, faceSmile: 1 });
-    expect(Math.min(...open)).toBe(0.6);
+    times.forEach((t, index) => { if (t <= 1 || t >= 3) expect(open[index], `at ${t}`).toBe(0.6); });
     expect(Math.max(...open)).toBeGreaterThan(0.7);
     expect(Math.max(...open)).toBeLessThan(1);
     const before = state({ faceSmile: 1 });
     expect(withSpokenMouths(before, scene, { cues: [line('ana')] }, 1.3).entities[0]!.joints).toMatchObject({ faceSmile: 1 });
     expect(before.entities[0]!.joints).toEqual({ faceSmile: 1 });
+  });
+
+  it('has words in a shout and a scream: the jaw falls part of the way back between syllables', () => {
+    const fine = Array.from({ length: 401 }, (_, index) => index / 100);
+    for (const held of [0.8, 1]) {
+      const jaw = fine.map((t) => withSpokenMouths(state({ faceJaw: held }), scene, { cues: [line('ana')] }, t).entities[0]!.joints!.faceJaw!);
+      const said = jaw.slice(115, 285);
+      expect(Math.max(...said), `${held}`).toBeGreaterThanOrEqual(held);
+      expect(Math.min(...said), `${held}`).toBeLessThan(held * 0.45);
+      expect(said.filter((value, index) => value < held * 0.45 && said[index - 1]! >= held * 0.45).length, `${held}`).toBeGreaterThan(4);
+      // It is held as before until the line, and nothing jumps as the line begins or ends.
+      expect([jaw[0], jaw[100], jaw[300], jaw[400]]).toEqual([held, held, held, held]);
+      expect(Math.max(...jaw.map((value, index) => Math.abs(value - (jaw[index - 1] ?? value)))), `${held}`).toBeLessThan(0.16);
+    }
+  });
+
+  it('is still where only places are asked for, and the rest of the body is not', () => {
+    expect(withStillFaces(state({ faceJaw: 1, faceSmile: 0.4, headY: 0.3, torsoX: 0.1 })).entities[0]!.joints).toEqual({ headY: 0.3, torsoX: 0.1 });
   });
 });

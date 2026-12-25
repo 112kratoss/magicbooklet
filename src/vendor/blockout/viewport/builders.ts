@@ -40,6 +40,8 @@ export interface AnimInput {
    * bodyLift (metres up).
    */
   overrides?: Record<string, number>
+  /** Magic Booklet: whose body it is, for what differs from one person to the next (when they blink). */
+  who?: string
 }
 
 export interface BuiltAsset {
@@ -458,7 +460,7 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.root.rotation.x += ov.bodyPitch ?? 0
     j.root.position.y += ov.bodyLift ?? 0
   }
-  j.face?.setPose(ov, t)
+  j.face?.setPose(ov, t, input.who)
 }
 
 // ---------------------------------------------------------------------------

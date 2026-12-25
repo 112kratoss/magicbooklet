@@ -9,11 +9,12 @@ import * as THREE from 'three';
 
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { Entity } from '@/vendor/blockout/engine/types';
+import type { Entity, ShotState } from '@/vendor/blockout/engine/types';
 import { buildAsset, type BuiltAsset } from '@/vendor/blockout/viewport/builders';
 
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
-import { withSpokenMouths } from './layout-face-speech';
+import { hasFace } from './layout-face';
+import { withSpokenMouths, withStillFaces } from './layout-face-speech';
 import { drawPicture, type PictureFrame, type PictureRequest, type PictureSubject } from './layout-picture-raster';
 import { aimShotCamera, followParents, poseStandIns, trackedEntityIds, type PosedStandIn } from './layout-scene-pose';
 import { applyFlatLook } from './layout-view-looks';
@@ -76,9 +77,22 @@ export class PictureStage {
     this.tracked = trackedEntityIds(layoutScene, shot);
   }
 
+  /** How many of the stand-ins have a sculpted head, which costs far more to pose than a body does. */
+  get heads(): number {
+    return [...this.standIns.values()].filter(({ entity }) => hasFace(entity.assetId)).length;
+  }
+
   /** Puts everything where the shot has it, `time` seconds in. */
   poseAt(time: number): void {
-    const state = withSpokenMouths(this.evaluator.evaluate(time), this.layoutScene, this.shot, time);
+    this.poseTo(withSpokenMouths(this.evaluator.evaluate(time), this.layoutScene, this.shot, time), time);
+  }
+
+  /** The same with every face still: for where everything stands, and not for a frame. */
+  placeAt(time: number): void {
+    this.poseTo(withStillFaces(this.evaluator.evaluate(time)), time);
+  }
+
+  private poseTo(state: ShotState, time: number): void {
     poseStandIns(this.standIns, state, time, this.tracked);
     followParents(this.standIns, this.tracked);
     aimShotCamera(this.camera, state.camera, this.shot);

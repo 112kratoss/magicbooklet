@@ -91,6 +91,35 @@ describe('a layout’s shot, drawn on the server', () => {
     }
   });
 
+  it('moves the mouth of whoever says a line, as the studio does', () => {
+    const line = { op: 'set_cues', shotId: 'sh1', cues: [{ cueId: 'l1', kind: 'line', atS: 1, lengthS: 4, by: 'ana', text: 'We should have left here an hour ago' }] };
+    const stage = stageOf(layout(add('ana', 'person.actor', 0, 0), add('cam', 'person.actor', 1, 0), line));
+    const surface = (id: string) => (stage.subjects.find((one) => one.id === id)!.root.getObjectByName('face-head')!.children[0] as THREE.Mesh).geometry.getAttribute('position');
+    const mouths = (time: number) => {
+      stage.poseAt(time);
+      return ['ana', 'cam'].map((id) => Array.from(surface(id).array).join());
+    };
+    const still = mouths(0.5);
+    const said = Array.from({ length: 30 }, (_, index) => mouths(1.2 + index * 0.1));
+    expect(new Set(said.map(([ana]) => ana)).size).toBeGreaterThan(15);
+    expect(said.every(([, cam]) => cam === still[1])).toBe(true);
+    expect(mouths(5.5)).toEqual(still);
+  });
+
+  it('leaves out the head a camera is inside, and draws who stands opposite', () => {
+    const from = (y: number, assetId = 'person.actor') => {
+      const stage = stageOf(layout(add('ana', assetId, 0, 0), add('bo', 'person.man', 0, -3, { headingDeg: 180 }), camera(0, y, 0, { x: 0, y, z: -3 })));
+      const { subjects } = stage.frameAt(0, SIZE);
+      return [subjects.has('bo'), subjects.get('ana')?.covers ?? 0] as const;
+    };
+    for (const y of [1.6, 1.55, 1.5]) {
+      const [opposite, own] = from(y);
+      expect(opposite, `${y}`).toBe(true);
+      // No more of themselves than a camera in anybody else's head sees.
+      expect(own, `${y}`).toBeLessThanOrEqual(from(y, 'person.woman')[1] + 0.002);
+    }
+  });
+
   it('follows the timeline: a walker crosses the frame, and a rider goes with the car', () => {
     const stage = stageOf(layout(
       add('ana', 'person.woman', -3, 0, { label: 'Ana' }), add('car', 'vehicle.pickup', 0, -6), add('crate', 'prim.cube', 0, -6, { y: 1.2 }),

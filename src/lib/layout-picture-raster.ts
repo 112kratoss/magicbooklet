@@ -770,9 +770,10 @@ export function drawPicture({
   const maker = new RunMaker(camera, wide, high, samples, light, palette);
   const ownerOf = new Map<THREE.Object3D, number>(subjects.map((subject, index) => [subject.root, index + 1]));
   const gather = (object: THREE.Object3D, owner: number): void => {
+    // First, since it may say whether the part is drawn at all.
+    (object.userData[BEFORE_DRAWN_KEY] as BeforeDrawn | undefined)?.(camera, height);
     if (!object.visible) return;
     const mine = ownerOf.get(object) ?? owner;
-    (object.userData[BEFORE_DRAWN_KEY] as BeforeDrawn | undefined)?.(camera, height);
     if (isDrawable(object)) maker.add(object, mine, cutAbove && mine > 0 && cutAbove.ids.has(subjects[mine - 1]!.id) ? cutAbove.height : null);
     for (const child of object.children) gather(child, mine);
   };

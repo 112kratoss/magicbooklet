@@ -80,6 +80,10 @@ describe('the notes a message is sent with', () => {
     ['Ana smiles, then bursts into tears', 'face'],
     ['Give her a scared expression', 'face'],
     ['June closes her eyes', 'face'],
+    ['Ben is furious and then worried', 'face'],
+    ['June nods, then shakes her head', 'face'],
+    ['She sobs and gasps', 'face'],
+    ['He raises an eyebrow, bored', 'face'],
     ['Haz que Ana sonría', 'face'],
     ['アナが笑う', 'face'],
     ['Ana ağlasın', 'face'],
@@ -91,7 +95,7 @@ describe('the notes a message is sent with', () => {
   });
 
   it('are not sent for a word that only begins or ends alike', () => {
-    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して']) {
+    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid']) {
       expect(chosenFor(message), message).toEqual([]);
     }
   });

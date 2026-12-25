@@ -37,6 +37,7 @@ import {
   isLayoutId,
   isLayoutPlainText,
   isLayoutPromptText,
+  layoutFaceBeats,
   type LayoutDoc,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS } from './layout-fight-moves';
@@ -796,6 +797,8 @@ export function validateLayoutDoc(input: unknown): LayoutDocIssue[] {
   for (let i = 0; scenes && i < scenes.length && !issues.full; i++) {
     checkScene(issues, scenes[i], `scenes[${i}]`, taken);
   }
+  const faces = issues.list.length === 0 ? layoutFaceBeats(input as LayoutDoc) : 0;
+  if (faces > LIMITS.faceBeatsPerDoc) issues.add('scenes', `hold ${faces} expressions; a layout holds at most ${LIMITS.faceBeatsPerDoc}`);
   return issues.list;
 }
 

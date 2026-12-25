@@ -32,6 +32,7 @@ import {
   type ViewportHostState
 } from '@/lib/layout-view-host'
 import { entityLabelKey, entityVisualKey, environmentKey, overlayKey } from '@/lib/layout-view-diff'
+import { beforeHeadsAreDrawn } from '@/lib/layout-face-head'
 import { withSpokenMouths } from '@/lib/layout-face-speech'
 import { aimShotCamera, followParents, poseStandIns, trackedEntityIds } from '@/lib/layout-scene-pose'
 import { createViewGlide, VIEW_DAMPING_AT_60, type ViewGlide } from '@/lib/layout-view-glide'
@@ -214,6 +215,8 @@ export class SceneManager {
     configureRenderer(this.renderer, 'editor')
 
     this.scene.background = new THREE.Color(0x1a1c20)
+    // Magic Booklet: whichever camera a page is drawn through, not from inside somebody's head.
+    this.scene.onBeforeRender = (_renderer, _scene, camera) => beforeHeadsAreDrawn(this.visuals.values(), camera)
 
     this.freeCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 500)
     this.freeCam.position.set(9, 7, 9)

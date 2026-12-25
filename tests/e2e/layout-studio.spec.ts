@@ -1876,6 +1876,8 @@ test.describe('Layout Studio', () => {
     const at = [0.6, 2, 3.4, 5.2] as const;
     const frames = async (id: string) => {
       await openStudio(page, `/create-layout?id=${id}`);
+      // The canvas is there before the layout is.
+      await expect(page.locator('[data-layout-studio-title]')).toHaveText(id === 'walk-1' ? 'A walk' : 'A walk with a face');
       const shots = [];
       for (const time of at) shots.push(await askStudio(page, (studio, [t, size]) => studio.cleanFrame({ time: t, look: 'flat', ...size }), [time, FRAME] as const));
       return shots;
