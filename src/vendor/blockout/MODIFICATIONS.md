@@ -345,8 +345,9 @@ A track with none of these plays exactly as it did, which
 `src/__tests__/layout-saved-playback.test.ts` holds for a fight staged before them.
 The engine's own fight and foot chase (`engine/choreography.ts`) are unchanged, and
 no longer used: `src/lib/layout-fight-routine.ts` and `src/lib/layout-chase.ts` are.
-Nor are three of its motions, `crawl-fast-military`, `slide-under` and `low-sweep`:
-`src/lib/layout-motions-own.ts` has them.
+Nor are `choreographMotion` (`engine/sequences.ts`), whose work `src/lib/layout-motion-play.ts`
+does, and six of its motions, `crawl`, `crawl-fast-military`, `slide-under`,
+`slide-feet-first`, `sit-ups` and `low-sweep`: `src/lib/layout-motions-own.ts` has them.
 
 One thing to know before writing a pose: the notes in `engine/motions.ts` say a
 negative shoulder or hip raises the limb to the front. As `viewport/builders.ts`

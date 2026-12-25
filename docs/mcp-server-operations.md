@@ -1031,10 +1031,18 @@ order by created_at desc;
   height. `layout-motion-pose.ts` turns the pose and puts it on the floor when
   `apply_motion_preset`, `apply_action_preset`, `stage_routine` or `choreograph_entities` writes the
   marks. A layout made before plays as it did; applying the motion again brings the new poses.
-  Three motions are written again in `layout-motions-own.ts`, since the library's could not be drawn
-  (2026-12-25): `crawl-fast-military`, `slide-under` and `low-sweep`. Their poses are close together
-  and each is on the floor, and one that travels goes on from where it was at each repeat, where the
-  library's goes back to its start. Told to start later (`startS`), they stand until half a second
+  `layout-motion-play.ts` plays all 178 (2026-12-25): each mark is footwork that keeps the way the
+  person was placed, so nobody turns away and no walk is drawn under a push-up; one that travels goes
+  on from where it got to at each repeat; and there is one more pose wherever a limb would pass
+  through the floor, or the body hang over it, on the way between two. Somebody who falls backwards
+  lies on their back, and not on their feet with the back in the air. A dance and a foot chase get
+  the poses between as well, and somebody on a stage dances up there. `layout-motion-library.test.ts`
+  holds every motion to 5 cm of the floor for all four people at three sizes, and to the way they
+  were placed. Six motions are written again in `layout-motions-own.ts`, since the library's could
+  not be drawn: `crawl`, `crawl-fast-military`, `slide-under`, `slide-feet-first`, `sit-ups` and
+  `low-sweep`. Not held to the floor yet: a fight, whose toes are 5 to 17 cm in it in most poses, and
+  the engine's own run, both of whose feet are up to 46 cm over it in the middle of a stride.
+  Told to start later (`startS`), they stand until half a second
   before it and then go down. A later mark that has them on their feet gets them up first, in marks
   that say so (`fallen: 'rises'`, `getting_up` to an agent), as after a fall: so does an edit of
   somebody's marks in a layout saved before, where a pose of theirs would go through the floor.
@@ -1092,8 +1100,8 @@ order by created_at desc;
   new name, since open tabs know the old one. What a name cannot say is a raised cap on how many of
   something there are: an open tab then plays the layout and refuses its edits. Two cases are not
   covered. A tab opened before the release that added the names asks for nothing: once an agent sets
-  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or one of the 101 ready-made motions
-  of 178 that store `bodyPitch` or `bodyLift` in its layout, it must be reloaded by hand before it is
+  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or a ready-made motion
+  (`keepFacing`, `bodyPitch`, `bodyLift`) in its layout, it must be reloaded by hand before it is
   edited or a clip is exported from it. And with the server rolled back, layouts with something newer cannot be
   edited, and a reload does not help, until it is rolled forward again. After a rollback to before
   light, cues and looks (2026-12-25), the older code refuses to edit a layout that holds any of them
