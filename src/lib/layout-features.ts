@@ -38,6 +38,12 @@ export const LAYOUT_FEATURES = {
   footwork: { keys: ['keepFacing'] },
   /** A body tipped, raised or lowered whole: a fall, a squat, a seat, a leap (layout-motion-pose.ts). */
   groundedPoses: { keys: ['bodyPitch', 'bodyLift'] },
+  /** A colour of the main light's own, and lamps (layout-light.ts). */
+  light: { keys: ['sunColor', 'lamps'] },
+  /** Lines, sounds and music (layout-cues.ts). */
+  cues: { keys: ['cues'] },
+  /** How a subject or the place is to look (layout-look.ts). */
+  look: { keys: ['look'] },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;

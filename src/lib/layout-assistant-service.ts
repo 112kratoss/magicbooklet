@@ -10,8 +10,6 @@ import {
   LAYOUT_ASSISTANT_LIMITS,
   LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
   LAYOUT_ASSISTANT_PRICING,
-  LAYOUT_ASSISTANT_WITHHELD_OPS,
-  LAYOUT_ASSISTANT_WITHHELD_WORDS,
   LAYOUT_ASSISTANT_WRITERS,
   isLayoutAssistantPricing,
   layoutAssistantAppliedLine,
@@ -20,6 +18,7 @@ import {
   layoutAssistantGivenUpCallKieCredits,
   layoutAssistantHoldCredits,
   layoutAssistantReplyText,
+  layoutAssistantWithheldWords,
   layoutAssistantWorstKieCredits,
   readLayoutAssistantRequest,
   type LayoutAssistantAnswer,
@@ -548,8 +547,8 @@ export async function answerLayoutAssistantMessage({
       if (named.asked) return { writer, round: { kind: 'asked', raw: answered.text, groups: named.groups } };
       // What the assistant is not offered it may not send either: the studio could not show it.
       const withheld = answer.ops.flatMap((op, index): LayoutOpError[] => {
-        const name = typeof op === 'object' && op !== null ? (op as { op?: unknown }).op : undefined;
-        return typeof name === 'string' && LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name) ? [{ index, op: name, message: LAYOUT_ASSISTANT_WITHHELD_WORDS }] : [];
+        const message = layoutAssistantWithheldWords(op);
+        return message === null ? [] : [{ index, op: (op as { op: string }).op, message }];
       });
       if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, ops: answer.ops, errors: withheld } };
       const change = { supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' as const };

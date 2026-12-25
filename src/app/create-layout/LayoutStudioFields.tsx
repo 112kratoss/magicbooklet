@@ -1,13 +1,13 @@
 'use client';
 
-import { useId, type CSSProperties, type ReactNode } from 'react';
+import { useId, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Text } from '@/components/DesignSystem';
 import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { useLayoutStudio } from '@/lib/use-layout-studio';
 
-import { STUDIO_DISABLED_STYLE, STUDIO_FIELD_STYLE, STUDIO_PRESSED_STYLE } from './layout-studio-styles';
+import { STUDIO_DISABLED_STYLE, STUDIO_FIELD_STYLE, STUDIO_PRESSED_STYLE, STUDIO_TEXT_AREA_STYLE } from './layout-studio-styles';
 
 /** A label over what it names. `children` is given the id the label points at. */
 export function StudioField({ label, children }: { label: string; children: (id: string) => ReactNode }) {
@@ -87,6 +87,67 @@ export function StudioNumberField({
           }}
         />
       )}
+    </StudioField>
+  );
+}
+
+/**
+ * Text that is written to the layout when the field is left or Enter is pressed. Every text of a
+ * layout is one line: with `rows` it wraps in a taller field, and lines pasted into it are joined.
+ * Emptied, it is taken out where it may be (`onClear`), and is what it was again where it may not.
+ */
+export function StudioTextField({
+  label,
+  value,
+  max,
+  rows,
+  placeholder,
+  onCommit,
+  onClear,
+  dataName,
+}: {
+  label: string;
+  value: string;
+  max: number;
+  rows?: number;
+  placeholder?: string;
+  onCommit: (text: string) => void;
+  onClear?: () => void;
+  dataName: string;
+}) {
+  const held = useHeldField();
+  return (
+    <StudioField label={label}>
+      {(id) => {
+        const field = {
+          id,
+          defaultValue: value,
+          maxLength: max,
+          placeholder,
+          className: 'ui-focus-ring',
+          readOnly: held.readOnly,
+          'data-layout-studio-field': dataName,
+          onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+            // Not the Enter that accepts an input method's conversion: that one belongs to the words being typed.
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            event.currentTarget.blur();
+          },
+          onBlur: (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+            const typed = event.currentTarget.value.replace(/\s+/gu, ' ').trim();
+            if (typed === '' && value !== '') onClear?.();
+            else if (typed !== '' && typed !== value) onCommit(typed);
+            // As a number field does: back to what the layout holds, in case it was turned down.
+            event.currentTarget.value = value;
+          },
+        };
+        // Keyed by what it shows: an undo, or words given elsewhere, puts the new ones in it.
+        return rows ? (
+          <textarea key={value} {...field} rows={rows} style={{ ...held.style, ...STUDIO_TEXT_AREA_STYLE }} />
+        ) : (
+          <input key={value} {...field} type="text" style={held.style} />
+        );
+      }}
     </StudioField>
   );
 }

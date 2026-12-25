@@ -18,7 +18,8 @@ import { createLayoutStudioController } from '@/lib/layout-studio-controller';
 import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
 import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import type { LayoutStudioState, LayoutStudioStore } from '@/lib/layout-studio-store';
-import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
+import type { LayoutStudioPictures } from '@/lib/layout-studio-pictures';
+import { LayoutStudioActionsProvider, LayoutStudioProvider, type LayoutStudioActions } from '@/lib/use-layout-studio';
 import { sceneOf, shotOf, takeOf } from '@/lib/layout-view-host';
 
 import { sampleStudioStore } from './layout-studio-test-support';
@@ -37,13 +38,13 @@ const store = (more: Partial<LayoutStudioState> = {}): LayoutStudioStore => samp
 const inStudio = (studio: LayoutStudioStore, children: ReactNode) => <LayoutStudioProvider value={studio}>{children}</LayoutStudioProvider>;
 
 /** A studio that edits: its store, its controller, and a stand-in for what stores it. */
-function editing(more: Partial<LayoutStudioState> = {}) {
+function editing(more: Partial<LayoutStudioState> = {}, actions: Partial<LayoutStudioActions> = {}) {
   const studio = sampleStudioStore(more);
   const controller = createLayoutStudioController(studio);
   const saves = { retry: vi.fn(async () => {}) } as unknown as LayoutSaveCoordinator;
   const within_ = (children: ReactNode) => (
     <LayoutStudioProvider value={studio}>
-      <LayoutStudioActionsProvider value={{ controller, saves, deliver: {} as LayoutDeliver }}>{children}</LayoutStudioActionsProvider>
+      <LayoutStudioActionsProvider value={{ controller, saves, deliver: {} as LayoutDeliver, ...actions }}>{children}</LayoutStudioActionsProvider>
     </LayoutStudioProvider>
   );
   const entity = (id: string) => sceneOf(studio.getState())!.entities.find((candidate) => candidate.id === id);
@@ -797,5 +798,203 @@ describe("the layout studio's editing keys", () => {
     expect(studio.getState()).toMatchObject({ tool: null, selection: { kind: 'entity', entityId: 'kenji' } });
     run({ kind: 'letGo' });
     expect(studio.getState().selection).toBeNull();
+  });
+});
+
+describe("the Stage step's light", () => {
+  const environment = (studio: LayoutStudioStore) => sceneOf(studio.getState())!.environment;
+  const choose = (name: string, value: string) => fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
+
+  it('is set by time of day, by the side of the picture it comes from, and by colour', () => {
+    const { studio, controller, show } = editing({ mode: 'stage' });
+    render(show(<LayoutStagePanel />));
+    expect((screen.getByRole('combobox', { name: 'Light from' }) as HTMLSelectElement).value).toBe('');
+    choose('Time of day', 'night');
+    choose('Light from', 'back_left');
+    choose('Colour', '#9fb6d8');
+    expect(environment(studio)).toMatchObject({ lighting: 'night', sunColor: '#9fb6d8' });
+    // What was chosen is what the card shows, read back from where the light stands.
+    expect((screen.getByRole('combobox', { name: 'Light from' }) as HTMLSelectElement).value).toBe('back_left');
+    act(() => controller.undo());
+    expect(environment(studio)).not.toHaveProperty('sunColor');
+  });
+
+  it('adds up to four lamps, puts one on a subject, and takes them out', () => {
+    const { studio, show } = editing({ mode: 'stage' });
+    render(show(<LayoutStagePanel />));
+    const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add a lamp' }));
+    add();
+    const first = screen.getByRole('group', { name: 'Lamp 1' });
+    const subject = sceneOf(studio.getState())!.entities.find((entity) => entity.label)!;
+    fireEvent.change(within(first).getByRole('combobox', { name: 'Moves with' }), { target: { value: subject.id } });
+    expect(environment(studio).lamps).toMatchObject([{ id: 'lamp-1', on: subject.id, x: 1, y: 2, z: 0 }]);
+    fireEvent.change(within(screen.getByRole('group', { name: 'Lamp 1' })).getByRole('combobox', { name: 'Moves with' }), { target: { value: '' } });
+    expect(environment(studio).lamps![0]).not.toHaveProperty('on');
+    add();
+    add();
+    add();
+    expect(screen.queryByRole('button', { name: 'Add a lamp' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove lamp 2' }));
+    expect(environment(studio).lamps!.map((lamp) => lamp.id)).toEqual(['lamp-1', 'lamp-3', 'lamp-4']);
+  });
+});
+
+describe("the Stage step's looks", () => {
+  const JUNE = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const STREET = 'aaaaaaaa-0000-4000-8000-000000000002';
+  const THEIRS = 'aaaaaaaa-0000-4000-8000-000000000009';
+  const picture = (id: string, name: string) => ({ id, name, src: `https://media.example/${id}.png` });
+  const scene = (studio: LayoutStudioStore) => sceneOf(studio.getState())!;
+  const group = (name: string) => within(screen.getByRole('group', { name }));
+  const write = (field: HTMLElement, value: string) => {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+  };
+  const library = (more: Partial<LayoutStudioPictures> = {}): LayoutStudioPictures => ({
+    page: vi.fn(async () => ({ pictures: [picture(JUNE, 'Red raincoat'), picture(STREET, '')], next: null })),
+    find: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, id === THEIRS ? null : picture(id, 'Red raincoat')]))),
+    ...more,
+  });
+
+  it('are words for whoever is selected and for the place, written when the field is left', () => {
+    const { studio, controller, show, entity } = editing({ mode: 'stage' });
+    render(show(<LayoutStagePanel />));
+    expect(screen.getByText('Select a person or a thing to say how it looks.')).toBeTruthy();
+    write(group('The place').getByRole('textbox', { name: 'In words' }), 'wet street,\n  neon signs ');
+    expect(scene(studio).look).toEqual({ words: 'wet street, neon signs' });
+
+    act(() => studio.setState({ selection: { kind: 'entity', entityId: 'amara' } }));
+    const name = entity('amara')!.label!.text;
+    const field = () => group(name).getByRole('textbox', { name: 'In words' }) as HTMLTextAreaElement;
+    fireEvent.change(field(), { target: { value: 'red raincoat' } });
+    // The Enter that accepts an input method's conversion is not the one that ends the field.
+    field().focus();
+    fireEvent.keyDown(field(), { key: 'Enter', isComposing: true });
+    expect(entity('amara')).not.toHaveProperty('look');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(entity('amara')!.look).toEqual({ words: 'red raincoat' });
+    write(field(), '');
+    expect(entity('amara')).not.toHaveProperty('look');
+    act(() => controller.undo());
+    expect(field().value).toBe('red raincoat');
+    // With no library to choose from (a panel by itself), no picture is offered.
+    expect(screen.queryByRole('button', { name: 'Choose a picture' })).toBeNull();
+  });
+
+  it('take a picture from the creator\'s own, show it, change it and take it out', async () => {
+    const pictures = library();
+    const { show, entity } = editing({ mode: 'stage', selection: { kind: 'entity', entityId: 'amara' } }, { pictures });
+    render(show(<LayoutStagePanel />));
+    const name = entity('amara')!.label!.text;
+    fireEvent.click(group(name).getByRole('button', { name: 'Choose a picture' }));
+    const dialog = () => screen.getByRole('dialog', { name: `A picture for ${name}` });
+    // One with no title and no prompt still has a name to be found by.
+    expect(await within(dialog()).findByRole('button', { name: 'A picture' })).toBeTruthy();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Red raincoat' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // What is stored is the id, and nothing of where the picture is shown from.
+    expect(entity('amara')!.look).toEqual({ generationId: JUNE });
+    expect((await screen.findByRole('img', { name: `The picture for ${name}` })).getAttribute('src')).toContain(JUNE);
+
+    fireEvent.click(group(name).getByRole('button', { name: 'Change' }));
+    expect((await within(dialog()).findByRole('button', { name: 'Red raincoat' })).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(group(name).getByRole('button', { name: 'Take out' }));
+    expect(entity('amara')).not.toHaveProperty('look');
+  });
+
+  it('say of a picture that is not the creator\'s only that it cannot be used', async () => {
+    const { controller, show } = editing({ mode: 'stage' }, { pictures: library() });
+    act(() => controller.setLook(null, { generationId: THEIRS }));
+    render(show(<LayoutStagePanel />));
+    expect(await group('The place').findByText('This picture cannot be used. Choose another.')).toBeTruthy();
+    expect(group('The place').queryByRole('img')).toBeNull();
+  });
+
+  it('load more pictures, list one that moved between two pages once, and try again where that failed', async () => {
+    const page = vi
+      .fn<LayoutStudioPictures['page']>()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValueOnce({ pictures: [picture(JUNE, 'one')], next: '48' })
+      .mockResolvedValueOnce({ pictures: [picture(JUNE, 'one'), picture(STREET, 'two')], next: null });
+    const { show } = editing({ mode: 'stage' }, { pictures: library({ page }) });
+    render(show(<LayoutStagePanel />));
+    fireEvent.click(group('The place').getByRole('button', { name: 'Choose a picture' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Could not load your pictures. Try again' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    expect(await screen.findByRole('button', { name: 'two' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'one' })).toHaveLength(1);
+    expect(page.mock.calls.map(([cursor]) => cursor)).toEqual([null, null, '48']);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  it('go with a copy of who has them', () => {
+    const { studio, controller } = editing({ mode: 'stage', selection: { kind: 'entity', entityId: 'amara' } });
+    controller.setLook('amara', { words: 'red raincoat', generationId: JUNE });
+    expect(controller.duplicateSelected()).toBe(true);
+    expect(scene(studio).entities.filter((one) => one.look?.generationId === JUNE)).toHaveLength(2);
+  });
+});
+
+describe("the Shoot step's sound", () => {
+  const cuesOf = (studio: LayoutStudioStore) => shotOf(studio.getState())!.cues;
+  const write = (field: HTMLElement, value: string) => {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+  };
+
+  it('adds a line at the playhead for who is selected, once it has words', () => {
+    const { studio, controller, show } = editing({ mode: 'shoot', time: 2, selection: { kind: 'entity', entityId: 'amara' } });
+    render(show(<LayoutShootPanel />));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a line' }));
+    expect(cuesOf(studio)).toBeUndefined();
+    write(screen.getByRole('textbox', { name: 'What do they say?' }), 'Wait for me!');
+    expect(cuesOf(studio)).toEqual([{ id: 'line-1', kind: 'line', at: 2, by: 'amara', text: 'Wait for me!' }]);
+
+    const line = () => within(screen.getByRole('group', { name: /^Line at/ }));
+    write(line().getByRole('textbox', { name: 'How they say it' }), 'out of breath');
+    fireEvent.change(line().getByRole('combobox', { name: 'Who says it' }), { target: { value: 'kenji' } });
+    write(line().getByRole('spinbutton', { name: 'Starts at (s)' }), '3.5');
+    expect(cuesOf(studio)).toEqual([{ id: 'line-1', kind: 'line', at: 3.5, by: 'kenji', text: 'Wait for me!', delivery: 'out of breath' }]);
+    write(line().getByRole('textbox', { name: 'How they say it' }), '');
+    expect(cuesOf(studio)![0]).not.toHaveProperty('delivery');
+    fireEvent.click(line().getByRole('button', { name: 'Go to it' }));
+    expect(studio.getState().time).toBe(3.5);
+    fireEvent.click(line().getByRole('button', { name: 'Remove' }));
+    expect(cuesOf(studio)).toBeUndefined();
+    act(() => controller.undo());
+    expect(cuesOf(studio)).toHaveLength(1);
+  });
+
+  it('gives a sound a length and takes it back, and shows where each is on the timeline', () => {
+    const { studio, show } = editing({ mode: 'shoot' });
+    render(
+      show(
+        <>
+          <LayoutShootPanel />
+          <LayoutTimeline />
+        </>,
+      ),
+    );
+    expect(document.querySelector('[data-layout-studio-cues]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a sound' }));
+    write(screen.getByRole('textbox', { name: 'What is heard?' }), 'steady rain');
+    const length = () => screen.getByRole('spinbutton', { name: 'Length (s), 0 for a moment' });
+    write(length(), '3.5');
+    expect(cuesOf(studio)).toEqual([{ id: 'sound-1', kind: 'sound', at: 0, length: 3.5, text: 'steady rain' }]);
+    const bar = document.querySelector('[data-layout-studio-cues] span') as HTMLElement;
+    expect(bar.style.width).toBe('50%');
+    write(length(), '0');
+    expect(cuesOf(studio)![0]).not.toHaveProperty('length');
+  });
+
+  it('adds nothing when a new cue is cancelled', () => {
+    const { studio, show } = editing({ mode: 'shoot' });
+    render(show(<LayoutShootPanel />));
+    fireEvent.click(screen.getByRole('button', { name: 'Add music' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(cuesOf(studio)).toBeUndefined();
+    expect(screen.getByRole('button', { name: 'Add music' })).toBeTruthy();
   });
 });

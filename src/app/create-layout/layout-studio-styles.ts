@@ -16,6 +16,9 @@ export const STUDIO_FIELD_STYLE: CSSProperties = {
   fontSize: '0.875rem',
 };
 
+/** A field of a few lines, over the one-line field's look. */
+export const STUDIO_TEXT_AREA_STYLE: CSSProperties = { height: 'auto', paddingBlock: '0.625rem', lineHeight: 1.4, resize: 'vertical' };
+
 export const STUDIO_STACK_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.75rem' };
 export const STUDIO_SECTION_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.25rem 0.75rem 0.75rem' };
 export const STUDIO_PAIR_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' };
@@ -191,3 +194,50 @@ export const STUDIO_MARK_GLYPH_STYLE: CSSProperties = {
 
 /** The bar's title: as wide as its name up to a third of the bar, then cut short, so the controls beside it stay in the bar. */
 export const STUDIO_TITLE_STYLE: CSSProperties = { flex: '0 1 auto', maxWidth: 'min(22rem, 34%)' };
+
+// The shot written as a prompt: its own lines kept, and as wide as the card. It does not scroll by
+// itself, since Deliver's cards are the one thing that scrolls.
+export const STUDIO_PROMPT_TEXT_STYLE: CSSProperties = {
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  userSelect: 'text',
+  fontSize: '0.8125rem',
+  lineHeight: 1.5,
+  padding: '0.75rem',
+  borderRadius: 'var(--ui-radius-md)',
+  border: '1px solid var(--ui-border-default)',
+  backgroundColor: 'var(--ui-surface-inset)',
+  color: 'var(--ui-text-primary)',
+};
+
+// Where the cues are: a thin strip under the scrubber, inset as the lane is, in the room the
+// timeline's height leaves, so nothing moves when the first cue is added.
+export const STUDIO_CUE_STRIP_STYLE: CSSProperties = { position: 'relative', height: '0.375rem', margin: '-0.375rem 0.5rem 0' };
+
+/** The picture of a look, whole, whatever its shape; and the small one beside the prompt. */
+export const STUDIO_PICTURE_STYLE: CSSProperties = {
+  position: 'relative',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  height: '9rem',
+  overflow: 'hidden',
+  borderRadius: 'var(--ui-radius-md)',
+  backgroundColor: 'var(--ui-surface-inset)',
+  color: 'var(--ui-text-muted)',
+};
+export const STUDIO_THUMBNAIL_STYLE: CSSProperties = { ...STUDIO_PICTURE_STYLE, width: '2.75rem', height: '2.75rem', flex: 'none' };
+
+export function cueBarStyle(kind: 'line' | 'sound' | 'music', from: number, to: number): CSSProperties {
+  return {
+    position: 'absolute',
+    top: 0,
+    left: `${(from * 100).toFixed(3)}%`,
+    width: `${((to - from) * 100).toFixed(3)}%`,
+    minWidth: '0.25rem',
+    height: '100%',
+    borderRadius: 'var(--ui-radius-pill)',
+    backgroundColor: kind === 'line' ? 'var(--ui-primary)' : 'var(--ui-text-muted)',
+    opacity: kind === 'music' ? 0.45 : 0.85,
+  };
+}

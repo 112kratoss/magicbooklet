@@ -25,6 +25,7 @@ import {
   STUDIO_SPLIT_ACTIONS_STYLE,
   STUDIO_SPLIT_CARDS_STYLE,
 } from './layout-studio-styles';
+import LayoutPromptCard from './LayoutPromptCard';
 import { StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
 const MODEL_IDS = [...LAYOUT_CLIP_MODEL_IDS];
@@ -273,6 +274,7 @@ export default function LayoutDeliverPanel() {
           </Surface>
         ) : null}
 
+        <LayoutPromptCard clipModelId={model?.id ?? null} />
       </div>
 
       {/*

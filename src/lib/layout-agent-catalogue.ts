@@ -193,6 +193,16 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   set_camera: [AIM_NOTE],
   add_camera_mark: [AIM_NOTE],
   set_camera_marks: [AIM_NOTE, `${REPLACES_NOTE}, but a key without focalLengthMm keeps the lens of the key before it. To change keys that exist use update_camera_mark.`],
+  set_light: [
+    'from is where the main light stands: a side of that shot\'s picture at 0 s (front is the camera\'s side, back is beyond the subjects, so they are backlit), or a heading. color "preset" is the lighting preset\'s own. Lamps change by lampId, only the ones sent; with on, x, y and z are measured from that entity (x its right, z behind it) and the lamp moves with it. Day, night and the like are set_environment\'s lighting. The clip is evenly lit whatever is set here: light reaches the model in the prompt.',
+  ],
+  set_cues: [
+    'Times are the shot\'s own seconds, as a camera key\'s are. Cues change by cueId, only the ones sent. A line has by, the entity who says it (null or left out: a voice over), and delivery, how ("calling out"); without lengthS it takes as long as it takes to say. A sound without lengthS is a moment, and music runs to the end. text is the words said, or what is heard ("steady rain"). The clip has no sound: cues reach the model in the prompt.',
+  ],
+  set_look: [
+    'entityId for a subject, sceneId for the place. null takes words out. Looks reach the model in the prompt; the stand-ins and the clip stay plain.',
+    'generationId is the generation_id of one of the creator\'s finished pictures (list_creations), never an address; get_layout with for_model then gives it as a reference picture with an @name.',
+  ],
   update_camera_mark: ['Give lookAt or panDeg/tiltDeg, not both.'],
 };
 

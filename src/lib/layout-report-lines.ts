@@ -13,6 +13,8 @@
 import type { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import type { Scene, Shot } from '@/vendor/blockout/engine/types';
 
+import { directionReportLines } from './layout-direction-report';
+
 export interface LayoutReportLine {
   /** Capitals, one word: what the line begins with, and what it is asked for by. */
   name: string;
@@ -24,4 +26,6 @@ export interface LayoutReportLine {
 
 export type LayoutReportLines = (shot: { scene: Scene; shot: Shot; evaluator: ShotEvaluator }) => readonly LayoutReportLine[];
 
-export const LAYOUT_REPORT_LINES: Readonly<Record<string, LayoutReportLines>> = {};
+export const LAYOUT_REPORT_LINES: Readonly<Record<string, LayoutReportLines>> = {
+  direction: directionReportLines,
+};

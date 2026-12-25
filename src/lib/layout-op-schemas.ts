@@ -43,6 +43,9 @@ import {
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS, type FightMoveId } from './layout-fight-moves';
 import { FIGHT_PACE } from './layout-fight-routine';
+import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
+import { LAYOUT_LAMPS_PER_SCENE, LAYOUT_LAMP_REACH_M, LAYOUT_LIGHT_SIDES } from './layout-light';
+import { LAYOUT_LOOK_WORDS_LENGTH, LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS } from './layout-look';
 
 /* ------------------------------------- building blocks ------------------------------------- */
 
@@ -200,6 +203,28 @@ const routineKind = z.enum(['dance', 'fight', 'chase', 'car_chase']);
 const changesSomething = (op: Record<string, unknown>, fields: readonly string[]) =>
   fields.some((field) => op[field] !== undefined);
 const NOTHING_TO_CHANGE = 'nothing to change';
+
+/** One of a shot's cues, by its id: a new id adds one (kind, atS and text are then required), an id there is changes it. */
+const cue = z.strictObject({
+  cueId: id,
+  kind: z.enum(LAYOUT_CUE_KINDS).optional(),
+  atS: time.optional(),
+  lengthS: z.union([num(LAYOUT_CUES.shortestS, LIMITS.shotDurationMaxS), z.null()]).optional(),
+  by: z.union([id, z.null()]).optional(),
+  text: plainText(LAYOUT_CUES.textLength).optional(),
+  delivery: z.union([plainText(LAYOUT_CUES.deliveryLength), z.null()]).optional(),
+});
+
+/** One of a scene's lamps, by its id: a new id adds one (x, y and z are then required), an id there is changes it. */
+const lamp = z.strictObject({
+  lampId: id,
+  x: coord.optional(),
+  y: num(0, LAYOUT_LAMP_REACH_M).optional(),
+  z: coord.optional(),
+  color: color.optional(),
+  level: num(0, 1).optional(),
+  on: z.union([id, z.null()]).optional(),
+});
 
 const MOVE_FIELDS = ['x', 'y', 'z', 'headingDeg', 'scale'] as const;
 const MARK_FIELDS = ['time', 'x', 'z', 'y', 'gait', 'holdS', 'faceHeadingDeg', 'easeIn', 'easeOut', 'via'] as const;
@@ -442,6 +467,35 @@ export const LAYOUT_OPS = {
     focalLengthMm: focal.optional(),
     mode: z.enum(['replace', 'add_mark']).optional(),
   }),
+  set_light: z
+    .strictObject({
+      op: z.literal('set_light'),
+      sceneId: id,
+      from: z.union([z.strictObject({ shotId: id, side: z.enum(LAYOUT_LIGHT_SIDES) }), z.strictObject({ headingDeg: heading })]).optional(),
+      elevationDeg: num(-10, 90).optional(),
+      color: z.union([color, z.literal('preset')]).optional(),
+      lamps: z.array(lamp).min(1).max(LAYOUT_LAMPS_PER_SCENE).optional(),
+      removeLamps: z.array(id).min(1).max(LAYOUT_LAMPS_PER_SCENE).optional(),
+    })
+    .refine((op) => changesSomething(op, ['from', 'elevationDeg', 'color', 'lamps', 'removeLamps']), NOTHING_TO_CHANGE),
+  set_cues: z
+    .strictObject({
+      op: z.literal('set_cues'),
+      shotId: id,
+      cues: z.array(cue).min(1).max(LAYOUT_CUES.perShot).optional(),
+      remove: z.array(id).min(1).max(LAYOUT_CUES.perShot).optional(),
+    })
+    .refine((op) => changesSomething(op, ['cues', 'remove']), NOTHING_TO_CHANGE),
+  set_look: z
+    .strictObject({
+      op: z.literal('set_look'),
+      entityId: id.optional(),
+      sceneId: id.optional(),
+      words: z.union([plainText(LAYOUT_LOOK_WORDS_LENGTH), z.null()]).optional(),
+      generationId: z.union([z.string().regex(LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS), z.null()]).optional(),
+    })
+    .refine((op) => (op.entityId === undefined) !== (op.sceneId === undefined), 'give entityId, or sceneId for the place, and not both')
+    .refine((op) => changesSomething(op, ['words', 'generationId']), NOTHING_TO_CHANGE),
 } as const;
 
 export type LayoutOpName = keyof typeof LAYOUT_OPS;
@@ -454,12 +508,12 @@ export type LayoutCameraMarkInput = z.output<typeof cameraMark>;
 /** One line per operation: what it does. The assistant's prompt and an agent's tool list are built from these. */
 export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   create_scene: 'new scene with one empty master take and one 8 s shot (24 fps, 16:9)',
-  reset_scene: 'remove every entity and mark from the scene; shots stay, their cameras are cleared',
+  reset_scene: 'empty the scene, its cues, light and look too; shots stay, their cameras are cleared',
   set_environment: 'set the environment kit (an env.* asset, or "none"), lighting, sun and fog',
   add_entity: 'place a catalogue asset; label = the name shown in reports (give people names)',
   move_entity: 'move or turn an entity; its marks move with it by the same offset, and a rider moves on what it rides',
   set_label: "set or clear an entity's label",
-  remove_entity: 'delete an entity, its marks and any camera aim on it; a camera that rode it stays where it was, on sticks',
+  remove_entity: 'delete an entity, its marks, lines and lamps and any camera aim on it; a camera that rode it stays where it was, on sticks',
   attach_entity: 'make an entity ride another (driver in a car); null detaches',
   add_mark:
     'add one blocking mark (be at x,z at time; a person or an animal arrives with gait); replaces a mark at the same time. Shots of a scene share their marks, so the time must be inside every shot of the scene',
@@ -490,4 +544,7 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   aim_lock: 'keep the camera pointed at a subject whatever its keys say; null turns it off',
   frame_subject:
     'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept only where it is on the one subject framed, the size is MS or EWS and the angle is not top_down, and is let go otherwise',
+  set_light: 'where the main light comes from, its height and colour, and up to four lamps',
+  set_cues: 'what is heard in a shot: lines of dialogue, sounds and music, each at a time of the shot',
+  set_look: 'how a subject, or the place, is to look in the finished shot: in words, by one of the creator\'s own pictures, or both',
 };

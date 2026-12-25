@@ -25,6 +25,7 @@ import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
 import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/types';
 
 import { STUDIO_FIELD_WITH_BUTTON_STYLE, STUDIO_PAIR_STYLE, STUDIO_SECTION_STYLE } from './layout-studio-styles';
+import LayoutSoundCard from './LayoutSoundCard';
 import { StudioNumberField, StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
 const ASPECT_OPTIONS = LAYOUT_ASPECT_IDS.map((aspect) => ({ value: aspect, label: aspect }));
@@ -225,6 +226,8 @@ export default function LayoutShootPanel() {
           )}
         </div>
       </Surface>
+
+      <LayoutSoundCard />
 
     </>
   );

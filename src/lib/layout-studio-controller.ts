@@ -7,10 +7,12 @@
 import { assetSpec } from '@/vendor/blockout/engine/assets';
 import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/types';
+import type { AspectId, GaitId, LightingPresetId, ShotSizeId } from '@/vendor/blockout/engine/types';
 
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
+import type { LayoutCueKind } from './layout-cues';
+import { lampPosition } from './layout-light';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
 import {
@@ -111,6 +113,18 @@ export interface LayoutStudioController {
 
   place(assetId: string, at?: { x: number; y?: number; z: number }): void;
   setSet(kit: string): void;
+  setLight(change: Omit<Extract<LayoutOp, { op: 'set_light' }>, 'op' | 'sceneId'>): void;
+  setTimeOfDay(lighting: LightingPresetId): void;
+  /** A lamp beside what is selected, or by the middle of the floor. */
+  addLamp(): void;
+  /** Puts a lamp on something, to move with it, or takes it off where it is. */
+  putLampOn(lampId: string, entityId: string | null): void;
+  /** A cue at the playhead: a line by whoever is selected, else a voice over. */
+  addCue(kind: LayoutCueKind, text: string): void;
+  setCue(cueId: string, change: Omit<NonNullable<Extract<LayoutOp, { op: 'set_cues' }>['cues']>[number], 'cueId'>): void;
+  removeCue(cueId: string): void;
+  /** How a subject is to look in the finished shot, or the place where `entityId` is null. Null takes words or a picture out. */
+  setLook(entityId: string | null, change: { words?: string | null; generationId?: string | null }): void;
   removeSelected(): void;
   /** Copies every selected subject and selects the copies: a step aside, or `inPlace` for a copy that is about to be moved. */
   duplicateSelected(options?: { inPlace?: boolean }): boolean;
@@ -140,7 +154,7 @@ export interface LayoutStudioController {
   frameSubject(size: ShotSizeId): void;
   setLens(focalLengthMm: number, live?: boolean): void;
   setCameraHere(): void;
-  setShot(change: { durationS?: number; aspect?: AspectId }): void;
+  setShot(change: { durationS?: number; aspect?: AspectId; notes?: string }): void;
 }
 
 /** The name a creator knows a subject by: its label, or the name it was placed under. */
@@ -680,6 +694,60 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const sceneId = store.getState().sceneId;
       if (sceneId) commit(EDITS.setChanged, [{ op: 'set_environment', sceneId, kit }]);
     },
+    setLight(change) {
+      const sceneId = store.getState().sceneId;
+      if (sceneId) commit(EDITS.lightChanged, [{ op: 'set_light', sceneId, ...change }]);
+    },
+    setTimeOfDay(lighting) {
+      const sceneId = store.getState().sceneId;
+      if (sceneId) commit(EDITS.lightChanged, [{ op: 'set_environment', sceneId, lighting }]);
+    },
+    addLamp() {
+      const state = store.getState();
+      const scene = sceneOf(state);
+      if (!scene) return;
+      const taken = new Set((scene.environment.lamps ?? []).map((lamp) => lamp.id));
+      let number = 1;
+      while (taken.has(`lamp-${number}`)) number++;
+      const beside = scene.entities.find((one) => one.id === selectedEntityIds(state.selection)[0] && !isKit(one.id))?.transform.position ?? { x: 0, z: 0 };
+      const lamp = { lampId: `lamp-${number}`, x: round(beside.x + 1.5), y: 2.4, z: round(beside.z) };
+      commit(EDITS.lampAdded, [{ op: 'set_light', sceneId: scene.id, lamps: [lamp] }]);
+    },
+    putLampOn(lampId, entityId) {
+      const scene = sceneOf(store.getState());
+      const lamp = scene?.environment.lamps?.find((one) => one.id === lampId);
+      if (!scene || !lamp) return;
+      const was = lamp.on ? entity(lamp.on) : undefined;
+      const at = lampPosition(lamp, was ? { position: was.transform.position, heading: was.transform.rotationY } : undefined);
+      // On something, it starts above and to the right of it. Taken off, it stays where it was.
+      const place = entityId ? { x: 1, y: 2, z: 0 } : { x: round(at.x), y: round(at.y), z: round(at.z) };
+      commit(EDITS.lightChanged, [{ op: 'set_light', sceneId: scene.id, lamps: [{ lampId, on: entityId, ...place }] }]);
+    },
+    addCue(kind, text) {
+      const state = store.getState();
+      const open = shot();
+      if (!open) return;
+      const taken = new Set((open.cues ?? []).map((cue) => cue.id));
+      let number = 1;
+      while (taken.has(`${kind}-${number}`)) number++;
+      const speaker = selectedEntityIds(state.selection).find((id) => ['people', 'animals'].includes(assetSpec(entity(id)?.assetId ?? '').category));
+      // At the very end of a shot nothing can be heard: it goes a second before.
+      const atS = round(Math.max(0, Math.min(frameTime(), open.duration - 1)));
+      commit(EDITS.soundChanged, [{ op: 'set_cues', shotId: open.id, cues: [{ cueId: `${kind}-${number}`, kind, atS, text, ...(kind === 'line' && speaker ? { by: speaker } : {}) }] }]);
+    },
+    setCue(cueId, change) {
+      const open = shot();
+      if (open) commit(EDITS.soundChanged, [{ op: 'set_cues', shotId: open.id, cues: [{ cueId, ...change }] }]);
+    },
+    removeCue(cueId) {
+      const open = shot();
+      if (open) commit(EDITS.soundChanged, [{ op: 'set_cues', shotId: open.id, remove: [cueId] }]);
+    },
+    setLook(entityId, change) {
+      const sceneId = store.getState().sceneId;
+      if (entityId !== null) commit(EDITS.lookChanged(name(entityId)), [{ op: 'set_look', entityId, ...change }]);
+      else if (sceneId) commit(EDITS.lookChanged(LAYOUT_STUDIO_WORDS.looks.thePlace), [{ op: 'set_look', sceneId, ...change }]);
+    },
     removeSelected() {
       const state = store.getState();
       const open = shot();
@@ -694,7 +762,11 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       }
       const ids = selectedEntityIds(state.selection).filter((id) => !isKit(id));
       if (ids.length === 0) return say(EDITS.nothingSelected, 'refused');
-      const label = ids.length > 1 ? EDITS.removedSeveral(ids.length) : EDITS.removed(name(ids[0]));
+      // What they say and the lamps on them go too, which nobody selected: the notice says so.
+      const scene = sceneOf(state);
+      const lines = (scene?.shots ?? []).flatMap((one) => one.cues ?? []).filter((cue) => cue.by !== undefined && ids.includes(cue.by)).length;
+      const lamps = (scene?.environment.lamps ?? []).filter((lamp) => lamp.on !== undefined && ids.includes(lamp.on)).length;
+      const label = EDITS.removedWith(ids.length > 1 ? EDITS.removedSeveral(ids.length) : EDITS.removed(name(ids[0])), lines, lamps);
       if (commit(label, ids.map((entityId) => ({ op: 'remove_entity', entityId })))) store.setState({ selection: null });
     },
     duplicateSelected(options) {
@@ -729,6 +801,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           headingDeg: degrees(from.rotationY),
           ...(from.scale !== 1 ? { scale: from.scale } : {}),
         });
+        // A copy is to look as what it was copied from does. It has no name yet, as before.
+        if (source.look) ops.push({ op: 'set_look', entityId, ...source.look });
       }
       const label = sources.length > 1 ? EDITS.duplicatedSeveral(sources.length) : EDITS.duplicated(name(sources[0].id));
       if (!commit(label, ops)) return false;
@@ -884,7 +958,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     setShot(change) {
       const open = shot();
       if (!open) return;
-      const label = change.durationS !== undefined ? EDITS.shotLength(change.durationS) : EDITS.shotShape(change.aspect ?? open.aspect);
+      const label = change.notes !== undefined ? EDITS.shotNotes : change.durationS !== undefined ? EDITS.shotLength(change.durationS) : EDITS.shotShape(change.aspect ?? open.aspect);
       if (commit(label, [{ op: 'update_shot', shotId: open.id, ...change }])) {
         // A shorter shot may end before the playhead.
         const state = store.getState();

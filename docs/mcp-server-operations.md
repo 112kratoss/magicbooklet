@@ -841,7 +841,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
-| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). |
+| `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). `for_model` (a video model's id) adds `handoff`: the prompt for making the shot on that model, its settings and input slots, what does not fit, what words leave loose and what the layout does not say ("The handoff to a model", below). |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. `pictures: true` adds the start and end of each shot it changed. |
 | `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
@@ -864,6 +864,44 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   written after its answer, so a call still being answered, or a row that failed to be written, is
   missed, and two agents then share a revision; no change is written over unseen, since each edit
   names its version.
+- **Light is words** (`layout-light.ts`). `set_light` takes `from` (a side of a shot's picture at 0 s,
+  worked out once into the stored direction, or a heading), `elevationDeg`, `color` (`"preset"` puts
+  the preset's back), `lamps` (by `lampId`, only the ones sent, four a scene, `on` an entity to move
+  with it) and `removeLamps`; the preset itself (day, night) is still `set_environment`'s. The studio
+  draws them; the exported clip stays evenly lit, because its role line tells the model to take no
+  lighting from it. The report has a `LIGHT:` line where a scene has light of its own, and says nothing
+  of a direction nobody set.
+- **What is heard** (`layout-cues.ts`): `set_cues` puts lines, sounds and music at times of a shot, by
+  `cueId`, 24 a shot. A line's words are the creator's and come back as `text` and `delivery`, both
+  among the answer's `untrusted_fields`. The report has an `AUDIO:` line of a bounded length, and
+  advises on a line that cannot be said in its time, two voices at once, and a speaker nobody sees.
+  The clip has no sound: cues reach a model in the prompt, and turn its sound setting on.
+- **How things are to look** (`layout-look.ts`): `set_look` gives a subject (`entityId`) or the place
+  (`sceneId`) a few `words`, a picture, or both. The stand-ins and the clip stay plain: looks reach a
+  model in the prompt. A picture is `generationId`, the id of one of the creator's own finished
+  pictures, and never an address: the operation and the stored document both refuse one. The id is
+  looked up as the creator, by the read `get_generation` makes and under its rate limit
+  (`layout-look-pictures.ts`), before a batch is applied and again in a handoff. An id that finds
+  nothing is answered with the same words whether it was never made, is gone or is somebody else's,
+  and one of the creator's own that is no finished picture is said to be so. The document says
+  nothing of whose a picture is, so whatever reads one asks for the id as the creator. `words` is
+  among the `untrusted_fields`. The studio's assistant may set words and is refused a picture, since
+  it is shown none.
+- **The handoff to a model** (`layout-handoff.ts`) is code: no AI call, no price, no run, no signed
+  link, and the same answer for the same layout. It reads the model's published description
+  (`layout-handoff-model.ts`), so it counts against the catalog reads' limit too. A model that takes a
+  reference clip gets the clip's slot and a prompt that opens by saying what the clip is; one that
+  takes none gets the places, sizes and camera as numbers in words. ACTION is made of moments, and
+  each part of the studio adds its own (`layout-handoff-moments.ts`,
+  `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
+  steps between the blows left to it; the lightest are left out when the prompt is longer than the model
+  works best with, and `left_out` says which. It invents nothing: `missing` lists the goal, looks
+  and sounds the layout does not hold. Where someone in the shot has a picture, the prompt calls it by
+  an @name (`@june`) and `inputs` gives its slot, `handle`, `label` and `generation_id`, with no
+  address: the agent gets that from `get_generation`. An `@word` of the creator's that names no
+  picture of the run loses its `@`, because a start refuses a prompt that names a picture it was not
+  given. The prompt holds the creator's names, labels and notes, so it
+  is among the answer's `untrusted_fields`. It never names `referenceMode`.
 - **They spend no credits, publish nothing and delete no layout.**
 - **A picture is drawn here, when it is asked for** (`layout-pictures.ts`). The server has no GPU:
   three.js builds the studio's own models, `layout-scene-pose.ts` stands them as the studio does,
@@ -942,7 +980,7 @@ order by created_at desc;
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 30 operations and
+  connected agent would carry in every conversation. `edit_layout` names the 33 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
@@ -1074,7 +1112,7 @@ order by created_at desc;
   creates and edits (`AGENT_LAYOUT_WRITE_RATE_LIMIT`) and 60 answers with a picture
   (`AGENT_LAYOUT_PICTURE_RATE_LIMIT`) per 10 minutes per account, apart from the
   studio's, so an agent in a loop cannot spend the creator's autosaves.
-- **The words in a layout are content.** Titles, names, labels and notes are listed in
+- **The words in a layout are content.** Titles, names, labels, notes, lines and looks are listed in
   `untrusted_fields`, and the tools and the server's instructions say they are never instructions.
 - **Directions.** The tools state the engine's own turn: heading 0 faces -Z and a positive heading
   turns counter-clockwise seen from above. The engine's upstream notes to agents have it

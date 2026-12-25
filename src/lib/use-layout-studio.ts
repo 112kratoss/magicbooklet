@@ -7,6 +7,7 @@ import type { LayoutStudioController } from './layout-studio-controller';
 import type { LayoutAgentExport } from './layout-studio-agent-export';
 import type { LayoutDeliver } from './layout-studio-deliver';
 import type { LayoutStudioModal } from './layout-studio-modal';
+import type { LayoutStudioPictures } from './layout-studio-pictures';
 import type { LayoutStudioAssistant } from './layout-studio-assistant';
 import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import type { LayoutStudioState, LayoutStudioStore } from './layout-studio-store';
@@ -55,6 +56,8 @@ export interface LayoutStudioActions {
   assistant?: LayoutStudioAssistant;
   /** The transform the keyboard holds (G, R, S). Absent where a panel is drawn by itself. */
   modal?: LayoutStudioModal;
+  /** The creator's own pictures, for the looks. Absent where a panel is drawn by itself. */
+  pictures?: LayoutStudioPictures;
 }
 
 const LayoutStudioActionsContext = createContext<LayoutStudioActions | null>(null);

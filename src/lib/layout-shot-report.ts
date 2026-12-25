@@ -28,6 +28,8 @@ import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRise
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
+import { cueAdvice } from './layout-cues';
+import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -187,7 +189,10 @@ export type LayoutProblemKind =
   /** Somebody who lies is on their feet at the next mark, with no time to get up. */
   | 'springs_up'
   /** Somebody on their feet goes to the ground of a fight's getting-up, with no blow. */
-  | 'tips_over';
+  | 'tips_over'
+  | 'face_in_shadow'
+  | 'line_timing'
+  | 'speaker_unseen';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -993,6 +998,38 @@ export function buildLayoutShotReport(
       });
     }
   }
+
+  if (lightDirectionIsSet(scene.environment)) {
+    for (const e of labelled) {
+      if (assetSpec(e.assetId).category !== 'people') continue;
+      const dark = subjectSamples.get(e.id)!.find((sample) => {
+        if (sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
+        const { entities } = evaluator.evaluate(sample.t);
+        const stateOf = (id: string) => entities.find((state) => state.entityId === id);
+        return faceIsInShadow(scene.environment, stateOf(e.id)!, stateOf);
+      });
+      if (!dark) continue;
+      problems.push({
+        kind: 'face_in_shadow',
+        severity: 'warning',
+        message: `${name(e.id)}'s face is in shadow in a close view at ${round1(dark.t)}s, with the light behind them: move the light with set_light, or put a lamp in front of them`,
+        entityIds: [e.id],
+        t: dark.t,
+      });
+    }
+  }
+
+  const cues = shot.cues ?? [];
+  const calls = (id: string) => (byId.has(id) ? name(id) : id);
+  const advice = cueAdvice(cues, shot.duration, calls, (id, t) => {
+    const state = evaluator.evaluate(t);
+    const speaker = state.entities.find((one) => one.entityId === id);
+    if (!speaker) return 'out_of_frame';
+    const looks = subjectView(state.camera, aspect, byId.get(id)!, speaker.position, speaker.heading);
+    if (!looks.inFrame) return 'out_of_frame';
+    return looks.facing === 'back' && ['MCU', 'CU', 'ECU'].includes(sizeFromFill(looks.fill)) ? 'back_turned' : 'seen';
+  });
+  for (const { kind, message, t, by } of advice) problems.push({ kind, severity: 'warning', message, ...(by ? { entityIds: [by] } : {}), t: round3(t) });
 
   return {
     sceneId: scene.id,
