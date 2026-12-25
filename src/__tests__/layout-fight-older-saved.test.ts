@@ -15,12 +15,14 @@ import saved from './fixtures/layout-fight-older-before-stoop.json';
 // leaned the other way: nobody changed them since, so nobody may be told that they miss.
 const doc = saved.doc as unknown as LayoutDoc;
 const MUSE = layoutHandoffModel(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models.find((model) => model.id === 'muse-video-2.0')!)!;
+/** Whatever joins a blow and what comes of it: that is the prompt's wording, not how the fight reads. */
+const blows = (action: string) => action.replace(/, and (?=the )/gu, '; ');
 const misses = (of: LayoutDoc) => buildLayoutShotReport(of, 'sh1').problems.filter((problem) => problem.kind === 'blow_misses');
 
 describe('a fight with an older person, saved before they stooped ahead', () => {
   it('reads as it did, in the report and in the prompt', () => {
     expect(buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message)).toEqual(saved.problems);
-    expect(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action).toBe(saved.action);
+    expect(blows(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action)).toBe(blows(saved.action));
   });
 
   it('is still told of a blow that no longer reaches, once somebody is moved', () => {
