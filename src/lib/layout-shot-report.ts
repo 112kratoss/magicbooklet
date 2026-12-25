@@ -28,7 +28,9 @@ import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, ty
 import { layoutEntityBox, isSizedThing, layoutEntityReach } from './layout-entity-size';
 import { crowdChests, crowdOf, crowdRoom, CROWD_COUNT, CROWD_SIDE_M, isLayoutCrowd } from './layout-crowd';
 import { setFloorOf, stageOf } from './layout-stages';
-import { bodyInside, crowdPastFloor, hasKnownSize, insideSolids, isHuge, isOpenShape, meetsCrowd, metresWords, onOwnAxes, setShowsScale, sizeWords, sizedBox, sizedView, standingParts, type StandingBox, type StandingPart } from './layout-size-report';
+import { BODY, BuiltOverlaps, boxesOverlap } from './layout-built-overlap';
+import { NEAR_M, nearestSeen } from './layout-view-range';
+import { crowdPastFloor, hasKnownSize, insideSolids, isHuge, isOpenShape, meetsCrowd, metresWords, setShowsScale, sizeWords, sizedBox, sizedView, type StandingBox } from './layout-size-report';
 import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { asOnceDrawn, hasMannequinRig, headOf, mannequinRig, stagedBody } from './layout-mannequin';
@@ -87,7 +89,7 @@ type Lens = Pick<CameraState, 'position' | 'pan' | 'tilt' | 'roll' | 'vfov'>;
  * A camera's projection for a frame of the given aspect (width / height), with its axes worked
  * out once: a report projects hundreds of points through each sample's camera.
  */
-function projectorOf(camera: Lens, aspect: number) {
+function projectorOf(camera: Lens, aspect: number, near: number = NEAR_M) {
   const basis = cameraBasis(camera.pan, camera.tilt, camera.roll);
   const tanV = Math.tan(camera.vfov / 2);
   const tanH = tanV * aspect;
@@ -106,7 +108,7 @@ function projectorOf(camera: Lens, aspect: number) {
     const ndcY = zc !== 0 ? yc / (zc * tanV) : Infinity;
     return { x: (ndcX + 1) / 2, y: (1 - ndcY) / 2, depth: zc, ndcX, ndcY };
   };
-  return { basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
+  return { near, basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
 }
 type Projector = ReturnType<typeof projectorOf>;
 
@@ -115,7 +117,6 @@ export function projectPoint(camera: Lens, aspect: number, p: V3): Projection {
   return projectorOf(camera, aspect).project(p);
 }
 
-const NEAR = 0.05;
 const inside = (q: { x: number; y: number }) => q.x >= 0 && q.x <= 1 && q.y >= 0 && q.y <= 1;
 
 /* ------------------------------- shot sizes -------------------------------- */
@@ -290,6 +291,8 @@ export interface LayoutReportOptions {
   cameraMoveRequested?: boolean;
   /** Also report unlabelled entities (not the kit) as subjects, named by id. The never-in-frame check stays on labelled ones. */
   includeUnlabelled?: boolean;
+  /** Counts what the overlap check does (layout-built-overlap.ts), for whoever asks what a report cost. */
+  spent?: { tries: number };
   /** The features' own lines (`LAYOUT_REPORT_LINES`). */
   linesOf?: Readonly<Record<string, LayoutReportLines>>;
 }
@@ -359,47 +362,6 @@ function boxOf(entity: Entity, position: V3, heading: number): Box {
   };
 }
 
-/** 2D oriented-box overlap (separating axes), both boxes shrunk by `shrink`. */
-function boxesOverlap(a: Box, b: Box, shrink: number): boolean {
-  if (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) < 0.1) return false;
-  const axes = (box: Box) => {
-    const f = { x: -Math.sin(box.heading), z: -Math.cos(box.heading) };
-    return [f, { x: -f.z, z: f.x }];
-  };
-  const corners = (box: Box) => {
-    const [f, r] = axes(box) as [{ x: number; z: number }, { x: number; z: number }];
-    const l = box.halfLength * shrink;
-    const w = box.halfWidth * shrink;
-    return [
-      { x: box.cx + f.x * l + r.x * w, z: box.cz + f.z * l + r.z * w },
-      { x: box.cx + f.x * l - r.x * w, z: box.cz + f.z * l - r.z * w },
-      { x: box.cx - f.x * l + r.x * w, z: box.cz - f.z * l + r.z * w },
-      { x: box.cx - f.x * l - r.x * w, z: box.cz - f.z * l - r.z * w },
-    ];
-  };
-  const ca = corners(a);
-  const cb = corners(b);
-  for (const axis of [...axes(a), ...axes(b)]) {
-    const pa = ca.map((c) => c.x * axis.x + c.z * axis.z);
-    const pb = cb.map((c) => c.x * axis.x + c.z * axis.z);
-    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
-  }
-  return true;
-}
-
-/** How much of a body's box counts as the body. */
-const BODY = 0.85;
-
-/** Whether something whose box meets a built thing's meets any part of it, and not only the room between them. */
-function meetsParts(parts: readonly StandingPart[], body: Box, place: { position: V3; heading: number }): boolean {
-  const own = onOwnAxes(body, place);
-  const reach = Math.hypot(own.halfLength, own.halfWidth);
-  return parts.some(({ box, solid }) => {
-    if (Math.hypot(box.cx - own.cx, box.cz - own.cz) > reach + Math.hypot(box.halfLength, box.halfWidth)) return false;
-    return boxesOverlap(own, box, BODY) && (!solid || bodyInside(own, solid, BODY));
-  });
-}
-
 /** A place of the scene on a thing's own axes, from its origin. */
 function fromOwnOrigin(p: V3, position: V3, heading: number): V3 {
   const [dx, dz] = [p.x - position.x, p.z - position.z];
@@ -459,15 +421,15 @@ function uprightView(
   let top = to;
   const pb = lens.project(base);
   const pt = lens.project(top);
-  if (pb.depth < NEAR && pt.depth < NEAR) return { ahead: false, n: 0, sx: 0, sy: 0, fill: 0 };
-  if (pb.depth < NEAR || pt.depth < NEAR) {
-    const s = (NEAR - pb.depth) / (pt.depth - pb.depth);
+  if (pb.depth < lens.near && pt.depth < lens.near) return { ahead: false, n: 0, sx: 0, sy: 0, fill: 0 };
+  if (pb.depth < lens.near || pt.depth < lens.near) {
+    const s = (lens.near - pb.depth) / (pt.depth - pb.depth);
     const cut = {
       x: base.x + (top.x - base.x) * s,
       y: base.y + (top.y - base.y) * s,
       z: base.z + (top.z - base.z) * s,
     };
-    if (pb.depth < NEAR) base = cut;
+    if (pb.depth < lens.near) base = cut;
     else top = cut;
   }
   let sx = 0;
@@ -480,7 +442,7 @@ function uprightView(
       y: base.y + (top.y - base.y) * u,
       z: base.z + (top.z - base.z) * u,
     });
-    if (q.depth >= NEAR && inside(q)) {
+    if (q.depth >= lens.near && inside(q)) {
       sx += q.x;
       sy += q.y;
       n++;
@@ -499,7 +461,7 @@ function uprightView(
 function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   // Each side of the picture as a test a point passes when it is on the picture's side of it.
   const sides: ((c: V3) => number)[] = [
-    (c) => c.z - NEAR,
+    (c) => c.z - lens.near,
     (c) => c.z * lens.tanH - c.x,
     (c) => c.z * lens.tanH + c.x,
     (c) => c.z * lens.tanV - c.y,
@@ -529,7 +491,7 @@ function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
 export function subjectView(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number) {
   const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
   // The camera's axes once for the subject, not once for each point of it.
-  const lens = projectorOf(camera, aspect);
+  const lens = projectorOf(camera, aspect, nearestSeen(entity));
   const upright = (at: V3, steps: number) => uprightView(lens, at, { x: at.x, y: at.y + h, z: at.z }, steps);
   // Seen from above, height says little: how far its footprint reaches across the frame's
   // vertical, around `at`. Nothing where the camera looks along the ground, or where an end of
@@ -552,7 +514,7 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
     const y = at.y + h / 2;
     const q1 = lens.project({ x: at.x + ux, y, z: at.z + uz });
     const q2 = lens.project({ x: at.x - ux, y, z: at.z - uz });
-    return q1.depth >= NEAR && q2.depth >= NEAR ? Math.abs(q1.y - q2.y) : 0;
+    return q1.depth >= lens.near && q2.depth >= lens.near ? Math.abs(q1.y - q2.y) : 0;
   };
   const middle = upright(position, 12);
   let inFrame = middle.n > 0;
@@ -610,7 +572,7 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
   let people: number | undefined;
   if (crowdOf(entity)) {
     // Counted one by one: the box of a ring is full of nobody.
-    const seen = crowdChests(entity, position, heading).map((chest) => projectPoint(camera, aspect, chest)).filter((q) => q.depth >= NEAR && inside(q));
+    const seen = crowdChests(entity, position, heading).map((chest) => projectPoint(camera, aspect, chest)).filter((q) => q.depth >= lens.near && inside(q));
     people = seen.length;
     inFrame = people > 0;
     screen = inFrame ? { x: seen.reduce((sum, q) => sum + q.x, 0) / people, y: seen.reduce((sum, q) => sum + q.y, 0) / people } : undefined;
@@ -693,6 +655,8 @@ export function blowFallsShort(hit: Pick<LayoutShotHit, 'by' | 'on' | 'move' | '
 }
 /** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
 const FIGHTERS_MEET_M = 0.35;
+/** How far from where they sit on a built thing somebody is still sitting down or getting up, metres for a grown person. */
+const BY_THE_SEAT_M = 1;
 /** The longest one leg of a dive or a fall takes, seconds. */
 const GOES_DOWN_S = 0.6;
 
@@ -751,7 +715,9 @@ export function buildLayoutShotReport(
   const ceiling = kitAtRest ? stageOf(kit)?.heightM : undefined;
   const tooTall = new Map<string, { t: number; top: number }>();
   const pastFloor = new Map<string, { t: number; people: number }>();
-  const built = new Map(solid.filter((e) => e.parts !== undefined).map((e) => [e.id, standingParts(e)]));
+  const built = new BuiltOverlaps(solid, opts.spent);
+  /** Pairs only their boxes are known of, the report having spent its tries. */
+  const roughSeen = new Map<string, number>();
   // A camera beside a toy is rightly this low; one that dips under its own keys is not.
   const sunk = shot.camera.mountEntityId ? 0.05 : Math.min(0.05, ...shot.camera.marks.map((mark) => mark.position.y / 2));
   const offFloor = new Map<string, { t: number; by: number; x: number; z: number }>();
@@ -791,6 +757,15 @@ export function buildLayoutShotReport(
       },
       only,
     );
+
+  /** Where each of them sits or lies, by their marks. */
+  const sitsAt = new Map(tracks.map((track) => [track.entityId, track.marks.filter((mark) => mark.gait === 'sit' || mark.gait === 'lie').map((mark) => mark.position)]));
+  /** Whether a person is at the place they sit on a built thing: they meet it as they sit down, and as they get up. */
+  const takesSeat = (p: Entity, q: Entity, states: ReadonlyMap<string, EntityState>): boolean => {
+    if (!built.has(q.id) || !p.assetId.startsWith('person.')) return false;
+    const { x, z } = states.get(p.id)!.position;
+    return (sitsAt.get(p.id) ?? []).some((seat) => Math.hypot(seat.x - x, seat.z - z) <= BY_THE_SEAT_M * p.transform.scale);
+  };
 
   for (const t of fineTimes) {
     const state = evaluator.evaluate(t);
@@ -858,8 +833,10 @@ export function buildLayoutShotReport(
         const top = topDrivingSpeed(e.assetId);
         if (top !== null && s.speed > top * LAYOUT_LIMITS.flagSpeedFactor && !drivenSeen.has(e.id)) drivenSeen.set(e.id, { t, v: s.speed, top });
       }
-      if (e.id !== shot.camera.mountEntityId && pointInBox(cam.position, boxes.get(e.id)!) && !insideSeen.has(e.id) && (!isSizedThing(e) || insideSolids(e, fromOwnOrigin(cam.position, s.position, s.heading))))
-        insideSeen.set(e.id, t);
+      if (e.id !== shot.camera.mountEntityId && pointInBox(cam.position, boxes.get(e.id)!) && !insideSeen.has(e.id)) {
+        const own = isSizedThing(e) ? fromOwnOrigin(cam.position, s.position, s.heading) : null;
+        if (!own || (built.has(e.id) ? built.holds(e.id, own) : insideSolids(e, own))) insideSeen.set(e.id, t);
+      }
     }
     for (let i = 0; i < solid.length; i++) {
       for (let j = i + 1; j < solid.length; j++) {
@@ -876,16 +853,18 @@ export function buildLayoutShotReport(
           const g = states.get(p.id)?.gait;
           return p.assetId.startsWith('person.') && (g === 'sit' || g === 'lie') && isSeat(q);
         };
-        /** Whether the other meets what this is made of, where it was built; a crowd is judged by its people alone. */
-        const throughBuilt = (e: Entity, other: Box): boolean => !built.has(e.id) || isLayoutCrowd(a) || isLayoutCrowd(b) || meetsParts(built.get(e.id)!, other, states.get(e.id)!);
         if (seated(a, b) || seated(b, a)) {
-          if (boxesOverlap(ba, bb, BODY)) seatedPairs.add(k);
+          // A built thing can be a bench and a wall in one: whoever sits on it is told of the wall.
+          if (!built.has(a.id) && !built.has(b.id) && boxesOverlap(ba, bb, BODY)) seatedPairs.add(k);
           continue;
         }
         if (overlapSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
-        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, BODY) && meetsCrowd(a, b, (e) => states.get(e.id)) !== false && throughBuilt(a, bb) && throughBuilt(b, ba);
+        const meet: boolean | null = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, BODY) && meetsCrowd(a, b, (e) => states.get(e.id)) !== false
+          && (isLayoutCrowd(a) || isLayoutCrowd(b) || built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]));
+        if (meet === false || takesSeat(a, b, states) || takesSeat(b, a, states)) continue;
         if (meet) overlapSeen.set(k, t);
+        else if (!roughSeen.has(k)) roughSeen.set(k, t);
       }
     }
     for (const e of labelled) {
@@ -920,7 +899,7 @@ export function buildLayoutShotReport(
     ] as const) {
       const person = byId.get(personId);
       const seat = byId.get(seatId);
-      if (!person || !seat || !person.assetId.startsWith('person.') || !isSeat(seat)) continue;
+      if (!person || !seat || !person.assetId.startsWith('person.') || !isSeat(seat) || built.has(seatId)) continue;
       for (const mark of tracks.find((track) => track.entityId === personId)?.marks ?? []) {
         if (mark.gait !== 'sit' && mark.gait !== 'lie') continue;
         const there = evaluator.evaluate(Math.min(mark.time, shot.duration)).entities.find((state) => state.entityId === seatId);
@@ -956,6 +935,18 @@ export function buildLayoutShotReport(
       kind: 'overlap',
       severity: 'error',
       message: `${name(a)} and ${name(b)} overlap at ${round1(t)}s`,
+      entityIds: [a, b],
+      t: round3(t),
+    });
+  }
+  const rough = [...roughSeen].filter(([k]) => !overlapSeen.has(k));
+  if (rough.length > 0) {
+    const [[k, t]] = rough as [[string, number]];
+    const [a, b] = k.split('|') as [string, string];
+    problems.push({
+      kind: 'overlap',
+      severity: 'warning',
+      message: `${name(a)} and ${name(b)} may be in each other at ${round1(t)}s${rough.length > 1 ? `, and so may ${rough.length - 1} more ${rough.length > 2 ? 'pairs' : 'pair'}` : ''}: judged roughly, by the room each takes up and not by its parts, since there are too many built things in one place to look at every part`,
       entityIds: [a, b],
       t: round3(t),
     });
@@ -1353,7 +1344,7 @@ export const LAYOUT_VIEW_MEASURES: ViewMeasures = {
   project: projectPoint,
   sizeOf: (camera, state, heightM) => {
     const away = Math.hypot(camera.position.x - state.position.x, camera.position.y - state.position.y - heightM, camera.position.z - state.position.z);
-    return sizeFromFill(heightM / (2 * Math.max(away, NEAR) * Math.tan(camera.vfov / 2)));
+    return sizeFromFill(heightM / (2 * Math.max(away, Math.min(NEAR_M, heightM / 20)) * Math.tan(camera.vfov / 2)));
   },
 };
 

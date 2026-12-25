@@ -939,8 +939,8 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   break: past it the picture is drawn coarse and says so. An answer has one for all its frames
   (`work`): the ones past it are not drawn, and are named. A scene with more in it than a frame may
   cost even coarse is found out from its triangles, before their corners are made; that is charged
-  like a frame, ends the shot's frames, and the words say the scene is too full, which asking again
-  does not change. A plan's paths are paid from `planWork`
+  like a frame, and the shot's next moment is tried, up to two such in a row; the words say which
+  moment is too full, which asking for it again does not change. A plan's paths are paid from `planWork`
   too, up to `poseWork`: marks that crowd together share a moment, wider apart the more it would
   cost (and then the answer says how many have none of their own), and other calls get a turn every
   50 moments. On the dev Mac a limit's worth is about a
@@ -1092,7 +1092,11 @@ order by created_at desc;
   as they are kept, with the `scale` beside them where it has one, and `build_object` takes both
   back; up to 8,000 characters in one answer, past which it says `part_count` alone, and `marks_of`
   naming the thing gives them. The report judges people by the parts and not by the box round them
-  (a gate can be walked through), and takes what somebody sits or lies on for a seat. A `color` goes
+  (a gate can be walked through), and takes what somebody sits or lies on for a seat, near where they
+  do. That check has a most of tries a report (`LAYOUT_OVERLAP_TRIES`, `layout-built-overlap.ts`):
+  forty things of 24 rings in one place took 52 seconds before it had one. Two that have not moved
+  against each other are looked at once; past the limit they are judged by their boxes, in one
+  warning that says so, never as a problem. A `color` goes
   with a `label`: sent with none, on a thing that has none, it is refused.
 - **`add_crowd` is 2 to 600 people as one entity** (`layout-crowd.ts`): how they stand (`block`,
   `rows`, `ring`, `line`, `scattered`), the room they take and what they do (`stand`, `cheer`,

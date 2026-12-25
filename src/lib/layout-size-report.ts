@@ -10,7 +10,7 @@ import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import type { CameraState, Entity, V3 } from '@/vendor/blockout/engine/types';
 
 import { crowdOf, crowdPeople, crowdStandsAt } from './layout-crowd';
-import { isLayoutShape, isOrdinaryScale, isSizedThing, layoutEntityBox, layoutEntitySolids, solidsBox, type LayoutBox, type LayoutSolid } from './layout-entity-size';
+import { isLayoutShape, isOrdinaryScale, isSizedThing, layoutEntityBox, layoutEntitySolids, turned, type LayoutBox, type LayoutSolid } from './layout-entity-size';
 import { stageOf } from './layout-stages';
 
 export interface FrameBasis {
@@ -103,47 +103,6 @@ export interface StandingBox {
   y1: number;
 }
 
-/** A solid of a built thing on the thing's own axes. `solid` is there where its box says too much of it. */
-export interface StandingPart {
-  box: StandingBox;
-  solid?: LayoutSolid;
-}
-
-/** Up to this thick a post is judged by its box, whose corners are nothing beside a body. */
-const POST_M = 0.6;
-
-/** What a built thing is made of, for the overlap check: a gate is two posts and what is over them, and a way through. */
-export function standingParts(entity: Entity): StandingPart[] {
-  return layoutEntitySolids(entity).map((solid) => {
-    const { shape, centre, size, turn } = solid;
-    const upright = turn.x === 0 && turn.z === 0;
-    const { min, max } = upright ? { min: { x: centre.x - size.x / 2, y: centre.y - size.y / 2, z: centre.z - size.z / 2 }, max: { x: centre.x + size.x / 2, y: centre.y + size.y / 2, z: centre.z + size.z / 2 } } : solidsBox([solid]);
-    const box = { cx: centre.x, cz: centre.z, heading: upright ? turn.y : 0, halfLength: (max.z - min.z) / 2, halfWidth: (max.x - min.x) / 2, y0: min.y, y1: max.y };
-    const isItsBox = upright && (shape === 'box' || ((shape === 'cylinder' || shape === 'capsule') && Math.max(size.x, size.z) <= POST_M));
-    return isItsBox ? { box } : { box, solid };
-  });
-}
-
-/** A box of the scene on the axes of a thing that stands at a place. */
-export function onOwnAxes(box: StandingBox, { position, heading }: { position: V3; heading: number }): StandingBox {
-  const { x, z } = ownAxes({ x: box.cx - position.x, y: 0, z: box.cz - position.z }, heading);
-  return { ...box, cx: x, cz: z, heading: box.heading - heading, y0: box.y0 - position.y, y1: box.y1 - position.y };
-}
-
-/** Whether any of a body is inside a solid: a grid of places through its box, `shrink` of it wide. */
-export function bodyInside(body: StandingBox, solid: LayoutSolid, shrink: number): boolean {
-  const [sin, cos] = [Math.sin(body.heading), Math.cos(body.heading)];
-  for (let up = 1; up <= 10; up++) {
-    for (let along = -2; along <= 2; along++) {
-      for (let across = -2; across <= 2; across++) {
-        const [l, w] = [(along / 2) * body.halfLength * shrink, (across / 2) * body.halfWidth * shrink];
-        if (insideSolid(solid, { x: body.cx - sin * l + cos * w, y: body.y0 + ((body.y1 - body.y0) * up) / 10.5, z: body.cz - cos * l - sin * w })) return true;
-      }
-    }
-  }
-  return false;
-}
-
 /** A ring is mostly its hole, and stairs and ramps are to be stood on: their box is no solid thing. */
 const OPEN_SHAPES: ReadonlySet<string> = new Set(['prim.ring', 'prim.stairs', 'prim.ramp']);
 export const isOpenShape = (entity: Entity): boolean => OPEN_SHAPES.has(entity.assetId) && isSizedThing(entity);
@@ -180,32 +139,34 @@ export function crowdPastFloor(entity: Entity, floor: { x: readonly [number, num
 }
 
 /** Whether a place, on a thing's own axes and from its origin, is inside one of its solids. */
-export const insideSolids = (entity: Entity, place: V3): boolean => layoutEntitySolids(entity).some((solid) => insideSolid(solid, place));
+export const insideSolids = (entity: Entity, place: V3): boolean => layoutEntitySolids(entity).some((solid) => solidTest(solid)(place));
 
-function insideSolid({ shape, centre, size, turn }: LayoutSolid, place: V3): boolean {
-  // Turned back about y, x and z in turn: the reverse of how the solid was turned.
-  let v = { x: place.x - centre.x, y: place.y - centre.y, z: place.z - centre.z };
-  v = ownAxes(v, turn.y);
-  v = { x: v.x, y: v.y * Math.cos(turn.x) + v.z * Math.sin(turn.x), z: -v.y * Math.sin(turn.x) + v.z * Math.cos(turn.x) };
-  v = { x: v.x * Math.cos(turn.z) + v.y * Math.sin(turn.z), y: -v.x * Math.sin(turn.z) + v.y * Math.cos(turn.z), z: v.z };
-  const [x, y, z] = [(v.x / size.x) * 2, (v.y / size.y) * 2, (v.z / size.z) * 2];
-  switch (shape) {
-    case 'sphere':
-      return Math.hypot(x, y, z) <= 1;
-    case 'cylinder':
-    case 'capsule':
-      return Math.abs(y) <= 1 && Math.hypot(x, z) <= 1;
-    case 'cone':
-      return Math.abs(y) <= 1 && Math.hypot(x, z) <= (1 - y) / 2;
-    case 'wedge':
-      return Math.abs(x) <= 1 && Math.abs(z) <= 1 && y >= -1 && y <= -z;
-    case 'ring': {
-      const band = Math.min(size.z, size.x / 3, size.y / 3);
-      return Math.abs(z) <= 1 && Math.hypot(x, y) <= 1 && Math.hypot((x * size.x) / (size.x - 2 * band), (y * size.y) / (size.y - 2 * band)) >= 1;
+/** Tells whether a place is inside a solid. What does not change from place to place is worked out once. */
+export function solidTest({ shape, centre, size, turn }: LayoutSolid): (place: V3) => boolean {
+  const rows = turned(turn);
+  const band = Math.min(size.z, size.x / 3, size.y / 3);
+  return (place) => {
+    const [dx, dy, dz] = [place.x - centre.x, place.y - centre.y, place.z - centre.z];
+    // Turned back, which is by the rotation's columns; and 1 is its edge along each side.
+    const x = ((dx * rows[0].x + dy * rows[1].x + dz * rows[2].x) / size.x) * 2;
+    const y = ((dx * rows[0].y + dy * rows[1].y + dz * rows[2].y) / size.y) * 2;
+    const z = ((dx * rows[0].z + dy * rows[1].z + dz * rows[2].z) / size.z) * 2;
+    switch (shape) {
+      case 'sphere':
+        return Math.hypot(x, y, z) <= 1;
+      case 'cylinder':
+      case 'capsule':
+        return Math.abs(y) <= 1 && Math.hypot(x, z) <= 1;
+      case 'cone':
+        return Math.abs(y) <= 1 && Math.hypot(x, z) <= (1 - y) / 2;
+      case 'wedge':
+        return Math.abs(x) <= 1 && Math.abs(z) <= 1 && y >= -1 && y <= -z;
+      case 'ring':
+        return Math.abs(z) <= 1 && Math.hypot(x, y) <= 1 && Math.hypot((x * size.x) / (size.x - 2 * band), (y * size.y) / (size.y - 2 * band)) >= 1;
+      default:
+        return Math.abs(x) <= 1 && Math.abs(y) <= 1 && Math.abs(z) <= 1;
     }
-    default:
-      return Math.abs(x) <= 1 && Math.abs(y) <= 1 && Math.abs(z) <= 1;
-  }
+  };
 }
 
 /** A measure as a person says it: 100, 12.5, 0.35. */

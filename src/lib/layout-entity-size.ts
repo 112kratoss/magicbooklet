@@ -100,7 +100,7 @@ export function isSizedThing(entity: Sized): boolean {
 }
 
 /** The rows of the rotation Ry * Rx * Rz. */
-function turned({ x, y, z }: V3): [V3, V3, V3] {
+export function turned({ x, y, z }: V3): [V3, V3, V3] {
   const [sx, cx, sy, cy, sz, cz] = [Math.sin(x), Math.cos(x), Math.sin(y), Math.cos(y), Math.sin(z), Math.cos(z)];
   return [
     { x: cy * cz + sy * sx * sz, y: -cy * sz + sy * sx * cz, z: sy * cx },

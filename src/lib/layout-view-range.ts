@@ -36,6 +36,15 @@ const NEAREST_TOY_M = 0.002;
 /** The widest lens sees this share of a distance off its own axis: what is d away is at least this much of d deep. */
 const DEEPEST_CORNER = 0.45;
 
+/** Nearer than this to the lens a thing of an ordinary size is not drawn: the near plane of the shot's camera. */
+export const NEAR_M = 0.05;
+
+/** The same of this thing: what looks at a toy is nearer it than that, and draws it. */
+export function nearestSeen(entity: Pick<Entity, 'assetId' | 'params' | 'parts' | 'transform'>): number {
+  const times = timesOrdinary(entity);
+  return times < TOY ? Math.max(NEAREST_TOY_M, NEAR_M * times) : NEAR_M;
+}
+
 const isKit = (entity: Entity): boolean => entity.assetId.startsWith('env.');
 
 /** Whether a scene holds what no layout could before things had real sizes. */

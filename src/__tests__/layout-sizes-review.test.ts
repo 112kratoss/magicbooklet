@@ -7,8 +7,10 @@ import { viewLayout } from '@/lib/layout-agent-view';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
+import { LAYOUT_OVERLAP_TRIES } from '@/lib/layout-built-overlap';
 import { layoutEntityBox, partSolid, solidsBox, storedPart } from '@/lib/layout-entity-size';
 import { layoutFeaturesOf } from '@/lib/layout-features';
+import { viewLayoutShot } from '@/lib/layout-handoff-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { buildLayoutShotReport } from '@/lib/layout-shot-report';
 import { viewRange } from '@/lib/layout-view-range';
@@ -62,6 +64,65 @@ describe('people and what was built', () => {
     const pass = (x: number) => problems(ok([build('gate', GATE, { headingDeg: 90, scale: 1.5, x: 4, z: -2 }), build('cart', cart, { x: 9, z: x }), walk('cart', [0, 9, x], [5, -1, x])]), 'overlap');
     expect(pass(-2)).toEqual([]);
     expect(pass(1)).toHaveLength(1);
+  });
+});
+
+describe('what a report may cost where built things are in one place', () => {
+  const FORTY = Array.from({ length: 40 }, (_, index) => index);
+  const PARTS = Array.from({ length: 24 }, (_, index) => index);
+  const rings = PARTS.map((k) => ({ shape: 'ring', size: { x: 3, y: 3, z: 0.05 }, x: (k % 5) * 0.4 - 0.8, y: (k % 6) * 0.3, z: (k % 4) * 0.4 - 0.6, turnDeg: { y: k * 15 } }));
+  const circle = PARTS.map((k) => ({ shape: 'sphere', size: { x: 0.3, y: 0.3, z: 0.3 }, x: 2 * Math.cos((k * Math.PI) / 12), y: 0.2, z: 2 * Math.sin((k * Math.PI) / 12) }));
+  /** Two columns of balls a hair outside the 0.85 of a box that counts as a body: every place of it is looked at, and none is in a ball. */
+  const missed = [...PARTS.slice(2).map((k) => ({ shape: 'sphere', size: { x: 0.28, y: 0.28, z: 0.28 }, x: k % 2 ? 1.1 : -1.1, y: 0.38 + 0.381 * (k % 9), z: 0 })), box(0.02, 0.02, 0.02, { x: 1.23 }), box(0.02, 0.02, 0.02, { x: 1.23, y: 3.98 })];
+  const heap = (parts: Op[], place?: (index: number, mark: number) => [x: number, z: number]): LayoutDoc => {
+    const doc = ok([{ op: 'update_shot', shotId: 'sh1', durationS: 60 }, ...FORTY.map((index) => build(`b${index}`, parts))]);
+    return place ? ok(FORTY.map((index) => walk(`b${index}`, ...Array.from({ length: 30 }, (_, mark): [number, number, number] => [(mark * 60) / 29, ...place(index, mark)]))), doc) : doc;
+  };
+  const wander = (index: number, mark: number): [number, number] => [Math.sin(index * 7 + mark) * 0.8, Math.cos(index * 5 + mark * 3) * 0.8];
+  const tremble = (index: number, mark: number): [number, number] => [0, ((index * 7 + mark * (index + 3)) % 11) * 0.004];
+  const report = (doc: LayoutDoc, fineSamples = 241) => {
+    const spent = { tries: 0 };
+    const { problems: found } = buildLayoutShotReport(doc, 'sh1', { spent, fineSamples });
+    return { tries: spent.tries, overlaps: found.filter(({ kind }) => kind === 'overlap') };
+  };
+
+  it.each([['rings', rings], ['balls in a circle', circle], ['parts that miss each other', missed]] as const)('looks once at forty of 24 %s that stand still, however many moments there are', (_, parts) => {
+    const doc = heap([...parts]);
+    const { tries } = report(doc);
+    expect(tries).toBeGreaterThan(0);
+    expect(tries).toBe(report(doc, 9).tries);
+    expect(tries).toBeLessThan(LAYOUT_OVERLAP_TRIES / 2);
+  });
+
+  it.each([['rings', rings, wander], ['balls in a circle', circle, wander], ['parts that miss each other', missed, tremble]] as const)('has a most of tries for forty of 24 %s that move', (_, parts, place) => {
+    const { tries } = report(heap([...parts], place));
+    expect(tries).toBeGreaterThan(0);
+    // Two things more at the most: the one pair it was looking at.
+    expect(tries).toBeLessThan(LAYOUT_OVERLAP_TRIES + 2 * 24 * 300);
+  });
+
+  it('judges by their boxes past it, and says so in one warning', () => {
+    const { overlaps } = report(heap(missed, tremble));
+    expect(overlaps).toHaveLength(1);
+    expect(overlaps[0]).toMatchObject({ severity: 'warning', message: expect.stringMatching(/^B\d+ and B\d+ may be in each other at [\d.]+s, and so may \d+ more pairs: judged roughly/u) });
+    // What was found out by looking stays a problem.
+    expect(report(heap(rings, wander)).overlaps.every(({ severity }) => severity === 'error')).toBe(true);
+  });
+
+  it('finds a leaning pole as thin as a finger wherever it is walked into', () => {
+    const missedAt = Array.from({ length: 20 }, (_, index) => index).filter((index) => {
+      const lean = 20 + (index % 10) * 5;
+      const doc = ok([build('pole', [{ shape: 'cylinder', size: { x: 0.03, y: 3, z: 0.03 }, turnDeg: { z: lean, y: index * 11 } }]), add('ana', 'person.woman', 0, 3), walk('ana', [0, 0.013 * index, 3], [5, 0.013 * index, -3])]);
+      return problems(doc, 'overlap').length === 0;
+    });
+    expect(missedAt).toEqual([]);
+  });
+
+  it('tells of who sat on a bench and walks off through its wall, and not of who gets up beside it', () => {
+    const bench = [box(2, 0.45, 0.6), box(2, 2.6, 0.2, { z: 2 })];
+    const leaves = (z: number) => problems(ok([build('bench', bench), add('ana', 'person.woman', 0, -3), walk('ana', [0, 0, -3], [2.5, 0, 0], [4, 0, 0, { gait: 'sit' }], [5, 0, 0, { gait: 'sit' }], [8, 0, z])]), 'overlap');
+    expect(leaves(-3)).toEqual([]);
+    expect(leaves(4)).toHaveLength(1);
   });
 });
 
@@ -128,6 +189,21 @@ describe('a camera and the size of what it is pointed at', () => {
         const away = Math.hypot(Math.max(min.x - x, 0, x - max.x), Math.max(min.y - y, 0, y - max.y), Math.max(min.z - z, 0, z - max.z));
         expect(near).toBeLessThan(away);
         expect(problems(doc, 'below_floor')).toEqual([]);
+      }
+    }
+  });
+
+  it('is told by the report and by a prompt to have a toy or a giant as close as it has a person', () => {
+    for (const heightM of [0.04, 0.1, 100]) {
+      for (const size of ['CU', 'MCU', 'MS', 'FS']) {
+        const seen = (of: Op) => {
+          const { doc } = framed([add('a', 'person.man', 0, 0, of)], { subjectIds: ['a'], size });
+          return { report: buildLayoutShotReport(doc, 'sh1').subjects[0]!.samples[0]!, prompt: viewLayoutShot(doc, 'sh1').seen('a', 0)! };
+        };
+        const [toy, usual] = [seen({ heightM }), seen({})];
+        expect(toy.report.size, `${heightM} ${size}`).toBe(size);
+        expect(toy.report.size).toBe(usual.report.size);
+        expect(toy.prompt.tall).toBeCloseTo(usual.prompt.tall, 1);
       }
     }
   });

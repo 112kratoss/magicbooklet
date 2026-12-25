@@ -282,7 +282,7 @@ function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly stri
 const NO_PICTURE_WORDS = 'The picture could not be drawn this time. Everything else in this answer stands; get_layout with pictures may give it.';
 
 /** Said where there is more in the shots asked for than a picture may cost: it is so each time, so it is not asked for again. */
-const TOO_FULL_WORDS = 'No picture: there is too much in the scene to draw it here, and asking again gives the same. The studio shows it. Fewer people in its crowds, or fewer things of many parts, make it one that can be drawn. Everything else in this answer stands.';
+const TOO_FULL_WORDS = 'No picture: there is too much in the scene to draw it at this moment, and asking for the same moment again gives the same. The studio shows it. Fewer people in its crowds, or fewer things of many parts, make it one that can be drawn. Everything else in this answer stands.';
 
 /** Said where an edit asked to see the shots it changed, and there are none. */
 const NOTHING_CHANGED_WORDS = 'No picture: this edit changed no shot that is still in the layout.';

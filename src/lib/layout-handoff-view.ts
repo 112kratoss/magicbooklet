@@ -16,8 +16,8 @@ import { liesAt } from './layout-fight';
 import { entitiesInShot, isPresentAt } from './layout-presence';
 import { crowdDoes, crowdFacesOneWay, crowdSeen, sizedAcross, sizedCorners, whatItIs, type CrowdSeen } from './layout-handoff-size';
 import { projectPoint, sizeFromFill } from './layout-shot-report';
+import { nearestSeen } from './layout-view-range';
 
-const NEAR = 0.05;
 const DEGREES = 180 / Math.PI;
 
 export interface LayoutSubjectSeen {
@@ -104,8 +104,9 @@ function edgeOf(points: ReadonlyArray<{ x: number; y: number }>): LayoutSubjectS
 
 function see(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number): LayoutSubjectSeen {
   const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
+  const near = nearestSeen(entity);
   const points = Array.from({ length: 13 }, (_, step) => projectPoint(camera, aspect, { ...position, y: position.y + (height * step) / 12 }));
-  const ahead = points.filter((point) => point.depth >= NEAR);
+  const ahead = points.filter((point) => point.depth >= near);
   const within = ahead.filter((point) => point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1);
   const middle = within.length > 0 ? within : ahead;
   // A crowd is its people, and a wide thing more than its middle line.
@@ -113,7 +114,7 @@ function see(camera: CameraState, aspect: number, entity: Entity, position: V3, 
   const sized = within.length > 0 ? null : sizedAcross(camera, aspect, entity, position, heading);
   const box = corners(entity, position, heading).map((point) => projectPoint(camera, aspect, point));
   const [bottom, top] = [points[0]!, points[points.length - 1]!];
-  const inPicture = (point: { depth: number; x: number; y: number }) => point.depth >= NEAR && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
+  const inPicture = (point: { depth: number; x: number; y: number }) => point.depth >= near && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
   // The angle from where it faces to the camera, seen from above: + is the camera on its left.
   const forward = { x: -Math.sin(heading), z: -Math.cos(heading) };
   const to = { x: camera.position.x - position.x, z: camera.position.z - position.z };
@@ -124,7 +125,7 @@ function see(camera: CameraState, aspect: number, entity: Entity, position: V3, 
     tall: crowd?.tall ?? (ahead.length > 1 ? Math.abs(ahead[0]!.y - ahead[ahead.length - 1]!.y) : 0),
     whole: crowd ? crowd.shown === crowd.of : box.every(inPicture),
     ...(crowd ? { crowd } : {}),
-    cutBy: edgeOf(box.filter((point) => point.depth >= NEAR)),
+    cutBy: edgeOf(box.filter((point) => point.depth >= near)),
     topIn: inPicture(top),
     bottomIn: inPicture(bottom),
     facing: Math.abs(turned) < 50 ? 'front' : Math.abs(turned) > 130 ? 'back' : turned > 0 ? 'left' : 'right',

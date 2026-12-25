@@ -497,8 +497,10 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
   let unnamed = 0;
   let tall = true;
   let left: number = LAYOUT_PICTURE_LIMITS.work;
-  /** Shots with more in them than a frame may cost, however coarse: they are the same if asked for again. */
+  /** Moments with more in the frame than one may cost, however coarse: they are the same if asked for again. */
   const tooFull: string[] = [];
+  /** The moments of a shot after two of those, one after the other: not looked at. */
+  const untried: string[] = [];
   for (const shotId of shotIds) {
     const { scene, shot } = findShot(doc, shotId);
     const about = subjectsAShotIsAbout(scene, several ? [] : request.about);
@@ -508,6 +510,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
     const size = sizeOf(shot, several ? 300 : 400);
     tall &&= size.height > size.width;
     let stage: PictureStage | null = null;
+    let refused = 0;
     for (const [index, time] of times.entries()) {
       // Other calls this server is answering get their turn between two frames.
       await turn();
@@ -521,12 +524,20 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
         frame = stage.frameAt(time, { ...size, floor: true, budget });
       } catch (error) {
         if (!(error instanceof PictureOverBudget)) throw error;
-        // What was too much at one moment is at the shot's others. Finding that out is work too, and is
-        // charged as the frame would have been: a sheet of twelve such shots ends as soon as one of six frames.
-        (budget === LAYOUT_PICTURE_LIMITS.frameWork ? tooFull : notDrawn).push(...times.slice(index).map((later) => `${shotId} at ${seconds(later)} s`));
+        // Finding out that a frame is too full is work too, and is charged as the frame would have been.
         left -= budget;
+        const [here, ...later] = times.slice(index).map((one) => `${shotId} at ${seconds(one)} s`) as [string, ...string[]];
+        if (budget < LAYOUT_PICTURE_LIMITS.frameWork) {
+          notDrawn.push(here, ...later);
+          break;
+        }
+        tooFull.push(here);
+        // The camera may look elsewhere at the next moment. After two in a row it is taken not to.
+        if (++refused < 2) continue;
+        untried.push(...later);
         break;
       }
+      refused = 0;
       left -= frame.work;
       hidden.push(...hiddenIn(frame, scene, shotId, time, about));
       if (frame.coarse) coarse.push({ shot_id: shotId, at_s: seconds(time) });
@@ -546,14 +557,15 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
     width: sheet.width,
     height: sheet.height,
     drawn,
-    notDrawn: [...tooFull, ...notDrawn],
+    notDrawn: [...tooFull, ...untried, ...notDrawn],
     hidden: worst.told,
     coarse,
     words: [
       `PICTURE: ${which}, through the shot's camera. ${whatItIs('a floor grid (1 m), thirds and entity ids')}`,
       hiddenWords(worst),
       pictureEffectWords([...new Set(shotIds.map((id) => findShot(doc, id).scene))]),
-      tooFull.length ? `Too full to draw: ${someOf(tooFull, 12)}. Asking again gives the same; the studio shows them.` : '',
+      tooFull.length ? `Too full to draw at this moment: ${someOf(tooFull, 12)}. Asking for the same moment again gives the same; the studio shows it.` : '',
+      untried.length ? `Not tried after two of those: ${someOf(untried, 12)}. Ask for one by itself where the camera looks elsewhere by then.` : '',
       notDrawn.length ? `Not in the picture: ${someOf(notDrawn, 12)}. One picture holds ${LAYOUT_PICTURE_LIMITS.shots} shots, and has a limit to how much it draws: ask for these by themselves.` : '',
       coarse.length ? `Drawn coarse, since so much fills them: ${someOf(coarse.map((one) => `${one.shot_id} at ${one.at_s} s`))}.` : '',
       unnamed > 0 ? `Up to ${unnamed} of the subjects in a frame have no name on it, for want of room.` : '',

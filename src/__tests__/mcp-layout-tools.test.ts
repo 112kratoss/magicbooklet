@@ -292,7 +292,7 @@ describe('a picture in the answer', () => {
     const answer = await full.raw('get_layout', { layout_id: LAYOUT, pictures: 'shot' });
     expect(answer.isError).toBeFalsy();
     const { about } = (answer.structuredContent as { picture: { about: string } }).picture;
-    expect(about).toMatch(/^No picture: there is too much in the scene.*asking again gives the same/u);
+    expect(about).toMatch(/^No picture: there is too much in the scene.*asking for the same moment again gives the same/u);
     expect(about).not.toMatch(/this time|may give it/u);
     expect(logBackendError).not.toHaveBeenCalled();
   });

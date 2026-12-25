@@ -156,11 +156,32 @@ describe('the pictures of a layout', () => {
       const { words, drawn, notDrawn } = await drawLayoutPictures(empty, { kind: 'shots', shotIds: ['sh1', 'more10'] });
       expect(drawn.map((one) => one.shot_id)).toEqual(['more10', 'more10']);
       expect(notDrawn).toEqual(['sh1 at 0 s', 'sh1 at 8 s']);
-      expect(words).toContain('Too full to draw: sh1 at 0 s, sh1 at 8 s. Asking again gives the same');
+      expect(words).toContain('Too full to draw at this moment: sh1 at 0 s, sh1 at 8 s. Asking for the same moment again gives the same');
       expect(words).not.toContain('ask for these by themselves');
     } finally {
       framed.mockRestore();
     }
+  }, 60_000);
+
+  it('goes on past a moment that is too full to one that is not', async () => {
+    const doc = made([
+      ...[600, 600, 600, 200].map((count, index) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: `c${index}`, count, x: (index % 2) * 34 - 17, z: -20 - Math.floor(index / 2) * 26, headingDeg: 180, doing: 'cheer' })),
+      ...Array.from({ length: 35 }, (_, index) => add(`e${index}`, 'animal.dragon', ((index % 6) - 2.5) * 3, -20 - Math.floor(index / 6) * 3)),
+      add('ana', 'person.woman', 0, 20, { label: 'Ana' }),
+      { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 0, x: 0, y: 9, z: 12, panDeg: 0, tiltDeg: -10, focalLengthMm: 24 } },
+      { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 1, x: 0, y: 1.6, z: 12, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 } },
+    ]);
+    const { drawn, notDrawn, words } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1' });
+    expect(drawn.map((one) => one.at_s)).toEqual([1.6, 3.2, 4.8, 6.4, 8]);
+    expect(notDrawn).toEqual(['sh1 at 0 s']);
+    expect(words).toContain('Too full to draw at this moment: sh1 at 0 s.');
+    expect(words).not.toContain('Not tried');
+    // After two in a row the rest are left, and said to be.
+    const still = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [0, 0.01, 0.02, 0.03] }).catch((error: unknown) => error);
+    expect(still).toBeInstanceOf(PictureOverBudget);
+    const later = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [5, 0, 0.01, 6] });
+    expect(later.drawn.map((one) => one.at_s)).toEqual([5]);
+    expect(later.words).toContain('Not tried after two of those: sh1 at 6 s.');
   }, 60_000);
 
   it('moves no limbs along the paths of a plan, only at the moment it draws', async () => {

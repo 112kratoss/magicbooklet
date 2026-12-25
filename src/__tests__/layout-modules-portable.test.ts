@@ -70,6 +70,8 @@ const MODULES = [
   'layout-handoff-crowd.ts',
   'layout-handoff-size.ts',
   'layout-size-report.ts',
+  'layout-built-overlap.ts',
+  'layout-view-range.ts',
 ];
 
 function importsOf(file: string): string[] {

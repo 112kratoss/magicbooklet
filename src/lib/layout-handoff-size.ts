@@ -13,14 +13,14 @@ import { crowdChests, crowdDoingAt, crowdOf, FIGURE_M, type CrowdArrangement, ty
 import { isSizedThing, layoutEntityBox } from './layout-entity-size';
 import { cameraBasis, projectPoint } from './layout-shot-report';
 import { sizedView } from './layout-size-report';
+import { NEAR_M } from './layout-view-range';
 import { stageOf, type LayoutBackdrop, type LayoutSurface } from './layout-stages';
 
-const NEAR = 0.05;
 /** Slower than this a crowd stands, and does what it does, metres a second. */
 const STILL = 0.15;
 
 type Point = ReturnType<typeof projectPoint>;
-const inPicture = ({ depth, x, y }: Point): boolean => depth >= NEAR && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+const inPicture = ({ depth, x, y }: Point): boolean => depth >= NEAR_M && x >= 0 && x <= 1 && y >= 0 && y <= 1;
 
 /** Where it is on its own axes, whose heading is `heading`, turned back into the scene's. */
 const placed = ({ x, y, z }: V3, at: V3, heading: number): V3 => ({
