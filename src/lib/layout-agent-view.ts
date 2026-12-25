@@ -15,13 +15,14 @@ import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutEntity, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutEffect, LayoutEffectAnchor } from './layout-effects';
+import { hiddenByEffectsLines } from './layout-effects-report';
 import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
 import type { LayoutHiddenFinder } from './layout-hidden';
 import type { LayoutFinishedLook } from './layout-look';
 import { faceBeatInputs, type FaceBeat } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
 import { layoutEntityPlace } from './layout-ops';
-import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
+import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemSubject, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
 
 /**
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
@@ -434,6 +435,18 @@ export async function loadLayoutHidden(load: () => Promise<Pick<typeof import('.
 /** The names a report on this shot can be asked for in `reportOn`, beside its subjects' ids: `FIGHT`, `EFFECTS`. */
 export const reportLineNamesOf = (doc: LayoutDoc, shotId: string): string[] => layoutReportLineNames(buildLayoutShotReport(doc, shotId));
 
+/** A report with who is behind something solid at its head. Whoever is among those is not told of again as behind smoke or in fog. */
+function withTheHidden(doc: LayoutDoc, built: LayoutShotReport, hidden: readonly LayoutProblem[]): LayoutShotReport {
+  const told = new Set(hidden.flatMap(({ entityIds = [] }) => entityIds));
+  const isOfEffects = ({ kind }: LayoutProblem): boolean => kind === 'effect_hides_subject' || kind === 'fog_hides_subject';
+  const at = built.problems.findIndex(isOfEffects);
+  if (told.size === 0 || at < 0 || !built.hiddenByEffects) return { ...built, problems: [...hidden, ...built.problems] };
+  const entities = new Map(doc.scenes.flatMap((scene) => scene.entities.map((entity) => [entity.id, entity] as const)));
+  const lines = hiddenByEffectsLines(built.hiddenByEffects, (id) => layoutProblemSubject(entities.get(id), id), told);
+  const others = built.problems.filter((problem) => !isOfEffects(problem));
+  return { ...built, problems: [...hidden, ...others.slice(0, at), ...lines, ...others.slice(at)] };
+}
+
 /**
  * The reports of the first few of these shots, each short text with its problems beside it: at most
  * four, and fewer where they are slow to make (LAYOUT_REPORT_TIME_MS). Always the first ones asked
@@ -454,7 +467,7 @@ export function reportShots(
   return made.map((built) => {
     const { shotId } = built;
     // First of its problems, so it is the last a report too long for them leaves out.
-    const report = whoIsHidden ? { ...built, problems: [...(whoIsHidden.get(shotId) ?? []), ...built.problems] } : built;
+    const report = whoIsHidden ? withTheHidden(doc, built, whoIsHidden.get(shotId) ?? []) : built;
     // The report is given all the same, and only here is there somebody who can put the fault right.
     for (const line of report.lines) if (line.error !== undefined) logBackendError('layout_report_line_failed', { error: line.error, group: line.group, line: line.name });
     const { text, notShown, linesNotShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId), first });

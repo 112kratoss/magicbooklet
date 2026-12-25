@@ -920,7 +920,9 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. A scene's
   effects are drawn, with half the bits at most and a third of that where the scene is full of
   people (`pictureRoom` in `layout-effects-picture.ts`, counted before a frame is drawn: 38 people,
-  weather and 21 effects are six frames in about 0.23 s), a fog effect among them, and smoke, fire or fog that hides somebody is named as what hides them. One PNG an
+  weather and 21 effects are six frames in about 0.25 s), a fog effect among them, and smoke, fire or
+  fog that hides somebody is named as what hides them. Somebody who fades is as much there as they
+  are at that moment. One PNG an
   answer, 512 KB at most. A picture that fails is left out, said to be, and logged as
   `mcp_layout_picture_failed`; the call answers all the same, so an edit that was saved never reads
   as failed. `layout-studio-pictures.spec.ts` holds the drawing to the studio's: outlines, colours
@@ -973,6 +975,11 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   `no_room` before anything is drawn. A call to the database or to Storage that fails is made again after
   1, 4 and 10 seconds, each step under the one signed upload; a still that cannot be stored is left out of
   the record, and the clip is kept. An encoder that does nothing for 30 seconds is ended.
+  A clip has every puff and flake of the studio's, where a picture has fewer, and whoever fades is laid
+  over what is behind them as one, so nobody's far arm shows through their chest. For a five-second
+  clip on the dev Mac (2026-12-25) that is 5 s of drawing for two people, 7 s with an explosion or a
+  fade, 25 s with fog and rain, and 37 s for 38 people in a forest with all weathers and 20 fires and
+  smokes. `layout-studio-clip.spec.ts` holds such a clip to the studio's, frame by frame.
 
   One process draws one clip at a time, since a drawing fills its one thread. A wake that finds it busy
   leaves the request as it was (`busy`), and each `get_layout_export` that waits on it wakes the drawing
@@ -1053,8 +1060,10 @@ order by created_at desc;
   half second. Anybody else hidden for six tenths of their time in the frame or more is a warning that
   ends in "unless that is meant" (a killer behind a curtain, somebody in a bathtub), with one line for
   all who are hidden by somebody else the shot is about (a queue, an embrace). Nothing is said of a
-  wall walked past, of whoever is attached to what hides them, any number of steps up, or of unnamed
-  people behind each other. Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
+  wall walked past, of whoever is attached to what hides them, any number of steps up, of unnamed
+  people behind each other, or of anybody while they are not there (`set_presence`). It draws no
+  effects: whoever smoke, fire or fog hides the report tells of by itself, in the same words
+  (`hiddenByEffectsLines` in `layout-effects-report.ts`), and never of somebody told of here. Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
   chat assistant before its change and after. `findLayoutHidden` is the one door to it.
   What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
   marks and the points between them with it: an equal share for each shot, then what is left to the one
@@ -1195,8 +1204,8 @@ order by created_at desc;
   and the report says so (`effect_off_blow`). `remove_entity` takes one away by its id, and an id is
   never both an effect's and an entity's. The report gives each effect's time, size and place in the
   picture (`EFFECTS:`) and what each colour stands for (`EFFECT_COLOURS:`), and warns of
-  one nobody sees, somebody hidden by the effects before them (all together, one line a person), fog
-  that leaves nothing of somebody, and a label of an effect's own colour. Lightning is seen through
+  one nobody sees, somebody hidden by the effects before them or lost in fog (nobody in two lines, and
+  each ends in "unless that is meant"), and a label of an effect's own colour. Lightning is seen through
   fog. Whoever rides in something that is away is away with it. `get_layout_export` adds the colours to the lines a prompt opens with, where
   the layout is still at the version the clip was drawn from. Times are the scene's, which its shots
   share, as marks are.

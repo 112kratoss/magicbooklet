@@ -34,7 +34,7 @@ import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
 import { effectsOffTheirBlow } from './layout-effects-blows';
 import { sceneHosts } from './layout-effects-hosts';
-import { EffectWatch, type LayoutShotEffect } from './layout-effects-report';
+import { EffectWatch, type HiddenByEffects, type LayoutShotEffect } from './layout-effects-report';
 import { entitiesInShot, isPresentAt, presenceWords } from './layout-presence';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
@@ -252,6 +252,8 @@ export interface LayoutShotReport {
   subjects: SubjectReport[];
   /** The effects of the scene that play in this shot, in the order they start; left out where the scene has none. */
   effects?: LayoutShotEffect[];
+  /** Whom they hide, as `problems` says it (`hiddenByEffectsLines`), for whoever adds who is behind something solid. */
+  hiddenByEffects?: HiddenByEffects;
   entityCount: number;
   /** The moves of the fights in this shot, in time order. */
   hits: LayoutShotHit[];
@@ -1104,6 +1106,7 @@ export function buildLayoutShotReport(
     });
   }
   const effects = watch?.report();
+  const hiddenByEffects = watch?.hidden();
   if (watch) problems.push(...watch.warnings(named, name));
 
   const camSamples: CameraSample[] = [];
@@ -1204,6 +1207,7 @@ export function buildLayoutShotReport(
       travelledM: round3(travelled.get(e.id) ?? 0),
     })),
     ...(effects ? { effects } : {}),
+    ...(hiddenByEffects && (hiddenByEffects.behind.length > 0 || hiddenByEffects.inFog.length > 0) ? { hiddenByEffects } : {}),
     entityCount: solid.length,
     hits,
     hitsPerSecond: round1(hits.length / shot.duration),

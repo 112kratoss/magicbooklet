@@ -51,6 +51,13 @@ export interface LayoutShotEffect {
   frameShare: number;
 }
 
+/** Whom a shot's effects hide for most of the time both are there. */
+export interface HiddenByEffects {
+  /** In groups of who is behind the same effects, which are named as the report calls them. `face`: only their faces are. */
+  behind: { by: string; ids: string[]; face: boolean; fromS: number }[];
+  inFog: { id: string; metres: number; fromS: number }[];
+}
+
 /** A thing in the picture, for asking whether an effect stands before it. */
 interface WatchedBox extends EffectBox {
   id: string;
@@ -352,9 +359,8 @@ export class EffectWatch {
     }
   }
 
-  /** One line for each group that is behind the same effects, and one for the rest where that would be many. */
-  private hiddenLines(nameOf: (id: string) => string): EffectWarning[] {
-    const groups = new Map<string, { what: string; ids: string[]; face: boolean; from: number }>();
+  hidden(): HiddenByEffects {
+    const groups = new Map<string, HiddenByEffects['behind'][number]>();
     for (const [id, { both, hidden, face, from, by }] of this.hides) {
       if (hidden === 0 || hidden * 2 < both) continue;
       const most = Math.max(...by.values());
@@ -362,22 +368,13 @@ export class EffectWatch {
       const onlyFace = face * 2 > hidden;
       const what = covers.length > 2 ? `${covers[0]} and ${covers.length - 1} more effects` : covers.join(' and ');
       const key = `${what} ${onlyFace}`;
-      const group = groups.get(key) ?? { what, ids: [], face: onlyFace, from };
+      const group = groups.get(key) ?? { by: what, ids: [], face: onlyFace, fromS: from };
       group.ids.push(id);
-      group.from = Math.min(group.from, from);
+      group.fromS = Math.min(group.fromS, from);
       groups.set(key, group);
     }
-    const told = [...groups.values()].sort((a, b) => b.ids.length - a.ids.length);
-    const apart = told.length > HIDDEN_LINES ? told.slice(0, HIDDEN_LINES - 1) : told;
-    const rest = told.slice(apart.length);
-    if (rest.length > 0) apart.push({ what: 'other effects', ids: rest.flatMap(({ ids }) => ids), face: false, from: Math.min(...rest.map(({ from }) => from)) });
-    return apart.map(({ what, ids, face, from }) => ({
-      kind: 'effect_hides_subject',
-      severity: 'warning',
-      message: `${face ? `the face${ids.length > 1 ? 's' : ''} of ` : ''}${namesOf(ids, nameOf)} ${ids.length > 1 ? 'are' : 'is'} hidden by ${what} for most of the time both are there, from ${round1(from)}s: move one of them or make it smaller`,
-      entityIds: ids,
-      t: round2(from),
-    }));
+    const lost = [...this.inFog].filter(([, entry]) => entry.lost > 0 && entry.lost * 2 >= entry.both);
+    return { behind: [...groups.values()], inFog: lost.map(([id, { metres, from }]) => ({ id, metres, fromS: from })) };
   }
 
   /** The effects that play in this shot, the first to start first. */
@@ -421,7 +418,7 @@ export class EffectWatch {
         found.push({ kind: 'effect_unseen', severity: 'warning', message: `${called(effect)} goes to ${nameOf(to)}, who is not there while it plays`, entityIds: [to] });
       }
     }
-    found.push(...this.hiddenLines(nameOf));
+    found.push(...hiddenByEffectsLines(this.hidden(), nameOf));
     const { astray = [] } = this.known;
     if (astray.length > 0) {
       const [first] = astray;
@@ -431,17 +428,6 @@ export class EffectWatch {
         message: `${called(first!)} was put on a blow of ${nameOf(first!.blow!.by)} at ${round2(first!.start)}s, and none of theirs lands then now${astray.length > 1 ? ` (and ${astray.length - 1} more like it)` : ''}: send set_effect with onBlow again`,
         entityIds: [first!.blow!.by],
         t: round2(first!.start),
-      });
-    }
-    const lost = [...this.inFog].filter(([, entry]) => entry.lost > 0 && entry.lost * 2 >= entry.both);
-    if (lost.length > 0) {
-      const said = lost.slice(0, MOST_NAMED).map(([id, { metres, from }]) => `${nameOf(id)}, ${Math.round(metres)} m away, from ${round1(from)}s`);
-      found.push({
-        kind: 'fog_hides_subject',
-        severity: 'warning',
-        message: `the fog leaves nothing to see of ${said.join('; ')}${lost.length > said.length ? `; and ${lost.length - said.length} more` : ''}: lower its strength or bring the camera nearer`,
-        entityIds: lost.map(([id]) => id),
-        t: round2(lost[0]![1].from),
       });
     }
     const families = new Set(this.report().map((effect) => effect.family));
@@ -457,6 +443,40 @@ export class EffectWatch {
     }
     return found;
   }
+}
+
+/**
+ * One line for each group that is behind the same effects, one for the rest where that would be
+ * many, and one for all who are lost in fog. `told`: whoever the report tells of already, as hidden
+ * behind something solid (layout-hidden.ts), whose words these are. Nobody is told of twice.
+ */
+export function hiddenByEffectsLines({ behind, inFog }: HiddenByEffects, nameOf: (id: string) => string, told: ReadonlySet<string> = new Set()): EffectWarning[] {
+  const left = behind
+    .map((group) => ({ ...group, ids: group.ids.filter((id) => !told.has(id)) }))
+    .filter(({ ids }) => ids.length > 0)
+    .sort((a, b) => b.ids.length - a.ids.length);
+  const apart = left.length > HIDDEN_LINES ? left.slice(0, HIDDEN_LINES - 1) : left;
+  const rest = left.slice(apart.length);
+  if (rest.length > 0) apart.push({ by: 'other effects', ids: rest.flatMap(({ ids }) => ids), face: false, fromS: Math.min(...rest.map(({ fromS }) => fromS)) });
+  const lines: EffectWarning[] = apart.map(({ by, ids, face, fromS }) => ({
+    kind: 'effect_hides_subject',
+    severity: 'warning',
+    message: `${face ? `the face${ids.length > 1 ? 's' : ''} of ` : ''}${namesOf(ids, nameOf)} ${ids.length > 1 ? 'are' : 'is'} hidden by ${by} for most of the time both are there, from ${round1(fromS)}s: move the camera or what stands in the way, or make it smaller, unless that is meant`,
+    entityIds: ids,
+    t: round2(fromS),
+  }));
+  const lost = inFog.filter(({ id }) => !told.has(id) && !left.some(({ ids }) => ids.includes(id)));
+  if (lost.length > 0) {
+    const said = lost.slice(0, MOST_NAMED).map(({ id, metres, fromS }) => `${nameOf(id)}, ${Math.round(metres)} m away, from ${round1(fromS)}s`);
+    lines.push({
+      kind: 'fog_hides_subject',
+      severity: 'warning',
+      message: `the fog leaves nothing to see of ${said.join('; ')}${lost.length > said.length ? `; and ${lost.length - said.length} more` : ''}: lower its strength or bring the camera nearer, unless that is meant`,
+      entityIds: lost.map(({ id }) => id),
+      t: round2(lost[0]!.fromS),
+    });
+  }
+  return lines;
 }
 
 /** `ana, ben and 3 more`. */
