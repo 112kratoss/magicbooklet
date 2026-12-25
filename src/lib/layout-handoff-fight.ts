@@ -26,24 +26,25 @@ const STEP_IN_S = 0.3;
 /** Shifting about in a guard goes no further than this. */
 const ON_GUARD_M = 0.6;
 
+/** A blow and what comes of it, in one sentence: "KAI throws a left jab at REN's head; REN blocks it". Short, because a long fight has many. */
 function blowWords(by: string, on: string, blow: string, where: string, outcome: FightOutcome | 'misses', goesDown: boolean): string {
   const lands = `${by} lands a ${blow} on ${on}'s ${where}`;
   const throws = `${by} throws a ${blow} at ${on}'s ${where}`;
   switch (outcome) {
     case 'misses':
-      return `${throws} and misses${goesDown ? `, and ${on} goes down` : ''}`;
+      return `${throws} and misses${goesDown ? `; ${on} goes down` : ''}`;
     case 'lands':
       return lands;
     case 'staggers':
-      return `${lands}, and ${on} staggers back`;
+      return `${lands}; ${on} staggers back`;
     case 'knocks_down':
-      return goesDown ? `${lands}, and ${on} goes down` : lands;
+      return goesDown ? `${lands}; ${on} goes down` : lands;
     case 'blocked':
-      return `${throws}, and ${on} blocks it`;
+      return `${throws}; ${on} blocks it`;
     case 'dodged':
-      return `${throws}, and ${on} slips out of its way`;
+      return `${throws}; ${on} slips out of its way`;
     case 'ducked':
-      return `${throws}, and ${on} ducks under it`;
+      return `${throws}; ${on} ducks under it`;
   }
 }
 
@@ -53,6 +54,8 @@ interface Blow {
   hit: FightHit;
   /** What it is called: "right cross". */
   name: string;
+  /** Struck with a hand or its elbow, so that its name says which. */
+  byHand: boolean;
   /** How far short of its target it ends, metres. Null: it does as it was told. */
   short: number | null;
 }
@@ -63,8 +66,8 @@ function blowsOf(view: LayoutShotView): Blow[] {
   return (view.scene.blocking[0]?.tracks ?? []).flatMap(({ entityId: by, marks }) =>
     marks.flatMap(({ hit, time: t }): Blow[] => {
       if (!hit || t > view.shot.duration) return [];
-      const { name, side } = fightMove(hit.move);
-      return [{ t, by, hit, name: `${side === 'L' ? 'left' : 'right'} ${name}`, short: blowFallsShort({ by, ...hit }, entityOf, (id) => view.stateOf(id, t)) }];
+      const { name, side, part } = fightMove(hit.move);
+      return [{ t, by, hit, name: `${side === 'L' ? 'left' : 'right'} ${name}`, byHand: part === 'hand' || part === 'elbow', short: blowFallsShort({ by, ...hit }, entityOf, (id) => view.stateOf(id, t)) }];
     }),
   );
 }
@@ -110,9 +113,9 @@ export const fightMoments: LayoutMomentProvider = {
   momentsOf({ view }) {
     const blows = blowsOf(view);
     const moments = blows.map((blow): LayoutMoment => {
-      const { t, by, hit, name, short } = blow;
+      const { t, by, hit, name, byHand, short } = blow;
       const words = blowWords(view.nameOf(by), view.nameOf(hit.on), name, hit.at, short === null ? hit.outcome : 'misses', goesDown(view, blow));
-      return { atS: t, lengthS: 0, who: by, words, weight: short === null ? WEIGHT[hit.outcome] : LAYOUT_MOMENT_WEIGHT.move };
+      return { atS: t, lengthS: 0, who: by, words, weight: short === null ? WEIGHT[hit.outcome] : LAYOUT_MOMENT_WEIGHT.move, ...(byHand ? { tellsHand: true } : {}) };
     });
     return { moments, posesTold: [...new Set(blows.flatMap(({ by, hit }) => [by, hit.on]))], missing: missesOf(view, blows) };
   },

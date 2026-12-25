@@ -14,7 +14,8 @@ import { assetSpec } from '@/vendor/blockout/engine/assets';
 import type { Entity } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc } from './layout-doc-limits';
-import { cameraWords } from './layout-handoff-camera';
+import { planLayoutExport } from './layout-export-plan';
+import { cameraTold } from './layout-handoff-camera';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
@@ -147,15 +148,12 @@ function standInWords(view: LayoutShotView): string {
 
 function shotPart(view: LayoutShotView, withNumbers: boolean, withLastFrame: boolean): string {
   const { shot, scene } = view;
-  const first = view.at(0).camera;
   const kit = scene.entities.find((entity) => LAYOUT_KIT_IDS.has(entity.assetId));
-  const place = kit ? [`The place is ${assetSpec(kit.assetId).promptNoun}`] : [];
+  const place = kit ? [assetSpec(kit.assetId).promptNoun] : [];
   if (!withNumbers) return [...place.map(sentence), standInWords(view)].filter(Boolean).join(' ');
-  const tilt = (first.tilt * 180) / Math.PI;
-  const lens = `${Math.round(first.focalLength)} mm lens, the camera ${Math.round(first.position.y * 10) / 10} m above the ground${tilt > 12 ? ', looking up' : tilt < -12 ? ', looking down' : ''}`;
   const opening = frameWords(view, 0, true);
   const closing = frameWords(view, shot.duration, true);
-  const lines = [...place, lens, opening.length ? `First frame: ${opening.join('; ')}` : 'First frame: nobody in view'];
+  const lines = [...place, opening.length ? `First frame: ${opening.join('; ')}` : 'First frame: nobody in view'];
   // Where the picture ends as it began, once is enough.
   if (withLastFrame && closing.join() !== opening.join()) lines.push(closing.length ? `Last frame: ${closing.join('; ')}` : 'Last frame: nobody in view');
   return lines.map(sentence).join(' ');
@@ -173,7 +171,7 @@ const momentWords = ({ atS, lengthS, words }: LayoutMoment): string =>
 
 /* ---------------------------------------- what is loose --------------------------------------- */
 
-function looseWords(view: LayoutShotView, withNumbers: boolean): string[] {
+function looseWords(view: LayoutShotView, withNumbers: boolean, handsTold: ReadonlySet<string | null>): string[] {
   const end = view.shot.duration;
   const { told } = toldSubjects(view);
   const seen = told.flatMap((entity) => {
@@ -187,7 +185,11 @@ function looseWords(view: LayoutShotView, withNumbers: boolean): string[] {
     loose.push(`Left and right: at the end ${view.nameOf(left.entity.id)} is left of ${view.nameOf(right.entity.id)}.`);
   }
   const people = told.filter((entity) => assetSpec(entity.assetId).category === 'people');
-  if (people.length > 0) loose.push('Hands: the layout does not say which hand does what. Say it if it matters.');
+  const untold = people.filter((entity) => !handsTold.has(entity.id));
+  if (untold.length > 0) {
+    const whose = untold.length === people.length ? 'does what' : `${list(untold.map((entity) => view.nameOf(entity.id)))} ${untold.length === 1 ? 'uses' : 'use'}`;
+    loose.push(`Hands: the layout does not say which hand ${whose}. Say it if it matters.`);
+  }
   return loose;
 }
 
@@ -233,8 +235,11 @@ function fit(view: LayoutShotView, model: LayoutHandoffModel, pictures: number):
     }
   }
   const { minSeconds, maxSeconds } = model.clip ?? { minSeconds: null, maxSeconds: null };
-  if (maxSeconds !== null && duration > maxSeconds + SAME_SECONDS) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(maxSeconds)} s at most, and this shot is ${secondsWords(duration)} s.`);
-  if (minSeconds !== null && duration < minSeconds - SAME_SECONDS) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(minSeconds)} s at least, and this shot is ${secondsWords(duration)} s.`);
+  // The clip itself, in whole frames: the start measures it, and refuses one a frame past either.
+  const clipSeconds = planLayoutExport(view.shot).durationS;
+  const shotSeconds = Math.round(duration * 100) / 100;
+  if (maxSeconds !== null && clipSeconds > maxSeconds) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(maxSeconds)} s at most, and this shot is ${shotSeconds} s.`);
+  if (minSeconds !== null && clipSeconds < minSeconds) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(minSeconds)} s at least, and this shot is ${shotSeconds} s.`);
   return { settings, doesNotFit };
 }
 
@@ -265,7 +270,12 @@ export function buildLayoutHandoff(
   const parts: LayoutHandoff['parts'] = { goal: goalPart(view), ...(looks.words ? { looks: looks.words } : {}), shot: shotPart(view, withNumbers, true) };
   // In words alone, there is nothing to refer to.
   const titles = looks.pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };
-  if (withNumbers) parts.camera = cameraWords(view);
+  const camera = cameraTold(view, withNumbers);
+  const tellCamera = (opening: string): void => {
+    parts.camera = [opening, camera.does].filter(Boolean).join(' ');
+    if (!parts.camera) delete parts.camera;
+  };
+  tellCamera(camera.brief);
   parts.light = lightPromptWords(
     layoutLightFacts({
       environment: scene.environment,
@@ -294,18 +304,21 @@ export function buildLayoutHandoff(
   // the last frame (where a move ends is in ACTION too), then moves, and last what the shot is
   // about. The heavier the moment, the further over that length the prompt may go to keep it. The
   // creator's own words (their note, how everyone looks, what is heard) are not counted: saying that
-  // June wears a red raincoat is no reason to leave out where she walks.
+  // June wears a red raincoat is no reason to leave out where she walks. Nor is that the camera holds
+  // still: it is never left out, and nothing is left out for it.
   const { most } = model.wordsFor(shot.duration);
-  const theirs = countWords([shot.notes, parts.looks, parts.audio].join(' '));
-  let prompt = written();
-  let lastFrame = withNumbers;
-  for (;;) {
-    const words = countWords(prompt) - theirs;
-    const overLimit = sentLength(prompt) > model.mostCharacters;
-    const lightest = moments.reduce<LayoutMoment | null>(
+  const uncounted = countWords([shot.notes, parts.looks, parts.audio].join(' ')) + camera.uncounted;
+  const lightestLeft = (): LayoutMoment | null =>
+    moments.reduce<LayoutMoment | null>(
       (least, moment) => (least === null || moment.weight < least.weight || (moment.weight === least.weight && moment.lengthS < least.lengthS) ? moment : least),
       null,
     );
+  let prompt = written();
+  let lastFrame = withNumbers;
+  for (;;) {
+    const words = countWords(prompt) - uncounted;
+    const overLimit = sentLength(prompt) > model.mostCharacters;
+    const lightest = lightestLeft();
     const detail = lightest !== null && lightest.weight < LAYOUT_MOMENT_WEIGHT.move;
     if (!overLimit && words <= most) break;
     if (lastFrame && !detail) {
@@ -317,6 +330,17 @@ export function buildLayoutHandoff(
     } else break;
     prompt = written();
   }
+  // Last, the size of the picture, its side and its height, where there is room and no move or blow was
+  // left out: a clip shows them, and without one the first frame's own words do.
+  let opened = cut.every((moment) => moment.weight < LAYOUT_MOMENT_WEIGHT.move);
+  if (opened) {
+    tellCamera(camera.opening);
+    const whole = written();
+    const room = most * (lastFrame ? 1 : roomFor(lightestLeft()?.weight ?? 0));
+    opened = sentLength(whole) <= model.mostCharacters && countWords(whole) - uncounted <= room;
+    if (opened) prompt = whole;
+    else tellCamera(camera.brief);
+  }
 
   const { settings, doesNotFit } = fit(view, model, looks.pictures.length);
   if (cues.length > 0 && model.sound === 'switch') settings.sound = true;
@@ -326,7 +350,7 @@ export function buildLayoutHandoff(
   if (sent > model.mostCharacters) {
     doesNotFit.push(`The prompt is ${sent} characters${sent > prompt.length ? `, ${sent - prompt.length} of them the lines a run adds to say which picture is whose,` : ''} and ${model.name} takes ${model.mostCharacters}: shorten it by ${sent - model.mostCharacters}.`);
   }
-  const loose = looseWords(view, withNumbers);
+  const loose = looseWords(view, withNumbers, new Set(moments.flatMap((moment) => (moment.tellsHand ? [moment.who] : []))));
   if (countWords(prompt) > most) loose.push(`Length: the prompt is ${countWords(prompt)} words, and ${model.name} works best with ${most} or fewer for ${secondsWords(shot.duration)} s.`);
 
   const room = (model.pictures?.max ?? 0) - looks.pictures.length;
@@ -357,6 +381,7 @@ export function buildLayoutHandoff(
     left_out: [
       ...cut.sort((a, b) => a.atS - b.atS).slice(0, MOST_LEFT_OUT).map(momentWords),
       ...(cut.length > MOST_LEFT_OUT ? [`And ${cut.length - MOST_LEFT_OUT} more moments.`] : []),
+      ...(opened ? [] : [camera.opening]),
     ],
   };
 }

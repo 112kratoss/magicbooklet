@@ -36,6 +36,8 @@ export interface LayoutMoment {
   words: string;
   /** One of LAYOUT_MOMENT_WEIGHT, or a number between. */
   weight: number;
+  /** The words say which hand `who` does it with: "a left jab". Whoever has no such moment is listed as loose. */
+  tellsHand?: boolean;
 }
 
 /** A stretch of the shot in which the steps someone takes are part of what a provider tells: a fight's. */

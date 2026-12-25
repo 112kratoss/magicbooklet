@@ -7,8 +7,8 @@ import type { VideoModelId } from '@/lib/client-generation-models';
  * frame run to 10 s. Mirrors `WAN_REFERENCE_MAX_DURATION_SECONDS` and
  * `WAN_3_REFERENCE_MAX_DURATION_SECONDS` (generation-model-runtime.ts) and
  * `GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS` (models.ts), server modules that neither the
- * workflow canvas nor the layout studio's prompt can import, and no model's published description
- * holds; workflow-canvas.test.ts holds them equal to the quote's own rules.
+ * workflow canvas nor the layout studio (its prompt and Deliver's clip panel) can import, and no
+ * model's published description holds; workflow-canvas.test.ts holds them equal to the quote's own rules.
  */
 export const VIDEO_RUN_DURATION_CAPS: Readonly<Partial<Record<VideoModelId, { references?: number; framePair?: number }>>> = {
   'wan-2.7': { references: 10 },

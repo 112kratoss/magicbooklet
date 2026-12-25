@@ -468,7 +468,8 @@ function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   return shape;
 }
 
-function subjectView(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number) {
+/** How a subject looks through a camera: where it is in the picture, how much of its height it fills, and its side. */
+export function subjectView(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number) {
   const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
   // The camera's axes once for the subject, not once for each point of it.
   const lens = projectorOf(camera, aspect);
