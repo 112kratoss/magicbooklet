@@ -651,7 +651,7 @@ function drawFloor(camera: PictureRequest['camera'], colour: Float32Array, wide:
   });
   const [from, to] = ends as [(typeof ends)[0], (typeof ends)[0]];
   /** Where each line of sight of a row meets the ground, x then z; NaN where it does not. */
-  const meets = (row: number, found: Float64Array): Float64Array => {
+  const meets = (row: number, found: Float64Array<ArrayBuffer>): Float64Array<ArrayBuffer> => {
     const y = row + 0.5;
     const start = (end: typeof from, axis: 'x' | 'y' | 'z') => end.origin[axis] + end.down[axis] * y + end.right[axis] * 0.5;
     let ax = start(from, 'x'), ay = start(from, 'y'), az = start(from, 'z');

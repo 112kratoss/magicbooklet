@@ -32,13 +32,13 @@ const EDGE_ERROR_PIXELS = 1.6;
 const LEVEL_EDGE_PIXELS = 4;
 /** A subject only one of the two sees is this many pixels of the frame at most. */
 const ONE_SIDED_PIXELS = 8;
-/** The mean difference of a whole frame, of 255, and of a subject over what it covers, its edges too. */
+/** The mean difference of a whole frame, of 255, and of the inside of one subject. */
 const FRAME_ERROR = 1;
-const SUBJECT_ERROR = 6;
-/** How far the hidden share of a subject may be from the studio's. */
-const HIDDEN_ERROR = 0.03;
-/** Colour and hiding are judged of a subject that covers this many pixels or more. */
-const ENOUGH_PIXELS = 150;
+const SUBJECT_ERROR = 3;
+/** How far the hidden share of a subject may be from the studio's, which is read off pixels and ours off what is in front. */
+const HIDDEN_ERROR = 0.04;
+/** Colour and hiding are judged of a subject with this many pixels inside its outline, or more. */
+const ENOUGH_PIXELS = 100;
 
 type Size = { width: number; height: number };
 
@@ -53,8 +53,8 @@ const add = (entityId: string, assetId: string, x: number, z: number, more: Reco
 const ride = () => made([
   { op: 'set_environment', sceneId: 'sc1', kit: 'env.cityStreet' },
   { op: 'update_shot', shotId: 'sh1', aspect: '9:16' },
-  add('truck', 'vehicle.pickup', 0, 8, { label: 'Truck' }), add('crate', 'prim.cube', 0, 9.5, { y: 1.1, label: 'Crate' }), add('cat', 'animal.cat', 0, 9.5, { y: 2.1 }),
-  add('ana', 'person.woman', 2, 4, { label: 'Ana' }), add('ball', 'prop.ball', 1.5, -2, { scale: 3, label: 'Ball' }),
+  add('truck', 'vehicle.pickup', 0, 8, { label: 'Truck', color: '#2f6fde' }), add('crate', 'prim.cube', 0, 9.5, { y: 1.1, label: 'Crate', color: '#e0a100' }), add('cat', 'animal.cat', 0, 9.5, { y: 2.1 }),
+  add('ana', 'person.woman', 2, 4, { label: 'Ana', color: '#d33f49' }), add('ball', 'prop.ball', 1.5, -2, { scale: 3, label: 'Ball', color: '#2f9e5a' }),
   { op: 'attach_entity', entityId: 'crate', parentId: 'truck' }, { op: 'attach_entity', entityId: 'cat', parentId: 'crate' },
   { op: 'set_marks', shotId: 'sh1', entityId: 'truck', marks: [{ time: 0, x: 0, z: 8, gait: 'walk' }, { time: 6, x: -2, z: -9, gait: 'walk' }] },
   { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 2, z: 4, gait: 'run' }, { time: 4, x: 2, z: -6, gait: 'run' }] },
@@ -121,26 +121,27 @@ async function studioFrame(page: Page, doc: LayoutDoc, sceneId: string, shotId: 
   return bytesOf(png);
 }
 
-/** The mean difference of two drawings of one subject, over the pixels it covers in the first, and how many those are. */
-function subjectError(alone: Uint8Array, mine: Uint8Array, empty: Uint8Array): { pixels: number; mean: number } {
-  let [pixels, total] = [0, 0];
-  for (let at = 0; at < alone.length; at += 3) {
-    if (!differs(alone, empty, at)) continue;
-    pixels++;
-    for (let channel = 0; channel < 3; channel++) total += Math.abs(alone[at + channel]! - mine[at + channel]!);
-  }
-  return { pixels, mean: pixels ? total / pixels / 3 : 0 };
-}
+/** How many pixels a subject covers. */
+const areaOf = (alone: Uint8Array, empty: Uint8Array): number => {
+  let pixels = 0;
+  for (let at = 0; at < alone.length; at += 3) if (differs(alone, empty, at)) pixels++;
+  return pixels;
+};
 
-/** How much of a subject the studio's whole frame does not show: where it is not what the subject alone looks like. */
-function hiddenShare(alone: Uint8Array, whole: Uint8Array, empty: Uint8Array): number {
-  let [pixels, hidden] = [0, 0];
-  for (let at = 0; at < alone.length; at += 3) {
-    if (!differs(alone, empty, at)) continue;
-    pixels++;
-    if (differs(alone, whole, at)) hidden++;
+/**
+ * Where a subject's pixels wholly inside its outline are. One on the outline is mixed with what is
+ * behind it, so it is never the same twice: neither its colour nor whether it is hidden can be read off it.
+ */
+function insideOf(alone: Uint8Array, empty: Uint8Array, { width, height }: Size): number[] {
+  const found: number[] = [];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      let inside = true;
+      for (let near = 0; inside && near < 9; near++) inside = differs(alone, empty, ((y - 1 + Math.floor(near / 3)) * width + x - 1 + (near % 3)) * 3);
+      if (inside) found.push((y * width + x) * 3);
+    }
   }
-  return pixels ? hidden / pixels : 0;
+  return found;
 }
 
 /** The layout with only this entity in its exports, or none. */
@@ -165,7 +166,7 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
   const excused: string[] = [];
   const persons = new Set<string>();
   const hiding: { name: string; studio: number; ours: number; behind: string }[] = [];
-  let colours = 0;
+  let [colours, farthest] = [0, 0];
   const sheet: { studio: Buffer; ours: Buffer; size: Size; name: string }[] = [];
   for (const [name, doc] of Object.entries(docs)) {
     for (const scene of doc.scenes) {
@@ -186,9 +187,8 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
             const mine = new PictureStage(only(doc, entity.id).scenes.find(({ id }) => id === scene.id)!, shot).frameAt(time, size).rgb;
             const wanted = drawnBox(alone, empty, size);
             const seen = ours.subjects.get(entity.id);
-            const { pixels, mean } = subjectError(alone, mine, empty);
             if (!wanted || !seen) {
-              const area = Math.max(pixels, subjectError(mine, alone, empty).pixels);
+              const area = Math.max(areaOf(alone, empty), areaOf(mine, empty));
               expect.soft(area, `${at} ${entity.id} is in one frame only, pixels`).toBeLessThanOrEqual(ONE_SIDED_PIXELS);
               if (wanted || seen) excused.push(`${at} ${entity.id}: ${area} pixels in one frame only`);
               continue;
@@ -206,12 +206,15 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
               edges.push(error);
               if (error > edge) [edge, worst] = [error, `${entity.id} ${side}`];
             }
-            if (pixels < ENOUGH_PIXELS) continue;
+            const inside = insideOf(alone, empty, size);
+            if (inside.length < ENOUGH_PIXELS) continue;
             colours++;
-            expect.soft(mean, `${at} ${entity.id}, its colour, of 255`).toBeLessThan(SUBJECT_ERROR);
+            const off = inside.reduce((sum, index) => sum + Math.abs(alone[index]! - mine[index]!) + Math.abs(alone[index + 1]! - mine[index + 1]!) + Math.abs(alone[index + 2]! - mine[index + 2]!), 0) / inside.length / 3;
+            farthest = Math.max(farthest, off);
+            expect.soft(off, `${at} ${entity.id}, its colour, of 255`).toBeLessThan(SUBJECT_ERROR);
             // Not of a set, whose windows and water the two count differently.
             if (name in OURS && !entity.assetId.startsWith('env.')) {
-              const share = hiddenShare(alone, studio, empty);
+              const share = inside.filter((index) => differs(alone, studio, index)).length / inside.length;
               hiding.push({ name: `${at} ${entity.id}`, studio: share, ours: seen.hidden, behind: seen.hiddenBy[0]?.id ?? '' });
               expect.soft(Math.abs(share - seen.hidden), `${at} ${entity.id}: hidden ${share.toFixed(2)} in the studio, ${seen.hidden.toFixed(2)} here`).toBeLessThan(HIDDEN_ERROR);
             }
@@ -222,7 +225,7 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
       }
     }
   }
-  if (EVIDENCE_DIR) await saveEvidence(EVIDENCE_DIR, frames, edges, [...excused, ...hiding.map((one) => `${one.name}: hidden ${one.studio.toFixed(2)} in the studio, ${one.ours.toFixed(2)} here${one.behind ? `, by ${one.behind}` : ''}`)], sheet);
+  if (EVIDENCE_DIR) await saveEvidence(EVIDENCE_DIR, frames, edges, [`${colours} subjects’ colours, the farthest ${farthest.toFixed(2)} of 255 off`, ...excused, ...hiding.map((one) => `${one.name}: hidden ${one.studio.toFixed(2)} in the studio, ${one.ours.toFixed(2)} here${one.behind ? `, by ${one.behind}` : ''}`)], sheet);
 
   // The detector is awake: another moment of the same shot is not the same frame, nor its subjects where they were.
   const doc = docs.sample!;
