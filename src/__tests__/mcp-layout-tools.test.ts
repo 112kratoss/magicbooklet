@@ -812,7 +812,7 @@ describe('a clip of a layout, asked for and waited for', () => {
   });
 
   it('is an open studio’s where the server does not draw it, and says why', async () => {
-    for (const [why, words] of [['off', /^(?!.*This (shot|server has)).*ask the person to open/su], ['too_long', /This shot would take longer.*ask the person to open/su], ['day_used', /all the clips it draws in a UTC day.*ask the person to open/su]] as const) {
+    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
       const { call, wake } = asking({ by: 'studio', why });
       const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
       expect(data.drawn_by, why).toBe('studio');

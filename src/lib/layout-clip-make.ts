@@ -5,8 +5,7 @@ import { once } from 'node:events';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import sharp from 'sharp';
-
+import sharp from '@/lib/image-decoder';
 import { LayoutClipPainter, layoutClipEncoderArgs, scriptOfShot, type LayoutClipFrame } from '@/lib/layout-clip-render';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import type { LayoutExportPlan } from '@/lib/layout-export-plan';
