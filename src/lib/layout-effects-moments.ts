@@ -167,7 +167,7 @@ export const effectMoments = {
         const [slowIn, slowOut] = [span.fadeIn >= SHOWS_S, span.fadeOut >= SHOWS_S];
         // Cut in at the first frame they are simply there; faded in from it, that is seen.
         if ((span.from > 0 || slowIn) && span.from < end) {
-          moments.push({ atS: span.from, lengthS: span.fadeIn, who: entity.id, words: `${nameOf(entity.id)} ${slowIn ? 'slowly fades into view' : 'appears'}`, weight: WEIGHT.story });
+          moments.push({ atS: span.from, lengthS: Math.min(span.fadeIn, end - span.from), who: entity.id, words: `${nameOf(entity.id)} ${slowIn ? 'slowly fades into view' : 'appears'}`, weight: WEIGHT.story });
         }
         if (span.to !== undefined && span.to < end && presenceAt(entity.presence, span.to) === 0) {
           moments.push({ atS: span.to - span.fadeOut, lengthS: span.fadeOut, who: entity.id, words: `${nameOf(entity.id)} ${slowOut ? 'fades away' : 'is gone'}`, weight: WEIGHT.story });

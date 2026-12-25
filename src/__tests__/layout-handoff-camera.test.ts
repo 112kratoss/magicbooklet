@@ -383,6 +383,13 @@ describe('a camera mounted on something', () => {
     expect(toldOf(down).clip).toContain(' of TRUCK');
   });
 
+  it('is on board of nothing that drives over it', () => {
+    for (const assetId of ['vehicle.train', 'vehicle.bus', 'vehicle.van']) {
+      const passes = [put('it', assetId, 0, -40, 180), { op: 'set_marks', shotId: 'sh1', entityId: 'it', marks: [{ time: 0, x: 0, z: -40 }, { time: 8, x: 0, z: 40 }] }, still({ y: 1.2, z: 0 })];
+      for (const model of ['wan-2.7', 'kling-3.0-turbo']) expect(handed(passes, model).parts.action, `${assetId}, ${model}`).toMatch(/IT drives toward us/u);
+    }
+  });
+
   it('moves with somebody who carries it', () => {
     const walks = { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'walk' }, { time: 6, x: 0, z: -6, gait: 'walk' }] };
     expect(on('june', [JUNE, walks], { time: 0, x: 0, y: 1.6, z: 0, panDeg: 0 }).clip).toMatch(/The camera is fixed to JUNE and moves with them\.$/u);

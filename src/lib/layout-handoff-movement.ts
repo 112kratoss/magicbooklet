@@ -114,12 +114,12 @@ function seenIn(view: LayoutShotView, id: string, { from, to }: Pick<Leg, 'from'
 function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): string | null {
   const gap = (other: Entity, time: number) => {
     const [a, b] = [view.stateOf(entity.id, time), view.stateOf(other.id, time)];
-    if (!a || !b || !view.isThere(other.id, time)) return Infinity;
+    if (!a || !b) return Infinity;
     const sizes = [entity, other].reduce((sum, one) => sum + assetSpec(one.assetId).footprint * one.transform.scale, 0);
     return Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) - sizes;
   };
   const near = view.subjects
-    .filter((other) => other.id !== entity.id && other.attachedTo !== entity.id && entity.attachedTo !== other.id)
+    .filter((other) => other.id !== entity.id && other.attachedTo !== entity.id && entity.attachedTo !== other.id && view.isThere(other.id, to))
     .map((other) => ({ other, end: gap(other, to), start: gap(other, from) }))
     .filter(({ end, start }) => end < BESIDE_M && start > end + 0.5)
     .sort((a, b) => a.end - b.end)[0];
@@ -256,7 +256,8 @@ function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers:
     if (!seen) continue;
     const state = view.stateOf(one.id, midway)!;
     const verb = one !== entity ? 'rides' : isLying(state) ? 'slides along the ground' : verbOf(entity, state.gait);
-    if (one === entity && carriesCamera(view, entity, midway)) {
+    // All the way: a train that goes over a camera in its way has it inside for a moment.
+    if (one === entity && [leg.from, midway, leg.to].every((time) => carriesCamera(view, entity, time))) {
       const stops = leg.to < view.shot.duration - STEP_S;
       return { atS: leg.from, lengthS: leg.to - leg.from, who: one.id, words: `${view.nameOf(entity.id)} ${verb} on, the camera on board${stops ? ', and stops' : ''}`, weight: weightOf([entity, ...carries]) };
     }

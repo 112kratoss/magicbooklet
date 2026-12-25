@@ -86,6 +86,7 @@ it.each([
   ['with the end of the shot', { fromS: 0, toS: 8, fadeOutS: 4 }, '4 to 8 s, ANA fades away.'],
   ['past it', { fromS: 0, toS: 10, fadeOutS: 4 }, '6 to 8 s, ANA begins to fade away.'],
   ['from its start', { fromS: 0, fadeInS: 3 }, '0 to 3 s, ANA slowly fades into view.'],
+  ['into it for longer than it lasts', { fromS: 0, fadeInS: 12 }, '0 to 8 s, ANA slowly fades into view.'],
   ['just before the end', { fromS: 0, toS: 7.9, fadeOutS: 4 }, '3.9 to 7.9 s, ANA fades away.'],
   ['never: a cut at the end', { fromS: 0, toS: 8 }, 'Nobody moves from their place.'],
 ])('tells who fades %s', (_, span, words) => {
@@ -101,4 +102,7 @@ it('has nobody move on the spot before they are there or after they are gone, or
   const walks = { op: 'set_marks', shotId: 'sh1', entityId: 'ben', marks: [{ time: 0, x: 3, z: 0, gait: 'walk' }, { time: 4, x: -0.2, z: 0, gait: 'walk' }] };
   expect(actionOf([walks])).toContain('up to ANA');
   expect(actionOf([walks, there('ana', { fromS: 0, toS: 2 })])).not.toContain('up to ANA');
+  // Who appears where they set out from is nobody they go to.
+  const leaves = { op: 'set_marks', shotId: 'sh1', entityId: 'ben', marks: [{ time: 0, x: -0.2, z: 0.3, gait: 'walk' }, { time: 6, x: -0.2, z: 1.7, gait: 'walk' }] };
+  expect(actionOf([leaves, there('ana', { fromS: 4 })])).not.toContain('up to ANA');
 });
