@@ -369,6 +369,8 @@ const SERVICE_ROUTES = [
   '/api/cron/generation-completions',
   '/api/cron/generation-model-verification',
   '/api/cron/kie-account-balance',
+  // No scheduled job: request_layout_export wakes it for the one clip it names.
+  '/api/cron/layout-export-draw',
   '/api/cron/media-preview-repair',
   '/api/cron/media-upload-reclaim',
   '/api/cron/mobile-push-receipts',

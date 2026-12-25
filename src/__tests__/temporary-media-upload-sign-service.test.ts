@@ -234,6 +234,21 @@ describe('createTemporaryMediaUploadIntent', () => {
     }));
   });
 
+  it('asks again where the answer to issuing was lost, and takes a refusal at its word', async () => {
+    const issuing = async (...answers: Array<{ data: unknown; error: { message: string } | null }>) => {
+      const h = createClient();
+      const others = h.rpc.getMockImplementation()!;
+      h.rpc.mockImplementation(async (fn) => (fn === 'mark_upload_byte_reservation_issued' ? answers.shift() : others(fn)) as never);
+      const result = await createTemporaryMediaUploadIntent({ body: { kind: 'image', mimeType: 'image/png', fileName: 'a.png', sizeBytes: 12 }, userId: 'user-1', client: h.client });
+      return { ok: result.ok, asked: h.rpc.mock.calls.filter(([fn]) => fn === 'mark_upload_byte_reservation_issued').length };
+    };
+    const lost = { data: null, error: { message: 'connection reset' } };
+    const yes = { data: true, error: null };
+    expect(await issuing(lost, yes)).toEqual({ ok: true, asked: 2 });
+    expect(await issuing(lost, lost, yes)).toEqual({ ok: false, asked: 2 });
+    expect(await issuing({ data: false, error: null }, yes)).toEqual({ ok: false, asked: 1 });
+  });
+
   it('refuses to hand out a signed URL it could not record', async () => {
     // An unrecorded upload is an object the reclaim sweep can never find, which
     // is the leak this table exists to close. Failing the request is the only

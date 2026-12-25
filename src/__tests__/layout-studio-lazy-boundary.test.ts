@@ -182,11 +182,18 @@ const MAY_IMPORT_THREE = new Set([
 ]);
 
 /**
- * The one way into the drawing code from outside the studio: the agents' MCP server loads a
- * layout's picture when it is asked for one. The module is `server-only`, so no page can hold it.
+ * The ways into the drawing code from outside the studio, all the server's own. The agents' MCP
+ * server loads it when a picture is asked for, and when it works out how long a clip takes to draw;
+ * and the route that draws a clip has it from the start. No page can hold any of them: a route
+ * handler is in no page's bundle, and what loads them is `server-only` or needs Node to load at all.
  */
 const PICTURES = 'lib/layout-pictures.ts';
-const PICTURES_DOOR = `lib/mcp-server-service.ts -> import() -> ${PICTURES} -> three`;
+const CLIP_MAKER = 'lib/layout-clip-make.ts';
+const SERVER_DOORS = [
+  `app/api/cron/layout-export-draw/route.ts -> lib/layout-export-draw-route-adapter-service.ts -> lib/layout-export-draw-service.ts -> ${CLIP_MAKER} -> lib/layout-clip-render.ts -> lib/layout-picture-stage.ts -> three`,
+  'lib/mcp-server-service.ts -> import() -> lib/layout-clip-render.ts -> lib/layout-picture-stage.ts -> three',
+  `lib/mcp-server-service.ts -> import() -> ${PICTURES} -> three`,
+];
 
 describe("the layout studio's lazy boundary", () => {
   const beforeTheBoundary = staticClosure([
@@ -279,9 +286,10 @@ describe("the layout studio's lazy boundary", () => {
   });
 
   it('lets nothing outside the studio pull the viewport, three.js or the studio into its bundle', () => {
-    // But for the server's own door, which is one import() of a module no client may import.
-    expect(boundaryOffenders(sourcesUnder(SRC))).toEqual([PICTURES_DOOR]);
-    expect(importsOf(path.join(SRC, PICTURES)).runtime).toContain('server-only');
+    // But for the server's own doors.
+    expect(boundaryOffenders(sourcesUnder(SRC))).toEqual(SERVER_DOORS);
+    for (const file of [PICTURES, CLIP_MAKER]) expect(importsOf(path.join(SRC, file)).runtime, file).toContain('server-only');
+    expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).toContain('node:crypto');
     expect(importsOf(path.join(SRC, 'lib/mcp-server-service.ts')).runtime).not.toContain('@/lib/layout-pictures');
   });
 
@@ -291,7 +299,7 @@ describe("the layout studio's lazy boundary", () => {
       sourcesUnder(SRC)
         .filter((file) => read(file).dynamic.some((specifier) => {
           const target = resolveLocal(specifier, file);
-          return target !== null && /^lib\/layout-picture/u.test(relative(target));
+          return target !== null && /^lib\/layout-(picture|clip)/u.test(relative(target));
         }))
         .map(relative);
     expect(doors()).toEqual(['lib/mcp-server-service.ts']);
@@ -318,7 +326,7 @@ describe("the layout studio's lazy boundary", () => {
     const caught = (kind: 'runtime' | 'dynamic', specifier: string, chain: string): void => {
       const offenders = boundaryOffenders(all, withImport(page, kind, specifier));
       expect(offenders, specifier).toContain(chain);
-      expect(offenders.filter((offender) => !offender.endsWith(chain) && offender !== PICTURES_DOOR), specifier).toEqual([]);
+      expect(offenders.filter((offender) => !offender.endsWith(chain) && !SERVER_DOORS.includes(offender)), specifier).toEqual([]);
     };
 
     // The studio's page component, for one function it exports.
@@ -342,7 +350,7 @@ describe("the layout studio's lazy boundary", () => {
     expect(through.length).toBeGreaterThan(20);
 
     // And a light file of the studio's is nobody's offence: the words, the store's types.
-    expect(boundaryOffenders(all, withImport(page, 'runtime', '@/lib/layout-studio-words'))).toEqual([PICTURES_DOOR]);
+    expect(boundaryOffenders(all, withImport(page, 'runtime', '@/lib/layout-studio-words'))).toEqual(SERVER_DOORS);
   });
 
   it('imports the viewport at run time only where the list says', () => {

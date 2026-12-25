@@ -69,6 +69,8 @@ import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { createGenerationModelQuote } from '@/lib/generation-model-quote-service';
 import { createLayoutFromOps, editLayoutWithOps } from '@/lib/layout-agent-service';
 import type { drawLayoutPictures } from '@/lib/layout-pictures';
+import { chooseLayoutClipDrawer, isLayoutClipThisServers, wakeLayoutClipDrawing } from '@/lib/layout-server-clip';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { readLayoutExportRequest, readRequestedLayoutClip, requestLayoutExport } from '@/lib/layout-export-request-service';
 import { listLayoutProjects, readLayoutProject } from '@/lib/layout-project-service';
 import { MCP_LAYOUT_INSTRUCTIONS, MCP_LAYOUT_TOOLS } from '@/lib/mcp-layout-tools';
@@ -282,10 +284,17 @@ export type McpToolServices = {
   editLayoutWithOps: typeof editLayoutWithOps;
   /** A layout's shots drawn for the answer; loaded when first asked for, since it brings three.js. */
   drawLayoutPictures: typeof drawLayoutPictures;
-  /** Clips of a layout an agent asks for and an open studio draws (`layout-export-request-service.ts`). */
+  /** Clips of a layout an agent asks for (`layout-export-request-service.ts`). */
   requestLayoutExport: typeof requestLayoutExport;
   /** The day's clips agents asked for, for the account: the count a deleted layout takes nothing from. */
   countAgentLayoutExportRequestsSince: typeof countAgentLayoutExportRequestsSince;
+  /** Whether this server draws that clip or an open studio must, and the start of its drawing (`layout-server-clip.ts`). */
+  chooseLayoutClipDrawer: typeof chooseLayoutClipDrawer;
+  wakeLayoutClipDrawing: typeof wakeLayoutClipDrawing;
+  /** Whether a request that waits is this server's to draw. */
+  isLayoutClipThisServers: typeof isLayoutClipThisServers;
+  /** From a few frames drawn now; loaded when first asked for, as the pictures are. */
+  estimateLayoutClipMs: (doc: LayoutDoc, shotId: string) => Promise<number>;
   readLayoutExportRequest: typeof readLayoutExportRequest;
   readRequestedLayoutClip: typeof readRequestedLayoutClip;
   /** Whether a creation's owner is the caller or an identity linked to the caller (a guest's run). */
@@ -418,6 +427,10 @@ export function defaultMcpToolServices(): McpToolServices {
     drawLayoutPictures: async (...asked) => (await import('@/lib/layout-pictures')).drawLayoutPictures(...asked),
     requestLayoutExport,
     countAgentLayoutExportRequestsSince,
+    chooseLayoutClipDrawer,
+    wakeLayoutClipDrawing,
+    isLayoutClipThisServers,
+    estimateLayoutClipMs: async (doc, shotId) => (await import('@/lib/layout-clip-render')).estimateLayoutClipMs(doc, shotId),
     readLayoutExportRequest,
     readRequestedLayoutClip,
     isOwnOrLinkedAccountId,
