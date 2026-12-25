@@ -315,7 +315,7 @@ export function replacesTheCast(answer: Readonly<Record<string, unknown>>, film:
   const redraws = (text: string) => WILL_NOT_HAVE_THEM.test(text) || (!/\boriginals?\b/i.test(story) && CALLS_THEM_ORIGINAL.test(text));
   if (texts(answer).some(redraws)) return true;
 
-  const full = (values: readonly unknown[]) => values.map((value) => fullScreenNames(textOf(value), cast)).join(' . ');
+  const full = (values: readonly unknown[]) => values.map((value) => fullScreenNames(textOf(value), cast, moments)).join(' . ');
   const heard = ` ${`${story} . ${directed}`.toUpperCase().split(/[^\p{L}\p{N}]+/u).join(' ')} `;
   /** Named in capitals, and neither one of the cast, in whole or for short, nor somebody of the story. */
   const namesAnother = (text: string) => capitalNames(text, cast).some((words) => (
@@ -344,26 +344,36 @@ function ownLastWord({ screenName }: Pick<DirectedCastMember, 'screenName'>, cas
   return last && cast.filter((member) => nameWords(member.screenName).includes(last)).length === 1 ? last : undefined;
 }
 
-/** Two letters in capitals that are a word, whoever's initials they are. */
-const NO_INITIALS = new Set(['AM', 'AT', 'BY', 'DR', 'GO', 'HE', 'IN', 'IS', 'IT', 'MR', 'MS', 'NO', 'OF', 'OH', 'OK', 'ON', 'OR', 'PM', 'SO', 'TO', 'TV', 'UP', 'US', 'WE']);
+/** Letters in capitals that are a camera's, a mixer's or a cry, whoever's initials they are. */
+const NO_INITIALS = new Set(['FPS', 'SFX', 'VFX', 'MCU', 'MLS', 'MWS', 'BTS', 'BRR', 'GRR', 'HMM', 'PFF', 'PST', 'SHH', 'TCH', 'TSK']);
 
 /**
  * A text with everybody in it named in full. A director short of words wrote "RITUALIST's knee meets WHF's
- * forearms" (2026-12-26), and the film model is told of nobody by those names.
+ * forearms" (2026-12-26), and the film model is told of nobody by those names. Initials are only read in
+ * `anAct`, what is done in the film, whose moments are given for their words: a camera's shorthand is no
+ * character. They are three letters that make no word, for a name left short is better than a wrong one.
  */
-export function fullScreenNames(text: string, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): string {
+export function fullScreenNames(text: string, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>, anAct?: DirectedFilm['moments']): string {
   const initialsOf = ({ screenName }: Pick<DirectedCastMember, 'screenName'>) => nameWords(screenName).map((word) => word[0]).join('');
-  return cast.reduce((told, member) => {
-    const { screenName } = member;
-    const initials = initialsOf(member);
+  const words = new Set([...cast.map(({ screenName }) => screenName), ...(anAct ?? []).map(({ moment }) => moment)].flatMap(nameWords));
+  const areTheirs = (initials: string) => /^[^AEIOUY]{3,}$/.test(initials) && !NO_INITIALS.has(initials) && !words.has(initials)
+    && cast.filter((other) => initialsOf(other) === initials).length === 1;
+  const forShort = cast.map((member) => {
     const last = ownLastWord(member, cast);
-    const short = [
-      ...(last ? [`(?<!\\p{Lu}{2}[\\s-]+)(?:THE\\s+)?(?:(?:${nameWords(screenName).map(escapeRegExp).join('|')})[\\s-]+)*${escapeRegExp(last)}(?!\\s+\\p{Lu}{2})`] : []),
-      ...(initials.length >= 2 && !NO_INITIALS.has(initials) && cast.filter((other) => initialsOf(other) === initials).length === 1 ? [`(?:THE\\s+)?${escapeRegExp(initials)}`] : []),
-    ];
-    if (!short.length) return told;
-    return told.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${[escapeRegExp(screenName), ...short].join('|')})(?![\\p{L}\\p{N}])`, 'gu'), () => screenName);
-  }, spellScreenNames(text, cast));
+    const initials = initialsOf(member);
+    return [
+      ...(last ? [`(?<!\\p{Lu}{2}[\\s-]+)(?:THE\\s+)?(?:(?:${nameWords(member.screenName).map(escapeRegExp).join('|')})[\\s-]+)*${escapeRegExp(last)}(?!\\s+\\p{Lu}{2})`] : []),
+      ...(anAct && areTheirs(initials) ? [`(?:THE\\s+)?${initials}`] : []),
+    ].join('|') || '(?!)';
+  });
+  // All of them at once, the names in full before any for short, so that a name just written is not read again.
+  const inFull = [...cast].sort((a, b) => b.screenName.length - a.screenName.length);
+  const any = [...inFull.map(({ screenName }) => escapeRegExp(screenName)), ...forShort].map((own) => `(${own})`).join('|');
+  if (!any) return text;
+  const theirs = [...inFull, ...cast];
+  return spellScreenNames(text, cast).replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${any})(?![\\p{L}\\p{N}])`, 'gu'), (...found) => (
+    theirs[found.slice(1, theirs.length + 1).findIndex((own) => own !== undefined)].screenName
+  ));
 }
 
 /** A screen name however a writer spelled it: "the white-haired fighter" is THE WHITE HAIRED FIGHTER. */
@@ -460,10 +470,11 @@ function shotSeconds(
 export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>): MangaFilmPlan | null {
   const { cast, moments } = film;
   const told = (value: unknown) => fullScreenNames(textOf(value), cast);
+  const done = (value: unknown) => fullScreenNames(textOf(value), cast, moments);
   const lines = filmLines(moments);
   let reached = 0;
   const shots = records(answer.shots).flatMap((shot) => {
-    const act = told(shot.act);
+    const act = done(shot.act);
     if (!act) return [];
     const at = Math.round(Number(shot.atMoment)) - 1;
     // The story never runs backwards, whatever number a shot was given.
@@ -496,7 +507,7 @@ export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, fil
     cameraLife: told(answer.cameraLife),
     firstFrame: told(answer.firstFrame),
     geography: told(answer.geography),
-    movement: new Map(records(answer.movement).map((entry) => [told(entry.screenName).toUpperCase(), told(entry.moves)])),
+    movement: new Map(records(answer.movement).map((entry) => [done(entry.screenName).toUpperCase(), done(entry.moves)])),
     physics: told(answer.physics),
     shots: shots.map(({ act, camera, hits }, index) => ({
       ...seenSpeaking(act, camera, said[index].map((at) => lines[at])), seconds: seconds[index], says: said[index], ...(hits === undefined ? {} : { hits }),
@@ -636,7 +647,7 @@ export function repairMangaPlan(
   const left: string[] = [];
   const faults = records(answer.faults).flatMap((entry) => {
     const at = Math.round(Number(entry.shot)) - 1;
-    const act = fullScreenNames(textOf(entry.repairedAct), film.cast);
+    const act = fullScreenNames(textOf(entry.repairedAct), film.cast, film.moments);
     if (!act || !plan.shots[at]) return [];
     const said = `Shot ${at + 1}: ${textOf(entry.fault)}`;
     named.push(at);

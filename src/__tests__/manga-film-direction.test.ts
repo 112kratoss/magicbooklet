@@ -127,6 +127,21 @@ describe('who a shot names', () => {
     expect(full('RITUALIST\'s knee meets WHF\'s crossed forearms, and THE RITUALIST skids.'))
       .toBe('THE MARKED RITUALIST\'s knee meets THE WHITE HAIRED FIGHTER\'s crossed forearms, and THE MARKED RITUALIST skids.');
     expect(full('The white-haired fighter ducks THE MARKED RITUALIST.')).toBe('THE WHITE HAIRED FIGHTER ducks THE MARKED RITUALIST.');
+    // A name of theirs, a word of the story, a cry and a camera's shorthand are nobody's initials.
+    const named = (...screenNames: string[]) => screenNames.map((screenName) => ({ ...FILM.cast[0], screenName }));
+    for (const [own, act] of [
+      [named('THE DJ', 'THE DARK JUDGE'), 'THE DJ kicks THE DARK JUDGE.'],
+      [named('THE MASKED MAN', 'THE MUTE ARMED NUN'), 'THE MASKED MAN sweeps THE MUTE ARMED NUN.'],
+      [named('THE TWR GUARD', 'THE TALL WHITE RIDER'), 'THE TWR GUARD ducks THE TALL WHITE RIDER.'],
+      [named('THE BIG ANGRY MAN', 'THE SILENT HOODED HUNTER'), 'BAM, a fist lands. SHH, and SFX of a door.'],
+      [named('THE PALE OLD VETERAN', 'THE LONE SAMURAI'), 'POV of the blade, LS, racing round.'],
+    ] as const) expect(full(act, [...own]), act).toBe(act);
+    const story = { ...FILM, cast: named('THE BLACK KNIGHT TYRANT', 'THE WAITER'), moments: [moment('THE WAITER slams the door of the BKT van.')] };
+    expect(readMangaFilmPlan(answer({ shots: [shot(1, 'THE WAITER kicks the BKT door.')] }), story)!.shots[0].act).toBe('THE WAITER kicks the BKT door.');
+    const camera = (words: string) => readMangaFilmPlan(answer({ shots: [shot(1, 'WHF turns.', { camera: words })] }), { ...FILM, cast })!.shots[0].camera;
+    expect(camera('WHF on the left, close on RITUALIST.')).toBe('WHF on the left, close on THE MARKED RITUALIST.');
+    // A name just written is not read again.
+    expect(full('KNT kicks RIDER.', named('THE KNIGHT OF THORNS RIDER', 'THE KIND NIGHT TAILOR'))).toBe('THE KIND NIGHT TAILOR kicks THE KNIGHT OF THORNS RIDER.');
     // A word two of them share is nobody's, and neither are initials two of them share.
     const both = [cast[0], { ...FILM.cast[1], screenName: 'THE WELL HIDDEN FIGHTER' }];
     expect(full('FIGHTER trips WHF.', both)).toBe('FIGHTER trips WHF.');

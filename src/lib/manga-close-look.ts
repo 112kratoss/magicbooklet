@@ -75,6 +75,10 @@ function whoIsIn<Member extends LookedAt>(text: string, cast: readonly Member[])
   return namesIn(spellScreenNames(text, cast), cast);
 }
 
+function whoIsInPanel<Member extends LookedAt>({ moment, lines }: MangaPanel, cast: readonly Member[]): Member[] {
+  return whoIsIn(`${moment} ${lines.map(({ speaker }) => speaker).join(' ')}`, cast);
+}
+
 /** Who a name stands for: a model told who somebody really is now and then answers under that name. */
 function memberCalled<Member extends LookedAt>(name: string, cast: readonly Member[]): Member | undefined {
   return whoIsIn(name, cast)[0]
@@ -82,11 +86,14 @@ function memberCalled<Member extends LookedAt>(name: string, cast: readonly Memb
 }
 
 /** The panels, by their place in the reading (from 0), that are looked at by themselves, in reading order: fewer for a short clip, which costs less. */
-export function panelsToLookAt({ panels, plan = [] }: Pick<LookedReading, 'panels' | 'plan'>, durationSeconds: number): number[] {
+export function panelsToLookAt({ panels, plan = [], cast = [] }: Pick<LookedReading, 'panels' | 'plan'> & Partial<Pick<LookedReading, 'cast'>>, durationSeconds: number): number[] {
+  // One real person is whoever is none of the others. Two could be taken for each other, and nothing on file tells them apart.
+  const real = cast.filter(({ realPerson }) => realPerson);
+  const mixesThemUp = (panel: MangaPanel) => real.length > 1 && whoIsInPanel(panel, cast).some((member) => real.includes(member));
   const planned = new Set(plan.map(({ panel }) => panel - 1));
   return panels
     .map((panel, index) => ({ panel, index, first: planned.has(index) }))
-    .filter(({ panel }) => panel.box !== null && !panel.leaveOut)
+    .filter(({ panel }) => panel.box !== null && !panel.leaveOut && !mixesThemUp(panel))
     // The film's own first, then what the story turns on: a blow the plan left out may belong in it.
     .sort((a, b) => Number(b.first) - Number(a.first) || b.panel.weight - a.panel.weight || a.index - b.index)
     .slice(0, Math.min(MOST_PANELS, mangaMostMoments(durationSeconds) + PANELS_TO_SPARE))
@@ -114,7 +121,7 @@ export function sheetsToDraw<Member extends LookedAt>({ panels, cast }: Pick<Loo
   const seen = cast.filter((member) => hasOwnSheet(member, cast)).map((member) => ({
     member,
     panels: panels
-      .map((panel, index) => ({ panel, index, named: whoIsIn(`${panel.moment} ${panel.lines.map(({ speaker }) => speaker).join(' ')}`, cast) }))
+      .map((panel, index) => ({ panel, index, named: whoIsInPanel(panel, cast) }))
       .filter(({ panel, named }) => panel.box !== null && !panel.leaveOut && named.includes(member))
       .sort((a, b) => area(b.panel) / b.named.length - area(a.panel) / a.named.length)
       .slice(0, MOST_CUTS_A_SHEET)
@@ -329,6 +336,7 @@ const LEAST_LOOK_WORDS = 25;
 const SAYS = /[,;]?\s*(?:\b(?:and|while|as|then)\s+(?:(?:he|she|they)\s+)?)?\b(?:says?|saying)\b(.*)$/;
 /** What is done after nothing said, or after lettering: "says nothing and drives a knee into his ribs", "says OH as he falls". */
 const AFTER_NO_WORDS = /^\s*(?:nothing|[^\p{Ll}]*)\s*,?\s*\b(and|then|as|while)\s+(?:then\s+)?(.+?)[.!?]*$/u;
+const HAS_A_DOER = /^(?:\p{Lu}|(?:his|her|its|their|the|an?|he|she|they|it|one|both)\b)/u;
 /** The same after words that are told: only what is surely an act, and no more of what was said. */
 const AFTER_WORDS = /\b(?:and|then)\s+(?:then\s+)?((?!(?:his|its|is|was|has|this|us|always|as|does|yes)\b)[a-z]+s\b.*?)[.!?]*$/;
 
@@ -344,10 +352,13 @@ function withoutSpeech(moment: string): string {
     const words = SAYS.exec(sentence)?.[1] ?? '';
     const acts = /\b(?!(?:he|she|they)\b)[a-z]{2,}/.test(act);
     const [, how, then] = AFTER_NO_WORDS.exec(words) ?? [];
-    if (how === 'as' || how === 'while') return [acts ? `${act} ${how} ${then}.` : `${then[0].toUpperCase()}${then.slice(1)}.`];
     const next = then ?? AFTER_WORDS.exec(words)?.[1];
-    if (next) return [`${act}${acts ? ' and' : ''} ${next}.`];
-    return acts ? [`${act}.`] : [];
+    // With nothing done before it, what has a doer of its own stands by itself: "says nothing and his fist lands".
+    const alone = !acts && next && (how === 'as' || how === 'while' || HAS_A_DOER.test(next));
+    if (!next || !/\p{Ll}{2}/u.test(next)) return acts ? [`${act}.`] : [];
+    if (alone) return [`${next[0].toUpperCase()}${next.slice(1)}.`];
+    if (how === 'as' || how === 'while') return [`${act} ${how} ${next}.`];
+    return [`${act}${acts ? ' and' : ''} ${next}.`];
   }).join(' ');
 }
 
