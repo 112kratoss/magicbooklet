@@ -14,7 +14,7 @@
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
 
-import { add, bodyPoints, hasMannequinRig, mix, stagedBody, sub, times, toScene, v3, type BodyPoints } from './layout-mannequin';
+import { add, bodyPoints, crownOf, hasMannequinRig, mix, stagedBody, sub, times, toScene, v3, type BodyPoints } from './layout-mannequin';
 import { presenceAt, type LayoutPresenceSpan } from './layout-presence';
 
 /** One colour a family, the same in the studio and in the clip: what lets a prompt say "the orange is fire". */
@@ -237,7 +237,9 @@ export function effectPlace(anchor: LayoutEffectAnchor | undefined, hostOf: Effe
   if (!host) return null;
   const onBody = placeOnBody(host, anchor.part);
   if (onBody) return onBody;
-  const height = entityHeight(host.entity.assetId, host.entity.transform.scale, host.entity.params);
+  // Somebody nobody gives a pose of is as tall as they are drawn, which is over their catalogue height.
+  const { assetId, transform, params } = host.entity;
+  const height = hasMannequinRig(assetId) ? crownOf(assetId) * transform.scale : entityHeight(assetId, transform.scale, params);
   const place = { x: host.position.x, y: host.position.y + height * PART_HEIGHT[anchor.part], z: host.position.z };
   if (anchor.part !== 'front') return place;
   const [way, far] = [facingOf(host), frontOf(host, height)];

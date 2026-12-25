@@ -22,7 +22,7 @@ const misses = (of: LayoutDoc) => buildLayoutShotReport(of, 'sh1').problems.filt
 describe('a fight with an older person, saved before they stooped ahead', () => {
   it('reads as it did, in the report and in the prompt', () => {
     expect(buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message)).toEqual(saved.problems);
-    expect(blows(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action)).toBe(blows(saved.action));
+    expect(blows(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action!)).toBe(blows(saved.action));
   });
 
   it('is still told of a blow that no longer reaches, once somebody is moved', () => {

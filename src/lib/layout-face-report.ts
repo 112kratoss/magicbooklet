@@ -13,6 +13,7 @@ import type { LayoutScene, LayoutShot } from './layout-doc-limits';
 import { isFaceHeadJoint, type FaceBeat } from './layout-face';
 import { leanScene } from './layout-lean-scene';
 import { fromHead, hasMannequinRig, headOf, stagedBody, type StagedBody } from './layout-mannequin';
+import { isPresentAt } from './layout-presence';
 import type { LayoutReportLines } from './layout-report-lines';
 
 /** How a face is had: a turned one still reads, one from behind or out of the frame does not. */
@@ -138,7 +139,7 @@ export class SceneFaces {
       const evaluator = new ShotEvaluator(leanScene(scene, take!, [id]), filmed);
       const headAt = once((t): Head | null => {
         const state = evaluator.evaluate(t).entities.find((candidate) => candidate.entityId === id);
-        if (!state) return null;
+        if (!state || !isPresentAt(entity.presence, t)) return null;
         // Where it is drawn: somebody knocked down has their face near the ground, and up.
         const body = stagedBody(entity, state);
         const at = headOf(body);

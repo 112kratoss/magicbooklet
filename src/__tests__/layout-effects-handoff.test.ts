@@ -27,10 +27,10 @@ it('tells a shot’s effects among its other moments, and who appears', () => {
   // A model that is shown the clip is told what each colour in it stands for, once.
   const shown = buildLayoutHandoff(applied.doc, 'sh1', on('happywan')).parts;
   expect(shown.action).toBe(
-    "0 to 8 s, Steady rain falls (white in the clip). 1.5 s, June lands a right cross on Ray's head, and Ray staggers back. " +
+    "0 to 8 s, Steady rain falls (white in the clip). 1.5 s, June lands a right cross on Ray's head; Ray staggers back. " +
       '1.5 to 2.3 s, A shockwave rings out over the ground where the blow of June lands (bright cyan in the clip). ' +
       '1.5 to 1.8 s, Orange light and sparks burst where the blow of June lands (bright orange in the clip). ' +
-      "3 s, Ray throws a left hook at June's head, and June blocks it. " +
+      "3 s, Ray throws a left hook at June's head; June blocks it. " +
       '4 to 6 s, An explosion bursts, throws burning pieces out and leaves smoke. 5 to 6 s, Max slowly fades into view.',
   );
   expect(shown.shot).toMatch(/Max is the green figure that comes in later/u);

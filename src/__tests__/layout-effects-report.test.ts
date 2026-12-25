@@ -58,23 +58,18 @@ describe('the report of somebody who is not always there', () => {
   });
 
   it('warns of a face or a blow at a moment its actor, or the one it is for, is not there', () => {
-    const mark = (entityId: string, more: Record<string, unknown>) => ({ op: 'add_mark', shotId: 'sh1', entityId, mark: { time: 2, x: 0, z: 0, gait: 'walk', ...more } });
-    const away = (entityId: string) => ({ op: 'set_presence', entityId, spans: [{ fromS: 4 }] });
-    const pair = [person('ana', 0, 0), person('ben', 0.9, 0)];
-    const face = build([camera, ...pair, mark('ana', {})]);
-    // The face is another operation's work: what this reads is what it leaves.
-    const having = (change: (track: { marks: object[]; layers?: object }) => void) => (doc: LayoutDoc): LayoutDoc => {
-      const copy = structuredClone(doc);
-      change(copy.scenes[0]!.blocking[0]!.tracks[0]!);
-      return copy;
-    };
-    const lost = (leave: (doc: LayoutDoc) => LayoutDoc, ...ops: unknown[]) =>
-      buildLayoutShotReport(leave(build(ops, face)), 'sh1').problems.find((found) => found.kind === 'acts_while_absent');
-    const smiling = having((track) => (track.layers = { face: [{ time: 2 }] }));
-    expect(lost(smiling)).toBeUndefined();
-    expect(lost(smiling, away('ana'))).toMatchObject({ severity: 'warning', t: 2, entityIds: ['ana'] });
+    const away = (entityId: string, spans: object[] = [{ fromS: 4 }]) => ({ op: 'set_presence', entityId, spans });
+    const actor = { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.actor', x: 0, z: 0, headingDeg: 180, label: 'ana' };
+    const close = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 1.6, lookAt: { x: 0, y: 1.55, z: 0 }, focalLengthMm: 50 } };
+    const smiles = { op: 'perform_face', shotId: 'sh1', entityId: 'ana', beats: [{ atS: 2, expression: 'smile' }] };
+    const told = (...ops: unknown[]) => buildLayoutShotReport(build([close, actor, person('ben', 0.9, 0), ...ops]), 'sh1').problems;
+    const lost = (...ops: unknown[]) => told(...ops).find((found) => found.kind === 'acts_while_absent');
+    expect(told(smiles).filter(({ kind }) => kind === 'acts_while_absent' || kind === 'face_unseen')).toEqual([]);
+    expect(lost(smiles, away('ana'))).toMatchObject({ severity: 'warning', t: 2, entityIds: ['ana'] });
+    // A face worn only while its owner is away is seen by nobody, however near the camera is.
+    expect(told(smiles, away('ana', [{ fromS: 0, toS: 1.5 }])).map(({ kind }) => kind)).toContain('face_unseen');
     const fight = { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 2, by: 'ana', on: 'ben', move: 'jab' }] };
-    expect(lost((doc) => doc, fight, away('ben'))?.message).toMatch(/strikes at .*ben.* who is not there then/);
+    expect(lost(fight, away('ben'))?.message).toMatch(/strikes at .*ben.* who is not there then/);
   });
 });
 

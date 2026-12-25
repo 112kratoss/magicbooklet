@@ -403,6 +403,10 @@ describe('effects that go somewhere, burst, or stay on somebody', () => {
       return effectStand(scene.effects![0]!, 1, sceneHosts(scene, scene.shots[0]!))!.place;
     };
     expect(headAt({}).y).toBeCloseTo(1.8, 1);
+    // Whoever gives no pose has them as tall as they are drawn too, not as the catalogue has them (1.78 m).
+    const { scenes: [scene] } = apply(createLayoutDoc(), ops({}));
+    const [bo] = scene!.entities;
+    expect(effectStand(scene!.effects![0]!, 1, () => ({ entity: bo!, position: bo!.transform.position }))!.place.y).toBeCloseTo(headAt({}).y, 1);
     const lying = headAt({ gait: 'lie' });
     expect(lying.y).toBeLessThan(0.45);
     // By where the head is, and not over the feet.
