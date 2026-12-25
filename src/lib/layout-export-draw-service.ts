@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { stageServerBytes } from '@/lib/agent-input-upload';
-import { logBackendError } from '@/lib/backend-logger';
+import { hasRoomToStage, stageServerBytes, type TryAgain } from '@/lib/agent-input-upload';
+import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { LayoutClipStopped, makeLayoutClip, type MadeLayoutClip } from '@/lib/layout-clip-make';
 import { updateLayoutExportRequest } from '@/lib/layout-export-request-service';
 import { recordLayoutExport } from '@/lib/layout-export-service';
@@ -19,74 +19,110 @@ import { LAYOUT_SERVER_CLIP_LIMITS, areLayoutServerClipsDisabled } from '@/lib/l
  * goes on, the files go where the creator's own exports go, and the request is finished with the
  * clip's record. It looks for no other request, so a call that names none does nothing.
  *
- * Never a half clip. One stopped at its time, or at a frame too heavy for this server, is left
- * without a word: its hold lapses in two minutes and a studio can take the request while it is open.
- * One that failed is finished as failed, and the agent is told.
+ * Never a half clip, and never silence: a drawing stopped at its time, or at a frame too heavy for
+ * this server, ends the request there and then, with a word that says which shot is for a studio.
  */
 export type LayoutClipDrawOutcome =
   | { outcome: 'drawn'; exportId: string; frames: number; bytes: number }
-  /** `lost`: the claim passed to somebody else, or the request ended, while it was drawn. */
-  | { outcome: 'off' | 'not_found' | 'not_open' | 'layout_changed' | 'taken' | LayoutClipStopped['why'] }
+  /**
+   * `busy`: this process is drawing another clip, and the request is left as it was for the next
+   * wake. `lost`: the claim passed to somebody else, or the request ended, while it was drawn.
+   */
+  | { outcome: 'off' | 'busy' | 'not_found' | 'not_open' | 'layout_changed' | 'taken' | LayoutClipStopped['why'] }
   | { outcome: 'failed'; failure: LayoutExportFailure };
 
 type RequestRow = { id: string; project_id: string; user_id: string; doc_version: number; shot_id: string; status: string };
 
-type StoredClip = { ok: true; exportId: string } | { ok: false; error: unknown };
+type StoredClip = { ok: true; exportId: string } | { ok: false; failure: 'store_failed' | 'no_room'; error: unknown };
+
+/** The pauses before a call that failed is made again: 15 seconds in all, well inside a claim's two minutes. */
+const AGAIN_MS = [1_000, 4_000, 10_000] as const;
+/** Nothing is begun again past here: the route itself ends at 300 seconds. */
+const LAST_TRY_MS = 270_000;
+/** A claim that could not be said again is said once more after this long, with the drawing going on. */
+const RENEW_AGAIN_MS = 5_000;
+
+/** A call that failed says nothing of the request. A refusal does. */
+const isFault = (answer: { ok: boolean; status?: number }): boolean => !answer.ok && (answer.status ?? 500) >= 500;
 
 /** The clip and its stills where the studio's go, and their record. */
-async function storeClip(serviceClient: SupabaseClient, row: RequestRow, { plan, sceneId, clip, firstFrame, lastFrame }: MadeLayoutClip): Promise<StoredClip> {
-  const paths: string[] = [];
-  for (const [bytes, kind, contentType, fileName] of [
-    [clip, 'video', 'video/mp4', 'layout.mp4'],
-    [firstFrame, 'image', 'image/png', 'layout-first.png'],
-    [lastFrame, 'image', 'image/png', 'layout-last.png'],
-  ] as const) {
-    const staged = await stageServerBytes({ admin: serviceClient, userId: row.user_id, bytes, kind, contentType, fileName });
-    if (!staged.ok) return { ok: false, error: `${staged.code}: ${staged.message}` };
-    paths.push(staged.descriptor.storagePath);
+export async function storeLayoutClip(
+  serviceClient: SupabaseClient,
+  row: Pick<RequestRow, 'project_id' | 'user_id' | 'doc_version' | 'shot_id'>,
+  { plan, sceneId, clip, firstFrame, lastFrame }: MadeLayoutClip,
+  again?: TryAgain,
+): Promise<StoredClip> {
+  const stage = (bytes: Buffer, kind: 'video' | 'image', contentType: string, fileName: string) =>
+    stageServerBytes({ admin: serviceClient, userId: row.user_id, bytes, kind, contentType, fileName, again });
+  const stagedClip = await stage(clip, 'video', 'video/mp4', 'layout.mp4');
+  if (!stagedClip.ok) {
+    return { ok: false, failure: stagedClip.code === 'UPLOAD_BYTES_LIMIT' ? 'no_room' : 'store_failed', error: `${stagedClip.code}: ${stagedClip.message}` };
   }
-  const recorded = await recordLayoutExport({
-    serviceClient,
-    userId: row.user_id,
-    projectId: row.project_id,
-    input: {
-      docVersion: row.doc_version,
-      sceneId,
-      shotId: row.shot_id,
-      durationS: plan.durationS,
-      fps: plan.fps,
-      aspect: plan.aspect,
-      width: plan.width,
-      height: plan.height,
-      frameCount: plan.frameCount,
-      clipPath: paths[0],
-      clipContentType: 'video/mp4',
-      clipBytes: clip.length,
-      firstFramePath: paths[1],
-      lastFramePath: paths[2],
-    },
-  });
-  return recorded.ok ? { ok: true, exportId: recorded.body.export.id } : { ok: false, error: recorded.body };
+  // A record may hold no still: one that cannot be stored costs the still, never the clip.
+  const still = async (bytes: Buffer, fileName: string): Promise<string | null> => {
+    const staged = await stage(bytes, 'image', 'image/png', fileName);
+    if (staged.ok) return staged.descriptor.storagePath;
+    logBackendWarning('layout_clip_still_not_stored', { fileName, code: staged.code });
+    return null;
+  };
+  const input = {
+    docVersion: row.doc_version,
+    sceneId,
+    shotId: row.shot_id,
+    durationS: plan.durationS,
+    fps: plan.fps,
+    aspect: plan.aspect,
+    width: plan.width,
+    height: plan.height,
+    frameCount: plan.frameCount,
+    clipPath: stagedClip.descriptor.storagePath,
+    clipContentType: 'video/mp4',
+    clipBytes: clip.length,
+    firstFramePath: await still(firstFrame, 'layout-first.png'),
+    lastFramePath: await still(lastFrame, 'layout-last.png'),
+  };
+  // A record that was made and whose answer was lost is answered again as the same one.
+  const record = () => recordLayoutExport({ serviceClient, userId: row.user_id, projectId: row.project_id, input });
+  const recorded = await (again ? again(record, isFault) : record());
+  return recorded.ok ? { ok: true, exportId: recorded.body.export.id } : { ok: false, failure: 'store_failed', error: recorded.body };
 }
 
-export async function drawRequestedLayoutClip({
-  serviceClient,
-  requestId,
-  env = process.env,
-  now = Date.now,
-  makeClip = makeLayoutClip,
-  store = storeClip,
-}: {
+type DrawInput = {
   serviceClient: SupabaseClient;
   requestId: string;
   env?: Record<string, string | undefined>;
   now?: () => number;
+  pause?: (ms: number) => Promise<void>;
+  hasRoom?: typeof hasRoomToStage;
   makeClip?: typeof makeLayoutClip;
-  store?: typeof storeClip;
-}): Promise<LayoutClipDrawOutcome> {
+  store?: typeof storeLayoutClip;
+};
+
+/** Whether this process is drawing a clip. A drawing is one thread's work: two at once would each take twice as long, and both be stopped. */
+let drawing = false;
+
+export async function drawRequestedLayoutClip(input: DrawInput): Promise<LayoutClipDrawOutcome> {
+  if (areLayoutServerClipsDisabled(input.env ?? process.env)) return { outcome: 'off' };
+  if (!isLayoutRowId(input.requestId)) return { outcome: 'not_found' };
+  if (drawing) return { outcome: 'busy' };
+  drawing = true;
+  try {
+    return await drawOne(input);
+  } finally {
+    drawing = false;
+  }
+}
+
+async function drawOne({
+  serviceClient,
+  requestId,
+  now = Date.now,
+  pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  hasRoom = hasRoomToStage,
+  makeClip = makeLayoutClip,
+  store = storeLayoutClip,
+}: DrawInput): Promise<LayoutClipDrawOutcome> {
   const began = now();
-  if (areLayoutServerClipsDisabled(env)) return { outcome: 'off' };
-  if (!isLayoutRowId(requestId)) return { outcome: 'not_found' };
   const read = await serviceClient
     .from('layout_export_requests')
     .select('id, project_id, user_id, doc_version, shot_id, status')
@@ -98,27 +134,47 @@ export async function drawRequestedLayoutClip({
   if (row.status !== 'pending') return { outcome: 'not_open' };
 
   const project = await readLayoutProject({ supabase: serviceClient, userId: row.user_id, projectId: row.project_id });
-  if (!project.ok) return { outcome: 'not_found' };
+  if (!project.ok) {
+    if (isFault(project)) throw new Error('The layout could not be read.');
+    return { outcome: 'not_found' };
+  }
   // The clip is of the version that was asked for. Whoever looks at the request next settles it.
   if (project.body.layout.docVersion !== row.doc_version) return { outcome: 'layout_changed' };
 
+  const again: TryAgain = async (ask, failed) => {
+    for (let tries = 0; ; tries++) {
+      const answer = await ask();
+      const wait = AGAIN_MS[tries];
+      if (!failed(answer) || wait === undefined || now() - began + wait > LAST_TRY_MS) return answer;
+      await pause(wait);
+    }
+  };
   const claimToken = randomUUID();
   const say = (input: Record<string, unknown>) =>
     updateLayoutExportRequest({ serviceClient, userId: row.user_id, projectId: row.project_id, requestId, input: { ...input, claimToken } });
-  const finish = async (failure: LayoutExportFailure): Promise<LayoutClipDrawOutcome> => {
-    const finished = await say({ action: 'finish', failure });
-    if (!finished.ok) logBackendError('layout_clip_failure_not_said', { requestId, failure });
-    return { outcome: 'failed', failure };
+  const end = async (failure: LayoutExportFailure): Promise<void> => {
+    const ended = await again(() => say({ action: 'finish', failure }), isFault);
+    if (!ended.ok) logBackendError('layout_clip_failure_not_said', { requestId, failure });
   };
 
-  const claimed = await say({ action: 'claim' });
+  const claimed = await again(() => say({ action: 'claim' }), isFault);
+  // Not taken by anybody: it is left open, and the next wake finds it.
+  if (isFault(claimed)) throw new Error('The request could not be claimed.');
   if (!claimed.ok) return { outcome: 'taken' };
-  let held = now();
+  let said = now();
+
+  // Asked before the drawing, which is minutes, and not after it.
+  if (!(await hasRoom(serviceClient, row.user_id))) {
+    await end('no_room');
+    return { outcome: 'failed', failure: 'no_room' };
+  }
+
   const mayGoOn = async (): Promise<'yes' | LayoutClipStopped['why']> => {
     if (now() - began >= LAYOUT_SERVER_CLIP_LIMITS.stopMs) return 'out_of_time';
-    if (now() - held >= LAYOUT_EXPORT_REQUEST_LIMITS.renewSeconds * 1000) {
-      if (!(await say({ action: 'claim' })).ok) return 'lost';
-      held = now();
+    if (now() - said >= LAYOUT_EXPORT_REQUEST_LIMITS.renewSeconds * 1000) {
+      const renewed = await say({ action: 'claim' });
+      if (!renewed.ok && !isFault(renewed)) return 'lost';
+      said = renewed.ok ? now() : said + RENEW_AGAIN_MS;
     }
     return 'yes';
   };
@@ -127,24 +183,32 @@ export async function drawRequestedLayoutClip({
   try {
     made = await makeClip({ doc: project.body.layout.doc, shotId: row.shot_id, mayGoOn });
   } catch (error) {
-    if (error instanceof LayoutClipStopped) return { outcome: error.why };
+    if (error instanceof LayoutClipStopped) {
+      if (error.why !== 'lost') await end('too_long');
+      return { outcome: error.why };
+    }
     logBackendError('layout_clip_drawing_failed', { error, requestId });
-    return finish('export_failed');
+    await end('export_failed');
+    return { outcome: 'failed', failure: 'export_failed' };
   }
 
-  // A fresh hold for the storing of it, which asks nobody.
-  if (!(await say({ action: 'claim' })).ok) return { outcome: 'lost' };
+  // A fresh hold for the storing of it, which asks nobody. Where that cannot be said, the clip is
+  // stored all the same: whether it is still wanted is the database's to say, when it is handed over.
+  const kept = await again(() => say({ action: 'claim' }), isFault);
+  if (!kept.ok && !isFault(kept)) return { outcome: 'lost' };
   let stored: StoredClip;
   try {
-    stored = await store(serviceClient, row, made);
+    stored = await store(serviceClient, row, made, again);
   } catch (error) {
-    stored = { ok: false, error };
+    stored = { ok: false, failure: 'store_failed', error };
   }
   if (!stored.ok) {
     logBackendError('layout_clip_not_stored', { error: stored.error, requestId });
-    return finish('store_failed');
+    await end(stored.failure);
+    return { outcome: 'failed', failure: stored.failure };
   }
-  const finished = await say({ action: 'finish', exportId: stored.exportId });
+  const { exportId } = stored;
+  const finished = await again(() => say({ action: 'finish', exportId }), isFault);
   if (!finished.ok) return { outcome: 'lost' };
-  return { outcome: 'drawn', exportId: stored.exportId, frames: made.plan.frameCount, bytes: made.clip.length };
+  return { outcome: 'drawn', exportId, frames: made.plan.frameCount, bytes: made.clip.length };
 }

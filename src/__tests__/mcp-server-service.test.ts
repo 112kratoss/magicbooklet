@@ -357,6 +357,7 @@ function harness(overrides: Partial<McpToolServices> = {}) {
     drawLayoutPictures: vi.fn() as unknown as McpToolServices['drawLayoutPictures'],
     chooseLayoutClipDrawer: vi.fn() as unknown as McpToolServices['chooseLayoutClipDrawer'],
     wakeLayoutClipDrawing: vi.fn() as unknown as McpToolServices['wakeLayoutClipDrawing'],
+    isLayoutClipThisServers: vi.fn(async () => false),
     estimateLayoutClipMs: vi.fn() as unknown as McpToolServices['estimateLayoutClipMs'],
     requestLayoutExport: vi.fn() as unknown as McpToolServices['requestLayoutExport'],
     countAgentLayoutExportRequestsSince: vi.fn(async () => 0) as unknown as McpToolServices['countAgentLayoutExportRequestsSince'],

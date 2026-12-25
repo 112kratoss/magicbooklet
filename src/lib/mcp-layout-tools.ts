@@ -1,6 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
+import { AGENT_OPEN_UPLOADS_MAX } from '@/lib/agent-input-upload';
 import { AGENT_LAYOUT_EXPORT_RECORD_CODES, startOfUtcDay } from '@/lib/agent-tool-calls';
 import {
   AGENT_CATALOG_READ_RATE_LIMIT,
@@ -731,6 +732,8 @@ const editLayoutTool = defineTool({
 export const LAYOUT_EXPORT_WAIT_MAX_SECONDS = 45;
 const LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS = 30;
 const LAYOUT_EXPORT_POLL_MS = 3_000;
+/** How long a clip this server draws may go untaken before a wait on it wakes the drawing again: the server draws one at a time. */
+const LAYOUT_EXPORT_WAKE_AGAIN_MS = 10_000;
 
 const requestFacts = (request: LayoutExportRequestRecord, context: McpToolContext) => ({
   export_request_id: request.id,
@@ -755,9 +758,13 @@ function noClipWords(request: LayoutExportRequestRecord, url: string): string {
     case 'editor_busy':
       return 'The person was in the middle of something in the studio, such as a field they were typing in, and it is never taken from under them. Ask them to finish, then request it again.';
     case 'no_editor':
-      return `No studio took it in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes. The studio must be open on this layout: ask the person to open ${url} on a computer and keep it in front, with nothing unsaved, then request it again.`;
+      return `Nobody took it in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes. The studio must be open on this layout: ask the person to open ${url} on a computer and keep it in front, with nothing unsaved, then request it again.`;
     case 'editor_gone':
       return `It was begun and given up before the clip was stored. Request it again, with ${url} open on the person's computer and kept open.`;
+    case 'too_long':
+      return `This shot is more than this server draws in one clip. Make it shorter and request it again, or ask the person to open ${url} on a computer and keep it in front, and request it again as it is: their studio then draws it.`;
+    case 'no_room':
+      return `There was no room to store it, so it was not drawn or not kept. Most often ${AGENT_OPEN_UPLOADS_MAX} of this creator's uploads are open, the most there can be: stage the files already sent with upload_input, then request it again. One that was never finished keeps its place until it is collected, which can take a day.`;
     default:
       return `The clip could not be made or stored. Request it again once; if it fails again, ask the person to export it at ${url}.`;
   }
@@ -769,7 +776,7 @@ const studioMustBeOpen = (url: string): string =>
 
 /** Who draws the clip, said with the request. */
 function drawerWords(drawer: LayoutClipDrawer, url: string): string {
-  if (drawer.by === 'server') return `This server is drawing it, in about ${drawer.expectedSeconds} s and a little more to store it; nothing needs to be open.`;
+  if (drawer.by === 'server') return `This server is drawing it${drawer.expectedSeconds ? `, in about ${drawer.expectedSeconds} s and a little more to store it` : ''}; nothing needs to be open.`;
   const why = {
     off: '',
     too_long: 'This shot would take longer to draw than this server gives one clip. ',
@@ -820,17 +827,17 @@ const requestLayoutExportTool = defineTool({
     const url = studioUrl(context, layoutId);
     if (result.ok) {
       const facts = requestFacts(result.request, context);
-      // A request made before was given its drawer then: asking again starts no second drawing.
+      const { services, runAfterResponse } = context;
+      const { request, doc } = result;
       let drawer: LayoutClipDrawer | null = null;
-      if (!result.replayed) {
-        const { services, runAfterResponse } = context;
-        drawer = await services.chooseLayoutClipDrawer({ serviceClient: context.createAdminSupabase(), doc: result.doc, shotId: result.request.shotId, estimateMs: services.estimateLayoutClipMs });
-        if (drawer.by === 'server' && !services.wakeLayoutClipDrawing({ requestId: result.request.id, runAfterResponse })) drawer = { by: 'studio', why: 'off' };
-      }
+      if (!result.replayed) drawer = await services.chooseLayoutClipDrawer({ serviceClient, request, doc, estimateMs: services.estimateLayoutClipMs });
+      // One made before was given its drawer then, and is not measured or counted again. With none, its first answer was cut short: a studio's.
+      else if (request.status === 'pending') drawer = (await services.isLayoutClipThisServers({ serviceClient, request })) ? { by: 'server' } : { by: 'studio', why: 'off' };
+      if (drawer?.by === 'server' && !services.wakeLayoutClipDrawing({ requestId: request.id, runAfterResponse })) drawer = { by: 'studio', why: 'off' };
       return toolSuccess(
         [
           `${result.replayed ? 'This clip was already asked for' : 'Asked for the clip'}: request ${facts.export_request_id}, shot ${facts.shot_id} at doc_version ${facts.doc_version}, ${facts.status}. No credits were spent.`,
-          facts.settled ? '' : drawer ? drawerWords(drawer, url) : 'Its first answer said who draws it.',
+          drawer ? drawerWords(drawer, url) : '',
           `Call get_layout_export with export_request_id ${facts.export_request_id} and wait_seconds ${LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS}. Do not edit the layout until it is made.`,
         ].filter(Boolean).join('\n'),
         { ...facts, idempotent_replay: result.replayed, ...(drawer ? { drawn_by: drawer.by } : {}) },
@@ -910,6 +917,8 @@ const getLayoutExportTool = defineTool({
     const serviceClient = context.createAdminSupabase();
     const deadline = services.now() + waitSeconds * 1000;
     let request: LayoutExportRequestRecord;
+    let isServers: boolean | null = null;
+    let wokenAt = 0;
     for (;;) {
       const read = await services.readLayoutExportRequest({ serviceClient, userId: context.userId, requestId });
       if (!read.ok) {
@@ -918,7 +927,13 @@ const getLayoutExportTool = defineTool({
           : toolFailure(MCP_ERROR_CODES.UNAVAILABLE, 'The request could not be read right now. Try again in a moment.', { export_request_id: requestId });
       }
       request = read.body.request;
-      const remaining = deadline - services.now();
+      const now = services.now();
+      if (request.status === 'pending') isServers ??= await services.isLayoutClipThisServers({ serviceClient, request });
+      if (request.status === 'pending' && isServers && now - Math.max(wokenAt, Date.parse(request.createdAt)) >= LAYOUT_EXPORT_WAKE_AGAIN_MS) {
+        services.wakeLayoutClipDrawing({ requestId, runAfterResponse: context.runAfterResponse, atOnce: true });
+        wokenAt = now;
+      }
+      const remaining = deadline - now;
       if ((request.status !== 'pending' && request.status !== 'claimed') || remaining <= 0) break;
       await services.sleep(Math.min(LAYOUT_EXPORT_POLL_MS, remaining));
     }
@@ -926,7 +941,10 @@ const getLayoutExportTool = defineTool({
     const facts = requestFacts(request, context);
     const again = `Call get_layout_export again with wait_seconds ${LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS}.`;
     if (request.status === 'pending') {
-      return toolSuccess(`The drawing has not begun; the request waits until ${request.expiresAt}. This server begins one it said it draws within seconds. If it said a studio must, or a minute has passed: ${studioMustBeOpen(facts.studio_url)} ${again}`, facts);
+      const who = isServers
+        ? `This server draws it as soon as it is free, and nothing needs to be open. Where that takes over two minutes, the person can open ${facts.studio_url} on a computer, and their studio draws it.`
+        : studioMustBeOpen(facts.studio_url);
+      return toolSuccess(`The drawing has not begun; the request waits until ${request.expiresAt}. ${who} ${again}`, facts);
     }
     if (request.status === 'claimed') return toolSuccess(`The clip is being made. ${again}`, facts);
     if (request.status !== 'done') {

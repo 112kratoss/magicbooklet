@@ -795,8 +795,9 @@ describe('a clip of a layout, asked for and waited for', () => {
     const h = harness({ rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row(), ...answer } }) } });
     const choose = vi.fn<McpToolContext['services']['chooseLayoutClipDrawer']>(async () => drawer);
     const wake = vi.fn(() => true);
-    Object.assign(h.context.services, { chooseLayoutClipDrawer: choose, wakeLayoutClipDrawing: wake });
-    return { ...h, choose, wake };
+    const isServers = vi.fn(async () => drawer.by === 'server');
+    Object.assign(h.context.services, { chooseLayoutClipDrawer: choose, wakeLayoutClipDrawing: wake, isLayoutClipThisServers: isServers });
+    return { ...h, choose, wake, isServers };
   };
 
   it('is drawn by this server, which says so, and is woken for that one request', async () => {
@@ -807,7 +808,7 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(data).toMatchObject({ export_request_id: REQUEST, status: 'pending', drawn_by: 'server', studio_url: STUDIO });
     expect(text).toMatch(/This server is drawing it, in about 21 s .*nothing needs to be open/u);
     expect(text).not.toContain('ask the person to open');
-    expect(choose.mock.calls[0]![0]).toMatchObject({ shotId: 'sh1', doc: { scenes: expect.any(Array) } });
+    expect(choose.mock.calls[0]![0]).toMatchObject({ request: { id: REQUEST, projectId: LAYOUT, docVersion: 4, shotId: 'sh1' }, doc: { scenes: expect.any(Array) } });
     expect(wake).toHaveBeenCalledExactlyOnceWith({ requestId: REQUEST, runAfterResponse });
   });
 
@@ -828,11 +829,18 @@ describe('a clip of a layout, asked for and waited for', () => {
   it('is drawn once however often its request is repeated', async () => {
     const { call, choose, wake } = asking({ by: 'server', expectedSeconds: 3 }, { replayed: true });
     const { data, text } = await call('request_layout_export', { layout_id: LAYOUT, idempotency_key: KEY });
-    expect(data).toMatchObject({ idempotent_replay: true });
-    expect(data).not.toHaveProperty('drawn_by');
-    expect(text).toContain('Its first answer said who draws it.');
+    // Asked because the first answer was lost: this one says who draws it, and wakes a drawing that may never have begun.
+    expect(data).toMatchObject({ idempotent_replay: true, drawn_by: 'server' });
+    expect(text).toContain('This server is drawing it; nothing needs to be open.');
+    expect(wake).toHaveBeenCalledOnce();
+    // It is neither measured nor counted again.
     expect(choose).not.toHaveBeenCalled();
-    expect(wake).not.toHaveBeenCalled();
+
+    const studios = asking({ by: 'studio', why: 'too_long' }, { replayed: true });
+    expect((await studios.call('request_layout_export', { layout_id: LAYOUT })).text).toContain(`ask the person to open ${STUDIO}`);
+    const begun = asking({ by: 'server' }, { replayed: true, request: row({ status: 'claimed' }) });
+    expect((await begun.call('request_layout_export', { layout_id: LAYOUT })).data).not.toHaveProperty('drawn_by');
+    for (const h of [studios, begun]) expect(h.wake).not.toHaveBeenCalled();
   });
 
   it('is asked for as the agent that asks, and says the studio must be open where no drawing can be woken', async () => {
@@ -911,6 +919,31 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(once.sleep).not.toHaveBeenCalled();
     expect(LAYOUT_EXPORT_WAIT_MAX_SECONDS).toBe(MCP_GENERATION_WAIT_MAX_SECONDS);
     expect((await waiting([{ status: 'claimed' }]).wait()).text).toMatch(/The clip is being made/u);
+  });
+
+  it('wakes this server again while nobody has taken a clip it is to draw, and never for a studio’s', async () => {
+    const waitOn = (statuses: Array<Record<string, unknown>>, servers: boolean) => {
+      const h = waiting(statuses);
+      const [wake, isServers] = [vi.fn(() => true), vi.fn(async () => servers)];
+      Object.assign(h.context.services, { wakeLayoutClipDrawing: wake, isLayoutClipThisServers: isServers });
+      return { ...h, wake, isServers };
+    };
+    const created_at = '1970-01-01T00:00:00Z';
+    const busy = waitOn([{ created_at }], true);
+    const { text } = await busy.wait(30);
+    // Asked for at 0 s, looked at every 3: at 12 s, at 24 s, and once, whose clip it is.
+    expect(busy.wake).toHaveBeenCalledTimes(2);
+    expect(busy.wake).toHaveBeenCalledWith({ requestId: REQUEST, runAfterResponse: undefined, atOnce: true });
+    expect(busy.isServers).toHaveBeenCalledOnce();
+    expect(text).toMatch(/This server draws it as soon as it is free, and nothing needs to be open/u);
+
+    const taken = waitOn([{ created_at }, { created_at, status: 'claimed' }], true);
+    expect((await taken.wait(30)).text).toMatch(/The clip is being made/u);
+    expect(taken.wake).not.toHaveBeenCalled();
+
+    const studios = waitOn([{ created_at }], false);
+    expect((await studios.wait(30)).text).toContain(`ask the person to open ${STUDIO}`);
+    expect(studios.wake).not.toHaveBeenCalled();
   });
 
   it('comes as an input create_media takes, with what the prompt opens with', async () => {
@@ -995,6 +1028,11 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(none.text).toMatch(/The studio must be open on this layout/u);
     expect(none.text).toContain(STUDIO);
     expect((await why('expired', 'editor_gone')).text).toContain(STUDIO);
+    const tooLong = await why('failed', 'too_long');
+    expect(tooLong.data).toMatchObject({ settled: true, reason: 'too_long' });
+    expect(tooLong.text).toMatch(/more than this server draws in one clip\. Make it shorter and request it again, or ask the person to open/u);
+    expect(tooLong.text).toContain(STUDIO);
+    expect((await why('failed', 'no_room')).text).toMatch(/no room to store it.*4 of this creator's uploads are open.*upload_input, then request it again/u);
     expect((await why('failed', 'stopped')).text).toMatch(/person stopped it.*Ask them before/u);
     expect((await why('failed', 'unsupported')).text).toMatch(/Chrome or Edge/u);
     expect((await why('failed', 'layout_changed')).text).toMatch(/as it is now/u);

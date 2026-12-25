@@ -5,15 +5,18 @@ import { NextResponse } from 'next/server';
 import { applyPrivateNoStoreApiResponseHeaders, getApiRequestId } from '@/lib/api-cache';
 import { logBackendEvent } from '@/lib/backend-logger';
 import { isAuthorizedCronRequest } from '@/lib/cron-auth';
-import { drawRequestedLayoutClip } from '@/lib/layout-export-draw-service';
+import { drawRequestedLayoutClip, type LayoutClipDrawOutcome } from '@/lib/layout-export-draw-service';
 import { isLayoutRowId } from '@/lib/layout-project-service';
 import { LAYOUT_EXPORT_DRAW_ROUTE } from '@/lib/layout-server-clip';
 import { createServiceClient } from '@/lib/server-helpers';
 
+/** A drawing that was begun and came to nothing. */
+const NO_CLIP: ReadonlySet<string> = new Set<LayoutClipDrawOutcome['outcome']>(['failed', 'out_of_time', 'too_heavy', 'lost']);
+
 /**
  * Draws one layout clip an agent asked for: `?request=<id>`, behind the cron's bearer.
  *
- * Not a scheduled job: nothing calls it but the wake `request_layout_export` sends
+ * Not a scheduled job: nothing calls it but the wakes `request_layout_export` and `get_layout_export` send
  * (`layout-server-clip.ts`), so it is not in the backend job registry and has no run rows or health
  * window. What came of it is one log line, `layout_clip_drawing`.
  */
@@ -40,7 +43,7 @@ export async function getLayoutExportDrawRouteResponse(request: Request, depende
       serviceClient: (dependencies.createServiceClient ?? createServiceClient)(),
       requestId: layoutRequestId,
     });
-    logEvent(result.outcome === 'failed' || result.outcome === 'out_of_time' ? 'warn' : 'info', 'layout_clip_drawing', { ...facts, ...result, elapsedMs: Math.round(performance.now() - began) });
+    logEvent(NO_CLIP.has(result.outcome) ? 'warn' : 'info', 'layout_clip_drawing', { ...facts, ...result, elapsedMs: Math.round(performance.now() - began) });
     return answer(200, { outcome: result.outcome });
   } catch (error) {
     logEvent('error', 'layout_clip_drawing', { ...facts, outcome: 'error', error, elapsedMs: Math.round(performance.now() - began) });

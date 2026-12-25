@@ -129,7 +129,7 @@ test('a clip made on the server is the clip the studio makes, frame for frame', 
     const plan = await serverClip(doc, shotId, ours);
     const studio = await studioClip(page, doc, scene.id, shotId);
     if (!studio) {
-      info.annotations.push({ type: 'note', description: 'This browser has no H.264 encoder: there was no studio clip to compare.' });
+      test.skip(true, 'This browser has no H.264 encoder: there was no studio clip to compare.');
       return;
     }
     fs.writeFileSync(theirs, studio);

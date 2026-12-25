@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -71,26 +71,40 @@ describe('the frames of a clip', () => {
     expect(alone('sh1', 0).equals(alone('sh2', 0))).toBe(false);
   });
 
-  it('are timed by a few of them, the first of which builds the models, with a turn for others after each', async () => {
+  it('are timed by the mean of a few of them, to the shot’s last fifth, after one that builds the models, with a turn for others after each', async () => {
     const doc = made(5);
-    const times = [900, 40, 60, 50, 45];
-    let clock = 0;
-    let calls = 0;
-    // Asked before and after each frame: the clock moves in between.
-    let turns = 0;
-    const count = setInterval(() => turns++, 0);
-    const ms = await estimateLayoutClipMs(doc, 'sh1', 5, () => (calls++ % 2 ? (clock += times.shift()!) : clock));
-    clearInterval(count);
-    expect(ms).toBeCloseTo(50 * 120 * 1.15, 5);
-    expect(turns).toBeGreaterThanOrEqual(3);
+    const draw = vi.spyOn(LayoutClipPainter.prototype, 'draw');
+    const estimate = async (...times: number[]) => {
+      let clock = 0;
+      let calls = 0;
+      // Asked before and after each frame: the clock moves in between.
+      return estimateLayoutClipMs(doc, 'sh1', 5, () => (calls++ % 2 ? (clock += times.shift()!) : clock));
+    };
+    try {
+      let turns = 0;
+      const count = setInterval(() => turns++, 0);
+      expect(await estimate(900, 40, 60, 50, 45, 55)).toBeCloseTo(50 * 120 * 1.15, 5);
+      clearInterval(count);
+      expect(turns).toBeGreaterThanOrEqual(3);
+      const at = draw.mock.calls.map(([frame]) => frame.time);
+      // The clip's last still, then five spread over the shot.
+      expect(at[0]).toBe(5);
+      expect(at).toHaveLength(6);
+      expect(Math.max(...at.slice(1))).toBeGreaterThanOrEqual(4);
+      // Light for its first three fifths and a crowd after: the middle one would say 60.
+      expect(await estimate(900, 60, 60, 60, 400, 400)).toBeCloseTo(196 * 120 * 1.15, 5);
+    } finally {
+      draw.mockRestore();
+    }
   });
 });
 
 describe('a clip too heavy for this server', () => {
   /** Clouds one in another round the camera, which drives into them: the first frame is an ordinary one. */
-  const clouds = (z: number) => made(1, [
+  const far = { x: 0, y: 1.5, z: 60, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 };
+  const clouds = (z: number, at = 1) => made(1, [
     ...Array.from({ length: 30 }, (_, index) => ({ op: 'add_entity', sceneId: 'sc1', entityId: `c${index}`, assetId: 'prop.cloud', x: 0, z: 0, scale: 4 })),
-    { op: 'set_camera_marks', shotId: 'sh1', marks: [{ time: 0, x: 0, y: 1.5, z, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 }, { time: 1, x: 0, y: 17, z: 0, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 }] },
+    { op: 'set_camera_marks', shotId: 'sh1', marks: [{ time: 0, x: 0, y: 1.5, z, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 }, { time: at, x: 0, y: 17, z: 0, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 }, ...(at < 1 ? [{ time: 1, ...far }] : [])] },
   ]);
 
   it('is a studio’s to draw: no frame is drawn past its limit, or coarser than the studio’s', async () => {
@@ -104,9 +118,9 @@ describe('a clip too heavy for this server', () => {
     expect(frame.work).toBeLessThan(LAYOUT_CLIP_FRAME_WORK / 2);
   });
 
-  it('is stopped where such a frame comes only later, and nothing of it is kept', async () => {
+  it('is stopped where such a frame comes only in the middle, and nothing of it is kept', async () => {
     const mayGoOn = vi.fn(goOn);
-    const stopped = await makeLayoutClip({ doc: clouds(60), shotId: 'sh1', mayGoOn }).catch((error: unknown) => error);
+    const stopped = await makeLayoutClip({ doc: clouds(60, 0.5), shotId: 'sh1', mayGoOn }).catch((error: unknown) => error);
     expect(mayGoOn.mock.calls.length).toBeGreaterThan(1);
     expect(stopped).toBeInstanceOf(LayoutClipStopped);
     expect(stopped).toMatchObject({ why: 'too_heavy' });
@@ -138,8 +152,9 @@ describe('making a clip', () => {
 
   it('is whole or not there: stopped at any frame, or after the last, it hands back nothing and leaves nothing behind', async () => {
     const doc = made(0.5);
-    const left = () => { try { return readdirSync(path.join(os.tmpdir(), STAGING_ROOT_NAME)).filter((name) => name.startsWith('item2-')).length; } catch { return 0; } };
-    const before = left();
+    // A place of its own: what is left behind in the shared one is swept by whoever comes next, and would not be seen.
+    const scratch = mkdtempSync(path.join(folder, 'scratch-'));
+    vi.stubEnv('TMPDIR', scratch);
     for (const [at, why] of [[0, 'out_of_time'], [5, 'lost'], [12, 'out_of_time']] as const) {
       let asked = 0;
       const mayGoOn = vi.fn(async () => (asked++ >= at ? why : 'yes' as const));
@@ -147,9 +162,36 @@ describe('making a clip', () => {
       expect(stopped).toBeInstanceOf(LayoutClipStopped);
       expect(stopped).toMatchObject({ why });
       expect(mayGoOn).toHaveBeenCalledTimes(at + 1);
+      expect(readdirSync(path.join(scratch, STAGING_ROOT_NAME)).filter((name) => name.startsWith('item'))).toEqual([]);
     }
-    expect(left()).toBeLessThanOrEqual(before);
+    vi.unstubAllEnvs();
   }, 60_000);
+
+  it('ends an encoder that takes nothing, in its own time, and says so', async () => {
+    const stuck = path.join(folder, 'stuck.sh');
+    writeFileSync(stuck, '#!/bin/sh\nexec sleep 25\n');
+    chmodSync(stuck, 0o755);
+    vi.stubEnv('FFMPEG_PATH', stuck);
+    const began = Date.now();
+    try {
+      await expect(makeLayoutClip({ doc: made(0.5), shotId: 'sh1', mayGoOn: goOn, encoderWaitMs: 500 })).rejects.toThrow('ffmpeg did nothing for 500 ms.');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(Date.now() - began).toBeLessThan(15_000);
+  }, 30_000);
+
+  it('draws the shot’s end first, so one too heavy there costs no other frame', async () => {
+    const mayGoOn = vi.fn(goOn);
+    const frameAt = vi.spyOn(PictureStage.prototype, 'frameAt').mockImplementation(() => { throw new PictureOverBudget(LAYOUT_CLIP_FRAME_WORK + 1); });
+    try {
+      await expect(makeLayoutClip({ doc: made(0.5), shotId: 'sh1', mayGoOn })).rejects.toMatchObject({ why: 'too_heavy' });
+      expect(frameAt.mock.calls.map(([time]) => time)).toEqual([0.5]);
+      expect(mayGoOn).not.toHaveBeenCalled();
+    } finally {
+      frameAt.mockRestore();
+    }
+  });
 
   it('says what the encoder said where it fails', async () => {
     vi.stubEnv('FFMPEG_PATH', '/usr/bin/false');

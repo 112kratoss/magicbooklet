@@ -74,27 +74,29 @@ const ENCODER_SHARE = 1.15;
 
 /**
  * How long a shot's clip takes to make on this machine, in milliseconds, from a few of its frames
- * drawn now. The middle one of their times, so the first, which builds the models, does not count.
- * Whoever else this process serves gets a turn after each. Without end where one of them is more
- * than a clip's frame may be.
+ * drawn now, spread evenly over it: their mean, since a shot whose last part is a crowd is no
+ * lighter for its first. One frame is drawn before them and not counted, as it builds the models:
+ * the shot's very end, which is the clip's last still. Whoever else this process serves gets a turn
+ * after each. Without end where one of them is more than a clip's frame may be.
  */
 export async function estimateLayoutClipMs(doc: LayoutDoc, shotId: string, probes = 5, now: () => number = () => performance.now()): Promise<number> {
-  const { plan, frames } = scriptOfShot(doc, shotId);
+  const { plan, frames, end } = scriptOfShot(doc, shotId);
   const painter = new LayoutClipPainter(doc, plan);
-  const took: number[] = [];
-  for (let index = 0; index < probes; index++) {
+  const spread = Array.from({ length: probes }, (_, index) => frames[Math.floor(((index + 0.5) / probes) * frames.length)]!);
+  let took = 0;
+  for (const frame of [end, ...spread]) {
     const began = now();
     try {
-      painter.draw(frames[Math.floor(((index + 0.5) / probes) * frames.length)]!);
+      painter.draw(frame);
     } catch (error) {
       if (error instanceof PictureOverBudget) return Infinity;
       throw error;
     }
-    took.push(now() - began);
+    const spent = now() - began;
+    if (frame !== end) took += spent;
     await new Promise((resolve) => setImmediate(resolve));
   }
-  took.sort((a, b) => a - b);
-  return took[Math.floor(probes / 2)]! * frames.length * ENCODER_SHARE;
+  return (took / probes) * frames.length * ENCODER_SHARE;
 }
 
 /**

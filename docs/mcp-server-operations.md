@@ -942,8 +942,9 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 - **A clip is drawn by this server** (`layout-server-clip.ts`), so nothing has to be open. The request
   is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
   version the layout is at. Then who draws it is chosen, once, and the answer says which:
-  - Five of the clip's frames are drawn, and the whole is worked out from the middle one's time. Over
-    200 seconds, it is a studio's. So is one with a frame of more work than `LAYOUT_CLIP_FRAME_WORK`,
+  - Five of the clip's frames, spread over the shot, are drawn, and the whole is worked out from their
+    mean, after one that is not timed (it builds the models). Over 200 seconds, it is a studio's, and
+    so is a shot of this version that this server ran out of time on before. So is one with a frame of more work than `LAYOUT_CLIP_FRAME_WORK`,
     about half a second's: a clip is never drawn coarser, and a frame holds the server without a break.
   - The site's day is counted: 60 clips a UTC day for everybody together
     (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
@@ -955,13 +956,27 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 
   The route draws the one request it is given (`layout-export-draw-service.ts`). It claims it with a
   token of its own, as a studio does, so a clip is drawn once whoever comes first; says the claim again
-  every 45 seconds; draws every frame at the clip's full size (`layout-clip-render.ts`) into ffmpeg
+  every 45 seconds; looks whether the creator has a place for one more upload; draws every frame at the clip's full size (`layout-clip-render.ts`) into ffmpeg
   (`layout-clip-make.ts`); stores the clip and its stills in the creator's own staging folder; and
-  finishes the request with the export's id. It stops at 240 seconds and keeps nothing of a clip that is
-  not whole: its claim then lapses after two minutes, and an open studio can take the request while it
-  is open. One log line says what came of it, `layout_clip_drawing`, with `outcome` (`drawn`, `taken`,
+  finishes the request with the export's id. It stops at 240 seconds, or at a frame too heavy for it, and
+  keeps nothing of a clip that is not whole: the request ends there as `too_long`, and the agent is told to
+  shorten the shot or to have the studio opened and ask again. With no place for the file it ends as
+  `no_room` before anything is drawn. A call to the database or to Storage that fails is made again after
+  1, 4 and 10 seconds, each step under the one signed upload; a still that cannot be stored is left out of
+  the record, and the clip is kept. An encoder that does nothing for 30 seconds is ended.
+
+  One process draws one clip at a time, since a drawing fills its one thread. A wake that finds it busy
+  leaves the request as it was (`busy`), and each `get_layout_export` that waits on it wakes the drawing
+  again, every 10 seconds, for as long as nobody has taken it. It does so only for a request this server
+  said it draws, which is a row of `backend_rate_limits` (scope `layout-server-clip:request`, the
+  request's id as the subject). A request that was taken and left is a studio's: a place in the site's day
+  is one drawing at most.
+
+  One log line says what came of it, `layout_clip_drawing`, with `outcome` (`drawn`, `busy`, `taken`,
   `out_of_time`, `too_heavy`, `lost`, `failed` and the like), `frames`, `bytes` and `elapsedMs`; the wake's own is
-  `layout_clip_drawing_wake`. `layout-studio-clip.spec.ts` holds its frames to the studio's.
+  `layout_clip_drawing_wake`. After a release, hold `elapsedMs` to the seconds the agent was told.
+  `layout-studio-clip.spec.ts` holds its frames to the studio's, and is skipped, with that said, in a
+  browser that has no H.264 encoder.
 - **Or by the creator's own open studio**, for a clip this server does not draw
   (`layout-studio-agent-export.ts`). The studio hears of it in the question where the layout is,
   claims it when it holds that version with nothing unsaved and its creator is not in the middle of
@@ -1648,8 +1663,10 @@ The layout tools ("Layouts", above) as a skill, with the card "Stage a shot in 3
 (owner, 2026-12-23). It follows the server's own instructions: `list_layout_assets` for what there
 is and an operation's fields, `create_layout`, `edit_layout` with the last answer's `doc_version`
 until the report has no problem left, then `studio_url`. It stops there unless the person wants a
-video. Then their open studio makes the clip (`request_layout_export`, `get_layout_export`), and
-the run is quoted and started only on their yes. The manifest test holds that order, the
+video. Then it asks for the clip (`request_layout_export`, `get_layout_export`), which this server
+draws, or their open studio where the answer says so, and the run is quoted and started only on their
+yes. The skill up to the version that says this asks the person to open the studio first: that is no
+longer needed, and does no harm. The manifest test holds that order, the
 directions and the limits the skill names to the server's own (80 operations, 20 clips a day, ten
 minutes). The posting-only server has no layout tools, so its page does not name any of this.
 

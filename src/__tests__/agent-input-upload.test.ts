@@ -12,12 +12,14 @@ import {
   agentUploadCurlCommand,
   agentUploadFileName,
   decodeAgentBase64,
+  hasRoomToStage,
   isStoredObjectMissing,
   readAgentStagedUploads,
   readAgentUploadIntent,
   readStoredObjectHead,
   requestAgentUpload,
   stageAgentInput,
+  stageServerBytes,
   type AgentInputUploadDependencies,
   type AgentUploadIntent,
 } from '@/lib/agent-input-upload';
@@ -265,6 +267,50 @@ describe('stageAgentInput', () => {
     });
     expect(await stageAgentInput({ admin: unreadable.admin, userId: USER_ID, source: { url: 'https://x/a.jpg' }, dependencies: unreadable.dependencies }))
       .toMatchObject({ ok: false, code: 'UPLOAD_FAILED' });
+  });
+});
+
+describe('bytes of the server’s own', () => {
+  const send = (answers: Array<{ data: unknown; error: unknown }>, again: boolean, overrides: Partial<AgentInputUploadDependencies> = {}) => {
+    const h = fakes(overrides);
+    h.upload.mockImplementation(async () => (answers.shift() ?? { data: { path: 'x' }, error: null }) as never);
+    const twice = async <T>(ask: () => PromiseLike<T>, failed: (answer: T) => boolean) => { const answer = await ask(); return failed(answer) ? ask() : answer; };
+    return { ...h, result: stageServerBytes({ admin: h.admin, userId: USER_ID, bytes: JPEG, contentType: 'image/jpeg', kind: 'image', dependencies: h.dependencies, ...(again ? { again: twice } : {}) }) };
+  };
+  const timeout = { data: null, error: { message: 'timeout' } };
+  const there = { data: null, error: { statusCode: '409', message: 'The resource already exists' } };
+
+  it('are sent once, or again where the caller has the time, under the one signed upload', async () => {
+    const once = send([timeout], false);
+    expect(await once.result).toMatchObject({ ok: false, code: 'UPLOAD_FAILED' });
+    expect(once.upload).toHaveBeenCalledOnce();
+    for (const second of [{ data: {}, error: null }, there]) {
+      const again = send([timeout, second], true);
+      expect(await again.result).toMatchObject({ ok: true });
+      expect(again.upload).toHaveBeenCalledTimes(2);
+      expect(again.dependencies.createTemporaryMediaUploadIntent).toHaveBeenCalledOnce();
+      expect(again.dependencies.finalizeUploadById).toHaveBeenCalledOnce();
+    }
+    // A path that is taken before anything was sent there is somebody else's file.
+    expect(await send([there], true).result).toMatchObject({ ok: false, code: 'UPLOAD_FAILED' });
+  });
+
+  it('have a place, asked of the database and given back, or none', async () => {
+    const ask = async (reserve: { data: unknown; error?: unknown }) => {
+      const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => { void args; return name === 'reserve_upload_bytes_v2' ? { error: null, ...reserve } : { data: true, error: null }; });
+      return { room: await hasRoomToStage({ rpc } as unknown as SupabaseClient, USER_ID), calls: rpc.mock.calls };
+    };
+    const free = await ask({ data: { allowed: true } });
+    expect(free.room).toBe(true);
+    const [[, place], [given, back]] = free.calls;
+    expect(place).toMatchObject({ p_user_id: USER_ID, p_bucket_id: 'uploads', p_storage_path: expect.stringContaining(`${USER_ID}/`) });
+    // As much as the sign step takes for one upload.
+    expect(place!.p_reserved_bytes).toBe(MAX_UPLOAD_BYTES_BY_KIND.video);
+    expect([given, back]).toEqual(['abort_upload_byte_reservation_before_issue', { p_upload_id: place!.p_upload_id, p_user_id: USER_ID }]);
+
+    const full = await ask({ data: { allowed: false, reason: 'user_byte_limit' } });
+    expect([full.room, full.calls.length]).toEqual([false, 1]);
+    expect((await ask({ data: null, error: { message: 'away' } })).room).toBe(true);
   });
 });
 

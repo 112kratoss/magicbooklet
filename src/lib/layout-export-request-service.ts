@@ -47,6 +47,7 @@ type RequestRow = {
   status: LayoutExportRequestStatus;
   error_code: string | null;
   export_id: string | null;
+  claim_token?: string | null;
   created_at: string;
   expires_at: string;
 };
@@ -58,13 +59,14 @@ const toNotice = (row: Pick<RequestRow, 'id' | 'doc_version' | 'scene_id' | 'sho
   shotId: row.shot_id,
 });
 
-/** Without the claim's token, which is the studio's that holds it. */
+/** Without the claim's token, which is whoever's holds it: only whether there ever was one. */
 const toRecord = (row: RequestRow): LayoutExportRequestRecord => ({
   ...toNotice(row),
   projectId: row.project_id,
   status: row.status,
   errorCode: row.error_code,
   exportId: row.export_id,
+  taken: Boolean(row.claim_token),
   createdAt: row.created_at,
   expiresAt: row.expires_at,
 });
@@ -321,7 +323,7 @@ const settled = {
 const taken = {
   ok: false,
   status: 409,
-  body: { error: 'Another open studio is making this clip.', code: 'LAYOUT_EXPORT_REQUEST_TAKEN' },
+  body: { error: 'This clip is already being made.', code: 'LAYOUT_EXPORT_REQUEST_TAKEN' },
 } as const;
 
 const invalid = (error: string) => ({ ok: false, status: 400, body: { error, code: 'LAYOUT_REQUEST_INVALID' } }) as const;
