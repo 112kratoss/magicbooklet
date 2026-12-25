@@ -118,6 +118,22 @@ describe('bounded public catalog reads', () => {
     const servedSubjects = (served as typeof klingO3).inputModes?.find((mode) => mode.key === 'subjects');
     expect(servedSubjects?.slots[0]).toMatchObject({ key: 'subjectImages', max: 12, maxNamed: 3 });
   });
+  it('tells the apps who makes each model, from a stored release or the code catalog, and not the web', async () => {
+    // The apps ask about a company by this name before a prompt goes to it, so a new company's
+    // model needs no app update (ugc-mobile/lib/ai-data-consent.ts).
+    const muse = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 3 })
+      .models.find((model) => model.id === 'muse-video-2.0')!;
+    rpc.mockResolvedValue({
+      data: [{ modelId: muse.id, releaseSchemaVersion: 2, webEnabled: true, mobileEnabled: true, descriptor: muse }],
+      error: null,
+    });
+    expect((await readModelCatalogDetails('published', [muse.id], 'mobile'))[0]).toMatchObject({ id: muse.id, maker: 'Meta' });
+    expect((await readModelCatalogDetails('published', [muse.id], 'web'))[0]).not.toHaveProperty('maker');
+
+    vi.stubEnv('GENERATION_MODEL_CATALOG_SOURCE', 'code');
+    const { revision } = await readModelCatalogCurrent('mobile');
+    expect((await readModelCatalogDetails(revision, [muse.id], 'mobile'))[0]).toMatchObject({ id: muse.id, maker: 'Meta' });
+  });
   it('evicts old request entries when the bounded server cache fills', async () => {
     rpc.mockResolvedValue({ data: [], error: null });
     const page = (revision: string) =>

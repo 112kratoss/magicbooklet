@@ -8,6 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { canUserCreateDurableUpload } from '@/lib/account-deletion-guard';
 import { resolveLinkedAccountIds } from '@/lib/account-identity';
+import { appAsksAboutModelAlone } from '@/lib/app-model-maker-consent';
 import { CatalogError } from '@/lib/generation-model-catalog';
 import {
 } from '@/lib/generation-services';
@@ -684,10 +685,23 @@ async function loadIdempotentTemplateRun(params: {
   return runId ? loadRunState(params.client, runId, params.userId) : null;
 }
 
+/**
+ * The app is not told which models a template runs, so it cannot ask about a maker it asks
+ * about by the model's name (app-model-maker-consent.ts). Such a template runs on the website.
+ */
+function assertTemplateRunsInApp(fromApp: boolean | undefined, snapshot: Pick<TemplateVersionSnapshot, 'graph'>) {
+  if (!fromApp) return;
+  const { nodes } = normalizeWorkflowGraph(snapshot.graph as Partial<WorkflowCanvasGraph>);
+  if (!nodes.some((node) => appAsksAboutModelAlone((node.data as { model?: unknown }).model))) return;
+  throw new MediaTemplateError('This template runs on the website for now, not in the app.', 409, 'TEMPLATE_NOT_IN_APP');
+}
+
 export async function createTemplateRun(params: {
   client: SupabaseClient;
   templateId: string;
   userId: string;
+  /** The request came from the app (`isIdentifiedMobileClient`), as in the three below. */
+  fromApp?: boolean;
   isTest?: boolean;
   body?: unknown;
   idempotencyKey?: string | null;
@@ -749,6 +763,7 @@ export async function createTemplateRun(params: {
     throw new MediaTemplateError('Template version not found.', 404, 'TEMPLATE_VERSION_NOT_FOUND');
   }
   const snapshot = version.graph_snapshot as unknown as TemplateVersionSnapshot;
+  assertTemplateRunsInApp(params.fromApp, snapshot);
   const clientRequestKeyHash = templateRunIdempotencyHash({
     userId: params.userId,
     templateId: template.id,
@@ -1673,8 +1688,10 @@ export async function startTemplateRun(params: {
   adminClient: SupabaseClient;
   runId: string;
   userId: string;
+  fromApp?: boolean;
 }): Promise<TemplateRunDto> {
   let state = await loadRunState(params.adminClient, params.runId, params.userId);
+  assertTemplateRunsInApp(params.fromApp, state.snapshot);
   if (state.run.status === 'collecting_inputs') {
     const inputs = asStoragePaths(state.run.input_storage_paths);
     const missing = asInputSlots(state.run.input_manifest).find((slot) => !inputs[slot.key]);
@@ -1752,8 +1769,10 @@ export async function approveTemplateRunStep(params: {
   runId: string;
   stepId: string;
   userId: string;
+  fromApp?: boolean;
 }): Promise<TemplateRunDto> {
   const { state, step } = await loadOwnedStep(params.adminClient, params.runId, params.stepId, params.userId);
+  assertTemplateRunsInApp(params.fromApp, state.snapshot);
   // A run that ended keeps a checkpoint waiting when the write that closes its
   // steps did not land. Approved, it would set going again a run whose uploads
   // are deleted and whose owner was told it stopped.
@@ -1831,8 +1850,10 @@ export async function retryTemplateRunStep(params: {
   runId: string;
   stepId: string;
   userId: string;
+  fromApp?: boolean;
 }): Promise<TemplateRunDto> {
   const state = await loadRunState(params.adminClient, params.runId, params.userId);
+  assertTemplateRunsInApp(params.fromApp, state.snapshot);
   if (TERMINAL_RUN_STATUSES.has(state.run.status)) {
     throw new MediaTemplateError(TEMPLATE_RUN_ENDED_MESSAGE, 409, 'RUN_TERMINAL');
   }

@@ -14,6 +14,7 @@ import {
   quotePresetForRoute,
 } from '@/lib/generation-preset-service';
 import { loadPresetForViewer, reviewLivePresetsForCatalog } from '@/lib/generation-preset-store';
+import { readPresetSummary } from '../../ugc-mobile/lib/preset-policy/preset-policy';
 
 type Row = Record<string, unknown>;
 
@@ -261,6 +262,41 @@ describe('the preset routes\' service', () => {
       body: { version: 1, inputs: [{ box: 'photo', url: null }, clip(8.6)] },
       dependencies: { loadCatalog },
     })).rejects.toMatchObject({ code: 'INVALID_PRESET_INPUTS', fieldErrors: { 'inputs.photo': 'Add a file here.' } });
+  });
+});
+
+// The app asks someone about Meta or Sand AI by name, at their first run on one of their models
+// (ugc-mobile/lib/ai-data-consent.ts). A preset never says its model, so it says the maker.
+describe('a preset on a maker the apps ask about on its own', () => {
+  const muse = manifest({
+    slug: 'on-muse',
+    model: { kind: 'video', id: 'muse-video-2.0' },
+    settings: { aspectRatio: '9:16', resolution: '720p', duration: 8, referenceMode: 'elements' },
+    boxes: [exampleBoxes[0]],
+    rules: {},
+  });
+  const seed = {
+    presets: [
+      presetRow({ id: 'p-muse', slug: 'on-muse', live_version_id: 'v-muse-1', available_mobile: true, sort_order: 1 }),
+      presetRow({ id: 'p-omni', slug: 'example-transition', live_version_id: 'v-omni-1', available_mobile: true, sort_order: 2 }),
+    ],
+    versions: [versionRow('v-muse-1', 'p-muse', 1, muse), versionRow('v-omni-1', 'p-omni', 1, omni)],
+  };
+
+  it('tells the apps who that is, and no one else, and names no maker they need not ask about', async () => {
+    const { client } = createClient(seed);
+    const makers = async (platform: CatalogPlatform) => (
+      (await listPresetsForRoute({ client, platform, dependencies: { loadCatalog } })).presets.map((preset) => [preset.slug, preset.aiMaker])
+    );
+    expect(await makers('mobile')).toEqual([['on-muse', 'Meta'], ['example-transition', undefined]]);
+    expect(await makers('web')).toEqual([['on-muse', undefined], ['example-transition', undefined]]);
+
+    const opened = await getPresetForRoute({
+      client, slug: 'on-muse', viewer: { platform: 'mobile', userId: 'user-1' }, requestedVersion: null, dependencies: { loadCatalog },
+    });
+    // As the app reads it: a reader that dropped the maker left every start refused.
+    expect(readPresetSummary(opened.preset)?.aiMaker).toBe('Meta');
+    expect(JSON.stringify(opened)).not.toContain('muse-video');
   });
 });
 

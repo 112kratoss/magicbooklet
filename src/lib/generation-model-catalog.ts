@@ -493,10 +493,11 @@ const VIDEO_MODELS_NEEDING_AN_IMAGE: ReadonlySet<VideoModelId> = new Set(['hailu
  * platforms, as PixVerse V6 was kept in October 2026. Vidu Q4 (ShengShu) and LTX 2.5
  * (Lightricks) were kept here from 2026-11-05 and 2026-12-12 until the apps named both makers
  * (consent version 3, 2026-12-13); release ltx-vidu-mobile-20261213 turned mobile on for them.
- * Muse Video 2.0 is Meta's (2026-12-19) and MAGI-2 Sand AI's (2026-12-24), makers the apps do
- * not name yet.
+ * Muse Video 2.0 (Meta, 2026-12-19) and MAGI-2 (Sand AI, 2026-12-24) went the same way: the apps
+ * name both from consent version 5 (2026-12-25), and release muse-magi-mobile-20261225 turns
+ * mobile on for them. None is kept here today.
  */
-const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>(['muse-video-2.0', 'magi-2']);
+const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set<VideoModelId>([]);
 
 /**
  * Exported so the start service reads the same clip/audio caps the descriptor
@@ -914,7 +915,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
       // A model whose maker the installed apps do not yet name in the AI-data question
       // (ugc-mobile/lib/ai-data-consent.ts) stays off mobile in the published release until
       // an app update that names it is in users' hands on both platforms
-      // (WEB_ONLY_VIDEO_MODEL_IDS). PixVerse V6 went that way in October 2026.
+      // (WEB_ONLY_VIDEO_MODEL_IDS, empty today). PixVerse V6 went that way in October 2026.
       availability: { web: true, mobile: !WEB_ONLY_VIDEO_MODEL_IDS.has(model.id) },
       inputModes: videoInputModes(model.id, limits),
       inputConstraints: videoInputConstraints(model.id),
@@ -1179,6 +1180,23 @@ function normalizeControlCandidate(
     : stringValue;
 }
 
+/**
+ * A video model with reference slots and no frame slot. Its references mode is gated on no
+ * setting and it publishes no `referenceMode` control, there being one way it takes a
+ * picture, so a run that follows its description states no mode. Its inputs are references
+ * all the same (`getVideoInputAffordances` answers both creators so): left at the default,
+ * "frames", such a run was held to the two pictures a start and an end frame make, and
+ * Muse Video 2.0 could not be priced or started with a third (2026-12-24).
+ */
+function takesReferencesAndNoFrame(descriptor: GenerationModelDescriptor): boolean {
+  if (descriptor.kind !== 'video') return false;
+  const slots = (descriptor.inputModes ?? []).flatMap((mode) => mode.slots);
+  return !slots.some((slot) => slot.role === 'startFrame' || slot.role === 'endFrame')
+    && slots.some((slot) => (
+      slot.key === 'imageReferences' || slot.key === 'videoReferences' || slot.key === 'audioReferences'
+    ));
+}
+
 function normalizeDescriptorSettings(
   descriptor: GenerationModelDescriptor,
   rawSettings: Record<string, unknown>,
@@ -1250,14 +1268,17 @@ function normalizeDescriptorSettings(
   if (
     rawSettings.referenceMode === undefined
     && hasReusableReferenceInputs
-    && (descriptor.inputModes ?? []).some((mode) => (
-      mode.conditions?.some((condition) => (
-        condition.source === 'setting'
-        && condition.key === 'referenceMode'
-        && condition.operator === 'equals'
-        && condition.value === 'elements'
+    && (
+      (descriptor.inputModes ?? []).some((mode) => (
+        mode.conditions?.some((condition) => (
+          condition.source === 'setting'
+          && condition.key === 'referenceMode'
+          && condition.operator === 'equals'
+          && condition.value === 'elements'
+        ))
       ))
-    ))
+      || takesReferencesAndNoFrame(descriptor)
+    )
   ) {
     // V1 clients predate the generic input-mode control. Preserve their
     // reference uploads by selecting the reusable-reference mode from the

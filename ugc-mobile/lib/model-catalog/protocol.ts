@@ -132,6 +132,19 @@ export function catalogConditionsMatch(
     ),
   );
 }
+/**
+ * An AI company's name as the app can put it in a question and the server can send it: one short
+ * line of letters, digits and the marks company names use. The app drops any other name and then
+ * cannot ask about that company, so the server's own list is held to this
+ * (`src/__tests__/ai-data-recipients.test.ts`).
+ */
+export function isAiMakerName(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim() === value &&
+    /^[\p{L}\p{N}][\p{L}\p{N} .,&+/()'’-]{0,39}$/u.test(value)
+  );
+}
 export function parseModelCatalogCurrent(value: unknown): ModelCatalogCurrent {
   const v = value as ModelCatalogCurrent;
   if (

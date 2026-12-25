@@ -116,6 +116,26 @@ describe('AI data sharing screen', () => {
     expect(line?.endsWith(WITHDRAW_LINE)).toBe(true);
   });
 
+  it('says which makers joined after the answer, and that each will be asked about', async () => {
+    storage.value = JSON.stringify({ version: 4, grantedAt: '2026-12-21T08:00:00.000Z' });
+    const tree = await renderScreen();
+
+    expect(texts(tree)).toContain('Allowed');
+    expect(texts(tree).find((entry) => entry.startsWith('You allowed this on ')))
+      .toContain('Meta and Sand AI joined later, so you’ll be asked before anything goes there. If you withdraw,');
+
+    // Withdrawing and allowing again here is an answer to the whole list this screen shows.
+    await renderer.act(async () => { button(tree, 'secondary-button').props.onPress(); });
+    await renderer.act(async () => { button(tree, 'primary-button').props.onPress(); });
+    expect(texts(tree).some((entry) => entry.includes('joined later'))).toBe(false);
+  });
+
+  it('names a company allowed on its own that this build does not list', async () => {
+    storage.value = JSON.stringify({ version: AI_DATA_CONSENT_VERSION, grantedAt: '2026-12-26T08:00:00.000Z', also: ['NewCo'] });
+    const tree = await renderScreen();
+    expect(texts(tree).find((entry) => entry.startsWith('You allowed this on '))).toContain('. You also allowed NewCo. If you withdraw,');
+  });
+
   it('withdraws and allows again from the card, saying each time what it covers', async () => {
     storage.value = STORED;
     const tree = await renderScreen();

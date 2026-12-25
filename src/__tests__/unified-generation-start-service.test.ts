@@ -637,6 +637,7 @@ describe('reference lengths a caller reports', () => {
     operation = SEEDANCE_OPERATION,
     quote = referencePricedQuote,
     existingGeneration = null,
+    headers = {},
     resolveLink = (url: string) => url,
     // Called as the start calls it: the client, the reference, the caller, and the start's options.
     resolveInputSource = vi.fn(async (...call: [unknown, string, string, { recipeCopyReads?: unknown }?]) => resolveLink(call[1])),
@@ -646,6 +647,8 @@ describe('reference lengths a caller reports', () => {
     operation?: typeof SEEDANCE_OPERATION | typeof MOTION_OPERATION;
     quote?: (input: GenerationModelQuoteInput) => ReturnType<typeof referencePricedQuote>;
     existingGeneration?: Record<string, unknown> | null;
+    /** What the caller's request carries besides its key. */
+    headers?: Record<string, string>;
     /** The link a reference resolves to. */
     resolveLink?: (url: string) => string;
     /** How a reference is resolved, where a test needs more than `resolveLink`: a held or refused resolve. */
@@ -659,7 +662,7 @@ describe('reference lengths a caller reports', () => {
       {
         request: new Request('http://localhost/api/generations', {
           method: 'POST',
-          headers: { 'Idempotency-Key': 'reference-length-key' },
+          headers: { 'Idempotency-Key': 'reference-length-key', ...headers },
         }),
         body,
         userId: 'user-1',
@@ -744,6 +747,35 @@ describe('reference lengths a caller reports', () => {
     await expect(run.outcome).resolves.toMatchObject({ predictionId: 'original-task', idempotentReplay: true, catalogRevision: 'catalog-v2' });
     expect(run.startVideo).not.toHaveBeenCalled();
     expect(run.probeInputDuration).not.toHaveBeenCalled();
+  });
+
+  // An app bundle from before the question about one company would send Meta a prompt unasked
+  // (app-model-maker-consent.ts).
+  it('refuses an old app a new run on Muse before anything is measured or sent, and still answers one already made', async () => {
+    const onMuse = {
+      body: { ...seedanceBody(10), modelId: 'muse-video-2.0' },
+      measuredSeconds: 10,
+      operation: { ...SEEDANCE_OPERATION, modelId: 'muse-video-2.0' },
+    };
+    const oldApp = { 'x-magicbooklet-client': 'mobile', 'x-magicbooklet-app-version': '0.2.1' };
+
+    const refused = start({ ...onMuse, headers: oldApp });
+    await expect(refused.outcome).rejects.toMatchObject({ code: 'APP_UPDATE_NEEDED_FOR_MODEL', status: 422 });
+    expect(refused.probeInputDuration).not.toHaveBeenCalled();
+    expect(refused.startVideo).not.toHaveBeenCalled();
+
+    // Started by a newer bundle whose answer was lost, then checked again after a rollback.
+    const replayed = start({
+      ...onMuse, headers: oldApp,
+      existingGeneration: { id: 'generation-1', prediction_id: 'original-task', status: 'processing', cost: 150 },
+    });
+    await expect(replayed.outcome).resolves.toMatchObject({ predictionId: 'original-task', idempotentReplay: true });
+
+    for (const headers of [{ ...oldApp, 'x-magicbooklet-ai-maker': 'Meta' }, {}]) {
+      const allowed = start({ ...onMuse, headers });
+      await expect(allowed.outcome).resolves.toMatchObject({ success: true });
+      expect(allowed.startVideo).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('requires reconfirmation when fractional measured seconds raise the cost', async () => {
