@@ -86,7 +86,8 @@ export default function LayoutEffectInspector({ effect }: { effect: LayoutEffect
         <StudioSelect
           label={words.follows}
           value={host ?? ''}
-          options={subjects}
+          // Nothing goes from somebody to themself.
+          options={subjects.filter((subject) => subject.value !== target)}
           placeholder={kind.onSomebody ? undefined : words.ownPlace}
           onChange={(entityId) => controller.updateEffect(id, { at: entityId ? { entityId } : null })}
           dataName="effect-follows"

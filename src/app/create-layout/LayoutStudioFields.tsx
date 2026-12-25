@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Text } from '@/components/DesignSystem';
@@ -36,8 +36,9 @@ export function useHeldField(): { readOnly: boolean; style: CSSProperties } {
 
 /**
  * A number that is written to the layout when the field is left or Enter is pressed, not on every
- * keystroke: "1" on the way to "12" is not a place to put anyone. The field is keyed by the value
- * it shows, so an undo or an edit made elsewhere puts the new number in it.
+ * keystroke: "1" on the way to "12" is not a place to put anyone. An undo, or an edit made in
+ * another field, puts the new number in it, unless something is being typed there. It is the same
+ * field all along: a new one in its place would lose the focus that Tab was bringing it.
  */
 export function StudioNumberField({
   label,
@@ -58,16 +59,25 @@ export function StudioNumberField({
 }) {
   const shown = String(Math.round(value * 100) / 100);
   const held = useHeldField();
+  const input = useRef<HTMLInputElement>(null);
+  const wrote = useRef(shown);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (field && (field.value === wrote.current || document.activeElement !== field)) field.value = shown;
+    wrote.current = shown;
+  }, [shown]);
   return (
     <StudioField label={label}>
       {(id) => (
         <input
-          key={shown}
+          ref={input}
           id={id}
           type="number"
           inputMode="decimal"
           defaultValue={shown}
-          min={min}
+          // The arrow keys count their steps from the least value: one that is no step of its own
+          // (0.02 with steps of 0.1) would take 1 to 1.02. The layout refuses what is under it.
+          min={min !== undefined && step !== undefined && Math.abs(min / step - Math.round(min / step)) > 1e-6 ? undefined : min}
           max={max}
           step={step ?? 'any'}
           className="ui-focus-ring"
@@ -80,10 +90,10 @@ export function StudioNumberField({
             const field = event.currentTarget;
             const typed = field.value.trim();
             const next = Number(typed);
-            if (typed !== '' && Number.isFinite(next) && typed !== shown) onCommit(next);
-            // An edit that was made draws a new field with the new number. This one goes back to
-            // what the layout holds, which is all there is to show when the edit was turned down.
+            // Back to what the layout holds, which is all there is to show when the edit is turned
+            // down. One that is made writes the new number.
             field.value = shown;
+            if (typed !== '' && Number.isFinite(next) && typed !== shown) onCommit(next);
           }}
         />
       )}

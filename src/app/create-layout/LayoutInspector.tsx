@@ -204,7 +204,7 @@ export default function LayoutInspector() {
               min={0}
               max={duration}
               step={0.1}
-              onCommit={(appears) => controller.setPresence(id, { ...there, appears: Math.max(0, appears) })}
+              onCommit={(appears) => controller.setPresence(id, { appears })}
               dataName="appears"
             />
             <StudioNumberField
@@ -213,24 +213,20 @@ export default function LayoutInspector() {
               min={0}
               max={duration}
               step={0.1}
-              onCommit={(goes) => controller.setPresence(id, { ...there, goes })}
+              onCommit={(goes) => controller.setPresence(id, { goes })}
               dataName="goes"
             />
-            {entity.presence ? (
-              <StudioNumberField
-                label={words.fade}
-                value={there.fade}
-                min={0}
-                step={0.1}
-                onCommit={(fade) => controller.setPresence(id, { ...there, fade: Math.max(0, fade) })}
-                dataName="fade"
-              />
+            {there.fadeIn !== null ? (
+              <StudioNumberField label={words.fadeIn} value={there.fadeIn} min={0} step={0.1} onCommit={(fadeIn) => controller.setPresence(id, { fadeIn })} dataName="fade-in" />
+            ) : null}
+            {there.fadeOut !== null ? (
+              <StudioNumberField label={words.fadeOut} value={there.fadeOut} min={0} step={0.1} onCommit={(fadeOut) => controller.setPresence(id, { fadeOut })} dataName="fade-out" />
             ) : null}
           </>
         ) : (
           <>
             <Text variant="bodySm">{words.comesAndGoes(entity.presence?.length ?? 0)}</Text>
-            <Button variant="secondary" onClick={() => controller.setPresence(id, { appears: 0, goes: duration, fade: 0 })}>
+            <Button variant="secondary" onClick={() => controller.setPresence(id, null)}>
               {words.alwaysThere}
             </Button>
           </>

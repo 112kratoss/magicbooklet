@@ -1,15 +1,18 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutSceneOutline from '@/app/create-layout/LayoutSceneOutline';
 import LayoutStagePanel from '@/app/create-layout/LayoutStagePanel';
 import LayoutTimeline from '@/app/create-layout/LayoutTimeline';
+import type { LayoutOp } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { createLayoutStudioController, type LayoutStudioViewPort } from '@/lib/layout-studio-controller';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
-import { lengthFrom, presenceFields, presenceSpansFrom, timedBars } from '@/lib/layout-studio-effects';
+import { runLayoutStudioEdit } from '@/lib/layout-studio-commands';
+import { lengthFrom, presenceFields, presenceSpansWith, timedBars } from '@/lib/layout-studio-effects';
 import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
+import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { sceneOf, shotOf } from '@/lib/layout-view-host';
 import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
 
@@ -236,17 +239,91 @@ describe('effects in the studio', () => {
   });
 });
 
+describe('the hands on an effect', () => {
+  it('keeps the focus in the panel while its times are typed, so that Backspace stays in a field', () => {
+    const { controller, effects, draw } = studio();
+    controller.place('effect.fire', { x: 1, z: 1 });
+    draw();
+    act(() => field('effect-start').focus());
+    fireEvent.change(field('effect-start'), { target: { value: '2.5' } });
+    // The Tab: the next field has the focus, and what it shows changes with the start.
+    const next = field('effect-length');
+    act(() => next.focus());
+    expect(effects()[0]!.start).toBe(2.5);
+    expect(field('effect-length')).toBe(next);
+    expect(document.activeElement).toBe(next);
+    expect(next.value).toBe(String(Math.round((shotOf(studio().store.getState())!.duration - 2.5) * 100) / 100));
+  });
+
+  it('takes the mark tool up with nobody selected, as an effect has no marks, and says it cannot be hidden', () => {
+    const { store, controller } = studio();
+    controller.place('effect.fire', { x: 1, z: 1 });
+    runLayoutStudioEdit({ store, controller }, { kind: 'hide', what: 'selected' });
+    expect(store.getState()).toMatchObject({ hidden: [], selection: { kind: 'effect' }, notice: { text: LAYOUT_STUDIO_WORDS.outline.effectStays } });
+    runLayoutStudioEdit({ store, controller }, { kind: 'toggleMarkTool' });
+    expect(store.getState()).toMatchObject({ tool: { kind: 'mark' }, selection: null });
+    runLayoutStudioEdit({ store, controller }, { kind: 'letGo' });
+    expect(store.getState().tool).toBeNull();
+  });
+
+  it('is never set to go from somebody to themself', () => {
+    const { store, controller, draw } = studio();
+    controller.commit('Aimed', [{ op: 'set_effect', effectId: 'ray', kind: 'beam', at: { entityId: 'amara' }, to: { entityId: 'kenji' } }]);
+    store.setState({ selection: { kind: 'effect', effectId: 'ray' } });
+    draw();
+    const offered = [...document.querySelectorAll<HTMLOptionElement>('[data-layout-studio-field="effect-follows"] option')].map((option) => option.value);
+    expect(offered).toContain('amara');
+    expect(offered).not.toContain('kenji');
+    const refused = applyLayoutOps(store.getState().doc!, [{ op: 'set_effect', effectId: 'ray', to: { entityId: 'amara' } }]);
+    expect(refused).toMatchObject({ ok: false, errors: [{ path: 'to' }] });
+  });
+
+  it('finds the weather there is when it is pressed again', () => {
+    const { store, controller, effects } = studio();
+    controller.place('effect.rain');
+    store.setState({ selection: null });
+    controller.place('effect.rain');
+    expect(effects()).toHaveLength(1);
+    expect(store.getState()).toMatchObject({ selection: { kind: 'effect', effectId: 'rain-1' }, notice: { text: 'Rain is in the scene already.' } });
+  });
+
+  it('is told of when it leaves its blow, goes with it, or moves with it', () => {
+    const { store, controller, effects } = studio();
+    const { sceneId, shotId } = store.getState();
+    const fight = (atS: number, move = 'cross') => ({ op: 'perform_fight' as const, shotId: shotId!, beats: [{ atS, by: 'amara', on: 'kenji', move }] }) as LayoutOp;
+    const near = { op: 'move_entity' as const, entityId: 'kenji', x: 0, z: 0 };
+    controller.commit('Near', [near, { op: 'move_entity', entityId: 'amara', x: 1, z: 0 }, fight(2)]);
+    controller.commit('On it', [{ op: 'set_effect', sceneId: sceneId!, effectId: 'hit', kind: 'impact_flash', onBlow: { by: 'amara' } }]);
+    controller.commit('Fight set', [fight(3)]);
+    expect(store.getState().notice?.text).toMatch(/^Fight set\. Impact flash .*moved with its blow\.$/u);
+    const tied = store.getState().doc;
+    controller.gesture({ kind: 'effectMoved', effectId: 'hit', dx: 1, dy: 0, dz: 0 });
+    expect(store.getState().notice?.text).toMatch(/^Moved .*\. It is on no blow now\.$/u);
+    expect(effects()[0]).not.toHaveProperty('blow');
+    store.setState({ doc: tied });
+    controller.commit('Fight set', [fight(3, 'uppercut')]);
+    expect(store.getState().notice?.text).toMatch(/^Fight set\. Impact flash .*went with its blow\.$/u);
+    // Whoever strikes takes it along, and the notice counts it.
+    store.setState({ doc: tied, selection: { kind: 'entity', entityId: 'amara' } });
+    controller.removeSelected();
+    expect(store.getState().notice?.text).toBe('Removed AMARA, with 1 effect on them');
+    expect(effects()).toEqual([]);
+  });
+});
+
 describe('when a subject is there, in the studio', () => {
   it('is set from the panel, and taken back to the whole shot', () => {
     const { store, entity, draw } = studio();
     store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
     draw();
-    expect(field('fade')).toBeNull();
+    expect(field('fade-in')).toBeNull();
     type('appears', '2');
-    type('fade', '0.5');
+    expect(field('fade-out')).toBeNull();
+    type('fade-in', '0.5');
     expect(entity('kenji').presence).toEqual([{ from: 2, fadeIn: 0.5, fadeOut: 0 }]);
     type('goes', '4');
-    expect(entity('kenji').presence).toEqual([{ from: 2, to: 4, fadeIn: 0.5, fadeOut: 0.5 }]);
+    type('fade-out', '1');
+    expect(entity('kenji').presence).toEqual([{ from: 2, to: 4, fadeIn: 0.5, fadeOut: 1 }]);
     type('goes', String(shotOf(store.getState())!.duration));
     type('appears', '0');
     expect(entity('kenji')).not.toHaveProperty('presence');
@@ -263,17 +340,34 @@ describe('when a subject is there, in the studio', () => {
     expect(entity('kenji')).not.toHaveProperty('presence');
   });
 
-  it('cuts a fade to the time there is, so no order of typing is refused for it', () => {
-    expect(presenceSpansFrom({ appears: 2, goes: 3, fade: 4 }, 8)).toEqual([{ fromS: 2, toS: 3, fadeInS: 0.5, fadeOutS: 0.5 }]);
-    expect(presenceSpansFrom({ appears: 6, goes: 8, fade: 4 }, 8)).toEqual([{ fromS: 6, fadeInS: 2 }]);
-    expect(presenceSpansFrom({ appears: 0, goes: 8, fade: 1 }, 8)).toEqual([]);
-    expect(presenceFields(undefined, 8)).toEqual({ appears: 0, goes: 8, fade: 0 });
+  it('changes the field that was typed in and nothing else, not even what no field shows', () => {
+    const { store, controller, entity, draw } = studio();
+    const end = shotOf(store.getState())!.duration;
+    controller.commit('Set', [{ op: 'set_presence', entityId: 'kenji', spans: [{ fromS: 1, toS: 5, fadeOutS: 1.5 }] }]);
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    draw();
+    type('appears', '1.5');
+    expect(entity('kenji').presence).toEqual([{ from: 1.5, to: 5, fadeIn: 0, fadeOut: 1.5 }]);
+    // An end after this shot's is the end in a longer shot of the scene.
+    expect(presenceSpansWith([{ from: 2, to: end + 4, fadeIn: 0.5, fadeOut: 1 }], { appears: 3 }, end)).toEqual([{ fromS: 3, toS: end + 4, fadeInS: 0.5, fadeOutS: 1 }]);
+    expect(presenceFields([{ from: 2, to: end + 4, fadeIn: 0.5, fadeOut: 1 }], end)).toEqual({ appears: 2, goes: end, fadeIn: 0.5, fadeOut: null });
+  });
+
+  it('cuts a fade to the time there is, so no order of typing is refused for it, and never leaves them out of the shot', () => {
+    const span = { from: 2, to: 3, fadeIn: 0.4, fadeOut: 0.4 };
+    expect(presenceSpansWith([span], { fadeIn: 4 }, 8)).toEqual([{ fromS: 2, toS: 3, fadeInS: 1 }]);
+    expect(presenceSpansWith([span], { fadeOut: 0.8 }, 8)).toEqual([{ fromS: 2, toS: 3, fadeInS: 0.2, fadeOutS: 0.8 }]);
+    expect(presenceSpansWith(undefined, { appears: 12 }, 8)).toEqual([{ fromS: 7.9 }]);
+    expect(presenceSpansWith([{ from: 0, to: 4, fadeIn: 0, fadeOut: 0 }], { goes: 8 }, 8)).toEqual([]);
+    expect(presenceFields(undefined, 8)).toEqual({ appears: 0, goes: 8, fadeIn: null, fadeOut: null });
   });
 
   it('runs an effect to the end where the length typed reaches it, but never an explosion', () => {
     expect(lengthFrom({ kind: 'fire', start: 2 }, 6, 8)).toBeNull();
     expect(lengthFrom({ kind: 'fire', start: 2 }, 3, 8)).toBe(3);
     expect(lengthFrom({ kind: 'explosion', start: 6 }, 2.5, 8)).toBe(2.5);
+    // One that was set to last past the end of this shot says how long it is.
+    expect(lengthFrom({ kind: 'fire', start: 2, length: 20 }, 19, 8)).toBe(19);
   });
 });
 
@@ -301,5 +395,18 @@ describe('the bars on the timeline', () => {
     expect(screen.getByText('An effect has no marks. Its times are in the panel.')).toBeTruthy();
     fireEvent.click(document.querySelector('[data-bar="kenji:0"]')!);
     expect(store.getState()).toMatchObject({ selection: { kind: 'entity', entityId: 'kenji' }, time: 2 });
+  });
+
+  it('has a row that can be seen and pressed for each of many, and says where the times are on the Shoot step', () => {
+    const { store, controller, draw } = studio();
+    const ids = Array.from({ length: 8 }, (_, i) => `burn-${i}`);
+    controller.commit('Many', ids.map((effectId, i) => ({ op: 'set_effect', sceneId: store.getState().sceneId!, effectId, kind: 'fire', at: { x: i, z: 0 } })));
+    draw();
+    const rows = document.querySelector<HTMLElement>('[data-bar="burn-7"]')!.parentElement!;
+    const share = parseFloat(document.querySelector<HTMLElement>('[data-bar="burn-7"]')!.style.height.replace('calc(', '')) / 100;
+    // Half a rem to a row, 8 px, one of them the gap.
+    expect(parseFloat(rows.style.height) * share).toBeGreaterThanOrEqual(0.5);
+    act(() => store.setState({ mode: 'shoot', selection: { kind: 'effect', effectId: 'burn-7' } }));
+    expect(screen.getByText('An effect has no marks. Its times are in the panel of the Stage step.')).toBeTruthy();
   });
 });

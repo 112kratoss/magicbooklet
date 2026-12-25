@@ -17,7 +17,8 @@ import { effectFollows, effectKind, effectPlace, effectReaches, type EffectFamil
 import { faceBeatInputs, faceExpression } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
-import { effectName, effectOf, libraryEffect, presenceSpansFrom, type PresenceFields } from './layout-studio-effects';
+import type { FollowedBlow } from './layout-effects-blows';
+import { effectName, effectOf, libraryEffect, presenceSpansWith, type PresenceFields } from './layout-studio-effects';
 import {
   amendLayoutEdit,
   EMPTY_LAYOUT_HISTORY,
@@ -138,8 +139,8 @@ export interface LayoutStudioController {
    */
   placeEffect(kind: LayoutEffectKind, at?: { x: number; y?: number; z: number } | { entityId: string }): void;
   updateEffect(effectId: string, patch: LayoutEffectPatch, live?: boolean): void;
-  /** When a subject is there, from the panel's three fields. */
-  setPresence(entityId: string, fields: PresenceFields): void;
+  /** When a subject is there: the one field of the panel that was changed, or null for the whole shot. */
+  setPresence(entityId: string, change: Partial<Record<keyof PresenceFields, number>> | null): void;
   setSet(kit: string): void;
   setLight(change: Omit<Extract<LayoutOp, { op: 'set_light' }>, 'op' | 'sceneId'>): void;
   setTimeOfDay(lighting: LightingPresetId): void;
@@ -313,8 +314,11 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     return left.length === hidden.length ? {} : { hidden: left };
   };
 
+  /** What the last edit that was applied did to effects on a blow, which nobody pressed. */
+  let followed: readonly FollowedBlow[] = [];
   const apply = (from: LayoutDoc, ops: LayoutOp[]): LayoutDoc | null => {
     const result = applyLayoutOps(from, ops);
+    followed = result.ok ? (result.followed ?? []) : [];
     if (result.ok) return result.doc;
     say(EDITS.refused(result.errors[0]?.message ?? ''), 'refused');
     view?.revertToDocument();
@@ -380,8 +384,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     const joins =
       waiting !== null && waiting.doc === before && last?.after === before && more.moved !== undefined && more.moved.length > 0 && more.moved.every((id) => waiting.ids.has(id));
     history = joins ? amendLayoutEdit(history, after, last!.label) : recordLayoutEdit(history, { label, before, after });
+    const names = (gone: boolean) => followed.filter((one) => one.gone === gone).map((one) => effectName(sceneOf({ ...store.getState(), doc: before }), one.effectId));
+    const said = EDITS.withBlows(label, names(true), names(false));
     store.setState(changed(after));
-    say(label, 'done');
+    say(said, 'done');
     return true;
   };
 
@@ -651,10 +657,12 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           return;
         }
         case 'effectMoved': {
-          const at = effectOf(state, gesture.effectId)?.at;
+          const dragged = effectOf(state, gesture.effectId);
+          const at = dragged?.at;
           const still = gesture.dx === 0 && gesture.dy === 0 && gesture.dz === 0;
           if (!at || 'entityId' in at || still) return view?.revertToDocument();
-          const moved = commit(EDITS.moved(effectName(scene(), gesture.effectId)), [
+          const label = EDITS.moved(effectName(scene(), gesture.effectId));
+          const moved = commit(dragged?.blow ? EDITS.offItsBlow(label) : label, [
             {
               op: 'set_effect',
               effectId: gesture.effectId,
@@ -746,6 +754,12 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const open = shot();
       if (!state.doc || !state.sceneId || !open) return;
       const spec = effectKind(kind);
+      // Weather is everywhere already: a second press of it finds the one there is.
+      const already = spec.weather ? scene()?.effects?.find((effect) => effect.kind === kind) : undefined;
+      if (already) {
+        store.setState({ selection: { kind: 'effect', effectId: already.id } });
+        return say(EDITS.weatherAlready(spec.name), 'refused');
+      }
       const effectId = nextEntityId(state.doc, `effect.${kind}`);
       const others = (scene()?.entities ?? []).filter((candidate) => !LAYOUT_KIT_IDS.has(candidate.assetId)).map((candidate) => candidate.id);
       // An aura is somebody's: the one selected, or the first there is.
@@ -782,7 +796,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const hostOf = (id: string) => {
         const host = entity(id);
         const now = there.find((candidate) => candidate.entityId === id);
-        return host ? { entity: host, position: now?.position ?? host.transform.position, heading: now?.heading } : null;
+        return host ? { entity: host, position: now?.position ?? host.transform.position, heading: now?.heading, posed: () => now ?? null } : null;
       };
       /** Where one goes that went nowhere until now: down out of the sky, or five metres on. */
       const unaimed = () => {
@@ -796,7 +810,9 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
         return { x: round(aim?.x ?? from.x), y: Math.max(0, round(aim?.y ?? from.y)), z: round(aim?.z ?? from.z) };
       };
       const mayGo = effectKind(effect.kind).to === 'may';
-      edit(isLive, `effect:${effectId}:${Object.keys(patch).sort().join(',')}`, EDITS.effectChanged(effectName(current, effectId)), [
+      const label = EDITS.effectChanged(effectName(current, effectId));
+      const leaves = effect.blow !== undefined && rest.onBlow === undefined && (at !== undefined || rest.startS !== undefined);
+      edit(isLive, `effect:${effectId}:${Object.keys(patch).sort().join(',')}`, leaves ? EDITS.offItsBlow(label) : label, [
         {
           op: 'set_effect',
           effectId,
@@ -806,10 +822,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
         },
       ]);
     },
-    setPresence(entityId, fields) {
+    setPresence(entityId, change) {
       const open = shot();
       if (!open) return;
-      const spans = presenceSpansFrom(fields, open.duration);
+      const spans = change === null ? [] : presenceSpansWith(entity(entityId)?.presence, change, open.duration);
       commit(spans.length === 0 ? EDITS.alwaysThere(name(entityId)) : EDITS.presenceChanged(name(entityId)), [{ op: 'set_presence', entityId, spans }]);
     },
     setSet(kit) {
@@ -895,7 +911,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const scene = sceneOf(state);
       const lines = (scene?.shots ?? []).flatMap((one) => one.cues ?? []).filter((cue) => cue.by !== undefined && ids.includes(cue.by)).length;
       const lamps = (scene?.environment.lamps ?? []).filter((lamp) => lamp.on !== undefined && ids.includes(lamp.on)).length;
-      const effects = (scene?.effects ?? []).filter((effect) => [effectFollows(effect), effectReaches(effect)].some((id) => id !== null && ids.includes(id))).length;
+      const effects = (scene?.effects ?? []).filter((effect) => [effectFollows(effect), effectReaches(effect), effect.blow?.by].some((id) => id != null && ids.includes(id))).length;
       const label = EDITS.removedWith(ids.length > 1 ? EDITS.removedSeveral(ids.length) : EDITS.removed(name(ids[0])), lines, lamps, effects);
       if (commit(label, ids.map((entityId) => ({ op: 'remove_entity', entityId })))) store.setState({ selection: null });
     },

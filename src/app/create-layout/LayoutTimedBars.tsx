@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { timedBars } from '@/lib/layout-studio-effects';
 import { shotDuration } from '@/lib/layout-studio-store';
@@ -9,7 +9,7 @@ import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import { selectionSubjectIds } from '@/lib/layout-view-host';
 
-import { STUDIO_BARS_STYLE, timedBarStyle } from './layout-studio-styles';
+import { STUDIO_BARS_STYLE, timedBarRowsStyle, timedBarStyle } from './layout-studio-styles';
 
 const seconds = (time: number): string => String(Math.round(time * 100) / 100);
 
@@ -28,10 +28,16 @@ export default function LayoutTimedBars() {
   const delivering = useLayoutStudio((state) => state.mode === 'deliver');
   const { bars, rows } = useMemo(() => timedBars({ doc, sceneId, shotId }), [doc, sceneId, shotId]);
   const words = LAYOUT_STUDIO_WORDS.effect;
+  const list = useRef<HTMLDivElement | null>(null);
+  // One that is selected in the scene or in the outline may be in a row that is scrolled away.
+  useEffect(() => {
+    list.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selection]);
 
   if (delivering || bars.length === 0) return <div style={STUDIO_BARS_STYLE} data-layout-studio-bars="" />;
   return (
-    <div role="group" aria-label={words.bars} style={STUDIO_BARS_STYLE} data-layout-studio-bars="">
+    <div ref={list} role="group" aria-label={words.bars} style={STUDIO_BARS_STYLE} data-layout-studio-bars="">
+      <div style={timedBarRowsStyle(rows)}>
       {bars.map((bar) => {
         const of = bar.of;
         const selected = of.kind === 'effect' ? selection?.kind === 'effect' && selection.effectId === of.effectId : selectionSubjectIds(selection).includes(of.entityId);
@@ -50,6 +56,7 @@ export default function LayoutTimedBars() {
           />
         );
       })}
+      </div>
     </div>
   );
 }

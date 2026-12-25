@@ -141,8 +141,9 @@ export function entitiesInShot<E extends Coming>(scene: PlayedScene<E>, shot: { 
     const [first] = stays;
     if (stays.length === 1 && first!.from <= 0 && first!.to === undefined && first!.fadeIn === 0) {
       if (!entity.presence) return entity;
-      const { presence: _always, ...rest } = entity;
-      return rest as unknown as E;
+      const always = { ...entity };
+      delete always.presence;
+      return always;
     }
     return { ...entity, presence: stays };
   });

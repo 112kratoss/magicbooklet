@@ -33,10 +33,11 @@ export function effectName(scene: LayoutScene | null, effectId: string): string 
   return alike.length > 1 ? `${name} ${alike.indexOf(effect) + 1}` : name;
 }
 
-/** What `lengthS` a typed length means: null, to the end, where it reaches the end of the shot. A burst is always as long as it is. */
-export function lengthFrom(effect: Pick<LayoutEffect, 'kind' | 'start'>, typed: number, shotLength: number): number | null {
+/** What `lengthS` a typed length means: null, to the end, where it reaches the end of the shot. A burst is always as long as it is, and one already set to last past this shot's end (another shot of the scene is longer) keeps its own figure. */
+export function lengthFrom(effect: Pick<LayoutEffect, 'kind' | 'start' | 'length'>, typed: number, shotLength: number): number | null {
   const length = Math.max(LAYOUT_LIMITS.effectLengthMinS, typed);
-  return !effectKind(effect.kind).bursts && effect.start + length >= shotLength - 1e-6 ? null : length;
+  const past = effect.length !== undefined && effect.start + effect.length > shotLength + 1e-6;
+  return !effectKind(effect.kind).bursts && !past && effect.start + length >= shotLength - 1e-6 ? null : length;
 }
 
 /* ---------------------------------------- the times somebody is there ---------------------------------------- */
@@ -46,30 +47,61 @@ export interface PresenceFields {
   appears: number;
   /** Seconds; the end of the shot where they stay. */
   goes: number;
-  fade: number;
+  /** Seconds they take to come; null where they are there from the start, and there is nothing to come. */
+  fadeIn: number | null;
+  /** Seconds they take to go; null where they stay. */
+  fadeOut: number | null;
 }
 
-/** What the three fields show, or null for somebody who comes and goes more than once, which three fields cannot say. */
+/** What the fields show, or null for somebody who comes and goes more than once, which they cannot say. */
 export function presenceFields(spans: readonly LayoutPresenceSpan[] | undefined, shotLength: number): PresenceFields | null {
-  if (!spans || spans.length === 0) return { appears: 0, goes: shotLength, fade: 0 };
+  if (!spans || spans.length === 0) return { appears: 0, goes: shotLength, fadeIn: null, fadeOut: null };
   if (spans.length > 1) return null;
-  const [span] = spans;
-  return { appears: span!.from, goes: span!.to ?? shotLength, fade: Math.max(span!.fadeIn, span!.fadeOut) };
+  const span = spans[0]!;
+  return {
+    appears: span.from,
+    goes: Math.min(shotLength, span.to ?? shotLength),
+    fadeIn: span.from > 0 || span.fadeIn > 0 ? span.fadeIn : null,
+    fadeOut: span.to !== undefined && span.to <= shotLength ? span.fadeOut : null,
+  };
 }
 
-/** The operation's spans for what the fields say. The fade is cut to the room there is, so typing the times in any order is never refused for it. */
-export function presenceSpansFrom(fields: PresenceFields, shotLength: number): { fromS?: number; toS?: number; fadeInS?: number; fadeOutS?: number }[] {
-  const comes = fields.appears > 0;
-  const goes = fields.goes < shotLength;
-  if (!comes && !goes) return [];
-  const room = fields.goes - fields.appears;
-  const fade = Math.floor((Math.max(0, Math.min(fields.fade, room / (comes && goes ? 2 : 1))) + 1e-9) * 1000) / 1000;
+/** The least time somebody is there for, seconds: a time typed past the other end stops short of it. */
+const THERE_AT_LEAST_S = 0.1;
+const milli = (seconds: number): number => Math.floor((seconds + 1e-9) * 1000) / 1000;
+
+/**
+ * The operation's spans with the one field that was changed, and everything else of theirs as it
+ * was, whether a field shows it or not: an end after this shot's is still the end in a longer one.
+ * The fades alone are cut, to the time there is, so that no order of typing is refused for them.
+ */
+export function presenceSpansWith(spans: readonly LayoutPresenceSpan[] | undefined, change: Partial<Record<keyof PresenceFields, number>>, shotLength: number): { fromS?: number; toS?: number; fadeInS?: number; fadeOutS?: number }[] {
+  const was: LayoutPresenceSpan = spans?.[0] ?? { from: 0, fadeIn: 0, fadeOut: 0 };
+  const next = { ...was };
+  if (change.appears !== undefined) next.from = Math.max(0, Math.min(change.appears, (was.to === undefined ? shotLength : Math.min(shotLength, was.to)) - THERE_AT_LEAST_S));
+  if (change.goes !== undefined) {
+    if (change.goes >= shotLength) delete next.to;
+    else next.to = Math.max(next.from + THERE_AT_LEAST_S, change.goes);
+  }
+  if (change.fadeIn !== undefined) next.fadeIn = Math.max(0, change.fadeIn);
+  if (change.fadeOut !== undefined) next.fadeOut = Math.max(0, change.fadeOut);
+  if (next.from <= 0 && change.appears !== undefined) next.fadeIn = 0;
+  if (next.to === undefined) next.fadeOut = 0;
+  if (next.to !== undefined) {
+    const room = next.to - next.from;
+    // The one just typed gives way last.
+    const first = change.fadeOut !== undefined ? 'fadeOut' : 'fadeIn';
+    const other = first === 'fadeIn' ? 'fadeOut' : 'fadeIn';
+    next[first] = milli(Math.min(next[first], room));
+    next[other] = milli(Math.min(next[other], room - next[first]));
+  }
+  if (next.from <= 0 && next.to === undefined && next.fadeIn === 0) return [];
   return [
     {
-      ...(comes ? { fromS: fields.appears } : {}),
-      ...(goes ? { toS: fields.goes } : {}),
-      ...(comes && fade > 0 ? { fadeInS: fade } : {}),
-      ...(goes && fade > 0 ? { fadeOutS: fade } : {}),
+      ...(next.from > 0 ? { fromS: milli(next.from) } : {}),
+      ...(next.to !== undefined ? { toS: milli(next.to) } : {}),
+      ...(next.fadeIn > 0 ? { fadeInS: next.fadeIn } : {}),
+      ...(next.fadeOut > 0 ? { fadeOutS: next.fadeOut } : {}),
     },
   ];
 }

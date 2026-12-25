@@ -203,6 +203,8 @@ export const LAYOUT_STUDIO_WORDS = {
     show: 'Show in the free view',
     hid: (count: number) => (count === 1 ? 'Hidden in the free view. The camera still sees it.' : `${count} things hidden in the free view. The camera still sees them.`),
     shownAll: 'Everything is shown again.',
+    /** H with an effect selected. */
+    effectStays: 'An effect cannot be hidden. Its times and its strength are in the panel.',
   },
 
   view: {
@@ -630,7 +632,8 @@ export const LAYOUT_STUDIO_WORDS = {
     /** When a subject is in the shot. Written by us and not yet read by the owner. */
     appears: 'Appears at (s)',
     goes: 'Disappears at (s)',
-    fade: 'Fade (s)',
+    fadeIn: 'Fades in over (s)',
+    fadeOut: 'Fades out over (s)',
     comesAndGoes: (times: number) => `Appears ${times} times in this shot.`,
     alwaysThere: 'Keep in the whole shot',
   },
@@ -667,6 +670,8 @@ export const LAYOUT_STUDIO_WORDS = {
     bars: 'Effects and entrances',
     bar: (name: string, from: string, to: string) => `${name}, ${from} to ${to} s`,
     noMarks: 'An effect has no marks. Its times are in the panel.',
+    /** The same on the Shoot step, whose panel is of marks and the camera. */
+    noMarksHere: 'An effect has no marks. Its times are in the panel of the Stage step.',
   },
 
   face: {
@@ -811,6 +816,18 @@ export const LAYOUT_STUDIO_EDITS = {
   lampAdded: 'Added a lamp',
   soundChanged: 'Changed what is heard',
   lookChanged: (name: string) => `Changed how ${name} looks`,
+  weatherAlready: (weather: string) => `${weather} is in the scene already.`,
+  /** After an edit that gave an effect a time or a place of its own. */
+  offItsBlow: (edited: string) => `${edited}. It is on no blow now.`,
+  /** After an edit that changed a fight, for the effects that were on its blows: what went, and what moved. */
+  withBlows: (edited: string, gone: readonly string[], moved: readonly string[]) => {
+    const names = (all: readonly string[]) => (all.length > 2 ? `${all.length} effects` : all.join(' and '));
+    const told = [
+      ...(gone.length > 0 ? [`${names(gone)} went with ${gone.length > 1 ? 'their blows' : 'its blow'}`] : []),
+      ...(moved.length > 0 ? [`${names(moved)} moved with ${moved.length > 1 ? 'their blows' : 'its blow'}`] : []),
+    ];
+    return told.length > 0 ? `${[edited, ...told].join('. ')}.` : edited;
+  },
   effectPutOn: (effect: string, name: string) => `Added ${effect} on ${name}`,
   effectChanged: (effect: string) => `Changed ${effect}`,
   presenceChanged: (name: string) => `Changed when ${name} is there`,
