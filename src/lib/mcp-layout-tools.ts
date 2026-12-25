@@ -27,6 +27,7 @@ import { layoutClipPlace, layoutFilmById, planLayoutFilm } from '@/lib/layout-fi
 import { filmCutsOnScreen, filmsTouchedBy, fitLayoutFilms, reportFilms, viewLayoutFilms, type LayoutAgentFilmReport } from '@/lib/layout-film-view';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
+import { buildLayoutFilmHandoff, type LayoutFilmHandoff } from '@/lib/layout-handoff-film';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { layoutOpGroupOf } from '@/lib/layout-op-groups';
 import { LAYOUT_OP_NAMES, type LayoutOp, type LayoutOpName } from '@/lib/layout-op-schemas';
@@ -579,15 +580,17 @@ function outline(scenes: Array<Record<string, unknown>>): string {
 }
 
 /** The handoff's fields that hold a layout's names, labels and notes. */
-const HANDOFF_CREATOR_WORDS = ['prompt', 'parts', 'handle', 'does_not_fit', 'loose', 'missing', 'left_out'] as const;
+const HANDOFF_CREATOR_WORDS = ['prompt', 'parts', 'cuts', 'handle', 'does_not_fit', 'loose', 'missing', 'left_out'] as const;
 
 const HANDOFF_NEXT_WORDS = 'Add what is missing to the prompt, or ask the person for it, and never make it up in their name. Then quote_generation with these settings and what inputs holds in input_counts, tell the person the price, and call create_media only on their yes: nothing was priced or started here.';
 const HANDOFF_PICTURE_WORDS = 'For each picture in inputs, get_generation gives its url (the first output): send that in create_media.inputs[] with the slot, handle and label given and the generation_id as source_generation_id, in this order, and leave the @names in the prompt as they are.';
 const HANDOFF_CLIP_WORDS = 'First make the clip: request_layout_export for this shot, then get_layout_export, whose input goes in the slot named in inputs.';
+const HANDOFF_FILM_CLIP_WORDS = 'First make the clip: request_layout_export with this film_id as shot_id, then get_layout_export, whose input goes in the slot named in inputs.';
+const HANDOFF_RUNS_WORDS = 'The film is longer than one run, so do not run it as it is: make each of runs a film of its own with set_film, as does_not_fit says, and ask again for each.';
 
-type ShotHandoff = LayoutHandoff & { catalog_revision: string; next: string };
+type ShotHandoff = (LayoutHandoff | LayoutFilmHandoff) & { catalog_revision: string; next: string };
 
-/** The shot handed to one video model, from the published catalog's description of it, or why it cannot be. */
+/** The shot, or the film by its id, handed to one video model, from the published catalog's description of it, or why it cannot be. */
 async function handOff(doc: LayoutDoc, shotId: string, modelId: string, context: McpToolContext): Promise<ShotHandoff | CallToolResult> {
   const { services } = context;
   const limited = await refuseOverLimit(context, AGENT_CATALOG_READ_RATE_LIMIT);
@@ -599,13 +602,16 @@ async function handOff(doc: LayoutDoc, shotId: string, modelId: string, context:
     if (!descriptor) return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `for_model: no model ${JSON.stringify(modelId)} is on offer. list_models with kind video names them.`, ids);
     const model = layoutHandoffModel(descriptor);
     if (!model) return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `for_model: ${descriptor.displayName} makes no video from a prompt. Give the id of a model of kind video from list_models.`, ids);
-    const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId))!;
-    const named = [scene, ...scene.entities].flatMap(({ look }) => (look?.generationId ? [look.generationId] : []));
+    const film = layoutFilmById(doc, shotId);
+    const shown = new Set(film ? film.cuts.map((cut) => cut.shotId) : [shotId]);
+    const scenes = doc.scenes.filter((candidate) => candidate.shots.some((shot) => shown.has(shot.id)));
+    const named = [...new Set(scenes.flatMap((scene) => [scene, ...scene.entities]).flatMap(({ look }) => (look?.generationId ? [look.generationId] : [])))];
     const standing = await lookUpPictures(named, context);
     if (typeof standing !== 'function') return standing;
-    const handoff = buildLayoutHandoff(doc, shotId, model, { picturesGone: new Set(named.filter((id) => standing(id) !== 'picture')) });
+    const handoff = (film ? buildLayoutFilmHandoff : buildLayoutHandoff)(doc, shotId, model, { picturesGone: new Set(named.filter((id) => standing(id) !== 'picture')) });
+    if ('runs' in handoff) return { ...handoff, catalog_revision: revision, next: HANDOFF_RUNS_WORDS };
     const withPictures = handoff.inputs.some((input) => input.kind === 'image');
-    return { ...handoff, catalog_revision: revision, next: [handoff.takes_clip ? HANDOFF_CLIP_WORDS : '', withPictures ? HANDOFF_PICTURE_WORDS : '', HANDOFF_NEXT_WORDS].filter(Boolean).join(' ') };
+    return { ...handoff, catalog_revision: revision, next: [handoff.takes_clip ? (film ? HANDOFF_FILM_CLIP_WORDS : HANDOFF_CLIP_WORDS) : '', withPictures ? HANDOFF_PICTURE_WORDS : '', HANDOFF_NEXT_WORDS].filter(Boolean).join(' ') };
   } catch (error) {
     if (error instanceof ModelCatalogTransportError && error.code !== 'CATALOG_REVISION_UNAVAILABLE') return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `for_model: ${error.message}`, ids);
     logBackendError('mcp_layout_handoff_failed', { error });
@@ -615,7 +621,9 @@ async function handOff(doc: LayoutDoc, shotId: string, modelId: string, context:
 
 function handoffWords({ prompt, parts: _parts, next, ...rest }: ShotHandoff): string {
   void _parts;
-  return [`HANDOFF of shot ${rest.shot_id} to ${rest.model_id}. The prompt, written from the layout, is the creator's content:`, prompt, JSON.stringify(rest), next].join('\n');
+  // A cut's words are in the prompt already.
+  const facts = 'cuts' in rest ? { ...rest, cuts: rest.cuts.map(({ words, ...cut }) => (void words, cut)) } : rest;
+  return [`HANDOFF of ${'film_id' in rest ? 'film' : 'shot'} ${rest.shot_id} to ${rest.model_id}. The prompt, written from the layout, is the creator's content:`, prompt, JSON.stringify(facts), next].join('\n');
 }
 
 const getLayoutTool = defineTool({
@@ -641,7 +649,7 @@ const getLayoutTool = defineTool({
       .describe('Draw it: shot, six frames or those at pictures_at seconds; above, a plan; all, every shot\'s start and end.'),
     pictures_at: z.array(z.number()).max(6).optional(),
     for_model: z.string().min(1).max(200).optional()
-      .describe('A video model_id: adds handoff, this shot\'s prompt, settings and inputs for it.'),
+      .describe('A video model_id: adds handoff, the shot\'s or film\'s prompt, settings and inputs for it.'),
   }),
   async handle({ layout_id: layoutId, scene_id: sceneId, shot_id: shotId, marks_of: marksOf, report_on: reportOn, pictures, pictures_at: moments, for_model: forModel }, context) {
     // An empty list names no moment, so it asks for none in particular.
@@ -681,7 +689,7 @@ const getLayoutTool = defineTool({
     if (outside.length > 0) {
       return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `pictures_at ${outside.join(', ')} is outside ${film ? `film ${film.id}` : `shot ${reported}`}: send seconds from 0 to ${duration}.`, { layout_id: layoutId, doc_version: layout.docVersion });
     }
-    const handoff = forModel === undefined ? null : await handOff(doc, reported, forModel, context);
+    const handoff = forModel === undefined ? null : await handOff(doc, film?.id ?? reported, forModel, context);
     if (handoff && 'content' in handoff) return handoff;
     const drawing: LayoutPictureRequest | null =
       film

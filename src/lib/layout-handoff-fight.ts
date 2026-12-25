@@ -111,7 +111,7 @@ export const fightMoments: LayoutMomentProvider = {
   id: 'fight',
   footworkOf,
   momentsOf({ view }) {
-    const blows = blowsOf(view);
+    const blows = blowsOf(view).filter(({ t }) => t >= view.from);
     const moments = blows.map((blow): LayoutMoment => {
       const { t, by, hit, name, byHand, short } = blow;
       const words = blowWords(view.nameOf(by), view.nameOf(hit.on), name, hit.at, short === null ? hit.outcome : 'misses', goesDown(view, blow));

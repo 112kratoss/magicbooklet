@@ -68,6 +68,8 @@ const MODULES = [
   'layout-handoff-looks.ts',
   'layout-direction-report.ts',
   'layout-handoff-fight.ts',
+  'layout-handoff-film.ts',
+  'layout-handoff-film-runs.ts',
 ];
 
 function importsOf(file: string): string[] {

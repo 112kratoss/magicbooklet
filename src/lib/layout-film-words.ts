@@ -2,10 +2,9 @@
  * What the layout assistant is told of films, and of a camera shaken or in focus, only when a
  * message is about them: the two groups of layout-op-groups.ts, with their words and rules here.
  *
- * Only these modules' types are imported: the table imports the groups.
+ * Nothing is imported: the table imports the groups, and holds them to its type.
  */
 
-import type { LayoutOpGroup } from './layout-op-groups';
 
 /** How the shots of a layout and its films hang together: with the notes of set_film, create_shot and create_scene. */
 const FILM_RULES = [
@@ -59,7 +58,7 @@ export const LAYOUT_FILM_GROUP = {
   words: FILM_WORDS,
   abroad: FILM_ABROAD,
   features: ['film'],
-} as const satisfies LayoutOpGroup;
+} as const;
 
 export const LAYOUT_SHAKE_AND_FOCUS_GROUP = {
   ops: {
@@ -70,4 +69,4 @@ export const LAYOUT_SHAKE_AND_FOCUS_GROUP = {
   words: SHAKE_AND_FOCUS_WORDS,
   abroad: SHAKE_AND_FOCUS_ABROAD,
   features: ['cameraShakes', 'focus'],
-} as const satisfies LayoutOpGroup;
+} as const;

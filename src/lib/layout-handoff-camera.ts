@@ -146,19 +146,20 @@ function heightOf(view: LayoutShotView, main: Entity | undefined, time: number):
  * the clip; and `brief`, what is left of it where there is no room: the lens and the metres.
  */
 function framingWords(view: LayoutShotView, moves: boolean, withNumbers: boolean): { opening: string; brief: string } {
-  const { camera } = view.at(0);
+  const begins = view.from;
+  const { camera } = view.at(begins);
   const end = view.shot.duration;
-  const shown = shownAt(view, 0);
+  const shown = shownAt(view, begins);
   const [main] = shown;
   const [tilt, roll] = [camera.tilt * DEGREES, camera.roll * DEGREES];
   const overhead = looksStraightDown(camera);
-  const height = heightOf(view, main, 0);
+  const height = heightOf(view, main, begins);
   let shot = overhead ? 'from directly above' : '';
   if (main) {
-    const side = sideOf(view, main, 0);
-    const alike = side !== null && shown.every((one) => sideOf(view, one, 0)?.[0] === side[0]);
+    const side = sideOf(view, main, begins);
+    const alike = side !== null && shown.every((one) => sideOf(view, one, begins)?.[0] === side[0]);
     const from = shot || (alike ? side[0] : side && main.label ? `${side[1]} ${view.nameOf(main.id)}` : '');
-    const size = SIZES[sizeFromFill(fillOf(view, main, 0))];
+    const size = SIZES[sizeFromFill(fillOf(view, main, begins))];
     // Where it is another picture by the end, this is only how the shot begins.
     const last = sideOf(view, main, end);
     const opens =
@@ -229,7 +230,7 @@ interface Path {
 }
 
 function pathOf(view: LayoutShotView, mount?: string): Path {
-  const { camera, duration } = view.shot;
+  const { from: begins, shot: { camera, duration } } = view;
   const aspect = ASPECT_RATIOS[view.shot.aspect];
   const aimed = camera.trackEntityId !== undefined;
   const shake = new RigNoise(camera.rig, camera.seed);
@@ -280,21 +281,21 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     return slidesBy(stretch, 0.1, stance) > most && slidesBy(stretch, nearest(stretch), stance) > most;
   };
 
-  // A key's hold, then the leg to the next: as the engine plays them, to the end of the shot.
+  // A key's hold, then the leg to the next: as the engine plays them, to the end of the shot, or what of them a cut of a film shows.
   const keys = [...camera.marks].sort((a, b) => a.time - b.time);
   const leaves = keys.map((key, index) => (keys[index + 1] ? Math.min(key.time + key.hold, Math.max(key.time, keys[index + 1]!.time - 0.1)) : duration));
   const all = keys
     .slice(1)
-    .map((key, index) => ({ from: leaves[index]!, to: Math.min(key.time, duration) }))
+    .map((key, index) => ({ from: Math.max(begins, leaves[index]!), to: Math.min(key.time, duration) }))
     .filter(({ from, to }) => to > from);
   // A leg that would take a whole shot's length to be seen to move takes it nowhere.
-  const legs = slidesOver({ from: 0, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / duration + 1e-9)) : [];
+  const legs = slidesOver({ from: begins, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / (duration - begins) + 1e-9)) : [];
   const rests = [...legs, { from: duration, to: duration }]
-    .map((leg, index) => ({ from: index === 0 ? 0 : legs[index - 1]!.to, to: leg.from }))
-    .filter(({ from, to }) => to - from >= (from === 0 || to === duration ? HOLD_S : WAIT_S));
+    .map((leg, index) => ({ from: index === 0 ? begins : legs[index - 1]!.to, to: leg.from }))
+    .filter(({ from, to }) => to - from >= (from === begins || to === duration ? HOLD_S : WAIT_S));
 
   return {
-    way: during({ from: 0, to: duration }).reduce((way, time, index, times) => way + slides(at(times[index - 1] ?? 0), at(time), AHEAD_M, aspect), 0),
+    way: during({ from: begins, to: duration }).reduce((way, time, index, times) => way + slides(at(times[index - 1] ?? begins), at(time), AHEAD_M, aspect), 0),
     keyed: all,
     legs,
     rests,
@@ -373,9 +374,13 @@ export interface CameraTold {
 /**
  * With numbers, for a model that is not shown the clip, each move is told; without, only when the
  * camera holds still and when it goes the clip's way.
+ *
+ * Of a cut of a film it is the camera of that cut and no other. `clock` gives the film's second for one
+ * of the shot's, and a cut whose camera holds still says so of itself: the film's others may not.
  */
-export function cameraTold(view: LayoutShotView, withNumbers: boolean): CameraTold {
-  const { camera, duration } = view.shot;
+export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (seconds: number) => number): CameraTold {
+  const { from: begins, shot: { camera, duration } } = view;
+  const second = (time: number): string => secondsWords(clock ? clock(time) : time);
   const aim = camera.trackEntityId;
   const inScene = pathOf(view);
   const onIt = camera.rig === 'carMount' && camera.mountEntityId !== undefined ? pathOf(view, camera.mountEntityId) : inScene;
@@ -396,17 +401,17 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean): CameraTo
   const it = mount === undefined ? 'The camera' : `The camera ${rides} with ${view.nameOf(mount)} and`;
   /** In one place it may still shake in a hand, or turn after whoever is in its aim. */
   const waits = (rest: Stretch): string => (mount !== undefined ? `is fixed to ${them}` : shaken || !holds(rest) ? 'stays in its place' : 'holds still');
-  const until = (time: number): string => (time < duration ? ` until ${secondsWords(time)} s` : '');
+  const until = (time: number): string => (time < duration ? ` until ${second(time)} s` : '');
 
   if (legs.length === 0) {
-    say(mount === undefined ? `The camera ${waits({ from: 0, to: duration })} throughout` : `The camera is fixed to ${view.nameOf(mount)} and ${rides} with ${them}`, 0);
-    if (aim !== undefined && turns({ from: 0, to: duration })) say(`It keeps ${view.nameOf(aim)} in its aim`);
+    say(mount === undefined ? `The camera ${waits({ from: begins, to: duration })} throughout${clock ? ' this shot' : ''}` : `The camera is fixed to ${view.nameOf(mount)} and ${rides} with ${them}`, 0);
+    if (aim !== undefined && turns({ from: begins, to: duration })) say(`It keeps ${view.nameOf(aim)} in its aim`);
   } else if (withNumbers) {
     const whole = { from: legs[0]!.from, to: legs[legs.length - 1]!.to };
     const many = legs.length > MOST_LEGS;
     const onTheWay = many ? rests.filter(({ from, to }) => from > whole.from && to < whole.to) : [];
     const moveIn = (leg: Stretch): { from: number; words: string; counts: number } => {
-      const when = leg.from <= 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : `from ${secondsWords(leg.from)} to ${secondsWords(leg.to)} s`;
+      const when = leg.from <= begins + 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : `from ${second(leg.from)} to ${second(leg.to)} s`;
       const { words, large } = tell(leg);
       return { from: leg.from, words: `${words}, ${when}`, counts: large ? countWords(`${it} ${words}, ${when}`) : 0 };
     };
@@ -417,11 +422,11 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean): CameraTo
       ...(many ? [whole] : legs).map(moveIn).map((move, index) => (once === null ? move : { ...move, counts: index === 0 ? once : 0 })),
     ].sort((a, b) => a.from - b.from);
     for (const [index, { words, counts }] of steps.entries()) say(`${index === 0 ? it : 'Then it'} ${words}`, counts);
-    if (onTheWay.length > 0) say(`On the way it ${waits(onTheWay[0]!)} ${onTheWay.map(({ from, to }) => `from ${secondsWords(from)} to ${secondsWords(to)} s`).join(' and ')}`, 0);
+    if (onTheWay.length > 0) say(`On the way it ${waits(onTheWay[0]!)} ${onTheWay.map(({ from, to }) => `from ${second(from)} to ${second(to)} s`).join(' and ')}`, 0);
     if (aim !== undefined) say(`It keeps ${view.nameOf(aim)} in its aim`);
   } else if (rests.length > 0 || mount !== undefined) {
     const clauses: string[] = [];
-    let [time, moved] = [0, false];
+    let [time, moved] = [begins, false];
     const goesOn = (to: number): void => {
       if (to <= time) return;
       clauses.push(`moves ${moved ? 'again' : 'as in the reference video'}${until(to)}`);

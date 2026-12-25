@@ -13,23 +13,23 @@ import { LAYOUT_VIEW_MEASURES } from './layout-shot-report';
  * An expression in words. What the mouth does is apart from the rest of it: a mouth that says a line
  * does something else, and a model told both must break one of the two.
  */
-const FACE_WORDS: Readonly<Record<string, { does: string; mouth?: string; saying?: string }>> = {
+const FACE_WORDS: Readonly<Record<string, { does: string; mouth?: string; saying?: string; /** Said of a face that has it as a cut of a film begins. */ on?: string }>> = {
   neutral: { does: 'lets the face go still', saying: 'speaks with a still face' },
   smirk: { does: 'smirks' },
   smile: { does: 'smiles warmly', mouth: ', lips closed' },
-  grin: { does: 'breaks into a wide grin', mouth: ', teeth showing' },
+  grin: { does: 'breaks into a wide grin', mouth: ', teeth showing', on: 'grins widely' },
   laugh: { does: 'laughs', mouth: ', mouth open' },
   frown: { does: 'frowns hard', mouth: ', the mouth turned down' },
   sad: { does: 'looks sad, brows lifted', mouth: ' and mouth down' },
   pout: { does: 'pouts', saying: 'looks sulky while speaking' },
   surprise: { does: 'looks surprised, eyes wide', mouth: ' and mouth open' },
-  shock: { does: 'freezes in shock, eyes wide', mouth: ' and teeth bared', saying: 'looks shocked while speaking, eyes wide' },
+  shock: { on: 'is frozen in shock, eyes wide', does: 'freezes in shock, eyes wide', mouth: ' and teeth bared', saying: 'looks shocked while speaking, eyes wide' },
   scream: { does: 'screams', mouth: ', mouth wide open', saying: 'screams the words' },
   shout: { does: 'shouts in anger', saying: 'shouts the words in anger' },
   snarl: { does: 'snarls', mouth: ', teeth bared', saying: 'snarls the words' },
   angry: { does: 'glares, brows down', mouth: ' and mouth tight' },
-  'tongue-out': { does: 'sticks the tongue out' },
-  'eyes-closed': { does: 'closes both eyes' },
+  'tongue-out': { does: 'sticks the tongue out', on: 'has the tongue out' },
+  'eyes-closed': { does: 'closes both eyes', on: 'has both eyes closed' },
 };
 
 /** Under this strength an expression is a trace of itself, and under the next it is none. */
@@ -107,14 +107,19 @@ export const faceMoments: LayoutMomentProvider = {
           unseen = true;
           return;
         }
-        const atS = face.shownFrom ?? face.t;
+        // The face somebody has as a cut of a film begins is told there, and those before it not at all.
+        const came = face.shownFrom ?? face.t;
+        if (face.until <= view.from) return;
+        const atS = Math.max(view.from, came);
+        const has = came < view.from;
         const strength = face.strength ?? 1;
         const expression = strength < NONE ? 'neutral' : face.expression;
         const same = expression === told.expression;
         const grown = strength - told.strength;
         const said: string[] = [];
         if (!same || (expression !== 'neutral' && Math.abs(grown) >= CHANGED)) {
-          const { does, mouth = '', saying } = FACE_WORDS[expression] ?? { does: `has the expression "${expression}"` };
+          const { on, does: comes, mouth = '', saying } = FACE_WORDS[expression] ?? { does: `has the expression "${expression}"` };
+          const does = has ? (on ?? comes) : comes;
           const spoken = lines.filter((line) => line.from < face.until && line.to > atS);
           const together = spoken.some((line) => line.from <= atS + TOGETHER_S);
           const slightly = same ? (grown > 0 ? ', more than before' : ', less than before') : expression !== 'neutral' && strength < SLIGHT ? ', only slightly' : '';
@@ -122,7 +127,7 @@ export const faceMoments: LayoutMomentProvider = {
           told = { expression, strength };
         }
         // A head that moved before it was in the picture has moved.
-        if (heads[index] && face.shownFrom === undefined) said.push(heads[index]!);
+        if (heads[index] && face.shownFrom === undefined && !has) said.push(heads[index]!);
         if (said.length === 0) return;
         moments.push({ atS, lengthS: 0, who, words: `${nameOf(who)} ${said.join(' and ')}`, weight: faceIsRead(face) ? LAYOUT_MOMENT_WEIGHT.story : LAYOUT_MOMENT_WEIGHT.detail });
       });

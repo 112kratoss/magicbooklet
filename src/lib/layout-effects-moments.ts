@@ -21,6 +21,8 @@ interface MomentRequest {
   view: {
     scene: LayoutScene;
     shot: LayoutShot;
+    /** Where the view begins: later than 0 in a cut of a film. */
+    from: number;
     at(time: number): ShotState;
     stateOf(entityId: string, time: number): EntityState | undefined;
     nameOf(entityId: string): string;
@@ -42,6 +44,9 @@ const ON_PART: Record<EffectPart, string> = { feet: 'at the feet of', middle: 'o
 
 const howMuch = (strength: number, little: string, much: string): string => (strength < 0.35 ? `${little} ` : strength > 0.75 ? `${much} ` : '');
 const metres = (size: number): string => `${Math.round(size * 10) / 10} m`;
+
+/** Kinds that have words of their own for when they are there from the start. */
+const OPENS: ReadonlySet<LayoutEffect['kind']> = new Set(['fire', 'smoke', 'snow', 'rain', 'fog', 'aura', 'trail']);
 
 /** The sentence of one effect, with no time and no full stop, and how much it matters. */
 function said(effect: LayoutEffect, nameOf: (id: string) => string, withNumbers: boolean, opening: boolean): { words: string; weight: number } {
@@ -101,7 +106,7 @@ interface SeenEffect {
  * asked no further than the first moment that sees each, so the prompt never leaves out what the
  * report says is in the clip.
  */
-function seenEffects({ scene, shot, at }: MomentRequest['view']): SeenEffect[] {
+function seenEffects({ scene, shot, from: begins, at }: MomentRequest['view']): SeenEffect[] {
   const effects = scene.effects ?? [];
   if (effects.length === 0) return [];
   const entities = new Map(scene.entities.map((entity) => [entity.id, entity]));
@@ -116,11 +121,11 @@ function seenEffects({ scene, shot, at }: MomentRequest['view']): SeenEffect[] {
     };
     for (const id of ids) watch.look(t, { hostOf, camera: camera.position, project: (point) => projectPoint(camera, ASPECT_RATIOS[shot.aspect], point), subjects: [] }, id);
   };
-  for (const t of shotWalk(shot.duration)) {
+  for (const t of begins > 0 ? [begins, ...shotWalk(shot.duration).filter((time) => time > begins)] : shotWalk(shot.duration)) {
     const wanted = effects.filter((effect) => !watch.hasSeen(effect.id) && effectMoment(effect, t).playing);
     if (wanted.length > 0) look(t, wanted.map(({ id }) => id));
   }
-  for (const { t, effectId } of watch.missed()) look(t, [effectId]);
+  for (const { t, effectId } of watch.missed()) if (t >= begins) look(t, [effectId]);
   return effects.flatMap((effect): SeenEffect[] => {
     const times = watch.hasSeen(effect.id) ? effectTimes(effect, shot.duration, (id) => entities.get(id)?.presence) : null;
     return times ? [{ effect, ...times }] : [];
@@ -147,14 +152,15 @@ export const effectMoments = {
       const target = effectReaches(whole);
       const effect = target !== null && presenceAt(presenceOf(target), (from + to) / 2) <= 0 ? { ...whole, to: undefined } : whole;
       const family = effectFamily(effect);
-      const { words, weight } = said(effect, nameOf, withNumbers, effect.start === 0);
+      const { words, weight } = said(effect, nameOf, withNumbers, effect.start <= view.from);
       const key = withNumbers || told.has(family) ? '' : ` (${EFFECT_FAMILIES[family].word} in the clip)`;
       told.add(family);
       return {
         atS: from,
         lengthS: to - from,
         who: effectFollows(effect),
-        words: `${words}${key}`,
+        // What burst or struck before a cut of a film begins does not do so again in it.
+        words: `${words}${key}${effect.start < view.from && !OPENS.has(effect.kind) ? ', already under way' : ''}`,
         weight,
       };
     });
@@ -162,7 +168,7 @@ export const effectMoments = {
     for (const entity of scene.entities) {
       for (const span of entity.presence ?? []) {
         const [slowIn, slowOut] = [span.fadeIn >= 0.3, span.fadeOut >= 0.3];
-        if (span.from > 0 && span.from < end) {
+        if (span.from > view.from && span.from < end) {
           moments.push({ atS: span.from, lengthS: span.fadeIn, who: entity.id, words: `${nameOf(entity.id)} ${slowIn ? 'slowly fades into view' : 'appears'}`, weight: WEIGHT.story });
         }
         if (span.to !== undefined && span.to < end && presenceAt(entity.presence, span.to) === 0) {

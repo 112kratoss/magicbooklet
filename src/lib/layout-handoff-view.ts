@@ -40,10 +40,13 @@ export interface LayoutSubjectSeen {
 
 export interface LayoutShotView {
   scene: LayoutScene;
+  /** Its `duration` is where the view ends: of a cut of a film, where the cut leaves the shot. */
   shot: LayoutShot;
+  /** Where the view begins, 0 but for a cut of a film. Every time is the shot's own, in a cut too. */
+  from: number;
   /** The subjects a prompt speaks of: those with a label, any person, animal or vehicle, and any thing whose marks take it somewhere. */
   subjects: readonly Entity[];
-  /** Everything at a moment, as the engine plays it. */
+  /** Everything at a moment, as the engine plays it, but for what jolts the camera. */
   at(time: number): ShotState;
   stateOf(entityId: string, time: number): EntityState | undefined;
   /** How a subject looks from the camera at a moment. Undefined where it is not in the scene. */
@@ -127,9 +130,10 @@ function see(camera: CameraState, aspect: number, entity: Entity, position: V3, 
 export const STEP_S = 0.1;
 
 /** When a shot is looked at: a tenth of a second apart, its two ends among them. Always the same moments, since the view works each out once. */
-export function timesOf({ shot }: LayoutShotView): number[] {
-  const steps = Math.max(1, Math.round(shot.duration / STEP_S));
-  return Array.from({ length: steps + 1 }, (_, step) => (shot.duration * step) / steps);
+export function timesOf({ shot, from }: LayoutShotView): number[] {
+  const lasts = shot.duration - from;
+  const steps = Math.max(1, Math.round(lasts / STEP_S));
+  return Array.from({ length: steps + 1 }, (_, step) => from + (lasts * step) / steps);
 }
 
 const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
@@ -147,7 +151,8 @@ function namesOf(subjects: readonly Entity[]): Map<string, string> {
   return names;
 }
 
-export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
+/** A shot, or the `window` of it that a cut of a film shows. */
+export function viewLayoutShot(doc: LayoutDoc, shotId: string, window?: { from: number; to: number }): LayoutShotView {
   const stored = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
   if (!stored) throw new Error(`no shot "${shotId}"`);
   const shot = stored.shots.find((candidate) => candidate.id === shotId)!;
@@ -163,14 +168,16 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
   const at = (time: number): ShotState => {
     const known = played.get(time);
     if (known) return known;
-    const state = evaluator.evaluate(time);
+    // Without what shakes the camera: a jolt is told as a moment, and is no move of the camera's.
+    const state = evaluator.evaluate(time, false);
     played.set(time, state);
     return state;
   };
   const stateOf = (entityId: string, time: number) => at(time).entities.find((state) => state.entityId === entityId);
   return {
     scene,
-    shot,
+    shot: window ? { ...shot, duration: window.to } : shot,
+    from: window?.from ?? 0,
     subjects,
     at,
     stateOf,

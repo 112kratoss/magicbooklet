@@ -84,7 +84,7 @@ function legsOf(view: LayoutShotView, id: string, footwork: readonly LayoutFootw
   }
   // An eased start or stop is slower than a move for a moment: at the ends of the shot that is still the move.
   const [first, last] = [legs[0], legs[legs.length - 1]];
-  if (first && first.from <= STEP_S * 2) first.from = 0;
+  if (first && first.from <= view.from + STEP_S * 2) first.from = view.from;
   if (last && last.to >= view.shot.duration - STEP_S * 2) last.to = view.shot.duration;
   return legs.filter((leg) => leg.metres >= SAME_PLACE_M);
 }
@@ -278,6 +278,8 @@ function poseMoments(view: LayoutShotView, entity: Entity, gaits: ReadonlyArray<
     const words = POSES[mark.gait];
     const before = marks[index - 1];
     if (!words || mark.time > view.shot.duration || (!before && mark.gait !== 'gesture')) return [];
+    // Whoever sat down before a cut begins is told as sitting in its first frame.
+    if (mark.time < view.from && mark.gait !== 'gesture') return [];
     const [earlier, later] = [times.findLastIndex((time) => time < mark.time - SAME_TIME), times.findIndex((time) => time > mark.time + SAME_TIME)];
     // One they are in already is not told again, and one that the next mark ends at once is never seen. Only a crouch is seen on the way to its mark.
     if (mark.gait === 'crouch' ? before?.gait === 'crouch' : (before && gaits[earlier] === mark.gait) || (later >= 0 && gaits[later] !== mark.gait)) return [];

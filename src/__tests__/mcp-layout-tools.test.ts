@@ -1139,6 +1139,26 @@ describe('get_layout with for_model', () => {
     expect(got.data.handoff.next).toMatch(/^First make the clip: request_layout_export/u);
   });
 
+  it('hands over a film by its id: a part for each cut, its own clip, and where to part one that is longer than a run', async () => {
+    const shots = staged(place, walk, camera);
+    const film = (to: number, rate: number) => ({ ...shots, films: [{ id: 'fm1', name: 'Film', cuts: [{ shotId: 'sh1', from: 0, to }, { shotId: 'sh1', from: 0, to, speed: [{ at: 0, rate }] }] }] });
+    const ask = { layout_id: LAYOUT, shot_id: 'fm1', for_model: 'happywan' };
+    const got = await withCatalog({ doc: film(3, 0.5) }).call('get_layout', ask);
+    expect(got.failed).toBe(false);
+    expect(got.data.handoff).toMatchObject({ film_id: 'fm1', shot_id: 'fm1', cuts: [{ shot: 1, shot_id: 'sh1', at_s: 0, lasts_s: 3 }, { shot: 2, at_s: 3, lasts_s: 6 }] });
+    expect(got.data.handoff.inputs[0]).toMatchObject({ from: 'request_layout_export', shot_id: 'fm1' });
+    expect(got.data.handoff.next).toMatch(/request_layout_export with this film_id as shot_id/u);
+    expect(got.data.untrusted_fields).toContain('cuts');
+    expect(got.text).toContain('HANDOFF of film fm1 to happywan');
+    // Its cuts' words are in the prompt, and not said again beside it.
+    expect(got.text.split('Shot 2 (3-9 s)')).toHaveLength(2);
+
+    const long = await withCatalog({ doc: film(8, 0.2) }).call('get_layout', ask);
+    expect(long.data.handoff.runs).toHaveLength(2);
+    expect(long.data.handoff.does_not_fit.join(' ')).toMatch(/Part it in 2/u);
+    expect(long.data.handoff.next).toMatch(/do not run it as it is/u);
+  });
+
   it('is answered beside a picture of the shot in one call: the words tell the lamps, and the picture says it draws none', async () => {
     const lit = staged(place, walk, camera, { op: 'set_light', sceneId: 'sc1', lamps: [{ lampId: 'neon', x: 1, y: 2, z: 1, color: '#ff2d95' }] });
     const ask = { layout_id: LAYOUT, for_model: 'muse-video-2.0', pictures: 'shot' };
