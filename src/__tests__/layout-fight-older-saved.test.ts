@@ -16,7 +16,7 @@ import saved from './fixtures/layout-fight-older-before-stoop.json';
 const doc = saved.doc as unknown as LayoutDoc;
 const MUSE = layoutHandoffModel(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models.find((model) => model.id === 'muse-video-2.0')!)!;
 /** Whatever joins a blow and what comes of it: that is the prompt's wording, not how the fight reads. */
-const blows = (action: string) => action.replace(/, and (?=the )/gu, '; ');
+const blows = (action?: string) => action?.replace(/, and (?=the )/gu, '; ');
 const misses = (of: LayoutDoc) => buildLayoutShotReport(of, 'sh1').problems.filter((problem) => problem.kind === 'blow_misses');
 
 describe('a fight with an older person, saved before they stooped ahead', () => {
