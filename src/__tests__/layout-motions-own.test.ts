@@ -120,7 +120,8 @@ describe('a motion written again', () => {
     const person = (entityId: string, x: number, z: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, z });
     const applied = applyLayoutOps(played('crawl-fast-military', 8), [person('b', 0, 5), person('c', 1.5, 5), { op: 'choreograph_entities', shotId: 'sh1', kind: 'fight', entityIds: ['b', 'c'], seed: 1 }] as never);
     if (!applied.ok) throw new Error(JSON.stringify(applied.errors));
-    const told = new Map(viewLayout(applied.doc, { marksOf: ['a', 'b', 'c'] }).scenes[0]!.entities.map((entity) => [entity.entity_id, JSON.stringify(entity)]));
+    const { scenes } = viewLayout(applied.doc, { marksOf: ['a', 'b', 'c'] }) as unknown as { scenes: { entities: { entity_id: string }[] }[] };
+    const told = new Map(scenes[0]!.entities.map((entity) => [entity.entity_id, JSON.stringify(entity)]));
     expect(told.get('a')).not.toContain('"fight":true');
     expect(told.get('a')).toContain('"posed":true');
     for (const id of ['b', 'c']) expect(told.get(id), id).toContain('"fight":true');
