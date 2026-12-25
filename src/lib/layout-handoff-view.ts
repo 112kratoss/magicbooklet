@@ -135,7 +135,6 @@ function see(camera: CameraState, aspect: number, entity: Entity, state: EntityS
     bottomIn: inPicture(bottom),
     facing: !beside && Math.abs(turned) < 50 ? 'front' : !beside && Math.abs(turned) > 130 ? 'back' : turned > 0 ? 'left' : 'right',
     metresAway: Math.hypot(to.x, camera.position.y - (drawn?.low ? drawn.head.y : position.y + height / 2), to.z),
-    metresAhead: Math.max(NEAR, Math.min(...box.map((point) => point.depth))),
   };
 }
 
