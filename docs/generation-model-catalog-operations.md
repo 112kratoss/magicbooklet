@@ -222,12 +222,46 @@ as an arbitrary URL or executable payload template in the database.
 The CLI also runs as `npm run ops:generation-model-catalog -- <command> …`,
 which loads `.env.local` when it exists.
 
+## The model lists
+
+Which models people see first, which are folded away as older versions, the word beside a name and
+the line under it are one file, `src/lib/model-list-order.ts` (`MODEL_LISTS`), laid over the code
+catalog wherever it is emitted or served. Every client follows the published `sortOrder`, `badge`,
+`recommended` and `description`, so a change to the lists is a catalog release and needs no web
+deploy and no app update. `src/__tests__/model-list-order.test.ts` holds the rules:
+
+- **Recommended:** the owner's picks, in the owner's order, the tool's default model first.
+- **More models, newest first:** every other current model.
+- **Older versions:** a model whose newer version we run. Its line names that version, and the
+  list folds these away.
+- One word beside a name at most, where it helps a person choose ("Anime", "With sound"). `New` is
+  on four models at most, over all tools, because What's new shows four.
+- Price, balance and usage never decide the order (owner, 2026-12-20 and 2026-12-25).
+
+To change the lists:
+
+1. Edit `MODEL_LISTS` and run its test. It checks every figure a line names against the model's own
+   settings.
+2. Emit a release with the models whose place, word or line changed (the test of the last release
+   that carried them names what differs), pin it, then stage and publish it as any other.
+
+A pick's number counts up from 0 (`MORE_MODELS_FROM` and `OLDER_MODELS_FROM` in
+`ugc-mobile/lib/model-list-sections/` are where the other two parts begin). The other parts count
+down from the end of their range by launch, so launching a model or making one an older version
+moves no other model's number. The web, the app and the canvas menus read the parts from those
+numbers with that same shared module; a list with no number in the second range is drawn whole,
+with no headings.
+
+The published line is written for a list row, so a page that shows one model on its own, the cost
+table and the agents' MCP tools read the model's full sentence instead (`src/lib/model-about.ts`).
+
 ## Every release is emitted, then pinned
 
 Manifests come from `npm run ops:generation-model-catalog:emit` (see the header of
 `scripts/ops/emit-generation-model-catalog-entries.ts`), never from editing JSON by hand, and
 each committed release gets a test under `src/__tests__/*-manifest.test.ts` asserting its
-entries equal the code build (`buildGenerationModelCatalog` and
+entries equal the code build (`buildListedGenerationModelCatalog`, or
+`buildGenerationModelCatalog` in the releases before `model-lists-20261225`, and
 `buildCodeGenerationModelOperations`). The 2026-09-04 MiniMax release showed why: its
 pricing strategy was changed in the manifest alone, so the code build still emitted the
 previous shape and the next emitted release would have carried production back to it. A

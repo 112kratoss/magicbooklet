@@ -670,6 +670,24 @@ describe('get_model', () => {
     expect(text(result)).toContain('quote_generation');
   });
 
+  it('says what a model is in a full sentence, where the published line is the model list\'s short one', async () => {
+    const listed = {
+      id: 'pixverse-v6', kind: 'video' as const, displayName: 'PixVerse V6', description: 'Newer version: PixVerse V7',
+      badge: null, recommended: false, sortOrder: 9010,
+    };
+    const { context } = harness({
+      readModelCatalogPage: vi.fn(async () => [listed]) as never,
+      readModelCatalogDetails: vi.fn(async () => [{ ...DESCRIPTOR, ...listed }]) as never,
+    });
+    const sentence = 'PixVerse video from text, a start frame, a frame pair, or named references, with optional audio';
+    const list = structured(await tool('list_models').handle({}, context)).models as Array<Record<string, unknown>>;
+    expect(list).toEqual([expect.objectContaining({ model_id: 'pixverse-v6', description: sentence })]);
+    const described = await tool('get_model').handle({ model_id: 'pixverse-v6' }, context);
+    expect(structured(described).model).toMatchObject({ id: 'pixverse-v6', description: sentence });
+    expect(text(described)).toContain(sentence);
+    expect(text(described)).not.toContain('Newer version');
+  });
+
   it('answers an unknown model NOT_FOUND with the revision it looked in', async () => {
     const { context } = harness({ readModelCatalogDetails: vi.fn(async () => []) as never });
     const result = await tool('get_model').handle({ model_id: 'nope' }, context);

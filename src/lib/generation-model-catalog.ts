@@ -884,6 +884,8 @@ function videoDescriptors(): GenerationModelDescriptor[] {
       kind: 'video',
       displayName: model.displayName,
       description: model.description,
+      // What the older releases published, kept because their tests hold this build to them. The
+      // word and line people see, and a new model's, are in src/lib/model-list-order.ts.
       badge: [
         'grok-imagine-video', 'kling-3.0-turbo', 'seedance-2-mini', 'wan-2.7', 'hailuo-2.3',
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',

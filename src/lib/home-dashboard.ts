@@ -1,4 +1,5 @@
 import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
+import { isArrangedList } from '../../ugc-mobile/lib/model-list-sections/model-list-sections';
 
 /**
  * Pure projection/ranking logic for the signed-in home dashboard. The service
@@ -195,10 +196,10 @@ export function selectWhatsNewModels(
     return [];
   }
 
-  // Newest first, kind by kind: models are appended to each kind's list, so
-  // the highest sortOrder within a kind is its latest launch, but sortOrder
-  // says nothing across kinds (every kind restarts at 0). Thirteen models
-  // still carry "New" since August, and catalog order put those first.
+  // Newest first, kind by kind: sortOrder says nothing across kinds (every
+  // kind restarts at 0). Within one, the newest model leads its part of an
+  // arranged list; in a list no release has arranged it has the highest number.
+  const arranged = isArrangedList(models);
   const newestByKind = new Map<GenerationModelDescriptor['kind'], GenerationModelDescriptor[]>();
   for (const model of models) {
     if (model.badge?.trim().toLowerCase() !== 'new') continue;
@@ -207,7 +208,9 @@ export function selectWhatsNewModels(
     newestByKind.set(model.kind, list);
   }
   const flaggedNew: GenerationModelDescriptor[] = [];
-  const queues = [...newestByKind.values()].map((list) => list.sort((left, right) => right.sortOrder - left.sortOrder));
+  const queues = [...newestByKind.values()].map((list) => list.sort((left, right) => (
+    arranged ? left.sortOrder - right.sortOrder : right.sortOrder - left.sortOrder
+  )));
   while (queues.some((queue) => queue.length > 0)) {
     for (const queue of queues) {
       const next = queue.shift();

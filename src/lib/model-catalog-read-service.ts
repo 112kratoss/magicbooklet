@@ -1,7 +1,6 @@
 import 'server-only';
 import { aiMakerForApps } from './app-model-maker-consent';
 import {
-  buildGenerationModelCatalog,
   projectGenerationModelDescriptor,
 } from './generation-model-catalog';
 import { parsePublishedModelDescriptor } from './generation-model-descriptor-parser';
@@ -15,6 +14,7 @@ import {
   type ModelCatalogPlatform,
   type ModelCatalogSummary,
 } from './model-catalog-transport';
+import { buildListedGenerationModelCatalog } from './model-list-order';
 import { parseModelCatalogCurrent } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 const reads = new Map<string, { expires: number; value: Promise<unknown> }>();
@@ -57,7 +57,7 @@ function codeCatalog(platform: ModelCatalogPlatform) {
     (process.env.NODE_ENV === 'production' ? 'database' : 'code');
   // Shadow mode must never make an unpublished release public.
   return source === 'code'
-    ? buildGenerationModelCatalog({ platform, schemaVersion: 3 })
+    ? buildListedGenerationModelCatalog({ platform, schemaVersion: 3 })
     : null;
 }
 async function rpc(

@@ -27,8 +27,8 @@ import { writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { buildGenerationModelCatalog } from '../../src/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '../../src/lib/generation-model-runtime';
+import { buildListedGenerationModelCatalog } from '../../src/lib/model-list-order';
 import { validateCatalogManifest } from './generation-model-catalog';
 
 interface CliArgs {
@@ -111,7 +111,9 @@ export interface EmitManifestOptions {
 export function emitManifest(options: EmitManifestOptions) {
   // Models offered nowhere too: a release turns a model off by carrying it with both
   // platforms off, and the release it clones lists it all the same.
-  const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true });
+  // The place, word and line each model has in the lists people see lie over the code build
+  // (src/lib/model-list-order.ts), so a change to the lists is a release like any other.
+  const catalog = buildListedGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true });
   const operations = new Map(
     buildCodeGenerationModelOperations().map((entry) => [entry.modelId, entry]),
   );

@@ -1,4 +1,5 @@
 import type { ModelCatalogSummary } from './model-catalog/protocol';
+import { isArrangedList } from './model-list-sections/model-list-sections';
 
 /** What the selection reads of a catalog model: fields every summary page carries. */
 export type WhatsNewCandidate = Pick<ModelCatalogSummary, 'id' | 'kind' | 'badge' | 'sortOrder' | 'displayName'>;
@@ -13,13 +14,15 @@ export function hasNewBadge(model: Pick<WhatsNewCandidate, 'badge'>): boolean {
 /**
  * The web's "What's new" selection (`selectWhatsNewModels` in `src/lib/home-dashboard.ts`), ported whole so
  * that one fixture, `contracts/whats-new-models-v1.json`, holds both clients to the same answer. Models
- * badged `New`, newest first within each kind: a kind's newest launch has its highest sortOrder, but sortOrder
- * restarts at 0 in every kind, so it ranks only within one. The kinds then take turns, in the order their first
- * New model appears. With no New badge it falls back to the head of the list, as the web's rail card does.
+ * badged `New`, newest first within each kind: sortOrder restarts at 0 in every kind, so it ranks only within
+ * one, where the newest model leads its part of an arranged list and has the highest number in one no release has
+ * arranged. The kinds then take turns, in the order their first New model appears. With no New badge it falls back
+ * to the head of the list, as the web's rail card does.
  */
 export function selectWhatsNewModels<T extends WhatsNewCandidate>(models: readonly T[], limit = WHATS_NEW_LIMIT): T[] {
   if (limit <= 0) return [];
 
+  const arranged = isArrangedList(models);
   const newestByKind = new Map<T['kind'], T[]>();
   for (const model of models) {
     if (!hasNewBadge(model)) continue;
@@ -28,7 +31,9 @@ export function selectWhatsNewModels<T extends WhatsNewCandidate>(models: readon
     newestByKind.set(model.kind, list);
   }
   const flaggedNew: T[] = [];
-  const queues = [...newestByKind.values()].map((list) => list.sort((left, right) => right.sortOrder - left.sortOrder));
+  const queues = [...newestByKind.values()].map((list) => list.sort((left, right) => (
+    arranged ? left.sortOrder - right.sortOrder : right.sortOrder - left.sortOrder
+  )));
   while (queues.some((queue) => queue.length > 0)) {
     for (const queue of queues) {
       const next = queue.shift();

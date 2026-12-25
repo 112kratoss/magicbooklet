@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "The \"What's new\" model selection, pinned on both clients: the web's selectWhatsNewModels (src/lib/home-dashboard.ts, src/__tests__/home-dashboard.test.ts) and the app's port (ugc-mobile/lib/whats-new-models.ts, ugc-mobile/__tests__/whats-new-models.test.ts). Each case's models are in the order the web hands them over, the published catalog's: sortOrder, then display name. expectedIds is what both selections return at their default limit of 4. appStripIds is what the Create tab's strip lists: the same models, or none when no model carries New, where the web's rail falls back to the head of the catalog. In the first case Pixel Pro and Swift Kite 2 share sortOrder 10: by display name the image comes first, by id (the order the app's catalog session keeps its pages in) the video would, and with it the order the kinds take turns in.",
+  "description": "The \"What's new\" model selection, pinned on both clients: the web's selectWhatsNewModels (src/lib/home-dashboard.ts, src/__tests__/home-dashboard.test.ts) and the app's port (ugc-mobile/lib/whats-new-models.ts, ugc-mobile/__tests__/whats-new-models.test.ts). Each case's models are in the order the web hands them over, the published catalog's: sortOrder, then display name. expectedIds is what both selections return at their default limit of 4. appStripIds is what the Create tab's strip lists: the same models, or none when no model carries New, where the web's rail falls back to the head of the catalog. In the first case Pixel Pro and Swift Kite 2 share sortOrder 10: by display name the image comes first, by id (the order the app's catalog session keeps its pages in) the video would, and with it the order the kinds take turns in. In the last case a release has arranged the lists (src/lib/model-list-order.ts), so each part counts its newest model first.",
   "cases": [
     {
       "name": "New models in two of three kinds",
@@ -33,6 +33,20 @@
       ],
       "expectedIds": ["dance-1", "kite-1", "lumen-1", "kite-2"],
       "appStripIds": []
+    },
+    {
+      "name": "an arranged list, each part newest first",
+      "models": [
+        { "id": "kite-mini", "kind": "video", "badge": "Start here", "sortOrder": 0, "displayName": "Kite Mini" },
+        { "id": "lumen-1", "kind": "image", "badge": "Start here", "sortOrder": 0, "displayName": "Lumen 1" },
+        { "id": "pixel-pro", "kind": "image", "badge": "New", "sortOrder": 50, "displayName": "Pixel Pro" },
+        { "id": "orbit-max", "kind": "video", "badge": "New", "sortOrder": 19650, "displayName": "Orbit Max" },
+        { "id": "orbit", "kind": "video", "badge": "New", "sortOrder": 19660, "displayName": "Orbit" },
+        { "id": "kite-3", "kind": "video", "badge": null, "sortOrder": 19670, "displayName": "Kite 3" },
+        { "id": "kite-1", "kind": "video", "badge": null, "sortOrder": 29990, "displayName": "Kite 1" }
+      ],
+      "expectedIds": ["pixel-pro", "orbit-max", "orbit"],
+      "appStripIds": ["pixel-pro", "orbit-max", "orbit"]
     }
   ]
 }
