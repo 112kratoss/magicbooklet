@@ -2178,7 +2178,10 @@ function ImageCreator({
         const kept = isSelected ? runInputs.length : run?.inputs.length ?? null;
         return {
             id: option.id,
+            sortOrder: option.sortOrder,
+            recommended: option.recommended,
             name: option.displayName,
+            word: option.badge || null,
             description: option.description,
             price: isSelected
                 ? selectedPrice
@@ -2289,8 +2292,6 @@ function ImageCreator({
                         <div className="relative min-w-0 flex-1" ref={dropdownRef}>
                             <CreatorModelChip
                                 name={model.displayName}
-                                badge={model.badge}
-                                badgeClassName={model.badgeColor}
                                 isOpen={isModelDropdownOpen}
                                 onToggle={() => {
                                     if (isModelDropdownOpen) setModelSearchQuery('');
@@ -2311,16 +2312,16 @@ function ImageCreator({
                                 }}
                                 searchLabel="Search image models"
                                 searchPlaceholder="Search image models..."
-                                resultListLabel="Image models"
                                 resultCount={filteredImageModelOptions.length}
                                 accent="blue"
                                 footer={<CreatorModelPickerFoot />}
                             >
                                 <CreatorModelPickerRows
+                                    label="Image models"
                                     rows={pickerRows}
+                                    searching={Boolean(normalizedModelSearchQuery)}
                                     selectedId={selectedModel}
                                     balance={listBalance}
-                                    balanceLabel={isVisitor ? `the ${listBalance} free credits` : `your ${listBalance} credits`}
                                     accent="image"
                                     onSelect={(id) => {
                                         // A notice about the previous model no longer applies.

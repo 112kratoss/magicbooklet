@@ -242,7 +242,7 @@ test('the lines follow a model picked from the list, and lines the creator edite
   await expect(page.getByText(/Seedance 2\.5’s shortest run/)).toHaveCount(0);
 
   // A model with no clip slot: the clip is on standby, and the run has no first clip to name.
-  await pickModel(page, /^Kling 4\.0/);
+  await pickModel(page, /^Kling 4\.0(?! Flash)/);
   await expect(page.locator('button[aria-haspopup="listbox"]')).toContainText('Kling 4.0');
   await expect(promptBox(page)).toHaveValue(WORDS);
 

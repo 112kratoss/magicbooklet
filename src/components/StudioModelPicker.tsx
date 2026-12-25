@@ -20,7 +20,6 @@ export default function StudioModelPicker({
     onDismiss,
     searchLabel,
     searchPlaceholder,
-    resultListLabel,
     resultCount,
     accent,
     children,
@@ -40,9 +39,9 @@ export default function StudioModelPicker({
     onDismiss: () => void;
     searchLabel: string;
     searchPlaceholder: string;
-    resultListLabel: string;
     resultCount: number;
     accent: StudioModelPickerAccent;
+    /** The results, in a listbox (or several) of their own: a button may stand between two. */
     children: ReactNode;
 }) {
     return (
@@ -99,18 +98,16 @@ export default function StudioModelPicker({
                         </p>
                     </div>
 
-                    <div
-                        role="listbox"
-                        aria-label={resultListLabel}
-                        className="min-h-0 overflow-y-auto overscroll-contain app-scrollbar"
-                    >
-                        {resultCount > 0 ? children : (
+                    <div className="min-h-0 overflow-y-auto overscroll-contain app-scrollbar">
+                        {/* Hidden, not taken away, while a search finds nothing: what the list remembers (its fold) lasts as long as the panel. */}
+                        <div hidden={resultCount === 0}>{children}</div>
+                        {resultCount === 0 ? (
                             <div className="px-5 py-10 text-center">
                                 <Search className="mx-auto h-5 w-5 text-zinc-600" />
                                 <p className="mt-3 text-sm font-medium text-zinc-300">No models found</p>
                                 <p className="mt-1 text-xs text-zinc-500">Try a model name or capability.</p>
                             </div>
-                        )}
+                        ) : null}
                     </div>
                     {resultCount > 0 ? footer : null}
                 </motion.div>

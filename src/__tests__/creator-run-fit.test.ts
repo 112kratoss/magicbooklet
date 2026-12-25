@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   fitSettingsToControls,
-  groupModelsByBalance,
   optionPriceLabel,
   referenceKeepWords,
   resolutionRank,
@@ -101,28 +100,6 @@ describe('the settings a model opens on', () => {
   it('orders resolutions by height', () => {
     expect([resolutionRank('480p'), resolutionRank('768P'), resolutionRank('2K'), resolutionRank('4k'), resolutionRank('Auto')])
       .toEqual([480, 768, 2000, 4000, null]);
-  });
-});
-
-describe('the model list split by the balance', () => {
-  const row = (id: string, cost: number | null) => ({ id, cost, item: id });
-  const models = [
-    row('seedance-1.5-pro', 7), row('seedance-2', 76), row('seedance-2-fast', 59), row('seedance-2-mini', 19),
-    row('hailuo-2.3', null), row('grok-imagine-video', 15), row('seedance-2-5', 140), row('minimax-h3', 48),
-  ];
-  const ids = (list: ReadonlyArray<{ id: string }>) => list.map((model) => model.id);
-
-  it('puts the model in use first among those the balance covers, then the cheapest', () => {
-    const split = groupModelsByBalance(models, 22, 'seedance-2-mini');
-    expect(ids(split.fits)).toEqual(['seedance-2-mini', 'seedance-1.5-pro', 'grok-imagine-video']);
-    expect(ids(split.needsMore)).toEqual(['minimax-h3', 'seedance-2-fast', 'seedance-2', 'seedance-2-5']);
-    expect(ids(split.unpriced)).toEqual(['hailuo-2.3']);
-  });
-
-  it('counts a run that costs the whole balance as fitting, and files the model in use by its price when it does not', () => {
-    const split = groupModelsByBalance(models, 19, 'seedance-2-5');
-    expect(ids(split.fits)).toEqual(['seedance-1.5-pro', 'grok-imagine-video', 'seedance-2-mini']);
-    expect(ids(split.needsMore).at(-1)).toBe('seedance-2-5');
   });
 });
 
