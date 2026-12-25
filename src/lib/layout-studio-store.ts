@@ -285,6 +285,7 @@ export function selectionAfterPick(
 ): ViewSelection {
   if (!target) return additive ? selection : null;
   if (target.kind === 'camera') return { kind: 'camera' };
+  if (target.kind === 'effect') return { kind: 'effect', effectId: target.effectId };
   if (!additive) return { kind: 'entity', entityId: target.entityId };
   const held = selectedEntityIds(selection);
   const next = held.includes(target.entityId) ? held.filter((id) => id !== target.entityId) : [...held, target.entityId];

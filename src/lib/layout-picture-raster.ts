@@ -8,7 +8,7 @@
  * directional lights, white all of them, unlit surfaces, neutral tone mapping, sRGB out. Lines,
  * points, instances, see-through and glowing materials are drawn too, so that what is added to the
  * studio appears here without a change. Not drawn: textures, shadows, sprites (a sprite is a
- * label's), fog, and a shader's own effect, for which its surface is drawn in its colour or a grey.
+ * label's), a scene's own fog, and a shader's own effect, for which its surface is drawn in its colour or a grey.
  *
  * Two things of three.js are not here, since no model of the studio's has them: a mirrored model's
  * faces the right way out, and the other light on the back of a double-sided surface.
@@ -28,6 +28,27 @@ import { BEFORE_DRAWN_KEY, type BeforeDrawn } from './layout-view-looks';
 export interface PictureSubject {
   id: string;
   root: THREE.Object3D;
+}
+
+/**
+ * Copies of one shape that hide what is behind them and are no subject's: what smoke and fire are made
+ * of. They are never measured or named, only told of as what stands in front of a subject.
+ */
+export interface PictureVeil {
+  mesh: THREE.InstancedMesh;
+  /** Whose the copies are, in the mesh's order: each one's end before `upTo`. */
+  parts: readonly { id: string; upTo: number }[];
+}
+
+/** A fog by distance, three.js's `FogExp2`, laid over what is drawn. For a perspective camera. */
+export interface PictureHaze {
+  id: string;
+  density: number;
+  colour: THREE.Color;
+  /** How far off the background counts as, metres: it has no distance of its own. */
+  horizonM: number;
+  /** Farther than this there is nothing left to see of anybody, metres. */
+  losesAtM: number;
 }
 
 export interface SubjectCoverage {
@@ -87,6 +108,8 @@ export interface PictureRequest {
   coverage?: boolean;
   /** Whether there is to be a picture at all. Without, `rgb` is empty and only what is seen of whom is worked out, for about a quarter less. Default true. */
   colours?: boolean;
+  veils?: readonly PictureVeil[];
+  haze?: PictureHaze | null;
 }
 
 const SHADES = 256;
@@ -265,6 +288,8 @@ class RunMaker {
     private readonly light: Light,
     private readonly palette: Palette,
     private readonly coloured: boolean,
+    /** Whose each copy of these is, where it is not the owner its mesh hangs under. */
+    private readonly ownerOfCopy: ReadonlyMap<THREE.Object3D, (index: number) => number>,
   ) {
     this.viewAll = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewAll);
@@ -278,11 +303,12 @@ class RunMaker {
     const instanced = object as unknown as THREE.InstancedMesh;
     if (instanced.isInstancedMesh === true) {
       const tint = new THREE.Color();
+      const whose = this.ownerOfCopy.get(object);
       for (let index = 0; index < instanced.count; index++) {
         instanced.getMatrixAt(index, this.model);
         this.model.premultiply(object.matrixWorld);
         if (instanced.instanceColor) instanced.getColorAt(index, tint);
-        this.addPlaced(object, geometry, owner, cut, instanced.instanceColor ? tint : null);
+        this.addPlaced(object, geometry, whose ? whose(index) : owner, cut, instanced.instanceColor ? tint : null);
       }
       return;
     }
@@ -760,7 +786,7 @@ function resolve(colour: Float32Array, wide: number, high: number, width: number
 
 /** Draws the scene as it stands. Whoever poses it has done so, and the camera is where it looks from. */
 export function drawPicture({
-  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true,
+  scene, subjects, camera, width, height, samples = 2, floor = false, cutAbove, budget = Infinity, mayBeCoarse = true, coverage = true, colours = true, veils = [], haze = null,
 }: PictureRequest): PictureFrame {
   let wide = width * samples;
   let high = height * samples;
@@ -770,7 +796,13 @@ export function drawPicture({
 
   const light = lightOf(scene);
   const palette = new Palette(light.most);
-  const maker = new RunMaker(camera, wide, high, samples, light, palette, colours);
+  // The subjects are numbered first, then whatever else can stand in front of one.
+  const owners = [...new Set([...subjects.map((subject) => subject.id), ...veils.flatMap((veil) => veil.parts.map((part) => part.id)), ...(haze ? [haze.id] : [])])];
+  const numberOf = new Map(owners.map((id, index) => [id, index + 1]));
+  const copies = new Map<THREE.Object3D, (index: number) => number>(
+    veils.map(({ mesh, parts }) => [mesh, (index) => numberOf.get(parts.find((part) => index < part.upTo)?.id ?? '') ?? 0]),
+  );
+  const maker = new RunMaker(camera, wide, high, samples, light, palette, colours, copies);
   const ownerOf = new Map<THREE.Object3D, number>(subjects.map((subject, index) => [subject.root, index + 1]));
   const gather = (object: THREE.Object3D, owner: number): void => {
     // First, since it may say whether the part is drawn at all.
@@ -783,10 +815,10 @@ export function drawPicture({
   gather(scene, 0);
 
   // What it would cost, known before a sample is drawn. A subject's own runs are walked twice.
-  let [grows, rows, fixed] = [2 * wide * high, 0, 0];
+  let [grows, rows, fixed] = [(haze ? 4 : 2) * wide * high, 0, 0];
   for (const run of maker.runs) {
     const cost = costOf(run, wide, high);
-    const walks = coverage && run.owner > 0 ? 2 : 1;
+    const walks = coverage && run.owner > 0 && run.owner <= subjects.length ? 2 : 1;
     grows += cost.samples * walks;
     rows += cost.rows * walks * ROW_COST;
     fixed += cost.fixed * walks;
@@ -860,14 +892,44 @@ export function drawPicture({
     });
   }
 
+  if (haze) layHaze(haze, colour, nearest, farthest, wide, high, floor ? groundNearness(camera) : null);
+
   return {
     width,
     height,
     rgb: colours ? resolve(colour, wide, high, width, height) : new Uint8Array(0),
-    subjects: coverage ? coverageOf(subjects, maker, front, farthest, wide, high) : new Map(),
+    subjects: coverage ? coverageOf(subjects, owners, maker, front, farthest, wide, high, haze) : new Map(),
     coarse: share < 1,
     work: workAt(share),
   };
+}
+
+/** One over how far off the ground at height 0 is, by place on the page from -1 to 1, right and up: a flat thing's is even across a page. */
+function groundNearness(camera: THREE.Camera): (across: number, up: number) => number {
+  const { elements: world } = camera.matrixWorld;
+  const { elements: lens } = camera.projectionMatrix;
+  const height = world[13]!;
+  if (!(height > 0)) return () => 0;
+  return (across, up) => (world[9]! - (world[1]! * (across + lens[8]!)) / lens[0]! - (world[5]! * (up + lens[9]!)) / lens[5]!) / height;
+}
+
+/** Lays a fog over the page by how far off each sample is, as three.js does: over the finished colour. */
+function layHaze(
+  { density, colour: tint, horizonM }: PictureHaze, colour: Float32Array, nearest: Float32Array, farthest: number,
+  wide: number, high: number, ground: ((across: number, up: number) => number) | null,
+): void {
+  const pale = [toByte(tint.r), toByte(tint.g), toByte(tint.b)];
+  // Nothing was drawn there, as the page keeps it: that may be a hair nearer than the number it was given.
+  const nothing = Math.fround(farthest);
+  for (let sample = 0; sample < nearest.length; sample++) {
+    let nearness = nearest[sample]!;
+    if (nearness <= nothing) {
+      const row = Math.floor(sample / wide);
+      nearness = Math.max(1 / horizonM, ground ? ground(((sample - row * wide + 0.5) / wide) * 2 - 1, 1 - ((row + 0.5) / high) * 2) : 0);
+    }
+    const left = Math.exp(-((density / nearness) ** 2));
+    for (let channel = 0; channel < 3; channel++) colour[sample * 3 + channel] = pale[channel]! + (colour[sample * 3 + channel]! - pale[channel]!) * left;
+  }
 }
 
 /** The share of an owner's rectangle that is on the page. */
@@ -878,16 +940,19 @@ function withinOf(reach: { left: number; right: number; bottom: number; top: num
 }
 
 /** How much of the frame each subject's outline fills, and what stands in front of it. */
-function coverageOf(subjects: readonly PictureSubject[], { runs, reach }: RunMaker, front: Uint16Array, farthest: number, wide: number, high: number): Map<string, SubjectCoverage> {
+function coverageOf(subjects: readonly PictureSubject[], owners: readonly string[], { runs, reach }: RunMaker, front: Uint16Array, farthest: number, wide: number, high: number, haze: PictureHaze | null): Map<string, SubjectCoverage> {
   const found = new Map<string, SubjectCoverage>();
   const met = new Uint16Array(front.length);
   const byOwner = new Map<number, Run[]>();
   for (const run of runs) {
-    if (run.owner === 0) continue;
+    if (run.owner === 0 || run.owner > subjects.length) continue;
     const own = byOwner.get(run.owner);
     if (own) own.push(run);
     else byOwner.set(run.owner, [run]);
   }
+  // What is this far off, or farther, is lost in the haze whatever stands before it.
+  const lost = haze ? 1 / haze.losesAtM : 0;
+  const hazeOwner = haze ? owners.indexOf(haze.id) + 1 : 0;
   for (const [owner, own] of byOwner) {
     let left = wide, top = high, right = -1, bottom = -1, total = 0;
     const others = new Map<number, number>();
@@ -906,6 +971,7 @@ function coverageOf(subjects: readonly PictureSubject[], { runs, reach }: RunMak
           const before = front[sample]!;
           // Nothing solid at all is there, or it is the subject's own: it is seen.
           if (before !== owner && before !== 0) others.set(before, (others.get(before) ?? 0) + 1);
+          else if (nearness < lost) others.set(hazeOwner, (others.get(hazeOwner) ?? 0) + 1);
         }
       });
     }
@@ -918,7 +984,7 @@ function coverageOf(subjects: readonly PictureSubject[], { runs, reach }: RunMak
       covers: total / front.length,
       hidden: solid ? hidden / total : 0,
       hiddenBy: solid
-        ? [...others].sort((a, b) => b[1] - a[1]).map(([other, samples]) => ({ id: subjects[other - 1]!.id, share: samples / total }))
+        ? [...others].sort((a, b) => b[1] - a[1]).map(([other, samples]) => ({ id: owners[other - 1]!, share: samples / total }))
         : [],
       within: withinOf(reach.get(owner)),
     });

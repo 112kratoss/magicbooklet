@@ -1,0 +1,430 @@
+// What of a layout comes and goes, drawn: subjects that appear and fade, and effects. Imports
+// three.js, so only the studio's lazy chunk may import this (layout-studio-lazy-boundary.test.ts).
+//
+// The view calls it four times: when the layout changes, once a frame when everything stands where
+// the shot has it, when the scene's own fog changes, and at the end. For a layout with neither
+// times nor effects it makes nothing and touches no material, so such a layout is drawn as it was
+// before there were any.
+import * as THREE from 'three';
+
+import type { LayoutEntity, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { FOG_COLOUR, FOG_HORIZON_M, SCENE_PARTICLES, effectBoundsAt, effectFollows, fogClarity, type EffectHost, type EffectHosts, type LayoutEffect } from './layout-effects';
+import { sceneHosts } from './layout-effects-hosts';
+import { putSceneEffects } from './layout-effects-shape';
+import { PRESENT_ENOUGH, presenceAt } from './layout-presence';
+import { DEPTH_ONLY_KEY, SCENE_EFFECTS_NAME } from './layout-view-looks';
+
+/** Where the view has somebody at this moment: the root everything of theirs hangs under. */
+export type RootOf = (entityId: string) => THREE.Object3D | null;
+
+/** Nearer than this much there, 1 is 1: a fade that is over leaves no half-open material behind. */
+const WHOLE = 0.999;
+const GONE = 0.001;
+
+interface Fade {
+  /** Each solid mesh, with the copy that fills the depth buffer before it. */
+  parts: { mesh: THREE.Mesh; depth: THREE.Mesh | null; castShadow: boolean }[];
+  amount: number;
+}
+interface MaterialBefore {
+  transparent: boolean;
+  opacity: number;
+}
+
+/**
+ * Fades a subject as one solid shape. A see-through body shows its arms through its chest and its
+ * chest through its back, so its depth is drawn first, with no colour: then only the front of it is
+ * left to draw, however little of it there is.
+ */
+class SubjectFades {
+  private readonly fades = new WeakMap<THREE.Object3D, Fade>();
+  private readonly before = new WeakMap<THREE.Material, MaterialBefore>();
+  private readonly depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
+
+  set(root: THREE.Object3D, amount: number): void {
+    let fade = this.fades.get(root);
+    if (!fade) {
+      if (amount >= WHOLE) return;
+      fade = this.begin(root);
+      this.fades.set(root, fade);
+    }
+    // The flat look puts other materials on for one frame, so what a mesh wears is read each time.
+    const whole = amount >= WHOLE;
+    for (const { mesh, depth, castShadow } of fade.parts) {
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) this.fadeMaterial(material, whole ? 1 : amount);
+      if (depth) depth.visible = !whole;
+      mesh.castShadow = castShadow && amount >= PRESENT_ENOUGH;
+    }
+    fade.amount = amount;
+  }
+
+  private begin(root: THREE.Object3D): Fade {
+    const meshes: THREE.Mesh[] = [];
+    root.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh);
+    });
+    return {
+      amount: 1,
+      parts: meshes.map((mesh) => {
+        // Glass stays glass: with its depth drawn, what is behind it would be gone.
+        const glass = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some((material) => material.transparent);
+        let depth: THREE.Mesh | null = null;
+        if (!glass) {
+          depth = new THREE.Mesh(mesh.geometry, this.depthOnly);
+          depth.userData[DEPTH_ONLY_KEY] = true;
+          depth.raycast = () => {};
+          depth.visible = false;
+          mesh.add(depth);
+        }
+        return { mesh, depth, castShadow: mesh.castShadow };
+      }),
+    };
+  }
+
+  private fadeMaterial(material: THREE.Material, amount: number): void {
+    let before = this.before.get(material);
+    if (!before) {
+      if (amount === 1) return;
+      before = { transparent: material.transparent, opacity: material.opacity };
+      this.before.set(material, before);
+    }
+    const transparent = before.transparent || amount < 1;
+    // three.js compiles an opaque material to ignore its opacity, so a change of kind is a new program.
+    if (material.transparent !== transparent) {
+      material.transparent = transparent;
+      material.needsUpdate = true;
+    }
+    material.opacity = before.opacity * amount;
+  }
+
+  dispose(): void {
+    this.depthOnly.dispose();
+  }
+}
+
+/** A shape whose underside is a little darker, so bits of one colour still read as round with no light on them. */
+function shaded(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const normals = geometry.getAttribute('normal');
+  const shades = new Float32Array(normals.count * 3);
+  for (let i = 0; i < normals.count; i++) {
+    const shade = 0.7 + 0.3 * Math.min(1, Math.max(0, normals.getY(i) * 0.75 + 0.5));
+    shades.fill(shade, i * 3, i * 3 + 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(shades, 3));
+  return geometry;
+}
+
+/** Many copies of one shape, written afresh each frame. */
+class Bits {
+  readonly mesh: THREE.InstancedMesh;
+  count = 0;
+  private readonly tone = new THREE.Color();
+
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly most: number) {
+    this.mesh = new THREE.InstancedMesh(geometry, material, most);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(most * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    // Its own bounds are those of one bit at the origin.
+    this.mesh.frustumCulled = false;
+    this.mesh.raycast = () => {};
+    this.mesh.count = 0;
+  }
+
+  begin(): void {
+    this.count = 0;
+  }
+
+  /** One bit, `wide` across and `tall` along `along` (up, where nothing is said). */
+  put(x: number, y: number, z: number, wide: number, tall: number, colour: number, frame: readonly number[] = UPRIGHT): void {
+    if (this.count >= this.most) return;
+    const m = this.mesh.instanceMatrix.array;
+    const at = this.count * 16;
+    m[at] = frame[0]! * wide;
+    m[at + 1] = frame[1]! * wide;
+    m[at + 2] = frame[2]! * wide;
+    m[at + 4] = frame[3]! * tall;
+    m[at + 5] = frame[4]! * tall;
+    m[at + 6] = frame[5]! * tall;
+    m[at + 8] = frame[6]! * wide;
+    m[at + 9] = frame[7]! * wide;
+    m[at + 10] = frame[8]! * wide;
+    m[at + 12] = x;
+    m[at + 13] = y;
+    m[at + 14] = z;
+    m[at + 15] = 1;
+    this.tone.setHex(colour).toArray(this.mesh.instanceColor!.array, this.count * 3);
+    this.count++;
+  }
+
+  end(): void {
+    this.mesh.count = this.count;
+    this.mesh.visible = this.count > 0;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor!.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.mesh.dispose();
+  }
+}
+
+const UPRIGHT: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+const FRAME: number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+let framed: { x: number; y: number; z: number } | null = null;
+/** Three axes of one length with the second along `way`: the same array each time, and worked out once for bits that all lie one way. */
+function frameAlong(way: { x: number; y: number; z: number }): readonly number[] {
+  if (way === framed) return FRAME;
+  framed = way;
+  const far = Math.hypot(way.x, way.y, way.z) || 1;
+  const [ux, uy, uz] = [way.x / far, way.y / far, way.z / far];
+  // Square to it and level, or along x where it stands upright.
+  const flat = Math.hypot(uz, ux);
+  const [sx, sz] = flat > 1e-3 ? [uz / flat, -ux / flat] : [1, 0];
+  FRAME[0] = sx;
+  FRAME[1] = 0;
+  FRAME[2] = sz;
+  FRAME[3] = ux;
+  FRAME[4] = uy;
+  FRAME[5] = uz;
+  FRAME[6] = -sz * uy;
+  FRAME[7] = sz * ux - sx * uz;
+  FRAME[8] = sx * uy;
+  return FRAME;
+}
+
+/** Inside the depth the view draws to: the pale behind everything, past anything a layout holds near its camera. */
+const BEHIND_M = 400;
+
+/** How much a drawing of the effects may hold: the studio's and the clip's, or less for a small picture. */
+export interface EffectRoom {
+  puffs: number;
+  rods: number;
+  flakes: number;
+  /** How round a puff is: 2 is 180 triangles, 1 is 80. */
+  roundness: number;
+}
+
+/** What is made only for a scene that has an effect. */
+export class EffectBits {
+  readonly root = new THREE.Group();
+  private readonly puffs: Bits;
+  private readonly rods: Bits;
+  /** Whose the bits are: how many there were as each effect was done, in the order they were drawn. */
+  private owners: { id: string; puffs: number; rods: number }[] = [];
+  private readonly flakes: Bits;
+  readonly fog = new THREE.FogExp2(FOG_COLOUR, 0);
+  /** Fog hides what is drawn, by its distance, and there is nothing drawn where the background shows. */
+  private readonly behind = new THREE.Mesh(
+    new THREE.SphereGeometry(BEHIND_M, 24, 12),
+    new THREE.MeshBasicMaterial({ color: FOG_COLOUR, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false }),
+  );
+
+  constructor(private readonly room: EffectRoom = { ...SCENE_PARTICLES, roundness: 2 }) {
+    const plain = () => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    this.puffs = new Bits(shaded(new THREE.IcosahedronGeometry(1, room.roundness)), plain(), room.puffs);
+    this.rods = new Bits(shaded(new THREE.CylinderGeometry(1, 1, 2, 10, 1)), plain(), room.rods);
+    this.flakes = new Bits(new THREE.OctahedronGeometry(1, 0), new THREE.MeshBasicMaterial({ toneMapped: false }), room.flakes);
+    this.root.name = SCENE_EFFECTS_NAME;
+    this.behind.frustumCulled = false;
+    this.behind.raycast = () => {};
+    this.behind.renderOrder = -1;
+    // Round whichever camera is drawing: the shot's, or the free view's.
+    this.behind.onBeforeRender = (_renderer, _scene, camera) => {
+      this.behind.matrixWorld.copyPosition(camera.matrixWorld);
+    };
+    this.root.add(this.puffs.mesh, this.rods.mesh, this.flakes.mesh, this.behind);
+  }
+
+  /** Draws the scene's effects at t, and says how thick its fog is. */
+  draw(effects: readonly LayoutEffect[], t: number, camera: THREE.Vector3, hostOf: EffectHosts): number {
+    const pools = { puff: this.puffs, rod: this.rods, flake: this.flakes };
+    for (const pool of Object.values(pools)) pool.begin();
+    this.owners = [];
+    const { fogDensity: density } = putSceneEffects(
+      effects,
+      t,
+      { camera, hostOf },
+      (kind, x, y, z, wide, tall, colour, along) => pools[kind].put(x, y, z, wide, tall, colour, along ? frameAlong(along) : UPRIGHT),
+      (id) => this.owners.push({ id, puffs: this.puffs.count, rods: this.rods.count }),
+      this.room,
+    );
+    for (const pool of Object.values(pools)) pool.end();
+    this.behind.visible = density > 0;
+    (this.behind.material as THREE.MeshBasicMaterial).opacity = 1 - fogClarity(density, FOG_HORIZON_M);
+    return density;
+  }
+
+  /** Whose each puff and each bar is, as they were last drawn: each effect's end before `upTo`. Flakes are too small to hide anybody. */
+  parts(): { mesh: THREE.InstancedMesh; parts: { id: string; upTo: number }[] }[] {
+    return (['puffs', 'rods'] as const).map((pool) => ({ mesh: this[pool].mesh, parts: this.owners.map((owner) => ({ id: owner.id, upTo: owner[pool] })) }));
+  }
+
+  /** The nearest effect under a ray, by its shape. Weather is everywhere, so it is not picked here. */
+  pick(ray: THREE.Raycaster): { effectId: string; distance: number } | null {
+    let nearest: { effectId: string; distance: number } | null = null;
+    for (const [pool, upTo] of [[this.puffs, 'puffs'], [this.rods, 'rods']] as const) {
+      if (pool.count === 0) continue;
+      // three.js keeps the bounds it first worked out, and the bits have moved since.
+      pool.mesh.boundingSphere = null;
+      const hits: THREE.Intersection[] = [];
+      THREE.InstancedMesh.prototype.raycast.call(pool.mesh, ray, hits);
+      for (const hit of hits) {
+        const owner = this.owners.find((one) => (hit.instanceId ?? 0) < one[upTo]);
+        if (owner && (!nearest || hit.distance < nearest.distance)) nearest = { effectId: owner.id, distance: hit.distance };
+      }
+    }
+    return nearest;
+  }
+
+  dispose(): void {
+    this.puffs.dispose();
+    this.rods.dispose();
+    this.flakes.dispose();
+    this.behind.geometry.dispose();
+    (this.behind.material as THREE.Material).dispose();
+  }
+}
+
+/** Where everybody is for the effects at t: at another time where the shot has them then, and now where the view has them, which may be in a hand. */
+export const hostsAt = (t: number, entities: ReadonlyMap<string, LayoutEntity>, past: EffectHosts | null, rootOf: RootOf): EffectHosts => (id, at): EffectHost | null => {
+  if (at !== undefined && Math.abs(at - t) > 1e-6) return past?.(id, at) ?? null;
+  const entity = entities.get(id);
+  const root = rootOf(id);
+  return entity && root ? { entity, position: root.position, heading: root.rotation.y } : null;
+};
+
+export class LayoutTimedLayer {
+  private fades: SubjectFades | null = null;
+  private bits: EffectBits | null = null;
+  private effects: readonly LayoutEffect[] = [];
+  private past: EffectHosts | null = null;
+  private entities = new Map<string, LayoutEntity>();
+  /** Everyone who comes and goes, and those who did, until they have been made whole again. */
+  private timed = new Set<string>();
+  private readonly there = new Map<string, number>();
+  private sceneFog: THREE.Scene['fog'] = null;
+  /** Never drawn: the room the chosen effect takes, for the selection's box and the gizmo to hold on to. */
+  private readonly room = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  private chosen: string | null = null;
+  private heldFrom: THREE.Vector3 | null = null;
+
+  constructor(private readonly scene: THREE.Scene) {
+    this.room.visible = false;
+    this.room.raycast = () => {};
+  }
+
+  /** The layout changed. */
+  sync(layoutScene: LayoutScene | null, shot: LayoutShot | null): void {
+    this.entities = new Map((layoutScene?.entities ?? []).map((entity) => [entity.id, entity]));
+    this.effects = layoutScene?.effects ?? [];
+    this.past = layoutScene && shot && this.effects.length > 0 ? sceneHosts(layoutScene, shot) : null;
+    for (const entity of this.entities.values()) if (entity.presence) this.timed.add(entity.id);
+    if (this.effects.length > 0 && !this.bits) {
+      this.bits = new EffectBits();
+      this.scene.add(this.bits.root);
+      this.bits.root.add(this.room);
+    }
+  }
+
+  /** The fog the scene's own environment asks for, which an effect's fog stands in front of. */
+  setSceneFog(fog: THREE.Scene['fog']): void {
+    this.sceneFog = fog;
+    if (this.scene.fog !== this.bits?.fog || !this.bits) this.scene.fog = fog;
+  }
+
+  /** Puts everything of its own as it is at t. The subjects stand where they are at t already. */
+  apply(t: number, camera: THREE.Vector3, rootOf: RootOf): void {
+    for (const id of this.timed) {
+      const presence = this.entities.get(id)?.presence;
+      const amount = presenceAt(presence, t);
+      this.there.set(id, amount);
+      const root = rootOf(id);
+      if (root) (this.fades ??= new SubjectFades()).set(root, amount);
+      if (!presence) {
+        this.timed.delete(id);
+        this.there.delete(id);
+      }
+    }
+    if (!this.bits) return;
+    const hostOf = hostsAt(t, this.entities, this.past, rootOf);
+    const effects = this.heldFrom ? this.effects.map((effect) => (effect.id === this.chosen ? this.dragged(effect) : effect)) : this.effects;
+    const density = this.bits.draw(effects, t, camera, hostOf);
+    if (!this.heldFrom) this.fitRoom(t, hostOf);
+    this.bits.fog.density = density;
+    if (density > 0) this.scene.fog = this.bits.fog;
+    else if (this.scene.fog === this.bits.fog) this.scene.fog = this.sceneFog;
+  }
+
+  /** The effect that is selected, or null. Its room is fitted the next time everything is put in its place. */
+  choose(effectId: string | null): void {
+    this.chosen = effectId;
+    this.heldFrom = null;
+  }
+
+  /** What stands for the chosen effect, or null for weather, which has no place. */
+  get chosenRoom(): THREE.Object3D | null {
+    return this.bits && this.effects.some((effect) => effect.id === this.chosen && effect.at) ? this.room : null;
+  }
+
+  /** Whether the chosen effect has a place of its own to be dragged from: one that follows somebody goes where they go. */
+  get chosenMoves(): boolean {
+    return this.effects.some((effect) => effect.id === this.chosen && effect.at && !effectFollows(effect));
+  }
+
+  hold(): void {
+    this.heldFrom = this.room.position.clone();
+  }
+
+  /** Lets go of the chosen effect, and says how far it was taken. */
+  letGo(): { effectId: string; by: THREE.Vector3 } | null {
+    const from = this.heldFrom;
+    this.heldFrom = null;
+    return from && this.chosen !== null ? { effectId: this.chosen, by: this.room.position.clone().sub(from) } : null;
+  }
+
+  pick(ray: THREE.Raycaster): { effectId: string; distance: number } | null {
+    return this.bits?.pick(ray) ?? null;
+  }
+
+  private dragged(effect: LayoutEffect): LayoutEffect {
+    if (!effect.at || 'entityId' in effect.at || !this.heldFrom) return effect;
+    const by = this.room.position.clone().sub(this.heldFrom);
+    return { ...effect, at: { x: effect.at.x + by.x, y: Math.max(0, effect.at.y + by.y), z: effect.at.z + by.z } };
+  }
+
+  private fitRoom(t: number, hostOf: EffectHosts): void {
+    const effect = this.effects.find((candidate) => candidate.id === this.chosen);
+    if (!effect?.at) return;
+    // One that is not playing now is shown with the room it takes once it is.
+    const box = effectBoundsAt(effect, t, hostOf).box ?? effectBoundsAt(effect, effect.start + Math.min(1, (effect.length ?? 2) / 2), hostOf).box;
+    if (!box) return;
+    this.room.position.set(box.x, box.y, box.z);
+    this.room.scale.set(box.halfWidth * 2, box.halfHeight * 2, (box.halfDepth ?? box.halfWidth) * 2);
+    this.room.updateMatrixWorld();
+  }
+
+  /** Whether anything of a subject is there to be seen, or pressed. */
+  shows(entityId: string): boolean {
+    return (this.there.get(entityId) ?? 1) > GONE;
+  }
+
+  /** For a pass that is not a picture (depth, normals), which has no place for effects. Returns the undo. */
+  standAside(): () => void {
+    const root = this.bits?.root;
+    if (!root) return () => {};
+    root.visible = false;
+    return () => {
+      root.visible = true;
+    };
+  }
+
+  dispose(): void {
+    this.room.geometry.dispose();
+    (this.room.material as THREE.Material).dispose();
+    this.fades?.dispose();
+    this.bits?.dispose();
+  }
+}

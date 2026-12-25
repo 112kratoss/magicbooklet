@@ -13,7 +13,8 @@
 
 import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
-import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import type { LayoutDoc, LayoutEntity, LayoutScene, LayoutShot } from './layout-doc-limits';
+import type { LayoutEffect, LayoutEffectAnchor } from './layout-effects';
 import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
 import type { LayoutHiddenFinder } from './layout-hidden';
 import type { LayoutFinishedLook } from './layout-look';
@@ -110,6 +111,37 @@ const lookView = (look: LayoutFinishedLook | undefined): View =>
 const faceView = (beats: readonly FaceBeat[]): View[] =>
   faceBeatInputs(beats).map((beat) => ({ ...beat, atS: metres(beat.atS), ...(beat.overS !== undefined ? { overS: metres(beat.overS) } : {}) }));
 
+/** When something is there, as `set_presence` takes it. */
+const presenceView = ({ presence }: LayoutEntity): View =>
+  presence
+    ? {
+        there: presence.map((span) => ({
+          from_s: metres(span.from),
+          ...(span.to !== undefined ? { to_s: metres(span.to) } : {}),
+          ...(span.fadeIn ? { fade_in_s: metres(span.fadeIn) } : {}),
+          ...(span.fadeOut ? { fade_out_s: metres(span.fadeOut) } : {}),
+        })),
+      }
+    : {};
+
+const anchorView = (at: LayoutEffectAnchor): View =>
+  'entityId' in at ? { on: at.entityId, part: at.part } : { x: metres(at.x), ...(at.y ? { y: metres(at.y) } : {}), z: metres(at.z) };
+
+function effectView(effect: LayoutEffect): View {
+  return {
+    effect_id: effect.id,
+    kind: effect.kind,
+    ...(effect.at ? anchorView(effect.at) : {}),
+    ...(effect.to ? { to: anchorView(effect.to) } : {}),
+    ...(effect.family ? { family: effect.family } : {}),
+    ...(effect.blow ? { on_blow_by: effect.blow.by } : {}),
+    start_s: metres(effect.start),
+    ...(effect.length !== undefined ? { length_s: metres(effect.length) } : {}),
+    ...(effect.size !== undefined ? { size_m: metres(effect.size) } : {}),
+    strength: metres(effect.strength),
+  };
+}
+
 function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budget: MarkBudget): View {
   const kitId = layoutKitId(scene.id);
   const tracks = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.marks]));
@@ -144,6 +176,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
           heading_deg: degrees(rotationY),
           ...(scale !== 1 ? { scale } : {}),
           ...(entity.attachedTo ? { rides: entity.attachedTo } : {}),
+          ...presenceView(entity),
           mark_count: marks.length,
           ...(marks.length > 0 && shows(entity.id)
             ? {
@@ -175,6 +208,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
           ...(face.length > 0 ? { face: shows(entity.id) ? budget.take(faceView(face)) : `${face.length} beats` } : {}),
         };
       }),
+    ...(scene.effects ? { effects: scene.effects.map(effectView) } : {}),
     shots: scene.shots.map((shot) => shotView(shot, shows(shot.id), budget)),
   };
 }
@@ -326,7 +360,7 @@ export function shotsChangedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
   // which. They come last: a report holds a few shots, and the ones known to be changed go first.
   const maybe: string[] = [];
   for (const scene of doc.scenes) {
-    const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id)) || scene.shots.some((shot) => staged.has(shot.id));
+    const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id)) || scene.effects?.some((effect) => named.has(effect.id)) || scene.shots.some((shot) => staged.has(shot.id));
     for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : tookAway ? maybe : []).push(shot.id);
   }
   return [...direct, ...beside, ...maybe];

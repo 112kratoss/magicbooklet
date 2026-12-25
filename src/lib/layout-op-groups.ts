@@ -16,6 +16,8 @@
 
 import { layoutCatalogueOverview } from './layout-agent-catalogue';
 import { LAYOUT_DIRECTION_GROUP } from './layout-direction-group';
+import { effectSizes } from './layout-effects';
+import { EFFECT_WORDS, EFFECT_WORDS_ABROAD } from './layout-effects-words';
 import { FACE_WORDS, FACE_WORDS_ABROAD } from './layout-face';
 import type { LayoutFeatureName } from './layout-features';
 import type { LayoutOpName } from './layout-op-schemas';
@@ -95,6 +97,16 @@ export const LAYOUT_OP_GROUPS = {
     words: FACE_WORDS,
     abroad: FACE_WORDS_ABROAD,
     features: ['face'],
+  },
+  effects: {
+    ops: {
+      set_effect: 'fire, smoke, explosion, rain, snow, fog, beam, shot, flash, aura, lightning: where and when',
+      set_presence: 'somebody or something appears, fades, vanishes or is there for part of the shot',
+    },
+    lists: () => [effectSizes()],
+    words: EFFECT_WORDS,
+    abroad: EFFECT_WORDS_ABROAD,
+    features: ['presence', 'effects'],
   },
 } as const satisfies Readonly<Record<string, LayoutOpGroup>>;
 

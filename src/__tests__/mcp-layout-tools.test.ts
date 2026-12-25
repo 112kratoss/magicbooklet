@@ -975,6 +975,20 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(givenUp.isServers).not.toHaveBeenCalled();
   });
 
+  it('says what the colours of its effects stand for, of the version the clip was drawn from alone', async () => {
+    const made = { kind: 'ready', url: 'https://signed.test/clip', expiresInSeconds: 3600, export: { shotId: 'sh1', durationS: 7, fps: 24, aspect: '16:9', width: 1280, height: 720, clipBytes: 900, clipPath: 'uploads/clip.mp4' } };
+    const burning = staged({ op: 'set_effect', sceneId: 'sc1', effectId: 'burn', kind: 'fire', at: { x: 0, z: 0 } });
+    const opening = async (docVersion: number) => {
+      const h = waiting([{ status: 'done', export_id: REVISION }], made);
+      Object.assign(h.context.services, { readLayoutProject: vi.fn(async () => ({ ok: true, status: 200, body: { layout: { docVersion, doc: burning } } })) });
+      const { data, text } = await h.wait();
+      expect(text).toContain(data.prompt_opening.text);
+      return data.prompt_opening.text as string;
+    };
+    expect(await opening(4)).toMatch(/Take no colour.*the bright orange shapes are fire\. Make them real/u);
+    expect(await opening(5)).not.toContain('orange');
+  });
+
   it('comes as an input create_media takes, with what the prompt opens with', async () => {
     const path = `uploads/${USER}/clip.mp4`;
     const h = waiting([{}, { status: 'claimed' }, { status: 'done', export_id: REVISION }], {

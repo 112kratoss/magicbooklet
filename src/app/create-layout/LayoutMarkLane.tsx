@@ -47,7 +47,7 @@ export default function LayoutMarkLane() {
       <div style={STUDIO_LANE_STYLE} data-layout-studio-lane="">
         <div style={STUDIO_LANE_NOTE_STYLE}>
           <Text variant="bodySm" className="truncate text-[var(--ui-text-muted)]">
-            {words.empty}
+            {selection?.kind === 'effect' ? LAYOUT_STUDIO_WORDS.effect.noMarks : words.empty}
           </Text>
         </div>
       </div>

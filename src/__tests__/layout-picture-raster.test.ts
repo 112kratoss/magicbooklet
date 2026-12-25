@@ -201,4 +201,43 @@ describe('drawing a scene with no GPU', () => {
     const once = () => draw([named('a', box(1, surface(0x3388ff))), named('b', box(1, surface(0xff8833), -1, 0.7))], { floor: true });
     expect(Buffer.from(once().rgb).equals(Buffer.from(once().rgb))).toBe(true);
   });
+
+  it('lays a fog by distance as three.js does, over the floor by its own, and names it for whom it swallows', () => {
+    const density = 0.1;
+    const haze = { id: 'mist', density, colour: new THREE.Color(1, 1, 1), horizonM: 60, losesAtM: 14 };
+    const black = () => new THREE.MeshBasicMaterial({ color: 0 });
+    // A face 4 m from the eye: what is left of its black is exp(-(density * metres)^2).
+    const near = draw([named('near', box(2, black()))], { haze });
+    expect(middle(near)[0]).toBeCloseTo(255 * (1 - Math.exp(-((density * 4) ** 2))), -0.5);
+    expect(near.subjects.get('near')).toMatchObject({ hidden: 0, hiddenBy: [] });
+    const far = draw([named('far', box(2, black(), -20))], { haze });
+    expect(far.subjects.get('far')).toMatchObject({ hidden: 1, hiddenBy: [{ id: 'mist', share: 1 }] });
+
+    const camera = new THREE.PerspectiveCamera(50, WIDTH / HEIGHT, 0.1, 500);
+    camera.position.set(0, 2, 0);
+    const floor = draw([], { camera, floor: true, haze });
+    const bare = draw([], { camera, floor: true });
+    const paler = (y: number) => pixel(floor, 0.5, y)[0]! - pixel(bare, 0.5, y)[0]!;
+    // The floor at the bottom of the page is about 4.4 m off, and at the horizon it is gone.
+    expect(Math.abs(paler(0.98) - (255 - pixel(bare, 0.5, 0.98)[0]!) * (1 - Math.exp(-((density * 4.47) ** 2))))).toBeLessThan(4);
+    expect(paler(0.98)).toBeLessThan(paler(0.6));
+    expect(pixel(floor, 0.5, 0.52)[0]).toBeGreaterThan(250);
+    expect(pixel(floor, 0.5, 0.2)[0]).toBeGreaterThan(250);
+  });
+
+  it('names whose copies stand in front, and measures nobody for a veil', () => {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 4, 0.1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 2);
+    mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-0.5, 0, 2));
+    mesh.setMatrixAt(1, new THREE.Matrix4().makeTranslation(9, 0, 2));
+    const ana = named('ana', box(2, surface(0xff0000)));
+    const scene = new THREE.Scene();
+    scene.add(ana.root, mesh);
+    const frame = drawPicture({ scene, subjects: [ana], camera: eye(), width: WIDTH, height: HEIGHT, veils: [{ mesh, parts: [{ id: 'left', upTo: 1 }, { id: 'right', upTo: 2 }] }] });
+    expect([...frame.subjects.keys()]).toEqual(['ana']);
+    const { hidden, hiddenBy } = frame.subjects.get('ana')!;
+    expect(hidden).toBeCloseTo(0.5, 1);
+    expect(hiddenBy).toEqual([{ id: 'left', share: hidden }]);
+    // The same copies that are nobody's hide nobody.
+    expect(drawPicture({ scene, subjects: [ana], camera: eye(), width: WIDTH, height: HEIGHT }).subjects.get('ana')!.hidden).toBe(0);
+  });
 });

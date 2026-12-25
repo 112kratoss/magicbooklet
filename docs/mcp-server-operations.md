@@ -917,7 +917,9 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   and `layout-picture-raster.ts` draws them in the plain look a clip has. What a clip has not is
   added: a floor grid, the frame's thirds and each subject's id. Ids and never labels: a label is
   the creator's words. Both are evenly lit, so the set's light and fog, its lamps and a main light that
-  was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. One PNG an
+  was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. A scene's
+  effects are drawn, with half the bits at most (`layout-effects-picture.ts`), a fog effect among
+  them, and smoke, fire or fog that hides somebody is named as what hides them. One PNG an
   answer, 512 KB at most. A picture that fails is left out, said to be, and logged as
   `mcp_layout_picture_failed`; the call answers all the same, so an edit that was saved never reads
   as failed. `layout-studio-pictures.spec.ts` holds the drawing to the studio's: outlines, colours
@@ -1027,7 +1029,7 @@ order by created_at desc;
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 35 operations and
+  connected agent would carry in every conversation. `edit_layout` names the 37 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
@@ -1178,6 +1180,21 @@ order by created_at desc;
   roads are a table (`layout-set-floors.ts`), since the report loads no three.js, and
   `layout-set-floors.test.ts` builds every set and holds the table to it. Pavements, walls and what
   stands in a set are not measured, so nothing says that a car is on the pavement.
+- **Somebody can be there for part of a shot, and an effect is not an entity.** `set_presence` gives
+  a subject the times it is there, with fades; the report then says `there 4-8s`, counts it in frame
+  only in those moments, and warns of a blow or a face at a moment its actor is away
+  (`acts_while_absent`). `set_effect` makes or changes one of the fifteen kinds `list_layout_assets`
+  lists under `effects`, at a point or on somebody it follows, at a time; a beam and a projectile
+  also need `to`, where they go, and `onBlow {by, atS}` puts a flash, a ring or dust on the blow of a
+  fighter that lands nearest that time, where the fist or the foot ends. It stays on that blow when
+  the fight is sent again or the fighters are moved; where the blow is gone, is dodged now or no
+  longer reaches, the effect stays where it was and the report says so (`effect_off_blow`); `remove_entity` takes one away by its id, and an id is
+  never both an effect's and an entity's. The report gives each effect's time, size and place in the
+  picture (`EFFECTS:`) and what each colour stands for (`EFFECT_COLOURS:`), and warns of
+  one nobody sees, one that hides somebody, fog that leaves nothing of somebody, and a label of an
+  effect's own colour. `get_layout_export` adds the colours to the lines a prompt opens with, where
+  the layout is still at the version the clip was drawn from. Times are the scene's, which its shots
+  share, as marks are.
 - **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`
   without); a vehicle's or a thing's mark takes none and is stored as `walk`, which the engine reads
   as driving. A gait given for one is kept and ignored by the report, which warns of a vehicle only

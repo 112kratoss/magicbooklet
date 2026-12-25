@@ -16,6 +16,7 @@ import type { LayoutScene, LayoutShot } from './layout-doc-limits';
 import { faceReportLines, type ViewMeasures } from './layout-face-report';
 
 import { directionReportLines } from './layout-direction-report';
+import { effectReportLines, type LayoutShotEffect } from './layout-effects-report';
 
 export interface LayoutReportLine {
   /** Capitals, one word: what the line begins with, and what it is asked for by. */
@@ -26,9 +27,17 @@ export interface LayoutReportLine {
   whole?: string;
 }
 
-export type LayoutReportLines = (shot: { scene: LayoutScene; shot: LayoutShot; evaluator: ShotEvaluator; measures: ViewMeasures }) => readonly LayoutReportLine[];
+export type LayoutReportLines = (shot: {
+  scene: LayoutScene;
+  shot: LayoutShot;
+  evaluator: ShotEvaluator;
+  measures: ViewMeasures;
+  /** What the report's own walk through the shot found of its effects; left out where the scene has none. */
+  effects?: readonly LayoutShotEffect[];
+}) => readonly LayoutReportLine[];
 
 export const LAYOUT_REPORT_LINES: Readonly<Record<string, LayoutReportLines>> = {
   direction: directionReportLines,
   face: faceReportLines,
+  effects: ({ effects = [] }) => effectReportLines(effects),
 };

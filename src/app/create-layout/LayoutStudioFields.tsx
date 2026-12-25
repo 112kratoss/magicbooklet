@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import { Text } from '@/components/DesignSystem';
 import { agentClipIsDrawing } from '@/lib/layout-studio-store';
-import { useLayoutStudio } from '@/lib/use-layout-studio';
+import { useLayoutStudio, useLayoutStudioActions } from '@/lib/use-layout-studio';
 
 import { STUDIO_DISABLED_STYLE, STUDIO_FIELD_STYLE, STUDIO_PRESSED_STYLE, STUDIO_TEXT_AREA_STYLE } from './layout-studio-styles';
 
@@ -155,6 +155,64 @@ export function StudioTextField({
           <input key={value} {...field} type="text" style={held.style} />
         );
       }}
+    </StudioField>
+  );
+}
+
+const SLIDER_STYLE = { accentColor: 'var(--ui-primary)', width: '100%' } as const;
+
+/** A slider whose every step is drawn (`onChange` makes a live edit), and whose whole drag is one undo. */
+export function StudioSlider({
+  label,
+  value,
+  min,
+  max,
+  valueText,
+  onChange,
+  dataName,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  /** What a screen reader hears for the value. */
+  valueText: string;
+  onChange: (value: number) => void;
+  dataName: string;
+}) {
+  const { controller } = useLayoutStudioActions();
+  return (
+    <StudioField label={label}>
+      {(id) => (
+        <input
+          id={id}
+          type="range"
+          min={min}
+          max={max}
+          // One unit a step, so a heading set by a drag in the view is shown as it is.
+          step={1}
+          value={value}
+          aria-valuetext={valueText}
+          className="ui-focus-ring h-12 cursor-pointer rounded-full"
+          style={SLIDER_STYLE}
+          data-layout-studio-field={dataName}
+          onChange={(event) => onChange(Number(event.currentTarget.value))}
+          // A drag let go outside the slider sends the slider no pointerup, so its end is heard
+          // on the window: the next drag is then a step of its own, not more of this one.
+          onPointerDown={() => {
+            const end = () => {
+              controller.endLive();
+              window.removeEventListener('pointerup', end);
+              window.removeEventListener('pointercancel', end);
+            };
+            window.addEventListener('pointerup', end);
+            window.addEventListener('pointercancel', end);
+          }}
+          onPointerUp={() => controller.endLive()}
+          onKeyUp={() => controller.endLive()}
+          onBlur={() => controller.endLive()}
+        />
+      )}
     </StudioField>
   );
 }

@@ -1,0 +1,305 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import LayoutSceneOutline from '@/app/create-layout/LayoutSceneOutline';
+import LayoutStagePanel from '@/app/create-layout/LayoutStagePanel';
+import LayoutTimeline from '@/app/create-layout/LayoutTimeline';
+import { applyLayoutOps } from '@/lib/layout-ops';
+import { createLayoutStudioController, type LayoutStudioViewPort } from '@/lib/layout-studio-controller';
+import { validateLayoutDoc } from '@/lib/layout-doc-validator';
+import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
+import { lengthFrom, presenceFields, presenceSpansFrom, timedBars } from '@/lib/layout-studio-effects';
+import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
+import { sceneOf, shotOf } from '@/lib/layout-view-host';
+import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
+
+import { sampleStudioStore } from './layout-studio-test-support';
+
+function studio() {
+  const store = sampleStudioStore();
+  const controller = createLayoutStudioController(store);
+  const revertToDocument = vi.fn();
+  controller.attachView({ revertToDocument, viewCenterOnGround: () => ({ x: 1, z: 2, heading: 0 }) } as unknown as LayoutStudioViewPort);
+  const effects = () => sceneOf(store.getState())!.effects ?? [];
+  const entity = (id: string) => sceneOf(store.getState())!.entities.find((candidate) => candidate.id === id)!;
+  const draw = () =>
+    render(
+      <LayoutStudioProvider value={store}>
+        <LayoutStudioActionsProvider value={{ controller, saves: {} as LayoutSaveCoordinator, deliver: {} as LayoutDeliver }}>
+          <LayoutStagePanel />
+          <LayoutSceneOutline />
+          <LayoutTimeline />
+        </LayoutStudioActionsProvider>
+      </LayoutStudioProvider>,
+    );
+  return { store, controller, effects, entity, draw, revertToDocument };
+}
+const field = (name: string) => document.querySelector<HTMLInputElement>(`[data-layout-studio-field="${name}"]`)!;
+const type = (name: string, value: string) => {
+  fireEvent.change(field(name), { target: { value } });
+  fireEvent.blur(field(name));
+};
+
+afterEach(cleanup);
+
+describe('effects in the studio', () => {
+  it('adds one where the ground is pressed, starting at the playhead, selects it, and undoes it whole', () => {
+    const { store, controller, effects } = studio();
+    store.setState({ time: 2, tool: { kind: 'place', assetId: 'effect.fire' } });
+    controller.gesture({ kind: 'placed', assetId: 'effect.fire', x: 3, y: 0.5, z: -1, keepTool: false });
+    expect(effects()).toMatchObject([{ id: 'fire-1', kind: 'fire', start: 2, at: { x: 3, y: 0.5, z: -1 } }]);
+    expect(store.getState()).toMatchObject({ selection: { kind: 'effect', effectId: 'fire-1' }, tool: null });
+    expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
+
+    controller.undo();
+    expect(sceneOf(store.getState())!.effects).toBeUndefined();
+    // What was selected is gone with it.
+    expect(store.getState().selection).toBeNull();
+  });
+
+  it('adds weather to the whole shot, wherever the playhead is', () => {
+    const { store, controller, effects } = studio();
+    store.setState({ time: 3 });
+    controller.place('effect.snow');
+    expect(effects()).toMatchObject([{ kind: 'snow', start: 0 }]);
+    expect(effects()[0]).not.toHaveProperty('at');
+  });
+
+  it('starts one with the shot where the playhead is at its end', () => {
+    const { store, controller, effects } = studio();
+    store.setState({ time: shotOf(store.getState())!.duration });
+    controller.place('effect.explosion');
+    expect(effects()[0]!.start).toBe(0);
+  });
+
+  it('puts one on somebody, and lets go of them where they are', () => {
+    const { controller, effects, entity } = studio();
+    controller.placeEffect('fire', { entityId: 'kenji' });
+    expect(effects()[0]!.at).toEqual({ entityId: 'kenji', part: 'feet' });
+    controller.updateEffect('fire-1', { at: { entityId: 'kenji', part: 'head' } });
+    expect(effects()[0]!.at).toEqual({ entityId: 'kenji', part: 'head' });
+    controller.updateEffect('fire-1', { at: null });
+    const at = effects()[0]!.at as { x: number; y: number; z: number };
+    expect(at.y).toBeGreaterThan(1);
+    expect(Math.hypot(at.x - entity('kenji').transform.position.x, at.z - entity('kenji').transform.position.z)).toBeLessThan(0.01);
+  });
+
+  it('is moved by a drag, never below the ground, and put back where it follows somebody', () => {
+    const { controller, effects, revertToDocument } = studio();
+    controller.place('effect.smoke', { x: 1, z: 1 });
+    controller.gesture({ kind: 'effectMoved', effectId: 'smoke-1', dx: 1, dy: -2, dz: 0.5 });
+    expect(effects()[0]!.at).toEqual({ x: 2, y: 0, z: 1.5 });
+    controller.updateEffect('smoke-1', { at: { entityId: 'kenji' } });
+    controller.gesture({ kind: 'effectMoved', effectId: 'smoke-1', dx: 1, dy: 0, dz: 0 });
+    expect(effects()[0]!.at).toMatchObject({ entityId: 'kenji' });
+    expect(revertToDocument).toHaveBeenCalled();
+  });
+
+  it('copies one with everything it has, a step aside, and removes it', () => {
+    const { store, controller, effects } = studio();
+    controller.place('effect.fire', { x: 1, z: 1 });
+    controller.updateEffect('fire-1', { strength: 0.2, sizeM: 3, startS: 1, lengthS: 2 });
+    expect(controller.duplicateSelected()).toBe(true);
+    expect(effects()[1]).toMatchObject({ id: 'fire-2', strength: 0.2, size: 3, start: 1, length: 2, at: { x: 1.8, z: 1.8 } });
+    controller.removeSelected();
+    expect(effects().map((effect) => effect.id)).toEqual(['fire-1']);
+    expect(store.getState().selection).toBeNull();
+  });
+
+  it('says so when an effect goes with whom it was on, or was aimed at', () => {
+    const { store, controller, effects } = studio();
+    const { doc } = store.getState();
+    const applied = applyLayoutOps(doc!, [
+      { op: 'set_effect', effectId: 'glow', kind: 'aura', at: { entityId: 'kenji' } },
+      { op: 'set_effect', effectId: 'ray', kind: 'beam', at: { entityId: 'amara' }, to: { entityId: 'kenji' } },
+      { op: 'set_effect', effectId: 'burn', kind: 'fire', sceneId: store.getState().sceneId, at: { x: 1, z: 1 } },
+    ]);
+    if (!applied.ok) throw new Error(JSON.stringify(applied.errors));
+    store.setState({ doc: applied.doc, selection: { kind: 'entity', entityId: 'kenji' } });
+    controller.removeSelected();
+    expect(store.getState().notice?.text).toBe('Removed KENJI, with 2 effects on them');
+    expect(effects().map((effect) => effect.id)).toEqual(['burn']);
+  });
+
+  it('is one undo for a whole drag of the strength slider', () => {
+    const { store, controller, effects } = studio();
+    controller.place('effect.fire', { x: 1, z: 1 });
+    const before = store.getState().doc;
+    controller.updateEffect('fire-1', { strength: 0.4 }, true);
+    controller.updateEffect('fire-1', { strength: 0.9 }, true);
+    controller.endLive();
+    expect(effects()[0]!.strength).toBe(0.9);
+    controller.undo();
+    expect(store.getState().doc).toBe(before);
+  });
+
+  it('aims a beam at the next person along, and at a place, from the panel', () => {
+    const { store, controller, effects, draw } = studio();
+    controller.placeEffect('beam', { entityId: 'kenji' });
+    const aim = effects()[0]!.to as { entityId: string };
+    expect(aim.entityId).not.toBe('kenji');
+    expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
+    draw();
+    expect(field('effect-to').value).toBe(aim.entityId);
+    // A place is where the target was, so nothing jumps, and it is typed from there.
+    fireEvent.change(field('effect-to'), { target: { value: 'a place' } });
+    const spot = effects()[0]!.to as { x: number; y: number; z: number };
+    expect(spot.y).toBeGreaterThan(0.3);
+    type('effect-to-x', '7');
+    expect(effects()[0]!.to).toEqual({ ...spot, x: 7 });
+    fireEvent.change(field('effect-family'), { target: { value: 'hot' } });
+    expect(effects()[0]).toMatchObject({ family: 'hot' });
+    fireEvent.change(field('effect-family'), { target: { value: 'energy' } });
+    expect(effects()[0]).not.toHaveProperty('family');
+  });
+
+  it('strikes lightning from the sky, or from a place that starts up there', () => {
+    const { controller, effects, draw } = studio();
+    controller.place('effect.lightning', { x: 1, z: 1 });
+    expect(effects()[0]).not.toHaveProperty('to');
+    draw();
+    fireEvent.change(field('effect-to'), { target: { value: 'a place' } });
+    expect(effects()[0]!.to).toMatchObject({ x: 1, y: 12, z: 1 });
+    fireEvent.change(field('effect-to'), { target: { value: '' } });
+    expect(effects()[0]).not.toHaveProperty('to');
+  });
+
+  it('puts an aura on whoever is selected with one press, and never on the ground', () => {
+    const { store, controller, effects, draw } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    draw();
+    fireEvent.change(field('library-group'), { target: { value: 'effects' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aura' }));
+    expect(effects()).toMatchObject([{ kind: 'aura', at: { entityId: 'kenji', part: 'feet' }, start: 0 }]);
+    expect(store.getState().tool).toBeNull();
+    // It has to be on somebody, so letting go of them is not offered, and is refused if asked.
+    expect([...field('effect-follows').querySelectorAll('option')].map((option) => (option as HTMLOptionElement).value)).not.toContain('');
+    controller.updateEffect('aura-1', { at: null });
+    expect(effects()[0]!.at).toMatchObject({ entityId: 'kenji' });
+  });
+
+  it('offers the blows that land, by who and when, and none where nobody fights', () => {
+    const { store, controller, draw } = studio();
+    controller.place('effect.impact_flash', { x: 0, z: 0 });
+    draw();
+    expect(field('effect-blow')).toBeNull();
+    cleanup();
+    const people = store.getState().doc!.scenes[0]!.entities.filter((candidate) => candidate.assetId.startsWith('person.')).map((candidate) => candidate.id);
+    const [by, on] = people;
+    const fight = (atS: number) => [{ op: 'perform_fight', shotId: store.getState().shotId, beats: [{ atS: 2, by, on, move: 'jab', outcome: 'dodged' }, { atS, by, on, move: 'cross' }] }];
+    const fought = applyLayoutOps(store.getState().doc!, fight(3.5));
+    if (!fought.ok) throw new Error(JSON.stringify(fought.errors));
+    store.setState({ doc: fought.doc });
+    draw();
+    expect([...field('effect-blow').querySelectorAll('option')].slice(1).map((option) => option.textContent)).toEqual([expect.stringMatching(/ hits .+, 3\.5 s$/)]);
+    // Put on it there, it is still on it when the fight is set again.
+    fireEvent.change(field('effect-blow'), { target: { value: `${by}|3.5` } });
+    const again = applyLayoutOps(store.getState().doc!, fight(4.5));
+    expect(again.ok && again.doc.scenes[0]!.effects![0]).toMatchObject({ start: 4.5, blow: { by } });
+  });
+
+  it('is found, placed on the selected person, edited and removed in the panels', () => {
+    const { store, effects, draw } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    draw();
+    fireEvent.change(field('library-group'), { target: { value: 'effects' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fire' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Put it on KENJI/ }));
+    expect(effects()[0]!.at).toMatchObject({ entityId: 'kenji' });
+
+    type('effect-start', '1.5');
+    type('effect-length', '2');
+    type('effect-size', '3');
+    fireEvent.change(field('effect-strength'), { target: { value: '90' } });
+    expect(effects()[0]).toMatchObject({ start: 1.5, length: 2, size: 3, strength: 0.9 });
+    fireEvent.change(field('effect-part'), { target: { value: 'middle' } });
+    expect(effects()[0]!.at).toEqual({ entityId: 'kenji', part: 'middle' });
+    fireEvent.change(field('effect-follows'), { target: { value: '' } });
+    type('effect-x', '4');
+    expect(effects()[0]!.at).toMatchObject({ x: 4 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(effects()).toEqual([]);
+  });
+
+  it('adds weather in one press of the library, and lists it in the scene', () => {
+    const { store, effects, draw } = studio();
+    draw();
+    fireEvent.change(field('library-group'), { target: { value: 'effects' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Snow' }));
+    expect(effects()).toHaveLength(1);
+    expect(store.getState().tool).toBeNull();
+    // Weather has no place to set and nobody to follow.
+    expect(field('effect-follows')).toBeNull();
+    const rows = () => document.querySelector('[data-layout-studio-outline]')!.textContent;
+    expect(rows()).toContain('Snow');
+  });
+});
+
+describe('when a subject is there, in the studio', () => {
+  it('is set from the panel, and taken back to the whole shot', () => {
+    const { store, entity, draw } = studio();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    draw();
+    expect(field('fade')).toBeNull();
+    type('appears', '2');
+    type('fade', '0.5');
+    expect(entity('kenji').presence).toEqual([{ from: 2, fadeIn: 0.5, fadeOut: 0 }]);
+    type('goes', '4');
+    expect(entity('kenji').presence).toEqual([{ from: 2, to: 4, fadeIn: 0.5, fadeOut: 0.5 }]);
+    type('goes', String(shotOf(store.getState())!.duration));
+    type('appears', '0');
+    expect(entity('kenji')).not.toHaveProperty('presence');
+  });
+
+  it('says it of somebody who comes and goes more than once, and offers the whole shot', () => {
+    const { store, controller, entity, draw } = studio();
+    controller.commit('Twice', [{ op: 'set_presence', entityId: 'kenji', spans: [{ fromS: 0, toS: 1 }, { fromS: 2, toS: 3 }] }]);
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    draw();
+    expect(field('appears')).toBeNull();
+    expect(screen.getByText('Appears 2 times in this shot.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep in the whole shot' }));
+    expect(entity('kenji')).not.toHaveProperty('presence');
+  });
+
+  it('cuts a fade to the time there is, so no order of typing is refused for it', () => {
+    expect(presenceSpansFrom({ appears: 2, goes: 3, fade: 4 }, 8)).toEqual([{ fromS: 2, toS: 3, fadeInS: 0.5, fadeOutS: 0.5 }]);
+    expect(presenceSpansFrom({ appears: 6, goes: 8, fade: 4 }, 8)).toEqual([{ fromS: 6, fadeInS: 2 }]);
+    expect(presenceSpansFrom({ appears: 0, goes: 8, fade: 1 }, 8)).toEqual([]);
+    expect(presenceFields(undefined, 8)).toEqual({ appears: 0, goes: 8, fade: 0 });
+  });
+
+  it('runs an effect to the end where the length typed reaches it, but never an explosion', () => {
+    expect(lengthFrom({ kind: 'fire', start: 2 }, 6, 8)).toBeNull();
+    expect(lengthFrom({ kind: 'fire', start: 2 }, 3, 8)).toBe(3);
+    expect(lengthFrom({ kind: 'explosion', start: 6 }, 2.5, 8)).toBe(2.5);
+  });
+});
+
+describe('the bars on the timeline', () => {
+  it('shows effects and entrances over their times, one under another where they overlap, and selects on a press', () => {
+    const { store, controller, draw } = studio();
+    const end = shotOf(store.getState())!.duration;
+    controller.commit('Staged', [
+      { op: 'set_effect', sceneId: store.getState().sceneId!, effectId: 'snow', kind: 'snow' },
+      { op: 'set_effect', sceneId: store.getState().sceneId!, effectId: 'bang', kind: 'explosion', at: { x: 0, z: 0 }, startS: 1, lengthS: 1 },
+      { op: 'set_presence', entityId: 'kenji', spans: [{ fromS: 2 }] },
+    ]);
+    const { bars, rows } = timedBars(store.getState());
+    expect(bars.map(({ key, from, to, row }) => [key, from, to, row])).toEqual([
+      ['snow', 0, end, 0],
+      ['bang', 1, 2, 1],
+      // The explosion is over as he comes, so he has its row.
+      ['kenji:0', 2, end, 1],
+    ]);
+    expect(rows).toBe(2);
+
+    draw();
+    fireEvent.click(document.querySelector('[data-bar="bang"]')!);
+    expect(store.getState()).toMatchObject({ selection: { kind: 'effect', effectId: 'bang' }, time: 1 });
+    expect(screen.getByText('An effect has no marks. Its times are in the panel.')).toBeTruthy();
+    fireEvent.click(document.querySelector('[data-bar="kenji:0"]')!);
+    expect(store.getState()).toMatchObject({ selection: { kind: 'entity', entityId: 'kenji' }, time: 2 });
+  });
+});

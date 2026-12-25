@@ -13,6 +13,7 @@ import type { Entity, ShotState } from '@/vendor/blockout/engine/types';
 import { buildAsset, type BuiltAsset } from '@/vendor/blockout/viewport/builders';
 
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
+import { PictureEffects } from './layout-effects-picture';
 import { hasFace } from './layout-face';
 import { withSpokenMouths, withStillFaces } from './layout-face-speech';
 import { drawPicture, type PictureFrame, type PictureRequest, type PictureSubject } from './layout-picture-raster';
@@ -44,6 +45,7 @@ export class PictureStage {
   private readonly standIns = new Map<string, PosedStandIn>();
   private readonly evaluator: ShotEvaluator;
   private readonly tracked: ReadonlySet<string>;
+  private readonly effects: PictureEffects;
 
   constructor(private readonly layoutScene: LayoutScene, readonly shot: LayoutShot, build: typeof buildAsset = buildAsset) {
     for (const entity of layoutScene.entities) {
@@ -75,6 +77,7 @@ export class PictureStage {
     this.camera.rotation.order = 'YXZ';
     this.evaluator = new ShotEvaluator(layoutScene, shot);
     this.tracked = trackedEntityIds(layoutScene, shot);
+    this.effects = new PictureEffects(this.scene, layoutScene, shot);
   }
 
   /** How many of the stand-ins have a sculpted head, which costs far more to pose than a body does. */
@@ -141,9 +144,10 @@ export class PictureStage {
   /** The frame the shot's own camera sees at `time`. Its shape is the size's, as the clip's is. */
   frameAt(time: number, size: FrameSize): PictureFrame {
     this.poseAt(time);
+    const effects = this.effects.show(time, this.camera.position, (id) => this.standIns.get(id)?.root ?? null);
     this.camera.aspect = size.width / size.height;
     this.camera.updateProjectionMatrix();
-    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, ...size });
+    return drawPicture({ scene: this.scene, subjects: this.subjects, camera: this.camera, ...effects, ...size });
   }
 }
 

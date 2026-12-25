@@ -60,10 +60,14 @@ export function configureRenderer(renderer: THREE.WebGLRenderer, look: LayoutLoo
 export const SCENE_GROUND_NAME = '__ground';
 export const SCENE_SKY_NAME = '__sky';
 export const SCENE_SUN_TARGET_NAME = '__sunTarget';
+/** The one group that holds the effects of a layout: fire, smoke, weather (layout-effects-view.ts). */
+export const SCENE_EFFECTS_NAME = '__effects';
+/** A mesh's `userData` key: it fills the depth buffer for a subject that is fading, and has no colour in any look. */
+export const DEPTH_ONLY_KEY = 'layoutDepthOnly';
 /** The one group that holds every editor aid: grid, marks, paths, camera body, selection, gizmo. */
 export const SCENE_AIDS_NAME = '__aids';
 
-const PICTURE_ROOT_NAMES = new Set([SCENE_GROUND_NAME, SCENE_SKY_NAME, SCENE_SUN_TARGET_NAME]);
+const PICTURE_ROOT_NAMES = new Set([SCENE_GROUND_NAME, SCENE_SKY_NAME, SCENE_SUN_TARGET_NAME, SCENE_EFFECTS_NAME]);
 
 /** Whether a child of the scene's root belongs in an exported frame. */
 export function isPictureRoot(child: THREE.Object3D): boolean {
@@ -118,6 +122,8 @@ export interface FlatLookTarget {
  *   is its subject's colour lightened or darkened, so a face still reads when it is one colour.
  * - Light is even: a flat hemisphere and a weak key, so planes still separate and nothing is dark.
  * - No sky, no fog, no shadow-catching ground.
+ * - Effects are left as they are: they have no light on them and their own fixed colours, and the
+ *   fog of a fog effect is put back by the view as it draws the frame.
  */
 /** A mesh's `userData` key that marks it as an accent of its subject in the flat look: 'light', 'dark', or 'shade' between dark and the subject. */
 export const FLAT_ACCENT_KEY = 'layoutFlatAccent';
@@ -192,7 +198,7 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
     const accents: Partial<Record<FlatAccent, THREE.Material>> = {};
     subject.root.traverse((object) => {
       const mesh = object as THREE.Mesh;
-      if (!mesh.isMesh) return;
+      if (!mesh.isMesh || mesh.userData[DEPTH_ONLY_KEY]) return;
       swapped.push({ mesh, material: mesh.material });
       if (solid) {
         const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;

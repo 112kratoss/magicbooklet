@@ -22,6 +22,7 @@ import {
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import { LAYOUT_CREATOR_WORDS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
+import { shotEffectPromptWords } from '@/lib/layout-effects-report';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
@@ -55,7 +56,7 @@ import { LAYOUT_DOCUMENTED_MODEL_IDS, layoutGrammarForModel, layoutRoleLines } f
  * batch may cost, the byte budgets and the version counter are the same, and a change is a
  * revision of the agent's own, or joins its own of the last minute. Nothing here spends a credit, publishes, or deletes a layout.
  *
- * Two things are kept out of the tool list on purpose. The fields of the 35 operations are 19 KB
+ * Two things are kept out of the tool list on purpose. The fields of the 37 operations are 21 KB
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
  * names the operations and `list_layout_assets` gives the fields of the ones asked for. And how
  * large a picture is: `get_layout` and `edit_layout` answer one only when it is asked for
@@ -84,7 +85,7 @@ export const MCP_LAYOUT_INSTRUCTIONS = [
 type AnySchema = z.ZodObject<z.ZodRawShape>;
 const defineTool = <Schema extends AnySchema>(definition: McpToolDefinition<Schema>): McpToolDefinition => definition;
 
-const LAYOUT_ID = z.uuid().describe('The layout_id create_layout or list_layouts gave.');
+const LAYOUT_ID = z.uuid().describe('From create_layout or list_layouts.');
 /**
  * A create's key. Written out rather than `z.uuid()`, whose JSON schema spells out the all-zero and
  * all-f UUIDs as values it takes: a model asked for a UUID would have one there to copy, and the
@@ -962,11 +963,14 @@ const getLayoutExportTool = defineTool({
     const { export: made } = clip;
     const durationS = measuredClipSeconds(made.durationS);
     const about = runWords({ durationS, aspect: made.aspect });
+    // Only of the version the clip was drawn from: what the layout holds since says nothing of it.
+    const drawn = await services.readLayoutProject({ supabase: context.createUserSupabase(), userId: context.userId, projectId: request.projectId });
+    const effects = drawn.ok && drawn.body.layout.docVersion === request.docVersion ? shotEffectPromptWords(drawn.body.layout.doc, made.shotId) : '';
     return toolSuccess(
       [
         `The clip is made: shot ${made.shotId}, ${durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
         about,
-        `Open its prompt with: ${CLIP_PROMPT_OPENING}`,
+        `Open its prompt with: ${CLIP_PROMPT_OPENING}${effects ? ` ${effects}` : ''}`,
         `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored, but never to repeat a create_media call, which goes again with the url it had.`,
       ].join('\n'),
       {
@@ -981,7 +985,7 @@ const getLayoutExportTool = defineTool({
         height: made.height,
         bytes: made.clipBytes,
         url_expires_in_seconds: clip.expiresInSeconds,
-        prompt_opening: { model_id: CLIP_MODEL_ID, text: CLIP_PROMPT_OPENING },
+        prompt_opening: { model_id: CLIP_MODEL_ID, text: effects ? `${CLIP_PROMPT_OPENING} ${effects}` : CLIP_PROMPT_OPENING },
       },
     );
   },
