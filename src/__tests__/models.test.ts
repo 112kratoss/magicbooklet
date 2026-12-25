@@ -285,12 +285,18 @@ describe('Model Pricing', () => {
             expect(getVideoCost('hailuo-2.3', { mode: 'pro', resolution: '1080P', durationSeconds: 6 })).toBe(80);
         });
         it('prices HappyHorse per second and Gemini Omni by input mode', () => {
+            // Gemini Omni Video bills a run with a clip for the whole clip file at the same rate,
+            // and a start with no measured length at the 30 s cap
+            // (docs/model-api-references/gemini-omni-video.md, 2026-12-16).
             expect(getVideoCost('happyhorse-1.1', { resolution: '720p', durationSeconds: 5 })).toBe(113);
             expect(getVideoCost('happyhorse-1.1', { resolution: '1080p', durationSeconds: 5 })).toBe(145);
             expect(getVideoCost('gemini-omni-video', { resolution: '1080p', durationSeconds: 8 })).toBe(80);
             expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 10 })).toBe(220);
-            expect(getVideoCost('gemini-omni-video', { resolution: '720p', durationSeconds: 4, hasReferenceVideo: true })).toBe(168);
-            expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 4, hasReferenceVideo: true })).toBe(252);
+            expect(getVideoCost('gemini-omni-video', { resolution: '720p', durationSeconds: 4, hasReferenceVideo: true, referenceVideoSeconds: [12] })).toBe(108);
+            expect(getVideoCost('gemini-omni-video', { resolution: '1080p', durationSeconds: 4, hasReferenceVideo: true, referenceVideoSeconds: [7.5] })).toBe(75);
+            expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 4, hasReferenceVideo: true, referenceVideoSeconds: [12.3] })).toBe(271);
+            expect(getVideoCost('gemini-omni-video', { resolution: '720p', durationSeconds: 4, hasReferenceVideo: true })).toBe(270);
+            expect(getVideoCost('gemini-omni-video', { resolution: '4k', durationSeconds: 10, hasReferenceVideo: true })).toBe(660);
         });
         it('veo 3.1 has one tier, Lite, priced by resolution', () => {
             // Kie retired Fast and Quality on 2026-12-09 and lists Lite alone: 30 / 35 / 150 a video,
@@ -308,14 +314,20 @@ describe('Model Pricing', () => {
             // 1080p at 8 a second from 2026-12-16 (kie-resolution-rules-2026-12-16.md).
             expect(getVideoCost('grok-imagine-video', { resolution: '1080p', durationSeconds: 6 })).toBe(48);
         });
-        it('prices Gemini Omni 1.1 Flash per second without a clip, and flat with one', () => {
+        it("prices Gemini Omni 1.1 Flash per second, for the clip's seconds when it has one", () => {
             // Kie's per-second rates, re-read 2026-12-16: 4 / 9 / 10 / 22 a second at 360P / 720P /
             // 1080P / 4K (docs/model-api-references/kie-sync-2026-12-16.md).
             expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '360p', durationSeconds: 4 })).toBe(16);
             expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '1080p', durationSeconds: 10 })).toBe(100);
             expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '4k', durationSeconds: 6 })).toBe(132);
-            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '720p', durationSeconds: 8, hasReferenceVideo: true })).toBe(168);
-            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '4k', durationSeconds: 8, hasReferenceVideo: true })).toBe(252);
+            // The paid edit of 2026-12-16: a 12 s clip at 720p, trimmed to 6 s, cost Kie's 108
+            // (docs/model-api-references/gemini-omni-1-1-flash.md). The trim and the duration
+            // play no part; a clip with no measured length is priced at the 30 s cap.
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '720p', durationSeconds: 6, hasReferenceVideo: true, referenceVideoSeconds: [12] })).toBe(108);
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '720p', durationSeconds: 10, hasReferenceVideo: true, referenceVideoSeconds: [12] })).toBe(108);
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '360p', durationSeconds: 4, hasReferenceVideo: true, referenceVideoSeconds: [30] })).toBe(120);
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '1080p', durationSeconds: 8, hasReferenceVideo: true })).toBe(300);
+            expect(getVideoCost('gemini-omni-1.1-flash', { resolution: '4k', durationSeconds: 8, hasReferenceVideo: true })).toBe(660);
         });
         it('prices Wan 3.0 and Prime per second at 8 / 16 / 32 and 12.2 / 25.2 / 50.4', () => {
             // docs/model-api-references/wan-3-0.md (2026-10-08).

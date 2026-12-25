@@ -6781,7 +6781,9 @@ describe('generation services', () => {
       },
     });
     expect(happyClient.rpcCalls[0]).toMatchObject({ fn: 'start_generation', args: { p_cost: 113 } });
-    expect(geminiClient.rpcCalls[0]).toMatchObject({ fn: 'start_generation', args: { p_cost: 252 } });
+    // A start with no quote does not know the clip's length, so it is priced at the 30 s cap:
+    // 30 × 22 at 4k (docs/model-api-references/gemini-omni-video.md, 2026-12-16).
+    expect(geminiClient.rpcCalls[0]).toMatchObject({ fn: 'start_generation', args: { p_cost: 660 } });
   });
 
   it('submits Hailuo 2.3 with its required start image and provider mode', async () => {
