@@ -963,8 +963,9 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
     begins. Five frames are then drawn and timed, or one for each kind of part where there are more, and
     each counts for as much of the shot as there is of its kind, so a storm between two looks is in it.
     Over 200 seconds, it is a studio's (`too_long`), and so is a shot of this version that this server
-    ran out of time on before. On the dev Mac (2026-12-25) what is promised is 10 to 35% above what the
-    drawing takes, and asking takes 0.1 to 0.7 seconds, 2.4 for 36 people with faces and 24 explosions.
+    ran out of time on before. On the dev Mac with little else running (2026-12-25) a clip was promised
+    1 to 36% more time than its drawing took, and asking took up to 1.5 seconds, 2.4 for 36 people with
+    faces and 24 explosions.
   - One with a frame of more work than nine tenths of `LAYOUT_CLIP_FRAME_WORK`, about half a second's, is
     a studio's from the beginning (`too_heavy`), and the agent is told that too much is close to the
     camera: a clip is never drawn coarser, and a frame holds the server without a break. A frame between
