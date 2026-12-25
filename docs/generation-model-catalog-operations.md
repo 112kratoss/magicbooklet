@@ -242,8 +242,9 @@ To change the lists:
 
 1. Edit `MODEL_LISTS` and run its test. It checks every figure a line names against the model's own
    settings.
-2. Emit a release with the models whose place, word or line changed (the test of the last release
-   that carried them names what differs), pin it, then stage and publish it as any other.
+2. Run `src/__tests__/generation-model-catalog-drift.test.ts`: it fails for each model whose place,
+   word or line now differs from its newest release. Emit a release with those models, pin it, then
+   stage and publish it as any other.
 
 A pick's number counts up from 0 (`MORE_MODELS_FROM` and `OLDER_MODELS_FROM` in
 `ugc-mobile/lib/model-list-sections/` are where the other two parts begin). The other parts count
