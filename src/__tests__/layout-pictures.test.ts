@@ -13,6 +13,7 @@ import { drawLine, write, writingWidth } from '@/lib/layout-picture-letters';
 import { PictureOverBudget, drawPicture } from '@/lib/layout-picture-raster';
 import { PictureStage } from '@/lib/layout-picture-stage';
 import { LAYOUT_PICTURE_LIMITS, drawLayoutPictures } from '@/lib/layout-pictures';
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 
 function made(ops: Record<string, unknown>[], doc: LayoutDoc = createLayoutDoc({ docId: 'sheet', name: 'Sheet' })): LayoutDoc {
   for (let first = 0; first < ops.length; first += 80) {
@@ -92,6 +93,31 @@ describe('the pictures of a layout', () => {
     expect((await seen(3, fog)).hidden).toEqual([]);
     expect((await seen(-3, fog)).hidden).toEqual([expect.objectContaining({ entity_id: 'ana', behind: 'mist', hidden_percent: 100 })]);
     expect((await seen(0, effect('wet', 'rain', { strength: 1 }))).hidden).toEqual([]);
+  });
+
+  it('has the camera flow through its keys and shake as the shot does, and a plan of the way it goes without the shakes', async () => {
+    const keys = [[0, -4, 5], [3, 0, 6], [6, 4, 5]].map(([time, x, z]) => ({ time, x, y: 1.6, z, lookAt: { x: 0, y: 1, z: 0 } }));
+    const doc = (path: string, shakes: Record<string, unknown>[] = []) =>
+      made([add('ana', 'person.woman', 0, 0), { op: 'set_camera_marks', shotId: 'sh1', marks: keys }, { op: 'set_camera_options', shotId: 'sh1', path }, { op: 'set_camera_shakes', shotId: 'sh1', shakes }]);
+    const [flows, stops, shaken] = [doc('flow'), doc('stops'), doc('flow', [{ atS: 2, strength: 1 }])];
+    // What the studio is drawn from is what a picture is drawn from: the shot's own evaluator.
+    for (const layout of [flows, stops, shaken]) {
+      const [scene, shot] = [layout.scenes[0]!, layout.scenes[0]!.shots[0]!];
+      const stage = new PictureStage(scene, shot);
+      const evaluator = new ShotEvaluator(scene, shot);
+      for (const time of [0, 1, 2, 2.05, 3, 5]) {
+        stage.poseAt(time);
+        const { position, pan } = evaluator.evaluate(time).camera;
+        expect(stage.camera.position.toArray()).toEqual([position.x, position.y, position.z]);
+        expect(stage.camera.rotation.y).toBe(pan);
+      }
+    }
+    const at = async (layout: LayoutDoc, time: number) => (await drawLayoutPictures(layout, { kind: 'shot', shotId: 'sh1', at: [time] })).image.data;
+    expect(await at(flows, 1)).not.toBe(await at(stops, 1));
+    expect(await at(shaken, 2.05)).not.toBe(await at(flows, 2.05));
+    expect(await at(shaken, 1)).toBe(await at(flows, 1));
+    const plan = async (layout: LayoutDoc) => (await drawLayoutPictures(layout, { kind: 'above', shotId: 'sh1' })).image.data;
+    expect(await plan(shaken)).toBe(await plan(flows));
   });
 
   it('shows twelve shots at most and names the rest', async () => {

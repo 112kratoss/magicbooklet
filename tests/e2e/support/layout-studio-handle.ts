@@ -46,6 +46,7 @@ export type LayoutStudioHandle = {
     useUploader(upload: (file: File) => Promise<string>): void;
     /** Makes the open shot's clip by a plan of layout-export-plan.ts, held to no model. */
     start(plan: Record<string, unknown>): Promise<void>;
+    frames(): { canvas: HTMLCanvasElement; draw(time: number, width: number, height: number): void; showShot(place: { sceneId: string; shotId: string } | null): boolean } | null;
   };
 };
 

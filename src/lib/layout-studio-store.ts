@@ -12,6 +12,7 @@ import {
   sceneOf,
   selectedEntityIds,
   shotOf,
+  type LayoutShotPlace,
   type ViewSelection,
   type ViewportGesture,
   type ViewportHost,
@@ -67,7 +68,10 @@ export interface LayoutDeliveredClip {
   /** The model it was made for, whose limits it was held to: the one the video creator opens on. Null with no model to hold it to. */
   modelId: string | null;
   sceneId: string;
+  /** The shot it is of, or the film, by the id the export is recorded under. */
   shotId: string;
+  /** The film it is of. None for a shot's. */
+  filmId?: string | null;
 }
 
 export interface LayoutDeliverState {
@@ -101,7 +105,9 @@ export interface LayoutAgentExportState {
   shotId: string;
   /** The agent's name, or null where it has none to show. */
   askedBy: string | null;
-  /** The shot's own name, as the creator reads it on the timeline. */
+  /** The film the clip is of, where it is of one: `sceneId` and `shotId` are then its first cut's. */
+  filmId?: string | null;
+  /** The shot's own name, or the film's, as the creator reads it on the timeline. */
   shotName: string;
   done: number;
   total: number;
@@ -143,15 +149,29 @@ export function layoutExportIsUnfinished(state: Pick<LayoutStudioState, 'agentEx
 
 export const IDLE_LAYOUT_DELIVER: LayoutDeliverState = { phase: 'idle', done: 0, total: 0, clip: null, storing: 'idle', storeProblem: null, exportId: null, exportLayoutId: null };
 
+export type LayoutGuides = 'none' | 'thirds' | 'safe' | 'phone';
+
 export interface LayoutStudioState extends ViewportHostState {
   title: string;
   deliver: LayoutDeliverState;
   /** The clip being made for an agent, or null. */
   agentExport: LayoutAgentExportState | null;
+  /** A shot put before the view to be drawn, not opened (`LayoutCleanFrameSource.showShot`), or null. */
+  viewShot: LayoutShotPlace | null;
   /** The newest change of an agent's the server told of: past `docVersion`, it is still to be taken. */
   agentChange: { layoutId: string; docVersion: number } | null;
   /** The model the clip is being made for, once one is chosen in Deliver. */
   deliverModelId: string | null;
+  /** The film Deliver makes the clip of, or null for the open shot. */
+  deliverFilmId: string | null;
+  /** The film on screen in place of the open shot, with a clock of its own (layout-film-player.ts), or null. */
+  filmView: { id: string; time: number; playing: boolean } | null;
+  /** The lines laid over a framed picture to compose by. The studio's own, in no layout and no clip. */
+  guides: LayoutGuides;
+  /** The cut that is selected on the film strip, by its film and its place in it, or null. */
+  filmCut: { filmId: string; index: number } | null;
+  /** The film the strip shows, where there is more than one. */
+  stripFilmId: string | null;
   loadState: LayoutLoadState;
   /** What a drag of the gizmo does: move the selection, or turn it. */
   gizmo: 'translate' | 'rotate';
@@ -191,10 +211,20 @@ export interface LayoutStudioStore {
 /**
  * What changing step does besides changing step. Any change puts the tool down: a tool belongs to
  * the panel that offered it. Deliver also lets the selection go and stops the shot, since its view
- * is the clip's own picture, which holds no selection.
+ * is the clip's own picture, which holds no selection. A film on screen is taken down.
  */
 export function enterLayoutMode(mode: LayoutStudioState['mode']): Partial<LayoutStudioState> {
-  return mode === 'deliver' ? { mode, tool: null, selection: null, playing: false } : { mode, tool: null };
+  const change = { mode, tool: null, filmView: null };
+  return mode === 'deliver' ? { ...change, selection: null, playing: false } : change;
+}
+
+/**
+ * What stops when the 3D view is gone: the clocks, the shot's and the film's, with nobody to draw
+ * them. A film on screen in Shoot is taken down with the view. In Deliver it stays, at rest: the
+ * panel says the clip is of it, and the view that comes back shows it again.
+ */
+export function layoutViewLost({ mode, filmView }: Pick<LayoutStudioState, 'mode' | 'filmView'>): Partial<LayoutStudioState> {
+  return { playing: false, filmView: mode === 'deliver' && filmView ? { ...filmView, playing: false } : null };
 }
 
 /** A studio's state with nothing open, for a caller to fill in what it has. */
@@ -203,8 +233,14 @@ export function initialLayoutStudioState(overrides: Partial<LayoutStudioState> =
     title: '',
     deliver: IDLE_LAYOUT_DELIVER,
     agentExport: null,
+    viewShot: null,
     agentChange: null,
     deliverModelId: null,
+    deliverFilmId: null,
+    filmView: null,
+    guides: 'none',
+    filmCut: null,
+    stripFilmId: null,
     loadState: 'ready',
     gizmo: 'translate',
     modal: null,
@@ -294,14 +330,15 @@ export function selectionAfterPick(
 }
 
 /**
- * What the view is told is open. While an agent's clip is drawn that is the clip's own shot, at
- * rest and with nothing to take hold of: the frames come from the view's one scene, where a
+ * What the view is told is open. While an agent's clip is drawn, or a shot is shown to be drawn
+ * (`viewShot`, which goes first), that is the shot being drawn, at rest and with nothing to take hold of: the frames come from the view's one scene, where a
  * subject under the hand is drawn where the hand has it. The studio around the view keeps the
  * shot, the selection and the clock the creator left.
  */
 function stateForView(state: LayoutStudioState): LayoutStudioState {
-  if (!agentClipIsDrawing(state)) return state;
-  const { sceneId, shotId } = state.agentExport!;
+  const drawn = state.viewShot ?? (agentClipIsDrawing(state) ? state.agentExport : null);
+  if (!drawn) return state;
+  const { sceneId, shotId } = drawn;
   const still = { ...state, readOnly: true, playing: false };
   return state.sceneId === sceneId && state.shotId === shotId ? still : { ...still, sceneId, shotId, selection: null, time: 0 };
 }
@@ -339,6 +376,7 @@ export function createViewportHost(
       if (gesture.kind === 'picked') {
         const state = store.getState();
         // A press meant for a tool, or on another shot than the creator's, picks nothing of theirs.
+        if (state.viewShot) return;
         if (agentClipIsDrawing(state) && (state.tool || forView(state).shotId !== state.shotId || forView(state).sceneId !== state.sceneId)) return;
         const picked = gesture.target?.kind === 'entity' ? gesture.target.entityId : null;
         store.setState({

@@ -20,7 +20,7 @@ vi.mock('@/app/create-layout/LayoutViewport', async () => {
     default: function View({ overlay }: { overlay?: ReactNode }) {
       const { deliver } = useLayoutStudioActions();
       useEffect(() => {
-        deliver.attachFrames({ canvas: document.createElement('canvas'), draw: () => {} });
+        deliver.attachFrames({ canvas: document.createElement('canvas'), draw: () => {}, showShot: () => true });
         return () => deliver.attachFrames(null);
       }, [deliver]);
       return overlay;

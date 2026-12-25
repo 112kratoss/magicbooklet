@@ -52,6 +52,8 @@ export function newLayoutShot(sceneId: string, shotId: string, name: string, dur
       rig: 'sticks',
       rigIntensity: 0.5,
       seed: hashLayoutSeed(shotId),
+      // Every shot made from now on. One stored without it stops at its keys, and goes on doing so.
+      path: 'flow',
       marks: [],
       markSeq: 0,
     },

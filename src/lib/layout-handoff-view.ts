@@ -14,11 +14,11 @@ import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } fro
 import { crowdOf } from './layout-crowd';
 import { drawnPerson } from './layout-drawn-head';
 import { liesAt } from './layout-fight';
-import { isBeside, isInside } from './layout-handoff-frame';
+import { isBeside, isInside, isOn, partInFrame } from './layout-handoff-frame';
 import { mix } from './layout-mannequin';
 import { entitiesInShot, isPresentAt } from './layout-presence';
 import { crowdDoes, crowdFacesOneWay, crowdSeen, sizedAcross, sizedCorners, whatItIs, type CrowdSeen } from './layout-handoff-size';
-import { projectPoint, seenAsDrawn, sizeFromFill } from './layout-shot-report';
+import { projectorOf, projectPoint, seenAsDrawn, sizeFromFill } from './layout-shot-report';
 import { nearestSeen } from './layout-view-range';
 
 const DEGREES = 180 / Math.PI;
@@ -45,10 +45,15 @@ export interface LayoutSubjectSeen {
 
 export interface LayoutShotView {
   scene: LayoutScene;
+  /** Its `duration` is the last moment the view shows: of a cut of a film, that of its last frame. */
   shot: LayoutShot;
+  /** Where the view begins, 0 but for a cut of a film. Every time is the shot's own, in a cut too. */
+  from: number;
+  /** Where a cut of a film leaves the shot, a frame after the last it shows: its looks are as far apart as a shot's. */
+  leaves?: number;
   /** The subjects a prompt speaks of: those with a label, any person, animal or vehicle, and any thing whose marks take it somewhere. */
   subjects: readonly Entity[];
-  /** Everything at a moment, as the engine plays it. */
+  /** Everything at a moment, as the engine plays it, but for what jolts the camera. */
   at(time: number): ShotState;
   stateOf(entityId: string, time: number): EntityState | undefined;
   /** Their pose without what lies over the marks (a face, and the head with it): what the body does by itself. */
@@ -111,6 +116,9 @@ function edgeOf(points: ReadonlyArray<{ x: number; y: number }>): LayoutSubjectS
   return by > 0 ? edge : null;
 }
 
+/** Less of the picture than this is not worth a word, and named it would be brought in. */
+const SLIVER = 0.03;
+
 function see(camera: CameraState, aspect: number, entity: Entity, state: EntityState): LayoutSubjectSeen {
   const { position, heading } = state;
   const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
@@ -135,10 +143,13 @@ function see(camera: CameraState, aspect: number, entity: Entity, state: EntityS
   const turned = -Math.atan2(forward.x * to.z - forward.z * to.x, forward.x * to.x + forward.z * to.z) * DEGREES;
   const whole = box.every(inPicture);
   const asDrawn = drawn && seenAsDrawn(camera, aspect, drawn, height, within.length > 0, near);
+  // Of a car, an animal or a thing the middle may be out of a picture that has the rest of it: more than a sliver at its edge, and not of one the camera is on.
+  const part = within.length === 0 && !drawn && !crowd && sized === null && !isOn(entity, state, camera.position) ? partInFrame(projectorOf(camera, aspect), entity, state) : null;
+  const partly = part !== null && part.area >= SLIVER;
   const beside = assetSpec(entity.assetId).category !== 'people' && isBeside(entity, { position, heading }, camera.position);
   return {
-    inFrame: crowd ? crowd.shown > 0 : within.length > 0 || sized !== null || Boolean(asDrawn?.inFrame),
-    across: crowd?.across ?? asDrawn?.screen?.x ?? sized ?? (middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5),
+    inFrame: crowd ? crowd.shown > 0 : within.length > 0 || sized !== null || partly || Boolean(asDrawn?.inFrame),
+    across: crowd?.across ?? asDrawn?.screen?.x ?? sized ?? (partly ? part.across : middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5),
     // Of somebody low who is cut by the frame, how large they are says more than how high they reach.
     tall: crowd?.tall ?? (asDrawn && !whole ? asDrawn.fill : ahead.length > 1 ? Math.abs(ahead[0]!.y - ahead[ahead.length - 1]!.y) : 0),
     whole: crowd ? crowd.shown === crowd.of : whole,
@@ -156,9 +167,10 @@ function see(camera: CameraState, aspect: number, entity: Entity, state: EntityS
 export const STEP_S = 0.1;
 
 /** When a shot is looked at: a tenth of a second apart, its two ends among them. Always the same moments, since the view works each out once. */
-export function timesOf({ shot }: LayoutShotView): number[] {
-  const steps = Math.max(1, Math.round(shot.duration / STEP_S));
-  return Array.from({ length: steps + 1 }, (_, step) => (shot.duration * step) / steps);
+export function timesOf({ shot, from, leaves = shot.duration }: LayoutShotView): number[] {
+  const lasts = leaves - from;
+  const steps = Math.max(1, Math.round(lasts / STEP_S));
+  return Array.from({ length: steps + 1 }, (_, step) => (step === steps ? shot.duration : from + (lasts * step) / steps));
 }
 
 const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
@@ -181,13 +193,44 @@ const withoutLayers = (scene: LayoutScene): LayoutScene => ({
   blocking: scene.blocking.map((take) => ({ ...take, tracks: take.tracks.map((track) => (track.layers ? { ...track, layers: undefined } : track)) })),
 });
 
-export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
-  const stored = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
-  if (!stored) throw new Error(`no shot "${shotId}"`);
+/** What a cut of a film shows of a shot: `last` is the moment of its last frame, where that is known. */
+export interface LayoutShotWindow {
+  from: number;
+  to: number;
+  last?: number;
+}
+
+const through = (whole: LayoutShotView, { from, to, last = to }: LayoutShotWindow): LayoutShotView => ({ ...whole, shot: { ...whole.shot, duration: last }, from, leaves: to });
+
+/** A shot, or the `window` of it that a cut of a film shows. */
+export const viewLayoutShot = (doc: LayoutDoc, shotId: string, window?: LayoutShotWindow): LayoutShotView => layoutShotViewer(doc)(shotId, window);
+
+/**
+ * The same for many cuts of one layout, one after the other: a shot is opened once, however often a
+ * film comes back to it, what was played of it is remembered, and shots of one scene share the paths
+ * of everybody in it. It holds for as long as the layout is this object.
+ */
+export function layoutShotViewer(doc: LayoutDoc): (shotId: string, window?: LayoutShotWindow) => LayoutShotView {
+  const opened = new Map<string, LayoutShotView>();
+  const inScene = new Map<string, ShotEvaluator>();
+  return (shotId, window) => {
+    let whole = opened.get(shotId);
+    if (!whole) {
+      const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
+      if (!scene) throw new Error(`no shot "${shotId}"`);
+      whole = openShot(scene, shotId, inScene.get(scene.id));
+      opened.set(shotId, whole);
+      if (!inScene.has(scene.id)) inScene.set(scene.id, whole.evaluator);
+    }
+    return window ? through(whole, window) : whole;
+  };
+}
+
+function openShot(stored: LayoutScene, shotId: string, built: ShotEvaluator | undefined): LayoutShotView {
   const shot = stored.shots.find((candidate) => candidate.id === shotId)!;
   const entities = entitiesInShot(stored, shot);
   const scene: LayoutScene = entities === stored.entities ? stored : { ...stored, entities };
-  const evaluator = new ShotEvaluator(scene, shot);
+  const evaluator = new ShotEvaluator(scene, shot, built);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const byId = new Map(scene.entities.map((entity) => [entity.id, entity]));
   const subjects = scene.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId) && (entity.label !== undefined || isMover(entity) || goesSomewhere(scene, entity)));
@@ -197,7 +240,8 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
   const at = (time: number): ShotState => {
     const known = played.get(time);
     if (known) return known;
-    const state = evaluator.evaluate(time);
+    // Without what shakes the camera: a jolt is told as a moment, and is no move of the camera's.
+    const state = evaluator.evaluate(time, false);
     played.set(time, state);
     return state;
   };
@@ -209,13 +253,14 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
   return {
     scene,
     shot,
+    from: 0,
     subjects,
     at,
     stateOf,
     evaluator,
     bodyOf(entityId, time) {
       if (!layered.has(entityId)) return stateOf(entityId, time)?.joints ?? {};
-      if (!bodies.has(time)) bodies.set(time, new Map((bare ??= new ShotEvaluator(withoutLayers(scene), shot, evaluator)).evaluate(time).entities.map((state) => [state.entityId, state.joints ?? {}])));
+      if (!bodies.has(time)) bodies.set(time, new Map((bare ??= new ShotEvaluator(withoutLayers(scene), shot, evaluator)).evaluate(time, false).entities.map((state) => [state.entityId, state.joints ?? {}])));
       return bodies.get(time)!.get(entityId) ?? {};
     },
     isThere,
@@ -305,13 +350,13 @@ export function introducedAs(view: LayoutShotView, entity: Entity): string {
 }
 
 /** How a subject reads at a moment: "on the right (77% across), from behind, head to toe, about half the frame's height". */
-export function lookWords(view: LayoutShotView, entity: Entity, time: number, withNumbers: boolean): string | null {
+export function lookWords(view: LayoutShotView, entity: Entity, time: number, withNumbers: boolean, withFigures = withNumbers): string | null {
   const [seen, state] = [view.seen(entity.id, time), view.stateOf(entity.id, time)];
   // From the driver's seat a car has no place in the picture, nor a back.
   if (state && view.isThere(entity.id, time) && isInside(entity, state, view.at(time).camera.position)) return 'around the camera';
   if (!seen?.inFrame) return null;
   const { category } = assetSpec(entity.assetId);
-  const words = [seen.crowd ? spreadWords(seen.crowd, withNumbers) : placeWords(seen.across, withNumbers)];
+  const words = [seen.crowd ? spreadWords(seen.crowd, withFigures) : placeWords(seen.across, withFigures)];
   // Which way they are turned and how tall they stand is of somebody on their feet.
   if (isOnTheGround(state)) return [...words, 'lying down'].join(', ');
   const crowd = crowdOf(entity);
@@ -321,14 +366,16 @@ export function lookWords(view: LayoutShotView, entity: Entity, time: number, wi
   const does = crowdDoes(entity, state);
   if (does === 'kneel') words.push('kneeling');
   if (does === 'sit' || (!crowd && state?.gait === 'sit')) words.push('sitting');
-  return (withNumbers ? [...words, ...sizeWords(view, entity, time)] : words).join(', ');
+  if (!crowd && state?.gait === 'crouch') words.push('crouching');
+  return (withNumbers ? [...words, ...sizeWords(view, entity, time, withFigures)] : words).join(', ');
 }
 
 /**
  * How large a subject is and what cuts it, for a model that is not shown the clip: "head to toe",
  * "about half the frame's height"; "about a third of the frame's height", "cut by the left edge".
+ * Without figures, what of them is in the picture and not how tall that is.
  */
-export function sizeWords(view: LayoutShotView, entity: Entity, time: number): string[] {
+export function sizeWords(view: LayoutShotView, entity: Entity, time: number, withFigures = true): string[] {
   const seen = view.seen(entity.id, time);
   const state = view.stateOf(entity.id, time);
   if (!seen?.inFrame) return [];
@@ -340,9 +387,9 @@ export function sizeWords(view: LayoutShotView, entity: Entity, time: number): s
   const sits = state?.gait === 'sit' && !(seen.topIn && !seen.bottomIn && seen.tall >= CUT_AT_THE_WAIST);
   if (assetSpec(entity.assetId).category === 'people' && !sits) {
     const body = seen.topIn && seen.bottomIn ? 'head to toe' : bodyWords(seen);
-    return seen.tall <= 1.05 ? [body, tallWords(seen.tall)] : [body];
+    return withFigures && seen.tall <= 1.05 ? [body, tallWords(seen.tall)] : [body];
   }
-  return [tallWords(seen.tall), ...(seen.cutBy ? [`cut by the ${seen.cutBy} edge`] : [])];
+  return [...(withFigures ? [tallWords(seen.tall)] : []), ...(seen.cutBy ? [`cut by the ${seen.cutBy} edge`] : [])];
 }
 
 /** Somebody who is this many times as tall as the picture is cut above the legs. */
@@ -357,3 +404,9 @@ function bodyWords({ topIn, tall }: LayoutSubjectSeen): string {
 
 /** Seconds as a prompt writes them: "5.5", "6". */
 export const secondsWords = (time: number): string => String(Math.round(time * 10) / 10);
+
+/** Two of them, as far apart as they are: what is over in less than a tenth is not told as "2-2 s". */
+export const spanWords = (from: number, to: number): [string, string] => {
+  const [begins, ends] = [secondsWords(from), secondsWords(to)];
+  return begins !== ends || to <= from ? [begins, ends] : [String(Math.round(from * 100) / 100), String(Math.round(to * 100) / 100)];
+};

@@ -117,6 +117,7 @@ describe("the video creator's read of a layout hand-off", () => {
       '/create-video?model=seedance-2-5&aspectRatio=16%3A9',
     );
     expect(addressWithoutLayoutHandOff('/create-video?layout=e1&layoutOf=l1')).toBe('/create-video');
+    expect(addressWithoutLayoutHandOff('/create-video?layout=e1&layoutOf=l1&layoutFilm=1')).toBe('/create-video');
     expect(addressWithoutLayoutHandOff('/create-video?prompt=a%20b#top')).toBe('/create-video?prompt=a+b#top');
   });
 });

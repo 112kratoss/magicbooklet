@@ -3,7 +3,7 @@
 import { useState } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
-import { LAYOUT_ASPECT_IDS, LAYOUT_GAIT_IDS, LAYOUT_SHOT_SIZE_IDS, LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { LAYOUT_ASPECT_IDS, LAYOUT_CAMERA_PATHS, LAYOUT_GAIT_IDS, LAYOUT_SHOT_SIZE_IDS, LAYOUT_LIMITS, type LayoutCameraPath } from '@/lib/layout-doc-limits';
 import { liesAt } from '@/lib/layout-fight';
 import { layoutMarkToolSelection } from '@/lib/layout-studio-commands';
 import { subjectName } from '@/lib/layout-studio-controller';
@@ -24,7 +24,10 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
 import type { AspectId, GaitId, ShotSizeId } from '@/vendor/blockout/engine/types';
 
-import { STUDIO_FIELD_WITH_BUTTON_STYLE, STUDIO_PAIR_STYLE, STUDIO_SECTION_STYLE } from './layout-studio-styles';
+import { STUDIO_DISABLED_STYLE, STUDIO_FIELD_WITH_BUTTON_STYLE, STUDIO_PAIR_STYLE, STUDIO_SECTION_STYLE, STUDIO_STACK_STYLE } from './layout-studio-styles';
+import LayoutCameraFocus from './LayoutCameraFocus';
+import LayoutCameraShakes from './LayoutCameraShakes';
+import LayoutCutPanel from './LayoutCutPanel';
 import LayoutSoundCard from './LayoutSoundCard';
 import { StudioNumberField, StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
@@ -32,6 +35,7 @@ const ASPECT_OPTIONS = LAYOUT_ASPECT_IDS.map((aspect) => ({ value: aspect, label
 const LENS_OPTIONS = LENS_SET.map((mm) => ({ value: String(mm), label: LAYOUT_STUDIO_WORDS.shoot.lensValue(mm) }));
 const SIZE_OPTIONS = LAYOUT_SHOT_SIZE_IDS.map((size) => ({ value: size, label: SHOT_SIZES[size].name }));
 const MOVE_OPTIONS = CAMERA_MOVE_PRESETS.map((move) => ({ value: move.id, label: move.name, group: move.category }));
+const PATH_OPTIONS = LAYOUT_CAMERA_PATHS.map((path) => ({ value: path, label: LAYOUT_STUDIO_WORDS.shoot.cameraPaths[path] }));
 const MOTION_OPTIONS = MOTION_PRESETS.map((motion) => ({ value: motion.id, label: motion.name, group: motion.category }));
 const GAIT_OPTIONS = LAYOUT_GAIT_IDS.map((gait) => ({ value: gait, label: GAITS[gait].name }));
 
@@ -66,8 +70,32 @@ function ChooseAndApply({
   );
 }
 
-/** The Shoot step: how long the shot is, where the camera is and how it moves, and who moves when. */
+/**
+ * The Shoot step: the cut selected on the film strip, and the open shot's own controls. Those are
+ * held while a film is on screen: they write to the open shot, at its own playhead, and neither is
+ * what is shown.
+ */
 export default function LayoutShootPanel() {
+  const film = useLayoutStudio((state) => state.filmView !== null);
+  return (
+    <>
+      <LayoutCutPanel />
+      {film ? (
+        <Surface variant="panel" padding="sm" className="rounded-3xl">
+          <div style={{ ...STUDIO_SECTION_STYLE, paddingTop: '0.75rem' }} data-layout-studio-film-on-screen>
+            <Text variant="bodySm">{LAYOUT_STUDIO_WORDS.film.onScreen}</Text>
+          </div>
+        </Surface>
+      ) : null}
+      <div inert={film} style={film ? { ...STUDIO_STACK_STYLE, ...STUDIO_DISABLED_STYLE } : STUDIO_STACK_STYLE} data-layout-studio-shot-controls>
+        <ShotControls />
+      </div>
+    </>
+  );
+}
+
+/** How long the shot is, where the camera is and how it moves, and who moves when. */
+function ShotControls() {
   const store = useLayoutStudioStore();
   const { controller } = useLayoutStudioActions();
   const words = LAYOUT_STUDIO_WORDS.shoot;
@@ -76,7 +104,17 @@ export default function LayoutShootPanel() {
   const lens = useLayoutStudio((state) => shotOf(state)?.camera.marks[0]?.focalLength ?? 0);
   // A move that zooms gives its keys different lenses, and choosing one lens sets them all.
   const lensVaries = useLayoutStudio((state) => new Set(shotOf(state)?.camera.marks.map((key) => key.focalLength)).size > 1);
+  // Only a camera with a key between two others has anywhere to stop.
+  const cameraPath = useLayoutStudio((state) => {
+    const camera = shotOf(state)?.camera;
+    return camera && camera.marks.length > 2 ? (camera.path ?? 'stops') : null;
+  });
   const markTool = useLayoutStudio((state) => state.tool?.kind === 'mark');
+  // The controller keeps a camera move to the selected cut: the control says so.
+  const cutIsOpen = useLayoutStudio((state) => {
+    const cut = state.doc?.films?.find((film) => film.id === state.filmCut?.filmId)?.cuts[state.filmCut!.index];
+    return cut !== undefined && cut.shotId === state.shotId;
+  });
   const selection = useLayoutStudio((state) => state.selection);
   const cameraSelected = selectionIsCamera(selection);
   // The one subject the movement controls are about, by id and by name: two strings, so the panel
@@ -191,10 +229,15 @@ export default function LayoutShootPanel() {
           {lensVaries ? <Text variant="bodySm">{words.lensSetsAll}</Text> : null}
           {framed ? <Text variant="bodySm">{words.frameOf(framed)}</Text> : null}
           <ChooseAndApply label={words.frame} options={SIZE_OPTIONS} onApply={(value) => controller.frameSubject(value as ShotSizeId)} dataName="frame" />
-          <ChooseAndApply label={words.cameraMove} options={MOVE_OPTIONS} onApply={(value, label) => controller.applyCameraMove(value, label)} dataName="camera-move" />
+          <ChooseAndApply label={cutIsOpen ? words.cameraMoveInCut : words.cameraMove} options={MOVE_OPTIONS} onApply={(value, label) => controller.applyCameraMove(value, label)} dataName="camera-move" />
+          {cameraPath ? (
+            <StudioSelect label={words.cameraPath} value={cameraPath} options={PATH_OPTIONS} onChange={(value) => controller.setCameraPath(value as LayoutCameraPath)} dataName="camera-path" />
+          ) : null}
           <Button variant="secondary" onClick={() => controller.setCameraHere()}>
             {words.cameraHere}
           </Button>
+          <LayoutCameraShakes />
+          <LayoutCameraFocus />
         </div>
       </Surface>
 

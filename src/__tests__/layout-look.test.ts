@@ -212,7 +212,7 @@ describe('looks and the assistant', () => {
     expect(line).toMatch(/the creator chooses a picture in the studio, under Looks/u);
     expect(layoutAssistantWithheldWords(look({ entityId: 'june', words: 'red raincoat' }))).toBeNull();
     expect(layoutAssistantWithheldWords(look({ entityId: 'june', generationId: JUNE }))).toMatch(/leave out generationId.*under Looks/u);
-    expect(layoutAssistantWithheldWords({ op: 'create_shot' })).toMatch(/one shot of one scene/u);
-    for (const other of [null, 'set_look', { op: 7 }, { op: 'toString' }]) expect(layoutAssistantWithheldWords(other)).toBeNull();
+    // A shot it makes opens from the film strip, so it may make one.
+    for (const other of [{ op: 'create_shot' }, null, 'set_look', { op: 7 }, { op: 'toString' }]) expect(layoutAssistantWithheldWords(other)).toBeNull();
   });
 });

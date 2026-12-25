@@ -99,6 +99,34 @@ describe('a message to the assistant, from the studio', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('opens the shot it was asked to make, and Undo goes back to the one that was open', async () => {
+    const made = applyLayoutOps(buildSampleLayout(), [{ op: 'create_shot', sceneId: 'scene-1', shotId: 'closeup', copyCameraFrom: 'shot-1' }]);
+    if (!made.ok) throw new Error('refused');
+    const layout = { id: 'layout-1', title: 'Street crossing', docVersion: 6, doc: made.doc } as never;
+    const { store, controller, assistant } = studio({ time: 3 }, [answer({ outcome: 'applied', reply: 'A close-up, as shot 1B.', docVersion: 6, layout })]);
+    assistant.send('Add a close-up.');
+    await settled();
+    expect(store.getState()).toMatchObject({ shotId: 'closeup', time: 0 });
+    controller.undo();
+    expect(store.getState().shotId).toBe('shot-1');
+  });
+
+  it('S5: leaves a film in Deliver on the screen: the panel and the clip stay on it', async () => {
+    const film = { op: 'set_film', filmId: 'f', name: 'Film', cuts: [{ shotId: 'shot-1' }] };
+    const layoutWith = (...ops: object[]) => {
+      const made = applyLayoutOps(buildSampleLayout(), ops);
+      if (!made.ok) throw new Error('refused');
+      return made.doc;
+    };
+    const layout = { id: 'layout-1', title: 'Street crossing', docVersion: 6, doc: layoutWith(film, { op: 'create_shot', sceneId: 'scene-1', shotId: 'closeup' }) } as never;
+    const filmView = { id: 'f', time: 1, playing: false };
+    const { store, assistant } = studio({ doc: layoutWith(film), mode: 'deliver', deliverFilmId: 'f', filmView }, [answer({ outcome: 'applied', reply: 'Added.', docVersion: 6, layout })]);
+    assistant.send('Add a close-up.');
+    await settled();
+    expect(store.getState().doc!.scenes[0]!.shots).toHaveLength(2);
+    expect(store.getState()).toMatchObject({ shotId: 'shot-1', deliverFilmId: 'f', filmView });
+  });
+
   it('takes the changed layout as one step of Undo, said as the assistant\'s, and offers that step back', async () => {
     const doc = moved(buildSampleLayout());
     const layout = { id: 'layout-1', title: 'Street crossing', docVersion: 6, doc } as never;

@@ -91,6 +91,7 @@ function source(onStill?: (time: number) => void) {
     draw: (time, width, height) => {
       drawn.push({ time, width, height });
     },
+    showShot: () => true,
   };
   return { frames, drawn, canvas };
 }

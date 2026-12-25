@@ -96,13 +96,13 @@ export class PictureStage {
   }
 
   /** Puts everything where the shot has it, `time` seconds in. */
-  poseAt(time: number): void {
-    this.poseTo(this.standIns, withSpokenMouths(this.evaluator.evaluate(time), this.layoutScene, this.shot, time), time);
+  poseAt(time: number, shaken = true): void {
+    this.poseTo(this.standIns, withSpokenMouths(this.evaluator.evaluate(time, shaken), this.layoutScene, this.shot, time), time);
   }
 
-  /** The same with nobody's limbs or face moved, which for a full crowd is most of the work: for where everything stands, and not for a frame. */
+  /** The same with nobody's limbs or face moved, which for a full crowd is most of the work, and the camera unshaken: for where everything stands, and not for a frame. */
   placeAt(time: number): void {
-    this.poseTo(new Map([...this.standIns].map(([id, { entity, root }]) => [id, { entity, root, built: {} }])), this.evaluator.evaluate(time), time);
+    this.poseTo(new Map([...this.standIns].map(([id, { entity, root }]) => [id, { entity, root, built: {} }])), this.evaluator.evaluate(time, false), time);
   }
 
   private poseTo(standIns: ReadonlyMap<string, PosedStandIn>, state: ShotState, time: number): void {

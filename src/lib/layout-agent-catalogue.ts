@@ -247,7 +247,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'A face is read at MS or closer, from the front or the side: the report gives the best view of each while it lasts, and says under PROBLEMS who is hidden behind something.',
     "The mouth moves by itself with the lines they say (set_cues).",
   ],
-  apply_camera_move: ['presetId is an id of kind camera_moves.'],
+  apply_camera_move: ['presetId is an id of kind camera_moves. With fromS or toS the aim lock and the keys outside them stay: the move starts from where the camera is at fromS, or jumps to where its kind starts (a flyover), and after toS the camera goes on to its next key.'],
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.', FIGHT_NOTE],
   choreograph_entities: ['style and ending come from the overview\'s routines.', FIGHT_NOTE],
   perform_fight: [
@@ -269,6 +269,14 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'entityId for a subject, sceneId for the place. null takes words out. Looks reach the model in the prompt; the stand-ins and the clip stay plain.',
     'generationId is the generation_id of one of the creator\'s finished pictures (list_creations), never an address; get_layout with for_model then gives it as a reference picture with an @name.',
   ],
+  set_camera_shakes: [
+    'feel: hit (the jolt of a blow or a landing: 0.4 s, full at once, then settles) or rumble (an engine or a quake: 1.5 s, swells and dies away). strength 0.5 is felt, 1 is violent. Send every shake the shot is to have; a blow lands at its time to the frame.',
+    'An explosion, a shockwave and lightning shake a camera near them by themselves. shakes [] stops all shaking, theirs too; null leaves only theirs.',
+  ],
+  set_focus: [
+    'The first pull is who the shot opens on, sharp at once; each later one is a rack that takes overS (0.4 s unless you say). The focus is told in the report, for the prompt to say, and is not drawn: the clip stays sharp all through.',
+  ],
+  set_camera_options: ['In a flow easing counts only at the first and last key and beside a hold.'],
   update_camera_mark: ['Give lookAt or panDeg/tiltDeg, not both.'],
   set_presence: [
     'Each span is {fromS, toS, fadeInS, fadeOutS}: there from fromS (0 when left out) until toS (the end), coming and going over the fades, which are inside the span. A creature that comes out of the white at 6.7 s: spans [{"fromS": 6.7, "fadeInS": 1.5}].',
@@ -280,6 +288,13 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'onBlow, in place of at and startS: that fighter\'s blow nearest atS, kept through edits.',
     'From startS 0 it is under way as the shot opens. Fire, smoke, aura, trail and weather run to the end without lengthS.',
     'The clip draws hot orange, energy cyan, air white, earth brown: tell the prompt.',
+  ],
+  set_film: [
+    'You choose filmId. It replaces the film\'s whole list of cuts and its fadeOutS; the name stays unless you send one.',
+    'fromS and toS are seconds of the shot and default to all of it. For many views of one action make many shots in one scene, each filming the whole action, and let each cut take its window: a cut that goes on at the second the one before stopped keeps the action whole.',
+    'fade comes up from black, and on a later cut the one before goes down to it. dissolve lays the shot over the end of the one before, so the film is that much shorter.',
+    'Slow motion slows the action, the camera and the shake together. For time that almost stands still while the camera circles, set the camera keys closer together there too.',
+    `aspect and fps are written to every shot the film uses. A film lasts at most ${LAYOUT_LIMITS.filmMaxS} s. A shot a film uses is not deleted, nor cut shorter than its cuts.`,
   ],
 };
 

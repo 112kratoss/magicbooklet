@@ -140,6 +140,23 @@ describe('telling the app’s lines from the creator’s', () => {
     expect(withLayoutBlock(onWan, 'numbered')).toBe(onSeedance);
   });
 
+  it('says of a film’s clip that it has cuts, keeps saying so on every model, and never doubles the lines', () => {
+    for (const grammar of GRAMMARS) {
+      const lines = layoutRoleLines(grammar, true);
+      expect(lines).toContain('blocking of this film, cut from shot to shot');
+      expect(lines).toMatch(/cuts, camera paths, framing, positions and timing/u);
+      expect(promptNamesLayoutClip(lines)).toBe(true);
+      const onFilm = withLayoutBlock(body, grammar, true);
+      expect(onFilm).toBe(`${lines}\n\n${body}`);
+      expect(readLayoutBlock(onFilm)).toEqual({ grammar, film: true, body });
+      expect(withoutLayoutBlock(onFilm)).toBe(body);
+      expect(layoutBlockAside(onFilm).restore('Rain.')).toBe(`${lines}\n\nRain.`);
+      // Another model's words, and still a film's; said to be a shot's, it is one again.
+      expect(withLayoutBlock(onFilm, 'joined')).toBe(`${layoutRoleLines('joined', true)}\n\n${body}`);
+      expect(withLayoutBlock(onFilm, grammar, false)).toBe(withLayoutBlock(body, grammar));
+    }
+  });
+
   it('takes an untouched block out and leaves the words', () => {
     expect(withoutLayoutBlock(withLayoutBlock(body, 'controls'))).toBe(body);
     expect(withoutLayoutBlock(withLayoutBlock('', 'role'))).toBe('');
@@ -259,7 +276,7 @@ describe('the words', () => {
 
   it('names no product anywhere a creator or a model reads', () => {
     const everything = [
-      ...GRAMMARS.map(layoutRoleLines),
+      ...GRAMMARS.map((grammar) => layoutRoleLines(grammar)),
       ...Object.values(LAYOUT_REFERENCE_WORDS).flatMap((value) => (
         typeof value === 'function' ? [value('a clip')] : typeof value === 'string' ? [value] : [...value]
       )),

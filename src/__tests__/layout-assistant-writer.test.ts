@@ -91,9 +91,7 @@ describe('the request each writer is sent', () => {
     const offered = body.response_format.json_schema.schema.properties.ops.items.properties.op.enum;
     // And the one that asks for the fields of operations the message only names.
     expect(offered).toEqual([...LAYOUT_OP_NAMES.filter((name) => !LAYOUT_ASSISTANT_WITHHELD_OPS.includes(name)), 'show_operations']);
-    expect(offered).toHaveLength(LAYOUT_OP_NAMES.length - 2 + 1);
-    expect(offered).not.toContain('create_shot');
-    expect(offered).not.toContain('create_scene');
+    expect(offered).toHaveLength(LAYOUT_OP_NAMES.length + 1);
   });
 });
 

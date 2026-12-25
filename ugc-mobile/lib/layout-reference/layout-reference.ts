@@ -70,17 +70,19 @@ export const LAYOUT_DOCUMENTED_MODEL_IDS: readonly string[] = ['seedance-2-5'];
 
 const LAYOUT_GRAMMARS: readonly LayoutGrammar[] = ['numbered', 'joined', 'lowercase', 'controls', 'role'];
 
-const WHAT_IT_IS = 'a plain grey 3D blocking of this shot';
-const WHAT_TO_KEEP = 'camera path, framing, positions and timing';
 const WHAT_TO_LEAVE = 'Take no colour, material or lighting from';
 
-const LAYOUT_ROLE_LINES: Readonly<Record<LayoutGrammar, string>> = {
-  numbered: `Video 1 is the layout reference: ${WHAT_IT_IS}. Follow its ${WHAT_TO_KEEP}. ${WHAT_TO_LEAVE} it.`,
-  joined: `Video1 is the layout reference: ${WHAT_IT_IS}. Follow its ${WHAT_TO_KEEP}. ${WHAT_TO_LEAVE} it.`,
-  lowercase: `Use video 1 as the layout reference: ${WHAT_IT_IS}. Follow its ${WHAT_TO_KEEP}. ${WHAT_TO_LEAVE} it.`,
-  controls: `Video 1 controls the ${WHAT_TO_KEEP} only. It is ${WHAT_IT_IS}: take no colour, material or lighting from Video 1.`,
-  role: `The reference video is the layout: ${WHAT_IT_IS}. Keep its ${WHAT_TO_KEEP}. ${WHAT_TO_LEAVE} it.`,
-};
+const roleLines = (whatItIs: string, whatToKeep: string): Readonly<Record<LayoutGrammar, string>> => ({
+  numbered: `Video 1 is the layout reference: ${whatItIs}. Follow its ${whatToKeep}. ${WHAT_TO_LEAVE} it.`,
+  joined: `Video1 is the layout reference: ${whatItIs}. Follow its ${whatToKeep}. ${WHAT_TO_LEAVE} it.`,
+  lowercase: `Use video 1 as the layout reference: ${whatItIs}. Follow its ${whatToKeep}. ${WHAT_TO_LEAVE} it.`,
+  controls: `Video 1 controls the ${whatToKeep} only. It is ${whatItIs}: take no colour, material or lighting from Video 1.`,
+  role: `The reference video is the layout: ${whatItIs}. Keep its ${whatToKeep}. ${WHAT_TO_LEAVE} it.`,
+});
+
+const LAYOUT_ROLE_LINES = roleLines('a plain grey 3D blocking of this shot', 'camera path, framing, positions and timing');
+/** The same of a clip with cuts in it: the shots of a layout cut into one film. */
+const LAYOUT_FILM_ROLE_LINES = roleLines('a plain grey 3D blocking of this film, cut from shot to shot', 'cuts, camera paths, framing, positions and timing');
 
 /** The grammar a model's layout lines are written in, or null for a model that takes no clip. */
 export function layoutGrammarForModel(modelId: string): LayoutGrammar | null {
@@ -97,9 +99,9 @@ export function modelFollowsLayout(modelId: string): boolean {
   return LAYOUT_DOCUMENTED_MODEL_IDS.includes(modelId);
 }
 
-/** The role lines in one grammar: one paragraph. */
-export function layoutRoleLines(grammar: LayoutGrammar): string {
-  return LAYOUT_ROLE_LINES[grammar];
+/** The role lines in one grammar: one paragraph, of a clip of one shot or, with `film`, of one with cuts in it. */
+export function layoutRoleLines(grammar: LayoutGrammar, film = false): string {
+  return (film ? LAYOUT_FILM_ROLE_LINES : LAYOUT_ROLE_LINES)[grammar];
 }
 
 /** What stands between the role lines and the creator's words. */
@@ -109,12 +111,12 @@ const BLOCK_GAP = '\n\n';
  * The untouched layout block a prompt opens with, and the creator's words after it. Null when
  * the prompt opens with anything else: no lines, or lines the creator has changed.
  */
-export function readLayoutBlock(prompt: string): { grammar: LayoutGrammar; body: string } | null {
+export function readLayoutBlock(prompt: string): { grammar: LayoutGrammar; film?: true; body: string } | null {
   const opening = prompt.trimStart();
   for (const grammar of LAYOUT_GRAMMARS) {
-    const lines = LAYOUT_ROLE_LINES[grammar];
-    if (opening.startsWith(lines)) {
-      return { grammar, body: opening.slice(lines.length).trimStart() };
+    for (const film of [false, true]) {
+      const lines = layoutRoleLines(grammar, film);
+      if (opening.startsWith(lines)) return { grammar, ...(film ? { film } : {}), body: opening.slice(lines.length).trimStart() };
     }
   }
   return null;
@@ -133,22 +135,24 @@ export function promptNamesLayoutClip(prompt: string): boolean {
   ));
 }
 
-function blockOver(grammar: LayoutGrammar, body: string): string {
+function blockOver(grammar: LayoutGrammar, film: boolean, body: string): string {
   // With nothing after them the lines still end their paragraph, so what is typed next is the
   // creator's own and the block above it stays the app's.
-  return `${LAYOUT_ROLE_LINES[grammar]}${BLOCK_GAP}${body}`;
+  return `${layoutRoleLines(grammar, film)}${BLOCK_GAP}${body}`;
 }
 
 /**
  * The prompt with the model's layout lines on top. An untouched block is rewritten in this
  * grammar; a prompt with none gets one; a prompt whose opening already names the layout clip
- * in the creator's words is returned as it is.
+ * in the creator's words is returned as it is. `film` says whether the clip is a film's; left
+ * out, an untouched block keeps what it says and a fresh one is of a shot.
  */
-export function withLayoutBlock(prompt: string, grammar: LayoutGrammar): string {
+export function withLayoutBlock(prompt: string, grammar: LayoutGrammar, film?: boolean): string {
   const block = readLayoutBlock(prompt);
-  if (block) return block.grammar === grammar ? prompt : blockOver(grammar, block.body);
+  const ofFilm = film ?? block?.film ?? false;
+  if (block) return block.grammar === grammar && (block.film ?? false) === ofFilm ? prompt : blockOver(grammar, ofFilm, block.body);
   if (promptNamesLayoutClip(prompt)) return prompt;
-  return blockOver(grammar, prompt.trimStart());
+  return blockOver(grammar, ofFilm, prompt.trimStart());
 }
 
 /** The prompt without an untouched layout block. Any other prompt is returned as it is. */
@@ -165,7 +169,7 @@ export function withoutLayoutBlock(prompt: string): string {
 export function layoutBlockAside(prompt: string): { body: string; restore: (rewritten: string) => string } {
   const block = readLayoutBlock(prompt);
   if (!block) return { body: prompt, restore: (rewritten) => rewritten };
-  return { body: block.body, restore: (rewritten) => blockOver(block.grammar, rewritten.trimStart()) };
+  return { body: block.body, restore: (rewritten) => blockOver(block.grammar, block.film ?? false, rewritten.trimStart()) };
 }
 
 /** How a run's length follows from a layout clip's. */

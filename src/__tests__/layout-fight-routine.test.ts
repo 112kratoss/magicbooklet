@@ -205,7 +205,7 @@ describe('the ready-made fight for people of the scene', () => {
     expect(seen.hits.length / 8).toBeGreaterThanOrEqual(1.5);
     for (const hit of seen.hits) if (LANDED.includes(hit.outcome)) expect(seen.missedBy(hit)).toBeLessThan(0.03);
     for (const t of moments(8, 0.25)) for (const { state } of seen.at(t).values()) expect(Math.hypot(state.position.x - 3.6, state.position.z + 2)).toBeLessThan(2.4);
-    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind !== 'never_in_frame')).toEqual([]);
+    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => !['never_in_frame', 'nobody_in_frame'].includes(problem.kind))).toEqual([]);
   });
 
   it('runs them to each other first, and begins when they are there', () => {
@@ -214,7 +214,7 @@ describe('the ready-made fight for people of the scene', () => {
     expect(seen.hits[0]!.t).toBeGreaterThan(1);
     expect(seen.hits.length / (8 - seen.hits[0]!.t)).toBeGreaterThanOrEqual(1.5);
     for (const hit of seen.hits) if (LANDED.includes(hit.outcome)) expect(seen.missedBy(hit)).toBeLessThan(0.03);
-    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind !== 'never_in_frame')).toEqual([]);
+    expect(buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => !['never_in_frame', 'nobody_in_frame'].includes(problem.kind))).toEqual([]);
   });
 
   it('asks nobody for a pace they do not have, or a place they would stand in each other, at any size', () => {

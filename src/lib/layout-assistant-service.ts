@@ -10,6 +10,7 @@ import {
   LAYOUT_ASSISTANT_LIMITS,
   LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
   LAYOUT_ASSISTANT_PRICING,
+  LAYOUT_ASSISTANT_FILM_NOT_SHOWN_WORDS,
   LAYOUT_ASSISTANT_WRITERS,
   isLayoutAssistantPricing,
   layoutAssistantAppliedLine,
@@ -548,7 +549,11 @@ export async function answerLayoutAssistantMessage({
       // What the assistant is not offered it may not send either: the studio could not show it.
       const withheld = answer.ops.flatMap((op, index): LayoutOpError[] => {
         const message = layoutAssistantWithheldWords(op);
-        return message === null ? [] : [{ index, op: (op as { op: string }).op, message }];
+        if (message !== null) return [{ index, op: (op as { op: string }).op, message }];
+        // Nor a list of cuts for a film it was not shown the cuts of: they would be made up.
+        const { op: name, filmId, cuts } = (typeof op === 'object' && op !== null ? op : {}) as { op?: unknown; filmId?: unknown; cuts?: unknown };
+        const invented = name === 'set_film' && typeof filmId === 'string' && view.filmsCounted.includes(filmId) && !(Array.isArray(cuts) && cuts.length === 0);
+        return invented ? [{ index, op: 'set_film', path: 'cuts', message: LAYOUT_ASSISTANT_FILM_NOT_SHOWN_WORDS }] : [];
       });
       if (withheld.length > 0) return { writer, round: { kind: 'refused', raw: answered.text, ops: answer.ops, errors: withheld } };
       const change = { supabase, serviceClient, userId, projectId, docVersion: layout.docVersion, ops: answer.ops, actor: 'assistant' as const };

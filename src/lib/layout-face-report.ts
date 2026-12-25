@@ -164,13 +164,13 @@ export class SceneFaces {
     private readonly built?: ShotEvaluator,
   ) {}
 
-  /** Every expression reached within the shot, in time order. */
-  in(shot: LayoutShot): LayoutShotFace[] {
+  /** Every expression reached within the shot, in time order. `from` is where a cut of a film begins: what the camera saw of a face before it is in no picture of the cut. */
+  in(shot: LayoutShot, from = 0): LayoutShotFace[] {
     return this.performers()
       .flatMap((person) => person.beats.map((beat, index) => ({ person, beat, index })))
       .filter(({ beat }) => beat.time <= shot.duration + 1e-9)
       .sort((a, b) => a.beat.time - b.beat.time)
-      .map(({ person, index }) => this.of(person, index, shot));
+      .map(({ person, index }) => (from > 0 ? this.look(person, index, shot, this.filmedBy(shot), from) : this.of(person, index, shot)));
   }
 
   /** Whether another shot shows one of the person's expressions well enough to be read, or may, not having been looked at. */
@@ -233,8 +233,9 @@ export class SceneFaces {
       const { mountEntityId, trackEntityId } = shot.camera;
       const follows = [...new Set([mountEntityId, trackEntityId].flatMap((id) => (id === undefined ? [] : [this.togetherWith(id)])))];
       // Of the whole scene: a lock that composes looks at whom it is aimed at at moments of its own.
+      // How large a face is in the picture is read without what jolts the camera, as the shot report reads it.
       const evaluator = new ShotEvaluator(this.scene, shot, this.built);
-      this.shots.set(shot, (filmed = { follows, faces: new Map(), at: once((t) => evaluator.cameraOver(follows.flatMap((each) => each.at(t)), t)) }));
+      this.shots.set(shot, (filmed = { follows, faces: new Map(), at: once((t) => evaluator.cameraOver(follows.flatMap((each) => each.at(t)), t, false)) }));
     }
     return filmed;
   }
@@ -262,7 +263,7 @@ export class SceneFaces {
     return face;
   }
 
-  private look(person: Performer, index: number, shot: LayoutShot, filmed: Filmed): LayoutShotFace {
+  private look(person: Performer, index: number, shot: LayoutShot, filmed: Filmed, from = 0): LayoutShotFace {
     const { id, beats, heightM, headAt } = person;
     const aspect = ASPECT_RATIOS[shot.aspect];
     const beat = beats[index]!;
@@ -277,7 +278,8 @@ export class SceneFaces {
       ...(beat.strength !== undefined ? { strength: beat.strength } : {}),
       head: Object.fromEntries(Object.entries(beat.joints).filter(([joint]) => isFaceHeadJoint(joint))),
     };
-    const looks = looksAt(beat.time, until);
+    const begins = Math.min(until, Math.max(beat.time, from));
+    const looks = looksAt(begins, until);
     if (!this.hasRoomFor(looks, person, filmed)) return { ...worn, seen: 'not-looked-at' };
     const isInFrame = (place: V3, t: number): boolean => {
       const at = this.measures.project(filmed.at(t), aspect, place);
@@ -299,20 +301,20 @@ export class SceneFaces {
     // What the head does is seen of all of it.
     const head = first.seen === 'out' ? headAt(looks[0]!) : null;
     const isHeadOut = first.seen === 'out' && !(head && isInFrame(head.at, looks[0]!));
-    let best = { ...first, from: beat.time };
-    let shown = inView(first.seen) ? beat.time : undefined;
+    let best = { ...first, at: begins };
+    let shown = inView(first.seen) ? begins : undefined;
     for (const t of looks.slice(1)) {
       const view = viewAt(t);
       if (shown === undefined && inView(view.seen)) shown = t;
-      if (rank(view) < rank(best)) best = { ...view, from: t };
+      if (rank(view) < rank(best)) best = { ...view, at: t };
     }
-    const { from, ...view } = best;
+    const { at: bestAt, ...view } = best;
     return {
       ...worn,
       ...view,
       ...(isHeadOut ? { headOut: true as const } : {}),
-      ...(from > beat.time ? { bestFrom: round(from) } : {}),
-      ...(shown !== undefined && shown > beat.time ? { shownFrom: round(shown) } : {}),
+      ...(bestAt > begins ? { bestFrom: round(bestAt) } : {}),
+      ...(shown !== undefined && shown > begins ? { shownFrom: round(shown) } : {}),
     };
   }
 }

@@ -29,7 +29,15 @@
     {"required": ["widthM", "depthM", "surface", "backdrop"], "optional": []},
     {"required": ["widthM", "depthM", "heightM", "surface"], "optional": []},
     {"required": ["count", "arrangement", "widthM", "depthM", "doing"], "optional": []},
-    {"required": ["goesOnM"], "optional": []}
+    {"required": ["goesOnM"], "optional": []},
+    {"required": ["time", "duration", "strength", "feel"], "optional": []},
+    {"required": ["time", "entityId", "duration"], "optional": []},
+    {"required": ["id", "name", "cuts"], "optional": ["fadeOut"]},
+    {"required": ["shotId", "from", "to"], "optional": ["in", "speed"]},
+    {"required": ["kind", "s"], "optional": []},
+    {"required": ["at", "rate"], "optional": []},
+    {"required": ["from", "to"], "optional": []},
+    {"required": ["time", "ease", "position", "pan", "tilt", "roll", "focalLength"], "optional": ["rate"]}
   ],
   "joints": ["shoulderLX", "shoulderRX", "elbowL", "elbowR", "torsoX", "torsoY", "hipRX", "kneeR", "headX", "hipLX", "kneeL", "shoulderRZ", "shoulderLZ", "headY", "torsoZ", "hipRZ", "hipLZ", "headZ"],
   "values": {

@@ -110,14 +110,19 @@ are changed, and each says so in its first line:
   built (the third argument of `ShotEvaluator`), and of the very same scene the
   bodies its cameras were aimed at; and `cameraOver` works a shot's camera out over
   entities that are worked out already. Neither changes a result.
-  Nothing else in the file differs.
+  A camera may flow through its keys ("A camera that flows" below), be shaken at
+  moments of the shot ("A camera shaken at a moment" below), have a mark put
+  into its way that changes nothing before it ("A mark that is a part of a
+  travel" below) and have a lock that composes ("A lock that composes its
+  picture" below). A shot with none of them is evaluated by upstream's own lines.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
 - `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
-  the note on `joints`, `PoseBeat`, `layers` on an entity's track, and
-  `ShotCamera.trackComposes`; and an entity may have `parts` ("Real sizes" below).
-  Nothing else in the file differs.
+  the note on `joints`, `PoseBeat`, `layers` on an entity's track, and for the
+  camera `ShotCamera.trackComposes`, `ShotCamera.path`, `ShotCamera.shakes` and
+  `CameraShake`, `CameraMark.partOf`, `CameraTravel` and `CameraTravelEnd`; and an
+  entity may have `parts` ("Real sizes" below). Nothing else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
@@ -529,6 +534,53 @@ A key that is written to look at somebody without a lock, by hand (`lookAt`) or 
 one of the five moves that set none, gets the pan and tilt a lock would have at that
 moment of its shot, from that place and through that lens (`composedLook`). A key keeps
 what it was written with, so the keys of a saved layout stay as they are.
+
+## A camera that flows
+
+Upstream eases every leg of the camera by itself, and blends its aim and lens
+with a further smoothstep, so a camera with three keys comes to a stop at the
+second, whatever its easing. With `ShotCamera.path` set to `'flow'`
+(2026-12-24) `ShotEvaluator` reads the camera from `CameraFlow`, at the end of
+`engine/evaluate.ts`: one curve in time through every key, which passes a middle
+key at speed, at its exact time and place, rests at the first and the last key,
+at a key with a hold and on both sides of a jump (two keys less than 0.05 s
+apart), and never goes beyond the keys on either side of it.
+A move of two keys is eased as its keys say, its aim and lens with it. `paths()`
+draws the same curve. Every document stored without the field plays as before
+(`src/__tests__/layout-camera-flow.test.ts`).
+
+## A camera shaken at a moment
+
+Upstream shakes a camera by its rig, evenly and all through the shot.
+`ShotCamera.shakes` (2026-12-24) adds moments: a `hit`, which jumps at once and
+settles, or a `rumble`, which swells and dies away, each with a time, a length
+and a strength, on top of whatever the rig does. The movement is the engine's
+own seeded noise and a pure function of the shot's time, so a clip drawn twice
+is the same and slow motion slows it. `layoutShakesAt`, at the end of
+`engine/evaluate.ts`, is the one list of what shakes a shot's camera; a source
+with a place is felt less from farther off. An explosion, a shockwave and
+lightning among the layout's own effects (`scene.effects`, which the engine
+otherwise knows nothing of) are on it, unless the shot's own list is there and
+empty: then nothing shakes the camera. What shakes it at one moment is scaled
+down together where it would throw it further than one hit of full strength
+right at it. `ShotEvaluator.evaluate(t, false)` is the camera without any of
+them, for whatever keys it, measures it or plans it. Every document stored without the field plays as before (`src/__tests__/layout-camera-shake.test.ts`).
+
+## A mark that is a part of a travel
+
+Each leg between two camera marks is eased, or bent, by itself, so a mark put
+into the middle of one changes how the camera goes before it. `CameraMark.partOf`
+(2026-12-25) holds the travel the mark was put into, both ends of it, and up to
+the mark the camera goes as that travel did, also at the speed it goes through
+the mark before with. `cameraTravels` in `engine/evaluate.ts` reads it only
+while the mark before is still where the travel starts and the mark itself lies
+on it; moved, retimed or eased otherwise, it is a mark like any other. So it is
+where the travel ends at speed on a mark the camera now rests at: held there, or
+with no mark after it.
+`cameraTravelAt` gives the travel for a mark to be put in. The lines that blend
+a stopping camera's aim and lens moved into `stoppingCamera`, unchanged. Every
+document stored without the field plays as before
+(`src/__tests__/layout-camera-window.test.ts`).
 
 ## Removed motion presets
 

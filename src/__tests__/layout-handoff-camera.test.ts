@@ -11,6 +11,7 @@ import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { viewLayoutShot } from '@/lib/layout-handoff-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { buildLayoutShotReport, projectPoint } from '@/lib/layout-shot-report';
+import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 
 // A video model drifts and pushes in where nobody tells it to hold, whether it is shown the clip or not.
@@ -64,9 +65,9 @@ describe('when a camera is told to hold still', () => {
   });
 
   it('is never while it moves, however slowly it sets off or wherever it ends', () => {
-    // Out and back by six keys, which end where they began.
+    // Out and back by six keys: two moves, and not five.
     const back = told([JUNE, keys({ time: 0 }, { time: 1, z: 5.5 }, { time: 2, z: 5 }, { time: 4, z: 4 }, { time: 6, z: 5 }, { time: 8 })]);
-    expect(back.words).toContain('The camera moves, and comes back to where it began, over the whole shot.');
+    expect(back.words).toContain('The camera slowly pushes forward, 2 m, from 0 to 4 s. Then it slowly pulls back, 2 m, from 4 to 8 s.');
     expect(back.clip).toBe('Opens on a wide shot from the front, at eye level.');
     // A first second in which it has hardly left is not a second of holding still.
     expect(told([JUNE, keys({ time: 0 }, { time: 1, z: 5.95 }, { time: 8, z: 4 })]).clip).not.toContain('still');
@@ -87,9 +88,9 @@ describe('when a camera is told to hold still', () => {
     expect(words).toMatch(/The camera pushes forward, 1 m, from 0 to 1 s\. Then it holds still until 7 s\. Then it pushes forward, 1 m, from 7 to 8 s\.$/u);
     // A shorter one is part of the moving.
     expect(told([JUNE, keys({ time: 0, z: 7 }, { time: 3 }, { time: 3.9 }, { time: 8, z: 5 })]).clip).not.toMatch(/still|video/u);
-    // Of more moves than are told one by one, the waits still are.
+    // Of more moves than are told one by one, the waits of a second still are, each in its turn.
     const zigzag = Array.from({ length: 6 }, (_, i) => [{ time: i * 1.4, x: i % 2 }, { time: i * 1.4 + (i === 2 ? 1.1 : 0.3), x: i % 2 }]).flat();
-    expect(told([JUNE, keys(...zigzag)]).words).toMatch(/On the way it holds still from 2\.8 to 3\.9 s\.$/u);
+    expect(told([JUNE, keys(...zigzag)]).words).toMatch(/ to 2\.8 s\. Then it holds still until 3\.9 s\. Then it .* to 7 s\. Then it holds still\.$/u);
   });
 
   it('is of a camera in its place: not one that turns after somebody, shakes in a hand or rides on a car', () => {
@@ -134,8 +135,8 @@ describe('holding still, measured in the picture', () => {
 
   it('gives a cut made of two keys one time', () => {
     const cut = told([JUNE, keys({ time: 0 }, { time: 4 }, { time: 4.02, z: 3 }, { time: 8, z: 3 })]);
-    expect(cut.clip).toMatch(/The camera holds still until 4 s, then jumps as in the reference video, then holds still\.$/u);
-    expect(cut.words).toMatch(/The camera holds still until 4 s\. Then it quickly pushes forward, 3 m, at 4 s\. Then it holds still\.$/u);
+    expect(cut.clip).toMatch(/The camera holds still until 4 s, then jumps to another place at 4 s, as a cut does, then holds still\.$/u);
+    expect(cut.words).toMatch(/The camera holds still until 4 s\. Then it jumps to another place at 4 s, as a cut does\. Then it holds still\.$/u);
   });
 
   it('goes by the lens and the distance, not by the metres and the degrees', () => {
@@ -722,5 +723,214 @@ describe('of what has a size of its own', () => {
     const helicopter = put('heli', 'vehicle.helicopter', 0, 0, 0);
     expect(wordsOf(helicopter, still({ y: 1.9, z: 0, focalLengthMm: 24 }))).toMatch(/^From inside HELI, looking out ahead/u);
     expect(wordsOf(helicopter, still({ y: 1.9, z: 4, focalLengthMm: 24 }))).not.toContain('inside');
+  });
+});
+
+describe('what is set at moments of the camera', () => {
+  const REN = put('ren', 'person.man', 1.4, -2, 180);
+  const shakes = (...list: Array<Record<string, unknown>>) => ({ op: 'set_camera_shakes', shotId: 'sh1', shakes: list });
+  const focus = (...pulls: Array<Record<string, unknown>>) => ({ op: 'set_focus', shotId: 'sh1', pulls });
+
+  it('is told with its seconds: a jolt, a rumble, and whom the focus goes to', () => {
+    const { words, clip } = told([JUNE, REN, still(), shakes({ atS: 1 }, { atS: 2.5 }, { atS: 3, durationS: 1.5, feel: 'rumble' }), focus({ atS: 0, on: 'june', overS: 0 }, { atS: 3, on: 'ren', overS: 1 })]);
+    expect(words).toMatch(/The camera stays in its place throughout\. The camera jolts at 1 and 2\.5 s\. The camera trembles from 3 to 4\.5 s\. The focus is on JUNE, then goes to REN from 3 to 4 s\.$/u);
+    // The clip shows the camera shaken and nothing of a focus: beside it both are said.
+    expect(clip).toMatch(/The camera stays in its place throughout\. The camera jolts at 1 and 2\.5 s\. The camera trembles from 3 to 4\.5 s\. The focus is on JUNE, then goes to REN from 3 to 4 s\.$/u);
+    expect(told([JUNE, still()]).words).not.toMatch(/jolt|focus/u);
+    expect(told([JUNE, still(), focus({ atS: 2, on: 'june', overS: 0 })]).words).toMatch(/The focus goes to JUNE at 2 s\.$/u);
+    expect(told([JUNE, still(), shakes(...Array.from({ length: 8 }, (_, index) => ({ atS: index * 0.5, durationS: 0.2 })))]).words).toContain('The camera jolts at 0, 0.5, 1, 1.5, 2, 2.5 s and 2 more times.');
+  });
+
+  it('is a jump where the camera jumps, and no move of metres in no time', () => {
+    const { words } = told([JUNE, keys({ time: 0 }, { time: 2 }, { time: 2.04, x: 4, z: 3, panDeg: 50 }, { time: 5, x: 4, z: 3, panDeg: 50 })]);
+    expect(words).toContain('Then it jumps to another place at 2 s, as a cut does.');
+    expect(words).not.toMatch(/quickly/u);
+  });
+
+  const move = (presetId: string, fromS: number, toS: number) => ({ op: 'apply_camera_move', shotId: 'sh1', subjectId: 'june', presetId, fromS, toS });
+  /** What the camera does, without the size of its picture. */
+  const does = (...ops: unknown[]) => told([JUNE, still(), ...ops]).words.replace(/^.*? \(1\.5 m\)\. /u, '');
+
+  it('is each move of a shot that has several, and when it holds between them', () => {
+    expect(does(move('pedestal-up', 1, 2), move('orbit-90-left', 4, 6))).toMatch(
+      /^The camera holds still until 1 s\. Then it (?:slowly |quickly )?rises, [^.]*(?:\.\d[^.]*)*, from 1 to 2 s\. Then it holds still until 4 s\. Then it (?:quickly )?circles to the right, [\d.]+ m round, from 4 to 6 s\. Then it holds still\.$/u,
+    );
+    // One straight after the other, with nothing between them, are two all the same.
+    const both = does(move('slow-push-in', 1, 3), move('orbit-90-left', 3, 5));
+    expect(both).toMatch(/Then it pushes forward, .*, from 1 to 3 s\. Then it (?:quickly )?circles to the right, .*, from 3 to 5 s\. Then it holds still\.$/u);
+    expect(both.match(/Then it/gu)).toHaveLength(3);
+  });
+
+  it('is one move through the many keys it is made of, whole or in a cut of a film', () => {
+    const round = build([JUNE, still(), move('orbit-360', 1, 5)]);
+    expect(toldOf(round).words).toMatch(/holds still until 1 s\. Then it quickly circles to the right, all the way round, from 1 to 5 s\. Then it holds still\.$/u);
+    const cut = cameraWords(viewLayoutShot(round, 'sh1', { from: 2, to: 3.5 }));
+    expect(cut).toMatch(/The camera quickly circles to the right, 14 m round, over the whole shot\.$/u);
+  });
+
+  it('is a whip pan as one turn, though its first and last keys stand in one frame with the next', () => {
+    const doc = build([JUNE, still(), move('whip-pan', 3, 3.4)]);
+    const times = doc.scenes[0]!.shots[0]!.camera.marks.map(({ time }) => time);
+    expect(times.some((time, index) => index > 0 && time - times[index - 1]! < 0.01)).toBe(true);
+    expect(toldOf(doc).words).toMatch(/The camera holds still until 3 s\. Then it whips 90° to the left, from 3 to 3\.4 s\. Then it holds still\.$/u);
+  });
+
+  it('is a whole turn in a quarter of a second as that, and not the short way back', () => {
+    expect(does(move('orbit-360', 3, 3.25))).toMatch(/Then it quickly circles to the right, all the way round, from 3 to 3\.3 s\./u);
+  });
+
+  it('halts at the keys of a camera that stops at each, and is told so', () => {
+    const three = [{ op: 'set_camera_options', shotId: 'sh1', path: 'stops' }, keys({ time: 0 }, { time: 4, z: 4 }, { time: 8, z: 2 })];
+    expect(told([JUNE, ...three]).words).toMatch(/pushes forward, 2 m, from 0 to 4 s\. Then it slowly pushes forward, 2 m, from 4 to 8 s\.$/u);
+    expect(told([JUNE, three[1]!]).words).toMatch(/pushes forward, 4 m, over the whole shot\.$/u);
+  });
+});
+
+describe('a camera with many moves', () => {
+  const walks = (id: string, marks: Array<Record<string, unknown>>) => ({ op: 'set_marks', shotId: 'sh1', entityId: id, marks });
+  const does = (...ops: unknown[]) => told([{ op: 'update_shot', shotId: 'sh1', durationS: 12 }, ...ops]).words.replace(/^.*?(?= The camera )/u, '').trim();
+  const at = (entityId: string) => ({ lookAt: { entityId } });
+  const CORRIDOR = [
+    put('eva', 'person.woman', 0.3, -2.5, 0),
+    put('shade', 'person.man', -0.7, -10.7, 180),
+    walks('eva', [{ time: 0, x: 0.3, z: -2.5, gait: 'stand', faceHeadingDeg: 0, holdS: 0.8, easeOut: 0 }, { time: 9, x: 0.2, z: 4.6, gait: 'walk', faceHeadingDeg: 0, easeIn: 0, holdS: 3 }]),
+  ];
+  const FACE = { y: 1.55, focalLengthMm: 35, easeIn: 0, easeOut: 0 };
+  const WHIPS = { op: 'set_camera_marks', shotId: 'sh1', marks: [{ time: 0, x: 0.7, z: -4.2, ...at('eva'), ...FACE, holdS: 0.8 }, { time: 6, x: 0.63, z: 0.3, ...at('eva'), ...FACE }, { time: 6.35, x: 0.5, z: 0.6, ...at('shade'), ...FACE }, { time: 8.6, x: 0.5, z: 2.4, ...at('shade'), ...FACE }, { time: 8.95, x: 0.6, z: 2.8, ...at('eva'), ...FACE }, { time: 12, x: 0.45, z: 3.4, ...at('eva'), ...FACE }] };
+
+  it('never loses a whip, and says who is in the picture after it', () => {
+    const words = does(...CORRIDOR, WHIPS);
+    expect(words).toMatch(/Then it whips 1\d\d° to the (?:left|right), to SHADE, from 6 to 6\.4 s\./u);
+    expect(words).toMatch(/Then it whips 1\d\d° to the (?:left|right), to EVA, from 8\.6 to 9 s\./u);
+    // She walks backwards, her face to it, and it comes after her.
+    expect(words).toMatch(/Then it follows EVA, 4\.\d m, from 0\.8 to 6 s\./u);
+    // A model that is shown the clip as well: it is a blur there, and nearly a cut.
+    expect(told([{ op: 'update_shot', shotId: 'sh1', durationS: 12 }, ...CORRIDOR, WHIPS]).clip).toMatch(/whips .*to SHADE/u);
+  });
+
+  it('never loses a whip among a dozen small moves either', () => {
+    const marks = Array.from({ length: 13 }, (_, index) => ({ time: index * 0.9, x: index % 2 ? 0.5 : -0.4, z: 6 - (index % 3) * 0.6 }));
+    const words = does(JUNE, put('leo', 'person.man', 9, 6, 90), keys(...marks, { time: 11.1, x: marks[12]!.x, z: marks[12]!.z, panDeg: -90 }, { time: 12, x: marks[12]!.x, z: marks[12]!.z, panDeg: -90 }));
+    expect(words).toMatch(/whips 90° to the right, to LEO, from 10\.8 to 11\.1 s\./u);
+    expect(words.match(/Then it (?!holds|stays)/gu)!.length).toBeLessThanOrEqual(5);
+  });
+
+  it('is told as going along with whom it keeps in its aim, in one sentence, on the side of the way they go', () => {
+    const RUN = [JUNE, put('leo', 'person.man', 1, -3, 180), walks('june', [{ time: 0, x: 0, z: 0, gait: 'run' }, { time: 12, x: 0, z: 24, gait: 'run' }]), walks('leo', [{ time: 0, x: 1, z: -3, gait: 'run' }, { time: 12, x: 1, z: 21, gait: 'run' }])];
+    const ahead = keys({ time: 0, x: 0.5, z: 6 }, { time: 3, x: 1.2, z: 11 }, { time: 5, x: 0.2, z: 16 }, { time: 12, x: 0.4, z: 30 });
+    const words = does(...RUN, ahead, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' });
+    expect(words).toMatch(/^The camera (?:quickly )?goes along ahead of JUNE, 2\d m, over the whole shot\. It keeps JUNE in its aim\.$/u);
+    // Behind them both, with the one in front in its aim.
+    const behind = keys({ time: 0, x: 0.5, z: -9, panDeg: 180 }, { time: 12, x: 0.5, z: 15, panDeg: 180 });
+    expect(does(...RUN, behind, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' })).toMatch(/follows JUNE, 24 m/u);
+    // She walks backwards, and shows it her back: it is ahead of her all the same.
+    expect(does(...CORRIDOR, keys({ time: 0, x: 0, z: 1.2 }, { time: 1, x: 0, z: 1.2 }, { time: 9, x: 0, z: 8.3 }))).toMatch(/goes along ahead of EVA, 7\.1 m, from 1 to 9 s/u);
+    // It passes by somebody who stands, and somebody who goes the other way.
+    expect(does(JUNE, keys({ time: 0, z: 9 }, { time: 12, z: 4 }))).toMatch(/pushes forward, 5 m/u);
+    expect(does(JUNE, walks('june', [{ time: 0, x: 0, z: -12, gait: 'walk' }, { time: 12, x: 0, z: 0, gait: 'walk' }]), keys({ time: 0, z: 9 }, { time: 12, z: 4 }))).toMatch(/pushes forward, 5 m/u);
+  });
+
+  it('passes over a head, and circles nobody it goes straight across', () => {
+    const over = does(JUNE, keys({ time: 0, x: -4, y: 2.6, z: 0, panDeg: -90, tiltDeg: -20 }, { time: 12, x: 4, y: 2.6, z: 0, panDeg: 90, tiltDeg: -20 }));
+    expect(over).toMatch(/^The camera slowly passes over JUNE, 8 m, over the whole shot\.$/u);
+    expect(does(JUNE, keys({ time: 0, x: -4, z: 1.2, panDeg: -73 }, { time: 12, x: 4, z: 1.2, panDeg: 73 }))).toMatch(/^The camera slowly pushes forward, 8 m, turns 146° to the left/u);
+    // A push into a face that drifts aside is a push.
+    expect(does(JUNE, keys({ time: 0, x: -1.4, z: 4, panDeg: -20 }, { time: 12, x: 0.2, z: 1, panDeg: 12 }))).toMatch(/pushes forward(?: and slides to the right)?, 3\.4 m/u);
+    // From before a car to beside it is round it.
+    expect(does(JUNE, keys({ time: 0, z: 5 }, { time: 12, x: 5, z: 0, panDeg: 90 }))).toMatch(/circles to the right/u);
+  });
+
+  it('is one way round, though it comes nearer and draws back on the way, and two where it turns about', () => {
+    const at = (time: number, degrees: number, away: number) => ({ time, x: away * Math.sin((degrees * Math.PI) / 180), z: away * Math.cos((degrees * Math.PI) / 180), panDeg: degrees });
+    expect(does(JUNE, keys(at(0, 0, 4), at(3, 25, 5.5), at(6, 50, 4), at(9, 75, 5.5), at(12, 100, 4)))).toMatch(/^The camera (?:slowly )?circles to the right, 1?\d(?:\.\d)? m round, over the whole shot\.$/u);
+    expect(does(JUNE, keys(at(0, 0, 5), at(6, 60, 5), at(12, 0, 5)))).toMatch(/circles to the right, .*, from 0 to 6 s\. Then it (?:slowly )?circles to the left, .*, from 6 to 12 s\.$/u);
+  });
+
+  it('goes round somebody who walks on meanwhile, whatever way that takes it in the scene, and round nobody who walks past it', () => {
+    const walks = [JUNE, { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 12, x: 4, z: 0, gait: 'walk' }] }];
+    const at = (time: number, degrees: number) => {
+      const away = (degrees * Math.PI) / 180;
+      return { time, x: (4 * time) / 12 + 4 * Math.sin(away), z: 4 * Math.cos(away), panDeg: degrees };
+    };
+    const words = (marks: Array<Record<string, number>>) => {
+      const doc = build([{ op: 'update_shot', shotId: 'sh1', durationS: 12 }, ...walks, keys(...marks)]);
+      doc.scenes[0]!.shots[0]!.camera.trackEntityId = 'june';
+      return cameraWords(viewLayoutShot(doc, 'sh1'));
+    };
+    const round = [at(0, 0), at(3, -22.5), at(6, -45), at(9, -67.5), at(12, -90)];
+    expect(words(round)).toMatch(/circles to the left, \d(?:\.\d)? m round, over the whole shot\. It keeps JUNE in its aim\.$/u);
+    // The layout everybody opens first: a quarter of the way round somebody who walks in.
+    const sample = buildSampleLayout();
+    expect(cameraWords(viewLayoutShot(sample, sample.scenes[0]!.shots[0]!.id))).toMatch(/The camera circles to the left, 6\.5 m round, over the whole shot\. It keeps AMARA in its aim\.$/u);
+    const past = [{ time: 0, x: 2, z: 2 }, { time: 12, x: 2, z: 2.8 }];
+    expect(words(past)).not.toMatch(/circles/u);
+  });
+
+  it('goes round a car that drives and somebody who runs, and follows whom it stays behind, round a corner too', () => {
+    const on = (assetId: string, id: string, way: number, off: { x: number; z: number }, presetId: string) => {
+      const from = -way / 2;
+      const gait = (name: string) => (assetId.startsWith('person') ? { gait: name } : {});
+      return does(
+        { op: 'update_shot', shotId: 'sh1', durationS: 8 },
+        { op: 'add_entity', sceneId: 'sc1', entityId: id, assetId, x: from, z: 0, headingDeg: -90, label: id.toUpperCase() },
+        { op: 'set_marks', shotId: 'sh1', entityId: id, marks: [{ time: 0, x: from, z: 0, ...gait('stand') }, { time: 8, x: from + way, z: 0, ...gait('run') }] },
+        { op: 'set_camera', shotId: 'sh1', mark: { x: from + off.x, y: 1.6, z: off.z, lookAt: { x: from, y: 1, z: 0 } } },
+        { op: 'apply_camera_move', shotId: 'sh1', presetId, subjectId: id },
+      );
+    };
+    expect(on('vehicle.sedan', 'taxi', 90, { x: -9, z: 0 }, 'orbit-180')).toMatch(/^The camera (?:quickly )?circles to the (?:left|right), /u);
+    expect(on('person.woman', 'june', 40, { x: 0, z: 5 }, 'orbit-360')).toMatch(/circles to the (?:left|right), all the way round/u);
+    // The shortest there is, and one that ends twice as far off as it began.
+    expect(on('person.woman', 'june', 10, { x: -3, z: 0 }, 'orbit-45-low')).toMatch(/circles to the/u);
+    expect(on('person.woman', 'june', 15, { x: -3, z: 0 }, 'spiral-out-ascend')).toMatch(/circles to the/u);
+    expect(on('vehicle.sedan', 'taxi', 90, { x: -9, z: 0 }, 'follow-behind')).toMatch(/follows TAXI/u);
+    // Behind a car that turns off to the side it swings round in the scene, and stays behind it.
+    const corner = does(
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'taxi', assetId: 'vehicle.sedan', x: 0, z: 0, headingDeg: -90, label: 'TAXI' },
+      { op: 'set_marks', shotId: 'sh1', entityId: 'taxi', marks: [{ time: 0, x: 0, z: 0 }, { time: 6, x: 40, z: 0 }, { time: 12, x: 40, z: 40 }] },
+      { op: 'set_camera_marks', shotId: 'sh1', marks: [[0, -8, 0], [5, 26, 0], [6, 33, 1], [7, 38, 4], [8, 40, 7], [12, 40, 32]].map(([time, x, z]) => ({ time, x, y: 2, z, lookAt: { x: Math.min(40, (40 * time!) / 6), y: 1, z: Math.max(0, (40 * (time! - 6)) / 6) } })) },
+      { op: 'aim_lock', shotId: 'sh1', subjectId: 'taxi' },
+    );
+    expect(corner).toMatch(/^The camera (?:quickly )?follows TAXI, \d\d m, over the whole shot\./u);
+  });
+
+  it('goes round nobody it closes in on from far off, though it ends on their other side', () => {
+    // She runs 30 m; it comes from `far` behind her to `near` before her.
+    const words = (far: number, near: number, degrees: number) => {
+      const marks = Array.from({ length: 7 }, (_, index) => {
+        const [x, away, round] = [-15 + 5 * index, far + ((near - far) * index) / 6, ((-90 - (degrees * index) / 6) * Math.PI) / 180];
+        return { time: 2 * index, x: x + away * Math.sin(round), y: 1.6, z: away * Math.cos(round), lookAt: { x, y: 1.2, z: 0 }, focalLengthMm: 35 };
+      });
+      const runs = walks('june', [{ time: 0, x: -15, z: 0, gait: 'run', easeOut: 0 }, { time: 12, x: 15, z: 0, gait: 'run', easeIn: 0 }]);
+      return does(put('june', 'person.woman', -15, 0, -90), runs, { op: 'set_camera_marks', shotId: 'sh1', marks }, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' });
+    };
+    expect(words(12, 3, 120)).not.toMatch(/circles/u);
+    expect(words(6, 4, 120)).toMatch(/circles to the left/u);
+  });
+
+  it('turns the way it goes, past half way round and all the way', () => {
+    const pans = (every: number, ...degrees: number[]) => does(keys(...degrees.map((panDeg, index) => ({ time: 1 + index * every, z: 0, panDeg: ((panDeg + 180) % 360) - 180 }))));
+    expect(pans(2, 0, 90, 180, 270)).toMatch(/turns 270° to the left, from 1 to 7 s/u);
+    expect(pans(2, 0, 90, 180, 270, 360)).toMatch(/turns 360° to the left, from 1 to 9 s/u);
+    expect(pans(2, 0, 85, 170)).toMatch(/turns 170° to the left/u);
+    expect(pans(0.25, 0, 90, 180, 270)).toMatch(/whips 270° to the left/u);
+    expect(pans(0.25, 0, 90, 180, 270, 360)).toMatch(/whips 360° to the left/u);
+  });
+
+  it('passes over nobody who is not there yet', () => {
+    const over = keys({ time: 0, x: -4, y: 2.6, z: 0, panDeg: -90, tiltDeg: -20 }, { time: 12, x: 4, y: 2.6, z: 0, panDeg: 90, tiltDeg: -20 });
+    expect(does(JUNE, over, { op: 'set_presence', entityId: 'june', spans: [{ fromS: 9 }] })).not.toMatch(/JUNE/u);
+    expect(does(JUNE, over, { op: 'set_presence', entityId: 'june', spans: [{ fromS: 4 }] })).toMatch(/passes over JUNE/u);
+  });
+
+  it('is a slow push and then a crash, though both go the same way', () => {
+    const words = does(JUNE, keys({ time: 0, z: 9 }, { time: 10, z: 6 }, { time: 10.8, z: 2.4 }, { time: 12, z: 2.4 }));
+    expect(words).toMatch(/slowly pushes forward, 3 m, from 0 to 10 s\. Then it quickly pushes forward, 3\.6 m, from 10 to 10\.8 s\. Then it holds still\.$/u);
+  });
+
+  it('has no move of its own of what is over at once, or a tenth of the way', () => {
+    // A nudge aside for a quarter of a second between two pushes, and a hair of a drift at the end.
+    const words = does(JUNE, keys({ time: 0, z: 9 }, { time: 5, z: 6.5 }, { time: 5.25, x: 0.2, z: 6.5 }, { time: 11, x: 0.2, z: 3.5 }, { time: 12, x: 0.4, z: 3.5 }));
+    expect(words).toMatch(/^The camera slowly pushes forward, 6\.6 m, over the whole shot\.$/u);
   });
 });

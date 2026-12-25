@@ -98,6 +98,13 @@ const STUDIO_VIEW_CORNER_STYLE: CSSProperties = {
   backgroundColor: 'color-mix(in srgb, var(--ui-bg-page) 88%, transparent)',
   backdropFilter: 'blur(6px)',
 };
+/** Buttons over a picture that may be as light as the sky: on a ground of their own, so their words can be read. */
+export const STUDIO_OVER_PICTURE_STYLE: CSSProperties = {
+  display: 'inline-flex',
+  borderRadius: 'var(--ui-radius-pill)',
+  backgroundColor: 'color-mix(in srgb, var(--ui-bg-page) 88%, transparent)',
+  backdropFilter: 'blur(6px)',
+};
 export const STUDIO_HOLD_READOUT_STYLE: CSSProperties = {
   ...STUDIO_VIEW_CORNER_STYLE,
   display: 'flex',
@@ -213,6 +220,81 @@ export const STUDIO_MARK_GLYPH_STYLE: CSSProperties = {
   width: '0.75rem',
   transform: 'rotate(45deg)',
   backgroundColor: 'currentColor',
+};
+
+/** The film strip: two rows under the lane, the shots and then the film's cuts, each as tall as something pressed. */
+export const STUDIO_STRIP_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.25rem', paddingBottom: '0.5rem' };
+export const STUDIO_STRIP_ROW_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, height: '2.75rem' };
+/** What can be longer than its row scrolls inside it, and the buttons beside it stay where they are. */
+export const STUDIO_STRIP_SCROLL_STYLE: CSSProperties = {
+  position: 'relative',
+  display: 'flex',
+  flex: '1 1 0%',
+  gap: '2px',
+  minWidth: 0,
+  height: '100%',
+  alignItems: 'center',
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  scrollbarWidth: 'none',
+};
+export const STUDIO_SHOT_CHIP_STYLE: CSSProperties = {
+  flex: 'none',
+  height: '2.75rem',
+  minWidth: '2.75rem',
+  padding: '0 0.875rem',
+  borderRadius: 'var(--ui-radius-md)',
+  border: '1px solid var(--ui-border-default)',
+  color: 'var(--ui-text-secondary)',
+  fontSize: '0.8125rem',
+  fontWeight: 600,
+};
+export const STUDIO_SHOT_CHIP_ON_STYLE: CSSProperties = {
+  ...STUDIO_SHOT_CHIP_STYLE,
+  border: '1px solid var(--ui-primary)',
+  backgroundColor: 'var(--ui-primary-selected)',
+  color: 'var(--ui-text-primary)',
+};
+/** A cut as wide as it lasts, and never too narrow to press. */
+export function filmCutStyle(seconds: number, selected: boolean): CSSProperties {
+  return {
+    position: 'relative',
+    flex: `${seconds.toFixed(3)} 0 3rem`,
+    minWidth: 0,
+    height: '2.75rem',
+    display: 'flex',
+    borderRadius: 'var(--ui-radius-sm)',
+    border: `1px solid ${selected ? 'var(--ui-primary)' : 'var(--ui-border-default)'}`,
+    backgroundColor: selected ? 'var(--ui-primary-selected)' : 'var(--ui-surface-inset)',
+  };
+}
+export const STUDIO_CUT_FACE_STYLE: CSSProperties = {
+  flex: '1 1 0%',
+  minWidth: 0,
+  height: '100%',
+  padding: '0 0.625rem',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'flex-start',
+  justifyContent: 'center',
+  overflow: 'hidden',
+  whiteSpace: 'nowrap',
+  fontSize: '0.75rem',
+  lineHeight: 1.3,
+  // A finger scrolls a long film; the buttons beside it move a cut.
+  touchAction: 'pan-x',
+  borderRadius: 'var(--ui-radius-sm)',
+};
+/** An edge of a cut that can be dragged. For the mouse alone: the panel has the same two times as fields. */
+export const STUDIO_CUT_EDGE_STYLE: CSSProperties = { position: 'absolute', top: 0, bottom: 0, width: '0.5rem', cursor: 'ew-resize', touchAction: 'none' };
+export const STUDIO_FILM_PLAYHEAD_STYLE: CSSProperties = {
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  left: 0,
+  width: '2px',
+  backgroundColor: 'var(--ui-primary)',
+  pointerEvents: 'none',
 };
 
 /** The bar's title: as wide as its name up to a third of the bar, then cut short, so the controls beside it stay in the bar. */

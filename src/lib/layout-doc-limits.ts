@@ -67,8 +67,16 @@ export interface LayoutEntityTrack extends EntityTrack {
 export interface LayoutBlockingTake extends Omit<BlockingTake, 'tracks'> {
   tracks: LayoutEntityTrack[];
 }
+/** The focus goes to `entityId` at `time` and gets there `duration` seconds later (0: at once). Told, never drawn: the clip is sharp throughout. */
+export interface LayoutFocusPull {
+  time: number;
+  entityId: string;
+  duration: number;
+}
 export interface LayoutShotCamera extends ShotCamera {
   markSeq: number;
+  /** What is in focus, in time order; before the first it is nobody's to say. Absent: not said. */
+  focus?: LayoutFocusPull[];
 }
 export interface LayoutShot extends Omit<Shot, 'camera'> {
   camera: LayoutShotCamera;
@@ -84,8 +92,29 @@ export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots' | 'entitie
   blocking: LayoutBlockingTake[];
   shots: LayoutShot[];
 }
+/**
+ * A film: shots in order, each cut a window of one shot in the shot's own seconds. Its rate and its
+ * shape are its first shot's. What it shows frame by frame is layout-film-frames.ts.
+ */
+export interface LayoutFilmCut {
+  shotId: string;
+  from: number;
+  to: number;
+  /** How it comes in, over `s` seconds; without it, a plain cut. A dissolve is laid over the end of the cut before. */
+  in?: { kind: LayoutFilmTransition; s: number };
+  /** The speed at moments of the shot, straight between them: 0.3 plays at three tenths of life. Without it, life's own. */
+  speed?: { at: number; rate: number }[];
+}
+export interface LayoutFilm {
+  id: string;
+  name: string;
+  cuts: LayoutFilmCut[];
+  /** Seconds the end goes to black over. */
+  fadeOut?: number;
+}
 export interface LayoutDoc extends Omit<ProjectDoc, 'scenes'> {
   scenes: LayoutScene[];
+  films?: LayoutFilm[];
 }
 
 export const LAYOUT_LIMITS = {
@@ -173,6 +202,25 @@ export const LAYOUT_LIMITS = {
    * person can jump at most 1.5 x 9 m/s x 0.25 s = 3.4 m, however close the marks are in time.
    */
   speedWindowS: 0.25,
+  films: 4,
+  cutsPerFilm: 40,
+  /** The shortest window a cut may have, in seconds of its shot: a frame at 24 a second, near enough. */
+  cutMinS: 0.04,
+  transitionMinS: 0.04,
+  transitionMaxS: 2,
+  speedPointsPerCut: 8,
+  speedMin: 0.1,
+  speedMax: 8,
+  /** The longest film, seconds: what one clip may be. */
+  filmMaxS: 60,
+  /** Longer than this the film's report advises two films, and names the cut to part them at. */
+  filmLongS: 45,
+  shakesPerShot: 24,
+  /** One frame at 24 a second, near enough. */
+  shakeMinS: 0.04,
+  shakeMaxS: 10,
+  focusPullsPerShot: 12,
+  focusPullMaxS: 10,
   performers: { dance: 40, fight: 8, chase: 6, car_chase: 12 },
   /** Beats one fight may be directed in: two a second for half a minute. */
   fightBeats: 60,
@@ -216,6 +264,15 @@ export const LAYOUT_LIGHTING_IDS: LightingPresetId[] = [
   'blueHourSky',
 ];
 export const LAYOUT_FPS = [24, 25, 30] as const;
+/** How a camera goes through its middle keys, as an operation says it. A document stores `flow`, and nothing for `stops`. */
+export const LAYOUT_CAMERA_PATHS = ['flow', 'stops'] as const;
+export type LayoutCameraPath = (typeof LAYOUT_CAMERA_PATHS)[number];
+/** What a shake of the camera at a moment is like: the jolt of a blow, or the ground trembling. */
+export const LAYOUT_SHAKE_FEELS = ['hit', 'rumble'] as const;
+export type LayoutShakeFeel = (typeof LAYOUT_SHAKE_FEELS)[number];
+/** How a cut of a film comes in, where it is not a plain cut. */
+export const LAYOUT_FILM_TRANSITIONS = ['fade', 'dissolve'] as const;
+export type LayoutFilmTransition = (typeof LAYOUT_FILM_TRANSITIONS)[number];
 
 /**
  * The joint channels a mark's pose may name: the ones the engine's motion presets use, which are

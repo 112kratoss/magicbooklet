@@ -20,6 +20,7 @@ import { effectSizes } from './layout-effects';
 import { EFFECT_WORDS, EFFECT_WORDS_ABROAD } from './layout-effects-words';
 import { FACE_WORDS, FACE_WORDS_ABROAD } from './layout-face';
 import type { LayoutFeatureName } from './layout-features';
+import { LAYOUT_FILM_GROUP, LAYOUT_SHAKE_AND_FOCUS_GROUP } from './layout-film-words';
 import { LAYOUT_MAKE_ABROAD, LAYOUT_MAKE_WORDS, LAYOUT_SIZE_NOTE, LAYOUT_STAGE_NOTE } from './layout-make-group';
 import type { LayoutOpName } from './layout-op-schemas';
 
@@ -120,6 +121,8 @@ export const LAYOUT_OP_GROUPS = {
     abroad: EFFECT_WORDS_ABROAD,
     features: ['presence', 'effects'],
   },
+  film: LAYOUT_FILM_GROUP,
+  shake_and_focus: LAYOUT_SHAKE_AND_FOCUS_GROUP,
 } as const satisfies Readonly<Record<string, LayoutOpGroup>>;
 
 export type LayoutOpGroupName = keyof typeof LAYOUT_OP_GROUPS;

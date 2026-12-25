@@ -156,7 +156,7 @@ describe('what the handoff does with a shot that says little, or too much', () =
     const heard = Array.from({ length: 12 }, (_, i) => ({ cueId: `c${i}`, kind: i % 2 ? 'sound' : 'line', atS: i * 0.8, text: `${'one more word '.repeat(5)}here` }));
     const told = buildLayoutHandoff(build([...TAXI, { op: 'update_shot', shotId: 'sh1', notes: 'She has waited an hour. '.repeat(12).trim() }, { op: 'set_cues', shotId: 'sh1', cues: heard }]), 'sh1', MUSE);
     expect(told.parts.action).toMatch(/JUNE walks/u);
-    expect(told.left_out).toEqual([]);
+    expect(told.left_out).toEqual(['How the last frame looks.']);
     expect(told.loose.join(' ')).toMatch(/Length: the prompt is \d+ words/u);
 
     const tight = buildLayoutHandoff(build(TAXI), 'sh1', { ...MUSE, wordsFor: () => ({ fewest: 1, most: 10 }) });

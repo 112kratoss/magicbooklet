@@ -40,12 +40,12 @@ function fightDoc(): LayoutDoc {
 
 describe('the features a layout uses', () => {
   it('names a fight told beat by beat, and nothing in a layout from before there was one', () => {
-    expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses']);
+    expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses', 'cameraPath']);
     expect(layoutFeaturesOf(savedFight)).toEqual([]);
     // Its street goes on, as every street chosen now does; one that was saved before does not. Its orbit follows
-    // somebody, with a lock that composes its picture.
-    expect(layoutFeaturesOf(buildSampleLayout())).toEqual(['onwardSets', 'composedAim']);
-    expect(layoutFeaturesOf(createLayoutDoc())).toEqual([]);
+    // somebody, with a lock that composes its picture. And every shot made now flows, which a page from before
+    // that would play as halting: so it is told.
+    expect([createLayoutDoc(), buildSampleLayout()].map((doc) => layoutFeaturesOf(doc))).toEqual([['cameraPath'], ['onwardSets', 'composedAim', 'cameraPath']]);
   });
 
   it('reads the fields and the values of the document, never the words its creator wrote', () => {
@@ -64,14 +64,30 @@ describe('the features a layout uses', () => {
       { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'sit-down' },
     ]);
     if (!applied.ok) throw new Error(JSON.stringify(applied));
-    expect(layoutFeaturesOf(applied.doc)).toEqual(['footwork', 'groundedPoses']);
+    expect(layoutFeaturesOf(applied.doc)).toEqual(['footwork', 'groundedPoses', 'cameraPath']);
+  });
+
+  it('names a film, a shake and who is in focus, each where the layout has one', () => {
+    const add = { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: 0, z: 0 };
+    const with_ = (...ops: Record<string, unknown>[]) => {
+      const applied = applyLayoutOps(createLayoutDoc(), [add, ...ops]);
+      if (!applied.ok) throw new Error(JSON.stringify(applied));
+      return layoutFeaturesOf(applied.doc);
+    };
+    expect(with_({ op: 'set_film', filmId: 'f', cuts: [{ shotId: 'sh1' }] })).toEqual(['cameraPath', 'film']);
+    expect(with_({ op: 'set_camera_shakes', shotId: 'sh1', shakes: [{ atS: 1 }] })).toEqual(['cameraPath', 'cameraShakes']);
+    expect(with_({ op: 'set_focus', shotId: 'sh1', pulls: [{ atS: 0, on: 'a' }] })).toEqual(['cameraPath', 'focus']);
+    expect(with_({ op: 'set_camera_options', shotId: 'sh1', path: 'stops' })).toEqual([]);
+    // Taken away again, a layout asks nothing of a page.
+    expect(with_({ op: 'set_film', filmId: 'f', cuts: [{ shotId: 'sh1' }] }, { op: 'set_film', filmId: 'f', cuts: [] })).toEqual(['cameraPath']);
   });
 
   it('names things in metres, stand-ins, stages and crowds, each by itself', () => {
     const of = (...ops: Record<string, unknown>[]) => {
       const applied = applyLayoutOps(createLayoutDoc(), ops);
       if (!applied.ok) throw new Error(JSON.stringify(applied));
-      return layoutFeaturesOf(applied.doc);
+      // Every shot made now flows (above).
+      return layoutFeaturesOf(applied.doc).filter((feature) => feature !== 'cameraPath');
     };
     const add = (assetId: string, more: Record<string, unknown> = {}) => ({ op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId, x: 0, z: 0, ...more });
     expect(of(add('person.man', { heightM: 2.1 }), { op: 'set_environment', sceneId: 'sc1', kit: 'env.field' })).toEqual([]);
@@ -94,7 +110,7 @@ describe('the features a layout uses', () => {
     const doc = fightDoc();
     const before = JSON.stringify(doc);
     const body = { layout: { id: 'layout-1', doc }, replayed: true };
-    expect(withLayoutFeatures(body)).toEqual({ layout: { id: 'layout-1', doc, features: ['fight', 'footwork', 'groundedPoses'] }, replayed: true });
+    expect(withLayoutFeatures(body)).toEqual({ layout: { id: 'layout-1', doc, features: ['fight', 'footwork', 'groundedPoses', 'cameraPath'] }, replayed: true });
     expect(JSON.stringify(doc)).toBe(before);
     expect(body.layout).not.toHaveProperty('features');
     for (const other of [{ layouts: [] }, { layout: null }, { layout: { id: 'layout-1', docVersion: 2 } }, { error: 'No.' }]) expect(withLayoutFeatures(other)).toBe(other);

@@ -35,7 +35,14 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerPush }) }));
 // As the view-only studio was: nothing edits, and the Shoot step is up.
 const store = (more: Partial<LayoutStudioState> = {}): LayoutStudioStore => sampleStudioStore({ mode: 'shoot', readOnly: true, ...more });
 
-const inStudio = (studio: LayoutStudioStore, children: ReactNode) => <LayoutStudioProvider value={studio}>{children}</LayoutStudioProvider>;
+const inStudio = (studio: LayoutStudioStore, children: ReactNode) => (
+  <LayoutStudioProvider value={studio}>
+    {/* The timeline carries the film strip in Shoot, which edits. */}
+    <LayoutStudioActionsProvider value={{ controller: createLayoutStudioController(studio), saves: {} as LayoutSaveCoordinator, deliver: {} as LayoutDeliver }}>
+      {children}
+    </LayoutStudioActionsProvider>
+  </LayoutStudioProvider>
+);
 
 /** A studio that edits: its store, its controller, and a stand-in for what stores it. */
 function editing(more: Partial<LayoutStudioState> = {}, actions: Partial<LayoutStudioActions> = {}) {
@@ -766,6 +773,23 @@ describe("the layout studio's Shoot panel", () => {
     expect(marks().some((mark) => mark.id === second.id)).toBe(false);
     expect(studio.getState().selection).toEqual({ kind: 'entity', entityId: 'amara' });
     expect(document.querySelector('[data-layout-studio-mark]')).toBeNull();
+  });
+
+  it('says how the camera goes through its keys, and changes it as one step that can be undone', () => {
+    const { studio, controller, show } = editing({ mode: 'shoot' });
+    render(show(<LayoutShootPanel />));
+    // The sample's camera orbits through keys of its own, and flows as every new shot does.
+    const field = screen.getByLabelText('Between keys');
+    expect(field).toHaveValue('flow');
+    fireEvent.change(field, { target: { value: 'stops' } });
+    expect(shotOf(studio.getState())!.camera).not.toHaveProperty('path');
+    act(() => controller.undo());
+    expect(shotOf(studio.getState())!.camera.path).toBe('flow');
+    // With no key between two others there is nowhere to stop, and nothing to choose.
+    act(() => {
+      for (const key of shotOf(studio.getState())!.camera.marks.slice(2)) controller.removeMark('camera', key.id);
+    });
+    expect(screen.queryByLabelText('Between keys')).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@ import { LAYOUT_EXPORT_REQUEST_LIMITS } from './layout-projects';
 import type { LayoutExportRequestEnd, LayoutStudioApi } from './layout-studio-api';
 import type { LayoutDeliver } from './layout-studio-deliver';
 import { agentClipIsDrawing, layoutExportIsDrawing, type LayoutAgentExportState, type LayoutStudioStore } from './layout-studio-store';
-import { shotOf } from './layout-view-host';
+import { layoutClipPlace } from './layout-film-frames';
 
 /** How it ended, for the studio's one line. */
 export type LayoutAgentExportOutcome = 'made' | 'stopped' | 'failed';
@@ -69,7 +69,8 @@ export function createLayoutAgentExport(options: LayoutAgentExportOptions): Layo
       !state.readOnly &&
       state.saveState === 'saved' &&
       state.docVersion === request.docVersion &&
-      shotOf({ doc: state.doc, sceneId: request.sceneId, shotId: request.shotId }) !== null
+      state.doc !== null &&
+      layoutClipPlace(state.doc, request.shotId)?.sceneId === request.sceneId
     );
   };
   // At work: a clip being drawn, the creator in the middle of something, or the assistant
@@ -129,8 +130,12 @@ export function createLayoutAgentExport(options: LayoutAgentExportOptions): Layo
         over.add(request.id);
         const { askedBy } = claimed;
         renewal = setTimer(() => void claim(), LAYOUT_EXPORT_REQUEST_LIMITS.renewSeconds * 1000);
+        const film = doc ? (layoutClipPlace(doc, shotId)?.film ?? null) : null;
+        // The view is told a shot that exists: a film's first, until its frames say which.
+        const shown = film?.cuts[0]?.shotId ?? shotId;
+        const shotName = film?.name ?? doc?.scenes.flatMap((scene) => scene.shots).find((shot) => shot.id === shotId)?.name ?? '';
         const begin = (phase: LayoutAgentExportState['phase']) =>
-          store.setState({ agentExport: { phase, askedBy, sceneId, shotId, shotName: shotOf({ doc, sceneId, shotId })?.name ?? '', done: 0, total: 0 } });
+          store.setState({ agentExport: { phase, askedBy, sceneId, shotId: shown, ...(film ? { filmId: film.id } : null), shotName, done: 0, total: 0 } });
         const never = await whenFree(request, layoutId, stop.signal, () => begin('waiting'));
         if (never === null) begin('drawing');
         const made = never !== null

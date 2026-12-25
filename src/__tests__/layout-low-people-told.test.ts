@@ -59,11 +59,11 @@ describe('somebody who is not on their feet, in a close shot of them', () => {
       // They stand first, and the camera is where they will lie.
       expect(told('person.man', RIVAL, size, 5).last).toMatch(/^LIN in the centre \(5\d% across\), lying down$/u);
       expect(told('person.man', gait('fall'), size, 0).first).toMatch(/^LIN in the centre \(50% across\), lying down$/u);
-      expect(told('person.man', gait('crouch'), size, 0).first).toBe(`LIN in the centre (50% across), facing us, ${UP_TO[size]}`);
+      expect(told('person.man', gait('crouch'), size, 0).first).toBe(`LIN in the centre (50% across), facing us, crouching, ${UP_TO[size]}`);
       expect(told('person.actor', gait('sit'), size, 0).first).toBe(`LIN in the centre (50% across), facing us, sitting, ${UP_TO[size]}`);
     }
     // The whole of them is as tall in the picture as they are drawn, which is less than they stand.
-    expect(told('person.man', gait('crouch'), 'WS', 0).first).toBe("LIN in the centre (50% across), facing us, head to toe, about half the frame's height");
+    expect(told('person.man', gait('crouch'), 'WS', 0).first).toBe("LIN in the centre (50% across), facing us, crouching, head to toe, about half the frame's height");
   });
 
   it('is measured upright as before while they are on their feet, and looked for by the head only where that misses them', () => {

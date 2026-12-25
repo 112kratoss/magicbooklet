@@ -33,6 +33,7 @@ export default async function CreateVideoPage({
     // Layout Studio's hand-off: a clip exported there, and the layout it is of.
     layoutExportId: getFirstValue(resolvedSearchParams.layout),
     layoutId: getFirstValue(resolvedSearchParams.layoutOf),
+    layoutFilm: getFirstValue(resolvedSearchParams.layoutFilm) === '1',
   };
   const returnParams = new URLSearchParams();
   if (prefill.remixId) returnParams.set('remix', prefill.remixId);
@@ -43,6 +44,7 @@ export default async function CreateVideoPage({
   if (prefill.duration) returnParams.set('duration', prefill.duration);
   if (prefill.layoutExportId) returnParams.set('layout', prefill.layoutExportId);
   if (prefill.layoutId) returnParams.set('layoutOf', prefill.layoutId);
+  if (prefill.layoutFilm) returnParams.set('layoutFilm', '1');
   const returnTo = returnParams.size > 0
     ? `/create-video?${returnParams.toString()}`
     : '/create-video';

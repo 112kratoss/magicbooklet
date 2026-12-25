@@ -32,7 +32,7 @@ import {
   choreoStyles,
   type ChoreoEntitySpec,
 } from '@/vendor/blockout/engine/choreography';
-import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import { layoutShakesAt, ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { generateSequence } from '@/vendor/blockout/engine/sequences';
 import type { ActorMark, CameraMark, CameraState, Entity, EntityState, GaitId, V3 } from '@/vendor/blockout/engine/types';
 
@@ -44,6 +44,8 @@ import {
   frameSubjectsPose,
 } from './layout-camera-framing';
 import { moveAtSubjectScale } from './layout-camera-scale';
+import { LAYOUT_CAMERA_JUMP_WAY_OUT, layoutCameraJumps, layoutCameraJumpWords, type LayoutCameraJump } from './layout-camera-jumps';
+import { cameraMoveInWindow, cameraMoveStart, withListedTravels, withoutSpentTravels, withoutTravel } from './layout-camera-window';
 import {
   cloneLayoutData,
   defaultLayoutEnvironment,
@@ -65,6 +67,7 @@ import {
   type LayoutActorMark,
   type LayoutDoc,
   type LayoutEntity,
+  type LayoutFocusPull,
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
@@ -100,6 +103,8 @@ import {
   type LayoutEffectAnchor,
 } from './layout-effects';
 import { BlowReader, BlowTies, goesOnBlows, landedBlows, type FollowedBlow } from './layout-effects-blows';
+import { layoutBlowTimes, isOnBlow } from './layout-fight-blows';
+import { applyLayoutFilm, keepFilmSpeedsWithin, layoutFilmUse } from './layout-film-ops';
 import {
   LAYOUT_OPS,
   LAYOUT_OP_NAMES,
@@ -176,6 +181,7 @@ function allIds(doc: LayoutDoc): Set<string> {
     for (const take of scene.blocking) ids.add(take.id);
     for (const effect of scene.effects ?? []) ids.add(effect.id);
   }
+  for (const film of doc.films ?? []) ids.add(film.id);
   return ids;
 }
 
@@ -186,6 +192,16 @@ const effectIn = (doc: LayoutDoc, effectId: string): { scene: Scene; effect: Lay
   }
   return null;
 };
+
+/** The shape and the rate a new shot takes: the ones every shot of the layout has, where they agree. */
+function sharedShotFormat(doc: LayoutDoc): Partial<Pick<Shot, 'aspect' | 'fps'>> {
+  const shots = doc.scenes.flatMap((scene) => scene.shots);
+  const { aspect, fps } = shots[0] ?? {};
+  return {
+    ...(aspect !== undefined && shots.every((shot) => shot.aspect === aspect) ? { aspect } : {}),
+    ...(fps !== undefined && shots.every((shot) => shot.fps === fps) ? { fps } : {}),
+  };
+}
 
 function requireFreeId(doc: LayoutDoc, value: string, path: string): void {
   const held = effectIn(doc, value);
@@ -441,6 +457,8 @@ const LEAVES_MOVEMENT_ALONE: ReadonlySet<LayoutOpName> = new Set<LayoutOpName>([
   'remove_camera_mark',
   'set_camera_marks',
   'set_camera_options',
+  'set_camera_shakes',
+  'set_focus',
   'apply_camera_move',
   'aim_lock',
   'frame_subject',
@@ -449,6 +467,7 @@ const LEAVES_MOVEMENT_ALONE: ReadonlySet<LayoutOpName> = new Set<LayoutOpName>([
   'set_look',
   'set_presence',
   'set_effect',
+  'set_film',
 ]);
 
 /**
@@ -529,7 +548,8 @@ class BatchMotion {
   cameraAt(scene: Scene, shot: Shot, t: number): CameraState {
     const lean = this.lean(scene, shot, [shot.camera.mountEntityId, shot.camera.trackEntityId]);
     this.spend(lean.marks + scene.entities.length + Math.ceil(lean.marks / 200) + 1);
-    return new ShotEvaluator(lean.scene, shot).evaluate(t).camera;
+    // Where its keys have it: a blow it is shaken by at t is no place to key it, or to frame from.
+    return new ShotEvaluator(lean.scene, shot).evaluate(t, false).camera;
   }
 }
 
@@ -610,13 +630,30 @@ function rehomeCamera(motion: BatchMotion, scene: Scene, shot: Shot, change: () 
   change();
   const after = mountOf(shot);
   if (after === before) return;
-  shot.camera.marks =
+  const rehomed =
     after === null
       ? inWorld.map((key) => ({ ...key, position: { ...key.position, y: clampCameraHeight(scene, key.position.y) } }))
       : inWorld.map((key) => keyOnMount(mountAt(motion, scene, shot, key.time), key));
+  shot.camera.marks = withoutSpentTravels(rehomed, shot.camera.path);
 }
 
 /* ------------------------------------------- marks ------------------------------------------- */
+
+/** How long the focus takes from one subject to the next where nobody says. */
+const FOCUS_PULL_S = 0.4;
+
+/** A shot whose focus nobody speaks of has no list, not an empty one. */
+function setFocus(shot: Shot, pulls: LayoutFocusPull[] | undefined): void {
+  // Whoever is first is in focus as the shot opens: the pull that led to them may have gone with somebody.
+  if (pulls?.length) shot.camera.focus = pulls.map((pull, index) => (index === 0 && pull.duration > 0 ? { ...pull, duration: 0 } : pull));
+  else delete shot.camera.focus;
+}
+
+/** The shortest window a camera move can be given, seconds. */
+const MOVE_MIN_S = 0.25;
+
+/** How long a shake lasts where nobody says. */
+const SHAKE_LASTS_S = { hit: 0.4, rumble: 1.5 } as const;
 
 /** The time of the last mark of a scene's blocking, 0 when nobody moves. Every shot of the scene films it. */
 function takeEnd(take: BlockingTake | undefined): number {
@@ -977,6 +1014,15 @@ function comesDown(people: Iterable<Entity>, marks: ReadonlyMap<string, readonly
   return words && `; ${words}`;
 }
 
+/** Of the shots that film a fight just written again: the jolts that were on a blow of the one before (`before`) and are on none now. */
+function shakesLeftBehind(scene: Scene, shot: Shot, before: readonly number[]): string {
+  const now = layoutBlowTimes(scene, shot);
+  const left = scene.shots
+    .filter((one) => one.blockingTakeId === shot.blockingTakeId)
+    .flatMap((one) => (one.camera.shakes ?? []).filter((shake) => shake.feel === 'hit' && isOnBlow(before, shake.time) && !isOnBlow(now, shake.time)).map((shake) => `${Number(shake.time.toFixed(2))}s of ${one.id}`));
+  return left.length > 0 ? `; the camera still shakes at ${left.join(', ')}, for ${left.length === 1 ? 'a blow that is' : 'blows that are'} gone: set_camera_shakes moves ${left.length === 1 ? 'it' : 'them'}` : '';
+}
+
 /** Writes a ready-made fight, and says so where it is clearly slower than it was asked to be. */
 function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: FightRoutine, people: readonly Entity[]): string {
   const plan = planFightRoutine(routine);
@@ -985,9 +1031,10 @@ function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: Fight
     if (plan.reason === 'unequal') throw new ApplyError(plan.message, 'entityIds');
     throw new ApplyError(`these people have no time to fight before the shot ends at ${shot.duration} s: ${plan.message}`, 'shotId');
   }
+  const blows = layoutBlowTimes(scene, shot);
   for (const entity of people) setTrack(scene, take, entity, plan.marks.get(entity.id)!.map(fromFight));
   const slower = plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
-  return slower + comesDown(people, plan.marks);
+  return slower + comesDown(people, plan.marks) + shakesLeftBehind(scene, shot, blows);
 }
 
 /** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
@@ -1201,7 +1248,7 @@ function setCameraMarks(shot: Shot, marks: CameraMark[]): void {
   if (marks.length > LIMITS.cameraMarksPerShot) {
     throw new ApplyError(`a shot holds at most ${LIMITS.cameraMarksPerShot} camera keys`);
   }
-  nameCameraMarks(shot.id, shot.camera, marks);
+  nameCameraMarks(shot.id, shot.camera, withoutSpentTravels(marks, shot.camera.path));
 }
 
 /** Put a camera key in: at a time that already has one it takes that key's place and keeps its id. */
@@ -1593,12 +1640,16 @@ function setEffect(doc: LayoutDoc, op: LayoutOpOf<'set_effect'>): string {
   };
   if (held) {
     scene.effects = scene.effects!.map((other) => (other === held.effect ? effect : other));
-    return `Changed ${op.effectId} (${kindId})${held.effect.blow && !onBlowOf ? ', which is on no blow now' : ''}`;
+    return `Changed ${op.effectId} (${kindId})${held.effect.blow && !onBlowOf ? ', which is on no blow now' : ''}${held.effect.kind === kindId ? '' : shakesToo(scene, effect)}`;
   }
   if ((scene.effects?.length ?? 0) >= LIMITS.effectsPerScene) throw new ApplyError(`a scene holds at most ${LIMITS.effectsPerScene} effects`, 'effectId');
   scene.effects = [...(scene.effects ?? []), effect];
-  return `Added ${op.effectId} (${kindId}) at ${start}s`;
+  return `Added ${op.effectId} (${kindId}) at ${start}s${shakesToo(scene, effect)}`;
 }
+
+/** Said of what is heavy enough to shake a camera by itself, where one of the scene's lets it. */
+const shakesToo = (scene: Scene, effect: LayoutEffect): string =>
+  scene.shots.some((shot) => layoutShakesAt({ ...scene, effects: [effect] } as Scene, shot).some(({ by }) => by)) ? '; it shakes a camera near it by itself, until set_camera_shakes with shakes [] stops that' : '';
 
 /** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
 function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | void {
@@ -1612,7 +1663,10 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.shotId === layoutTakeId(op.sceneId))
         throw new ApplyError("that shotId is the id of the scene's take", 'shotId');
       const number = Math.max(0, ...doc.scenes.map((scene) => scene.number)) + 1;
-      doc.scenes.push(newLayoutScene(op.sceneId, number, op.shotId, op.name));
+      const format = sharedShotFormat(doc);
+      const made = newLayoutScene(op.sceneId, number, op.shotId, op.name);
+      Object.assign(made.shots[0]!, format);
+      doc.scenes.push(made);
       return;
     }
     case 'reset_scene': {
@@ -1626,6 +1680,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         delete shot.cues;
         shot.camera.marks = [];
         lockAim(shot.camera, undefined);
+        delete shot.camera.shakes;
+        delete shot.camera.focus;
         delete shot.camera.mountEntityId;
         if (shot.camera.rig === 'carMount') shot.camera.rig = 'sticks';
       }
@@ -1808,6 +1864,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       for (const shot of scene.shots) {
         if (shot.camera.trackEntityId === entity.id) lockAim(shot.camera, undefined);
         lines += dropCues(shot, (cue) => cue.by === entity.id);
+        setFocus(shot, shot.camera.focus?.filter((pull) => pull.entityId !== entity.id));
       }
       // With them go the effects on them, those that go to them, and those on a blow of theirs.
       const effects = keepEffects(scene, (effect) => ![effectFollows(effect), effectReaches(effect), effect.blow?.by].includes(entity.id));
@@ -2189,8 +2246,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         LIMITS.marksPerTrack,
       );
       if (!plan.ok) throw new ApplyError(plan.faults[0]!.message, plan.faults[0]!.path, plan.faults.slice(1));
+      const blows = layoutBlowTimes(scene, shot);
       for (const [entityId, marks] of plan.marks) setTrack(scene, take, people.get(entityId)!, marks.map(fromFight));
-      return describeLayoutOp(op) + comesDown(people.values(), plan.marks);
+      return describeLayoutOp(op) + comesDown(people.values(), plan.marks) + shakesLeftBehind(scene, shot, blows);
     }
     case 'create_shot': {
       const scene = findScene(doc, op.sceneId);
@@ -2200,6 +2258,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       requireFreeId(doc, op.shotId, 'shotId');
       const letter = String.fromCharCode(65 + scene.shots.length);
       const shot = newLayoutShot(scene.id, op.shotId, op.name ?? `${scene.number}${letter}`, op.durationS ?? 8);
+      Object.assign(shot, sharedShotFormat(doc));
       // The same rule as update_shot: a shot is never made shorter than the blocking it films.
       const blockingEnd = takeEnd(scene.blocking[0]);
       if (shot.duration + 1e-9 < blockingEnd) {
@@ -2218,9 +2277,15 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         nameCameraMarks(
           op.shotId,
           camera,
-          camera.marks.filter((mark) => mark.time <= shot.duration).map((mark) => ({ ...mark, id: '' })),
+          withoutSpentTravels(camera.marks.filter((mark) => mark.time <= shot.duration), camera.path).map((mark) => ({ ...mark, id: '' })),
         );
+        // The same blow shakes a second camera on the same action.
+        const felt = camera.shakes?.filter((shake) => shake.time <= shot.duration);
+        // One that nothing shakes stays so; one whose shakes all come later is a camera like any other.
+        if (felt && (felt.length > 0 || camera.shakes!.length === 0)) camera.shakes = felt;
+        else delete camera.shakes;
         shot.camera = camera;
+        setFocus(shot, camera.focus?.filter((pull) => pull.time <= shot.duration));
         shot.aspect = source.aspect;
         shot.fps = source.fps;
       }
@@ -2233,6 +2298,14 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         // Only a cut is held to the marks here. Lengthening is how a shot shorter than the
         // blocking it films is mended; the document rule then says whether it is long enough.
         if (op.durationS < shot.duration - 1e-9) {
+          const shaken = shot.camera.shakes?.at(-1);
+          if (shaken && shaken.time > op.durationS + 1e-9) {
+            throw new ApplyError(`its camera is shaken at ${shaken.time} s; send set_camera_shakes without that one before making the shot ${op.durationS} s long`, 'durationS');
+          }
+          const pulled = shot.camera.focus?.at(-1);
+          if (pulled && pulled.time > op.durationS + 1e-9) {
+            throw new ApplyError(`its focus moves at ${pulled.time} s; send set_focus without that one before making the shot ${op.durationS} s long`, 'durationS');
+          }
           const latest = Math.max(takeEnd(take), ...shot.camera.marks.map((mark) => mark.time));
           if (op.durationS + 1e-9 < latest) {
             throw new ApplyError(
@@ -2245,8 +2318,11 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           if (op.durationS <= lastCue) {
             throw new ApplyError(`cues run to ${lastCue} s; move or remove them before making the shot ${op.durationS} s long`, 'durationS');
           }
+          const used = layoutFilmUse(doc, shot.id, op.durationS);
+          if (used) throw new ApplyError(`${used} shows this shot to ${Number(used.toS.toFixed(3))} s; have that cut of the film end sooner first`, 'durationS');
         }
         shot.duration = op.durationS;
+        keepFilmSpeedsWithin(doc, shot.id, op.durationS);
       }
       if (op.name !== undefined) shot.name = op.name;
       if (op.fps !== undefined) shot.fps = op.fps;
@@ -2259,6 +2335,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const { scene, shot, take } = findShot(doc, op.shotId);
       if (scene.shots.length <= 1) throw new ApplyError('a scene keeps at least one shot', 'shotId');
       keepsFaces(scene, take, shot, 0, 'shotId');
+      const used = layoutFilmUse(doc, shot.id);
+      if (used) throw new ApplyError(`${used} uses this shot; take that cut out of the film first`, 'shotId');
       scene.shots = scene.shots.filter((existing) => existing.id !== shot.id);
       return;
     }
@@ -2353,13 +2431,18 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           focal = mark.focalLength;
           return mark;
         });
-      setCameraMarks(shot, marks);
+      setCameraMarks(shot, withListedTravels(shot.camera.marks, marks));
       return;
     }
     case 'set_camera_options': {
       const { scene, shot } = findShot(doc, op.shotId);
       if (op.sensor !== undefined) shot.camera.sensorId = op.sensor;
       if (op.rigIntensity !== undefined) shot.camera.rigIntensity = op.rigIntensity;
+      const was = shot.camera.path ?? 'stops';
+      if (op.path === 'flow') shot.camera.path = 'flow';
+      else if (op.path === 'stops') delete shot.camera.path;
+      // How it went on the other path is not how it goes on this one.
+      if (op.path !== undefined && op.path !== was) shot.camera.marks = shot.camera.marks.map(withoutTravel);
       if (op.mountEntityId !== undefined && op.mountEntityId !== null) {
         subjectInScene(scene, op.mountEntityId, 'mountEntityId');
       }
@@ -2381,19 +2464,49 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       });
       return;
     }
+    case 'set_camera_shakes': {
+      const { shot } = findShot(doc, op.shotId);
+      if (op.shakes === null) {
+        delete shot.camera.shakes;
+        return;
+      }
+      const past = op.shakes.findIndex((shake) => shake.atS > shot.duration + 1e-9);
+      if (past >= 0) throw new ApplyError(`a shake at ${op.shakes[past]!.atS} s lies past the end of shot "${shot.id}" (${shot.duration} s)`, `shakes.${past}.atS`);
+      // An empty list is kept: nothing shakes this camera, an explosion neither.
+      shot.camera.shakes = op.shakes
+        .map(({ atS, durationS, strength, feel = 'hit' }) => ({ time: atS, duration: durationS ?? SHAKE_LASTS_S[feel], strength: strength ?? 0.5, feel }))
+        .sort((a, b) => a.time - b.time);
+      return;
+    }
+    case 'set_focus': {
+      const { scene, shot } = findShot(doc, op.shotId);
+      const past = op.pulls.findIndex((pull) => pull.atS > shot.duration + 1e-9);
+      if (past >= 0) throw new ApplyError(`a focus pull at ${op.pulls[past]!.atS} s lies past the end of shot "${shot.id}" (${shot.duration} s)`, `pulls.${past}.atS`);
+      op.pulls.forEach((pull, index) => subjectInScene(scene, pull.on, `pulls.${index}.on`));
+      const inOrder = [...op.pulls].sort((a, b) => a.atS - b.atS);
+      setFocus(shot, inOrder.map(({ atS, on, overS }, index) => ({ time: atS, entityId: on, duration: index === 0 ? 0 : (overS ?? FOCUS_PULL_S) })));
+      return;
+    }
     case 'apply_camera_move': {
       const { scene, shot } = findShot(doc, op.shotId);
       const subject = subjectInScene(scene, op.subjectId, 'subjectId');
       const preset = CAMERA_MOVE_PRESETS.find((candidate) => candidate.id === op.presetId)!;
       // The move starts from where the camera is in the world, whatever it rides.
-      const camera = motion.cameraAt(scene, shot, 0);
-      const duration = shot.duration;
+      // With a window it is the move's own seconds that run from 0, and the camera is wherever its
+      // keys have it as the window starts (layout-camera-window.ts).
+      const from = op.fromS ?? 0;
+      const to = op.toS ?? shot.duration;
+      const inWindow = op.fromS !== undefined || op.toS !== undefined;
+      if (to > shot.duration + 1e-9) throw new ApplyError(`the move runs to ${to} s and shot "${shot.id}" lasts ${shot.duration} s`, 'toS');
+      if (to - from < MOVE_MIN_S - 1e-9) throw new ApplyError(`a camera move takes at least ${MOVE_MIN_S} s; this one runs from ${from} s to ${to} s`, 'toS');
+      const camera = motion.cameraAt(scene, shot, inWindow ? cameraMoveStart(shot, from) : from);
+      const duration = to - from;
       const placed = subject.transform;
-      const composedAt = (from: V3, t: number, focalLength: number, keyPan?: number) =>
-        motion.lookAt(scene, shot, subject, { ...from, y: clampCameraHeight(scene, from.y) }, t, focalLength, keyPan);
+      const composedAt = (place: V3, t: number, focalLength: number, keyPan?: number) =>
+        motion.lookAt(scene, shot, subject, { ...place, y: clampCameraHeight(scene, place.y) }, from + t, focalLength, keyPan);
       const specs = moveAtSubjectScale(subject, {
         subjectAt: (t) => {
-          const evaluated = motion.entityAt(scene, shot, subject.id, Math.min(Math.max(t, 0), duration));
+          const evaluated = motion.entityAt(scene, shot, subject.id, from + Math.min(Math.max(t, 0), duration));
           return evaluated
             ? { x: evaluated.position.x, y: evaluated.position.y, z: evaluated.position.z, heading: evaluated.heading }
             : { x: placed.position.x, y: placed.position.y, z: placed.position.z, heading: placed.rotationY };
@@ -2410,10 +2523,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         duration,
         composedAt,
       }, (context) => preset.generate(context));
+      // In a short window a whip pan's keys run a millisecond over: together they are brought into it.
+      const squeezed = duration / Math.max(duration, ...specs.map((spec) => spec.time));
+      // In the move's own seconds, as it was made.
       const keys = specs.map(
         (spec): CameraMark => ({
           id: '',
-          time: Math.min(Math.max(0, spec.time), duration),
+          time: Math.max(0, spec.time) * squeezed,
           hold: spec.hold,
           easeIn: spec.easeIn,
           easeOut: spec.easeOut,
@@ -2439,10 +2555,18 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }
       // The engine's moves are written in the world. Each key is kept under the camera's ceiling
       // and, for a camera that rides a vehicle, stored as its offset from the vehicle at that time.
-      setCameraMarks(
-        shot,
-        keys.map((key) => storeWorldKey(motion, scene, shot, key)),
-      );
+      const moved = keys.map((key) => storeWorldKey(motion, scene, shot, { ...key, time: from + key.time }));
+      if (!inWindow) setCameraMarks(shot, moved);
+      else {
+        const jumped = layoutCameraJumps(shot).map((jump) => jump.t);
+        setCameraMarks(shot, cameraMoveInWindow(shot, from, to, moved, { min: LIMITS.focalMinMm, max: LIMITS.focalMaxMm }));
+        // A lock is the whole shot's: a move in a window aims by its own keys, and leaves it as it is.
+        const next = shot.camera.marks.find((mark) => mark.time > to + SAME_TIME);
+        // Whatever jumps from the window's start to its next key is this move's, also where another jump was before.
+        const own = (jump: LayoutCameraJump): boolean => jump.t >= from - SAME_TIME && jump.from < (next?.time ?? Infinity) - SAME_TIME;
+        const jumps = layoutCameraJumpWords(layoutCameraJumps(shot).filter((jump) => own(jump) || !jumped.some((t) => Math.abs(t - jump.t) <= SAME_TIME)), 2);
+        return `${describeLayoutOp(op)}; before it the camera plays as it did, and after it ${next ? `goes on to its key at ${Number(next.time.toFixed(2))}s` : 'stays where the move ends'}${jumps ? `. But ${jumps}: ${LAYOUT_CAMERA_JUMP_WAY_OUT}` : ''}`;
+      }
       // A move that follows its subject also locks the aim on it, as the preset says.
       lockAim(shot.camera, preset.track ? subject.id : undefined);
       return;
@@ -2516,6 +2640,12 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     }
     case 'set_effect':
       return setEffect(doc, op);
+    case 'set_film': {
+      if (!doc.films?.some((film) => film.id === op.filmId)) requireFreeId(doc, op.filmId, 'filmId');
+      const applied = applyLayoutFilm(doc, op);
+      if ('refused' in applied) throw new ApplyError(applied.refused, applied.path);
+      return applied.said;
+    }
   }
 }
 
@@ -2566,6 +2696,7 @@ const TRACK_PATH = /^scenes\[(\d+)\]\.blocking\[(\d+)\]\.tracks\[(\d+)\]/;
 const SHOT_PATH = /^scenes\[(\d+)\]\.shots\[(\d+)\]/;
 const EFFECT_PATH = /^scenes\[(\d+)\]\.effects\[(\d+)\]/;
 const ENTITY_PATH = /^scenes\[(\d+)\]\.entities\[(\d+)\]/;
+const FILM_PATH = /^films\[(\d+)\]/;
 
 /** The ids an operation names, by any of its fields. */
 function idsNamedBy(op: LayoutOp): Set<string> {
@@ -2605,6 +2736,8 @@ function culprit(issue: LayoutDocIssue, doc: LayoutDoc, ops: LayoutOp[], written
   if (effect) return lastNaming(doc.scenes[Number(effect[1])]?.effects?.[Number(effect[2])]?.id);
   const entity = ENTITY_PATH.exec(issue.path);
   if (entity) return lastNaming(doc.scenes[Number(entity[1])]?.entities[Number(entity[2])]?.id);
+  const film = FILM_PATH.exec(issue.path);
+  if (film) return lastNaming(doc.films?.[Number(film[1])]?.id);
   return -1;
 }
 
@@ -2806,8 +2939,13 @@ export function describeLayoutOp(op: LayoutOp): string {
       return `Keyed the camera (${op.marks.length} keys)`;
     case 'set_camera_options':
       return `Camera: ${[op.rig, op.sensor].filter(Boolean).join(', ') || 'options'}`;
+    case 'set_camera_shakes':
+      if (op.shakes === null) return 'Took away the shakes of the camera itself';
+      return op.shakes.length ? `Shook the camera at ${op.shakes.map((shake) => `${shake.atS}s`).join(', ')}` : 'Stopped the camera shaking, by effects too';
+    case 'set_focus':
+      return op.pulls.length ? `Focus: ${[...op.pulls].sort((a, b) => a.atS - b.atS).map((pull) => `${pull.on} at ${pull.atS}s`).join(', ')}` : 'Focus not said';
     case 'apply_camera_move':
-      return `Camera move: ${op.presetId} on ${op.subjectId}`;
+      return `Camera move: ${op.presetId} on ${op.subjectId}${op.fromS !== undefined || op.toS !== undefined ? ` from ${op.fromS ?? 0}s${op.toS !== undefined ? ` to ${op.toS}s` : ''}` : ''}`;
     case 'aim_lock':
       return op.subjectId ? `Camera locked on ${op.subjectId}` : 'Camera aim lock off';
     case 'frame_subject': {
@@ -2818,5 +2956,7 @@ export function describeLayoutOp(op: LayoutOp): string {
       return op.spans.length > 0 ? `Set when ${op.entityId} is there` : `${op.entityId} is there for the whole shot`;
     case 'set_effect':
       return `Set the effect ${op.effectId}`;
+    case 'set_film':
+      return op.cuts.length ? `Cut the film ${op.name ?? op.filmId} (${op.cuts.length} cuts)` : `Removed the film ${op.filmId}`;
   }
 }

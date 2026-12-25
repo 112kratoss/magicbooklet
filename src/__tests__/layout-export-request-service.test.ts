@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createLayoutDoc } from '@/lib/layout-doc';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import {
   openLayoutExportRequest,
   readLayoutExportRequest,
@@ -46,7 +47,7 @@ describe('asking for a clip', () => {
 
   it('asks for no shot the layout does not have', async () => {
     const { service, result } = ask([], { shotId: 'sh9' });
-    expect(await result).toEqual({ ok: false, kind: 'noShot', docVersion: 4, shots: ['sh1'] });
+    expect(await result).toEqual({ ok: false, kind: 'noShot', docVersion: 4, shots: ['sh1'], films: [] });
     expect(service.rpcCalls).toEqual([]);
   });
 
@@ -73,8 +74,10 @@ describe('asking for a clip', () => {
   // asked for, the layout deleted, and the day began again.
   describe('once the audit of agents has a whole day\'s requests', () => {
     /** `asked` in the audit today, `kept` of them still in the table, and the rows this call's key is known by. */
-    const askAt = (asked: number, kept: number, known: Array<Record<string, unknown>> = [], open: Array<Record<string, unknown>> = []) => {
-      const user = fakeLayoutSupabase({ tables: { layout_projects: () => ({ data: [layoutRow()] }) } });
+    const askAt = (asked: number, kept: number, known: Array<Record<string, unknown>> = [], open: Array<Record<string, unknown>> = [], { shotId, films }: { shotId?: string; films?: LayoutDoc['films'] } = {}) => {
+      const stored = layoutRow();
+      if (films) stored.doc.films = films;
+      const user = fakeLayoutSupabase({ tables: { layout_projects: () => ({ data: [stored] }) } });
       const service = fakeLayoutSupabase({
         rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) },
         tables: {
@@ -87,9 +90,19 @@ describe('asking for a clip', () => {
           }),
         },
       });
-      const result = requestLayoutExport({ supabase: user.client, serviceClient: service.client, userId: USER, clientId: 'client-claude', projectId: LAYOUT, askedToday: asked, now: NOW });
+      const result = requestLayoutExport({ supabase: user.client, serviceClient: service.client, userId: USER, clientId: 'client-claude', projectId: LAYOUT, askedToday: asked, now: NOW, ...(shotId ? { shotId } : {}) });
       return { service, result };
     };
+
+    // Review of the film (B1). This path looked for shots only: a film's own open clip was answered
+    // as an id the layout does not have, and with no list of films the tool that reads it threw.
+    it('answers the open clip of a film, and names the films where the id is neither', async () => {
+      const films: LayoutDoc['films'] = [{ id: 'film1', name: 'Film 1', cuts: [{ shotId: 'sh1', from: 0, to: 2 }] }];
+      const { service, result } = askAt(20, 3, [], [row({ shot_id: 'film1' })], { shotId: 'film1', films });
+      expect(await result).toMatchObject({ ok: true, replayed: true, request: { id: REQUEST, shotId: 'film1' } });
+      expect(service.rpcCalls).toEqual([]);
+      expect(await askAt(20, 3, [], [row()], { shotId: 'nothing', films }).result).toEqual({ ok: false, kind: 'noShot', docVersion: 4, shots: ['sh1'], films: ['film1'] });
+    });
 
     it('asks for no new clip where the table no longer holds the day\'s requests', async () => {
       const { service, result } = askAt(20, 3);

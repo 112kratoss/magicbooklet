@@ -19,6 +19,9 @@ const MODULES = [
   'layout-assistant.ts',
   'layout-camera-framing.ts',
   'layout-camera-scale.ts',
+  'layout-camera-stops.ts',
+  'layout-camera-jumps.ts',
+  'layout-camera-window.ts',
   'layout-doc-limits.ts',
   'layout-doc-validator.ts',
   'layout-doc.ts',
@@ -50,6 +53,12 @@ const MODULES = [
   'layout-effects-shape.ts',
   'layout-effects-words.ts',
   'layout-effects.ts',
+  'layout-film-frames.ts',
+  'layout-film-words.ts',
+  'layout-camera-report-lines.ts',
+  'layout-film-ops.ts',
+  'layout-film-report.ts',
+  'layout-film-view.ts',
   'layout-op-schemas.ts',
   'layout-ops.ts',
   'layout-presence.ts',
@@ -77,6 +86,9 @@ const MODULES = [
   'layout-size-report.ts',
   'layout-built-overlap.ts',
   'layout-view-range.ts',
+  'layout-handoff-film.ts',
+  'layout-in-steps.ts',
+  'layout-handoff-film-runs.ts',
 ];
 
 function importsOf(file: string): string[] {

@@ -57,11 +57,11 @@ export type LayoutClipDrawer =
   /** `expectedSeconds` is left out where the request was made before, and its first answer said it. */
   | { by: 'server'; expectedSeconds?: number }
   /**
-   * `off`: switched off, or a wake cannot be sent from here. `too_long`: past the limit above, or
-   * stopped before. `too_heavy`: a frame of it is more than a clip's may be, mostly for what is close
-   * to the camera. `day_used`: the site's day is spent.
+   * `off`: switched off, or a wake cannot be sent from here. `film`: of several shots. `too_long`: past
+   * the limit above, or stopped before. `too_heavy`: a frame of it is more than a clip's may be, mostly
+   * for what is close to the camera. `day_used`: the site's day is spent.
    */
-  | { by: 'studio'; why: 'off' | 'too_long' | 'too_heavy' | 'day_used' };
+  | { by: 'studio'; why: 'off' | 'film' | 'too_long' | 'too_heavy' | 'day_used' };
 
 export async function chooseLayoutClipDrawer({
   serviceClient,

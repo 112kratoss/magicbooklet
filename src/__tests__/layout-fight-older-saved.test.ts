@@ -23,7 +23,12 @@ const misses = (of: LayoutDoc) => buildLayoutShotReport(of, 'sh1').problems.filt
 describe('a fight with an older person, saved before they stooped ahead', () => {
   it('reads as it did, in the report and in the prompt', () => {
     expect(buildLayoutShotReport(doc, 'sh1').problems.map((problem) => problem.message)).toEqual(saved.problems);
-    expect(blows(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action!)).toBe(blows(saved.action));
+    // Each blow by its own words, in the same order: how many of them a long prompt has room for is not how the fight reads.
+    const told = blows(buildLayoutHandoff(doc, 'sh1', { ...MUSE, wordsFor: () => ({ fewest: 1, most: 5000 }) }).parts.action)!;
+    const places = blows(saved.action)!.split(/(?<=\.) (?=\d)/u).map((words) => told.indexOf(words));
+    expect(places.length).toBeGreaterThan(1);
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
   });
 
   it('takes an effect on each blow that the report has land, and keeps it there', () => {

@@ -67,7 +67,7 @@ export function layoutHandoffModel(descriptor: GenerationModelDescriptor): Layou
     mostSecondsWithReferences: VIDEO_RUN_DURATION_CAPS[modelId]?.references ?? null,
     aspects: aspects?.type === 'choice' ? aspects.options.map((option) => option.value).filter((value) => value.toLowerCase() !== 'auto') : [],
     clip: takesClip
-      ? { slot: 'videoReferences', minSeconds: minimumLengths.get('videoReferences')?.minDurationSeconds ?? null, maxSeconds: referenceVideos.maxDurationSeconds, opening: layoutRoleLines(grammar) }
+      ? { slot: 'videoReferences', minSeconds: minimumLengths.get('videoReferences')?.minDurationSeconds ?? null, maxSeconds: referenceVideos.maxDurationSeconds, opening: layoutRoleLines(grammar), filmOpening: layoutRoleLines(grammar, true) }
       : null,
     pictures: most > 0 ? { slot: 'imageReferences', max: most } : null,
     needs: !frames.startRequired ? null : most > 0 ? 'start frame or picture' : 'start frame',

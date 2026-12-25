@@ -54,9 +54,18 @@ function handleFor(name: string, taken: Set<string>): string {
   return handle;
 }
 
-function isEverSeen(view: LayoutShotView, entity: Entity): boolean {
-  const steps = Math.max(1, Math.round(view.shot.duration / LOOK_STEP_S));
-  return Array.from({ length: steps + 1 }, (_, step) => (view.shot.duration * step) / steps).some((time) => view.seen(entity.id, time)?.inFrame);
+export function isEverSeen(view: LayoutShotView, entity: Entity): boolean {
+  const lasts = view.shot.duration - view.from;
+  const steps = Math.max(1, Math.round(lasts / LOOK_STEP_S));
+  return Array.from({ length: steps + 1 }, (_, step) => view.from + (lasts * step) / steps).some((time) => view.seen(entity.id, time)?.inFrame);
+}
+
+/** A place and how it is to look. A shot has one; a film can go from one to another. */
+export interface LayoutPlaceLook {
+  id: string;
+  /** What a prompt calls it: "the place". */
+  name: string;
+  look?: LayoutFinishedLook;
 }
 
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
@@ -67,12 +76,18 @@ const withoutStop = (words: string): string => words.trim().replace(/[.。]+$/u,
  * `subjects` are the ones the prompt names, and `most` how many pictures the model takes (null: none).
  * Someone who is never in this shot is left out with their look: a picture of them would bring them in.
  */
-export function tellLooks(view: LayoutShotView, model: { name: string; most: number | null }, subjects: readonly Entity[], gone: ReadonlySet<string>): LayoutLooksTold {
+export function tellLooks(
+  view: LayoutShotView,
+  model: { name: string; most: number | null },
+  subjects: readonly Entity[],
+  gone: ReadonlySet<string>,
+  places: readonly LayoutPlaceLook[] = [{ id: view.scene.id, name: THE_PLACE, look: view.scene.look }],
+): LayoutLooksTold {
   const { scene } = view;
   const cast = scene.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId) && entity.look && isEverSeen(view, entity));
   const looks: Array<{ id: string; name: string; look: LayoutFinishedLook }> = [
     ...cast.map((entity) => ({ id: entity.id, name: view.nameOf(entity.id), look: entity.look! })),
-    ...(scene.look ? [{ id: scene.id, name: THE_PLACE, look: scene.look }] : []),
+    ...places.flatMap(({ id, name, look }) => (look ? [{ id, name, look }] : [])),
   ];
   const wanted = looks.filter(({ look }) => look.generationId !== undefined);
   const there = wanted.filter(({ look }) => !gone.has(look.generationId!));
@@ -107,7 +122,7 @@ export function tellLooks(view: LayoutShotView, model: { name: string; most: num
   return {
     words: sentences.length > 0 ? sentences.join(' ') : null,
     pictures,
-    without: [...subjects.filter((entity) => !toldIds.has(entity.id)).map((entity) => view.nameOf(entity.id)), ...(toldIds.has(scene.id) ? [] : [THE_PLACE])],
+    without: [...subjects.filter((entity) => !toldIds.has(entity.id)).map((entity) => view.nameOf(entity.id)), ...places.filter(({ id }) => !toldIds.has(id)).map(({ name }) => name)],
     doesNotFit,
   };
 }

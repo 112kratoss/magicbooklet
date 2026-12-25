@@ -459,7 +459,7 @@ describe('the report as a whole', () => {
     const text = renderLayoutReport(buildLayoutShotReport(doc, 'sh1'));
     expect(text.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
     expect(text).toMatch(/\(\+\d+ more labelled subjects: d-\d+, d-\d+, /);
-    expect(text.split('\n')[0]).toBe('SHOT sh1 "1A" 8s 24fps 16:9 super35 rig:sticks entities:30');
+    expect(text.split('\n')[0]).toBe('SHOT sh1 "1A" 8s 24fps 16:9 super35 rig:sticks path:flow entities:30');
   });
 
   it('leaves out the lines of features whole, the last first, names them, and keeps longest those just changed', () => {
@@ -550,7 +550,7 @@ describe('the report as a whole', () => {
     expect(text).not.toContain('…');
     const lines = text.split('\n');
     expect(lines.at(-2)).toMatch(/^PROBLEMS: L-.* and \d+ more \(the problems list has the first 12\)$/);
-    expect(lines.at(-1)).toMatch(/^WARNINGS \(advice\): off the floor of House interior, .* and 32 more; .*and \d+ more \(the warnings list has the first 12\)$/i);
+    expect(lines.at(-1)).toMatch(/^WARNINGS \(advice\): nobody who has a name is in the picture of this shot at any time: .* unless it is meant to be empty; and \d+ more \(the warnings list has the first 12\)$/i);
     // Whoever the text has no line for is among those it says it left out.
     expect(notShown).toHaveLength(38 - lines.filter((line) => line.startsWith('L-')).length);
     expect(text).toContain(`(+${notShown.length} more labelled subjects`);

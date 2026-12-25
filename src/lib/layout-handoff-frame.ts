@@ -96,6 +96,10 @@ export function isBeside(entity: Entity, state: Stands, place: V3): boolean {
 export interface PartInFrame {
   /** The larger of its height and its width, as a share of the picture's. */
   share: number;
+  /** The share of the picture that the box round it takes. */
+  area: number;
+  /** Where the middle of what shows of it is, from the left edge of the picture. */
+  across: number;
   /** Whether the middle of the picture is on it. */
   middle: boolean;
   /** How far ahead the nearest of it is, metres. */
@@ -135,7 +139,7 @@ function crowdInFrame(lens: Projector, entity: Entity, { position, heading }: St
     ahead = Math.min(ahead, Math.max(lens.near, at.z - HALF_A_PERSON_M));
     middle ||= Math.abs(x - 0.5) < wide && Math.min(head, foot) < 0.5 && Math.max(head, foot) > 0.5;
   }
-  return ahead === Infinity ? null : { share: Math.max(right - left, bottom - top), middle, ahead };
+  return ahead === Infinity ? null : { share: Math.max(right - left, bottom - top), area: (right - left) * (bottom - top), across: (left + right) / 2, middle, ahead };
 }
 
 /** The part of something that is in the picture. Null where none of it is. */
@@ -155,7 +159,7 @@ export function partInFrame(lens: Projector, entity: Entity, state: Stands): Par
     }
   }
   if (ahead === Infinity) return null;
-  return { share: Math.max(right - left, bottom - top), middle: left < 0.5 && right > 0.5 && top < 0.5 && bottom > 0.5, ahead };
+  return { share: Math.max(right - left, bottom - top), area: (right - left) * (bottom - top), across: (left + right) / 2, middle: left < 0.5 && right > 0.5 && top < 0.5 && bottom > 0.5, ahead };
 }
 
 /** How far ahead the nearest of all that is in the picture is, the floor at its foot among it, metres. Infinity where it shows nothing. */

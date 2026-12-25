@@ -13,7 +13,7 @@ import {
   subjectCount,
   type LayoutStudioState,
 } from '@/lib/layout-studio-store';
-import { sceneOf, selectedEntityIds, shotOf } from '@/lib/layout-view-host';
+import { drawLayoutShot, sceneOf, selectedEntityIds, shotOf } from '@/lib/layout-view-host';
 
 import { sampleStudioState } from './layout-studio-test-support';
 
@@ -174,6 +174,44 @@ describe('the host the layout view is handed', () => {
     host.report({ kind: 'picked', target: { kind: 'camera' }, additive: false });
     expect(onGesture).not.toHaveBeenCalled();
     expect(store.getState().selection).toEqual({ kind: 'camera' });
+  });
+
+  it('shows the view a shot that is only drawn, before an agent’s clip, and leaves the studio where it is', () => {
+    const selection = { kind: 'entity', entityId: 'kenji' } as const;
+    const store = createLayoutStudioStore(initial({ selection, time: 3, playing: true }));
+    const host = createViewportHost(store);
+    const told: Array<string | null> = [];
+    host.subscribe((state) => told.push(state.shotId));
+    const open = store.getState().shotId!;
+    store.setState({ viewShot: { sceneId: 'scene-2', shotId: 'far' } });
+    expect(host.getState()).toMatchObject({ readOnly: true, playing: false, sceneId: 'scene-2', shotId: 'far', selection: null, time: 0 });
+    store.setState({ agentExport: { phase: 'drawing', askedBy: null, sceneId: 'scene-1', shotId: 'clip', shotName: '1B', done: 0, total: 0 } });
+    expect(host.getState().shotId).toBe('far');
+    host.report({ kind: 'picked', target: { kind: 'camera' }, additive: false });
+    expect(store.getState()).toMatchObject({ selection, shotId: open, time: 3, playing: true });
+    store.setState({ viewShot: null, agentExport: null });
+    expect(host.getState()).toBe(store.getState());
+    expect(told).toEqual(['far', 'far', open]);
+  });
+
+  it('draws one frame of any shot and gives the view back, whatever happens', () => {
+    const calls: unknown[] = [];
+    const source = {
+      canvas: {} as HTMLCanvasElement,
+      draw: (time: number) => {
+        calls.push(time);
+        if (time < 0) throw new Error('lost');
+      },
+      showShot: (place: { sceneId: string; shotId: string } | null) => {
+        calls.push(place?.shotId ?? null);
+        return place?.shotId !== 'gone';
+      },
+    };
+    const size = { width: 640, height: 360 };
+    expect(drawLayoutShot(source, { sceneId: 'scene-2', shotId: 'far' }, 2, size)).toBe(true);
+    expect(drawLayoutShot(source, { sceneId: 'scene-2', shotId: 'gone' }, 2, size)).toBe(false);
+    expect(() => drawLayoutShot(source, { sceneId: 'scene-2', shotId: 'far' }, -1, size)).toThrow('lost');
+    expect(calls).toEqual(['far', 2, null, 'gone', 'far', -1, null]);
   });
 
   describe('while an agent’s clip is drawn', () => {

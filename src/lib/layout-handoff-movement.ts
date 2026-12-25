@@ -32,7 +32,7 @@ const POSES: Partial<Record<GaitId, string>> = { sit: 'sits down', lie: 'lies do
 
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 const hasBody = (entity: Entity): boolean => ['people', 'animals'].includes(assetSpec(entity.assetId).category);
-const weightOf = (entities: readonly Entity[]): number => (entities.some((entity) => entity.label) ? LAYOUT_MOMENT_WEIGHT.move : LAYOUT_MOMENT_WEIGHT.detail);
+const weightOf = (entities: readonly Entity[]): number => (entities.some((entity) => entity.label) ? LAYOUT_MOMENT_WEIGHT.move : LAYOUT_MOMENT_WEIGHT.extra);
 
 /** Its own size over the ground at which a creature with wings has left it. */
 const ALOFT = 0.8;
@@ -89,9 +89,10 @@ function legsOf(view: LayoutShotView, id: string, footwork: readonly LayoutFootw
   }
   // An eased start or stop is slower than a move for a moment: at the ends of the shot that is still the move.
   const [first, last] = [legs[0], legs[legs.length - 1]];
-  if (first && first.from <= STEP_S * 2) first.from = 0;
+  if (first && first.from <= view.from + STEP_S * 2) first.from = view.from;
   if (last && last.to >= view.shot.duration - STEP_S * 2) last.to = view.shot.duration;
-  return legs.filter((leg) => leg.metres >= SAME_PLACE_M);
+  // Somebody in mid-stride all through a cut of a film goes somewhere, however short the cut is.
+  return legs.filter((leg) => leg.metres >= SAME_PLACE_M || (leg.from <= view.from && leg.to >= view.shot.duration));
 }
 
 interface Seen {
@@ -115,7 +116,7 @@ function seenIn(view: LayoutShotView, id: string, { from, to }: Pick<Leg, 'from'
   return { from: enters ? times[first - 1]! : from, to: leaves ? times[last + 1]! : to, enters, leaves };
 }
 
-/** The subject it comes to stand beside, which it was not beside before. */
+/** The subject it comes to stand beside, which it was not beside before, of those the picture ever has. */
 function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): string | null {
   const gap = (other: Entity, time: number) => {
     const [a, b] = [view.stateOf(entity.id, time), view.stateOf(other.id, time)];
@@ -127,7 +128,8 @@ function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): st
     .filter((other) => other.id !== entity.id && other.attachedTo !== entity.id && entity.attachedTo !== other.id && view.isThere(other.id, to))
     .map((other) => ({ other, end: gap(other, to), start: gap(other, from) }))
     .filter(({ end, start }) => end < BESIDE_M && start > end + 0.5)
-    .sort((a, b) => a.end - b.end)[0];
+    .sort((a, b) => a.end - b.end)
+    .find(({ other }) => timesOf(view).some((time) => view.seen(other.id, time)?.inFrame));
   return near ? view.nameOf(near.other.id) : null;
 }
 
@@ -221,7 +223,8 @@ function directionOf(view: LayoutShotView, id: string, { from, to }: Seen): stri
   // Depth counts where it is most of the move: a walk across the picture that bends away and back has not turned.
   const turning = (deep.reach > across.reach ? turnWords(deep.parts, true) : null) ?? turnWords(across.parts, false);
   if (turning) return turning;
-  if (net < SAME_PLACE_M) return 'and comes back to the same place';
+  // One who hardly went anywhere while they were in the picture has not come back.
+  if (net < SAME_PLACE_M && Math.max(across.reach, deep.reach) >= SAME_PLACE_M) return 'and comes back to the same place';
   const whole = sum(ways);
   return Math.hypot(whole.side, whole.away) < net / 2 ? 'on while the camera goes round' : wayWords(whole);
 }
@@ -234,14 +237,18 @@ function endWords(view: LayoutShotView, entity: Entity, time: number): string {
   return [placeWords(seen.across, true), ...size, ...whole].join(', ');
 }
 
-function moveWords(view: LayoutShotView, entity: Entity, seen: Seen, verb: string, carries: readonly Entity[], withNumbers: boolean): string {
+/** In whole, and with no more than what happens. */
+function moveWords(view: LayoutShotView, entity: Entity, seen: Seen, verb: string, carries: readonly Entity[], withNumbers: boolean): [string, string] {
   const goal = arrivesAt(view, entity, seen);
   const load = carries.length > 0 ? `, carrying ${list(carries.map(({ id }) => view.nameOf(id)))}` : '';
   const goes = `${view.nameOf(entity.id)} ${verb} ${seen.enters ? 'into the frame, ' : ''}${directionOf(view, entity.id, seen)}${load}${goal ? `, up to ${goal}` : ''}`;
-  if (seen.leaves) return `${goes}, and ${seen.enters ? 'out of it again' : 'leaves the frame'}`;
+  if (seen.leaves) {
+    const out = `${goes}, and ${seen.enters ? 'out of it again' : 'leaves the frame'}`;
+    return [out, out];
+  }
   const stops = seen.to < view.shot.duration - STEP_S;
-  if (!withNumbers) return stops ? `${goes}, and stops` : goes;
-  return `${goes}, ${stops ? 'and stops' : 'still moving at the end,'} ${endWords(view, entity, seen.to)}`;
+  const short = stops ? `${goes}, and stops` : goes;
+  return [withNumbers ? `${goes}, ${stops ? 'and stops' : 'still moving at the end,'} ${endWords(view, entity, seen.to)}` : short, short];
 }
 
 /** Whether the camera is in it, or stands on it and rides with it: then it goes nowhere in the picture. */
@@ -266,8 +273,8 @@ function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers:
       const stops = leg.to < view.shot.duration - STEP_S;
       return { atS: leg.from, lengthS: leg.to - leg.from, who: one.id, words: `${view.nameOf(entity.id)} ${verb} on, the camera on board${stops ? ', and stops' : ''}`, weight: weightOf([entity, ...carries]) };
     }
-    const words = moveWords(view, one, seen, verb, one === entity ? carries : [], withNumbers);
-    return { atS: seen.from, lengthS: seen.to - seen.from, who: one.id, words, weight: weightOf([entity, ...carries]) };
+    const [words, short] = moveWords(view, one, seen, verb, one === entity ? carries : [], withNumbers);
+    return { atS: seen.from, lengthS: seen.to - seen.from, who: one.id, words, ...(short !== words ? { short } : {}), weight: weightOf([entity, ...carries]) };
   }
   return null;
 }
@@ -296,6 +303,8 @@ function poseMoments(view: LayoutShotView, entity: Entity, gaits: ReadonlyArray<
     const words = POSES[mark.gait];
     const before = marks[index - 1];
     if (!words || mark.time > view.shot.duration || (!before && mark.gait !== 'gesture')) return [];
+    // Whoever sat down before a cut begins is told as sitting in its first frame.
+    if (mark.time < view.from && mark.gait !== 'gesture') return [];
     const [earlier, later] = [times.findLastIndex((time) => time < mark.time - SAME_TIME), times.findIndex((time) => time > mark.time + SAME_TIME)];
     // One they are in already is not told again, and one that the next mark ends at once is never seen. Only a crouch is seen on the way to its mark.
     if (mark.gait === 'crouch' ? before?.gait === 'crouch' : (before && gaits[earlier] === mark.gait) || (later >= 0 && gaits[later] !== mark.gait)) return [];

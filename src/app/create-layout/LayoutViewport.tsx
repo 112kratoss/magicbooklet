@@ -4,7 +4,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, SegmentedControl, StatusCallout, Text, type SegmentedControlOption } from '@/components/DesignSystem';
-import { createViewportHost, layoutExportIsDrawing } from '@/lib/layout-studio-store';
+import { createLayoutFilmPlayer } from '@/lib/layout-film-player';
+import { createViewportHost, layoutExportIsDrawing, layoutViewLost } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import { layoutClipSize } from '@/lib/layout-export-plan';
@@ -13,6 +14,7 @@ import { createCleanFrameTarget, renderCleanFrame, type CleanFrameTarget } from 
 import type { LayoutModalHud } from '@/lib/layout-studio-modal';
 import { SceneManager } from '@/vendor/blockout/viewport/SceneManager';
 
+import LayoutViewGuides, { LayoutGuidesButton } from './LayoutViewGuides';
 import { LAYOUT_STUDIO_VIEW_CLASS } from './layout-studio-frame';
 import {
   STUDIO_HOLD_FIGURE_STYLE,
@@ -20,6 +22,7 @@ import {
   STUDIO_HOLD_READOUT_STYLE,
   STUDIO_HOLD_TYPED_STYLE,
   STUDIO_KEYS_LINE_STYLE,
+  STUDIO_OVER_PICTURE_STYLE,
 } from './layout-studio-styles';
 
 type WhichView = 'free' | 'camera';
@@ -91,10 +94,11 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
   const [canvasFocused, setCanvasFocused] = useState(false);
   const lookThrough = useLayoutStudio((state) => state.lookThrough);
   const delivering = useLayoutStudio((state) => state.mode === 'deliver');
+  const film = useLayoutStudio((state) => state.filmView !== null);
   const hold = useLayoutStudio((state) => state.modal);
   // The keys for what is selected, where they can be used: the free view of a layout that can change.
   const keysFor = useLayoutStudio((state) =>
-    state.readOnly || state.lookThrough || state.mode === 'deliver'
+    state.readOnly || state.lookThrough || state.mode === 'deliver' || state.filmView !== null
       ? null
       : state.selection?.kind === 'camera'
         ? 'camera'
@@ -237,26 +241,37 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       draw(time, width, height) {
         renderCleanFrame(view, targets.get(), { time, width, height, look: 'flat' });
       },
+      showShot(place) {
+        // The view hears of it, and has the shot's scene built, before this returns.
+        if (place && !shotOf({ doc: store.getState().doc, ...place })) return false;
+        store.setState({ viewShot: place });
+        return true;
+      },
     };
     deliver.attachFrames(frames);
 
     // Deliver: the live view stands down and the clip's canvas takes its place, drawn again
     // whenever the playhead or the layout changes. What is on screen is what is exported.
+    // A film on screen (layout-film-player.ts) takes the same place, over whichever is there.
+    let filmCanvas: HTMLCanvasElement | null = null;
+    const asPicture = (picture: HTMLCanvasElement, label: string) => {
+      picture.className = 'absolute inset-0 block h-full w-full';
+      picture.style.objectFit = 'contain';
+      picture.setAttribute('role', 'img');
+      picture.setAttribute('aria-label', label);
+      well.prepend(picture);
+    };
     const showClip = (on: boolean) => {
-      view.suspendLive = on;
-      canvas.style.display = on ? 'none' : '';
+      const still = on || filmCanvas !== null;
+      view.suspendLive = still;
+      canvas.style.display = still ? 'none' : '';
       if (on) {
         const clip = frames.canvas;
-        clip.className = 'absolute inset-0 block h-full w-full';
-        clip.style.objectFit = 'contain';
-        clip.setAttribute('role', 'img');
-        clip.setAttribute('aria-label', LAYOUT_STUDIO_WORDS.deliver.viewLabel);
+        asPicture(clip, LAYOUT_STUDIO_WORDS.deliver.viewLabel);
+        clip.style.display = filmCanvas ? 'none' : '';
         clip.dataset.layoutStudioClipCanvas = '';
-        well.prepend(clip);
-      } else {
-        cleanTarget?.canvas.remove();
-        view.requestRender();
-      }
+      } else cleanTarget?.canvas.remove();
+      if (!still) view.requestRender();
     };
     const drawClip = () => {
       const state = store.getState();
@@ -274,10 +289,26 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       const was = previous.mode === 'deliver';
       if (on !== was) showClip(on);
       // While an export draws, the canvas is the export's.
-      if (!on || layoutExportIsDrawing(state)) return;
-      if (!was || state.time !== previous.time || state.doc !== previous.doc || state.shotId !== previous.shotId || layoutExportIsDrawing(previous)) {
+      if (!on || layoutExportIsDrawing(state) || state.viewShot) return;
+      if (!was || state.time !== previous.time || state.doc !== previous.doc || state.shotId !== previous.shotId || previous.viewShot || layoutExportIsDrawing(previous)) {
         drawClip();
       }
+    });
+
+    const filmPlayer = createLayoutFilmPlayer({
+      store,
+      frames,
+      show(picture) {
+        filmCanvas?.remove();
+        filmCanvas = picture;
+        const delivers = store.getState().mode === 'deliver';
+        if (picture) {
+          asPicture(picture, LAYOUT_STUDIO_WORDS.film.viewLabel);
+          picture.dataset.layoutStudioFilmCanvas = '';
+        }
+        showClip(delivers);
+        if (!picture && delivers && !layoutExportIsDrawing(store.getState())) drawClip();
+      },
     });
 
     // The sign that the page's script has run and the scene is on screen; the E2E spec waits for it.
@@ -304,6 +335,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       removeTestHandle = null;
       unsubscribeGizmo();
       unsubscribeDeliver();
+      filmPlayer.stop();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPressWhileHeld, true);
       window.removeEventListener('blur', onWindowLeft);
@@ -312,6 +344,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       modal?.attachView(null);
       // The export draws its frames with this view: with the view gone it has none to draw.
       deliver.attachFrames(null);
+      store.setState({ viewShot: null });
       // The controller asks the view where it is looking: a view that is gone is no longer its view.
       controller.attachView(null);
       cleanTarget?.canvas.remove();
@@ -325,7 +358,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       // A view that says it failed must not go on running under its own message: the clock stops,
       // and the dead canvas leaves the page, so nothing draws, nothing ticks, and a keyboard or a
       // screen reader finds no "application" behind the card. Reload makes a new one.
-      store.setState({ playing: false });
+      store.setState(layoutViewLost(store.getState()));
       takeDown();
       setFailed(true);
     };
@@ -360,6 +393,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
       style={canvasFocused ? CANVAS_FOCUS_RING : undefined}
       data-layout-studio-view
     >
+      {failed ? null : <LayoutViewGuides />}
       <p id={descriptionId} className="sr-only">
         {LAYOUT_STUDIO_WORDS.view.description}
       </p>
@@ -384,8 +418,17 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
             className="max-w-xl"
           />
         </div>
-      ) : delivering ? null : (
-        <div className="absolute left-3 top-3">
+      ) : delivering ? null : film ? (
+        <div className="absolute left-3 top-3 flex gap-2">
+          <span style={STUDIO_OVER_PICTURE_STYLE}>
+            <Button variant="secondary" onClick={() => store.setState({ filmView: null })}>
+              {LAYOUT_STUDIO_WORDS.film.toShot}
+            </Button>
+          </span>
+          <LayoutGuidesButton />
+        </div>
+      ) : (
+        <div className="absolute left-3 top-3 flex gap-2">
           <SegmentedControl<WhichView>
             options={VIEW_OPTIONS}
             value={lookThrough ? 'camera' : 'free'}
@@ -394,6 +437,7 @@ export default function LayoutViewport({ overlay }: { overlay?: React.ReactNode 
             size="compact"
             fill={false}
           />
+          <LayoutGuidesButton />
         </div>
       )}
       {hold && !failed ? (
