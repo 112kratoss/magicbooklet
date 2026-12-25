@@ -576,6 +576,18 @@ describe('what comes after a fight', () => {
     expect(at(turned, 14).heading).toBeCloseTo(Math.PI);
   });
 
+  it('leaves somebody standing after a fight until the time they are told to sit, lie, fall or talk', () => {
+    const over = staged([lasting(8), person('a', -0.6), person('b', 0.6), fight([{ atS: 1, by: 'b', on: 'a', move: 'jab', outcome: 'lands' }])]);
+    const last = trackOf(over).at(-1)!;
+    const gaitAt = (doc: LayoutDoc, t: number) => new ShotEvaluator(doc.scenes[0]!, doc.scenes[0]!.shots[0]!).evaluate(t).entities.find((one) => one.entityId === 'a')!.gait;
+    expect(last.time).toBeLessThan(5);
+    for (const gait of ['sit', 'lie', 'fall', 'gesture', 'stand']) {
+      const doc = staged([goes(6, last.position.x, { z: last.position.z, gait })], over);
+      for (let t = last.time + 0.05; t < 6; t += 0.25) expect(gaitAt(doc, t), `${gait} at ${t}`).toBe('stand');
+      expect(gaitAt(doc, 6.5)).toBe(gait);
+    }
+  });
+
   it('gets somebody up from their face too, and lets them swim', () => {
     const lasts = lasting(20);
     const moves = (presetId: string) => [lasts, person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId }];

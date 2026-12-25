@@ -329,7 +329,8 @@ Booklet's fights (`src/lib/layout-fight.ts`, 2026-12-24) need both:
   from the last way they travelled. After footwork that is the wrong way round:
   somebody knocked down, or backing off, travelled backwards. So a mark at the
   same place after footwork keeps the facing the footwork ended with, and they
-  stand on the way to it instead of holding a stride (2026-12-25). Three things
+  stand on the way to it, whatever they do there once the mark's time has come,
+  instead of holding a stride (2026-12-25). Three things
   are drawn otherwise by it in a layout saved before, all of them for somebody at
   the place where a fight, a fall or a chase left them: the way they face there;
   their legs on the way to the first mark there; and, where that mark gives a

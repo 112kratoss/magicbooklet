@@ -326,7 +326,7 @@ export class ShotEvaluator {
         entityId: entity.id,
         position: r.position,
         heading,
-        gait: r.leg && spec.travels ? gait : r.leg && !r.leg.to.keepFacing && !standsAfterFootwork(r.leg) ? 'walk' : gait,
+        gait: r.leg && spec.travels ? gait : r.leg && standsAfterFootwork(r.leg) ? 'stand' : r.leg && !r.leg.to.keepFacing ? 'walk' : gait,
         distanceTravelled: r.distanceTravelled,
         speed: r.speed,
         joints
