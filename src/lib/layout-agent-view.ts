@@ -14,6 +14,8 @@
 import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
+import type { LayoutFinishedLook } from './layout-look';
 import type { LayoutOp } from './layout-op-schemas';
 import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
@@ -22,7 +24,7 @@ import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotRepo
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
  * problem's `message` is a sentence of ours with people's labels in it.
  */
-export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report', 'message'] as const;
+export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report', 'message', 'text', 'delivery', 'words'] as const;
 
 /** A layout with this many marks or fewer, camera keys included, is given with all of them. */
 export const LAYOUT_VIEW_MARKS_INLINE = 120;
@@ -90,6 +92,19 @@ class MarkBudget {
 const viaOf = (via: { x: number; y: number; z: number }[] | undefined): View =>
   via && via.length > 0 ? { via: via.map((point) => ({ x: metres(point.x), y: metres(point.y), z: metres(point.z) })) } : {};
 
+/** What was set of a scene's light beyond its preset, by the names set_light takes it under. */
+function lightView(environment: LayoutScene['environment']): View {
+  const light = {
+    ...(lightDirectionIsSet(environment) ? { from: { heading_deg: metres(sunHeadingDeg(environment)) }, elevation_deg: degrees(environment.sunElevation) } : {}),
+    ...(environment.sunColor ? { color: environment.sunColor } : {}),
+    ...(environment.lamps ? { lamps: environment.lamps.map(({ id, ...lamp }) => ({ lamp_id: id, ...lamp })) } : {}),
+  };
+  return Object.keys(light).length > 0 ? { light } : {};
+}
+
+const lookView = (look: LayoutFinishedLook | undefined): View =>
+  look ? { look: { ...(look.words ? { words: look.words } : {}), ...(look.generationId ? { generation_id: look.generationId } : {}) } } : {};
+
 function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budget: MarkBudget): View {
   const kitId = layoutKitId(scene.id);
   const tracks = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.marks]));
@@ -100,7 +115,9 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
     scene_id: scene.id,
     name: scene.name,
     set: scene.entities.find((entity) => entity.id === kitId)?.assetId ?? null,
+    ...lookView(scene.look),
     lighting: scene.environment.lighting,
+    ...lightView(scene.environment),
     entities: scene.entities
       .filter((entity) => entity.id !== kitId)
       .map((entity) => {
@@ -113,6 +130,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
           entity_id: entity.id,
           asset_id: entity.assetId,
           ...(entity.label ? { label: entity.label.text } : {}),
+          ...lookView(entity.look),
           x: metres(position.x),
           ...(position.y !== 0 ? { y: metres(position.y) } : {}),
           z: metres(position.z),
@@ -159,6 +177,7 @@ function shotView(shot: LayoutShot, withKeys: boolean, budget: MarkBudget): View
     shot_id: shot.id,
     name: shot.name,
     ...(shot.notes ? { notes: shot.notes } : {}),
+    ...(shot.cues ? { cues: shot.cues.map(({ id, at, length, ...cue }) => ({ cue_id: id, at_s: metres(at), ...(length ? { length_s: metres(length) } : {}), ...cue })) } : {}),
     duration_s: shot.duration,
     fps: shot.fps,
     aspect: shot.aspect,

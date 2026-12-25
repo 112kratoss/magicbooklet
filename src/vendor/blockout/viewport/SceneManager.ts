@@ -43,6 +43,7 @@ import {
   type FlatLookSubject
 } from '@/lib/layout-view-looks'
 import { isClick, makeUnpickable } from '@/lib/layout-view-picking'
+import { createLampRig, type LayoutLampRig } from '@/lib/layout-light-view'
 import { buildAsset, markMesh, labelSprite, type BuiltAsset } from './builders'
 
 /** Farther from the held thing than this, a point on its level is the horizon's and no place to move it to. */
@@ -132,6 +133,8 @@ export class SceneManager {
   private sun: THREE.DirectionalLight
   private ambient: THREE.HemisphereLight
   private clubLights: THREE.PointLight[] = []
+  /** The scene's own lamps: no lights at all until a layout has one. */
+  private lamps: LayoutLampRig
   /** Physical-sky dome for the *Sky lighting presets. Part of the clean export
    *  (deterministic scattering from the sun position); hidden in depth/normal
    *  passes and whenever a non-sky preset is active. */
@@ -270,6 +273,8 @@ export class SceneManager {
       this.clubLights.push(light)
       this.scene.add(light)
     }
+
+    this.lamps = createLampRig(this.scene, this.overlay)
 
     // Physical sky dome (huge, backside). Invisible until a *Sky preset is
     // active. Kept out of the overlay so it CAN reach the clean export pass.
@@ -775,9 +780,10 @@ export class SceneManager {
     this.ambient.color.set(p.sky)
     this.ambient.intensity = p.ambient
     this.sun.intensity = p.sun
-    this.sun.color.set(p.sunColor)
+    this.sun.color.set(env.sunColor ?? p.sunColor)
     this.scene.background = new THREE.Color(p.bg)
     for (const l of this.clubLights) l.intensity = p.club
+    this.lamps.set(env.lamps)
 
     // Sun direction from azimuth/elevation.
     const r = 30
@@ -1623,6 +1629,9 @@ export class SceneManager {
     // Attached entities ride their parent's CURRENT visual, but for one that is
     // being adjusted.
     followParents(this.visuals, tracked, adjusted)
+
+    // A lamp on something goes where that is drawn, a drag of it included.
+    this.lamps.follow((entityId) => this.visuals.get(entityId)?.root)
 
     aimShotCamera(this.shotCam, state.camera, this.shot)
 

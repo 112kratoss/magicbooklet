@@ -16,6 +16,7 @@ export interface LayoutClipModel extends LayoutClipLimits {
 export interface LayoutClipModelFacts {
   id: string;
   name: string;
+  /** The lengths of a run with a clip, which may stop short of the model's own. */
   runLengths: readonly number[];
   aspects: readonly string[];
   /** How many reference clips a run takes: none means the model is not offered. */

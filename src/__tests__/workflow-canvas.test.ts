@@ -23,13 +23,13 @@ import {
   validateWorkflowConnection,
   validateWorkflowTemplateAuthoringGraph,
   getResolvedWorkflowSubjects,
-  WORKFLOW_VIDEO_RUN_DURATION_CAPS,
   type ImageInputNodeData,
   type VideoGenerateNodeData,
   type WorkflowCanvasEdge,
 } from '@/lib/workflow-canvas';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 import { getVideoInputAffordances } from '@/lib/generation-model-affordances';
+import { VIDEO_RUN_DURATION_CAPS } from '@/lib/video-run-duration-caps';
 
 function createImageReferenceGraph(count: number, model: 'nano-banana-2' | 'nano-banana-pro' | 'gpt-image-2' = 'nano-banana-2') {
   const imageNode = createWorkflowNode('image-generate', { x: 240, y: 0 });
@@ -2080,7 +2080,7 @@ describe('a video step takes the frames its model takes, one side at a time', ()
             }
           }
         }
-        expect(WORKFLOW_VIDEO_RUN_DURATION_CAPS).toEqual(fromQuote);
+        expect(VIDEO_RUN_DURATION_CAPS).toEqual(fromQuote);
       });
 
       it('the reference clips\' combined length and the count references share', () => {

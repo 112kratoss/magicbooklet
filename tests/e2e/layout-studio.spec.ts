@@ -536,6 +536,133 @@ test.describe('Layout Studio', () => {
     expect(await askStudio(page, (studio) => studio.contexts())).toBe(2);
   });
 
+  test("a scene's own light is drawn in the studio, and never in the clip", async ({ page }) => {
+    await openStudio(page);
+    const doc = await askStudio(page, (studio) => studio.state().doc as unknown as LayoutDoc);
+    const scene = doc.scenes[0];
+    const lit = (fields: Record<string, unknown>): LayoutDoc => {
+      const light = Object.keys(fields).length > 0 ? [{ op: 'set_light', sceneId: scene.id, ...fields }] : [];
+      const result = applyLayoutOps(doc, [{ op: 'set_environment', sceneId: scene.id, lighting: 'night' }, ...light]);
+      if (!result.ok) throw new Error(JSON.stringify(result.errors));
+      return result.doc;
+    };
+    const frames = async (name: string, next: LayoutDoc) => {
+      await askStudio(page, (studio, given) => studio.setState({ doc: given }), next);
+      await twoFrames(page);
+      const [editor, flat] = await askStudio(
+        page,
+        async (studio, size) => [await studio.cleanFrame({ time: 2.5, look: 'editor', ...size }), await studio.cleanFrame({ time: 2.5, look: 'flat', ...size })],
+        FRAME,
+      );
+      if (EVIDENCE_DIR) fs.writeFileSync(path.join(EVIDENCE_DIR, `light-${name}.png`), Buffer.from(editor.png.split(',')[1], 'base64'));
+      return { editor: editor.sha256, flat: flat.sha256 };
+    };
+    if (EVIDENCE_DIR) fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+
+    const from = (side: string) => ({ from: { shotId: scene.shots[0].id, side }, elevationDeg: 25 });
+    const plain = await frames('night', lit({}));
+    const back = await frames('back-left', lit({ ...from('back_left'), color: '#9fb6d8' }));
+    const front = await frames('front-right', lit({ ...from('front_right'), color: '#9fb6d8' }));
+    const lamps = await frames('lamps', lit({ ...from('back_left'), lamps: [{ lampId: 'warm', x: 0.5, y: 2.4, z: 1, level: 1, on: 'amara' }, { lampId: 'red', x: -1, y: 2, z: 1, color: '#e5484d', level: 1, on: 'kenji' }] }));
+    expect(new Set([plain, back, front, lamps].map(({ editor }) => editor)).size).toBe(4);
+    expect(new Set([plain, back, front, lamps].map(({ flat }) => flat)).size).toBe(1);
+    // Taken out again, the view is what it was before there were any.
+    expect(await frames('night-again', lit({}))).toEqual(plain);
+    await saveEvidence(page, 'light-card');
+  });
+
+  test('light, lines and looks set in the panels reach the prompt Deliver writes', async ({ page }) => {
+    // The creator's library: a clip, which is no picture to choose, and two pictures.
+    const RAINCOAT = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const drawn = (colour: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#c9ced6"/><circle cx="150" cy="110" r="50" fill="#8a5a44"/><path d="M70 390 L95 185 H205 L230 390 Z" fill="${colour}"/></svg>`;
+    const library = [
+      { id: 'aaaaaaaa-0000-4000-8000-000000000003', category: 'video', title: 'A clip', colour: '#000000' },
+      { id: RAINCOAT, category: 'image', title: 'Red raincoat', colour: '#d92d20' },
+      { id: 'aaaaaaaa-0000-4000-8000-000000000002', category: 'image', title: 'Blue coat', colour: '#2563eb' },
+    ].map(({ colour, ...creation }) => ({ ...creation, status: 'succeeded', prompt: null, output_url: `https://media.example/${creation.id}.png`, preview_url: `https://media.example/${creation.id}.svg`, colour }));
+    await page.route(/https:\/\/media\.example\//, (route) => {
+      const one = library.find(({ id }) => route.request().url().includes(id))!;
+      return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: drawn(one.colour) });
+    });
+    const asked: string[] = [];
+    await page.route(/\/api\/generations\?/, (route) => {
+      if (route.request().headers().authorization !== SESSION_BEARER) return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+      const params = new URL(route.request().url()).searchParams;
+      asked.push(params.toString());
+      const ids = params.get('ids')?.split(',');
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ generations: library.filter(({ id }) => !ids || ids.includes(id)), pagination: { nextCursor: null } }) });
+    });
+    await openStudio(page);
+    const step = (name: string) => page.getByRole('radio', { name }).click();
+    const card = async (selector: string, name: string) => {
+      await page.locator(selector).scrollIntoViewIfNeeded();
+      await saveEvidence(page, name);
+    };
+    await step('Stage');
+    await page.getByRole('combobox', { name: 'Time of day' }).selectOption('goldenHour');
+    await page.getByRole('combobox', { name: 'Light from' }).selectOption('left');
+    await page.getByRole('button', { name: 'Add a lamp' }).click();
+    await card('[data-layout-studio-light]', '30-light-card');
+
+    await page.getByRole('button', { name: /^AMARA/ }).first().click();
+    const looks = page.locator('[data-layout-studio-looks]');
+    await looks.getByRole('group', { name: 'AMARA' }).getByRole('textbox', { name: 'In words' }).fill('red raincoat, black bag');
+    await looks.getByRole('group', { name: 'The place' }).getByRole('textbox', { name: 'In words' }).fill('wet street, neon signs');
+    await looks.getByRole('group', { name: 'AMARA' }).getByRole('button', { name: 'Choose a picture' }).click();
+    const picker = page.getByRole('dialog', { name: 'A picture for AMARA' });
+    await expect(picker.getByRole('listitem')).toHaveCount(2);
+    await saveEvidence(page, '34-picture-picker');
+    await picker.getByRole('button', { name: 'Red raincoat' }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(looks.getByRole('img', { name: 'The picture for AMARA' })).toBeVisible();
+    await card('[data-layout-studio-looks]', '35-look-card');
+
+    await step('Shoot');
+    await page.getByRole('button', { name: 'Add a line' }).click();
+    await page.getByRole('textbox', { name: 'What do they say?' }).fill('Wait for me!');
+    await page.getByRole('textbox', { name: 'What do they say?' }).press('Enter');
+    await page.getByRole('combobox', { name: 'Who says it' }).selectOption('amara');
+    const sound = page.locator('[data-layout-studio-sound]');
+    // Cancel is pressed with words in the field, which the press takes the focus out of: nothing is added.
+    await sound.getByRole('button', { name: 'Add music' }).click();
+    const music = sound.getByRole('textbox', { name: 'What music plays?' });
+    await expect(music).toBeFocused();
+    await page.keyboard.type('slow piano <3');
+    await page.keyboard.press('Enter');
+    await expect(music).toHaveAccessibleDescription(/can't be made: .*angle brackets/);
+    await expect(music).toHaveValue('slow piano <3');
+    await sound.getByRole('button', { name: 'Cancel' }).click();
+    await expect(music).toHaveCount(0);
+    await expect(sound.getByRole('button', { name: 'Add music' })).toBeFocused();
+    await expect(page.locator('[data-layout-studio-cues] span')).toHaveCount(1);
+    await card('[data-layout-studio-sound]', '31-sound-card');
+
+    await step('Deliver');
+    const prompt = page.locator('[data-layout-studio-prompt-text]');
+    await expect(prompt).toContainText('LIGHT: Golden hour, warm low sun. The main light is', COLD_PAGE);
+    await expect(prompt).toContainText('AMARA: “Wait for me!”');
+    const goal = page.getByRole('textbox', { name: 'What happens in this shot' });
+    await goal.fill('Amara runs for the taxi');
+    await goal.blur();
+    await expect(prompt).toContainText('GOAL: Amara runs for the taxi.');
+    await goal.fill('');
+    await goal.blur();
+    await expect(prompt).not.toContainText('Amara runs for the taxi');
+    await expect(goal).toHaveValue('');
+    await page.getByRole('combobox', { name: 'Write it for' }).selectOption('muse-video-2.0');
+    await expect(prompt).toContainText('First frame:');
+    await expect(prompt).toContainText('REFERENCES: @amara is AMARA: red raincoat, black bag. The place: wet street, neon signs.');
+    await expect(page.locator('[data-layout-studio-prompt-notes="pictures"] li')).toHaveText(['@amara: AMARA']);
+    // What the layout holds of the picture is its id: no address goes into it, or out to be saved.
+    const doc = JSON.stringify(await askStudio(page, (studio) => studio.state().doc));
+    expect(doc).toContain(`"generationId":"${RAINCOAT}"`);
+    expect(doc).not.toContain('media.example');
+    expect(asked.length).toBeGreaterThan(0);
+    await card('[data-layout-studio-prompt]', '32-prompt-card');
+    await page.getByRole('button', { name: 'Copy the prompt' }).scrollIntoViewIfNeeded();
+    await saveEvidence(page, '33-prompt-copy');
+  });
+
   test('placing and dropping to the ground work beside a labelled subject', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));

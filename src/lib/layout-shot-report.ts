@@ -21,13 +21,15 @@ import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
-import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
+import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
 import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
+import { cueAdvice } from './layout-cues';
+import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -187,7 +189,10 @@ export type LayoutProblemKind =
   /** Somebody who lies is on their feet at the next mark, with no time to get up. */
   | 'springs_up'
   /** Somebody on their feet goes to the ground of a fight's getting-up, with no blow. */
-  | 'tips_over';
+  | 'tips_over'
+  | 'face_in_shadow'
+  | 'line_timing'
+  | 'speaker_unseen';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -587,6 +592,24 @@ const STANDS_BELOW_M = 0.5;
 const NAMED_PER_LINE = 6;
 /** A blow ends on the body it is aimed at when it is nearer than this to the place, metres. */
 const BLOW_REACHES_M = 0.15;
+
+/**
+ * How far from where it is aimed a blow ends as the shot plays it, metres, where it no longer reaches:
+ * somebody's marks were changed after the fight was set. Null where it does, and where it was never
+ * to (a dodge). `stateOf` is of the blow's own moment. Read by the report and by the handoff, so
+ * that a prompt never has a blow land that the report says misses.
+ */
+export function blowFallsShort(hit: Pick<LayoutShotHit, 'by' | 'on' | 'move' | 'at' | 'outcome'>, entityOf: (id: string) => Entity | undefined, stateOf: (id: string) => EntityState | undefined): number | null {
+  if (hit.outcome === 'dodged' || hit.outcome === 'ducked') return null;
+  const [by, on] = [hit.by, hit.on].map((id): PosedFighter | null => {
+    const [entity, state] = [entityOf(id), stateOf(id)];
+    if (!entity || !state || !hasMannequinRig(entity.assetId)) return null;
+    return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
+  });
+  if (!by || !on) return null;
+  const metres = blowMissesBy(by, on, hit);
+  return metres <= BLOW_REACHES_M * on.stand.scale ? null : metres;
+}
 /** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
 const FIGHTERS_MEET_M = 0.35;
 /** The longest one leg of a dive or a fall takes, seconds. */
@@ -888,16 +911,9 @@ export function buildLayoutShotReport(
   }
   const missed = new Map<string, { hit: LayoutShotHit; by: number; more: number }>();
   for (const hit of hits) {
-    if (hit.outcome === 'dodged' || hit.outcome === 'ducked') continue;
-    if (![hit.by, hit.on].every((id) => hasMannequinRig(byId.get(id)!.assetId))) continue;
     const there = evaluator.evaluate(hit.t).entities;
-    const posed = (id: string): PosedFighter => {
-      const entity = byId.get(id)!;
-      const state = there.find((one) => one.entityId === id)!;
-      return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
-    };
-    const by = blowMissesBy(posed(hit.by), posed(hit.on), hit);
-    if (by <= BLOW_REACHES_M * posed(hit.on).stand.scale) continue;
+    const by = blowFallsShort(hit, (id) => byId.get(id), (id) => there.find((one) => one.entityId === id));
+    if (by === null) continue;
     const before = missed.get(`${hit.by}|${hit.on}`);
     if (before) before.more += 1;
     else missed.set(`${hit.by}|${hit.on}`, { hit, by, more: 0 });
@@ -993,6 +1009,38 @@ export function buildLayoutShotReport(
       });
     }
   }
+
+  if (lightDirectionIsSet(scene.environment)) {
+    for (const e of labelled) {
+      if (assetSpec(e.assetId).category !== 'people') continue;
+      const dark = subjectSamples.get(e.id)!.find((sample) => {
+        if (sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
+        const { entities } = evaluator.evaluate(sample.t);
+        const stateOf = (id: string) => entities.find((state) => state.entityId === id);
+        return faceIsInShadow(scene.environment, stateOf(e.id)!, stateOf);
+      });
+      if (!dark) continue;
+      problems.push({
+        kind: 'face_in_shadow',
+        severity: 'warning',
+        message: `${name(e.id)}'s face is in shadow in a close view at ${round1(dark.t)}s, with the light behind them: move the light with set_light, or put a lamp in front of them`,
+        entityIds: [e.id],
+        t: dark.t,
+      });
+    }
+  }
+
+  const cues = shot.cues ?? [];
+  const calls = (id: string) => (byId.has(id) ? name(id) : id);
+  const advice = cueAdvice(cues, shot.duration, calls, (id, t) => {
+    const state = evaluator.evaluate(t);
+    const speaker = state.entities.find((one) => one.entityId === id);
+    if (!speaker) return 'out_of_frame';
+    const looks = subjectView(state.camera, aspect, byId.get(id)!, speaker.position, speaker.heading);
+    if (!looks.inFrame) return 'out_of_frame';
+    return looks.facing === 'back' && ['MCU', 'CU', 'ECU'].includes(sizeFromFill(looks.fill)) ? 'back_turned' : 'seen';
+  });
+  for (const { kind, message, t, by } of advice) problems.push({ kind, severity: 'warning', message, ...(by ? { entityIds: [by] } : {}), t: round3(t) });
 
   return {
     sceneId: scene.id,

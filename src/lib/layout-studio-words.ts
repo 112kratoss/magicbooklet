@@ -1,5 +1,8 @@
 // Every word Layout Studio shows or says to a creator, in one place, so a change of wording is one
 // edit and a reviewer reads them together. No other studio file holds a sentence of its own.
+import type { LightingPresetId } from '@/vendor/blockout/engine/types';
+
+import type { LayoutLightSide } from './layout-light';
 import { formatTimecode } from './layout-studio-timeline-math';
 
 export const LAYOUT_STUDIO_NAME = 'Layout Studio';
@@ -234,6 +237,29 @@ export const LAYOUT_STUDIO_WORDS = {
   },
 
   /** Drafts of 2026-12-20 for the export pass: not yet read by the owner. */
+  /** Deliver's card with the shot written as a prompt (layout-handoff.ts). */
+  prompt: {
+    title: 'The prompt',
+    about: 'Your shot in words, to paste into any video model.',
+    model: 'Write it for',
+    goal: 'What happens in this shot',
+    goalHint: 'June hails a taxi and walks to it.',
+    text: 'Prompt',
+    copy: 'Copy the prompt',
+    copied: 'Copied',
+    copyFailed: 'It could not be copied. Select the text and copy it.',
+    loading: 'Writing the prompt',
+    failed: 'The prompt could not be written.',
+    retry: 'Write it again',
+    doesNotFit: 'Does not fit',
+    missing: 'Add to it',
+    loose: 'Check in the result',
+    leftOut: 'Left out to keep it short',
+    /** Over the pictures the prompt calls by name: the video creator gives a picture its @name from the name it is given there. */
+    pictures: 'Add these pictures, each under its @name',
+    /** "@june: JUNE" */
+    picture: (handle: string, name: string) => `${handle}: ${name}`,
+  },
   deliver: {
     viewLabel: 'The layout clip, as it will be exported',
     modelTitle: 'Make the clip for',
@@ -242,8 +268,8 @@ export const LAYOUT_STUDIO_WORDS = {
     /** The catalog could not be read: no list is offered in its place, and the clip is held to no model. */
     modelsFailed: 'The models could not be loaded, so the clip is not checked against one.',
     modelsRetry: 'Try again',
-    /** One model's limits, on its row: "Runs 4 to 15 s. Clips up to 15 s." */
-    modelRuns: (lengths: string) => `Runs ${lengths}.`,
+    /** One model's limits, under its name: "Runs 4 to 15 s with a clip. Clips up to 15 s." Some models run longer without one. */
+    modelRuns: (lengths: string) => `Runs ${lengths} with a clip.`,
     modelClipUpTo: (seconds: number) => `Clips up to ${seconds} s.`,
     clipTitle: 'The clip',
     /** "7 s · 1280 × 720 · 16:9 · 168 frames" */
@@ -256,7 +282,7 @@ export const LAYOUT_STUDIO_WORDS = {
     /** On a clip: the model whose limits it was held to, which the video creator opens on. */
     madeFor: (model: string) => `Made for ${model}.`,
     problems: {
-      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths}. This shot is ${seconds} s.`,
+      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths} with a clip. This shot is ${seconds} s.`,
       clipTooLong: (model: string, seconds: number, most: number) => `${model} takes a clip of up to ${most} s. This shot is ${seconds} s.`,
       clipTooShort: (model: string, seconds: number, least: number) => `${model} takes a clip of ${least} s or more. This shot is ${seconds} s.`,
       shape: (model: string, aspect: string) => `${model} has no ${aspect} shape.`,
@@ -473,6 +499,98 @@ export const LAYOUT_STUDIO_WORDS = {
     cancel: 'Cancel',
   },
 
+  sound: {
+    title: 'Sound',
+    about: 'Lines, sounds and music go into the prompt. The clip itself is silent.',
+    kinds: { line: 'Line', sound: 'Sound', music: 'Music' },
+    /** A cue's name: "Line at 3 s". */
+    cue: (kind: string, at: number) => `${kind} at ${at} s`,
+    line: 'What they say',
+    heard: 'What is heard',
+    by: 'Who says it',
+    voiceOver: 'A voice over',
+    delivery: 'How they say it',
+    at: 'Starts at (s)',
+    soundLength: 'Length (s), 0 for a moment',
+    musicLength: 'Length (s), 0 to the end',
+    goTo: 'Go to it',
+    remove: 'Remove',
+    cancel: 'Cancel',
+    addIt: 'Add',
+    add: { line: 'Add a line', sound: 'Add a sound', music: 'Add music' },
+    write: { line: 'What do they say?', sound: 'What is heard?', music: 'What music plays?' },
+  },
+  light: {
+    title: 'Light',
+    about: 'Seen here and written into the prompt. The clip itself stays evenly lit.',
+    time: 'Time of day',
+    times: {
+      day: 'Day',
+      goldenHour: 'Golden hour',
+      night: 'Night',
+      interiorWarm: 'Indoors, warm',
+      interiorCool: 'Indoors, cool',
+      club: 'Club',
+      middaySky: 'Midday, open sky',
+      goldenHourSky: 'Golden hour, open sky',
+      blueHourSky: 'Blue hour, open sky',
+    } as Record<LightingPresetId, string>,
+    from: 'Light from',
+    notSet: 'Not chosen',
+    sides: {
+      front: 'The camera',
+      front_left: 'Camera side, left',
+      left: 'The left',
+      back_left: 'Behind, left',
+      back: 'Behind them',
+      back_right: 'Behind, right',
+      right: 'The right',
+      front_right: 'Camera side, right',
+    } as Record<LayoutLightSide, string>,
+    height: 'Height (degrees)',
+    colour: 'Colour',
+    presetColour: 'As the time of day',
+    ownColour: (hex: string) => `Its own (${hex})`,
+    colours: { '#ffffff': 'White', '#ffd9a0': 'Warm', '#9fb6d8': 'Cool', '#e5484d': 'Red', '#3b82f6': 'Blue', '#d6409f': 'Pink', '#46a758': 'Green' } as Record<string, string>,
+    lamp: (number: number) => `Lamp ${number}`,
+    addLamp: 'Add a lamp',
+    removeLamp: (number: number) => `Remove lamp ${number}`,
+    level: 'Strength',
+    levels: { '0.3': 'Dim', '0.6': 'Medium', '1': 'Strong' } as Record<string, string>,
+    on: 'Moves with',
+    onNothing: 'Nothing',
+    /** Side by side in a narrow column, so the metres are said with the third. */
+    x: 'Left / right',
+    y: 'Height (m)',
+    z: 'Forward / back',
+  },
+  looks: {
+    title: 'Looks',
+    about: 'How they look in the finished video. It goes into the prompt; the shapes here stay plain.',
+    select: 'Select a person or a thing to say how it looks.',
+    place: 'The place',
+    /** The place, inside a sentence. */
+    thePlace: 'the place',
+    inWords: 'In words',
+    hint: 'Red raincoat, black bag',
+    placeHint: 'Wet street, neon signs',
+    choose: 'Choose a picture',
+    change: 'Change',
+    takeOut: 'Take out',
+    /** Of an id that gives the creator no picture to send, whatever the reason. */
+    notThere: 'This picture cannot be used. Choose another.',
+    pictureOf: (name: string) => `The picture for ${name}`,
+    picker: {
+      title: (name: string) => `A picture for ${name}`,
+      about: 'Your finished pictures, newest first.',
+      unnamed: 'A picture',
+      none: 'You have no finished pictures yet.',
+      loading: 'Loading your pictures',
+      more: 'Load more',
+      failed: 'Could not load your pictures. Try again',
+      close: 'Close',
+    },
+  },
   inspector: {
     title: 'Selected',
     nothing: 'Select something in the scene to change it.',
@@ -606,6 +724,7 @@ export const LAYOUT_STUDIO_WORDS = {
 
 /** What an edit is called, in the live region, in a toast and after "Undid" and "Redid". */
 export const LAYOUT_STUDIO_EDITS = {
+  shotNotes: 'Changed what happens in the shot',
   placed: (name: string) => `Added ${name}`,
   moved: (name: string) => `Moved ${name}`,
   movedSeveral: (count: number) => `Moved ${count} things`,
@@ -615,11 +734,23 @@ export const LAYOUT_STUDIO_EDITS = {
   resized: (name: string) => `Resized ${name}`,
   removed: (name: string) => `Removed ${name}`,
   removedSeveral: (count: number) => `Removed ${count} things`,
+  /** After either of those two, where more went than what was selected: "Removed JUNE, with 2 lines they say". */
+  removedWith: (removed: string, lines: number, lamps: number) => {
+    const gone = [
+      lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '',
+      lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : '',
+    ].filter(Boolean);
+    return gone.length > 0 ? `${removed}, with ${gone.join(' and ')}` : removed;
+  },
   duplicated: (name: string) => `Duplicated ${name}`,
   labelled: (name: string) => `Named ${name}`,
   unlabelled: (name: string) => `Removed the label of ${name}`,
   coloured: (name: string) => `Changed the colour of ${name}`,
   setChanged: 'Changed the set',
+  lightChanged: 'Changed the light',
+  lampAdded: 'Added a lamp',
+  soundChanged: 'Changed what is heard',
+  lookChanged: (name: string) => `Changed how ${name} looks`,
   markAdded: (name: string) => `Added a mark for ${name}`,
   /** I, or "Add a mark here", at a moment that has one: it is left as it is, with how they get there and how long they wait. */
   markAlreadyHere: (name: string) => `${name} has a mark at this moment already.`,

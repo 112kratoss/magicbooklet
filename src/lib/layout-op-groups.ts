@@ -15,6 +15,7 @@
  */
 
 import { layoutCatalogueOverview } from './layout-agent-catalogue';
+import { LAYOUT_DIRECTION_GROUP } from './layout-direction-group';
 import type { LayoutFeatureName } from './layout-features';
 import type { LayoutOpName } from './layout-op-schemas';
 
@@ -84,6 +85,7 @@ export const LAYOUT_OP_GROUPS = {
     abroad: [...FIGHTS_ABROAD, ...BLOWS_ABROAD],
     features: ['fight'],
   },
+  direction: LAYOUT_DIRECTION_GROUP,
 } as const satisfies Readonly<Record<string, LayoutOpGroup>>;
 
 export type LayoutOpGroupName = keyof typeof LAYOUT_OP_GROUPS;

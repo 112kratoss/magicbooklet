@@ -70,6 +70,8 @@ import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-move
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
 import { ownMotionMarks } from './layout-motions-own';
+import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
+import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
@@ -212,6 +214,9 @@ const LEAVES_MOVEMENT_ALONE: ReadonlySet<LayoutOpName> = new Set<LayoutOpName>([
   'apply_camera_move',
   'aim_lock',
   'frame_subject',
+  'set_light',
+  'set_cues',
+  'set_look',
 ]);
 
 /**
@@ -1104,6 +1109,91 @@ function settleRiders(scene: Scene): void {
   }
 }
 
+/* -------------------------------------------- cues ------------------------------------------- */
+
+/** Takes cues out, and says how many. A shot with none left holds no list, as one that never had any. */
+function dropCues(shot: Shot, goes: (cue: LayoutCue) => boolean): number {
+  const before = shot.cues?.length ?? 0;
+  const kept = shot.cues?.filter((cue) => !goes(cue)) ?? [];
+  if (kept.length > 0) shot.cues = kept;
+  else delete shot.cues;
+  return before - kept.length;
+}
+
+function setCues(scene: Scene, shot: Shot, op: Extract<LayoutOp, { op: 'set_cues' }>): void {
+  for (const [index, id] of (op.remove ?? []).entries()) {
+    if (dropCues(shot, (cue) => cue.id === id) === 0) throw new ApplyError(`shot "${shot.id}" has no cue "${id}"`, `remove.${index}`);
+  }
+  for (const [index, given] of (op.cues ?? []).entries()) {
+    const at = `cues.${index}`;
+    const list = (shot.cues ??= []);
+    const known = list.find((cue) => cue.id === given.cueId);
+    const next = { ...known, id: given.cueId, ...(given.kind && { kind: given.kind }), ...(given.atS !== undefined && { at: given.atS }), ...(given.text && { text: given.text }) } as LayoutCue;
+    if (!next.kind || next.at === undefined || !next.text) throw new ApplyError(`there is no cue "${given.cueId}" yet: a new one needs kind, atS and text`, at);
+    if (next.at >= shot.duration) throw new ApplyError(`the shot is ${shot.duration} s long, and a cue's time is the shot's own`, `${at}.atS`);
+    if (given.lengthS === null) delete next.length;
+    else if (given.lengthS !== undefined) next.length = given.lengthS;
+    if (given.by === null) delete next.by;
+    else if (given.by !== undefined) next.by = subjectInScene(scene, given.by, `${at}.by`).id;
+    if (given.delivery === null) delete next.delivery;
+    else if (given.delivery !== undefined) next.delivery = given.delivery;
+    if (next.kind !== 'line' && (next.by || next.delivery)) throw new ApplyError('only a line has a speaker ("by") and a delivery: leave them out of a sound or music', at);
+    if (known) list[list.indexOf(known)] = next;
+    else if (list.length >= LAYOUT_CUES.perShot) throw new ApplyError(`a shot holds at most ${LAYOUT_CUES.perShot} cues`, at);
+    else list.push(next);
+  }
+}
+
+/* ------------------------------------------- light ------------------------------------------- */
+
+/** Takes lamps out, and says how many. A scene with none left holds no list, as one that never had any. */
+function dropLamps(scene: Scene, goes: (lamp: LayoutLamp) => boolean): number {
+  const { environment } = scene;
+  const before = environment.lamps?.length ?? 0;
+  const kept = environment.lamps?.filter((lamp) => !goes(lamp)) ?? [];
+  if (kept.length > 0) environment.lamps = kept;
+  else delete environment.lamps;
+  return before - kept.length;
+}
+
+function setLight(motion: BatchMotion, scene: Scene, op: Extract<LayoutOp, { op: 'set_light' }>): void {
+  const { environment } = scene;
+  if (op.from && 'headingDeg' in op.from) environment.sunAzimuth = sunAzimuthFromHeading(op.from.headingDeg);
+  else if (op.from) {
+    const { shotId, side } = op.from;
+    const shot = scene.shots.find((candidate) => candidate.id === shotId);
+    if (!shot) throw new ApplyError(`no shot "${shotId}" in scene "${scene.id}"`, 'from.shotId');
+    environment.sunAzimuth = sunAzimuthFromHeading(headingOfSide(side, motion.cameraAt(scene, shot, 0).pan));
+  }
+  if (op.elevationDeg !== undefined) environment.sunElevation = toRad(op.elevationDeg);
+  if (op.color === 'preset') delete environment.sunColor;
+  else if (op.color) environment.sunColor = op.color;
+
+  for (const [index, id] of (op.removeLamps ?? []).entries()) {
+    if (!environment.lamps?.some((lamp) => lamp.id === id)) throw new ApplyError(`scene "${scene.id}" has no lamp "${id}"`, `removeLamps.${index}`);
+    dropLamps(scene, (lamp) => lamp.id === id);
+  }
+  for (const [index, { lampId, on, ...given }] of (op.lamps ?? []).entries()) {
+    const at = `lamps.${index}`;
+    const lamps = (environment.lamps ??= []);
+    const known = lamps.find((lamp) => lamp.id === lampId);
+    // Its place is measured from what it is on, so a lamp put on something, or taken off, is placed again.
+    const moved = known === undefined || (on !== undefined && (on ?? undefined) !== known.on);
+    if (moved && (given.x === undefined || given.y === undefined || given.z === undefined)) {
+      throw new ApplyError(known ? `lamp "${lampId}" is measured from what it is on: give x, y and z with "on"` : `there is no lamp "${lampId}" yet: a new one needs x, y and z`, at);
+    }
+    const next: LayoutLamp = { ...LAYOUT_LAMP_DEFAULTS, x: 0, y: 0, z: 0, ...known, ...given, id: lampId };
+    if (on === null) delete next.on;
+    else if (on !== undefined) next.on = subjectInScene(scene, on, `${at}.on`).id;
+    if (next.on && Math.max(Math.abs(next.x), Math.abs(next.z)) > LAYOUT_LAMP_REACH_M) {
+      throw new ApplyError(`a lamp on something stays within ${LAYOUT_LAMP_REACH_M} m of it: x and z are measured from that entity`, at);
+    }
+    if (known) lamps[lamps.indexOf(known)] = next;
+    else if (lamps.length >= LAYOUT_LAMPS_PER_SCENE) throw new ApplyError(`a scene holds at most ${LAYOUT_LAMPS_PER_SCENE} lamps: take one out with removeLamps`, at);
+    else lamps.push(next);
+  }
+}
+
 /** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
 function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | void {
   switch (op.op) {
@@ -1124,7 +1214,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       scene.entities = [];
       for (const take of scene.blocking) take.tracks = [];
       scene.environment = defaultLayoutEnvironment();
+      delete scene.look;
       for (const shot of scene.shots) {
+        delete shot.cues;
         shot.camera.marks = [];
         delete shot.camera.trackEntityId;
         delete shot.camera.mountEntityId;
@@ -1233,6 +1325,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         });
       }
       scene.entities = scene.entities.filter((existing) => existing.id !== entity.id);
+      const lamps = dropLamps(scene, (lamp) => lamp.on === entity.id);
       for (const take of scene.blocking) {
         take.tracks = take.tracks.filter((track) => track.entityId !== entity.id);
         // A blow at someone who is no longer there is a movement and nothing more.
@@ -1252,10 +1345,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           delete rider.attachedLocal;
         }
       }
+      let lines = 0;
       for (const shot of scene.shots) {
         if (shot.camera.trackEntityId === entity.id) delete shot.camera.trackEntityId;
+        lines += dropCues(shot, (cue) => cue.by === entity.id);
       }
-      return;
+      const gone = [lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '', lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : ''].filter(Boolean);
+      return gone.length > 0 ? `Removed ${entity.id}, with ${gone.join(' and ')}` : undefined;
     }
     case 'attach_entity': {
       const { scene, entity } = findEntity(doc, op.entityId);
@@ -1639,19 +1735,45 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
               'durationS',
             );
           }
+          const lastCue = Math.max(0, ...(shot.cues ?? []).map((cue) => cue.at));
+          if (op.durationS <= lastCue) {
+            throw new ApplyError(`cues run to ${lastCue} s; move or remove them before making the shot ${op.durationS} s long`, 'durationS');
+          }
         }
         shot.duration = op.durationS;
       }
       if (op.name !== undefined) shot.name = op.name;
       if (op.fps !== undefined) shot.fps = op.fps;
       if (op.aspect !== undefined) shot.aspect = op.aspect;
-      if (op.notes !== undefined) shot.notes = op.notes;
+      if (op.notes === null) delete shot.notes;
+      else if (op.notes !== undefined) shot.notes = op.notes;
       return;
     }
     case 'delete_shot': {
       const { scene, shot } = findShot(doc, op.shotId);
       if (scene.shots.length <= 1) throw new ApplyError('a scene keeps at least one shot', 'shotId');
       scene.shots = scene.shots.filter((existing) => existing.id !== shot.id);
+      return;
+    }
+    case 'set_light': {
+      setLight(motion, findScene(doc, op.sceneId), op);
+      return;
+    }
+    case 'set_look': {
+      const of = op.entityId === undefined ? findScene(doc, op.sceneId!) : findEntity(doc, op.entityId).entity;
+      if ('assetId' in of && isKit(of)) throw new ApplyError('the environment kit is the set: give the place its look with sceneId', 'entityId');
+      const look = { ...of.look };
+      if (op.words === null) delete look.words;
+      else if (op.words !== undefined) look.words = op.words;
+      if (op.generationId === null) delete look.generationId;
+      else if (op.generationId !== undefined) look.generationId = op.generationId;
+      if (look.words === undefined && look.generationId === undefined) delete of.look;
+      else of.look = look;
+      return;
+    }
+    case 'set_cues': {
+      const { scene, shot } = findShot(doc, op.shotId);
+      setCues(scene, shot, op);
       return;
     }
     case 'set_camera': {
@@ -2102,6 +2224,16 @@ export function describeLayoutOp(op: LayoutOp): string {
     }
     case 'delete_shot':
       return `Deleted shot ${op.shotId}`;
+    case 'set_light': {
+      const parts = [op.from || op.elevationDeg !== undefined ? 'where it comes from' : '', op.color ? 'its colour' : '', op.lamps || op.removeLamps ? 'the lamps' : ''].filter(Boolean);
+      return `Changed the light: ${parts.join(', ')}`;
+    }
+    case 'set_look':
+      return op.entityId ? `Changed how ${op.entityId} looks` : 'Changed how the place looks';
+    case 'set_cues': {
+      const count = (op.cues?.length ?? 0) + (op.remove?.length ?? 0);
+      return `Changed what is heard (${count} ${count === 1 ? 'cue' : 'cues'})`;
+    }
     case 'set_camera':
       return 'Set the camera';
     case 'add_camera_mark':

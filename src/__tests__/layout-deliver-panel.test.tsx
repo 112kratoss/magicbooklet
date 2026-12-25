@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,7 +11,7 @@ import type { LayoutDeliver } from '@/lib/layout-studio-deliver';
 import type { LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import { IDLE_LAYOUT_DELIVER, type LayoutDeliveredClip, type LayoutStudioState } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
-import { LayoutStudioActionsProvider, LayoutStudioProvider } from '@/lib/use-layout-studio';
+import { LayoutStudioActionsProvider, LayoutStudioProvider, type LayoutStudioActions } from '@/lib/use-layout-studio';
 import { shotOf } from '@/lib/layout-view-host';
 
 import { sampleStudioStore } from './layout-studio-test-support';
@@ -33,14 +33,14 @@ beforeEach(() => {
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-function studio(more: Partial<LayoutStudioState> = {}) {
+function studio(more: Partial<LayoutStudioState> = {}, actions: Partial<LayoutStudioActions> = {}) {
   const store = sampleStudioStore({ mode: 'deliver', layoutId: 'layout-1', docVersion: 2, saveState: 'saved', ...more });
   const controller = createLayoutStudioController(store);
   const deliver = { warm: vi.fn(), start: vi.fn(async () => {}), cancel: vi.fn(), store: vi.fn(async () => {}) } as unknown as LayoutDeliver;
   const saves = {} as LayoutSaveCoordinator;
   const show = (children: ReactNode) => (
     <LayoutStudioProvider value={store}>
-      <LayoutStudioActionsProvider value={{ controller, saves, deliver }}>{children}</LayoutStudioActionsProvider>
+      <LayoutStudioActionsProvider value={{ controller, saves, deliver, ...actions }}>{children}</LayoutStudioActionsProvider>
     </LayoutStudioProvider>
   );
   const clip = (extra: Partial<LayoutDeliveredClip> = {}): LayoutDeliveredClip => ({
@@ -79,7 +79,7 @@ describe("Deliver's panel", () => {
     expect(options.length).toBeGreaterThan(5);
     // What the chosen model asks of a clip, and the video creator's own sentence for it.
     const card = document.querySelector('[data-layout-studio-models]')!;
-    expect(card.textContent).toMatch(/Runs \d+ to \d+ s\./);
+    expect(card.textContent).toMatch(/Runs \d+ to \d+ s with a clip\. Clips up to \d+ s\./);
     expect(screen.getByText('Seedance 2.5 follows a layout clip: its camera, positions and timing.')).toBeTruthy();
     // The encoder is fetched as the panel opens.
     expect(deliver.warm).toHaveBeenCalledTimes(1);
@@ -181,7 +181,7 @@ describe("Deliver's panel", () => {
     expect(shotOf(store.getState())!.aspect).toBe('16:9');
 
     const length = document.querySelector('[data-layout-studio-problem="length"]') as HTMLElement;
-    expect(length.textContent).toMatch(/Seedance 2\.5 runs \d+ to \d+ s\. This shot is 7\.5 s\./);
+    expect(length.textContent).toMatch(/Seedance 2\.5 runs \d+ to \d+ s with a clip\. This shot is 7\.5 s\./);
     // 7.5 s is as near to 8 as to 7: the shorter is offered, and the walk that ends at 7 s allows it.
     fireEvent.click(within(length).getByRole('button', { name: 'Set the shot to 7 s' }));
     expect(shotOf(store.getState())!.duration).toBe(7);
@@ -189,6 +189,31 @@ describe("Deliver's panel", () => {
     // Each press was an edit like any other.
     act(() => controller.undo());
     expect(shotOf(store.getState())!.duration).toBe(7.5);
+  });
+
+  it('says before anything is pressed that a shot is longer than any run the model makes with a clip', () => {
+    // Wan 2.7 makes 15 s from words and 10 s from a clip: a 12 s clip for it was made, and then refused.
+    const { store, controller, deliver, show } = studio({ deliverModelId: 'wan-2.7' });
+    act(() => controller.setShot({ durationS: 12 }));
+    render(show(<LayoutDeliverPanel />));
+    expect(document.querySelector('[data-layout-studio-models]')!.textContent).toContain('Runs 2 to 10 s with a clip.');
+    const length = document.querySelector('[data-layout-studio-problem="length"]') as HTMLElement;
+    expect(length.textContent).toContain('Wan 2.7 runs 2 to 10 s with a clip. This shot is 12 s.');
+    const press = () => screen.getByRole('button', { name: 'Export layout clip' }) as HTMLButtonElement;
+    expect(press().disabled).toBe(true);
+    expect(screen.getByText('Make the shot fit Wan 2.7 to export it.')).toBeTruthy();
+
+    fireEvent.click(within(length).getByRole('button', { name: 'Set the shot to 10 s' }));
+    expect(shotOf(store.getState())!.duration).toBe(10);
+    expect(document.querySelector('[data-layout-studio-problem]')).toBeNull();
+    fireEvent.click(press());
+    expect(deliver.start).toHaveBeenCalledWith(expect.objectContaining({ durationS: 10 }), { model: expect.objectContaining({ id: 'wan-2.7' }) });
+
+    // One frame past the longest clip a model takes is past it too.
+    act(() => store.setState({ deliverModelId: 'seedance-2-5' }));
+    act(() => controller.setShot({ durationS: 30.04 }));
+    expect(document.querySelector('[data-layout-studio-problem="length"]')!.textContent).toContain('Seedance 2.5 takes a clip of up to 30 s. This shot is 30.04 s.');
+    expect(press().disabled).toBe(true);
   });
 
   it('exports only a shot the chosen model can take', () => {
@@ -519,5 +544,78 @@ describe('Deliver in the studio', () => {
     const { show } = studio();
     render(show(<LayoutMarkLane />));
     expect(document.querySelector('[data-layout-studio-lane]')!.textContent).toBe('');
+  });
+});
+
+describe("Deliver's prompt", () => {
+  const VIDEO = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models.filter((model) => model.kind === 'video');
+  const text = () => document.querySelector('[data-layout-studio-prompt-text]')?.textContent ?? '';
+  beforeEach(() => {
+    Object.assign(served, { catalog: { models: VIDEO }, summaries: VIDEO });
+  });
+  afterEach(() => {
+    Object.assign(served, { summaries: undefined });
+  });
+
+  it('is written for the clip\'s model, and for any other video model chosen, clip or none', async () => {
+    const { store, show } = studio();
+    render(show(<LayoutDeliverPanel />));
+    await waitFor(() => expect(text()).toMatch(/^Video 1 is the layout reference/));
+    const select = screen.getByRole('combobox', { name: 'Write it for' }) as HTMLSelectElement;
+    expect(select.value).toBe('seedance-2-5');
+    fireEvent.change(select, { target: { value: 'muse-video-2.0' } });
+    await waitFor(() => expect(text()).toMatch(/^GOAL: /));
+    expect(text()).toMatch(/AMARA in the centre \(50% across\)/);
+    expect(document.querySelector('[data-layout-studio-prompt-notes="does-not-fit"]')!.textContent).toMatch(/takes no reference clip/);
+    // The clip's own model is left as it was.
+    expect(store.getState().deliverModelId).toBeNull();
+    // Nothing a person reads names a tool of an agent's.
+    expect(document.querySelector('[data-layout-studio-prompt]')!.textContent).not.toMatch(/_|undefined/);
+  });
+
+  it('keeps what happens in the shot as its notes, in one line, and writes the prompt again with it', async () => {
+    const { store, show } = studio();
+    render(show(<LayoutDeliverPanel />));
+    const field = screen.getByRole('textbox', { name: 'What happens in this shot' }) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'Amara crosses\n to Kenji' } });
+    fireEvent.blur(field);
+    expect(shotOf(store.getState())!.notes).toBe('Amara crosses to Kenji');
+    await waitFor(() => expect(text()).toContain('GOAL: Amara crosses to Kenji. One continuous 7 s shot'));
+    // Emptied, it is gone from the layout and from the prompt, and is not put back.
+    const goal = () => screen.getByRole('textbox', { name: 'What happens in this shot' }) as HTMLTextAreaElement;
+    fireEvent.change(goal(), { target: { value: '' } });
+    fireEvent.blur(goal());
+    expect(shotOf(store.getState())).not.toHaveProperty('notes');
+    expect(goal().value).toBe('');
+    await waitFor(() => expect(text()).toContain('GOAL: One continuous 7 s shot'));
+  });
+
+  it('lists the pictures it calls by name, and calls none that is not the creator\'s', async () => {
+    const JUNE = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const THEIRS = 'aaaaaaaa-0000-4000-8000-000000000009';
+    const find = vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, id === THEIRS ? null : { id, name: '', src: `https://media.example/${id}.png` }])));
+    const { controller, show } = studio({}, { pictures: { page: vi.fn(), find } });
+    controller.setLook('amara', { words: 'red raincoat', generationId: JUNE });
+    controller.setLook('kenji', { words: 'grey suit', generationId: THEIRS });
+    render(show(<LayoutDeliverPanel />));
+    await waitFor(() => expect(text()).toContain('KENJI: grey suit.'));
+    expect(text()).toContain('REFERENCES: @amara is AMARA: red raincoat. KENJI: grey suit.');
+    const listed = document.querySelector('[data-layout-studio-prompt-notes="pictures"]')!;
+    expect([...listed.querySelectorAll('li')].map((one) => one.textContent)).toEqual(['@amara: AMARA']);
+    expect(listed.querySelector('img')!.getAttribute('src')).toContain(JUNE);
+    expect(document.querySelector('[data-layout-studio-prompt-notes="does-not-fit"]')!.textContent).toContain('There is no picture to send for KENJI');
+  });
+
+  it('is copied with one press, and says when it could not be', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    render(studio().show(<LayoutDeliverPanel />));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy the prompt' }));
+    await screen.findByRole('button', { name: 'Copied' });
+    expect(writeText).toHaveBeenCalledWith(text());
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'Copied' }));
+    await screen.findByText(LAYOUT_STUDIO_WORDS.prompt.copyFailed);
+    vi.unstubAllGlobals();
   });
 });

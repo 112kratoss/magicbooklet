@@ -189,6 +189,56 @@ describe("the layout studio's controller", () => {
     expect(store.getState().notice?.text).toBe('Removed 2 things');
   });
 
+  it('takes a lamp off whatever it is on, however high that stands', () => {
+    const { controller, store } = studio();
+    const lamp = () => sceneOf(store.getState())!.environment.lamps![0]!;
+    controller.moveEntity('car', { x: 499, y: 60, z: -499 });
+    controller.addLamp();
+    controller.putLampOn(lamp().id, 'car');
+    expect(lamp().on).toBe('car');
+    controller.putLampOn(lamp().id, null);
+    expect(store.getState().notice?.tone).toBe('done');
+    // As near to where it was as a lamp by itself can stand.
+    expect(lamp()).not.toHaveProperty('on');
+    expect(lamp().y).toBe(20);
+    expect(Math.abs(lamp().x)).toBeLessThanOrEqual(500);
+    expect(Math.abs(lamp().z)).toBeLessThanOrEqual(500);
+  });
+
+  it('takes out what happens in the shot, and Undo brings it back', () => {
+    const { controller, store } = studio();
+    controller.setShot({ notes: 'Amara crosses to Kenji' });
+    expect(controller.setShot({ notes: null })).toBe(true);
+    expect(shotOf(store.getState())).not.toHaveProperty('notes');
+    controller.undo();
+    expect(shotOf(store.getState())!.notes).toBe('Amara crosses to Kenji');
+  });
+
+  it('says so when lines and lamps go with what was removed, and Undo brings them back', () => {
+    const { controller, store } = studio();
+    const { sceneId, shotId } = store.getState();
+    const line = (cueId: string, by: string, atS: number) => ({ cueId, kind: 'line' as const, by, atS, text: 'Wait for me!' });
+    controller.commit('Lines and a lamp', [
+      { op: 'set_cues', shotId: shotId!, cues: [line('l1', 'amara', 1), line('l2', 'amara', 3), line('l3', 'kenji', 5)] },
+      { op: 'set_light', sceneId: sceneId!, lamps: [{ lampId: 'torch', on: 'amara', x: 0, y: 1, z: -1 }, { lampId: 'door', x: 4, y: 2, z: 0 }] },
+    ]);
+    const held = store.getState().doc;
+
+    store.setState({ selection: { kind: 'entity', entityId: 'amara' } });
+    controller.removeSelected();
+    expect(store.getState().notice?.text).toBe('Removed AMARA, with 2 lines they say and 1 lamp on them');
+    expect(shotOf(store.getState())!.cues?.map((cue) => cue.id)).toEqual(['l3']);
+    expect(sceneOf(store.getState())!.environment.lamps?.map((lamp) => lamp.id)).toEqual(['door']);
+
+    store.setState({ selection: { kind: 'entities', entityIds: ['kenji', 'car'] } });
+    controller.removeSelected();
+    expect(store.getState().notice?.text).toBe('Removed 2 things, with 1 line they say');
+
+    controller.undo();
+    controller.undo();
+    expect(store.getState().doc).toBe(held);
+  });
+
   it('changes the shot, the lens and the framing, and applies the engine presets', () => {
     const { controller, store } = studio();
     controller.setShot({ durationS: 9 });

@@ -64,7 +64,7 @@ describe('a fresh layout', () => {
   });
 
   it('has a line of documentation for every operation', () => {
-    expect(LAYOUT_OP_NAMES).toHaveLength(30);
+    expect(LAYOUT_OP_NAMES).toHaveLength(33);
     expect(Object.keys(LAYOUT_OP_DOCS).sort()).toEqual([...LAYOUT_OP_NAMES].sort());
   });
 });
@@ -245,6 +245,13 @@ describe('a batch applies whole or not at all', () => {
     expect(serializeLayoutDoc(doc)).toBe(before);
     next.scenes[0]!.blocking[0]!.tracks[0]!.marks[0]!.position.x = 99;
     expect(serializeLayoutDoc(doc)).toBe(before);
+  });
+
+  it('takes a shot\'s notes out with null, and leaves the shot as one that never had any', () => {
+    const noted = ok(applyLayoutOps(base(), [{ op: 'update_shot', shotId: 'sh1', notes: 'June hails a taxi' }]));
+    expect(noted.scenes[0]!.shots[0]!.notes).toBe('June hails a taxi');
+    expect(ok(applyLayoutOps(noted, [{ op: 'update_shot', shotId: 'sh1', notes: null }]))).toEqual(base());
+    expectRejected([{ op: 'update_shot', shotId: 'sh1', notes: '' }], /notes/);
   });
 
   it('says what each operation did, one plain line each', () => {

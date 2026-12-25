@@ -41,6 +41,7 @@ import { useLayoutAssistantStart } from '@/lib/use-layout-assistant-start';
 import { createLayoutStudioController, type LayoutStudioController } from '@/lib/layout-studio-controller';
 import { createLayoutDeliver, type LayoutDeliver } from '@/lib/layout-studio-deliver';
 import { createLayoutStudioModal, type LayoutStudioModal } from '@/lib/layout-studio-modal';
+import { createLayoutStudioPictures, type LayoutStudioPictures } from '@/lib/layout-studio-pictures';
 import { createLayoutSaveCoordinator, layoutLeavingNeedsAnAnswer, type LayoutSaveCoordinator } from '@/lib/layout-studio-save-coordinator';
 import { createLayoutStudioStore, creatorExportIsDrawing, initialLayoutStudioState, type LayoutStudioStore } from '@/lib/layout-studio-store';
 import { holdForLeaveGuard, useLeaveGuard } from '@/lib/use-leave-guard';
@@ -87,6 +88,8 @@ export interface LayoutStudio {
   modal: LayoutStudioModal;
   /** Makes the clips an agent asks for, which the follower hears of. */
   agentExport: LayoutAgentExport;
+  /** The creator's own pictures, for the looks. */
+  pictures: LayoutStudioPictures;
   /** Carries the session on the studio's requests, for the account it was opened by. */
   requests: LayoutSessionFetch;
   /** The stored layout the page's address names, to be opened once the studio is up. */
@@ -134,7 +137,9 @@ let pointerIsDown = false;
 function creatorIsMidGesture(): boolean {
   if (pointerIsDown) return true;
   const field = document.activeElement;
-  return field instanceof HTMLInputElement && (field.type === 'number' || field.type === 'text') && field.value !== field.defaultValue;
+  // The assistant's box is a text area too, and is never one of these: React keeps its two values the same.
+  const isWritten = field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && (field.type === 'number' || field.type === 'text'));
+  return isWritten && field.value !== field.defaultValue;
 }
 
 /**
@@ -249,6 +254,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
     // is opened for no run: a message costs what it uses, which is not known before it is asked.
     onOutOfCredits: () => openCreditTopUp(null),
   });
+  const pictures = createLayoutStudioPictures(requests.fetch);
   // Leaving was chosen at the leave question, for the address this studio's own entry has now
   // (`entryOpen`, which is not what the studio was opened as once a new layout was stored): the
   // entry is taken at its address from here on, so the layout it names is the one that opens
@@ -257,7 +263,7 @@ function createStudio(open: LayoutStudioOpen, session: LayoutSession | null, age
   const forgetEntries = (to: string | null): void => {
     if (layoutLeaveReturnsToEntry(entryOpen, to)) forgetLayoutShownOnLeave(entryPlace(), shownUnderGuardId, madeUnderKey);
   };
-  return { store, controller, saves, deliver, follower, assistant, modal, agentExport, requests, openId, start, resume, forgetEntries };
+  return { store, controller, saves, deliver, follower, assistant, modal, agentExport, pictures, requests, openId, start, resume, forgetEntries };
 }
 
 /** How long the bar's way back waits for a save before it goes all the same. */

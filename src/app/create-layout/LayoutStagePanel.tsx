@@ -11,6 +11,8 @@ import { isKitAsset, sceneOf } from '@/lib/layout-view-host';
 
 import { STUDIO_FIELD_STYLE, STUDIO_LIST_STYLE, STUDIO_SECTION_STYLE, STUDIO_SELECTED_ROW_STYLE } from './layout-studio-styles';
 import LayoutInspector from './LayoutInspector';
+import LayoutLightCard from './LayoutLightCard';
+import LayoutLookCard from './LayoutLookCard';
 import { STUDIO_ROW_CLASS } from './LayoutSceneOutline';
 import { StudioField, StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
@@ -127,12 +129,14 @@ function LayoutLibrary() {
   );
 }
 
-/** The Stage step: what is in the scene and where. */
+/** The Stage step: what is in the scene, where, in what light, and how it is to look when finished. */
 export default function LayoutStagePanel() {
   return (
     <>
       <LayoutInspector />
       <LayoutLibrary />
+      <LayoutLightCard />
+      <LayoutLookCard />
     </>
   );
 }

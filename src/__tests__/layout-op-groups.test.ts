@@ -74,12 +74,15 @@ describe('the notes a message is sent with', () => {
     ['Кенджи бьёт Джун', 'fight'],
     ['让他们打架', 'fight'],
     ['Lass die beiden tanzen', 'routines'],
+    ['Light her from behind, warm and low', 'direction'],
+    ['Haz que Ana diga hola a los tres segundos', 'direction'],
+    ['彼女に赤いコートを着せて', 'direction'],
   ])('are there for "%s"', (message, group) => {
     expect(chosenFor(message)).toContain(group);
   });
 
   it('are not sent for a word that only begins or ends alike', () => {
-    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'ライトを追加して', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Mets la lampe dans le coin']) {
+    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して']) {
       expect(chosenFor(message), message).toEqual([]);
     }
   });
@@ -96,7 +99,7 @@ describe('the notes a message is sent with', () => {
   it('follow the last two turns and what the open scene uses, whatever is written', () => {
     const turn = (text: string) => ({ role: 'user' as const, text });
     expect(chosenFor('Make it slower.', [turn('Have them dance.'), turn('Good.')])).toEqual(['routines']);
-    expect(chosenFor('Make it slower.', [turn('Have them dance.'), turn('Good.'), turn('Now the light.')])).toEqual([]);
+    expect(chosenFor('Make it slower.', [turn('Have them dance.'), turn('Good.'), turn('Now the car.')])).toEqual([]);
     const fought = applyLayoutOps(createLayoutDoc(), [{ op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: 'f', x: 0, z: 0, seed: 1 }]);
     if (!fought.ok) throw new Error('refused');
     expect(layoutAssistantOpGroups(fought.doc, { message: 'Make it slower.', history: [] })).toEqual(['fight']);
@@ -118,7 +121,9 @@ describe('the notes a message is sent with', () => {
 
 describe('the words of other languages', () => {
   it.each([
-    ['Ubah cahaya menjadi pukul 6 pagi', []],
+    ['Ubah cahaya menjadi pukul 6 pagi', ['direction']],
+    ['ライトを追加して', ['direction']],
+    ['Mets la lampe dans le coin', ['direction']],
     ['Un coup de zoom sur June', []],
     ['Socorro entra na sala', []],
     ['मार्च की सुबह', []],
@@ -170,9 +175,9 @@ describe('the text every message has', () => {
     const english = sent('Make them fight, then dance, with worda, wordb and wordc.');
     expect(english.groups).toEqual(['routines', 'fight']);
     expect(english.size).toBeLessThanOrEqual(most);
-    const other = sent('Flyt lampen lidt til venstre.');
+    const other = sent('Flyt stolen lidt til venstre.');
     expect(other).toEqual({ groups: [], size: fixed });
-    const uses = sent('Flyt lampen lidt til venstre.', Object.values(table).flatMap((group) => [...(group.features ?? [])]));
+    const uses = sent('Flyt stolen lidt til venstre.', Object.values(table).flatMap((group) => [...(group.features ?? [])]));
     expect(uses.groups).toContain('fight');
     expect(uses.size).toBeLessThanOrEqual(most);
   });

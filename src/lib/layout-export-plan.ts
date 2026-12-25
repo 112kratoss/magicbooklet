@@ -13,9 +13,9 @@ export const LAYOUT_CLIP_BITRATE = 8_000_000;
 /** A key frame every two seconds: a model's decoder seeks to any moment quickly. */
 export const LAYOUT_CLIP_KEY_FRAME_SECONDS = 2;
 
-/** What a model that takes a reference clip asks of one, as its catalog entry publishes it. */
+/** What a model that takes a reference clip asks of one (layout-deliver-catalog.ts). */
 export interface LayoutClipLimits {
-  /** The run lengths the model offers, in seconds. A run takes its length from the clip. */
+  /** The lengths a run with a clip can have on the model, in seconds. A run takes its length from the clip. */
   runLengths: readonly number[];
   /** The shapes the model offers ("16:9"); "auto" follows what it is given. */
   aspects: readonly string[];
@@ -84,8 +84,6 @@ export type LayoutClipProblem =
   /** The model does not offer the shot's shape. `setTo` is one it does, or null when it offers none of ours. */
   | { kind: 'shape'; shotAspect: AspectId; setTo: AspectId | null };
 
-const SAME_LENGTH_SECONDS = 0.05;
-
 /** The studio's shapes, in the order one is offered when the shot's own does not fit: wide first. */
 const WIDE_FIRST: readonly AspectId[] = ['16:9', '4:3', '1:1', '9:16', '2.39:1'];
 const TALL_FIRST: readonly AspectId[] = ['9:16', '1:1', '4:3', '16:9', '2.39:1'];
@@ -96,9 +94,8 @@ export function modelOffersAspect(limits: Pick<LayoutClipLimits, 'aspects'>, asp
 }
 
 /**
- * What about the shot does not fit the model, each with the one change that makes it fit. The
- * length a run can have is the model's own list; a reference clip also has a longest and sometimes
- * a shortest. What is judged is the clip the shot makes, whole frames at its rate, since that is
+ * What about the shot does not fit the model, each with the one change that makes it fit. A run
+ * with a clip has the model's list of lengths; the clip also has a longest and sometimes a shortest. What is judged is the clip the shot makes, whole frames at its rate, since that is
  * what the model is handed; what is said is the shot's own length. Nothing here changes the shot:
  * the studio offers the change as a button.
  */
@@ -107,22 +104,17 @@ export function layoutClipProblems(shot: LayoutExportShot, limits: LayoutClipLim
   const clipSeconds = planLayoutExport(shot).durationS;
   const longest = limits.maxClipSeconds ?? Infinity;
   const shortest = limits.minClipSeconds ?? 0;
-  const takes = limits.runLengths.filter((length) => length <= longest + SAME_LENGTH_SECONDS && length >= shortest - SAME_LENGTH_SECONDS);
-  const nearest = layoutRunDuration(clipSeconds, takes);
-  if (nearest && nearest.fit !== 'exact') {
+  const nearest = layoutRunDuration(clipSeconds, limits.runLengths.filter((length) => length <= longest && length >= shortest));
+  // Held to the frame, where a run's length is met within a hair: the start measures the clip, and
+  // refuses one that is a frame past either.
+  const past = clipSeconds > longest ? 'clipTooLong' : clipSeconds < shortest ? 'clipTooShort' : null;
+  if (past || (nearest && nearest.fit !== 'exact')) {
     problems.push({
       kind: 'length',
-      why: clipSeconds > longest + SAME_LENGTH_SECONDS ? 'clipTooLong' : clipSeconds < shortest - SAME_LENGTH_SECONDS ? 'clipTooShort' : 'notARunLength',
+      why: past ?? 'notARunLength',
       shotSeconds: shot.duration,
-      setTo: nearest.duration,
-    });
-  } else if (!nearest && (clipSeconds > longest + SAME_LENGTH_SECONDS || clipSeconds < shortest - SAME_LENGTH_SECONDS)) {
-    // A model that publishes no run lengths we can read still has a longest and a shortest clip.
-    problems.push({
-      kind: 'length',
-      why: clipSeconds > longest ? 'clipTooLong' : 'clipTooShort',
-      shotSeconds: shot.duration,
-      setTo: clipSeconds > longest ? Math.floor(longest) : Math.ceil(shortest),
+      // A model that publishes no run lengths we can read still has a longest and a shortest clip.
+      setTo: nearest?.duration ?? (past === 'clipTooLong' ? Math.floor(longest) : Math.ceil(shortest)),
     });
   }
   if (!modelOffersAspect(limits, shot.aspect)) {

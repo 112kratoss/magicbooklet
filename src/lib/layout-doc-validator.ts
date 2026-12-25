@@ -35,9 +35,13 @@ import {
   LAYOUT_SENSOR_IDS,
   isLayoutId,
   isLayoutPlainText,
+  isLayoutPromptText,
   type LayoutDoc,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS } from './layout-fight-moves';
+import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
+import { LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE } from './layout-light';
+import { LAYOUT_LOOK_WORDS_LENGTH, LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS } from './layout-look';
 
 export interface LayoutDocIssue {
   /** Where in the document, for example `scenes[0].shots[1].camera.marks[2].focalLength`. */
@@ -170,6 +174,12 @@ class Issues {
     return false;
   }
 
+  promptText(value: unknown, at: string, field: string, maxLength: number): value is string {
+    if (isLayoutPromptText(value, maxLength)) return true;
+    this.add(at + field, `must be 1 to ${maxLength} characters of plain text, on one line and not blank`);
+    return false;
+  }
+
   id(value: unknown, at: string, field: string): value is string {
     if (isLayoutId(value)) return true;
     this.add(at + field, 'must be an id: 1 to 32 lowercase letters, digits, "-" or "_", starting with a letter');
@@ -279,11 +289,22 @@ interface CheckedEntity {
   attachedTo: string | null;
 }
 
+/** Words, a picture, or both. The picture is an id and nothing else: a document holds no address. */
+function checkLook(issues: Issues, value: unknown, path: string): void {
+  const look = issues.dict(value, path);
+  if (!look || !issues.keys(look, path, '', [], ['words', 'generationId'])) return;
+  if (look.words === undefined && look.generationId === undefined) issues.add(path, 'has neither words nor a picture');
+  if (look.words !== undefined) issues.promptText(look.words, path, '.words', LAYOUT_LOOK_WORDS_LENGTH);
+  if (look.generationId !== undefined && !(typeof look.generationId === 'string' && LAYOUT_PICTURE_ID_PATTERN.test(look.generationId))) {
+    issues.add(`${path}.generationId`, `must be ${LAYOUT_PICTURE_ID_WORDS}`);
+  }
+}
+
 function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntity | null {
   const entity = issues.dict(value, path, '');
   if (!entity) return null;
   if (
-    !issues.keys(entity, path, '', ['id', 'assetId', 'name', 'transform'], ['label', 'attachedTo', 'attachedLocal'])
+    !issues.keys(entity, path, '', ['id', 'assetId', 'name', 'transform'], ['label', 'attachedTo', 'attachedLocal', 'look'])
   ) {
     return null;
   }
@@ -308,6 +329,8 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
       }
     }
   }
+
+  if (entity.look !== undefined) checkLook(issues, entity.look, `${path}.look`);
 
   let attachedTo: string | null = null;
   if (entity.attachedTo !== undefined) {
@@ -435,6 +458,30 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
   return entity.id;
 }
 
+function checkCues(issues: Issues, value: unknown, path: string, duration: number, entities: ReadonlyMap<string, CheckedEntity>): void {
+  const cues = issues.listOf(value, path, '', LAYOUT_CUES.perShot, 1);
+  const seen = new Set<string>();
+  for (let i = 0; cues && i < cues.length && !issues.full; i++) {
+    const at = `${path}[${i}]`;
+    const cue = issues.dict(cues[i], at);
+    if (!cue || !issues.keys(cue, at, '', ['id', 'kind', 'at', 'text'], ['length', 'by', 'delivery'])) continue;
+    if (issues.id(cue.id, at, '.id')) {
+      if (seen.has(cue.id)) issues.add(`${at}.id`, `two cues have the id "${cue.id}"`);
+      seen.add(cue.id);
+    }
+    issues.oneOf(cue.kind, at, '.kind', LAYOUT_CUE_KINDS);
+    // At the very end of a shot nothing can be heard, and no operation puts a cue there.
+    if (issues.number(cue.at, at, '.at', 0, duration) && cue.at === duration) issues.add(`${at}.at`, 'must be before the shot ends');
+    issues.promptText(cue.text, at, '.text', LAYOUT_CUES.textLength);
+    if (cue.length !== undefined) issues.number(cue.length, at, '.length', LAYOUT_CUES.shortestS, LIMITS.shotDurationMaxS);
+    if (cue.delivery !== undefined) issues.promptText(cue.delivery, at, '.delivery', LAYOUT_CUES.deliveryLength);
+    if (cue.kind !== 'line' && (cue.by !== undefined || cue.delivery !== undefined)) issues.add(at, 'only a line has a speaker and a delivery');
+    if (cue.by === undefined) continue;
+    const by = typeof cue.by === 'string' ? entities.get(cue.by) : undefined;
+    if (!by || by.isKit) issues.add(`${at}.by`, 'names an entity that is not in the scene');
+  }
+}
+
 function checkShot(
   issues: Issues,
   value: unknown,
@@ -445,7 +492,7 @@ function checkShot(
   const shot = issues.dict(value, path, '');
   if (!shot) return null;
   if (
-    !issues.keys(shot, path, '', ['id', 'name', 'duration', 'fps', 'aspect', 'blockingTakeId', 'camera'], ['notes'])
+    !issues.keys(shot, path, '', ['id', 'name', 'duration', 'fps', 'aspect', 'blockingTakeId', 'camera'], ['notes', 'cues'])
   ) {
     return null;
   }
@@ -458,6 +505,7 @@ function checkShot(
     issues.add(`${path}.blockingTakeId`, "must be its scene's take");
   }
   if (shot.notes !== undefined) issues.text(shot.notes, path, '.notes', LIMITS.notesLength);
+  if (shot.cues !== undefined) checkCues(issues, shot.cues, `${path}.cues`, typeof shot.duration === 'number' ? shot.duration : 0, entities);
 
   const cameraPath = `${path}.camera`;
   const camera = issues.dict(shot.camera, cameraPath, '');
@@ -567,11 +615,38 @@ function lastMarkTime(tracks: unknown): number {
   return latest;
 }
 
+function colour(issues: Issues, value: unknown, at: string, field: string): void {
+  if (typeof value !== 'string' || !LAYOUT_COLOR_PATTERN.test(value)) issues.add(at + field, 'must be a colour like "#3b82f6"');
+}
+
+function checkLamps(issues: Issues, value: unknown, path: string, entities: ReadonlyMap<string, CheckedEntity>): void {
+  const lamps = issues.listOf(value, path, '', LAYOUT_LAMPS_PER_SCENE, 1);
+  const seen = new Set<string>();
+  for (let i = 0; lamps && i < lamps.length && !issues.full; i++) {
+    const at = `${path}[${i}]`;
+    const lamp = issues.dict(lamps[i], at);
+    if (!lamp || !issues.keys(lamp, at, '', ['id', 'x', 'y', 'z', 'color', 'level'], ['on'])) continue;
+    if (issues.id(lamp.id, at, '.id')) {
+      if (seen.has(lamp.id)) issues.add(`${at}.id`, `two lamps have the id "${lamp.id}"`);
+      seen.add(lamp.id);
+    }
+    const reach = lamp.on === undefined ? LIMITS.coordM : LAYOUT_LAMP_REACH_M;
+    issues.number(lamp.x, at, '.x', -reach, reach);
+    issues.number(lamp.y, at, '.y', 0, LAYOUT_LAMP_REACH_M);
+    issues.number(lamp.z, at, '.z', -reach, reach);
+    colour(issues, lamp.color, at, '.color');
+    issues.number(lamp.level, at, '.level', 0, 1);
+    if (lamp.on === undefined) continue;
+    const on = typeof lamp.on === 'string' ? entities.get(lamp.on) : undefined;
+    if (!on || on.isKit) issues.add(`${at}.on`, 'names an entity that is not in the scene');
+  }
+}
+
 function checkScene(issues: Issues, value: unknown, path: string, taken: Set<string>): void {
   const scene = issues.dict(value, path, '');
   if (!scene) return;
   if (
-    !issues.keys(scene, path, '', ['id', 'name', 'number', 'environment', 'entities', 'blocking', 'shots'], ['scans'])
+    !issues.keys(scene, path, '', ['id', 'name', 'number', 'environment', 'entities', 'blocking', 'shots'], ['scans', 'look'])
   ) {
     return;
   }
@@ -588,16 +663,18 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
   if (scene.scans !== undefined && !(Array.isArray(scene.scans) && scene.scans.length === 0)) {
     issues.add(`${path}.scans`, 'a layout holds no location scans');
   }
+  if (scene.look !== undefined) checkLook(issues, scene.look, `${path}.look`);
 
   const environment = issues.dict(scene.environment, path, '.environment');
   if (
     environment &&
-    issues.keys(environment, path, '.environment', ['lighting', 'sunAzimuth', 'sunElevation', 'fog'])
+    issues.keys(environment, path, '.environment', ['lighting', 'sunAzimuth', 'sunElevation', 'fog'], ['sunColor', 'lamps'])
   ) {
     issues.oneOf(environment.lighting, path, '.environment.lighting', LAYOUT_LIGHTING_IDS);
     angle(issues, environment.sunAzimuth, path, '.environment.sunAzimuth');
     angle(issues, environment.sunElevation, path, '.environment.sunElevation');
     issues.number(environment.fog, path, '.environment.fog', 0, 1);
+    if (environment.sunColor !== undefined) colour(issues, environment.sunColor, path, '.environment.sunColor');
   }
 
   // One more than the cap, for the kit.
@@ -612,6 +689,7 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
     if (entity.isKit) kits++;
   }
   if (kits > 1) issues.add(`${path}.entities`, 'a scene has at most one environment kit');
+  if (environment?.lamps !== undefined) checkLamps(issues, environment.lamps, `${path}.environment.lamps`, entities);
   if (entities.size - kits > LIMITS.entitiesPerScene) {
     issues.add(`${path}.entities`, `a scene holds at most ${LIMITS.entitiesPerScene} entities, not counting the kit`);
   }

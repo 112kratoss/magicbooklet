@@ -171,6 +171,7 @@ function boundaryOffenders(files: string[], read: ImportReader = importsOf): str
 // Two are the server's: a layout's picture is drawn there from the same models (layout-pictures).
 const MAY_IMPORT_THREE = new Set([
   'app/create-layout/LayoutViewport.tsx',
+  'lib/layout-light-view.ts',
   'lib/layout-picture-raster.ts',
   'lib/layout-picture-stage.ts',
   'lib/layout-pictures.ts',
