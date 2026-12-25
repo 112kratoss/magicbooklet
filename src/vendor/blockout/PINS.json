@@ -66,7 +66,7 @@
       "upstreamPath": "src/engine/evaluate.ts",
       "upstreamGitBlob": "4a39a3d93d5522a02af3a31d395354a95d5fe397",
       "upstreamSha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b",
-      "sha256": "d2229112525ab72869a84607ab290010ff41fdf3457bce6cc039f0c49390902c"
+      "sha256": "bde6423925c8166eaf6d53a4bff03f05ffcb0d7c705e4d4214c6feaec706292e"
     },
     "engine/gaits.ts": {
       "upstreamPath": "src/engine/gaits.ts",

@@ -505,25 +505,3 @@ export const FOG_HORIZON_M = 60;
 export const fogsTogether = (densities: readonly number[]): number => Math.hypot(...densities);
 /** What a bolt of lightning keeps of its own colour however much fog is before it: it lights the fog it is in, so it is seen where a person is lost. */
 export const BOLT_IN_FOG = 0.6;
-
-/* ---------------------------------------- shaking the camera ---------------------------------------- */
-
-/** A jolt an effect gives whatever films it, for the camera's own shake to weaken by distance. */
-export interface EffectJolt {
-  atS: number;
-  durationS: number;
-  /** 0 to 1, beside it. */
-  strength: number;
-  at: LayoutEffectAnchor;
-  /** Metres it is felt over: beyond it, nothing. */
-  reachM: number;
-}
-
-/** The jolts of a scene's effects, as pure times of the scene: an explosion, a shockwave, lightning that strikes. */
-export function effectJolts(effects: readonly LayoutEffect[] | undefined): EffectJolt[] {
-  return (effects ?? []).flatMap((effect): EffectJolt[] => {
-    if (!effect.at || !['explosion', 'shockwave', 'lightning'].includes(effect.kind)) return [];
-    const size = effect.kind === 'lightning' ? 6 : effect.size!;
-    return [{ atS: effect.start, durationS: Math.min(1.2, 0.35 + size * 0.06), strength: Math.min(1, (0.35 + size * 0.06) * (0.6 + 0.6 * effect.strength)), at: effect.at, reachM: 8 + size * 5 }];
-  });
-}

@@ -43,7 +43,7 @@ import {
   frameSubjectsPose,
 } from './layout-camera-framing';
 import { LAYOUT_CAMERA_JUMP_WAY_OUT, layoutCameraJumps, layoutCameraJumpWords, type LayoutCameraJump } from './layout-camera-jumps';
-import { cameraMoveInWindow, cameraMoveStart, withoutSpentTravels, withoutTravel } from './layout-camera-window';
+import { cameraMoveInWindow, cameraMoveStart, withListedTravels, withoutSpentTravels, withoutTravel } from './layout-camera-window';
 import {
   cloneLayoutData,
   defaultLayoutEnvironment,
@@ -1987,7 +1987,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         nameCameraMarks(
           op.shotId,
           camera,
-          camera.marks.filter((mark) => mark.time <= shot.duration).map((mark) => ({ ...mark, id: '' })),
+          withoutSpentTravels(camera.marks.filter((mark) => mark.time <= shot.duration), camera.path).map((mark) => ({ ...mark, id: '' })),
         );
         // The same blow shakes a second camera on the same action.
         const felt = camera.shakes?.filter((shake) => shake.time <= shot.duration) ?? [];
@@ -2140,7 +2140,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           focal = mark.focalLength;
           return mark;
         });
-      setCameraMarks(shot, marks);
+      setCameraMarks(shot, withListedTravels(shot.camera.marks, marks));
       return;
     }
     case 'set_camera_options': {

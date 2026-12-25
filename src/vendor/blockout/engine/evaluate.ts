@@ -209,7 +209,7 @@ export class ShotEvaluator {
         ? new CameraFlow(this.cameraLegs, this.cameraTravels)
         : null
     this.rigNoise = new RigNoise(shot.camera.rig, shot.camera.seed)
-    this.shakes = layoutShakesAt(scene, shot).map((source, index) => new ShakeNoise(source, shot.camera.seed, index))
+    this.shakes = layoutShakesAt(scene, shot).map((source) => new ShakeNoise(source, shot.camera.seed))
 
     const take = scene.blocking.find((b) => b.id === shot.blockingTakeId) ?? scene.blocking[0]
     const tracked = new Set<string>()
@@ -564,7 +564,7 @@ export class ShotEvaluator {
     const noise = this.rigNoise.offsetAt(time, cam.rigIntensity)
     if (shaken && this.isShaken(time)) {
       for (const shake of this.shakes) {
-        const by = shake.offsetAt(time, position)
+        const by = shake.offsetAt(time, position, entities)
         noise.dx += by.dx
         noise.dy += by.dy
         noise.dz += by.dz
@@ -889,14 +889,22 @@ function flowTravel(travel: CameraTravel, until: number): FlowLeg {
 export function cameraTravels(all: readonly CameraMark[], path: ShotCamera['path']): (CameraTravel | null)[] {
   const marks = [...all].sort((a, b) => a.time - b.time)
   const same = (a: number, b: number): boolean => Math.abs(a - b) < 1e-5
+  const goes = (rate?: readonly number[]): boolean => rate?.some((value) => Math.abs(value) > 1e-6) ?? false
+  /** A hold always leaves a tenth of a second to travel in, or none of it is kept (`buildLegs`). */
+  const leaves = (key: CameraMark, next: number): number => Math.min(key.time + key.hold, Math.max(key.time, next - 0.1))
   return marks.slice(1).map((mark, index) => {
     const travel = mark.partOf
     if (!travel) return null
     const { from, to } = travel
     const before = marks[index]!
     if ((from.rate !== undefined) !== (to.rate !== undefined) || (from.rate && path !== 'flow')) return null
-    const departs = Math.min(before.time + before.hold, Math.max(before.time, to.time - 0.1))
+    const departs = leaves(before, to.time)
     if (!same(departs, from.time) || !same(before.easeOut, from.ease) || mark.time > to.time + 1e-6) return null
+    // A speed at an end of it is that of a camera going through its key. One that rests there now has none:
+    // it is held there, or the keys on the other side are gone. A cut away leaves it as fast as it was.
+    // (An end with no easing is met at speed wherever it is: `CameraFlow`.)
+    if (index === 0 && from.ease > 0 && goes(from.rate)) return null
+    if (same(mark.time, to.time) && to.ease > 0 && goes(to.rate) && (!marks[index + 2] || leaves(mark, marks[index + 2]!.time) > mark.time + 1e-6)) return null
     if (!same(mark.easeIn, same(mark.time, to.time) ? to.ease : 0)) return null
     const ends = travelMarks(travel)
     const meets = (at: Pick<CameraMark, 'position' | 'pan' | 'tilt' | 'roll' | 'focalLength'>, key: CameraMark): boolean =>
@@ -1070,7 +1078,8 @@ export interface ShakeSource {
   duration: number
   strength: number
   feel: 'hit' | 'rumble'
-  at?: V3
+  /** A place, or somebody it is at wherever they are. */
+  at?: V3 | { entityId: string }
   /** Metres. */
   reach?: number
 }
@@ -1079,8 +1088,32 @@ export interface ShakeSource {
  * Magic Booklet: everything that shakes this shot's camera, in the shot's own seconds: its own
  * shakes, and whatever in the scene is heavy enough to be felt. The one place a source is added.
  */
-export function layoutShakesAt(_scene: Scene, shot: Shot): ShakeSource[] {
-  return [...(shot.camera.shakes ?? [])]
+export function layoutShakesAt(scene: Scene, shot: Shot): ShakeSource[] {
+  const { effects = [] } = scene as Scene & { effects?: FeltEffect[] }
+  return [...(shot.camera.shakes ?? []), ...effects.flatMap(joltOf)]
+}
+
+/**
+ * Magic Booklet: what a camera feels of an effect of the scene. The effects are the layout's own
+ * (`scene.effects`), and the engine knows no more of them than this.
+ */
+interface FeltEffect {
+  kind: string
+  start: number
+  /** 0 to 1. */
+  strength: number
+  /** Metres. */
+  size?: number
+  at?: V3 | { entityId: string }
+}
+
+/** An explosion, a shockwave and lightning that strikes: the bigger, the harder, the longer and from farther off. */
+function joltOf({ kind, start, strength, size = 6, at }: FeltEffect): ShakeSource[] {
+  if (!at || !['explosion', 'shockwave', 'lightning'].includes(kind)) return []
+  // The size of lightning is how thick it is.
+  const heavy = 0.35 + (kind === 'lightning' ? 6 : size) * 0.06
+  const reach = 8 + (kind === 'lightning' ? 6 : size) * 5
+  return [{ time: start, duration: Math.min(1.2, heavy), strength: Math.min(1, heavy * (0.6 + 0.6 * strength)), feel: 'hit', at, reach }]
 }
 
 /** What each feel does at strength 1: how far in metres and radians, how fast in Hz. */
@@ -1089,27 +1122,28 @@ const SHAKE_FEELS = {
   rumble: { posAmp: 0.07, rotAmp: 0.022, frequency: 12, octaves: 2 }
 } as const
 
-/** One shake's movement: a pure function of the shot's time, seeded as the rig's noise is. */
+/** One shake's movement: a pure function of the shot's time, seeded as the rig's noise is, and by its own time, so that one put in before it leaves it as it was. */
 class ShakeNoise {
   private channels: FractalNoise1D[]
 
-  constructor(private source: ShakeSource, seed: number, index: number) {
+  constructor(private source: ShakeSource, seed: number) {
     const { octaves } = SHAKE_FEELS[source.feel]
-    this.channels = Array.from({ length: 6 }, (_, c) => new FractalNoise1D(seed + 7919 * (index + 1), c + 1, octaves))
+    this.channels = Array.from({ length: 6 }, (_, c) => new FractalNoise1D(seed + 7919 * (Math.round(source.time * 1000) + 1), c + 1, octaves))
   }
 
   isOn(time: number): boolean {
     return time >= this.source.time && time < this.source.time + this.source.duration
   }
 
-  offsetAt(time: number, camera: V3): RigOffset {
+  offsetAt(time: number, camera: V3, entities: EntityState[]): RigOffset {
     const { source } = this
     const feel = SHAKE_FEELS[source.feel]
     const u = (time - source.time) / source.duration
     if (!this.isOn(time)) return { dx: 0, dy: 0, dz: 0, dpan: 0, dtilt: 0, droll: 0 }
     // A hit is at its fullest in its first moment and has settled by its end; a rumble comes and goes.
     const swell = source.feel === 'hit' ? (1 - u) ** 2 : Math.sin(Math.PI * u)
-    const from = source.at
+    const { at: place } = source
+    const from = place && 'entityId' in place ? entities.find((one) => one.entityId === place.entityId)?.position : place
     const far = from ? Math.hypot(camera.x - from.x, camera.y - from.y, camera.z - from.z) / (source.reach ?? 8) : 0
     const amount = (source.strength * swell) / (1 + far * far)
     const at = (channel: number): number => this.channels[channel]!.sample(time, feel.frequency)

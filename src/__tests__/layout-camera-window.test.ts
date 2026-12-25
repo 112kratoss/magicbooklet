@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
+import { viewLayout } from '@/lib/layout-agent-view';
 import { layoutCameraJumps } from '@/lib/layout-camera-jumps';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
@@ -222,6 +223,18 @@ describe('small things of a window', () => {
     }
   });
 
+  it('takes one whose length is a hair off a round number', () => {
+    // 2.7 - 2.3 is 0.4 and a little more, so the two first keys of a whip pan are not quite at one moment.
+    for (const { id: presetId } of CAMERA_MOVE_PRESETS) {
+      for (const from of [0.1, 0.7, 1.1, 2.3, 3.3, 4.7]) {
+        for (const lasts of [0.4, 0.5]) {
+          const result = applyLayoutOps(PLACED, [{ op: 'apply_camera_move', shotId: 'sh1', subjectId: 'june', presetId, fromS: from, toS: Number((from + lasts).toFixed(2)) }]);
+          expect(result.ok, `${presetId} from ${from} for ${lasts} s`).toBe(true);
+        }
+      }
+    }
+  });
+
   it('meets the move at the speed the camera has, where it flows', () => {
     const marks = [0, 4, 8].map((time) => ({ time, x: time * 1.5 - 6, y: 1.6, z: 8, panDeg: 0, tiltDeg: 0, focalLengthMm: 35 }));
     const is = cameraOf(apply(PLACED, { op: 'set_camera_options', shotId: 'sh1', path: 'flow' }, { op: 'set_camera_marks', shotId: 'sh1', marks }, { op: 'apply_camera_move', shotId: 'sh1', subjectId: 'june', presetId: 'slow-push-in', fromS: 2, toS: 5 }));
@@ -268,6 +281,51 @@ describe('a key that a move put into the way of the camera', () => {
       // What changes nothing about that way leaves it.
       expect(parted(apply(is, { op: 'update_camera_mark', shotId: 'sh1', markId: shotIn(is).camera.marks.at(-1)!.id, x: 5 }))).toHaveLength(1);
     }
+  });
+
+  it('stays in it when an agent sends the listed keys back to change another one', () => {
+    for (const path of ['stops', 'flow']) {
+      const { was, is } = made(path);
+      const listed = (viewLayout(is).scenes[0] as { shots: { camera: { keys: Record<string, number>[] } }[] }).shots[0]!.camera.keys;
+      const back = listed.map(({ mark_id: _, pan_deg: panDeg, tilt_deg: tiltDeg, roll_deg: rollDeg, focal_length_mm: focalLengthMm, hold_s: holdS, ease_in: easeIn, ease_out: easeOut, ...place }) =>
+        Object.fromEntries(Object.entries({ ...place, panDeg, tiltDeg, rollDeg, focalLengthMm, holdS, easeIn, easeOut }).filter(([, value]) => value !== undefined)));
+      const send = (change: (keys: Record<string, number>[]) => void) => {
+        const keys = structuredClone(back) as Record<string, number>[];
+        change(keys);
+        return apply(is, { op: 'set_camera_marks', shotId: 'sh1', marks: keys });
+      };
+      const again = send((keys) => (keys.at(-1)!.x! += 2));
+      expect(parted(again), path).toEqual([expect.objectContaining({ partOf: parted(is)[0]!.partOf })]);
+      for (let t = 0; t < 2.95; t += 1 / 24) expect(apart(cameraOf(again)(t), cameraOf(was)(t)), `${path} at ${t}`).toBeLessThan(1);
+      // The key itself put elsewhere, or the one the way comes from.
+      expect(parted(send((keys) => (keys[1]!.x! += 0.01))), path).toEqual([]);
+      expect(parted(send((keys) => (keys[0]!.x! += 0.01))), path).toEqual([]);
+      expect(parted(send((keys) => (keys[0]!.easeOut = 0.9))), path).toEqual([]);
+    }
+  });
+
+  it('has no speed left at a key where the camera now rests', () => {
+    const marks = [0, 3, 6, 9, 12].map((time) => ({ time, x: time * 2 - 12, y: 1.6, z: 8, panDeg: 0, tiltDeg: 0, focalLengthMm: 35 }));
+    const flowing = apply(PLACED, { op: 'update_shot', shotId: 'sh1', durationS: 14 }, { op: 'set_camera_options', shotId: 'sh1', path: 'flow' }, { op: 'set_camera_marks', shotId: 'sh1', marks });
+    const is = apply(flowing, { op: 'apply_camera_move', shotId: 'sh1', subjectId: 'june', presetId: 'slow-push-in', fromS: 0.8, toS: 1.6 });
+    const keyAt = (doc: LayoutDoc, time: number) => shotIn(doc).camera.marks.find((mark) => mark.time === time)!;
+    const speedInto = (doc: LayoutDoc, t: number) => (cameraOf(doc)(t).position.x - cameraOf(doc)(t - 0.001).position.x) / 0.001;
+    expect(keyAt(is, 6).partOf).toBeDefined();
+    expect(speedInto(is, 6)).toBeCloseTo(2, 1);
+    const held = apply(is, { op: 'update_camera_mark', shotId: 'sh1', markId: keyAt(is, 6).id, holdS: 1 });
+    const last = apply(is, ...[9, 12].map((time) => ({ op: 'remove_camera_mark', shotId: 'sh1', markId: keyAt(is, time).id })));
+    const copied = apply(is, { op: 'create_shot', sceneId: 'sc1', shotId: 'sh2', name: 'Short', durationS: 7, copyCameraFrom: 'sh1' });
+    const short = { ...copied, scenes: [{ ...copied.scenes[0]!, shots: [copied.scenes[0]!.shots[1]!] }] } as LayoutDoc;
+    for (const [what, doc] of Object.entries({ held, last, short })) {
+      expect(keyAt(doc, 6).partOf, what).toBeUndefined();
+      expect(Math.abs(speedInto(doc, 6)), what).toBeLessThan(0.05);
+    }
+    // Cut away from while it goes, the camera is as fast to its last frame there.
+    const cut = apply(is, { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 6.02, x: -9, y: 1.6, z: 8, panDeg: 0, tiltDeg: 0, focalLengthMm: 35 } });
+    expect(speedInto(cut, 6)).toBeCloseTo(2, 1);
+    // And at the other end: a camera has no speed on the first of its keys.
+    const from = shotIn(is).camera.marks.filter((mark) => mark.time < 3).map((mark) => ({ op: 'remove_camera_mark', shotId: 'sh1', markId: mark.id }));
+    expect(keyAt(apply(is, ...from), 6).partOf).toBeUndefined();
   });
 
   it('is refused where it is not such a way', () => {

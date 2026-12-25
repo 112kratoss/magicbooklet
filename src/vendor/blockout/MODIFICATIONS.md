@@ -436,7 +436,9 @@ and a strength, on top of whatever the rig does. The movement is the engine's
 own seeded noise and a pure function of the shot's time, so a clip drawn twice
 is the same and slow motion slows it. `layoutShakesAt`, at the end of
 `engine/evaluate.ts`, is the one list of what shakes a shot's camera; a source
-with a place is felt less from farther off. `ShotEvaluator.evaluate(t, false)`
+with a place is felt less from farther off. An explosion, a shockwave and
+lightning among the layout's own effects (`scene.effects`, which the engine
+otherwise knows nothing of) are on it. `ShotEvaluator.evaluate(t, false)`
 is the camera without any of them, for whatever keys it, measures it or plans
 it. Every document stored without the field plays as before (`src/__tests__/layout-camera-shake.test.ts`).
 
@@ -448,7 +450,9 @@ into the middle of one changes how the camera goes before it. `CameraMark.partOf
 the mark the camera goes as that travel did, also at the speed it goes through
 the mark before with. `cameraTravels` in `engine/evaluate.ts` reads it only
 while the mark before is still where the travel starts and the mark itself lies
-on it; moved, retimed or eased otherwise, it is a mark like any other.
+on it; moved, retimed or eased otherwise, it is a mark like any other. So it is
+where the travel ends at speed on a mark the camera now rests at: held there, or
+with no mark after it.
 `cameraTravelAt` gives the travel for a mark to be put in. The lines that blend
 a stopping camera's aim and lens moved into `stoppingCamera`, unchanged. Every
 document stored without the field plays as before

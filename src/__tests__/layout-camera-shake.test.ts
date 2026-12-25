@@ -5,6 +5,8 @@ import { createLayoutDoc, serializeLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import { reportShots, viewLayout } from '@/lib/layout-agent-view';
+import { cameraWords } from '@/lib/layout-handoff-camera';
+import { viewLayoutShot } from '@/lib/layout-handoff-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { buildLayoutShotReport, renderLayoutReport } from '@/lib/layout-shot-report';
 import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
@@ -83,6 +85,36 @@ describe('a camera shaken at a moment', () => {
       { time: 1, duration: 1.5, strength: 0.2, feel: 'rumble' },
       { time: 3, duration: 0.4, strength: 0.5, feel: 'hit' },
     ]);
+  });
+});
+
+describe('an explosion near the camera', () => {
+  const placed = apply(createLayoutDoc(), { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: 0, z: 0 }, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: 5, lookAt: { x: 0, y: 1, z: 0 } } });
+  const burst = (at: Record<string, unknown>) => apply(placed, { op: 'set_effect', sceneId: 'sc1', effectId: 'boom', kind: 'explosion', startS: 2, at });
+  const jolt = (doc: LayoutDoc, t: number) => Math.hypot(...(['x', 'y', 'z'] as const).map((axis) => cameraOf(doc)(t).position[axis] - cameraOf(placed)(t).position[axis]));
+  const hardest = (doc: LayoutDoc) => Math.max(...Array.from({ length: 24 }, (_, frame) => jolt(doc, 2 + frame / 24)));
+
+  it('jolts it from that moment, less from farther off, and also where it is at somebody', () => {
+    const near = burst({ x: 0, y: 0, z: 0 });
+    expect(jolt(near, 2 - 1 / 24)).toBe(0);
+    expect(hardest(near)).toBeGreaterThan(0.02);
+    expect(jolt(near, 4)).toBe(0);
+    expect(hardest(burst({ x: 0, y: 0, z: -60 }))).toBeLessThan(hardest(near) / 3);
+    expect(hardest(burst({ entityId: 'a' }))).toBeGreaterThan(0.02);
+  });
+
+  it('and is no move of the camera’s: the report and the prompt say it stands, and a move from there starts where its keys have it', () => {
+    const near = burst({ x: 0, y: 0, z: 0 });
+    const still = { travelM: 0, turnDeg: 0, moved: false };
+    expect([near, placed].map((doc) => buildLayoutShotReport(doc, 'sh1').camera)).toEqual([expect.objectContaining(still), expect.objectContaining(still)]);
+    expect(cameraWords(viewLayoutShot(near, 'sh1'))).toBe(cameraWords(viewLayoutShot(placed, 'sh1')));
+    const moved = (doc: LayoutDoc) => apply(doc, { op: 'apply_camera_move', shotId: 'sh1', subjectId: 'a', presetId: 'slow-push-in', fromS: 2, toS: 4 }).scenes[0]!.shots[0]!.camera.marks.map(({ id: _, ...mark }) => mark);
+    expect(moved(near)).toEqual(moved(placed));
+  });
+
+  it('leaves the shakes after it as they were', () => {
+    const felt = (shakes: Record<string, unknown>[]) => apply(placed, { op: 'set_camera_shakes', shotId: 'sh1', shakes });
+    expect(cameraOf(felt([{ atS: 1 }, { atS: 4 }]))(4.05)).toEqual(cameraOf(felt([{ atS: 4 }]))(4.05));
   });
 });
 

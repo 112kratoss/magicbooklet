@@ -80,11 +80,24 @@ function startedFrom(is: Pose, moved: CameraMark[], from: number, to: number, fo
   });
 }
 
+/** A move in a window of 0.4 s can have two of its keys at one moment, but for the last binary figure of it: they are one key. */
+function withoutTwins(moved: CameraMark[]): CameraMark[] {
+  const keys: CameraMark[] = [];
+  moved.forEach((key, index) => {
+    const before = keys.at(-1);
+    if (!before || key.time - before.time >= TRAVEL_MIN_S) keys.push(key);
+    // Come to as the first of them is, and left as the second is.
+    else keys[keys.length - 1] = { ...before, time: index === moved.length - 1 ? key.time : before.time, hold: key.hold, easeOut: key.easeOut };
+  });
+  return keys;
+}
+
 /**
  * The keys of a shot's camera with a move put in a window of it. `moved` is the move, as this shot
  * stores its keys, from the window's first second to its last.
  */
 export function cameraMoveInWindow(shot: Shot, from: number, to: number, moved: CameraMark[], focal: { min: number; max: number }): CameraMark[] {
+  moved = withoutTwins(moved);
   const marks = [...shot.camera.marks].sort((a, b) => a.time - b.time);
   const evaluator = keyedEvaluator(shot, marks);
   const was = (t: number): CameraState => evaluator.evaluate(t, false).camera;
@@ -156,4 +169,31 @@ export function withoutSpentTravels(marks: readonly CameraMark[], path: Shot['ca
 export function cameraMoveStart(shot: Shot, from: number): number {
   const latest = [...shot.camera.marks].sort((a, b) => a.time - b.time).filter((mark) => mark.time < from - SAME_TIME).at(-1);
   return latest && latest.time > frameBefore(from, shot.fps) - SAME_TIME && apart(latest, keyedCamera(shot)(from)) > STARTS_NEAR_M ? latest.time : from;
+}
+
+/** How far a key's listed values are from the stored ones at the most (layout-agent-view.ts): a millimetre or millisecond, and a tenth of a degree or of a millimetre of lens. */
+const LISTED = { fine: 0.0006, tenth: 0.0501 };
+
+/**
+ * A shot's new keys, where some of them are its old ones as they were listed to an agent, which
+ * sends the whole list back to change one. Rounded, a key put into a travel would lie beside it: so
+ * where the key that travel comes from is among them too, both are taken as they are stored.
+ */
+export function withListedTravels(stored: readonly CameraMark[], marks: CameraMark[]): CameraMark[] {
+  const near = (a: number, b: number, most: number): boolean => Math.abs(a - b) <= most;
+  const degrees = (a: number, b: number): number => (cameraTurn(a, b) * 180) / Math.PI;
+  const isListed = (key: CameraMark, was: CameraMark): boolean =>
+    [[key.time, was.time], [key.hold, was.hold], [key.easeIn, was.easeIn], [key.easeOut, was.easeOut], [key.position.x, was.position.x], [key.position.y, was.position.y], [key.position.z, was.position.z]].every(([a, b]) => near(a!, b!, LISTED.fine)) &&
+    near(key.focalLength, was.focalLength, LISTED.tenth) &&
+    [degrees(key.pan, was.pan), degrees(key.tilt, was.tilt), degrees(key.roll, was.roll)].every((by) => near(by, 0, LISTED.tenth));
+  const old = [...stored].sort((a, b) => a.time - b.time);
+  const kept = [...marks];
+  old.forEach((was, index) => {
+    const from = old[index - 1];
+    const at = kept.findIndex((key) => isListed(key, was));
+    if (!was.partOf || !from || at < 1 || !isListed(kept[at - 1]!, from)) return;
+    kept[at - 1] = { ...from };
+    kept[at] = { ...was };
+  });
+  return kept;
 }
