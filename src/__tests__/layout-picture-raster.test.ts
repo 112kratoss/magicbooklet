@@ -137,6 +137,32 @@ describe('drawing a scene with no GPU', () => {
     expect(draw([odd]).subjects.get('odd')!.box.right).toBeGreaterThan(0.7);
   });
 
+  it('darkens what is under a see-through line once, however the line runs and wherever it goes on', () => {
+    const plain = middle(draw([named('wall', box(3, surface(0xffffff)))]))[0]!;
+    for (const [x, y] of [[1, 0], [0, 1], [1, 0.3], [0.3, 1]] as const) {
+      // Forty pieces end to end, as the lines over a face are: no place on it is darker than one line makes it.
+      const points = Array.from({ length: 41 }, (_, index) => new THREE.Vector3((index / 20 - 1) * x, (index / 20 - 1) * y, 1.5));
+      const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points.slice(1).flatMap((point, index) => [points[index]!, point])), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
+      const { rgb } = draw([named('wall', box(3, surface(0xffffff)), line)]);
+      const inside = Array.from({ length: 20 }, (_, across) => Array.from({ length: 20 }, (__, down) => rgb[((HEIGHT / 2 - 10 + down) * WIDTH + WIDTH / 2 - 10 + across) * 3]!)).flat();
+      expect(Math.min(...inside), `${x}, ${y}`).toBeGreaterThanOrEqual(Math.floor(plain * 0.7) - 1);
+      expect(Math.min(...inside), `${x}, ${y}`).toBeLessThan(plain * 0.9);
+    }
+  });
+
+  it('draws what is painted on a surface over it, and over its lines, by the offset it is given', () => {
+    const skin = box(1, surface(0x00ff00));
+    const paint = (offset: number) => box(1, surface(0xff0000, { polygonOffset: offset !== 0, polygonOffsetFactor: offset, polygonOffsetUnits: offset }));
+    expect(middle(draw([named('face', skin, paint(0))]))[1]).toBeGreaterThan(100);
+    expect(middle(draw([named('face', skin, paint(-1))]))[0]).toBeGreaterThan(100);
+    expect(middle(draw([named('face', paint(1), skin)]))[1]).toBeGreaterThan(100);
+    const across = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-1, 0, 0.5), new THREE.Vector3(1, 0, 0.5)]), new THREE.LineBasicMaterial({ color: 0x0000ff }));
+    expect(middle(draw([named('face', skin, across)]))[2]).toBeGreaterThan(100);
+    expect(middle(draw([named('face', skin, across, paint(-1))]))[2]).toBeLessThan(60);
+    // It is as near as before to anything else: what stands in front of it still hides it.
+    expect(middle(draw([named('face', skin, paint(-1)), named('hand', box(0.4, surface(0x0000ff), 0.8))]))[2]).toBeGreaterThan(100);
+  });
+
   it('takes the parts of a set above a height away, and no one else’s', () => {
     const lid = (id: string) => {
       const mesh = box(1, surface(0xffffff));

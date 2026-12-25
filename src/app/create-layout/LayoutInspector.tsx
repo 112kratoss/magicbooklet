@@ -2,6 +2,7 @@
 
 import { Button, SegmentedControl, Surface, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
+import { hasFace } from '@/lib/layout-face';
 import { layoutEntityPlace } from '@/lib/layout-ops';
 import { degrees } from '@/lib/layout-studio-controller';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -16,6 +17,7 @@ import {
   STUDIO_SWATCH_ON_STYLE,
   STUDIO_SWATCH_STYLE,
 } from './layout-studio-styles';
+import LayoutFaceFields from './LayoutFaceFields';
 import { StudioField, StudioNumberField, StudioSectionTitle, useHeldField } from './LayoutStudioFields';
 
 type Gizmo = 'translate' | 'rotate';
@@ -108,6 +110,8 @@ export default function LayoutInspector() {
             );
           })}
         </div>
+        {/* Keyed by whose it is: an expression chosen for one is not left chosen for the next. */}
+        {hasFace(entity.assetId) ? <LayoutFaceFields key={id} entityId={id} /> : null}
         {/* One under the other: side by side their labels wrap in a column this narrow. */}
         <>
           <StudioNumberField

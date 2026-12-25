@@ -624,6 +624,16 @@ export const LAYOUT_STUDIO_WORDS = {
     set: 'The set is changed under Sets.',
   },
 
+  face: {
+    title: 'Expression',
+    choose: 'Choose',
+    set: 'Set now',
+    list: 'Expressions in this scene',
+    none: 'Pick an expression and set it where the playhead is. It lasts until the next one.',
+    beat: (seconds: string, name: string) => `${seconds} s · ${name}`,
+    remove: (seconds: string, name: string) => `Remove ${name} at ${seconds} s`,
+  },
+
   shoot: {
     shotTitle: 'Shot',
     length: 'Length (s)',
@@ -757,6 +767,8 @@ export const LAYOUT_STUDIO_EDITS = {
   cameraKeyAlreadyHere: 'The camera has a key at this moment already.',
   markChanged: (name: string) => `Changed a mark of ${name}`,
   markRemoved: (name: string) => `Removed a mark of ${name}`,
+  faceSet: (expression: string, name: string, seconds: number) => `${expression} for ${name} at ${seconds} s`,
+  faceRemoved: (expression: string, name: string) => `Removed ${expression} from ${name}`,
   motionApplied: (motion: string, name: string) => `${name}: ${motion}`,
   cameraMoved: 'Moved the camera',
   cameraKeyAdded: 'Added a camera key',

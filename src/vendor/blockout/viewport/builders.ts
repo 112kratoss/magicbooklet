@@ -12,6 +12,8 @@
 import * as THREE from 'three'
 import type { GaitId } from '../engine/types'
 import { assetSpec } from '../engine/assets'
+import { hasFace } from '../../../lib/layout-face'
+import { buildFaceHead, type FaceHead } from '../../../lib/layout-face-head'
 
 export interface AnimInput {
   gait: GaitId
@@ -178,6 +180,7 @@ interface PersonJoints {
   legLen: number
   scale: number
   baseLean: number // constant lean (elderly); above 0 is drawn leaning back
+  face?: FaceHead // a sculpted head whose face is posed (Magic Booklet)
 }
 
 function buildPerson(assetId: string, params?: Record<string, number | string>): BuiltAsset {
@@ -190,7 +193,10 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
 
   const legLen = H * 0.47
   const headR = H * 0.13 * 0.5
-  const torsoLen = H - legLen - headR * 2
+  // Magic Booklet: the neck and the pelvis's rise add 0.14 * s above the catalogue's height, which
+  // the framing rules never see. A stand-in with a face gives that up from its torso, so its crown
+  // stands at the height a close-up is aimed by.
+  const torsoLen = H - legLen - headR * 2 - (hasFace(assetId) ? 0.14 * s : 0)
   const bodyW = 0.34 * s * w
 
   const group = new THREE.Group()
@@ -211,19 +217,34 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
   // Torso pivots at pelvis, extends up.
   const torso = grp(0, 0.08 * s, 0)
   pelvis.add(torso)
-  const torsoMesh = capsule(bodyW * 0.5, torsoLen * 0.7, 0x8f8f97)
-  torsoMesh.position.y = torsoLen * 0.5
+  // Magic Booklet: upstream's torso is a capsule whose round top rises past the neck, which a ball
+  // of a head hides. Under a sculpted head it would bury the chin and an open jaw, so a stand-in
+  // with a face has a torso that ends just under the base of its neck, its foot where it was.
+  const faced = hasFace(assetId)
+  const torsoTop = torsoLen - 0.02 * s
+  const torsoFoot = 0.15 * torsoLen - bodyW * 0.5
+  const torsoMesh = capsule(bodyW * 0.5, faced ? Math.max(0.04, torsoTop - torsoFoot - bodyW) : torsoLen * 0.7, 0x8f8f97)
+  torsoMesh.position.y = faced ? (torsoTop + torsoFoot) / 2 : torsoLen * 0.5
   torso.add(torsoMesh)
 
   // Neck + head.
   const head = grp(0, torsoLen, 0)
   torso.add(head)
-  const neck = cyl(0.05 * s, 0.05 * s, 0.08 * s, 0x83838b)
-  neck.position.y = 0.04 * s
-  head.add(neck)
-  const headMesh = sphere(headR, 0x94949c)
-  headMesh.position.y = headR + 0.06 * s
-  head.add(headMesh)
+  // Magic Booklet: a stand-in with a face has a sculpted head in place of the neck and ball.
+  let face: FaceHead | undefined
+  if (hasFace(assetId)) {
+    face = buildFaceHead({ height: headR * 2, chinY: 0.06 * s, shoulderWidth: bodyW * 1.1, wire: params?.wire !== 0 })
+    head.add(face.head)
+    face.yoke.position.y = torsoLen
+    torso.add(face.yoke)
+  } else {
+    const neck = cyl(0.05 * s, 0.05 * s, 0.08 * s, 0x83838b)
+    neck.position.y = 0.04 * s
+    head.add(neck)
+    const headMesh = sphere(headR, 0x94949c)
+    headMesh.position.y = headR + 0.06 * s
+    head.add(headMesh)
+  }
 
   // Arms — shoulders at top of torso.
   const shoulderY = torsoLen * 0.92
@@ -288,7 +309,8 @@ function buildPerson(assetId: string, params?: Record<string, number | string>):
     elbowR: armR2.elbow,
     legLen,
     scale: s,
-    baseLean
+    baseLean,
+    face
   }
 
   const setTint = makeSetTint(group)
@@ -436,6 +458,7 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
     j.root.rotation.x += ov.bodyPitch ?? 0
     j.root.position.y += ov.bodyLift ?? 0
   }
+  j.face?.setPose(ov, t)
 }
 
 // ---------------------------------------------------------------------------

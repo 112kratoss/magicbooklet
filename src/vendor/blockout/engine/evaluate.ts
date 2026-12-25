@@ -26,7 +26,8 @@ import type {
   Scene,
   Shot,
   ShotState,
-  V3
+  V3,
+  PoseBeat,
 } from './types'
 
 /**
@@ -192,6 +193,8 @@ export class ShotEvaluator {
     if (take) {
       for (const track of take.tracks) {
         const entity = scene.entities.find((e) => e.id === track.entityId)
+        // Magic Booklet: a layer plays over marks, and over someone who has none.
+        if (entity && track.layers) this.poseLayers.set(entity.id, track.layers)
         if (!entity || track.marks.length === 0) continue
         tracked.add(entity.id)
         this.entityLegs.set(entity.id, {
@@ -212,6 +215,8 @@ export class ShotEvaluator {
     this.staticEntities = scene.entities.filter((e) => !tracked.has(e.id))
   }
 
+  /** Magic Booklet: the poses that lie over an entity's marks. */
+  private poseLayers = new Map<string, NonNullable<import('./types').EntityTrack['layers']>>()
   /** First mark time per tracked entity (marriage applies before this). */
   private trackFirstTime = new Map<string, number>()
   /** Boarding marks per entity, in time order. */
@@ -339,6 +344,15 @@ export class ShotEvaluator {
 
     this.resolveBoardings(entities, time)
     this.resolveMarriages(entities, time)
+    // Magic Booklet: last, so a layer lies over a walk, a boarding and a ride alike.
+    if (this.poseLayers.size > 0) {
+      for (const state of entities) {
+        const layers = this.poseLayers.get(state.entityId)
+        if (!layers) continue
+        const joints = layeredJoints(state.joints, layers, time)
+        if (joints) state.joints = joints
+      }
+    }
 
     return { time, camera: this.evaluateCamera(time, entities), entities }
   }
@@ -599,4 +613,38 @@ export class ShotEvaluator {
     if (!e) return 1.7
     return entityHeight(e.assetId, e.transform.scale, e.params)
   }
+}
+
+// Magic Booklet: poses that lie over what a person's marks do.
+// Everything that moves a person (a walk, a motion preset, a routine, a fight) writes the whole list
+// of marks. What a person does at the same time, such as a face, is a layer beside the marks: a list
+// of beats of its own on the same track, so whoever replaces the marks leaves the layers. They are
+// added last, so the view, an export and the report see one result. Pure, with no memory.
+const easeLayer = (share: number): number => share * share * (3 - 2 * share);
+
+/** One layer at a time: the beat reached last is held until the next one starts to arrive. */
+function layerAt(beats: readonly PoseBeat[], time: number, into: Record<string, number>): void {
+  let index = -1;
+  for (let i = 0; i < beats.length && beats[i]!.time - beats[i]!.over <= time; i++) index = i;
+  if (index < 0) return;
+  const to = beats[index]!;
+  const share = time >= to.time || to.over <= 0 ? 1 : easeLayer((time - (to.time - to.over)) / to.over);
+  // Before the first beat the layer does nothing, so the first one arrives from rest.
+  const from = beats[index - 1]?.joints;
+  if (share < 1 && from) for (const key of Object.keys(from)) into[key] = (into[key] ?? 0) + from[key]! * (1 - share);
+  for (const key of Object.keys(to.joints)) into[key] = (into[key] ?? 0) + to.joints[key]! * share;
+}
+
+/** A body's pose with its layers over it. The very same object where no layer says anything at this time. */
+export function layeredJoints(
+  body: Record<string, number> | undefined,
+  layers: Readonly<Record<string, readonly PoseBeat[] | undefined>>,
+  time: number,
+): Record<string, number> | undefined {
+  const over: Record<string, number> = {};
+  for (const beats of Object.values(layers)) if (beats) layerAt(beats, time, over);
+  if (Object.keys(over).length === 0) return body;
+  const joints = { ...body };
+  for (const key of Object.keys(over)) joints[key] = (joints[key] ?? 0) + over[key]!;
+  return joints;
 }

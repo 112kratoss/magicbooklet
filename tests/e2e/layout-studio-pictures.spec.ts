@@ -83,6 +83,15 @@ const fight = () => made([
   { op: 'set_camera', shotId: 'sh1', mark: { x: 0.6, y: 1.4, z: 7.5, lookAt: { x: 0.6, y: 0.8, z: 0 }, focalLengthMm: 35 } },
 ]);
 
+/** Three with faces: one near and shouting, one knocked down and lying there in shock, and one far off with no label. */
+const faces = () => made([
+  add('ana', 'person.actor', -0.45, 0.2, { headingDeg: 190, label: 'Ana', color: '#2f6fde' }), add('extra', 'person.actor', 2.6, -5, { headingDeg: 160 }),
+  add('cam', 'person.actor', 0.5, -1.6, { headingDeg: 90, label: 'Cam', color: '#e0a100' }), add('red', 'person.man', -0.7, -1.6, { headingDeg: -90, label: 'Red', color: '#d33f49' }),
+  { op: 'perform_face', shotId: 'sh1', entityId: 'ana', beats: [{ atS: 0, expression: 'shout' }] }, { op: 'perform_face', shotId: 'sh1', entityId: 'cam', beats: [{ atS: 0, expression: 'shock' }] },
+  { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1.2, by: 'red', on: 'cam', move: 'uppercut', at: 'head', outcome: 'knocks_down' }] },
+  { op: 'set_camera', shotId: 'sh1', mark: { x: 0.5, y: 2.2, z: 1.9, lookAt: { x: 0.75, y: 0.9, z: -1.2 }, focalLengthMm: 18 } },
+]);
+
 /** Of a studio's PNG, three bytes a pixel. */
 const bytesOf = async (png: string): Promise<Buffer> => sharp(Buffer.from(png.slice(png.indexOf(',') + 1), 'base64')).removeAlpha().raw().toBuffer();
 
@@ -161,7 +170,7 @@ function only(doc: LayoutDoc, id: string | null): LayoutDoc {
   return copy;
 }
 
-const OURS = { people, sample: buildSampleLayout, ride, fight };
+const OURS = { people, sample: buildSampleLayout, ride, fight, faces };
 
 test('a picture drawn on the server is the frame the studio draws', async ({ page }) => {
   const docs: Record<string, LayoutDoc> = { ...Object.fromEntries(Object.entries(OURS).map(([name, make]) => [name, make()])), ...(EXTRA_DOCS ? JSON.parse(fs.readFileSync(EXTRA_DOCS, 'utf8')) : {}) };

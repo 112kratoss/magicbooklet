@@ -18,7 +18,8 @@
     {"required": ["on", "move", "at", "outcome"], "optional": []},
     {"required": ["id", "x", "y", "z", "color", "level"], "optional": ["on"]},
     {"required": ["id", "kind", "at", "text"], "optional": ["length", "by", "delivery"]},
-    {"required": [], "optional": ["words", "generationId"]}
+    {"required": [], "optional": ["words", "generationId"]},
+    {"required": ["time", "over", "expression", "joints"], "optional": ["strength"]}
   ],
   "joints": ["shoulderLX", "shoulderRX", "elbowL", "elbowR", "torsoX", "torsoY", "hipRX", "kneeR", "headX", "hipLX", "kneeL", "shoulderRZ", "shoulderLZ", "headY", "torsoZ", "hipRZ", "hipLZ", "headZ"],
   "values": {

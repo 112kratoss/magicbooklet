@@ -22,6 +22,8 @@
  */
 import * as THREE from 'three';
 
+import { BEFORE_DRAWN_KEY, type BeforeDrawn } from './layout-view-looks';
+
 /** Something in the scene that is named in a picture: every mesh under `root` is its. */
 export interface PictureSubject {
   id: string;
@@ -91,6 +93,10 @@ const UNKNOWN_SURFACE = new THREE.Color(0x8a8a92);
 const VEIL = 0.7;
 /** The coarser grids a picture over its budget is drawn on, as shares of the one asked for. */
 const COARSER = [1, 1 / 2, 1 / 4, 1 / 8] as const;
+/** A line lies on the surface it outlines: a hair nearer, so it is not lost in it. */
+const LINE_NEARER = 1.0005;
+/** And what a material's offset paints on a surface, as brows are on a face, a hair nearer than its lines. */
+const PAINT_NEARER = 1.001;
 /** What a row and a triangle cost beside their samples, in samples. */
 const ROW_COST = 4;
 const TRIANGLE_COST = 12;
@@ -402,6 +408,8 @@ class RunMaker {
       return this.palette.of(mixed.multiply(own), lit, glow);
     };
 
+    const offset = material.polygonOffset && kind === 'triangles' ? Math.sign(material.polygonOffsetFactor + material.polygonOffsetUnits) : 0;
+    const nearer = offset < 0 ? PAINT_NEARER : offset > 0 ? 1 / PAINT_NEARER : 1;
     const corners: number[] = [];
     const order: number[] = [];
     const colours: number[] = [];
@@ -409,7 +417,7 @@ class RunMaker {
     /** A corner on the page. What is behind the near plane never gets here. */
     const keep = (x: number, y: number, z: number, w: number, level: number): number => {
       const over = 1 / w;
-      const nearness = this.perspective ? over : 1 - z * over;
+      const nearness = (this.perspective ? over : 1 - z * over) * nearer;
       farthest = Math.min(farthest, nearness);
       corners.push(((x * over + 1) / 2) * this.wide, ((1 - y * over) / 2) * this.high, nearness, level * over, over);
       return corners.length / FIELDS - 1;
@@ -526,25 +534,39 @@ function eachSpan(run: Run, wide: number, high: number, at: Span): void {
   const { corners, order } = run;
   if (run.kind !== 'triangles') {
     const half = Math.floor(run.size / 2);
-    const dot = (x: number, y: number, nearness: number, primitive: number): void => {
-      const left = Math.max(0, Math.floor(x) - half);
-      const right = Math.min(wide, Math.floor(x) - half + run.size) - 1;
-      const top = Math.floor(y) - half;
+    const dot = (x: number, y: number, across: number, down: number, nearness: number, primitive: number): void => {
+      const left = Math.max(0, across === 1 ? x : x - half);
+      const right = Math.min(wide, (across === 1 ? x : x - half) + across) - 1;
+      const top = down === 1 ? y : y - half;
       if (left > right) return;
-      for (let row = Math.max(0, top); row < Math.min(high, top + run.size); row++) at(row * wide + left, row * wide + right, nearness, 0, 0, 0, 1, 0, primitive);
+      for (let row = Math.max(0, top); row < Math.min(high, top + down); row++) at(row * wide + left, row * wide + right, nearness, 0, 0, 0, 1, 0, primitive);
     };
-    const span = run.kind === 'lines' ? 2 : 1;
-    for (let first = 0; first < order.length; first += span) {
+    if (run.kind === 'points') {
+      for (let point = 0; point < order.length; point++) {
+        const a = order[point]! * FIELDS;
+        dot(Math.floor(corners[a]!), Math.floor(corners[a + 1]!), run.size, run.size, corners[a + 2]! * LINE_NEARER, point);
+      }
+      return;
+    }
+    for (let first = 0; first < order.length; first += 2) {
       const a = order[first]! * FIELDS;
-      const b = order[first + span - 1]! * FIELDS;
+      const b = order[first + 1]! * FIELDS;
       const [x, y, nearness] = [corners[a]!, corners[a + 1]!, corners[a + 2]!];
       const across = corners[b]! - x;
       const down = corners[b + 1]! - y;
-      const steps = span === 1 ? 1 : lineSteps(across, down, wide, high);
-      for (let step = 0; step <= (span === 1 ? 0 : steps); step++) {
+      const steps = lineSteps(across, down, wide, high);
+      // As the GPU does: one stroke across the line for each sample along it, and the last one left
+      // to the line that goes on from there, so that no place is drawn over twice.
+      const level = Math.abs(across) >= Math.abs(down);
+      const last = run.hides ? Number.NaN : Math.floor(level ? x + across : y + down);
+      let drawn = Number.NaN;
+      for (let step = 0; step <= steps; step++) {
         const share = step / steps;
-        // A line lies on the surface it outlines: a hair nearer, so it is not lost in it.
-        dot(x + across * share, y + down * share, (nearness + (corners[b + 2]! - nearness) * share) * 1.0005, first / span);
+        const [column, row] = [Math.floor(x + across * share), Math.floor(y + down * share)];
+        const along = level ? column : row;
+        if (along === drawn || along === last) continue;
+        drawn = along;
+        dot(column, row, level ? 1 : run.size, level ? run.size : 1, (nearness + (corners[b + 2]! - nearness) * share) * LINE_NEARER, first / 2);
       }
     }
     return;
@@ -615,7 +637,8 @@ function costOf(run: Run, wide: number, high: number): { samples: number; rows: 
     for (let first = 0; first < order.length; first += span) {
       const a = order[first]! * FIELDS;
       const b = order[first + span - 1]! * FIELDS;
-      cost.rows += span === 1 ? run.size : lineSteps(corners[b]! - corners[a]!, corners[b + 1]! - corners[a + 1]!, wide, high) * run.size;
+      const [across, down] = [corners[b]! - corners[a]!, corners[b + 1]! - corners[a + 1]!];
+      cost.rows += span === 1 ? run.size : lineSteps(across, down, wide, high) * (Math.abs(across) >= Math.abs(down) ? run.size : 1);
       cost.fixed += TRIANGLE_COST;
     }
     return cost;
@@ -749,6 +772,7 @@ export function drawPicture({
   const gather = (object: THREE.Object3D, owner: number): void => {
     if (!object.visible) return;
     const mine = ownerOf.get(object) ?? owner;
+    (object.userData[BEFORE_DRAWN_KEY] as BeforeDrawn | undefined)?.(camera, height);
     if (isDrawable(object)) maker.add(object, mine, cutAbove && mine > 0 && cutAbove.ids.has(subjects[mine - 1]!.id) ? cutAbove.height : null);
     for (const child of object.children) gather(child, mine);
   };

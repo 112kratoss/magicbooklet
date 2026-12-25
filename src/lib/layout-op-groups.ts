@@ -16,6 +16,7 @@
 
 import { layoutCatalogueOverview } from './layout-agent-catalogue';
 import { LAYOUT_DIRECTION_GROUP } from './layout-direction-group';
+import { FACE_WORDS, FACE_WORDS_ABROAD } from './layout-face';
 import type { LayoutFeatureName } from './layout-features';
 import type { LayoutOpName } from './layout-op-schemas';
 
@@ -86,6 +87,12 @@ export const LAYOUT_OP_GROUPS = {
     features: ['fight'],
   },
   direction: LAYOUT_DIRECTION_GROUP,
+  face: {
+    ops: { perform_face: 'the expressions of a person.actor, the stand-in with a face, each at its second' },
+    words: FACE_WORDS,
+    abroad: FACE_WORDS_ABROAD,
+    features: ['face'],
+  },
 } as const satisfies Readonly<Record<string, LayoutOpGroup>>;
 
 export type LayoutOpGroupName = keyof typeof LAYOUT_OP_GROUPS;

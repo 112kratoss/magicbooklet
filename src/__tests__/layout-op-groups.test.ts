@@ -77,6 +77,15 @@ describe('the notes a message is sent with', () => {
     ['Light her from behind, warm and low', 'direction'],
     ['Haz que Ana diga hola a los tres segundos', 'direction'],
     ['彼女に赤いコートを着せて', 'direction'],
+    ['Ana smiles, then bursts into tears', 'face'],
+    ['Give her a scared expression', 'face'],
+    ['June closes her eyes', 'face'],
+    ['Haz que Ana sonría', 'face'],
+    ['アナが笑う', 'face'],
+    ['Ana ağlasın', 'face'],
+    ['Er schreit und weint', 'face'],
+    ['Она улыбается', 'face'],
+    ['Ela sorri para a câmera', 'face'],
   ])('are there for "%s"', (message, group) => {
     expect(chosenFor(message)).toContain(group);
   });
@@ -140,6 +149,16 @@ describe('the words of other languages', () => {
     ['Push in on June', []],
   ])('are read for what they say: %s', (message, groups) => {
     expect(chosenFor(message)).toEqual(groups);
+  });
+
+  it.each([
+    ['A close-up of June from the left', 'face'],
+    ['Stell den Wein auf den Tisch', 'face'],
+    ['Schreib den Titel um', 'face'],
+    ['وجه الكاميرا إلى اليسار', 'face'],
+    ['叫他往左走', 'face'],
+  ])('are not read for a word of another meaning: %s', (message, group) => {
+    expect(chosenFor(message)).not.toContain(group);
   });
 });
 

@@ -15,6 +15,7 @@ import { headingOf } from '@/vendor/blockout/engine/path';
 import type { Scene, Shot, ShotSizeId, ShotState, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS as LIMITS } from './layout-doc-limits';
+import { hasFace } from './layout-face';
 
 const DEG = Math.PI / 180;
 
@@ -83,6 +84,13 @@ const CLEAR_OF_SUBJECT_M = 0.3;
 const WHOLE_SUBJECT_SIZES: ReadonlySet<ShotSizeId> = new Set(['EWS', 'WS', 'FS']);
 
 /**
+ * How far below the crown the middle of a face is, as a share of the person's height. An extreme
+ * close-up is of the top twelfth of a body, which of a head with a face is its forehead: there it is
+ * of the eyes and the mouth.
+ */
+const FACE_BELOW_CROWN = 0.083;
+
+/**
  * Where the scene's entities and the shot's camera are at a moment. A caller that has already
  * worked the scene's movement out passes its own, so a framing does not work it out again.
  */
@@ -112,6 +120,7 @@ export function frameSubjectsPose(
     return {
       pos: evaluated?.position ?? entity.transform.position,
       heading: evaluated?.heading ?? entity.transform.rotationY,
+      face: hasFace(entity.assetId),
       height: entityHeight(entity.assetId, entity.transform.scale, entity.params),
       // How far the subject reaches from its centre on the ground (a car's half length).
       reach: assetSpec(entity.assetId).footprint * entity.transform.scale,
@@ -265,7 +274,8 @@ export function frameSubjectsPose(
   // Turning a horizontal direction counter-clockwise seen from above by r takes heading h to h + r.
   const turned = headingOf({ x: fx, y: 0, z: fz }) + (ANGLE_TURN_DEG[angle] ?? 0) * DEG;
   const direction = { x: -Math.sin(turned), z: -Math.cos(turned) };
-  const target = { x: mid.x, y: mid.y + framing.targetHeight, z: mid.z };
+  const aim = size === 'ECU' && subjects.length === 1 && subjects[0]!.face ? tallest * (1 - FACE_BELOW_CROWN) : framing.targetHeight;
+  const target = { x: mid.x, y: mid.y + aim, z: mid.z };
   const position = {
     x: target.x + direction.x * distance * Math.cos(elevation),
     y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation))),

@@ -73,8 +73,12 @@ build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Sixteen of the twenty-two files are byte-identical to the pinned commit. Six
+Fifteen of the twenty-two files are byte-identical to the pinned commit. Seven
 are changed, and each says so in its first line:
+
+- `engine/assets.ts`: one asset added to the catalogue, `person.actor`, the
+  stand-in with a face ("A stand-in with a face" below). Nothing else in the
+  file differs.
 
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
   named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
@@ -85,12 +89,16 @@ are changed, and each says so in its first line:
 - `engine/evaluate.ts`: a leg whose arrival mark says `keepFacing` turns from one
   mark's heading to the next instead of facing the way it travels, stands
   instead of walking, and is warned of only past a running pace
-  ("Footwork" below). Nothing else in the file differs.
+  ("Footwork" below). A track's `layers` are added to the pose of whoever has
+  them, last, after the marks, the boardings and the riders (`layeredJoints`, in
+  the same file). A track with none is evaluated as before. Nothing else in the
+  file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
-- `engine/types.ts`: `ActorMark.keepFacing`, and the two whole-body channels
-  named in the note on `joints`. Nothing else in the file differs.
+- `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
+  the note on `joints`, `PoseBeat`, and `layers` on an entity's track. Nothing
+  else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
@@ -109,7 +117,15 @@ are changed, and each says so in its first line:
   `AnimInput.overrides` give each joint the sign it is drawn with; those at the
   top of `engine/motions.ts` are upstream's and are not to be trusted for signs.
   `animatePerson` also reads two more pose channels, `bodyPitch` and `bodyLift`
-  ("Footwork" below). Nothing else in the file differs.
+  ("Footwork" below).
+  `buildPerson` gives a stand-in with a face a sculpted head and a slope to the
+  shoulders in place of the neck and ball, and `animatePerson` hands that head the
+  pose it was given, after the joints. That stand-in's torso is shorter by the
+  0.14 of its scale that upstream's neck and pelvis add above the catalogue's
+  height, so its crown stands at that height, where a close-up is aimed. Its
+  torso's capsule also ends just under the base of the neck: upstream's rises past
+  it, which a ball of a head hides and a chin would sink into.
+  Nothing else in the file differs.
 
 ## The viewport
 
@@ -338,6 +354,23 @@ The library's own file is left as it is, and so is every stored layout: a motion
 turned the right way, and put on the floor, as it is applied
 (`src/lib/layout-motion-pose.ts`). A new pose follows the drawing
 (`src/lib/layout-mannequin.ts`).
+
+## A stand-in with a face
+
+Upstream's people have a plain ball for a head. Magic Booklet adds one stand-in,
+`person.actor`, whose head is sculpted and whose face moves, so that a close-up
+can carry a performance (2026-12-24).
+
+- The head is Magic Booklet's own code, `src/lib/layout-face-head.ts`: rings
+  from the neck to the crown, a mouth that opens on teeth and a tongue, lids
+  and brows. It is drawn by code as every asset here is: no file is loaded and
+  nothing is random, so an export stays reproducible.
+- A face is a layer over the marks, not a part of them, so a walk or a motion
+  and a face each keep out of the other's way. Its channels are
+  `src/lib/layout-face.ts`'s (`faceSmile`, `faceJaw` and ten more, each from 0
+  to 1), and they reach the drawing code in the pose a joint's angle does.
+- The two hooks in `viewport/builders.ts` are the whole of the change to
+  upstream's drawing code, and every other asset is built as before.
 
 ## Removed motion presets
 

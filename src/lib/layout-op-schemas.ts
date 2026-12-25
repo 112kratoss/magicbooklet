@@ -47,6 +47,7 @@ import { FIGHT_PACE } from './layout-fight-routine';
 import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
 import { LAYOUT_LAMPS_PER_SCENE, LAYOUT_LAMP_REACH_M, LAYOUT_LIGHT_SIDES } from './layout-light';
 import { LAYOUT_LOOK_WORDS_LENGTH, LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS } from './layout-look';
+import { FACE_EXPRESSION_IDS } from './layout-face';
 
 /* ------------------------------------- building blocks ------------------------------------- */
 
@@ -202,6 +203,17 @@ const fightPace = num(FIGHT_PACE.least, FIGHT_PACE.most);
 
 const routineKind = z.enum(['dance', 'fight', 'chase', 'car_chase']);
 
+/** One beat of a face: this expression is reached at atS and lasts until the next beat. */
+const faceBeat = z.strictObject({
+  atS: time,
+  expression: z.string().refine((value) => FACE_EXPRESSION_IDS.has(value), 'unknown expression id'),
+  strength: num(0, 1).optional(),
+  overS: num(0, 10).optional(),
+  headTurnDeg: num(-80, 80).optional(),
+  headNodDeg: num(-45, 45).optional(),
+  headTiltDeg: num(-35, 35).optional(),
+});
+
 /** True when an update names at least one thing to change. */
 const changesSomething = (op: Record<string, unknown>, fields: readonly string[]) =>
   fields.some((field) => op[field] !== undefined);
@@ -346,6 +358,12 @@ export const LAYOUT_OPS = {
     shotId: id,
     entityId: id,
     presetId: z.string().refine((value) => LAYOUT_ACTION_PRESET_IDS.has(value), 'unknown action preset id'),
+  }),
+  perform_face: z.strictObject({
+    op: z.literal('perform_face'),
+    shotId: id,
+    entityId: id,
+    beats: z.array(faceBeat).max(LIMITS.faceBeats),
   }),
   stage_routine: z.strictObject({
     op: z.literal('stage_routine'),
@@ -527,6 +545,8 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   shift_marks: "move an entity's marks later (+) or earlier (-) by byS seconds, those at or after fromS",
   apply_motion_preset: 'people perform a motion preset in place (replaces their marks)',
   apply_action_preset: 'an entity follows an action path from where it stands (replaces its marks)',
+  perform_face:
+    'a stand-in with a face acts with it, over whatever its marks have it do: each expression is reached at atS and lasts until the next (replaces its earlier beats, [] clears them; its marks stay)',
   stage_routine: 'spawn performers that dance, fight or chase (or cars in a car chase) for the whole shot',
   choreograph_entities:
     'give existing people a dance, fight or chase routine; someone standing too far from it to be there at once runs to it first',

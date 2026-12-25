@@ -175,6 +175,8 @@ const MAY_IMPORT_THREE = new Set([
   'lib/layout-picture-raster.ts',
   'lib/layout-picture-stage.ts',
   'lib/layout-pictures.ts',
+  // The sculpted head of a stand-in with a face, which only the viewport's builders import.
+  'lib/layout-face-head.ts',
   'lib/layout-view-looks.ts',
   'lib/layout-view-stills.ts',
   'vendor/blockout/viewport/SceneManager.ts',

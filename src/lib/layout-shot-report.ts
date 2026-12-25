@@ -30,6 +30,7 @@ import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
+import { faceIsRead, shotFaces, type ViewMeasures } from './layout-face-report';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -192,7 +193,8 @@ export type LayoutProblemKind =
   | 'tips_over'
   | 'face_in_shadow'
   | 'line_timing'
-  | 'speaker_unseen';
+  | 'speaker_unseen'
+  | 'face_unseen';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -927,6 +929,23 @@ export function buildLayoutShotReport(
       t: hit.t,
     });
   }
+  const faces = shotFaces(scene, shot, evaluator, LAYOUT_VIEW_MEASURES);
+  for (const who of new Set(faces.map((face) => face.who))) {
+    const own = faces.filter((face) => face.who === who);
+    if (own.some(faceIsRead)) continue;
+    // The shots of a scene film one performance, so a wide one need not show what a close one does.
+    const elsewhere = scene.shots.some(
+      (other) => other !== shot && shotFaces(scene, other, new ShotEvaluator(scene, other), LAYOUT_VIEW_MEASURES).some((face) => face.who === who && faceIsRead(face)),
+    );
+    if (elsewhere) continue;
+    problems.push({
+      kind: 'face_unseen',
+      severity: 'warning',
+      message: `no shot shows ${name(who)}'s face well enough to read it: here it is ${own[0]!.seen === 'out' ? 'out of frame' : own[0]!.seen === 'behind' ? 'turned away' : `too small (${own[0]!.size})`} at ${round1(own[0]!.t)}s; frame it with frame_subject at MS or closer, from the front`,
+      entityIds: [who],
+      t: own[0]!.t,
+    });
+  }
   const moved = camTravel >= 0.25 || camTurn >= 3 || fMax / Math.max(fMin, 1e-6) >= 1.05;
   if (opts.cameraMoveRequested && !moved) {
     problems.push({
@@ -1076,7 +1095,7 @@ export function buildLayoutShotReport(
     entityCount: solid.length,
     hits,
     hitsPerSecond: round1(hits.length / shot.duration),
-    lines: Object.entries(opts.linesOf ?? LAYOUT_REPORT_LINES).flatMap(([group, linesOf]) => linesFrom(group, linesOf, { scene, shot, evaluator })),
+    lines: Object.entries(opts.linesOf ?? LAYOUT_REPORT_LINES).flatMap(([group, linesOf]) => linesFrom(group, linesOf, { scene, shot, evaluator, measures: LAYOUT_VIEW_MEASURES })),
     broughtDown: broughtDown(
       scene.entities.filter((e) => fighting.has(e.id)).map((e) => ({ id: e.id, y: e.transform.position.y })),
       new Map(tracks.map((track) => [track.entityId, track.marks])),
@@ -1093,6 +1112,15 @@ function linesFrom(group: string, linesOf: LayoutReportLines, shot: Parameters<L
     return [{ group, name: group.toUpperCase(), says: 'could not be worked out', error }];
   }
 }
+
+/** How a feature measures something in a frame: as this report measures everything else. */
+export const LAYOUT_VIEW_MEASURES: ViewMeasures = {
+  project: projectPoint,
+  sizeOf: (camera, state, heightM) => {
+    const away = Math.hypot(camera.position.x - state.position.x, camera.position.y - state.position.y - heightM, camera.position.z - state.position.z);
+    return sizeFromFill(heightM / (2 * Math.max(away, NEAR) * Math.tan(camera.vfov / 2)));
+  },
+};
 
 /** Every shot of the document (or of one scene). */
 export function buildLayoutReport(

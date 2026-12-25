@@ -16,6 +16,7 @@ import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
 import type { LayoutFinishedLook } from './layout-look';
+import { faceBeatInputs, type FaceBeat } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
 import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
@@ -104,10 +105,14 @@ function lightView(environment: LayoutScene['environment']): View {
 
 const lookView = (look: LayoutFinishedLook | undefined): View =>
   look ? { look: { ...(look.words ? { words: look.words } : {}), ...(look.generationId ? { generation_id: look.generationId } : {}) } } : {};
+/** A face in `perform_face`'s own fields, so that the list can be changed and sent back. */
+const faceView = (beats: readonly FaceBeat[]): View[] =>
+  faceBeatInputs(beats).map((beat) => ({ ...beat, atS: metres(beat.atS), ...(beat.overS !== undefined ? { overS: metres(beat.overS) } : {}) }));
 
 function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budget: MarkBudget): View {
   const kitId = layoutKitId(scene.id);
   const tracks = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.marks]));
+  const faces = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.layers?.face ?? []]));
   const shows = (id: string) => wanted === null || wanted.has(id);
   return {
     scene_id: scene.id,
@@ -124,6 +129,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
         // riders went with their vehicles can hold one whose stored place is somewhere else.
         const { position, rotationY } = layoutEntityPlace(scene, entity);
         const { scale } = entity.transform;
+        const face = faces.get(entity.id) ?? [];
         return {
           entity_id: entity.id,
           asset_id: entity.assetId,
@@ -163,6 +169,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                 ),
               }
             : {}),
+          ...(face.length > 0 ? { face: shows(entity.id) ? budget.take(faceView(face)) : `${face.length} beats` } : {}),
         };
       }),
     shots: scene.shots.map((shot) => shotView(shot, shows(shot.id), budget)),
@@ -213,7 +220,7 @@ const marksOf = (doc: LayoutDoc): number =>
   doc.scenes.reduce(
     (total, scene) =>
       total +
-      scene.blocking.reduce((sum, take) => sum + take.tracks.reduce((n, track) => n + track.marks.length, 0), 0) +
+      scene.blocking.reduce((sum, take) => sum + take.tracks.reduce((n, track) => n + track.marks.length + (track.layers?.face?.length ?? 0), 0), 0) +
       scene.shots.reduce((sum, shot) => sum + shot.camera.marks.length, 0),
     0,
   );

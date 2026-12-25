@@ -1760,6 +1760,159 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio="ready"]')).toBeVisible();
   });
 
+  test('a stand-in with a face is drawn, and its face moves from one beat of perform_face to the next', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    // Staged as an agent stages it: the sample's scene emptied, the stand-in, two beats, a close-up.
+    const sample = (await askStudio(page, (studio) => studio.state().doc)) as LayoutDoc;
+    const sceneId = sample.scenes[0].id;
+    const shotId = sample.scenes[0].shots[0].id;
+    const staged = applyLayoutOps(sample, [
+      { op: 'reset_scene', sceneId },
+      { op: 'set_environment', sceneId, kit: 'none' },
+      { op: 'add_entity', sceneId, entityId: 'ana', assetId: 'person.actor', x: 0, z: 0, label: 'ANA' },
+      {
+        op: 'perform_face',
+        shotId,
+        entityId: 'ana',
+        beats: [
+          { atS: 0.5, expression: 'grin' },
+          { atS: 2.6, expression: 'scream', headTiltDeg: 8 },
+        ],
+      },
+      { op: 'frame_subject', shotId, subjectIds: ['ana'], size: 'CU', angle: 'front', height: 'eye' },
+    ]);
+    expect(staged.ok, JSON.stringify(staged.ok ? [] : staged.errors)).toBe(true);
+    if (!staged.ok) return;
+    server.stored.set('face-1', { title: 'A face', docVersion: 2, doc: staged.doc });
+
+    await openStudio(page, '/create-layout?id=face-1');
+    await expect(page.locator('[data-layout-studio-title]')).toHaveText('A face');
+    await expect(page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'ANA' })).toBeVisible();
+
+    // Two moments inside the grin and one inside the scream, none of them in a blink (every 3.7 s).
+    const frame = (time: number) => askStudio(page, (studio, [at, size]) => studio.cleanFrame({ time: at, look: 'flat', ...size }), [time, FRAME] as const);
+    const apart = (a: number, b: number) =>
+      askStudio(
+        page,
+        (studio, [first, second, size]) => studio.cleanFrameDifference({ time: first, look: 'flat' }, { time: second, look: 'flat' }, size),
+        [a, b, FRAME] as const,
+      );
+    const grin = await frame(1);
+    const scream = await frame(3.3);
+    expect(grin.colours).toBeGreaterThan(8);
+    expect(scream.sha256).not.toBe(grin.sha256);
+    const held = await apart(1, 1.2);
+    const changed = await apart(1, 3.3);
+    expect(changed).toBeGreaterThan(0.2);
+    expect(held).toBeLessThan(changed / 3);
+    if (EVIDENCE_DIR) {
+      fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+      for (const [name, shot] of [['face-grin', grin], ['face-scream', scream]] as const) {
+        fs.writeFileSync(path.join(EVIDENCE_DIR, `${name}.png`), Buffer.from(shot.png.split(',')[1], 'base64'));
+      }
+      const large = await askStudio(page, (studio) => studio.cleanFrame({ time: 3.3, look: 'editor', width: 1280, height: 720 }));
+      fs.writeFileSync(path.join(EVIDENCE_DIR, 'face-scream-editor-720p.png'), Buffer.from(large.png.split(',')[1], 'base64'));
+      // For a build's record: the face across the beats in both looks, the Library's row, and the
+      // stand-in held by G, R and S and hidden by H. Each hold is put back, so nothing here is an edit.
+      for (const look of ['editor', 'flat'] as const) {
+        for (const time of [0.1, 1, 2.1, 3.3]) {
+          const still = await askStudio(page, (studio, [at, chosen, size]) => studio.cleanFrame({ time: at, look: chosen, ...size }), [time, look, FRAME] as const);
+          fs.writeFileSync(path.join(EVIDENCE_DIR, `face-beats-${look}-${String(time).replace('.', '_')}.png`), Buffer.from(still.png.split(',')[1], 'base64'));
+        }
+      }
+      await page.getByText('Actor with a face', { exact: true }).scrollIntoViewIfNeeded();
+      await saveEvidence(page, 'face-library');
+      await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'ANA' }).click();
+      await page.keyboard.press('.');
+      const at = (await askStudio(page, (studio) => studio.subject('ana')))!.page;
+      const hold = page.locator('[data-layout-studio-hold]');
+      for (const [key, name, dx, dy] of [['g', 'move', -120, 60], ['r', 'turn', 140, 0], ['s', 'size', 160, 0]] as const) {
+        await page.mouse.move(at.x + 50, at.y);
+        await page.keyboard.press(key);
+        await expect(hold).toHaveAttribute('data-layout-studio-hold', /.+/);
+        await page.mouse.move(at.x + 50 + dx, at.y + dy, { steps: 4 });
+        await saveEvidence(page, `face-held-${name}`);
+        await page.keyboard.press('Escape');
+        await expect(hold).toHaveCount(0);
+      }
+      await page.keyboard.press('h');
+      await saveEvidence(page, 'face-hidden');
+      await page.keyboard.press('Alt+h');
+    }
+    await saveEvidence(page, 'face-studio-page');
+    // Opening and looking are not edits.
+    expect(server.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+  });
+
+  test('a face plays over a walk, and is set by hand in the inspector', async ({ page }) => {
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const sample = (await askStudio(page, (studio) => studio.state().doc)) as LayoutDoc;
+    const sceneId = sample.scenes[0].id;
+    const shotId = sample.scenes[0].shots[0].id;
+    // The walk first and the face after it, with the camera going backwards in front of her.
+    const walked = applyLayoutOps(sample, [
+      { op: 'reset_scene', sceneId },
+      { op: 'set_environment', sceneId, kit: 'none' },
+      { op: 'add_entity', sceneId, entityId: 'ana', assetId: 'person.actor', x: 0, z: 4, label: 'ANA' },
+      { op: 'set_marks', shotId, entityId: 'ana', marks: [{ time: 0, x: 0, z: 4, gait: 'walk' }, { time: 6, x: 0, z: -4, gait: 'walk' }] },
+      {
+        op: 'set_camera_marks',
+        shotId,
+        marks: [0, 6].map((time) => ({ time, x: 0.5, y: 1.5, z: 4 - (time / 6) * 8 - 1.7, panDeg: 164, tiltDeg: 0, focalLengthMm: 35, easeIn: 0.25, easeOut: 0.25 })),
+      },
+    ]);
+    expect(walked.ok, JSON.stringify(walked.ok ? [] : walked.errors)).toBe(true);
+    if (!walked.ok) return;
+    const faced = applyLayoutOps(walked.doc, [
+      { op: 'perform_face', shotId, entityId: 'ana', beats: [{ atS: 1, expression: 'smile' }, { atS: 3, expression: 'shock', overS: 0.2 }, { atS: 4.6, expression: 'angry', headTurnDeg: 25 }] },
+    ]);
+    expect(faced.ok, JSON.stringify(faced.ok ? [] : faced.errors)).toBe(true);
+    if (!faced.ok) return;
+    server.stored.set('walk-1', { title: 'A walk', docVersion: 2, doc: walked.doc });
+    server.stored.set('walk-2', { title: 'A walk with a face', docVersion: 2, doc: faced.doc });
+
+    const at = [0.6, 2, 3.4, 5.2] as const;
+    const frames = async (id: string) => {
+      await openStudio(page, `/create-layout?id=${id}`);
+      const shots = [];
+      for (const time of at) shots.push(await askStudio(page, (studio, [t, size]) => studio.cleanFrame({ time: t, look: 'flat', ...size }), [time, FRAME] as const));
+      return shots;
+    };
+    const plain = await frames('walk-1');
+    const acted = await frames('walk-2');
+    // Before the first beat the two are one picture, to the pixel: the walk is untouched. After it the face is another.
+    expect(acted[0].sha256).toBe(plain[0].sha256);
+    for (const index of [1, 2, 3]) expect(acted[index].sha256, `at ${at[index]} s`).not.toBe(plain[index].sha256);
+    if (EVIDENCE_DIR) {
+      fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+      for (const look of ['editor', 'flat'] as const) {
+        for (const time of at) {
+          const still = await askStudio(page, (studio, [t, chosen, size]) => studio.cleanFrame({ time: t, look: chosen, ...size }), [time, look, FRAME] as const);
+          fs.writeFileSync(path.join(EVIDENCE_DIR, `walk-face-${look}-${String(time).replace('.', '_')}.png`), Buffer.from(still.png.split(',')[1], 'base64'));
+        }
+      }
+    }
+
+    // By hand: an expression at the playhead, saved, and taken back by Undo with the walk where it was.
+    await page.locator('[data-layout-studio-outline]').getByRole('button', { name: 'ANA' }).click();
+    const panel = page.locator('[data-layout-studio-face]');
+    await expect(panel.locator('[data-face-beat]')).toHaveCount(3);
+    await askStudio(page, (studio) => studio.setState({ time: 2.5, playing: false }));
+    await panel.getByLabel('Expression', { exact: true }).selectOption('laugh');
+    await panel.getByRole('button', { name: 'Set now' }).click();
+    await expect(panel.locator('[data-face-beat="2.5"]')).toContainText('Laugh');
+    await saveEvidence(page, 'walk-face-inspector');
+    await expect.poll(() => server.calls.filter((call) => call.method === 'PATCH').length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(panel.locator('[data-face-beat]')).toHaveCount(3);
+    const kept = (await askStudio(page, (studio) => studio.state().doc)) as LayoutDoc;
+    expect(kept.scenes[0].blocking[0].tracks.find((track) => track.entityId === 'ana')!.marks).toEqual(
+      faced.doc.scenes[0].blocking[0].tracks.find((track) => track.entityId === 'ana')!.marks,
+    );
+  });
+
   test('an agent’s change to the open layout is drawn within seconds, said, and taken back by Undo', async ({ page }) => {
     const server = await standInLayoutServer(page);
     await openStudio(page);

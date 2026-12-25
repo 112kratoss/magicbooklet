@@ -28,6 +28,7 @@ import {
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove } from './layout-fight-moves';
+import { FACE_ASSET_IDS, FACE_CHANNEL_DOCS, FACE_EXPRESSIONS, faceReadout } from './layout-face';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { LAYOUT_SET_FLOORS } from './layout-set-floors';
 import { libraryGroupOf } from './layout-studio-library';
@@ -42,6 +43,7 @@ export const LAYOUT_CATALOGUE_KINDS = [
   'shapes',
   'sets',
   'motions',
+  'expressions',
   'actions',
   'camera_moves',
   'operations',
@@ -81,6 +83,13 @@ function catalogue(): Entry[] {
     add(
       { kind: 'motions', id: preset.id, name: preset.name, category: preset.category, duration_s: preset.duration, loops: preset.loop },
       preset.category,
+    );
+  }
+  for (const expression of FACE_EXPRESSIONS) {
+    add(
+      { kind: 'expressions', id: expression.id, name: expression.name, description: expression.description, face: faceReadout(expression.pose) ?? {} },
+      expression.description,
+      'face expression',
     );
   }
   for (const preset of ACTION_PRESETS) {
@@ -149,6 +158,10 @@ export function layoutCatalogueOverview() {
       angles: FRAME.angle.unwrap().options,
       heights: FRAME.height.unwrap().options,
     },
+    face: {
+      subjects: [...FACE_ASSET_IDS],
+      channels: Object.fromEntries(Object.entries(FACE_CHANNEL_DOCS).map(([channel, does]) => [channel.charAt(4).toLowerCase() + channel.slice(5), does])),
+    },
     routines: {
       dance: { ...routine('dance'), formations: choreoFormations().map((formation) => formation.id) },
       fight: routine('fight'),
@@ -181,6 +194,13 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
   apply_motion_preset: ['presetId is an id of kind motions, and only people perform one.'],
   apply_action_preset: ['presetId is an id of kind actions.'],
+  perform_face: [
+    "entityId is a stand-in with a face: the overview's face.subjects. expression is an id of kind expressions.",
+    'It lies over the marks: the stand-in can walk, fight or perform a motion under it, and changing those leaves the face. shift_marks does not move it.',
+    'overS is how long the change to it takes (0.3 when left out); before the first beat the face is at rest. strength 0 to 1 scales the expression.',
+    'headTurnDeg turns the head to its left when positive, as a heading does; headNodDeg lowers the chin; headTiltDeg tilts it to its right. They add to what the body does with the head.',
+    'A face is read at MS or closer, from the front or the side: the report says how each beat is seen.',
+  ],
   apply_camera_move: ['presetId is an id of kind camera_moves.'],
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.', FIGHT_NOTE],
   choreograph_entities: ['style and ending come from the overview\'s routines.', FIGHT_NOTE],

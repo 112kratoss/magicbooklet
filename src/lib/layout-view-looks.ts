@@ -112,9 +112,27 @@ export interface FlatLookTarget {
  * - The set (an `env.*` entity) keeps each surface's own lightness as a grey.
  * - A labelled subject is its label's colour, all of it.
  * - An unlabelled subject is one mid grey.
+ * - A part marked as an accent (`FLAT_ACCENT_KEY`: a face's eyes, brows, lips, teeth and inner mouth)
+ *   is its subject's colour lightened or darkened, so a face still reads when it is one colour.
  * - Light is even: a flat hemisphere and a weak key, so planes still separate and nothing is dark.
  * - No sky, no fog, no shadow-catching ground.
  */
+/** A mesh's `userData` key that marks it as an accent of its subject in the flat look: 'light', 'dark', or 'shade' between dark and the subject. */
+export const FLAT_ACCENT_KEY = 'layoutFlatAccent';
+export type FlatAccent = 'light' | 'dark' | 'shade';
+/**
+ * A part's `userData` key for what it does before it is drawn: told the camera, and how many pixels
+ * high the page is. The studio's renderer asks through three.js's `onBeforeRender`; the server's
+ * pictures, which have no renderer, ask here.
+ */
+export const BEFORE_DRAWN_KEY = 'layoutBeforeDrawn';
+export type BeforeDrawn = (camera: THREE.Camera, pixelsHigh: number) => void;
+const FLAT_ACCENT_TOWARD: Record<FlatAccent, { color: number; share: number }> = {
+  light: { color: 0xffffff, share: 0.78 },
+  dark: { color: 0x000000, share: 0.8 },
+  shade: { color: 0x000000, share: 0.6 },
+};
+
 export function applyFlatLook(target: FlatLookTarget): () => void {
   const { scene } = target;
   const undo: (() => void)[] = [];
@@ -165,11 +183,27 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
       ? null
       : new THREE.MeshLambertMaterial({ color: subject.labelColor ?? FLAT_UNLABELLED_SUBJECT });
     if (solid) made.push(solid);
+    const accents: Partial<Record<FlatAccent, THREE.Material>> = {};
     subject.root.traverse((object) => {
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh) return;
       swapped.push({ mesh, material: mesh.material });
       if (solid) {
+        const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
+        if (accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent)) {
+          const toward = FLAT_ACCENT_TOWARD[accent];
+          const material = (accents[accent] ??= new THREE.MeshLambertMaterial({
+            color: solid.color.clone().lerp(new THREE.Color(toward.color), toward.share),
+            side: THREE.DoubleSide,
+            // A shade lies in the very surface it marks, as a brow does. The others stand clear of it.
+            polygonOffset: accent === 'shade',
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
+          }));
+          if (!made.includes(material)) made.push(material);
+          mesh.material = material;
+          return;
+        }
         mesh.material = solid;
         return;
       }

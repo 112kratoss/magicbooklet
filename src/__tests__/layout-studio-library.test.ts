@@ -11,7 +11,7 @@ describe("the layout studio's library", () => {
     expect(new Set(all).size).toBe(all.length);
     expect(new Set(all)).toEqual(new Set(LAYOUT_ASSET_IDS));
     expect(new Set(libraryItems('sets', '').map((item) => item.assetId))).toEqual(new Set(LAYOUT_KIT_IDS));
-    expect(libraryItems('people', '').map((item) => item.name)).toEqual(['Man', 'Woman', 'Child', 'Elderly person']);
+    expect(libraryItems('people', '').map((item) => item.name)).toEqual(['Man', 'Woman', 'Child', 'Elderly person', 'Actor with a face']);
   });
 
   it('searches a group by every word, whatever the case', () => {

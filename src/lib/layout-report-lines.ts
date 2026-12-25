@@ -11,7 +11,9 @@
  */
 
 import type { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { Scene, Shot } from '@/vendor/blockout/engine/types';
+
+import type { LayoutScene, LayoutShot } from './layout-doc-limits';
+import { faceReportLines, type ViewMeasures } from './layout-face-report';
 
 import { directionReportLines } from './layout-direction-report';
 
@@ -24,8 +26,9 @@ export interface LayoutReportLine {
   whole?: string;
 }
 
-export type LayoutReportLines = (shot: { scene: Scene; shot: Shot; evaluator: ShotEvaluator }) => readonly LayoutReportLine[];
+export type LayoutReportLines = (shot: { scene: LayoutScene; shot: LayoutShot; evaluator: ShotEvaluator; measures: ViewMeasures }) => readonly LayoutReportLine[];
 
 export const LAYOUT_REPORT_LINES: Readonly<Record<string, LayoutReportLines>> = {
   direction: directionReportLines,
+  face: faceReportLines,
 };

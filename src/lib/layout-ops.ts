@@ -72,6 +72,7 @@ import { libraryPose } from './layout-motion-pose';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
+import { FACE_ASSET_IDS, faceBeats, hasFace, type FaceBeat } from './layout-face';
 import {
   LAYOUT_OPS,
   LAYOUT_OP_NAMES,
@@ -582,6 +583,23 @@ function storedGait(input: LayoutActorMarkInput, entity: Entity, path: string): 
   if (input.gait !== undefined) return input.gait;
   if (!layoutMovesByGait(entity.assetId)) return 'walk';
   throw new ApplyError(`"${entity.id}" is a person or an animal, and each of its marks needs a gait: how it gets there`, `${path}.gait`);
+}
+
+/**
+ * Write what a person's face does, beside their marks and never in them: whatever replaces the
+ * marks leaves the face, and the other way round. Someone with neither has no track.
+ */
+function setFace(take: BlockingTake, entity: Entity, beats: FaceBeat[]): void {
+  let track = take.tracks.find((candidate) => candidate.entityId === entity.id);
+  if (beats.length > 0) {
+    if (!track) take.tracks.push((track = { entityId: entity.id, marks: [], markSeq: 0 }));
+    track.layers = { ...track.layers, face: beats };
+    return;
+  }
+  if (!track?.layers) return;
+  delete track.layers.face;
+  if (Object.keys(track.layers).length === 0) delete track.layers;
+  if (!track.layers && track.marks.length === 0 && track.markSeq === 0) take.tracks = take.tracks.filter((other) => other !== track);
 }
 
 function toActorMark(input: LayoutActorMarkInput, entity: Entity, path: string): ActorMark {
@@ -1519,6 +1537,31 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       setTrack(scene, take, entity, withinShot(specs.map(fromGenerated(entity)), shot));
       return;
     }
+    case 'perform_face': {
+      const { scene, shot, take } = findShot(doc, op.shotId);
+      const entity = entityInScene(scene, op.entityId);
+      if (!hasFace(entity.assetId)) {
+        throw new ApplyError(
+          `a face is performed by a stand-in that has one (${[...FACE_ASSET_IDS].join(', ')}); "${entity.id}" is ${entity.assetId}`,
+          'entityId',
+        );
+      }
+      // The shots of a scene film one performance, and one of them may stay longer than this one.
+      const filmed = Math.max(...scene.shots.map((one) => one.duration));
+      op.beats.forEach((beat, index) => {
+        if (index > 0 && beat.atS < op.beats[index - 1]!.atS + 1e-3) {
+          throw new ApplyError('beats are in time order, each later than the one before it', `beats.${index}.atS`);
+        }
+        if (beat.atS > filmed + 1e-9) {
+          throw new ApplyError(
+            `this beat lies past the end of shot "${shot.id}" (${shot.duration} s) and of every shot of its scene; lengthen the shot with update_shot first`,
+            `beats.${index}.atS`,
+          );
+        }
+      });
+      setFace(take, entity, faceBeats(op.beats));
+      return;
+    }
     case 'stage_routine': {
       const { scene, shot, take } = findShot(doc, op.shotId);
       const cap = LIMITS.performers[op.kind];
@@ -2033,7 +2076,8 @@ function culprit(issue: LayoutDocIssue, doc: LayoutDoc, ops: LayoutOp[], written
   const track = TRACK_PATH.exec(issue.path);
   if (track) {
     const found = doc.scenes[Number(track[1])]?.blocking[Number(track[2])]?.tracks[Number(track[3])];
-    const index = written.of(found?.marks);
+    // A layer is not in the list of marks, so who wrote the marks says nothing of it.
+    const index = issue.path.includes('.layers') ? -1 : written.of(found?.marks);
     return index >= 0 ? index : lastNaming(found?.entityId);
   }
   const shot = SHOT_PATH.exec(issue.path);
@@ -2195,6 +2239,8 @@ export function describeLayoutOp(op: LayoutOp): string {
       return `${op.entityIds.join(', ')}: ${op.presetId}`;
     case 'apply_action_preset':
       return `${op.entityId}: ${op.presetId}`;
+    case 'perform_face':
+      return op.beats.length === 0 ? `Cleared ${op.entityId}'s face` : `${op.entityId} acts with its face (${op.beats.length} ${op.beats.length === 1 ? 'beat' : 'beats'})`;
     case 'stage_routine':
       return `Staged a ${op.kind.replace('_', ' ')} with ${op.performers}`;
     case 'choreograph_entities':

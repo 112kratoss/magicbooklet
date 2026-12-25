@@ -17,6 +17,8 @@ import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
+
+import type { FaceBeat } from './layout-face';
 import { RIGS } from '@/vendor/blockout/engine/rigs';
 import type {
   ActorMark,
@@ -56,6 +58,8 @@ export interface LayoutActorMark extends ActorMark {
 export interface LayoutEntityTrack extends EntityTrack {
   marks: LayoutActorMark[];
   markSeq: number;
+  /** What a person does over their marks (layeredJoints in the engine): a face (layout-face.ts). */
+  layers?: { face?: FaceBeat[] };
 }
 export interface LayoutBlockingTake extends Omit<BlockingTake, 'tracks'> {
   tracks: LayoutEntityTrack[];
@@ -97,6 +101,8 @@ export const LAYOUT_LIMITS = {
   entitiesPerScene: 40,
   marksPerTrack: 200,
   marksPerOp: 60,
+  /** Beats of one person's face: one a second for the longest shot. */
+  faceBeats: 60,
   cameraMarksPerShot: 100,
   cameraMarksPerOp: 40,
   /** The highest number a mark's id may carry: six digits, the most its id shape holds. */

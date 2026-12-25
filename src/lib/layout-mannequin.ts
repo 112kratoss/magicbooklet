@@ -15,7 +15,9 @@
  */
 
 import { assetSpec } from '@/vendor/blockout/engine/assets';
-import type { V3 } from '@/vendor/blockout/engine/types';
+import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
+
+import { hasFace } from './layout-face';
 
 export type Joints = Record<string, number>;
 export type Side = 'L' | 'R';
@@ -39,7 +41,7 @@ export interface MannequinRig {
 }
 
 /** Those drawn with the proportions below. One drawn otherwise needs lengths of its own here first, or their blows end beside whoever they are aimed at. */
-const DRAWN_ALIKE: ReadonlySet<string> = new Set(['person.man', 'person.woman', 'person.child', 'person.elderly']);
+const DRAWN_ALIKE: ReadonlySet<string> = new Set(['person.man', 'person.woman', 'person.child', 'person.elderly', 'person.actor']);
 
 /** Whether a person's lengths are known. One kept from a version with more people may have none here. */
 export const hasMannequinRig = (assetId: string): boolean => DRAWN_ALIKE.has(assetId);
@@ -51,7 +53,8 @@ export function mannequinRig(assetId: string): MannequinRig {
   const s = height / 1.78;
   const legLen = height * 0.47;
   const headR = height * 0.065;
-  const torsoLen = height - legLen - headR * 2;
+  // The stand-in with a face has a shorter torso, so that its crown is at its catalogue height.
+  const torsoLen = height - legLen - headR * 2 - (hasFace(assetId) ? 0.14 * s : 0);
   const bodyW = 0.34 * s;
   return {
     s,
@@ -239,3 +242,49 @@ export const toScene = (stand: Stand, p: V3): V3 =>
 /** A place of the scene, in the body frame. */
 export const toBody = (stand: Stand, p: V3): V3 =>
   times(rotY(sub(p, v3(stand.x, stand.y, stand.z)), -stand.heading), 1 / stand.scale);
+
+/* ---------------------------------- a person at a moment ---------------------------------- */
+
+/** What a gait does with the hips and the back, which is not in anybody's joints (`animatePerson` in builders.ts). */
+function gaitBody(gait: EntityState['gait'], rig: MannequinRig): { joints: Joints; behind: number } {
+  switch (gait) {
+    case 'run':
+      return { joints: { torsoX: -0.15 }, behind: 0 };
+    case 'crouch':
+      return { joints: { bodyLift: -0.3 * rig.legLen, torsoX: -0.3 }, behind: 0 };
+    case 'sit':
+      return { joints: { bodyLift: 0.45 * rig.s - rig.legLen }, behind: 0 };
+    case 'lie':
+      return { joints: { bodyPitch: -Math.PI / 2, bodyLift: 0.18 * rig.s }, behind: 0.5 * rig.legLen };
+    case 'fall':
+      return { joints: { bodyPitch: 1.4, bodyLift: 0.25 * rig.s }, behind: -0.3 * rig.legLen };
+    default:
+      return { joints: {}, behind: 0 };
+  }
+}
+
+export interface StagedBody {
+  rig: MannequinRig;
+  stand: Stand;
+  joints: Joints;
+}
+
+/** A person as they are drawn at a moment: their trunk and head, not what a gait does with the limbs. */
+export function stagedBody({ assetId, transform }: Pick<Entity, 'assetId' | 'transform'>, state: Pick<EntityState, 'position' | 'heading' | 'gait' | 'joints'>): StagedBody {
+  const rig = mannequinRig(assetId);
+  const own = gaitBody(state.gait, rig);
+  const joints: Joints = { ...state.joints };
+  for (const [key, value] of Object.entries(own.joints)) joints[key] = of(joints, key) + value;
+  const behind = own.behind * transform.scale;
+  const { x, y, z } = state.position;
+  return { rig, joints, stand: { x: x + Math.sin(state.heading) * behind, y, z: z + Math.cos(state.heading) * behind, heading: state.heading, scale: transform.scale } };
+}
+
+/** The middle of a head, in the scene. */
+export const headOf = ({ rig, joints, stand }: StagedBody): V3 => toScene(stand, bodyPoints(rig, joints).head);
+
+/** A place of the scene as the head has it: from its middle, y toward the crown, -z the way the face looks. */
+export function fromHead({ rig, joints, stand }: StagedBody, place: V3): V3 {
+  const onTorso = unturn(sub(toRoot(joints, toBody(stand, place)), torsoBase(rig)), ...torsoAngles(rig, joints));
+  return sub(unturn(sub(onTorso, v3(0, rig.torsoLen, 0)), of(joints, 'headX'), of(joints, 'headY'), -of(joints, 'headZ')), v3(0, rig.headR + 0.06 * rig.s, 0));
+}

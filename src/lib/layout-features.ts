@@ -44,6 +44,10 @@ export const LAYOUT_FEATURES = {
   cues: { keys: ['cues'] },
   /** How a subject or the place is to look (layout-look.ts). */
   look: { keys: ['look'] },
+  /** Poses that lie over somebody's marks. Each kind of them has a name of its own as well. */
+  layers: { keys: ['layers'] },
+  /** A stand-in whose face performs, over whatever the body does (layout-face.ts). */
+  face: { keys: ['face'], values: { assetId: ['person.actor'] } },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;

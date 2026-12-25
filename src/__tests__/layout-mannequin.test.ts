@@ -99,7 +99,7 @@ describe("the mannequin's skeleton", () => {
   });
 
   it('knows nobody it was not given the lengths of', () => {
-    expect(() => mannequinRig('person.actor')).toThrow(/no skeleton is known for "person\.actor"/u);
+    expect(() => mannequinRig('person.giant')).toThrow(/no skeleton is known for "person\.giant"/u);
     expect(() => mannequinRig('vehicle.sedan')).toThrow(/no skeleton is known/u);
   });
 

@@ -13,6 +13,7 @@ import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutCueKind } from './layout-cues';
 import { LAYOUT_LAMP_REACH_M, lampPosition } from './layout-light';
+import { faceBeatInputs, faceExpression } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
 import {
@@ -149,6 +150,9 @@ export interface LayoutStudioController {
   insertKey(): void;
   updateMark(entityId: string, markId: string, patch: LayoutMarkPatch, live?: boolean): void;
   removeMark(entityId: string, markId: string): void;
+  /** Sets an expression at the playhead, in place of one that is there; and takes one away by its time. */
+  setFace(entityId: string, expressionId: string): void;
+  removeFace(entityId: string, time: number): void;
   applyMotion(presetId: string, presetName: string): void;
   applyCameraMove(presetId: string, presetName: string): void;
   frameSubject(size: ShotSizeId): void;
@@ -376,6 +380,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
   const entity = (entityId: string) => scene()?.entities.find((candidate) => candidate.id === entityId) ?? null;
   const isKit = (entityId: string): boolean => LAYOUT_KIT_IDS.has(entity(entityId)?.assetId ?? '');
   const name = (entityId: string): string => subjectName(scene(), entityId);
+  const faceOf = (entityId: string) => faceBeatInputs(takeOf(store.getState())?.tracks.find((track) => track.entityId === entityId)?.layers?.face ?? []);
   /** What a camera move or a framing is built around: the selection, else the first labelled subject. */
   const subject = (): string | null => {
     const selected = selectionSubjectIds(store.getState().selection).find((id) => !isKit(id));
@@ -914,6 +919,24 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     removeMark(entityId, markId) {
       store.setState({ selection: { kind: 'mark', entityId, markId } });
       controller.removeSelected();
+    },
+    setFace(entityId, expressionId) {
+      const state = store.getState();
+      const open = shot();
+      const expression = faceExpression(expressionId);
+      if (!open || !expression) return;
+      const atS = snapToFrame(state.time, open.fps, open.duration);
+      // One set where another is (to a frame or so) is instead of it.
+      const others = faceOf(entityId).filter((beat) => Math.abs(beat.atS - atS) > 0.05);
+      const beats = [...others, { atS, expression: expressionId }].sort((a, b) => a.atS - b.atS);
+      commit(EDITS.faceSet(expression.name, name(entityId), Math.round(atS * 100) / 100), [{ op: 'perform_face', shotId: open.id, entityId, beats }]);
+    },
+    removeFace(entityId, time) {
+      const open = shot();
+      const gone = faceOf(entityId).find((beat) => beat.atS === time);
+      if (!open || !gone) return;
+      const beats = faceOf(entityId).filter((beat) => beat !== gone && beat.atS !== time);
+      commit(EDITS.faceRemoved(faceExpression(gone.expression)?.name ?? gone.expression, name(entityId)), [{ op: 'perform_face', shotId: open.id, entityId, beats }]);
     },
     applyMotion(presetId, presetName) {
       const open = shot();

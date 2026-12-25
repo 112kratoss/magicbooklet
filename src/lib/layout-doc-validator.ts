@@ -19,6 +19,7 @@ import { assetSpec } from '@/vendor/blockout/engine/assets';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 
 import { layoutTakeId } from './layout-doc';
+import { FACE_EXPRESSION_IDS, FACE_HEAD_LIMITS, hasFace, isFaceChannel, isFaceHeadJoint } from './layout-face';
 import {
   LAYOUT_ACTOR_MARK_ID_PATTERN,
   LAYOUT_ASPECT_IDS,
@@ -362,15 +363,43 @@ function checkHit(issues: Issues, value: unknown, path: string, by: string, enti
   issues.oneOf(hit.outcome, path, '.hit.outcome', FIGHT_OUTCOMES);
 }
 
+/** What a person does over their marks: today a face, for a stand-in that has one. */
+function checkLayers(issues: Issues, value: unknown, path: string, entity: CheckedEntity): void {
+  const layers = issues.dict(value, path, '.layers');
+  if (!layers || !issues.keys(layers, path, '.layers', [], ['face'])) return;
+  if (layers.face === undefined) return;
+  if (!hasFace(entity.assetId)) return void issues.add(`${path}.layers.face`, `is on "${entity.id}", which has no face`);
+  const beats = issues.listOf(layers.face, path, '.layers.face', LIMITS.faceBeats, 1);
+  let before = 0;
+  for (let i = 0; beats && i < beats.length && !issues.full; i++) {
+    const beatPath = `${path}.layers.face[${i}]`;
+    const beat = issues.dict(beats[i], beatPath, '');
+    if (!beat || !issues.keys(beat, beatPath, '', ['time', 'over', 'expression', 'joints'], ['strength'])) continue;
+    issues.oneOf(beat.expression, beatPath, '.expression', [...FACE_EXPRESSION_IDS]);
+    if (beat.strength !== undefined) issues.number(beat.strength, beatPath, '.strength', 0, 1);
+    const joints = issues.dict(beat.joints, beatPath, '.joints');
+    for (const key of joints ? Object.keys(joints) : []) {
+      if (isFaceChannel(key)) issues.number(joints![key], beatPath, `.joints.${key}`, 0, 1);
+      else if (isFaceHeadJoint(key)) issues.number(joints![key], beatPath, `.joints.${key}`, -FACE_HEAD_LIMITS[key], FACE_HEAD_LIMITS[key]);
+      else issues.add(`${beatPath}.joints.${key}`, 'is not something a face moves');
+    }
+    if (!issues.number(beat.time, beatPath, '.time', 0, LIMITS.shotDurationMaxS)) continue;
+    if (i > 0 && beat.time <= before + TIME_STEP / 2) issues.add(`${beatPath}.time`, 'beats are in time order and no two share a time');
+    else issues.number(beat.over, beatPath, '.over', 0, beat.time - before);
+    before = beat.time;
+  }
+}
+
 function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<string, CheckedEntity>): string | null {
   const track = issues.dict(value, path, '');
-  if (!track || !issues.keys(track, path, '', ['entityId', 'marks', 'markSeq'])) return null;
+  if (!track || !issues.keys(track, path, '', ['entityId', 'marks', 'markSeq'], ['layers'])) return null;
   const entity = typeof track.entityId === 'string' ? entities.get(track.entityId) : undefined;
   if (!entity) {
     issues.add(`${path}.entityId`, 'names an entity that is not in the scene');
     return null;
   }
   if (entity.isKit) issues.add(`${path}.entityId`, 'the environment kit takes no marks');
+  if (track.layers !== undefined) checkLayers(issues, track.layers, path, entity);
   // A track may be empty: its marks were removed and it stays to keep its count of them.
   const marks = issues.listOf(track.marks, path, '.marks', LIMITS.marksPerTrack);
   const okSeq = issues.integer(track.markSeq, path, '.markSeq', 0, LIMITS.markSeqMax);
