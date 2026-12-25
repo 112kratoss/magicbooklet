@@ -770,6 +770,16 @@ describe('what comes after a fight', () => {
     expect(change(crowded, mark.id, 'stand')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('move their mark at 3.3 s to 4.8 s or later') }] });
     expect(springsUp(staged([{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: trackOf(crowded).find((one) => one.time === 3.3)!.id, time: 4.8 }], crowded))).toEqual([]);
     expect(change(staged([goes(3.3, x, { z }), goes(3.6, x - 0.2, { z })], down), mark.id, 'stand')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('remove their marks at 3.3, 3.6 s, which come too soon, and add one at 4.1 s or later') }] });
+    // With many, the time is still said; and what the fight wrote itself is never among them.
+    const [many] = (change(staged(Array.from({ length: 40 }, (_, nth) => goes(Math.round((3.05 + nth * 0.025) * 1000) / 1000, x, { z })), down), mark.id, 'stand') as { errors: { message: string }[] }).errors;
+    expect(many!.message).toMatch(/remove their marks at ([\d.]+, ){5}[\d.]+ and \d+ more up to [\d.]+ s, which come too soon, and add one at 4\.1 s or later with that gait$/u);
+    // A mark that has them lie on where they fell is no moment to stand at either, so soon after.
+    const soon = staged([goes(3.4, x, { z, gait: 'lie' })], down);
+    expect(change(soon, trackOf(soon).at(-1)!.id, 'stand')).toMatchObject({ ok: false, errors: [{ path: 'gait', message: expect.stringMatching(/add a mark at 4\.7 s or later/u) }] });
+    const late = staged([goes(6, x, { z, gait: 'lie' })], down);
+    const upAt = change(late, trackOf(late).at(-1)!.id, 'stand');
+    if (!upAt.ok) throw new Error(JSON.stringify(upAt.errors));
+    expect([told(upAt.doc), pitch(upAt.doc, 6)]).toEqual([[], 0]);
     // Knocked down twice, the fight has them up in between.
     const twice = staged([lasting(12), ...before.slice(0, 2), fight([1.61, 6.34].map((atS) => ({ atS, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' as const })))]);
     const first = trackOf(twice).find(liesAt)!;

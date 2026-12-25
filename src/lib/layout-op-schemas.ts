@@ -103,7 +103,8 @@ function notPlaceable(value: unknown): string {
   for (const loosely of [false, true]) {
     const like = idsLike(value, PLACEABLE_IDS, loosely);
     if (like.length > 0) return `${quoted(value)} is not an asset id; ${meant(like)}`;
-    const sets = idsLike(value, KIT_IDS, loosely);
+    // A set that is of the thing and not the thing, as the inside of a car is of a car, is no answer to somebody who wants the thing.
+    const sets = idsLike(value, KIT_IDS, loosely).filter((id) => wordsOfId(String(value)).includes(wordsOfId(id).at(-1)!));
     if (sets.length > 0) return `${quoted(value)} is not an asset id: ${sets.map((id) => `"${id}"`).join(' and ')} ${sets.length === 1 ? 'is a set' : 'are sets'}, which set_environment takes`;
   }
   return `${quoted(value)} is not an asset id, and none is like it (use one from the catalogue)`;

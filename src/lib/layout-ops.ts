@@ -459,6 +459,9 @@ const staysDown = (gait: GaitId | undefined): boolean => gait === 'lie' || gait 
 const liesWhereTheyFell = (from: V3, mark: Pick<LayoutActorMark, 'position' | 'via'>, scale: number): boolean =>
   !mark.via && Math.abs(mark.position.y - from.y) <= STEP_DOWN_M && Math.hypot(mark.position.x - from.x, mark.position.y - from.y, mark.position.z - from.z) <= LYING_TRAVEL_M * scale;
 
+/** Marks a refusal names one by one. */
+const MARKS_NAMED = 6;
+
 /**
  * A mark that is a part of a fall cannot have them standing: they would be on their feet in the
  * middle of it. The time given is after all of their lying there, and where something has them up
@@ -477,14 +480,17 @@ function refuseSpringingUp(take: BlockingTake, entity: Entity, current: LayoutAc
   while (after.some((mark) => mark.fallen !== 'rises' && Math.abs(mark.time - soonest) <= SAME_TIME)) soonest = Math.round((soonest + 0.1) * 10) / 10;
   const gotUp = after[0]?.fallen === 'rises' || (next && (next.joints || next.keepFacing));
   const up = gotUp && after.find((mark) => mark.fallen !== 'rises' && Math.abs(mark.joints?.bodyPitch ?? 0) < 0.05);
-  const tooSoon = gotUp ? [] : after.filter((mark) => mark.time < soonest && !staysDown(mark.gait));
+  // A fall's own marks and those that get them up are not among them: nobody can take those away.
+  const tooSoon = gotUp ? [] : after.filter((mark) => mark.time < soonest && !staysDown(mark.gait) && !mark.fallen && !mark.joints && !mark.keepFacing);
+  // Told all of many, the reader would be cut off before the time to come up at.
+  const inTheWay = tooSoon.slice(0, MARKS_NAMED).map((mark) => seconds(mark.time)).join(', ') + (tooSoon.length > MARKS_NAMED ? ` and ${tooSoon.length - MARKS_NAMED} more up to ${seconds(tooSoon.at(-1)!.time)}` : '');
   const instead =
     up && (next!.joints || next!.keepFacing || up.time <= soonest)
       ? `they are on their feet by ${seconds(up.time)} s already, so change what comes after that`
       : tooSoon.length === 1
         ? `to have them on their feet, move their mark at ${seconds(tooSoon[0]!.time)} s to ${soonest} s or later`
         : tooSoon.length > 1
-          ? `to have them on their feet, remove their marks at ${tooSoon.map((mark) => seconds(mark.time)).join(', ')} s, which come too soon, and add one at ${soonest} s or later with that gait`
+          ? `to have them on their feet, remove their marks at ${inTheWay} s, which come too soon, and add one at ${soonest} s or later with that gait`
           : `to have them on their feet, add a mark at ${soonest} s or later with that gait`;
   const late = soonest > shot.duration && !instead.startsWith('they') ? ` (the shot ends at ${shot.duration} s: lengthen it first)` : '';
   throw new ApplyError(`"${entity.label?.text ?? entity.id}" is lying at ${seconds(current.time)} s: ${instead}${late}`, 'gait');
@@ -1399,6 +1405,12 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         const entity = entityInScene(scene, entityId, 'entityIds');
         if (!isPerson(entity)) {
           throw new ApplyError(`motion presets are for people; "${entityId}" is ${entity.assetId}`, 'entityIds');
+        }
+        const { scale, position, rotationY } = entity.transform;
+        const own = ownMotionMarks(op.presetId, { assetId: entity.assetId, scale, position, heading: rotationY }, op.startS ?? 0, shot.duration, LIMITS.marksPerTrack - 1);
+        if (own) {
+          setTrack(scene, take, entity, withinShot(own.map(unnamed), shot));
+          continue;
         }
         const specs = choreographMotion(
           op.presetId,
