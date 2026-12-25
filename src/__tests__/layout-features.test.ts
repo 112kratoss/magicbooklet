@@ -42,7 +42,8 @@ describe('the features a layout uses', () => {
   it('names a fight told beat by beat, and nothing in a layout from before there was one', () => {
     expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses']);
     expect(layoutFeaturesOf(savedFight)).toEqual([]);
-    expect(layoutFeaturesOf(buildSampleLayout())).toEqual([]);
+    // The sample's orbit follows somebody, with a lock that composes its picture.
+    expect(layoutFeaturesOf(buildSampleLayout())).toEqual(['composedAim']);
     expect(layoutFeaturesOf(createLayoutDoc())).toEqual([]);
   });
 

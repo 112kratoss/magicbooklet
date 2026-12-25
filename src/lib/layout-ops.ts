@@ -270,7 +270,7 @@ class BatchMotion {
       ofScene.set(entityId, entry);
     }
     this.spend(Math.ceil(entry.marks / 200) + 1);
-    return entry.evaluator.evaluate(t).entities.find((candidate) => candidate.entityId === entityId) ?? null;
+    return entry.evaluator.entitiesAt(t).find((candidate) => candidate.entityId === entityId) ?? null;
   }
 
   entityAt(scene: Scene, shot: Shot, entityId: string, t: number): Placed | null {
@@ -333,12 +333,18 @@ function keyOnMount(mount: Placed | null, key: CameraMark): CameraMark {
 }
 
 /**
- * The framings an aim lock on their subject is kept under. A lock aims at four fifths of its
- * subject's height: where a medium shot aims too (0.775), and near enough for an extreme wide
- * one, whose picture is four times the subject's height. A full shot and a wide one aim at the
- * middle, and a closer one at the face.
+ * Locks a camera's aim on somebody, or lets go of it. A lock set now composes its picture
+ * (`trackComposes`); one that was stored without that aims as it always did, until it is set again.
  */
-const FOLLOWING_SIZES: ReadonlySet<string> = new Set(['EWS', 'MS']);
+function lockAim(camera: Shot['camera'], subjectId: string | undefined): void {
+  if (subjectId === undefined) {
+    delete camera.trackEntityId;
+    delete camera.trackComposes;
+  } else {
+    camera.trackEntityId = subjectId;
+    camera.trackComposes = true;
+  }
+}
 
 /** A key an operation worked out in the world, as this shot's camera stores it at the key's time. */
 function storeWorldKey(motion: BatchMotion, scene: Scene, shot: Shot, key: CameraMark): CameraMark {
@@ -1241,7 +1247,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       for (const shot of scene.shots) {
         delete shot.cues;
         shot.camera.marks = [];
-        delete shot.camera.trackEntityId;
+        lockAim(shot.camera, undefined);
         delete shot.camera.mountEntityId;
         if (shot.camera.rig === 'carMount') shot.camera.rig = 'sticks';
       }
@@ -1370,7 +1376,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }
       let lines = 0;
       for (const shot of scene.shots) {
-        if (shot.camera.trackEntityId === entity.id) delete shot.camera.trackEntityId;
+        if (shot.camera.trackEntityId === entity.id) lockAim(shot.camera, undefined);
         lines += dropCues(shot, (cue) => cue.by === entity.id);
       }
       const gone = [lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '', lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : ''].filter(Boolean);
@@ -1975,14 +1981,12 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         ),
       );
       // A move that follows its subject also locks the aim on it, as the preset says.
-      if (preset.track) shot.camera.trackEntityId = subject.id;
-      else delete shot.camera.trackEntityId;
+      lockAim(shot.camera, preset.track ? subject.id : undefined);
       return;
     }
     case 'aim_lock': {
       const { scene, shot } = findShot(doc, op.shotId);
-      if (op.subjectId === null) delete shot.camera.trackEntityId;
-      else shot.camera.trackEntityId = subjectInScene(scene, op.subjectId, 'subjectId').id;
+      lockAim(shot.camera, op.subjectId === null ? undefined : subjectInScene(scene, op.subjectId, 'subjectId').id);
       return;
     }
     case 'frame_subject': {
@@ -1998,16 +2002,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }));
       // A camera move may have locked the aim on a subject, and a locked aim overrides every
       // key's pan and tilt. Left on somebody else, this framing would move the camera and go on
-      // looking at them. Left on the subject framed it aims at four fifths of their height
-      // whatever the size asked for: right where the framing aims there too, where it keeps the
-      // camera turning with someone who walks, and wrong elsewhere (a close-up of the chest, a
-      // full shot from the shins up). From straight above it would turn the picture, its pan
-      // being the way from the camera to a subject right under it. So the lock stays only where
-      // it changes nothing of the picture asked for (the operation's line in the catalogue says so).
+      // looking at them. On the one subject framed it aims as the framing does, in every size,
+      // and keeps the camera turning with someone who walks. A view from straight above would
+      // tilt after them and be one no more. So the lock stays on whoever is framed alone, but
+      // for that one angle (the operation's line in the catalogue says so).
       const locked = shot.camera.trackEntityId;
-      const follows =
-        locked !== undefined && op.subjectIds.length === 1 && op.subjectIds[0] === locked && op.angle !== 'top_down' && !pose.headLow && FOLLOWING_SIZES.has(op.size ?? 'MS');
-      if (!follows) delete shot.camera.trackEntityId;
+      const follows = op.subjectIds.length === 1 && op.subjectIds[0] === locked && op.angle !== 'top_down';
+      lockAim(shot.camera, follows ? locked : undefined);
       // The pose is where the camera stands in the world at `at`, so on a vehicle it is written as
       // an offset from where the vehicle is then. A framing that replaces the keys is one key at
       // the start that holds that offset: written from the vehicle's place at 0 s, it would be out

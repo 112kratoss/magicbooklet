@@ -962,8 +962,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       if (!open || !subjectId) return say(EDITS.needsSubject, 'refused');
       const followed = open.camera.trackEntityId;
       const framed = commit(EDITS.framed(SHOT_SIZES[size].name, name(subjectId)), [{ op: 'frame_subject', shotId: open.id, subjectIds: [subjectId], size }]);
-      // A framing can let go of the aim a camera move had locked on someone (a close size, or a
-      // framing of somebody else), and the studio has no control that shows it: said, then.
+      // A framing of somebody else lets go of the aim a camera move had locked on someone, and
+      // the studio has no control that shows it: said, then.
       if (framed && followed !== undefined && shot()?.camera.trackEntityId === undefined) {
         say(EDITS.framedAndLetGo(SHOT_SIZES[size].name, name(subjectId), name(followed)), 'done');
       }

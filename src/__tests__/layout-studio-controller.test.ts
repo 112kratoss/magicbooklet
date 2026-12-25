@@ -798,19 +798,20 @@ describe("the controller's part in a held transform and its keys", () => {
     expect(dropped.tilt).toBeCloseTo(-0.1, 1);
   });
 
-  it('says so when a framing lets go of the aim a camera move had locked, and keeps the follow where it can', () => {
+  it('says so when a framing lets go of the aim a camera move had locked, and keeps following whoever is framed', () => {
     const { store, controller } = studio();
     // The sample's orbit follows Amara.
     const followed = () => shotOf(store.getState())!.camera.trackEntityId;
     expect(followed()).toBe('amara');
     store.setState({ selection: { kind: 'entity', entityId: 'amara' } });
-    controller.frameSubject('MS');
+    controller.frameSubject('CU');
     expect(followed()).toBe('amara');
-    expect(store.getState().notice?.text).toBe('Framed AMARA: Medium');
-    // A close-up is its own aim: nothing in the studio shows an aim lock, so the notice says it went.
+    expect(store.getState().notice?.text).toBe('Framed AMARA: Close-Up');
+    // Nothing in the studio shows an aim lock, so the notice says it went.
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
     controller.frameSubject('CU');
     expect(followed()).toBeUndefined();
-    expect(store.getState().notice?.text).toBe('Framed AMARA: Close-Up. The camera no longer follows AMARA.');
+    expect(store.getState().notice?.text).toBe('Framed KENJI: Close-Up. The camera no longer follows AMARA.');
   });
 
   it('keys a camera on a vehicle from a steep view and under an aim lock: never past straight down, and with the aim the view had', () => {

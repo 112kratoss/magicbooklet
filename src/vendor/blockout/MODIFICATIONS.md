@@ -92,13 +92,17 @@ are changed, and each says so in its first line:
   ("Footwork" below). A track's `layers` are added to the pose of whoever has
   them, last, after the marks, the boardings and the riders (`layeredJoints`, in
   the same file); a head goes no further with its layers than a neck does. A
-  track with none is evaluated as before. Nothing else in the file differs.
+  track with none is evaluated as before. An aim lock that says `trackComposes`
+  aims by how much of its subject the frame holds, and one that does not aims as
+  before ("A lock that composes its picture" below). For it `evaluate` has its
+  first half, everyone's state without the camera, in `entitiesAt`, which can be
+  asked for some of them alone. Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
 - `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
-  the note on `joints`, `PoseBeat`, and `layers` on an entity's track. Nothing
-  else in the file differs.
+  the note on `joints`, `PoseBeat`, `layers` on an entity's track, and
+  `ShotCamera.trackComposes`. Nothing else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
@@ -378,6 +382,35 @@ can carry a performance (2026-12-24).
   to 1), and they reach the drawing code in the pose a joint's angle does.
 - The two hooks in `viewport/builders.ts` are the whole of the change to
   upstream's drawing code, and every other asset is built as before.
+
+## A lock that composes its picture
+
+Upstream's aim lock points the camera four fifths of the way up its subject,
+whatever the frame holds: at the chest of somebody it is close to, and from afar
+so high that their feet are cut under an empty sky. A camera that says
+`trackComposes: true` beside its `trackEntityId` aims as the named shot sizes do
+(2026-12-25, `composedAim` in `engine/evaluate.ts`):
+
+- The aim is on the line from the subject's crown to their feet, and under the
+  crown by `min(L / 2, max(f, 0.46 H))`: `H` is how much the frame holds from its
+  top to its bottom at that distance and through that lens, `L` the length of the
+  body and `f` the least it is ever under the crown: a 25th of a height, and on
+  the person who has a face as far as the middle of it. So a body that fits is in
+  the middle, a crown keeps a little headroom, and a face that does not fit is
+  seen by its eyes and its mouth.
+  Of a car, or anything else that reaches further than a metre, `H` is measured
+  halfway to its near end, or it would lose its roof.
+- Crown and feet are those of the body as it is drawn, in every gait and pose,
+  a step at its highest (`drawnEnds`): the proportions of `viewport/builders.ts`
+  a second time, which `src/__tests__/layout-camera-lock.test.ts` holds to it.
+- The body is read every 0.15 s of the shot, and the aim goes along a smooth curve
+  by those readings; by every fourth of them where the frame has room around the
+  body. It depends on the time asked for and on nothing before it. What is driven,
+  and whoever rides it, has no steps to smooth and is followed exactly.
+- Right over its subject or under it, a camera keeps the pan of its own keys.
+
+`src/lib/layout-ops.ts` says it of every lock it sets. A lock stored without it
+aims as it did, which `src/__tests__/layout-saved-playback.test.ts` holds.
 
 ## Removed motion presets
 

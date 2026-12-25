@@ -129,7 +129,7 @@ describe('every camera move', () => {
         }
         const camera = doc.scenes[0]!.shots[0]!.camera;
         if (camera.marks.length < 2) failed.push(`${preset.id} (${name}): ${camera.marks.length} keys`);
-        if ((camera.trackEntityId === 'a') !== preset.track) failed.push(`${preset.id} (${name}): aim lock`);
+        if ((camera.trackEntityId === 'a') !== preset.track || (camera.trackComposes === true) !== preset.track) failed.push(`${preset.id} (${name}): aim lock`);
         // A move that follows its subject has nowhere to go while the subject stands still.
         if (name === 'walking' && !buildLayoutShotReport(doc, 'sh1').camera.moved) {
           failed.push(`${preset.id} (${name}): the camera does not move`);

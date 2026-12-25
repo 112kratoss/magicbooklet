@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
+import { layoutFeaturesOf } from '@/lib/layout-features';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
@@ -80,5 +81,57 @@ describe('motions saved before the library was turned the right way', () => {
 
   it('plays, pose for pose, as it did, but for the elbows and the lean of whoever travels', () => {
     expect(played(doc)).toBe(MOTIONS_PLAYED_BEFORE);
+  });
+});
+
+// A camera locked on a fighter before a lock composed its picture (`trackComposes`, 2026-12-25): its
+// pan and its tilt every half second, taken from the code as it was then.
+const AIMED_BEFORE = [
+  [0.9964616558350814, -0.03450853941373965],
+  [0.9910520026638646, -0.03448206202281064],
+  [1.0003553643844378, -0.03492009260802682],
+  [0.9999139153361595, -0.03154695933157108],
+  [1.0133325252984473, -0.03291162520471587],
+  [1.0276312290080059, -0.03376398137159847],
+  [1.047297777538663, -0.03433166962089263],
+  [1.0734856997427005, -0.0356063532835205],
+  [1.1623288025628853, -0.03449396067312619],
+  [1.2193719086533183, -0.03237705566479596],
+  [1.270535725202816, -0.03500340120982636],
+  [1.338204230374975, -0.027929542304047175],
+  [1.3592113350354753, -0.025806171054593013],
+  [1.3911484146194355, -0.02731180496716446],
+  [1.3990177938780546, -0.028795514432026405],
+  [1.3953424035545572, -0.02970241767136921],
+  [1.3972022073989798, -0.02781490794219473],
+];
+
+describe('a camera locked on somebody before a lock composed its picture', () => {
+  const doc = structuredClone(saved) as unknown as LayoutDoc;
+  const [scene, shot] = [doc.scenes[0]!, doc.scenes[0]!.shots[0]!];
+  const key = { hold: 0, easeIn: 0.25, easeOut: 0.25, pan: 0, tilt: 0, roll: 0 };
+  shot.camera.trackEntityId = 'f-1';
+  shot.camera.marks = [
+    { ...key, id: 'sh1.c1', time: 0, position: { x: 4, y: 1.6, z: 3 }, focalLength: 35 },
+    { ...key, id: 'sh1.c2', time: 6, position: { x: 0.9, y: 1.5, z: 0.4 }, focalLength: 50 },
+  ];
+  /** The most its pan or its tilt is off from then, over the shot. */
+  const off = (evaluator: ShotEvaluator): number =>
+    Math.max(
+      ...AIMED_BEFORE.flatMap(([pan, tilt], i) => {
+        const { camera } = evaluator.evaluate(i / 2);
+        return [Math.abs(camera.pan - pan!), Math.abs(camera.tilt - tilt!)];
+      }),
+    );
+
+  it('still opens, and is told to no page as something new', () => {
+    expect(validateLayoutDoc(doc)).toEqual([]);
+    expect(layoutFeaturesOf(doc)).toEqual([]);
+  });
+
+  it('aims as it did, to the last digit', () => {
+    expect(off(new ShotEvaluator(scene, shot))).toBeLessThan(1e-12);
+    // And a lock set now does not, or this would hold nothing.
+    expect(off(new ShotEvaluator(scene, { ...shot, camera: { ...shot.camera, trackComposes: true } }))).toBeGreaterThan(0.05);
   });
 });

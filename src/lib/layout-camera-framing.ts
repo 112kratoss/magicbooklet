@@ -35,8 +35,6 @@ export interface LayoutCameraPose {
   pan: number;
   tilt: number;
   focal: number;
-  /** The subject sits, crouches or lies, and the camera is aimed at where their head is. */
-  headLow?: boolean;
 }
 
 /** A framing that cannot be made, with the field of the request that is at fault. */
@@ -97,8 +95,6 @@ const FACE_BELOW_CROWN = 0.083;
 const HEAD_SIZES: ReadonlySet<ShotSizeId> = new Set(['MS', 'MCU', 'CU', 'ECU']);
 /** A head nearer than this to where a standing one is, as a share of the height, is where the size's own numbers aim. */
 const HEAD_STANDS_WITHIN = 0.02;
-/** One farther from there than this is of somebody who is not on their feet: a guard, a run or a stoop is less. */
-const HEAD_LOW_FROM = 0.15;
 /** A face that looks up is seen from at least this far above, degrees: level with it there is only its chin. */
 const OVER_A_FACE_THAT_LOOKS_UP_DEG = 50;
 
@@ -113,7 +109,6 @@ interface DrawnHead {
   /** Which way their body goes from it. */
   down: V3;
   facesUp: boolean;
-  low: boolean;
 }
 
 /** Where somebody's head is as they are drawn: leaning into a fight, running, sitting, lying. Null where a standing one is. */
@@ -130,7 +125,6 @@ function headElsewhere(entity: Entity, state: EntityState, height: number): Draw
     standsAt,
     down: times(down, 1 / Math.max(1e-6, lengthOf(down))),
     facesUp: fromHead(body, { ...at, y: at.y + body.stand.scale }).z < -0.5,
-    low: off > HEAD_LOW_FROM * height,
   };
 }
 
@@ -329,5 +323,5 @@ export function frameSubjectsPose(
     y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation))),
     z: target.z + direction.z * distance * Math.cos(elevation),
   };
-  return { position, ...aimAngles(position, target), focal, ...(head?.low ? { headLow: true } : {}) };
+  return { position, ...aimAngles(position, target), focal };
 }

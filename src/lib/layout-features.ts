@@ -48,6 +48,8 @@ export const LAYOUT_FEATURES = {
   layers: { keys: ['layers'] },
   /** A stand-in whose face performs, over whatever the body does (layout-face.ts). */
   face: { keys: ['face'], values: { assetId: ['person.actor'] } },
+  /** A lock on a subject that composes its picture (`composedAim` in the engine's evaluate.ts). */
+  composedAim: { keys: ['trackComposes'] },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;

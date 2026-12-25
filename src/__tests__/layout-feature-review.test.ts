@@ -24,7 +24,7 @@ const problemsOf = (doc: LayoutDoc, kind: string, entityId?: string) =>
   buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === kind && (entityId === undefined || problem.entityIds?.includes(entityId)));
 
 describe('a framing', () => {
-  it('lets go of an aim lock wherever the lock would aim somewhere else than the framing does', () => {
+  it('lets go of an aim lock on somebody else, and keeps following the one it frames', () => {
     const orbiting = ok([person('amara', 0, 5), person('kenji', 5.6, -1), { op: 'apply_camera_move', shotId: 'sh1', presetId: 'orbit-90-right', subjectId: 'amara' }]);
     expect(shotOf(orbiting).camera.trackEntityId).toBe('amara');
 
@@ -33,28 +33,21 @@ describe('a framing', () => {
     // The camera went to him and looks at him: with the lock left on Amara he was behind it.
     expect(problemsOf(framed, 'never_in_frame', 'kenji')).toEqual([]);
 
-    // On the subject framed, at a medium shot: the camera goes on turning with her as she walks.
-    // Let go there, one fixed key was left looking at where she stood at 0 s. A medium shot aims
-    // where the lock does, and an extreme wide one shows too much for the difference to count.
-    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'] }], orbiting)).camera.trackEntityId).toBe('amara');
-    expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'EWS' }], orbiting)).camera.trackEntityId).toBe('amara');
-    // A full shot and a wide one aim at her middle. Under the lock they were tilted up at four
-    // fifths of her height: the full shot began at her shins, with air above her head.
-    for (const size of ['FS', 'WS']) {
-      const whole = ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size }], orbiting);
-      expect(shotOf(whole).camera.trackEntityId).toBeUndefined();
-      expect(Math.abs(new ShotEvaluator(whole.scenes[0]!, shotOf(whole)).evaluate(0).camera.tilt)).toBeLessThan(0.02);
+    // On the subject framed the camera goes on turning with her as she walks, in every size. Let go
+    // there, one fixed key was left looking at where she stood at 0 s.
+    const walking = ok([{ op: 'set_marks', shotId: 'sh1', entityId: 'amara', marks: [{ time: 0, x: 0, z: 5, gait: 'stand' }, { time: 8, x: 6, z: 5, gait: 'walk' }] }], orbiting);
+    for (const size of ['EWS', 'WS', 'FS', 'MS', 'MCU', 'CU', 'ECU']) {
+      const framing = ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size }], walking);
+      expect(shotOf(framing).camera).toMatchObject({ trackEntityId: 'amara', trackComposes: true });
+      const cameraAt = (t: number) => new ShotEvaluator(framing.scenes[0]!, shotOf(framing)).evaluate(t).camera;
+      // Level with where the framing aims, as it placed it: a full shot was once tilted up at four
+      // fifths of her height, and a close-up down at her chest.
+      expect(Math.abs(cameraAt(0).tilt), size).toBeLessThan(0.02);
+      const { position, pan } = cameraAt(8);
+      expect(Math.atan2(position.x - 6, position.z - 5), size).toBeCloseTo(pan, 1);
     }
-    // From straight above the lock would turn the picture: its pan is the way from the camera to
-    // her, a centimetre long, which flips as she walks under it.
+    // A view from straight above does not follow: it would tilt after her and be one no more.
     expect(shotOf(ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], angle: 'top_down' }], orbiting)).camera.trackEntityId).toBeUndefined();
-    // Under a close size it is let go: a lock aims at four fifths of her height whatever the
-    // size, and a close-up taken under it was of her chest, with her face above the picture.
-    const close = ok([{ op: 'frame_subject', shotId: 'sh1', subjectIds: ['amara'], size: 'CU' }], orbiting);
-    expect(shotOf(close).camera.trackEntityId).toBeUndefined();
-    const camera = new ShotEvaluator(close.scenes[0]!, shotOf(close)).evaluate(0).camera;
-    // Level with her face, as the framing placed it: not tilted down at her chest.
-    expect(Math.abs(camera.tilt)).toBeLessThan(0.05);
   });
 
   it('of a later moment, from a camera riding a moving car, frames its subject at that moment', () => {
