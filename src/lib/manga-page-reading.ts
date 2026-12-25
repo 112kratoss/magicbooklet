@@ -252,6 +252,29 @@ export function mangaSpeechSeconds(line: string): number {
 
 /** At most this share of a clip is speech: the rest is the picture's. */
 const SPEECH_SHARE = 0.65;
+/**
+ * At most this share of a fight or a chase is the shots somebody speaks in. A paid clip of a fight
+ * opened on both fighters' speeches, and stood still for half its length (2026-12-26).
+ */
+const ACTION_SPEECH_SHARE = 0.3;
+/** In a shorter one, room for a single line of the eight words a reader is told to write, up to this share. */
+const ACTION_LINE_SECONDS = 4.5;
+const ACTION_LINE_SHARE = 0.42;
+/**
+ * For whoever plans an action film: the one line it is worth stopping talk for. With talk held down, three
+ * plans of three left out the loser's few words of surprise that the comic's fight ends on (2026-12-26).
+ */
+export const MANGA_ANSWERING_LINE_RULE = '- A few words that answer what was just done, like the loser\'s surprise at the blow that turned it, are part of the action and not talk: when the pages have them, their panel is in the plan, after the act they answer, before any second exchange that settles nothing.';
+
+/** What a shot with a line in it runs beside the words: the film model takes up to a second to start one. */
+export const MANGA_LINE_ONSET_SECONDS = 0.8;
+
+/** The most of a clip this long that may go to what is said in it; the shortest fight has room for a last word. */
+export function mangaMostSpeechSeconds(durationSeconds: number, action: boolean): number {
+  if (!action) return durationSeconds * SPEECH_SHARE;
+  return Math.max(durationSeconds * ACTION_SPEECH_SHARE, Math.min(ACTION_LINE_SECONDS, durationSeconds * ACTION_LINE_SHARE));
+}
+
 const MAX_LINES_PER_MOMENT = 2;
 
 /** The heaviest panels, spread over the story, back in reading order. */
@@ -316,7 +339,7 @@ function speechSecondsOf(panel: MangaPanel): number {
  * shorter than what is said in it. A long page's speech is cut from its lightest panels first: a
  * clip whose actors talk through every second has no room for the drawing.
  */
-function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, index: number) => number, durationSeconds: number): MangaMoment[] {
+function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, index: number) => number, durationSeconds: number, action: boolean): MangaMoment[] {
   const chosen = filmed.map((panel) => ({
     ...panel,
     lines: panel.lines.filter((line) => mangaSpeechSeconds(line.spoken) > 0).slice(0, MAX_LINES_PER_MOMENT),
@@ -326,9 +349,11 @@ function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, 
   const total = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
   const silent = durationSeconds >= chosen.length ? 1 : 0.5;
   const least = () => chosen.map((panel) => Math.max(silent, Math.ceil(speechSecondsOf(panel) * 2) / 2));
+  // In an action film a line's whole shot counts: the fight waits for all of it.
+  const spoken = () => total(chosen.map((panel) => speechSecondsOf(panel) + (action ? panel.lines.length * MANGA_LINE_ONSET_SECONDS : 0)));
   while (
     chosen.some((panel) => panel.lines.length > 0)
-    && (total(chosen.map(speechSecondsOf)) > durationSeconds * SPEECH_SHARE || total(least()) > durationSeconds)
+    && (spoken() > mangaMostSpeechSeconds(durationSeconds, action) || total(least()) > durationSeconds)
   ) {
     const lightest = chosen.map((panel, index) => ({ panel, index })).filter(({ panel }) => panel.lines.length > 0)
       .sort((a, b) => a.panel.weight - b.panel.weight || speechSecondsOf(b.panel) - speechSecondsOf(a.panel))[0];
@@ -340,11 +365,12 @@ function timeMoments(filmed: readonly MangaPanel[], needOf: (panel: MangaPanel, 
 }
 
 /** The moments a clip films by the reader's own weights, in reading order: what is filmed without a plan. */
-export function chooseMangaMoments(panels: readonly MangaPanel[], durationSeconds: number): MangaMoment[] {
+export function chooseMangaMoments(panels: readonly MangaPanel[], durationSeconds: number, action = false): MangaMoment[] {
   return timeMoments(
     choosePanels(panels, mangaMomentCount(durationSeconds)),
     (panel) => panel.weight + speechSecondsOf(panel) * 1.5,
     durationSeconds,
+    action,
   );
 }
 
@@ -368,6 +394,7 @@ export function planMangaMoments(
   panels: readonly MangaPanel[],
   plan: readonly MangaPlannedPanel[],
   durationSeconds: number,
+  action = false,
 ): MangaMoment[] | null {
   const planned = new Map<number, number>();
   for (const { panel, seconds } of plan) {
@@ -387,6 +414,7 @@ export function planMangaMoments(
     film.map(({ panel }) => panel),
     (_, index) => Math.max(0, film[index].seconds - 1),
     durationSeconds,
+    action,
   );
 }
 

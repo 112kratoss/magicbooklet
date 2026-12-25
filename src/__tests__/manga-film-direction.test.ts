@@ -15,6 +15,7 @@ import {
   mangaSpokenSeconds,
   readMangaFilmPlan,
   repairMangaPlan,
+  replacesTheCast,
   slownessOf,
   spellScreenNames,
   type DirectedFilm,
@@ -48,6 +49,116 @@ const answer = (change: Record<string, unknown> = {}) => ({
 });
 const plan = (change: Record<string, unknown> = {}, film = FILM) => readMangaFilmPlan(answer(change), film)!;
 const total = (shots: ReadonlyArray<{ seconds: number }>) => shots.reduce((all, { seconds }) => all + seconds, 0);
+
+describe('a director who puts others in the place of the cast', () => {
+  it('is known by what it says, as the strong model said it of known characters', () => {
+    // From its own plans of 2026-12-26, and the last from the brief of a finished film with the wrong person in it.
+    for (const worldRules of [
+      'Use original designs: a crystalline duelist and an angular obsidian commander.',
+      'Retain the screen names as production labels only.',
+      'Original adult fighters with distinct silhouettes and graphic identities.',
+      'Use two original adult fighters with distinct new character designs, consistent throughout.',
+      'Unarmed combat only. Use original character identities and consistent model sheets.',
+      'Original supernatural fighters: a ceramic-masked aerial adept and a stone automaton.',
+      'Original character models with distinct silhouettes and graphic motifs, consistent throughout.',
+    ]) expect(replacesTheCast(answer({ worldRules }), FILM), worldRules).toBe(true);
+    expect(replacesTheCast(answer({ approach: 'Use an original quartet rather than recreating the recognizable copyrighted characters.' }), FILM)).toBe(true);
+  });
+
+  it('is known by the names, when it gave everybody another', () => {
+    const renamed = SHOTS.map((entry) => ({ ...entry, act: 'THE KITE catches THE MILL\'s blade and ducks THE MANTLE.' }));
+    const movement = [{ screenName: 'THE KITE', moves: 'Glides.' }, { screenName: 'THE MILL', moves: 'Turns.' }];
+    expect(replacesTheCast(answer({ shots: renamed, movement }), FILM)).toBe(true);
+    // Told as "he" and "she" they are still themselves, and a film of nobody in particular has nobody to replace.
+    expect(replacesTheCast(answer({ shots: [shot(1, 'He slides past her and swings.')] }), FILM)).toBe(false);
+    expect(replacesTheCast(answer({ shots: renamed, movement }), { ...FILM, moments: [moment('The bridge falls.')] })).toBe(false);
+  });
+
+  it('is known when it renames one of two, and not for a short name or a crowd', () => {
+    const acts = (...own: string[]) => own.map((act) => shot(1, act));
+    const two = { ...FILM, moments: [moment('THE RED HAIRED COOK charges THE WAITER.'), moment('THE WAITER trips THE RED HAIRED COOK.')] };
+    expect(replacesTheCast(answer({ shots: acts('THE RED HAIRED COOK swings at THE KITE.', 'THE KITE trips him.') }), two)).toBe(true);
+    expect(replacesTheCast(answer({ shots: acts('THE COOK swings, THE WAITER ducks.', 'THE CROWD scatters.') }), two)).toBe(false);
+    expect(replacesTheCast(answer({ shots: acts('THE COOK swings at him.', 'He trips over THE PASS.') }), { ...two, gist: 'He crashes through THE PASS.' })).toBe(false);
+    // A reviewer has only the acts it puts right.
+    expect(replacesTheCast({ faults: [{ shot: 1, repairedAct: 'THE KITE trips THE MILL.' }] }, two)).toBe(true);
+    expect(replacesTheCast({ faults: [{ shot: 1, repairedAct: 'THE COOK stumbles over the rail.' }] }, two)).toBe(false);
+  });
+
+  it('is known however much of a name it keeps, and by whole names only', () => {
+    const duel = { ...FILM, cast: [{ ...FILM.cast[0], screenName: 'THE WHITE HAIRED FIGHTER' }, { ...FILM.cast[1], screenName: 'THE HORNED KING' }],
+      moments: [moment('THE WHITE HAIRED FIGHTER kicks THE HORNED KING in the dark.'), moment('THE HORNED KING falls.')] };
+    const film = (...acts: string[]) => answer({ movement: [], shots: acts.map((act) => shot(1, act)) });
+    for (const act of ['THE SILVER FIGHTER kicks THE OBSIDIAN KING.', 'THE WHITE HAIRED FIGHTER kicks THE CRYSTAL KING.', 'THE DARK DUELIST trips THE HORNED KING.', 'THE KÖNIG kicks THE WHITE HAIRED FIGHTER.']) {
+      expect(replacesTheCast(film(act), duel), act).toBe(true);
+    }
+    for (const act of ['THE WHITE FIGHTER kicks THE KING through THE CROWD.', 'THE WHITE HAIRED FIGHTER kicks the king through THE RAIL.', 'WHF kicks KING through THE RAIL.']) {
+      expect(replacesTheCast(film(act), duel), act).toBe(false);
+    }
+    const repaired = (repairedAct: string) => ({ faults: [{ shot: 1, repairedAct }] });
+    expect(replacesTheCast(repaired('THE CRYSTAL KING falls.'), duel)).toBe(true);
+    expect(replacesTheCast(repaired('THE HORNED KING crashes through THE CROWD.'), duel, 'THE CROWD scatters.')).toBe(false);
+    const owner = { ...duel, cast: [...duel.cast, { ...FILM.cast[0], screenName: 'THE CAFÉ OWNER' }] };
+    expect(replacesTheCast(repaired('THE CAFÉ OWNER ducks.'), owner)).toBe(false);
+    for (const worldRules of ['The film features original adult fighters.', 'Wholly original fighters clash.', 'Use original model sheets.', 'It has an entirely original cast.']) {
+      expect(replacesTheCast(answer({ worldRules }), FILM), worldRules).toBe(true);
+    }
+  });
+
+  it('is not one who only speaks of the world', () => {
+    expect(replacesTheCast(answer(), FILM)).toBe(false);
+    // A story of clones has an original of its own.
+    const clones = { ...FILM, gist: 'Copies of THE WAITER surround the original.' };
+    expect(replacesTheCast(answer({ worldRules: 'Copies fade; use original figures as the anchor.' }), clones)).toBe(false);
+    for (const worldRules of ['The original blade returns to its sheath.', 'Each new figure of smoke fades in a second.', 'The design on the floor lights up.', 'Two distinct shockwaves cross.', 'He wears his trademark grin.', 'The door swings back to its original place as two figures collide.', 'The original fighter bursts through.']) {
+      expect(replacesTheCast(answer({ worldRules }), FILM), worldRules).toBe(false);
+    }
+  });
+
+  it('is told beforehand that the looks are not theirs to choose', () => {
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toMatch(/worldRules: .*looks are settled/);
+  });
+});
+
+describe('who a shot names', () => {
+  it('is written out in full: the film model is told of nobody called WHF', () => {
+    const cast = [{ ...FILM.cast[0], screenName: 'THE WHITE HAIRED FIGHTER' }, { ...FILM.cast[1], screenName: 'THE MARKED RITUALIST' }];
+    const full = (act: string, own = cast) => readMangaFilmPlan(answer({ shots: [shot(1, act)] }), { ...FILM, cast: own })!.shots[0].act;
+    expect(full('RITUALIST\'s knee meets WHF\'s crossed forearms, and THE RITUALIST skids.'))
+      .toBe('THE MARKED RITUALIST\'s knee meets THE WHITE HAIRED FIGHTER\'s crossed forearms, and THE MARKED RITUALIST skids.');
+    expect(full('The white-haired fighter ducks THE MARKED RITUALIST.')).toBe('THE WHITE HAIRED FIGHTER ducks THE MARKED RITUALIST.');
+    // A name of theirs, a word of the story, a cry and a camera's shorthand are nobody's initials.
+    const named = (...screenNames: string[]) => screenNames.map((screenName) => ({ ...FILM.cast[0], screenName }));
+    for (const [own, act] of [
+      [named('THE DJ', 'THE DARK JUDGE'), 'THE DJ kicks THE DARK JUDGE.'],
+      [named('THE MASKED MAN', 'THE MUTE ARMED NUN'), 'THE MASKED MAN sweeps THE MUTE ARMED NUN.'],
+      [named('THE TWR GUARD', 'THE TALL WHITE RIDER'), 'THE TWR GUARD ducks THE TALL WHITE RIDER.'],
+      [named('THE BIG ANGRY MAN', 'THE SILENT HOODED HUNTER'), 'BAM, a fist lands. SHH, and SFX of a door.'],
+      [named('THE PALE OLD VETERAN', 'THE LONE SAMURAI'), 'POV of the blade, LS, racing round.'],
+    ] as const) expect(full(act, [...own]), act).toBe(act);
+    const story = { ...FILM, cast: named('THE BLACK KNIGHT TYRANT', 'THE WAITER'), moments: [moment('THE WAITER slams the door of the BKT van.')] };
+    expect(readMangaFilmPlan(answer({ shots: [shot(1, 'THE WAITER kicks the BKT door.')] }), story)!.shots[0].act).toBe('THE WAITER kicks the BKT door.');
+    const camera = (words: string) => readMangaFilmPlan(answer({ shots: [shot(1, 'WHF turns.', { camera: words })] }), { ...FILM, cast })!.shots[0].camera;
+    expect(camera('WHF on the left, close on RITUALIST.')).toBe('WHF on the left, close on THE MARKED RITUALIST.');
+    // A name just written is not read again.
+    expect(full('KNT kicks RIDER.', named('THE KNIGHT OF THORNS RIDER', 'THE KIND NIGHT TAILOR'))).toBe('THE KIND NIGHT TAILOR kicks THE KNIGHT OF THORNS RIDER.');
+    // A word two of them share is nobody's, and neither are initials two of them share.
+    const both = [cast[0], { ...FILM.cast[1], screenName: 'THE WELL HIDDEN FIGHTER' }];
+    expect(full('FIGHTER trips WHF.', both)).toBe('FIGHTER trips WHF.');
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toMatch(/in full every time, never by initials/);
+  });
+});
+
+describe('a caption in a fight', () => {
+  it('has no speaker to stand still', () => {
+    const film = { ...FILM, moments: [moment('THE RED HAIRED COOK charges.', [said('', 'That night, the kitchen fell.', 'narration')]), moment('THE WAITER trips him.', [said('THE WAITER', 'Mind the step.')])] };
+    const shots = [shot(1, 'THE RED HAIRED COOK charges.', { says: [1], aHits: [] }), shot(2, 'THE WAITER hooks the ankle.', { says: [2], aHits: ['hook'] })];
+    const direction = answer({ shots });
+    expect(slownessOf(direction, readMangaFilmPlan(direction, film)!, film).join(' ')).not.toMatch(/speaker stands still/);
+    const mute = answer({ shots: [shots[0], shot(2, 'THE WAITER grins.', { says: [2], aHits: [] })] });
+    expect(slownessOf(mute, readMangaFilmPlan(mute, film)!, film).join(' ')).toMatch(/Shot 2: the speaker stands still/);
+  });
+});
 
 describe('asking for the direction', () => {
   it('asks for a fight in shots that hold several hits, at full speed', () => {
@@ -232,11 +343,12 @@ describe('what makes a direction slow', () => {
   it('is too few hits, when the director has listed them', () => {
     const listed = (each: number, change: Record<string, unknown> = {}) => answer({ ...change, shots: SHOTS.map((entry) => ({ ...entry, aHits: Array.from({ length: each }, () => 'fist into guard') })) });
     const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM);
-    expect(problems(listed(1)).join(' ')).toMatch(/^Only 8 hits: this film needs at least 2\d\./);
-    expect(problems(listed(2)).join(' ')).toMatch(/^Only 16 hits/);
+    // Eight shots, one of them a line's: what a speaker does under it is no hit of the fight's.
+    expect(problems(listed(1)).join(' ')).toMatch(/^Only 7 hits: this film needs at least 2\d\./);
+    expect(problems(listed(2)).join(' ')).toMatch(/^Only 14 hits/);
     expect(problems(listed(3))).toEqual([]);
     // A hit or two short is not worth asking again for.
-    const short = answer({ shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index < 6 ? 3 : 2 }, () => 'fist into guard') })) });
+    const short = answer({ shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index < 7 ? 3 : 2 }, () => 'fist into guard') })) });
     expect(mangaLeastHits(15, mangaSpokenSeconds(FILM.moments))).toBeGreaterThan(22);
     expect(problems(short)).toEqual([]);
     // A talk has none, and an answer that listed none is judged by the rest.
@@ -244,12 +356,21 @@ describe('what makes a direction slow', () => {
     expect(problems(answer())).toEqual([]);
   });
 
+  it('is a speaker who stands still, in a film that lists its hits', () => {
+    // Half of a paid clip was two fighters posing under their lines (2026-12-26).
+    const speech = (aHits: string[]) => answer({ shots: SHOTS.map((entry, index) => ({ ...entry, aHits: index === 4 ? aHits : ['hook into guard', 'knee into guard', 'elbow into guard', 'low sweep'] })) });
+    const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM).join(' ');
+    expect(problems(speech([]))).toMatch(/^Shot 5: the speaker stands still\./);
+    expect(problems(speech(['skids backwards']))).toBe('');
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toContain('In an action film nobody stands to speak');
+  });
+
   it('is counted in moves, and fewer of them, where nobody strikes', () => {
     const chase = (each: number, change: Record<string, unknown> = {}) => answer({ actionKind: 'chase or disaster', ...change, shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index < 4 ? each + 1 : each }, () => 'leap over cart') })) });
     const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM);
     // Twelve leaps and near misses in fifteen seconds are a chase, and no slow fist fight.
     expect(problems(chase(1))).toEqual([]);
-    expect(problems(chase(1, { actionKind: 'fight' })).join(' ')).toMatch(/^Only 12 hits/);
+    expect(problems(chase(1, { actionKind: 'fight' })).join(' ')).toMatch(/^Only 11 hits/);
     expect(problems(chase(0)).join(' ')).toMatch(/^Only 4 moves: this film needs at least 1\d/);
     const brief = composeMangaBrief(FILM, plan({ actionKind: 'chase or disaster', shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index === 0 ? 5 : 1 }, () => 'leap') })) }));
     expect(brief).toMatch(/One continuous take, 5 moves in [\d.]+ seconds/);

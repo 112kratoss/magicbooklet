@@ -414,6 +414,65 @@ describe('who reads the pages', () => {
     expect(asks.map(({ by }) => by)).toEqual([MANGA_READER, MANGA_DIRECTOR, MANGA_REVIEWER]);
   });
 
+  it('is the strong reader asked once more when it hangs, and also when the first ask fails after that', async () => {
+    for (const first of [() => new Promise(() => undefined), () => new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('Kie API returned 503')), 90_000); })]) {
+      vi.useFakeTimers();
+      try {
+        let asked = 0;
+        const read = vi.fn(() => {
+          asked += 1;
+          return asked === 1 ? first() : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ title: 'Read again' }) }), 55_000); });
+        });
+        const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: (() => new Promise(() => undefined)) as never, read: read as never });
+        await vi.advanceTimersByTimeAsync(75_000);
+        expect(asked).toBe(1);
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect((await reading).title).toBe('Read again');
+        expect(asked).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('turns pages down when the strong reader does so only on the second ask, whatever the everyday writers made of them', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const read = vi.fn(() => {
+        asked += 1;
+        return asked === 1 ? new Promise(() => undefined) : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ blockingProblem: 'sexual' }) }), 60_000); });
+      });
+      const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: (async () => ({ enhancedPrompt: weak })) as never, read: read as never });
+      const turnedDown = expect(reading).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+      await vi.advanceTimersByTimeAsync(175_000);
+      await turnedDown;
+      expect(asked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('turns them down as well when its first ask had failed and the everyday writers are still reading', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const read = vi.fn(() => {
+        asked += 1;
+        return asked === 1
+          ? new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('Kie API returned 503')), 60_000); })
+          : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ blockingProblem: 'sexual' }) }), 20_000); });
+      });
+      const call = () => new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: weak }), 60_000); });
+      const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: call as never, read: read as never });
+      const turnedDown = expect(reading).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+      await vi.advanceTimersByTimeAsync(175_000);
+      await turnedDown;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is the everyday writers when the strong reader fails or answers nothing that can be read', async () => {
     for (const read of [async () => { throw new Error('Kie API returned 500'); }, async () => ({ enhancedPrompt: 'not json' })]) {
       const { asks, call } = writers(weak);
@@ -898,6 +957,134 @@ describe('the direction', () => {
     await expect(directed(['not json']).film()).rejects.toBeInstanceOf(AnimeStudioWriterError);
   });
 
+  describe('in parts, as a first write is made', () => {
+    const settled = async () => readMangaScene({ ...input, answerBy: Date.now() + 160_000 }, writers(answer()));
+    const part = (begun: MangaScene, deps: Record<string, unknown>) => writeMangaToAnimeScene({
+      idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: input.pageUrls.slice(), rewrite: null,
+      begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000,
+    }, deps as never);
+    /** A strong director who answers after so many seconds, or never, and a reviewer who finds nothing. */
+    const studio = (after: Array<number | null>, answers: string[] = [DIRECTION]) => {
+      let directed = 0;
+      const reviews = vi.fn();
+      const read = vi.fn((model: string, system: string) => {
+        if (system === MANGA_REVIEW_PROMPT) { reviews(); return Promise.resolve({ enhancedPrompt: '{"faults":[]}' }); }
+        expect(model).toBe(MANGA_DIRECTOR);
+        const seconds = after[Math.min(directed, after.length - 1)];
+        const text = answers[Math.min(directed, answers.length - 1)];
+        directed += 1;
+        return seconds === null ? new Promise(() => undefined) : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: text }), seconds * 1_000); });
+      });
+      return { read, reviews, directed: () => directed };
+    };
+
+    it('waits for a strong director who takes the whole part, and checks the film in the next', async () => {
+      vi.useFakeTimers();
+      try {
+        // Claude Opus 5.5 took 46 to 151 s (2026-12-26).
+        const { read, reviews, directed } = studio([151]);
+        const call = vi.fn(() => new Promise(() => undefined));
+        const made = part(await settled(), { read, call });
+        await vi.advanceTimersByTimeAsync(152_000);
+        const waiting = await made;
+        expect(waiting).toMatchObject({ unfinished: true, direction: { tries: 1, toReview: true } });
+        expect(reviews).not.toHaveBeenCalled();
+        const done = await part(waiting, { read, call });
+        expect(done.brief).toContain('sprints over the bridge');
+        expect([done.unfinished, done.direction]).toEqual([undefined, undefined]);
+        expect([directed(), reviews.mock.calls.length]).toEqual([1, 1]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('checks the film at once when there is time', async () => {
+      const { read, reviews } = studio([0]);
+      const done = await part(await settled(), { read, call: vi.fn() });
+      expect(done.brief).toContain('sprints over the bridge');
+      expect(done.unfinished).toBeUndefined();
+      expect(reviews).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not film a stand-in\'s slow plan before the strong director had one more part to answer in', async () => {
+      vi.useFakeTimers();
+      try {
+        const { read, directed } = studio([null, 90]);
+        const call = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = part(await settled(), { read, call });
+        await vi.advanceTimersByTimeAsync(168_000);
+        const kept = await made;
+        expect(kept).toMatchObject({ unfinished: true, direction: { tries: 1 } });
+        expect(kept.direction!.toReview).toBeUndefined();
+        const again = part(kept, { read, call });
+        await vi.advanceTimersByTimeAsync(91_000);
+        expect((await again).brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('gives a wanting direction a part of its own to be bettered in, not what is left of this one', async () => {
+      vi.useFakeTimers();
+      try {
+        // Asked again with 110 s left, a director who takes up to 151 was answered for by the everyday writers.
+        const { read, directed } = studio([60, 140], [slow, DIRECTION]);
+        const call = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = part(await settled(), { read, call });
+        await vi.advanceTimersByTimeAsync(61_000);
+        const kept = await made;
+        expect(kept).toMatchObject({ unfinished: true, direction: { tries: 1 } });
+        expect(directed()).toBe(1);
+        const again = part(kept, { read, call });
+        await vi.advanceTimersByTimeAsync(141_000);
+        const checked = await part(await again, { read, call });
+        expect(checked.brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('directs afresh when the direction it kept no longer reads, as after a deploy between two parts', async () => {
+      for (const text of ['{"shots":[]}', JSON.stringify({ ...JSON.parse(DIRECTION), worldRules: 'Use original designs.' })]) {
+        const { read, directed } = studio([0]);
+        const done = await part({ ...await settled(), direction: { text, tries: 1, toReview: true } }, { read, call: vi.fn() });
+        expect(done.brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(1);
+      }
+    });
+
+    it('films the stand-in\'s when the strong director never answers', async () => {
+      vi.useFakeTimers();
+      try {
+        const { read } = studio([null]);
+        const call = vi.fn(async () => ({ enhancedPrompt: slow }));
+        let scene = await settled();
+        for (let parts = 0; scene.unfinished; parts += 1) {
+          expect(parts).toBeLessThan(4);
+          const made = part(scene, { read, call });
+          await vi.advanceTimersByTimeAsync(170_000);
+          scene = await made;
+        }
+        expect(scene.brief).toContain('raises the sword');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('never films a direction that puts others in the place of the cast', async () => {
+      const others = JSON.stringify({ ...JSON.parse(DIRECTION), worldRules: 'Original character models with distinct silhouettes, consistent throughout.' });
+      const { read } = studio([0], [others]);
+      const call = vi.fn(async () => ({ enhancedPrompt: DIRECTION }));
+      const done = await part(await settled(), { read, call });
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(done.brief).toContain('sprints over the bridge');
+      expect(done.brief).not.toMatch(/original character/i);
+      await expect(part(await settled(), { read, call: async () => ({ enhancedPrompt: others }) })).rejects.toBeInstanceOf(AnimeStudioWriterError);
+    });
+  });
+
   it('is directed by the everyday writers too when the strong director is slow, and theirs is taken when it hangs', async () => {
     vi.useFakeTimers();
     try {
@@ -907,12 +1094,13 @@ describe('the direction', () => {
         system === MANGA_REVIEW_PROMPT ? Promise.resolve({ enhancedPrompt: '{"faults":[]}' }) : new Promise(() => undefined)
       ));
       const film = writeMangaScene({ ...input, begun, answerBy: Date.now() + MANGA_DIRECTION_BUDGET_MS - 5_000 }, { call: call as never, read: hangs as never });
-      await vi.advanceTimersByTimeAsync(30_000);
+      // A strong director took more than 75 s over a full shot list (2026-12-26).
+      await vi.advanceTimersByTimeAsync(78_000);
       expect(call).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(45_000);
       expect((await film).brief).toContain('sprints over the bridge');
       expect(call).toHaveBeenCalledTimes(1);
-      // The review still had its turn.
+      // Asked once, and the review still had its turn.
       expect(hangs).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();

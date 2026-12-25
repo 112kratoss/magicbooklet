@@ -490,7 +490,8 @@ type PassContext = {
 async function savePatch(context: PassContext, row: AnimeStudioRunRow, patch: Partial<AnimeStudioRunRow>): Promise<AnimeStudioRunRow> {
   if (!Object.keys(patch).length) return row;
   const { data, error } = await context.client.from(TABLE)
-    .update({ ...patch, updated_at: new Date(context.deps.now()).toISOString() })
+    // Each step done renews the lease: a pass may run longer than a dead one's is waited for.
+    .update({ ...patch, locked_at: new Date(context.deps.now()).toISOString(), updated_at: new Date(context.deps.now()).toISOString() })
     .eq('id', row.id)
     .eq('locked_by', context.lockedBy)
     .select('*')
@@ -545,7 +546,7 @@ async function settleWriterCharge(context: PassContext, row: AnimeStudioRunRow, 
 async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Outcome> {
   const now = context.deps.now();
   const recipe = recipeOf(row);
-  // A write may take two parts: the first is stored `unfinished`, and is no scene of the run's yet.
+  // A write may take several parts: each but the last is stored `unfinished`, and is no scene of the run's yet.
   const begun = row.scene?.unfinished ? row.scene : undefined;
   const budgetMs = begun ? recipe.finishBudgetMs ?? writeBudgetOf(recipe) : writeBudgetOf(recipe);
   if (context.passEndsAt - now < budgetMs) return { patch: {}, continue: false, waitMs: 0 };

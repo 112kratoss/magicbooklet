@@ -41,8 +41,12 @@ import {
   readAnimeStudioSettings,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
-/** Below the routes' 300 s limit, so a pass in `after()` ends with room to let its run go. */
-const PASS_BUDGET_MS = 270_000;
+/**
+ * Below the routes' 600 s limit, so a pass in `after()` ends with room to let its run go. A template whose
+ * writer works in several parts takes five to eight minutes to its film's start, and a person who has closed
+ * the page is waited on by nobody but the cron, which comes every ten minutes.
+ */
+export const ANIME_STUDIO_PASS_BUDGET_MS = 570_000;
 const LIST_LIMIT = 12;
 
 export const ANIME_STUDIO_DISABLED_CODE = 'ANIME_STUDIO_DISABLED';
@@ -98,7 +102,7 @@ function driveAfter(input: GenerationRouteOperationInput, admin: SupabaseClient,
           client: admin,
           runId: run.id,
           lockedBy: `anime-studio:request:${randomUUID()}`,
-          passEndsAt: startedAt + PASS_BUDGET_MS,
+          passEndsAt: startedAt + ANIME_STUDIO_PASS_BUDGET_MS,
           force,
         });
       } catch (error) {

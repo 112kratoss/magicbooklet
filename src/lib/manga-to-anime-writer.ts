@@ -5,15 +5,19 @@ import 'server-only';
  * Preview brief out. It answers the scene Anime Studio's writer does (`anime-studio-writer.ts`),
  * so the same run draws it, films it and writes it again after a refusal.
  *
- * Two asks:
+ * How it is made:
  * 1. The reading, with the pages attached, in a JSON schema, by the strongest reader there is
  *    (`MANGA_READER`): the story first, then every panel with what shows who does what in it, what
  *    happens, and the words in its balloons; how everyone looks and sounds and how the series looks
  *    as anime; and which panels tell the story in the time there is. That plan is held to the comic
  *    in code (`manga-page-reading.ts`).
- * 2. The direction, by the same model asked as an action director: those moments as a shot list,
+ * 2. The close look: panels cut out of the pages and each looked at alone, a model sheet of each
+ *    character, and one ask that settles them with the reading and tells the story again
+ *    (`manga-close-look.ts`). Read as whole pages alone, a stopped punch landed and bare tattooed
+ *    arms had sleeves, six readings out of six (2026-12-26).
+ * 3. The direction, by the same model asked as an action director: those moments as a shot list,
  *    choreographed and cut fast (`manga-film-direction.ts`).
- * 3. The review: that shot list held to the story by one more ask, which puts right an act given to
+ * 4. The review: that shot list held to the story by one more ask, which puts right an act given to
  *    the wrong fighter, or a miss that lands. The brief is then put together in code.
  *
  * The reader decides whether the film is right, since every later step is faithful to it. On the
@@ -71,6 +75,7 @@ import {
   mangaSpokenSeconds,
   readMangaFilmPlan,
   repairMangaPlan,
+  replacesTheCast,
   withRepairs,
   slownessOf,
   spellScreenNames,
@@ -78,12 +83,35 @@ import {
   type MangaFilmPlan,
   type MangaRepair,
 } from '@/lib/manga-film-direction';
+import {
+  blowsToLookAtAgain,
+  buildMangaStoryPrompt,
+  MANGA_CAST_PROMPT,
+  MANGA_CAST_SCHEMA,
+  MANGA_PANEL_LOOK_PROMPT,
+  MANGA_PANEL_LOOK_SCHEMA,
+  MANGA_SHEET_PROMPT,
+  MANGA_SHEET_SCHEMA,
+  MANGA_STORY_SCHEMA,
+  mangaCastRequest,
+  mangaPanelLookRequest,
+  mangaSheetRequest,
+  mangaStoryRequest,
+  panelsToLookAt,
+  settledReading,
+  sheetsToDraw,
+  type PanelLook,
+  type SheetLook,
+} from '@/lib/manga-close-look';
+import { cutMangaPanels } from '@/lib/manga-panel-cuts';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
+  MANGA_ANSWERING_LINE_RULE,
   chooseMangaMoments,
   MANGA_CLIP_SHAPES,
   mangaMostMoments,
+  mangaMostSpeechSeconds,
   mangaPanelPlace,
   mangaShapeOfMoments,
   mangaShapeOfPage,
@@ -148,6 +176,8 @@ export type MangaReading = Readonly<{
   tvMotion?: string;
   /** The panels that tell the story in the clip's time, by their number in `panels`. */
   plan?: readonly MangaPlannedPanel[];
+  /** Most of what happens is a fight, a chase or a disaster: its film leaves little time for talk. */
+  action?: boolean;
   /** Somebody in it is under age, by anything the reader wrote: for the prompt check alone, like `age`. */
   underAge?: boolean;
 }>;
@@ -165,6 +195,21 @@ export type MangaScene = AnimeStudioScene & Readonly<{
   aspectRatio: MangaClipShape;
   /** Everybody filmed so far, by screen name: a rewrite that calls one "his rival" still films them. */
   filmed?: readonly string[];
+  /** The pages are read, and its panels and characters are still to be looked at one by one (`lookCloser`). */
+  toLookCloser?: true;
+  /** They were looked at, and what was seen is still to be settled: kept, so no look is paid for twice. */
+  toSettle?: CloseLooks;
+  /** The film's direction so far, as its director wrote it: still to be bettered, or only to be checked. */
+  direction?: Readonly<{ text: string; tries: number; toReview?: true }>;
+}>;
+
+/** What the close look saw, what of it is settled so far, and how often that was tried. */
+type CloseLooks = Readonly<{
+  panels: readonly PanelLook[];
+  sheets: readonly SheetLook[];
+  story: Readonly<Record<string, unknown>> | null;
+  cast: Readonly<Record<string, unknown>> | null;
+  tries: number;
 }>;
 
 export type MangaWriteInput = Readonly<{
@@ -182,6 +227,8 @@ export type MangaWriteInput = Readonly<{
    * keeps its reading, so the pages are not read again; any other scene has them read again.
    */
   rewrite: (AnimeStudioRewrite & { previous: AnimeStudioScene }) | null;
+  /** The film is directed in a part of its own, so the reading has all the time there is. */
+  readingAlone?: boolean;
   /** The pages as this writer read them before (`readMangaScene`): only what is left is written. */
   begun?: MangaScene;
   /** Absolute time (ms since epoch) the whole write must answer by. */
@@ -192,12 +239,15 @@ export type MangaWriterDependencies = Readonly<{
   call: typeof callPromptEnhancer;
   /** The strong reader's ask. */
   read: typeof callAdvancedPromptEnhancer;
+  /** Cuts panels out of the pages. */
+  cut: typeof cutMangaPanels;
   now: () => number;
 }>;
 
 const DEFAULT_DEPENDENCIES: MangaWriterDependencies = {
   call: (...args) => callPromptEnhancer(...args),
   read: (...args) => callAdvancedPromptEnhancer(...args),
+  cut: (...args) => cutMangaPanels(...args),
   now: () => Date.now(),
 };
 
@@ -213,23 +263,28 @@ export const MANGA_WRITE_BUDGET_MS = 180_000;
 const BRIEF_RESERVE_MS = 45_000;
 
 /**
- * Who directs the film and who checks it. Of the four writers there are, given the same two fights
- * (2026-12-23), it cut them fastest and joined each shot to the last: 11 shots in 15 seconds to the
- * everyday writers' 8, in 42 to 55 s, and 45 seconds in 58 to 74 s. Claude Opus 5.5 was quicker and
- * let the dust settle between blows; Gemini 4 Argon gave no answer.
+ * Who directs the film and who checks it. GPT-6.3 Astra directed until 2026-12-26: in 51 to 78 s, and of nine
+ * plans for characters it knew, six put "original fighter designs" in their place (`replacesTheCast`). Claude
+ * Opus 5.5 kept them in six of six, with 29 to 31 hits in 15 seconds each time and nothing slow, for some
+ * three times the price and in up to 151 s. Astra still checks: it is sent the shots, and gives none its own cast.
  */
-export const MANGA_DIRECTOR: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
+export const MANGA_DIRECTOR: AdvancedEnhanceWriterId = 'claude-opus-5.5';
 export const MANGA_REVIEWER: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
 /**
- * The room of the direction and its review, when the pages were read before it: with the two minutes
- * those take it fits the pass of the person who waits, and it fits the cron's by itself.
+ * The room of the close look, of settling it, of the direction and of its review, each in turn: the most
+ * the cron's pass has room for. A director with 75 s was cut off with its shot list under way, and the everyday
+ * writers' was filmed instead (2026-12-26).
  */
-export const MANGA_DIRECTION_BUDGET_MS = 140_000;
+export const MANGA_DIRECTION_BUDGET_MS = 175_000;
 /** Kept of that for the review, which takes up to this long over a full shot list. */
 const REVIEW_MS = 45_000;
-/** Kept for it where there is less time than that: the direction comes first, in as long as it is given here. */
+/** Kept for it in a rewrite, where both share one part: the direction comes first, in as long as it is given here. */
 const LEAST_REVIEW_MS = 15_000;
-const DIRECTOR_MS = 90_000;
+const DIRECTOR_MS = 125_000;
+/** How many parts of a write may go to a direction that came back wanting: its story with a hole in it, or slow. */
+const MOST_DIRECTION_TRIES = 2;
+/** What the director needs to better one: with less of a part left than this, it is bettered in the next. */
+const DIRECTION_ROOM_MS = 155_000;
 /** A second look at a repair that lost an exchange is taken with this much time left. */
 const LOOK_AGAIN_MS = 25_000;
 const MIN_REVIEW_MS = 8_000;
@@ -249,7 +304,41 @@ const SECOND_READER_AFTER_MS = 55_000;
  * writers have read the pages: a hung one would leave the brief no more than its reserve.
  */
 const SETTLE_FOR_SECOND_BEFORE_MS = 20_000;
+/** When a strong reader that has not answered is asked again, and the room it needs from then on: 53 to 70 s, today. */
+const READ_AGAIN_AFTER_MS = 80_000;
+const READ_AGAIN_MS = 75_000;
+/** How long before a direction's time is up the everyday writers' is settled for. */
+const SETTLE_FOR_SECOND_DIRECTOR_BEFORE_MS = 5_000;
 const MIN_ASK_MS = 15_000;
+
+/**
+ * Who looks at one panel, who looks again at a blow, who draws up a character's sheet, who settles the
+ * sheets and who the story (2026-12-26, over the panels of two fights). GPT-6.3 Astra looks at a panel in 20
+ * to 30 s; what it gets wrong is a blow that is stopped, which it took for one that lands nine times in twelve.
+ * Claude Opus 5.5 had that right six times in seven, at several times the price and in up to a minute. Of a
+ * character's clothes and marks Opus was right five times in six and Astra twice in seven, so Opus settles
+ * them; but some of its sheets never came, and somebody without a sheet is filmed as they were misread.
+ */
+export const MANGA_PANEL_LOOKER: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
+export const MANGA_BLOW_LOOKER: AdvancedEnhanceWriterId = 'claude-opus-5.5';
+export const MANGA_SHEET_DRAWERS: readonly AdvancedEnhanceWriterId[] = ['claude-opus-5.5', 'gpt-6.3-astra'];
+export const MANGA_DESIGNER: AdvancedEnhanceWriterId = 'claude-opus-5.5';
+export const MANGA_STORY_EDITOR: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
+/**
+ * How long each step of the close look may take: a sheet took 12 to 45 s, a panel 12 to 56, a blow 15 to 59
+ * and twice more than 50. A blow has the most: it is what the story turns on, and what is left of the part
+ * after it is not needed, since settling has one of its own.
+ */
+const CUT_MS = 10_000;
+const SHEETS_MS = 50_000;
+const PANELS_MS = 60_000;
+const BLOWS_MS = 90_000;
+/** A panel nobody has answered for in this time is asked about again: one ask in twelve hung (2026-12-26). */
+const LOOK_AGAIN_AFTER_MS = 33_000;
+/** Settling took 28 to 57 s, and once never came. With less time than this left it is a part of the write of its own. */
+const SETTLE_AGAIN_AFTER_MS = 58_000;
+const SETTLE_ROOM_MS = 115_000;
+const MOST_SETTLE_TRIES = 2;
 
 /** The time the first ask is given out of what a write has left; the rest is the brief's. */
 export function mangaReadingBudgetMs(timeLeftMs: number): number {
@@ -311,6 +400,7 @@ export const MANGA_READING_SCHEMA: Record<string, unknown> = record({
   })),
   cast: list(record(CAST_MEMBER)),
   gist: TEXT,
+  isActionStory: { type: 'boolean' },
   outcome: TEXT,
   sourceWorks: list(TEXT),
   otherNames: list(TEXT),
@@ -368,6 +458,7 @@ export function buildMangaReadingPrompt(
     'language: the language the film is spoken in, in English ("Japanese"): the lettering\'s, or another when the note asks for one. "English" when nothing is lettered.',
     '',
     'gist: look over all the pages before you write any panel, then tell their story in two to five sentences: who attacks, with what, what lands and what misses, who has the upper hand at the start and who at the end, and where it turns. A character who is down, hit or cornered and smiles, or moves a hand, is usually about to turn it round: look for what that hand does. Characters by screenName; never speak of a page or a panel.',
+    'isActionStory: true when most of what happens is a fight, a chase, a battle or a disaster.',
     'outcome: one sentence: what someone who has seen the film must have understood, above all who came out on top. When the last act begins something whose outcome is not drawn, say whose act it is.',
     '',
     'pages: one entry for each picture, in the order sent.',
@@ -400,7 +491,8 @@ export function buildMangaReadingPrompt(
     `plan: the panels a film of ${durationSeconds} seconds is made of, in the comic's order, at most ${mangaMostMoments(durationSeconds)} of them.`,
     '- Choose the ones that tell the gist, not the best drawings: whoever wins is seen turning it, and an act is followed by what it does. Leave out what repeats another.',
     '- When the note asks for a moment or an ending that is drawn, it is in the plan.',
-    '- Open on the panels that set the two sides against each other when there is time for them. With less than about 15 seconds, open on the first act.',
+    `- An action story is filmed for its action: it opens on the first act, or with one single panel before it. A panel in which somebody only stands, poses or talks is left out, unless the story cannot be followed without it, and its lines take at most about ${Math.round(mangaMostSpeechSeconds(durationSeconds, true))} seconds together.`,
+    MANGA_ANSWERING_LINE_RULE,
     '- atPanel: the panel\'s number in your list, from 1. because: what the story loses without it, in a few words.',
     `- seconds: about how long it is on screen, ${durationSeconds} in all. 2 to 2.5 for a blow, 2.5 to 4 for a line that is said or an act in two beats, and never more than 2 for somebody who only looks. The film ends on an act or a change in a face, not on a held picture.`,
     '',
@@ -546,6 +638,7 @@ export function parseMangaReading(
     colours: stringOf(answer.colours),
     gist: stringOf(answer.gist),
     outcome: stringOf(answer.outcome),
+    action: answer.isActionStory === true,
     tvLook: stringOf(answer.tvLook),
     tvMotion: stringOf(answer.tvMotion),
     plan: records(answer.plan).flatMap((entry) => {
@@ -1005,6 +1098,11 @@ type StrongAsk<T> = Readonly<{
   responseSchema: Record<string, unknown>;
   imageUrls?: readonly string[];
   deadlineMs: number;
+  /**
+   * When the strong model is asked once more beside itself. It answers in about a minute or hangs: twice
+   * in five films it was still open after 75 and 110 s, and the same ask sent again took 51 (2026-12-26).
+   */
+  againAfterMs?: number;
   /** When the everyday writers are asked beside a strong one that has not answered. */
   secondAfterMs: number;
   /** When theirs is settled for, if they have answered and the strong one has not. */
@@ -1040,6 +1138,18 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
     second.catch(() => undefined);
     return second;
   };
+  const askStrongly = () => read(model, system, user, { ...options, deadlineMs: Math.max(MIN_ASK_MS, deadlineMs - (Date.now() - startedAt)), cancelSignal: letStrongGo.signal })
+    .then(({ enhancedPrompt }) => parse(enhancedPrompt));
+  let again: Promise<T> | undefined;
+  let askAgain: ReturnType<typeof setTimeout> | undefined;
+  const answeredAgain = new Promise<T>((resolve, reject) => {
+    if (ask.againAfterMs === undefined) return;
+    askAgain = setTimeout(() => {
+      again = askStrongly();
+      // Pages it turns down are turned down, whichever of its two asks says so.
+      again.then(resolve, (error) => { if (error instanceof StudioPicturesRefusedError) reject(error); });
+    }, ask.againAfterMs);
+  });
   const beside = setTimeout(askSecond, ask.secondAfterMs);
   let settle: ReturnType<typeof setTimeout> | undefined;
   const settledFor = new Promise<T>((resolve) => {
@@ -1052,15 +1162,26 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
     }, Math.max(ask.secondAfterMs, ask.settleAfterMs));
   });
   try {
-    const strong = read(model, system, user, { ...options, deadlineMs, cancelSignal: letStrongGo.signal });
-    return await Promise.race([strong.then(({ enhancedPrompt }) => parse(enhancedPrompt)), settledFor]);
+    const strong = askStrongly().catch((error) => {
+      if (error instanceof StudioPicturesRefusedError || !again) throw error;
+      return again;
+    });
+    return await Promise.race([strong, answeredAgain, settledFor]);
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError) throw error;
     clearTimeout(settle);
     logBackendWarning(event, { reason: 'failed', error, afterMs: Date.now() - startedAt });
-    return await askSecond();
+    // The strong model may still be asked again while the everyday writers answer: it is heard as well.
+    return await Promise.race([
+      askSecond().catch((failed) => {
+        if (failed instanceof StudioPicturesRefusedError || !again) throw failed;
+        return again;
+      }),
+      answeredAgain,
+    ]);
   } finally {
     clearTimeout(beside);
+    clearTimeout(askAgain);
     clearTimeout(settle);
     letGo.abort(new AnsweredElsewhere());
     letStrongGo.abort();
@@ -1081,6 +1202,7 @@ function readPages(
     responseSchema: MANGA_READING_SCHEMA,
     imageUrls: input.pageUrls,
     deadlineMs,
+    ...(deadlineMs >= READ_AGAIN_AFTER_MS + READ_AGAIN_MS ? { againAfterMs: READ_AGAIN_AFTER_MS } : {}),
     secondAfterMs: SECOND_READER_AFTER_MS,
     settleAfterMs: deadlineMs - SETTLE_FOR_SECOND_BEFORE_MS,
     event: 'manga_pages_read_by_second_reader',
@@ -1113,24 +1235,40 @@ function answerWithoutNames(text: string, what: string, guard: MangaNameGuard): 
   return clean(readAnswer(text, what)) as Record<string, unknown>;
 }
 
+/** A direction as the code reads it, or why it is none: unreadable, about other people, or in words the start refuses. */
+function readDirection(text: string, film: MangaFilm, guard: MangaNameGuard): Directed {
+  const answer = answerWithoutNames(text, 'direction', guard);
+  if (replacesTheCast(answer, film)) {
+    logBackendWarning('manga_director_replaced_the_cast');
+    throw new AnimeStudioWriterError('The direction puts others in the place of the cast.');
+  }
+  const plan = readMangaFilmPlan(answer, film);
+  if (!plan) throw new AnimeStudioWriterError('The direction had no shots.');
+  // The start refuses such a brief, after the writer was paid for: it is asked for again here.
+  if (!passesPromptCheck(film, plan)) throw new AnimeStudioWriterError('The direction was written in words the prompt check refuses.');
+  return { plan, missed: missedMoments(answer, film).length, problems: slownessOf(answer, plan, film), text: JSON.stringify(answer) };
+}
+
 /**
  * The film's shot list. One that is slow, or that leaves a moment out, is asked for once more with
- * what is wrong with it, while there is time, and the better of the two is held to the story.
+ * what is wrong with it, while there is time, and the better of the two is the film's. `before` is one
+ * an earlier part of the write came to, and `reviewLater` leaves the review out of the time counted here.
  */
-async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard, answerBy: number, deps: MangaWriterDependencies): Promise<MangaFilmPlan> {
+async function directFilm(
+  film: MangaFilm,
+  story: string,
+  guard: MangaNameGuard,
+  answerBy: number,
+  { before, reviewLater }: Readonly<{ before: Directed | null; reviewLater: boolean }>,
+  deps: MangaWriterDependencies,
+): Promise<{ directed: Directed; asks: number }> {
   const request = mangaDirectionRequest(story, film.moments);
-  const parse = (text: string): Directed => {
-    const answer = answerWithoutNames(text, 'direction', guard);
-    const plan = readMangaFilmPlan(answer, film);
-    if (!plan) throw new AnimeStudioWriterError('The direction had no shots.');
-    // The start refuses such a brief, after the writer was paid for: it is asked for again here.
-    if (!passesPromptCheck(film, plan)) throw new AnimeStudioWriterError('The direction was written in words the prompt check refuses.');
-    return { plan, missed: missedMoments(answer, film).length, problems: slownessOf(answer, plan, film), text: JSON.stringify(answer) };
-  };
+  let asks = 0;
   const ask = (note: string, reviewMs?: number) => {
+    asks += 1;
     const left = answerBy - deps.now();
     const kept = reviewMs ?? Math.min(REVIEW_MS, Math.max(LEAST_REVIEW_MS, left - DIRECTOR_MS));
-    const deadlineMs = Math.max(MIN_ASK_MS, left - kept);
+    const deadlineMs = Math.max(MIN_ASK_MS, reviewLater ? left : left - kept);
     return askStrong({
       model: MANGA_DIRECTOR,
       system: buildMangaDirectionPrompt({ durationSeconds: film.durationSeconds, opensOnPicture: film.givenFrame !== null, spokenSeconds: mangaSpokenSeconds(film.moments) }),
@@ -1138,21 +1276,24 @@ async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard,
       responseSchema: MANGA_DIRECTION_SCHEMA,
       deadlineMs,
       secondAfterMs: Math.max(0, deadlineMs - SECOND_DIRECTOR_BEFORE_MS),
-      settleAfterMs: deadlineMs - MIN_ASK_MS,
+      settleAfterMs: deadlineMs - SETTLE_FOR_SECOND_DIRECTOR_BEFORE_MS,
       event: 'manga_film_directed_by_second_writer',
-      parse,
+      parse: (text) => readDirection(text, film, guard),
     }, deps);
   };
 
-  let best: Directed | null = null;
-  try {
-    best = await ask('');
-  } catch (error) {
-    if (answerBy - deps.now() < SECOND_DIRECTION_MS) throw new AnimeStudioWriterError('The direction ask failed.', error);
+  let best = before;
+  if (!best) {
+    try {
+      best = await ask('');
+    } catch (error) {
+      if (answerBy - deps.now() < SECOND_DIRECTION_MS) throw new AnimeStudioWriterError('The direction ask failed.', error);
+    }
   }
   // A film that is slow alone is worth another ask, but not at the price of its review.
   const slowAlone = best !== null && best.missed === 0;
-  if (!best || (best.problems.length > 0 && answerBy - deps.now() >= SECOND_DIRECTION_MS + (slowAlone ? REVIEW_MS : 0))) {
+  const room = reviewLater ? DIRECTION_ROOM_MS : SECOND_DIRECTION_MS + (slowAlone ? REVIEW_MS : 0);
+  if (!best || (best.problems.length > 0 && answerBy - deps.now() >= room)) {
     try {
       const again = await ask(best
         ? `\n\nYour last version, as JSON:\n${best.text}\n\nWhat is wrong with it:\n${best.problems.map((problem) => `- ${problem}`).join('\n')}\nDirect the film again with that put right.`
@@ -1162,8 +1303,7 @@ async function directFilm(film: MangaFilm, story: string, guard: MangaNameGuard,
       if (!best) throw new AnimeStudioWriterError('The direction ask failed.', error);
     }
   }
-  if (best.problems.length) logBackendWarning('manga_film_directed_with_problems', { problems: best.problems });
-  return await reviewFilm(film, story, best.plan, guard, answerBy, deps);
+  return { directed: best, asks };
 }
 
 /** The brief that is filmed: with everybody described who is in the action, or whom the story speaks of. */
@@ -1200,7 +1340,9 @@ async function reviewFilm(
       const { enhancedPrompt } = await read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, mangaReviewRequest(story, film, checked, left), {
         responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.min(answerBy - now(), MOST_REVIEW_MS),
       });
-      const reviewed = repairMangaPlan(checked, answerWithoutNames(enhancedPrompt, 'review', guard), film, { last: look === 1 || answerBy - now() < LOOK_AGAIN_MS });
+      const review = answerWithoutNames(enhancedPrompt, 'review', guard);
+      if (replacesTheCast(review, film, checked.shots.map(({ act }) => act).join(' . '))) throw new AnimeStudioWriterError('The review puts others in the place of the cast.');
+      const reviewed = repairMangaPlan(checked, review, film, { last: look === 1 || answerBy - now() < LOOK_AGAIN_MS });
       if (reviewed.faults.length + reviewed.left.length === 0) {
         owed = owed.filter(({ at }) => !reviewed.named.includes(at));
         break;
@@ -1239,17 +1381,24 @@ export async function writeMangaScene(
   input: MangaWriteInput,
   dependencies: Partial<MangaWriterDependencies> = {},
 ): Promise<MangaScene> {
-  return finishMangaScene(input.begun ?? await readMangaScene(input, dependencies), input, dependencies);
+  return finishMangaScene(input.begun ?? await readMangaScene(input, dependencies), input, dependencies, false);
 }
 
-/** The scene with its brief, directed and checked. The story it is made from is the reading's, and stays. */
+/**
+ * The scene with its brief, directed and checked. The story it is made from is the reading's, and stays.
+ * `inParts`, a direction that came back wanting is bettered in the next part of the write, and one that
+ * took this part's time is checked there: until then the scene is `unfinished`.
+ */
 async function finishMangaScene(
   scene: MangaScene,
   { durationSeconds, answerBy }: Pick<MangaWriteInput, 'durationSeconds' | 'answerBy'>,
   dependencies: Partial<MangaWriterDependencies>,
+  inParts: boolean,
 ): Promise<MangaScene> {
+  const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
   const rest = { ...scene };
   delete (rest as { unfinished?: true }).unfinished;
+  delete (rest as { direction?: MangaScene['direction'] }).direction;
   const { reading, moments, opening, aspectRatio } = scene;
   const film: MangaFilm = {
     ...reading,
@@ -1260,8 +1409,31 @@ async function finishMangaScene(
     givenFrame: givenFrameOf(opening, mangaPanelPlace(moments[0]?.box ?? null), durationSeconds),
   };
   const guard = mangaNameGuard({ cast: [...reading.cast, ...(scene.formerCast ?? [])], sourceWorks: scene.sourceWorks, otherNames: [] });
-  const plan = await directFilm(film, scene.scene, guard, answerBy, { ...DEFAULT_DEPENDENCIES, ...dependencies });
+  const before = keptDirection(scene, film, guard);
+  let directed = before;
+  if (!directed || !scene.direction?.toReview) {
+    const tries = (scene.direction?.tries ?? 0) + 1;
+    const made = await directFilm(film, scene.scene, guard, answerBy, { before, reviewLater: inParts }, deps);
+    directed = made.directed;
+    if (inParts && directed.problems.length > 0 && made.asks < 2 && tries < MOST_DIRECTION_TRIES) {
+      return { ...scene, direction: { text: directed.text, tries } };
+    }
+    if (directed.problems.length) logBackendWarning('manga_film_directed_with_problems', { problems: directed.problems });
+    if (inParts && answerBy - deps.now() < REVIEW_MS) return { ...scene, direction: { text: directed.text, tries, toReview: true } };
+  }
+  const plan = await reviewFilm(film, scene.scene, directed.plan, guard, answerBy, deps);
   return { ...rest, filmed: castInAction(film, plan).map(({ screenName }) => screenName), brief: filmedBrief(film, plan) };
+}
+
+/** The direction an earlier part kept; null for none, and for one that a deploy since then no longer reads. */
+function keptDirection({ direction }: MangaScene, film: MangaFilm, guard: MangaNameGuard): Directed | null {
+  if (!direction) return null;
+  try {
+    return readDirection(direction.text, film, guard);
+  } catch (error) {
+    logBackendWarning('manga_kept_direction_not_read', { error });
+    return null;
+  }
 }
 
 /**
@@ -1277,7 +1449,7 @@ export async function readMangaScene(
   const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
   const { call, now } = deps;
   const { rewrite, durationSeconds } = input;
-  const firstBudget = mangaReadingBudgetMs(input.answerBy - now());
+  const firstBudget = input.readingAlone ? Math.max(MIN_ASK_MS, input.answerBy - now()) : mangaReadingBudgetMs(input.answerBy - now());
   // A scene this writer wrote kept its reading, so its rewrite changes words alone. Any other scene,
   // which only a stored row of another build could hand back, has the pages read again.
   const kept = rewrite && isMangaScene(rewrite.previous) ? { ...rewrite, previous: rewrite.previous } : null;
@@ -1293,16 +1465,28 @@ export async function readMangaScene(
         // On a rewrite, everybody and every work the run has had, not only this reading's.
         ...(rewrite ? { former: { cast: [...(rewrite.previous.formerCast ?? []), ...rewrite.previous.cast], sourceWorks: rewrite.previous.sourceWorks } } : {}),
       }));
-      told = {
-        reading,
-        moments: planMangaMoments(reading.panels, reading.plan ?? [], durationSeconds) ?? chooseMangaMoments(reading.panels, durationSeconds),
-      };
+      told = { reading, moments: momentsOf(reading, durationSeconds) };
     }
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError || error instanceof AnimeStudioWriterError) throw error;
     throw new AnimeStudioWriterError(rewrite ? 'The rewrite ask failed.' : 'The reading ask failed.', error);
   }
 
+  return sceneOf(told, input, kept);
+}
+
+/** What is filmed of a reading: its own plan, or by the reader's weights when too little of that can be filmed. */
+function momentsOf({ panels, plan = [], action }: MangaReading, durationSeconds: number): MangaMoment[] {
+  return planMangaMoments(panels, plan, durationSeconds, action) ?? chooseMangaMoments(panels, durationSeconds, action);
+}
+
+/** Everything of a scene but its brief, from its reading and what is filmed of it. */
+function sceneOf(
+  told: Readonly<{ reading: MangaReading; moments: readonly MangaMoment[] }>,
+  input: Pick<MangaWriteInput, 'durationSeconds' | 'opening' | 'rewrite'>,
+  kept: (AnimeStudioRewrite & { previous: MangaScene }) | null = null,
+): MangaScene {
+  const { rewrite, durationSeconds } = input;
   // Every name an earlier version knew stays banned too, however the pages were read this time.
   const formerCast = [...(rewrite?.previous.formerCast ?? []), ...(rewrite && !kept ? rewrite.previous.cast : [])];
   const sourceWorks = [...new Set([...told.reading.sourceWorks, ...told.reading.otherNames, ...(rewrite?.previous.sourceWorks ?? [])])];
@@ -1356,6 +1540,161 @@ export async function readMangaScene(
 }
 
 // ---------------------------------------------------------------------------------------------
+// The close look
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A scene's panels and characters looked at one by one, and its story told again from what was seen. The
+ * looks are kept with the scene until they are settled, which may take a part of the write of its own. A
+ * scene none of this could be done for is directed as it was read. What is never lost is somebody's age:
+ * once anybody saw a minor the film is held to it, and pages that may only be filmed of an adult are turned
+ * down here as they are at the first reading.
+ */
+export async function lookCloser(
+  begun: MangaScene,
+  input: MangaWriteInput,
+  dependencies: Partial<MangaWriterDependencies> = {},
+): Promise<MangaScene> {
+  const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+  const asRead = { ...begun };
+  delete (asRead as { toLookCloser?: true }).toLookCloser;
+  delete (asRead as { toSettle?: CloseLooks }).toSettle;
+  let looks: CloseLooks;
+  try {
+    looks = begun.toSettle ?? await closeLooks(begun.reading, input, deps);
+  } catch (error) {
+    logBackendWarning('manga_pages_not_looked_at_closely', { error });
+    return asRead;
+  }
+  if (looks.panels.length + looks.sheets.length === 0) return asRead;
+  if (!begun.toSettle && input.answerBy - deps.now() < SETTLE_ROOM_MS) return { ...heldToAge(asRead, looks), toSettle: looks };
+  const settled = await settleLooks(begun.reading, looks, input, deps);
+  const held = heldToAge(asRead, settled);
+  const isWhole = (settled.story || !looks.panels.length) && (settled.cast || !mangaCastRequest(begun.reading, looks.sheets));
+  if (!isWhole && settled.tries < MOST_SETTLE_TRIES) return { ...held, toSettle: settled };
+  if (!settled.story && !settled.cast) return held;
+  try {
+    const reading = readingOnceSettled(held.reading, settled);
+    return sceneOf({ reading, moments: momentsOf(reading, input.durationSeconds) }, input);
+  } catch (error) {
+    // Words of the looks' own that the check refuses: the scene as it was read passed it, at this very age.
+    logBackendWarning('manga_pages_not_looked_at_closely', { error });
+    return held;
+  }
+}
+
+/** The scene with the age anybody wrote down on the way, checked again as it is at that age. */
+function heldToAge(scene: MangaScene, looks: CloseLooks): MangaScene {
+  if (scene.reading.underAge || !promptsNameMinor(everyText([looks.panels, looks.sheets, looks.story, looks.cast]))) return scene;
+  const reading = { ...scene.reading, underAge: true };
+  if (getGenerationPromptSafetyViolation([scene.scene, scene.framePrompt].map((prompt) => withAges(reading, prompt))) !== null) throw refusePages('sexual');
+  return { ...scene, reading };
+}
+
+/** An ask made again when it fails, or beside itself when it has not answered in this time; the first answer counts. */
+async function orAgain<T>(ask: () => Promise<T>, againAfterMs: number): Promise<T> {
+  const first = ask();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    first.then((answer) => ({ answer }), () => 'failed' as const),
+    new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), againAfterMs); }),
+  ]);
+  clearTimeout(timer);
+  if (typeof outcome === 'object') return outcome.answer;
+  const second = ask();
+  return outcome === 'failed' ? second : Promise.any([first, second]);
+}
+
+/** Each character's sheets, and then each panel that matters, by somebody told from those sheets who is who. */
+async function closeLooks(reading: MangaReading, input: MangaWriteInput, deps: MangaWriterDependencies): Promise<CloseLooks> {
+  const { panels, cast, sourceWorks } = reading;
+  const looked = panelsToLookAt(reading, input.durationSeconds);
+  const sheets = sheetsToDraw(reading);
+  const wanted = [...new Set([...looked, ...sheets.flatMap((sheet) => sheet.panels)])];
+  const cuts = wanted.length ? await deps.cut(input.pageUrls, wanted.map((index) => ({ page: panels[index].page, box: panels[index].box! })), CUT_MS) : [];
+  const cutsOf = (indexes: readonly number[]) => indexes.flatMap((index) => cuts[wanted.indexOf(index)] ?? []);
+  /** One narrow ask about a few cuts. A look that fails, or has no time, is done without. */
+  const look = async (model: AdvancedEnhanceWriterId, system: string, user: string, responseSchema: Record<string, unknown>, imageUrls: string[], mostMs: number, said: string) => {
+    const endsAt = Math.min(deps.now() + mostMs, input.answerBy);
+    if (imageUrls.length === 0 || endsAt - deps.now() < MIN_ASK_MS) return null;
+    const answered = new AbortController();
+    const ask = async () => {
+      const { enhancedPrompt } = await deps.read(model, system, user, { responseSchema, imageUrls, deadlineMs: Math.max(MIN_ASK_MS, endsAt - deps.now()), cancelSignal: answered.signal });
+      const answer = readAnswer(enhancedPrompt, 'close look');
+      if (!stringOf(answer[said])) throw new AnimeStudioWriterError('The close look said nothing.');
+      return answer;
+    };
+    try {
+      return await (model === MANGA_PANEL_LOOKER ? orAgain(ask, LOOK_AGAIN_AFTER_MS) : ask());
+    } catch (error) {
+      logBackendWarning('manga_close_look_failed', { model, error });
+      return null;
+    } finally {
+      answered.abort(new AnsweredElsewhere());
+    }
+  };
+
+  const drawn = (await Promise.all(sheets.flatMap(({ member, panels: own }) => MANGA_SHEET_DRAWERS.map(async (by): Promise<SheetLook[]> => {
+    const pictures = cutsOf(own);
+    const answer = await look(by, MANGA_SHEET_PROMPT, mangaSheetRequest(member, sourceWorks, pictures.length), MANGA_SHEET_SCHEMA, pictures, SHEETS_MS, 'aArms');
+    return answer ? [{ screenName: member.screenName, answer }] : [];
+  })))).flat();
+  const whoIsWho = mangaPanelLookRequest(cast, drawn);
+  const lookAt = async (indexes: readonly number[], by: AdvancedEnhanceWriterId, mostMs: number) => (await Promise.all(indexes.map(async (panel): Promise<PanelLook[]> => {
+    const answer = await look(by, MANGA_PANEL_LOOK_PROMPT, whoIsWho, MANGA_PANEL_LOOK_SCHEMA, cutsOf([panel]), mostMs, 'fMoment');
+    return answer ? [{ panel, answer }] : [];
+  }))).flat();
+  const once = await lookAt(looked, MANGA_PANEL_LOOKER, PANELS_MS);
+  const again = await lookAt(blowsToLookAtAgain(reading, once), MANGA_BLOW_LOOKER, BLOWS_MS);
+  return { panels: [...once, ...again], sheets: drawn, story: null, cast: null, tries: 0 };
+}
+
+/** The story and the characters settled from the looks, each by an ask of its own with no picture; null for one nobody answered. */
+async function settleLooks(reading: MangaReading, looks: CloseLooks, input: MangaWriteInput, deps: MangaWriterDependencies): Promise<CloseLooks> {
+  const settle = async (model: AdvancedEnhanceWriterId, system: string, user: string, responseSchema: Record<string, unknown>, holds: string) => {
+    const deadlineMs = Math.max(MIN_ASK_MS, input.answerBy - deps.now());
+    try {
+      return await askStrong({
+        model, system, user, responseSchema, deadlineMs,
+        ...(deadlineMs >= SETTLE_ROOM_MS - MIN_ASK_MS ? { againAfterMs: SETTLE_AGAIN_AFTER_MS } : {}),
+        secondAfterMs: Math.max(0, deadlineMs - SECOND_DIRECTOR_BEFORE_MS),
+        settleAfterMs: deadlineMs - SETTLE_FOR_SECOND_DIRECTOR_BEFORE_MS,
+        event: 'manga_close_look_settled_by_second_writer',
+        parse: (text) => {
+          const answer = readAnswer(text, 'settled reading');
+          if (records(answer[holds]).length === 0) throw new AnimeStudioWriterError('The close look was settled with nothing in it.');
+          return answer;
+        },
+      }, deps);
+    } catch (error) {
+      logBackendWarning('manga_close_look_not_settled', { model, tries: looks.tries + 1, error });
+      return null;
+    }
+  };
+  const castRequest = mangaCastRequest(reading, looks.sheets);
+  const [story, cast] = await Promise.all([
+    looks.story ?? (looks.panels.length ? settle(MANGA_STORY_EDITOR, buildMangaStoryPrompt(input.durationSeconds), mangaStoryRequest(reading, looks.panels, input.note ?? ''), MANGA_STORY_SCHEMA, 'bPanels') : null),
+    looks.cast ?? (castRequest ? settle(MANGA_DESIGNER, MANGA_CAST_PROMPT, castRequest, MANGA_CAST_SCHEMA, 'bCast') : null),
+  ]);
+  return { ...looks, story, cast, tries: looks.tries + 1 };
+}
+
+/** The reading with what was settled in it. */
+function readingOnceSettled(reading: MangaReading, { panels, sheets, story, cast }: CloseLooks): MangaReading {
+  const settled: MangaReading = {
+    ...settledReading<MangaCastMember, MangaReading>(reading, { story, cast }, {
+      panels: panels.map(({ panel }) => panel),
+      sheets: sheets.map(({ screenName }) => screenName),
+    }),
+  };
+  // The pages passed this check as they were first read: what the looks wrote is not worth a refusal.
+  if (getGenerationPromptSafetyViolation(mangaWords(settled, settled.panels)) !== null) {
+    throw new AnimeStudioWriterError('The close look was written in words the prompt check refuses.');
+  }
+  return settled;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The recipe's write
 // ---------------------------------------------------------------------------------------------
 
@@ -1373,10 +1712,7 @@ export async function writeMangaToAnimeScene(
   dependencies: Partial<MangaWriterDependencies> = {},
 ): Promise<MangaScene> {
   const begun = input.begun && isMangaScene(input.begun) ? input.begun : undefined;
-  // A first write reads the pages and leaves the film to a part of its own, with time of its own. A
-  // rewrite reads nothing again, and is told and directed in one.
-  const write = begun || input.rewrite ? writeMangaScene : readMangaScene;
-  return write({
+  const pages: MangaWriteInput = {
     ...(begun ? { begun } : {}),
     pageUrls: input.pictureUrls ?? [],
     // A note the prompt check refused is left out, the reader is told so, and the pages alone are filmed.
@@ -1387,5 +1723,12 @@ export async function writeMangaToAnimeScene(
     opening: MANGA_TO_ANIME_OPENING,
     rewrite: input.rewrite,
     answerBy: input.answerBy,
-  }, dependencies);
+  };
+  // A first write reads the pages, looks at them closely, settles what was seen, directs the film and
+  // checks it, each in a part of its own with time of its own where it needs one. A rewrite reads nothing
+  // again, and is told and directed in one.
+  if (begun?.toLookCloser || begun?.toSettle) return lookCloser(begun, pages, dependencies);
+  if (begun && !input.rewrite) return finishMangaScene(begun, pages, dependencies, true);
+  if (begun || input.rewrite) return writeMangaScene(pages, dependencies);
+  return { ...await readMangaScene({ ...pages, readingAlone: true }, dependencies), toLookCloser: true };
 }

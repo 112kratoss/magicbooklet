@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   chooseMangaMoments,
+  mangaMostSpeechSeconds,
   mangaMomentCount,
   mangaMostMoments,
   mangaPanelPlace,
@@ -151,6 +152,27 @@ describe('the moments a clip films', () => {
   it('gives a panel with a line to say longer than a silent one of the same weight', () => {
     const [talking, silent] = chooseMangaMoments([panel('a', null, { lines: [says('You are late, and the storm is not.')] }), panel('b', null)], 10);
     expect(talking.seconds).toBeGreaterThan(silent.seconds);
+  });
+
+  it('keeps a fight to a line or two, and leaves the shortest one a last word', () => {
+    const panels = [
+      panel('a', null, { lines: [says('Let us see how well you stand.')], weight: 3 }),
+      panel('b', null, { lines: [says('I can go all out against you.')], weight: 4 }),
+      panel('c', null, { lines: [says('Oh, wow.')], weight: 5 }),
+    ];
+    const heard = (seconds: number, action: boolean) => chooseMangaMoments(panels, seconds, action).flatMap(({ lines }) => lines.map(({ spoken }) => spoken));
+    expect(heard(15, false)).toHaveLength(3);
+    expect(heard(15, true)).toEqual(['Oh, wow.']);
+    expect(heard(5, true)).toEqual(['Oh, wow.']);
+    expect(mangaMostSpeechSeconds(15, true)).toBe(4.5);
+    // The line a reader is told to write, about eight words, is said in a fight of the default length too.
+    expect(heard(10, true)).toEqual(['Oh, wow.']);
+    const one = (seconds: number, line: string) => chooseMangaMoments([panel('a', null, { lines: [says(line)] }), panel('b', null)], seconds, true).flatMap(({ lines }) => lines);
+    expect(one(10, 'You should never have come back here alone.')).toHaveLength(1);
+    expect(one(10, 'お前はここへ戻るべきではなかった')).toHaveLength(1);
+    expect(one(5, 'You should never have come back here alone.')).toHaveLength(0);
+    expect(mangaMostSpeechSeconds(10, true)).toBeLessThan(4.3);
+    expect(mangaMostSpeechSeconds(5, true)).toBeCloseTo(2.1);
   });
 
   it('cuts speech from the lightest panel first until the clip has room for the drawing', () => {

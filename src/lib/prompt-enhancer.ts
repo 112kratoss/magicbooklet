@@ -5084,7 +5084,7 @@ interface KieEnhancementResponse {
 }
 
 export interface PromptEnhancerCallOptions {
-  /** Public https URLs sent as vision input alongside the user prompt. */
+  /** Pictures sent as vision input alongside the user prompt: public https URLs, or base64 `data:` links. */
   imageUrls?: string[];
   /** JSON schema the provider is asked to enforce on the completion. */
   responseSchema?: Record<string, unknown>;
@@ -5619,10 +5619,11 @@ function buildMessagesRequestBody(
       JSON.stringify(options.responseSchema),
     );
   }
-  const content: Array<Record<string, unknown>> = (options.imageUrls ?? []).map((url) => ({
-    type: 'image',
-    source: { type: 'url', url },
-  }));
+  const content: Array<Record<string, unknown>> = (options.imageUrls ?? []).map((url) => {
+    // A picture sent inside the ask (a panel cut out of a page) is given by its bytes.
+    const data = /^data:(image\/[a-z+.-]+);base64,([A-Za-z0-9+/=]+)$/.exec(url);
+    return { type: 'image', source: data ? { type: 'base64', media_type: data[1], data: data[2] } : { type: 'url', url } };
+  });
   content.push({ type: 'text', text: `${instructions.join('\n\n')}\n\n---\n\n${userPrompt}` });
   return JSON.stringify({
     model,

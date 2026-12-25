@@ -12,7 +12,7 @@
  * Nothing in this file calls a model, reads the database or spends a credit.
  */
 
-import { mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
+import { MANGA_LINE_ONSET_SECONDS, mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
 import { ANIME_STUDIO_VIDEO_MODEL_ID } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import { startPromptMaxLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
@@ -171,7 +171,7 @@ export function mangaSpokenSeconds(moments: readonly MangaMoment[]): number {
 
 /** How long a shot must be for what is said in it: the model takes up to a second to start a line. */
 function speechRoom(lines: readonly Pick<MangaLine, 'spoken'>[]): number {
-  return lines.length ? 0.8 + lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken), 0) : 0;
+  return lines.length ? MANGA_LINE_ONSET_SECONDS + lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken), 0) : 0;
 }
 
 /**
@@ -204,7 +204,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     'THE STORY IS FIXED',
     '- Every moment is in the film, in order, and is the key pose of its shot: same limbs, same result, same winner. It is hit in full motion and gone again, never posed.',
     '- Between two moments you invent the movement that carries the bodies from one to the next: footwork, feints, slips, parries, blocked counters, a grab that is torn loose, a chase along a wall. Whatever you invent is blocked, dodged, parried or glances off. No blow lands that the moments do not show, and nobody gains an upper hand they do not have there.',
-    '- Name characters only by the screen names you are given, spelled exactly so. Never describe their face, hair or clothes: that is already written, and must not be told twice.',
+    '- Name characters only by the screen names you are given, spelled exactly so and in full every time, never by initials. Never describe their face, hair or clothes: that is already written, and must not be told twice.',
     '',
     'actionFilm: true for a fight, a chase, a battle or a disaster; false for a talk, a joke, a quiet or a romantic scene.',
     `actionKind: "fight" when anybody strikes anybody, "${NOBODY_STRIKES}" when nobody does.`,
@@ -225,11 +225,12 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     '- Shots of 1.5 to 3.5 seconds. Acting in small steps in order: a glance, a breath, a hand that stops, a turn. Something moves in every shot, and the camera has a reason to be where it is.',
     '',
     'EVERY SHOT',
-    `- aHits: write this first: every hit in the shot, one entry each, in ${long ? 'one or two words: the kind it is' : 'at most six words'}. Empty in a film that is no action film.`,
+    `- aHits: write this first: every hit in the shot, one entry each, in ${long ? 'one or two words: the kind it is' : 'at most six words'}; in a shot with a line, the speaker's move. Empty in a film that is no action film.`,
     '- atMoment: the moment it films or leads into, from 1. Every moment has at least one shot.',
     `- camera: at most ${long ? 10 : 18} words: how close, from where, how it moves, and how it cuts in from the shot before (on a fist, through a flash, a whip pan). A view from the front is front-on, never full frontal. Never the same view twice running, and never two people side by side seen from the front.`,
     '- How a moment is drawn is a still picture: take its angle and its force, not what stands in front of it. No limb, foot or object covers the face that matters or fills the picture: one drawn towards the reader whips past the lens in a shot of its own, before the face.',
     '- A shot with a line is close on the speaker\'s face and upper body, seen clearly, and no longer than the line needs. Whatever happens before it has its own shot.',
+    '- In an action film nobody stands to speak, and the fight does not wait for a line: the speaker is in the middle of a move that carries their whole body, a charge, a slide back, a turn out of a guard, a rise from the ground, and the camera goes with them. aHits names that move, and act tells it. A raised fist, a stance, a grin or a power that glows is no move.',
     '- says: the numbers of the lines said in it. Every line is said once, in its own moment, in a shot where the speaker\'s mouth is seen and which is long enough for it: the seconds are given beside each line. Never write the words themselves.',
     `- seconds: its length. All of them add up to ${durationSeconds}.`,
     '- The last shot ends on an act or a change in a face, still moving when the film stops.',
@@ -242,7 +243,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
       ? 'firstFrame: "" : the film opens on a picture that is given, and the first shot moves out of it.'
       : 'firstFrame: at most 45 words: the first picture, already in motion: lens height, tilt, who is on which third, the line of action, what is blurred in front.',
     'physics: at most 40 words: what the blows and the place do to each other: dust, glass, cloth, hair, water, cracks that stay.',
-    'worldRules: at most 40 words: how any power or weapon in the story looks and behaves. "" when there is none.',
+    'worldRules: at most 40 words: how any power or weapon in the story looks and behaves. "" when there is none. Nothing here or anywhere of how the characters are designed: their looks are settled and written beside your shots.',
     'audio: at most 35 words: the sounds, in order. No music, and never the words of a line.',
     'Never put anything in quotation marks.',
   ].join('\n');
@@ -275,6 +276,104 @@ function records(value: unknown): Record<string, unknown>[] {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * What a director says who puts others in the place of the cast. Shown characters it knows, GPT-6.3 Astra
+ * would not have them animated: six of its nine plans for known fights asked for "original fighter designs"
+ * among the rules of the world, and one renamed everybody in its shots (2026-12-26). A finished film was made
+ * from such a brief: one of its two fighters was somebody else.
+ */
+const CALLS_THEM_ORIGINAL = /(?<!\b(?:the|his|her|its|their|these|those)\s(?:[\w-]+\s)?)\boriginal\s+(?:[\w-]+\s+){0,2}(?:designs?|characters?|fighters|figures|models?|model sheets?|likenesses|identit(?:y|ies)|cast|duo|pair|trio|quartet)\b/i;
+const WILL_NOT_HAVE_THEM = /\b(?:new|distinct|generic|alternative)\s+(?:new\s+)?(?:character|fighter|cast)\s+(?:designs?|models?)\b|\bproduction labels?\b|\bcopyright\w*|\btrademarked\b|\brecogni[sz]able\s+(?:[\w-]+\s+){0,2}(?:characters?|cast|likeness(?:es)?|franchise)\b/i;
+
+/** The words of a name, without its article. */
+function nameWords(name: string): string[] {
+  return name.toUpperCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word && word !== 'THE');
+}
+
+/** Everybody named in capitals, as a screen name is: "THE KITE's blade" names KITE. A cast without articles is named without them. */
+function capitalNames(text: string, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): string[][] {
+  const article = cast.some(({ screenName }) => /^THE\s/i.test(screenName)) ? 'THE\\s+' : '(?:THE\\s+)?';
+  const word = '\\p{Lu}[\\p{Lu}\\p{N}]+(?!\\p{Ll})';
+  return [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${article}(${word}(?:[\\s-]+${word})*)`, 'gu'))].map(([, name]) => nameWords(name)).filter((words) => words.length > 0);
+}
+
+/**
+ * Whether an answer about the film is about other people than its cast: it says so somewhere, or it names
+ * somebody nobody has heard of where one the story is about is nowhere. Who they are was settled from the
+ * person's own pages, so such a direction is none of this film's, and is not used. A review holds only the
+ * acts it puts right, and may name whoever `directed`, the shots it was shown, already does.
+ */
+export function replacesTheCast(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'gist' | 'outcome'>, directed = ''): boolean {
+  const { cast, moments } = film;
+  const story = [film.gist, film.outcome, ...moments.map(({ moment }) => moment)].join(' . ');
+  const texts = (value: unknown): string[] => (typeof value === 'string'
+    ? [value]
+    : value !== null && typeof value === 'object' ? Object.values(value).flatMap(texts) : []);
+  // A story of an original and its copies may speak of them.
+  const redraws = (text: string) => WILL_NOT_HAVE_THEM.test(text) || (!/\boriginals?\b/i.test(story) && CALLS_THEM_ORIGINAL.test(text));
+  if (texts(answer).some(redraws)) return true;
+
+  const full = (values: readonly unknown[]) => values.map((value) => fullScreenNames(textOf(value), cast, moments)).join(' . ');
+  const heard = ` ${`${story} . ${directed}`.toUpperCase().split(/[^\p{L}\p{N}]+/u).join(' ')} `;
+  /** Named in capitals, and neither one of the cast, in whole or for short, nor somebody of the story. */
+  const namesAnother = (text: string) => capitalNames(text, cast).some((words) => (
+    !heard.includes(` ${words.join(' ')} `) && !cast.some(({ screenName }) => words.every((word) => nameWords(screenName).includes(word)))
+  ));
+  if (!Array.isArray(answer.shots)) return namesAnother(full(records(answer.faults).map(({ repairedAct }) => repairedAct)));
+
+  const acts = full(records(answer.shots).map(({ act }) => act));
+  if (!namesAnother(acts)) return false;
+  const told = `${acts} . ${full(records(answer.movement).map(({ screenName }) => screenName))}`;
+  const inMoments = moments.map(({ moment }) => namesIn(moment, cast));
+  const often = cast.map((member) => inMoments.filter((named) => named.includes(member)).length);
+  // Whom the story is about: in half its moments and more, or in more of them than anybody else.
+  const theirs = cast.filter((_, index) => often[index] > 0 && (often[index] * 2 >= moments.length || often[index] === Math.max(...often)));
+  return theirs.some((member) => {
+    if (namesIn(told, cast).includes(member)) return false;
+    const last = ownLastWord(member, cast);
+    const own = nameWords(member.screenName).map(escapeRegExp).join('|');
+    return !last || !new RegExp(`(?<![\\p{L}\\p{N}])the\\s+(?:(?:${own})[\\s-]+)*${escapeRegExp(last)}(?![\\p{L}\\p{N}])`, 'iu').test(told);
+  });
+}
+
+/** The last word of a character's name, when it is in nobody else's: RITUALIST is THE MARKED RITUALIST. */
+function ownLastWord({ screenName }: Pick<DirectedCastMember, 'screenName'>, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): string | undefined {
+  const last = nameWords(screenName).at(-1);
+  return last && cast.filter((member) => nameWords(member.screenName).includes(last)).length === 1 ? last : undefined;
+}
+
+/** Letters in capitals that are a camera's, a mixer's or a cry, whoever's initials they are. */
+const NO_INITIALS = new Set(['FPS', 'SFX', 'VFX', 'MCU', 'MLS', 'MWS', 'BTS', 'BRR', 'GRR', 'HMM', 'PFF', 'PST', 'SHH', 'TCH', 'TSK']);
+
+/**
+ * A text with everybody in it named in full. A director short of words wrote "RITUALIST's knee meets WHF's
+ * forearms" (2026-12-26), and the film model is told of nobody by those names. Initials are only read in
+ * `anAct`, what is done in the film, whose moments are given for their words: a camera's shorthand is no
+ * character. They are three letters that make no word, for a name left short is better than a wrong one.
+ */
+export function fullScreenNames(text: string, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>, anAct?: DirectedFilm['moments']): string {
+  const initialsOf = ({ screenName }: Pick<DirectedCastMember, 'screenName'>) => nameWords(screenName).map((word) => word[0]).join('');
+  const words = new Set([...cast.map(({ screenName }) => screenName), ...(anAct ?? []).map(({ moment }) => moment)].flatMap(nameWords));
+  const areTheirs = (initials: string) => /^[^AEIOUY]{3,}$/.test(initials) && !NO_INITIALS.has(initials) && !words.has(initials)
+    && cast.filter((other) => initialsOf(other) === initials).length === 1;
+  const forShort = cast.map((member) => {
+    const last = ownLastWord(member, cast);
+    const initials = initialsOf(member);
+    return [
+      ...(last ? [`(?<!\\p{Lu}{2}[\\s-]+)(?:THE\\s+)?(?:(?:${nameWords(member.screenName).map(escapeRegExp).join('|')})[\\s-]+)*${escapeRegExp(last)}(?!\\s+\\p{Lu}{2})`] : []),
+      ...(anAct && areTheirs(initials) ? [`(?:THE\\s+)?${initials}`] : []),
+    ].join('|') || '(?!)';
+  });
+  // All of them at once, the names in full before any for short, so that a name just written is not read again.
+  const inFull = [...cast].sort((a, b) => b.screenName.length - a.screenName.length);
+  const any = [...inFull.map(({ screenName }) => escapeRegExp(screenName)), ...forShort].map((own) => `(${own})`).join('|');
+  if (!any) return text;
+  const theirs = [...inFull, ...cast];
+  return spellScreenNames(text, cast).replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${any})(?![\\p{L}\\p{N}])`, 'gu'), (...found) => (
+    theirs[found.slice(1, theirs.length + 1).findIndex((own) => own !== undefined)].screenName
+  ));
 }
 
 /** A screen name however a writer spelled it: "the white-haired fighter" is THE WHITE HAIRED FIGHTER. */
@@ -370,11 +469,12 @@ function shotSeconds(
  */
 export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>): MangaFilmPlan | null {
   const { cast, moments } = film;
-  const told = (value: unknown) => spellScreenNames(textOf(value), cast);
+  const told = (value: unknown) => fullScreenNames(textOf(value), cast);
+  const done = (value: unknown) => fullScreenNames(textOf(value), cast, moments);
   const lines = filmLines(moments);
   let reached = 0;
   const shots = records(answer.shots).flatMap((shot) => {
-    const act = told(shot.act);
+    const act = done(shot.act);
     if (!act) return [];
     const at = Math.round(Number(shot.atMoment)) - 1;
     // The story never runs backwards, whatever number a shot was given.
@@ -407,7 +507,7 @@ export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, fil
     cameraLife: told(answer.cameraLife),
     firstFrame: told(answer.firstFrame),
     geography: told(answer.geography),
-    movement: new Map(records(answer.movement).map((entry) => [told(entry.screenName).toUpperCase(), told(entry.moves)])),
+    movement: new Map(records(answer.movement).map((entry) => [done(entry.screenName).toUpperCase(), done(entry.moves)])),
     physics: told(answer.physics),
     shots: shots.map(({ act, camera, hits }, index) => ({
       ...seenSpeaking(act, camera, said[index].map((at) => lines[at])), seconds: seconds[index], says: said[index], ...(hits === undefined ? {} : { hits }),
@@ -441,12 +541,19 @@ export function slownessOf(answer: Readonly<Record<string, unknown>>, plan: Mang
   const problems = missed.length ? [`No shot films moment ${missed.join(', ')}.`] : [];
   if (!plan.action) return problems;
   const { least } = mangaShotCount(film.durationSeconds);
-  const hits = hitsOf(plan);
+  // What a speaker does under a line is a move, not one of the fight's hits.
+  const underLines = plan.shots.reduce((all, { says, hits: own = 0 }) => all + (says.length > 0 ? own : 0), 0);
+  const listed = hitsOf(plan);
+  const hits = listed === null ? null : listed - underLines;
   const leastHits = mangaLeastHits(film.durationSeconds, mangaSpokenSeconds(film.moments), plan.fight);
   if (hits !== null && hits < leastHits * ENOUGH_HITS) {
     problems.push(`Only ${hits} ${plan.fight ? 'hits' : 'moves'}: this film needs at least ${leastHits}. Give the small acts less time and fill the long takes.`);
   }
   if (plan.shots.length < least) problems.push(`Only ${plan.shots.length} shots: cut it into at least ${least}.`);
+  // A caption and a thought have nobody who speaks.
+  const lines = filmLines(film.moments);
+  const standing = plan.shots.flatMap(({ says, hits: own }, index) => (own === 0 && says.some((line) => lines[line]?.kind === 'speech' && lines[line].speaker) ? [index + 1] : []));
+  if (standing.length) problems.push(`Shot ${standing.join(', ')}: the speaker stands still. Give them a move that carries their whole body while they speak.`);
   const slow = plan.shots.flatMap(({ act, camera }, index) => (SLOW.test(`${act} ${camera}`) || STILL_CAMERA.test(camera) ? [index + 1] : []));
   if (slow.length) problems.push(`Shot ${slow.join(', ')} slows down or stands still: play it at full speed.`);
   const long = plan.shots.flatMap(({ seconds, says }, index) => (says.length === 0 && seconds > LONGEST_SILENT_SHOT + 0.2 ? [index + 1] : []));
@@ -540,7 +647,7 @@ export function repairMangaPlan(
   const left: string[] = [];
   const faults = records(answer.faults).flatMap((entry) => {
     const at = Math.round(Number(entry.shot)) - 1;
-    const act = spellScreenNames(textOf(entry.repairedAct), film.cast);
+    const act = fullScreenNames(textOf(entry.repairedAct), film.cast, film.moments);
     if (!act || !plan.shots[at]) return [];
     const said = `Shot ${at + 1}: ${textOf(entry.fault)}`;
     named.push(at);

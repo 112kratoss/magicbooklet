@@ -142,6 +142,11 @@ const SHARP_ROUTES = [
   // same media helpers, which is exactly the kind of entry a hand-maintained
   // list misses -- `build:verify` found this one.
   "/templates",
+  // Manga to anime cuts panels out of the person's pages wherever a run is driven
+  // (manga-panel-cuts.ts): its start, a read that finds it due, and a resume.
+  "/api/anime-studio/*",
+  "/api/anime-studio/*/*",
+  "/api/anime-studio/*/*/*",
   "/api/cron/*",
   "/api/generate-image",
   "/api/generations",
