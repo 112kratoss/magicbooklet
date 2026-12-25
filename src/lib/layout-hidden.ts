@@ -20,9 +20,9 @@ import { layoutProblemSubject, layoutShotHits, type LayoutProblem } from './layo
  *
  * - a problem, only where the shot shows nobody it is about: each of them who comes into the frame is
  *   hidden whenever they are in it, by the set or by things, no named thing is in plain sight either,
- *   and a look every half second has proved it. And one narrow case, whoever else is seen: somebody who
- *   strikes or is struck in the shot, and whom the set hides for all of it. Whoever is too small to be
- *   what the shot is about is never one;
+ *   and a look every half second has proved it. And one narrow case: somebody who strikes or is struck
+ *   in the shot, and whom the set hides for all of it while another who fights is seen. Whoever is too
+ *   small to be what the shot is about is never one;
  * - advice, which ends in "unless that is meant", for anybody else hidden for the whole shot or most of
  *   it. Those hidden by somebody else the shot is about, as in a queue or a fight, share one line, and
  *   people behind people and cars behind cars are not told of where nobody named them;
@@ -431,8 +431,10 @@ class ShotWatch {
     return [...looks.values()].every(Boolean) && covers >= LAYOUT_HIDDEN_LIMITS.least && (this.isFighterBehindTheSet(id) || (this.cast.leads.has(id) && this.showsNobody()));
   }
 
+  /** In a shot of the fight, which shows one of them: with none in sight it may be a shot cut into it. */
   private isFighterBehindTheSet(id: string): boolean {
-    if (!this.cast.fighters.has(id)) return false;
+    const { fighters } = this.cast;
+    if (!fighters.has(id) || ![...fighters].some((other) => [...this.watched.get(other)!.looks.values()].includes(false))) return false;
     const { behind } = this.watched.get(id)!;
     const all = [...behind.values()].reduce((sum, share) => sum + share, 0);
     return [...behind].some(([by, share]) => this.cast.isSet(by) && share > all / 2);
