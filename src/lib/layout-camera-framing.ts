@@ -16,7 +16,7 @@ import type { Entity, EntityState, Scene, Shot, ShotSizeId, ShotState, V3 } from
 
 import { LAYOUT_LIMITS as LIMITS } from './layout-doc-limits';
 import { hasFace } from './layout-face';
-import { bodyPoints, fromHead, hasMannequinRig, headOf, lengthOf, stagedBody, sub, times, toScene, add } from './layout-mannequin';
+import { add, bodyPoints, crownOf, fromHead, hasMannequinRig, headOf, lengthOf, stagedBody, sub, times, toScene } from './layout-mannequin';
 
 const DEG = Math.PI / 180;
 
@@ -35,7 +35,7 @@ export interface LayoutCameraPose {
   pan: number;
   tilt: number;
   focal: number;
-  /** The subject's head is not where a standing one is, and the camera is aimed at where it is. */
+  /** The subject sits, crouches or lies, and the camera is aimed at where their head is. */
   headLow?: boolean;
 }
 
@@ -95,21 +95,43 @@ const FACE_BELOW_CROWN = 0.083;
 
 /** Sizes that are of a head, or of a head and what is under it. */
 const HEAD_SIZES: ReadonlySet<ShotSizeId> = new Set(['MS', 'MCU', 'CU', 'ECU']);
-/** The middle of a standing person's head, as a share of their height, and how far from there it may be to count as standing. */
-const HEAD_AT = 0.93;
-const HEAD_STANDS_WITHIN = 0.15;
+/** A head nearer than this to where a standing one is, as a share of the height, is where the size's own numbers aim. */
+const HEAD_STANDS_WITHIN = 0.02;
+/** One farther from there than this is of somebody who is not on their feet: a guard, a run or a stoop is less. */
+const HEAD_LOW_FROM = 0.15;
 /** A face that looks up is seen from at least this far above, degrees: level with it there is only its chin. */
 const OVER_A_FACE_THAT_LOOKS_UP_DEG = 50;
 
-/** Where the head of somebody who sits, crouches or lies is, which way their body goes from it, and whether they face up. Null for one who stands. */
-function lowHead(entity: Entity, state: EntityState, height: number): { at: V3; down: V3; facesUp: boolean } | null {
+/** How tall a subject is as it is drawn, which of a plain person is over the catalogue's height: framed by that, they lose their crown. */
+const drawnHeight = ({ assetId, transform, params }: Entity): number =>
+  hasMannequinRig(assetId) ? crownOf(assetId) * transform.scale : entityHeight(assetId, transform.scale, params);
+
+interface DrawnHead {
+  at: V3;
+  /** How high above the ground it is when they stand. */
+  standsAt: number;
+  /** Which way their body goes from it. */
+  down: V3;
+  facesUp: boolean;
+  low: boolean;
+}
+
+/** Where somebody's head is as they are drawn: leaning into a fight, running, sitting, lying. Null where a standing one is. */
+function headElsewhere(entity: Entity, state: EntityState, height: number): DrawnHead | null {
   if (!hasMannequinRig(entity.assetId)) return null;
   const body = stagedBody(entity, state);
   const at = headOf(body);
-  const away = { x: at.x - state.position.x, y: at.y - state.position.y - HEAD_AT * height, z: at.z - state.position.z };
-  if (lengthOf(away) <= HEAD_STANDS_WITHIN * height) return null;
+  const standsAt = height - body.rig.headR * body.stand.scale;
+  const off = lengthOf({ x: at.x - state.position.x, y: at.y - state.position.y - standsAt, z: at.z - state.position.z });
+  if (off <= HEAD_STANDS_WITHIN * height) return null;
   const down = sub(toScene(body.stand, bodyPoints(body.rig, body.joints).chest), at);
-  return { at, down: times(down, 1 / Math.max(1e-6, lengthOf(down))), facesUp: fromHead(body, { ...at, y: at.y + body.stand.scale }).z < -0.5 };
+  return {
+    at,
+    standsAt,
+    down: times(down, 1 / Math.max(1e-6, lengthOf(down))),
+    facesUp: fromHead(body, { ...at, y: at.y + body.stand.scale }).z < -0.5,
+    low: off > HEAD_LOW_FROM * height,
+  };
 }
 
 /**
@@ -143,8 +165,8 @@ export function frameSubjectsPose(
       pos: evaluated?.position ?? entity.transform.position,
       heading: evaluated?.heading ?? entity.transform.rotationY,
       face: hasFace(entity.assetId),
-      low: () => (evaluated ? lowHead(entity, evaluated, entityHeight(entity.assetId, entity.transform.scale, entity.params)) : null),
-      height: entityHeight(entity.assetId, entity.transform.scale, entity.params),
+      head: () => (evaluated ? headElsewhere(entity, evaluated, drawnHeight(entity)) : null),
+      height: drawnHeight(entity),
       // How far the subject reaches from its centre on the ground (a car's half length).
       reach: assetSpec(entity.assetId).footprint * entity.transform.scale,
     };
@@ -222,10 +244,10 @@ export function frameSubjectsPose(
     };
   }
 
-  // One person who is not on their feet is framed by where their head is.
-  const low = subjects.length === 1 && HEAD_SIZES.has(size) ? subjects[0]!.low() : null;
+  // One person whose head is not where a standing one is, is framed by where it is.
+  const head = subjects.length === 1 && HEAD_SIZES.has(size) ? subjects[0]!.head() : null;
   const asked = request.height === 'low' ? -20 : request.height === 'high' ? 30 : 0;
-  const elevation = (low?.facesUp ? Math.max(asked, OVER_A_FACE_THAT_LOOKS_UP_DEG) : asked) * DEG;
+  const elevation = (head?.facesUp ? Math.max(asked, OVER_A_FACE_THAT_LOOKS_UP_DEG) : asked) * DEG;
   // Distance for the size (the engine's frameSubject), widened to fit a group's span (upstream's two-shot).
   const framing = frameSubject(size, tallest, sensor, focal, aspect);
   let distance = framing.distance;
@@ -301,11 +323,11 @@ export function frameSubjectsPose(
   const turned = headingOf({ x: fx, y: 0, z: fz }) + (ANGLE_TURN_DEG[angle] ?? 0) * DEG;
   const direction = { x: -Math.sin(turned), z: -Math.cos(turned) };
   const aim = size === 'ECU' && subjects.length === 1 && subjects[0]!.face ? tallest * (1 - FACE_BELOW_CROWN) : framing.targetHeight;
-  const target = low ? add(low.at, times(low.down, HEAD_AT * tallest - aim)) : { x: mid.x, y: mid.y + aim, z: mid.z };
+  const target = head ? add(head.at, times(head.down, head.standsAt - aim)) : { x: mid.x, y: mid.y + aim, z: mid.z };
   const position = {
     x: target.x + direction.x * distance * Math.cos(elevation),
     y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation))),
     z: target.z + direction.z * distance * Math.cos(elevation),
   };
-  return { position, ...aimAngles(position, target), focal, ...(low ? { headLow: true } : {}) };
+  return { position, ...aimAngles(position, target), focal, ...(head?.low ? { headLow: true } : {}) };
 }

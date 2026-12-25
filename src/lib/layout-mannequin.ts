@@ -280,6 +280,15 @@ export function stagedBody({ assetId, transform }: Pick<Entity, 'assetId' | 'tra
   return { rig, joints, stand: { x: x + Math.sin(state.heading) * behind, y, z: z + Math.cos(state.heading) * behind, heading: state.heading, scale: transform.scale } };
 }
 
+/**
+ * How high the crown of a person who stands straight is, at scale 1. The plain ones are drawn 8 in a
+ * hundred taller than their catalogue height, and what frames them has to go by what is drawn.
+ */
+export function crownOf(assetId: string): number {
+  const rig = mannequinRig(assetId);
+  return bodyPoints({ ...rig, baseLean: 0 }, {}).head.y + rig.headR;
+}
+
 /** The middle of a head, in the scene. */
 export const headOf = ({ rig, joints, stand }: StagedBody): V3 => toScene(stand, bodyPoints(rig, joints).head);
 
