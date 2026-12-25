@@ -14,6 +14,7 @@ import { assetSpec } from '@/vendor/blockout/engine/assets';
 import type { Entity } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc } from './layout-doc-limits';
+import { planLayoutExport } from './layout-export-plan';
 import { cameraWords } from './layout-handoff-camera';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
@@ -233,8 +234,11 @@ function fit(view: LayoutShotView, model: LayoutHandoffModel, pictures: number):
     }
   }
   const { minSeconds, maxSeconds } = model.clip ?? { minSeconds: null, maxSeconds: null };
-  if (maxSeconds !== null && duration > maxSeconds + SAME_SECONDS) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(maxSeconds)} s at most, and this shot is ${secondsWords(duration)} s.`);
-  if (minSeconds !== null && duration < minSeconds - SAME_SECONDS) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(minSeconds)} s at least, and this shot is ${secondsWords(duration)} s.`);
+  // The clip itself, in whole frames: the start measures it, and refuses one a frame past either.
+  const clipSeconds = planLayoutExport(view.shot).durationS;
+  const shotSeconds = Math.round(duration * 100) / 100;
+  if (maxSeconds !== null && clipSeconds > maxSeconds) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(maxSeconds)} s at most, and this shot is ${shotSeconds} s.`);
+  if (minSeconds !== null && clipSeconds < minSeconds) doesNotFit.push(`${model.name} takes a clip of ${secondsWords(minSeconds)} s at least, and this shot is ${shotSeconds} s.`);
   return { settings, doesNotFit };
 }
 

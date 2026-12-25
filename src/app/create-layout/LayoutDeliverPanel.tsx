@@ -34,8 +34,8 @@ const words = LAYOUT_STUDIO_WORDS.deliver;
 /**
  * The models a layout clip can be made for, each with what it asks of one, read off the catalog's
  * own descriptors (`layout-deliver-catalog.ts`): the same published facts the video creator reads,
- * so Deliver and the creator cannot disagree about a limit. The ids asked about are the ones the
- * layout lines have words for; whether each is offered is the catalog's to say. `standing` is
+ * less the lengths a run with a clip cannot have. The ids asked about are the ones the layout lines
+ * have words for; whether each is offered is the catalog's to say. `standing` is
  * `ready` once every one of them is either described or said to be gone. A catalog that cannot be
  * read offers no list: the app's built-in table may hold a model the catalog has withdrawn.
  */

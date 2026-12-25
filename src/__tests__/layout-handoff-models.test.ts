@@ -3,14 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
 import { createLayoutDoc } from '@/lib/layout-doc';
+import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { layoutClipProblems, planLayoutExport } from '@/lib/layout-export-plan';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { applyLayoutOps } from '@/lib/layout-ops';
+import type { AspectId } from '@/vendor/blockout/engine/types';
 
 // What the handoff says fits a model, started on that model: the catalog's quote, the adapter and the
 // video start are the real ones, and only the provider is stubbed. A layout's agent does the same
-// with the answer: these settings, these inputs, this prompt.
+// with the answer: these settings, these inputs, this prompt. And what Deliver's clip panel offers of a
+// clip, started the same way.
 
 const picture = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
 const NAMES = ['JUNE', 'MARCO', 'LIN', 'ANA', 'BEN', 'CARA', 'DAN', 'EVE', 'FINN', 'GUS', 'HAL'];
@@ -35,10 +39,10 @@ function shot({ seconds, aspect = '16:9', pictures = 0, words = '', cues = [], a
 const ONLY_SAID = /reaches it only (?:as these words|in words)|makes no sound: what is heard|has no setting for the shape|does not offer the shot's shape|so the times here would not hold|reference pictures at most: none is sent/u;
 const stops = (handoff: LayoutHandoff) => handoff.does_not_fit.filter((line) => !ONLY_SAID.test(line));
 
-describe('what the handoff says fits, started', () => {
+describe('what the studio says fits, started', () => {
   let models: GenerationModelDescriptor[];
   let revision: string;
-  let start: (handoff: LayoutHandoff, seconds: number) => Promise<{ refused: string | null; prompt: string | null }>;
+  let start: (handoff: Pick<LayoutHandoff, 'model_id' | 'prompt' | 'settings' | 'inputs'>, seconds: number) => Promise<{ refused: string | null; prompt: string | null }>;
 
   beforeEach(async () => {
     vi.resetModules();
@@ -121,7 +125,8 @@ describe('what the handoff says fits, started', () => {
   it('is taken by every video model, in every length, shape and number of pictures, and what is not is said', async () => {
     expect(models.length).toBeGreaterThan(25);
     const shots = [
-      ...[1, 3, 5, 8, 10, 12, 15, 20, 30, 45, 60].flatMap((seconds) => [0, 7].map((pictures) => ({ seconds, pictures }))),
+      // 1.96, 15.04 and 30.04 s are a frame past what some models take of a clip.
+      ...[1, 1.96, 3, 5, 8, 10, 12, 15, 15.04, 20, 30, 30.04, 45, 60].flatMap((seconds) => [0, 7].map((pictures) => ({ seconds, pictures }))),
       ...['9:16', '1:1', '4:3', '2.39:1'].map((aspect) => ({ seconds: 8, aspect, pictures: 1 })),
       { seconds: 8, pictures: 11 },
       { seconds: 8, pictures: 2, cues: [{ cueId: 'a', kind: 'line', atS: 1, by: 'p0', text: 'Taxi!' }] },
@@ -141,6 +146,43 @@ describe('what the handoff says fits, started', () => {
     // Every model was started, but for the one that always needs a picture a layout does not hold.
     expect(models.map(({ id }) => id).filter((id) => !taken.has(id))).toEqual(['hailuo-2.3']);
   }, 120_000);
+
+  it("takes a clip of each length and shape Deliver's clip panel offers, on every video model, and of no other", async () => {
+    const wrong: string[] = [];
+    const offered = new Set<string>();
+    for (const descriptor of models) {
+      const [model] = layoutClipModelsFromCatalog([descriptor]);
+      // No clip of a layout can be made for it here: it has no plain slot for one.
+      if (!model) continue;
+      offered.add(model.id);
+      const { lengths } = layoutHandoffModel(descriptor)!;
+      const compare = async (seconds: number, aspect: AspectId) => {
+        const shot = { duration: seconds, fps: 24, aspect };
+        const fits = layoutClipProblems(shot, model).length === 0;
+        const { refused } = await start(
+          {
+            model_id: model.id,
+            prompt: 'Follow the layout.',
+            settings: { duration: lengths.find((length) => length.seconds === Math.round(seconds))?.value ?? Math.round(seconds), aspectRatio: aspect },
+            inputs: [{ slot: 'videoReferences', kind: 'video', from: 'request_layout_export', shot_id: 'sh1' }],
+          },
+          planLayoutExport(shot).durationS,
+        );
+        if (fits !== (refused === null)) wrong.push(`${model.id}, ${seconds.toFixed(2)} s, ${aspect}: ${fits ? `offered, and refused: ${refused}` : 'not offered, and it starts'}`);
+      };
+      // One past the longest run the model has at all: a shot may be longer than any of them.
+      const longest = Math.max(...lengths.map((length) => length.seconds));
+      for (let seconds = 1; seconds <= longest + 1; seconds++) await compare(seconds, '16:9');
+      // And a frame to either side of the shortest and the longest clip it takes: the run measures the clip.
+      for (const edge of [model.minClipSeconds, model.maxClipSeconds]) {
+        for (const frame of edge === null ? [] : [-1, 1]) await compare(edge! + frame / 24, '16:9');
+      }
+      for (const aspect of ['9:16', '1:1', '4:3', '2.39:1'] as const) await compare(8, aspect);
+    }
+    expect(wrong).toEqual([]);
+    expect(offered.size).toBeGreaterThan(12);
+    expect(offered).toContain('wan-2.7');
+  }, 60_000);
 
   it("writes no \"@\" but the names of the pictures, whatever the creator's words hold, and measures the prompt that is sent", async () => {
     const doc = shot({
