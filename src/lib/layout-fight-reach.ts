@@ -34,29 +34,29 @@ export function blowFallsShort(hit: FightHit & { by: string }, entityOf: (id: st
   return metres <= BLOW_REACHES_M * on.stand.scale ? null : metres;
 }
 
-/** The blows `who` throws or takes, each with whether it falls short, in the order they are stored. */
-function shortBlowsOf(scene: LayoutScene, who: string): boolean[] {
-  const take = scene.blocking[0];
-  if (!take || scene.shots.length === 0) return [];
-  const longest = scene.shots.reduce((most, shot) => (shot.duration > most.duration ? shot : most));
+/**
+ * How many blows of `who`'s fight reached before they were given another body, and do not after it.
+ * `stateAt` is where somebody is at a moment, which a body does not change: a batch that has worked
+ * the scene out already hands it in, so that each blow is only looked up.
+ */
+export function blowsLostBy(before: LayoutScene, after: LayoutScene, who: string, stateAt?: (id: string, t: number) => EntityState | null | undefined): number {
+  const take = after.blocking[0];
+  if (!take || after.shots.length === 0) return 0;
+  const longest = after.shots.reduce((most, shot) => (shot.duration > most.duration ? shot : most));
   const hits = take.tracks.flatMap((track) =>
     track.marks.flatMap((mark) => (mark.hit && mark.time <= longest.duration && (track.entityId === who || mark.hit.on === who) ? [{ ...mark.hit, by: track.entityId, t: mark.time }] : [])),
   );
-  if (hits.length === 0) return [];
-  // Where somebody is does not depend on the camera, so this one is given nothing to work out.
-  const filmed = { ...longest, camera: { ...longest.camera, marks: [], trackEntityId: undefined, mountEntityId: undefined } };
-  const evaluator = new ShotEvaluator(leanScene(scene, take, hits.flatMap(({ by, on }) => [by, on])), filmed);
-  const byId = new Map(scene.entities.map((entity) => [entity.id, entity]));
-  return hits.map((hit) => {
-    const { entities } = evaluator.evaluate(hit.t);
-    return blowFallsShort(hit, (id) => byId.get(id), (id) => entities.find((state) => state.entityId === id)) !== null;
-  });
-}
-
-/** How many blows of `who`'s fight reached before a change that leaves everybody's marks alone, and do not after it. */
-export function blowsLostBy(before: LayoutScene, after: LayoutScene, who: string): number {
-  const now = shortBlowsOf(after, who);
-  if (!now.includes(true)) return 0;
-  const once = shortBlowsOf(before, who);
-  return now.filter((short, index) => short && !once[index]).length;
+  if (hits.length === 0) return 0;
+  const read = stateAt ?? (() => {
+    // Where somebody is does not depend on the camera, so this one is given nothing to work out.
+    const filmed = { ...longest, camera: { ...longest.camera, marks: [], trackEntityId: undefined, mountEntityId: undefined } };
+    const evaluator = new ShotEvaluator(leanScene(after, take, hits.flatMap(({ by, on }) => [by, on])), filmed);
+    return (id: string, t: number) => evaluator.evaluate(t).entities.find((state) => state.entityId === id);
+  })();
+  const [once, now] = [before, after].map((scene) => new Map(scene.entities.map((entity) => [entity.id, entity]))) as [Map<string, Entity>, Map<string, Entity>];
+  return hits.filter((hit) => {
+    const states = new Map([hit.by, hit.on].map((id) => [id, read(id, hit.t) ?? undefined]));
+    const short = (body: Map<string, Entity>) => blowFallsShort(hit, (id) => body.get(id), (id) => states.get(id)) !== null;
+    return short(now) && !short(once);
+  }).length;
 }

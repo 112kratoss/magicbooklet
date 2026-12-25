@@ -239,15 +239,19 @@ export function turnedWith<Mark extends LayoutActorMark>(marks: readonly Mark[],
   const [c, s] = [Math.cos(by), Math.sin(by)];
   let left: Mark | null = null;
   return marks.map((mark, nth) => {
-    if (mark.keepFacing && mark.arriveHeading !== undefined) left = mark;
-    else if (left && (!goesWith(left, mark, marks[nth + 1], scale) || isSeated(mark))) left = null;
+    const isOwn = !!mark.keepFacing && mark.arriveHeading !== undefined;
+    if (isOwn) left = mark;
+    else if (left && !goesWith(left, mark, marks.slice(nth + 1).find((one) => one.keepFacing), scale)) left = null;
     if (!left) return mark;
     const [x, z] = [mark.position.x - about.x, mark.position.z - about.z];
     const facing = mark.arriveHeading !== undefined && mark.arriveHeading === left.arriveHeading ? mark.arriveHeading + by : undefined;
+    // A seat stays where it is. The way they sit on it turns with them, unless they were told one.
+    const stays = !isOwn && isSeated(mark);
+    if (stays) left = null;
     return {
       ...mark,
       ...(facing === undefined ? {} : { arriveHeading: tidied(Math.abs(facing) > Math.PI * 2 ? facing - Math.sign(facing) * Math.PI * 2 : facing) }),
-      position: { ...mark.position, x: tidied(about.x + x * c + z * s), z: tidied(about.z - x * s + z * c) },
+      ...(stays ? {} : { position: { ...mark.position, x: tidied(about.x + x * c + z * s), z: tidied(about.z - x * s + z * c) } }),
     };
   });
 }

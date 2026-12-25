@@ -1133,8 +1133,9 @@ order by created_at desc;
   lists them with the reasons, and `list_layout_assets` gives `plays: "once"`. What goes on by itself
   repeats until the shot ends: dances, crawls, rolls, exercises, punches at the air. Until then every
   motion repeated, and somebody who stepped into a kick walked on through the ball. Turning the person
-  (`move_entity` with `headingDeg`) turns the motion with them; a fight, a dance, a chase and the walks
-  around the motion stay as they were set.
+  (`move_entity` with `headingDeg`) turns the motion with them, and what they do where it left them
+  (sit down, lie there); a seat stays where it is, and they turn on it. A fight, a dance, a chase, the
+  walks around the motion and a way they were told to look stay as they were set.
   Told to start later (`startS`), they stand until half a second
   before it and then go down; with under 0.3 s to spare they begin in the first pose. A later mark that has them on their feet gets them up first, in marks
   that say so (`fallen: 'rises'`, `getting_up` to an agent), as after a fall: so does an edit of

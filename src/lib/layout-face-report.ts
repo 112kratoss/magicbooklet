@@ -276,15 +276,15 @@ export class SceneFaces {
     };
     const looks = looksAt(beat.time, until);
     if (!this.hasRoomFor(looks, person, filmed)) return { ...worn, seen: 'not-looked-at' };
+    const isInFrame = (place: V3, t: number): boolean => {
+      const at = this.measures.project(filmed.at(t), aspect, place);
+      return at.depth > 0.05 && at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1;
+    };
     const viewAt = (t: number): Pick<LayoutShotFace, 'seen' | 'size' | 'faceDown'> => {
       const head = headAt(t);
-      if (!head) return { seen: 'out' };
+      // An expression is in the eyes and the mouth: a forehead at the edge of the picture shows none.
+      if (!head || !isInFrame(head.face, t)) return { seen: 'out' };
       const camera = filmed.at(t);
-      const inFrame = (place: V3) => {
-        const at = this.measures.project(camera, aspect, place);
-        return at.depth > 0.05 && at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1;
-      };
-      if (!inFrame(head.face) && !inFrame(head.at)) return { seen: 'out' };
       // The camera as the face has it: how far round to a side, and how far up or down.
       const eye = fromHead(head.body, camera.position);
       const off = Math.abs(Math.atan2(eye.x, -eye.z)) * DEG;
@@ -293,6 +293,9 @@ export class SceneFaces {
       return { seen, size: this.measures.sizeOf(camera, head.standing, heightM), ...(head.faceDown ? { faceDown: true } : {}) };
     };
     const first = viewAt(looks[0]!);
+    // What the head does is seen of all of it.
+    const head = first.seen === 'out' ? headAt(looks[0]!) : null;
+    const isHeadOut = first.seen === 'out' && !(head && isInFrame(head.at, looks[0]!));
     let best = { ...first, from: beat.time };
     let shown = inView(first.seen) ? beat.time : undefined;
     for (const t of looks.slice(1)) {
@@ -304,7 +307,7 @@ export class SceneFaces {
     return {
       ...worn,
       ...view,
-      ...(first.seen === 'out' ? { headOut: true as const } : {}),
+      ...(isHeadOut ? { headOut: true as const } : {}),
       ...(from > beat.time ? { bestFrom: round(from) } : {}),
       ...(shown !== undefined && shown > beat.time ? { shownFrom: round(shown) } : {}),
     };

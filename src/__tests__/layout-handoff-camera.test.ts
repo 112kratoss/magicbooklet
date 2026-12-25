@@ -386,6 +386,14 @@ describe('how the picture is told', () => {
     expect(round('orbit-360')).toMatch(/circles to the right, all the way round, over the whole shot/u);
   });
 
+  it('gives the size of a close-up of somebody who lies, whose head is not over their mark', () => {
+    for (const angle of ['left', 'right', 'high'] as const) {
+      const lying = [JUNE, { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'lie' }] }];
+      const seen = angle === 'high' ? { angle: 'front', height: 'high' } : { angle };
+      expect(told([...lying, { op: 'frame_subject', shotId: 'sh1', subjectIds: ['june'], size: 'CU', ...seen }]).clip, angle).toMatch(/^(?:Medium close-up|Close-up|Extreme close-up)/u);
+    }
+  });
+
   it('calls the sizes what a film set does', () => {
     const at = (z: number) => told([JUNE, still({ z })]).clip.split(',')[0];
     expect([14, 5.5, 3.4, 1.7, 1.1, 0.7].map(at)).toEqual([

@@ -105,6 +105,47 @@ describe('somebody turned after they were given a motion', () => {
     expect(marksOf(edited(doc, turn(heading))).at(-1)).toEqual(marksOf(doc).at(-1));
   });
 
+  const sitting = (assetId: string, markId: string, headingDeg = 90, more: object = {}): LayoutOp[] => [
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'thing', assetId, x: 1, z: -2, headingDeg, ...more } as LayoutOp,
+    { op: 'update_mark', shotId: 'sh1', entityId: 'max', markId, gait: 'sit' } as LayoutOp,
+  ];
+
+  it('turns on the seat they were sat down on, and not where they were told a way to sit', () => {
+    const alone = doing('wave');
+    const last = marksOf(alone).at(-1)!;
+    const doc = edited(alone, ...sitting('furniture.chair', last.id));
+    expect(last.arriveHeading).toBe(0);
+    expect(marksOf(edited(doc, turn(90))).at(-1)).toMatchObject({ gait: 'sit', position: last.position, arriveHeading: expect.closeTo(Math.PI / 2, 5) });
+    const told = edited(doc, { op: 'update_mark', shotId: 'sh1', entityId: 'max', markId: last.id, faceHeadingDeg: 45 } as LayoutOp);
+    expect(marksOf(edited(told, turn(90))).at(-1)).toEqual(marksOf(told).at(-1));
+  });
+
+  // It was so on all furniture, within all the ground it takes.
+  it.each([['furniture.rug', 0], ['furniture.desk', 0], ['furniture.chandelier', 0], ['furniture.couch', 1.1]])('lies where it fell, on or by a %s', (assetId, beside) => {
+    const alone = doing('trip-and-fall-flat');
+    const { time, position: { x, z } } = marksOf(alone).at(-1)!;
+    const lies = { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: time + 2, x, z, gait: 'lie' } } as LayoutOp;
+    const doc = edited(alone, lasting(20), { op: 'add_entity', sceneId: 'sc1', entityId: 'thing', assetId, x: x + beside, z } as LayoutOp, lies);
+    const fell = marksOf(edited(doc, turn(90))).filter((mark) => mark.keepFacing).at(-1)!.position;
+    expect(marksOf(edited(doc, turn(90))).at(-1)!.position).toEqual(fell);
+    expect(Math.hypot(fell.x - x, fell.z - z)).toBeGreaterThan(0.5);
+  });
+
+  it.each(['crawl', 'tackle-lunge', 'dive-roll'])('%s: takes along two that were put in between the same two of its marks', (id) => {
+    const alone = doing(id);
+    const own = marksOf(alone).filter((mark) => mark.keepFacing);
+    own.slice(1, 8).forEach((after, nth) => {
+      const before = own[nth]!;
+      const on = (share: number): LayoutOp => {
+        const at = (axis: 'x' | 'z') => before.position[axis] + (after.position[axis] - before.position[axis]) * share;
+        return { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: before.time + (after.time - before.time) * share, x: at('x'), z: at('z'), gait: 'stand' } } as LayoutOp;
+      };
+      const doc = edited(alone, on(0.3), on(0.6));
+      const steps = (of: LayoutDoc) => marksOf(of).slice(1).map((mark, step) => Math.hypot(mark.position.x - marksOf(of)[step]!.position.x, mark.position.z - marksOf(of)[step]!.position.z));
+      steps(edited(doc, turn(90))).forEach((step, at) => expect(step, `after mark ${nth}, step ${at}`).toBeCloseTo(steps(doc)[at]!, 2));
+    });
+  });
+
   it('walks between two motions to where it was told to, and what is near is so for the size they had', () => {
     const mark = (time: number, x: number, more: object = {}) => ({ id: `m${time}`, time, position: { x, y: 0, z: 0 }, gait: 'stand', hold: 0, easeIn: 0, easeOut: 0, ...more }) as LayoutActorMark;
     const own = { keepFacing: true, arriveHeading: 0 };

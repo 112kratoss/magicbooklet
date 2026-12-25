@@ -60,8 +60,9 @@ export default function LayoutFaceFields({ entityId, given }: { entityId: string
       const rows = [...(box.current?.querySelectorAll('[data-face-beat]') ?? [])];
       at.current = Math.max(0, rows.findIndex((row) => row.contains(event.target)));
     },
-    onBlur: () => {
-      at.current = null;
+    // A window that is left tells its focused row so, which it still has: only a focus that went elsewhere is gone.
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      if (document.activeElement !== event.target) at.current = null;
     },
     // Here Delete is of an expression: with none in the focus it is nobody's, and never the person's.
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {

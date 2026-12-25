@@ -201,7 +201,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'It lies over the marks: the stand-in can walk, fight or perform a motion under it, and changing those leaves the face. shift_marks does not move it.',
     'overS is how long the change to it takes (0.3 when left out); before the first beat the face is at rest. strength 0 to 1 scales the expression.',
     'headTurnDeg turns the head to its left when positive, as a heading does; headNodDeg lowers the chin; headTiltDeg tilts it to its right. They add to what the body does with the head.',
-    'A face is read at MS or closer, from the front or the side: the report gives the best view of each while it lasts, and does not see what stands in front of it.',
+    'A face is read at MS or closer, from the front or the side: the report gives the best view of each while it lasts, and says under PROBLEMS who is hidden behind something.',
     "The mouth moves by itself with the lines they say (set_cues).",
   ],
   apply_camera_move: ['presetId is an id of kind camera_moves.'],

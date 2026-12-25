@@ -136,14 +136,15 @@ function shownAt(view: LayoutShotView, time: number): Entity[] {
   const all = view.subjects.flatMap((entity) => {
     const [state, seen] = [view.stateOf(entity.id, time), view.seen(entity.id, time)];
     const part = state && partInFrame(lens, entity, state);
-    if (!seen || !part || entity === round) return [];
     const person = isPerson(entity);
+    // The box of a person stands on their mark, and somebody who lies is drawn beside it: of them it is enough that they are seen.
+    if (!state || !seen || (!part && !person) || entity === round) return [];
     if (rig === 'carMount' && entity.id === mountEntityId && !person && isOn(entity, state, camera.position)) return [];
-    const large = part.share >= LARGE;
+    const large = !!part && part.share >= LARGE;
     // Of a bus the middle may be out of the picture that its side fills.
     if (!seen.inFrame && (person || !large)) return [];
-    const share = person ? Math.min(1, fillOf(view, entity, time)) : part.share * BESIDE_PEOPLE;
-    return [{ entity, ahead: part.ahead, central: large && part.middle && !person, share: share * (1 - Math.abs(seen.across - 0.5)) }];
+    const share = person ? Math.min(1, fillOf(view, entity, time)) : part!.share * BESIDE_PEOPLE;
+    return [{ entity, ahead: part?.ahead ?? seen.metresAway, central: large && part!.middle && !person, share: share * (1 - Math.abs(seen.across - 0.5)) }];
   });
   const named = all.filter(({ entity }) => entity.label);
   const some = named.length > 0 ? named : all;
