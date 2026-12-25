@@ -70,6 +70,9 @@ export function mannequinRig(assetId: string): MannequinRig {
   };
 }
 
+/** An older person's back as it was drawn, and their blows aimed, until 2026-12-25: a fight saved before that keeps its marks. */
+export const asOnceDrawn = (rig: MannequinRig): MannequinRig => (rig.baseLean === 0 ? rig : { ...rig, baseLean: -rig.baseLean });
+
 /* ----------------------------------------- vectors ----------------------------------------- */
 
 export const v3 = (x: number, y: number, z: number): V3 => ({ x, y, z });
