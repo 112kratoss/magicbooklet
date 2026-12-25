@@ -84,9 +84,18 @@ describe('the moments of a face', () => {
     expect(told(staged(looksAway, frame('CU', 'left')))).toMatchObject({ unseen: true, moments: [
       { atS: 0, words: 'ANA smiles warmly, lips closed' }, { atS: 2, words: 'ANA turns the head to their right', weight: 100 }, { atS: 4, words: 'ANA turns the head back to the front' },
     ] });
-    // Turned while she is out of the picture, and back when she is in it.
+    // Turned while she is out of the picture: she comes in with the head away, and that is no turn. She turns it back in it.
     const comesIn = staged(looksAway, { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 9, z: 0, gait: 'stand', faceHeadingDeg: 180, holdS: 2.5 }, { time: 3.5, x: 0, z: 0, gait: 'run', faceHeadingDeg: 180 }] }, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 1.5, lookAt: { x: 0, y: 1.6, z: 0 }, focalLengthMm: 50 } });
-    expect(says(comesIn).join(' ')).not.toContain('head');
+    expect(says(comesIn).filter((said) => said.includes('head'))).toEqual(['4 turns the head back to the front']);
+  });
+
+  it('tell no turn of a head that was turned all the time, when the camera comes to it', () => {
+    const turned = face({ atS: 0, expression: 'neutral', headTurnDeg: 40 }, { atS: 4, expression: 'smile', headTurnDeg: 40 });
+    const camera = (time: number, x: number) => ({ time, x: 0, y: 1.6, z: 1.5, lookAt: { x, y: 1.6, z: 0 }, focalLengthMm: 50 });
+    const comesTo = staged(turned, { op: 'set_camera_marks', shotId: 'sh1', marks: [camera(0, 9), camera(2, 0)] });
+    expect(says(comesTo)).toEqual(['4 smiles warmly, lips closed']);
+    const pushed = staged(turned, frame('CU'), { op: 'apply_camera_move', shotId: 'sh1', presetId: 'slow-push-in', subjectId: 'ana' });
+    expect(says(pushed).join(' ')).not.toContain('head');
   });
 
   it('join what the head does into one plain sentence', () => {

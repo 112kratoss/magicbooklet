@@ -348,6 +348,27 @@ describe('what the shot report says of a face', () => {
     }
   });
 
+  // An extreme close-up of a man, who is given a face afterwards: his eyes are below the picture then.
+  it('sees no face where only a forehead is in the picture, and says so', () => {
+    for (const gait of ['sit', 'crouch']) {
+      const framed = ok(applyLayoutOps(createLayoutDoc(), [
+        { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.man', x: 0, z: 0, headingDeg: 180 },
+        { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 0, z: 0, gait, faceHeadingDeg: 180 }] },
+        frame('ECU'),
+      ]));
+      const given = ok(applyLayoutOps(framed, [{ op: 'give_face', entityId: 'ana' }, face([{ atS: 1, expression: 'sad' }])]));
+      const scene = given.scenes[0]!;
+      const state = new ShotEvaluator(scene, scene.shots[0]!).evaluate(1);
+      const head = drawnPerson(scene.entities.find(({ id }) => id === 'ana')!, state.entities.find(({ entityId }) => entityId === 'ana')!)!;
+      const at = projectPoint(state.camera, 16 / 9, head.face ?? head.head);
+      expect(at.y < 0 || at.y > 1, gait).toBe(true);
+      const unseen = (doc: LayoutDoc) => report(doc).problems.filter(({ kind }) => kind === 'face_unseen');
+      expect(unseen(given), gait).toMatchObject([{ severity: 'warning', entityIds: ['ana'], message: expect.stringMatching(/out of frame at 1s; frame .* alone with frame_subject/) }]);
+      // Framed again, as it says, it is seen.
+      expect(unseen(ok(applyLayoutOps(given, [frame('ECU')]))), gait).toEqual([]);
+    }
+  });
+
   it('frames the head of somebody who sits, crouches or lies where it is, so that its advice can be followed', () => {
     for (const gait of ['sit', 'crouch', 'fall']) {
       for (const size of ['MS', 'MCU', 'CU', 'ECU']) {

@@ -6,6 +6,7 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { buildLayoutHandoff } from '@/lib/layout-handoff';
 import { cameraTold, cameraWords } from '@/lib/layout-handoff-camera';
+import { DRAWN_M } from '@/lib/layout-handoff-frame';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { viewLayoutShot } from '@/lib/layout-handoff-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -102,6 +103,7 @@ describe('when a camera is told to hold still', () => {
     // A rig that floats is not called moving, and no hand shakes that is set not to.
     for (const rig of ['steadicam', 'drone', 'crane', 'dolly']) expect(told([JUNE, still(), { op: 'set_camera_options', shotId: 'sh1', rig, rigIntensity: 1 }]).words).toMatch(/The camera (?:holds still|stays in its place) throughout\.$/u);
     expect(told([JUNE, still(), { op: 'set_camera_options', shotId: 'sh1', rig: 'handheld', rigIntensity: 0 }]).clip).toMatch(/The camera holds still throughout\.$/u);
+    expect(told([JUNE, still(), { op: 'set_camera_options', shotId: 'sh1', rig: 'handheld', rigIntensity: 0.01 }]).clip).toMatch(/The camera holds still throughout\.$/u);
   });
 });
 
@@ -123,6 +125,19 @@ describe('holding still, measured in the picture', () => {
     expect(words.endsWith(` The camera ${does}`)).toBe(true);
   });
 
+  it('tells a small move as it goes, and that it comes back only where it does', () => {
+    // Between two moves that are seen, a step of 4 cm that is not undone.
+    const step = told([JUNE, at(35, [0, 0, 0, 9, 0], [2, 0, 0.6, 9, 0], [4, 0, 0.6, 9, 0], [5, 0, 0.6, 8.96, 0], [6, 0, 0.6, 8.96, 0], [8, 0, 0, 8.96, 0])]).words;
+    expect(step).toContain('slowly pushes forward, 4 cm, from 4 to 5 s.');
+    expect(step).not.toContain('comes back');
+  });
+
+  it('gives a cut made of two keys one time', () => {
+    const cut = told([JUNE, keys({ time: 0 }, { time: 4 }, { time: 4.02, z: 3 }, { time: 8, z: 3 })]);
+    expect(cut.clip).toMatch(/The camera holds still until 4 s, then jumps as in the reference video, then holds still\.$/u);
+    expect(cut.words).toMatch(/The camera holds still until 4 s\. Then it quickly pushes forward, 3 m, at 4 s\. Then it holds still\.$/u);
+  });
+
   it('goes by the lens and the distance, not by the metres and the degrees', () => {
     const does = (camera: unknown) => told([JUNE, camera]).clip.replace(/^.*?\. ?/u, '');
     // Under a degree, on a wide lens and on a long one; 14 cm, at 12 m and at 2 m.
@@ -130,6 +145,70 @@ describe('holding still, measured in the picture', () => {
     expect(does(at(135, [0, 0, 0, 6, 0], [8, 0, 0, 6, 0.8]))).toBe('');
     expect(does(at(35, [0, 0, 0, 12, 0], [8, 0, 0, 11.86, 0]))).toBe('The camera holds still throughout.');
     expect(does(at(35, [0, 0, 0, 2, 0], [8, 0, 0, 1.86, 0]))).toBe('');
+  });
+
+  // Whoever is looked at stays where they are, and what is behind them, or before them with no label, slides by 7 to 37%.
+  const aimedAt = (x: number, z: number) => (Math.atan2(x, z) * 180) / Math.PI;
+  const behind = [put('booth', 'prop.phoneBooth', -1.6, -7, 0, { label: undefined }), put('van', 'vehicle.van', 2.4, -9, 90, { label: undefined })];
+  it.each([
+    ['a drift round somebody, which keeps them in the middle', [JUNE, ...behind, at(85, [0, 0, -0.2, 8, aimedAt(-0.2, 8)], [8, 0, 0.2, 8, aimedAt(0.2, 8)])], 'slowly slides to the right, 0.4 m, over the whole shot.'],
+    ['the same under an aim lock', [JUNE, ...behind, at(85, [0, 0, -0.2, 8, 0], [8, 0, 0.2, 8, 0]), { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' }], 'slowly slides to the right, 0.4 m, over the whole shot. It keeps JUNE in its aim.'],
+    ['the ground alone behind them', [JUNE, at(135, [0, 0, -0.1, 10, aimedAt(-0.1, 10)], [8, 0, 0.1, 10, aimedAt(0.1, 10)])], 'slowly slides to the right, 0.2 m, over the whole shot.'],
+    ['a lamp post nobody labelled, near by', [put('june', 'person.woman', 0, -19, 180), put('post', 'prop.streetlightSingle', 0.3, 4, 0, { label: undefined }), at(35, [0, 0, -0.1, 6, 0], [8, 0, 0.1, 6, 0])], 'slowly slides to the right, 0.2 m, over the whole shot.'],
+    ['a bottle on the bar before the lens', [put('june', 'person.woman', 0, -3, 180), put('bottle', 'prop.bottle', 0.05, 5.5, 0, { y: 1.35, label: undefined }), at(35, [0, 0, -0.03, 6, 0], [8, 0, 0.03, 6, 0])], 'slowly slides to the right, 6 cm, over the whole shot.'],
+    ['a long bar that it passes, whose middle is out of the picture', [put('june', 'person.woman', 0, -20, 180), put('bar', 'furniture.bar', -0.9, 4.4, 90, { y: 0.3, label: undefined }), at(35, [0, 0, 0, 6, 0], [8, 0, 0, 5.94, 0])], 'slowly pushes forward, 6 cm, over the whole shot.'],
+  ])('is not said of %s', (_, ops, does) => {
+    const { clip, words } = told(ops);
+    expect(clip).not.toMatch(/still/u);
+    expect(words.endsWith(` The camera ${does}`)).toBe(true);
+  });
+
+  it('is not said of a zoom that a push makes up for on somebody, nor of a sway to and fro that is over 2% from end to end', () => {
+    const zoom = keys({ time: 0, z: 6, focalLengthMm: 50 }, { time: 8, z: 5.5, focalLengthMm: 45.8 });
+    expect(told([JUNE, zoom]).words).toMatch(/The camera slowly pushes forward, 0\.5 m, zooms out from 50 to 46 mm, over the whole shot\.$/u);
+    // 1.5% to one side of where it began, and 1.5% to the other.
+    const sway = at(35, [0, 0, 0, 6, 0], [2, 0, 0, 6, 0.55], [6, 0, 0, 6, -0.55], [8, 0, 0, 6, 0]);
+    expect(told([JUNE, sway]).clip).not.toMatch(/still/u);
+  });
+
+  it('is said of a rig that floats a little only where nothing is so near that it shows', () => {
+    const floats = { op: 'set_camera_options', shotId: 'sh1', rig: 'steadicam', rigIntensity: 1 };
+    expect(told([JUNE, still(), floats]).clip).toMatch(/The camera holds still throughout\.$/u);
+    expect(told([JUNE, put('bottle', 'prop.bottle', 0.03, 5.6, 0, { y: 1.35, label: undefined }), still(), floats]).clip).toMatch(/The camera stays in its place throughout\.$/u);
+  });
+
+  it('is never said while anything in the picture slides by more than 2% of the width, near or far, labelled or not', () => {
+    let seed = 5;
+    const chance = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const [assets, lenses, drifts] = [['prop.bottle', 'prop.tree', 'prop.streetlightSingle', 'vehicle.sedan', 'vehicle.bus', 'furniture.diningTable', 'prop.phoneBooth', 'animal.dog'], [18, 35, 85, 200], [0.002, 0.01, 0.05, 0.3]];
+    const one = <T,>(list: readonly T[]): T => list[Math.floor(chance() * list.length)]!;
+    let looks = 0;
+    const wrong: string[] = [];
+    for (let shot = 0; shot < 120; shot++) {
+      const [z, lens, drift] = [2 + chance() * 12, one(lenses), one(drifts)];
+      const things = Array.from({ length: 4 }, (_, index) => put(`t${index}`, one(assets), (chance() - 0.5) * 8, z - 0.8 - chance() * 25, Math.round(chance() * 300 - 150), { label: undefined }));
+      const [x, near] = [(chance() - 0.5) * drift, z + (chance() - 0.5) * drift];
+      const view = viewLayoutShot(build([JUNE, ...things, at(lens, [0, 0, 0, z, 0], [8, 0, x, near, chance() < 0.6 ? aimedAt(x, near) : (chance() - 0.5) * drift * 8])]), 'sh1');
+      const clip = cameraWords(view, false);
+      if (!/holds still throughout/u.test(clip)) continue;
+      looks++;
+      // The ground at the picture's foot and far off, and every corner of all that is drawn.
+      const seen = (time: number, place: { x: number; y: number; z: number }) => projectPoint(view.at(time).camera, 16 / 9, place);
+      const corners = view.scene.entities.flatMap(({ assetId, transform: { position, rotationY } }) => {
+        const [across, along] = DRAWN_M[assetId] ?? [0.2, 0.1];
+        const [cos, sin] = [Math.cos(rotationY), Math.sin(rotationY)];
+        return [-1, 1].flatMap((right) => [-1, 1].flatMap((before) => [0, 1.4].map((y) => ({ x: position.x + cos * across * right - sin * along * before, y, z: position.z - sin * across * right - cos * along * before }))));
+      });
+      const ground = [-200, -50, z - 12, z - 8, z - 5].flatMap((far) => [-0.3, 0, 0.3].map((aside) => ({ x: aside * (z - far), y: 0, z: far })));
+      for (const place of [...corners, ...ground]) {
+        const places = Array.from({ length: 17 }, (_, step) => seen(step / 2, place));
+        if (!places.every(({ depth, x: across, y: down }) => depth > 0.05 && across >= 0 && across <= 1 && down >= 0 && down <= 1)) continue;
+        const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
+        if (Math.hypot(spread(places.map(({ x: across }) => across)), (spread(places.map(({ y: down }) => down)) * 9) / 16) > 0.0201) wrong.push(`${shot}: ${clip}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(looks).toBeGreaterThan(30);
   });
 
   it('is never said of a stretch that slides by more than 2% of the width, for 339 cameras', () => {
@@ -191,22 +270,23 @@ describe('a camera mounted on something', () => {
   // In front of the car, looking back at it, and at its side.
   const [FRONT, SIDE] = [{ x: 0, y: 1.2, z: -5, panDeg: 180 }, { x: 5, y: 1.2, z: 0, panDeg: 90 }];
   /** The document keeps such a camera's keys as places on what carries it; an operation takes them as places in the scene. */
-  const on = (mountEntityId: string, ops: unknown[], ...places: Array<typeof FRONT & { time: number; hold?: number }>) => {
+  const mountedOn = (mountEntityId: string, ops: unknown[], ...places: Array<typeof FRONT & { time: number; hold?: number }>) => {
     const doc = build([...ops, keys(...places.map(({ time }) => ({ time }))), { op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId }]);
     for (const [index, { x, y, z, panDeg, hold = 0 }] of places.entries()) Object.assign(doc.scenes[0]!.shots[0]!.camera.marks[index]!, { position: { x, y, z }, pan: (panDeg * Math.PI) / 180, tilt: 0, hold });
-    return toldOf(doc);
+    return doc;
   };
+  const on = (...args: Parameters<typeof mountedOn>) => toldOf(mountedOn(...args));
 
   it('is fixed to it where its keys keep it in one place there', () => {
     const fixed = on('cab', [CAB, DRIVES], { time: 0, ...FRONT }, { time: 8, ...FRONT });
-    expect(fixed.clip).toBe('Wide shot from the front, at chest height. The camera is fixed to CAB and rides with it.');
+    expect(fixed.clip).toBe('Close-up of CAB from the front, at chest height. The camera is fixed to CAB and rides with it.');
     expect(fixed.words).toMatch(/ The camera is fixed to CAB and rides with it\.$/u);
     expect(on('cab', [CAB, DRIVES], { time: 0, ...FRONT }).clip).toBe(fixed.clip);
   });
 
   it('is told its way round it where they take it round', () => {
     const round = on('cab', [CAB, DRIVES], { time: 0, ...FRONT }, { time: 8, ...SIDE });
-    expect(round.clip).toBe('Opens on a wide shot from the front, at chest height. The camera rides with CAB and moves as in the reference video.');
+    expect(round.clip).toBe('Opens on a close-up of CAB from the front, at chest height. The camera rides with CAB and moves as in the reference video.');
     expect(round.words).toMatch(/ The camera rides with CAB and circles to the left, 7\.1 m round, over the whole shot\.$/u);
     const waits = on('cab', [CAB, DRIVES], { time: 0, hold: 3, ...FRONT }, { time: 6, ...SIDE });
     expect(waits.clip).toMatch(/ The camera rides with CAB and is fixed to it until 3 s, then moves as in the reference video until 6 s, then is fixed to it\.$/u);
@@ -214,14 +294,83 @@ describe('a camera mounted on something', () => {
   });
 
   it('is told as any other where nothing carries it: on a car that stands, or left behind by one that drives off', () => {
-    expect(on('cab', [CAB], { time: 0, ...FRONT }, { time: 8, ...FRONT }).clip).toBe('Wide shot from the front, at chest height. The camera holds still throughout.');
+    expect(on('cab', [CAB], { time: 0, ...FRONT }, { time: 8, ...FRONT }).clip).toBe('Close-up of CAB from the front, at chest height. The camera holds still throughout.');
     const round = on('cab', [CAB], { time: 0, ...FRONT }, { time: 8, ...SIDE });
-    expect(round.clip).toBe('Opens on a wide shot from the front, at chest height.');
+    expect(round.clip).toBe('Opens on a close-up of CAB from the front, at chest height.');
     expect(round.words).toMatch(/ The camera circles to the left, 7\.1 m round, over the whole shot\.$/u);
     // An operation keeps each key where it stood in the scene, so this car drives out from under it.
     const off = { ...DRIVES, marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: -30, z: 0 }] };
     const left = told([CAB, off, keys({ time: 0, z: 8 }, { time: 8, z: 8 }), { op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId: 'cab' }]);
-    expect(`${left.clip} ${left.words}`).not.toMatch(/CAB|fixed/u);
+    expect(`${left.clip} ${left.words}`).not.toMatch(/rides|fixed/u);
+  });
+
+  // Odd places and headings, where the last digits of what is worked out are not nought.
+  const ODD = Array.from({ length: 24 }, (_, index) => ({ x: Math.round(Math.sin(index * 7.3) * 83) / 10, z: Math.round(Math.cos(index * 4.1) * 67) / 10, headingDeg: Math.round(index * 47.7 - 180) % 180 }));
+  /** A camera beside the driver's head, with or without an aim on somebody by the road. */
+  const besideCab = (car: { x: number; z: number; headingDeg: number }, drives: unknown[], aimed: boolean) => {
+    const doc = mountedOn('cab', [put('cab', 'vehicle.sedan', car.x, car.z, car.headingDeg), ...drives, put('june', 'person.woman', car.x + 2, car.z - 5, 180)], { time: 0, x: 1.2, y: 1.3, z: 0.1, panDeg: -90 });
+    if (aimed) doc.scenes[0]!.shots[0]!.camera.trackEntityId = 'june';
+    return toldOf(doc);
+  };
+
+  it.each([[true], [false]])('is no ride on a car that is parked, wherever and whichever way it stands (aimed: %s)', (aimed) => {
+    for (const car of ODD) {
+      const { clip, words } = besideCab(car, [], aimed);
+      expect(`${clip} ${words}`).not.toMatch(/rides|fixed|moves/u);
+      expect(clip).toMatch(/The camera (?:holds still|stays in its place) throughout\./u);
+    }
+  });
+
+  it.each([[true], [false]])('is a ride on every car that drives, past somebody it turns after as well (aimed: %s)', (aimed) => {
+    for (const [index, car] of ODD.entries()) {
+      const [along, aside] = [6 + index, index % 3 === 0 ? 5 : 0];
+      const turned = (car.headingDeg * Math.PI) / 180;
+      const marks = [0, 4, 8].map((time) => ({ time, x: car.x - Math.sin(turned) * along * (time / 8) + (time === 8 ? aside : 0), z: car.z - Math.cos(turned) * along * (time / 8) }));
+      const { clip, words } = besideCab(car, [{ op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks }], aimed);
+      for (const told of [clip, words]) expect(told).toMatch(/The camera is fixed to CAB and rides with it\./u);
+    }
+    // As a creator puts it there: 20 m past June, 5 m off the road.
+    const past = told([put('cab', 'vehicle.sedan', 10, 0, 90), { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 10, z: 0 }, { time: 8, x: -10, z: 0 }] }, put('june', 'person.woman', 0, -5, 180), keys({ time: 0, x: 10, y: 1.3, z: 1.2 }), { op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId: 'cab' }, ...(aimed ? [{ op: 'aim_lock', shotId: 'sh1', subjectId: 'june' }] : [])]);
+    expect(past.clip).toContain(`The camera is fixed to CAB and rides with it.${aimed ? ' It keeps JUNE in its aim.' : ''}`);
+  });
+
+  it('is never in its place while it goes somewhere, whatever takes it there', () => {
+    // The car drives 12 m in 8 s, and in the first 5 its keys take the camera 12 m back along it: then it is driven on.
+    const back = on('cab', [put('cab', 'vehicle.sedan', 0, 0, 0), { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: 0, z: -12 }] }], { time: 0, x: 3, y: 1.3, z: 0, panDeg: 90 }, { time: 5, x: 3, y: 1.3, z: 12, panDeg: 90 });
+    expect(`${back.clip} ${back.words}`).not.toMatch(/still|in its place/u);
+    expect(back.words).toMatch(/from 0 to 5 s\. Then it .* from 5 to 8 s\.$/u);
+    // Turning round in the road it goes 5 m and turns far more, and the camera on its side only turns after June.
+    const round = told([put('cab', 'vehicle.sedan', 0, 0, 0), { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 0, z: 0 }, { time: 3, x: 1.5, z: -2 }, { time: 6, x: 3, z: 0 }] }, put('june', 'person.woman', 1.5, -20, 180), keys({ time: 0, x: 1.2, y: 1.3, z: 0 }), { op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId: 'cab' }, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' }]);
+    expect(round.clip).toMatch(/The camera is fixed to CAB and rides with it\. It keeps JUNE in its aim\.$/u);
+  });
+
+  it('looks out from inside a car, at whoever it shows, and is never said to show the car from behind', () => {
+    const CAR = put('cab', 'vehicle.sedan', 0, 0, 90);
+    const AHEAD = { time: 0, x: 0, y: 1.25, z: 0.6, panDeg: 0 };
+    const drives = { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: -8, z: 0 }] };
+    const street = mountedOn('cab', [CAR, drives, put('june', 'person.woman', -11, -1.8, 180)], AHEAD);
+    expect(toldOf(street).clip).toBe('Opens on an extreme wide shot from the side, from inside CAB, looking out at JUNE, at chest height. The camera is fixed to CAB and rides with it.');
+    // Nor in SHOT, where it is named and has no place in the picture.
+    const partsFor = (modelId: string, doc = street) => buildLayoutHandoff(doc, 'sh1', layoutHandoffModel(models.find((model) => model.id === modelId)!)!).parts;
+    const bonnet = mountedOn('cab', [CAR, drives], { ...AHEAD, z: -1.8 });
+    expect(partsFor('wan-2.7', bonnet).shot).toBe('CAB is the blue sedan car that carries the camera.');
+    expect(partsFor('wan-2.7').shot).toMatch(/^CAB is the (?:\S+ )?sedan car around the camera\. JUNE is /u);
+    expect(partsFor('kling-3.0-turbo').shot).toMatch(/^First frame: CAB around the camera; JUNE /u);
+    // At nobody: which way. On a van as well, and in the back of it.
+    expect(on('cab', [CAR, drives], AHEAD).clip).toBe('From inside CAB, looking out ahead, at chest height. The camera is fixed to CAB and rides with it.');
+    expect(on('cab', [CAR, drives], { ...AHEAD, panDeg: 90 }).clip).toMatch(/^From inside CAB, looking out to its left, /u);
+    expect(on('cab', [CAR, drives], { ...AHEAD, panDeg: -90 }).clip).toMatch(/^From inside CAB, looking out to its right, /u);
+    expect(on('cab', [CAR, drives], { ...AHEAD, panDeg: 180 }).clip).toMatch(/^From inside CAB, looking out behind it, /u);
+    expect(on('cab', [put('cab', 'vehicle.van', 0, 0, 90), drives], { ...AHEAD, z: 2 }).clip).toMatch(/^From inside CAB, looking out ahead, /u);
+    // It is in the car where nothing mounts it there too, and the car is parked.
+    expect(told([put('cab', 'vehicle.sedan', 0, 0, 0), put('june', 'person.woman', 0, -9, 180), still({ x: 0.3, y: 1.2, z: 0.5 })]).clip).toBe('Wide shot from the front, from inside CAB, looking out at JUNE, at chest height. The camera holds still throughout.');
+    // And where the car then drives off without it, that is only how the shot begins.
+    const leaves = { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: -20, z: 0 }] };
+    expect(told([put('cab', 'vehicle.sedan', 0, 0, 90), leaves, put('june', 'person.woman', 0, -9, 180), still({ x: 0.3, y: 1.2, z: 0.2 })]).clip).toMatch(/^Opens on a wide shot from the front, from inside CAB, looking out at JUNE, /u);
+    // From the dashboard, at who drives; and on the bonnet it is in nothing.
+    expect(on('cab', [CAR, put('ravi', 'person.man', 0.2, 0.35, 90)], { time: 0, x: -0.35, y: 1.15, z: -0.9, panDeg: 180 }).clip).toMatch(/^(?:Medium close-up|Close-up) from the front, inside CAB, /u);
+    expect(on('cab', [CAR, drives, put('june', 'person.woman', -11, -1.8, 180)], { ...AHEAD, z: -1.6 }).clip).toMatch(/^Opens on a wide shot from the side, at chest height\. The camera is fixed to CAB/u);
+    expect(on('cab', [CAR, drives], { ...AHEAD, z: -2, panDeg: 180 }).clip).toBe('At chest height. The camera is fixed to CAB and rides with it.');
   });
 
   it('moves with somebody who carries it', () => {
@@ -237,6 +386,14 @@ describe('how the picture is told', () => {
     expect(round('orbit-360')).toMatch(/circles to the right, all the way round, over the whole shot/u);
   });
 
+  it('gives the size of a close-up of somebody who lies, whose head is not over their mark', () => {
+    for (const angle of ['left', 'right', 'high'] as const) {
+      const lying = [JUNE, { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'lie' }] }];
+      const seen = angle === 'high' ? { angle: 'front', height: 'high' } : { angle };
+      expect(told([...lying, { op: 'frame_subject', shotId: 'sh1', subjectIds: ['june'], size: 'CU', ...seen }]).clip, angle).toMatch(/^(?:Medium close-up|Close-up|Extreme close-up)/u);
+    }
+  });
+
   it('calls the sizes what a film set does', () => {
     const at = (z: number) => told([JUNE, still({ z })]).clip.split(',')[0];
     expect([14, 5.5, 3.4, 1.7, 1.1, 0.7].map(at)).toEqual([
@@ -247,8 +404,48 @@ describe('how the picture is told', () => {
       'Medium close-up from the front',
       'Close-up from the front',
     ]);
-    // A car is measured by somebody who would stand there, and not by how low it is.
-    expect(told([put('cab', 'vehicle.sedan', 0, 0, 90), still({ y: 0.5, z: 7 })]).clip).toBe('Wide shot from the side, at knee height. The camera holds still throughout.');
+  });
+
+  it('says how large a car, an animal or a thing is by its share of the picture, the larger of its height and its width', () => {
+    const first = (who: unknown[], mark: Record<string, number>) => told([...who, still(mark)]).clip.replace(/, (?:at|from|level) .*$/u, '');
+    const side = (id: string, assetId: string) => [put(id, assetId, 0, 0, 90)];
+    // Side on they are long and low: a sedan 9 m off takes 80% of the width and a fifth of the height.
+    expect(first(side('cab', 'vehicle.sedan'), { z: 9 })).toBe('Close-up of CAB from the side');
+    expect(first(side('cab', 'vehicle.sedan'), { z: 15 })).toBe('Medium shot of CAB from the side');
+    expect(first(side('cab', 'vehicle.sedan'), { z: 30 })).toBe('Wide shot of CAB from the side');
+    expect(first(side('cab', 'vehicle.sedan'), { z: 60 })).toBe('CAB far off in a very wide shot from the side');
+    expect(first(side('bus', 'vehicle.bus'), { z: 18 })).toBe('Close-up of BUS from the side');
+    expect(first(side('jet', 'vehicle.plane'), { z: 60, y: 3 })).toBe('Medium shot of JET from the side');
+    expect(first(side('rex', 'animal.dog'), { z: 4, y: 0.6 })).toBe('Medium shot of REX from the side');
+    // As it is drawn: from its end a sedan is as wide as a door.
+    expect(first([put('cab', 'vehicle.sedan', 0, 0, 180)], { z: 9 })).toBe('Medium shot of CAB from the front');
+    // A bus whose middle is out of the picture that its side fills.
+    expect(first([put('bus', 'vehicle.bus', -5, 0, 90)], { z: 5 })).toBe('Close-up of BUS from the side');
+    // A thing has a size and no side; with no label it has the name of its kind.
+    expect(first([put('perfume', 'prop.bottle', 0, 0, 0, { y: 1.2 })], { y: 1.35, z: 0.9 })).toBe('Close-up of PERFUME');
+    expect(first([put('perfume', 'prop.bottle', 0, 0, 0, { y: 1.2 })], { y: 1.35, z: 1.5 })).toBe('Medium shot of PERFUME');
+    expect(first([put('cab', 'vehicle.sedan', 0, 0, 90, { label: undefined })], { z: 9 })).toBe('Close-up of the sedan car from the side');
+    // From three quarters, two fifths and a seventh of the picture's height, either side of each: a metre high, whose near side is half a metre nearer.
+    const box = (share: number) => first([put('box', 'prim.cube', 0, 0, 0)], { y: 0.5, z: 0.5 + 2.5 / share });
+    expect([0.77, 0.73, 0.42, 0.38, 0.15, 0.135].map(box)).toEqual(['Close-up of BOX', 'Medium shot of BOX', 'Medium shot of BOX', 'Wide shot of BOX', 'Wide shot of BOX', 'BOX far off in a very wide shot']);
+    const comes = { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 0, z: -60 }, { time: 8, x: 0, z: 0 }] };
+    expect(first([put('cab', 'vehicle.sedan', 0, -60, 180), comes], {})).toBe('Opens on CAB far off in a very wide shot from the front');
+  });
+
+  it('tells what has a label before what has none, people before what is behind them, and a thing where it stands large before them all', () => {
+    const first = (who: unknown[], mark: Record<string, number>) => told([...who, still(mark)]).clip.replace(/, (?:at|from) .*$/u, '');
+    const [BOTTLE, MAN] = [put('perfume', 'prop.bottle', 0, 0, 0, { y: 1.35 }), put('leo', 'person.man', 0.4, -8, 180)];
+    expect(first([BOTTLE, { ...MAN, label: undefined }], { z: 0.6 })).toBe('Close-up of PERFUME');
+    expect(first([BOTTLE, MAN], { z: 0.6 })).toBe('Close-up of PERFUME');
+    expect(first([put('june', 'person.woman', 0.5, -4, 180), put('leo', 'person.man', -0.4, 3, 180, { label: undefined })], {})).toBe('Wide shot from the front');
+    // Small, or behind her, or before her and not in the middle, it is not what the picture is of.
+    expect(first([JUNE, put('booth', 'prop.phoneBooth', -1.3, 2, 0)], {})).toBe('Wide shot from the front');
+    expect(first([JUNE, put('perfume', 'prop.bottle', 0.4, 0.3, 0, { y: 1 })], { z: 4 })).toBe('Full shot from the front');
+    expect(first([JUNE, put('house', 'prim.cube', 0, -4, 0, { scale: 4 })], {})).toBe('Wide shot from the front');
+    expect(first([JUNE, put('train', 'vehicle.train', 0, -4, 90)], {})).toBe('Wide shot facing JUNE');
+    expect(first([put('june', 'person.woman', 0, -1.2, 180), put('table', 'furniture.diningTable', 0, 0, 0)], { z: 3, tiltDeg: -10 })).toBe('Full shot from the front');
+    // A car that passes close before somebody across the road.
+    expect(first([put('june', 'person.woman', 1.5, -14, 180), put('cab', 'vehicle.sedan', 0, 0, 90)], { z: 8 })).toBe('Close-up of CAB from the side');
   });
 
   it('measures the height by whom it shows, and says where it looks up, down, or straight down', () => {
@@ -259,7 +456,7 @@ describe('how the picture is told', () => {
     // The same metre is the hip of a man and the eyes of a child.
     expect(at(put('leo', 'person.man', 0, 0, 180), { y: 1 })).toBe('at hip height');
     expect(at(put('mia', 'person.child', 0, 0, 180), { y: 1 })).toBe('at eye level');
-    // Of a car or a bus, what is beside it: a bus is no lower for being tall.
+    // Of a car or a bus, whoever would stand beside it: a bus is no lower for being tall.
     expect(at(put('bus', 'vehicle.bus', 0, 0, 90), { y: 3, z: 14 })).toBe('from above head height');
     expect(at(put('bus', 'vehicle.bus', 0, 0, 90), { y: 6, z: 14, tiltDeg: -15 })).toBe('from high above, looking down');
     expect(told([JUNE, still({ y: 8, z: 0, tiltDeg: -90 })])).toEqual({
@@ -284,9 +481,36 @@ describe('how the picture is told', () => {
     expect(at([put('june', 'person.woman', 0, 9, 180, { y: 20 })], { y: 21.5, z: 5 })).toBe('at eye level (1.5 m)');
     expect(at([{ ...block, z: 10 }], { y: 21.5, z: 5, tiltDeg: -30 })).toBe('from high above (21.5 m), looking down');
     expect(at([put('table', 'furniture.diningTable', 0, 0, 0, { label: undefined })], { z: 5 })).toBe('at eye level (1.5 m)');
+    // Nor the top of a large tent, a bus shelter or a skip.
+    for (const [assetId, scale] of [['prop.tent', 2], ['prop.busShelter', 1], ['prop.dumpster', 2], ['prop.soccerGoal', 1]] as const) {
+      expect(at([put('t', assetId, 0, 0, 0, { scale, label: undefined })], { y: 6, z: 3, tiltDeg: -30 })).toBe('from high above (6 m), looking down');
+    }
   });
 
-  it('takes the size from the shot report, from above too, and says "directly" from 75 degrees', () => {
+  it('measures the height of a thing or an animal from the floor under whatever holds it', () => {
+    const at = (who: unknown[], mark: Record<string, number>) => told([...who, still(mark)]).words.replace(/^.*? lens, |\. The camera.*$/gu, '');
+    const held = (assetId: string, y: number) => put('it', assetId, 0, 0, 0, { y });
+    const under = (assetId: string, y = 0, extra = {}) => put('under', assetId, 0, 0, 0, { label: undefined, y, ...extra });
+    // A bottle on a table, a television on its stand, a picture on a wall, a cat on a counter.
+    expect(at([under('furniture.diningTable'), held('prop.bottle', 0.76)], { y: 0.95, z: 1.1, tiltDeg: -2, focalLengthMm: 50 })).toBe('at hip height (1 m)');
+    expect(at([under('furniture.sideTable'), held('furniture.tv', 0.6)], { y: 1.1, z: 2.5 })).toBe('at chest height (1.1 m)');
+    expect(at([held('prop.pictureFrame', 1.4)], { y: 1.6, z: 1.5 })).toBe('at eye level (1.6 m)');
+    expect(at([under('furniture.counter'), held('animal.cat', 0.95)], { y: 1.1, z: 1.5 })).toBe('at chest height (1.1 m)');
+    // A plinth holds it like a table does. On a stage 4 m up; and on a roof that nothing is there for but whoever stands on it.
+    const STAGE = put('stage', 'prim.cube', 0, 0, 0, { scale: 4, y: 0, label: undefined });
+    expect(at([under('prim.cube', 0, { scale: 1.2 }), held('prop.bottle', 1.2)], { y: 1.5, z: 1.1, focalLengthMm: 50 })).toBe('at eye level (1.5 m)');
+    expect(at([STAGE, { ...under('furniture.diningTable', 4) }, held('prop.bottle', 4.76)], { y: 5, z: 1.1, focalLengthMm: 50 })).toBe('at hip height (1 m)');
+    expect(at([STAGE, held('animal.horse', 4)], { y: 5.5, z: 5 })).toBe('at eye level (1.5 m)');
+    expect(at([put('leo', 'person.man', 2, 3, 0, { y: 20, label: undefined }), held('prop.bottle', 20.76)], { y: 21, z: 1.1, focalLengthMm: 50 })).toBe('at hip height (1 m)');
+    // Not from a low stage that somebody else stands on near by, but from where its table stands; nor from the crate on the table.
+    const [SINGER, CRATE] = [put('ada', 'person.woman', 3, -2, 0, { y: 0.5, label: undefined }), under('prop.crate', 0.76)];
+    expect(at([SINGER, under('furniture.diningTable'), held('prop.bottle', 0.76)], { y: 0.95, z: 1.1, focalLengthMm: 50 })).toBe('at hip height (1 m)');
+    expect(at([SINGER, { ...under('furniture.diningTable'), entityId: 'table' }, CRATE, held('prop.bottle', 1.56)], { y: 1.6, z: 1.1, focalLengthMm: 50 })).toBe('at eye level (1.6 m)');
+    // A car on the stage is driven there.
+    expect(at([STAGE, put('cab', 'vehicle.sedan', 0, 0, 90, { y: 4 })], { y: 5.5, z: 8 })).toBe('at eye level (1.5 m)');
+  });
+
+  it('takes the size of a person from the shot report, from above too, and says "directly" from 75 degrees', () => {
     const NAMES: Record<string, string> = { EWS: 'extreme wide shot', WS: 'wide shot', FS: 'full shot', MS: 'medium shot', MCU: 'medium close-up', CU: 'close-up', ECU: 'extreme close-up' };
     const lies = { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'lie' }] };
     const sizes = [
@@ -295,8 +519,6 @@ describe('how the picture is told', () => {
       [JUNE, lies, still({ y: 3.4, z: 0, tiltDeg: -90 })],
       [JUNE, lies, still({ y: 2.2, z: 0, tiltDeg: -90 })],
       [JUNE, still({ y: 6, z: 2.6, tiltDeg: -62 })],
-      [put('jet', 'vehicle.plane', 0, 0, 90), still({ y: 3, z: 30 })],
-      [put('cab', 'vehicle.sedan', 0, 0, 90), still({ y: 7, z: 4, tiltDeg: -55 })],
     ].map((ops) => {
       const doc = build(ops);
       return [toldOf(doc).clip.toLowerCase().replace(/ (?:from|facing) .*$/u, ''), NAMES[buildLayoutShotReport(doc, 'sh1').subjects[0]!.samples[0]!.size!]];
@@ -314,6 +536,11 @@ describe('how the picture is told', () => {
     expect(handed(above, 'wan-2.7').parts.shot).toBe('JUNE is the blue figure in the centre.');
     expect(handed(above, 'kling-3.0-turbo').parts.shot).toBe('First frame: JUNE in the centre (50% across).');
     expect(cameraTold(viewLayoutShot(build(above), 'sh1'), true).brief).toBe('35 mm lens, 3.4 m up, looking straight down.');
+    // The same straight up: a plane's belly has no front.
+    const below = [put('jet', 'vehicle.plane', 0, 0, 90, { y: 60 }), still({ z: 0, tiltDeg: 88 })];
+    expect(told(below).words).toBe('Close-up of JET from directly below, 35 mm lens, 1.5 m up. The camera holds still throughout.');
+    expect(handed(below, 'wan-2.7').parts.shot).toBe('JET is the blue airplane in the centre.');
+    expect(cameraTold(viewLayoutShot(build(below), 'sh1'), true).brief).toBe('35 mm lens, 1.5 m up, looking straight up.');
   });
 
   it('says that a camera is tipped, to a model that is not shown it', () => {
@@ -329,6 +556,8 @@ describe('how the picture is told', () => {
     // She stands up, and the camera is no longer level with her eyes.
     expect(told([JUNE, goes({ time: 0, gait: 'sit' }, { time: 3, z: 0.1, gait: 'stand' }), still({ y: 1.1 })]).clip).toMatch(/^Opens on a wide shot from the front, at eye level\./u);
     expect(told([JUNE, goes({ time: 0, gait: 'stand' }, { time: 3, z: 0.1, gait: 'stand' }), still()]).clip).toMatch(/^Wide shot from the front, /u);
+    // She walks away with her back to it, and comes back.
+    expect(told([JUNE, goes({ time: 0, gait: 'walk' }, { time: 1, z: 0.5, gait: 'walk' }, { time: 5, z: -0.5, gait: 'walk' }, { time: 8, z: 0.4, gait: 'walk' }), still()]).clip).toMatch(/^Opens on a wide shot from the front, /u);
   });
 
   it('gives one side for all of them, and names whom it is of where they are turned different ways', () => {

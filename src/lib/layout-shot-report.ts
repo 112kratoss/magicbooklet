@@ -31,6 +31,7 @@ import { drawnPerson, isInsidePerson, type DrawnPerson } from './layout-drawn-he
 import { blowFallsShort } from './layout-fight-reach';
 import { hasMannequinRig, headOf, mix, stagedBody } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
+import { isSeat } from './layout-seats';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
@@ -85,7 +86,7 @@ type Lens = Pick<CameraState, 'position' | 'pan' | 'tilt' | 'roll' | 'vfov'>;
  * A camera's projection for a frame of the given aspect (width / height), with its axes worked
  * out once: a report projects hundreds of points through each sample's camera.
  */
-function projectorOf(camera: Lens, aspect: number) {
+export function projectorOf(camera: Lens, aspect: number) {
   const basis = cameraBasis(camera.pan, camera.tilt, camera.roll);
   const tanV = Math.tan(camera.vfov / 2);
   const tanH = tanV * aspect;
@@ -106,7 +107,7 @@ function projectorOf(camera: Lens, aspect: number) {
   };
   return { basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
 }
-type Projector = ReturnType<typeof projectorOf>;
+export type Projector = ReturnType<typeof projectorOf>;
 
 /** Project a world point through a camera state for a frame of the given aspect (width / height). */
 export function projectPoint(camera: Lens, aspect: number, p: V3): Projection {
@@ -383,10 +384,6 @@ function pointInBox(p: V3, box: Box): boolean {
 /** Less than this over a whole shot is standing still. */
 const MOVES_AT_ALL_M = 0.05;
 
-/** Something a person sits or lies on: the furniture, and the props that are seats. */
-const SEAT_PROPS = new Set(['prop.bench', 'prop.hammock']);
-const isSeat = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'furniture' || SEAT_PROPS.has(entity.assetId);
-
 /** Is a related to b by riding (marriage chain or boarding marks)? */
 function riders(scene: Scene, shot: Shot): Set<string> {
   const pairs = new Set<string>();
@@ -459,7 +456,7 @@ function uprightView(
  * cut by the near plane and the frame's four sides. Empty when none of it shows. A face larger
  * than the picture, with the picture inside it, comes back as the picture's own four corners.
  */
-function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
+export function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   // Each side of the picture as a test a point passes when it is on the picture's side of it.
   const sides: ((c: V3) => number)[] = [
     (c) => c.z - NEAR,

@@ -892,11 +892,15 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   (`layout-handoff-model.ts`), so it counts against the catalog reads' limit too. A model that takes a
   reference clip gets the clip's slot and a prompt that opens by saying what the clip is; one that
   takes none gets the places, sizes and camera moves as numbers in words. CAMERA is told to both
-  (`layout-handoff-camera.ts`): the size of the picture, which is the shot report's own, its side and
-  its height, from whatever the one it shows stands on, and when the camera holds still, since a model
-  left to itself drifts and no clip says "hold still". Still is measured in the picture: nothing in it
-  slides or grows by more than 2% of its width. A camera that rides on something is told by its keys
-  there: fixed to it, or its way round it. ACTION is made of moments, and
+  (`layout-handoff-camera.ts`): the size of the picture, its side and its height, and when the camera
+  holds still, since a model left to itself drifts and no clip says "hold still". Of a person the size
+  is a film set's, by the shot report's own measure; of a car, an animal or a thing it is the share of
+  the picture that it takes as it is drawn (`layout-handoff-frame.ts`, whose sizes a test measures off
+  the models). The height is from what a person or a vehicle stands on, a stage or a roof, and of a
+  thing from the floor under whatever holds it. Still is measured in the picture: nothing in it, near
+  or far, slides or grows by more than 2% of its width between any two moments. A camera that rides on
+  something is told by its keys there, fixed to it or its way round it, and one inside a car by what it
+  looks out at. ACTION is made of moments, and
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
   steps between the blows left to it; the lightest are left out when the prompt is longer than the model
@@ -1069,7 +1073,8 @@ order by created_at desc;
   problem, so two things only are problems, both proved at every half second. One: everybody the shot
   is about who comes into the frame is hidden whenever they are in it, by the set or by things, and no
   labelled thing is in plain sight either (a product, a machine). Two: somebody who strikes or is struck
-  in the shot is hidden by the set for all of it, whoever else is seen. Its words end in "unless the shot
+  in the shot is hidden by the set for all of it while another who fights is seen (a shot cut into a
+  fight shows none of them, and is about something else). Its words end in "unless the shot
   is not about them, or they are meant to be hidden", and whoever would fill under 1.25 % of the frame
   with nothing before them is never one (people in a house seen from outside). Anybody else hidden for
   six tenths of their time in the frame or more is a warning that ends in "unless that is meant" (a
@@ -1134,11 +1139,27 @@ order by created_at desc;
   height. `layout-motion-pose.ts` turns the pose and puts it on the floor when
   `apply_motion_preset`, `apply_action_preset`, `stage_routine` or `choreograph_entities` writes the
   marks. A layout made before plays as it did; applying the motion again brings the new poses.
-  Three motions are written again in `layout-motions-own.ts`, since the library's could not be drawn
-  (2026-12-25): `crawl-fast-military`, `slide-under` and `low-sweep`. Their poses are close together
-  and each is on the floor, and one that travels goes on from where it was at each repeat, where the
-  library's goes back to its start. Told to start later (`startS`), they stand until half a second
-  before it and then go down. A later mark that has them on their feet gets them up first, in marks
+  `layout-motion-play.ts` plays all 178 (2026-12-25): each mark is footwork that keeps the way the
+  person was placed, so nobody turns away and no walk is drawn under a push-up; one that travels goes
+  on from where it got to at each repeat; and there is one more pose wherever a limb would pass
+  through the floor, or the body hang over it, on the way between two. Somebody who falls backwards
+  lies on their back, and not on their feet with the back in the air. A dance and a foot chase get
+  the poses between as well, and somebody on a stage dances up there. `layout-motion-library.test.ts`
+  holds every motion to 5 cm of the floor for all four people at three sizes, and to the way they
+  were placed. Six motions are written again in `layout-motions-own.ts`, since the library's could
+  not be drawn: `crawl`, `crawl-fast-military`, `slide-under`, `slide-feet-first`, `sit-ups` and
+  `low-sweep`. Not held to the floor yet: a fight, whose toes are 5 to 17 cm in it in most poses, and
+  the engine's own run, both of whose feet are up to 46 cm over it in the middle of a stride.
+  A motion that is a single act is played once, and then the person stands there relaxed, or stays as
+  it left them where that is what it is (seated, on the ground, arms folded): `layout-motion-once.ts`
+  lists them with the reasons, and `list_layout_assets` gives `plays: "once"`. What goes on by itself
+  repeats until the shot ends: dances, crawls, rolls, exercises, punches at the air. Until then every
+  motion repeated, and somebody who stepped into a kick walked on through the ball. Turning the person
+  (`move_entity` with `headingDeg`) turns the motion with them, and what they do where it left them
+  (sit down, lie there); a seat stays where it is, and they turn on it. A fight, a dance, a chase, the
+  walks around the motion and a way they were told to look stay as they were set.
+  Told to start later (`startS`), they stand until half a second
+  before it and then go down; with under 0.3 s to spare they begin in the first pose. A later mark that has them on their feet gets them up first, in marks
   that say so (`fallen: 'rises'`, `getting_up` to an agent), as after a fall: so does an edit of
   somebody's marks in a layout saved before, where a pose of theirs would go through the floor.
 - **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given
@@ -1195,8 +1216,8 @@ order by created_at desc;
   new name, since open tabs know the old one. What a name cannot say is a raised cap on how many of
   something there are: an open tab then plays the layout and refuses its edits. Two cases are not
   covered. A tab opened before the release that added the names asks for nothing: once an agent sets
-  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or one of the 101 ready-made motions
-  of 178 that store `bodyPitch` or `bodyLift` in its layout, it must be reloaded by hand before it is
+  a fight (`hit`, `fallen`, `keepFacing`), a dance, a foot chase or a ready-made motion
+  (`keepFacing`, `bodyPitch`, `bodyLift`) in its layout, it must be reloaded by hand before it is
   edited or a clip is exported from it. And with the server rolled back, layouts with something newer cannot be
   edited, and a reload does not help, until it is rolled forward again. After a rollback to before
   light, cues and looks (2026-12-25), the older code refuses to edit a layout that holds any of them

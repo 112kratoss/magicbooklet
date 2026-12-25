@@ -40,3 +40,30 @@ it('tells a shot’s effects among its other moments, and who appears', () => {
   expect(told.action).not.toMatch(/in the clip/u);
   expect(told.shot).not.toMatch(/Max/u);
 });
+
+it('has whatever is not there yet play no part in what the camera shows: not before the lens, and not round it', () => {
+  const never = (entityId: string) => ({ op: 'set_presence', entityId, spans: [{ fromS: 50 }] });
+  // Nobody has a label, so that whatever is largest is what the picture is of.
+  const partsOf = (ops: unknown[], model: string) => {
+    const applied = applyLayoutOps(createLayoutDoc(), [
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'june', assetId: 'person.woman', x: 0, z: 0, headingDeg: 180 },
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.2, z: 6, lookAt: { x: 0, y: 1.2, z: 0 }, focalLengthMm: 32 } },
+      { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 8, x: 0.4, y: 1.2, z: 6, lookAt: { x: 0.4, y: 1.2, z: 0 }, focalLengthMm: 32 } },
+      ...ops,
+    ]);
+    if (!applied.ok) throw new Error(JSON.stringify(applied.errors));
+    const { camera, shot } = buildLayoutHandoff(applied.doc, 'sh1', on(model)).parts;
+    return { camera, shot };
+  };
+  const inTheWay: Record<string, object> = {
+    'a bus whose side fills the picture and whose middle is out of it': { op: 'add_entity', sceneId: 'sc1', entityId: 'it', assetId: 'vehicle.bus', x: 5, z: 2, headingDeg: 90 },
+    'a car round the camera': { op: 'add_entity', sceneId: 'sc1', entityId: 'it', assetId: 'vehicle.sedan', x: 0, z: 6, headingDeg: 0 },
+  };
+  for (const model of ['happywan', 'muse-video-2.0']) {
+    const without = partsOf([], model);
+    for (const [what, op] of Object.entries(inTheWay)) {
+      expect(partsOf([op, never('it')], model), `${what}, ${model}`).toEqual(without);
+      expect(partsOf([op], model), `${what}, ${model}`).not.toEqual(without);
+    }
+  }
+});
