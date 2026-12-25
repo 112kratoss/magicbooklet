@@ -12,6 +12,8 @@ import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import { RigNoise } from '@/vendor/blockout/engine/rigs';
 import type { CameraState, Entity, ShotSizeId } from '@/vendor/blockout/engine/types';
 
+import { layoutCameraJumps } from './layout-camera-jumps';
+import type { LayoutShot } from './layout-doc-limits';
 import { isLying, isMover, looksStraightDown, secondsWords, timesOf, type LayoutShotView, type LayoutSubjectSeen } from './layout-handoff-view';
 import { cameraBasis, projectPoint, sizeFromFill, subjectView } from './layout-shot-report';
 
@@ -371,6 +373,34 @@ export interface CameraTold {
   uncounted: number;
 }
 
+/** Times named one by one; past these they are only counted. */
+const MOST_TIMES = 6;
+
+/** The jolts and rumbles set on the camera. What an explosion does to it is told with the explosion. */
+function shakeWords({ from, shot: { camera, duration } }: LayoutShotView, second: (time: number) => string): string[] {
+  const felt = (camera.shakes ?? []).filter((shake) => shake.time >= from - 1e-6 && shake.time < duration);
+  const hits = [...new Set(felt.filter(({ feel }) => feel === 'hit').map(({ time }) => second(time)))];
+  const left = hits.length - MOST_TIMES;
+  const named = hits.slice(0, MOST_TIMES);
+  const rumbles = felt.filter(({ feel }) => feel === 'rumble').slice(0, MOST_TIMES);
+  return [
+    ...(hits.length > 0 ? [`It jolts at ${left > 0 ? `${named.join(', ')} s and ${left} more ${left === 1 ? 'time' : 'times'}` : `${named.join(', ').replace(/, ([^,]*)$/u, ' and $1')} s`}`] : []),
+    ...rumbles.map((shake) => `It trembles from ${second(shake.time)} to ${second(Math.min(duration, shake.time + shake.duration))} s`),
+  ];
+}
+
+/** Who is in focus, and when it goes to somebody else: "The focus is on JUNE, then goes to KENJI at 3 s". '' where it is not said. */
+function focusWords(view: LayoutShotView, second: (time: number) => string): string {
+  const pulls = ((view.shot as LayoutShot).camera.focus ?? []).filter(({ time }) => time < view.shot.duration);
+  const first = pulls.filter(({ time, duration }) => time + duration <= view.from + 1e-6).at(-1);
+  const goes = pulls
+    .slice(first ? pulls.indexOf(first) + 1 : 0)
+    .slice(0, MOST_TIMES)
+    .map(({ time, duration, entityId }) => `goes to ${view.nameOf(entityId)} ${duration > 0 ? `from ${second(Math.max(view.from, time))} to ${second(Math.min(view.shot.duration, time + duration))} s` : `at ${second(time)} s`}`);
+  if (!first && goes.length === 0) return '';
+  return `The focus ${[...(first ? [`is on ${view.nameOf(first.entityId)}`] : []), ...goes].join(', then ')}`;
+}
+
 /**
  * With numbers, for a model that is not shown the clip, each move is told; without, only when the
  * camera holds still and when it goes the clip's way.
@@ -410,7 +440,13 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     const whole = { from: legs[0]!.from, to: legs[legs.length - 1]!.to };
     const many = legs.length > MOST_LEGS;
     const onTheWay = many ? rests.filter(({ from, to }) => from > whole.from && to < whole.to) : [];
+    const jumps = layoutCameraJumps(view.shot);
     const moveIn = (leg: Stretch): { from: number; words: string; counts: number } => {
+      const jump = jumps.find(({ from, t }) => leg.from >= from - 1e-6 && Math.abs(leg.to - t) < 1e-6);
+      if (jump) {
+        const words = `jumps to ${jump.metres > 0.3 ? 'another place' : jump.degrees > 10 ? 'look another way' : 'another lens'} at ${second(leg.to)} s, as a cut does`;
+        return { from: leg.from, words, counts: countWords(`${it} ${words}`) };
+      }
       const when = leg.from <= begins + 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : `from ${second(leg.from)} to ${second(leg.to)} s`;
       const { words, large } = tell(leg);
       return { from: leg.from, words: `${words}, ${when}`, counts: large ? countWords(`${it} ${words}, ${when}`) : 0 };
@@ -441,6 +477,10 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     say(`${it} ${clauses.join(', then ')}`);
   }
   if (shaken) say('Handheld, with a natural shake');
+  if (withNumbers) for (const words of shakeWords(view, second)) say(words);
+  // No clip shows what is in focus, so a model that is shown one is told of it too.
+  const focus = focusWords(view, second);
+  if (focus) say(focus);
 
   const does = asSentences(sentences);
   // Beside a clip all of it is said for that alone, its heading among it.

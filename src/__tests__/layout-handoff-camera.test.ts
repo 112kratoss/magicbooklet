@@ -430,3 +430,25 @@ describe('what the camera costs a long prompt', () => {
     expect(moments(short.parts.action)).toBeLessThan(moments(roomy.parts.action));
   });
 });
+
+describe('what is set at moments of the camera', () => {
+  const REN = put('ren', 'person.man', 1.4, -2, 180);
+  const shakes = (...list: Array<Record<string, unknown>>) => ({ op: 'set_camera_shakes', shotId: 'sh1', shakes: list });
+  const focus = (...pulls: Array<Record<string, unknown>>) => ({ op: 'set_focus', shotId: 'sh1', pulls });
+
+  it('is told with its seconds: a jolt, a rumble, and whom the focus goes to', () => {
+    const { words, clip } = told([JUNE, REN, still(), shakes({ atS: 1 }, { atS: 2.5 }, { atS: 3, durationS: 1.5, feel: 'rumble' }), focus({ atS: 0, on: 'june', overS: 0 }, { atS: 3, on: 'ren', overS: 1 })]);
+    expect(words).toMatch(/The camera holds still throughout\. It jolts at 1 and 2\.5 s\. It trembles from 3 to 4\.5 s\. The focus is on JUNE, then goes to REN from 3 to 4 s\.$/u);
+    // The clip shows the camera shaken, and nothing of a focus.
+    expect(clip).toMatch(/The camera holds still throughout\. The focus is on JUNE, then goes to REN from 3 to 4 s\.$/u);
+    expect(told([JUNE, still()]).words).not.toMatch(/jolt|focus/u);
+    expect(told([JUNE, still(), focus({ atS: 2, on: 'june', overS: 0 })]).words).toMatch(/The focus goes to JUNE at 2 s\.$/u);
+    expect(told([JUNE, still(), shakes(...Array.from({ length: 8 }, (_, index) => ({ atS: index * 0.5, durationS: 0.2 })))]).words).toContain('It jolts at 0, 0.5, 1, 1.5, 2, 2.5 s and 2 more times.');
+  });
+
+  it('is a jump where the camera jumps, and no move of metres in no time', () => {
+    const { words } = told([JUNE, keys({ time: 0 }, { time: 2 }, { time: 2.04, x: 4, z: 3, panDeg: 50 }, { time: 5, x: 4, z: 3, panDeg: 50 })]);
+    expect(words).toContain('Then it jumps to another place at 2 s, as a cut does.');
+    expect(words).not.toMatch(/quickly/u);
+  });
+});

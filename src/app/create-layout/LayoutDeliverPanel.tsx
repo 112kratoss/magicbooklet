@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { useWebGenerationModelCatalog } from '@/lib/generation-model-client';
-import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
+import { filmEffectPromptWords, shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';
@@ -78,7 +78,6 @@ export default function LayoutDeliverPanel() {
   const aspect = useLayoutStudio((state) => shotOf(state)?.aspect ?? '16:9');
   const doc = useLayoutStudio((state) => state.doc);
   const shotId = useLayoutStudio((state) => state.shotId);
-  const effectWords = useMemo(() => (doc && shotId ? shotEffectPromptWords(doc, shotId) : ''), [doc, shotId]);
   const state = useLayoutStudio((studio) => studio.deliver);
   // An agent's clip is being drawn: the layout is held, and a second export cannot begin beside it.
   const held = useLayoutStudio(agentClipIsDrawing);
@@ -90,6 +89,7 @@ export default function LayoutDeliverPanel() {
   const askedFilmId = useLayoutStudio((studio) => studio.deliverFilmId);
   // A film that was undone, or removed by an agent, leaves the shot to be delivered.
   const film = askedFilmId ? layoutFilmById(doc, askedFilmId) : null;
+  const effectWords = useMemo(() => (doc && film ? filmEffectPromptWords(doc, film) : doc && shotId ? shotEffectPromptWords(doc, shotId) : ''), [doc, film, shotId]);
   const filmPlan = useMemo(() => (doc && film ? planLayoutFilm(doc, film) : null), [doc, film]);
   const filmId = filmPlan ? filmPlan.filmId : null;
   const what = filmId ? 'film' : 'shot';

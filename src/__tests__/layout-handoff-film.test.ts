@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { createLayoutDoc, serializeLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc, LayoutFilmCut } from '@/lib/layout-doc-limits';
+import { filmEffectPromptWords } from '@/lib/layout-effects-moments';
 import { buildLayoutHandoff, type LayoutHandoffModel } from '@/lib/layout-handoff';
 import { buildLayoutFilmHandoff } from '@/lib/layout-handoff-film';
 import { filmRuns } from '@/lib/layout-handoff-film-runs';
@@ -283,6 +284,37 @@ describe('a film that is longer to tell than the model works well with', () => {
     expect(cuts[1]!.words).toContain('3 s, the crash happens');
     // What is to be put right is put right in the shot.
     expect(missing.at(-1)).toBe('Shots 1 and 2 (seconds of sh2, sh1): The crash at 7 s is 2 m off.');
+  });
+});
+
+describe('a cut that begins after things in its shot did', () => {
+  const at = { x: 0, z: -4 };
+  const STREET: Op[] = [
+    { op: 'update_shot', shotId: 'sh1', durationS: 10 },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'june', assetId: 'person.woman', x: 0, z: 0, headingDeg: 180, label: 'JUNE' },
+    { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 3, panDeg: 0, tiltDeg: 0, focalLengthMm: 35 } },
+    { op: 'set_effect', sceneId: 'sc1', effectId: 'burn', kind: 'fire', at, startS: 2, sizeM: 2 },
+    { op: 'set_effect', sceneId: 'sc1', effectId: 'boom', kind: 'explosion', at, startS: 5.5, sizeM: 2 },
+    { op: 'give_face', entityId: 'june' },
+    { op: 'perform_face', shotId: 'sh1', entityId: 'june', beats: [{ atS: 1, expression: 'sad' }, { atS: 3, expression: 'grin' }] },
+    { op: 'set_focus', shotId: 'sh1', pulls: [{ atS: 1, on: 'june', overS: 0 }] },
+  ];
+  const doc = build([{ shotId: 'sh1', from: 0, to: 2.5 }, { shotId: 'sh1', from: 6, to: 9 }], STREET);
+  const [first, second] = buildLayoutFilmHandoff(doc, 'fm1', ROOMY).cuts.map((cut) => cut.words) as [string, string];
+
+  it('tells them as they stand: a fire that burns, a face that is on, a focus that is there', () => {
+    expect(first).toMatch(/fire catches/u);
+    expect(first).toMatch(/looks sad/u);
+    expect(second).toMatch(/A fire burns/u);
+    expect(second).toMatch(/JUNE grins widely, teeth showing/u);
+    expect(second).toMatch(/The focus is on JUNE/u);
+    expect(second).not.toMatch(/catches|breaks into|sad/u);
+  });
+
+  it('says of what burst before it that it is under way, and what the colours of the clip are for the whole film', () => {
+    expect(second).toMatch(/An explosion bursts[^.]*, already under way/u);
+    expect(filmEffectPromptWords(doc, doc.films![0]!)).toContain('the bright orange shapes are fire');
+    expect(filmEffectPromptWords(doc, { ...doc.films![0]!, cuts: [{ shotId: 'sh1', from: 0, to: 1 }] })).toBe('');
   });
 });
 

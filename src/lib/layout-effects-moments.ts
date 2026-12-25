@@ -9,7 +9,7 @@ import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import type { EntityState, ShotState } from '@/vendor/blockout/engine/types';
 
 import { presenceAt } from './layout-presence';
-import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import type { LayoutDoc, LayoutFilm, LayoutScene, LayoutShot } from './layout-doc-limits';
 import { EFFECT_FAMILIES, effectFamily, effectFollows, effectMoment, effectReaches, effectTimes, type EffectFamily, type EffectHosts, type EffectPart, type LayoutEffect } from './layout-effects';
 import { sceneHosts } from './layout-effects-hosts';
 import { EffectWatch, effectPromptWords, shotWalk } from './layout-effects-report';
@@ -132,10 +132,18 @@ function seenEffects({ scene, shot, from: begins, at }: MomentRequest['view']): 
   });
 }
 
+const partOfClip = ({ effect }: SeenEffect) => ({ kind: effect.kind, family: effectFamily(effect) });
+
 /** What the colours of a shot's effects are, for the prompt that goes with its clip: of what the clip shows, and no more. '' where it shows none. */
 export function shotEffectPromptWords(doc: LayoutDoc, shotId: string): string {
   if (!doc.scenes.some((scene) => scene.effects && scene.shots.some((shot) => shot.id === shotId))) return '';
-  return effectPromptWords(seenEffects(viewLayoutShot(doc, shotId)).map(({ effect }) => ({ kind: effect.kind, family: effectFamily(effect) })));
+  return effectPromptWords(seenEffects(viewLayoutShot(doc, shotId)).map(partOfClip));
+}
+
+/** The same for a film's clip: of what its cuts show. */
+export function filmEffectPromptWords(doc: LayoutDoc, film: LayoutFilm): string {
+  if (!doc.scenes.some((scene) => scene.effects)) return '';
+  return effectPromptWords(film.cuts.flatMap(({ shotId, from, to }) => seenEffects(viewLayoutShot(doc, shotId, { from, to })).map(partOfClip)));
 }
 
 export const effectMoments = {

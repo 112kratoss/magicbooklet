@@ -600,6 +600,22 @@ describe('Deliver in the studio', () => {
     expect(screen.getByRole('button', { name: 'Export layout clip' })).toBeTruthy();
   });
 
+  it('writes the prompt of the film once that is chosen, with what the colours of all its cuts stand for', async () => {
+    const { controller, show } = studio();
+    render(show(<LayoutDeliverPanel />));
+    act(() => void controller.commit('Film', [
+      { op: 'create_shot', sceneId: 'scene-1', shotId: 'close', durationS: 7, name: 'Close', copyCameraFrom: 'shot-1' },
+      { op: 'set_effect', sceneId: 'scene-1', effectId: 'snow', kind: 'snow' },
+      { op: 'set_film', filmId: 'film-1', name: 'Whiteout', cuts: [{ shotId: 'shot-1', toS: 3 }, { shotId: 'close', fromS: 3, toS: 6 }] },
+    ]));
+    const written = () => document.querySelector('[data-layout-studio-prompt-text]')?.textContent ?? '';
+    await waitFor(() => expect(written()).toContain('GOAL'));
+    expect(written()).not.toContain('Shot 2');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Make the clip of' }), { target: { value: 'film-1' } });
+    await waitFor(() => expect(written()).toMatch(/\nShot 2 \(3-6 s\)/u));
+    expect(document.querySelector('[data-layout-studio-effect-words]')!.textContent).toContain('the white shapes are snow');
+  });
+
   it('shows a film that comes up from black from where it has', () => {
     const { store, controller, show } = studio();
     render(show(<LayoutDeliverPanel />));

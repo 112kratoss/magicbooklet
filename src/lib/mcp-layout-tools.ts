@@ -22,7 +22,7 @@ import {
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import { LAYOUT_CREATOR_WORDS, LAYOUT_REPORT_TIME_MS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
-import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
+import { filmEffectPromptWords, shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipPlace, layoutFilmById, planLayoutFilm } from '@/lib/layout-film-frames';
 import { filmCutsOnScreen, filmsTouchedBy, fitLayoutFilms, reportFilms, viewLayoutFilms, type LayoutAgentFilmReport } from '@/lib/layout-film-view';
 import { layoutStudioAddress } from '@/lib/layout-list';
@@ -1049,7 +1049,9 @@ const getLayoutExportTool = defineTool({
     const layout = read.ok ? read.body.layout : null;
     const film = layout ? filmOfClip(request, layout) : null;
     // Only of the version the clip was drawn from: what the layout holds since says nothing of it.
-    const effects = layout?.docVersion === request.docVersion && !film ? shotEffectPromptWords(layout.doc, made.shotId) : '';
+    const drawn = layout?.docVersion === request.docVersion ? layout.doc : null;
+    const cutFrom = drawn && film ? layoutFilmById(drawn, made.shotId) : null;
+    const effects = !drawn ? '' : !film ? shotEffectPromptWords(drawn, made.shotId) : cutFrom ? filmEffectPromptWords(drawn, cutFrom) : '';
     const opening = [clipPromptOpening(film !== null), effects].filter(Boolean).join(' ');
     return toolSuccess(
       [

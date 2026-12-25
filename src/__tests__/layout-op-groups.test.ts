@@ -121,7 +121,7 @@ describe('the notes a message is sent with', () => {
   });
 
   it('are not sent for a word that only begins or ends alike', () => {
-    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid', 'Do it asap, and closer', 'Explore another angle', 'A better apparel shop', 'Поставь его лучше сюда', 'आगे बढ़ो', '火车在左边', '연기자를 왼쪽으로', 'Make the shot ten seconds long.', 'Put the camera on a dolly for this shot.', 'Un trem passa atrás dela', 'Abre la cortina', 'اجعل الغرفة جاهزة', 'Put a fire hydrant by the scene']) {
+    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid', 'Do it asap, and closer', 'Explore the back of the room', 'A better apparel shop', 'Поставь его лучше сюда', 'आगे बढ़ो', '火车在左边', '연기자를 왼쪽으로', 'Make the shot ten seconds long.', 'Put the camera on a dolly for this shot.', 'Un trem passa atrás dela', 'Abre la cortina', 'اجعل الغرفة جاهزة', 'Put a hydrant by the scene']) {
       expect(chosenFor(message), message).toEqual([]);
     }
   });
