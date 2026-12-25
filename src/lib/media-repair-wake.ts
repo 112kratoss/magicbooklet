@@ -2,6 +2,7 @@ import 'server-only';
 
 import { BACKEND_JOBS_BY_NAME, MEDIA_PREVIEW_REPAIR_WAKE_TRIGGER } from '@/lib/backend-jobs';
 import { logBackendError, logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
+import { CRON_ROUTE_WAKE_HANDOFF_MS, wakeCronRoute, type CronRouteWakeOptions, type CronRouteWakeOutcome } from '@/lib/cron-route-wake';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 
 /**
@@ -17,15 +18,14 @@ import type { RunAfterResponse } from '@/lib/deferrable-notification';
  * calling its route as the cron does: the sweep then runs in a function of its
  * own, with its own 300 s and its own memory (F14), never in the publish's
  * leftover time beside live requests, and under its job lock, so a burst of
- * publishes still runs one ffmpeg at a time. Vercel cancels a function whose
- * caller hangs up only where `supportsCancellation` is set, and nothing here
- * sets it, so the wake hangs up once the route has had time to start.
+ * publishes still runs one ffmpeg at a time. How a wake is sent is
+ * `cron-route-wake.ts`.
  */
 
 /** How long a wake waits on the route before it hangs up and leaves it running. */
-export const MEDIA_REPAIR_WAKE_HANDOFF_MS = 10_000;
+export const MEDIA_REPAIR_WAKE_HANDOFF_MS = CRON_ROUTE_WAKE_HANDOFF_MS;
 
-export type MediaRepairWakeOutcome = 'answered' | 'handed_off' | 'not_configured';
+export type MediaRepairWakeOutcome = CronRouteWakeOutcome;
 
 /**
  * Calls the media repair route with the cron's bearer, labelled as a wake.
@@ -34,37 +34,12 @@ export type MediaRepairWakeOutcome = 'answered' | 'handed_off' | 'not_configured
  * `not_configured` with no site address or cron secret (local development).
  * Rejects on a refused call or a failed connection.
  */
-export async function wakeMediaPreviewRepair(options: {
-  fetchImpl?: typeof fetch;
-  siteUrl?: string;
-  cronSecret?: string;
-  handoffMs?: number;
-} = {}): Promise<MediaRepairWakeOutcome> {
-  const siteUrl = ('siteUrl' in options ? options.siteUrl : process.env.NEXT_PUBLIC_SITE_URL)?.trim();
-  const cronSecret = ('cronSecret' in options ? options.cronSecret : process.env.CRON_SECRET)?.trim();
-  if (!siteUrl || !cronSecret) return 'not_configured';
-
-  const url = new URL(BACKEND_JOBS_BY_NAME['media-preview-repair'].route, siteUrl);
-  url.searchParams.set('trigger', MEDIA_PREVIEW_REPAIR_WAKE_TRIGGER);
-  const handoff = AbortSignal.timeout(options.handoffMs ?? MEDIA_REPAIR_WAKE_HANDOFF_MS);
-
-  let response: Response;
-  try {
-    response = await (options.fetchImpl ?? fetch)(url, {
-      headers: { authorization: `Bearer ${cronSecret}` },
-      cache: 'no-store',
-      signal: handoff,
-    });
-  } catch (error) {
-    if (handoff.aborted) return 'handed_off';
-    throw error;
-  }
-
-  await response.body?.cancel().catch(() => undefined);
-  if (!response.ok) {
-    throw new Error(`The media repair route answered the wake with ${response.status}.`);
-  }
-  return 'answered';
+export async function wakeMediaPreviewRepair(options: CronRouteWakeOptions = {}): Promise<MediaRepairWakeOutcome> {
+  return wakeCronRoute({
+    route: BACKEND_JOBS_BY_NAME['media-preview-repair'].route,
+    params: { trigger: MEDIA_PREVIEW_REPAIR_WAKE_TRIGGER },
+    name: 'media repair route',
+  }, options);
 }
 
 /**

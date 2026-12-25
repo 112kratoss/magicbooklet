@@ -15,11 +15,12 @@ import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
+import type { LayoutHiddenFinder } from './layout-hidden';
 import type { LayoutFinishedLook } from './layout-look';
 import { faceBeatInputs, type FaceBeat } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
 import { layoutEntityPlace } from './layout-ops';
-import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
+import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
 
 /**
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
@@ -365,6 +366,33 @@ export interface ReportShotsOptions {
   first?: readonly string[];
   /** How the reader asks for the subjects a shot's text leaves out (`renderLayoutShot`). */
   askWords?: (shotId: string) => string;
+  /** Who is hidden behind something (`loadLayoutHidden`), asked once for all of these shots: whoever reads a report as the last word on a shot gives this. */
+  hidden?: LayoutHiddenFinder;
+}
+
+/**
+ * What finds who is hidden, for the reports of one answer. It draws the shots small, so it brings
+ * three.js and is loaded here, when a report is made. Never throws: where it cannot be had or fails,
+ * the report says that it is not known.
+ */
+export async function loadLayoutHidden(load: () => Promise<Pick<typeof import('./layout-hidden'), 'findLayoutHidden'>> = () => import('./layout-hidden')): Promise<LayoutHiddenFinder> {
+  const unknown = (error: unknown, shotIds: readonly string[]): ReadonlyMap<string, LayoutProblem[]> => {
+    logBackendError('layout_hidden_failed', { error });
+    // In the words of the module, which may be what could not be had.
+    return new Map(shotIds.map((shotId) => [shotId, [{ kind: 'hidden_unknown', severity: 'warning', message: 'who is hidden could not be worked out: look at the shot' }]]));
+  };
+  try {
+    const { findLayoutHidden } = await load();
+    return (doc, shotIds, asked) => {
+      try {
+        return findLayoutHidden(doc, shotIds, asked);
+      } catch (error) {
+        return unknown(error, shotIds);
+      }
+    };
+  } catch (error) {
+    return (_doc, shotIds) => unknown(error, shotIds);
+  }
 }
 
 /** The names a report on this shot can be asked for in `reportOn`, beside its subjects' ids: `FIGHT`, `EFFECTS`. */
@@ -378,18 +406,24 @@ export const reportLineNamesOf = (doc: LayoutDoc, shotId: string): string[] => l
 export function reportShots(
   doc: LayoutDoc,
   shotIds: readonly string[],
-  { now = () => performance.now(), reportOn, askWords, first }: ReportShotsOptions = {},
+  { now = () => performance.now(), reportOn, askWords, first, hidden }: ReportShotsOptions = {},
 ): LayoutAgentReport[] {
   const began = now();
-  const reports: LayoutAgentReport[] = [];
+  const made: LayoutShotReport[] = [];
   for (const shotId of shotIds.slice(0, LAYOUT_REPORTS_PER_ANSWER)) {
-    if (reports.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
-    const report = buildLayoutShotReport(doc, shotId, { includeUnlabelled: reportOn !== undefined });
+    if (made.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
+    made.push(buildLayoutShotReport(doc, shotId, { includeUnlabelled: reportOn !== undefined }));
+  }
+  const whoIsHidden = hidden?.(doc, made.map(({ shotId }) => shotId), reportOn);
+  return made.map((built) => {
+    const { shotId } = built;
+    // First of its problems, so it is the last a report too long for them leaves out.
+    const report = whoIsHidden ? { ...built, problems: [...(whoIsHidden.get(shotId) ?? []), ...built.problems] } : built;
     // The report is given all the same, and only here is there somebody who can put the fault right.
     for (const line of report.lines) if (line.error !== undefined) logBackendError('layout_report_line_failed', { error: line.error, group: line.group, line: line.name });
     const { text, notShown, linesNotShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId), first });
     const { problems, warnings } = layoutProblemsAndWarnings(report);
-    reports.push({
+    return {
       shot_id: shotId,
       report: text,
       problems: saidOf(problems),
@@ -397,7 +431,6 @@ export function reportShots(
       ...(report.hits.length ? { hits: report.hits.slice(0, LAYOUT_HITS_PER_REPORT), hits_per_second: report.hitsPerSecond } : {}),
       ...(notShown.length ? { not_shown: notShown } : {}),
       ...(linesNotShown.length ? { lines_not_shown: linesNotShown } : {}),
-    });
-  }
-  return reports;
+    };
+  });
 }

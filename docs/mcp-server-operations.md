@@ -843,7 +843,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). `for_model` (a video model's id) adds `handoff`: the prompt for making the shot on that model, its settings and input slots, what does not fit, what words leave loose and what the layout does not say ("The handoff to a model", below). |
 | `edit_layout` | A batch of at most 80 of the studio's operations from the `doc_version` the agent last saw, applied whole or not at all: the new version and the report of up to four shots it touched, or which operation was refused and why. `pictures: true` adds the start and end of each shot it changed. |
-| `request_layout_export` | Asks for the clip of one shot of the layout as it is now, which a studio the person has open draws. One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
+| `request_layout_export` | Asks for the clip of one shot of the layout as it is now. This server draws it (`drawn_by: "server"`), or, where the answer says so, a studio the person has open does (`"studio"`). One open request a layout, 20 a UTC day for an account's agents together (`RATE_LIMITED` with `reset_at`). The day is counted twice: by the function in `layout_export_requests`, and from the audit table (`EXPORT_REQUESTED` rows, `countAgentLayoutExportRequestsSince`), because a deleted layout takes its requests with it. Past the audit's count with rows gone, the repeat of a request by its `idempotency_key` is answered, and so is a request for the clip that is still open for that layout (the same shot of the same version: that request again; another shot: `LAYOUT_EXPORT_BUSY`), read from the table with nothing written. Where the audit cannot be read the request goes on with the table's count alone (`mcp_layout_export_count_failed` in the log). |
 | `get_layout_export` | Waits up to 45 seconds for that clip. Done, it answers an `input` (a signed URL, its `storage_path`, its kind and its length) that goes into `create_media.inputs[]` as it stands with the slot `get_model` names, `about_run` (what a run of it needs: the clip's length and shape, and no `referenceMode`), and the lines a prompt opens with. Otherwise it says what to do. |
 
 - **They are the studio's own services.** The validator, the work a batch may cost, the byte
@@ -928,8 +928,8 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   break: past it the picture is drawn coarse and says so. An answer has one for all its frames
   (`work`): the ones past it are not drawn, and are named. A plan's paths are paid from `planWork`
   too, up to `poseWork`: marks that crowd together share a moment, wider apart the more it would
-  cost, the answer says how many have none of their own, and other calls get a turn every 50
-  moments. On the dev Mac a limit's worth is about a
+  cost (and then the answer says how many have none of their own), and other calls get a turn every
+  50 moments. On the dev Mac a limit's worth is about a
   quarter of a second for a plan and a second for a whole answer. To change one, measure
   the heaviest layout again: 39 clouds of scale 4, one in another, held the server for 11 seconds
   before there were limits.
@@ -939,9 +939,46 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   picture can be asked for (`picture.retry_after_seconds`, `picture.reset_at`). To change it, change
   that constant and deploy: nothing in the database holds it, and a changed window starts a count
   afresh.
-- **A clip is drawn by the creator's own open studio** (`layout_export_requests`,
-  `layout-export-request-service.ts`; in the studio, `layout-studio-agent-export.ts`). A request is of
-  one shot of the version the layout is at. The studio hears of it in the question where the layout is,
+- **A clip is drawn by this server** (`layout-server-clip.ts`), so nothing has to be open. The request
+  is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
+  version the layout is at. Then who draws it is chosen, once, and the answer says which:
+  - Five of the clip's frames, spread over the shot, are drawn, and the whole is worked out from their
+    mean, after one that is not timed (it builds the models). Over 200 seconds, it is a studio's, and
+    so is a shot of this version that this server ran out of time on before. So is one with a frame of more work than `LAYOUT_CLIP_FRAME_WORK`,
+    about half a second's: a clip is never drawn coarser, and a frame holds the server without a break.
+  - The site's day is counted: 60 clips a UTC day for everybody together
+    (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
+    cannot be made, it is a studio's. The worst day is 60 drawings stopped at 240 seconds, four hours
+    of one processor: about 0.70 US dollars at Mumbai's rates of 2026-12-24.
+  - Otherwise the drawing is woken behind the answer, as a publish wakes the media repair
+    (`cron-route-wake.ts`): `/api/cron/layout-export-draw?request=<id>`, behind the cron's bearer, in a
+    function of its own with 300 seconds. Nothing schedules it.
+
+  The route draws the one request it is given (`layout-export-draw-service.ts`). It claims it with a
+  token of its own, as a studio does, so a clip is drawn once whoever comes first; says the claim again
+  every 45 seconds; looks whether the creator has a place for one more upload; draws every frame at the clip's full size (`layout-clip-render.ts`) into ffmpeg
+  (`layout-clip-make.ts`); stores the clip and its stills in the creator's own staging folder; and
+  finishes the request with the export's id. It stops at 240 seconds, or at a frame too heavy for it, and
+  keeps nothing of a clip that is not whole: the request ends there as `too_long`, and the agent is told to
+  shorten the shot or to have the studio opened and ask again. With no place for the file it ends as
+  `no_room` before anything is drawn. A call to the database or to Storage that fails is made again after
+  1, 4 and 10 seconds, each step under the one signed upload; a still that cannot be stored is left out of
+  the record, and the clip is kept. An encoder that does nothing for 30 seconds is ended.
+
+  One process draws one clip at a time, since a drawing fills its one thread. A wake that finds it busy
+  leaves the request as it was (`busy`), and each `get_layout_export` that waits on it wakes the drawing
+  again, every 10 seconds, for as long as nobody has taken it. It does so only for a request this server
+  said it draws, which is a row of `backend_rate_limits` (scope `layout-server-clip:request`, the
+  request's id as the subject). A request that was taken and left is a studio's: a place in the site's day
+  is one drawing at most.
+
+  One log line says what came of it, `layout_clip_drawing`, with `outcome` (`drawn`, `busy`, `taken`,
+  `out_of_time`, `too_heavy`, `lost`, `failed` and the like), `frames`, `bytes` and `elapsedMs`; the wake's own is
+  `layout_clip_drawing_wake`. After a release, hold `elapsedMs` to the seconds the agent was told.
+  `layout-studio-clip.spec.ts` holds its frames to the studio's, and is skipped, with that said, in a
+  browser that has no H.264 encoder.
+- **Or by the creator's own open studio**, for a clip this server does not draw
+  (`layout-studio-agent-export.ts`). The studio hears of it in the question where the layout is,
   claims it when it holds that version with nothing unsaved and its creator is not in the middle of
   something, draws and stores it as it does a creator's export, and finishes it with the export's id.
   The claim holds nothing. What the creator began while it was on its way is waited for, up to ten
@@ -954,7 +991,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   back. How a request ends (`error_code`): `stopped` by the person; `unsupported`, no encoder in that
   browser; `export_failed` or `store_failed`; `layout_changed` before it was drawn; `editor_busy`, the
   creator never let go of what they were doing in the studio that took it; `no_editor`,
-  nobody took it in ten minutes; `editor_gone`, a studio took it and went away. Each is answered with the
+  nobody took it in ten minutes; `editor_gone`, whoever took it went away. Each is answered with the
   next step, and with `studio_url` where the studio must be open. What has lapsed is settled by the next
   function that looks, so a request nobody asks about again keeps its last status:
 
@@ -997,6 +1034,27 @@ order by created_at desc;
   of it until the next (`CU front`, `CU front from 5`, `WS behind`, `out of frame`). The warning
   `face_unseen` means no shot of the scene shows that face well enough to read. A shot is not cut or
   deleted from under an expression that no other shot films.
+- **A report says who is hidden behind something** (`layout-hidden.ts`), since the rest of it reads the
+  layout alone and calls somebody behind a wall "in-frame 100%". The shot is drawn small, with no
+  colours, at five moments; at thirteen where two in a row lose somebody; and every half second where
+  it may be that it shows nobody. It is about the labelled and whoever `report_on` names, and about the
+  people, animals and vehicles too where only things are labelled, or nothing is. Hidden is nine tenths
+  or more. Agents are told to fix every problem, so only one thing is a problem: everybody the shot is
+  about who comes into the frame is hidden whenever they are in it, by the set or by things, at every
+  half second. Anybody else hidden for six tenths of their time in the frame or more is a warning that
+  ends in "unless that is meant" (a killer behind a curtain, somebody in a bathtub), with one line for
+  all who are hidden by somebody else the shot is about (a queue, an embrace). Nothing is said of a
+  wall walked past, of whoever is attached to what hides them, any number of steps up, or of unnamed
+  people behind each other. Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
+  chat assistant before its change and after. `findLayoutHidden` is the one door to it.
+  What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
+  marks and the points between them with it: an equal share for each shot, then what is left to the one
+  that needs the least. On the dev Mac (M4, 2026-12-25) that came to 5 to 25 ms for a few people,
+  0.13 s for a crowd of 40, 0.16 s at the most for 40 of any one model, and 0.24 s for the heaviest
+  layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
+  reports take 0.34 s without it. A shot the work does not reach, or one that could not be drawn
+  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", and
+  nothing is claimed of it.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
@@ -1252,6 +1310,11 @@ Nothing else changes: the web and the app keep working, tokens stay valid, and t
 page keeps approving. Remove the variable and redeploy to switch the server back on. Use it
 when an agent is spending at a rate the rate limits do not stop, or when the OAuth server
 misbehaves; revoke the client (below) when the problem is one client.
+
+`LAYOUT_SERVER_CLIPS_DISABLED=1`, set the same way, switches off only the drawing of layout clips on
+this server ("Layouts", above): `request_layout_export` goes on answering, and every clip waits for the
+creator's own open studio, as before the server drew any. A drawing under way is finished. Use it when
+`layout_clip_drawing` lines show failures or times that grow, or to stop their cost.
 
 ## Reading the logs
 
@@ -1630,8 +1693,10 @@ The layout tools ("Layouts", above) as a skill, with the card "Stage a shot in 3
 (owner, 2026-12-23). It follows the server's own instructions: `list_layout_assets` for what there
 is and an operation's fields, `create_layout`, `edit_layout` with the last answer's `doc_version`
 until the report has no problem left, then `studio_url`. It stops there unless the person wants a
-video. Then their open studio makes the clip (`request_layout_export`, `get_layout_export`), and
-the run is quoted and started only on their yes. The manifest test holds that order, the
+video. Then it asks for the clip (`request_layout_export`, `get_layout_export`), which this server
+draws, or their open studio where the answer says so, and the run is quoted and started only on their
+yes. The skill up to the version that says this asks the person to open the studio first: that is no
+longer needed, and does no harm. The manifest test holds that order, the
 directions and the limits the skill names to the server's own (80 operations, 20 clips a day, ten
 minutes). The posting-only server has no layout tools, so its page does not name any of this.
 

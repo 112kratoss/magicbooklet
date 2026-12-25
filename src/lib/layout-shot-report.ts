@@ -195,7 +195,11 @@ export type LayoutProblemKind =
   | 'face_in_shadow'
   | 'line_timing'
   | 'speaker_unseen'
-  | 'face_unseen';
+  | 'face_unseen'
+  /** Behind something for the whole shot, or most of it (layout-hidden.ts). */
+  | 'hidden'
+  /** It could not be told whether anybody is: never read as nobody. */
+  | 'hidden_unknown';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -1220,7 +1224,11 @@ function* renderPlans(r: LayoutShotReport, asked: readonly string[] | undefined,
   yield plan;
   yield less({ pos: false });
   yield less({ picks: 3 });
-  if (!everyone) yield less({ subjects: 6 });
+  if (!everyone) {
+    // One at a time, or a few words more in a line below would cost a full shot half its people.
+    for (let subjects = r.subjects.length - 1; subjects > 6; subjects--) yield less({ subjects });
+    yield less({ subjects: 6 });
+  }
   yield less({ picks: 2, ...(everyone ? {} : { subjects: 4 }) });
   if (!everyone) {
     while (plan.lines > linesToKeep) yield less({ lines: plan.lines - 1 });
@@ -1321,8 +1329,11 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   const without = r.lines.slice(plan.lines).map((line) => line.name);
   if (without.length) lines.push(`(left out: ${plan.leftOutLines ? without.join(', ') : `${without.length} lines`}${asked ? '. Too long for one report' : askWords ? `. ${askWords}` : ''})`);
   const { problems, warnings } = layoutProblemsAndWarnings(r);
-  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : 'none'}`);
-  if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings, plan.warnings, 'warnings')}`);
+  // "None" would read as if nobody were hidden, so it is said there, and there alone.
+  const unknown = problems.length ? undefined : warnings.find(({ kind }) => kind === 'hidden_unknown');
+  const advice = warnings.filter((warning) => warning !== unknown);
+  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : unknown ? `none found, but ${unknown.message}` : 'none'}`);
+  if (advice.length) lines.push(`WARNINGS (advice): ${messagesOf(advice, plan.warnings, 'warnings')}`);
   return lines.join('\n');
 }
 

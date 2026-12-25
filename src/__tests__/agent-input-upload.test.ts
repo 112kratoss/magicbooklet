@@ -12,17 +12,19 @@ import {
   agentUploadCurlCommand,
   agentUploadFileName,
   decodeAgentBase64,
+  hasRoomToStage,
   isStoredObjectMissing,
   readAgentStagedUploads,
   readAgentUploadIntent,
   readStoredObjectHead,
   requestAgentUpload,
   stageAgentInput,
+  stageServerBytes,
   type AgentInputUploadDependencies,
   type AgentUploadIntent,
 } from '@/lib/agent-input-upload';
 import { SHOWCASE_PUBLIC_MEDIA_CACHE_TTL_SECONDS } from '@/lib/showcase-media-cache';
-import { MAX_UPLOAD_BYTES_BY_KIND } from '@/lib/temporary-media-upload-sign';
+import { MAX_UPLOAD_BYTES_BY_KIND, createTemporaryMediaUploadIntent } from '@/lib/temporary-media-upload-sign';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER_ID = '99999999-9999-4999-8999-999999999999';
@@ -265,6 +267,118 @@ describe('stageAgentInput', () => {
     });
     expect(await stageAgentInput({ admin: unreadable.admin, userId: USER_ID, source: { url: 'https://x/a.jpg' }, dependencies: unreadable.dependencies }))
       .toMatchObject({ ok: false, code: 'UPLOAD_FAILED' });
+  });
+});
+
+describe('bytes of the server’s own', () => {
+  const send = (answers: Array<{ data: unknown; error: unknown }>, again: boolean, overrides: Partial<AgentInputUploadDependencies> = {}) => {
+    const h = fakes(overrides);
+    h.upload.mockImplementation(async () => (answers.shift() ?? { data: { path: 'x' }, error: null }) as never);
+    const twice = async <T>(ask: () => PromiseLike<T>, failed: (answer: T) => boolean) => { const answer = await ask(); return failed(answer) ? ask() : answer; };
+    return { ...h, result: stageServerBytes({ admin: h.admin, userId: USER_ID, bytes: JPEG, contentType: 'image/jpeg', kind: 'image', dependencies: h.dependencies, ...(again ? { again: twice } : {}) }) };
+  };
+  const timeout = { data: null, error: { message: 'timeout' } };
+  const there = { data: null, error: { statusCode: '409', message: 'The resource already exists' } };
+
+  it('are sent once, or again where the caller has the time, under the one signed upload', async () => {
+    const once = send([timeout], false);
+    expect(await once.result).toMatchObject({ ok: false, code: 'UPLOAD_FAILED' });
+    expect(once.upload).toHaveBeenCalledOnce();
+    for (const second of [{ data: {}, error: null }, there]) {
+      const again = send([timeout, second], true);
+      expect(await again.result).toMatchObject({ ok: true });
+      expect(again.upload).toHaveBeenCalledTimes(2);
+      expect(again.dependencies.createTemporaryMediaUploadIntent).toHaveBeenCalledOnce();
+      expect(again.dependencies.finalizeUploadById).toHaveBeenCalledOnce();
+    }
+    // A path that is taken before anything was sent there is somebody else's file.
+    expect(await send([there], true).result).toMatchObject({ ok: false, code: 'UPLOAD_FAILED' });
+  });
+
+  /**
+   * The sign step itself, tried four times, over a database that keeps places as ours does: a place is given
+   * back only before it was issued, an upload that was given back cannot be reserved again, and one that was
+   * issued says so again. `faults` are the calls that fail, in turn; one that begins with `lost` does its
+   * work and loses the answer. A `mark` that fails is asked again in the same try.
+   */
+  const signing = async (faults: string[]) => {
+    const states = new Map<string, string>();
+    const held = () => [...states.values()].filter((state) => state !== 'released').length;
+    let most = 0;
+    const move = (id: string, state: string) => { if (states.get(id) !== 'reserved') return false; states.set(id, state); return true; };
+    const calls: Record<string, (id: string) => unknown> = {
+      is_account_deletion_requested: () => false,
+      check_backend_rate_limit: () => ({ allowed: true, limit: 9, remaining: 9, resetAt: '2026-12-25T00:00:00Z' }),
+      reserve_upload_bytes_v2: (id) => {
+        if ((states.get(id) ?? 'reserved') !== 'reserved') return null;
+        states.set(id, 'reserved');
+        most = Math.max(most, held());
+        return { allowed: true };
+      },
+      mark_upload_byte_reservation_issued: (id) => states.get(id) === 'issued' || move(id, 'issued'),
+      abort_upload_byte_reservation_before_issue: (id) => move(id, 'released'),
+      sign: () => ({ token: 'signed-token' }),
+      read: (id) => (states.has(id) ? { bucket_id: 'uploads', storage_path: id, finalization_status: states.get(id), expected_content_type: 'image/jpeg' } : null),
+    };
+    const call = async (name: string, id: string) => {
+      const fault = faults[0]?.replace('lost ', '') === name ? faults.shift() : undefined;
+      const data = fault === name ? null : calls[name]!(id);
+      return fault ? { data: null, error: { message: 'connection reset' } } : { data, error: null };
+    };
+    const admin = {
+      rpc: (name: string, args: Record<string, unknown>) => call(name, String(args.p_upload_id)),
+      from: (table: string) => {
+        let id = '';
+        const query = { select: () => query, eq: (column: string, value: string) => { if (column === 'id') id = value; return query; }, maybeSingle: () => call('read', id) };
+        return table === 'upload_byte_reservations' ? query : { insert: async () => ({ error: null }) };
+      },
+      storage: { from: () => ({ createSignedUploadUrl: () => call('sign', ''), upload: async () => ({ data: { path: 'x' }, error: null }) }) },
+    } as unknown as SupabaseClient;
+    const fourTimes = async <T>(ask: () => PromiseLike<T>, failed: (answer: T) => boolean) => {
+      let answer = await ask();
+      for (let tries = 1; tries < 4 && failed(answer); tries++) answer = await ask();
+      return answer;
+    };
+    const { finalizeUploadById } = fakes().dependencies;
+    const result = await stageServerBytes({ admin, userId: USER_ID, bytes: JPEG, contentType: 'image/jpeg', kind: 'image', again: fourTimes, dependencies: { createTemporaryMediaUploadIntent, finalizeUploadById } });
+    return { stored: result.ok, held: held(), most };
+  };
+  const [mark, reserve] = ['mark_upload_byte_reservation_issued', 'reserve_upload_bytes_v2'];
+
+  it('hold one place at a time however often the sign step fails, and none once it has given up', async () => {
+    expect(await signing([])).toEqual({ stored: true, held: 1, most: 1 });
+    expect(await signing(Array<string>(8).fill(mark))).toEqual({ stored: false, held: 0, most: 1 });
+    expect(await signing([`lost ${reserve}`, `lost ${reserve}`, `lost ${reserve}`, `lost ${reserve}`])).toEqual({ stored: false, held: 0, most: 1 });
+    // Whatever failed before, the next try goes through: also where the sign step gave the place back itself.
+    for (const faults of [[mark], [`lost ${mark}`], [mark, mark], [`lost ${reserve}`], ['sign', 'sign'], ['is_account_deletion_requested'], [mark, mark, 'abort_upload_byte_reservation_before_issue']]) {
+      expect(await signing([...faults]), faults.join()).toEqual({ stored: true, held: 1, most: 1 });
+    }
+    // Issued, and never told: that place cannot be given back, so no second one is taken.
+    expect(await signing([`lost ${mark}`, mark])).toEqual({ stored: false, held: 1, most: 1 });
+  });
+
+  it('have a place, asked of the database and given back, or none', async () => {
+    const ask = async (reserve: { data: unknown; error?: unknown }) => {
+      const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => { void args; return name === 'reserve_upload_bytes_v2' ? { error: null, ...reserve } : { data: true, error: null }; });
+      return { room: await hasRoomToStage({ rpc } as unknown as SupabaseClient, USER_ID), calls: rpc.mock.calls };
+    };
+    const free = await ask({ data: { allowed: true } });
+    expect(free.room).toBe(true);
+    const [[, place], [given, back]] = free.calls;
+    expect(place).toMatchObject({ p_user_id: USER_ID, p_bucket_id: 'uploads', p_storage_path: expect.stringContaining(`${USER_ID}/`) });
+    // As much as the sign step takes for one upload.
+    expect(place!.p_reserved_bytes).toBe(MAX_UPLOAD_BYTES_BY_KIND.video);
+    expect([given, back]).toEqual(['abort_upload_byte_reservation_before_issue', { p_upload_id: place!.p_upload_id, p_user_id: USER_ID }]);
+
+    // The question itself keeps no place: given back again where that failed.
+    const asked: string[] = [];
+    const rpc = async (name: string) => { asked.push(name); return name === 'reserve_upload_bytes_v2' ? { data: { allowed: true }, error: null } : asked.length === 2 ? { data: null, error: { message: 'away' } } : { data: true, error: null }; };
+    expect(await hasRoomToStage({ rpc } as unknown as SupabaseClient, USER_ID)).toBe(true);
+    expect(asked).toEqual(['reserve_upload_bytes_v2', 'abort_upload_byte_reservation_before_issue', 'abort_upload_byte_reservation_before_issue']);
+
+    const full = await ask({ data: { allowed: false, reason: 'user_byte_limit' } });
+    expect([full.room, full.calls.length]).toEqual([false, 1]);
+    expect((await ask({ data: null, error: { message: 'away' } })).room).toBe(true);
   });
 });
 

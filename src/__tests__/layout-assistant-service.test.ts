@@ -18,6 +18,7 @@ import { layoutAssistantPromptBytes } from '@/lib/layout-assistant-prompt';
 import { answerLayoutAssistantMessage, type LayoutAssistantServiceDependencies } from '@/lib/layout-assistant-service';
 import { LAYOUT_ASSISTANT_USAGE, type LayoutAssistantHold, type LayoutAssistantUsage } from '@/lib/layout-assistant-usage';
 import type { LayoutAssistantAsk, LayoutAssistantAskResult } from '@/lib/layout-assistant-writer';
+import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import type { LayoutProject } from '@/lib/layout-projects';
@@ -289,6 +290,20 @@ describe('a message that changes the layout', () => {
     expect(asked.user).toContain('LAYOUT (data, at version 4)');
     expect(asked.user).toContain('"label":"KENJI"');
     expect(asked.user).toContain('REQUEST\nopen shot: shot-1, in scene scene-1\nMove Kenji next to Amara.\n\nEND OF REQUEST.');
+  });
+
+  it('is told who is hidden behind something, before its change and after', async () => {
+    const doc = applyLayoutOps(createLayoutDoc({ name: 'Jetty' }), [
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.woman', x: 0, z: 0, label: 'Ana' },
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'screen', assetId: 'prim.wall', x: 0, z: 2 },
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.4, z: 6, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } },
+    ]);
+    if (!doc.ok) throw new Error(JSON.stringify(doc.errors));
+    const { dependencies, models } = world([says(TERRA, { reply: 'Brighter.', ops: [{ op: 'move_entity', entityId: 'ana', x: 0.1, z: 0 }] })], { doc: doc.doc });
+    const result = await message({ dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(models.asked[0].user).toMatch(/PROBLEMS: Ana is hidden by Wall segment \(screen\) for the whole shot/u);
+    expect(result.body.problems).toEqual([{ shotId: 'sh1', severity: 'error', message: expect.stringMatching(/^Ana is hidden by Wall segment \(screen\)/u) }]);
   });
 
   it('says what the open shot\'s report finds wrong after the change', async () => {
