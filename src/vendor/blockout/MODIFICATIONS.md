@@ -84,8 +84,9 @@ are changed, and each says so in its first line:
   not know. Nothing else in the file differs.
 - `engine/evaluate.ts`: a leg whose arrival mark says `keepFacing` turns from one
   mark's heading to the next instead of facing the way it travels, stands
-  instead of walking, and is warned of only past a running pace
-  ("Footwork" below). Nothing else in the file differs.
+  instead of walking, and is warned of only past a running pace. Whoever stands
+  still after such a leg keeps the facing they came to ("Footwork" below).
+  Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
@@ -104,8 +105,12 @@ are changed, and each says so in its first line:
   marks as `walk`, also where the marks say `stand` and nobody moves. So the
   elbows of saved ready-made motions, dances and the engine's own fights are
   drawn 0.6 rad (34 degrees) from where they were, between their marks. The
-  older person (`person.elderly`) still leans back by `baseLean`, slightly so
-  even in a run: that is not changed here and is to follow. The notes on
+  older person (`person.elderly`) stoops ahead by `baseLean` where upstream had
+  them lean back by it, from 2026-12-25, and lies as flat as anyone: the stoop
+  goes as the body tips over. In a layout saved before, an older person is drawn
+  with their back 0.36 rad (21 degrees) further ahead, in a fight too, where
+  their blows end lower than they were aimed until it is staged again; the report
+  and the prompt still tell those blows as they were aimed. The notes on
   `AnimInput.overrides` give each joint the sign it is drawn with; those at the
   top of `engine/motions.ts` are upstream's and are not to be trusted for signs.
   `animatePerson` also reads two more pose channels, `bodyPitch` and `bodyLift`
@@ -320,14 +325,28 @@ Booklet's fights (`src/lib/layout-fight.ts`, 2026-12-24) need both:
   way from the heading of the mark before to its own, and the legs are posed by
   `joints` alone, with no walk under them. The engine still tells a step that is
   faster than a run.
+- Upstream takes the facing of somebody who stands, and whose mark says none,
+  from the last way they travelled. After footwork that is the wrong way round:
+  somebody knocked down, or backing off, travelled backwards. So a mark at the
+  same place after footwork keeps the facing the footwork ended with, and they
+  stand on the way to it, whatever they do there once the mark's time has come,
+  instead of holding a stride (2026-12-25). Three things
+  are drawn otherwise by it in a layout saved before, all of them for somebody at
+  the place where a fight, a fall or a chase left them: the way they face there;
+  their legs on the way to the first mark there; and, where that mark gives a
+  facing, that they stand as the footwork left them and turn at the mark. Only the
+  first mark there is put right: on the way to a second one in the same place they
+  hold a stride still, as upstream has it.
 - `joints` may hold `bodyPitch`, the whole body tipped about the ground it stands
   on in radians (positive: onto its back), and `bodyLift`, its height in metres
   (negative: knees bent). They are blended between marks as every joint is.
 
-A mark with none of these plays exactly as it did, which
+A track with none of these plays exactly as it did, which
 `src/__tests__/layout-saved-playback.test.ts` holds for a fight staged before them.
 The engine's own fight and foot chase (`engine/choreography.ts`) are unchanged, and
 no longer used: `src/lib/layout-fight-routine.ts` and `src/lib/layout-chase.ts` are.
+Nor are three of its motions, `crawl-fast-military`, `slide-under` and `low-sweep`:
+`src/lib/layout-motions-own.ts` has them.
 
 One thing to know before writing a pose: the notes in `engine/motions.ts` say a
 negative shoulder or hip raises the limb to the front. As `viewport/builders.ts`

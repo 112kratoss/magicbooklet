@@ -103,13 +103,20 @@ const PLACEABLE_IDS = [...LAYOUT_ASSET_IDS].filter((id) => !LAYOUT_KIT_IDS.has(i
 const quoted = (value: unknown): string => JSON.stringify(String(value).slice(0, 60));
 const meant = (ids: readonly string[]): string => `did you mean ${ids.map((id) => `"${id}"`).join(' or ')}?`;
 
+/** The last word of a set that is the inside of a thing. */
+const INSIDES: ReadonlySet<string> = new Set(['interior', 'cabin']);
+
 /** What an id that cannot be placed is refused with: those it may have been meant for, or where the set of that name goes. */
 function notPlaceable(value: unknown): string {
   if (LAYOUT_KIT_IDS.has(String(value))) return 'environment kits are set with set_environment';
   for (const loosely of [false, true]) {
     const like = idsLike(value, PLACEABLE_IDS, loosely);
     if (like.length > 0) return `${quoted(value)} is not an asset id; ${meant(like)}`;
-    const sets = idsLike(value, KIT_IDS, loosely);
+    // The inside of a car is no answer to somebody who wants a car, unless the inside is what they asked for.
+    const sets = idsLike(value, KIT_IDS, loosely).filter((id) => {
+      const last = wordsOfId(id).at(-1)!;
+      return !INSIDES.has(last) || wordsOfId(String(value)).includes(last);
+    });
     if (sets.length > 0) return `${quoted(value)} is not an asset id: ${sets.map((id) => `"${id}"`).join(' and ')} ${sets.length === 1 ? 'is a set' : 'are sets'}, which set_environment takes`;
   }
   return `${quoted(value)} is not an asset id, and none is like it (use one from the catalogue)`;
