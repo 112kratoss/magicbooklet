@@ -15,7 +15,7 @@ import type { Entity } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc } from './layout-doc-limits';
 import { planLayoutExport } from './layout-export-plan';
-import { cameraWords } from './layout-handoff-camera';
+import { cameraTold } from './layout-handoff-camera';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
@@ -270,7 +270,12 @@ export function buildLayoutHandoff(
   const parts: LayoutHandoff['parts'] = { goal: goalPart(view), ...(looks.words ? { looks: looks.words } : {}), shot: shotPart(view, withNumbers, true) };
   // In words alone, there is nothing to refer to.
   const titles = looks.pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };
-  parts.camera = cameraWords(view, withNumbers);
+  const camera = cameraTold(view, withNumbers);
+  const tellCamera = (opening: string): void => {
+    parts.camera = [opening, camera.does].filter(Boolean).join(' ');
+    if (!parts.camera) delete parts.camera;
+  };
+  tellCamera(camera.brief);
   parts.light = lightPromptWords(
     layoutLightFacts({
       environment: scene.environment,
@@ -299,18 +304,21 @@ export function buildLayoutHandoff(
   // the last frame (where a move ends is in ACTION too), then moves, and last what the shot is
   // about. The heavier the moment, the further over that length the prompt may go to keep it. The
   // creator's own words (their note, how everyone looks, what is heard) are not counted: saying that
-  // June wears a red raincoat is no reason to leave out where she walks.
+  // June wears a red raincoat is no reason to leave out where she walks. Nor is that the camera holds
+  // still: it is never left out, and nothing is left out for it.
   const { most } = model.wordsFor(shot.duration);
-  const theirs = countWords([shot.notes, parts.looks, parts.audio].join(' '));
-  let prompt = written();
-  let lastFrame = withNumbers;
-  for (;;) {
-    const words = countWords(prompt) - theirs;
-    const overLimit = sentLength(prompt) > model.mostCharacters;
-    const lightest = moments.reduce<LayoutMoment | null>(
+  const uncounted = countWords([shot.notes, parts.looks, parts.audio].join(' ')) + camera.uncounted;
+  const lightestLeft = (): LayoutMoment | null =>
+    moments.reduce<LayoutMoment | null>(
       (least, moment) => (least === null || moment.weight < least.weight || (moment.weight === least.weight && moment.lengthS < least.lengthS) ? moment : least),
       null,
     );
+  let prompt = written();
+  let lastFrame = withNumbers;
+  for (;;) {
+    const words = countWords(prompt) - uncounted;
+    const overLimit = sentLength(prompt) > model.mostCharacters;
+    const lightest = lightestLeft();
     const detail = lightest !== null && lightest.weight < LAYOUT_MOMENT_WEIGHT.move;
     if (!overLimit && words <= most) break;
     if (lastFrame && !detail) {
@@ -321,6 +329,17 @@ export function buildLayoutHandoff(
       moments = moments.filter((moment) => moment !== lightest);
     } else break;
     prompt = written();
+  }
+  // Last, the size of the picture, its side and its height, where there is room and no move or blow was
+  // left out: a clip shows them, and without one the first frame's own words do.
+  let opened = cut.every((moment) => moment.weight < LAYOUT_MOMENT_WEIGHT.move);
+  if (opened) {
+    tellCamera(camera.opening);
+    const whole = written();
+    const room = most * (lastFrame ? 1 : roomFor(lightestLeft()?.weight ?? 0));
+    opened = sentLength(whole) <= model.mostCharacters && countWords(whole) - uncounted <= room;
+    if (opened) prompt = whole;
+    else tellCamera(camera.brief);
   }
 
   const { settings, doesNotFit } = fit(view, model, looks.pictures.length);
@@ -362,6 +381,7 @@ export function buildLayoutHandoff(
     left_out: [
       ...cut.sort((a, b) => a.atS - b.atS).slice(0, MOST_LEFT_OUT).map(momentWords),
       ...(cut.length > MOST_LEFT_OUT ? [`And ${cut.length - MOST_LEFT_OUT} more moments.`] : []),
+      ...(opened ? [] : [camera.opening]),
     ],
   };
 }

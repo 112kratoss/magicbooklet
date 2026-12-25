@@ -892,13 +892,16 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   (`layout-handoff-model.ts`), so it counts against the catalog reads' limit too. A model that takes a
   reference clip gets the clip's slot and a prompt that opens by saying what the clip is; one that
   takes none gets the places, sizes and camera moves as numbers in words. CAMERA is told to both
-  (`layout-handoff-camera.ts`): the size of the picture, its side and its height, and whether the
-  camera holds still, for the whole shot or until its first move, since a model left to itself drifts
-  and no clip says "hold still". ACTION is made of moments, and
+  (`layout-handoff-camera.ts`): the size of the picture, which is the shot report's own, its side and
+  its height, from whatever the one it shows stands on, and when the camera holds still, since a model
+  left to itself drifts and no clip says "hold still". Still is measured in the picture: nothing in it
+  slides or grows by more than 2% of its width. A camera that rides on something is told by its keys
+  there: fixed to it, or its way round it. ACTION is made of moments, and
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
   steps between the blows left to it; the lightest are left out when the prompt is longer than the model
-  works best with, and `left_out` says which. It invents nothing: `missing` lists the goal, looks
+  works best with, and `left_out` says which. The size, the side and the height give way before a move
+  or a blow does. That the camera holds still never does, and nothing is left out for it. It invents nothing: `missing` lists the goal, looks
   and sounds the layout does not hold. Where someone in the shot has a picture, the prompt calls it by
   an @name (`@june`) and `inputs` gives its slot, `handle`, `label` and `generation_id`, with no
   address: the agent gets that from `get_generation`. Every `@` of the creator's own words is taken
