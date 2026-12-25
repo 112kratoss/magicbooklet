@@ -436,6 +436,11 @@ describe('a lock in what a server makes of a shot', () => {
     for (const of of [doc, before(doc)]) expect(cameraTold(viewLayoutShot(of, 'sh1'), true).does).toBe(`The camera quickly ${does}, over the whole shot. It keeps ANA in its aim.`);
   });
 
+  it('is told to circle somebody from high up beside them', () => {
+    const framed = { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a'], size: 'MS' };
+    expect(told(framed, move('orbit-45-high'))).toBe('The camera slowly circles to the right, 1.8 m round, over the whole shot. It keeps ANA in its aim.');
+  });
+
   it('is told to circle a car that drives away under it', () => {
     const drives = { op: 'set_marks', shotId: 'sh1', entityId: 'a', marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: 0, z: -40 }] };
     expect(cameraTold(viewLayoutShot(made([add('vehicle.sedan'), drives, move('orbit-90-right')]), 'sh1'), true).does).toMatch(/^The camera quickly circles to the left, \d\d m round, over the whole shot\./u);
@@ -457,6 +462,11 @@ describe('a lock in what a server makes of a shot', () => {
     const view = viewLayoutShot(made([{ op: 'update_shot', shotId: 'sh1', aspect }, add('person.man', { label: 'ANA' }), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId }, move(zoom)]), 'sh1');
     expect(cameraTold(view, true).does.replace(/zooms (in|out) from \d+ to \d+ mm/gu, 'zooms')).toBe(`The camera ${waits} until 3.9 s. Then it zooms, from 3.9 to 4 s. Then it zooms, from 4 to 4.2 s. Then it ${waits}.`);
     expect(cameraTold(view, false).does).toBe(`The camera ${waits} until 3.9 s, then moves as in the reference video until 4.2 s, then ${waits}.`);
+  });
+
+  it.each([[85, 'stays in its place until 4 s'], [135, 'turns 0.9° to the left, from 0 to 4 s'], [300, 'turns 0.9° to the left, from 0 to 4 s']])('is told of a small turn beside a push where its lens makes much of it (%s mm)', (focalLengthMm, does) => {
+    const keys = [{ time: 0, z: 6, panDeg: 0 }, { time: 4, z: 6, panDeg: 0.9 }, { time: 8, z: 3, panDeg: 0.9 }].map((key) => ({ x: 0, y: 1.6, tiltDeg: 0, focalLengthMm, ...key }));
+    expect(told({ op: 'set_camera_marks', shotId: 'sh1', marks: keys })).toBe(`The camera ${does}. Then it pushes forward, 3 m, from 4 to 8 s.`);
   });
 
   it('is told of a turn over several keys that come to less than a degree each, beside a move of another kind', () => {
