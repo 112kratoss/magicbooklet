@@ -297,8 +297,9 @@ describe('bytes of the server’s own', () => {
 
   /**
    * The sign step itself, tried four times, over a database that keeps places as ours does: a place is given
-   * back only before it was issued, and an upload that was given back cannot be reserved again. `faults` are
-   * the calls that fail, in turn; one that begins with `lost` does its work and loses the answer.
+   * back only before it was issued, an upload that was given back cannot be reserved again, and one that was
+   * issued says so again. `faults` are the calls that fail, in turn; one that begins with `lost` does its
+   * work and loses the answer. A `mark` that fails is asked again in the same try.
    */
   const signing = async (faults: string[]) => {
     const states = new Map<string, string>();
@@ -314,7 +315,7 @@ describe('bytes of the server’s own', () => {
         most = Math.max(most, held());
         return { allowed: true };
       },
-      mark_upload_byte_reservation_issued: (id) => move(id, 'issued'),
+      mark_upload_byte_reservation_issued: (id) => states.get(id) === 'issued' || move(id, 'issued'),
       abort_upload_byte_reservation_before_issue: (id) => move(id, 'released'),
       sign: () => ({ token: 'signed-token' }),
       read: (id) => (states.has(id) ? { bucket_id: 'uploads', storage_path: id, finalization_status: states.get(id), expected_content_type: 'image/jpeg' } : null),
@@ -346,14 +347,14 @@ describe('bytes of the server’s own', () => {
 
   it('hold one place at a time however often the sign step fails, and none once it has given up', async () => {
     expect(await signing([])).toEqual({ stored: true, held: 1, most: 1 });
-    expect(await signing([mark, mark, mark, mark])).toEqual({ stored: false, held: 0, most: 1 });
+    expect(await signing(Array<string>(8).fill(mark))).toEqual({ stored: false, held: 0, most: 1 });
     expect(await signing([`lost ${reserve}`, `lost ${reserve}`, `lost ${reserve}`, `lost ${reserve}`])).toEqual({ stored: false, held: 0, most: 1 });
     // Whatever failed before, the next try goes through: also where the sign step gave the place back itself.
-    for (const faults of [[mark, mark], [`lost ${reserve}`], ['sign', 'sign'], ['is_account_deletion_requested'], [mark, 'abort_upload_byte_reservation_before_issue']]) {
+    for (const faults of [[mark], [`lost ${mark}`], [mark, mark], [`lost ${reserve}`], ['sign', 'sign'], ['is_account_deletion_requested'], [mark, mark, 'abort_upload_byte_reservation_before_issue']]) {
       expect(await signing([...faults]), faults.join()).toEqual({ stored: true, held: 1, most: 1 });
     }
-    // Issued, with the answer lost: that place cannot be given back, so no second one is taken.
-    expect(await signing([`lost ${mark}`])).toEqual({ stored: false, held: 1, most: 1 });
+    // Issued, and never told: that place cannot be given back, so no second one is taken.
+    expect(await signing([`lost ${mark}`, mark])).toEqual({ stored: false, held: 1, most: 1 });
   });
 
   it('have a place, asked of the database and given back, or none', async () => {
@@ -368,6 +369,12 @@ describe('bytes of the server’s own', () => {
     // As much as the sign step takes for one upload.
     expect(place!.p_reserved_bytes).toBe(MAX_UPLOAD_BYTES_BY_KIND.video);
     expect([given, back]).toEqual(['abort_upload_byte_reservation_before_issue', { p_upload_id: place!.p_upload_id, p_user_id: USER_ID }]);
+
+    // The question itself keeps no place: given back again where that failed.
+    const asked: string[] = [];
+    const rpc = async (name: string) => { asked.push(name); return name === 'reserve_upload_bytes_v2' ? { data: { allowed: true }, error: null } : asked.length === 2 ? { data: null, error: { message: 'away' } } : { data: true, error: null }; };
+    expect(await hasRoomToStage({ rpc } as unknown as SupabaseClient, USER_ID)).toBe(true);
+    expect(asked).toEqual(['reserve_upload_bytes_v2', 'abort_upload_byte_reservation_before_issue', 'abort_upload_byte_reservation_before_issue']);
 
     const full = await ask({ data: { allowed: false, reason: 'user_byte_limit' } });
     expect([full.room, full.calls.length]).toEqual([false, 1]);

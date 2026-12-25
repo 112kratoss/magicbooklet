@@ -946,10 +946,10 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect(studios.wake).not.toHaveBeenCalled();
     expect((await waitOn([{ created_at, claim_token: REVISION }], false).wait()).text).toMatch(/^The drawing was begun and stopped; the request waits until/u);
 
-    // This server never got to it: that is told as it was, and nobody is sent to the studio for it.
+    // This server never got to it: that is told as it was, and the studio is only the second thing to try.
     const ranOut = await waitOn([{ created_at, status: 'expired', error_code: 'no_editor' }], true).wait(30);
     expect(ranOut.data).toMatchObject({ status: 'expired', settled: true, reason: 'no_editor' });
-    expect(ranOut.text).toMatch(/There is no clip\. This server was drawing others and did not get to it in 10 minutes\. Request it again and keep calling get_layout_export while it waits; nothing needs to be open\.$/u);
+    expect(ranOut.text).toMatch(/There is no clip\. This server did not get to it in 10 minutes\. Request it again and keep calling get_layout_export while it waits\. If that happens twice, ask the person to open /u);
     const givenUp = waitOn([{ created_at, status: 'expired', error_code: 'editor_gone' }], true);
     expect((await givenUp.wait(30)).text).toContain(STUDIO);
     expect(givenUp.isServers).not.toHaveBeenCalled();

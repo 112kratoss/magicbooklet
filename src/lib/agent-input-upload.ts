@@ -598,6 +598,16 @@ function isAlreadyStored(error: unknown): boolean {
 }
 
 /**
+ * Whether an upload whose signing failed holds none of the creator's few places: given back here where it
+ * may have kept one. One that was issued keeps its place until the sweep, since its address may be out.
+ */
+async function isPlaceGivenBack(admin: SupabaseClient, upload: { uploadId: string; userId: string }): Promise<boolean> {
+  if ((await abortUploadBytesBeforeIssue(admin as never, upload)).ok) return true;
+  const kept = await readAgentUploadIntent(admin, upload);
+  return kept !== AGENT_UPLOAD_INTENT_UNREADABLE && (kept === null || kept.status === 'released');
+}
+
+/**
  * Whether this creator has a place for one more upload, for work whose file comes minutes later. The
  * place is asked for as the sign step asks and given back at once, so the database's own rule
  * answers. Where it cannot be asked there is taken to be one: the sign step has the last word.
@@ -614,18 +624,9 @@ export async function hasRoomToStage(admin: SupabaseClient, userId: string): Pro
     expectedContentType: 'video/mp4',
   });
   if (!place.ok) return place.code !== 'UPLOAD_BYTES_LIMIT';
-  await abortUploadBytesBeforeIssue(admin as never, { uploadId, userId });
+  // Asked twice: one that stayed could be the creator's last, taken by the question itself.
+  if (!(await isPlaceGivenBack(admin, { uploadId, userId }))) await isPlaceGivenBack(admin, { uploadId, userId });
   return true;
-}
-
-/**
- * Whether an upload whose signing failed holds none of the creator's few places: given back here where it
- * may have kept one. One that was issued keeps its place until the sweep, since its address may be out.
- */
-async function isPlaceGivenBack(admin: SupabaseClient, upload: { uploadId: string; userId: string }): Promise<boolean> {
-  if ((await abortUploadBytesBeforeIssue(admin as never, upload)).ok) return true;
-  const kept = await readAgentUploadIntent(admin, upload);
-  return kept !== AGENT_UPLOAD_INTENT_UNREADABLE && (kept === null || kept.status === 'released');
 }
 
 /**

@@ -948,9 +948,9 @@ const getLayoutExportTool = defineTool({
     }
     if (request.status === 'claimed') return toolSuccess(`The clip is being made. ${again}`, facts);
     if (request.status !== 'done') {
-      // One this server was to draw and never got to: nobody has to open anything for the next.
+      // One this server was to draw and never got to: a studio is only the second thing to try.
       const ranOut = request.errorCode === 'no_editor' && (await services.isLayoutClipThisServers({ serviceClient, request }));
-      const why = ranOut ? `This server was drawing others and did not get to it in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes. Request it again and keep calling get_layout_export while it waits; nothing needs to be open.` : noClipWords(request, facts.studio_url);
+      const why = ranOut ? `This server did not get to it in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes. Request it again and keep calling get_layout_export while it waits. If that happens twice, ask the person to open ${facts.studio_url} on a computer and keep it in front: their studio then draws it.` : noClipWords(request, facts.studio_url);
       return toolSuccess(`There is no clip. ${why}`, { ...facts, reason: request.errorCode });
     }
 
