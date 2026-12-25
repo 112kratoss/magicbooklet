@@ -28,10 +28,10 @@ const FAILS = { error: { message: 'connection reset' } };
  * on, and what the database is told. `fails` in place of a status is a call that failed.
  */
 function drawing({
-  request = {}, layoutVersion = 4, claims = [], finishes = [], frameMs = 1_000, frames = 3, make, store, env = {}, room = true,
+  request = {}, layoutVersion = 4, claims = [], finishes = [], frameMs = 1_000, frames = 3, make, store, env = {}, room = true, beganMs = 0,
 }: {
   request?: Record<string, unknown> | null; layoutVersion?: number; claims?: string[]; finishes?: string[]; frameMs?: number; frames?: number; room?: boolean;
-  make?: Make; store?: typeof storeLayoutClip; env?: Record<string, string>;
+  make?: Make; store?: typeof storeLayoutClip; env?: Record<string, string>; beganMs?: number;
 } = {}) {
   const row = request && { id: REQUEST, project_id: LAYOUT, user_id: USER, doc_version: 4, scene_id: 'sc1', shot_id: 'sh1', status: 'pending', client_id: null, ...request };
   const service = fakeLayoutSupabase({
@@ -44,7 +44,7 @@ function drawing({
       finish_layout_export_request: () => { const status = finishes.shift() ?? 'finished'; return status === 'fails' ? FAILS : { data: { status } }; },
     },
   });
-  let clock = 0;
+  let clock = beganMs;
   const makeClip = vi.fn<Make>(make ?? (async ({ mayGoOn }) => {
     for (let frame = 0; frame < frames; frame++) {
       const answer = await mayGoOn();
@@ -144,6 +144,24 @@ describe('drawing the clip of one request', () => {
     expect(await first.result).toEqual({ outcome: 'lost' });
     // However the first ended, the next one is drawn.
     expect(await drawing().result).toMatchObject({ outcome: 'drawn' });
+  });
+
+  it('waits for no drawing past the route’s own end, and lets one that ends late open nothing', async () => {
+    const waiting = (beganMs: number) => {
+      let go = () => {};
+      const h = drawing({ beganMs, make: () => new Promise((_, stop) => { go = () => stop(new LayoutClipStopped('lost')); }) });
+      return { h, end: async () => { go(); expect(await h.result).toEqual({ outcome: 'lost' }); } };
+    };
+    // A call that is never answered: nothing ends this one.
+    const stuck = waiting(0);
+    await vi.waitFor(() => expect(stuck.h.makeClip).toHaveBeenCalled());
+    expect(await drawing({ beganMs: 299_000 }).result).toEqual({ outcome: 'busy' });
+    const next = waiting(300_000);
+    await vi.waitFor(() => expect(next.h.makeClip).toHaveBeenCalled());
+    await stuck.end();
+    expect(await drawing({ beganMs: 301_000 }).result).toEqual({ outcome: 'busy' });
+    await next.end();
+    expect(await drawing({ beganMs: 302_000 }).result).toMatchObject({ outcome: 'drawn' });
   });
 
   it('makes a call that failed again, and throws no finished drawing away for it', async () => {

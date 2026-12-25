@@ -5,6 +5,7 @@ import { BackendRateLimitError } from '@/lib/backend-rate-limit';
 import { canWakeCronRoutes, wakeCronRoute } from '@/lib/cron-route-wake';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { getLayoutExportDrawRouteResponse } from '@/lib/layout-export-draw-route-adapter-service';
+import { LAYOUT_DRAWING_ENDS_MS } from '@/lib/layout-export-draw-service';
 import { LAYOUT_EXPORT_REQUEST_LIMITS } from '@/lib/layout-projects';
 import {
   LAYOUT_EXPORT_DRAW_ROUTE,
@@ -114,13 +115,15 @@ describe('a request that waits', () => {
   it('is this server’s where it said so and nobody has taken it, and no other', async () => {
     const said = asked([{ scope: 'layout-server-clip:request' }]);
     expect(await said.answer).toBe(true);
+    // Also once it has run out waiting, which is what the asker is then told.
+    expect(await asked([{ scope: 'layout-server-clip:request' }], { status: 'expired' }).answer).toBe(true);
     // Looked up, and never counted: a wait costs nobody a place.
     expect(said.tableCalls[0]!.filters).toEqual([['scope', 'layout-server-clip:request'], ['subject_key', REQUEST]]);
     expect(said.rpcCalls).toEqual([]);
 
     expect(await asked([]).answer).toBe(false);
     expect(await asked('fails').answer).toBe(false);
-    for (const [over, env] of [[{ taken: true }], [{ status: 'claimed' }], [{ status: 'expired' }], [{}, { LAYOUT_SERVER_CLIPS_DISABLED: '1' }]] as const) {
+    for (const [over, env] of [[{ taken: true }], [{ status: 'claimed' }], [{ status: 'failed' }], [{ status: 'expired', taken: true }], [{}, { LAYOUT_SERVER_CLIPS_DISABLED: '1' }]] as const) {
       const other = asked([{ scope: 'layout-server-clip:request' }], over, env);
       expect(await other.answer).toBe(false);
       expect(other.tableCalls).toEqual([]);
@@ -172,6 +175,7 @@ describe('waking the drawing', () => {
     expect(seen).toEqual(['/api/cron/layout-export-draw']);
     expect(route.GET).toBeTypeOf('function');
     expect(route.maxDuration * 1000).toBeGreaterThanOrEqual(LAYOUT_SERVER_CLIP_LIMITS.stopMs + 60_000);
+    expect(route.maxDuration * 1000).toBe(LAYOUT_DRAWING_ENDS_MS);
   });
 
   it('says when it could not be queued, and a wake that fails is only logged', async () => {

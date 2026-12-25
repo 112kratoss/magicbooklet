@@ -109,8 +109,9 @@ export async function chooseLayoutClipDrawer({
 }
 
 /**
- * Whether this server is still to draw a request: it said it would, and nobody has taken it. One that
- * somebody took and left is a studio's, so a place in the site's day is one drawing at most.
+ * Whether a request is this server's to draw: it said it would, and nobody has taken it, though it may
+ * have run out waiting. One that somebody took and left is a studio's, so a place in the site's day is
+ * one drawing at most.
  */
 export async function isLayoutClipThisServers({
   serviceClient,
@@ -121,7 +122,7 @@ export async function isLayoutClipThisServers({
   request: Pick<LayoutExportRequestRecord, 'id' | 'status' | 'taken'>;
   env?: Record<string, string | undefined>;
 }): Promise<boolean> {
-  if (request.status !== 'pending' || request.taken || areLayoutServerClipsDisabled(env)) return false;
+  if ((request.status !== 'pending' && request.status !== 'expired') || request.taken || areLayoutServerClipsDisabled(env)) return false;
   const { data, error } = await serviceClient.from('backend_rate_limits').select('scope').eq('scope', SERVERS_REQUEST.scope).eq('subject_key', request.id).limit(1);
   if (error) logBackendError('failed_to_read_who_draws_a_layout_clip', { error, requestId: request.id });
   return !error && (data ?? []).length > 0;

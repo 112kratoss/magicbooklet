@@ -37,8 +37,10 @@ type StoredClip = { ok: true; exportId: string } | { ok: false; failure: 'store_
 
 /** The pauses before a call that failed is made again: 15 seconds in all, well inside a claim's two minutes. */
 const AGAIN_MS = [1_000, 4_000, 10_000] as const;
-/** Nothing is begun again past here: the route itself ends at 300 seconds. */
-const LAST_TRY_MS = 270_000;
+/** Where the route itself ends (its `maxDuration`), and any drawing with it. */
+export const LAYOUT_DRAWING_ENDS_MS = 300_000;
+/** Nothing is begun again past here. */
+const LAST_TRY_MS = LAYOUT_DRAWING_ENDS_MS - 30_000;
 /** A claim that could not be said again is said once more after this long, with the drawing going on. */
 const RENEW_AGAIN_MS = 5_000;
 
@@ -98,18 +100,23 @@ type DrawInput = {
   store?: typeof storeLayoutClip;
 };
 
-/** Whether this process is drawing a clip. A drawing is one thread's work: two at once would each take twice as long, and both be stopped. */
-let drawing = false;
+/**
+ * The clip this process is drawing. A drawing is one thread's work: two at once would each take twice as
+ * long, and both be stopped. One past the route's end is over: it waits on a call that is never answered.
+ */
+let drawing: { began: number } | null = null;
 
 export async function drawRequestedLayoutClip(input: DrawInput): Promise<LayoutClipDrawOutcome> {
   if (areLayoutServerClipsDisabled(input.env ?? process.env)) return { outcome: 'off' };
   if (!isLayoutRowId(input.requestId)) return { outcome: 'not_found' };
-  if (drawing) return { outcome: 'busy' };
-  drawing = true;
+  const began = (input.now ?? Date.now)();
+  if (drawing && began - drawing.began < LAYOUT_DRAWING_ENDS_MS) return { outcome: 'busy' };
+  const mine = { began };
+  drawing = mine;
   try {
     return await drawOne(input);
   } finally {
-    drawing = false;
+    if (drawing === mine) drawing = null;
   }
 }
 

@@ -762,7 +762,7 @@ function noClipWords(request: LayoutExportRequestRecord, url: string): string {
     case 'editor_gone':
       return `It was begun and given up before the clip was stored. Request it again, with ${url} open on the person's computer and kept open.`;
     case 'too_long':
-      return `This shot is more than this server draws in one clip. Make it shorter and request it again, or ask the person to open ${url} on a computer and keep it in front, and request it again as it is: their studio then draws it.`;
+      return `This shot is more than this server draws in one clip. Make it shorter, or put fewer things close to the camera, and request it again; or ask the person to open ${url} on a computer and keep it in front, and request it again as it is: their studio then draws it.`;
     case 'no_room':
       return `There was no room to store it, so it was not drawn or not kept. Most often ${AGENT_OPEN_UPLOADS_MAX} of this creator's uploads are open, the most there can be: stage the files already sent with upload_input, then request it again. One that was never finished keeps its place until it is collected, which can take a day.`;
     default:
@@ -944,11 +944,14 @@ const getLayoutExportTool = defineTool({
       const who = isServers
         ? `This server draws it as soon as it is free, and nothing needs to be open. Where that takes over two minutes, the person can open ${facts.studio_url} on a computer, and their studio draws it.`
         : studioMustBeOpen(facts.studio_url);
-      return toolSuccess(`The drawing has not begun; the request waits until ${request.expiresAt}. ${who} ${again}`, facts);
+      return toolSuccess(`${request.taken ? 'The drawing was begun and stopped' : 'The drawing has not begun'}; the request waits until ${request.expiresAt}. ${who} ${again}`, facts);
     }
     if (request.status === 'claimed') return toolSuccess(`The clip is being made. ${again}`, facts);
     if (request.status !== 'done') {
-      return toolSuccess(`There is no clip. ${noClipWords(request, facts.studio_url)}`, { ...facts, reason: request.errorCode });
+      // One this server was to draw and never got to: nobody has to open anything for the next.
+      const ranOut = request.errorCode === 'no_editor' && (await services.isLayoutClipThisServers({ serviceClient, request }));
+      const why = ranOut ? `This server was drawing others and did not get to it in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes. Request it again and keep calling get_layout_export while it waits; nothing needs to be open.` : noClipWords(request, facts.studio_url);
+      return toolSuccess(`There is no clip. ${why}`, { ...facts, reason: request.errorCode });
     }
 
     const clip = await services.readRequestedLayoutClip({ supabase: context.createUserSupabase(), serviceClient, userId: context.userId, request });

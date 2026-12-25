@@ -944,6 +944,15 @@ describe('a clip of a layout, asked for and waited for', () => {
     const studios = waitOn([{ created_at }], false);
     expect((await studios.wait(30)).text).toContain(`ask the person to open ${STUDIO}`);
     expect(studios.wake).not.toHaveBeenCalled();
+    expect((await waitOn([{ created_at, claim_token: REVISION }], false).wait()).text).toMatch(/^The drawing was begun and stopped; the request waits until/u);
+
+    // This server never got to it: that is told as it was, and nobody is sent to the studio for it.
+    const ranOut = await waitOn([{ created_at, status: 'expired', error_code: 'no_editor' }], true).wait(30);
+    expect(ranOut.data).toMatchObject({ status: 'expired', settled: true, reason: 'no_editor' });
+    expect(ranOut.text).toMatch(/There is no clip\. This server was drawing others and did not get to it in 10 minutes\. Request it again and keep calling get_layout_export while it waits; nothing needs to be open\.$/u);
+    const givenUp = waitOn([{ created_at, status: 'expired', error_code: 'editor_gone' }], true);
+    expect((await givenUp.wait(30)).text).toContain(STUDIO);
+    expect(givenUp.isServers).not.toHaveBeenCalled();
   });
 
   it('comes as an input create_media takes, with what the prompt opens with', async () => {
@@ -1030,7 +1039,7 @@ describe('a clip of a layout, asked for and waited for', () => {
     expect((await why('expired', 'editor_gone')).text).toContain(STUDIO);
     const tooLong = await why('failed', 'too_long');
     expect(tooLong.data).toMatchObject({ settled: true, reason: 'too_long' });
-    expect(tooLong.text).toMatch(/more than this server draws in one clip\. Make it shorter and request it again, or ask the person to open/u);
+    expect(tooLong.text).toMatch(/more than this server draws in one clip\. Make it shorter, or put fewer things close to the camera, and request it again; or ask the person to open/u);
     expect(tooLong.text).toContain(STUDIO);
     expect((await why('failed', 'no_room')).text).toMatch(/no room to store it.*4 of this creator's uploads are open.*upload_input, then request it again/u);
     expect((await why('failed', 'stopped')).text).toMatch(/person stopped it.*Ask them before/u);

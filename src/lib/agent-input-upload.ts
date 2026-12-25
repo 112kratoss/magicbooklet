@@ -619,6 +619,16 @@ export async function hasRoomToStage(admin: SupabaseClient, userId: string): Pro
 }
 
 /**
+ * Whether an upload whose signing failed holds none of the creator's few places: given back here where it
+ * may have kept one. One that was issued keeps its place until the sweep, since its address may be out.
+ */
+async function isPlaceGivenBack(admin: SupabaseClient, upload: { uploadId: string; userId: string }): Promise<boolean> {
+  if ((await abortUploadBytesBeforeIssue(admin as never, upload)).ok) return true;
+  const kept = await readAgentUploadIntent(admin, upload);
+  return kept !== AGENT_UPLOAD_INTENT_UNREADABLE && (kept === null || kept.status === 'released');
+}
+
+/**
  * Puts bytes this server holds where the creator's own uploads are staged: signed, stored and
  * finalized as theirs are, so the same reservations count them and the same sweep collects them.
  */
@@ -643,12 +653,26 @@ export async function stageServerBytes({
   again?: TryAgain;
   dependencies?: Pick<AgentInputUploadDependencies, 'createTemporaryMediaUploadIntent' | 'finalizeUploadById'>;
 }): Promise<{ ok: true; descriptor: Extract<UploadFinalizationResult, { ok: true }>['descriptor'] } | AgentInputRefusal> {
-  const intent = await again(() => dependencies.createTemporaryMediaUploadIntent({
-    body: { fileName, mimeType: contentType, kind, sizeBytes: bytes.length },
-    userId,
-    client: admin as never,
-  }), (answer) => !answer.ok && answer.status >= 500);
-  if (!intent.ok) return signRefusal(intent);
+  // A try that failed may have kept the place it took. The next one gives it back before it takes another,
+  // and not at once: what failed a moment ago would most likely fail again.
+  let left: string | null = null;
+  const hasLeftNothing = async () => left === null || isPlaceGivenBack(admin, { uploadId: left, userId });
+  let last: Awaited<ReturnType<typeof dependencies.createTemporaryMediaUploadIntent>> | null = null;
+  const intent = await again(async () => {
+    if (last && !(await hasLeftNothing())) return last;
+    left = null;
+    last = await dependencies.createTemporaryMediaUploadIntent({
+      body: { fileName, mimeType: contentType, kind, sizeBytes: bytes.length },
+      userId,
+      client: admin as never,
+      createUploadId: () => (left = randomUUID()),
+    });
+    return last;
+  }, (answer) => !answer.ok && answer.status >= 500);
+  if (!intent.ok) {
+    await hasLeftNothing();
+    return signRefusal(intent);
+  }
 
   // A Blob, never a Buffer: a Buffer is UTF-8 stringified in transit (`storage-upload-body.ts`).
   // Built here rather than with `toStorageUploadBody`, which copies the bytes first: these are a
