@@ -521,7 +521,7 @@ describe('the report as a whole', () => {
       },
     });
     expect(report.lines).toEqual([
-      { name: 'BAD', says: 'could not be worked out', group: 'bad' },
+      { name: 'BAD', says: 'could not be worked out', group: 'bad', error: new Error('no') },
       { name: 'GOOD', says: 'here', group: 'good' },
     ]);
   });

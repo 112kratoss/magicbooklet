@@ -27,7 +27,8 @@ export interface LayoutOpGroup {
   words: readonly string[];
   /**
    * How the commonest other languages begin the same words ("pelea" for pelea, pelean, pelear), in
-   * small letters; in a script that puts no spaces between words, the characters anywhere. None of
+   * small letters; in a script that puts no spaces between words, the characters anywhere. One is a
+   * pattern where a common word begins as it does ("soco(?!r)": a punch, and not a call for help). None of
    * this is sent to a model, so a word costs nothing: one left out costs a second round.
    */
   abroad?: readonly string[];
@@ -52,16 +53,16 @@ export const LAYOUT_OP_GROUP_LIMITS = {
 
 /* Spanish, Portuguese, French, German, Italian, Indonesian, Turkish and Hindi in Latin letters; then other scripts. */
 const FIGHTS_ABROAD = [
-  'pelea', 'peleen', 'lucha', 'luta', 'lute', 'briga', 'brigu', 'combat', 'se battre', 'se battent', 'bagarr', 'kampf', 'kämpf', 'prügel', 'lottare', 'lottano', 'kelahi', 'berkelahi', 'kavga', 'dövüş', 'ladai', 'ladao', 'ladein', 'ladne', 'ladte',
+  'pelea', 'peleen', 'lucha', 'luta', 'lute', 'briga', 'brigu', 'combat', 'se battre', 'se battent', 'bagarr', 'kampf', 'kämpf', 'prügel', 'lottare', 'lottano', 'kelahi', 'berkelahi', 'tarung', 'bertarung', 'kavga', 'dövüş', 'ladai', 'ladao', 'ladein', 'ladne', 'ladte',
   'लड़', 'മല്ല', 'തല്ല', 'അടിക്ക', 'അടിപിടി', 'சண்டை', 'قاتل', 'تعارك', 'драк', 'дерут', 'подер', 'сража', '戦', '闘', '喧嘩', 'けんか', '打架', '打斗', '战斗', '戰鬥', '싸우', '싸움',
 ];
 const DANCES_AND_CHASES_ABROAD = [
-  'baila', 'baile', 'dança', 'dance', 'danse', 'tanz', 'tänz', 'balla', 'menari', 'tarian', 'dans et', 'naach', 'nacho', 'persig', 'persegu', 'poursui', 'verfolg', 'insegu', 'kejar', 'mengejar', 'kovala', 'peecha',
-  'नाच', 'नृत्य', 'पीछा', 'നൃത്ത', 'ഡാൻസ്', 'ഓടിക്ക', 'நடன', 'رقص', 'طارد', 'танц', 'погон', 'гоня', 'гонк', '踊', 'ダンス', '追い', '追跡', '追逐', '追赶', '追趕', '跳舞', '춤', '추격',
+  'baila', 'baile', 'dança', 'dance', 'danse', 'tanz', 'tänz', 'balla', 'menari', 'tarian', 'dans et', 'naach', 'nacho', 'persig', 'persegu', 'poursui', 'verfolg', 'jagt', 'jagen', 'insegu', 'kejar', 'mengejar', 'kovala', 'peecha',
+  'नाच', 'नृत्य', 'पीछा', 'നൃത്ത', 'ഡാൻസ്', 'ഓടിക്ക', 'நடன', 'رقص', 'طارد', 'танц', 'погон', 'преслед', 'гоня', 'гонк', '踊', 'ダンス', '追い', '追跡', '追逐', '追赶', '追趕', '跳舞', '춤', '추격',
 ];
 const BLOWS_ABROAD = [
-  'golpe', 'puñet', 'patada', 'soco', 'chute', 'chuta', 'frapp', 'coup de', 'schlag', 'schläg', 'tritt', 'pugn', 'calci', 'pukul', 'tinju', 'tendang', 'yumruk', 'tekme', 'maaro', 'maarta', 'maarti', 'ghoonsa',
-  'मार', 'घूंसा', 'घूँसा', 'ഇടിക്ക', 'ചവിട്ട', 'ضرب', 'يضرب', 'لكمة', 'ركل', 'удар', 'бьет', 'бьёт', 'пина', '殴', '蹴', 'パンチ', 'キック', 'フック', '倒し', '拳', '踢', '때리', '때려', '주먹',
+  'golpe', 'puñet', 'patada', 'soco(?!r)', 'chute', 'chuta', 'frapp', 'coup de (?:poing|pied|tête|coude|genou)', 'coups de', 'schlag', 'schläg', 'schlug', 'tritt', 'pugn', 'calci', 'memukul', 'dipukul', 'pukuli', 'tinju', 'meninju', 'tendang', 'menendang', 'yumruk', 'tekme', 'maaro', 'maarta', 'maarti', 'ghoonsa',
+  'मार(?!्च)', 'घूंसा', 'घूँसा', 'ഇടിക്ക', 'ചവിട്ട', 'ضرب', 'يضرب', 'لكمة', 'ركل', 'удар', 'бьет', 'бьёт', 'пина', '殴', '蹴', 'パンチ', 'キック', 'フック', '倒し', '拳', '踢', '때리', '때려', '주먹',
 ];
 
 export const LAYOUT_OP_GROUPS = {
@@ -71,14 +72,14 @@ export const LAYOUT_OP_GROUPS = {
       choreograph_entities: 'the same for people who are there',
     },
     lists: () => [`routines (stage_routine, choreograph_entities): ${JSON.stringify(layoutCatalogueOverview().routines)}`],
-    words: ['danc*', 'routine*', 'choreo*', 'fight*', 'fought', 'brawl*', 'spar', 'sparring', 'martial', 'battle*', 'duel*', 'chas*', 'pursu*', 'escap*', 'waltz*', 'tango*', 'race', 'races', 'raced', 'racing', 'run away', 'runs away', 'ran away', 'running away', 'go after', 'goes after', 'went after', 'going after'],
+    words: ['danc*', 'routine*', 'choreo*', 'fight*', 'fought', 'brawl*', 'spar', 'sparring', 'martial', 'battle*', 'duel*', 'chas*', 'pursu*', 'escap*', 'waltz*', 'tango*', 'race', 'races', 'raced', 'racing', 'run away', 'runs away', 'ran away', 'running away', 'go after', 'goes after', 'went after', 'going after', 'run after', 'runs after', 'ran after', 'running after'],
     abroad: [...FIGHTS_ABROAD, ...DANCES_AND_CHASES_ABROAD],
   },
   fight: {
     ops: { perform_fight: 'a fight told move by move: who strikes whom, when, how, and what comes of it' },
     words: [
       'fight*', 'fought', 'brawl*', 'spar', 'sparring', 'martial', 'battle*', 'duel*', 'punch*', 'kick*', 'jab*', 'uppercut*', 'elbow*', 'knee', 'knees', 'kneed', 'headbutt*', 'hit', 'hits', 'hitting', 'strike*', 'striking', 'struck', 'blow', 'blows',
-      'block', 'blocks', 'blocked', 'dodge*', 'dodging', 'duck', 'ducks', 'ducking', 'stagger*', 'knock*', 'sweep', 'sweeps', 'beat', 'beats', 'slap*', 'box', 'boxer*', 'boxing', 'attack*', 'wrestl*', 'tackl*', 'shov*', 'hook', 'hooks', 'sword*',
+      'block', 'blocks', 'blocked', 'dodge*', 'dodging', 'duck', 'ducks', 'ducking', 'stagger*', 'knock*', 'sweep', 'sweeps', 'beat', 'beats', 'slap*', 'box', 'boxer*', 'boxing', 'attack*', 'wrestl*', 'tackl*', 'shov*', 'hook', 'hooks', 'sword*', 'swing at', 'swings at', 'swung at', 'pushes her', 'pushes him', 'pushes them',
     ],
     abroad: [...FIGHTS_ABROAD, ...BLOWS_ABROAD],
     features: ['fight'],
@@ -101,7 +102,7 @@ function mentions(group: LayoutOpGroup, text: string): boolean {
   return (group.abroad ?? []).some((stem) => {
     const start = stem.normalize('NFC');
     // A stem in Latin letters or Cyrillic begins a word; the other scripts join a word to what stands before it.
-    return /^[\p{Script=Latin}\p{Script=Cyrillic}]/u.test(start) ? new RegExp(`(?<!\\p{L})${start}`, 'u').test(written) : written.includes(start);
+    return new RegExp(/^[\p{Script=Latin}\p{Script=Cyrillic}]/u.test(start) ? `(?<!\\p{L})${start}` : start, 'u').test(written);
   });
 }
 

@@ -74,14 +74,23 @@ const plainText = (max: number) =>
     .refine((value) => isLayoutPlainText(value, max), 'plain text only (no control characters or angle brackets)');
 const color = z.string().regex(LAYOUT_COLOR_PATTERN, 'a colour is "#rrggbb"');
 
-const knownAsset = z
-  .string()
-  .refine((value) => LAYOUT_ASSET_IDS.has(value), 'unknown asset id (use one from the catalogue)');
+/** An id nobody has, said back with those it may have been meant for: the ones that end as it does. */
+function unknownId(value: unknown, ids: Iterable<string>, what: string): string {
+  const said = String(value);
+  const tail = (id: string) => id.split('.').at(-1)!.toLowerCase().replace(/[^a-z0-9]/gu, '');
+  const last = tail(said);
+  const all = [...ids];
+  const same = all.filter((id) => tail(id) === last);
+  const near = (same.length > 0 ? same : last.length < 3 ? [] : all.filter((id) => tail(id).includes(last) || (tail(id).length > 2 && last.includes(tail(id))))).slice(0, 4);
+  return `${JSON.stringify(said.slice(0, 60))} is not ${what}${near.length > 0 ? `; did you mean ${near.map((id) => `"${id}"`).join(' or ')}?` : ', and none is like it'}`;
+}
+
+const knownAsset = z.string().refine((value) => LAYOUT_ASSET_IDS.has(value), { error: ({ input }) => unknownId(input, LAYOUT_ASSET_IDS, 'an asset id') });
 const placeableAsset = knownAsset.refine(
   (value) => !LAYOUT_KIT_IDS.has(value),
   'environment kits are set with set_environment',
 );
-const kitAsset = z.string().refine((value) => LAYOUT_KIT_IDS.has(value), 'unknown environment kit id');
+const kitAsset = z.string().refine((value) => LAYOUT_KIT_IDS.has(value), { error: ({ input }) => unknownId(input, LAYOUT_KIT_IDS, 'the id of a set') });
 const gait = z.enum(LAYOUT_GAIT_IDS as [GaitId, ...GaitId[]]);
 const shotSize = z.enum(LAYOUT_SHOT_SIZE_IDS as [ShotSizeId, ...ShotSizeId[]]);
 const actorMarkId = z.string().regex(LAYOUT_ACTOR_MARK_ID_PATTERN, 'a mark id is "<entity id>.m<number>"');

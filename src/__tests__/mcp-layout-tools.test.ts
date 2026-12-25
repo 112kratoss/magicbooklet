@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { logBackendError } from '@/lib/backend-logger';
 import {
   AGENT_LAYOUT_READ_RATE_LIMIT,
   AGENT_LAYOUT_WRITE_RATE_LIMIT,
@@ -329,6 +330,24 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     expect(line).not.toContain(' more (in the hits list)');
     const none = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT, report_on: ['FIGHT'] });
     expect(none.text).toMatch(/no report_on "FIGHT"/u);
+  });
+
+  it('gives the report where the lines of a feature fail, logs why, and names the lines there are', async () => {
+    const registry = LAYOUT_REPORT_LINES as Record<string, unknown>;
+    const why = new Error('no smoke');
+    registry.effects = () => {
+      throw why;
+    };
+    try {
+      vi.mocked(logBackendError).mockClear();
+      const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
+      expect(read.data.reports[0].report).toContain('EFFECTS: could not be worked out');
+      expect(vi.mocked(logBackendError).mock.calls).toEqual([['layout_report_line_failed', { error: why, group: 'effects' }]]);
+      const asked = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT, report_on: ['SMOKE'] });
+      expect(asked.text).toContain('has no report_on "SMOKE" (its report\'s lines are EFFECTS)');
+    } finally {
+      delete registry.effects;
+    }
   });
 
   it('keeps the line of the feature an edit has just set, and gives a line it left out by its name', async () => {

@@ -508,6 +508,21 @@ describe("the layout studio's mark", () => {
     expect(marks.some((mark) => mark.fallen === 'rises')).toBe(true);
     expect(gait.value).toBe('stand');
   });
+
+  it('that ends a fall reads Lie down, and Stand there says what to do', () => {
+    const person = (entityId: string, x: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, z: 0, label: entityId });
+    const fell = applyLayoutOps(createLayoutDoc(), [{ op: 'update_shot', shotId: 'sh1', durationS: 9 }, person('a', 0), person('b', 1.2), { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 2, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' }] }]);
+    if (!fell.ok) throw new Error('refused');
+    const markId = fell.doc.scenes[0]!.blocking[0]!.tracks.find((track) => track.entityId === 'a')!.marks.at(-1)!.id;
+    const { studio, show } = editing({ doc: fell.doc, sceneId: 'sc1', shotId: 'sh1', mode: 'shoot', selection: { kind: 'mark', entityId: 'a', markId } });
+    render(show(<LayoutShootPanel />));
+    const gait = document.querySelector('[data-layout-studio-mark] select') as HTMLSelectElement;
+    expect(gait.value).toBe('lie');
+    fireEvent.change(gait, { target: { value: 'stand' } });
+    expect(studio.getState().doc).toBe(fell.doc);
+    expect(JSON.stringify(studio.getState().notice)).toContain('add a mark at 4.1 s or later');
+    expect(gait.value).toBe('lie');
+  });
 });
 
 describe("the layout studio's library", () => {

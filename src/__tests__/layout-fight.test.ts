@@ -715,6 +715,36 @@ describe('what comes after a fight', () => {
       const same = change(down, id, 'lie');
       expect(same.ok && trackOf(same.doc)).toEqual(trackOf(down));
     }
+    // Only where they are to be is another moment for it, sent in one with the gait, and there is time.
+    const mark = fall.at(-1)!;
+    const moved = (doc: LayoutDoc, more: object) => applyLayoutOps(doc, [{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: mark.id, ...more }]);
+    const walks = moved(down, { gait: 'walk', time: 6 });
+    if (!walks.ok) throw new Error(JSON.stringify(walks.errors));
+    expect(told(walks.doc)).toEqual([]);
+    expect([pitch(walks.doc, 4) > 0.5, pitch(walks.doc, 6)]).toEqual([true, 0]);
+    expect(moved(down, { gait: 'walk', time: 3.2 })).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('add a mark at 4.1 s or later') }] });
+    const far = moved(down, { gait: 'lie', time: 9, x: x - 3 });
+    if (!far.ok) throw new Error(JSON.stringify(far.errors));
+    expect(slid(far.doc)).toEqual([]);
+    expect(measureFight(far.doc).at(9).get('a')!.state.position.x).toBeCloseTo(x - 3);
+
+    // After they are told to lie on, the time is after that; and a mark that comes too soon is the one to move.
+    for (const [time, holdS] of [[3.4, 0], [3.9, 0], [3.4, 2]] as const) {
+      const on = staged([goes(time, x, { z, gait: 'lie', holdS })], down);
+      const [error] = (change(on, mark.id, 'stand') as { errors: { message: string }[] }).errors;
+      const at = Number(/add a mark at ([\d.]+) s/u.exec(error!.message)![1]);
+      expect(at - time - holdS).toBeGreaterThanOrEqual(1.3 - 1e-9);
+      expect(told(staged([goes(at, x, { z, gait: 'stand' })], on))).toEqual([]);
+    }
+    expect(change(staged([goes(3.3, x, { z, gait: 'stand' })], down), mark.id, 'walk')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('move their mark at 3.3 s to 4.1 s or later') }] });
+    // Knocked down twice, the fight has them up in between.
+    const twice = staged([lasting(12), ...before.slice(0, 2), fight([1.61, 6.34].map((atS) => ({ atS, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' as const })))]);
+    const first = trackOf(twice).find(liesAt)!;
+    const [error] = (change(twice, first.id, 'stand') as { errors: { message: string }[] }).errors;
+    const by = Number(/^"a" is lying at [\d.]+ s: they are on their feet by ([\d.]+) s already, so change what comes after that$/u.exec(error!.message)![1]);
+    expect(by).toBeLessThan(6.34);
+    expect(pitch(twice, by)).toBeCloseTo(0);
+
     const short = applyLayoutOps(staged([lasting(3)], down), [{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: fall.at(-1)!.id, gait: 'walk' }]);
     expect(short).toMatchObject({ ok: false, errors: [{ message: expect.stringMatching(/\(the shot ends at 3 s: lengthen it first\)$/u) }] });
   });
@@ -724,7 +754,12 @@ describe('what comes after a fight', () => {
     const { x, z } = lies(down).position;
     const springs = (doc: LayoutDoc) => buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'springs_up').map((problem) => problem.message);
     for (const time of [3, 3.3, 3.6]) expect(springs(staged([goes(time, x, { z, gait: 'stand' })], down)), `at ${time}`).toEqual([expect.stringMatching(/^a springs up off the ground from 2\.7s to 3(\.\d)?s: getting up takes 1 s and a step, .* at least 1\.3 s after they lie still$/u)]);
-    expect(springs(staged([goes(4.1, x, { z, gait: 'stand' })], down))).toEqual([]);
+    // In one place a second is enough; with a step to take it is not.
+    for (const time of [3.8, 4]) {
+      expect(springs(staged([goes(time, x, { z, gait: 'stand' })], down)), `at ${time}`).toEqual([]);
+      expect(springs(staged([goes(time, x - 0.5, { z, gait: 'stand' })], down)), `a step at ${time}`).toHaveLength(1);
+    }
+    for (const step of [0, 0.5]) expect(springs(staged([goes(4.1, x - step, { z, gait: 'stand' })], down))).toEqual([]);
     expect(springs(down)).toEqual([]);
   });
 

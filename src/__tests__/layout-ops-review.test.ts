@@ -200,10 +200,27 @@ describe('what a batch may cost (finding 1)', () => {
         })),
       ],
     ],
-  ])('holds the worst batch the caps allow to a fraction of a second: %s', (_what, ops, scene = sceneAtTheCaps) => {
+    [
+      'fights whose pairs meet late, seven of the eight people on a roof',
+      () => [
+        ...Array.from({ length: 32 }, (_, i) => ({ op: 'move_entity', entityId: `e${i}`, x: ((i % 8) >> 1) * 6 + (i % 2) * 1.1, y: i % 8 === 0 ? 0 : 30, z: (i >> 3) * 30 })),
+        ...Array.from({ length: LAYOUT_LIMITS.fightsPerBatch }, (_, f) => ({
+          op: 'perform_fight',
+          shotId: 'sh1',
+          beats: [
+            ...Array.from({ length: 56 }, (_beat, i) => ({ atS: Math.round((1 + (i >> 2) * 0.95) * 100) / 100, by: `e${f * 8 + (i % 4) * 2}`, on: `e${f * 8 + (i % 4) * 2 + 1}`, move: 'jab' })),
+            ...[25, 31, 37].map((atS, i) => ({ atS, by: `e${f * 8 + i * 2 + 2}`, on: `e${f * 8}`, move: 'jab' })),
+          ],
+        })),
+      ],
+      sceneAtTheCaps,
+      true,
+    ],
+  ])('holds the worst batch the caps allow to a fraction of a second: %s', (_what, ops, scene = sceneAtTheCaps, taken = false) => {
     const doc = scene();
     const { result, ms } = timed(() => run(ops(), doc));
     expect(ms, `${Math.round(ms)} ms`).toBeLessThan(CEILING_MS);
+    if (taken) expect(result.ok ? [] : result.errors).toEqual([]);
     if (!result.ok && result.errors[0]!.op !== 'perform_fight') {
       // A batch that would have read the scene too many times is refused, and says which
       // operation went over and what to do about it.

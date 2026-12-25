@@ -597,6 +597,7 @@ export async function answerLayoutAssistantMessage({
     let given: readonly string[] = groups;
     let shown = false;
     let corrected = false;
+    let refused: LayoutAssistantRefusedAnswer | null = null;
     while (last?.round.kind === 'refused' || last?.round.kind === 'asked') {
       const before: Extract<Round, { kind: 'refused' | 'asked' }> = last.round;
       const again = before.kind === 'asked' && shown;
@@ -608,16 +609,15 @@ export async function answerLayoutAssistantMessage({
       let next: string | null;
       if (before.kind === 'asked' && !again) {
         // Null: the notes it asked for do not fit beside the layout, and without them it could only guess.
-        next = noted && buildLayoutAssistantShownPrompt(noted.user, before.groups.length > 0);
+        next = noted && buildLayoutAssistantShownPrompt(noted.user, before.groups.length > 0, refused);
         shown = true;
       } else {
-        next = buildLayoutAssistantRepairPrompt({
-          userPrompt: (noted ?? messageWith(given) ?? fitted).user,
+        refused = {
           previousAnswer: before.raw,
           errors: before.kind === 'refused' ? before.errors : undefined,
           unreadable: before.kind === 'refused' ? before.unreadable : 'It asked for the fields of more operations a second time.',
-          shown,
-        });
+        };
+        next = buildLayoutAssistantRepairPrompt({ userPrompt: (noted ?? messageWith(given) ?? fitted).user, ...refused, shown });
         corrected = true;
       }
       if (noted !== null) given = [...given, ...missing];

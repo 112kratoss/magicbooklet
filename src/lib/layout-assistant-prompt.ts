@@ -351,11 +351,36 @@ export function buildLayoutAssistantUserPrompt({
   ].join('\n');
 }
 
-/** The same message again, now with the notes its first answer asked for at the top. */
-export const buildLayoutAssistantShownPrompt = (userPrompt: string, known = true): string =>
+/** What was wrong with an answer: the parser's refusals of its batch, or why it was not the JSON asked for. */
+export interface LayoutAssistantRefusedAnswer {
+  previousAnswer: string;
+  errors?: readonly LayoutOpError[];
+  unreadable?: string;
+}
+
+function refusedAnswerLines({ previousAnswer, errors, unreadable }: LayoutAssistantRefusedAnswer, heading: string): string[] {
+  const refusals = (errors ?? []).map(
+    (error) =>
+      `- ${error.index >= 0 ? `operation ${error.index + 1}` : 'the batch'}${error.op ? ` (${error.op})` : ''}${error.path ? `, ${error.path}` : ''}: ${error.message}`,
+  );
+  return [
+    heading,
+    previousAnswer.slice(0, ANSWER_ECHO_CHARACTERS),
+    '',
+    unreadable ? `IT WAS NOT APPLIED: ${unreadable} Nothing changed.` : 'IT WAS NOT APPLIED. Nothing changed. What was refused:',
+    ...refusals,
+  ];
+}
+
+/**
+ * The same message again, now with the notes an answer asked for at the top. `refused` is the answer
+ * before that one where it was refused: there is no correction left, so its mistakes are said again.
+ */
+export const buildLayoutAssistantShownPrompt = (userPrompt: string, known = true, refused: LayoutAssistantRefusedAnswer | null = null): string =>
   [
     userPrompt,
     '',
+    ...(refused ? [...refusedAnswerLines(refused, 'YOUR ANSWER BEFORE THE LAST ONE (data)'), 'Do not make those mistakes again: there is no other correction.', ''] : []),
     `You asked for the fields of more operations. ${known ? 'They are in NOTES.' : 'None of those is under MORE OPERATIONS: what OPERATIONS names it gives in full, and there are no others.'} Answer now, in the same form: ${LAYOUT_ASSISTANT_SHOW_OP} cannot be sent again.`,
   ].join('\n');
 
@@ -365,34 +390,17 @@ const ANSWER_ECHO_CHARACTERS = 8_000;
 /** The same message again, with what was wrong with the answer to it: asked once, never twice. */
 export function buildLayoutAssistantRepairPrompt({
   userPrompt,
-  previousAnswer,
-  errors,
-  unreadable,
   shown = false,
-}: {
+  ...refused
+}: LayoutAssistantRefusedAnswer & {
   userPrompt: string;
-  previousAnswer: string;
   /** Whether it has already asked for the fields of more operations. */
   shown?: boolean;
-  /** The parser's refusals of the batch; or */
-  errors?: readonly LayoutOpError[];
-  /** why the answer was not the JSON asked for. */
-  unreadable?: string;
 }): string {
-  const refusals = (errors ?? []).map(
-    (error) =>
-      `- ${error.index >= 0 ? `operation ${error.index + 1}` : 'the batch'}${error.op ? ` (${error.op})` : ''}${error.path ? `, ${error.path}` : ''}: ${error.message}`,
-  );
   return [
     userPrompt,
     '',
-    'YOUR LAST ANSWER TO THIS REQUEST (data)',
-    previousAnswer.slice(0, ANSWER_ECHO_CHARACTERS),
-    '',
-    unreadable
-      ? `IT WAS NOT APPLIED: ${unreadable} Nothing changed.`
-      : 'IT WAS NOT APPLIED. Nothing changed. What was refused:',
-    ...refusals,
+    ...refusedAnswerLines(refused, 'YOUR LAST ANSWER TO THIS REQUEST (data)'),
     'Answer again in the same form, for the same REQUEST and the same LAYOUT, with every operation corrected. If it cannot be done, send no operations and say so in reply.',
     ...(shown ? [`${LAYOUT_ASSISTANT_SHOW_OP} cannot be sent again.`] : []),
   ].join('\n');

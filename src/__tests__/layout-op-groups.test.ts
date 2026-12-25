@@ -115,10 +115,34 @@ describe('the notes a message is sent with', () => {
   });
 });
 
+describe('the words of other languages', () => {
+  it.each([
+    ['Ubah cahaya menjadi pukul 6 pagi', []],
+    ['Un coup de zoom sur June', []],
+    ['Socorro entra na sala', []],
+    ['मार्च की सुबह', []],
+    ['Dia memukul pria itu', ['fight']],
+    ['Mereka bertarung', ['routines', 'fight']],
+    ['Er schlug ihn nieder', ['fight']],
+    ['Er jagt sie', ['routines']],
+    ['Она его преследует', ['routines']],
+    ['Ele dá um soco nele', ['fight']],
+    ['वह उसे मारता है', ['fight']],
+    ['They swing at each other', ['fight']],
+    ['Kenji runs after June', ['routines']],
+    ['She pushes him over', ['fight']],
+    ['Push in on June', []],
+  ])('are read for what they say: %s', (message, groups) => {
+    expect(chosenFor(message)).toEqual(groups);
+  });
+});
+
 describe('the text every message has', () => {
-  // What is to come: eight groups of three operations, every one as long as a group may be.
+  // What is to come: eight groups of three operations, every one as long as a group may be, less
+  // those that have come since there were two.
+  const TO_COME = 8 - (Object.keys(LAYOUT_OP_GROUPS).length - 2);
   const lanes = Object.fromEntries(
-    Array.from({ length: 8 }, (_, lane): [string, LayoutOpGroup] => [
+    Array.from({ length: TO_COME }, (_, lane): [string, LayoutOpGroup] => [
       `lane${lane}`,
       { ops: Object.fromEntries(Array.from({ length: 3 }, (__, nth) => [`lane_${lane}_operation_${nth}`, 'x'.repeat(LAYOUT_OP_GROUP_LIMITS.indexLine - 21)])), words: [`word${'abcdefgh'[lane]}`], features: [`feature${lane}` as never] },
     ]),
@@ -131,6 +155,10 @@ describe('the text every message has', () => {
     const groups = chooseLayoutOpGroups({ features, message, lastTurns: [], bytesOf, table });
     return { groups, size: fixed + groups.reduce((sum, group) => sum + bytesOf(group), 0) };
   };
+
+  it('is inside its limit', () => {
+    expect(bytes(buildLayoutAssistantSystemPrompt())).toBeLessThanOrEqual(LAYOUT_OP_GROUP_LIMITS.fixed);
+  });
 
   it('has room for eight more groups of three operations', () => {
     expect(layoutOpIndexLines(lanes).every((line) => bytes(line) === LAYOUT_OP_GROUP_LIMITS.indexLine)).toBe(true);

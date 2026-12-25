@@ -1133,6 +1133,10 @@ describe('an operation whose fields the message only names', () => {
       expect(result.body).toMatchObject({ outcome: 'applied' });
       expect(models.asked).toHaveLength(3);
       expect(models.asked[2]!.user).toContain('perform_fight(');
+      // Whichever came first, the one that was refused and why are before it as it writes the last.
+      const refused = answers[0] === moveNobody ? moveNobody : early;
+      expect(models.asked[2]!.user).toContain(JSON.stringify(refused).slice(1, -1));
+      expect(models.asked[2]!.user).toMatch(/IT WAS NOT APPLIED\. Nothing changed\. What was refused:\n- operation 1 \(\w+\)/u);
       expect(layouts.state.edits.at(-1)!.ops).toEqual([jab]);
       // Three calls answered: 2.4 Kie credits at 3.
       expect(credits.state.kept).toEqual([8]);

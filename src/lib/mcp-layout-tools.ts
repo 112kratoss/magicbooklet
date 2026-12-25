@@ -502,7 +502,7 @@ const getLayoutTool = defineTool({
     const others = (reportOn ?? []).filter((id) => !subjects.has(id));
     const lines = others.length > 0 ? reportLineNamesOf(doc, reported) : [];
     const notFilmed = others.filter((name) => !lines.includes(name)).map((id) => `report_on ${JSON.stringify(id)}`);
-    if (notFilmed.length > 0) return refuseIds(`The scene of shot ${reported} has no ${notFilmed.join(', ')}`);
+    if (notFilmed.length > 0) return refuseIds(`The scene of shot ${reported} has no ${notFilmed.join(', ')}${lines.length > 0 ? ` (its report's lines are ${lines.join(', ')})` : ''}`);
     const view = viewLayout(doc, { sceneId, marksOf });
     const reports = reportsOf(doc, [reported], { reportOn });
     const notes = [

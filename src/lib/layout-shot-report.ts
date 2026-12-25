@@ -228,7 +228,8 @@ export interface LayoutShotReport {
   /** How many of them there are for each second of the shot, to a tenth. */
   hitsPerSecond: number;
   /** What the features in this shot say of themselves, a line each, by the group of operations that sets them. */
-  lines: (LayoutReportLine & { group: string })[];
+  /** `error` is what kept a group's lines from being worked out: for the log of whoever made the report. */
+  lines: (LayoutReportLine & { group: string; error?: unknown })[];
   /** Who was placed higher than their fight is fought, and comes down to it. */
   broughtDown: BroughtDown[];
   problems: LayoutProblem[];
@@ -807,10 +808,13 @@ export function buildLayoutShotReport(
       const far = way.slice(1).reduce((sum, at, nth) => sum + Math.hypot(at.x - way[nth]!.x, at.y - way[nth]!.y, at.z - way[nth]!.z), 0);
       return far > LYING_TRAVEL_M * mover.transform.scale;
     });
-    // On their feet at the next mark with none that gets them up, and quicker than anybody gets up.
+    // On their feet at the next mark with none that gets them up, and quicker than anybody gets up
+    // and, where it is somewhere else, takes a step.
     const springs = inTime.findIndex((mark, index) => {
       const next = inTime[index + 1];
-      return next !== undefined && next.time <= shot.duration && liesAt(mark) && !liesAt(next) && !next.joints && next.time - mark.time - mark.hold < RISE_SECONDS - 0.1;
+      if (!next || next.time > shot.duration || !liesAt(mark) || liesAt(next) || next.joints) return false;
+      const steps = next.via !== undefined || Math.hypot(next.position.x - mark.position.x, next.position.y - mark.position.y, next.position.z - mark.position.z) > 0.05;
+      return next.time - mark.time - mark.hold < (steps ? UP_AND_A_STEP_S - 1e-6 : RISE_SECONDS - 0.1);
     });
     if (springs >= 0 && (slides < 0 || springs < slides)) {
       const [from, to] = [inTime[springs]!, inTime[springs + 1]!];
@@ -1024,8 +1028,8 @@ export function buildLayoutShotReport(
 function linesFrom(group: string, linesOf: LayoutReportLines, shot: Parameters<LayoutReportLines>[0]): LayoutShotReport['lines'] {
   try {
     return linesOf(shot).map((line) => ({ ...line, group }));
-  } catch {
-    return [{ group, name: group.toUpperCase(), says: 'could not be worked out' }];
+  } catch (error) {
+    return [{ group, name: group.toUpperCase(), says: 'could not be worked out', error }];
   }
 }
 
