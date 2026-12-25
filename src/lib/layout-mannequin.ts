@@ -66,7 +66,7 @@ export function mannequinRig(assetId: string): MannequinRig {
     lowerArm: torsoLen * 0.48,
     upperLeg: legLen * 0.52,
     lowerLeg: legLen * 0.48,
-    baseLean: assetId === 'person.elderly' ? 0.18 : 0,
+    baseLean: assetId === 'person.elderly' ? -0.18 : 0,
   };
 }
 
@@ -123,7 +123,7 @@ const fromRoot = (joints: Joints, p: V3): V3 => add(rotX(p, of(joints, 'bodyPitc
 const toRoot = (joints: Joints, p: V3): V3 => rotX(sub(p, v3(0, of(joints, 'bodyLift'), 0)), -of(joints, 'bodyPitch'));
 
 const torsoAngles = (rig: MannequinRig, joints: Joints): [number, number, number] => [
-  rig.baseLean + of(joints, 'torsoX'),
+  rig.baseLean * Math.max(0, Math.cos(of(joints, 'bodyPitch'))) + of(joints, 'torsoX'),
   of(joints, 'torsoY'),
   -of(joints, 'torsoZ'),
 ];
