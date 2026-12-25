@@ -1,7 +1,19 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 
-import { getAdminUserDetail, searchAdminUsers } from '@/lib/admin-users-service';
+import {
+  ADMIN_JOINED_ON,
+  ADMIN_USER_ACTIVITIES,
+  ADMIN_USER_KINDS,
+  ADMIN_USER_MONEY,
+  ADMIN_USER_SORTS,
+  ADMIN_USER_STATES,
+  getAdminUserDetail,
+  searchAdminUsers,
+} from '@/lib/admin-users-service';
 
 const USER_ID = '3f1b7c2e-6d4a-4f8b-9c1d-2a5e7b9f0c31';
 
@@ -372,6 +384,16 @@ function searchRow(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** The last migration that defines `admin_list_users` is the one the database answers with. */
+function latestListUsersSql(): string {
+  const folder = path.resolve(process.cwd(), 'supabase/migrations');
+  for (const file of fs.readdirSync(folder).sort().reverse()) {
+    const sql = fs.readFileSync(path.join(folder, file), 'utf8');
+    if (sql.includes('FUNCTION public.admin_list_users(')) return sql;
+  }
+  throw new Error('No migration defines admin_list_users.');
+}
+
 describe('admin user search', () => {
   it('lists registered accounts by default, not every guest identity', async () => {
     // 540 of production's 620 profiles were guests, listed as "Unnamed" people.
@@ -443,6 +465,20 @@ describe('admin user search', () => {
       openReportCount: 1,
       lastActiveAt: '2026-11-20T08:00:00.000Z',
     });
+  });
+
+  // The function refuses a value it does not know, and the page then fails instead of listing.
+  it.each([
+    ['p_kind', ADMIN_USER_KINDS],
+    ['p_activity', ADMIN_USER_ACTIVITIES],
+    ['p_money', ADMIN_USER_MONEY],
+    ['p_state', ADMIN_USER_STATES],
+    ['p_joined_on', ADMIN_JOINED_ON],
+    ['p_sort', ADMIN_USER_SORTS],
+  ])('offers for %s only what the database knows', (parameter, offered) => {
+    const known = latestListUsersSql().match(new RegExp(`${parameter} NOT IN \\(([^)]+)\\)`))?.[1] ?? '';
+
+    expect([...known.matchAll(/'([a-z_]+)'/g)].map((match) => match[1])).toEqual(expect.arrayContaining([...offered]));
   });
 
   it('searches every kind when a term is given, so a guest id from a report is found', async () => {

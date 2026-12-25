@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   models: vi.fn(),
   posts: vi.fn(),
   adjustments: vi.fn(),
+  sanctions: vi.fn(),
+  partner: vi.fn(),
+  ownAccounts: vi.fn(),
+  people: vi.fn(),
 }));
 
 vi.mock('@/lib/admin-auth', () => ({
@@ -37,23 +41,30 @@ vi.mock('@/lib/admin-posts-service', async (importOriginal) => ({
 }));
 vi.mock('@/lib/admin-credit-adjustment-service', () => ({ listAdminCreditAdjustments: mocks.adjustments }));
 vi.mock('@/lib/admin-user-sanction-service', () => ({
-  listAdminUserSanctions: vi.fn(async () => []),
+  listAdminUserSanctions: mocks.sanctions,
   getAdminUserAccountState: mocks.accountState,
 }));
 vi.mock('@/lib/admin-referral-partner-service', () => ({
   CREATOR_PARTNER_INVITER_PERCENT: 20,
-  getAdminReferralPartnerState: vi.fn(async () => ({ inviterRewardBps: null, history: [] })),
+  getAdminReferralPartnerState: mocks.partner,
 }));
+vi.mock('@/lib/admin-own-account-service', () => ({ listAdminOwnAccounts: mocks.ownAccounts }));
+vi.mock('@/lib/admin-people', () => ({ loadAdminPeople: mocks.people }));
 vi.mock('@/lib/referral-route-service', () => ({ loadReferralProgramTerms: vi.fn(async () => null) }));
 vi.mock('@/app/admin/(console)/users/[userId]/CreditAdjustmentForm', () => ({ CreditAdjustmentForm: () => <div data-form="credits" /> }));
 vi.mock('@/app/admin/(console)/users/[userId]/UserSanctionForm', () => ({ UserSanctionForm: () => <div data-form="sanction" /> }));
 vi.mock('@/app/admin/(console)/users/[userId]/ReferralPartnerForm', () => ({ ReferralPartnerForm: () => <div data-form="partner" /> }));
+vi.mock('@/app/admin/(console)/users/[userId]/OwnAccountForm', () => ({
+  OwnAccountForm: ({ userId, standing }: { userId: string; standing: string }) => <div data-form="own" data-says={`${userId} is ${standing}`} />,
+}));
 
 import AdminUserDetailPage from '@/app/admin/(console)/users/[userId]/page';
 
 const USER_ID = '20000000-0000-4000-8000-000000000001';
 const GUEST_ID = '20000000-0000-4000-8000-000000000002';
-const FORMS = ['data-form="credits"', 'data-form="sanction"', 'data-form="partner"'];
+const OTHER_ID = '20000000-0000-4000-8000-000000000003';
+const OPERATOR_ID = '10000000-0000-4000-8000-000000000001';
+const FORMS = ['data-form="credits"', 'data-form="sanction"', 'data-form="partner"', 'data-form="own"'];
 
 const DETAIL = {
   profile: {
@@ -92,6 +103,10 @@ describe('the tabs of a person’s page', () => {
     mocks.models.mockResolvedValue([{ model: 'Kling 4.5', total: 3, failed: 1 }]);
     mocks.posts.mockResolvedValue({ posts: [], total: 0, offset: 0 });
     mocks.adjustments.mockResolvedValue([]);
+    mocks.sanctions.mockResolvedValue([]);
+    mocks.partner.mockResolvedValue({ inviterRewardBps: null, history: [] });
+    mocks.ownAccounts.mockResolvedValue([]);
+    mocks.people.mockResolvedValue(new Map());
   });
 
   it('opens on who the person is, and offers nothing that changes the account', async () => {
@@ -136,6 +151,74 @@ describe('the tabs of a person’s page', () => {
     const html = await draw({ tab: 'actions' });
     expect(html).toContain('data-form="credits"');
     expect(html).not.toContain('data-form="partner"');
+  });
+
+  // Written as it is, the "?cc=" of such an address would copy the message to somebody else.
+  it('writes to exactly the address the account has, and offers no email without one', async () => {
+    mocks.detail.mockResolvedValue({ ...DETAIL, email: 'mira+ads?cc=x%&y@mail.invalid' });
+    const written = (await draw()).match(/href="mailto:([^"]*)"/)?.[1] ?? '';
+    expect(written).toBe('mira%2Bads%3Fcc%3Dx%25%26y@mail.invalid');
+    expect(decodeURIComponent(written)).toBe('mira+ads?cc=x%&y@mail.invalid');
+
+    mocks.detail.mockResolvedValue({ ...DETAIL, email: null });
+    expect(await draw()).not.toContain('mailto:');
+  });
+
+  it('names the operator behind each decision, and leads to their account', async () => {
+    mocks.sanctions.mockResolvedValue([{
+      id: 's1', action: 'suspend', reason: 'Spam', suspendedUntil: null, reviewerId: OPERATOR_ID, createdAt: '2026-12-01T00:00:00.000Z',
+    }]);
+    mocks.partner.mockResolvedValue({
+      inviterRewardBps: 2000,
+      history: [{ id: 'p1', inviterRewardBps: 2000, reason: 'Big audience', reviewerId: OTHER_ID, createdAt: '2026-12-02T00:00:00.000Z' }],
+    });
+    mocks.people.mockImplementation(async (_client: unknown, ids: string[]) => new Map(
+      [{ id: OPERATOR_ID, displayName: 'Ops One', username: 'ops' }, { id: OTHER_ID, displayName: null, username: 'ops_two' }]
+        .filter((person) => ids.includes(person.id))
+        .map((person) => [person.id, person]),
+    ));
+
+    const html = await draw({ tab: 'actions' });
+
+    expect(html).toMatch(new RegExp(`href="/admin/users/${OPERATOR_ID}"[^>]*>Ops One<`));
+    expect(html).toMatch(new RegExp(`href="/admin/users/${OTHER_ID}"[^>]*>@ops_two<`));
+  });
+
+  describe('of one of our own accounts', () => {
+    const typeOf = async () => (await draw()).replace(/<!-- -->/g, '').match(/>Type<\/span><div[^>]*>(.*?)<\/div>/)?.[1].replace(/<[^>]*>/g, '');
+    const ownForm = async () => (await draw({ tab: 'actions' })).match(/data-says="([^"]*)"/)?.[1];
+
+    it.each([
+      ['nobody marked', [{ userId: OTHER_ID, isOfficial: false }], 'Registered account', 'unmarked'],
+      ['an operator marked', [{ userId: USER_ID, isOfficial: false }], 'Registered account, one of ours', 'marked'],
+      ['that is the official one', [{ userId: USER_ID, isOfficial: true }], 'Registered account, one of ours', 'official'],
+    ])('says what an account %s is, and what can be done about it', async (_name, ownAccounts, type, standing) => {
+      mocks.ownAccounts.mockResolvedValue(ownAccounts);
+
+      expect(await typeOf()).toBe(type);
+      expect(await ownForm()).toBe(`${USER_ID} is ${standing}`);
+    });
+
+    // A linked guest is marked through its account: a mark on the guest would make that whole account ours.
+    it('reads a linked guest’s from its account, and offers no mark of its own', async () => {
+      mocks.detail.mockResolvedValue({ ...DETAIL, email: null, accountKind: 'guest', linkedToUserId: OTHER_ID });
+
+      mocks.ownAccounts.mockResolvedValue([{ userId: OTHER_ID, isOfficial: false }]);
+      expect(await typeOf()).toBe('Guest, linked to 20000000…, one of ours');
+      expect(await ownForm()).toBeUndefined();
+
+      mocks.ownAccounts.mockResolvedValue([{ userId: USER_ID, isOfficial: false }]);
+      expect(await typeOf()).toBe('Guest, linked to 20000000…');
+    });
+
+    it('can mark a guest session that never signed up, which is how a test phone looks', async () => {
+      mocks.detail.mockResolvedValue({ ...DETAIL, email: null, accountKind: 'guest' });
+      expect(await ownForm()).toBe(`${USER_ID} is unmarked`);
+
+      mocks.ownAccounts.mockResolvedValue([{ userId: USER_ID, isOfficial: false }]);
+      expect(await typeOf()).toBe('Guest session (never signed up), one of ours');
+      expect(await ownForm()).toBe(`${USER_ID} is marked`);
+    });
   });
 
   it('opens on the overview for a tab it does not know, and says on every tab that the account is suspended', async () => {

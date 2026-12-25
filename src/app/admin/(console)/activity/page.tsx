@@ -17,7 +17,6 @@ import {
   Td,
   formatTimestamp,
   parseOffset,
-  shortId,
   type AdminStatusTone,
 } from '../AdminUi';
 import { FilterBar } from '../FilterBar';
@@ -67,13 +66,13 @@ export default async function AdminActivityPage({
     offset: parseOffset(offsetParam, PAGE_SIZE),
     pageSize: PAGE_SIZE,
   });
-  const people = await loadAdminPeople(client, feed.entries.map((entry) => entry.subjectUserId));
+  const people = await loadAdminPeople(client, feed.entries.flatMap((entry) => [entry.subjectUserId, entry.reviewerId]));
 
   return (
     <>
       <PageHeader
         title="Operator activity"
-        description="Every action taken from this console, newest first — credits, account sanctions, moderation decisions and payouts in one place."
+        description="What was decided from this console, newest first: credits, suspensions, moderation, payouts, referrals and contact messages. Support replies, updates, partner rates and which accounts are ours are kept on their own pages."
       />
 
       <FilterBar
@@ -124,12 +123,17 @@ export default async function AdminActivityPage({
                     {entry.summary}
                     {entry.summaryUntil ? ` ${formatTimestamp(entry.summaryUntil)}` : null}
                   </Td>
-                  <Td className="border-b-0" mono>{shortId(entry.reviewerId)}</Td>
+                  <Td className="border-b-0">
+                    <PersonLink
+                      userId={entry.reviewerId}
+                      person={entry.reviewerId ? people.get(entry.reviewerId) : null}
+                    />
+                  </Td>
                 </tr>
-                {/* Full width, for the same reason the moderation history gives
-                    the rationale its own row: it is the field that answers the
-                    question this page exists for. Opening private media asks
-                    for none, so its row only closes the entry. */}
+                {/* Full width, as in the moderation history: the reason is the
+                    field that answers the question this page exists for.
+                    Opening private media asks for none, so its row only closes
+                    the entry. */}
                 <tr>
                   <td
                     colSpan={6}
@@ -138,7 +142,7 @@ export default async function AdminActivityPage({
                     {entry.kind === 'media-view' ? null : (
                       <>
                         <span className="text-xs font-bold uppercase tracking-[0.08em] text-[var(--ui-text-faint)]">
-                          Rationale
+                          Reason
                         </span>{' '}
                         {entry.rationale ?? (
                           <span className="italic text-[var(--ui-text-faint)]">No note recorded</span>

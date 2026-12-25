@@ -4,6 +4,7 @@ import Link from 'next/link';
 
 import { Surface, Text } from '@/components/DesignSystem';
 import { requireAdminIdentity } from '@/lib/admin-auth';
+import { countOpenContactMessages, listAdminContactMessages } from '@/lib/admin-contact-service';
 import {
   listAnsweredOpenSupportConversations,
   listResolvedSupportConversations,
@@ -27,6 +28,8 @@ import {
   shortId,
 } from '../AdminUi';
 import { AdminSupportInboxRefresh } from './AdminSupportInboxRefresh';
+import { ContactQueue } from './ContactQueue';
+import { contactHref, contactParams, readContactView } from './contact-view';
 
 export const dynamic = 'force-dynamic';
 
@@ -128,7 +131,7 @@ function ConversationList({
 export default async function AdminSupportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ waiting?: string; answered?: string; resolved?: string }>;
+  searchParams: Promise<{ waiting?: string; answered?: string; resolved?: string; contact?: string; queue?: string }>;
 }) {
   await requireAdminIdentity();
   const params = await searchParams;
@@ -137,16 +140,20 @@ export default async function AdminSupportPage({
     answered: parseOffset(params.answered, ANSWERED_PAGE_SIZE),
     resolved: parseOffset(params.resolved, RESOLVED_PAGE_SIZE),
   };
+  const contactView = readContactView(params);
   // Each pager keeps the others' pages in its links.
-  const otherPages = (own: keyof typeof offsets) => Object.fromEntries(Object.entries(offsets)
+  const conversationPages = (own?: keyof typeof offsets) => Object.fromEntries(Object.entries(offsets)
     .filter(([name, offset]) => name !== own && offset > 0)
     .map(([name, offset]) => [name, String(offset)]));
+  const otherPages = (own: keyof typeof offsets) => ({ ...conversationPages(own), ...contactParams(contactView) });
 
   const client = createServiceClient();
-  const [waiting, answered, resolved] = await Promise.all([
+  const [waiting, answered, resolved, contact, openContactMessages] = await Promise.all([
     listSupportConversationsAwaitingReply(client, { limit: WAITING_PAGE_SIZE, offset: offsets.waiting }),
     listAnsweredOpenSupportConversations(client, { limit: ANSWERED_PAGE_SIZE, offset: offsets.answered }),
     listResolvedSupportConversations(client, { limit: RESOLVED_PAGE_SIZE, offset: offsets.resolved }),
+    listAdminContactMessages(client, contactView),
+    countOpenContactMessages(client),
   ]);
 
   return (
@@ -157,9 +164,16 @@ export default async function AdminSupportPage({
         description="Conversations accounts started from Help & support in the app or on the web. New messages show here as they come; a reply reaches the account as a notification, and the account writing again reopens a resolved conversation."
       />
 
-      <section className="grid gap-3 sm:grid-cols-2">
+      <section className="grid gap-3 sm:grid-cols-3">
         <StatCard label="Waiting on us" value={waiting.total} tone={waiting.total > 0 ? 'warning' : 'neutral'} />
         <StatCard label="Waiting on them" value={answered.total} />
+        <StatCard
+          label="Contact form"
+          value={openContactMessages}
+          hint="Not handled yet"
+          tone={openContactMessages > 0 ? 'warning' : 'neutral'}
+          href={contactHref({ filter: 'open', offset: 0 }, conversationPages())}
+        />
       </section>
 
       <section className="mt-6">
@@ -193,6 +207,8 @@ export default async function AdminSupportPage({
           />
         ) : null}
       </section>
+
+      <ContactQueue page={contact} filter={contactView.filter} otherParams={conversationPages()} />
 
       <section className="mt-8">
         <Text as="h2" variant="cardTitle" className="mb-3">Resolved</Text>

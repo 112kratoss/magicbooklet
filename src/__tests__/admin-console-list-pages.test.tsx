@@ -28,7 +28,9 @@ vi.mock('@/lib/admin-posts-service', async (importOriginal) => ({
 vi.mock('@/lib/admin-generations-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/admin-generations-service')>()),
   listAdminGenerations: (client: unknown, options: unknown) => listAdminGenerationsMock(client, options),
-  listAdminModelCounts: (client: unknown, since: unknown, userIds: unknown) => listAdminModelCountsMock(client, since, userIds),
+  listAdminModelCounts: (client: unknown, since: unknown, userIds: unknown, withoutOwn: unknown) => (
+    listAdminModelCountsMock(client, since, userIds, withoutOwn)
+  ),
   listAdminFailureGroups: (client: unknown, options: unknown) => listAdminFailureGroupsMock(client, options),
 }));
 
@@ -36,6 +38,8 @@ vi.mock('@/lib/admin-users-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/admin-users-service')>()),
   searchAdminUsers: (client: unknown, options: unknown) => searchAdminUsersMock(client, options),
 }));
+
+vi.mock('@/lib/admin-own-account-service', () => ({ listAdminOwnAccounts: async () => [] }));
 
 vi.mock('@/lib/admin-people', () => ({
   loadAdminPeople: async () => new Map([[CREATOR_ID, { id: CREATOR_ID, displayName: 'Mira', username: 'mira' }]]),
@@ -95,6 +99,13 @@ function chosen(html: string, name: string): string | undefined {
   return select.match(/<option value="([^"]*)" selected=""/)?.[1];
 }
 
+/** Where the first link to an address like this leads, as the parameters its page is opened with. */
+function linkParams(html: string, address: RegExp): Record<string, string> {
+  const href = [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1].replaceAll('&amp;', '&')).find((link) => address.test(link));
+  if (!href) throw new Error(`No link to ${address}`);
+  return Object.fromEntries(new URL(href, 'https://console.example').searchParams);
+}
+
 function rail(overrides: Record<string, unknown>) {
   return {
     succeededCount: 0,
@@ -113,18 +124,19 @@ function revenueReport(overrides: Record<string, unknown> = {}) {
     windowDays: 30,
     since: '2026-10-15T00:00:00.000Z',
     rails: [
-      rail({ key: 'razorpay-credits', label: 'Credit purchases (web)', pendingCount: 3 }),
-      rail({ key: 'mobile-iap', label: 'Mobile in-app purchases (nominal list price)' }),
-      rail({ key: 'marketplace', label: 'Marketplace assets' }),
+      rail({ key: 'razorpay-credits', label: 'Credits bought on the web', pendingCount: 3 }),
+      rail({ key: 'mobile-iap', label: 'Bought in the app (at list price)' }),
+      rail({ key: 'marketplace', label: 'Marketplace' }),
       rail({
         key: 'resource-bundles',
-        label: 'Post resource bundles',
+        label: 'Recipes',
         succeededCount: 1,
         freeCount: 13,
         creditCount: 2,
         totalsByCurrency: [{ currency: 'USD', grossSubunits: 499, succeededCount: 1 }],
       }),
     ],
+    unpaidPeople: 2,
     recentOrders: [{
       id: 'o1',
       rail: 'razorpay-credits',
@@ -162,15 +174,77 @@ describe('admin revenue page', () => {
     const html = await htmlOf(AdminRevenuePage);
 
     expect(html).toContain('Paid orders');
-    expect(html).toContain('13 free unlocks · 2 paid with credits');
+    expect(html).toContain('>1 of 4 money orders in 30 days · 13 free unlocks · 2 paid with credits<');
     expect(html).toContain('Paid with credits');
-    expect(html).toContain('Checkouts not paid, or payments still in progress');
+    expect(html).toContain('>2 people left a checkout unpaid<');
     // A Razorpay order still `created` was never paid.
-    expect(html).toContain('not paid');
-    expect(html).not.toContain('>created<');
+    expect(html).toContain('>Not paid<');
+    expect(html).not.toMatch(/>created</i);
   });
 
-  it('opens on the money orders, and says which rail and whose each one is', async () => {
+  it('says it plainly when there is one of something, or none', async () => {
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({
+      rails: [rail({ key: 'razorpay-credits', label: 'Credits bought on the web', pendingCount: 1, freeCount: 1 })], unpaidPeople: 1,
+    }));
+    const one = await htmlOf(AdminRevenuePage);
+    expect(one).toContain('>0 of 1 money order in 30 days · 1 free unlock<');
+    expect(one).toContain('>1 person left a checkout unpaid<');
+
+    // A deleted account's checkout is still counted, and names nobody.
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({ unpaidPeople: 0 }));
+    expect(await htmlOf(AdminRevenuePage)).toContain('>Checkouts not paid, or payments still in progress<');
+
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({ rails: [], unpaidPeople: 0, recentOrders: [], orderTotal: 0 }));
+    expect(await htmlOf(AdminRevenuePage, { window: '7' })).toContain('>No money orders in 7 days<');
+  });
+
+  it('opens each count on its own orders, in the same period', async () => {
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({ windowDays: 90 }));
+    const html = await htmlOf(AdminRevenuePage, { window: '90' });
+
+    expect(html).toContain('<section id="orders"');
+    for (const show of ['paid', 'unpaid', 'failed']) {
+      const params = linkParams(html, new RegExp(`^/admin/revenue\\?.*show=${show}#orders$`));
+      const opened = await htmlOf(AdminRevenuePage, params);
+      expect(collectAdminRevenueReportMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ windowDays: 90, orderView: show }));
+      expect(chosen(opened, 'show')).toBe(show);
+    }
+  });
+
+  it('leaves our own accounts out when asked, and keeps it so from one press to the next', async () => {
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({ orderTotal: 90 }));
+    const html = await htmlOf(AdminRevenuePage, { whose: 'others' });
+
+    expect(collectAdminRevenueReportMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ withoutOwn: true }));
+    expect(chosen(html, 'whose')).toBe('others');
+    // Another period, each card and the next page.
+    for (const address of [/window=7&/, /show=paid/, /show=unpaid/, /show=failed/, /orders=60/]) {
+      expect(linkParams(html, new RegExp(`^/admin/revenue\\?.*${address.source}`))).toMatchObject({ whose: 'others' });
+    }
+
+    await htmlOf(AdminRevenuePage, { whose: 'mine' });
+    expect(collectAdminRevenueReportMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ withoutOwn: false }));
+  });
+
+  it('says of an app purchase its store gave back that it was refunded', async () => {
+    const [order] = revenueReport().recentOrders;
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({ recentOrders: [{ ...order, rail: 'mobile-iap', status: 'revoked' }] }));
+
+    const html = await htmlOf(AdminRevenuePage);
+    expect(html).toContain('>Refunded<');
+    expect(html).not.toMatch(/>revoked</i);
+  });
+
+  it('leads to the people who never paid, by a filter the Users page knows', async () => {
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport());
+    searchAdminUsersMock.mockResolvedValue({ users: [], total: 0, offset: 0, kind: 'registered' });
+
+    await htmlOf(AdminUsersPage, linkParams(await htmlOf(AdminRevenuePage), /^\/admin\/users\?/));
+
+    expect(searchAdminUsersMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ money: 'unpaid_checkout' }));
+  });
+
+  it('opens on the money orders, and says what was bought and by whom', async () => {
     collectAdminRevenueReportMock.mockResolvedValue(revenueReport());
 
     const html = await htmlOf(AdminRevenuePage);
@@ -192,6 +266,7 @@ describe('admin revenue page', () => {
     expect(chosen(html, 'show')).toBe('unlocks');
     // Another window keeps the choice; another choice keeps the window.
     expect(html).toContain('href="/admin/revenue?window=7&amp;show=unlocks"');
+    expect(html).toMatch(/<a href="\/admin\/revenue\?window=90&amp;show=unlocks" aria-current="true"[^>]*>90 days</);
     expect(html).toContain('<input type="hidden" name="window" value="90"/>');
   });
 });
@@ -255,32 +330,35 @@ describe('admin posts page', () => {
     for (const name of ['Private post', 'Link-only post', 'Archived post']) {
       expect(html).toContain(`aria-label="Open ${name}. Not on show, so opening it is recorded"`);
     }
-    expect(html).toContain('>needs review<');
-    expect(html).toContain('>archived<');
+    expect(html).toContain('>Needs review<');
+    expect(html).toContain('>Archived<');
   });
 
   it('reads its filters from the address and keeps them on the next page', async () => {
     listAdminPostsMock.mockResolvedValue({ posts: [postRow()], total: 90, offset: 40 });
 
-    const html = await htmlOf(AdminPostsPage, { q: ' cats ', state: 'hidden', kind: 'video', origin: 'elsewhere', sort: 'views', offset: '40' });
+    const html = await htmlOf(AdminPostsPage, {
+      q: ' cats ', state: 'hidden', kind: 'video', origin: 'elsewhere', sort: 'views', whose: 'others', offset: '40',
+    });
 
     expect(listAdminPostsMock).toHaveBeenLastCalledWith(expect.anything(), {
-      term: 'cats', state: 'hidden', kind: 'video', origin: 'elsewhere', since: undefined, sort: 'views', limit: 40, offset: 40,
+      term: 'cats', state: 'hidden', kind: 'video', origin: 'elsewhere', since: undefined, sort: 'views', withoutOwn: true, limit: 40, offset: 40,
     });
     expect(chosen(html, 'state')).toBe('hidden');
     expect(chosen(html, 'sort')).toBe('views');
+    expect(chosen(html, 'whose')).toBe('others');
     expect(html).toContain('value="cats"');
-    expect(html).toContain('href="/admin/posts?q=cats&amp;state=hidden&amp;kind=video&amp;origin=elsewhere&amp;sort=views&amp;offset=80"');
+    expect(html).toContain('href="/admin/posts?q=cats&amp;state=hidden&amp;kind=video&amp;origin=elsewhere&amp;sort=views&amp;whose=others&amp;offset=80"');
     expect(html).toMatch(/href="\/admin\/posts" class="[^"]*">Clear filters</);
   });
 
   it('reads a value it does not offer as no filter', async () => {
     listAdminPostsMock.mockResolvedValue({ posts: [], total: 0, offset: 0 });
 
-    const html = await htmlOf(AdminPostsPage, { state: 'nonsense', when: '1y', sort: 'title' });
+    const html = await htmlOf(AdminPostsPage, { state: 'nonsense', when: '1y', sort: 'title', whose: 'mine' });
 
     expect(listAdminPostsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
-      state: undefined, since: undefined, sort: undefined,
+      state: undefined, since: undefined, sort: undefined, withoutOwn: false,
     }));
     expect(html).toContain('No posts match these filters.');
     expect(html).not.toContain('Clear filters');
@@ -374,6 +452,32 @@ describe('admin generations page', () => {
     expect(html).toContain('href="/admin/generations?status=failed&amp;model=0&amp;when=24h&amp;reason=0"');
     expect(html).toContain('The 2 most common of 9 reasons.');
     expect(html).toContain('Task 12 failed: code 500');
+  });
+
+  it('opens a reason on exactly the runs its row counted, our own accounts’ among them or not', async () => {
+    listAdminModelCountsMock.mockResolvedValue(models);
+    listAdminFailureGroupsMock.mockResolvedValue({
+      totalGroups: 1, groups: [{ model: 'Kling 4.5', reason: 'Refused', failed: 20, people: 7, lastFailedAt: '2026-03-20T08:00:00.000Z' }],
+    });
+    listAdminGenerationsMock.mockResolvedValue({ generations: [generationRow()], total: 90, offset: 0 });
+
+    for (const whose of ['others', '']) {
+      const withoutOwn = whose === 'others';
+      const html = await htmlOf(AdminGenerationsPage, { status: 'failed', when: '24h', whose });
+      expect(listAdminFailureGroupsMock).toHaveBeenLastCalledWith(expect.anything(), { since: expect.any(String), withoutOwn });
+      expect(listAdminModelCountsMock).toHaveBeenLastCalledWith(expect.anything(), expect.any(String), undefined, withoutOwn);
+
+      const reason = await htmlOf(AdminGenerationsPage, linkParams(html, /reason=Refused/));
+      expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+        status: 'failed', model: 'Kling 4.5', reason: 'Refused', since: expect.any(String), withoutOwn,
+      }));
+      expect(chosen(reason, 'whose')).toBe(whose);
+
+      await htmlOf(AdminGenerationsPage, linkParams(reason, /offset=40/));
+      expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+        status: 'failed', model: 'Kling 4.5', reason: 'Refused', withoutOwn, offset: 40,
+      }));
+    }
   });
 
   it('lists one reason’s runs, keeping the reason while other filters change', async () => {
@@ -510,7 +614,7 @@ describe('admin users page', () => {
     expect(html).toContain(`href="/admin/users/${id}?tab=posts" class="underline">3<`);
     expect(html).toContain('>940<');
     expect(html).toContain('>App<');
-    for (const mark of ['suspended', 'reported', 'paid']) expect(html).toContain(`>${mark}<`);
+    for (const mark of ['Suspended', 'Reported', 'Paid']) expect(html).toContain(`>${mark}<`);
   });
 
   it('names a guest a guest, links a linked one to its account, and says when an account has no name', async () => {

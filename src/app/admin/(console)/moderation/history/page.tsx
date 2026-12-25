@@ -71,14 +71,14 @@ function DecidedPost({ report, title }: {
 }
 
 /**
- * The rationale spans the full table width on its own row.
+ * The operator's reason spans the full table width on its own row.
  *
  * As a trailing column it was the first thing clipped by the table's horizontal
  * scroll — which put the one field this page exists to show off the right-hand
- * edge. A decision with no rationale predates the mandatory-note rule, and
+ * edge. A decision with no reason predates the mandatory-note rule, and
  * saying so is more useful than an em dash that reads like a rendering bug.
  */
-function RationaleRow({ columnCount, note }: { columnCount: number; note: string | null }) {
+function ReasonRow({ columnCount, note }: { columnCount: number; note: string | null }) {
   return (
     <tr>
       <td
@@ -86,7 +86,7 @@ function RationaleRow({ columnCount, note }: { columnCount: number; note: string
         className="border-b border-[var(--ui-border-subtle)] px-4 pb-3 text-sm text-[var(--ui-text-secondary)]"
       >
         <span className="text-xs font-bold uppercase tracking-[0.08em] text-[var(--ui-text-faint)]">
-          Rationale
+          Reason
         </span>{' '}
         {note ?? <span className="italic text-[var(--ui-text-faint)]">No note recorded</span>}
       </td>
@@ -121,7 +121,7 @@ export default async function AdminModerationHistoryPage({
 
       <PageHeader
         title="Moderation history"
-        description="Every resolved report with the operator who decided it and the rationale they recorded. This is the record an appeal is answered from."
+        description="Every resolved report with the operator who decided it and the reason they recorded. This is the record an appeal is answered from."
       />
 
       <section>
@@ -132,7 +132,7 @@ export default async function AdminModerationHistoryPage({
         {history.postReports.length === 0 ? (
           <EmptyState message="No resolved post reports on this page." />
         ) : (
-          <DataTable columns={['Decided', 'Action', 'Reason', 'Post', 'Reviewer']}>
+          <DataTable columns={['Decided', 'Action', 'Reported for', 'Post', 'Reviewer']}>
             {history.postReports.map((report) => (
               <Fragment key={report.id}>
                 <tr>
@@ -151,7 +151,7 @@ export default async function AdminModerationHistoryPage({
                     <ReviewerCell reviewerId={report.reviewedBy} reviewers={history.reviewers} />
                   </Td>
                 </tr>
-                <RationaleRow columnCount={5} note={report.resolutionNote} />
+                <ReasonRow columnCount={5} note={report.resolutionNote} />
               </Fragment>
             ))}
           </DataTable>
@@ -176,7 +176,7 @@ export default async function AdminModerationHistoryPage({
         {history.subjectReports.length === 0 ? (
           <EmptyState message="No resolved subject reports on this page." />
         ) : (
-          <DataTable columns={['Decided', 'Outcome', 'Target', 'Reason', 'Subject', 'Reviewer']}>
+          <DataTable columns={['Decided', 'Outcome', 'Target', 'Reported for', 'Subject', 'Reviewer']}>
             {history.subjectReports.map((report) => (
               <Fragment key={report.id}>
                 <tr>
@@ -213,7 +213,7 @@ export default async function AdminModerationHistoryPage({
                     <ReviewerCell reviewerId={report.reviewedBy} reviewers={history.reviewers} />
                   </Td>
                 </tr>
-                <RationaleRow columnCount={6} note={report.resolutionNote} />
+                <ReasonRow columnCount={6} note={report.resolutionNote} />
               </Fragment>
             ))}
           </DataTable>

@@ -10,6 +10,7 @@ import {
   presentParams,
   textParam,
 } from '@/lib/admin-filter-params';
+import { listAdminOwnAccounts } from '@/lib/admin-own-account-service';
 import {
   ADMIN_JOINED_ON,
   ADMIN_USER_ACTIVITIES,
@@ -54,12 +55,13 @@ type UsersParams = Partial<Record<
 >>;
 
 /** What sets a row apart: most people are plain accounts in good standing, and say nothing. */
-function UserMarks({ user }: { user: AdminUserListRow }) {
+function UserMarks({ user, isOurs }: { user: AdminUserListRow; isOurs: boolean }) {
   return (
     <>
       {user.isSuspended ? <StatusBadge status="suspended" tone="danger" /> : null}
       {user.openReportCount > 0 ? <StatusBadge status="reported" tone="warning" /> : null}
       {user.hasPaid ? <StatusBadge status="paid" tone="ok" /> : null}
+      {isOurs ? <StatusBadge status="ours" tone="neutral" /> : null}
       {user.isGuest && user.linkedToUserId ? (
         <Link href={`/admin/users/${user.linkedToUserId}`} className="text-xs underline">Linked guest</Link>
       ) : user.isGuest ? (
@@ -84,18 +86,23 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
   const joined = pickParam(params.joined, ADMIN_WINDOWS);
   const sort = pickParam(params.sort, ADMIN_USER_SORTS);
 
-  const { users, total, offset, kind } = await searchAdminUsers(createServiceClient(), {
-    term,
-    kind: requestedKind,
-    activity,
-    money,
-    state,
-    joinedOn,
-    joinedAfter: adminWindowSince(joined),
-    sort,
-    limit: PAGE_SIZE,
-    offset: parseOffset(params.offset, PAGE_SIZE),
-  });
+  const client = createServiceClient();
+  const [{ users, total, offset, kind }, ownAccounts] = await Promise.all([
+    searchAdminUsers(client, {
+      term,
+      kind: requestedKind,
+      activity,
+      money,
+      state,
+      joinedOn,
+      joinedAfter: adminWindowSince(joined),
+      sort,
+      limit: PAGE_SIZE,
+      offset: parseOffset(params.offset, PAGE_SIZE),
+    }),
+    listAdminOwnAccounts(client),
+  ]);
+  const ownIds = new Set(ownAccounts.map((account) => account.userId));
   const filtered = Boolean(term || activity || money || state || joinedOn || joined);
 
   return (
@@ -137,6 +144,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
               { value: '', label: 'Any' },
               { value: 'paid', label: 'Has paid' },
               { value: 'never_paid', label: 'Never paid' },
+              { value: 'unpaid_checkout', label: 'Opened checkout, never paid' },
               { value: 'low_credits', label: 'Under 10 credits left' },
             ],
           },
@@ -148,6 +156,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
               { value: '', label: 'Any' },
               { value: 'suspended', label: 'Suspended' },
               { value: 'reported', label: 'Has an open report' },
+              { value: 'own', label: 'Our own' },
+              { value: 'others', label: 'Not ours' },
             ],
           },
           {
@@ -178,7 +188,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
               { value: 'active', label: 'Last active' },
               { value: 'generations', label: 'Most generations' },
               { value: 'posts', label: 'Most posts' },
-              { value: 'spent', label: 'Most credits spent' },
+              { value: 'spent', label: 'Most credits on creations' },
               { value: 'credits', label: 'Most credits left' },
             ],
           },
@@ -196,7 +206,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
       {users.length === 0 ? (
         <EmptyState message={filtered ? `No ${KIND_NOUNS[kind]} match these filters.` : `No ${KIND_NOUNS[kind]} yet.`} />
       ) : (
-        <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits spent', 'Last active', 'Joined']}>
+        <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits on creations', 'Last active', 'Joined']}>
           {users.map((user) => (
             <tr key={user.id} className="hover:bg-[var(--ui-surface-2)]">
               <Td className="min-w-48">
@@ -204,7 +214,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
                   <Link href={`/admin/users/${user.id}`} className="font-semibold text-[var(--ui-text-primary)] underline">
                     {user.displayName || (user.isGuest ? 'Guest' : 'No name set')}
                   </Link>
-                  <UserMarks user={user} />
+                  <UserMarks user={user} isOurs={ownIds.has(user.linkedToUserId ?? user.id)} />
                 </div>
                 <Text as="span" variant="caption" className="block">
                   {user.username ? `@${user.username}` : 'No username'}

@@ -2,7 +2,7 @@ import Link from 'next/link';
 
 import { Text } from '@/components/DesignSystem';
 import { requireAdminIdentity } from '@/lib/admin-auth';
-import { ADMIN_WINDOW_LABELS } from '@/lib/admin-filter-params';
+import { ADMIN_WINDOW_LABELS, pickParam, presentParams } from '@/lib/admin-filter-params';
 import {
   listAdminFailureGroups,
   listAdminGenerations,
@@ -15,6 +15,7 @@ import { createServiceClient } from '@/lib/server-helpers';
 
 import { DataTable, EmptyState, PageHeader, Pagination, Td, formatRelative, parseOffset } from '../AdminUi';
 import { FilterBar } from '../FilterBar';
+import { ADMIN_WHOSE, whoseSelect, type AdminWhose } from '../whose-filter';
 import { GenerationsTable } from './GenerationsTable';
 import { NOT_RECORDED, readGenerationFilters, type GenerationFilterParams } from './generation-filters';
 
@@ -32,11 +33,13 @@ function FailureGroups({
   totalGroups,
   models,
   when,
+  whose,
 }: {
   groups: AdminFailureGroup[];
   totalGroups: number;
   models: AdminModelCount[];
   when?: string;
+  whose?: AdminWhose;
 }) {
   const runs = new Map(models.map((entry) => [entry.model, entry]));
   return (
@@ -45,12 +48,13 @@ function FailureGroups({
       <DataTable columns={['Reason', 'Model', 'Failed', 'Share of the model’s runs', 'People', 'Latest']}>
         {groups.map((group) => {
           const run = runs.get(group.model);
-          const query = new URLSearchParams({
+          const query = new URLSearchParams(presentParams({
             status: 'failed',
             model: group.model ?? NOT_RECORDED,
-            ...(when ? { when } : {}),
+            when,
+            whose,
             reason: group.reason || NOT_RECORDED,
-          });
+          }));
           return (
             <tr key={`${group.model}-${group.reason}`} className="hover:bg-[var(--ui-surface-2)]">
               <Td className="min-w-[220px]">
@@ -79,11 +83,13 @@ function FailureGroups({
 export default async function AdminGenerationsPage({
   searchParams,
 }: {
-  searchParams: Promise<GenerationFilterParams & { offset?: string }>;
+  searchParams: Promise<GenerationFilterParams & { whose?: string; offset?: string }>;
 }) {
   await requireAdminIdentity();
   const params = await searchParams;
   const { filters, selects, search, when, present } = readGenerationFilters(params);
+  const whose = pickParam(params.whose, ADMIN_WHOSE);
+  const withoutOwn = whose === 'others';
   const client = createServiceClient();
   // The reasons open with the failures, and step aside once one is picked or
   // the list is narrowed by something they are not counted by.
@@ -93,11 +99,12 @@ export default async function AdminGenerationsPage({
   const [list, models, failures] = await Promise.all([
     listAdminGenerations(client, {
       ...filters,
+      withoutOwn,
       limit: PAGE_SIZE,
       offset: parseOffset(params.offset, PAGE_SIZE),
     }),
-    listAdminModelCounts(client, filters.since),
-    showsReasons ? listAdminFailureGroups(client, { since: filters.since }) : null,
+    listAdminModelCounts(client, filters.since, undefined, withoutOwn),
+    showsReasons ? listAdminFailureGroups(client, { since: filters.since, withoutOwn }) : null,
   ]);
   const people = await loadAdminPeople(client, list.generations.map((generation) => generation.userId));
 
@@ -110,7 +117,7 @@ export default async function AdminGenerationsPage({
       <FilterBar
         action="/admin/generations"
         search={{ value: search, placeholder: 'Model, error, public prompt, ID', label: 'Search generations' }}
-        selects={selects(models)}
+        selects={[whoseSelect(whose), ...selects(models)]}
         carry={present.reason ? { reason: present.reason } : undefined}
       />
 
@@ -121,7 +128,7 @@ export default async function AdminGenerationsPage({
       ) : null}
 
       {failures && failures.groups.length > 0 ? (
-        <FailureGroups groups={failures.groups} totalGroups={failures.totalGroups} models={models} when={when} />
+        <FailureGroups groups={failures.groups} totalGroups={failures.totalGroups} models={models} when={when} whose={whose} />
       ) : null}
 
       {list.generations.length === 0
@@ -132,7 +139,7 @@ export default async function AdminGenerationsPage({
         offset={list.offset}
         pageSize={PAGE_SIZE}
         total={list.total}
-        otherParams={present}
+        otherParams={presentParams({ ...present, whose })}
         noun="generations"
       />
     </>

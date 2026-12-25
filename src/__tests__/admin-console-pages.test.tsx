@@ -4,24 +4,12 @@ import type { ComponentPropsWithoutRef, ReactElement } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-const collectAdminSystemSnapshotMock = vi.fn();
 const listOpenCreatorPayoutRequestsMock = vi.fn();
 const listResolvedCreatorPayoutRequestsMock = vi.fn();
 
 vi.mock('@/lib/admin-auth', () => ({ requireAdminIdentity: vi.fn(async () => ({ subject: 'master', username: 'admin', reviewerUserId: '10000000-0000-4000-8000-000000000001' })) }));
 
-vi.mock('@/lib/admin-system-service', () => ({
-  CONTACT_PAGE_SIZE: 25,
-  collectAdminSystemSnapshot: (client: unknown, options: unknown) => (
-    collectAdminSystemSnapshotMock(client, options)
-  ),
-}));
-
-vi.mock('@/app/admin/(console)/system/ContactTriageControls', () => ({
-  ContactTriageControls: ({ isHandled }: { isHandled: boolean }) => (
-    <div data-testid="triage" data-handled={String(isHandled)} />
-  ),
-}));
+vi.mock('@/lib/admin-people', () => ({ loadAdminPeople: async () => new Map() }));
 
 vi.mock('@/lib/creator-payout-ops', () => ({
   listOpenCreatorPayoutRequests: (client: unknown) => listOpenCreatorPayoutRequestsMock(client),
@@ -43,7 +31,6 @@ vi.mock('@/app/admin/(console)/payouts/PayoutActions', () => ({
 }));
 
 import AdminPayoutsPage from '@/app/admin/(console)/payouts/page';
-import AdminSystemPage from '@/app/admin/(console)/system/page';
 
 function renderPageToHtml(element: ReactElement): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -64,104 +51,6 @@ function renderPageToHtml(element: ReactElement): Promise<string> {
 function visibleText(html: string): string {
   return html.replace(/<!-- -->/g, '');
 }
-
-function systemSnapshot(overrides: Record<string, unknown> = {}) {
-  return {
-    jobSummaries: [],
-    recentRuns: [],
-    locks: [],
-    catalog: { activeRevision: null, activeStatus: null, activatedAt: null, entryCount: 0, releases: [] },
-    contactMessages: [{
-      id: 'c1',
-      name: 'Asha Rao',
-      email: 'asha@example.com',
-      subject: 'Refund for a failed video',
-      message: 'My generation failed twice and the credits were not returned.\nOrder #4821.',
-      createdAt: '2026-08-18T10:00:00.000Z',
-      handledAt: null,
-      handledBy: null,
-      handledNote: null,
-    }],
-    contactMessageTotal: 1,
-    contactOffset: 0,
-    ...overrides,
-  };
-}
-
-describe('admin system page — contact queue', () => {
-  it('renders the enquiry body, which the table view never fetched at all', async () => {
-    collectAdminSystemSnapshotMock.mockResolvedValue(systemSnapshot());
-
-    const html = await renderPageToHtml(
-      await AdminSystemPage({ searchParams: Promise.resolve({}) }),
-    );
-
-    expect(html).toContain('My generation failed twice and the credits were not returned.');
-    expect(html).toContain('Order #4821.');
-    expect(html).toContain('Refund for a failed video');
-    expect(html).toContain('asha@example.com');
-  });
-
-  it('offers a prefilled reply without exposing the address as a bare link target', async () => {
-    collectAdminSystemSnapshotMock.mockResolvedValue(systemSnapshot());
-
-    const html = await renderPageToHtml(
-      await AdminSystemPage({ searchParams: Promise.resolve({}) }),
-    );
-
-    expect(html).toContain('mailto:asha@example.com?subject=Re%3A%20Refund%20for%20a%20failed%20video');
-  });
-
-  it('keeps the queue scannable by collapsing bodies behind a summary', async () => {
-    collectAdminSystemSnapshotMock.mockResolvedValue(systemSnapshot());
-
-    const html = await renderPageToHtml(
-      await AdminSystemPage({ searchParams: Promise.resolve({}) }),
-    );
-
-    expect(html).toContain('<details');
-    expect(html).toContain('<summary');
-    // Collapsed by default: no `open` attribute on the disclosure.
-    expect(html).not.toMatch(/<details[^>]*\sopen/);
-  });
-
-  it('defaults the queue to open enquiries so it shrinks as it is worked', async () => {
-    collectAdminSystemSnapshotMock.mockResolvedValue(systemSnapshot());
-
-    await renderPageToHtml(
-      await AdminSystemPage({ searchParams: Promise.resolve({}) }),
-    );
-
-    expect(collectAdminSystemSnapshotMock).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.objectContaining({ contactFilter: 'open' }),
-    );
-  });
-
-  it('offers a triage control for each enquiry', async () => {
-    collectAdminSystemSnapshotMock.mockResolvedValue(systemSnapshot());
-
-    const html = await renderPageToHtml(
-      await AdminSystemPage({ searchParams: Promise.resolve({}) }),
-    );
-
-    expect(html).toContain('data-testid="triage"');
-    expect(html).toContain('data-handled="false"');
-  });
-
-  it('passes the URL offset through to the snapshot query', async () => {
-    collectAdminSystemSnapshotMock.mockResolvedValue(systemSnapshot({ contactOffset: 25 }));
-
-    await renderPageToHtml(
-      await AdminSystemPage({ searchParams: Promise.resolve({ contact: '25' }) }),
-    );
-
-    expect(collectAdminSystemSnapshotMock).toHaveBeenLastCalledWith(
-      expect.anything(),
-      { contactOffset: 25, contactFilter: 'open' },
-    );
-  });
-});
 
 describe('admin payouts page — settled history', () => {
   const settled = {
@@ -214,7 +103,9 @@ describe('admin payouts page — settled history', () => {
 
     expect(html).toContain('Deleted creator');
     expect(html).toContain(detachedUserId);
-    expect(html).not.toContain('/admin/users/');
+    // The operator who settled it is the one person linked.
+    expect([...html.matchAll(/href="\/admin\/users\/([^"]*)"/g)].map((link) => link[1]))
+      .toEqual([settled.requests[0].resolvedBy]);
   });
 
   /**
