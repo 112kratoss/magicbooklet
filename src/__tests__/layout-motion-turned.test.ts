@@ -131,6 +131,14 @@ describe('somebody turned after they were given a motion', () => {
     expect(Math.hypot(fell.x - x, fell.z - z)).toBeGreaterThan(0.5);
   });
 
+  // As it is drawn, turned as it stands, and not only near its middle.
+  it.each([['furniture.couch', 'sit', 0.7, 0, 0], ['furniture.couch', 'lie', 0, 0.7, 90], ['prop.bench', 'sit', 0.65, 0, 0], ['furniture.bed', 'lie', 0.5, 0.4, 0]])('stays at the end of a %s, to %s', (assetId, gait, beside, along, headingDeg) => {
+    const alone = doing('dive-roll');
+    const { time, position: { x, z } } = marksOf(alone).at(-1)!;
+    const doc = edited(alone, lasting(20), { op: 'add_entity', sceneId: 'sc1', entityId: 'thing', assetId, x: x + beside, z: z + along, headingDeg } as LayoutOp, { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: time + 2, x, z, gait } } as LayoutOp);
+    expect(marksOf(edited(doc, turn(90))).at(-1)!.position).toEqual(marksOf(doc).at(-1)!.position);
+  });
+
   it.each(['crawl', 'tackle-lunge', 'dive-roll'])('%s: takes along two that were put in between the same two of its marks', (id) => {
     const alone = doing(id);
     const own = marksOf(alone).filter((mark) => mark.keepFacing);
