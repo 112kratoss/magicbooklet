@@ -264,6 +264,9 @@ describe('what a report may cost where built things are in one place', () => {
   });
 });
 
+/** What a layout asks of a page, but for a camera that flows, which every shot made now has. */
+const featuresOf = (doc: Parameters<typeof layoutFeaturesOf>[0]) => layoutFeaturesOf(doc).filter((feature) => feature !== 'cameraPath');
+
 describe('a camera and the size of what it is pointed at', () => {
   const SUBJECTS: [string, Op][] = [
     ['a ship', add('s', 'vehicle.ship', 0, 0)], ['a dragon', add('s', 'animal.dragon', 0, 0)], ['an elephant', add('s', 'animal.elephant', 0, 0)],
@@ -348,17 +351,17 @@ describe('a camera and the size of what it is pointed at', () => {
 
   it('keeps a camera 0.1 m up beside people, and names one that is lower to a page that may not know it', () => {
     const keyed = (y: number) => ok([add('ana', 'person.woman', 0, 0), { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y, z: 3, panDeg: 0, tiltDeg: 0 } }]);
-    expect(layoutFeaturesOf(keyed(0.1))).toEqual([]);
-    expect(layoutFeaturesOf(keyed(0.03))).toEqual(['realSizes']);
+    expect(featuresOf(keyed(0.1))).toEqual([]);
+    expect(featuresOf(keyed(0.03))).toEqual(['realSizes']);
     const mounted = structuredClone(keyed(0.1));
     Object.assign(mounted.scenes[0]!.shots[0]!.camera, { mountEntityId: 'ana' });
     mounted.scenes[0]!.shots[0]!.camera.marks[0]!.position.y = -0.4;
-    expect(layoutFeaturesOf(mounted)).toEqual([]);
+    expect(featuresOf(mounted)).toEqual([]);
   });
 
   it('names a place more than 500 m up, which an older page refuses', () => {
-    expect(layoutFeaturesOf(ok([add('bird', 'animal.bird', 0, 0, { y: 501 })]))).toEqual(['realSizes']);
-    expect(layoutFeaturesOf(ok([add('bird', 'animal.bird', 0, 0, { y: 499 })]))).toEqual([]);
+    expect(featuresOf(ok([add('bird', 'animal.bird', 0, 0, { y: 501 })]))).toEqual(['realSizes']);
+    expect(featuresOf(ok([add('bird', 'animal.bird', 0, 0, { y: 499 })]))).toEqual([]);
   });
 
   it('draws the near wall of a room it stands in, whose far one is metres off', () => {

@@ -20,6 +20,7 @@ import { isEverSeen, type LayoutPlaceLook } from './layout-handoff-looks';
 import type { LayoutMoment, LayoutMomentProvider } from './layout-handoff-moments';
 import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { countWords, figuresGone, keptEveryMove, roomLeft, shorten } from './layout-handoff-shorten';
+import { whatItIs } from './layout-handoff-size';
 import { allAtOnce, type InSteps } from './layout-in-steps';
 import { layoutShotViewer, secondsWords, spanWords, type LayoutShotView } from './layout-handoff-view';
 import { colourWord } from './layout-light';
@@ -143,7 +144,7 @@ interface Part {
 }
 
 function* partsOf(doc: LayoutDoc, cuts: readonly CutView[], model: LayoutHandoffModel, providers: readonly LayoutMomentProvider[]): InSteps<Part[]> {
-  /** People by the colour that was theirs alone, and shots by their notes: said once in a film. */
+  /** People by the colour that was theirs alone, a crowd or a giant by what it is, and shots by their notes: said once in a film. */
   const told = new Set<string>();
   let light: string | undefined;
   const parts: Part[] = [];
@@ -154,7 +155,12 @@ function* partsOf(doc: LayoutDoc, cuts: readonly CutView[], model: LayoutHandoff
     const known = new Set([...told, ...(stays ? view.scene.entities.filter(({ assetId }) => LAYOUT_KIT_IDS.has(assetId)).map(({ id }) => id) : [])]);
     const cut = tellLayoutCut(doc, model, within(providers), { of: 'cut', view, clock: one.clock, known });
     const { shot, light: lit } = cut.partsNow();
-    for (const { id, label } of view.subjects) if (label && shot?.includes(`${view.nameOf(id)} is the ${colourWord(label.color)} `)) told.add(id);
+    for (const entity of view.subjects) {
+      if (!entity.label || !shot) continue;
+      const [name, what] = [view.nameOf(entity.id), whatItIs(entity)];
+      const isIntroduced = what !== null && (shot.includes(`${name}, ${what},`) || (shot.includes(`${name} is the `) && shot.includes(`, ${what},`)));
+      if (isIntroduced || shot.includes(`${name} is the ${colourWord(entity.label.color)} `)) told.add(entity.id);
+    }
     told.add(view.shot.id);
     const sameLight = stays && lit === light;
     light = lit;

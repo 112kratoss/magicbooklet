@@ -343,3 +343,25 @@ describe('a key that a move put into the way of the camera', () => {
     expect(issues((travel) => (travel.to!.note = 'x'))).toHaveLength(1);
   });
 });
+
+describe('a named move in a window, beside the lock that composes', () => {
+  const walks: Op[] = [
+    { op: 'update_shot', shotId: 'sh1', durationS: 9 },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'june', assetId: 'person.woman', x: -6, z: 0, label: 'JUNE' },
+    { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: -6, z: 0, gait: 'walk' }, { time: 9, x: 6, z: 0, gait: 'walk' }] },
+    { op: 'set_camera', shotId: 'sh1', mark: { x: -2, y: 1.6, z: 7, lookAt: { x: -2, y: 1, z: 0 } } },
+  ];
+  const tracked = CAMERA_MOVE_PRESETS.filter(({ track }) => track).map(({ id }) => id);
+
+  it('looks at its subject where they are by the seconds of the shot, and not of the window', () => {
+    expect(tracked.length).toBeGreaterThan(10);
+    for (const presetId of tracked) {
+      const moved = apply(createLayoutDoc(), ...walks, { op: 'apply_camera_move', shotId: 'sh1', presetId, subjectId: 'june', fromS: 5, toS: 8 });
+      expect(shotIn(moved).camera.trackEntityId, presetId).toBeUndefined();
+      const [own, locked] = [cameraOf(moved), cameraOf(apply(moved, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' }))];
+      // Its last key has it look where the lock would.
+      expect(turn(own(8).pan, locked(8).pan), presetId).toBeLessThan(2);
+      expect(turn(own(8).tilt, locked(8).tilt), presetId).toBeLessThan(2);
+    }
+  });
+});

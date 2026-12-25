@@ -141,9 +141,11 @@ describe('who flows', () => {
 });
 
 describe('a layout saved before', () => {
-  // Every move of the catalogue and a hand-made one, evaluated by the engine as it was before the
-  // camera could flow (commit 07c78dc9c), to nine decimals: the last ones are the processor's own.
-  const BEFORE = 'f600d0e4f7795335cb5f9441d7b192229adb6651b1a55253b65eb971244a64b2';
+  // Every move of the catalogue that locks its aim and a hand-made one, evaluated by the engine as it
+  // was before the camera could flow, to nine decimals: the last ones are the processor's own. The lock
+  // is the one of then: since 2026-12-25 a move is given one that composes its picture, and the few that
+  // lock nothing look where that one would.
+  const BEFORE = '7cc3b53a99023937a92ada84ae354ab10fccc774da9f660e60fd6ecc534f654b';
 
   it('plays exactly as it did', () => {
     const hash = createHash('sha256');
@@ -156,9 +158,10 @@ describe('a layout saved before', () => {
     );
     const docs = [
       apply(cast, { op: 'set_camera_marks', shotId: 'sh1', marks: THREE }),
-      ...CAMERA_MOVE_PRESETS.map((preset) => apply(cast, { op: 'apply_camera_move', shotId: 'sh1', presetId: preset.id, subjectId: 'mara' })),
+      ...CAMERA_MOVE_PRESETS.filter(({ track }) => track).map((preset) => apply(cast, { op: 'apply_camera_move', shotId: 'sh1', presetId: preset.id, subjectId: 'mara' })),
     ];
     for (const doc of docs) {
+      delete doc.scenes[0]!.shots[0]!.camera.trackComposes;
       const evaluator = new ShotEvaluator(doc.scenes[0]!, doc.scenes[0]!.shots[0]!);
       for (let frame = 0; frame <= 192; frame += 3) hash.update(exact(evaluator.evaluate(frame / 24)));
       hash.update(exact(evaluator.paths()));

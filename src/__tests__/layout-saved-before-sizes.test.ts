@@ -24,6 +24,9 @@ import saved from './fixtures/layout-before-sizes.json';
 // went, none of two that are more than 10 cm in each other, and 6 came. Of the drawing two things are
 // meant to be new, both plain faults before: the goal has a net of strands in place of a board, and the
 // gazebo a railing in place of a plate across its floor. Every other piece is where it was.
+// The words were taken once more when films came in: a view says of each camera that it stops at its keys,
+// and what is cut by the edge of the picture is in it, so 27 things are no longer told never to be. Held
+// against both sides of that join, no line is new and none that both had is gone.
 const doc = saved as unknown as LayoutDoc;
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -69,8 +72,8 @@ describe('a layout saved before things had sizes', () => {
 
   it('is read and reported on in the same words', () => {
     const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id));
-    expect(digest(JSON.stringify(viewLayout(doc)))).toBe('542b42dd0480d83f861596e37cc882c5df002f62e1bac940dc4f7e9317720c82');
-    expect(digest(JSON.stringify(shots.flatMap((shot) => reportShots(doc, [shot], { now: () => 0 }))))).toBe('9d411b9bd72a226b6aba76460ac904856c4cacd0ef8db39b5a9f46ceef89efdd');
+    expect(digest(JSON.stringify(viewLayout(doc)))).toBe('9b57b8da3c16b0e6fbb90fa7e0436949a5ff7c03c825787f139b5359aa7607bf');
+    expect(digest(JSON.stringify(shots.flatMap((shot) => reportShots(doc, [shot], { now: () => 0 }))))).toBe('26f82205ded47ee6f924cff35f532e797edd8d89e530d22e0a2014158725d7c8');
   });
 
   it('is drawn the same, piece by piece', () => {

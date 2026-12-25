@@ -430,3 +430,22 @@ describe('a film that is longer than one run', () => {
     }
   });
 });
+
+describe('what is in a film that a name does not tell', () => {
+  const crowd: Op[] = [
+    { op: 'update_shot', shotId: 'sh1', durationS: 6 },
+    { op: 'add_crowd', sceneId: 'sc1', entityId: 'fans', count: 200, arrangement: 'rows', x: 0, z: -14, headingDeg: 180, label: 'FANS' },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'june', assetId: 'person.woman', x: 0, z: 0, headingDeg: 180, label: 'JUNE' },
+    { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 2, z: 9, panDeg: 0, tiltDeg: 0, focalLengthMm: 28 } },
+    { op: 'create_shot', sceneId: 'sc1', shotId: 'sh2', durationS: 6 },
+    { op: 'set_camera', shotId: 'sh2', mark: { x: 3, y: 2, z: 8, panDeg: 12, tiltDeg: 0, focalLengthMm: 28 } },
+  ];
+  const cuts: LayoutFilmCut[] = [{ shotId: 'sh1', from: 0, to: 3 }, { shotId: 'sh2', from: 0, to: 3 }, { shotId: 'sh1', from: 3, to: 6 }];
+
+  it.each([['in words alone', ROOMY], ['beside its clip', { ...HAPPY, wordsFor: ROOMY.wordsFor, mostCharacters: 50_000 }]])('is told once, %s', (_, model) => {
+    const { prompt, cuts: told3 } = told(model, cuts, crowd);
+    expect(prompt.split('200 people in rows')).toHaveLength(2);
+    expect(told3[0]!.words).toContain('200 people in rows');
+    expect(told3[1]!.words).toContain('FANS');
+  });
+});
