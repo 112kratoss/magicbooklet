@@ -11,10 +11,18 @@ vi.mock('@/lib/ai-usage-ledger', () => ({
 vi.mock('@/lib/unified-generation-start-service', () => ({ startUnifiedGenerationForRoute: vi.fn() }));
 vi.mock('@/lib/server-helpers', () => ({ resolveOwnedStoredMediaUrl: vi.fn(async (_c: unknown, url: string) => `${url}?signed`) }));
 /** The writing models: the reading's answer, a rewrite's, and the director's, told apart by what they are asked. */
-const models = vi.hoisted(() => ({ reading: '' as string, directorDown: false, asks: [] as Array<{ system: string; user: string; imageUrls?: string[] }> }));
+const models = vi.hoisted(() => ({ reading: '' as string, directorDown: false, looks: false, whileLooking: () => undefined as void, asks: [] as Array<{ system: string; user: string; imageUrls?: string[] }> }));
+/** The panels cut out of the pages, for the tests that look closely. */
+vi.mock('@/lib/manga-panel-cuts', () => ({ cutMangaPanels: vi.fn(async (_pages: string[], cuts: unknown[]) => { models.whileLooking(); return cuts.map(() => (models.looks ? 'data:image/jpeg;base64,AAAA' : null)); }) }));
 /** The director's shots, or the reviewer's nothing to put right. */
 const direction = vi.hoisted(() => (system: string) => {
   if (system.startsWith('You check a shot list')) return '{"faults":[]}';
+  if (system.startsWith('You are shown one panel')) return JSON.stringify({ eResult: 'misses', fMoment: 'THE RAIN SWORDSWOMAN cuts only rain.' });
+  if (system.startsWith('You write the model sheet')) return JSON.stringify({ aArms: 'Bare from the shoulder.' });
+  if (system.startsWith('You are the character designer')) return JSON.stringify({ bCast: [] });
+  if (system.startsWith('You are the story editor')) {
+    return JSON.stringify({ bPanels: [{ aPanel: 3, bMoment: 'She leaps, and her blade cuts only rain.', cResult: 'misses' }], fPlan: [1, 2, 3].map((atPanel) => ({ atPanel, seconds: 3 })) });
+  }
   if (models.directorDown) throw new Error('Kie API returned 503');
   return JSON.stringify({ actionFilm: false, shots: [1, 2, 3].map((atMoment) => ({ act: 'THE RAIN SWORDSWOMAN leaps.', atMoment, camera: 'Low.', says: [], seconds: 3 })) });
 });
@@ -85,7 +93,9 @@ async function open(body: StudioRow, reading: Record<string, unknown> = READING)
     client: db.client, userId: USER, surface: 'web', template: 'manga-to-anime',
     body: { idempotencyKey: '11111111-1111-4111-8111-111111111111', settings: { durationSeconds: 10, quality: '480p' }, ...body },
   }, { quote: async () => QUOTE, readBalance: async () => 1000 });
+  let takenAt = 0;
   const drive = async (id?: string, patch?: StudioRow) => {
+    takenAt = clock + 1000;
     if (id) Object.assign(db.tables.generations.find((row) => row.id === id)!, patch);
     return await driveAnimeStudioRun({
       client: db.client, runId: db.tables.anime_studio_runs[0].id as string, lockedBy: 'pass', passEndsAt: Date.now() + 600_000, force: true,
@@ -98,7 +108,7 @@ async function open(body: StudioRow, reading: Record<string, unknown> = READING)
     inputs: (inputs as { slot: string; url: string }[]).map(({ slot, url }) => `${slot} ${url}`),
   }));
   const view = async () => await toAnimeStudioRunDto(db.client, db.tables.anime_studio_runs[0] as AnimeStudioRunRow, { signMedia: deps.signMedia });
-  return { drive, sent, view };
+  return { drive, sent, view, row: () => db.tables.anime_studio_runs[0], taken: () => takenAt };
 }
 const drew = { status: 'succeeded', output_url: 'https://x.supabase.co/frame.png' };
 const filmed = { status: 'succeeded', output_url: 'https://x.supabase.co/clip.mp4' };
@@ -107,6 +117,8 @@ const refused = { status: 'failed', error_message: FLAGGED };
 beforeEach(() => {
   vi.clearAllMocks();
   models.directorDown = false;
+  models.looks = false;
+  models.whileLooking = () => undefined;
 });
 
 describe('a run of Manga to anime', () => {
@@ -156,6 +168,33 @@ describe('a run of Manga to anime', () => {
     expect(row.scene?.unfinished).toBeUndefined();
     expect(models.asks.filter(({ imageUrls }) => imageUrls?.length)).toHaveLength(1);
     expect(markAiUsageSucceeded).toHaveBeenCalledTimes(1);
+  });
+
+  it('looks closely at the panels once, between the reading and the direction, and films what it saw', async () => {
+    models.looks = true;
+    models.directorDown = true;
+    const run = await open({ pictures: [page(1), page(2)] });
+    expect(await run.drive()).toMatchObject({ status: 'writing', write_try: 1 });
+    const looks = () => models.asks.filter(({ system }) => /^You are shown one panel|^You write the model sheet|^You are the (?:story editor|character designer)/.test(system)).length;
+    const seen = looks();
+    expect(seen).toBeGreaterThan(4);
+    models.directorDown = false;
+    const row = await run.drive();
+    // The direction that failed is asked again alone: neither the pages nor the panels are paid for twice.
+    expect(looks()).toBe(seen);
+    expect(row.scene?.scene).toContain('cuts only rain. The strike hits nothing but air.');
+    expect(row).toMatchObject({ status: 'drawing' });
+    expect(markAiUsageSucceeded).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds on to its run for as long as its parts take: each one done renews the lease', async () => {
+    const run = await open({ pictures: [page(1)] });
+    const leases: Array<string | null> = [];
+    models.whileLooking = () => { leases.push(run.row().locked_at as string | null); };
+    await run.drive();
+    // Stored when the pages were read, a clock tick or more after the run was taken.
+    expect(new Date(leases[0]!).getTime()).toBeGreaterThan(run.taken());
+    expect(run.row().locked_at).toBeNull();
   });
 
   it('gives the writer back when the pages were read and no direction ever came', async () => {

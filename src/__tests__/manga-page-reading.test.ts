@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   chooseMangaMoments,
+  mangaMostSpeechSeconds,
   mangaMomentCount,
   mangaMostMoments,
   mangaPanelPlace,
@@ -151,6 +152,20 @@ describe('the moments a clip films', () => {
   it('gives a panel with a line to say longer than a silent one of the same weight', () => {
     const [talking, silent] = chooseMangaMoments([panel('a', null, { lines: [says('You are late, and the storm is not.')] }), panel('b', null)], 10);
     expect(talking.seconds).toBeGreaterThan(silent.seconds);
+  });
+
+  it('keeps a fight to a line or two, and leaves the shortest one a last word', () => {
+    const panels = [
+      panel('a', null, { lines: [says('Let us see how well you stand.')], weight: 3 }),
+      panel('b', null, { lines: [says('I can go all out against you.')], weight: 4 }),
+      panel('c', null, { lines: [says('Oh, wow.')], weight: 5 }),
+    ];
+    const heard = (seconds: number, action: boolean) => chooseMangaMoments(panels, seconds, action).flatMap(({ lines }) => lines.map(({ spoken }) => spoken));
+    expect(heard(15, false)).toHaveLength(3);
+    expect(heard(15, true)).toEqual(['Oh, wow.']);
+    expect(heard(5, true)).toEqual(['Oh, wow.']);
+    expect(mangaMostSpeechSeconds(15, true)).toBe(4.5);
+    expect(mangaMostSpeechSeconds(5, true)).toBe(2);
   });
 
   it('cuts speech from the lightest panel first until the clip has room for the drawing', () => {

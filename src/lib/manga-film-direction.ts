@@ -12,7 +12,7 @@
  * Nothing in this file calls a model, reads the database or spends a credit.
  */
 
-import { mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
+import { MANGA_LINE_ONSET_SECONDS, mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
 import { ANIME_STUDIO_VIDEO_MODEL_ID } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import { startPromptMaxLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
 
@@ -171,7 +171,7 @@ export function mangaSpokenSeconds(moments: readonly MangaMoment[]): number {
 
 /** How long a shot must be for what is said in it: the model takes up to a second to start a line. */
 function speechRoom(lines: readonly Pick<MangaLine, 'spoken'>[]): number {
-  return lines.length ? 0.8 + lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken), 0) : 0;
+  return lines.length ? MANGA_LINE_ONSET_SECONDS + lines.reduce((all, line) => all + mangaSpeechSeconds(line.spoken), 0) : 0;
 }
 
 /**
@@ -225,11 +225,12 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     '- Shots of 1.5 to 3.5 seconds. Acting in small steps in order: a glance, a breath, a hand that stops, a turn. Something moves in every shot, and the camera has a reason to be where it is.',
     '',
     'EVERY SHOT',
-    `- aHits: write this first: every hit in the shot, one entry each, in ${long ? 'one or two words: the kind it is' : 'at most six words'}. Empty in a film that is no action film.`,
+    `- aHits: write this first: every hit in the shot, one entry each, in ${long ? 'one or two words: the kind it is' : 'at most six words'}; in a shot with a line, the speaker's move. Empty in a film that is no action film.`,
     '- atMoment: the moment it films or leads into, from 1. Every moment has at least one shot.',
     `- camera: at most ${long ? 10 : 18} words: how close, from where, how it moves, and how it cuts in from the shot before (on a fist, through a flash, a whip pan). A view from the front is front-on, never full frontal. Never the same view twice running, and never two people side by side seen from the front.`,
     '- How a moment is drawn is a still picture: take its angle and its force, not what stands in front of it. No limb, foot or object covers the face that matters or fills the picture: one drawn towards the reader whips past the lens in a shot of its own, before the face.',
     '- A shot with a line is close on the speaker\'s face and upper body, seen clearly, and no longer than the line needs. Whatever happens before it has its own shot.',
+    '- In an action film nobody stands to speak, and the fight does not wait for a line: the speaker is in the middle of a move that carries their whole body, a charge, a slide back, a turn out of a guard, a rise from the ground, and the camera goes with them. aHits names that move, and act tells it. A raised fist, a stance, a grin or a power that glows is no move.',
     '- says: the numbers of the lines said in it. Every line is said once, in its own moment, in a shot where the speaker\'s mouth is seen and which is long enough for it: the seconds are given beside each line. Never write the words themselves.',
     `- seconds: its length. All of them add up to ${durationSeconds}.`,
     '- The last shot ends on an act or a change in a face, still moving when the film stops.',
@@ -242,7 +243,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
       ? 'firstFrame: "" : the film opens on a picture that is given, and the first shot moves out of it.'
       : 'firstFrame: at most 45 words: the first picture, already in motion: lens height, tilt, who is on which third, the line of action, what is blurred in front.',
     'physics: at most 40 words: what the blows and the place do to each other: dust, glass, cloth, hair, water, cracks that stay.',
-    'worldRules: at most 40 words: how any power or weapon in the story looks and behaves. "" when there is none.',
+    'worldRules: at most 40 words: how any power or weapon in the story looks and behaves. "" when there is none. Nothing here or anywhere of how the characters are designed: their looks are settled and written beside your shots.',
     'audio: at most 35 words: the sounds, in order. No music, and never the words of a line.',
     'Never put anything in quotation marks.',
   ].join('\n');
@@ -275,6 +276,32 @@ function records(value: unknown): Record<string, unknown>[] {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * What a director says who puts others in the place of the cast. Shown characters it knows, GPT-6.3 Astra
+ * would not have them animated: six of its nine plans for known fights asked for "original fighter designs"
+ * among the rules of the world, and one renamed everybody in its shots (2026-12-26). A finished film was made
+ * from such a brief: one of its two fighters was somebody else.
+ */
+const PUTS_OTHERS_IN = /\boriginal\s+(?:[\w-]+\s+){0,3}(?:designs?|characters?|fighters?|figures?|identit(?:y|ies)|models?|cast|duo|pair|trio|quartet|likeness(?:es)?)\b|\b(?:new|distinct|generic|alternative)\s+(?:new\s+)?(?:character|fighter|cast)\s+(?:designs?|models?)\b|\bproduction labels?\b|\bcopyright\w*|\btrademark\w*|\brecogni[sz]able\s+(?:[\w-]+\s+){0,2}(?:characters?|cast|likeness(?:es)?|franchise)\b/i;
+
+/**
+ * Whether an answer about the film is about other people than its cast: it says so somewhere, or gives them
+ * all other names. Who they are was settled from the person's own pages, so such a
+ * direction is none of this film's, and is not used.
+ */
+export function replacesTheCast(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments'>): boolean {
+  const said = (value: unknown): boolean => (typeof value === 'string'
+    ? PUTS_OTHERS_IN.test(value)
+    : value !== null && typeof value === 'object' && Object.values(value).some(said));
+  if (said(answer)) return true;
+  // Renamed: the list of who moves how, and every shot, names people and none of them is of the cast.
+  const names = (texts: readonly unknown[]) => namesIn(texts.map((text) => spellScreenNames(textOf(text), film.cast)).join(' '), film.cast).length;
+  const movers = records(answer.movement).map(({ screenName }) => screenName).filter((name) => textOf(name));
+  return movers.length > 0 && names(movers) === 0
+    && names(records(answer.shots).map(({ act }) => act)) === 0
+    && names(film.moments.map(({ moment }) => moment)) > 0;
 }
 
 /** A screen name however a writer spelled it: "the white-haired fighter" is THE WHITE HAIRED FIGHTER. */
@@ -441,12 +468,17 @@ export function slownessOf(answer: Readonly<Record<string, unknown>>, plan: Mang
   const problems = missed.length ? [`No shot films moment ${missed.join(', ')}.`] : [];
   if (!plan.action) return problems;
   const { least } = mangaShotCount(film.durationSeconds);
-  const hits = hitsOf(plan);
+  // What a speaker does under a line is a move, not one of the fight's hits.
+  const underLines = plan.shots.reduce((all, { says, hits: own = 0 }) => all + (says.length > 0 ? own : 0), 0);
+  const listed = hitsOf(plan);
+  const hits = listed === null ? null : listed - underLines;
   const leastHits = mangaLeastHits(film.durationSeconds, mangaSpokenSeconds(film.moments), plan.fight);
   if (hits !== null && hits < leastHits * ENOUGH_HITS) {
     problems.push(`Only ${hits} ${plan.fight ? 'hits' : 'moves'}: this film needs at least ${leastHits}. Give the small acts less time and fill the long takes.`);
   }
   if (plan.shots.length < least) problems.push(`Only ${plan.shots.length} shots: cut it into at least ${least}.`);
+  const standing = plan.shots.flatMap(({ says, hits: own }, index) => (says.length > 0 && own === 0 ? [index + 1] : []));
+  if (standing.length) problems.push(`Shot ${standing.join(', ')}: the speaker stands still. Give them a move that carries their whole body while they speak.`);
   const slow = plan.shots.flatMap(({ act, camera }, index) => (SLOW.test(`${act} ${camera}`) || STILL_CAMERA.test(camera) ? [index + 1] : []));
   if (slow.length) problems.push(`Shot ${slow.join(', ')} slows down or stands still: play it at full speed.`);
   const long = plan.shots.flatMap(({ seconds, says }, index) => (says.length === 0 && seconds > LONGEST_SILENT_SHOT + 0.2 ? [index + 1] : []));

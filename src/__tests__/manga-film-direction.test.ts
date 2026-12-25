@@ -15,6 +15,7 @@ import {
   mangaSpokenSeconds,
   readMangaFilmPlan,
   repairMangaPlan,
+  replacesTheCast,
   slownessOf,
   spellScreenNames,
   type DirectedFilm,
@@ -48,6 +49,42 @@ const answer = (change: Record<string, unknown> = {}) => ({
 });
 const plan = (change: Record<string, unknown> = {}, film = FILM) => readMangaFilmPlan(answer(change), film)!;
 const total = (shots: ReadonlyArray<{ seconds: number }>) => shots.reduce((all, { seconds }) => all + seconds, 0);
+
+describe('a director who puts others in the place of the cast', () => {
+  it('is known by what it says, as the strong model said it of known characters', () => {
+    // From its own plans of 2026-12-26, and the last from the brief of a finished film with the wrong person in it.
+    for (const worldRules of [
+      'Use original designs: a crystalline duelist and an angular obsidian commander.',
+      'Retain the screen names as production labels only.',
+      'Original adult fighters with distinct silhouettes and graphic identities.',
+      'Use two original adult fighters with distinct new character designs, consistent throughout.',
+      'Unarmed combat only. Use original character identities and consistent model sheets.',
+      'Original supernatural fighters: a ceramic-masked aerial adept and a stone automaton.',
+      'Original character models with distinct silhouettes and graphic motifs, consistent throughout.',
+    ]) expect(replacesTheCast(answer({ worldRules }), FILM), worldRules).toBe(true);
+    expect(replacesTheCast(answer({ approach: 'Use an original quartet rather than recreating the recognizable copyrighted characters.' }), FILM)).toBe(true);
+  });
+
+  it('is known by the names, when it gave everybody another', () => {
+    const renamed = SHOTS.map((entry) => ({ ...entry, act: 'THE KITE catches THE MILL\'s blade and ducks THE MANTLE.' }));
+    const movement = [{ screenName: 'THE KITE', moves: 'Glides.' }, { screenName: 'THE MILL', moves: 'Turns.' }];
+    expect(replacesTheCast(answer({ shots: renamed, movement }), FILM)).toBe(true);
+    // Told as "he" and "she" they are still themselves, and a film of nobody in particular has nobody to replace.
+    expect(replacesTheCast(answer({ shots: [shot(1, 'He slides past her and swings.')] }), FILM)).toBe(false);
+    expect(replacesTheCast(answer({ shots: renamed, movement }), { ...FILM, moments: [moment('The bridge falls.')] })).toBe(false);
+  });
+
+  it('is not one who only speaks of the world', () => {
+    expect(replacesTheCast(answer(), FILM)).toBe(false);
+    for (const worldRules of ['The original blade returns to its sheath.', 'Each new figure of smoke fades in a second.', 'The design on the floor lights up.', 'Two distinct shockwaves cross.']) {
+      expect(replacesTheCast(answer({ worldRules }), FILM), worldRules).toBe(false);
+    }
+  });
+
+  it('is told beforehand that the looks are not theirs to choose', () => {
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toMatch(/worldRules: .*looks are settled/);
+  });
+});
 
 describe('asking for the direction', () => {
   it('asks for a fight in shots that hold several hits, at full speed', () => {
@@ -232,11 +269,12 @@ describe('what makes a direction slow', () => {
   it('is too few hits, when the director has listed them', () => {
     const listed = (each: number, change: Record<string, unknown> = {}) => answer({ ...change, shots: SHOTS.map((entry) => ({ ...entry, aHits: Array.from({ length: each }, () => 'fist into guard') })) });
     const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM);
-    expect(problems(listed(1)).join(' ')).toMatch(/^Only 8 hits: this film needs at least 2\d\./);
-    expect(problems(listed(2)).join(' ')).toMatch(/^Only 16 hits/);
+    // Eight shots, one of them a line's: what a speaker does under it is no hit of the fight's.
+    expect(problems(listed(1)).join(' ')).toMatch(/^Only 7 hits: this film needs at least 2\d\./);
+    expect(problems(listed(2)).join(' ')).toMatch(/^Only 14 hits/);
     expect(problems(listed(3))).toEqual([]);
     // A hit or two short is not worth asking again for.
-    const short = answer({ shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index < 6 ? 3 : 2 }, () => 'fist into guard') })) });
+    const short = answer({ shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index < 7 ? 3 : 2 }, () => 'fist into guard') })) });
     expect(mangaLeastHits(15, mangaSpokenSeconds(FILM.moments))).toBeGreaterThan(22);
     expect(problems(short)).toEqual([]);
     // A talk has none, and an answer that listed none is judged by the rest.
@@ -244,12 +282,21 @@ describe('what makes a direction slow', () => {
     expect(problems(answer())).toEqual([]);
   });
 
+  it('is a speaker who stands still, in a film that lists its hits', () => {
+    // Half of a paid clip was two fighters posing under their lines (2026-12-26).
+    const speech = (aHits: string[]) => answer({ shots: SHOTS.map((entry, index) => ({ ...entry, aHits: index === 4 ? aHits : ['hook into guard', 'knee into guard', 'elbow into guard', 'low sweep'] })) });
+    const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM).join(' ');
+    expect(problems(speech([]))).toMatch(/^Shot 5: the speaker stands still\./);
+    expect(problems(speech(['skids backwards']))).toBe('');
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toContain('In an action film nobody stands to speak');
+  });
+
   it('is counted in moves, and fewer of them, where nobody strikes', () => {
     const chase = (each: number, change: Record<string, unknown> = {}) => answer({ actionKind: 'chase or disaster', ...change, shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index < 4 ? each + 1 : each }, () => 'leap over cart') })) });
     const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM);
     // Twelve leaps and near misses in fifteen seconds are a chase, and no slow fist fight.
     expect(problems(chase(1))).toEqual([]);
-    expect(problems(chase(1, { actionKind: 'fight' })).join(' ')).toMatch(/^Only 12 hits/);
+    expect(problems(chase(1, { actionKind: 'fight' })).join(' ')).toMatch(/^Only 11 hits/);
     expect(problems(chase(0)).join(' ')).toMatch(/^Only 4 moves: this film needs at least 1\d/);
     const brief = composeMangaBrief(FILM, plan({ actionKind: 'chase or disaster', shots: SHOTS.map((entry, index) => ({ ...entry, aHits: Array.from({ length: index === 0 ? 5 : 1 }, () => 'leap') })) }));
     expect(brief).toMatch(/One continuous take, 5 moves in [\d.]+ seconds/);

@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import {
+  ANIME_STUDIO_PASS_BUDGET_MS,
   createAnimeStudioRunForRoute,
   quoteAnimeStudioForRoute,
   resumeAnimeStudioRunForRoute,
@@ -30,5 +33,13 @@ describe('Anime Studio routes against the mobile contract', () => {
     // The switch stops new work only: a scene already started is read, and moved on, to its end.
     expect(endpoints.listAnimeStudioRuns.errors).not.toHaveProperty('paused');
     expect(endpoints.getAnimeStudioRun.errors).not.toHaveProperty('paused');
+  });
+
+  it('lets each route that drives a run live longer than the pass it starts, and no longer than Vercel allows', () => {
+    for (const route of ['runs', 'runs/[id]', 'runs/[id]/resume']) {
+      const [, seconds] = /export const maxDuration = (\d+);/.exec(readFileSync(`src/app/api/anime-studio/${route}/route.ts`, 'utf8')) ?? [];
+      expect(Number(seconds) * 1_000, route).toBeGreaterThanOrEqual(ANIME_STUDIO_PASS_BUDGET_MS + 30_000);
+      expect(Number(seconds), route).toBeLessThanOrEqual(800);
+    }
   });
 });
