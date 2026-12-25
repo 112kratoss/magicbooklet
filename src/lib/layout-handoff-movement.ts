@@ -8,6 +8,7 @@ import { assetSpec } from '@/vendor/blockout/engine/assets';
 import type { Entity, GaitId } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_MOMENT_WEIGHT, type LayoutFootwork, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
+import { isInside, isOn } from './layout-handoff-frame';
 import { isLying, marksOf, placeWords, SAME_PLACE_M, sizeWords, STEP_S, timesOf, type LayoutShotView } from './layout-handoff-view';
 import { cameraBasis } from './layout-shot-report';
 
@@ -238,6 +239,14 @@ function moveWords(view: LayoutShotView, entity: Entity, seen: Seen, verb: strin
   return `${goes}, ${stops ? 'and stops' : 'still moving at the end,'} ${endWords(view, entity, seen.to)}`;
 }
 
+/** Whether the camera is in it, or stands on it and rides with it: then it goes nowhere in the picture. */
+function carriesCamera(view: LayoutShotView, entity: Entity, time: number): boolean {
+  const state = view.stateOf(entity.id, time);
+  const { rig, mountEntityId } = view.shot.camera;
+  const { position } = view.at(time).camera;
+  return state !== undefined && !hasBody(entity) && (isInside(entity, state, position) || (rig === 'carMount' && mountEntityId === entity.id && isOn(entity, state, position, 1.7)));
+}
+
 /** One move, of what goes or, where that is out of the picture all along, of whoever it carries. Null: none of it is seen. */
 function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers: boolean): LayoutMoment | null {
   const midway = (leg.from + leg.to) / 2;
@@ -247,6 +256,10 @@ function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers:
     if (!seen) continue;
     const state = view.stateOf(one.id, midway)!;
     const verb = one !== entity ? 'rides' : isLying(state) ? 'slides along the ground' : verbOf(entity, state.gait);
+    if (one === entity && carriesCamera(view, entity, midway)) {
+      const stops = leg.to < view.shot.duration - STEP_S;
+      return { atS: leg.from, lengthS: leg.to - leg.from, who: one.id, words: `${view.nameOf(entity.id)} ${verb} on, the camera on board${stops ? ', and stops' : ''}`, weight: weightOf([entity, ...carries]) };
+    }
     const words = moveWords(view, one, seen, verb, one === entity ? carries : [], withNumbers);
     return { atS: seen.from, lengthS: seen.to - seen.from, who: one.id, words, weight: weightOf([entity, ...carries]) };
   }
