@@ -15,6 +15,8 @@
  *
  * A pose is turned as it is put on the timeline, and a mark keeps the pose it was given. So a
  * layout stored before this plays as it did, until its motion is applied again.
+ *
+ * Three motions are not the library's any more: layout-motions-own.ts.
  */
 
 import { bodyPoints, mannequinRig, type Joints } from './layout-mannequin';
@@ -24,9 +26,6 @@ const TURNED: ReadonlySet<string> = new Set(['shoulderLX', 'shoulderRX', 'elbowL
 
 /** Both legs bent at once and yet stretched out behind: pushing with the whole body. */
 const LEGS_BEHIND: ReadonlySet<string> = new Set(['push-heavy-object']);
-
-/** Crawling: each knee is drawn up under the body in turn, which the library wrote positive as for two bent legs. */
-const KNEES_DRAWN_UP: ReadonlySet<string> = new Set(['crawl-fast-military']);
 
 /** Face down with the body straight. The library folds them flat at the waist over legs that stand. */
 const FACE_DOWN: ReadonlySet<string> = new Set(['trip-and-fall-flat', 'push-ups', 'swim-freestyle']);
@@ -56,7 +55,7 @@ export function drawnJoints(joints: Joints, motionId?: string): Joints {
     const kick = (hipLX - hipRX) / 2;
     return { ...drawnJoints(rest), ...(kick === 0 ? {} : { hipLX: -kick, hipRX: kick }), bodyPitch: -torsoX };
   }
-  const hipsAsWritten = motionId !== undefined && KNEES_DRAWN_UP.has(motionId) ? true : bothLegsBent(joints) && !(motionId !== undefined && LEGS_BEHIND.has(motionId));
+  const hipsAsWritten = bothLegsBent(joints) && !(motionId !== undefined && LEGS_BEHIND.has(motionId));
   return Object.fromEntries(
     Object.entries(joints).map(([joint, angle]) => {
       const turns = TURNED.has(joint) || ((joint === 'hipLX' || joint === 'hipRX') && !hipsAsWritten);

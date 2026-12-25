@@ -58,6 +58,24 @@ function drawn(assetId: string, joints: Joints) {
 }
 
 describe("the mannequin's skeleton", () => {
+  // Until 2026-12-25 they leaned back.
+  it.each(['stand', 'gesture', 'walk', 'jog', 'run', 'crouch', 'sit'] as const)('draws an older person who is told to %s stooping ahead, by as much as they leaned back', (gait) => {
+    const back = (assetId: string) => {
+      const built = buildAsset(assetId);
+      built.animate!({ gait, phase: 0.25, speed: 0, distance: 0, time: 0 });
+      return built.group.children[0]!.children[0]!.children.find((node) => (node as THREE.Group).isGroup)!.rotation.x;
+    };
+    expect(back('person.elderly')).toBeCloseTo(back('person.man') - 0.18);
+  });
+
+  it('draws an older person who lies down as flat as anyone, on their face, on their back and brought down in a fight', () => {
+    for (const pose of [{ gait: 'lie' }, { gait: 'stand', overrides: { bodyPitch: Math.PI / 2 } }] as const) {
+      const built = buildAsset('person.elderly');
+      built.animate!({ phase: 0, speed: 0, distance: 0, time: 0, ...pose });
+      expect(built.group.children[0]!.children[0]!.children.find((node) => (node as THREE.Group).isGroup)!.rotation.x).toBeCloseTo(0);
+    }
+  });
+
   it.each(PEOPLE)('%s has its hands, feet and head where the drawing code puts them', (assetId) => {
     const ours = bodyPoints(mannequinRig(assetId), POSE);
     const theirs = drawn(assetId, POSE);
