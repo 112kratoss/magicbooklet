@@ -45,6 +45,56 @@ describe('the pictures of a layout', () => {
     expect(wide.drawn.map((one) => one.at_s)).toEqual([0, 1.6, 3.2, 4.8, 6.4, 8]);
   });
 
+  it('has the effects of a shot in its frames, says what of them it leaves out, and holds the heaviest', async () => {
+    const effect = (effectId: string, kind: string, more: Record<string, unknown> = {}) => ({ op: 'set_effect', sceneId: 'sc1', effectId, kind, ...more });
+    const ana = [add('ana', 'person.woman', 0, 0), camera('sh1', 0, 6)];
+    const orange = async (doc: LayoutDoc, at: number) => {
+      const { image } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [at] });
+      const { data } = await pixels(image.data);
+      let count = 0;
+      for (let index = 0; index < data.length; index += 3) if (data[index]! > 200 && data[index + 1]! < 190 && data[index + 2]! < 90) count++;
+      return count;
+    };
+    const boom = made([...ana, effect('boom', 'explosion', { at: { x: 1, z: 0 }, startS: 2, sizeM: 3 })]);
+    expect([await orange(boom, 1), (await orange(boom, 2.4)) > 1000]).toEqual([0, true]);
+    // Somebody who is not there yet is not in the frame, and has no name on it.
+    const away = made([...ana, { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 4 }] }]);
+    const seen = (time: number) => new PictureStage(away.scenes[0]!, away.scenes[0]!.shots[0]!).frameAt(time, { width: 200, height: 112 }).subjects.has('ana');
+    expect([seen(1), seen(5)]).toEqual([false, true]);
+
+    const heaviest = made([
+      ...ana,
+      ...Array.from({ length: 20 }, (_, index) => effect(`e${index}`, ['explosion', 'fire', 'smoke', 'lightning'][index % 4]!, { at: { x: (index % 5) - 2, z: -index / 4 }, startS: 0, strength: 1, lengthS: 8 })),
+      effect('s', 'snow', { strength: 1 }), effect('r', 'rain', { strength: 1 }), effect('w', 'fog'),
+    ]);
+    const all = await drawLayoutPictures(heaviest, { kind: 'shot', shotId: 'sh1' });
+    expect(all.drawn).toHaveLength(LAYOUT_PICTURE_LIMITS.shotFrames);
+    expect(all.notDrawn).toEqual([]);
+    expect(all.words).toMatch(/A fog effect is drawn.*Snow and rain are thinner here/u);
+    expect((await drawLayoutPictures(heaviest, { kind: 'above', shotId: 'sh1' })).words).toMatch(/Effects are not on a plan/u);
+    expect((await drawLayoutPictures(made(ana), { kind: 'shot', shotId: 'sh1' })).words).not.toMatch(/fog effect|Effects are|thinner/u);
+  });
+
+  it('counts whoever stands in smoke, or far off in fog, as hidden by it, and nobody by rain', async () => {
+    const effect = (effectId: string, kind: string, more: Record<string, unknown>) => ({ op: 'set_effect', sceneId: 'sc1', effectId, kind, ...more });
+    const seen = async (z: number, ...effects: Record<string, unknown>[]) => {
+      const doc = made([add('ana', 'person.woman', 0, z), camera('sh1', 0, 6), ...effects]);
+      const { hidden, words } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [3] });
+      return { hidden, seen: words.split('\n').find((line) => line.startsWith('SEEN'))! };
+    };
+    expect((await seen(0)).hidden).toEqual([]);
+    const smoke = await seen(0, effect('cloud', 'smoke', { at: { x: 0, z: 0 }, startS: 0, sizeM: 4, strength: 1 }));
+    expect(smoke.hidden).toEqual([expect.objectContaining({ entity_id: 'ana', behind: 'cloud' })]);
+    expect(smoke.hidden[0]!.hidden_percent).toBeGreaterThan(60);
+    expect(smoke.seen).toMatch(/ana.*cloud/u);
+    // Beside the smoke she is seen, and so is somebody near in a fog that swallows the far end.
+    expect((await seen(0, effect('cloud', 'smoke', { at: { x: 9, z: -4 }, startS: 0, sizeM: 1 }))).hidden).toEqual([]);
+    const fog = effect('mist', 'fog', { strength: 1 });
+    expect((await seen(3, fog)).hidden).toEqual([]);
+    expect((await seen(-3, fog)).hidden).toEqual([expect.objectContaining({ entity_id: 'ana', behind: 'mist', hidden_percent: 100 })]);
+    expect((await seen(0, effect('wet', 'rain', { strength: 1 }))).hidden).toEqual([]);
+  });
+
   it('shows twelve shots at most and names the rest', async () => {
     const doc = made([add('ana', 'person.woman', 0, 0), camera('sh1', 0, 6), ...shots(11)]);
     const all = doc.scenes[0]!.shots.map((shot) => shot.id);

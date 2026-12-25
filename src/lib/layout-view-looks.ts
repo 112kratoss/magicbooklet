@@ -60,10 +60,16 @@ export function configureRenderer(renderer: THREE.WebGLRenderer, look: LayoutLoo
 export const SCENE_GROUND_NAME = '__ground';
 export const SCENE_SKY_NAME = '__sky';
 export const SCENE_SUN_TARGET_NAME = '__sunTarget';
+/** The one group that holds the effects of a layout: fire, smoke, weather (layout-effects-view.ts). */
+export const SCENE_EFFECTS_NAME = '__effects';
+/** A mesh's `userData` key: it fills the depth buffer for a subject that is fading, and has no colour in any look. */
+export const DEPTH_ONLY_KEY = 'layoutDepthOnly';
+/** On the scene's `userData` while it wears the flat look. */
+export const FLAT_LOOK_KEY = 'layoutFlatLook';
 /** The one group that holds every editor aid: grid, marks, paths, camera body, selection, gizmo. */
 export const SCENE_AIDS_NAME = '__aids';
 
-const PICTURE_ROOT_NAMES = new Set([SCENE_GROUND_NAME, SCENE_SKY_NAME, SCENE_SUN_TARGET_NAME]);
+const PICTURE_ROOT_NAMES = new Set([SCENE_GROUND_NAME, SCENE_SKY_NAME, SCENE_SUN_TARGET_NAME, SCENE_EFFECTS_NAME]);
 
 /** Whether a child of the scene's root belongs in an exported frame. */
 export function isPictureRoot(child: THREE.Object3D): boolean {
@@ -118,6 +124,8 @@ export interface FlatLookTarget {
  *   is its subject's colour lightened or darkened, so a face still reads when it is one colour.
  * - Light is even: a flat hemisphere and a weak key, so planes still separate and nothing is dark.
  * - No sky, no fog, no shadow-catching ground.
+ * - Effects are left as they are: they have no light on them and their own fixed colours, and the
+ *   fog of a fog effect is put back by the view as it draws the frame.
  */
 /** A mesh's `userData` key that marks it as an accent of its subject in the flat look: 'light', 'dark', or 'shade' between dark and the subject. */
 export const FLAT_ACCENT_KEY = 'layoutFlatAccent';
@@ -129,11 +137,91 @@ export type FlatAccent = 'light' | 'dark' | 'shade';
  */
 export const BEFORE_DRAWN_KEY = 'layoutBeforeDrawn';
 export type BeforeDrawn = (camera: THREE.Camera, pixelsHigh: number) => void;
+/** A part's `userData` key for how much of its subject is there, 0 to 1, while the studio fades them: a part that sets its own opacity before it is drawn takes that share of it. */
+export const THERE_KEY = 'layoutThere';
 const FLAT_ACCENT_TOWARD: Record<FlatAccent, { color: number; share: number }> = {
   light: { color: 0xffffff, share: 0.78 },
   dark: { color: 0x000000, share: 0.8 },
   shade: { color: 0x000000, share: 0.6 },
 };
+
+interface FlatPart {
+  mesh: THREE.Mesh;
+  root: THREE.Object3D;
+  labelColor: string | null;
+  /** The set: each surface in its own grey, where a subject is one colour. */
+  isSet: boolean;
+  /** Has a face, with lines drawn on its skin: as in the editor, the skin lies a hair behind them. */
+  faced: boolean;
+  accent: FlatAccent | null;
+}
+
+/**
+ * What a scene's meshes wear in the flat look, one a mesh, kept from one frame to the next while the
+ * same meshes stand there in the same order. three.js draws what is opaque in the order its
+ * materials were made, so all of them are made again together when anything comes or goes: the same
+ * layout is the same picture however it was arrived at.
+ */
+const flatMaterials = new WeakMap<THREE.Scene, { parts: readonly FlatPart[]; materials: readonly THREE.MeshLambertMaterial[] }>();
+
+/** Lets go of what the flat look keeps for a scene that is drawn no more. */
+export function freeFlatLook(scene: THREE.Scene): void {
+  for (const material of new Set(flatMaterials.get(scene)?.materials)) material.dispose();
+  flatMaterials.delete(scene);
+}
+
+function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readonly THREE.MeshLambertMaterial[] {
+  const kept = flatMaterials.get(scene);
+  if (kept?.parts.length === parts.length && kept.parts.every((part, index) => part.mesh === parts[index]!.mesh && part.root === parts[index]!.root)) return kept.materials;
+  freeFlatLook(scene);
+  // One for all of a subject, and one for each kind of accent on it.
+  const ofSubject = new Map<string, THREE.MeshLambertMaterial>();
+  const materials = parts.map(({ root, isSet, faced, accent }) => {
+    if (isSet) return new THREE.MeshLambertMaterial();
+    const key = `${root.uuid} ${accent}`;
+    let material = ofSubject.get(key);
+    if (!material) {
+      material = new THREE.MeshLambertMaterial(
+        accent === null
+          ? faced
+            ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
+            : {}
+          : {
+              side: THREE.DoubleSide,
+              // A shade lies in the very surface it marks, as a brow does. The others stand clear of it.
+              polygonOffset: accent === 'shade',
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            },
+      );
+      ofSubject.set(key, material);
+    }
+    return material;
+  });
+  flatMaterials.set(scene, { parts, materials });
+  return materials;
+}
+
+/** Gives a kept material the look it has in this frame, before anything fades it. */
+function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
+  let transparent = false;
+  let opacity = 1;
+  if (isSet) {
+    const source = (Array.isArray(worn) ? worn[0] : worn) as THREE.MeshLambertMaterial;
+    const hsl = { h: 0, s: 0, l: 0 };
+    (source.color ?? new THREE.Color(0x999999)).getHSL(hsl);
+    material.color.setHSL(0, 0, Math.min(0.85, hsl.l * 1.05));
+    ({ transparent, opacity } = source);
+  } else {
+    material.color.set(labelColor ?? FLAT_UNLABELLED_SUBJECT);
+    if (accent !== null) material.color.lerp(new THREE.Color(FLAT_ACCENT_TOWARD[accent].color), FLAT_ACCENT_TOWARD[accent].share);
+  }
+  if (material.transparent !== transparent) {
+    material.transparent = transparent;
+    material.needsUpdate = true;
+  }
+  material.opacity = opacity;
+}
 
 export function applyFlatLook(target: FlatLookTarget): () => void {
   const { scene } = target;
@@ -143,7 +231,9 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
   const fog = scene.fog;
   scene.background = new THREE.Color(FLAT_BACKGROUND);
   scene.fog = null;
+  scene.userData[FLAT_LOOK_KEY] = true;
   undo.push(() => {
+    delete scene.userData[FLAT_LOOK_KEY];
     scene.background = background;
     scene.fog = fog;
   });
@@ -177,60 +267,63 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
     });
   }
 
-  const swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = [];
-  const made: THREE.Material[] = [];
-  for (const subject of target.subjects()) {
-    const isSet = subject.assetId.startsWith('env.');
-    const solid = isSet
-      ? null
-      : new THREE.MeshLambertMaterial({
-          color: subject.labelColor ?? FLAT_UNLABELLED_SUBJECT,
-          // A face has lines drawn on its skin: as in the editor, the skin lies a hair behind them.
-          ...(hasFace(subject.assetId) ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } : {}),
-        });
-    if (solid) made.push(solid);
-    const accents: Partial<Record<FlatAccent, THREE.Material>> = {};
-    subject.root.traverse((object) => {
+  const parts: FlatPart[] = [];
+  for (const { root, assetId, labelColor } of target.subjects()) {
+    const isSet = assetId.startsWith('env.');
+    const faced = hasFace(assetId);
+    root.traverse((object) => {
       const mesh = object as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      swapped.push({ mesh, material: mesh.material });
-      if (solid) {
-        const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
-        if (accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent)) {
-          const toward = FLAT_ACCENT_TOWARD[accent];
-          const material = (accents[accent] ??= new THREE.MeshLambertMaterial({
-            color: solid.color.clone().lerp(new THREE.Color(toward.color), toward.share),
-            side: THREE.DoubleSide,
-            // A shade lies in the very surface it marks, as a brow does. The others stand clear of it.
-            polygonOffset: accent === 'shade',
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-          }));
-          if (!made.includes(material)) made.push(material);
-          mesh.material = material;
-          return;
-        }
-        mesh.material = solid;
-        return;
-      }
-      const source = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshLambertMaterial;
-      const hsl = { h: 0, s: 0, l: 0 };
-      (source.color ?? new THREE.Color(0x999999)).getHSL(hsl);
-      const grey = new THREE.MeshLambertMaterial({
-        color: new THREE.Color().setHSL(0, 0, Math.min(0.85, hsl.l * 1.05)),
-        transparent: source.transparent,
-        opacity: source.opacity,
-      });
-      made.push(grey);
-      mesh.material = grey;
+      if (!mesh.isMesh || mesh.userData[DEPTH_ONLY_KEY]) return;
+      const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
+      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null });
     });
   }
+  const materials = flatMaterialsOf(scene, parts);
+  const worn = parts.map(({ mesh }) => mesh.material);
+  parts.forEach((part, index) => {
+    paintFlat(materials[index]!, part, worn[index]!);
+    part.mesh.material = materials[index]!;
+  });
   undo.push(() => {
-    for (const { mesh, material } of swapped) mesh.material = material;
-    for (const material of made) material.dispose();
+    parts.forEach(({ mesh }, index) => {
+      mesh.material = worn[index]!;
+    });
   });
 
   return () => {
     for (const step of undo.reverse()) step();
   };
+}
+
+/*
+ * The order in which whoever fades, and whatever can be seen through while somebody does, is laid
+ * over what is behind it. The studio's view and what the server draws both take it from here, since
+ * a clip is the same clip whoever makes it: somebody laid after one who stands before them is lost
+ * behind them.
+ */
+const middle = new THREE.Vector3();
+
+/** The shapes somebody is made of, without those that only hide what is behind them. */
+export function shapesOf(root: THREE.Object3D): THREE.Mesh[] {
+  const shapes: THREE.Mesh[] = [];
+  root.traverse((object) => {
+    if ((object as THREE.Mesh).isMesh && !object.userData[DEPTH_ONLY_KEY]) shapes.push(object as THREE.Mesh);
+  });
+  return shapes;
+}
+
+/**
+ * How far before this camera some shapes are, taken together: the mean of the middles of each. Not
+ * their farthest or nearest point: a car that points at the camera is no farther than its middle
+ * from whoever stands beside its boot. What is farthest is laid first.
+ */
+export function awayFrom(camera: THREE.Camera, shapes: readonly THREE.Object3D[]): number {
+  let sum = 0;
+  for (const shape of shapes) {
+    const { geometry } = shape as { geometry?: THREE.BufferGeometry };
+    if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
+    middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0)).applyMatrix4(shape.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+    sum -= middle.z;
+  }
+  return sum / Math.max(1, shapes.length);
 }

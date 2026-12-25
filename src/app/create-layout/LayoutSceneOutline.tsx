@@ -1,9 +1,11 @@
 'use client';
 
 import { useId } from 'react';
-import { Box, Eye, EyeOff, Mountain, PersonStanding, Video } from 'lucide-react';
+import { Box, Eye, EyeOff, Mountain, PersonStanding, Sparkles, Video } from 'lucide-react';
 
 import { Surface, Text } from '@/components/DesignSystem';
+import { EFFECT_FAMILIES, effectFamily } from '@/lib/layout-effects';
+import { effectName } from '@/lib/layout-studio-effects';
 import { selectionAfterPick } from '@/lib/layout-studio-store';
 import { useLayoutStudioStore, useLayoutStudio } from '@/lib/use-layout-studio';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -84,7 +86,8 @@ function OutlineRow({
  */
 export default function LayoutSceneOutline() {
   const store = useLayoutStudioStore();
-  const entities = useLayoutStudio((state) => sceneOf(state)?.entities);
+  const scene = useLayoutStudio(sceneOf);
+  const entities = scene?.entities;
   const selection = useLayoutStudio((state) => state.selection);
   const hidden = useLayoutStudio((state) => state.hidden);
   const selectedIds = selectionSubjectIds(selection);
@@ -141,6 +144,19 @@ export default function LayoutSceneOutline() {
               name={entity.label?.text || entity.name}
               // The set is the place: it is never put out of sight.
               {...(isKitAsset(entity.assetId) ? {} : { hidden: hidden.includes(entity.id), onToggleHidden: () => toggleHidden(entity.id) })}
+            />
+          );
+        })}
+        {(scene?.effects ?? []).map((effect) => {
+          const selected = selection?.kind === 'effect' && selection.effectId === effect.id;
+          return (
+            <OutlineRow
+              key={effect.id}
+              selected={selected}
+              onPress={() => select({ kind: 'effect', effectId: effect.id }, selected)}
+              icon={<Sparkles className="h-4 w-4" />}
+              swatch={EFFECT_FAMILIES[effectFamily(effect)].colour}
+              name={effectName(scene, effect.id)}
             />
           );
         })}

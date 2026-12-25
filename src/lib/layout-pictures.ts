@@ -7,6 +7,7 @@ import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import sharp from './image-decoder';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { pictureEffectWords, planEffectWords } from './layout-effects-picture';
 import { isInThePicture, subjectsAShotIsAbout } from './layout-hidden';
 import { LETTER_HEIGHT, LETTER_WIDTH, drawLine, fillBox, write, writingWidth, type Canvas, type Tone } from './layout-picture-letters';
 import { PictureOverBudget, drawPicture, type PictureFrame } from './layout-picture-raster';
@@ -80,7 +81,7 @@ export interface HiddenSubject {
   at_s: number;
   /** Of what is inside the frame of it. */
   hidden_percent: number;
-  /** What hides the most of it: an entity's id, or 'set'. */
+  /** What hides the most of it: an entity's id, an effect's, or 'set'. */
   behind: string;
   /** How much that alone hides. */
   behind_percent: number;
@@ -472,6 +473,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
       words: [
         `PICTURE: shot ${shot.id} from straight above, as it starts: -z is up the page and +x to the right. The short black stroke on a subject is the way it faces; a line is where it goes, ending in a square. Orange is the camera, its path and the edges of what it takes in, fainter at the shot's end. The bar is ${metres} m. A ceiling is left off, and what is under a roof, a shelf or a tree is covered by it. ${whatItIs('a floor grid (1 m), paths and entity ids')}`,
         hiddenWords(worst, true),
+        planEffectWords(scene),
         outside.length ? `Outside this page: ${someOf(outside)}.` : '',
         canvas.coarse ? 'Drawn coarse, since so much stands on this page.' : '',
         // Marks nearer than the least gap are one moment on any page: only what a limit left out is told.
@@ -539,6 +541,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
     words: [
       `PICTURE: ${which}, through the shot's camera. ${whatItIs('a floor grid (1 m), thirds and entity ids')}`,
       hiddenWords(worst),
+      pictureEffectWords([...new Set(shotIds.map((id) => findShot(doc, id).scene))]),
       notDrawn.length ? `Not in the picture: ${someOf(notDrawn, 12)}. One picture holds ${LAYOUT_PICTURE_LIMITS.shots} shots, and has a limit to how much it draws: ask for these by themselves.` : '',
       coarse.length ? `Drawn coarse, since so much fills them: ${someOf(coarse.map((one) => `${one.shot_id} at ${one.at_s} s`))}.` : '',
       unnamed > 0 ? `Up to ${unnamed} of the subjects in a frame have no name on it, for want of room.` : '',

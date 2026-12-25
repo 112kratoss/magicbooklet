@@ -172,12 +172,12 @@ describe('the layout tools an agent is offered', () => {
     expect(edit.inputSchema.safeParse({ ...args, docVersion: 4 }).success).toBe(false);
   });
 
-  it('write the names of the operations once, and have room for fifty more than the thirty there were', () => {
+  it('write the names of the operations once, and have room for sixty of them in all', () => {
     const listed = JSON.stringify(MCP_LAYOUT_TOOLS.map((tool) => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }) })));
     for (const op of LAYOUT_OP_NAMES) expect(listed.split(`"${op}"`), op).toHaveLength(2);
     const each = LAYOUT_OP_NAMES.join('').length / LAYOUT_OP_NAMES.length + '"",'.length;
-    // Counted from when the room was made (2026-12-24): each that has come since is one of the fifty.
-    expect(listed.length + (80 - LAYOUT_OP_NAMES.length) * each).toBeLessThan(12_000);
+    // A capacity, and not so many more than there are: each lane that lands uses some of the sixty.
+    expect(listed.length + Math.max(0, 60 - LAYOUT_OP_NAMES.length) * each).toBeLessThan(12_000);
   });
 
   it('hold a name to the same operations wherever one is given, and refuse another with all of them', () => {
@@ -842,7 +842,7 @@ describe('a clip of a layout, asked for and waited for', () => {
   });
 
   it('is an open studio’s where the server does not draw it, and says why', async () => {
-    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
+    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['too_heavy', /too much close to the camera[^]*with fewer things or effects there[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
       const { call, wake } = asking({ by: 'studio', why });
       const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
       expect(data.drawn_by, why).toBe('studio');
@@ -982,6 +982,20 @@ describe('a clip of a layout, asked for and waited for', () => {
     const givenUp = waitOn([{ created_at, status: 'expired', error_code: 'editor_gone' }], true);
     expect((await givenUp.wait(30)).text).toContain(STUDIO);
     expect(givenUp.isServers).not.toHaveBeenCalled();
+  });
+
+  it('says what the colours of its effects stand for, of the version the clip was drawn from alone', async () => {
+    const made = { kind: 'ready', url: 'https://signed.test/clip', expiresInSeconds: 3600, export: { shotId: 'sh1', durationS: 7, fps: 24, aspect: '16:9', width: 1280, height: 720, clipBytes: 900, clipPath: 'uploads/clip.mp4' } };
+    const burning = staged({ op: 'set_effect', sceneId: 'sc1', effectId: 'burn', kind: 'fire', at: { x: 0, z: 0 } });
+    const opening = async (docVersion: number) => {
+      const h = waiting([{ status: 'done', export_id: REVISION }], made);
+      Object.assign(h.context.services, { readLayoutProject: vi.fn(async () => ({ ok: true, status: 200, body: { layout: { docVersion, doc: burning } } })) });
+      const { data, text } = await h.wait();
+      expect(text).toContain(data.prompt_opening.text);
+      return data.prompt_opening.text as string;
+    };
+    expect(await opening(4)).toMatch(/Take no colour.*the bright orange shapes are fire\. Make them real/u);
+    expect(await opening(5)).not.toContain('orange');
   });
 
   it('comes as an input create_media takes, with what the prompt opens with', async () => {

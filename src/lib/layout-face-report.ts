@@ -14,6 +14,7 @@ import { isFaceHeadJoint, type FaceBeat } from './layout-face';
 import { ridesWith } from './layout-lean-scene';
 import { drawnPerson } from './layout-drawn-head';
 import { fromHead, hasMannequinRig, type StagedBody } from './layout-mannequin';
+import { isPresentAt } from './layout-presence';
 import type { LayoutReportLines } from './layout-report-lines';
 
 /**
@@ -198,7 +199,8 @@ export class SceneFaces {
       const together = this.togetherWith(id);
       const headAt = once((t): Head | null => {
         const state = together.at(t).find((candidate) => candidate.entityId === id);
-        if (!state) return null;
+        // Nobody reads the face of who is not there yet, or is gone.
+        if (!state || !isPresentAt(entity.presence, t)) return null;
         // Where it is drawn: somebody knocked down has their face near the ground, and up.
         const { head: at, face, ahead, body } = drawnPerson(entity, state)!;
         return { body, at, face: face ?? at, faceDown: ahead.y < -0.7, standing: { ...state, position: { x: at.x, y: at.y - heightM, z: at.z } } };

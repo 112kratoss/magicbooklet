@@ -24,17 +24,21 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
+import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { LYING_TRAVEL_M, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { drawnPerson, isInsidePerson, type DrawnPerson } from './layout-drawn-head';
 import { blowFallsShort } from './layout-fight-reach';
-import { hasMannequinRig, mix } from './layout-mannequin';
+import { hasMannequinRig, headOf, mix, stagedBody } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
 import { isSeat } from './layout-seats';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
+import { effectsOffTheirBlow } from './layout-effects-blows';
+import { sceneHosts } from './layout-effects-hosts';
+import { EffectWatch, SHOT_WALK, shotWalk, type HiddenByEffects, type LayoutShotEffect } from './layout-effects-report';
+import { entitiesInShot, isPresentAt, presenceWords } from './layout-presence';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -152,6 +156,8 @@ export interface SubjectSample {
   facingDeg: number;
   speed: number;
   distance: number;
+  /** It is not there at this moment (`set_presence`), and nothing else here means anything. */
+  absent?: true;
 }
 
 export interface SubjectReport {
@@ -160,7 +166,9 @@ export interface SubjectReport {
   assetId: string;
   heightM: number;
   samples: SubjectSample[];
-  /** Share of the fine samples with the subject in frame, 0..1. */
+  /** When it is there, in words; left out where that is the whole shot. */
+  there?: string;
+  /** Share of the fine samples with the subject in frame, 0..1, of those it is there at. */
   inFrameShare: number;
   firstInFrameS: number | null;
   lastInFrameS: number | null;
@@ -202,7 +210,13 @@ export type LayoutProblemKind =
   /** Behind something for the whole shot, or most of it (layout-hidden.ts). */
   | 'hidden'
   /** It could not be told whether anybody is: never read as nobody. */
-  | 'hidden_unknown';
+  | 'hidden_unknown'
+  | 'acts_while_absent'
+  | 'effect_unseen'
+  | 'effect_hides_subject'
+  | 'fog_hides_subject'
+  | 'effect_colour'
+  | 'effect_off_blow';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -239,6 +253,10 @@ export interface LayoutShotReport {
     moved: boolean;
   };
   subjects: SubjectReport[];
+  /** The effects of the scene that play in this shot, in the order they start; left out where the scene has none. */
+  effects?: LayoutShotEffect[];
+  /** Whom they hide, as `problems` says it (`hiddenByEffectsLines`), for whoever adds who is behind something solid. */
+  hiddenByEffects?: HiddenByEffects;
   entityCount: number;
   /** The moves of the fights in this shot, in time order. */
   hits: LayoutShotHit[];
@@ -665,16 +683,22 @@ export function buildLayoutShotReport(
   shotId: string,
   opts: LayoutReportOptions = {},
 ): LayoutShotReport {
-  const scene = doc.scenes.find((s) => s.shots.some((x) => x.id === shotId));
-  if (!scene) throw new Error(`no shot "${shotId}"`);
-  const shot = scene.shots.find((x) => x.id === shotId)!;
+  const stored = doc.scenes.find((s) => s.shots.some((x) => x.id === shotId));
+  if (!stored) throw new Error(`no shot "${shotId}"`);
+  const shot = stored.shots.find((x) => x.id === shotId)!;
+  const present = entitiesInShot(stored, shot);
+  const scene: LayoutScene = present === stored.entities ? stored : { ...stored, entities: present };
   const evaluator = new ShotEvaluator(scene, shot);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const n = Math.max(2, opts.samples ?? 9);
-  const fineN = Math.max(n, opts.fineSamples ?? 241);
+  const fineN = Math.max(n, opts.fineSamples ?? SHOT_WALK);
+  const fineTimes = shotWalk(shot.duration, fineN);
   const times = Array.from({ length: n }, (_, i) => round3((shot.duration * i) / (n - 1)));
-  const fineTimes = Array.from({ length: fineN }, (_, i) => (shot.duration * i) / (fineN - 1));
-  const byId = new Map(scene.entities.map((e) => [e.id, e]));
+  const byId = new Map<string, LayoutEntity>(scene.entities.map((e) => [e.id, e]));
+  /** Whether it is there to be seen, walked into or timed. */
+  const isThere = (e: LayoutEntity, t: number) => isPresentAt(e.presence, t);
+  const past = scene.effects ? sceneHosts(scene, shot) : null;
+  const watch = scene.effects ? new EffectWatch(scene.effects, shot.duration, { astray: effectsOffTheirBlow(scene), presenceOf: (id) => byId.get(id)?.presence }) : null;
   const isKit = (e: Entity) => assetSpec(e.assetId).category === 'environment';
   const named = scene.entities.filter((e) => e.label && !isKit(e));
   const labelled = opts.includeUnlabelled ? scene.entities.filter((e) => !isKit(e)) : named;
@@ -706,6 +730,7 @@ export function buildLayoutShotReport(
   const floor = kitAtRest ? (LAYOUT_SET_FLOORS[kit.assetId] ?? null) : null;
   const offFloor = new Map<string, { t: number; by: number; x: number; z: number }>();
   const inFrameCount = new Map<string, number>();
+  const thereCount = new Map<string, number>();
   const firstIn = new Map<string, number>();
   const lastIn = new Map<string, number>();
   const maxSpeed = new Map<string, number>();
@@ -718,6 +743,28 @@ export function buildLayoutShotReport(
     yMax = -Infinity,
     fMin = Infinity,
     fMax = -Infinity;
+
+  const watchEffects = (on: EffectWatch, t: number, cam: CameraState, states: ReadonlyMap<string, EntityState>, boxes: ReadonlyMap<string, Box>, only?: string): void =>
+    on.look(
+      t,
+      {
+        hostOf: (id, when) => {
+          if (when !== undefined && when !== t) return past!(id, when);
+          const entity = byId.get(id);
+          const at = states.get(id);
+          return entity && at ? { entity, position: at.position, heading: at.heading, posed: () => at } : null;
+        },
+        camera: cam.position,
+        project: (point) => projectPoint(cam, aspect, point),
+        subjects: named.flatMap((e) => {
+          const box = boxes.get(e.id);
+          const at = states.get(e.id);
+          const head = at && hasMannequinRig(e.assetId) ? headOf(stagedBody(e, at)) : undefined;
+          return box ? [{ id: e.id, x: box.cx, y: (box.y0 + box.y1) / 2, z: box.cz, halfWidth: box.halfWidth, halfHeight: (box.y1 - box.y0) / 2, ...(head ? { head } : {}) }] : [];
+        }),
+      },
+      only,
+    );
 
   for (const t of fineTimes) {
     const state = evaluator.evaluate(t);
@@ -742,6 +789,10 @@ export function buildLayoutShotReport(
     for (const e of solid) {
       const s = states.get(e.id);
       if (!s) continue;
+      if (!isThere(e, t)) {
+        lastPos.delete(e.id);
+        continue;
+      }
       boxes.set(e.id, boxOf(e, s.position, s.heading));
       if (s.position.y < -0.02 && !belowSeen.has(e.id)) belowSeen.set(e.id, t);
       const spec = assetSpec(e.assetId);
@@ -753,8 +804,10 @@ export function buildLayoutShotReport(
         const before = offFloor.get(e.id);
         if (by > reach && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
       }
-      maxSpeed.set(e.id, Math.max(maxSpeed.get(e.id) ?? 0, s.speed));
       const prev = lastPos.get(e.id);
+      // The moment it comes: how it got there was seen by nobody.
+      const comes = !prev && e.presence !== undefined && t > 0;
+      if (!comes) maxSpeed.set(e.id, Math.max(maxSpeed.get(e.id) ?? 0, s.speed));
       if (prev)
         travelled.set(
           e.id,
@@ -763,6 +816,8 @@ export function buildLayoutShotReport(
       lastPos.set(e.id, { ...s.position });
       if (carried(e)) {
         // Judged as its vehicle is, by the vehicle's own entry.
+      } else if (comes) {
+        // Nor is it judged by it.
       } else if (spec.motion === 'biped' || spec.motion === 'quadruped') {
         const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor * reels(e);
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
@@ -801,7 +856,8 @@ export function buildLayoutShotReport(
     }
     for (const e of labelled) {
       const s = states.get(e.id);
-      if (!s) continue;
+      if (!s || !isThere(e, t)) continue;
+      thereCount.set(e.id, (thereCount.get(e.id) ?? 0) + 1);
       const v = subjectView(cam, aspect, e, s);
       if (v.inFrame) {
         inFrameCount.set(e.id, (inFrameCount.get(e.id) ?? 0) + 1);
@@ -809,6 +865,14 @@ export function buildLayoutShotReport(
         lastIn.set(e.id, t);
       }
     }
+    if (watch) watchEffects(watch, t, cam, states, boxes);
+  }
+  // A flash is over between two samples: each that was missed is looked at in its own middle.
+  for (const { t, effectId } of watch?.missed() ?? []) {
+    const state = evaluator.evaluate(t);
+    const states = new Map(state.entities.map((s) => [s.entityId, s]));
+    const boxes = new Map(named.flatMap((e) => (states.has(e.id) && isThere(e, t) ? [[e.id, boxOf(e, states.get(e.id)!.position, states.get(e.id)!.heading)] as const] : [])));
+    watchEffects(watch!, t, state.camera, states, boxes, effectId);
   }
 
   // A sit or a lie the samples never read as one: where its mark is the shot's last moment the
@@ -949,7 +1013,11 @@ export function buildLayoutShotReport(
       problems.push({
         kind: 'never_in_frame',
         severity: 'error',
-        message: `${name(e.id)} is never in frame`,
+        message: !thereCount.get(e.id)
+          ? `${name(e.id)} is never there in this shot: it is ${presenceWords(e.presence, shot.duration) ?? 'there all along'}, and the shot is ${shot.duration}s`
+          : e.presence
+            ? `${name(e.id)} is never in frame while it is there`
+            : `${name(e.id)} is never in frame`,
         entityIds: [e.id],
       });
   }
@@ -1027,6 +1095,14 @@ export function buildLayoutShotReport(
     const mover = byId.get(w.entityId);
     if (mover && !layoutMovesByGait(mover.assetId)) continue;
     if (mover && reels(mover) > 1 && w.verdict.impliedSpeed <= GAITS.run.maxSpeed * assetSpec(mover.assetId).speedScale * reels(mover)) continue;
+    const way = tracks.find((track) => track.entityId === w.entityId)?.marks ?? [];
+    const arrival = way.findIndex((mark) => mark.id === w.toMarkId);
+    if (mover?.presence && arrival >= 0) {
+      const [from, to] = [arrival > 0 ? way[arrival - 1]!.time + way[arrival - 1]!.hold : 0, way[arrival]!.time];
+      // A way gone while away is a jump, and nobody sees how fast it was.
+      const seen = [0.1, 0.3, 0.5, 0.7, 0.9].filter((share) => isThere(mover, from + (to - from) * share));
+      if (seen.length < 3) continue;
+    }
     problems.push({
       kind: 'gait_speed',
       severity: 'warning',
@@ -1041,6 +1117,37 @@ export function buildLayoutShotReport(
       message: `camera keys ${c.fromMark} to ${c.toMark} cross the line between the first two people`,
     });
   }
+
+  // A blow or an expression at a moment its actor is not there is lost. Both are read as they are
+  // stored, whether or not this build knows them: a blow on its mark, the face's beats beside the marks.
+  const lost: { t: number; what: string; ids: string[] }[] = [];
+  for (const track of tracks) {
+    const actor = byId.get(track.entityId);
+    if (!actor) continue;
+    for (const mark of track.marks as { time: number; hit?: { on: string } }[]) {
+      if (!mark.hit) continue;
+      const other = byId.get(mark.hit.on);
+      const at = `at ${round1(mark.time)}s`;
+      if (!isThere(actor, mark.time)) lost.push({ t: mark.time, what: `${name(actor.id)} strikes ${at} and is not there then`, ids: [actor.id] });
+      else if (other && !isThere(other, mark.time)) lost.push({ t: mark.time, what: `${name(actor.id)} strikes at ${name(other.id)} ${at}, who is not there then`, ids: [actor.id, other.id] });
+    }
+    for (const beat of (track as { layers?: { face?: { time: number }[] } }).layers?.face ?? []) {
+      if (!isThere(actor, beat.time)) lost.push({ t: beat.time, what: `${name(actor.id)} acts with the face at ${round1(beat.time)}s and is not there then`, ids: [actor.id] });
+    }
+  }
+  if (lost.length > 0) {
+    lost.sort((a, b) => a.t - b.t);
+    problems.push({
+      kind: 'acts_while_absent',
+      severity: 'warning',
+      message: `${lost[0]!.what}${lost.length > 1 ? `, and ${lost.length - 1} more like it` : ''}: change the times with set_presence, or the action`,
+      entityIds: lost[0]!.ids,
+      t: round3(lost[0]!.t),
+    });
+  }
+  const effects = watch?.report();
+  const hiddenByEffects = watch?.hidden();
+  if (watch) problems.push(...watch.warnings(named, name));
 
   const camSamples: CameraSample[] = [];
   const subjectSamples = new Map<string, SubjectSample[]>(labelled.map((e) => [e.id, []]));
@@ -1070,6 +1177,7 @@ export function buildLayoutShotReport(
         facingDeg: round1(v.facingDeg),
         speed: round3(s.speed),
         distance: round3(v.distance),
+        ...(isThere(e, t) ? {} : { absent: true as const, inFrame: false }),
       });
     }
   }
@@ -1078,7 +1186,7 @@ export function buildLayoutShotReport(
     for (const e of labelled) {
       if (assetSpec(e.assetId).category !== 'people') continue;
       const dark = subjectSamples.get(e.id)!.find((sample) => {
-        if (sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
+        if (sample.absent || sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
         const { entities } = evaluator.evaluate(sample.t);
         const stateOf = (id: string) => entities.find((state) => state.entityId === id);
         return faceIsInShadow(scene.environment, stateOf(e.id)!, stateOf);
@@ -1099,7 +1207,7 @@ export function buildLayoutShotReport(
   const advice = cueAdvice(cues, shot.duration, calls, (id, t) => {
     const state = evaluator.evaluate(t);
     const speaker = state.entities.find((one) => one.entityId === id);
-    if (!speaker) return 'out_of_frame';
+    if (!speaker || !isThere(byId.get(id)!, t)) return 'out_of_frame';
     const looks = subjectView(state.camera, aspect, byId.get(id)!, speaker);
     if (!looks.inFrame) return 'out_of_frame';
     return looks.facing === 'back' && ['MCU', 'CU', 'ECU'].includes(sizeFromFill(looks.fill)) ? 'back_turned' : 'seen';
@@ -1131,16 +1239,19 @@ export function buildLayoutShotReport(
       assetId: e.assetId,
       heightM: round3(entityHeight(e.assetId, e.transform.scale, e.params)),
       samples: subjectSamples.get(e.id) ?? [],
-      inFrameShare: round3((inFrameCount.get(e.id) ?? 0) / fineN),
+      ...(e.presence ? { there: presenceWords(e.presence, shot.duration)! } : {}),
+      inFrameShare: round3((inFrameCount.get(e.id) ?? 0) / (e.presence ? Math.max(1, thereCount.get(e.id) ?? 0) : fineN)),
       firstInFrameS: firstIn.has(e.id) ? round3(firstIn.get(e.id)!) : null,
       lastInFrameS: lastIn.has(e.id) ? round3(lastIn.get(e.id)!) : null,
       maxSpeed: round3(maxSpeed.get(e.id) ?? 0),
       travelledM: round3(travelled.get(e.id) ?? 0),
     })),
+    ...(effects ? { effects } : {}),
+    ...(hiddenByEffects && (hiddenByEffects.behind.length > 0 || hiddenByEffects.inFog.length > 0) ? { hiddenByEffects } : {}),
     entityCount: solid.length,
     hits,
     hitsPerSecond: round1(hits.length / shot.duration),
-    lines: Object.entries(opts.linesOf ?? LAYOUT_REPORT_LINES).flatMap(([group, linesOf]) => linesFrom(group, linesOf, { scene, shot, evaluator, measures: LAYOUT_VIEW_MEASURES })),
+    lines: Object.entries(opts.linesOf ?? LAYOUT_REPORT_LINES).flatMap(([group, linesOf]) => linesFrom(group, linesOf, { scene, shot, evaluator, measures: LAYOUT_VIEW_MEASURES, ...(effects ? { effects } : {}) })),
     broughtDown: broughtDown(
       scene.entities.filter((e) => fighting.has(e.id)).map((e) => ({ id: e.id, y: e.transform.position.y })),
       new Map(tracks.map((track) => [track.entityId, track.marks])),
@@ -1354,13 +1465,14 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
     const parts = idx.map((i) => {
       const x = s.samples[i];
       if (!x) return '-';
+      if (x.absent) return `t${f1(x.t)} not there`;
       const pos = plan.pos
         ? ` (${f1(x.position.x)},${f1(x.position.z)}${x.position.y > 0.05 ? `,y${f1(x.position.y)}` : ''})`
         : '';
       const view = x.inFrame ? `${x.size} @${f2(x.screen!.x)},${f2(x.screen!.y)} ${x.facing}` : `off-frame ${x.facing}`;
       return `t${f1(x.t)}${pos} ${view}${x.speed > 0.05 ? ` ${f1(x.speed)}m/s` : ''}`;
     });
-    lines.push(`${s.label} [${s.id} ${s.assetId}] in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
+    lines.push(`${s.label} [${s.id} ${s.assetId}]${s.there ? ` ${s.there}` : ''} in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
   }
   const left = r.subjects.slice(shown.length).map((s) => s.id);
   if (left.length) lines.push(`(+${left.length} more labelled subjects${plan.leftOutIds ? `: ${someIds(left)}` : ''}${askWords ? `. ${askWords}` : ''})`);

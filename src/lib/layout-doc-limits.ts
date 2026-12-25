@@ -24,6 +24,7 @@ import type {
   ActorMark,
   AspectId,
   BlockingTake,
+  Entity,
   EntityTrack,
   GaitId,
   LightingPresetId,
@@ -37,6 +38,8 @@ import type {
 } from '@/vendor/blockout/engine/types';
 
 import type { FightHit } from './layout-fight';
+import type { LayoutEffect } from './layout-effects';
+import type { LayoutPresenceSpan } from './layout-presence';
 
 /**
  * A layout document: the engine's project document, held to the rules of layout-doc-validator.ts,
@@ -70,7 +73,14 @@ export interface LayoutShotCamera extends ShotCamera {
 export interface LayoutShot extends Omit<Shot, 'camera'> {
   camera: LayoutShotCamera;
 }
-export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots'> {
+export interface LayoutEntity extends Entity {
+  /** When it is there (layout-presence.ts). Left out, for the whole shot. */
+  presence?: LayoutPresenceSpan[];
+}
+export interface LayoutScene extends Omit<Scene, 'blocking' | 'shots' | 'entities'> {
+  entities: LayoutEntity[];
+  /** Fire, smoke, weather (layout-effects.ts). Left out where there are none, and never an empty list. */
+  effects?: LayoutEffect[];
   blocking: LayoutBlockingTake[];
   shots: LayoutShot[];
 }
@@ -160,6 +170,12 @@ export const LAYOUT_LIMITS = {
   fightBeats: 60,
   /** Fights one batch may set, of any kind: the longest, for eight people, takes about a tenth of a second to work out on a developer's Mac, and three times that on a CI runner. */
   fightsPerBatch: 4,
+  /** Times one thing may come and go in a scene. */
+  presenceSpans: 4,
+  effectsPerScene: 24,
+  effectSizeMinM: 0.1,
+  effectSizeMaxM: 200,
+  effectLengthMinS: 0.1,
   /** How many problems the validator lists before it stops reading a document. */
   issues: 40,
 } as const;

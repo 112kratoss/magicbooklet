@@ -921,7 +921,12 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   and `layout-picture-raster.ts` draws them in the plain look a clip has. What a clip has not is
   added: a floor grid, the frame's thirds and each subject's id. Ids and never labels: a label is
   the creator's words. Both are evenly lit, so the set's light and fog, its lamps and a main light that
-  was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. One PNG an
+  was moved or coloured show in neither, and the answer says so: `layout-light.ts` tells them in words. A scene's
+  effects are drawn, with half the bits at most and a third of that where the scene is full of
+  people (`pictureRoom` in `layout-effects-picture.ts`, counted before a frame is drawn: 38 people,
+  weather and 21 effects are six frames in about 0.25 s), a fog effect among them, and smoke, fire or
+  fog that hides somebody is named as what hides them. Somebody who fades is as much there as they
+  are at that moment. One PNG an
   answer, 512 KB at most. A picture that fails is left out, said to be, and logged as
   `mcp_layout_picture_failed`; the call answers all the same, so an edit that was saved never reads
   as failed. `layout-studio-pictures.spec.ts` holds the drawing to the studio's: outlines, colours
@@ -952,10 +957,20 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 - **A clip is drawn by this server** (`layout-server-clip.ts`), so nothing has to be open. The request
   is stored first (`layout_export_requests`, `layout-export-request-service.ts`), of one shot of the
   version the layout is at. Then who draws it is chosen, once, and the answer says which:
-  - Five of the clip's frames, spread over the shot, are drawn, and the whole is worked out from their
-    mean, after one that is not timed (it builds the models). Over 200 seconds, it is a studio's, and
-    so is a shot of this version that this server ran out of time on before. So is one with a frame of more work than `LAYOUT_CLIP_FRAME_WORK`,
-    about half a second's: a clip is never drawn coarser, and a frame holds the server without a break.
+  - The whole shot is asked what its frames would be of work, which draws nothing and takes a few
+    milliseconds a frame (`estimateLayoutClipMs`): in the middle of each of 24 parts or more, cut where
+    effects and people come and go, and where each effect is at its largest, 0.1 to 0.6 seconds after it
+    begins. Five frames are then drawn and timed, or one for each kind of part where there are more, and
+    each counts for as much of the shot as there is of its kind, so a storm between two looks is in it.
+    Over 200 seconds, it is a studio's (`too_long`), and so is a shot of this version that this server
+    ran out of time on before. On the dev Mac with little else running (2026-12-25) a clip was promised
+    1 to 36% more time than its drawing took, and asking took up to 1.5 seconds, 2.4 for 36 people with
+    faces and 24 explosions.
+  - One with a frame of more work than nine tenths of `LAYOUT_CLIP_FRAME_WORK`, about half a second's, is
+    a studio's from the beginning (`too_heavy`), and the agent is told that too much is close to the
+    camera: a clip is never drawn coarser, and a frame holds the server without a break. A frame between
+    those asked can still be past the limit, where a camera goes through a fire in a moment, say: the
+    drawing then stops there, as below.
   - The site's day is counted: 60 clips a UTC day for everybody together
     (`LAYOUT_SERVER_CLIP_DAY_LIMIT`), beside an account's 20 requests. Past it, or where the count
     cannot be made, it is a studio's. The worst day is 60 drawings stopped at 240 seconds, four hours
@@ -974,6 +989,11 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   `no_room` before anything is drawn. A call to the database or to Storage that fails is made again after
   1, 4 and 10 seconds, each step under the one signed upload; a still that cannot be stored is left out of
   the record, and the clip is kept. An encoder that does nothing for 30 seconds is ended.
+  A clip has every puff and flake of the studio's, where a picture has fewer, and whoever fades is laid
+  over what is behind them as one, so nobody's far arm shows through their chest. For a five-second
+  clip on the dev Mac (2026-12-25) that is 5 s of drawing for two people, 7 s with an explosion or a
+  fade, 25 s with fog and rain, and 37 s for 38 people in a forest with all weathers and 20 fires and
+  smokes. `layout-studio-clip.spec.ts` holds such a clip to the studio's, frame by frame.
 
   One process draws one clip at a time, since a drawing fills its one thread. A wake that finds it busy
   leaves the request as it was (`busy`), and each `get_layout_export` that waits on it wakes the drawing
@@ -1031,7 +1051,7 @@ order by created_at desc;
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 35 operations and
+  connected agent would carry in every conversation. `edit_layout` names the 37 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
@@ -1061,7 +1081,10 @@ order by created_at desc;
   six tenths of their time in the frame or more is a warning that ends in "unless that is meant" (a
   killer behind a curtain, somebody in a bathtub), with one line for all who are hidden by somebody else
   the shot is about (a queue, an embrace). Nothing is said of a wall walked past, of whoever is attached
-  to what hides them, any number of steps up, or of unnamed people behind people and cars behind cars.
+  to what hides them, any number of steps up, of unnamed people behind people and cars behind cars, or of
+  anybody while they are not there (`set_presence`). It draws no effects: whoever smoke, fire or fog
+  hides the report tells of by itself, in the same words (`hiddenByEffectsLines` in
+  `layout-effects-report.ts`), and never of somebody told of here.
   Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
   chat assistant before its change and after. `findLayoutHidden` is the one door to it.
   What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
@@ -1207,6 +1230,25 @@ order by created_at desc;
   roads are a table (`layout-set-floors.ts`), since the report loads no three.js, and
   `layout-set-floors.test.ts` builds every set and holds the table to it. Pavements, walls and what
   stands in a set are not measured, so nothing says that a car is on the pavement.
+- **Somebody can be there for part of a shot, and an effect is not an entity.** `set_presence` gives
+  a subject the times it is there, with fades; the report then says `there 4-8s`, counts it in frame
+  only in those moments, and warns of a blow or a face at a moment its actor is away
+  (`acts_while_absent`). `set_effect` makes or changes one of the fifteen kinds `list_layout_assets`
+  lists under `effects`, at a point or on somebody it follows, at a time; a beam and a projectile
+  also need `to`, where they go, and `onBlow {by, atS}` puts a flash, a ring or dust on the blow of a
+  fighter that lands nearest that time, where the fist or the foot ends. It belongs to
+  that blow, known by who strikes whom with what: it moves with it when the fight is sent again or
+  the fighters are moved, keeps it when its kind changes, and goes when the blow goes, is dodged now
+  or is another move, never to another blow. The operation that did it says so in `progress`. A time
+  or a place of its own takes it off the blow; one whose blow no longer reaches stays where it was,
+  and the report says so (`effect_off_blow`). `remove_entity` takes one away by its id, and an id is
+  never both an effect's and an entity's. The report gives each effect's time, size and place in the
+  picture (`EFFECTS:`) and what each colour stands for (`EFFECT_COLOURS:`), and warns of
+  one nobody sees, somebody hidden by the effects before them or lost in fog (nobody in two lines, and
+  each ends in "unless that is meant"), and a label of an effect's own colour. Lightning is seen through
+  fog. Whoever rides in something that is away is away with it. `get_layout_export` adds the colours to the lines a prompt opens with, where
+  the layout is still at the version the clip was drawn from. Times are the scene's, which its shots
+  share, as marks are.
 - **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`
   without); a vehicle's or a thing's mark takes none and is stored as `walk`, which the engine reads
   as driving. A gait given for one is kept and ignored by the report, which warns of a vehicle only

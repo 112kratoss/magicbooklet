@@ -29,6 +29,8 @@ import { layoutProblemSubject, layoutShotHits, type LayoutProblem } from './layo
  * - nothing for a moment behind something, or for whoever rides, is held by or shares a ride with what
  *   hides them (`attachedTo`, any number of steps). What they lie or sit in without that is advice.
  *   Out of the frame is not hidden: the report says that by itself;
+ * - nothing of an effect or of fog, which the report tells of by itself (layout-effects-report.ts), and
+ *   nothing of anybody while they are not there. Somebody told of here is not told of there again;
  * - that it was not worked out, wherever the work allowed did not reach. A few looks prove nothing:
  *   whoever was hidden at each of them is told of in those words.
  *
@@ -359,7 +361,8 @@ class ShotWatch {
     if (purse.left <= 0) return false;
     try {
       // Never coarser: too few samples would find somebody hidden who is only small.
-      const { subjects, work } = stage.frameAt(time, { ...sizeOf(this.shot), samples: 1, budget: purse.left, mayBeCoarse: false, colours: false });
+      // Nor with smoke or fog in it: whoever those hide the report tells of by itself (layout-effects-report.ts).
+      const { subjects, work } = stage.frameAt(time, { ...sizeOf(this.shot), samples: 1, budget: purse.left, mayBeCoarse: false, colours: false, effects: false });
       purse.left -= work;
       for (const id of this.whom) {
         const seen = subjects.get(id);

@@ -63,6 +63,7 @@ import {
   type LayoutBlockingTake as BlockingTake,
   type LayoutActorMark,
   type LayoutDoc,
+  type LayoutEntity,
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
@@ -76,10 +77,23 @@ import { libraryPose } from './layout-motion-pose';
 import { getsUpFromPose, keptOnTheFloor, motionMarks, risesOffTheFloor, turnedWith } from './layout-motion-play';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
 import { leanScene } from './layout-lean-scene';
-import { isSatOn } from './layout-seats';
+import { isOnSeat } from './layout-seats';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import { FACE_ASSET_IDS, faceBeats, hasFace, type FaceBeat } from './layout-face';
+import {
+  AURA_OVER_HOST,
+  EFFECT_KINDS,
+  effectFamilies,
+  effectFollows,
+  effectKind,
+  effectReaches,
+  type EffectKindSpec,
+  type EffectPart,
+  type LayoutEffect,
+  type LayoutEffectAnchor,
+} from './layout-effects';
+import { BlowReader, BlowTies, goesOnBlows, landedBlows, type FollowedBlow } from './layout-effects-blows';
 import {
   LAYOUT_OPS,
   LAYOUT_OP_NAMES,
@@ -87,7 +101,9 @@ import {
   type LayoutCameraMarkInput,
   type LayoutOp,
   type LayoutOpName,
+  type LayoutOpOf,
 } from './layout-op-schemas';
+import { presenceFault, type LayoutPresenceSpan } from './layout-presence';
 
 export interface LayoutOpError {
   /**
@@ -116,7 +132,14 @@ export interface LayoutApplyOptions {
 }
 
 export type LayoutApplyResult =
-  { ok: true; doc: LayoutDoc; progress: string[] } | { ok: false; errors: LayoutOpError[] };
+  | {
+      ok: true;
+      doc: LayoutDoc;
+      progress: string[];
+      /** What became of effects that were on a blow, where the batch moved or removed any: their words are in `progress` too. */
+      followed?: FollowedBlow[];
+    }
+  | { ok: false; errors: LayoutOpError[] };
 
 class ApplyError extends Error {
   constructor(
@@ -145,11 +168,22 @@ function allIds(doc: LayoutDoc): Set<string> {
     for (const entity of scene.entities) ids.add(entity.id);
     for (const shot of scene.shots) ids.add(shot.id);
     for (const take of scene.blocking) ids.add(take.id);
+    for (const effect of scene.effects ?? []) ids.add(effect.id);
   }
   return ids;
 }
 
+const effectIn = (doc: LayoutDoc, effectId: string): { scene: Scene; effect: LayoutEffect } | null => {
+  for (const scene of doc.scenes) {
+    const effect = scene.effects?.find((candidate) => candidate.id === effectId);
+    if (effect) return { scene, effect };
+  }
+  return null;
+};
+
 function requireFreeId(doc: LayoutDoc, value: string, path: string): void {
+  const held = effectIn(doc, value);
+  if (held) throw new ApplyError(`id "${value}" is already used, by the ${effectKind(held.effect.kind).name.toLowerCase()} in scene "${held.scene.id}"; choose another`, path);
   if (allIds(doc).has(value)) throw new ApplyError(`id "${value}" is already used`, path);
 }
 
@@ -173,11 +207,12 @@ function findShot(doc: LayoutDoc, shotId: string): { scene: Scene; shot: Shot; t
   throw new ApplyError(`no shot "${shotId}"`, 'shotId');
 }
 
-function findEntity(doc: LayoutDoc, entityId: string, path = 'entityId'): { scene: Scene; entity: Entity } {
+function findEntity(doc: LayoutDoc, entityId: string, path = 'entityId'): { scene: Scene; entity: LayoutEntity } {
   for (const scene of doc.scenes) {
     const entity = scene.entities.find((candidate) => candidate.id === entityId);
     if (entity) return { scene, entity };
   }
+  if (effectIn(doc, entityId)) throw new ApplyError(`"${entityId}" is an effect, not an entity: change it with set_effect, or take it away with remove_entity`, path);
   throw new ApplyError(`no entity "${entityId}"`, path);
 }
 
@@ -225,6 +260,8 @@ const LEAVES_MOVEMENT_ALONE: ReadonlySet<LayoutOpName> = new Set<LayoutOpName>([
   'set_light',
   'set_cues',
   'set_look',
+  'set_presence',
+  'set_effect',
 ]);
 
 /**
@@ -766,9 +803,6 @@ function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: Fight
   return slower + comesDown(people, plan.marks);
 }
 
-/** Somebody told to sit or lie this near a seat's middle, at its own size, is on it, metres: further off they are on the floor beside it. */
-const ON_A_SEAT_M = 0.6;
-
 /** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
 const FIGHT_HALF_M = 0.6;
 const FIGHT_RING_M = 1.9;
@@ -1266,6 +1300,106 @@ function setLight(motion: BatchMotion, scene: Scene, op: Extract<LayoutOp, { op:
   }
 }
 
+/* ------------------------------------------ effects ------------------------------------------ */
+
+/** Keeps the effects of a scene that pass, and answers with the ids of the others. A scene with none has no list. */
+function keepEffects(scene: Scene, keep: (effect: LayoutEffect) => boolean): string[] {
+  const gone = (scene.effects ?? []).filter((effect) => !keep(effect)).map((effect) => effect.id);
+  if (gone.length === 0) return gone;
+  const kept = scene.effects!.filter(keep);
+  if (kept.length > 0) scene.effects = kept;
+  else delete scene.effects;
+  return gone;
+}
+
+function effectAnchor(scene: Scene, at: NonNullable<LayoutOpOf<'set_effect'>['at']>, field: string, part: EffectPart): LayoutEffectAnchor {
+  if (!('entityId' in at)) return { x: at.x, y: at.y ?? 0, z: at.z };
+  return { entityId: subjectInScene(scene, at.entityId, `${field}.entityId`).id, part: at.part ?? part };
+}
+
+/** The time and the place of the blow an effect is to be put on. */
+function blowFor(scene: Scene, { by, atS }: { by: string; atS?: number }, ground: boolean): { start: number; at: LayoutEffectAnchor } {
+  const fighter = subjectInScene(scene, by, 'onBlow.by');
+  const landed = landedBlows(scene, fighter.id);
+  if (landed.length === 0) throw new ApplyError(`no blow of "${fighter.id}" lands in this scene: send at and startS instead`, 'onBlow.by');
+  const blow = atS === undefined ? landed[0]! : landed.reduce((best, one) => (Math.abs(one.atS - atS) < Math.abs(best.atS - atS) ? one : best));
+  if (atS !== undefined && Math.abs(blow.atS - atS) > BLOW_WITHIN_S) {
+    throw new ApplyError(`no blow of "${fighter.id}" lands within ${BLOW_WITHIN_S} s of ${atS} s; theirs land at ${landed.slice(0, 12).map((one) => one.atS).join(', ')} s`, 'onBlow.atS');
+  }
+  return { start: blow.atS, at: new BlowReader(scene).place(blow, ground)! };
+}
+/** How far from the time asked for a blow may be and still be the one that was meant. */
+const BLOW_WITHIN_S = 0.5;
+
+/** Makes an effect, or changes the fields sent of the one that has the id. */
+function setEffect(doc: LayoutDoc, op: LayoutOpOf<'set_effect'>): string {
+  const held = effectIn(doc, op.effectId);
+  if (held && op.sceneId !== undefined && op.sceneId !== held.scene.id) {
+    throw new ApplyError(`"${op.effectId}" is in scene "${held.scene.id}"; an effect does not change scenes`, 'sceneId');
+  }
+  if (!held) requireFreeId(doc, op.effectId, 'effectId');
+  const named = op.onBlow ? op.onBlow.by : op.at && 'entityId' in op.at ? op.at.entityId : undefined;
+  const scene = held?.scene ?? (op.sceneId !== undefined ? findScene(doc, op.sceneId) : named !== undefined ? findEntity(doc, named, op.onBlow ? 'onBlow.by' : 'at.entityId').scene : null);
+  if (!scene) throw new ApplyError('a new effect needs sceneId, or at with an entityId', 'sceneId');
+  const kindId = op.kind ?? held?.effect.kind;
+  if (kindId === undefined) throw new ApplyError(`there is no effect "${op.effectId}" yet: a new one needs its kind`, 'kind');
+  const kind = effectKind(kindId);
+  // Another kind lasts and measures differently, so what was the old kind's own goes back to usual.
+  const was = held && held.effect.kind === kindId ? held.effect : null;
+
+  if (kind.weather) {
+    for (const field of ['at', 'to', 'onBlow'] as const) if (op[field]) throw new ApplyError(`${kindId} is all round the camera and takes no place`, field);
+    if (op.sizeM !== undefined) throw new ApplyError(`${kindId} has no size; strength says how much of it there is`, 'sizeM');
+  }
+  if (op.to && !kind.to) throw new ApplyError(`${kindId} goes nowhere; to is for ${EFFECT_KINDS.filter((one: EffectKindSpec) => one.to).map((one) => one.id).join(', ')}`, 'to');
+  if (op.to === null && kind.to === 'must') throw new ApplyError(`${kindId} needs to: where it goes`, 'to');
+  if (op.onBlow && (op.at !== undefined || op.startS !== undefined)) throw new ApplyError('onBlow gives the place and the time; send it, or at and startS', 'onBlow');
+  if (op.onBlow && !goesOnBlows(kindId)) throw new ApplyError(`${kindId} is not put on a blow; impact_flash, shockwave, dust and explosion are`, 'onBlow');
+  if (op.family !== undefined && !effectFamilies(kindId).includes(op.family)) {
+    throw new ApplyError(`${kindId} is ${effectFamilies(kindId).join(' or ')}, not ${op.family}`, 'family');
+  }
+
+  const blow = op.onBlow ? blowFor(scene, op.onBlow, kind.part === 'feet') : null;
+  const at = kind.weather ? undefined : (blow?.at ?? (op.at ? effectAnchor(scene, op.at, 'at', kind.part) : held?.effect.at));
+  if (!kind.weather && !at) throw new ApplyError(`${kindId} needs at: a point {x, z}, or {entityId} to follow somebody`, 'at');
+  if (kind.onSomebody && at && !('entityId' in at)) throw new ApplyError(`${kindId} is drawn round somebody: at must be {entityId}`, 'at');
+  const to = !kind.to || op.to === null ? undefined : op.to ? effectAnchor(scene, op.to, 'to', 'middle') : held?.effect.to;
+  if (kind.to === 'must' && !to) throw new ApplyError(`${kindId} needs to: where it goes, a point {x, y, z} or {entityId}`, 'to');
+
+  if (at && to && effectFollows({ at }) !== null && effectFollows({ at }) === effectReaches({ to })) throw new ApplyError(`${kindId} would go from "${effectReaches({ to })}" to themself; name somebody else in at or in to, or a point`, op.to ? 'to' : 'at');
+  const start = blow?.start ?? op.startS ?? held?.effect.start ?? 0;
+  const end = Math.max(...scene.shots.map((shot) => shot.duration));
+  if (start >= end) throw new ApplyError(`it would start at ${start} s, and the scene's longest shot ends at ${end} s`, 'startS');
+  if (op.lengthS === null && kind.bursts) throw new ApplyError(`${kindId} is over in its own time; send lengthS in seconds, ${kind.length} is usual`, 'lengthS');
+  const length = op.lengthS === null ? undefined : (op.lengthS ?? (was ? was.length : (kind.length ?? undefined)));
+  const onHost = at && 'entityId' in at ? scene.entities.find((entity) => entity.id === at.entityId) : undefined;
+  const usual = kindId === 'aura' && onHost ? Math.min(LIMITS.effectSizeMaxM, Math.max(LIMITS.effectSizeMinM, Math.round(entityHeight(onHost.assetId, onHost.transform.scale, onHost.params) * AURA_OVER_HOST * 100) / 100)) : kind.size;
+  const family = op.family ?? was?.family;
+  // It stays on its blow until it is given a time or a place of its own, whatever else of it changes.
+  const onBlowOf = op.onBlow ? { by: op.onBlow.by } : op.at !== undefined || op.startS !== undefined || !goesOnBlows(kindId) ? undefined : held?.effect.blow;
+
+  const effect: LayoutEffect = {
+    id: op.effectId,
+    kind: kindId,
+    ...(at ? { at } : {}),
+    ...(to ? { to } : {}),
+    start,
+    ...(length !== undefined ? { length } : {}),
+    ...(kind.weather ? {} : { size: op.sizeM ?? was?.size ?? usual }),
+    strength: op.strength ?? held?.effect.strength ?? 0.6,
+    seed: op.seed ?? held?.effect.seed ?? hashLayoutSeed(op.effectId),
+    ...(family !== undefined && family !== kind.family ? { family } : {}),
+    ...(onBlowOf ? { blow: onBlowOf } : {}),
+  };
+  if (held) {
+    scene.effects = scene.effects!.map((other) => (other === held.effect ? effect : other));
+    return `Changed ${op.effectId} (${kindId})${held.effect.blow && !onBlowOf ? ', which is on no blow now' : ''}`;
+  }
+  if ((scene.effects?.length ?? 0) >= LIMITS.effectsPerScene) throw new ApplyError(`a scene holds at most ${LIMITS.effectsPerScene} effects`, 'effectId');
+  scene.effects = [...(scene.effects ?? []), effect];
+  return `Added ${op.effectId} (${kindId}) at ${start}s`;
+}
+
 /** Applies one operation. A string it returns is its progress line, where the operation alone cannot say what was done. */
 function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | void {
   switch (op.op) {
@@ -1284,6 +1418,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     case 'reset_scene': {
       const scene = findScene(doc, op.sceneId);
       scene.entities = [];
+      delete scene.effects;
       for (const take of scene.blocking) take.tracks = [];
       scene.environment = defaultLayoutEnvironment();
       delete scene.look;
@@ -1362,8 +1497,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       }
       // A motion they were given is done the way they face; a fight is the way it was staged.
       const isSeated = ({ gait, position }: LayoutActorMark): boolean =>
-        (gait === 'sit' || gait === 'lie') &&
-        scene.entities.some(({ assetId, transform: seat }) => isSatOn(assetId) && Math.hypot(position.x - seat.position.x, position.z - seat.position.z) <= Math.min(assetSpec(assetId).footprint, ON_A_SEAT_M) * seat.scale);
+        (gait === 'sit' || gait === 'lie') && scene.entities.some((seat) => isOnSeat(seat, position));
       for (const take of scene.blocking) {
         if (take.tracks.some((track) => track.marks.some((mark) => mark.hit && (track.entityId === entity.id || mark.hit.on === entity.id)))) continue;
         const marks = marksOf(take, entity);
@@ -1397,6 +1531,11 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       return;
     }
     case 'remove_entity': {
+      const held = effectIn(doc, op.entityId);
+      if (held) {
+        keepEffects(held.scene, (effect) => effect !== held.effect);
+        return;
+      }
       const { scene, entity } = findEntity(doc, op.entityId);
       // A camera that rode it is left where it was at each of its keys, on sticks. Its keys are
       // read before anything is removed, while the vehicle can still say where it was.
@@ -1433,7 +1572,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         if (shot.camera.trackEntityId === entity.id) lockAim(shot.camera, undefined);
         lines += dropCues(shot, (cue) => cue.by === entity.id);
       }
-      const gone = [lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '', lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : ''].filter(Boolean);
+      // With them go the effects on them, those that go to them, and those on a blow of theirs.
+      const effects = keepEffects(scene, (effect) => ![effectFollows(effect), effectReaches(effect), effect.blow?.by].includes(entity.id));
+      const gone = [lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '', lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : '', effects.join(', ')].filter(Boolean);
       return gone.length > 0 ? `Removed ${entity.id}, with ${gone.join(' and ')}` : undefined;
     }
     case 'attach_entity': {
@@ -2109,6 +2250,26 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       else setCameraMarks(shot, [mark]);
       return;
     }
+    case 'set_presence': {
+      const { entity } = findEntity(doc, op.entityId);
+      if (isKit(entity)) throw new ApplyError('the environment kit is the set: it is there for the whole shot', 'entityId');
+      if (op.spans.length === 0) {
+        delete entity.presence;
+        return;
+      }
+      const spans = op.spans.map((span): LayoutPresenceSpan => ({
+        from: span.fromS ?? 0,
+        ...(span.toS !== undefined ? { to: span.toS } : {}),
+        fadeIn: span.fadeInS ?? 0,
+        fadeOut: span.fadeOutS ?? 0,
+      }));
+      const fault = presenceFault(spans);
+      if (fault) throw new ApplyError(fault.message, `spans.${fault.index}`);
+      entity.presence = spans;
+      return;
+    }
+    case 'set_effect':
+      return setEffect(doc, op);
   }
 }
 
@@ -2157,6 +2318,7 @@ class WrittenBy {
 
 const TRACK_PATH = /^scenes\[(\d+)\]\.blocking\[(\d+)\]\.tracks\[(\d+)\]/;
 const SHOT_PATH = /^scenes\[(\d+)\]\.shots\[(\d+)\]/;
+const EFFECT_PATH = /^scenes\[(\d+)\]\.effects\[(\d+)\]/;
 const ENTITY_PATH = /^scenes\[(\d+)\]\.entities\[(\d+)\]/;
 
 /** The ids an operation names, by any of its fields. */
@@ -2193,6 +2355,8 @@ function culprit(issue: LayoutDocIssue, doc: LayoutDoc, ops: LayoutOp[], written
     const index = issue.path.includes('.camera.marks') ? written.of(found?.camera.marks) : -1;
     return index >= 0 ? index : lastNaming(found?.id);
   }
+  const effect = EFFECT_PATH.exec(issue.path);
+  if (effect) return lastNaming(doc.scenes[Number(effect[1])]?.effects?.[Number(effect[2])]?.id);
   const entity = ENTITY_PATH.exec(issue.path);
   if (entity) return lastNaming(doc.scenes[Number(entity[1])]?.entities[Number(entity[2])]?.id);
   return -1;
@@ -2243,6 +2407,7 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
   // operation reads a subject's place as stored, so it is put right before the first of them.
   for (const scene of next.scenes) settleRiders(scene);
   const motion = new BatchMotion();
+  const ties = new BlowTies();
   const written = new WrittenBy(next);
   const said: (string | undefined)[] = [];
   let fights = 0;
@@ -2263,6 +2428,7 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
     if (fights > LIMITS.fightsPerBatch) {
       return { ok: false, errors: [bounded({ index, op: op.op, message: `one batch sets at most ${LIMITS.fightsPerBatch} fights; send the others in another batch` })] };
     }
+    if (!LEAVES_MOVEMENT_ALONE.has(op.op)) ties.before(next.scenes);
     try {
       said.push(applyOne(next, op, motion) ?? undefined);
     } catch (error) {
@@ -2291,9 +2457,12 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
       // A vehicle that was moved, or given marks that start elsewhere, carries its riders: their
       // stored places follow, so the next operation moves, marks or seats them from where they sit.
       for (const scene of next.scenes) settleRiders(scene);
+      ties.after(index);
     }
     written.note(next, index);
   }
+  // The effects that are on a blow go where it ends now, or with it.
+  const followed = ties.settle(next.scenes);
   const issues = validateLayoutDoc(next);
   if (issues.length > 0) {
     return {
@@ -2310,7 +2479,8 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
       }),
     };
   }
-  return { ok: true, doc: next, progress: ops.map((op, index) => said[index] ?? describeLayoutOp(op)) };
+  const progress = ops.map((op, index) => [said[index] ?? describeLayoutOp(op), ...followed.filter((one) => one.index === index).map(({ words }) => words)].join('; '));
+  return { ok: true, doc: next, progress, ...(followed.length > 0 ? { followed } : {}) };
 }
 
 /** A plain progress line built from the operation itself (plan decision 5): "Placed June", "Keyed the camera at 3s". */
@@ -2394,5 +2564,9 @@ export function describeLayoutOp(op: LayoutOp): string {
       const angle = op.angle ? `, ${op.angle.replace(/_/g, ' ')}` : '';
       return `Framed ${op.subjectIds.join(' and ')} (${op.size ?? 'MS'}${angle})`;
     }
+    case 'set_presence':
+      return op.spans.length > 0 ? `Set when ${op.entityId} is there` : `${op.entityId} is there for the whole shot`;
+    case 'set_effect':
+      return `Set the effect ${op.effectId}`;
   }
 }

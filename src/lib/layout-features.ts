@@ -48,6 +48,10 @@ export const LAYOUT_FEATURES = {
   layers: { keys: ['layers'] },
   /** A stand-in whose face performs, over whatever the body does (layout-face.ts). */
   face: { keys: ['face'], values: { assetId: ['person.actor'] } },
+  /** The times somebody or something is there (layout-presence.ts). */
+  presence: { keys: ['presence'] },
+  /** Fire, smoke, weather, beams and blasts (layout-effects.ts). */
+  effects: { keys: ['effects'] },
   /** A lock on a subject that composes its picture (`composedAim` in the engine's evaluate.ts). */
   composedAim: { keys: ['trackComposes'] },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;

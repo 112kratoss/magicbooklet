@@ -22,6 +22,7 @@ import {
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import { LAYOUT_CREATOR_WORDS, countedFacesWords, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
+import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
@@ -55,7 +56,7 @@ import { LAYOUT_DOCUMENTED_MODEL_IDS, layoutGrammarForModel, layoutRoleLines } f
  * batch may cost, the byte budgets and the version counter are the same, and a change is a
  * revision of the agent's own, or joins its own of the last minute. Nothing here spends a credit, publishes, or deletes a layout.
  *
- * Two things are kept out of the tool list on purpose. The fields of the 35 operations are 19 KB
+ * Two things are kept out of the tool list on purpose. The fields of the 37 operations are 21 KB
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
  * names the operations and `list_layout_assets` gives the fields of the ones asked for. And how
  * large a picture is: `get_layout` and `edit_layout` answer one only when it is asked for
@@ -486,7 +487,7 @@ const createLayoutTool = defineTool({
   description: [
     'Make a new 3D layout for the creator: a scene staged with grey stand-ins, a camera and a timeline, which shows how a shot moves before it is made. Private to them, and it spends no credits.',
     'A new layout has one scene, sc1, with one 8 second shot, sh1, and nothing in it. Give ops to stage it in the same call; if any is refused, no layout is made.',
-    'Each call makes another layout, unless its idempotency_key has already made one: then that layout is the answer (idempotent_replay true), as it stands now, and nothing is made.',
+    'Each call makes another layout, unless it carries an idempotency_key a layout was already made with: then that layout is the answer (idempotent_replay true), as it stands now, and nothing is made.',
     'Then change it with edit_layout, naming the doc_version the last answer gave. Give the person studio_url to see it move.',
     LAYOUT_AXES_WORDS,
   ].join(' '),
@@ -588,7 +589,7 @@ const getLayoutTool = defineTool({
   name: 'get_layout',
   title: 'Read a layout',
   description: [
-    'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, PROBLEMS to fix and WARNINGS, which are advice).',
+    'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, the PROBLEMS to fix and the WARNINGS, which are advice).',
     'Call it before you change a layout you did not just make or edit, and again after LAYOUT_VERSION_CONFLICT.',
     'One with many marks gives only those of the entities or shots in marks_of.',
     `Look at pictures before you call a shot right. ${WORDS_ARE_CONTENT}`,
@@ -682,16 +683,16 @@ const editLayoutTool = defineTool({
   description: [
     'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks, motions and fights to perform, dress the set, make shots and move the camera. It spends no credits.',
     'Send the doc_version your last answer gave. If the layout has moved on since, nothing is written and the answer is LAYOUT_VERSION_CONFLICT: get_layout, then work your change out again.',
-    'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done; a warning is advice.',
+    'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done; a warning is advice. A refusal names the operation and why.',
     'If an answer is lost, send the same call again: an edit is never applied twice. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page takes your change within seconds while it is in front, as one step they can undo, and asks them to choose if they have unsaved work: tell them. Ask before you clear or replace what they staged themselves.',
     LAYOUT_AXES_WORDS,
   ].join(' '),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   inputSchema: z.strictObject({
     layout_id: LAYOUT_ID,
-    doc_version: z.int().min(1).max(2 ** 31 - 1).describe('From your last answer about this layout.'),
+    doc_version: z.int().min(1).max(2 ** 31 - 1).describe('The doc_version your last answer about this layout gave.'),
     ops: operations(OP_NAME).optional().describe(OPERATIONS_WORDS),
-    title: TITLE.optional().describe('A new title.'),
+    title: TITLE.optional().describe('A new title for the layout.'),
     pictures: z.boolean().optional().describe('Draw the shots you changed.'),
   }),
   async handle({ layout_id: layoutId, doc_version: docVersion, ops = [], title, pictures }, context) {
@@ -780,6 +781,7 @@ function drawerWords(drawer: LayoutClipDrawer, url: string): string {
   const why = {
     off: '',
     too_long: 'This shot would take longer to draw than this server gives one clip. ',
+    too_heavy: 'This shot has too much close to the camera for this server to draw: with fewer things or effects there, or the camera further off, it would. ',
     day_used: 'This server has drawn all the clips it draws in a UTC day. ',
   }[drawer.why];
   return `${why}${studioMustBeOpen(url)}`;
@@ -962,11 +964,14 @@ const getLayoutExportTool = defineTool({
     const { export: made } = clip;
     const durationS = measuredClipSeconds(made.durationS);
     const about = runWords({ durationS, aspect: made.aspect });
+    // Only of the version the clip was drawn from: what the layout holds since says nothing of it.
+    const drawn = await services.readLayoutProject({ supabase: context.createUserSupabase(), userId: context.userId, projectId: request.projectId });
+    const effects = drawn.ok && drawn.body.layout.docVersion === request.docVersion ? shotEffectPromptWords(drawn.body.layout.doc, made.shotId) : '';
     return toolSuccess(
       [
         `The clip is made: shot ${made.shotId}, ${durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
         about,
-        `Open its prompt with: ${CLIP_PROMPT_OPENING}`,
+        `Open its prompt with: ${CLIP_PROMPT_OPENING}${effects ? ` ${effects}` : ''}`,
         `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored, but never to repeat a create_media call, which goes again with the url it had.`,
       ].join('\n'),
       {
@@ -981,7 +986,7 @@ const getLayoutExportTool = defineTool({
         height: made.height,
         bytes: made.clipBytes,
         url_expires_in_seconds: clip.expiresInSeconds,
-        prompt_opening: { model_id: CLIP_MODEL_ID, text: CLIP_PROMPT_OPENING },
+        prompt_opening: { model_id: CLIP_MODEL_ID, text: effects ? `${CLIP_PROMPT_OPENING} ${effects}` : CLIP_PROMPT_OPENING },
       },
     );
   },

@@ -67,6 +67,44 @@ const hiddenOnly = (durationS: number, from: number, to: number) => made(
   walks('wall', [[0, 6, 2], ...(from > 0.3 ? [[from - 0.1, 6, 2] as [number, number, number]] : []), [from + 0.1, 0, 2], [to - 0.1, 0, 2], [to + 0.1, 6, 2]]),
 );
 
+describe('smoke, fog and whoever is away', () => {
+  const smoke = { op: 'set_effect', sceneId: 'sc1', effectId: 'sm', kind: 'smoke', at: { x: 0, z: 2 }, sizeM: 6, strength: 1 };
+  const reported = async (doc: LayoutDoc) => {
+    const { problems, warnings } = reportShots(doc, ['sh1'], { hidden: await loadLayoutHidden() })[0]!;
+    return [...problems, ...warnings].map(({ message }) => message).filter((message) => /hidden|nothing to see/u.test(message));
+  };
+
+  it('leaves whoever is behind smoke or lost in fog to the report, which tells of each once', async () => {
+    const behind = made(ana, smoke, front(6));
+    expect(said(behind)).toEqual([]);
+    expect(await reported(behind)).toEqual([expect.stringMatching(/^Ana .*is hidden by sm \(smoke\) for most of the time both are there, from 0s: move the camera or .*, unless that is meant$/u)]);
+    const fog = { op: 'set_effect', sceneId: 'sc1', effectId: 'white', kind: 'fog', strength: 1 };
+    const lost = made(add('ana', 'person.woman', 0, -50, { label: 'Ana' }), fog, front(6, 85));
+    expect(said(lost)).toEqual([]);
+    expect(await reported(lost)).toEqual([expect.stringMatching(/^the fog leaves nothing to see of Ana.*, unless that is meant$/u)]);
+    // Behind the smoke and in the fog: once.
+    expect(await reported(made(add('ana', 'person.woman', 0, -50, { label: 'Ana' }), fog, smoke, front(6, 85)))).toHaveLength(1);
+  });
+
+  it('tells of somebody behind a wall and smoke once, by the wall, and still of the one who is behind the smoke alone', async () => {
+    const doc = made(add('ana', 'person.woman', 0, -1, { label: 'Ana' }), wall(0, 0), add('ben', 'person.man', 1.1, 1, { label: 'Ben' }), smoke, front(6));
+    const alone = reportShots(doc, ['sh1'])[0]!.warnings.map(({ message }) => message).filter((message) => /hidden/u.test(message));
+    expect(alone.join()).toMatch(/Ana/u);
+    const lines = await reported(doc);
+    expect(lines.filter((line) => line.includes('Ana'))).toHaveLength(1);
+    expect(lines.filter((line) => line.includes('Ana'))[0]).toContain('Wall segment');
+    expect(lines.filter((line) => line.includes('Ben'))).toEqual([expect.stringMatching(/Ben .*is hidden by sm \(smoke\)/u)]);
+  });
+
+  it('is hidden by nobody who is away, and looks for nobody who is', () => {
+    const away = (spans: object[]) => ({ op: 'set_presence', entityId: 'wall', spans });
+    expect(said(made(ana, wall(0, 2), front(6)))).toHaveLength(1);
+    expect(said(made(ana, wall(0, 2), away([{ fromS: 0, toS: 0.4 }]), front(6)))).toEqual([]);
+    // Ana comes when the wall has gone.
+    expect(said(made(lasts(8), ana, wall(0, 2), away([{ fromS: 0, toS: 4 }]), { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 4 }] }, front(6)))).toEqual([]);
+  });
+});
+
 describe('a problem: a shot that shows nobody it is about', () => {
   it('is said of a fight behind a roof building, and nothing of the same fight seen', async () => {
     const hidden = rooftopFight(BEHIND_THE_ROOF_HOUSE);

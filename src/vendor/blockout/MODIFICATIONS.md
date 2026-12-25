@@ -152,7 +152,7 @@ are changed, and each says so in its first line:
 
 `viewport/SceneManager.ts` is upstream's three.js viewport with the parts that
 belonged to upstream's desktop editor taken out and four defects fixed. It went
-from 2,505 lines to about 1,930.
+from 2,505 lines to about 1,990.
 
 How it is driven:
 
@@ -290,6 +290,15 @@ Also changed:
 - The device pixel ratio is read again whenever the canvas is measured, so a
   window moved to a screen of another density is drawn at that screen's.
   Upstream read it once.
+- **Subjects come and go, and effects are drawn.** `src/lib/layout-effects-view.ts`
+  is called when the layout changes, at the end of `applyTime`, for the scene's
+  fog and at `dispose`. A subject that is not there is not drawn, picked or
+  stood on. An effect is picked by its shape (`picked` with an effect), boxed,
+  and dragged by the gizmo where it has a place of its own (`effectMoved`), by
+  the handles that move it in Turn mode too, since it faces no way. The mark
+  tool lets an effect be. The scene's light is told with its fog, for an effect's
+  fog to be as dark as the night. The depth and normal passes leave effects out. A layout with neither is drawn as
+  it was.
 - **A transform can be held from outside the view.** `beginModal`,
   `modalSample`, `modalPivot`, `previewModal` and `endModal` let the studio's
   keys move, turn and size the selection with the pointer (G, R and S, as 3D

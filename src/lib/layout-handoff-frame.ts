@@ -57,6 +57,13 @@ const CABIN_M: Readonly<Record<string, readonly [number, number]>> = {
   'vehicle.train': [-10, 10],
   'vehicle.plane': [-10, 10],
 };
+/** What is drawn above the point it is kept at, from how high to how high, metres. */
+const HANGS_M: Readonly<Record<string, readonly [number, number]>> = { 'furniture.chandelier': [2.28, 2.7], 'prop.helicopter': [2.61, 4.38], 'prop.cloud': [2.8, 5.2] };
+/** What is open where its middle is: whoever is in it or behind it is seen through it. */
+const OPEN_THROUGH: ReadonlySet<string> = new Set([
+  'furniture.doorOpen', 'prop.gazebo', 'prop.swingSet', 'prop.soccerGoal', 'prop.scaffold', 'prop.kiosk', 'prop.ladder', 'prop.tripod', 'prop.basketballHoop',
+  'prop.patioUmbrellaTable', 'prop.streetlightSingle', 'prop.flagpole', 'prop.trafficLight', 'prop.stopSign', 'prop.microphone', 'furniture.lamp', 'furniture.chandelier', 'prop.slide',
+]);
 /** Nobody sits further from the middle line than this: a plane is drawn as wide as its wings. */
 const CABIN_HALF_WIDTH_M = 1.5;
 /** A camera this near what carries it is on it. */
@@ -65,11 +72,15 @@ const ON_IT_M = 0.3;
 type Stands = Pick<EntityState, 'position' | 'heading'>;
 
 /** Half its width, half its length and its height, metres. */
-function drawn({ assetId, transform, params }: Entity): { across: number; along: number; tall: number } {
+function drawn({ assetId, transform, params }: Entity): { across: number; along: number; low: number; tall: number } {
   const { footprint } = assetSpec(assetId);
   const [across, along] = DRAWN_M[assetId] ?? [footprint, footprint];
-  return { across: across * transform.scale, along: along * transform.scale, tall: entityHeight(assetId, transform.scale, params) };
+  const [low, top] = HANGS_M[assetId] ?? [0, null];
+  return { across: across * transform.scale, along: along * transform.scale, low: low * transform.scale, tall: top === null ? entityHeight(assetId, transform.scale, params) : top * transform.scale };
 }
+
+/** Whether whoever is in something, or behind it, is seen through its middle. */
+export const isOpenThrough = ({ assetId }: Entity): boolean => OPEN_THROUGH.has(assetId);
 
 /** A place as something has it: to its right, up from what it stands on, and before it, metres. */
 function placeOn({ position, heading }: Stands, place: V3): { right: number; up: number; before: number } {
@@ -88,11 +99,11 @@ export function isInside(entity: Entity, state: Stands, place: V3): boolean {
   return up > tall * 0.2 && up < tall && Math.abs(right) < Math.min(across, CABIN_HALF_WIDTH_M * scale) && before > cabin[0] * scale && before < cabin[1] * scale;
 }
 
-/** Whether a place is in something or on it. */
-export function isOn(entity: Entity, state: Stands, place: V3): boolean {
+/** Whether a place is in something or on it, or no higher over it than `over`: the eyes of who stands on it. */
+export function isOn(entity: Entity, state: Stands, place: V3, over = ON_IT_M): boolean {
   const { across, along, tall } = drawn(entity);
   const { right, up, before } = placeOn(state, place);
-  return up > -ON_IT_M && up < tall + ON_IT_M && Math.abs(right) < across + ON_IT_M && Math.abs(before) < along + ON_IT_M;
+  return up > -ON_IT_M && up < tall + over && Math.abs(right) < across + ON_IT_M && Math.abs(before) < along + ON_IT_M;
 }
 
 /** Whether a place is beside something, no further along than it reaches: of a bus it sees a side from there, and neither end. */
@@ -129,9 +140,9 @@ const ROUND = [
 
 /** The part of something that is in the picture. Null where none of it is. */
 export function partInFrame(lens: Projector, entity: Entity, { position, heading }: Stands): PartInFrame | null {
-  const { across, along, tall } = drawn(entity);
+  const { across, along, low, tall } = drawn(entity);
   const [cos, sin] = [Math.cos(heading), Math.sin(heading)];
-  const corners = [0, tall].flatMap((up) =>
+  const corners = [low, tall].flatMap((up) =>
     ROUND.map(([right, before]) => ({
       x: position.x + cos * across * right - sin * along * before,
       y: position.y + up,
@@ -160,9 +171,9 @@ export function nearestInFrame(lens: Projector, camera: V3, things: ReadonlyArra
   const down = lens.tanH * Math.abs(right.y) + lens.tanV * Math.abs(up.y) - forward.y;
   let nearest = down > 0 && camera.y > floor ? (camera.y - floor) / down : Infinity;
   for (const { entity, state } of things) {
-    const { across, along, tall } = drawn(entity);
-    const middle = lens.toCamera({ ...state.position, y: state.position.y + tall / 2 });
-    if (middle.z - Math.hypot(across, along, tall / 2) < nearest) nearest = Math.min(nearest, partInFrame(lens, entity, state)?.ahead ?? Infinity);
+    const { across, along, low, tall } = drawn(entity);
+    const middle = lens.toCamera({ ...state.position, y: state.position.y + (low + tall) / 2 });
+    if (middle.z - Math.hypot(across, along, (tall - low) / 2) < nearest) nearest = Math.min(nearest, partInFrame(lens, entity, state)?.ahead ?? Infinity);
   }
   return nearest;
 }

@@ -2,12 +2,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { LAYOUT_ASSET_IDS, LAYOUT_KIT_IDS } from '@/lib/layout-doc-limits';
+import { EFFECT_KINDS } from '@/lib/layout-effects';
+import { libraryEffect } from '@/lib/layout-studio-effects';
 import { LAYOUT_LIBRARY_GROUPS, libraryItems } from '@/lib/layout-studio-library';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
 describe("the layout studio's library", () => {
   it('offers every asset of the engine once, the sets in a group of their own', () => {
-    const all = LAYOUT_LIBRARY_GROUPS.flatMap((group) => libraryItems(group, '').map((item) => item.assetId));
+    const all = LAYOUT_LIBRARY_GROUPS.filter((group) => group !== 'effects').flatMap((group) => libraryItems(group, '').map((item) => item.assetId));
     expect(new Set(all).size).toBe(all.length);
     expect(new Set(all)).toEqual(new Set(LAYOUT_ASSET_IDS));
     expect(new Set(libraryItems('sets', '').map((item) => item.assetId))).toEqual(new Set(LAYOUT_KIT_IDS));
@@ -18,6 +20,17 @@ describe("the layout studio's library", () => {
     expect(libraryItems('people', 'ELDER person').map((item) => item.assetId)).toEqual(['person.elderly']);
     expect(libraryItems('people', 'sedan')).toEqual([]);
     expect(libraryItems('vehicles', '  ').length).toBe(libraryItems('vehicles', '').length);
+  });
+
+  it('offers every effect under an id of its own, which no asset has', () => {
+    const effects = libraryItems('effects', '');
+    expect(effects.map((item) => item.name)).toEqual(EFFECT_KINDS.map((kind) => kind.name));
+    for (const { assetId } of effects) {
+      expect(LAYOUT_ASSET_IDS.has(assetId)).toBe(false);
+      expect(libraryEffect(assetId)?.name).toBeTruthy();
+    }
+    expect(libraryItems('effects', 'smo').map((item) => item.assetId)).toEqual(['effect.smoke']);
+    expect(libraryEffect('person.man')).toBeNull();
   });
 
   it('has a name for every group', () => {

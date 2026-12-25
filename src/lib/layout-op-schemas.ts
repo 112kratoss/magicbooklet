@@ -47,6 +47,7 @@ import { FIGHT_PACE } from './layout-fight-routine';
 import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
 import { LAYOUT_LAMPS_PER_SCENE, LAYOUT_LAMP_REACH_M, LAYOUT_LIGHT_SIDES } from './layout-light';
 import { LAYOUT_LOOK_WORDS_LENGTH, LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS } from './layout-look';
+import { EFFECT_FAMILIES, EFFECT_KIND_IDS, EFFECT_PARTS, type EffectFamily, type LayoutEffectKind } from './layout-effects';
 import { FACE_EXPRESSION_IDS } from './layout-face';
 
 /* ------------------------------------- building blocks ------------------------------------- */
@@ -265,6 +266,17 @@ const CAMERA_MARK_FIELDS = [
   'easeIn',
   'easeOut',
 ] as const;
+/** A stay of something that comes and goes: from a second, to a second. */
+const presenceSpan = z.strictObject({
+  fromS: time.optional(),
+  toS: time.optional(),
+  fadeInS: time.optional(),
+  fadeOutS: time.optional(),
+});
+/** Where an effect is: on somebody, whom it follows, or at a point. */
+const effectAt = z.union([z.strictObject({ entityId: id, part: z.enum(EFFECT_PARTS).optional() }), point]);
+const EFFECT_FAMILY_IDS = Object.keys(EFFECT_FAMILIES) as [EffectFamily, ...EffectFamily[]];
+const EFFECT_FIELDS = ['kind', 'at', 'to', 'onBlow', 'family', 'startS', 'lengthS', 'sizeM', 'strength', 'seed'] as const;
 const SHOT_FIELDS = ['name', 'durationS', 'fps', 'aspect', 'notes'] as const;
 const CAMERA_OPTION_FIELDS = ['sensor', 'rig', 'rigIntensity', 'mountEntityId'] as const;
 
@@ -526,6 +538,31 @@ export const LAYOUT_OPS = {
     })
     .refine((op) => (op.entityId === undefined) !== (op.sceneId === undefined), 'give entityId, or sceneId for the place, and not both')
     .refine((op) => changesSomething(op, ['words', 'generationId']), NOTHING_TO_CHANGE),
+  set_presence: z.strictObject({
+    op: z.literal('set_presence'),
+    entityId: id,
+    spans: z.array(presenceSpan).max(LIMITS.presenceSpans),
+  }),
+  set_effect: z
+    .strictObject({
+      op: z.literal('set_effect'),
+      sceneId: id.optional(),
+      effectId: id,
+      kind: z.enum(EFFECT_KIND_IDS as [LayoutEffectKind, ...LayoutEffectKind[]]).optional(),
+      at: effectAt.optional(),
+      /** Where it goes. null takes it away from a kind that need not go anywhere. */
+      to: z.union([...effectAt.options, z.null()]).optional(),
+      /** In place of at and startS: the blow of this fighter that lands nearest atS, or their first. */
+      onBlow: z.strictObject({ by: id, atS: time.optional() }).optional(),
+      family: z.enum(EFFECT_FAMILY_IDS).optional(),
+      startS: time.optional(),
+      /** null lets it run to the end of the shot. */
+      lengthS: z.union([num(LIMITS.effectLengthMinS, LIMITS.shotDurationMaxS), z.null()]).optional(),
+      sizeM: num(LIMITS.effectSizeMinM, LIMITS.effectSizeMaxM).optional(),
+      strength: num(0, 1).optional(),
+      seed: seed.optional(),
+    })
+    .refine((op) => changesSomething(op, EFFECT_FIELDS), NOTHING_TO_CHANGE),
 } as const;
 
 export type LayoutOpName = keyof typeof LAYOUT_OPS;
@@ -543,7 +580,7 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   add_entity: 'place a catalogue asset; label = the name shown in reports (give people names)',
   move_entity: 'move or turn an entity; its marks move with it by the same offset, a ready-made motion turns with it, and a rider moves on what it rides',
   set_label: "set or clear an entity's label",
-  remove_entity: 'delete an entity, its marks, lines and lamps and any camera aim on it; a camera that rode it stays where it was, on sticks',
+  remove_entity: 'delete an entity, its marks, lines and lamps, the effects on it and any camera aim on it, or delete an effect by its id; a camera that rode it stays where it was, on sticks',
   attach_entity: 'make an entity ride another (driver in a car); null detaches',
   add_mark:
     'add one blocking mark (be at x,z at time; a person or an animal arrives with gait); replaces a mark at the same time. Shots of a scene share their marks, so the time must be inside every shot of the scene',
@@ -580,4 +617,6 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   set_light: 'where the main light comes from, its height and colour, and up to four lamps',
   set_cues: 'what is heard in a shot: lines of dialogue, sounds and music, each at a time of the shot',
   set_look: 'how a subject, or the place, is to look in the finished shot: in words, by one of the creator\'s own pictures, or both',
+  set_presence: 'when an entity is there: it appears, fades and is gone at set times ([] = always there)',
+  set_effect: 'make an effect, or change the fields sent of the one with that id',
 };

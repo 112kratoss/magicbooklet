@@ -273,6 +273,54 @@ test('a picture drawn on the server is the frame the studio draws', async ({ pag
   }
 });
 
+/** Somebody half there at 3 s, beside the same moment with them away and with them whole, and never faded. */
+const HALF_THERE: Record<string, { who: string; doc: () => LayoutDoc }> = {
+  'before a wall': {
+    who: 'ana',
+    doc: () => made([
+      add('wall', 'prim.wall', 0, -2, { scale: 3, label: 'Wall', color: '#b0703a' }), add('ana', 'person.woman', 0, 0, { label: 'Ana', color: '#2f6fde' }),
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0.4, y: 1.5, z: 4.5, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 40 } },
+    ]),
+  },
+  'coming out of a fog': {
+    who: 'horse',
+    doc: () => made([
+      add('horse', 'animal.horse', 0, 0, { headingDeg: 70, label: 'Horse', color: '#8a3fd1' }),
+      { op: 'set_effect', sceneId: 'sc1', effectId: 'fog', kind: 'fog', strength: 0.7 },
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: 5, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 32 } },
+    ]),
+  },
+};
+
+test('somebody half there shows what is behind them in the clip, and not a hole through it', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.context().addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
+  await page.goto('/create-layout?new=sample', { timeout: 0 });
+  await expect(page.locator('canvas[data-layout-studio-canvas][data-ready="true"]')).toBeVisible({ timeout: 90_000 });
+  await studioHandle(page);
+
+  const size = { width: 640, height: 360 };
+  const time = 3;
+  for (const [name, { who, doc }] of Object.entries(HALF_THERE)) {
+    const there = (spans: Record<string, number>[]): LayoutDoc => {
+      const result = applyLayoutOps(doc(), [{ op: 'set_presence', entityId: who, spans }]);
+      if (!result.ok) throw new Error(JSON.stringify(result.errors));
+      return result.doc;
+    };
+    const frame = (of: LayoutDoc) => studioFrame(page, of, 'sc1', 'sh1', time, size);
+    const [away, whole] = [await frame(there([{ fromS: 4 }])), await frame(there([]))];
+    const inside = insideOf(whole, away, size);
+    expect(inside.length, `${name}: pixels of theirs`).toBeGreaterThan(2000);
+    // Halfway in over two seconds. Twice: the materials of a frame were once made anew each time, and the first frame was right by luck.
+    const half = there([{ fromS: 2, fadeInS: 2 }]);
+    for (const pass of ['first', 'second']) {
+      const seen = await frame(half);
+      const off = inside.reduce((sum, at) => sum + [0, 1, 2].reduce((most, part) => Math.max(most, Math.abs(seen[at + part]! - (away[at + part]! + whole[at + part]!) / 2)), 0), 0) / inside.length;
+      expect(off, `${name}, ${pass} frame: how far their pixels are from halfway between them and what is behind them, of 255`).toBeLessThan(SUBJECT_ERROR);
+    }
+  }
+});
+
 async function saveEvidence(folder: string, frames: { name: string; mean: number; subjects: number; edge: number; worst: string }[], edges: number[], notes: string[], sheet: { studio: Buffer; ours: Buffer; size: Size; name: string }[]): Promise<void> {
   fs.mkdirSync(folder, { recursive: true });
   const sorted = [...edges].sort((a, b) => a - b);

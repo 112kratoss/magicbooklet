@@ -2442,6 +2442,84 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('canvas[data-layout-studio-clip-canvas]')).toBeVisible();
   });
 
+  test('an effect is put on the ground, picked, and drawn the same twice, and weather takes one press', async ({ page }) => {
+    await standInLayoutServer(page);
+    await openStudio(page);
+    const effects = () => askStudio(page, (studio) => (studio.state().doc as { scenes: { effects?: unknown[] }[] }).scenes[0].effects ?? []);
+    const still = (time = 2) => askStudio(page, async (studio, at) => (await studio.cleanFrame({ time: at, width: 640, height: 360, look: 'flat' })).sha256, time);
+    const bare = await still();
+    const bareEarly = await still(0.5);
+
+    // Beside Kenji, where the ground is empty.
+    const kenji = await askStudio(page, (studio) => studio.subject('kenji')!);
+    const metre = kenji.page.y - kenji.body.y;
+    const spot = { x: kenji.page.x + metre * 1.5, y: kenji.page.y };
+    await page.locator('[data-layout-studio-field="library-group"]').selectOption('effects');
+    await page.locator('[data-asset="effect.fire"]').click();
+    await page.mouse.click(spot.x, spot.y);
+    await expect.poll(effects).toMatchObject([{ id: 'fire-1', kind: 'fire', start: 0 }]);
+    expect(await askStudio(page, (studio) => studio.state().selection)).toEqual({ kind: 'effect', effectId: 'fire-1' });
+    if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, 'effect-selected.png') });
+
+    // Let go of, it is picked again by a press on its flames.
+    await page.keyboard.press('Escape');
+    expect(await askStudio(page, (studio) => studio.state().selection)).toBeNull();
+    await page.mouse.click(spot.x, spot.y - metre * 0.4);
+    expect(await askStudio(page, (studio) => studio.state().selection)).toEqual({ kind: 'effect', effectId: 'fire-1' });
+
+    // An effect faces no way, so it has the handles that move it while the studio is set to turn, too:
+    // they are in the middle of its room, half as high as it is (a fire is 1.5 m).
+    await page.keyboard.press('r');
+    expect(await askStudio(page, (studio) => (studio.state() as { gizmo?: string }).gizmo)).toBe('rotate');
+    const put = (await effects())[0] as { at: { x: number; z: number } };
+    await page.mouse.move(spot.x, spot.y - metre * 0.75);
+    await page.mouse.down();
+    await page.mouse.move(spot.x + 60, spot.y - metre * 0.75, { steps: 6 });
+    await page.mouse.up();
+    // Whichever handle is under the pointer, the one along x or the one along z: how far it went over the ground.
+    await expect
+      .poll(async () => {
+        const { at } = (await effects())[0] as typeof put;
+        return Math.hypot(at.x - put.at.x, at.z - put.at.z);
+      })
+      .toBeGreaterThan(0.2);
+    await page.keyboard.press('Control+z');
+    await expect.poll(effects).toMatchObject([{ id: 'fire-1', at: put.at }]);
+    await page.keyboard.press('g');
+
+    // Beside the lamp it is out of the shot's picture. On Amara, who the shot is of, it is in it.
+    expect(await still()).toBe(bare);
+    await page.locator('[data-layout-studio-field="effect-follows"]').selectOption('amara');
+    await expect.poll(effects).toMatchObject([{ id: 'fire-1', at: { entityId: 'amara', part: 'feet' } }]);
+    const burning = await still();
+    expect(burning).not.toBe(bare);
+    expect(await still()).toBe(burning);
+
+    await page.locator('[data-asset="effect.snow"]').click();
+    await expect.poll(effects).toHaveLength(2);
+    expect(await still()).not.toBe(burning);
+    await expect(page.locator('[data-bar="snow-1"]')).toBeVisible();
+    if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, 'effects-studio.png') });
+
+    // Taken out again, nothing of either is left in the clip.
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await expect.poll(effects).toEqual([]);
+    expect(await still()).toBe(bare);
+
+    // With somebody selected a beam goes on them and at the next one along, for its own second.
+    await page.mouse.click(kenji.body.x, kenji.body.y);
+    await page.locator('[data-asset="effect.beam"]').click();
+    await page.getByRole('button', { name: /^Put it on/ }).click();
+    await expect.poll(effects).toMatchObject([{ kind: 'beam', at: { entityId: 'kenji', part: 'front' }, to: { part: 'middle' }, start: 0, length: 1 }]);
+    const firing = await still(0.5);
+    expect(firing).not.toBe(bareEarly);
+    expect(await still(0.5)).toBe(firing);
+    expect(await still()).toBe(bare);
+    if (EVIDENCE_DIR) await page.screenshot({ path: path.join(EVIDENCE_DIR, 'effect-beam.png') });
+  });
+
   test('help names the keys and carries the credit', async ({ page }) => {
     await openStudio(page);
     const help = page.getByRole('button', { name: 'Help' });

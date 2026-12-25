@@ -32,8 +32,8 @@ export const STUDIO_PRESSED_STYLE: CSSProperties = { color: 'var(--ui-primary)' 
 export const STUDIO_REFUSED_STYLE: CSSProperties = { color: 'var(--ui-accent-danger)' };
 export const STUDIO_SELECTED_ROW_STYLE: CSSProperties = { backgroundColor: 'var(--ui-primary-selected)' };
 
-/** The timeline: the transport's row over the lane of marks. Shared with the loading placeholder. */
-export const STUDIO_TIMELINE_STYLE: CSSProperties = { height: '6.5rem' };
+/** The timeline: the transport's row over the lane of marks and the bars of what comes and goes. Shared with the loading placeholder. */
+export const STUDIO_TIMELINE_STYLE: CSSProperties = { height: '7.75rem' };
 export const STUDIO_TIMELINE_TRACKS_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, flex: '1 1 0%' };
 // A range's thumb stops half its width short of each end; the lane is inset by as much, so a mark
 // stands under the place the scrubber shows for its time.
@@ -132,6 +132,7 @@ export const STUDIO_AGENT_EXPORT_STYLE: CSSProperties = {
   zIndex: 5,
 };
 
+export const STUDIO_COPY_WHOLE_STYLE: CSSProperties = { userSelect: 'all', color: 'var(--ui-text-primary)' };
 export const STUDIO_CLIP_PLAYER_STYLE: CSSProperties = {
   display: 'block',
   width: '100%',
@@ -182,6 +183,28 @@ export function markChipStyle(fraction: number, selected: boolean): CSSPropertie
     justifyContent: 'center',
     borderRadius: 'var(--ui-radius-sm)',
     color: selected ? 'var(--ui-primary)' : 'var(--ui-text-secondary)',
+  };
+}
+
+/** The bars of effects and entrances, inset as the lane is. Its height is always there, so nothing moves when the first one is added; three rows fit in it, and more are scrolled to. */
+export const STUDIO_BARS_STYLE: CSSProperties = { height: '1.5rem', margin: '0 0.5rem', overflowY: 'auto', overflowX: 'hidden', scrollbarWidth: 'none' };
+/** The least a bar is high, with the gap under it: enough to be seen and pressed. */
+const BAR_ROW_REM = 0.5;
+export const timedBarRowsStyle = (rows: number): CSSProperties => ({ position: 'relative', height: `${Math.max(1.5, rows * BAR_ROW_REM)}rem` });
+export function timedBarStyle(from: number, to: number, row: number, rows: number, colour: string, selected: boolean): CSSProperties {
+  return {
+    position: 'absolute',
+    left: `${(from * 100).toFixed(3)}%`,
+    width: `${((to - from) * 100).toFixed(3)}%`,
+    minWidth: '0.5rem',
+    top: `${((row / rows) * 100).toFixed(3)}%`,
+    height: `calc(${(100 / rows).toFixed(3)}% - 1px)`,
+    borderRadius: 'var(--ui-radius-sm)',
+    backgroundColor: colour,
+    opacity: selected ? 1 : 0.8,
+    // A light edge: brown on a dark panel is hardly there without one.
+    boxShadow: selected ? 'inset 0 0 0 2px var(--ui-primary)' : 'inset 0 0 0 1px rgb(255 255 255 / 0.45)',
+    zIndex: selected ? 1 : undefined,
   };
 }
 

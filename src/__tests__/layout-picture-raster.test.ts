@@ -101,6 +101,35 @@ describe('drawing a scene with no GPU', () => {
     expect(glowing[1]).toBeGreaterThan(200);
   });
 
+  it('shades a shape whose corners are greys evenly from corner to corner, as a page does, and leaves alone a colour that says so', () => {
+    // Two triangles, white at the top and half as light at the foot: their colour is straight from the material, or through the page's tones.
+    const drawn = (corners: readonly number[], material: THREE.Material) => {
+      const geometry = new THREE.PlaneGeometry(3, 3);
+      // Its corners: top left, top right, foot left, foot right.
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(corners, 3));
+      return draw([named('ball', new THREE.Mesh(geometry, material))]);
+    };
+    const greys = [1, 1, 0.5, 0.5].flatMap((grey) => [grey, grey, grey]);
+    const plain = (toneMapped: boolean) => new THREE.MeshBasicMaterial({ color: 0xff7a1c, vertexColors: true, toneMapped });
+    const bytes = (share: number) => new THREE.Color(0xff7a1c).multiplyScalar(share).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+    const frame = drawn(greys, plain(false));
+    for (const y of [0.3, 0.5, 0.7]) {
+      // The plane is 3 m high, 5 m off, in a frame that sees `high` metres there.
+      const high = 2 * 5 * Math.tan((eye().fov * Math.PI) / 360);
+      const { r, g, b } = bytes(0.75 + (((0.5 - y) * high) / 3) * 0.5);
+      for (const x of [0.4, 0.6]) pixel(frame, x, y).forEach((value, channel) => expect(Math.abs(value - [r, g, b][channel]! * 255), `${x}, ${y}`).toBeLessThan(2.5));
+    }
+    // Through the page's tones the same orange is another.
+    expect(middle(drawn(greys, plain(true)))).not.toEqual(middle(frame));
+    // Under a light the grey is a share of it.
+    const lit = (share: number) => middle(drawn(Array.from({ length: 12 }, () => share), surface(0x808080, { vertexColors: true })));
+    expect(lit(0.5)[0]!).toBeLessThan(lit(1)[0]! - 20);
+    expect(lit(1)).toEqual(middle(draw([named('ball', new THREE.Mesh(new THREE.PlaneGeometry(3, 3), surface(0x808080)))])));
+    // Corners of other colours are one colour a triangle, as before.
+    const coloured = pixel(drawn([1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1], new THREE.MeshBasicMaterial({ vertexColors: true })), 0.45, 0.45);
+    expect(coloured[1]).toBeLessThan(40);
+  });
+
   it('lets a see-through thing show what is behind it, hides nothing by it, and adds a glow', () => {
     const wall = named('wall', box(3, surface(0xff0000), -2));
     const glass = named('glass', box(1, surface(0x0000ff, { transparent: true, opacity: 0.5 }), 2));
@@ -200,5 +229,80 @@ describe('drawing a scene with no GPU', () => {
   it('draws the same bytes twice', () => {
     const once = () => draw([named('a', box(1, surface(0x3388ff))), named('b', box(1, surface(0xff8833), -1, 0.7))], { floor: true });
     expect(Buffer.from(once().rgb).equals(Buffer.from(once().rgb))).toBe(true);
+  });
+
+  it('lays a fog by distance as three.js does, over the floor by its own, and names it for whom it swallows', () => {
+    const density = 0.1;
+    const haze = { id: 'mist', density, colour: new THREE.Color(1, 1, 1), horizonM: 60, losesAtM: 14 };
+    const black = () => new THREE.MeshBasicMaterial({ color: 0 });
+    // A face 4 m from the eye: what is left of its black is exp(-(density * metres)^2).
+    const near = draw([named('near', box(2, black()))], { haze });
+    expect(middle(near)[0]).toBeCloseTo(255 * (1 - Math.exp(-((density * 4) ** 2))), -0.5);
+    expect(near.subjects.get('near')).toMatchObject({ hidden: 0, hiddenBy: [] });
+    const far = draw([named('far', box(2, black(), -20))], { haze });
+    expect(far.subjects.get('far')).toMatchObject({ hidden: 1, hiddenBy: [{ id: 'mist', share: 1 }] });
+
+    const camera = new THREE.PerspectiveCamera(50, WIDTH / HEIGHT, 0.1, 500);
+    camera.position.set(0, 2, 0);
+    const floor = draw([], { camera, floor: true, haze });
+    const bare = draw([], { camera, floor: true });
+    const paler = (y: number) => pixel(floor, 0.5, y)[0]! - pixel(bare, 0.5, y)[0]!;
+    // The floor at the bottom of the page is about 4.4 m off, and at the horizon it is gone.
+    expect(Math.abs(paler(0.98) - (255 - pixel(bare, 0.5, 0.98)[0]!) * (1 - Math.exp(-((density * 4.47) ** 2))))).toBeLessThan(4);
+    expect(paler(0.98)).toBeLessThan(paler(0.6));
+    expect(pixel(floor, 0.5, 0.52)[0]).toBeGreaterThan(250);
+    expect(pixel(floor, 0.5, 0.2)[0]).toBeGreaterThan(250);
+  });
+
+  it('lays somebody half there over what is behind them as one, and through a fog as pale as they are', () => {
+    // Two boxes of one body, the near before the far: only the near one shows, over the wall behind both.
+    const body = named('ana', box(1, new THREE.MeshBasicMaterial({ color: 0xff0000 })));
+    const far = box(1, new THREE.MeshBasicMaterial({ color: 0x00ff00 }), -2);
+    body.root.add(far);
+    const wall = named('wall', box(6, new THREE.MeshBasicMaterial({ color: 0x0000ff }), -8));
+    const near = { fades: new Map([['ana', 0.4]]) };
+    const alone = middle(draw([wall]));
+    const whole = middle(draw([body, wall]));
+    const mixed = middle(draw([body, wall], near));
+    expect(mixed.map((value, channel) => Math.round(Math.abs(value - (alone[channel]! + (whole[channel]! - alone[channel]!) * 0.4))))).toEqual([0, 0, 0].map(() => expect.toSatisfy((off: number) => off <= 1)));
+    expect(mixed[1]).toBeLessThan(alone[1]! + 2);
+    // Whichever was listed first, and under a pane of glass too.
+    expect(middle(draw([wall, body], near))).toEqual(mixed);
+
+    // What is behind them is as pale as the fog makes it, and what there is of them as pale as it makes them.
+    const haze = { id: 'mist', density: 0.1, colour: new THREE.Color(1, 1, 1), horizonM: 60, losesAtM: 14 };
+    const [wallInFog, bodyInFog] = [middle(draw([wall], { haze })), middle(draw([body, wall], { haze }))];
+    const both = middle(draw([body, wall], { haze, ...near }));
+    both.forEach((value, channel) => expect(Math.abs(value - (wallInFog[channel]! * 0.6 + bodyInFog[channel]! * 0.4))).toBeLessThanOrEqual(1.5));
+  });
+
+  it('calls nobody hidden by what is behind them, where two who fade are one before the other', () => {
+    const wall = named('wall', box(8, surface(0x808080), -8));
+    const [ana, ben] = [named('ana', box(1, surface(0xff0000), -1)), named('ben', box(1.4, surface(0x0000ff), 1))];
+    const seen = (anas: number, bens: number) => draw([wall, ana, ben], { fades: new Map([['ana', anas], ['ben', bens]]) }).subjects;
+    for (const [anas, bens] of [[0.5, 0.5], [0.86, 0.5], [0.2, 0.1]] as const) {
+      expect(seen(anas, bens).get('ana')).toMatchObject({ hidden: 0, hiddenBy: [] });
+      expect(seen(anas, bens).get('ben')).toMatchObject({ hidden: 0, hiddenBy: [] });
+    }
+    // One who is all but there does hide who is behind them, and a wall before both hides both.
+    expect(seen(0.5, 0.86).get('ana')!.hiddenBy).toEqual([{ id: 'ben', share: 1 }]);
+    const before = draw([named('gate', box(3, surface(0x808080), 2)), ana, ben], { fades: new Map([['ana', 0.5], ['ben', 0.5]]) }).subjects;
+    expect([before.get('ana')!.hiddenBy, before.get('ben')!.hiddenBy]).toEqual([[{ id: 'gate', share: 1 }], [{ id: 'gate', share: 1 }]]);
+  });
+
+  it('names whose copies stand in front, and measures nobody for a veil', () => {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 4, 0.1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 2);
+    mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-0.5, 0, 2));
+    mesh.setMatrixAt(1, new THREE.Matrix4().makeTranslation(9, 0, 2));
+    const ana = named('ana', box(2, surface(0xff0000)));
+    const scene = new THREE.Scene();
+    scene.add(ana.root, mesh);
+    const frame = drawPicture({ scene, subjects: [ana], camera: eye(), width: WIDTH, height: HEIGHT, veils: [{ mesh, parts: [{ id: 'left', upTo: 1 }, { id: 'right', upTo: 2 }] }] });
+    expect([...frame.subjects.keys()]).toEqual(['ana']);
+    const { hidden, hiddenBy } = frame.subjects.get('ana')!;
+    expect(hidden).toBeCloseTo(0.5, 1);
+    expect(hiddenBy).toEqual([{ id: 'left', share: hidden }]);
+    // The same copies that are nobody's hide nobody.
+    expect(drawPicture({ scene, subjects: [ana], camera: eye(), width: WIDTH, height: HEIGHT }).subjects.get('ana')!.hidden).toBe(0);
   });
 });

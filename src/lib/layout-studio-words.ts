@@ -203,6 +203,8 @@ export const LAYOUT_STUDIO_WORDS = {
     show: 'Show in the free view',
     hid: (count: number) => (count === 1 ? 'Hidden in the free view. The camera still sees it.' : `${count} things hidden in the free view. The camera still sees them.`),
     shownAll: 'Everything is shown again.',
+    /** H with an effect selected. */
+    effectStays: 'An effect cannot be hidden. Its times and its strength are in the panel.',
   },
 
   view: {
@@ -276,6 +278,8 @@ export const LAYOUT_STUDIO_WORDS = {
     clipLine: (clip: { seconds: number; width: number; height: number; aspect: string; frames: number }) =>
       `${Math.round(clip.seconds * 100) / 100} s · ${clip.width} × ${clip.height} · ${clip.aspect} · ${clip.frames} frames`,
     clipLook: 'Grey shapes, evenly lit, a colour for each named subject. No grid, marks or labels.',
+    /** Over the sentence that says what an effect's colour stands for. */
+    effectWords: 'Effects are drawn in one colour each. Add this to your prompt:',
     fits: (model: string) => `It fits ${model}.`,
     /** Beside an Export that waits: what does not fit, and the press that fixes it, are in the card above. */
     exportNeedsFit: (model: string) => `Make the shot fit ${model} to export it.`,
@@ -490,12 +494,15 @@ export const LAYOUT_STUDIO_WORDS = {
       props: 'Props',
       shapes: 'Shapes',
       sets: 'Sets',
+      effects: 'Effects',
     },
     search: 'Search',
     none: 'Nothing by that name.',
     noSet: 'No set',
     armed: (name: string) => `Click the ground to add ${name}.`,
     placeInView: 'Add it in the middle of the view',
+    /** An effect, with one subject selected: it follows them. */
+    putOn: (name: string) => `Put it on ${name}`,
     cancel: 'Cancel',
   },
 
@@ -622,6 +629,49 @@ export const LAYOUT_STUDIO_WORDS = {
     duplicate: 'Duplicate',
     remove: 'Remove',
     set: 'The set is changed under Sets.',
+    /** When a subject is in the shot. Written by us and not yet read by the owner. */
+    appears: 'Appears at (s)',
+    goes: 'Disappears at (s)',
+    fadeIn: 'Fades in over (s)',
+    fadeOut: 'Fades out over (s)',
+    comesAndGoes: (times: number) => `Appears ${times} times in this shot.`,
+    alwaysThere: 'Keep in the whole shot',
+  },
+
+  /** An effect's fields, in the panel a subject's are in. Written by us and not yet read by the owner. */
+  effect: {
+    starts: 'Starts at (s)',
+    lasts: 'Lasts (s)',
+    untilEnd: 'Runs to the end of the shot.',
+    height: 'Height (m)',
+    width: 'Width (m)',
+    thickness: 'Thickness (m)',
+    colour: 'Colour',
+    families: { hot: 'Orange', energy: 'Cyan', air: 'White', earth: 'Brown' },
+    strength: 'Strength',
+    strengthValue: (percent: number) => `${percent} percent`,
+    follows: 'Follows',
+    ownPlace: 'Nobody, it stays in place',
+    part: 'Where on them',
+    parts: { feet: 'At the feet', middle: 'At the middle', head: 'At the head', front: 'In front of them' },
+    /** Where a beam, a shot or a bolt goes. */
+    goesTo: 'Goes to',
+    aPlace: 'A place',
+    /** For one that need not go anywhere: a flash points the way its holder faces, a bolt comes from the sky. */
+    nowhere: 'Left to itself',
+    toX: 'To: left / right (m)',
+    toZ: 'To: forward / back (m)',
+    toY: 'To: height (m)',
+    onBlow: 'Put it on a blow',
+    chooseBlow: 'Choose a blow',
+    blow: (by: string, on: string, seconds: string) => `${by} hits ${on}, ${seconds} s`,
+    weather: 'All round the camera.',
+    /** The bars under the marks: every effect, and everyone who appears or disappears. */
+    bars: 'Effects and entrances',
+    bar: (name: string, from: string, to: string) => `${name}, ${from} to ${to} s`,
+    noMarks: 'An effect has no marks. Its times are in the panel.',
+    /** The same on the Shoot step, whose panel is of marks and the camera. */
+    noMarksHere: 'An effect has no marks. Its times are in the panel of the Stage step.',
   },
 
   face: {
@@ -749,12 +799,13 @@ export const LAYOUT_STUDIO_EDITS = {
   removed: (name: string) => `Removed ${name}`,
   removedSeveral: (count: number) => `Removed ${count} things`,
   /** After either of those two, where more went than what was selected: "Removed JUNE, with 2 lines they say". */
-  removedWith: (removed: string, lines: number, lamps: number) => {
+  removedWith: (removed: string, lines: number, lamps: number, effects = 0) => {
     const gone = [
       lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '',
       lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : '',
+      effects > 0 ? `${effects} ${effects === 1 ? 'effect' : 'effects'} on them` : '',
     ].filter(Boolean);
-    return gone.length > 0 ? `${removed}, with ${gone.join(' and ')}` : removed;
+    return gone.length > 0 ? `${removed}, with ${[gone.slice(0, -1).join(', '), gone.at(-1)].filter(Boolean).join(' and ')}` : removed;
   },
   duplicated: (name: string) => `Duplicated ${name}`,
   labelled: (name: string) => `Named ${name}`,
@@ -765,6 +816,22 @@ export const LAYOUT_STUDIO_EDITS = {
   lampAdded: 'Added a lamp',
   soundChanged: 'Changed what is heard',
   lookChanged: (name: string) => `Changed how ${name} looks`,
+  weatherAlready: (weather: string) => `${weather} is in the scene already.`,
+  /** After an edit that gave an effect a time or a place of its own. */
+  offItsBlow: (edited: string) => `${edited}. It is on no blow now.`,
+  /** After an edit that changed a fight, for the effects that were on its blows: what went, and what moved. */
+  withBlows: (edited: string, gone: readonly string[], moved: readonly string[]) => {
+    const names = (all: readonly string[]) => (all.length > 2 ? `${all.length} effects` : all.join(' and '));
+    const told = [
+      ...(gone.length > 0 ? [`${names(gone)} went with ${gone.length > 1 ? 'their blows' : 'its blow'}`] : []),
+      ...(moved.length > 0 ? [`${names(moved)} moved with ${moved.length > 1 ? 'their blows' : 'its blow'}`] : []),
+    ];
+    return told.length > 0 ? `${[edited, ...told].join('. ')}.` : edited;
+  },
+  effectPutOn: (effect: string, name: string) => `Added ${effect} on ${name}`,
+  effectChanged: (effect: string) => `Changed ${effect}`,
+  presenceChanged: (name: string) => `Changed when ${name} is there`,
+  alwaysThere: (name: string) => `${name} is there the whole shot`,
   markAdded: (name: string) => `Added a mark for ${name}`,
   /** I, or "Add a mark here", at a moment that has one: it is left as it is, with how they get there and how long they wait. */
   markAlreadyHere: (name: string) => `${name} has a mark at this moment already.`,

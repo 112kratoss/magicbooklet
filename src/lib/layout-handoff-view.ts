@@ -15,6 +15,7 @@ import { drawnPerson } from './layout-drawn-head';
 import { liesAt } from './layout-fight';
 import { isBeside, isInside } from './layout-handoff-frame';
 import { mix } from './layout-mannequin';
+import { entitiesInShot, isPresentAt } from './layout-presence';
 import { projectPoint, seenAsDrawn, sizeFromFill } from './layout-shot-report';
 
 const NEAR = 0.05;
@@ -50,6 +51,8 @@ export interface LayoutShotView {
   bodyOf(entityId: string, time: number): Readonly<Record<string, number>>;
   /** What plays the shot: a feature that needs another of the same scene takes its paths over. */
   evaluator: ShotEvaluator;
+  /** Whether a subject is there at a moment: not before it has appeared, nor once it is gone. */
+  isThere(entityId: string, time: number): boolean;
   /** Everything that stands there at a moment, but for the set it stands in. */
   thingsAt(time: number): ReadonlyArray<{ entity: Entity; state: EntityState }>;
   /** How a subject looks from the camera at a moment. Undefined where it is not in the scene. */
@@ -168,9 +171,11 @@ const withoutLayers = (scene: LayoutScene): LayoutScene => ({
 });
 
 export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
-  const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
-  if (!scene) throw new Error(`no shot "${shotId}"`);
-  const shot = scene.shots.find((candidate) => candidate.id === shotId)!;
+  const stored = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
+  if (!stored) throw new Error(`no shot "${shotId}"`);
+  const shot = stored.shots.find((candidate) => candidate.id === shotId)!;
+  const entities = entitiesInShot(stored, shot);
+  const scene: LayoutScene = entities === stored.entities ? stored : { ...stored, entities };
   const evaluator = new ShotEvaluator(scene, shot);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const byId = new Map(scene.entities.map((entity) => [entity.id, entity]));
@@ -189,6 +194,7 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
   const bodies = new Map<number, Map<string, Record<string, number>>>();
   let bare: ShotEvaluator | undefined;
   const stateOf = (entityId: string, time: number) => at(time).entities.find((state) => state.entityId === entityId);
+  const isThere = (entityId: string, time: number): boolean => byId.has(entityId) && isPresentAt(byId.get(entityId)!.presence, time);
   return {
     scene,
     shot,
@@ -201,15 +207,19 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
       if (!bodies.has(time)) bodies.set(time, new Map((bare ??= new ShotEvaluator(withoutLayers(scene), shot, evaluator)).evaluate(time).entities.map((state) => [state.entityId, state.joints ?? {}])));
       return bodies.get(time)!.get(entityId) ?? {};
     },
+    isThere,
     thingsAt: (time) =>
       at(time).entities.flatMap((state) => {
         const entity = byId.get(state.entityId);
-        return entity && !LAYOUT_KIT_IDS.has(entity.assetId) ? [{ entity, state }] : [];
+        return entity && !LAYOUT_KIT_IDS.has(entity.assetId) && isThere(entity.id, time) ? [{ entity, state }] : [];
       }),
     seen(entityId, time) {
       const entity = byId.get(entityId);
       const state = stateOf(entityId, time);
-      return entity && state ? see(at(time).camera, aspect, entity, state) : undefined;
+      if (!entity || !state) return undefined;
+      const seen = see(at(time).camera, aspect, entity, state);
+      // Who has not appeared yet, or is gone, is in no part of the picture.
+      return isThere(entityId, time) ? seen : { ...seen, inFrame: false };
     },
     nameOf(entityId) {
       const entity = byId.get(entityId);
@@ -269,7 +279,7 @@ export const looksSteeply = ({ tilt }: CameraState): boolean => Math.abs(tilt) *
 export function lookWords(view: LayoutShotView, entity: Entity, time: number, withNumbers: boolean): string | null {
   const [seen, state] = [view.seen(entity.id, time), view.stateOf(entity.id, time)];
   // From the driver's seat a car has no place in the picture, nor a back.
-  if (state && isInside(entity, state, view.at(time).camera.position)) return 'around the camera';
+  if (state && view.isThere(entity.id, time) && isInside(entity, state, view.at(time).camera.position)) return 'around the camera';
   if (!seen?.inFrame) return null;
   const { category } = assetSpec(entity.assetId);
   const words = [placeWords(seen.across, withNumbers)];
