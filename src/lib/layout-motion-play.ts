@@ -22,6 +22,7 @@ import { lerpAngle } from '@/vendor/blockout/engine/easing';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
 import type { ActorMark, V3 } from '@/vendor/blockout/engine/types';
 
+import type { LayoutActorMark } from './layout-doc-limits';
 import { lowestDrawn, mannequinRig, type Joints, type MannequinRig } from './layout-mannequin';
 import { FACE_DOWN, groundedPose, LEAP_M, libraryPose } from './layout-motion-pose';
 import { OWN_MOTIONS } from './layout-motions-own';
@@ -180,6 +181,35 @@ export function motionMarks(motionId: string, { assetId, scale, position, headin
     for (const pose of poses.slice(1)) add(pose, starts, nth * goes);
   }
   return marks;
+}
+
+/** To a micrometre, and to the millimetre a motion is laid down in where it is one: turned and turned back, a mark is what it was. */
+function tidied(n: number): number {
+  const near = round3(n);
+  return Math.abs(near - n) < 1e-5 ? near : Math.round(n * 1e6) / 1e6 + 0;
+}
+
+/** Whether these are the marks of somebody a ready-made motion was given, and not of one who is chased, whose footwork is a run. */
+const holdsMotion = (marks: readonly LayoutActorMark[]): boolean => marks.some((mark) => mark.keepFacing) && marks.every((mark) => !mark.keepFacing || (mark.gait === 'stand' && !mark.hit));
+
+/**
+ * The marks of somebody who is turned by so much where they stand: the motion they were given turns
+ * with them, about that place. Where they were told to walk, and a chase, stay as they are; that
+ * nobody is fighting is the caller's to know. The same list where there is nothing to turn.
+ */
+export function turnedWith<Mark extends LayoutActorMark>(marks: readonly Mark[], about: V3, by: number): readonly Mark[] {
+  if (by === 0 || !holdsMotion(marks)) return marks;
+  const [c, s] = [Math.cos(by), Math.sin(by)];
+  return marks.map((mark) => {
+    if (!mark.keepFacing || mark.arriveHeading === undefined) return mark;
+    const [x, z] = [mark.position.x - about.x, mark.position.z - about.z];
+    const facing = mark.arriveHeading + by;
+    return {
+      ...mark,
+      arriveHeading: tidied(Math.abs(facing) > Math.PI * 2 ? facing - Math.sign(facing) * Math.PI * 2 : facing),
+      position: { ...mark.position, x: tidied(about.x + x * c + z * s), z: tidied(about.z - x * s + z * c) },
+    };
+  });
 }
 
 const isSpot = (a: V3, b: V3): boolean => a.x === b.x && a.y === b.y && a.z === b.z;
