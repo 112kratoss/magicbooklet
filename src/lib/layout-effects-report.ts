@@ -210,6 +210,11 @@ interface Seen {
   at: { x: number; y: number } | null;
 }
 
+/** How many moments of a shot the report looks at. */
+export const SHOT_WALK = 241;
+/** The moments a shot is walked through, by the report and by whoever has to see what it sees. */
+export const shotWalk = (duration: number, moments: number = SHOT_WALK): number[] => Array.from({ length: moments }, (_, step) => (duration * step) / (moments - 1));
+
 export class EffectWatch {
   private readonly seen = new Map<string, Seen>();
   private readonly hides = new Map<string, Hidden>();
@@ -228,6 +233,11 @@ export class EffectWatch {
     } = {},
   ) {
     for (const effect of effects) this.seen.set(effect.id, { plays: 0, inFrame: 0, hostAway: 0, targetAway: 0, most: 0, at: null });
+  }
+
+  /** Whether it was in the picture at any moment looked at. */
+  hasSeen(effectId: string): boolean {
+    return (this.seen.get(effectId)?.inFrame ?? 0) > 0;
   }
 
   /** The middle of each effect that began and ended between the moments looked at. */
@@ -393,7 +403,8 @@ export class EffectWatch {
           sizeM: effect.size ?? null,
           on: effectFollows(effect),
           ...(effectReaches(effect) !== null ? { to: effectReaches(effect)! } : {}),
-          inFrameShare: seen.plays > 0 ? round2(seen.inFrame / seen.plays) : 0,
+          // A glimpse is not nothing.
+          inFrameShare: seen.inFrame > 0 ? Math.max(0.01, round2(seen.inFrame / seen.plays)) : 0,
           screen: seen.at ? { x: round2(seen.at.x), y: round2(seen.at.y) } : null,
           frameShare: round2(seen.most),
         };

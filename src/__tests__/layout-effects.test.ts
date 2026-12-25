@@ -657,6 +657,24 @@ describe('an effect put on a blow', () => {
     expect(same([1], [], 0)).toBeNull();
   });
 
+  it('stays on its blow when two of them change places', () => {
+    const blow = (move: 'jab' | 'cross', atS: number): SceneBlow => ({ atS, by: 'june', on: 'ray', move, at: 'head', outcome: 'lands' });
+    const [jab, cross] = [blow('jab', 2), blow('cross', 3.5)];
+    const now = [blow('cross', 2), blow('jab', 3.5)];
+    expect([jab, cross].map((one) => sameBlow([jab, cross], now, one))).toEqual([now[1], now[0]]);
+    // Two jabs left over and one to be had: it is one's, not both's.
+    const was = [blow('jab', 1), blow('jab', 2), blow('cross', 3)];
+    const left = [blow('cross', 1), blow('jab', 3)];
+    expect(was.slice(0, 2).map((one) => sameBlow(was, left, one)).filter(Boolean)).toEqual([left[1]]);
+
+    const beats = (first: string, second: string) => ({ op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 2, by: 'june', on: 'ray', move: first }, { atS: 3.5, by: 'june', on: 'ray', move: second }] });
+    const doc = apply(stage(), [{ op: 'add_entity', sceneId: 'sc1', entityId: 'ray', assetId: 'person.man', x: 1.2, z: 0 }, beats('jab', 'cross'), { op: 'set_effect', effectId: 'hit', kind: 'impact_flash', onBlow: { by: 'june', atS: 2 } }]);
+    const swapped = applyLayoutOps(doc, [beats('cross', 'jab')]);
+    if (!swapped.ok) throw new Error(JSON.stringify(swapped.errors));
+    expect(effectOf(swapped.doc, 'hit').start).toBe(3.5);
+    expect(swapped.followed).toEqual([expect.objectContaining({ gone: false, words: 'hit (impact_flash) moved with its blow to 3.5s' })]);
+  });
+
   it('is refused where nobody strikes, and with a place of its own', () => {
     const doc = stage();
     expect(refusal(doc, { op: 'set_effect', effectId: 'x', kind: 'impact_flash', onBlow: { by: 'june' } }).message).toMatch(/no blow of "june" lands/u);

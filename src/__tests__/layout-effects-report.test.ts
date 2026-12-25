@@ -1,18 +1,22 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
+import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { searchLayoutCatalogue } from '@/lib/layout-agent-catalogue';
 import { EFFECT_KINDS } from '@/lib/layout-effects';
 import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { effectPromptWords } from '@/lib/layout-effects-report';
+import { buildLayoutHandoff } from '@/lib/layout-handoff';
+import { layoutHandoffModel } from '@/lib/layout-handoff-model';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { LAYOUT_REPORT_RENDER_LIMIT, buildLayoutReport, buildLayoutShotReport, renderLayoutReport, renderLayoutShot } from '@/lib/layout-shot-report';
 
 // The report is an agent's eyes: what comes and goes, and what burns, has to be in it, with the
 // mistakes nobody would see until the clip was made.
 
+const MUSE = layoutHandoffModel(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models.find((model) => model.id === 'muse-video-2.0')!)!;
 const build = (ops: unknown[], doc: LayoutDoc = createLayoutDoc()): LayoutDoc => {
   const result = applyLayoutOps(doc, ops);
   if (!result.ok) throw new Error(JSON.stringify(result.errors));
@@ -243,6 +247,51 @@ describe('what a prompt says of effects', () => {
     const none = build([{ op: 'remove_entity', entityId: 'flakes' }], doc);
     expect(shotEffectPromptWords(none, 'sh1')).toBe('');
     expect(renderLayoutReport(buildLayoutReport(none))).not.toContain('EFFECT_COLOURS');
+  });
+
+  it('names one the camera only pans past, as the report does, and none that it never sees', () => {
+    const pans = (durationS: number, from: number, to: number, x: number) => {
+      const key = (time: number, panDeg: number) => ({ time, x: 0, y: 1.5, z: 6, panDeg, tiltDeg: 0, focalLengthMm: 50 });
+      return build([
+        { op: 'update_shot', shotId: 'sh1', durationS },
+        effect('burn', 'fire', { at: { x, z: 0 } }),
+        { op: 'set_camera_marks', shotId: 'sh1', marks: [key(0, 80), key(from, 45), key(to, -45), key(durationS, -80)] },
+      ]);
+    };
+    for (const [durationS, from, to] of [[8, 2.2, 3.6], [15, 5, 7], [30, 9, 12]] as const) {
+      const doc = pans(durationS, from, to, 0);
+      const { effects } = buildLayoutShotReport(doc, 'sh1');
+      expect(effects![0]!.inFrameShare).toBeGreaterThan(0);
+      expect(effects![0]!.inFrameShare).toBeLessThan(0.25);
+      expect(shotEffectPromptWords(doc, 'sh1')).toContain('the bright orange shapes are fire');
+      expect(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action).toMatch(/A fire burns/u);
+    }
+    // Behind the camera all the while.
+    const never = build([{ op: 'set_effect', sceneId: 'sc1', effectId: 'burn', at: { x: 0, z: 30 } }], pans(8, 2.2, 3.6, 0));
+    expect(buildLayoutShotReport(never, 'sh1').effects![0]!.inFrameShare).toBe(0);
+    expect(shotEffectPromptWords(never, 'sh1')).toBe('');
+    expect(buildLayoutHandoff(never, 'sh1', MUSE).parts.action ?? '').not.toMatch(/fire/u);
+  });
+
+  it('agrees with the report on every effect, wherever it is and whenever the camera comes by', () => {
+    // Placed and timed by a formula: some are seen all the while, some for a glimpse, some never.
+    const kinds = ['fire', 'smoke', 'explosion', 'impact_flash', 'shockwave', 'dust', 'lightning', 'aura', 'trail'] as const;
+    let [shown, hidden] = [0, 0];
+    for (let round = 0; round < 12; round++) {
+      const key = (time: number, panDeg: number) => ({ time, x: 0, y: 1.5, z: 4, panDeg, tiltDeg: 0, focalLengthMm: 100 });
+      const effects = kinds.map((kind, i) => {
+        const turn = (round * 5 + i * 7) % 24;
+        const on = kind === 'aura' || kind === 'trail';
+        return effect(`e${i}`, kind, { at: on ? { entityId: 'ana' } : { x: Math.sin(turn) * 9, z: 4 + Math.cos(turn) * 9 }, ...(i % 2 || kind === 'impact_flash' ? { startS: (round + i) % 7, lengthS: 0.4 + (i % 3) } : {}) });
+      });
+      const walk = { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: -12, z: -4, gait: 'run' }, { time: 8, x: 12, z: -4, gait: 'run' }] };
+      const doc = build([person('ana', -12, -4), walk, ...effects, { op: 'set_camera_marks', shotId: 'sh1', marks: [key(0, round * 30), key(4, round * 30 - 150), key(8, round * 30 - 170)] }]);
+      const seen = buildLayoutShotReport(doc, 'sh1').effects!.filter(({ inFrameShare }) => inFrameShare > 0);
+      shown += seen.length;
+      hidden += kinds.length - seen.length;
+      expect(shotEffectPromptWords(doc, 'sh1')).toBe(effectPromptWords(doc.scenes[0]!.effects!.flatMap(({ id }) => seen.filter((one) => one.id === id))));
+    }
+    expect(Math.min(shown, hidden)).toBeGreaterThan(10);
   });
 
   it('names each colour once, whatever wears it', () => {

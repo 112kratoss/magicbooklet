@@ -34,7 +34,7 @@ import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
 import { effectsOffTheirBlow } from './layout-effects-blows';
 import { sceneHosts } from './layout-effects-hosts';
-import { EffectWatch, type HiddenByEffects, type LayoutShotEffect } from './layout-effects-report';
+import { EffectWatch, SHOT_WALK, shotWalk, type HiddenByEffects, type LayoutShotEffect } from './layout-effects-report';
 import { entitiesInShot, isPresentAt, presenceWords } from './layout-presence';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
@@ -653,9 +653,9 @@ export function buildLayoutShotReport(
   const evaluator = new ShotEvaluator(scene, shot);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const n = Math.max(2, opts.samples ?? 9);
-  const fineN = Math.max(n, opts.fineSamples ?? 241);
+  const fineN = Math.max(n, opts.fineSamples ?? SHOT_WALK);
+  const fineTimes = shotWalk(shot.duration, fineN);
   const times = Array.from({ length: n }, (_, i) => round3((shot.duration * i) / (n - 1)));
-  const fineTimes = Array.from({ length: fineN }, (_, i) => (shot.duration * i) / (fineN - 1));
   const byId = new Map<string, LayoutEntity>(scene.entities.map((e) => [e.id, e]));
   /** Whether it is there to be seen, walked into or timed. */
   const isThere = (e: LayoutEntity, t: number) => isPresentAt(e.presence, t);
