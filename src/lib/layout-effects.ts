@@ -14,6 +14,7 @@
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
 
+import { isSizedThing, layoutEntityBox } from './layout-entity-size';
 import { add, bodyPoints, crownOf, hasMannequinRig, mix, stagedBody, sub, times, toScene, v3, type BodyPoints } from './layout-mannequin';
 import { presenceAt, type LayoutPresenceSpan } from './layout-presence';
 
@@ -208,7 +209,9 @@ const facingOf = (host: EffectHost): V3 => {
 /** How far in front of somebody their hands are, or the end of a car. */
 function frontOf({ entity }: EffectHost, height: number): number {
   const spec = assetSpec(entity.assetId);
-  return spec.category === 'people' ? height * 0.34 : spec.footprint * entity.transform.scale;
+  if (spec.category === 'people') return height * 0.34;
+  // A shape of its own size and a built thing end where they were made to; it is what faces -z.
+  return isSizedThing(entity) ? Math.max(0, -layoutEntityBox(entity).min.z) : spec.footprint * entity.transform.scale;
 }
 
 const cross = (a: V3, b: V3): V3 => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);

@@ -11,8 +11,11 @@
  * (LAYOUT_CREATOR_WORDS), and who shows them to a model says so.
  */
 
+import { entityHeight } from '@/vendor/blockout/engine/assets';
+
 import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
+import { givenPart, isSizedThing, storedSize } from './layout-entity-size';
 import type { LayoutDoc, LayoutEntity, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutEffect, LayoutEffectAnchor } from './layout-effects';
 import { hiddenByEffectsLines } from './layout-effects-report';
@@ -21,6 +24,8 @@ import type { LayoutHiddenFinder } from './layout-hidden';
 import type { LayoutFinishedLook } from './layout-look';
 import { faceBeatInputs, type FaceBeat } from './layout-face';
 import type { LayoutOp } from './layout-op-schemas';
+import { crowdOf } from './layout-crowd';
+import { stageOf } from './layout-stages';
 import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemSubject, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
 
@@ -34,6 +39,8 @@ export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report'
 export const LAYOUT_VIEW_MARKS_INLINE = 120;
 /** The most characters of marks one view holds, whatever was asked for. */
 export const LAYOUT_VIEW_MARKS_CHARACTERS = 36_000;
+/** And of what built things are made of. One left out has its `part_count` alone. */
+export const LAYOUT_VIEW_PARTS_CHARACTERS = 8_000;
 /** Past this many characters a view with no scene asked for gives the first scene whole and counts the rest. */
 export const LAYOUT_VIEW_CHARACTERS = 60_000;
 /** Shots one answer reports on. */
@@ -71,9 +78,22 @@ const MOUNTED_KEYS_WORDS =
 /** Takes marks into the answer until the budget is spent, and counts what it could not. */
 class MarkBudget {
   private left = LAYOUT_VIEW_MARKS_CHARACTERS;
+  private partsLeft = LAYOUT_VIEW_PARTS_CHARACTERS;
   omitted = 0;
   /** Whether any mark given has a pose, a fight's or its own, or easing of its own. */
   holdMore = false;
+
+  /** What a built thing is made of, as `build_object` takes it, its scale beside it where it has one: all of it, or nothing. */
+  parts(entity: LayoutScene['entities'][number]): View {
+    if (!entity.parts) return {};
+    // As stored: a part of a thing made small is thinner than one may be given.
+    const parts = entity.parts.map((part) => givenPart(part));
+    const { scale } = entity.transform;
+    const size = JSON.stringify(parts).length;
+    if (size > this.partsLeft) return {};
+    this.partsLeft -= size;
+    return { parts, ...(scale !== 1 ? { scale } : {}) };
+  }
 
   take(marks: View[]): View[] {
     const taken: View[] = [];
@@ -143,6 +163,24 @@ function effectView(effect: LayoutEffect): View {
   };
 }
 
+/** A thing's own size in metres, as an operation takes it back: what it is drawn at, its scale included. */
+function sizeOf(entity: LayoutScene['entities'][number]): View {
+  const { scale } = entity.transform;
+  const size = storedSize(entity.params);
+  // Said in metres alone: with a scale beside it, one sent back would be of the other.
+  if (size && !entity.parts) return { size: { x: metres(size.x * scale), y: metres(size.y * scale), z: metres(size.z * scale) } };
+  const crowd = crowdOf(entity);
+  if (crowd) return { crowd };
+  if (isSizedThing(entity)) return { ...(entity.parts ? { part_count: entity.parts.length } : {}), height_m: metres(entityHeight(entity.assetId, scale, entity.params)) };
+  return scale !== 1 ? { scale } : {};
+}
+
+/** A stage of the creator's own size, in the fields `set_environment` takes. */
+function stageView(kit: LayoutScene['entities'][number] | undefined): View {
+  const stage = kit ? stageOf(kit) : null;
+  return stage ? { stage } : {};
+}
+
 function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budget: MarkBudget): View {
   const kitId = layoutKitId(scene.id);
   const tracks = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.marks]));
@@ -155,6 +193,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
     name: scene.name,
     set: scene.entities.find((entity) => entity.id === kitId)?.assetId ?? null,
     ...lookView(scene.look),
+    ...stageView(scene.entities.find((entity) => entity.id === kitId)),
     lighting: scene.environment.lighting,
     ...lightView(scene.environment),
     entities: scene.entities
@@ -164,7 +203,6 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
         // Where it is placed, which for what rides something is its seat: a layout stored before
         // riders went with their vehicles can hold one whose stored place is somewhere else.
         const { position, rotationY } = layoutEntityPlace(scene, entity);
-        const { scale } = entity.transform;
         const face = faces.get(entity.id) ?? [];
         return {
           entity_id: entity.id,
@@ -175,7 +213,8 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
           ...(position.y !== 0 ? { y: metres(position.y) } : {}),
           z: metres(position.z),
           heading_deg: degrees(rotationY),
-          ...(scale !== 1 ? { scale } : {}),
+          ...sizeOf(entity),
+          ...(shows(entity.id) ? budget.parts(entity) : {}),
           ...(entity.attachedTo ? { rides: entity.attachedTo } : {}),
           ...presenceView(entity),
           mark_count: marks.length,

@@ -65,6 +65,22 @@ describe('the features a layout uses', () => {
     expect(layoutFeaturesOf(applied.doc)).toEqual(['groundedPoses']);
   });
 
+  it('names things in metres, stand-ins, stages and crowds, each by itself', () => {
+    const of = (...ops: Record<string, unknown>[]) => {
+      const applied = applyLayoutOps(createLayoutDoc(), ops);
+      if (!applied.ok) throw new Error(JSON.stringify(applied));
+      return layoutFeaturesOf(applied.doc);
+    };
+    const add = (assetId: string, more: Record<string, unknown> = {}) => ({ op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId, x: 0, z: 0, ...more });
+    expect(of(add('person.man', { heightM: 2.1 }), { op: 'set_environment', sceneId: 'sc1', kit: 'env.field' })).toEqual([]);
+    expect(of(add('person.man', { heightM: 30 }))).toEqual(['realSizes']);
+    expect(of(add('prim.cube', { size: { x: 4 } }))).toEqual(['realSizes']);
+    expect(of({ op: 'build_object', sceneId: 'sc1', entityId: 'b', x: 0, z: 0, parts: [{ shape: 'box', size: { x: 1, y: 1, z: 1 } }] })).toEqual(['realSizes']);
+    expect(of(add('animal.dragon'))).toEqual(['standIns']);
+    expect(of({ op: 'set_environment', sceneId: 'sc1', kit: 'env.room' })).toContain('stages');
+    expect(of({ op: 'add_crowd', sceneId: 'sc1', entityId: 'c', count: 40, x: 0, z: 0 })).toContain('crowds');
+  });
+
   it('names a number beyond what a field could hold before, and none within it', () => {
     const registry = { realSizes: { beyond: { scale: [0.25, 4] as const } } };
     const sized = (scale: number) => layoutFeaturesOf({ scenes: [{ entities: [{ transform: { scale } }] }] }, registry);

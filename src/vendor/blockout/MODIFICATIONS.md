@@ -77,9 +77,10 @@ Fifteen of the twenty-two files are byte-identical to the pinned commit. Seven
 are changed, and each says so in its first line:
 
 - `engine/assets.ts`: one asset added to the catalogue, `person.actor`, the
-  stand-in with a face ("A stand-in with a face" below). Nothing else in the
-  file differs.
-
+  stand-in with a face ("A stand-in with a face" below); four more shapes, the
+  built thing, a height read from a size by axis, and `giantPace` ("Real sizes"
+  below); and the stand-ins named in "Added stand-ins". Nothing else in the file
+  differs.
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
   named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
   style `robot` is gone from `DanceStyle`, `DANCE_VOCAB`, the style check in
@@ -88,7 +89,8 @@ are changed, and each says so in its first line:
   not know. Nothing else in the file differs.
 - `engine/evaluate.ts`: a leg whose arrival mark says `keepFacing` turns from one
   mark's heading to the next instead of facing the way it travels, stands
-  instead of walking, and is warned of only past a running pace. Whoever stands
+  instead of walking, and is warned of only past a running pace. A giant is held
+  to a giant's pace ("Real sizes" below). Whoever stands
   still after such a leg keeps the facing they came to ("Footwork" below). A
   track's `layers` are added to the pose of whoever has them, last, after the
   marks, the boardings and the riders (`layeredJoints`, in the same file); a head
@@ -98,13 +100,14 @@ are changed, and each says so in its first line:
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
 - `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
-  the note on `joints`, `PoseBeat`, and `layers` on an entity's track. Nothing
-  else in the file differs.
+  the note on `joints`, `PoseBeat`, and `layers` on an entity's track; and an
+  entity may have `parts` ("Real sizes" below). Nothing else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
   relative path (`../engine/types`, `../engine/assets`) where upstream used a
-  build alias (`@engine/*`). In `animatePerson`, the bends upstream drew back to
+  build alias (`@engine/*`), and `buildAsset` asks Magic Booklet's own shapes
+  first ("Real sizes" below). In `animatePerson`, the bends upstream drew back to
   front are turned round, each by the angle it had: a sitter's hips and knees
   (the legs went out through the back of the chair), the elbows of a walk, a jog
   and a run, the raised arm of `gesture`, and the lean of a run and a crouch.
@@ -406,6 +409,48 @@ can carry a performance (2026-12-24).
   to 1), and they reach the drawing code in the pose a joint's angle does.
 - The two hooks in `viewport/builders.ts` are the whole of the change to
   upstream's drawing code, and every other asset is built as before.
+
+## Real sizes
+
+Upstream sizes everything by one scale. In Magic Booklet (2026-12-24) a shape
+has a size by axis, kept in `params` as `sizeX`, `sizeY` and `sizeZ` in metres,
+and anything may be 0.02 to 100 times its natural size:
+
+- `entityHeight` answers `sizeY` where there is one.
+- `buildAsset` first asks `src/lib/layout-models.ts`, which draws all that is
+  Magic Booklet's own: a shape that has a size and the shapes upstream has not
+  (`prim.sphere`, `prim.cone`, `prim.ring`, `prim.capsule`), and what "Added
+  stand-ins" below names. A shape of upstream's with no size of its own is drawn
+  by upstream's code as before.
+- A built thing (`prim.object`, made by `build_object`) is a list of simple
+  solids in `parts`, with their size together in `params`. `buildAsset` takes
+  the parts as a third argument.
+- The plausible speed of a person or an animal grows with it past four times
+  its natural size (`giantPace`), and one that is slow for its gait is not told so.
+- The viewport puts its near and far planes, and the width of the sun's shadows,
+  where the scene needs them (`src/lib/layout-view-range.ts`). A scene with
+  nothing larger or farther than upstream's scale allowed keeps upstream's own
+  numbers. A held size may be of one side of a shape (`sizeAxis`), and a shape's
+  label grows with it. In a larger scene the working grid is drawn a hundredth
+  of the camera's height below the ground, because a line's own pixels lie off it
+  and showed through a thin slab from far away.
+
+`src/__tests__/layout-saved-before-sizes.test.ts` holds a layout stored before
+any of this to how it was read, reported on and drawn.
+
+## Added stand-ins
+
+`engine/assets.ts` lists, in Magic Booklet's own blocks (2026-12-24), a crowd
+(`crowd.people`), seven animals and creatures, four vehicles and three stages of
+any size (`env.openGround`, `env.room`, `env.corridor`). Each is drawn by
+Magic Booklet's code in `src/lib`: `layout-crowd-models.ts`,
+`layout-creature-models.ts`, `layout-vehicle-models.ts` and
+`layout-stage-models.ts`, all asked through `layout-models.ts`. For them
+`AnimInput` has two fields more, `above` (how high the thing is, so that a
+dragon flies and folds its wings when it lands) and `scale` (so that a giant's
+feet are planted). A stage takes the sun's shadows itself, so the viewport's own
+shadow plane goes under it. Upstream's `animal.horse` and `prop.helicopter` are
+drawn as before and are not offered in the Library.
 
 ## Removed motion presets
 

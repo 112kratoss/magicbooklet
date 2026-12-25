@@ -9,7 +9,7 @@
  * deterministic across machines.
  */
 
-import { assetSpec, entityHeight } from './assets'
+import { assetSpec, entityHeight, giantPace } from './assets'
 import { verticalFov } from './camera'
 import { easedProgress, lerp, lerpAngle, smoothstep } from './easing'
 import { GAITS, checkSpeed, type SpeedVerdict } from './gaits'
@@ -541,10 +541,12 @@ export class ShotEvaluator {
         const duration = leg.arriveTime - leg.departTime
         if (duration <= 0 || leg.path.length < 0.05) return
         const impliedSpeed = leg.path.length / duration
+        // Magic Booklet: a giant's steps are longer, and one that lumbers is not too slow for its gait.
+        const pace = giantPace(entity.transform.scale)
         // Footwork has no gait to be too fast for; past a running pace it is still told.
         const gait = leg.to.keepFacing ? 'run' : leg.to.gait
-        const verdict = checkSpeed(gait, impliedSpeed, spec.speedScale)
-        if (leg.to.keepFacing && !verdict.ok && verdict.kind === 'tooSlow') return
+        const verdict = checkSpeed(gait, impliedSpeed, spec.speedScale * pace)
+        if ((pace > 1 || leg.to.keepFacing) && !verdict.ok && verdict.kind === 'tooSlow') return
         if (!verdict.ok) {
           out.push({
             entityId: entity.id,

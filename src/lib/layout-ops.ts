@@ -42,6 +42,7 @@ import {
   focalLengthAt,
   frameSubjectsPose,
 } from './layout-camera-framing';
+import { moveAtSubjectScale } from './layout-camera-scale';
 import {
   cloneLayoutData,
   defaultLayoutEnvironment,
@@ -66,7 +67,10 @@ import {
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
-import { planFootChase, type ChasePerformer } from './layout-chase';
+import { builtSize, isLayoutShape, LAYOUT_BUILT_ASSET_ID, layoutEntityBox, layoutHeightRange, shapeSize, sizeParams, storedPart } from './layout-entity-size';
+import { crowdFault, crowdOf, crowdSize, crowdsFault, CROWD_COUNT, isLayoutCrowd, LAYOUT_CROWD_ASSET_ID, type LayoutCrowd } from './layout-crowd';
+import { isLayoutStage, LAYOUT_STAGES, stageFault, stageOf, stageParams, type LayoutStage } from './layout-stages';
+import { canChase, planFootChase, type ChasePerformer } from './layout-chase';
 import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, idleRiseEnds, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
 import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
@@ -227,6 +231,160 @@ function subjectInScene(scene: Scene, entityId: string, path = 'entityId'): Enti
   return entity;
 }
 
+/**
+ * Makes a thing the size an operation asks for in metres. `heightM` keeps its proportions and so is
+ * a scale; `size` is a shape's own, kept by axis, with its scale back at 1 so that it is metres.
+ */
+function resize(entity: Entity, { scale: asked, heightM, size }: { scale?: number; heightM?: number; size?: Partial<V3> }): void {
+  if (asked === undefined && heightM === undefined && size === undefined) return;
+  const { name } = assetSpec(entity.assetId);
+  if (isLayoutCrowd(entity)) {
+    // Back to its own size, which is the one it has.
+    if (asked === 1) return;
+    throw new ApplyError('a crowd is people of an ordinary height: for more room or more people send add_crowd again for its id', size !== undefined ? 'size' : heightM !== undefined ? 'heightM' : 'scale');
+  }
+  if (heightM !== undefined) {
+    const scale = heightM / entityHeight(entity.assetId, 1, entity.params);
+    if (scale < LIMITS.scaleMin || scale > LIMITS.scaleMax) {
+      const { least, most } = layoutHeightRange(entity);
+      throw new ApplyError(`${name} can be ${least} to ${most} m tall`, 'heightM');
+    }
+    entity.transform.scale = scale;
+  }
+  if (size !== undefined) {
+    if (!isLayoutShape(entity.assetId)) {
+      const instead = entity.parts ? 'send heightM, or build_object again with its parts,' : 'send heightM';
+      throw new ApplyError(`only a shape has a size by axis: ${instead} for ${name}`, 'size');
+    }
+    if (size.x === undefined && size.y === undefined && size.z === undefined) throw new ApplyError('give at least one of x, y and z', 'size');
+    // A side made thinner than one may be given, by a scale, is as thin as one may be.
+    const { x, y, z } = shapeSize(entity);
+    entity.params = sizeParams({ x: Math.max(LIMITS.sizeMinM, x), y: Math.max(LIMITS.sizeMinM, y), z: Math.max(LIMITS.sizeMinM, z), ...size });
+    entity.transform.scale = 1;
+  }
+  refuseTooLarge(entity, size !== undefined ? 'size' : heightM !== undefined ? 'heightM' : 'scale');
+}
+
+/** How large a thing is by each side: a shape's own in metres, anything else by its scale. */
+function sidesOf(entity: Entity): V3 {
+  const { scale } = entity.transform;
+  return isLayoutShape(entity.assetId) ? shapeSize(entity) : { x: scale, y: scale, z: scale };
+}
+
+/**
+ * A seat is a place on what is ridden, and goes out and up with it: on a horse made twice as tall the
+ * rider is still on its back. `was` and `now` are how large it was and is, by each side.
+ */
+function growSeats(scene: Scene, ridden: Entity, was: V3, now: V3 = sidesOf(ridden)): void {
+  if (now.x === was.x && now.y === was.y && now.z === was.z) return;
+  for (const rider of scene.entities) {
+    if (rider.attachedTo !== ridden.id || !rider.attachedLocal) continue;
+    const { x, y, z, rotY } = rider.attachedLocal;
+    rider.attachedLocal = { x: (x * now.x) / was.x, y: (y * now.y) / was.y, z: (z * now.z) / was.z, rotY };
+  }
+}
+
+/**
+ * How large a built thing was and is, for what rides it, when it is built again. By the first part it
+ * still has, in the same proportions, whichever way its size was sent: a pole put on a cart lifts
+ * nobody. By its whole height where every part is another.
+ */
+function rebuiltSides(was: Pick<Entity, 'parts' | 'params' | 'transform'>, now: Entity): [was: V3, now: V3] {
+  const even = (size: number): V3 => ({ x: size, y: size, z: size });
+  const before = was.parts ?? [];
+  const kept = before.findIndex((part, index) => {
+    const other = now.parts?.[index];
+    const by = other ? other.size.y / part.size.y : 0;
+    return other?.shape === part.shape && Math.abs(other.size.x / part.size.x / by - 1) < 0.01 && Math.abs(other.size.z / part.size.z / by - 1) < 0.01;
+  });
+  if (kept >= 0) return [even(before[kept]!.size.y * was.transform.scale), even(now.parts![kept]!.size.y * now.transform.scale)];
+  return [even(entityHeight(LAYOUT_BUILT_ASSET_ID, was.transform.scale, was.params)), even(entityHeight(LAYOUT_BUILT_ASSET_ID, now.transform.scale, now.params))];
+}
+
+/** A crowd and a built thing are coloured by their label, so a colour sent with none would be lost without a word. */
+function refuseLostColour(op: { label?: string; color?: string }, was: Entity | undefined): void {
+  if (op.color && !op.label && !was?.label) throw new ApplyError('is the colour of the label: send a label with it', 'color');
+}
+
+function refuseTooLarge(entity: Entity, field: string): void {
+  const { min, max } = layoutEntityBox(entity);
+  if (max.y - Math.min(0, min.y) > LIMITS.sizeMaxTallM + 0.01 || Math.max(max.x - min.x, max.z - min.z) > LIMITS.sizeMaxM + 0.01) {
+    throw new ApplyError(`that is too large: at most ${LIMITS.sizeMaxM} m across and ${LIMITS.sizeMaxTallM} m tall`, field);
+  }
+}
+
+/** A crowd's settings: what is not sent stays as it was, but for the room it takes, which goes with how many stand in it and how. */
+function crowdParams(op: Partial<LayoutCrowd>, was: LayoutCrowd | null): Record<string, number | string> {
+  const count = op.count ?? was?.count;
+  if (count === undefined) throw new ApplyError(`is missing: say how many people, ${CROWD_COUNT.least} to ${CROWD_COUNT.most}`, 'count');
+  const arrangement = op.arrangement ?? was?.arrangement ?? 'block';
+  const asWas = was && was.count === count && was.arrangement === arrangement;
+  const crowd: LayoutCrowd = {
+    count,
+    arrangement,
+    ...crowdSize(count, arrangement, { widthM: op.widthM ?? (asWas ? was.widthM : undefined), depthM: op.depthM ?? (asWas ? was.depthM : undefined) }),
+    doing: op.doing ?? was?.doing ?? 'stand',
+  };
+  const fault = crowdFault({ ...crowd });
+  if (fault) throw new ApplyError(fault.message, fault.field);
+  return { ...crowd };
+}
+
+/**
+ * The size, the surface and the backdrop of a stage. On the stage a scene has, what is sent changes
+ * and the rest stays; a stage newly chosen starts from its kind's own.
+ */
+function setStage(scene: Scene, op: Partial<LayoutStage>, was: Entity | undefined): void {
+  const given = Object.fromEntries((['widthM', 'depthM', 'heightM', 'surface', 'backdrop'] as const).filter((field) => op[field] !== undefined).map((field) => [field, op[field]]));
+  const kit = scene.entities.find(isKit);
+  if (!kit || !isLayoutStage(kit.assetId)) {
+    const [first] = Object.keys(given);
+    if (first) throw new ApplyError(`is for a stage of your own size: send it with kit ${Object.keys(LAYOUT_STAGES).join(', ')}`, first);
+    return;
+  }
+  const from = was?.assetId === kit.assetId ? was : { assetId: kit.assetId };
+  const stage = { ...stageOf(from)!, ...given } as LayoutStage;
+  const fault = stageFault(kit.assetId, { ...stage });
+  if (fault) throw new ApplyError(fault.message, fault.field);
+  kit.params = stageParams(stage);
+}
+
+/** Puts an entity somewhere else, or turns it, and its marks with it. */
+function moveWithMarks(scene: Scene, entity: Entity, given: { x?: number; y?: number; z?: number; headingDeg?: number }): void {
+  const from = entity.transform.position;
+  const to = { x: given.x ?? from.x, y: given.y ?? from.y, z: given.z ?? from.z };
+  const by = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+  entity.transform.position = to;
+  if (given.headingDeg !== undefined) entity.transform.rotationY = toRad(given.headingDeg);
+  // Its marks move with it, so "move Kofi a metre left" moves the whole walk.
+  if (by.x !== 0 || by.y !== 0 || by.z !== 0) {
+    const shifted = (p: V3): V3 => ({ x: p.x + by.x, y: Math.max(0, p.y + by.y), z: p.z + by.z });
+    for (const take of scene.blocking) {
+      const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
+      if (!track) continue;
+      // A new list, as every other writer of a track makes: a refusal of the finished
+      // document is traced to the operation that last wrote the list at fault.
+      track.marks = track.marks.map((mark) => ({
+        ...mark,
+        position: shifted(mark.position),
+        ...(mark.via ? { via: mark.via.map(shifted) } : {}),
+      }));
+    }
+  }
+  // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
+  // Not one with marks of its own. It does not ride while it has them: it is at its marks,
+  // its stored place with them, and a move of it is a move of its walk. Its seat is where it
+  // goes back to once the marks are gone, and stays as it is: made again from the stored
+  // place it would be the way from the vehicle to the walk, and taken along with the walk it
+  // went twice when rider and vehicle were moved together.
+  if (entity.attachedTo !== undefined && !(entity.attachedLocal && ownMarks(scene, entity.id).length > 0)) {
+    const parent = scene.entities.find((candidate) => candidate.id === entity.attachedTo);
+    if (parent) entity.attachedLocal = seatOn(scene, parent, entity);
+  }
+  // What rides it goes with it, seat and all: the batch puts every rider's stored place where
+  // its seat is after each operation that can move anything (`applyLayoutOps`).
+}
+
 const isPerson = (entity: Entity): boolean => entity.assetId.startsWith('person.');
 
 /* ------------------------------------ the scene's movement ------------------------------------ */
@@ -380,7 +538,7 @@ const FOLLOWING_SIZES: ReadonlySet<string> = new Set(['EWS', 'MS']);
 
 /** A key an operation worked out in the world, as this shot's camera stores it at the key's time. */
 function storeWorldKey(motion: BatchMotion, scene: Scene, shot: Shot, key: CameraMark): CameraMark {
-  const world = { ...key, position: { ...key.position, y: clampCameraHeight(key.position.y) } };
+  const world = { ...key, position: { ...key.position, y: clampCameraHeight(scene, key.position.y) } };
   return keyOnMount(mountAt(motion, scene, shot, key.time), world);
 }
 
@@ -401,7 +559,7 @@ function rehomeCamera(motion: BatchMotion, scene: Scene, shot: Shot, change: () 
   if (after === before) return;
   shot.camera.marks =
     after === null
-      ? inWorld.map((key) => ({ ...key, position: { ...key.position, y: clampCameraHeight(key.position.y) } }))
+      ? inWorld.map((key) => ({ ...key, position: { ...key.position, y: clampCameraHeight(scene, key.position.y) } }))
       : inWorld.map((key) => keyOnMount(mountAt(motion, scene, shot, key.time), key));
 }
 
@@ -733,7 +891,7 @@ const IN_THE_WAY = { m: 8, cos: 0.5 } as const;
 function awayFromPursuers([runner, ...pursuers]: readonly Entity[]): number {
   const { position, rotationY } = runner!.transform;
   const from = pursuers.map((one) => ({ x: one.transform.position.x - position.x, z: one.transform.position.z - position.z })).map((way) => ({ ...way, far: Math.hypot(way.x, way.z) }));
-  const ahead = ({ x, z, far }: (typeof from)[number]): boolean => far > 0.05 && far < IN_THE_WAY.m && (-x * Math.sin(rotationY) - z * Math.cos(rotationY)) / far > IN_THE_WAY.cos;
+  const ahead = ({ x, z, far }: (typeof from)[number]): boolean => far > 0.05 && far < IN_THE_WAY.m * Math.max(1, runner!.transform.scale) && (-x * Math.sin(rotationY) - z * Math.cos(rotationY)) / far > IN_THE_WAY.cos;
   if (!from.some(ahead)) return rotationY;
   const nearest = from.filter((way) => way.far > 0.05).reduce((least, way) => (way.far < least.far ? way : least));
   return Math.atan2(nearest.x, nearest.z);
@@ -868,7 +1026,7 @@ function fitRoutine(entity: Entity, marks: ActorMark[], shot: Shot): ActorMark[]
   for (const mark of [...withinShot(marks, shot)].sort((a, b) => a.time - b.time)) {
     const previous = kept[kept.length - 1];
     if (previous && mark.time - previous.time <= SAME_TIME) continue;
-    if (previous && layoutLegSpeed(entity.assetId, previous, mark).tooFast) continue;
+    if (previous && layoutLegSpeed(entity.assetId, previous, mark, entity.transform.scale).tooFast) continue;
     kept.push(mark);
   }
   return kept;
@@ -891,15 +1049,17 @@ function joinRoutine(entity: Entity, routine: ActorMark[], shot: Shot, kind: str
   const home = entity.transform.position;
   // By the validator's own rule, which also says how far a first mark at 0 s may be from where
   // the person stands before it is a jump: the few metres a person covers in a quarter second.
-  if (!layoutLegSpeed(entity.assetId, { time: 0, hold: 0, position: home }, first).tooFast) return routine;
+  if (!layoutLegSpeed(entity.assetId, { time: 0, hold: 0, position: home }, first, entity.transform.scale).tooFast) return routine;
 
   // Three quarters of a flat-out run on average: the engine eases into and out of a leg, so the
   // fastest moment of this one is about a run, which the shot report does not call impossible.
-  const pace = layoutRunSpeed(entity.assetId) * 0.75;
+  const pace = layoutRunSpeed(entity.assetId, entity.transform.scale) * 0.75;
   const far = (to: V3): number => Math.hypot(to.x - home.x, to.y - home.y, to.z - home.z);
   const secondsTo = (to: V3): number => Math.ceil((far(to) / pace) * 100) / 100;
   // Where the routine is by the time they could be at its start, and how long that spot takes.
-  const meet = routine.find((mark) => mark.time >= secondsTo(first.position) + 0.1) ?? routine[routine.length - 1]!;
+  // One they can be at in time, or the next would be a sprint; a routine that never waits is met late.
+  const from = secondsTo(first.position) + 0.1;
+  const meet = routine.find((mark) => mark.time >= from && mark.time >= secondsTo(mark.position) + 0.1) ?? routine.find((mark) => mark.time >= from) ?? routine[routine.length - 1]!;
   const arrive = Math.max(secondsTo(first.position), secondsTo(meet.position));
   if (arrive > shot.duration + SAME_TIME) {
     throw new ApplyError(
@@ -1405,6 +1565,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.sunAzimuthDeg !== undefined) environment.sunAzimuth = toRad(op.sunAzimuthDeg);
       if (op.sunElevationDeg !== undefined) environment.sunElevation = toRad(op.sunElevationDeg);
       if (op.fog !== undefined) environment.fog = op.fog;
+      const kitWas = scene.entities.find(isKit);
       if (op.kit !== undefined) {
         scene.entities = scene.entities.filter((entity) => !isKit(entity));
         if (op.kit !== 'none') {
@@ -1418,6 +1579,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           });
         }
       }
+      setStage(scene, op, kitWas);
       return;
     }
     case 'add_entity': {
@@ -1434,51 +1596,83 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         },
       };
       if (op.label) entity.label = { text: op.label, color: op.color ?? DEFAULT_LABEL_COLOR };
+      resize(entity, op);
+      addEntityToScene(scene, entity);
+      return;
+    }
+    case 'add_crowd': {
+      const scene = findScene(doc, op.sceneId);
+      const was = scene.entities.find((entity) => entity.id === op.entityId && isLayoutCrowd(entity));
+      if (!was) requireFreeId(doc, op.entityId, 'entityId');
+      refuseLostColour(op, was);
+      const params = crowdParams(op, was ? crowdOf(was) : null);
+      const tooMany = crowdsFault([...scene.entities.filter((entity) => entity !== was), { assetId: LAYOUT_CROWD_ASSET_ID, params }]);
+      if (tooMany) throw new ApplyError(tooMany, 'count');
+      const label = op.label ? { text: op.label, color: op.color ?? was?.label?.color ?? DEFAULT_LABEL_COLOR } : undefined;
+      const name = (op.label ?? assetSpec(LAYOUT_CROWD_ASSET_ID).name).slice(0, LIMITS.nameLength);
+      if (was) {
+        Object.assign(was, { params, ...(label ? { label, name } : {}) });
+        if (!label && op.color && was.label) was.label = { ...was.label, color: op.color };
+        moveWithMarks(scene, was, op);
+        return;
+      }
+      addEntityToScene(scene, {
+        id: op.entityId,
+        assetId: LAYOUT_CROWD_ASSET_ID,
+        name,
+        transform: { position: { x: op.x, y: op.y ?? 0, z: op.z }, rotationY: toRad(op.headingDeg ?? 0), scale: 1 },
+        params,
+        ...(label ? { label } : {}),
+      });
+      return;
+    }
+    case 'build_object': {
+      const scene = findScene(doc, op.sceneId);
+      const parts = op.parts.map(storedPart);
+      const params = sizeParams(builtSize(parts));
+      const label = op.label ? { text: op.label, color: op.color ?? DEFAULT_LABEL_COLOR } : undefined;
+      const name = (op.label ?? assetSpec(LAYOUT_BUILT_ASSET_ID).name).slice(0, LIMITS.nameLength);
+      const built = scene.entities.find((entity) => entity.id === op.entityId && entity.parts !== undefined);
+      refuseLostColour(op, built);
+      if (built) {
+        const was = { parts: built.parts, params: built.params, transform: { ...built.transform } };
+        // Its parts are given in metres, so a scale it had is spent.
+        Object.assign(built, { parts, params, ...(label ? { label, name } : {}) });
+        built.transform.scale = op.scale ?? 1;
+        if (!label && op.color && built.label) built.label = { ...built.label, color: op.color };
+        refuseTooLarge(built, 'parts');
+        growSeats(scene, built, ...rebuiltSides(was, built));
+        moveWithMarks(scene, built, op);
+        return;
+      }
+      requireFreeId(doc, op.entityId, 'entityId');
+      const entity: Entity = {
+        id: op.entityId,
+        assetId: LAYOUT_BUILT_ASSET_ID,
+        name,
+        transform: { position: { x: op.x, y: op.y ?? 0, z: op.z }, rotationY: toRad(op.headingDeg ?? 0), scale: op.scale ?? 1 },
+        params,
+        parts,
+        ...(label ? { label } : {}),
+      };
+      refuseTooLarge(entity, 'parts');
       addEntityToScene(scene, entity);
       return;
     }
     case 'move_entity': {
       const { scene, entity } = findEntity(doc, op.entityId);
       if (isKit(entity)) throw new ApplyError('the environment kit is not moved', 'entityId');
-      const from = entity.transform.position;
-      const to = { x: op.x ?? from.x, y: op.y ?? from.y, z: op.z ?? from.z };
-      const by = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
-      entity.transform.position = to;
-      if (op.headingDeg !== undefined) entity.transform.rotationY = toRad(op.headingDeg);
+      const sizeWas = sidesOf(entity);
       if (op.scale !== undefined) entity.transform.scale = op.scale;
-      // Its marks move with it, so "move Kofi a metre left" moves the whole walk.
-      if (by.x !== 0 || by.y !== 0 || by.z !== 0) {
-        const shifted = (p: V3): V3 => ({ x: p.x + by.x, y: Math.max(0, p.y + by.y), z: p.z + by.z });
-        for (const take of scene.blocking) {
-          const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
-          if (!track) continue;
-          // A new list, as every other writer of a track makes: a refusal of the finished
-          // document is traced to the operation that last wrote the list at fault.
-          track.marks = track.marks.map((mark) => ({
-            ...mark,
-            position: shifted(mark.position),
-            ...(mark.via ? { via: mark.via.map(shifted) } : {}),
-          }));
-        }
-      }
-      // How soon somebody has to get up goes with their size.
-      if (op.scale !== undefined) {
+      resize(entity, op);
+      growSeats(scene, entity, sizeWas);
+      moveWithMarks(scene, entity, op);
+      // How soon somebody has to get up goes with their size, however it was given.
+      if (op.scale !== undefined || op.heightM !== undefined) {
         for (const take of scene.blocking) {
           if (take.tracks.some((track) => track.entityId === entity.id && track.marks.some((mark) => mark.fallen || liesAt(mark)))) setTrack(scene, take, entity, marksOf(take, entity));
         }
       }
-      // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
-      // Not one with marks of its own. It does not ride while it has them: it is at its marks,
-      // its stored place with them, and a move of it is a move of its walk. Its seat is where it
-      // goes back to once the marks are gone, and stays as it is: made again from the stored
-      // place it would be the way from the vehicle to the walk, and taken along with the walk it
-      // went twice when rider and vehicle were moved together.
-      if (entity.attachedTo !== undefined && !(entity.attachedLocal && ownMarks(scene, entity.id).length > 0)) {
-        const parent = scene.entities.find((candidate) => candidate.id === entity.attachedTo);
-        if (parent) entity.attachedLocal = seatOn(scene, parent, entity);
-      }
-      // What rides it goes with it, seat and all: the batch puts every rider's stored place where
-      // its seat is after each operation that can move anything (`applyLayoutOps`).
       return;
     }
     case 'set_label': {
@@ -1829,12 +2023,18 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         return describeLayoutOp(op) + choreographFight(scene, take, shot, op, people);
       }
       if (op.kind === 'chase') {
+        const [assetIds, scales] = [people.map((entity) => entity.assetId), people.map((entity) => entity.transform.scale)];
+        if (!canChase(assetIds, scales)) {
+          const [small, large] = [Math.min(...scales), Math.max(...scales)].map((scale) => people[scales.indexOf(scale)]!.id);
+          throw new ApplyError(`"${large}" is ${Math.round(Math.max(...scales) / Math.min(...scales))} times the size of "${small}": at a pace "${small}" can keep it would hardly move, so no chase can be made of them. Make them nearer in size, or give each marks of their own`, 'entityIds');
+        }
         // From where the one who runs is standing, the way they face; the rest join it from where they are.
         const { position } = people[0]!.transform;
         const rotationY = awayFromPursuers(people);
         const faced = people[0]!.transform.rotationY;
         const chase = planFootChase({
-          assetIds: people.map((entity) => entity.assetId),
+          assetIds,
+          scales,
           origin: { x: position.x, z: position.z, heading: rotationY },
           durationS: shot.duration,
           seed: routineSeed(op),
@@ -2103,7 +2303,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const camera = motion.cameraAt(scene, shot, 0);
       const duration = shot.duration;
       const placed = subject.transform;
-      const specs = preset.generate({
+      const specs = moveAtSubjectScale(subject, {
         subjectAt: (t) => {
           const evaluated = motion.entityAt(scene, shot, subject.id, Math.min(Math.max(t, 0), duration));
           return evaluated
@@ -2120,7 +2320,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           focalLength: camera.focalLength,
         },
         duration,
-      });
+      }, (context) => preset.generate(context));
       // The engine's moves are written in the world. Each key is kept under the camera's ceiling
       // and, for a camera that rides a vehicle, stored as its offset from the vehicle at that time.
       setCameraMarks(
@@ -2439,6 +2639,10 @@ export function describeLayoutOp(op: LayoutOp): string {
       return `Set the stage${op.kit ? ` (${op.kit})` : ''}${op.lighting ? `, ${op.lighting} light` : ''}`;
     case 'add_entity':
       return `Placed ${op.label ?? op.entityId}`;
+    case 'build_object':
+      return `Built ${op.label ?? op.entityId}`;
+    case 'add_crowd':
+      return `${op.label ?? op.entityId}: ${op.count ? `a crowd of ${op.count}` : 'changed the crowd'}`;
     case 'move_entity':
       return `Moved ${op.entityId}`;
     case 'set_label':

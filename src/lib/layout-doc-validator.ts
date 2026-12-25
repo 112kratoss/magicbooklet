@@ -15,11 +15,15 @@
  * because it also runs after every edit in the editor, on documents of several thousand marks.
  */
 
-import { assetSpec } from '@/vendor/blockout/engine/assets';
+import { assetSpec, giantPace } from '@/vendor/blockout/engine/assets';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
+import type { Entity } from '@/vendor/blockout/engine/types';
 
 import { layoutTakeId } from './layout-doc';
 import { FACE_EXPRESSION_IDS, FACE_HEAD_LIMITS, hasFace, isFaceChannel, isFaceHeadJoint } from './layout-face';
+import { builtSize, isLayoutShape, LAYOUT_BUILT_ASSET_ID, LAYOUT_SOLID_SHAPES, layoutEntityBox, storedSize, type LayoutPart } from './layout-entity-size';
+import { crowdFault, crowdsFault, LAYOUT_CROWD_ASSET_ID } from './layout-crowd';
+import { isLayoutStage, LAYOUT_STAGES, stageFault } from './layout-stages';
 import {
   LAYOUT_ACTOR_MARK_ID_PATTERN,
   LAYOUT_ASPECT_IDS,
@@ -261,12 +265,13 @@ export interface LayoutLegSpeed {
  * How fast an entity of this asset has to move from one mark to the next, and whether that is more
  * than its kind can do. One rule for the validator and for the operations that fit a generated
  * routine to it. A person or an animal may do `hardSpeedFactor` times the engine's top run speed
- * for its asset, anything else `hardSpeedAbsoluteMs`, measured over at least `speedWindowS`.
+ * for its asset, and a giant more in proportion (`giantPace`); anything else `hardSpeedAbsoluteMs`,
+ * measured over at least `speedWindowS`.
  */
-export function layoutLegSpeed(assetId: string, from: LayoutLegEnd, to: LayoutLegEnd): LayoutLegSpeed {
+export function layoutLegSpeed(assetId: string, from: LayoutLegEnd, to: LayoutLegEnd, scale = 1): LayoutLegSpeed {
   const spec = assetSpec(assetId);
   const living = spec.motion === 'biped' || spec.motion === 'quadruped';
-  const ceilingMs = living ? GAITS.run.maxSpeed * spec.speedScale * LIMITS.hardSpeedFactor : LIMITS.hardSpeedAbsoluteMs;
+  const ceilingMs = living ? GAITS.run.maxSpeed * spec.speedScale * giantPace(scale) * LIMITS.hardSpeedFactor : LIMITS.hardSpeedAbsoluteMs;
   const points = [from.position, ...(to.via ?? []), to.position];
   let length = 0;
   for (let k = 1; k < points.length; k++) {
@@ -282,8 +287,8 @@ export function layoutLegSpeed(assetId: string, from: LayoutLegEnd, to: LayoutLe
 }
 
 /** How fast an entity of this asset runs, m/s: the pace it is given to get somewhere under its own power. */
-export function layoutRunSpeed(assetId: string): number {
-  return GAITS.run.maxSpeed * assetSpec(assetId).speedScale;
+export function layoutRunSpeed(assetId: string, scale = 1): number {
+  return GAITS.run.maxSpeed * assetSpec(assetId).speedScale * giantPace(scale);
 }
 
 interface CheckedEntity {
@@ -291,6 +296,83 @@ interface CheckedEntity {
   assetId: string;
   isKit: boolean;
   attachedTo: string | null;
+  scale: number;
+}
+
+/** A shape's size by axis, the one thing `params` holds: all three sides of it, on a shape. */
+function checkSize(issues: Issues, entity: Dict, path: string): void {
+  const params = issues.dict(entity.params, path, '.params');
+  if (!params) return;
+  if (typeof entity.assetId !== 'string' || !(isLayoutShape(entity.assetId) || entity.assetId === LAYOUT_BUILT_ASSET_ID)) return issues.add(`${path}.params`, 'is a size, which only a shape has');
+  if (!issues.keys(params, path, '.params', ['sizeX', 'sizeY', 'sizeZ'])) return;
+  for (const side of ['sizeX', 'sizeY', 'sizeZ'] as const) {
+    issues.number(params[side], path, `.params.${side}`, LIMITS.sizeMinM, side === 'sizeY' ? LIMITS.sizeMaxTallM : LIMITS.sizeMaxM);
+  }
+}
+
+/** What a built thing is made of: only it has parts, and its size is theirs. False when they cannot be read. */
+function checkParts(issues: Issues, entity: Dict, path: string): boolean {
+  const built = entity.assetId === LAYOUT_BUILT_ASSET_ID;
+  if (entity.parts === undefined) {
+    if (built) issues.add(`${path}.parts`, 'is missing: a built thing is made of parts');
+    return !built;
+  }
+  if (!built) {
+    issues.add(`${path}.parts`, 'is what a built thing has, and nothing else');
+    return false;
+  }
+  if (!Array.isArray(entity.parts) || entity.parts.length === 0 || entity.parts.length > LIMITS.partsPerObject) {
+    issues.add(`${path}.parts`, `must be a list of 1 to ${LIMITS.partsPerObject} parts`);
+    return false;
+  }
+  const before = issues.list.length;
+  entity.parts.forEach((value: unknown, index) => {
+    const at = `${path}.parts[${index}]`;
+    const part = issues.dict(value, at, '');
+    if (!part || !issues.keys(part, at, '', ['shape', 'position', 'size'], ['turn', 'color'])) return;
+    if (!(LAYOUT_SOLID_SHAPES as readonly unknown[]).includes(part.shape)) issues.add(`${at}.shape`, 'is not a solid a thing is built from');
+    const size = issues.dict(part.size, at, '.size');
+    if (size && issues.keys(size, at, '.size', ['x', 'y', 'z'])) {
+      for (const side of ['x', 'y', 'z'] as const) issues.number(size[side], at, `.size.${side}`, LIMITS.sizeMinM, side === 'y' ? LIMITS.sizeMaxTallM : LIMITS.sizeMaxM);
+    }
+    point(issues, part.position, at, '.position', 0);
+    const turn = part.turn === undefined ? null : issues.dict(part.turn, at, '.turn');
+    if (turn && issues.keys(turn, at, '.turn', ['x', 'y', 'z'])) for (const axis of ['x', 'y', 'z'] as const) angle(issues, turn[axis], at, `.turn.${axis}`);
+    if (part.color !== undefined && (typeof part.color !== 'string' || !LAYOUT_COLOR_PATTERN.test(part.color))) issues.add(`${at}.color`, 'must be a colour like "#3b82f6"');
+  });
+  if (issues.full || issues.list.length > before) return false;
+  const size = builtSize(entity.parts as LayoutPart[]);
+  const stored = storedSize(entity.params as Entity['params']);
+  const agrees = stored !== null && (['x', 'y', 'z'] as const).every((side) => Math.abs(stored[side] - size[side]) < 0.001);
+  if (!agrees) issues.add(`${path}.params`, 'must be the size its parts have together');
+  return agrees;
+}
+
+/** A crowd: `params` are its settings, all of them, and its people are of an ordinary height. */
+function checkCrowd(issues: Issues, entity: Dict, path: string): void {
+  if ((entity.transform as Dict | undefined)?.scale !== 1) issues.add(`${path}.transform.scale`, 'must be 1: a crowd is people of an ordinary height');
+  const params = issues.dict(entity.params, path, '.params');
+  if (!params || !issues.keys(params, path, '.params', ['count', 'arrangement', 'widthM', 'depthM', 'doing'])) return;
+  const fault = crowdFault(params);
+  if (fault) issues.add(`${path}.params.${fault.field}`, fault.message);
+}
+
+/** A stage of the creator's own size: `params` say all of it. */
+function checkStage(issues: Issues, entity: Dict, path: string): void {
+  const params = issues.dict(entity.params, path, '.params');
+  if (!params) return;
+  const whole = LAYOUT_STAGES[entity.assetId as string]!.natural.heightM === undefined ? issues.keys(params, path, '.params', ['widthM', 'depthM', 'surface', 'backdrop']) : issues.keys(params, path, '.params', ['widthM', 'depthM', 'heightM', 'surface']);
+  if (!whole) return;
+  const fault = stageFault(entity.assetId as string, params);
+  if (fault) issues.add(`${path}.params.${fault.field}`, fault.message);
+}
+
+/** How large a thing is drawn, its scale and its own size together. */
+function checkDrawnSize(issues: Issues, entity: Entity, path: string): void {
+  if (entity.params !== undefined && storedSize(entity.params) === null) return;
+  const { min, max } = layoutEntityBox(entity);
+  if (max.y - Math.min(0, min.y) > LIMITS.sizeMaxTallM + 0.01) issues.add(`${path}.transform.scale`, `makes it more than ${LIMITS.sizeMaxTallM} m tall`);
+  if (Math.max(max.x - min.x, max.z - min.z) > LIMITS.sizeMaxM + 0.01) issues.add(`${path}.transform.scale`, `makes it more than ${LIMITS.sizeMaxM} m across`);
 }
 
 /** Words, a picture, or both. The picture is an id and nothing else: a document holds no address. */
@@ -365,7 +447,7 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
   const entity = issues.dict(value, path, '');
   if (!entity) return null;
   if (
-    !issues.keys(entity, path, '', ['id', 'assetId', 'name', 'transform'], ['label', 'attachedTo', 'attachedLocal', 'look', 'presence'])
+    !issues.keys(entity, path, '', ['id', 'assetId', 'name', 'transform'], ['label', 'attachedTo', 'attachedLocal', 'look', 'presence', 'params', 'parts'])
   ) {
     return null;
   }
@@ -380,6 +462,12 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
     angle(issues, transform.rotationY, path, '.transform.rotationY');
     issues.number(transform.scale, path, '.transform.scale', LIMITS.scaleMin, LIMITS.scaleMax);
   }
+
+  if (typeof entity.assetId === 'string' && isLayoutStage(entity.assetId)) checkStage(issues, entity, path);
+  else if (entity.assetId === LAYOUT_CROWD_ASSET_ID) checkCrowd(issues, entity, path);
+  else if (entity.params !== undefined) checkSize(issues, entity, path);
+  const whole = checkParts(issues, entity, path);
+  if (whole && okAsset && !LAYOUT_KIT_IDS.has(entity.assetId as string) && entity.assetId !== LAYOUT_CROWD_ASSET_ID && typeof transform?.scale === 'number') checkDrawnSize(issues, entity as unknown as Entity, path);
 
   if (entity.label !== undefined) {
     const label = issues.dict(entity.label, path, '.label');
@@ -413,7 +501,7 @@ function checkEntity(issues: Issues, value: unknown, path: string): CheckedEntit
 
   if (!okId || !okAsset) return null;
   const assetId = entity.assetId as string;
-  return { id: entity.id as string, assetId, isKit: LAYOUT_KIT_IDS.has(assetId), attachedTo };
+  return { id: entity.id as string, assetId, isKit: LAYOUT_KIT_IDS.has(assetId), attachedTo, scale: typeof transform?.scale === 'number' ? transform.scale : 1 };
 }
 
 /** The blow a mark of a fight is the moment of: at someone else of the scene, in the words a fight has. */
@@ -536,7 +624,7 @@ function checkTrack(issues: Issues, value: unknown, path: string, entities: Map<
       if (time <= previous.time + TIME_STEP / 2) {
         issues.add(`${markPath}.time`, 'marks are in time order and no two share a time');
       } else {
-        const leg = layoutLegSpeed(entity.assetId, previous, { time, hold: 0, position, via });
+        const leg = layoutLegSpeed(entity.assetId, previous, { time, hold: 0, position, via }, entity.scale);
         if (leg.tooFast) {
           issues.add(
             markPath,
@@ -786,6 +874,10 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
   if (entities.size - kits > LIMITS.entitiesPerScene) {
     issues.add(`${path}.entities`, `a scene holds at most ${LIMITS.entitiesPerScene} entities, not counting the kit`);
   }
+  // A crowd that is wrong in itself has been told of already.
+  const crowds = (entityList ?? []).filter((entity) => isRecord(entity) && isRecord(entity.params) && entity.assetId === LAYOUT_CROWD_ASSET_ID && !crowdFault(entity.params));
+  const tooMany = crowdsFault(crowds as unknown as Entity[]);
+  if (tooMany) issues.add(`${path}.entities`, tooMany);
   for (const entity of entities.values()) {
     if (entity.attachedTo === null) continue;
     const where = `${path}.entities(${entity.id}).attachedTo`;

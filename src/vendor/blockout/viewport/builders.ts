@@ -14,6 +14,8 @@ import type { GaitId } from '../engine/types'
 import { assetSpec } from '../engine/assets'
 import { hasFace } from '../../../lib/layout-face'
 import { buildFaceHead, type FaceHead } from '../../../lib/layout-face-head'
+import { buildLayoutModel } from '@/lib/layout-models'
+import type { EntityPart } from '../engine/types'
 
 export interface AnimInput {
   gait: GaitId
@@ -42,6 +44,9 @@ export interface AnimInput {
   overrides?: Record<string, number>
   /** Magic Booklet: whose body it is, for what differs from one person to the next (when they blink). */
   who?: string
+  /** Magic Booklet: metres its origin is off the ground, and how many times its natural size it is drawn. */
+  above?: number
+  scale?: number
 }
 
 export interface BuiltAsset {
@@ -6141,7 +6146,10 @@ function buildFallback(assetId: string): BuiltAsset {
 // Public entry point
 // ---------------------------------------------------------------------------
 
-export function buildAsset(assetId: string, params?: Record<string, number | string>): BuiltAsset {
+export function buildAsset(assetId: string, params?: Record<string, number | string>, parts?: EntityPart[], scenePeople?: number): BuiltAsset {
+  // Magic Booklet: whatever it draws itself (sized shapes, built things, creatures, vehicles, crowds).
+  const own = buildLayoutModel(assetId, params, parts, scenePeople)
+  if (own) return own
   if (assetId.startsWith('person.')) return buildPerson(assetId, params)
   if (assetId === 'animal.bird') return buildBird(assetId)
   if (assetId.startsWith('animal.')) return buildQuadruped(assetId)

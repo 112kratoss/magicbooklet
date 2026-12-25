@@ -126,12 +126,13 @@ export const LAYOUT_LIMITS = {
   notesLength: 300,
   idLength: 32,
   /** |x| and |z| an operation may place anything at, metres. */
-  coordM: 500,
+  coordM: 2000,
   /** Entities may fly (planes, birds) but not sink. */
   entityYMinM: 0,
-  entityYMaxM: 300,
-  cameraYMinM: 0.1,
-  cameraYMaxM: 500,
+  entityYMaxM: 1000,
+  /** Eye to eye with a toy 4 cm tall. What works a camera's place out keeps it 0.1 m up beside anything larger (`lowestCameraY`). */
+  cameraYMinM: 0.002,
+  cameraYMaxM: 1000,
   /**
    * |x|, |y| and |z| a stored position may hold, metres. Wider than what an operation may ask
    * for, because an action path or a chase carries its performer on from where it was placed:
@@ -140,8 +141,15 @@ export const LAYOUT_LIMITS = {
   storedCoordM: 5000,
   focalMinMm: 8,
   focalMaxMm: 300,
-  scaleMin: 0.25,
-  scaleMax: 4,
+  /** Times a stand-in's natural size: a coin-sized man to one 178 m tall. */
+  scaleMin: 0.02,
+  scaleMax: 100,
+  /** A size by axis, and the largest anything may be drawn: this far across or along, and this tall. */
+  sizeMinM: 0.01,
+  sizeMaxM: 2000,
+  sizeMaxTallM: 1000,
+  /** Solids one built thing is made of. */
+  partsPerObject: 24,
   /** A heading an operation may give, degrees either way (two full turns). */
   headingDeg: 720,
   /** A stored angle, radians either way. Camera moves wind their pan through several turns. */

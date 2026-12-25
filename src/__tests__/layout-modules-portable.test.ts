@@ -15,8 +15,10 @@ const LIB = path.join(ROOT, 'src/lib');
 // Named one by one, not found by pattern: a module that only the server runs (a service, a route
 // adapter) can be called layout-something too, and does not belong in this list.
 const MODULES = [
+  'layout-asset-extents.ts',
   'layout-assistant.ts',
   'layout-camera-framing.ts',
+  'layout-camera-scale.ts',
   'layout-doc-limits.ts',
   'layout-doc-validator.ts',
   'layout-doc.ts',
@@ -24,6 +26,12 @@ const MODULES = [
   'layout-face-moments.ts',
   'layout-face-report.ts',
   'layout-face-speech.ts',
+  'layout-entity-size.ts',
+  'layout-creatures.ts',
+  'layout-crowd.ts',
+  'layout-seats.ts',
+  'layout-seeded.ts',
+  'layout-stages.ts',
   'layout-features.ts',
   'layout-chase.ts',
   'layout-motion-pose.ts',
@@ -59,6 +67,7 @@ const MODULES = [
   'layout-handoff-looks.ts',
   'layout-direction-report.ts',
   'layout-handoff-fight.ts',
+  'layout-size-report.ts',
 ];
 
 function importsOf(file: string): string[] {

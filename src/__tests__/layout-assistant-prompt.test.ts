@@ -47,7 +47,7 @@ describe('what the layout assistant\'s model is told, once', () => {
     expect(layoutOpGroupText('routines')).toMatch(/^routines \(stage_routine, choreograph_entities\): \{"dance"/mu);
     expect(layoutOpIndexLines()).toHaveLength(Object.values(LAYOUT_OP_GROUPS).flatMap((group) => Object.keys(group.ops)).length);
     const addMark = lines.find((line) => line.startsWith('add_mark('))!;
-    expect(addMark).toContain('add_mark(shotId: id, entityId: id, mark: {time: 0..60, x: -500..500, z: -500..500, y?: 0..300, gait?: stand|walk|jog|run|sit|lie|crouch|gesture|fall');
+    expect(addMark).toContain('add_mark(shotId: id, entityId: id, mark: {time: 0..60, x: -2000..2000, z: -2000..2000, y?: 0..1000, gait?: stand|walk|jog|run|sit|lie|crouch|gesture|fall');
     // What a schema cannot say rides with it.
     expect(addMark).toContain('x and z are where the entity is at that time, not a distance to move.');
     expect(lines.find((line) => line.startsWith('set_camera('))).toContain('Give either lookAt or both panDeg and tiltDeg, not both.');
@@ -83,7 +83,8 @@ describe('what the layout assistant\'s model is told, once', () => {
       const { items } = searchLayoutCatalogue({ kind, limit: 1_000, offset: 0 });
       expect(items.length).toBeGreaterThan(0);
       const missing = items.filter((item) => !ids.has(item.id));
-      expect(missing.map((item) => item.id), kind).toEqual([]);
+      // A crowd is made with add_crowd, which names no id for it.
+      expect(missing.map((item) => item.id), kind).toEqual(kind === 'people' ? ['crowd.people'] : []);
     }
   });
 

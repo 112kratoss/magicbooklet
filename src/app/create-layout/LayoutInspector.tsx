@@ -3,6 +3,9 @@
 import { Button, SegmentedControl, Surface, Text, type SegmentedControlOption } from '@/components/DesignSystem';
 import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits';
 import { hasFace } from '@/lib/layout-face';
+import { isLayoutShape, layoutHeightRange, shapeSize } from '@/lib/layout-entity-size';
+import { isLayoutCrowd } from '@/lib/layout-crowd';
+import { isLayoutStage } from '@/lib/layout-stages';
 import { layoutEntityPlace } from '@/lib/layout-ops';
 import { degrees } from '@/lib/layout-studio-controller';
 import { presenceFields, selectedEffect } from '@/lib/layout-studio-effects';
@@ -11,6 +14,7 @@ import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { LAYOUT_SUBJECT_COLOURS } from '@/lib/layout-subject-colours';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import { isKitAsset, sceneOf, selectionSubjectIds } from '@/lib/layout-view-host';
+import { entityHeight } from '@/vendor/blockout/engine/assets';
 
 import {
   STUDIO_PAIR_STYLE,
@@ -21,6 +25,8 @@ import {
 } from './layout-studio-styles';
 import LayoutEffectInspector from './LayoutEffectInspector';
 import LayoutFaceFields from './LayoutFaceFields';
+import LayoutCrowdFields from './LayoutCrowdFields';
+import LayoutStageFields from './LayoutStageFields';
 import { StudioField, StudioNumberField, StudioSectionTitle, useHeldField } from './LayoutStudioFields';
 
 type Gizmo = 'translate' | 'rotate';
@@ -57,7 +63,7 @@ export default function LayoutInspector() {
   } else if (!entity) {
     body = <Text variant="bodySm">{count > 1 ? words.several(count) : words.nothing}</Text>;
   } else if (isKitAsset(entity.assetId)) {
-    body = <Text variant="bodySm">{words.set}</Text>;
+    body = isLayoutStage(entity.assetId) ? <LayoutStageFields /> : <Text variant="bodySm">{words.set}</Text>;
   } else {
     const id = entity.id;
     const labelText = entity.label?.text ?? '';
@@ -187,15 +193,47 @@ export default function LayoutInspector() {
           onCommit={(headingDeg) => controller.moveEntity(id, { headingDeg: Math.min(180, Math.max(-180, headingDeg)) })}
           dataName="facing-degrees"
         />
-        <StudioNumberField
-          label={words.size}
-          value={entity.transform.scale}
-          min={LAYOUT_LIMITS.scaleMin}
-          max={LAYOUT_LIMITS.scaleMax}
-          step={0.1}
-          onCommit={(scale) => controller.moveEntity(id, { scale })}
-          dataName="size"
-        />
+        {isLayoutCrowd(entity) ? (
+          <LayoutCrowdFields entity={entity} />
+        ) : (
+          <>
+            <StudioNumberField
+              label={words.size}
+              value={entity.transform.scale}
+              min={LAYOUT_LIMITS.scaleMin}
+              max={LAYOUT_LIMITS.scaleMax}
+              step={0.1}
+              onCommit={(scale) => controller.moveEntity(id, { scale })}
+              dataName="size"
+            />
+            {isLayoutShape(entity.assetId) ? (
+              <div style={STUDIO_PAIR_STYLE}>
+                {(['x', 'y', 'z'] as const).map((side) => (
+                  <StudioNumberField
+                    key={side}
+                    label={{ x: words.widthM, y: words.heightM, z: words.lengthM }[side]}
+                    value={shapeSize(entity)[side]}
+                    min={LAYOUT_LIMITS.sizeMinM}
+                    max={side === 'y' ? LAYOUT_LIMITS.sizeMaxTallM : LAYOUT_LIMITS.sizeMaxM}
+                    step={0.1}
+                    onCommit={(metres) => controller.moveEntity(id, { size: { [side]: metres } })}
+                    dataName={`size-${side}`}
+                  />
+                ))}
+              </div>
+            ) : (
+              <StudioNumberField
+                label={words.heightM}
+                value={Math.round(entityHeight(entity.assetId, entity.transform.scale, entity.params) * 1000) / 1000}
+                min={layoutHeightRange(entity).least}
+                max={layoutHeightRange(entity).most}
+                step={0.1}
+                onCommit={(heightM) => controller.moveEntity(id, { heightM })}
+                dataName="height-m"
+              />
+            )}
+          </>
+        )}
         {there ? (
           <>
             <StudioNumberField

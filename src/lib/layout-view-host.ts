@@ -67,6 +67,8 @@ export interface ViewEntityMove {
   dRotationY: number;
   /** Its size as a ratio of what it was, where a held transform changed it. A gizmo drag leaves it out. */
   scale?: number;
+  /** Set where only this side of a shape was sized. */
+  sizeAxis?: 'x' | 'y' | 'z';
 }
 
 export type ViewportGesture =

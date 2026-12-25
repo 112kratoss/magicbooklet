@@ -15,6 +15,7 @@ import LayoutInspector from './LayoutInspector';
 import LayoutLightCard from './LayoutLightCard';
 import LayoutLookCard from './LayoutLookCard';
 import { STUDIO_ROW_CLASS } from './LayoutSceneOutline';
+import LayoutStageFields from './LayoutStageFields';
 import { StudioField, StudioSectionTitle, StudioSelect } from './LayoutStudioFields';
 
 const GROUP_OPTIONS = LAYOUT_LIBRARY_GROUPS.map((group) => ({ value: group, label: LAYOUT_STUDIO_WORDS.library.groups[group] }));
@@ -110,6 +111,7 @@ function LayoutLibrary() {
           );
         })}
       </ul>
+      {sets ? <LayoutStageFields /> : null}
       {/* Always there, so a screen reader hears it when a search comes to nothing. */}
       <div role="status" data-layout-studio-library-empty>
         {items.length === 0 ? (

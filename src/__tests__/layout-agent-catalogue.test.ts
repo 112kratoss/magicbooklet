@@ -7,8 +7,10 @@ import {
   layoutCatalogueOverview,
   searchLayoutCatalogue,
 } from '@/lib/layout-agent-catalogue';
+import { isLayoutStage } from '@/lib/layout-stages';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_ASSET_IDS, LAYOUT_CAMERA_MOVE_IDS, LAYOUT_KIT_IDS } from '@/lib/layout-doc-limits';
+import { LAYOUT_RETIRED_ASSETS } from '@/lib/layout-creatures';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { choreoEndings, choreoStyles } from '@/vendor/blockout/engine/choreography';
@@ -23,8 +25,10 @@ describe('what a layout can hold, as an agent looks it up', () => {
   it('offers every asset the operations accept, once, in the groups the studio uses', () => {
     const placed = (['people', 'animals', 'vehicles', 'furniture', 'props', 'shapes'] as const).flatMap((kind) => all(kind).map((item) => item.id));
     const sets = all('sets').map((item) => item.id);
-    expect(new Set([...placed, ...sets])).toEqual(LAYOUT_ASSET_IDS);
-    expect(placed.length + sets.length).toBe(LAYOUT_ASSET_IDS.size);
+    // A built thing is made part by part (`build_object`), never placed from a list.
+    const notOffered = ['prim.object', ...Object.keys(LAYOUT_RETIRED_ASSETS)];
+    expect(new Set([...placed, ...sets, ...notOffered])).toEqual(LAYOUT_ASSET_IDS);
+    expect(placed.length + sets.length).toBe(LAYOUT_ASSET_IDS.size - notOffered.length);
     expect(new Set(sets)).toEqual(LAYOUT_KIT_IDS);
     expect(new Set(all('camera_moves').map((item) => item.id))).toEqual(LAYOUT_CAMERA_MOVE_IDS);
     expect(all('people')[0]).toEqual({ kind: 'people', id: 'person.man', name: 'Man', height_m: 1.78 });
@@ -41,7 +45,8 @@ describe('what a layout can hold, as an agent looks it up', () => {
     });
     expect(sets['env.alley']).toEqual({ kind: 'sets', id: 'env.alley', name: 'Alley', floor_m: { x: [-2.5, 2.5], z: [-10, 10] } });
     expect(sets['env.sky']!.floor_m).toBeNull();
-    for (const item of all('sets')) expect(item, item.id).toHaveProperty('floor_m');
+// A stage is as large as its layout makes it, so it says what it takes instead.
+    for (const item of all('sets')) expect(item, item.id).toHaveProperty(isLayoutStage(item.id) ? 'takes' : 'floor_m');
   });
 
   it('finds by every word of the search, in a kind or across all of them, and pages', () => {

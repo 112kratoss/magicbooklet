@@ -838,7 +838,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 
 | Tool | What it does |
 |---|---|
-| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
+| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky; one that takes a size with what it `takes` instead) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). `for_model` (a video model's id) adds `handoff`: the prompt for making the shot on that model, its settings and input slots, what does not fit, what words leave loose and what the layout does not say ("The handoff to a model", below). |
@@ -937,7 +937,10 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   in samples before any is drawn, so the same layout gives the same bytes on a busy server. A plan
   has a limit and a frame has one (`planWork`, `frameWork`), since each holds the server without a
   break: past it the picture is drawn coarse and says so. An answer has one for all its frames
-  (`work`): the ones past it are not drawn, and are named. A plan's paths are paid from `planWork`
+  (`work`): the ones past it are not drawn, and are named. A scene with more in it than a frame may
+  cost even coarse is found out from its triangles, before their corners are made; that is charged
+  like a frame, ends the shot's frames, and the words say the scene is too full, which asking again
+  does not change. A plan's paths are paid from `planWork`
   too, up to `poseWork`: marks that crowd together share a moment, wider apart the more it would
   cost (and then the answer says how many have none of their own), and other calls get a turn every
   50 moments. On the dev Mac a limit's worth is about a
@@ -1037,7 +1040,7 @@ order by created_at desc;
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 37 operations and
+  connected agent would carry in every conversation. `edit_layout` names the 39 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
@@ -1073,6 +1076,44 @@ order by created_at desc;
   reports take 0.34 s without it. A shot the work does not reach, or one that could not be drawn
   (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", and
   nothing is claimed of it.
+- **Things have real sizes** (2026-12-24). `add_entity` and `move_entity` take `heightM`, how tall
+  in metres, for anything, and `size` (`x` across, `y` tall, `z` along) for a shape alone; one of
+  `scale`, `heightM` and `size` at a time. A thing may be 0.02 to 100 times its natural size, stand
+  2 km from the middle and 1 km up, and be at most 2 km across and 1 km tall. A layout shows a sized
+  shape as `size` and a giant or a toy as `height_m`, and whoever rides a thing that is made larger
+  goes up with its seat. A camera is put as near and as low as the thing it frames is small, and as
+  far as it is large: beside a toy it may be 2 mm up. A chase is run at the size of those in it, and
+  refused only where the largest could hardly move at the pace of the smallest. The report says how tall a sized thing is, how much of the frame it covers,
+  and warns (`no_scale_reference`) where nothing in the frame shows how large a huge thing is.
+- **`build_object` makes what no stand-in is like**, from 1 to 24 solids (box, sphere, cylinder,
+  cone, wedge, ring, capsule). A part's `y` is its lowest point, so nothing can be put under the
+  ground. Sent again with the same `entityId` it rebuilds the thing where the call says and keeps
+  its marks, its label and its heading unless new ones are given. A layout gives a thing's `parts`
+  as they are kept, with the `scale` beside them where it has one, and `build_object` takes both
+  back; up to 8,000 characters in one answer, past which it says `part_count` alone, and `marks_of`
+  naming the thing gives them. The report judges people by the parts and not by the box round them
+  (a gate can be walked through), and takes what somebody sits or lies on for a seat. A `color` goes
+  with a `label`: sent with none, on a thing that has none, it is refused.
+- **`add_crowd` is 2 to 600 people as one entity** (`layout-crowd.ts`): how they stand (`block`,
+  `rows`, `ring`, `line`, `scattered`), the room they take and what they do (`stand`, `cheer`,
+  `clap`, `dance`, `sit`, `kneel`). A crowd with marks walks or runs together. Sent again with the
+  same `entityId` it changes that crowd; what is not sent stays, but for the room, which is worked
+  out again when the number or the arrangement changes. A crowd has no other size: `heightM`,
+  `scale` and `size` are refused, and the crowds of a scene are at most 2,000 people between them. A
+  layout gives it back as `crowd`, and the report says how many of its people are in the picture
+  ("142 of 200"), and how many stand past the floor of their set, with what it holds. How finely
+  each person is drawn goes with how many the whole scene has, so 2,000 can be drawn however they
+  are divided.
+- **Three sets take a size** (`layout-stages.ts`): `env.openGround` (10 m to 4 km a side),
+  `env.room` and `env.corridor`, with `widthM`, `depthM`, a `surface`, and `heightM` indoors or a
+  `backdrop` outdoors, all sent with `set_environment`. A field left out keeps what the stage has.
+  A layout gives them back as `stage`; the off-the-floor warning reads the chosen size, and
+  `through_ceiling` warns of a thing taller than its room.
+- **Animals and vehicles that move as they should** (`layout-creatures.ts`,
+  `layout-vehicle-models.ts`): a horse, a wolf, a big cat, an elephant, a horned beast, a giant and
+  a dragon walk, run, sit, lie and fall, and there are a jet, a helicopter, a speedboat and a ship.
+  `animal.horse` and `prop.helicopter`, the engine's own, are still drawn where a layout holds one
+  and still taken by an operation, but are offered no more.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text

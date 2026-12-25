@@ -18,13 +18,17 @@
  * (layout-set-floors.ts).
  */
 
-import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
+import { assetSpec, entityHeight, giantPace } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, type LayoutScene } from './layout-doc-limits';
+import { layoutEntityBox, isSizedThing, layoutEntityReach } from './layout-entity-size';
+import { crowdChests, crowdOf, crowdRoom, CROWD_COUNT, CROWD_SIDE_M, isLayoutCrowd } from './layout-crowd';
+import { setFloorOf, stageOf } from './layout-stages';
+import { bodyInside, crowdPastFloor, hasKnownSize, insideSolids, isHuge, isOpenShape, meetsCrowd, metresWords, onOwnAxes, setShowsScale, sizeWords, sizedBox, sizedView, standingParts, type StandingBox, type StandingPart } from './layout-size-report';
 import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { asOnceDrawn, hasMannequinRig, headOf, mannequinRig, stagedBody } from './layout-mannequin';
@@ -36,7 +40,7 @@ import { effectsOffTheirBlow } from './layout-effects-blows';
 import { sceneHosts } from './layout-effects-hosts';
 import { EffectWatch, SHOT_WALK, shotWalk, type HiddenByEffects, type LayoutShotEffect } from './layout-effects-report';
 import { entitiesInShot, isPresentAt, presenceWords } from './layout-presence';
-import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
+import { layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
 
@@ -155,6 +159,10 @@ export interface SubjectSample {
   distance: number;
   /** It is not there at this moment (`set_presence`), and nothing else here means anything. */
   absent?: true;
+  /** For a thing with a size of its own: the share of the picture it covers, 0..1. */
+  covers?: number;
+  /** For a crowd: how many of its people are in the picture. */
+  people?: number;
 }
 
 export interface SubjectReport {
@@ -162,6 +170,10 @@ export interface SubjectReport {
   label: string;
   assetId: string;
   heightM: number;
+  /** Its size in words, for a thing with a size of its own. */
+  size?: string;
+  /** For a crowd: how many people it is. */
+  people?: number;
   samples: SubjectSample[];
   /** When it is there, in words; left out where that is the whole shot. */
   there?: string;
@@ -192,8 +204,10 @@ export type LayoutProblemKind =
   | 'gait_speed'
   | 'vehicle_speed'
   | 'off_floor'
+  | 'through_ceiling'
   | 'line_crossing'
   | 'rider_with_marks'
+  | 'no_scale_reference'
   | 'blow_misses'
   | 'slides_lying'
   /** Somebody who lies is on their feet at the next mark, with no time to get up. */
@@ -290,15 +304,7 @@ const wrap = (a: number) => {
   return d;
 };
 
-interface Box {
-  cx: number;
-  cz: number;
-  heading: number;
-  halfLength: number;
-  halfWidth: number;
-  y0: number;
-  y1: number;
-}
+type Box = StandingBox;
 
 /**
  * How far to either side of a long thing's middle line is still inside it, as a share of its
@@ -325,6 +331,19 @@ function hasLength(assetId: string): boolean {
 }
 
 function boxOf(entity: Entity, position: V3, heading: number): Box {
+  if (isSizedThing(entity)) {
+    const { min, max } = sizedBox(entity);
+    const [x, z] = [(min.x + max.x) / 2, (min.z + max.z) / 2];
+    return {
+      cx: position.x + x * Math.cos(heading) + z * Math.sin(heading),
+      cz: position.z - x * Math.sin(heading) + z * Math.cos(heading),
+      heading,
+      halfLength: (max.z - min.z) / 2,
+      halfWidth: (max.x - min.x) / 2,
+      y0: position.y + min.y,
+      y1: position.y + max.y,
+    };
+  }
   const spec = assetSpec(entity.assetId);
   const fp = spec.footprint * entity.transform.scale;
   const elongated = hasLength(entity.assetId);
@@ -368,6 +387,25 @@ function boxesOverlap(a: Box, b: Box, shrink: number): boolean {
   return true;
 }
 
+/** How much of a body's box counts as the body. */
+const BODY = 0.85;
+
+/** Whether something whose box meets a built thing's meets any part of it, and not only the room between them. */
+function meetsParts(parts: readonly StandingPart[], body: Box, place: { position: V3; heading: number }): boolean {
+  const own = onOwnAxes(body, place);
+  const reach = Math.hypot(own.halfLength, own.halfWidth);
+  return parts.some(({ box, solid }) => {
+    if (Math.hypot(box.cx - own.cx, box.cz - own.cz) > reach + Math.hypot(box.halfLength, box.halfWidth)) return false;
+    return boxesOverlap(own, box, BODY) && (!solid || bodyInside(own, solid, BODY));
+  });
+}
+
+/** A place of the scene on a thing's own axes, from its origin. */
+function fromOwnOrigin(p: V3, position: V3, heading: number): V3 {
+  const [dx, dz] = [p.x - position.x, p.z - position.z];
+  return { x: dx * Math.cos(heading) - dz * Math.sin(heading), y: p.y - position.y, z: dx * Math.sin(heading) + dz * Math.cos(heading) };
+}
+
 function pointInBox(p: V3, box: Box): boolean {
   if (p.y < box.y0 || p.y > box.y1) return false;
   const f = { x: -Math.sin(box.heading), z: -Math.cos(box.heading) };
@@ -383,7 +421,8 @@ const MOVES_AT_ALL_M = 0.05;
 
 /** Something a person sits or lies on: the furniture, and the props that are seats. */
 const SEAT_PROPS = new Set(['prop.bench', 'prop.hammock']);
-const isSeat = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'furniture' || SEAT_PROPS.has(entity.assetId);
+/** A built thing somebody sits or lies on is a seat too: a throne, a bunk, a cart. */
+const isSeat = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'furniture' || SEAT_PROPS.has(entity.assetId) || entity.parts !== undefined;
 
 /** Is a related to b by riding (marriage chain or boarding marks)? */
 function riders(scene: Scene, shot: Shot): Set<string> {
@@ -567,6 +606,23 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
       fill = shown;
     }
   }
+  let covers: number | undefined;
+  let people: number | undefined;
+  if (crowdOf(entity)) {
+    // Counted one by one: the box of a ring is full of nobody.
+    const seen = crowdChests(entity, position, heading).map((chest) => projectPoint(camera, aspect, chest)).filter((q) => q.depth >= NEAR && inside(q));
+    people = seen.length;
+    inFrame = people > 0;
+    screen = inFrame ? { x: seen.reduce((sum, q) => sum + q.x, 0) / people, y: seen.reduce((sum, q) => sum + q.y, 0) / people } : undefined;
+  } else if (isSizedThing(entity)) {
+    // Its whole box counts, not its middle line. Too small for the grid to meet, the line still tells.
+    const seen = sizedView(camera, cameraBasis(camera.pan, camera.tilt, camera.roll), aspect, entity, position, heading);
+    covers = seen?.covers ?? 0;
+    if (seen) {
+      inFrame = true;
+      screen = seen.screen;
+    }
+  }
   // Facing: angle from the subject's forward to the camera, seen from above.
   const fx = -Math.sin(heading);
   const fz = -Math.cos(heading);
@@ -582,7 +638,7 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
     position.y + h / 2 - camera.position.y,
     position.z - camera.position.z,
   );
-  return { inFrame, screen, fill, facing, facingDeg, distance, height: h };
+  return { inFrame, screen, fill, facing, facingDeg, distance, height: h, covers, people };
 }
 
 /**
@@ -691,7 +747,13 @@ export function buildLayoutShotReport(
   const kit = scene.entities.find(isKit);
   // Every operation leaves the set at the origin, which is where its measures are true.
   const kitAtRest = kit && kit.transform.scale === 1 && !kit.transform.rotationY && !kit.transform.position.x && !kit.transform.position.z;
-  const floor = kitAtRest ? (LAYOUT_SET_FLOORS[kit.assetId] ?? null) : null;
+  const floor = kitAtRest ? setFloorOf(kit) : null;
+  const ceiling = kitAtRest ? stageOf(kit)?.heightM : undefined;
+  const tooTall = new Map<string, { t: number; top: number }>();
+  const pastFloor = new Map<string, { t: number; people: number }>();
+  const built = new Map(solid.filter((e) => e.parts !== undefined).map((e) => [e.id, standingParts(e)]));
+  // A camera beside a toy is rightly this low; one that dips under its own keys is not.
+  const sunk = shot.camera.mountEntityId ? 0.05 : Math.min(0.05, ...shot.camera.marks.map((mark) => mark.position.y / 2));
   const offFloor = new Map<string, { t: number; by: number; x: number; z: number }>();
   const inFrameCount = new Map<string, number>();
   const thereCount = new Map<string, number>();
@@ -746,7 +808,7 @@ export function buildLayoutShotReport(
     yMax = Math.max(yMax, cam.position.y);
     fMin = Math.min(fMin, cam.focalLength);
     fMax = Math.max(fMax, cam.focalLength);
-    if (cam.position.y < 0.05 && !belowSeen.has('camera')) belowSeen.set('camera', t);
+    if (cam.position.y < sunk && !belowSeen.has('camera')) belowSeen.set('camera', t);
 
     const states = new Map(state.entities.map((s) => [s.entityId, s]));
     const boxes = new Map<string, Box>();
@@ -760,13 +822,20 @@ export function buildLayoutShotReport(
       boxes.set(e.id, boxOf(e, s.position, s.heading));
       if (s.position.y < -0.02 && !belowSeen.has(e.id)) belowSeen.set(e.id, t);
       const spec = assetSpec(e.assetId);
-      if (floor && !e.attachedTo && spec.motion !== 'flying' && s.position.y < STANDS_BELOW_M) {
+      if (floor && isLayoutCrowd(e)) {
+        const people = crowdPastFloor(e, floor, s);
+        if (people > (pastFloor.get(e.id)?.people ?? 0)) pastFloor.set(e.id, { t: pastFloor.get(e.id)?.t ?? t, people });
+      } else if (floor && !e.attachedTo && spec.motion !== 'flying' && s.position.y < STANDS_BELOW_M) {
         const { x, z } = s.position;
         const by = Math.hypot(Math.max(floor.x[0] - x, x - floor.x[1], 0), Math.max(floor.z[0] - z, z - floor.z[1], 0));
         // Up to its own half length past the edge it still reaches the floor: a car that drives in.
-        const reach = spec.footprint * e.transform.scale;
+        const reach = isSizedThing(e) ? layoutEntityReach(e) : spec.footprint * e.transform.scale;
         const before = offFloor.get(e.id);
         if (by > reach && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
+      }
+      if (ceiling !== undefined) {
+        const top = s.position.y + (isSizedThing(e) ? layoutEntityBox(e).max.y : entityHeight(e.assetId, e.transform.scale, e.params));
+        if (top > ceiling + 0.02 && top > (tooTall.get(e.id)?.top ?? 0) + 0.01) tooTall.set(e.id, { t: tooTall.get(e.id)?.t ?? t, top });
       }
       const prev = lastPos.get(e.id);
       // The moment it comes: how it got there was seen by nobody.
@@ -783,13 +852,13 @@ export function buildLayoutShotReport(
       } else if (comes) {
         // Nor is it judged by it.
       } else if (spec.motion === 'biped' || spec.motion === 'quadruped') {
-        const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor * reels(e);
+        const ceiling = GAITS.run.maxSpeed * spec.speedScale * Math.max(giantPace(e.transform.scale), reels(e)) * LAYOUT_LIMITS.flagSpeedFactor;
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
       } else if (!layoutMovesByGait(e.assetId)) {
         const top = topDrivingSpeed(e.assetId);
         if (top !== null && s.speed > top * LAYOUT_LIMITS.flagSpeedFactor && !drivenSeen.has(e.id)) drivenSeen.set(e.id, { t, v: s.speed, top });
       }
-      if (e.id !== shot.camera.mountEntityId && pointInBox(cam.position, boxes.get(e.id)!) && !insideSeen.has(e.id))
+      if (e.id !== shot.camera.mountEntityId && pointInBox(cam.position, boxes.get(e.id)!) && !insideSeen.has(e.id) && (!isSizedThing(e) || insideSolids(e, fromOwnOrigin(cam.position, s.position, s.heading))))
         insideSeen.set(e.id, t);
     }
     for (let i = 0; i < solid.length; i++) {
@@ -799,7 +868,7 @@ export function buildLayoutShotReport(
         const k = pairKey(a.id, b.id);
         // A pair already told is not looked at again, but for the seat: the boxes of a person and
         // their seat meet on the way to it, before the gait says they sit.
-        if (riding.has(k) || seatedPairs.has(k)) continue;
+        if (riding.has(k) || seatedPairs.has(k) || isOpenShape(a) || isOpenShape(b)) continue;
         const ba = boxes.get(a.id),
           bb = boxes.get(b.id);
         if (!ba || !bb) continue;
@@ -807,13 +876,15 @@ export function buildLayoutShotReport(
           const g = states.get(p.id)?.gait;
           return p.assetId.startsWith('person.') && (g === 'sit' || g === 'lie') && isSeat(q);
         };
+        /** Whether the other meets what this is made of, where it was built; a crowd is judged by its people alone. */
+        const throughBuilt = (e: Entity, other: Box): boolean => !built.has(e.id) || isLayoutCrowd(a) || isLayoutCrowd(b) || meetsParts(built.get(e.id)!, other, states.get(e.id)!);
         if (seated(a, b) || seated(b, a)) {
-          if (boxesOverlap(ba, bb, 0.85)) seatedPairs.add(k);
+          if (boxesOverlap(ba, bb, BODY)) seatedPairs.add(k);
           continue;
         }
         if (overlapSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
-        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, 0.85);
+        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, BODY) && meetsCrowd(a, b, (e) => states.get(e.id)) !== false && throughBuilt(a, bb) && throughBuilt(b, ba);
         if (meet) overlapSeen.set(k, t);
       }
     }
@@ -1041,6 +1112,30 @@ export function buildLayoutShotReport(
       t: round3(all[0]![1].t),
     });
   }
+  for (const [eid, { t, people }] of pastFloor) {
+    const crowd = crowdOf(byId.get(eid)!)!;
+    const [widthM, depthM] = [floor!.x[1] - floor!.x[0], floor!.z[1] - floor!.z[0]];
+    const most = Math.min(CROWD_COUNT.most, crowdRoom({ arrangement: crowd.arrangement, widthM: Math.min(widthM, CROWD_SIDE_M.most), depthM: Math.min(depthM, CROWD_SIDE_M.most) }));
+    const indoors = ceiling !== undefined;
+    problems.push({
+      kind: 'off_floor',
+      severity: 'warning',
+      message: `${people} of the ${crowd.count} people of ${name(eid)} stand ${indoors ? 'through the walls' : 'past the edge'} from ${round1(t)}s: ${assetSpec(kit!.assetId).name} is ${metresWords(widthM)} by ${metresWords(depthM)} m and holds at most ${most} of them in this arrangement. Send add_crowd again with fewer or another widthM and depthM${stageOf(kit!) ? ', or make it larger with set_environment' : ''}`,
+      entityIds: [eid],
+      t: round3(t),
+    });
+  }
+  if (tooTall.size > 0) {
+    const all = [...tooTall];
+    const more = all.length - Math.min(all.length, NAMED_PER_LINE);
+    problems.push({
+      kind: 'through_ceiling',
+      severity: 'warning',
+      message: `through the ceiling, which is ${round1(ceiling!)} m up: ${all.slice(0, NAMED_PER_LINE).map(([eid, { t, top }]) => `${name(eid)} from ${round1(t)}s, up to ${round1(top)} m`).join(', ')}${more > 0 ? ` and ${more} more` : ''}. Raise it with set_environment heightM`,
+      entityIds: all.map(([eid]) => eid),
+      t: round3(all[0]![1].t),
+    });
+  }
   for (const [eid, s] of drivenSeen) {
     problems.push({
       kind: 'vehicle_speed',
@@ -1108,6 +1203,10 @@ export function buildLayoutShotReport(
   const effects = watch?.report();
   const hiddenByEffects = watch?.hidden();
   if (watch) problems.push(...watch.warnings(named, name));
+  // A huge thing alone in frame reads as any size at all.
+  const huge = setShowsScale(kit) ? [] : solid.filter(isHuge);
+  const alone = new Map<string, number[]>();
+  const known = huge.length > 0 ? solid.filter(hasKnownSize) : [];
 
   const camSamples: CameraSample[] = [];
   const subjectSamples = new Map<string, SubjectSample[]>(labelled.map((e) => [e.id, []]));
@@ -1122,6 +1221,12 @@ export function buildLayoutShotReport(
       rollDeg: round1(cam.roll * DEG),
       focalMm: round1(cam.focalLength),
     });
+    const sees = (e: Entity): boolean => {
+      const s = state.entities.find((x) => x.entityId === e.id);
+      return s !== undefined && isThere(e, t) && subjectView(cam, aspect, e, s.position, s.heading).inFrame;
+    };
+    const lonely = huge.filter(sees);
+    if (lonely.length > 0 && !known.some(sees)) for (const e of lonely) alone.set(e.id, [...(alone.get(e.id) ?? []), t]);
     for (const e of labelled) {
       const s = state.entities.find((x) => x.entityId === e.id);
       if (!s) continue;
@@ -1138,13 +1243,15 @@ export function buildLayoutShotReport(
         speed: round3(s.speed),
         distance: round3(v.distance),
         ...(isThere(e, t) ? {} : { absent: true as const, inFrame: false }),
+        ...(v.covers !== undefined ? { covers: round3(v.covers) } : {}),
+        ...(v.people !== undefined ? { people: v.people } : {}),
       });
     }
   }
 
   if (lightDirectionIsSet(scene.environment)) {
     for (const e of labelled) {
-      if (assetSpec(e.assetId).category !== 'people') continue;
+      if (assetSpec(e.assetId).category !== 'people' || isLayoutCrowd(e)) continue;
       const dark = subjectSamples.get(e.id)!.find((sample) => {
         if (sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
         const { entities } = evaluator.evaluate(sample.t);
@@ -1173,6 +1280,16 @@ export function buildLayoutShotReport(
     return looks.facing === 'back' && ['MCU', 'CU', 'ECU'].includes(sizeFromFill(looks.fill)) ? 'back_turned' : 'seen';
   });
   for (const { kind, message, t, by } of advice) problems.push({ kind, severity: 'warning', message, ...(by ? { entityIds: [by] } : {}), t: round3(t) });
+  for (const [eid, when] of alone) {
+    const e = byId.get(eid)!;
+    problems.push({
+      kind: 'no_scale_reference',
+      severity: 'warning',
+      message: `nothing of known size is in frame with ${name(eid)} (${metresWords(entityHeight(e.assetId, e.transform.scale, e.params))} m tall) ${when.length === times.length ? 'at any time' : `from ${round1(when[0]!)} to ${round1(when.at(-1)!)}s`}, so it may not read as huge: put a person or a vehicle near it`,
+      entityIds: [eid],
+      t: when[0]!,
+    });
+  }
 
   return {
     sceneId: scene.id,
@@ -1198,6 +1315,8 @@ export function buildLayoutShotReport(
       label: e.label?.text ?? e.id,
       assetId: e.assetId,
       heightM: round3(entityHeight(e.assetId, e.transform.scale, e.params)),
+      ...(isSizedThing(e) ? { size: sizeWords(e) } : {}),
+      ...(crowdOf(e) ? { people: crowdOf(e)!.count } : {}),
       samples: subjectSamples.get(e.id) ?? [],
       ...(e.presence ? { there: presenceWords(e.presence, shot.duration)! } : {}),
       inFrameShare: round3((inFrameCount.get(e.id) ?? 0) / (e.presence ? Math.max(1, thereCount.get(e.id) ?? 0) : fineN)),
@@ -1429,10 +1548,10 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
       const pos = plan.pos
         ? ` (${f1(x.position.x)},${f1(x.position.z)}${x.position.y > 0.05 ? `,y${f1(x.position.y)}` : ''})`
         : '';
-      const view = x.inFrame ? `${x.size} @${f2(x.screen!.x)},${f2(x.screen!.y)} ${x.facing}` : `off-frame ${x.facing}`;
+      const view = x.inFrame ? `${x.size} @${f2(x.screen!.x)},${f2(x.screen!.y)}${x.covers ? ` covers ${Math.max(1, Math.round(x.covers * 100))}%` : ''}${x.people !== undefined ? ` ${x.people} of ${s.people}` : ''} ${x.facing}` : `off-frame ${x.facing}`;
       return `t${f1(x.t)}${pos} ${view}${x.speed > 0.05 ? ` ${f1(x.speed)}m/s` : ''}`;
     });
-    lines.push(`${s.label} [${s.id} ${s.assetId}]${s.there ? ` ${s.there}` : ''} in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
+    lines.push(`${s.label} [${s.id} ${s.assetId}]${s.size ? ` ${s.size}` : ''}${s.there ? ` ${s.there}` : ''} in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
   }
   const left = r.subjects.slice(shown.length).map((s) => s.id);
   if (left.length) lines.push(`(+${left.length} more labelled subjects${plan.leftOutIds ? `: ${someIds(left)}` : ''}${askWords ? `. ${askWords}` : ''})`);

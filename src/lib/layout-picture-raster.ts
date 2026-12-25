@@ -305,6 +305,31 @@ class RunMaker {
     this.perspective = (camera as THREE.PerspectiveCamera).isPerspectiveCamera === true;
   }
 
+  /**
+   * The least an object's triangles cost, before a corner of one is made: those of the parts that are
+   * in the frame and wholly in front of the camera, every one of which is drawn. Making the corners of
+   * a scene that is then refused takes longer than drawing one that is not.
+   */
+  leastCost(object: Drawable): number {
+    if (!(object as THREE.Mesh).isMesh) return 0;
+    const geometry = object.geometry as THREE.BufferGeometry;
+    const positions = geometry.getAttribute('position');
+    if (!positions || positions.count === 0 || Array.isArray(object.material) || !object.material.visible || object.material.opacity <= 0) return 0;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const instanced = object as unknown as THREE.InstancedMesh;
+    const near = this.frustum.planes[5]!;
+    let whole = 0;
+    for (let index = 0; index < (instanced.isInstancedMesh ? instanced.count : 1); index++) {
+      if (instanced.isInstancedMesh) instanced.getMatrixAt(index, this.model);
+      else this.model.identity();
+      this.sphere.copy(geometry.boundingSphere!).applyMatrix4(this.model.premultiply(object.matrixWorld));
+      if (this.frustum.intersectsSphere(this.sphere) && near.distanceToPoint(this.sphere.center) >= this.sphere.radius) whole++;
+    }
+    const { start, count } = geometry.drawRange;
+    const corners = Math.min(geometry.getIndex()?.count ?? positions.count, start + count) - Math.max(0, start);
+    return whole * Math.max(0, Math.floor(corners / 3)) * TRIANGLE_COST;
+  }
+
   add(object: Drawable, owner: number, cut: number | null): void {
     const geometry = object.geometry as THREE.BufferGeometry;
     const positions = geometry.getAttribute('position');
@@ -851,22 +876,28 @@ export function drawPicture({
   );
   const maker = new RunMaker(camera, wide, high, samples, light, palette, colours, copies);
   const ownerOf = new Map<THREE.Object3D, number>(subjects.map((subject, index) => [subject.root, index + 1]));
+  const found: { object: Drawable; owner: number; cut: number | null }[] = [];
   const gather = (object: THREE.Object3D, owner: number): void => {
     // First, since it may say whether the part is drawn at all.
     (object.userData[BEFORE_DRAWN_KEY] as BeforeDrawn | undefined)?.(camera, height);
     if (!object.visible) return;
     const mine = ownerOf.get(object) ?? owner;
-    if (isDrawable(object)) maker.add(object, mine, cutAbove && mine > 0 && cutAbove.ids.has(subjects[mine - 1]!.id) ? cutAbove.height : null);
+    if (isDrawable(object)) found.push({ object, owner: mine, cut: cutAbove && mine > 0 && cutAbove.ids.has(subjects[mine - 1]!.id) ? cutAbove.height : null });
     for (const child of object.children) gather(child, mine);
   };
   gather(scene, 0);
   const fadeOf = new Map([...(fades ?? [])].map(([id, amount]) => [numberOf.get(id) ?? 0, amount]));
+  // A subject's own runs are walked twice, and those of one who fades once more.
+  const walksOf = (owner: number): number => (coverage && owner > 0 && owner <= subjects.length ? 2 : 1) + (fadeOf.has(owner) ? 1 : 0);
+  const least = found.reduce((sum, { object, owner, cut }) => sum + (cut === null ? maker.leastCost(object) * walksOf(owner) : 0), 0);
+  if (least > budget) throw new PictureOverBudget(least);
+  for (const { object, owner, cut } of found) maker.add(object, owner, cut);
 
-  // What it would cost, known before a sample is drawn. A subject's own runs are walked twice, and those of one who fades once more.
+  // What it would cost, known before a sample is drawn.
   let [grows, rows, fixed] = [(haze ? 4 : 2) * wide * high, 0, 0];
   for (const run of maker.runs) {
     const cost = costOf(run, wide, high);
-    const walks = (coverage && run.owner > 0 && run.owner <= subjects.length ? 2 : 1) + (fadeOf.has(run.owner) ? 1 : 0);
+    const walks = walksOf(run.owner);
     grows += cost.samples * walks;
     rows += cost.rows * walks * ROW_COST;
     fixed += cost.fixed * walks;

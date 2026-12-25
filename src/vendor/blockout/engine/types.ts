@@ -80,6 +80,19 @@ export interface Transform {
   scale: number
 }
 
+/** A simple solid a built thing is made of (`Entity.parts`). Magic Booklet's, not upstream's. */
+export type SolidShape = 'box' | 'sphere' | 'cylinder' | 'cone' | 'wedge' | 'ring' | 'capsule'
+export interface EntityPart {
+  shape: SolidShape
+  /** Its middle, from the thing's own origin. */
+  position: V3
+  /** Its size by axis before it is turned. */
+  size: V3
+  /** Radians, about y last. */
+  turn?: V3
+  color?: string
+}
+
 export interface Entity {
   id: string
   /** Catalog asset id, e.g. 'person.man', 'vehicle.suv', or 'custom.<uuid>'. */
@@ -89,6 +102,8 @@ export interface Entity {
   transform: Transform
   /** Per-asset parameters (height/build sliders, color variants). */
   params?: Record<string, number | string>
+  /** What a built thing is made of. Its bounds are in `params`. */
+  parts?: EntityPart[]
   /** For custom imports: path relative to project assets/ dir. */
   sourceFile?: string
   /**

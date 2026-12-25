@@ -7,7 +7,7 @@
 import { assetSpec } from '@/vendor/blockout/engine/assets';
 import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { AspectId, GaitId, LightingPresetId, ShotSizeId } from '@/vendor/blockout/engine/types';
+import type { AspectId, GaitId, LightingPresetId, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
@@ -15,7 +15,10 @@ import type { LayoutCueKind } from './layout-cues';
 import { LAYOUT_LAMP_REACH_M, lampPosition } from './layout-light';
 import { effectFollows, effectKind, effectPlace, effectReaches, type EffectFamily, type EffectKindSpec, type EffectPart, type LayoutEffectAnchor, type LayoutEffectKind } from './layout-effects';
 import { faceBeatInputs, faceExpression } from './layout-face';
+import { givenPart, LAYOUT_SHAPES, shapeSize, storedSize } from './layout-entity-size';
 import type { LayoutOp } from './layout-op-schemas';
+import { crowdOf, isLayoutCrowd, LAYOUT_CROWD_ASSET_ID, type LayoutCrowd } from './layout-crowd';
+import type { LayoutStage } from './layout-stages';
 import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
 import type { FollowedBlow } from './layout-effects-blows';
 import { effectName, effectOf, libraryEffect, presenceSpansWith, type PresenceFields } from './layout-studio-effects';
@@ -70,6 +73,21 @@ const RAD_TO_DEG = 180 / Math.PI;
 // Six decimals: a value read from the document in radians and sent back in degrees must not gain
 // digits of float noise on the way, or the same edit would give a different document twice.
 const round = (value: number): number => Math.round(value * 1e6) / 1e6;
+
+type Thing = LayoutScene['entities'][number];
+const LIMITS_OF = { x: LAYOUT_LIMITS.sizeMaxM, y: LAYOUT_LIMITS.sizeMaxTallM, z: LAYOUT_LIMITS.sizeMaxM } as const;
+
+/** One side of a shape made this many times what it is, in metres and within the layout's sizes. */
+function oneSide(thing: Thing, side: 'x' | 'y' | 'z', ratio: number): Partial<V3> {
+  const metres = round(shapeSize(thing)[side] * ratio);
+  return { [side]: Math.min(LIMITS_OF[side], Math.max(LAYOUT_LIMITS.sizeMinM, metres)) };
+}
+
+/** A thing's size as `add_entity` takes it, for a copy of it. */
+function sizeAsSent(thing: Thing): { size?: V3; scale?: number } {
+  if (storedSize(thing.params)) return { size: shapeSize(thing) };
+  return thing.transform.scale !== 1 ? { scale: thing.transform.scale } : {};
+}
 /** Radians as the operations take a heading: degrees in (-180, 180]. */
 export const degrees = (radians: number): number => {
   const turn = round(radians * RAD_TO_DEG) % 360;
@@ -95,6 +113,9 @@ export interface LayoutEffectPatch {
   onBlow?: { by: string; atS: number };
 }
 export type LayoutMarkPatch = { time?: number; x?: number; z?: number; gait?: GaitId; holdS?: number };
+
+/** A crowd put down from the library: enough to be one, few enough to be looked round. */
+const NEW_CROWD_COUNT = 40;
 
 export interface LayoutStudioController {
   /** Applies a batch as one edit. False, with nothing changed, when the layout's rules refuse it. */
@@ -154,6 +175,10 @@ export interface LayoutStudioController {
   removeCue(cueId: string): void;
   /** How a subject is to look in the finished shot, or the place where `entityId` is null. Null takes words or a picture out. */
   setLook(entityId: string | null, change: { words?: string | null; generationId?: string | null }): boolean;
+  /** Changes the size, the surface or the backdrop of the stage the scene has. */
+  setStage(change: Partial<LayoutStage>): void;
+  /** Changes how many people a crowd is, how they stand and what they do. */
+  setCrowd(entityId: string, change: Partial<LayoutCrowd>): void;
   removeSelected(): void;
   /** Copies every selected subject and selects the copies: a step aside, or `inPlace` for a copy that is about to be moved. */
   duplicateSelected(options?: { inPlace?: boolean }): boolean;
@@ -167,7 +192,7 @@ export interface LayoutStudioController {
   zoomView(factor: number): void;
   setLabel(entityId: string, label: string | null): void;
   setColour(entityId: string, colour: string): void;
-  moveEntity(entityId: string, to: { x?: number; y?: number; z?: number; headingDeg?: number; scale?: number }, live?: boolean): void;
+  moveEntity(entityId: string, to: { x?: number; y?: number; z?: number; headingDeg?: number; scale?: number; heightM?: number; size?: Partial<V3> }, live?: boolean): void;
   snapToGround(): void;
   addMarkHere(): void;
   /**
@@ -634,7 +659,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
               ...(move.dy !== 0 ? { y: Math.max(0, round(from.position.y + move.dy)) } : {}),
               ...(move.dRotationY !== 0 ? { headingDeg: degrees(from.rotationY + move.dRotationY) } : {}),
               // Held to the layout's sizes: a hold that went past one ends at it.
-              ...(sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(moved.transform.scale * move.scale!))) } : {}),
+              ...(sized(move) && move.sizeAxis ? { size: oneSide(moved, move.sizeAxis, move.scale!) } : sized(move) ? { scale: Math.min(LAYOUT_LIMITS.scaleMax, Math.max(LAYOUT_LIMITS.scaleMin, round(moved.transform.scale * move.scale!))) } : {}),
             });
           }
           // A drag that moved nothing writes nothing; a kit that was grabbed goes back.
@@ -715,7 +740,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
           const sin = Math.sin(heading);
           const pose = {
             x: round(own.position.x + by.x * cos - by.z * sin),
-            y: Math.max(0.1, round(own.position.y + by.y)),
+            // As low as it was, where that is beside a toy.
+            y: Math.max(Math.min(0.1, own.position.y), round(own.position.y + by.y)),
             z: round(own.position.z + by.x * sin + by.z * cos),
             panDeg: degrees(own.pan + gesture.pan - full.pan),
             // Held to straight up and down, which a rig's shake alone can take it past. A roll past
@@ -744,9 +770,8 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       if (effect) return controller.placeEffect(effect.id, at);
       const spot = at ?? view?.viewCenterOnGround() ?? { x: 0, z: 0 };
       const entityId = nextEntityId(state.doc, assetId);
-      const placed = commit(EDITS.placed(assetName(assetId)), [
-        { op: 'add_entity', sceneId: state.sceneId, entityId, assetId, x: round(spot.x), z: round(spot.z), ...(at?.y ? { y: round(at.y) } : {}) },
-      ]);
+      const where = { sceneId: state.sceneId, entityId, x: round(spot.x), z: round(spot.z), ...(at?.y ? { y: round(at.y) } : {}) };
+      const placed = commit(EDITS.placed(assetName(assetId)), [assetId === LAYOUT_CROWD_ASSET_ID ? { op: 'add_crowd', ...where, count: NEW_CROWD_COUNT } : { op: 'add_entity', ...where, assetId }]);
       if (placed) store.setState({ selection: { kind: 'entity', entityId } });
     },
     placeEffect(kind, at) {
@@ -888,6 +913,18 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       if (entityId !== null) return commit(EDITS.lookChanged(name(entityId)), [{ op: 'set_look', entityId, ...change }]);
       return sceneId !== null && commit(EDITS.lookChanged(LAYOUT_STUDIO_WORDS.looks.thePlace), [{ op: 'set_look', sceneId, ...change }]);
     },
+    setStage(change) {
+      const sceneId = store.getState().sceneId;
+      if (sceneId) commit(EDITS.setChanged, [{ op: 'set_environment', sceneId, ...change }]);
+    },
+    setCrowd(entityId, change) {
+      const { sceneId } = store.getState();
+      const crowd = entity(entityId);
+      if (!sceneId || !crowd) return;
+      const { x, y, z } = crowd.transform.position;
+      // The place as it is held, not rounded: only what is asked for changes.
+      commit(EDITS.crowdChanged(name(entityId)), [{ op: 'add_crowd', sceneId, entityId, x, z, ...(y ? { y } : {}), ...change }]);
+    },
     removeSelected() {
       const state = store.getState();
       const open = shot();
@@ -959,17 +996,21 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
         // whose stored place is where its vehicle used to be.
         const scene = sceneOf(store.getState());
         const from = { ...(scene ? layoutEntityPlace(scene, source) : source.transform), scale: source.transform.scale };
-        ops.push({
-          op: 'add_entity',
+        const same = {
           sceneId,
           entityId,
-          assetId: source.assetId,
           x: round(from.position.x + aside),
           z: round(from.position.z + aside),
           ...(from.position.y > 0 ? { y: round(from.position.y) } : {}),
           headingDeg: degrees(from.rotationY),
-          ...(from.scale !== 1 ? { scale: from.scale } : {}),
-        });
+        };
+        ops.push(
+          source.parts
+            ? { op: 'build_object', ...same, parts: source.parts.map((part) => givenPart(part)), ...(from.scale !== 1 ? { scale: from.scale } : {}) }
+            : isLayoutCrowd(source)
+              ? { op: 'add_crowd', ...same, ...crowdOf(source) }
+              : { op: 'add_entity', ...same, assetId: source.assetId, ...sizeAsSent(source) },
+        );
         // A copy is to look as what it was copied from does. It has no name yet, as before.
         if (source.look) ops.push({ op: 'set_look', entityId, ...source.look });
       }
@@ -984,7 +1025,12 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const to = what === 'location' ? { x: 0, y: 0, z: 0 } : what === 'rotation' ? { headingDeg: 0 } : { scale: 1 };
       const one = what === 'location' ? EDITS.moved(name(ids[0])) : what === 'rotation' ? EDITS.turned(name(ids[0])) : EDITS.resized(name(ids[0]));
       const several = what === 'size' ? EDITS.resizedSeveral(ids.length) : EDITS.movedSeveral(ids.length);
-      commit(ids.length > 1 ? several : one, ids.map((entityId) => ({ op: 'move_entity', entityId, ...to })));
+      // A shape's own size is the one its kind has, by every side.
+      const own = (entityId: string): { size?: V3 } | typeof to => {
+        const thing = what === 'size' ? entity(entityId) : undefined;
+        return thing && !thing.parts && storedSize(thing.params) ? { size: LAYOUT_SHAPES[thing.assetId]!.natural } : to;
+      };
+      commit(ids.length > 1 ? several : one, ids.map((entityId) => ({ op: 'move_entity', entityId, ...own(entityId) })));
     },
     viewFrom(side) {
       view?.viewFrom(side);
@@ -1009,7 +1055,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       commit(EDITS.coloured(name(entityId)), [{ op: 'set_label', entityId, label: current.label?.text || current.name, color: colour }]);
     },
     moveEntity(entityId, to, isLive) {
-      const label = to.scale !== undefined ? EDITS.resized(name(entityId)) : to.headingDeg !== undefined ? EDITS.turned(name(entityId)) : EDITS.moved(name(entityId));
+      const label = to.scale !== undefined || to.heightM !== undefined || to.size !== undefined ? EDITS.resized(name(entityId)) : to.headingDeg !== undefined ? EDITS.turned(name(entityId)) : EDITS.moved(name(entityId));
       edit(isLive, `move:${entityId}:${Object.keys(to).sort().join(',')}`, label, [{ op: 'move_entity', entityId, ...to }]);
     },
     snapToGround() {

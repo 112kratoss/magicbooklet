@@ -32,11 +32,3 @@ export function withSpokenMouths<State extends Pick<ShotState, 'entities'>>(stat
   });
   return spoken ? { ...state, entities } : state;
 }
-
-/** The state with every face still: for where people stand, which a face does not change and which costs a tenth without it. */
-export function withStillFaces<State extends Pick<ShotState, 'entities'>>(state: State): State {
-  const entities = state.entities.map((entity) =>
-    entity.joints && Object.keys(entity.joints).some(isFaceChannel) ? { ...entity, joints: Object.fromEntries(Object.entries(entity.joints).filter(([joint]) => !isFaceChannel(joint))) } : entity,
-  );
-  return { ...state, entities };
-}

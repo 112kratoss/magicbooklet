@@ -598,6 +598,41 @@ export const LAYOUT_STUDIO_WORDS = {
       close: 'Close',
     },
   },
+  /** The controls of open ground, a room and a corridor. */
+  stage: {
+    title: 'Stage',
+    widthM: 'Wide (m)',
+    depthM: 'Long (m)',
+    heightM: 'Ceiling (m)',
+    surface: 'Surface',
+    backdrop: 'Beyond the edge',
+    surfaces: {
+      grass: 'Grass',
+      sand: 'Sand',
+      snow: 'Snow',
+      ice: 'Ice',
+      water: 'Water',
+      dirt: 'Dirt',
+      rock: 'Rock',
+      asphalt: 'Asphalt',
+      concrete: 'Concrete',
+      wood: 'Wood',
+      white: 'White',
+    },
+    backdrops: { none: 'Nothing', hills: 'Hills', mountains: 'Mountains', city: 'A city', trees: 'Trees' },
+  },
+
+  /** The controls of a crowd. */
+  crowd: {
+    count: 'How many people',
+    arrangement: 'How they stand',
+    widthM: 'Wide (m)',
+    depthM: 'Deep (m)',
+    doing: 'What they do',
+    arrangements: { block: 'Close together', rows: 'In rows', ring: 'In a ring', line: 'In a line', scattered: 'Scattered' },
+    doings: { stand: 'Stand', cheer: 'Cheer', clap: 'Clap', dance: 'Dance', sit: 'Sit', kneel: 'Kneel' },
+  },
+
   inspector: {
     title: 'Selected',
     nothing: 'Select something in the scene to change it.',
@@ -612,6 +647,9 @@ export const LAYOUT_STUDIO_WORDS = {
     facingDegrees: 'Facing (degrees)',
     facingValue: (degrees: number) => `${degrees} degrees`,
     size: 'Size',
+    heightM: 'How tall (m)',
+    widthM: 'How wide (m)',
+    lengthM: 'How long (m)',
     move: 'Move',
     turn: 'Turn',
     gizmo: 'Dragging in the view',
@@ -736,9 +774,11 @@ export const LAYOUT_STUDIO_WORDS = {
     moveHint: 'X, Y, Z for one axis · type a number · Ctrl or ⌘ for whole steps',
     turnHint: 'Type degrees · Ctrl or ⌘ for 5° steps',
     sizeHint: 'Type a factor · Ctrl or ⌘ for steps of 0.1',
+    sizeShapeHint: 'X, Y, Z for one side · type a factor · Ctrl or ⌘ for steps of 0.1',
     /** For the live region, when a hold begins. */
     began: { move: 'Moving. Move the pointer, or type metres.', turn: 'Turning. Move the pointer, or type degrees.', size: 'Sizing. Move the pointer, or type a factor.' },
     cancelled: 'Put back.',
+    crowdSize: 'A crowd has no size to hold. Its panel has how many people it is, how wide and how deep.',
   },
 
   help: {
@@ -758,7 +798,7 @@ export const LAYOUT_STUDIO_WORDS = {
       { keys: 'M', does: 'Place marks by clicking the ground' },
       { keys: '1, 2, 3', does: 'Stage, Shoot or Deliver' },
       { keys: 'G, R, S', does: 'Move, turn or size what is selected with the pointer' },
-      { keys: 'then X, Y, Z', does: 'Hold a move to one axis. Y is up' },
+      { keys: 'then X, Y, Z', does: 'Hold a move to one axis, or size one side of a shape. Y is up' },
       { keys: 'then a number', does: 'Go exactly that far: metres, degrees, or times the size' },
       { keys: 'then Ctrl or ⌘', does: 'Whole steps. With Shift, tenths' },
       { keys: 'Enter or click', does: 'Keep it. Esc or right-click puts it back' },
@@ -832,6 +872,7 @@ export const LAYOUT_STUDIO_EDITS = {
   effectChanged: (effect: string) => `Changed ${effect}`,
   presenceChanged: (name: string) => `Changed when ${name} is there`,
   alwaysThere: (name: string) => `${name} is there the whole shot`,
+  crowdChanged: (name: string) => `Changed ${name}`,
   markAdded: (name: string) => `Added a mark for ${name}`,
   /** I, or "Add a mark here", at a moment that has one: it is left as it is, with how they get there and how long they wait. */
   markAlreadyHere: (name: string) => `${name} has a mark at this moment already.`,

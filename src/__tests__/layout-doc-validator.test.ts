@@ -116,7 +116,7 @@ describe('fields a layout does not have', () => {
       (doc) => (ana(doc).sourceFile = '../../etc/passwd'),
       /sourceFile: is not a field/,
     ],
-    ['entity params', (doc) => (ana(doc).params = { height: 9 }), /params: is not a field/],
+    ['entity params', (doc) => (ana(doc).params = { height: 9 }), /params: is a size, which only a shape has/],
     [
       'a reference video on a shot',
       (doc) => (scene(doc).shots[0].referenceVideo = { path: 'a.mp4' }),
@@ -170,10 +170,10 @@ describe('values the engine would choke on', () => {
 
   it('a number out of range', () => {
     expectRefused((doc) => (ana(doc).transform.position.y = -1), /position\.y: must be between 0 and/);
-    expectRefused((doc) => (ana(doc).transform.scale = 40), /scale: must be between 0\.25 and 4/);
+    expectRefused((doc) => (ana(doc).transform.scale = 400), /scale: must be between 0\.02 and 100/);
     expectRefused((doc) => (scene(doc).shots[0].duration = 600), /duration: must be between 0\.5 and 60/);
     expectRefused((doc) => (camera(doc).marks[0].focalLength = 0), /focalLength: must be between 8 and 300/);
-    expectRefused((doc) => (camera(doc).marks[0].position.y = -2), /position\.y: must be between 0\.1 and/);
+    expectRefused((doc) => (camera(doc).marks[0].position.y = -2), /position\.y: must be between 0\.002 and/);
     expectRefused((doc) => (camera(doc).marks[0].tilt = 3), /tilt: must be between/);
     expectRefused((doc) => (anaMarks(doc)[1].easeIn = -0.5), /easeIn: must be between 0 and 1/);
     expectRefused((doc) => (anaMarks(doc)[1].position.x = 1e9), /position\.x: must be between -5000 and 5000/);

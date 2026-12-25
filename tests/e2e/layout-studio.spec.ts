@@ -1531,6 +1531,81 @@ test.describe('Layout Studio', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('a shape is sized by its sides, a person by their height, and a crowd and a stage by controls of their own', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    const server = await standInLayoutServer(page);
+    await openStudio(page);
+    const library = page.locator('[data-layout-studio-library]');
+    const notice = page.locator('[data-layout-studio-notice]');
+    const field = (name: string) => page.locator(`[data-layout-studio-field="${name}"]`);
+    const type = async (name: string, value: string) => {
+      await field(name).fill(value);
+      await field(name).press('Enter');
+    };
+    const placeInView = async (kind: string, name: string) => {
+      await field('library-group').selectOption(kind);
+      await library.getByRole('button', { name, exact: true }).click();
+      await page.getByRole('button', { name: 'Add it in the middle of the view' }).click();
+    };
+
+    // A shape: three sides in metres, each its own.
+    await placeInView('shapes', 'Cube');
+    await expect(field('size-x')).toHaveValue('1');
+    await type('size-x', '12');
+    await type('size-y', '0.4');
+    await expect(field('size-x')).toHaveValue('12');
+    await expect(field('size-y')).toHaveValue('0.4');
+    await expect(field('size-z')).toHaveValue('1');
+    await saveEvidence(page, '12-shape-sizes');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(field('size-y')).toHaveValue('1');
+    await expect(field('size-x')).toHaveValue('12');
+
+    // Anything else: how tall it is, and its proportions with it.
+    await placeInView('people', 'Man');
+    await type('height-m', '30');
+    await expect(field('height-m')).toHaveValue('30');
+    await expect(field('size-x')).toHaveCount(0);
+    await saveEvidence(page, '13-giant');
+
+    // A crowd: how many, how they stand, what they do. It has no other size.
+    await placeInView('people', 'Crowd');
+    await expect(field('crowd-count')).toHaveValue('40');
+    await expect(field('height-m')).toHaveCount(0);
+    await type('crowd-count', '120');
+    await field('crowd-arrangement').selectOption('ring');
+    await field('crowd-doing').selectOption('cheer');
+    await expect(field('crowd-count')).toHaveValue('120');
+    await saveEvidence(page, '14-crowd');
+    // Too little room is turned down in words, and the field goes back.
+    const wide = await field('crowd-width').inputValue();
+    await type('crowd-width', '3');
+    await expect(notice).toContainText('has room for');
+    await expect(field('crowd-width')).toHaveValue(wide);
+
+    // A stage: its size, what it is made of and what stands beyond it.
+    await field('library-group').selectOption('sets');
+    await library.getByRole('button', { name: 'Open ground', exact: true }).click();
+    await type('stage-width', '1500');
+    await field('stage-surface').first().selectOption('snow');
+    await field('stage-backdrop').first().selectOption('mountains');
+    await expect(field('stage-width').first()).toHaveValue('1500');
+    await saveEvidence(page, '15-stage');
+    await library.getByRole('button', { name: 'Room', exact: true }).click();
+    await expect(field('stage-backdrop')).toHaveCount(0);
+    await expect(field('stage-height').first()).toHaveValue('3');
+
+    // All of it reaches the server as the layout's own rules take it.
+    await expect(page.locator('[data-layout-studio-save]')).toHaveText('Saved', { timeout: 10_000 });
+    const doc = server.calls.at(-1)!.body!.doc as LayoutDoc;
+    const entities = doc.scenes[0]!.entities;
+    expect(entities.find((entity) => entity.assetId === 'crowd.people')?.params).toMatchObject({ count: 120, arrangement: 'ring', doing: 'cheer' });
+    expect(entities.find((entity) => entity.assetId === 'env.room')?.params).toMatchObject({ widthM: 8, surface: 'wood' });
+    expect(entities.find((entity) => entity.assetId === 'prim.cube')?.params).toEqual({ sizeX: 12, sizeY: 1, sizeZ: 1 });
+    expect(pageErrors).toEqual([]);
+  });
+
   test('a save made from an older version waits for a choice: the newer copy, or mine as a copy', async ({ page }) => {
     const server = await standInLayoutServer(page);
     await openStudio(page);

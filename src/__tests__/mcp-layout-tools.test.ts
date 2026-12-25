@@ -198,8 +198,8 @@ describe('list_layout_assets', () => {
   it('gives an overview, a search and an operation’s fields', async () => {
     const { call, enforce } = harness();
     const overview = await call('list_layout_assets');
-    expect(overview.data.counts.people).toBe(5);
-    expect(overview.text).toMatch(/5 people/u);
+    expect(overview.data.counts.people).toBe(6);
+    expect(overview.text).toMatch(/6 people/u);
     expect(overview.text).toContain('over_shoulder');
 
     const found = await call('list_layout_assets', { search: 'sedan' });
@@ -283,6 +283,18 @@ describe('a picture in the answer', () => {
     expect(saved.structuredContent).toMatchObject({ doc_version: 5, picture: { about: expect.stringMatching(/could not be drawn/u) } });
     expect(JSON.stringify(saved.content)).toMatch(/Everything else in this answer stands/u);
     expect(logBackendError).toHaveBeenCalledWith('mcp_layout_picture_failed', expect.anything());
+  });
+
+  it('says that a scene is too full to draw, which it is each time, and logs no failure of its own', async () => {
+    vi.mocked(logBackendError).mockClear();
+    const full = harness();
+    full.context.services.drawLayoutPictures = async () => { throw Object.assign(new Error('too much'), { name: 'PictureOverBudget' }); };
+    const answer = await full.raw('get_layout', { layout_id: LAYOUT, pictures: 'shot' });
+    expect(answer.isError).toBeFalsy();
+    const { about } = (answer.structuredContent as { picture: { about: string } }).picture;
+    expect(about).toMatch(/^No picture: there is too much in the scene.*asking again gives the same/u);
+    expect(about).not.toMatch(/this time|may give it/u);
+    expect(logBackendError).not.toHaveBeenCalled();
   });
 
   it('has a limit of its own: past it the text is answered, the edit is saved, and the words say when to ask again', async () => {

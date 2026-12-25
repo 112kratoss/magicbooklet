@@ -40,6 +40,12 @@ const person = { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'pers
 const latestMark = (doc: LayoutDoc): number =>
   Math.max(0, ...doc.scenes[0]!.blocking[0]!.tracks.flatMap((track) => track.marks.map((mark) => mark.time)));
 
+/** The two that `add_entity` has no way to say: how many people, and made of what. */
+const MADE_WITH: Record<string, object> = {
+  'crowd.people': { op: 'add_crowd', sceneId: 'sc1', entityId: 'thing', count: 40, x: 1, z: -2 },
+  'prim.object': { op: 'build_object', sceneId: 'sc1', entityId: 'thing', x: 1, z: -2, parts: [{ shape: 'box', x: 0, y: 0.5, z: 0, size: { x: 1, y: 1, z: 1 } }] },
+};
+
 describe('every asset of the catalogue', () => {
   it('can be placed, or set as the environment, and leaves a valid document', () => {
     expect(LAYOUT_ASSET_IDS.size).toBe(ASSET_CATALOG.length);
@@ -47,7 +53,7 @@ describe('every asset of the catalogue', () => {
     for (const asset of ASSET_CATALOG) {
       const op = LAYOUT_KIT_IDS.has(asset.id)
         ? { op: 'set_environment', sceneId: 'sc1', kit: asset.id }
-        : { op: 'add_entity', sceneId: 'sc1', entityId: 'thing', assetId: asset.id, x: 1, z: -2 };
+        : (MADE_WITH[asset.id] ?? { op: 'add_entity', sceneId: 'sc1', entityId: 'thing', assetId: asset.id, x: 1, z: -2 });
       const { doc, refused } = attempt(8, [op]);
       if (!doc) {
         failed.push(`${asset.id}: ${refused.join('; ')}`);

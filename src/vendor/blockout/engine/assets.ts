@@ -51,6 +51,22 @@ export const ASSET_CATALOG: AssetSpec[] = [
   A('animal.horse', 'Horse', 'animals', 1.65, 0.7, 4.5, 'quadruped', 'a horse'),
   A('animal.bird', 'Bird', 'animals', 0.25, 0.15, 3, 'flying', 'a bird'),
 
+  // Magic Booklet's crowd: many simple people as one thing (src/lib/layout-crowd.ts).
+  A('crowd.people', 'Crowd', 'people', 1.75, 2, 1, 'biped', 'a crowd of people'),
+  // Magic Booklet's creatures and vehicles (src/lib/layout-creatures.ts, layout-vehicle-models.ts). The first
+  // Horse above and the Helicopter among the props are drawn as ever where a layout has one, and offered no more.
+  A('animal.ridingHorse', 'Horse', 'animals', 2.2, 1.2, 2, 'quadruped', 'a horse'),
+  A('animal.wolf', 'Wolf', 'animals', 1.1, 0.7, 1.7, 'quadruped', 'a wolf'),
+  A('animal.bigCat', 'Big cat', 'animals', 1.2, 1.1, 2.3, 'quadruped', 'a big cat'),
+  A('animal.elephant', 'Elephant', 'animals', 3.3, 2.2, 0.8, 'quadruped', 'an elephant'),
+  A('animal.beast', 'Horned beast', 'animals', 3.1, 2.4, 2, 'quadruped', 'a huge horned beast'),
+  A('animal.giant', 'Giant', 'animals', 6, 1.4, 2.4, 'biped', 'a giant'),
+  A('animal.dragon', 'Dragon', 'animals', 5, 5, 4, 'flying', 'a dragon'),
+  A('vehicle.fighterJet', 'Fighter jet', 'vehicles', 4.7, 7.5, 60, 'flying', 'a fighter jet'),
+  A('vehicle.helicopter', 'Helicopter', 'vehicles', 3.8, 6.0, 30, 'flying', 'a helicopter'),
+  A('vehicle.speedboat', 'Speedboat', 'vehicles', 1.9, 3.6, 14, 'wheeled', 'a speedboat'),
+  A('vehicle.ship', 'Ship', 'vehicles', 31, 55, 8, 'wheeled', 'a cargo ship'),
+
   // Vehicles
   A('vehicle.sedan', 'Sedan', 'vehicles', 1.45, 2.4, 15, 'wheeled', 'a sedan car'),
   A('vehicle.suv', 'SUV', 'vehicles', 1.8, 2.5, 15, 'wheeled', 'an SUV'),
@@ -199,6 +215,10 @@ export const ASSET_CATALOG: AssetSpec[] = [
   A('prop.squirtGun', 'Squirt Gun (Toy)', 'props', 0.35, 0.2, 0, 'static', 'a toy squirt gun'),
 
   // Environment kits (one-click shells; placed like entities, big footprint)
+  // Magic Booklet's stages, of whatever size a layout gives them (src/lib/layout-stages.ts).
+  A('env.openGround', 'Open ground', 'environment', 0.1, 20, 0, 'static', 'open ground'),
+  A('env.room', 'Room', 'environment', 3, 4, 0, 'static', 'a room'),
+  A('env.corridor', 'Corridor', 'environment', 2.8, 15, 0, 'static', 'a corridor'),
   A('env.houseInterior', 'House interior', 'environment', 2.7, 6, 0, 'static', 'a house interior'),
   A('env.houseExterior', 'House exterior', 'environment', 6, 8, 0, 'static', 'a suburban house exterior'),
   A('env.cityStreet', 'City street', 'environment', 12, 20, 0, 'static', 'a city street'),
@@ -264,7 +284,14 @@ export const ASSET_CATALOG: AssetSpec[] = [
   A('prim.cylinder', 'Cylinder', 'primitives', 1, 0.5, 0, 'static', 'a cylinder'),
   A('prim.ramp', 'Ramp', 'primitives', 1, 1, 0, 'static', 'a ramp'),
   A('prim.wall', 'Wall segment', 'primitives', 2.7, 1.5, 0, 'static', 'a wall'),
-  A('prim.stairs', 'Stairs', 'primitives', 2, 1, 0, 'static', 'stairs')
+  A('prim.stairs', 'Stairs', 'primitives', 2, 1, 0, 'static', 'stairs'),
+  // Magic Booklet's shapes. Like the ones above, each takes a size by axis (src/lib/layout-entity-size.ts).
+  A('prim.sphere', 'Sphere', 'primitives', 1, 0.5, 0, 'static', 'a sphere'),
+  A('prim.cone', 'Cone', 'primitives', 1, 0.5, 0, 'static', 'a cone'),
+  A('prim.ring', 'Standing ring', 'primitives', 2, 1, 0, 'static', 'a ring'),
+  A('prim.capsule', 'Capsule', 'primitives', 2, 0.3, 0, 'static', 'a capsule'),
+  // Made part by part by `build_object`, never placed from a list.
+  A('prim.object', 'Built thing', 'primitives', 1, 0.5, 0, 'static', 'a built thing')
 ]
 
 const byId = new Map(ASSET_CATALOG.map((a) => [a.id, a]))
@@ -285,8 +312,16 @@ export function assetSpec(assetId: string): AssetSpec {
   }
 }
 
+/**
+ * Magic Booklet: how much faster than its kind a giant may move, since its steps are longer. 1 up to
+ * four times its natural size, the most upstream's scale was given, and from there in proportion.
+ */
+export const giantPace = (scale: number): number => Math.max(1, scale / 4)
+
 /** World-space height of an entity (asset height × entity scale × height param). */
 export function entityHeight(assetId: string, scale: number, params?: Record<string, number | string>): number {
+  // Magic Booklet: a thing with a size by axis is as tall as it says.
+  if (typeof params?.sizeY === 'number') return params.sizeY * scale
   const spec = assetSpec(assetId)
   const heightParam = typeof params?.height === 'number' ? params.height : 1
   return spec.height * scale * heightParam

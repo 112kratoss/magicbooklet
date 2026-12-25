@@ -34,6 +34,7 @@ import type { LayoutPictureRequest } from '@/lib/layout-pictures';
 import type { LayoutClipDrawer } from '@/lib/layout-server-clip';
 import type { LayoutServiceResult } from '@/lib/layout-project-service';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from '@/lib/layout-set-floors';
+import { isLayoutStage } from '@/lib/layout-stages';
 import {
   LAYOUT_EXPORT_REQUEST_LIMITS,
   LAYOUT_STORAGE_LIMITS,
@@ -280,6 +281,9 @@ function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly stri
 /** Said where a picture was asked for and could not be made: the call did what it does all the same. */
 const NO_PICTURE_WORDS = 'The picture could not be drawn this time. Everything else in this answer stands; get_layout with pictures may give it.';
 
+/** Said where there is more in the shots asked for than a picture may cost: it is so each time, so it is not asked for again. */
+const TOO_FULL_WORDS = 'No picture: there is too much in the scene to draw it here, and asking again gives the same. The studio shows it. Fewer people in its crowds, or fewer things of many parts, make it one that can be drawn. Everything else in this answer stands.';
+
 /** Said where an edit asked to see the shots it changed, and there are none. */
 const NOTHING_CHANGED_WORDS = 'No picture: this edit changed no shot that is still in the layout.';
 
@@ -308,6 +312,8 @@ async function withPictures(answer: CallToolResult, doc: LayoutDoc, request: Lay
       const words = `No picture: ${AGENT_LAYOUT_PICTURE_RATE_LIMIT.limit} answers with one are given a creator's agents in ten minutes, and they are used. Ask again in ${error.retryAfterSeconds} seconds (${resetAt}). Everything else in this answer stands.`;
       return said(words, { about: words, retry_after_seconds: error.retryAfterSeconds, reset_at: resetAt });
     }
+    // By its name: what draws is loaded only when a picture is asked for, and its error with it.
+    if (error instanceof Error && error.name === 'PictureOverBudget') return said(TOO_FULL_WORDS, { about: TOO_FULL_WORDS });
     logBackendError('mcp_layout_picture_failed', { error });
     return said(NO_PICTURE_WORDS, { about: NO_PICTURE_WORDS });
   }
@@ -352,6 +358,7 @@ async function versionConflict(
 function itemWords({ kind, id, name, does }: LayoutCatalogueItem): string {
   const line = `${id}: ${typeof does === 'string' ? does : name} (${kind})`;
   if (kind !== 'sets') return line;
+  if (isLayoutStage(id)) return `${line}, of the size you give it in set_environment`;
   const floor = LAYOUT_SET_FLOORS[id];
   if (!floor) return `${line}, no floor`;
   const { road } = floor;
@@ -495,7 +502,7 @@ const createLayoutTool = defineTool({
   inputSchema: z.strictObject({
     idempotency_key: CREATE_KEY.optional()
       .describe('Leave it out unless you can make a random UUID of your own. Only to retry this exact call: send one with the first call and the same one with its retry, never with another layout.'),
-    title: TITLE.optional().describe(`What to call it, at most ${LAYOUT_LIMITS.nameLength} characters.`),
+    title: TITLE.optional().describe(`At most ${LAYOUT_LIMITS.nameLength} characters.`),
     ops: operations(OP_NAME_ELSEWHERE).optional().describe('Operations as edit_layout takes them.'),
   }),
   async handle({ idempotency_key: createKey, title, ops }, context) {

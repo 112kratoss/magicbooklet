@@ -514,7 +514,7 @@ describe('how high a camera may be (finding 5)', () => {
   });
 
   it('refuses a group too wide for any lens from that height, naming the operation', () => {
-    const errors = refused([person('a', -450, 0), person('b', 450, 0), { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a', 'b'], angle: 'top_down' }]);
+    const errors = refused([person('a', -1900, 0), person('b', 1900, 0), { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a', 'b'], angle: 'top_down' }]);
     expect(errors).toEqual([expect.objectContaining({ index: 2, op: 'frame_subject', path: 'subjectIds' })]);
   });
 
@@ -555,7 +555,7 @@ describe('a refusal names the operation (finding 6)', () => {
 
   it('says -1 only for what no operation of the batch touched', () => {
     const broken = ok([person('a', 0, 0)]);
-    (broken.scenes[0]!.entities[0]!.transform as { scale: number }).scale = 99;
+    (broken.scenes[0]!.entities[0]!.transform as { scale: number }).scale = 101;
     const errors = refused([{ op: 'update_shot', shotId: 'sh1', name: 'One' }], broken);
     expect(errors[0]).toMatchObject({ index: -1, inDocument: true });
     expect(errors[0]!.op).toBeUndefined();

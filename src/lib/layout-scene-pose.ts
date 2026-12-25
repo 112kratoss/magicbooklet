@@ -27,6 +27,9 @@ export interface StandInPose {
   speed: number;
   distance: number;
   time: number;
+  /** How high the stand-in is, and how many times its own size: a dragon flies when it is up, a giant's feet are planted by its size. */
+  above?: number;
+  scale?: number;
   /** Radians a joint is turned on top of the gait's pose. */
   overrides?: Record<string, number>;
   /** Whose body it is, for what differs from one person to the next. */
@@ -91,9 +94,9 @@ export function poseStandIns(
         (overrides ??= {})[key] = (overrides?.[key] ?? 0) + value;
       }
     }
-    const stride = GAITS[gait].strideLength * Math.max(entity.transform.scale, 0.2);
+    const stride = GAITS[gait].strideLength * Math.max(entity.transform.scale, 0.02);
     const phase = stride > 0 ? (es.distanceTravelled / stride) % 1 : 0;
-    built.animate?.({ gait, phase, speed: es.speed, distance: es.distanceTravelled, time, overrides, who: entity.id });
+    built.animate?.({ gait, phase, speed: es.speed, distance: es.distanceTravelled, time, overrides, who: entity.id, above: root.position.y, scale: entity.transform.scale });
   }
 }
 

@@ -17,7 +17,7 @@ export interface LayoutFeature {
   keys?: readonly string[];
   /** The values it added to fields the document already had: `{ assetId: ['prop.flame'] }`. */
   values?: Readonly<Record<string, readonly string[]>>;
-  /** The numbers it let a field go beyond, where that was new: `{ scale: [0.25, 4] }` is a scale under 0.25 or over 4. */
+  /** The numbers it let a field go beyond, where that was new: `{ scale: [0.25, 4] }` is a scale under 0.25 or over 4. `cameraY` is the height of a key of a camera that rides nothing. */
   beyond?: Readonly<Record<string, readonly [least: number, most: number]>>;
 }
 
@@ -52,10 +52,25 @@ export const LAYOUT_FEATURES = {
   presence: { keys: ['presence'] },
   /** Fire, smoke, weather, beams and blasts (layout-effects.ts). */
   effects: { keys: ['effects'] },
+  /** Things in metres: a shape's sides, a built thing, a giant or a toy, a camera under 10 cm up, and a camera or a thing over 500 m up (layout-entity-size.ts). */
+  realSizes: { keys: ['params', 'parts'], values: { assetId: ['prim.sphere', 'prim.cone', 'prim.ring', 'prim.capsule', 'prim.object'] }, beyond: { scale: [0.25, 4], y: [-500, 500], cameraY: [0.1, 1000] } },
+  /** Animals, creatures and vehicles of our own (layout-creatures.ts, layout-vehicle-models.ts). */
+  standIns: { values: { assetId: ['animal.ridingHorse', 'animal.wolf', 'animal.bigCat', 'animal.elephant', 'animal.beast', 'animal.giant', 'animal.dragon', 'vehicle.fighterJet', 'vehicle.helicopter', 'vehicle.speedboat', 'vehicle.ship'] } },
+  /** Open ground, a room and a corridor of any size (layout-stages.ts). */
+  stages: { values: { assetId: ['env.openGround', 'env.room', 'env.corridor'] } },
+  /** Many people as one thing (layout-crowd.ts). */
+  crowds: { values: { assetId: ['crowd.people'] } },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;
 type Registry = Readonly<Record<string, LayoutFeature>>;
+
+/** How high the keys of a shot's camera are, unless it rides something: then they are offsets from that. */
+function cameraHeights(camera: unknown): number[] {
+  const { marks, mountEntityId } = (camera ?? {}) as { marks?: unknown; mountEntityId?: unknown };
+  if (!Array.isArray(marks) || mountEntityId !== undefined) return [];
+  return marks.map((mark: { position?: { y?: unknown } } | null) => mark?.position?.y).filter((y): y is number => typeof y === 'number');
+}
 
 /** The names of the features a document uses, in the registry's order. */
 export function layoutFeaturesOf(doc: unknown, registry: Registry = LAYOUT_FEATURES): string[] {
@@ -76,6 +91,9 @@ export function layoutFeaturesOf(doc: unknown, registry: Registry = LAYOUT_FEATU
   const beyond = Object.entries(registry).flatMap(([name, feature]) => Object.entries(feature.beyond ?? {}).map(([key, [least, most]]) => ({ name, key, least, most })));
 
   const used = new Set<string>();
+  const measure = (key: string, held: number): void => {
+    for (const one of beyond) if (one.key === key && (held < one.least || held > one.most)) used.add(one.name);
+  };
   const look = (value: unknown): void => {
     if (typeof value !== 'object' || value === null) return;
     if (Array.isArray(value)) {
@@ -90,9 +108,8 @@ export function layoutFeaturesOf(doc: unknown, registry: Registry = LAYOUT_FEATU
           if (typeof one === 'string') for (const name of named.get(one) ?? []) used.add(name);
         }
       }
-      if (typeof held === 'number') {
-        for (const one of beyond) if (one.key === key && (held < one.least || held > one.most)) used.add(one.name);
-      }
+      if (typeof held === 'number') measure(key, held);
+      if (key === 'camera') for (const height of cameraHeights(held)) measure('cameraY', height);
       look(held);
     }
   };

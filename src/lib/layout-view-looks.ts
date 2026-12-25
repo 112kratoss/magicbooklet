@@ -122,6 +122,7 @@ export interface FlatLookTarget {
  * - An unlabelled subject is one mid grey.
  * - A part marked as an accent (`FLAT_ACCENT_KEY`: a face's eyes, brows, lips, teeth and inner mouth)
  *   is its subject's colour lightened or darkened, so a face still reads when it is one colour.
+ * - A part of a built thing that was given a colour (`FLAT_OWN_COLOUR_KEY`) keeps it.
  * - Light is even: a flat hemisphere and a weak key, so planes still separate and nothing is dark.
  * - No sky, no fog, no shadow-catching ground.
  * - Effects are left as they are: they have no light on them and their own fixed colours, and the
@@ -142,6 +143,8 @@ const FLAT_ACCENT_TOWARD: Record<FlatAccent, { color: number; share: number }> =
   dark: { color: 0x000000, share: 0.8 },
   shade: { color: 0x000000, share: 0.6 },
 };
+/** A mesh's `userData` key holding the colour its maker gave it, which the flat look keeps. */
+export const FLAT_OWN_COLOUR_KEY = 'layoutOwnColour';
 
 interface FlatPart {
   mesh: THREE.Mesh;
@@ -152,6 +155,8 @@ interface FlatPart {
   /** Has a face, with lines drawn on its skin: as in the editor, the skin lies a hair behind them. */
   faced: boolean;
   accent: FlatAccent | null;
+  /** The colour the part was built in, where it keeps that whatever the subject's is. */
+  own: string | null;
 }
 
 /**
@@ -174,9 +179,9 @@ function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readon
   freeFlatLook(scene);
   // One for all of a subject, and one for each kind of accent on it.
   const ofSubject = new Map<string, THREE.MeshLambertMaterial>();
-  const materials = parts.map(({ root, isSet, faced, accent }) => {
+  const materials = parts.map(({ root, isSet, faced, accent, own }) => {
     if (isSet) return new THREE.MeshLambertMaterial();
-    const key = `${root.uuid} ${accent}`;
+    const key = `${root.uuid} ${accent ?? own}`;
     let material = ofSubject.get(key);
     if (!material) {
       material = new THREE.MeshLambertMaterial(
@@ -201,7 +206,7 @@ function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readon
 }
 
 /** Gives a kept material the look it has in this frame, before anything fades it. */
-function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
+function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent, own }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
   let transparent = false;
   let opacity = 1;
   if (isSet) {
@@ -211,7 +216,7 @@ function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, acc
     material.color.setHSL(0, 0, Math.min(0.85, hsl.l * 1.05));
     ({ transparent, opacity } = source);
   } else {
-    material.color.set(labelColor ?? FLAT_UNLABELLED_SUBJECT);
+    material.color.set((accent === null ? own : null) ?? labelColor ?? FLAT_UNLABELLED_SUBJECT);
     if (accent !== null) material.color.lerp(new THREE.Color(FLAT_ACCENT_TOWARD[accent].color), FLAT_ACCENT_TOWARD[accent].share);
   }
   if (material.transparent !== transparent) {
@@ -273,7 +278,8 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData[DEPTH_ONLY_KEY]) return;
       const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
-      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null });
+      const own = mesh.userData[FLAT_OWN_COLOUR_KEY] as string | undefined;
+      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null, own: isSet ? null : (own ?? null) });
     });
   }
   const materials = flatMaterialsOf(scene, parts);

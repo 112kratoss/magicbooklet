@@ -37,7 +37,7 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<WhichView>[] = [
  */
 function HoldReadout({ hold }: { hold: LayoutModalHud }) {
   const words = LAYOUT_STUDIO_WORDS.hold;
-  const hint = hold.kind === 'move' ? words.moveHint : hold.kind === 'turn' ? words.turnHint : words.sizeHint;
+  const hint = hold.kind === 'move' ? words.moveHint : hold.kind === 'turn' ? words.turnHint : hold.shapes ? words.sizeShapeHint : words.sizeHint;
   return (
     <div style={STUDIO_HOLD_READOUT_STYLE} data-layout-studio-hold={hold.kind} data-layout-studio-hold-axis={hold.axis ?? ''}>
       <div style={STUDIO_HOLD_FIGURES_STYLE}>

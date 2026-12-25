@@ -478,6 +478,51 @@ describe("the layout studio's inspector", () => {
     expect(studio.getState().selection).toBeNull();
   });
 
+  it('keeps every number field as one field changes another, so Tab goes on from where it was', () => {
+    const { studio, controller, show, entity } = editing();
+    controller.commit('A wall', [{ op: 'add_entity', sceneId: studio.getState().sceneId!, entityId: 'wall', assetId: 'prim.wall', x: 0, z: 0 }]);
+    act(() => studio.setState({ selection: { kind: 'entity', entityId: 'wall' } }));
+    render(show(<LayoutInspector />));
+    const field = (name: string) => document.querySelector<HTMLInputElement>(`[data-layout-studio-field="${name}"]`)!;
+    const [size, width, tall] = [field('size'), field('size-x'), field('size-y')];
+    size.focus();
+    fireEvent.change(size, { target: { value: '2' } });
+    // As Tab does: the next field is given the focus, and this one's edit is made on the way.
+    act(() => width.focus());
+    expect(entity('wall')!.transform.scale).toBe(2);
+    expect(document.activeElement).toBe(width);
+    expect(field('size-x')).toBe(width);
+    expect([size.value, width.value, tall.value]).toEqual(['2', '6', '5.4']);
+    // And on, from the width to the height.
+    fireEvent.change(width, { target: { value: '9' } });
+    act(() => tall.focus());
+    expect(document.activeElement).toBe(tall);
+    expect(entity('wall')!.params).toMatchObject({ sizeX: 9, sizeY: 5.4 });
+    expect(size.value).toBe('1');
+
+    // What is being typed is left alone by an edit from elsewhere, and a field that is only held is not.
+    fireEvent.change(tall, { target: { value: '7.' } });
+    const typing = tall.value;
+    act(() => controller.moveEntity('wall', { size: { y: 3 } }));
+    expect(tall.value).toBe(typing);
+    act(() => width.focus());
+    act(() => controller.moveEntity('wall', { size: { x: 4 } }));
+    expect(width.value).toBe('4');
+    // One the layout turns down goes back to what it holds.
+    fireEvent.change(width, { target: { value: '99999' } });
+    fireEvent.blur(width);
+    expect(width.value).toBe('4');
+    expect(studio.getState().notice?.tone).toBe('refused');
+  });
+
+  it('counts the steps of the arrow keys from a whole number, whatever the least is', () => {
+    const { show } = editing({ selection: { kind: 'entity', entityId: 'kenji' } });
+    render(show(<LayoutInspector />));
+    const size = document.querySelector<HTMLInputElement>('[data-layout-studio-field="size"]')!;
+    size.stepUp();
+    expect(size.value).toBe('1.1');
+  });
+
   it('follows an undo made elsewhere', () => {
     const { controller, show } = editing({ selection: { kind: 'entity', entityId: 'kenji' } });
     render(show(<LayoutInspector />));

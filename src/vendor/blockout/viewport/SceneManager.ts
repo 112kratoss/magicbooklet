@@ -47,13 +47,21 @@ import {
 } from '@/lib/layout-view-looks'
 import { isClick, makeUnpickable } from '@/lib/layout-view-picking'
 import { createLampRig, type LayoutLampRig } from '@/lib/layout-light-view'
+import { peopleInCrowds } from '@/lib/layout-crowd'
+import { LAYOUT_LIMITS } from '@/lib/layout-doc-limits'
+import { isLayoutShape, isSizedThing, layoutEntityBox } from '@/lib/layout-entity-size'
+import { gridDrop, hasStage, isLargeScene, shadowReach, viewRange, type PlacedAt } from '@/lib/layout-view-range'
 import { buildAsset, markMesh, labelSprite, type BuiltAsset } from './builders'
 
+/** The near planes of the free view and of the shot's camera; a scene of large things moves them out (layout-view-range.ts). */
+const FREE_NEAR_M = 0.1
+const SHOT_NEAR_M = 0.05
 /** Farther from the held thing than this, a point on its level is the horizon's and no place to move it to. */
 const MODAL_REACH_M = 200
+const MODAL_LARGE_REACH_M = 2000
 /** The sizes a held subject is drawn between: the layout's own limits (layout-doc-limits.ts). */
-const MODAL_SIZE_MIN = 0.25
-const MODAL_SIZE_MAX = 4
+const MODAL_SIZE_MIN = LAYOUT_LIMITS.scaleMin
+const MODAL_SIZE_MAX = LAYOUT_LIMITS.scaleMax
 
 interface EntityVisual {
   entity: Entity
@@ -132,8 +140,13 @@ export class SceneManager {
     cameraStart: { pos: THREE.Vector3; rotation: THREE.Euler } | null
     /** Each held subject's size when the hold began. */
     scales: Map<string, number>
+    /** Everything held is a shape, which can be sized by one side; and the side being sized. */
+    shapes?: boolean
+    axis?: 'x' | 'y' | 'z' | null
   } | null = null
   private sun: THREE.DirectionalLight
+  private shadowGround: THREE.Mesh
+  private grid: THREE.GridHelper
   private ambient: THREE.HemisphereLight
   private clubLights: THREE.PointLight[] = []
   /** The scene's own lamps: no lights at all until a layout has one. */
@@ -222,9 +235,9 @@ export class SceneManager {
     // Magic Booklet: whichever camera a page is drawn through, not from inside somebody's head.
     this.scene.onBeforeRender = (_renderer, _scene, camera) => beforeHeadsAreDrawn(this.visuals.values(), camera)
 
-    this.freeCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 500)
+    this.freeCam = new THREE.PerspectiveCamera(50, 16 / 9, FREE_NEAR_M, 500)
     this.freeCam.position.set(9, 7, 9)
-    this.shotCam = new THREE.PerspectiveCamera(35, 16 / 9, 0.05, 500)
+    this.shotCam = new THREE.PerspectiveCamera(35, 16 / 9, SHOT_NEAR_M, 500)
     this.shotCam.rotation.order = 'YXZ'
 
     this.controls = new OrbitControls(this.freeCam, canvas)
@@ -247,6 +260,7 @@ export class SceneManager {
     // Ground: soft grid (editor chrome — lives in overlay so exports never
     // include it) + shadow-catching plane (stays: contact shadows read well)
     const grid = new THREE.GridHelper(60, 60, 0x33343a, 0x27282d)
+    this.grid = grid
     ;(grid.material as THREE.Material).transparent = true
     ;(grid.material as THREE.Material).opacity = 0.6
     this.overlay.add(grid)
@@ -257,6 +271,7 @@ export class SceneManager {
     ground.rotation.x = -Math.PI / 2
     ground.receiveShadow = true
     ground.name = SCENE_GROUND_NAME
+    this.shadowGround = ground
     this.scene.add(ground)
 
     // Lights
@@ -503,12 +518,13 @@ export class SceneManager {
         this.visuals.delete(id)
       }
     }
+    this.scenePeople = peopleInCrowds([...wanted.values()])
     for (const entity of wanted.values()) {
       const existing = this.visuals.get(entity.id)
       // By value, not by identity: every edit hands the view new objects for
       // every entity, and upstream's `existing.entity.params !== entity.params`
       // rebuilt each person that had parameters on every edit anywhere.
-      if (!existing || existing.visualKey !== entityVisualKey(entity)) {
+      if (!existing || existing.visualKey !== entityVisualKey(entity, this.scenePeople)) {
         if (existing) this.removeEntityVisual(existing)
         this.addEntityVisual(entity)
       } else {
@@ -530,9 +546,13 @@ export class SceneManager {
       this.environmentAppliedFor = environmentFor
       this.applyEnvironment()
     }
+    this.fitShadows()
     this.applyTime(s.time)
     this.syncSelection()
   }
+
+  /** How many people the scene's crowds have between them: how finely each is drawn. */
+  private scenePeople = 0
 
   /** Remove a visual and free its GPU resources (long sessions must not leak). */
   private removeEntityVisual(visual: EntityVisual): void {
@@ -542,6 +562,8 @@ export class SceneManager {
         o.geometry.dispose()
         const mats = Array.isArray(o.material) ? o.material : [o.material]
         for (const m of mats) m.dispose()
+        // Where its people or its trees stand is a buffer of its own.
+        if (o instanceof THREE.InstancedMesh) o.dispose()
       }
       if (o instanceof THREE.Sprite) {
         o.material.map?.dispose()
@@ -551,12 +573,12 @@ export class SceneManager {
   }
 
   private addEntityVisual(entity: Entity): void {
-    const built = buildAsset(entity.assetId, entity.params)
+    const built = buildAsset(entity.assetId, entity.params, entity.parts, this.scenePeople)
     const root = new THREE.Group()
     root.add(built.group)
     root.userData.entityId = entity.id
     this.scene.add(root)
-    const visual: EntityVisual = { entity, built, root, visualKey: entityVisualKey(entity), labelKey: '' }
+    const visual: EntityVisual = { entity, built, root, visualKey: entityVisualKey(entity, this.scenePeople), labelKey: '' }
     this.visuals.set(entity.id, visual)
     this.counts.entities++
     this.applyEntityBase(visual)
@@ -590,6 +612,8 @@ export class SceneManager {
       this.counts.labels++
       const h = entityHeight(visual.entity.assetId, 1, visual.entity.params)
       sprite.position.y = h + 0.35
+      // A label for a man is a speck beside a tower: a shape's grows with it.
+      if (isLayoutShape(visual.entity.assetId) && isSizedThing(visual.entity)) sprite.scale.multiplyScalar(Math.max(1, h / 6))
       visual.root.add(sprite)
       visual.label = sprite
     }
@@ -757,6 +781,47 @@ export class SceneManager {
   }
 
   /* ----------------------------- environment ---------------------------- */
+
+  /**
+   * How wide the sun's shadows reach, which goes with what stands in the scene.
+   * Where the sun is and what light it gives are the environment's: this moves
+   * it along its own line and no other way.
+   */
+  private fitShadows(): void {
+    if (!this.docScene) return
+    const { half, sun, far } = shadowReach(this.docScene)
+    const camera = this.sun.shadow.camera
+    if (camera.right !== half) {
+      camera.left = -half
+      camera.right = half
+      camera.top = half
+      camera.bottom = -half
+      camera.far = far
+      camera.updateProjectionMatrix()
+      // The bias is a share of `far`, and so grows with a shadow's own grain: left as it is.
+      this.shadowGround.scale.setScalar(Math.max(1, half / 100))
+    }
+    // A stage of our own takes the shadows itself, and its water dips below 0.
+    this.shadowGround.position.y = hasStage(this.docScene) ? -1 : 0
+    if (Math.abs(this.sun.position.length() - sun) > 1e-6) this.sun.position.setLength(sun)
+  }
+
+  /** Where the view has a subject now, for the range its cameras draw. */
+  private placedAt: PlacedAt = (entity) => {
+    const root = this.visuals.get(entity.id)?.root
+    return root
+      ? { position: root.position, heading: root.rotation.y }
+      : { position: entity.transform.position, heading: entity.transform.rotationY }
+  }
+
+  private fitRange(camera: THREE.PerspectiveCamera, least: number): void {
+    if (!this.docScene) return
+    const { near, far } = viewRange(this.docScene, camera.position, least, this.placedAt)
+    if (camera.near === near && camera.far === far) return
+    camera.near = near
+    camera.far = far
+    camera.updateProjectionMatrix()
+  }
 
   private applyEnvironment(): void {
     const env = this.docScene?.environment
@@ -1002,7 +1067,7 @@ export class SceneManager {
   /** Gravity-aware placement: stack on whatever is under the cursor. */
   private surfaceHeightAt(point: THREE.Vector3): number {
     const down = new THREE.Raycaster(
-      new THREE.Vector3(point.x, 50, point.z),
+      new THREE.Vector3(point.x, this.docScene && isLargeScene(this.docScene) ? LAYOUT_LIMITS.sizeMaxTallM * 2 : 50, point.z),
       new THREE.Vector3(0, -1, 0)
     )
     // Labels are out of ray tests where they are made (makeUnpickable); a ray
@@ -1331,7 +1396,7 @@ export class SceneManager {
    * (layout-view-modal.ts): the selected subjects, or the camera. Null where
    * there is nothing to hold, or the view is not one to edit in.
    */
-  beginModal(): { target: 'subjects' | 'camera' } | null {
+  beginModal(): { target: 'subjects' | 'camera'; shapes?: boolean } | null {
     if (this.modal || this.transform.dragging) return null
     const s = this.currentState()
     if (s.readOnly || s.mode === 'deliver' || s.lookThrough) return null
@@ -1352,13 +1417,15 @@ export class SceneManager {
       }
       const scales = new Map<string, number>()
       for (const id of this.dragStart.keys()) scales.set(id, this.visuals.get(id)?.root.scale.x ?? 1)
-      this.modal = { target: 'subjects', pivot: anchor.pos.clone(), cameraStart: null, scales }
+      const held = [...this.dragStart.keys()].map((id) => this.visuals.get(id)?.entity)
+      const shapes = held.every((entity) => entity !== undefined && isLayoutShape(entity.assetId))
+      this.modal = { target: 'subjects', pivot: anchor.pos.clone(), cameraStart: null, scales, shapes, axis: null }
     }
     // The hold owns the pointer: no orbit under it, and no gizmo to grab.
     this.controls.enabled = false
     this.transform.detach()
     this.requestRender()
-    return { target: this.modal.target }
+    return { target: this.modal.target, shapes: this.modal.shapes }
   }
 
   /**
@@ -1377,7 +1444,7 @@ export class SceneManager {
     const point = new THREE.Vector3()
     const level = new THREE.Plane(new THREE.Vector3(0, 1, 0), -pivot.y)
     // Near the horizon the ray meets the level a long way off: no place to move a thing to.
-    const ground = ray.ray.intersectPlane(level, point) && point.distanceTo(pivot) < MODAL_REACH_M ? { x: point.x, z: point.z } : null
+    const ground = ray.ray.intersectPlane(level, point) && point.distanceTo(pivot) < (this.docScene && isLargeScene(this.docScene) ? MODAL_LARGE_REACH_M : MODAL_REACH_M) ? { x: point.x, z: point.z } : null
     const facing = new THREE.Vector3()
     this.freeCam.getWorldDirection(facing)
     facing.y = 0
@@ -1404,24 +1471,38 @@ export class SceneManager {
    * Answers the size the anchor was drawn at, as a ratio of what it was: the
    * layout's limits may have held it short of the one asked for.
    */
-  previewModal(delta: { dx: number; dy: number; dz: number; dRotationY: number; scale: number }): number | undefined {
+  previewModal(delta: { dx: number; dy: number; dz: number; dRotationY: number; scale: number; sizeAxis?: 'x' | 'y' | 'z' }): number | undefined {
     const modal = this.modal
     if (!modal) return undefined
     let drawn: number | undefined
     if (modal.cameraStart) {
       const start = modal.cameraStart
-      this.cameraBody.position.set(start.pos.x + delta.dx, Math.max(0.1, start.pos.y + delta.dy), start.pos.z + delta.dz)
+      this.cameraBody.position.set(start.pos.x + delta.dx, Math.max(Math.min(0.1, start.pos.y), start.pos.y + delta.dy), start.pos.z + delta.dz)
       this.cameraBody.rotation.copy(start.rotation)
       this.cameraBody.rotation.y = start.rotation.y + delta.dRotationY
     } else if (this.dragStart && this.dragAnchorId) {
       const anchor = this.dragStart.get(this.dragAnchorId)
       if (!anchor) return undefined
+      modal.axis = delta.sizeAxis ?? null
       const cos = Math.cos(delta.dRotationY)
       const sin = Math.sin(delta.dRotationY)
       for (const [id, start] of this.dragStart) {
         const visual = this.visuals.get(id)
         if (!visual) continue
         const was = modal.scales.get(id) ?? 1
+        // One side of a shape: it stays where it stands and grows along that axis alone.
+        if (delta.sizeAxis) {
+          const box = layoutEntityBox(visual.entity)
+          const side = box.max[delta.sizeAxis] - box.min[delta.sizeAxis]
+          const most = delta.sizeAxis === 'y' ? LAYOUT_LIMITS.sizeMaxTallM : LAYOUT_LIMITS.sizeMaxM
+          const ratio = THREE.MathUtils.clamp(delta.scale, LAYOUT_LIMITS.sizeMinM / side, most / side)
+          visual.root.position.copy(start.pos)
+          visual.root.rotation.y = start.rotY
+          visual.root.scale.setScalar(was)
+          visual.root.scale[delta.sizeAxis] = was * ratio
+          if (id === this.dragAnchorId) drawn = ratio
+          continue
+        }
         const size = THREE.MathUtils.clamp(was * delta.scale, MODAL_SIZE_MIN, MODAL_SIZE_MAX)
         const rel = start.pos.clone().sub(anchor.pos).multiplyScalar(was > 0 ? size / was : 1)
         visual.root.position.set(
@@ -1474,14 +1555,14 @@ export class SceneManager {
         const visual = this.visuals.get(id)
         if (!visual) continue
         const was = modal.scales.get(id) ?? 1
-        const ratio = was > 0 ? visual.root.scale.x / was : 1
+        const ratio = was > 0 ? visual.root.scale[modal.axis ?? 'x'] / was : 1
         moves.push({
           entityId: id,
           dx: real(visual.root.position.x - start.pos.x),
           dy: real(visual.root.position.y - start.pos.y),
           dz: real(visual.root.position.z - start.pos.z),
           dRotationY: real(visual.root.rotation.y - start.rotY),
-          ...(Math.abs(ratio - 1) < 1e-9 ? {} : { scale: ratio })
+          ...(Math.abs(ratio - 1) < 1e-9 ? {} : { scale: ratio, ...(modal.axis ? { sizeAxis: modal.axis } : {}) })
         })
       }
       if (moves.length > 0) this.host.report({ kind: 'moved', moves })
@@ -1577,7 +1658,9 @@ export class SceneManager {
   /** Brings the free view nearer its centre (a factor under 1) or takes it farther. */
   zoomBy(factor: number): void {
     const offset = this.freeCam.position.clone().sub(this.controls.target)
-    offset.setLength(THREE.MathUtils.clamp(offset.length() * factor, 0.5, 400))
+    const from = offset.length()
+    // A giant is looked at from farther off than that, and zooming out never brings it nearer.
+    offset.setLength(THREE.MathUtils.clamp(from * factor, Math.min(0.5, from), Math.max(400, from)))
     this.freeCam.position.copy(this.controls.target).add(offset)
     this.viewMoved()
   }
@@ -1672,6 +1755,7 @@ export class SceneManager {
     this.lamps.follow((entityId) => this.visuals.get(entityId)?.root)
 
     aimShotCamera(this.shotCam, state.camera, this.shot)
+    this.fitRange(this.shotCam, SHOT_NEAR_M)
 
     // Camera body visual follows the shot camera — unless the user is
     // dragging it (the drag commits to a camera mark on release).
@@ -1778,6 +1862,8 @@ export class SceneManager {
       this.onViewRect?.({ x: vx, y: h - vy - vh, w: vw, h: vh })
     } else {
       this.renderer.setViewport(0, 0, w, h)
+      this.fitRange(this.freeCam, FREE_NEAR_M)
+      this.grid.position.y = this.docScene ? -gridDrop(this.docScene, this.freeCam.position.y) : 0
       this.renderer.render(this.scene, this.freeCam)
       this.onViewRect?.(null)
 

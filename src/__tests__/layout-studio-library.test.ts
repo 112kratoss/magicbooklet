@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
+import { LAYOUT_RETIRED_ASSETS } from '@/lib/layout-creatures';
 import { LAYOUT_ASSET_IDS, LAYOUT_KIT_IDS } from '@/lib/layout-doc-limits';
 import { EFFECT_KINDS } from '@/lib/layout-effects';
 import { libraryEffect } from '@/lib/layout-studio-effects';
@@ -11,14 +12,17 @@ describe("the layout studio's library", () => {
   it('offers every asset of the engine once, the sets in a group of their own', () => {
     const all = LAYOUT_LIBRARY_GROUPS.filter((group) => group !== 'effects').flatMap((group) => libraryItems(group, '').map((item) => item.assetId));
     expect(new Set(all).size).toBe(all.length);
-    expect(new Set(all)).toEqual(new Set(LAYOUT_ASSET_IDS));
+    // A built thing is made part by part, and two early stand-ins have better ones in their place.
+    expect(new Set([...all, 'prim.object', ...Object.keys(LAYOUT_RETIRED_ASSETS)])).toEqual(new Set(LAYOUT_ASSET_IDS));
+    for (const instead of Object.values(LAYOUT_RETIRED_ASSETS)) expect(all).toContain(instead);
     expect(new Set(libraryItems('sets', '').map((item) => item.assetId))).toEqual(new Set(LAYOUT_KIT_IDS));
-    expect(libraryItems('people', '').map((item) => item.name)).toEqual(['Man', 'Woman', 'Child', 'Elderly person', 'Actor with a face']);
+    expect(libraryItems('people', '').map((item) => item.name)).toEqual(['Man', 'Woman', 'Child', 'Elderly person', 'Actor with a face', 'Crowd']);
   });
 
   it('searches a group by every word, whatever the case', () => {
     expect(libraryItems('people', 'ELDER person').map((item) => item.assetId)).toEqual(['person.elderly']);
     expect(libraryItems('people', 'sedan')).toEqual([]);
+    expect(libraryItems('animals', 'tiger').map((item) => item.name)).toEqual(['Big cat']);
     expect(libraryItems('vehicles', '  ').length).toBe(libraryItems('vehicles', '').length);
   });
 

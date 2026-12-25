@@ -450,9 +450,28 @@ describe("the controller's part in a held transform and its keys", () => {
     expect(entity('kenji').transform.scale).toBe(1.5);
     expect(store.getState().notice?.text).toBe('Resized KENJI');
     controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 100 }] });
-    expect(entity('kenji').transform.scale).toBe(4);
-    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 0.001 }] });
-    expect(entity('kenji').transform.scale).toBe(0.25);
+    expect(entity('kenji').transform.scale).toBe(100);
+    controller.gesture({ kind: 'moved', moves: [{ entityId: 'kenji', dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 0.0001 }] });
+    expect(entity('kenji').transform.scale).toBe(0.02);
+  });
+
+  it('writes one side of a shape in metres, copies a shape at its size, and gives it its own size back', () => {
+    const { store, controller, entity } = studio();
+    controller.gesture({ kind: 'placed', assetId: 'prim.wall', x: 0, y: 0, z: 0, keepTool: false });
+    const wall = (store.getState().selection as { kind: 'entity'; entityId: string }).entityId;
+    controller.gesture({ kind: 'moved', moves: [{ entityId: wall, dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 10, sizeAxis: 'x' }] });
+    expect(entity(wall).params).toEqual({ sizeX: 30, sizeY: 2.7, sizeZ: 0.15 });
+    controller.gesture({ kind: 'moved', moves: [{ entityId: wall, dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 2 }] });
+    controller.moveEntity(wall, { size: { y: 12 } });
+    expect(entity(wall)).toMatchObject({ params: { sizeX: 60, sizeY: 12, sizeZ: 0.3 }, transform: { scale: 1 } });
+    expect(controller.duplicateSelected()).toBe(true);
+    const copy = (store.getState().selection as { kind: 'entity'; entityId: string }).entityId;
+    expect(entity(copy).params).toEqual(entity(wall).params);
+    controller.clearTransform('size');
+    expect(entity(copy)).toMatchObject({ params: { sizeX: 3, sizeY: 2.7, sizeZ: 0.15 }, transform: { scale: 1 } });
+    controller.moveEntity('kenji', { heightM: 89 });
+    expect(entity('kenji').transform.scale).toBeCloseTo(50, 6);
+    expect(store.getState().notice?.text).toBe('Resized KENJI');
   });
 
   it('writes a move, a turn and a size of one hold as one step', () => {
@@ -932,6 +951,51 @@ describe("the controller's part in a held transform and its keys", () => {
     const ids = sceneOf(store.getState())!.entities.map((entity) => entity.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(nextEntityId(store.getState().doc!, 'person.man', ['man-9'])).not.toBe('man-9');
+  });
+
+  it('duplicates a crowd with all it is told, and a built thing with its parts as they are kept and its size', () => {
+    const { store, controller, entity } = studio();
+    const { sceneId } = store.getState();
+    const parts = [{ shape: 'box', size: { x: 3, y: 3, z: 0.1 } }, { shape: 'cylinder', size: { x: 0.4, y: 2, z: 0.4 }, x: 1, turnDeg: { z: 90 }, color: '#ff0000' }] as const;
+    controller.commit('Made', [
+      { op: 'add_crowd', sceneId: sceneId!, entityId: 'fans', count: 40, arrangement: 'ring', widthM: 12, depthM: 9, doing: 'dance', x: 3, z: -9, headingDeg: 30 },
+      { op: 'build_object', sceneId: sceneId!, entityId: 'wall', x: -6, z: -9, parts: [...parts] },
+      { op: 'move_entity', entityId: 'wall', heightM: 0.1 },
+    ]);
+    store.setState({ selection: { kind: 'entities', entityIds: ['fans', 'wall'] } });
+    expect(controller.duplicateSelected()).toBe(true);
+    const { selection } = store.getState();
+    const [crowd, wall] = (selection as { entityIds: string[] }).entityIds.map(entity);
+    expect(crowd).toMatchObject({ assetId: 'crowd.people', params: entity('fans').params });
+    expect(crowd!.transform.position.x).toBeCloseTo(3.8, 6);
+    expect(wall).toMatchObject({ assetId: 'prim.object', params: entity('wall').params, parts: entity('wall').parts });
+    expect(wall!.transform.scale).toBe(entity('wall').transform.scale);
+    expect(validateLayoutDoc(store.getState().doc)).toEqual([]);
+  });
+
+  it('changes a crowd and a stage by what is sent, each in one step, and says what a refusal is about', () => {
+    const { store, controller, entity } = studio();
+    const { sceneId } = store.getState();
+    controller.commit('Made', [{ op: 'add_crowd', sceneId: sceneId!, entityId: 'fans', count: 40, x: 3.123456, z: -9, y: 2, headingDeg: 30, label: 'Fans' }]);
+    const was = structuredClone(entity('fans'));
+    controller.setCrowd('fans', { doing: 'sit' });
+    // Where it is and how it is turned are as they were, to the last figure.
+    expect(entity('fans')).toEqual({ ...was, params: { ...was.params, doing: 'sit' } });
+    controller.setCrowd('fans', { count: 90 });
+    expect(entity('fans').params).toMatchObject({ count: 90, doing: 'sit' });
+    controller.undo();
+    expect(entity('fans').params).toMatchObject({ count: 40, doing: 'sit' });
+    controller.setCrowd('fans', { widthM: 1 });
+    expect(store.getState().notice).toMatchObject({ tone: 'refused', text: expect.stringContaining('has room for') });
+
+    controller.setSet('env.room');
+    controller.setStage({ widthM: 12 });
+    controller.setStage({ surface: 'concrete' });
+    const kit = () => sceneOf(store.getState())!.entities.find((candidate) => candidate.assetId === 'env.room')!;
+    expect(kit().params).toMatchObject({ widthM: 12, depthM: 8, heightM: 3, surface: 'concrete' });
+    controller.setStage({ depthM: 900 });
+    expect(store.getState().notice).toMatchObject({ tone: 'refused', text: expect.stringContaining('the depth must be 2 to 200 metres') });
+    expect(kit().params).toMatchObject({ depthM: 8 });
   });
 
   it('puts a subject back to the middle, to facing 0 and to its own size', () => {

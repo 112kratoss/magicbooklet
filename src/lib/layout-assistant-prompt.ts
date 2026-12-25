@@ -30,6 +30,7 @@ import { LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { hitsInWords } from './layout-shot-report';
 
 type Json = Record<string, unknown>;
+type OpGroups = Readonly<Record<string, LayoutOpGroup>>;
 
 const ID_PATTERN = '^[a-z][a-z0-9_-]{0,31}$';
 
@@ -71,6 +72,8 @@ function brief(node: Json, depth = 0): string {
 
 /** These operations on a line each: `name(fields) - what it does. Notes.` */
 function operationLines(names: readonly LayoutOpName[]): string[] {
+  // A note a group brings is not in every message as well.
+  const brought = Object.values(LAYOUT_OP_GROUPS as OpGroups).flatMap((group) => group.lists?.() ?? []);
   return describeLayoutOperations(names).map((operation) => {
     const required = new Set(operation.required);
     const withheld = LAYOUT_ASSISTANT_WITHHELD_FIELDS[operation.op];
@@ -79,13 +82,14 @@ function operationLines(names: readonly LayoutOpName[]): string[] {
       .filter(([name]) => !isWithheld(name))
       .map(([name, field]) => `${name}${required.has(name) ? '' : '?'}: ${brief(field, 1)}`);
     // The notes are an agent's, who reads the short lists in an "overview": here they are further down.
-    const told = [...(operation.notes ?? []).filter((note) => !withheld?.fields.some((name) => note.includes(name))), ...(withheld ? [withheld.note] : [])];
+    const told = (operation.notes ?? []).filter(
+      (note) => !withheld?.fields.some((name) => note.includes(name)) && (layoutOpGroupOf(operation.op) !== null || !brought.some((line) => line.endsWith(note))),
+    );
+    if (withheld) told.push(withheld.note);
     const notes = told.length > 0 ? `. ${told.join(' ').replaceAll("the overview's routines", 'the routines listed below')}` : '';
     return `${operation.op}(${fields.join(', ')}) - ${operation.does}${notes}`;
   });
 }
-
-type OpGroups = Readonly<Record<string, LayoutOpGroup>>;
 
 /** The operations of the groups, a line each: what every message has of them. */
 export const layoutOpIndexLines = (table: OpGroups = LAYOUT_OP_GROUPS): string[] =>
@@ -106,7 +110,11 @@ export function layoutOpGroupText(name: string): string {
 
 const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
-const idsOf = (kind: LayoutCatalogueKind): string[] => searchLayoutCatalogue({ kind, limit: 1_000, offset: 0 }).items.map((item) => item.id);
+const idsOf = (kind: LayoutCatalogueKind): string[] =>
+  searchLayoutCatalogue({ kind, limit: 1_000, offset: 0 })
+    // A crowd is a person's neighbour in the Library, and made with an operation of its own.
+    .items.filter((item) => !('made_with' in item))
+    .map((item) => item.id);
 
 /** Ids that all begin alike, the beginning written once: `prop.* phone laptop` for prop.phone and prop.laptop. */
 function shortIds(ids: readonly string[]): string {

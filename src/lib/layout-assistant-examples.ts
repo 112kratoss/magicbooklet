@@ -6,6 +6,7 @@
 // chooses among them and fills in the names. Pure: no React, no store.
 import { assetSpec } from '@/vendor/blockout/engine/assets';
 
+import { isLayoutCrowd } from './layout-crowd';
 import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 
@@ -46,7 +47,8 @@ const A_LETTER = /\p{L}/u;
  */
 const asWritten = (label: string | undefined): string => (label ?? '').normalize('NFC').trim().replace(/ +/g, ' ');
 
-const isPerson = (entity: Pick<Named, 'assetId'>): boolean => assetSpec(entity.assetId).category === 'people';
+/** One person: a crowd is listed with the people, and nobody asks a crowd to pick up a cup. */
+const isPerson = (entity: Pick<Named, 'assetId'>): boolean => assetSpec(entity.assetId).category === 'people' && !isLayoutCrowd(entity);
 
 /** KENJI reads as Kenji in a sentence, and the assistant takes either for the same person. */
 function inSentenceCase(name: string): string {

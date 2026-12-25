@@ -27,12 +27,17 @@ import {
   LAYOUT_RIG_IDS,
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
+import { LAYOUT_SHAPES } from './layout-entity-size';
 import { FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove } from './layout-fight-moves';
 import { EFFECT_FAMILIES, EFFECT_KINDS } from './layout-effects';
 import { FACE_ASSET_IDS, FACE_EXPRESSIONS, faceReadout } from './layout-face';
+import { LAYOUT_SIZE_NOTE, LAYOUT_STAGE_NOTE } from './layout-make-group';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { LAYOUT_SET_FLOORS } from './layout-set-floors';
-import { libraryGroupOf } from './layout-studio-library';
+import { LAYOUT_CROWD_ASSET_ID } from './layout-crowd';
+import { LAYOUT_BACKDROPS, LAYOUT_CEILING_M, LAYOUT_STAGES, LAYOUT_SURFACES } from './layout-stages';
+import { LAYOUT_RETIRED_ASSETS } from './layout-creatures';
+import { LAYOUT_ASSET_ALIASES, libraryGroupOf } from './layout-studio-library';
 
 /** The kinds of thing to look up, in the order an agent staging a scene wants them. */
 export const LAYOUT_CATALOGUE_KINDS = [
@@ -60,6 +65,11 @@ let entries: Entry[] | null = null;
 
 /** A set's floor, and a street's road, in metres on the layout's axes; `floor_m` null is a set with no floor. */
 function setMeasures(assetId: string) {
+  const stage = LAYOUT_STAGES[assetId];
+  if (stage) {
+    const { natural, least, most } = stage;
+    return { takes: { widthM: [least, most], depthM: [least, most], ...(natural.heightM ? { heightM: [LAYOUT_CEILING_M.least, LAYOUT_CEILING_M.most] } : {}), surface: LAYOUT_SURFACES, ...(natural.backdrop ? { backdrop: LAYOUT_BACKDROPS } : {}) }, defaults: natural };
+  }
   const floor = LAYOUT_SET_FLOORS[assetId];
   if (!floor) return { floor_m: null };
   const { x, z, road } = floor;
@@ -79,7 +89,7 @@ function catalogue(): Entry[] {
   for (const asset of ASSET_CATALOG) {
     const kind = libraryGroupOf(asset);
     if (kind === 'sets') add({ kind, id: asset.id, name: asset.name, ...setMeasures(asset.id) }, 'set environment');
-    else if (kind) add({ kind, id: asset.id, name: asset.name, height_m: asset.height }, asset.promptNoun);
+    else if (kind) add({ kind, id: asset.id, name: asset.name, height_m: asset.height, ...(asset.id === LAYOUT_CROWD_ASSET_ID ? { made_with: 'add_crowd' } : {}), ...(LAYOUT_SHAPES[asset.id] ? { size_m: LAYOUT_SHAPES[asset.id]!.natural, takes_size: true } : {}) }, asset.promptNoun, LAYOUT_ASSET_ALIASES[asset.id] ?? '');
   }
   for (const effect of EFFECT_KINDS) {
     add(
@@ -115,7 +125,7 @@ function catalogue(): Entry[] {
   }
   for (const preset of ACTION_PRESETS) {
     add(
-      { kind: 'actions', id: preset.id, name: preset.name, category: preset.category, description: preset.description, suggested_assets: preset.suggestedAssets },
+      { kind: 'actions', id: preset.id, name: preset.name, category: preset.category, description: preset.description, suggested_assets: preset.suggestedAssets.map((id) => LAYOUT_RETIRED_ASSETS[id] ?? id) },
       preset.category,
       preset.description,
     );
@@ -210,8 +220,18 @@ const USUAL_PLACES = FIGHT_REGIONS.map((region) => `the ${region}: ${FIGHT_MOVE_
 const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   create_scene: ['You choose sceneId and shotId: lowercase letters, digits, "-" or "_", starting with a letter.'],
   create_shot: ['You choose shotId. Without durationS a shot is 8 s; it must be at least as long as the scene\'s last mark.'],
-  set_environment: ['kit is an id of kind sets, or "none". The set stands at x 0, z 0.'],
-  add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.'],
+  set_environment: [
+    'kit is an id of kind sets, or "none". The set stands at x 0, z 0.',
+    LAYOUT_STAGE_NOTE,
+  ],
+  add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.', LAYOUT_SIZE_NOTE],
+  build_object: [
+    'Metres: x across, y tall, z along; it faces -z. A part\'s x and z are its middle and y its lowest point, from the thing\'s own middle on the ground, 0 when left out. turnDeg turns it about its middle: size is as before the turn, y as after. z above 0 leans its top to -x, x to +z; y is counter-clockwise from above. An axle, 0.4 m up: {shape: "cylinder", size: {x: 0.2, y: 2, z: 0.2}, y: 0.4, turnDeg: {z: 90}}. A wedge is high at -z; a ring stands up and faces the front. A part\'s own colour stays in the clip; the others take the label\'s. Parts as a layout gives them go back with their scale.',
+  ],
+  add_crowd: [
+    'x and z are the crowd\'s middle. count is needed the first time. block is a standing audience, rows an army or seats, ring a circle facing in, line a queue from front to back, scattered each their own way. The room is worked out unless given. doing is what they do where they stand; with marks they walk or run together; gait sit, crouch or gesture has them sit, kneel or cheer. Whoever acts is a stand-in beside it.',
+  ],
+  move_entity: [LAYOUT_SIZE_NOTE],
   add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
   apply_motion_preset: ['presetId is an id of kind motions, and only people perform one.'],
@@ -252,11 +272,11 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'It is kept apart from marks: a motion, a fight or new marks do not change it.',
   ],
   set_effect: [
-    'at and to are a point, or somebody it follows; part front: held-out hands, a gun, a car\'s nose. A new effect needs kind, at, and sceneId where at names nobody.',
+    'at and to are a point, or somebody it follows; part front: held-out hands, a gun, a car\'s nose. A new one needs kind, at, and sceneId where at names nobody.',
     'beam and projectile need to; a projectile arrives at startS + lengthS. lightning comes from the sky, or from to. aura and trail are on somebody. Weather takes no at or sizeM.',
     'onBlow, in place of at and startS: that fighter\'s blow nearest atS, kept on it through edits.',
     'From startS 0 it is under way as the shot opens. Fire, smoke, aura, trail and weather run to the end without lengthS.',
-    'The clip draws hot orange, energy cyan, air white, earth brown: say so in the prompt.',
+    'The clip draws hot orange, energy cyan, air white, earth brown: tell the prompt.',
   ],
 };
 
