@@ -153,12 +153,19 @@ function evaluateTrack<M extends MarkBase>(
   }
 }
 
+/** Magic Booklet: a leg that goes nowhere, out of footwork: they stand there as they are. */
+function standsAfterFootwork(leg: Leg<ActorMark>): boolean {
+  return !!leg.from.keepFacing && !leg.to.keepFacing && leg.path.length <= 0.001
+}
+
 /**
  * Magic Booklet: the heading of footwork, a leg whose arrival mark keeps its
  * facing: turned the short way from one mark's heading to the next, with the
- * same easing as the travel. Null on any other leg.
+ * same easing as the travel. Null on any other leg but the one they stand
+ * still on after it, which keeps the last of those headings.
  */
 function footworkHeading(leg: Leg<ActorMark> | null, legProgress: number): number | null {
+  if (leg && standsAfterFootwork(leg)) return leg.from.arriveHeading ?? null
   if (!leg?.to.keepFacing || leg.to.arriveHeading === undefined) return null
   const from = leg.from.arriveHeading ?? leg.to.arriveHeading
   return lerpAngle(from, leg.to.arriveHeading, easedProgress(legProgress, leg.from.easeOut, leg.to.easeIn))
@@ -332,7 +339,7 @@ export class ShotEvaluator {
         entityId: entity.id,
         position: r.position,
         heading,
-        gait: r.leg && spec.travels ? gait : r.leg && !r.leg.to.keepFacing ? 'walk' : gait,
+        gait: r.leg && spec.travels ? gait : r.leg && standsAfterFootwork(r.leg) ? 'stand' : r.leg && !r.leg.to.keepFacing ? 'walk' : gait,
         distanceTravelled: r.distanceTravelled,
         speed: r.speed,
         joints
@@ -412,13 +419,16 @@ export class ShotEvaluator {
     }
   }
 
-  private lastTravelHeading<M extends MarkBase>(legs: Leg<M>[], t: number): number | null {
+  private lastTravelHeading(legs: Leg<ActorMark>[], t: number): number | null {
     // Heading held after finishing a leg = tangent at that leg's end.
-    let latest: Leg<M> | null = null
+    // Magic Booklet: footwork ends facing as its mark says, wherever it went.
+    const footwork = ({ to }: Leg<ActorMark>) => !!to.keepFacing && to.arriveHeading !== undefined
+    let latest: Leg<ActorMark> | null = null
     for (const leg of legs) {
-      if (t >= leg.arriveTime && leg.path.length > 0.001) latest = leg
+      if (t >= leg.arriveTime && (leg.path.length > 0.001 || footwork(leg))) latest = leg
     }
     if (!latest) return null
+    if (footwork(latest)) return latest.to.arriveHeading!
     return latest.path.headingAt(latest.path.length)
   }
 
@@ -783,8 +793,10 @@ export function drawnEnds(entity: Entity, { gait, heading, joints }: Pick<Entity
   // Every step raises the head by this much and lets it down again: it is taken at its highest.
   const steps: Partial<Record<GaitId, number>> = { walk: 0.02, jog: 0.04, run: 0.06 };
   const of = (joint: string): number => joints?.[joint] ?? 0;
+  // An older person stoops ahead, the less the further their body tips over.
+  const stoop = assetId === 'person.elderly' ? -0.18 * Math.max(0, Math.cos(tip + of('bodyPitch'))) : 0;
   const neck = turned({ x: 0, y: headR + 0.06 * s, z: 0 }, of('headX'), of('headY'), -of('headZ'));
-  const trunk = turned({ ...neck, y: neck.y + back }, (assetId === 'person.elderly' ? 0.18 : 0) + lean + of('torsoX'), of('torsoY'), -of('torsoZ'));
+  const trunk = turned({ ...neck, y: neck.y + back }, stoop + lean + of('torsoX'), of('torsoY'), -of('torsoZ'));
   const head = turned({ ...trunk, y: trunk.y + legs + 0.08 * s }, tip + of('bodyPitch'), 0, 0);
   const raised = lift + of('bodyLift');
   // Their feet are on the ground, or off it by as much as the body is raised.

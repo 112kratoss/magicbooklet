@@ -1,0 +1,432 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+
+import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
+import { createLayoutDoc } from '@/lib/layout-doc';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { buildLayoutHandoff } from '@/lib/layout-handoff';
+import { cameraTold, cameraWords } from '@/lib/layout-handoff-camera';
+import { layoutHandoffModel } from '@/lib/layout-handoff-model';
+import { viewLayoutShot } from '@/lib/layout-handoff-view';
+import { applyLayoutOps } from '@/lib/layout-ops';
+import { buildLayoutShotReport, projectPoint } from '@/lib/layout-shot-report';
+import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
+
+// A video model drifts and pushes in where nobody tells it to hold, whether it is shown the clip or not.
+const { models } = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
+const build = (ops: unknown[]): LayoutDoc => {
+  const result = applyLayoutOps(createLayoutDoc(), ops);
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return result.doc;
+};
+const handed = (ops: unknown[], modelId: string) => buildLayoutHandoff(build(ops), 'sh1', layoutHandoffModel(models.find((model) => model.id === modelId)!)!);
+/** What is said of the camera to a model that is shown the clip, and to one that is not. */
+const toldOf = (doc: LayoutDoc) => {
+  const view = viewLayoutShot(doc, 'sh1');
+  return { clip: cameraWords(view, false), words: cameraWords(view) };
+};
+const told = (ops: unknown[]) => toldOf(build(ops));
+const put = (entityId: string, assetId: string, x: number, z: number, headingDeg: number, extra = {}) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId, x, z, headingDeg, label: entityId.toUpperCase(), ...extra });
+/** Heading 180 faces the camera, which stands on +Z and looks along -Z. */
+const JUNE = put('june', 'person.woman', 0, 0, 180);
+const still = (mark: Record<string, number> = {}) => ({ op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: 6, panDeg: 0, tiltDeg: 0, focalLengthMm: 35, ...mark } });
+const keys = (...marks: Array<Record<string, number>>) => ({ op: 'set_camera_marks', shotId: 'sh1', marks: marks.map((mark) => ({ x: 0, y: 1.5, z: 6, panDeg: 0, tiltDeg: 0, focalLengthMm: 35, ...mark })) });
+
+describe('a camera on one locked key', () => {
+  // A fight on a roof: 28 mm, 0.8 m up, 5.6 m away, both of them whole in the picture.
+  const ROOF = [
+    { op: 'update_shot', shotId: 'sh1', durationS: 8, notes: 'They settle it on the roof.' },
+    put('kai', 'person.man', -0.9, 0, -90),
+    put('ren', 'person.man', 0.9, 0, 90),
+    { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1.5, by: 'kai', on: 'ren', move: 'jab', at: 'head', outcome: 'blocked' }, { atS: 4, by: 'ren', on: 'kai', move: 'hook', at: 'head', outcome: 'knocks_down' }] },
+    still({ y: 0.8, z: 5.6, tiltDeg: 1, focalLengthMm: 28 }),
+  ];
+
+  it.each(['seedance-2-5', 'wan-2.7'])('is told to hold still, with the size, the side and the height, to %s, which is shown the clip', (modelId) => {
+    const { parts, prompt } = handed(ROOF, modelId);
+    expect(parts.camera).toBe('Wide shot from the side, at hip height. The camera holds still throughout.');
+    expect(prompt).toContain(`\nCAMERA: ${parts.camera}\n`);
+  });
+
+  it('is told the same with its lens and its metres to a model that is not', () => {
+    const { parts } = handed(ROOF, 'muse-video-2.0');
+    expect(parts.camera).toBe('Wide shot from the side, 28 mm lens, at hip height (0.8 m). The camera holds still throughout.');
+    expect(parts.shot).not.toMatch(/lens|above the ground/u);
+  });
+});
+
+describe('when a camera is told to hold still', () => {
+  it('is until its first move and after its last', () => {
+    const { clip, words } = told([JUNE, keys({ time: 0, holdS: 3 }, { time: 5, z: 4 }, { time: 8, z: 4 })]);
+    expect(clip).toBe('Opens on a wide shot from the front, at eye level. The camera holds still until 3 s, then moves as in the reference video until 5 s, then holds still.');
+    expect(words).toBe('Opens on a wide shot from the front, 35 mm lens, at eye level (1.5 m). The camera holds still until 3 s. Then it pushes forward, 2 m, from 3 to 5 s. Then it holds still.');
+  });
+
+  it('is never while it moves, however slowly it sets off or wherever it ends', () => {
+    // Out and back by six keys, which end where they began.
+    const back = told([JUNE, keys({ time: 0 }, { time: 1, z: 5.5 }, { time: 2, z: 5 }, { time: 4, z: 4 }, { time: 6, z: 5 }, { time: 8 })]);
+    expect(back.words).toContain('The camera moves, and comes back to where it began, over the whole shot.');
+    expect(back.clip).toBe('Opens on a wide shot from the front, at eye level.');
+    // A first second in which it has hardly left is not a second of holding still.
+    expect(told([JUNE, keys({ time: 0 }, { time: 1, z: 5.95 }, { time: 8, z: 4 })]).clip).not.toContain('still');
+  });
+
+  it('is read off the shot alone, whatever its keys do once it is over', () => {
+    const doc = build([JUNE, { op: 'update_shot', shotId: 'sh1', durationS: 14 }, keys({ time: 0 }, { time: 4, z: 4 }, { time: 9, z: 4 }, { time: 12, z: 8 })]);
+    // A document may hold a camera key past its shot's end; no edit through the ops leaves one there.
+    doc.scenes[0]!.shots[0]!.duration = 7;
+    expect(toldOf(doc).clip).toMatch(/The camera moves as in the reference video until 4 s, then holds still\.$/u);
+    doc.scenes[0]!.shots[0]!.duration = 11;
+    expect(toldOf(doc).clip).toMatch(/The camera moves as in the reference video until 4 s, then holds still until 9 s, then moves again\.$/u);
+  });
+
+  it('is through a wait of a second or more between two moves as well', () => {
+    const { clip, words } = told([JUNE, keys({ time: 0, z: 7 }, { time: 1 }, { time: 7 }, { time: 8, z: 5 })]);
+    expect(clip).toMatch(/The camera moves as in the reference video until 1 s, then holds still until 7 s, then moves again\.$/u);
+    expect(words).toMatch(/The camera pushes forward, 1 m, from 0 to 1 s\. Then it holds still until 7 s\. Then it pushes forward, 1 m, from 7 to 8 s\.$/u);
+    // A shorter one is part of the moving.
+    expect(told([JUNE, keys({ time: 0, z: 7 }, { time: 3 }, { time: 3.9 }, { time: 8, z: 5 })]).clip).not.toMatch(/still|video/u);
+    // Of more moves than are told one by one, the waits still are.
+    const zigzag = Array.from({ length: 6 }, (_, i) => [{ time: i * 1.4, x: i % 2 }, { time: i * 1.4 + (i === 2 ? 1.1 : 0.3), x: i % 2 }]).flat();
+    expect(told([JUNE, keys(...zigzag)]).words).toMatch(/On the way it holds still from 2\.8 to 3\.9 s\.$/u);
+  });
+
+  it('is of a camera in its place: not one that turns after somebody, shakes in a hand or rides on a car', () => {
+    const walks = [put('june', 'person.woman', -3, 0, -90), { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: -3, z: 0, gait: 'walk' }, { time: 7, x: 3, z: 0, gait: 'walk' }] }];
+    const aim = { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' };
+    expect(told([...walks, still(), aim]).clip).toMatch(/The camera stays in its place throughout\. It keeps JUNE in its aim\.$/u);
+    expect(told([...walks, keys({ time: 0, holdS: 4 }, { time: 6, z: 4 }), aim]).clip).toMatch(/The camera stays in its place until 4 s, then moves as in the reference video until 6 s, then stays in its place\.$/u);
+    // Its aim is on somebody who goes nowhere, so it never turns.
+    expect(told([JUNE, still(), aim]).clip).toMatch(/The camera holds still throughout\.$/u);
+    expect(told([JUNE, still(), { op: 'set_camera_options', shotId: 'sh1', rig: 'handheld', rigIntensity: 1 }]).clip).toMatch(/The camera stays in its place throughout\. Handheld, with a natural shake\.$/u);
+    // A rig that floats is not called moving, and no hand shakes that is set not to.
+    for (const rig of ['steadicam', 'drone', 'crane', 'dolly']) expect(told([JUNE, still(), { op: 'set_camera_options', shotId: 'sh1', rig, rigIntensity: 1 }]).words).toMatch(/The camera (?:holds still|stays in its place) throughout\.$/u);
+    expect(told([JUNE, still(), { op: 'set_camera_options', shotId: 'sh1', rig: 'handheld', rigIntensity: 0 }]).clip).toMatch(/The camera holds still throughout\.$/u);
+  });
+});
+
+describe('holding still, measured in the picture', () => {
+  const at = (focalLengthMm: number, ...rows: number[][]) => keys(...rows.map(([time, holdS, x, z, panDeg]) => ({ time: time!, x: x!, z: z!, panDeg: panDeg!, focalLengthMm, ...(holdS ? { holdS } : {}) })));
+
+  // The first five are of the 339 below: told to hold still throughout, they slid by 5 to 25% of the picture's width.
+  it.each([
+    ['a 135 mm lens that turns 2.6°', at(135, [0, 1.9, 0, 25.1, 0], [4.9, 1, 0.01, 25.11, -2.6]), 'holds still until 1.9 s. Then it turns 3° to the right, from 1.9 to 4.9 s. Then it holds still.'],
+    ['an 85 mm lens that turns 2.2°', at(85, [0, 1, 0, 6.95, 0], [4.4, 0.8, -0.04, 7.04, -2.2]), 'holds still until 1 s. Then it turns 2° to the right, from 1 to 4.4 s. Then it holds still.'],
+    ['a 50 mm close-up that moves 10 cm', at(50, [0, 0, 0, 1.79, 0], [0.6, 0, 0, 1.79, 0], [2.3, 1.6, 0.06, 1.71, -0.7]), 'holds still until 0.6 s. Then it slowly pushes forward and slides to the right, 10 cm, from 0.6 to 2.3 s. Then it holds still.'],
+    ['a 35 mm lens that turns 2.4°', at(35, [0, 0, 0, 6.62, 0], [1.3, 0, 0, 6.62, 0], [2.4, 0, -0.05, 6.52, 2.4]), 'holds still until 1.3 s. Then it turns 2° to the left, from 1.3 to 2.4 s. Then it holds still.'],
+    ['a 24 mm lens that turns 2.5°', at(24, [0, 0.8, 0, 3.45, 0], [3.8, 0.7, 0.02, 3.37, -2.5], [7.3, 0, 0.02, 3.37, -2.5]), 'holds still until 0.8 s. Then it turns 3° to the right, from 0.8 to 3.8 s. Then it holds still.'],
+    ['a close-up that creeps in 14 cm', at(35, [0, 0, 0, 0.75, 0], [8, 0, 0, 0.61, 0]), 'slowly pushes forward, 14 cm, over the whole shot.'],
+    ['a long lens that turns 2.9° over the shot', at(135, [0, 0, 0, 12, 0], [8, 0, 0, 12, 2.9]), 'turns 3° to the left, over the whole shot.'],
+  ])('is not said of %s', (_, camera, does) => {
+    const { clip, words } = told([JUNE, camera]);
+    expect(clip).not.toMatch(/throughout/u);
+    expect(words.endsWith(` The camera ${does}`)).toBe(true);
+  });
+
+  it('goes by the lens and the distance, not by the metres and the degrees', () => {
+    const does = (camera: unknown) => told([JUNE, camera]).clip.replace(/^.*?\. ?/u, '');
+    // Under a degree, on a wide lens and on a long one; 14 cm, at 12 m and at 2 m.
+    expect(does(at(24, [0, 0, 0, 6, 0], [8, 0, 0, 6, 0.8]))).toBe('The camera holds still throughout.');
+    expect(does(at(135, [0, 0, 0, 6, 0], [8, 0, 0, 6, 0.8]))).toBe('');
+    expect(does(at(35, [0, 0, 0, 12, 0], [8, 0, 0, 11.86, 0]))).toBe('The camera holds still throughout.');
+    expect(does(at(35, [0, 0, 0, 2, 0], [8, 0, 0, 1.86, 0]))).toBe('');
+  });
+
+  it('is never said of a stretch that slides by more than 2% of the width, for 339 cameras', () => {
+    // Every move on offer, and 300 at random: up to four keys, a wait at some, small moves and large.
+    let seed = 11;
+    const chance = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const random = Array.from({ length: 300 }, () => {
+      const count = 1 + Math.floor(chance() * 4);
+      let [time, x, z, pan] = [0, 0, 1 + chance() * 6, 0];
+      const lens = [24, 35, 50, 85, 135][Math.floor(chance() * 5)]!;
+      z *= lens / 35;
+      const rows: number[][] = [];
+      for (let key = 0; key < count && time < 7.5; key++) {
+        const wait = chance() < 0.4 ? Math.round(chance() * 20) / 10 : 0;
+        rows.push([Math.round(time * 10) / 10, time + wait < 7.9 ? wait : 0, Math.round(x * 100) / 100, Math.round(z * 100) / 100, Math.round(pan * 10) / 10]);
+        time += wait + 0.5 + chance() * 3;
+        if (chance() < 0.6) {
+          x += (chance() - 0.5) * (chance() < 0.4 ? 0.28 : 2);
+          z += (chance() - 0.5) * (chance() < 0.4 ? 0.28 : 2);
+          pan += (chance() - 0.5) * (chance() < 0.5 ? 5 : 30);
+        }
+      }
+      return [at(lens, ...rows)];
+    });
+    const offered = CAMERA_MOVE_PRESETS.map(({ id }) => [still({ z: 5 }), { op: 'apply_camera_move', shotId: 'sh1', presetId: id, subjectId: 'june' }]);
+    let stretches = 0;
+    const wrong = [...offered, ...random].flatMap((camera, index) => {
+      const view = viewLayoutShot(build([JUNE, ...camera]), 'sh1');
+      const clip = cameraWords(view, false);
+      // Two places on June, as far as either goes from where it was.
+      const slides = (from: number, to: number) =>
+        Math.max(
+          ...[0, 0.4].flatMap((x) => {
+            const seen = (time: number) => projectPoint(view.at(time).camera, 16 / 9, { x, y: 1.4, z: 0 });
+            const [a, b] = [seen(from), seen(to)];
+            return [Math.abs(a.x - b.x), (Math.abs(a.y - b.y) * 9) / 16];
+          }),
+        );
+      let from = 0;
+      return clip.slice(clip.indexOf('The camera')).split(', then ').flatMap((clause) => {
+        const to = Number(/until ([\d.]+) s/u.exec(clause)?.[1] ?? 8);
+        const [start, end] = [from, to];
+        from = to;
+        if (!/holds still/u.test(clause)) return [];
+        stretches++;
+        // Told to a tenth of a second: a twentieth in from either end.
+        const inside = Array.from({ length: 81 }, (_, step) => step / 10).filter((time) => time > start + 0.05 && time < end - 0.05);
+        return inside.some((time) => slides(start + 0.05, time) > 0.02) ? [`${index}: ${clip}`] : [];
+      });
+    });
+    expect(wrong).toEqual([]);
+    expect(stretches).toBeGreaterThan(300);
+  });
+});
+
+describe('a camera mounted on something', () => {
+  const CAB = put('cab', 'vehicle.sedan', 0, 0, 90);
+  const DRIVES = { op: 'set_marks', shotId: 'sh1', entityId: 'cab', marks: [{ time: 0, x: 0, z: 0 }, { time: 4, x: -20, z: 0 }, { time: 8, x: -30, z: 20 }] };
+  // In front of the car, looking back at it, and at its side.
+  const [FRONT, SIDE] = [{ x: 0, y: 1.2, z: -5, panDeg: 180 }, { x: 5, y: 1.2, z: 0, panDeg: 90 }];
+  /** The document keeps such a camera's keys as places on what carries it; an operation takes them as places in the scene. */
+  const on = (mountEntityId: string, ops: unknown[], ...places: Array<typeof FRONT & { time: number; hold?: number }>) => {
+    const doc = build([...ops, keys(...places.map(({ time }) => ({ time }))), { op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId }]);
+    for (const [index, { x, y, z, panDeg, hold = 0 }] of places.entries()) Object.assign(doc.scenes[0]!.shots[0]!.camera.marks[index]!, { position: { x, y, z }, pan: (panDeg * Math.PI) / 180, tilt: 0, hold });
+    return toldOf(doc);
+  };
+
+  it('is fixed to it where its keys keep it in one place there', () => {
+    const fixed = on('cab', [CAB, DRIVES], { time: 0, ...FRONT }, { time: 8, ...FRONT });
+    expect(fixed.clip).toBe('Wide shot from the front, at chest height. The camera is fixed to CAB and rides with it.');
+    expect(fixed.words).toMatch(/ The camera is fixed to CAB and rides with it\.$/u);
+    expect(on('cab', [CAB, DRIVES], { time: 0, ...FRONT }).clip).toBe(fixed.clip);
+  });
+
+  it('is told its way round it where they take it round', () => {
+    const round = on('cab', [CAB, DRIVES], { time: 0, ...FRONT }, { time: 8, ...SIDE });
+    expect(round.clip).toBe('Opens on a wide shot from the front, at chest height. The camera rides with CAB and moves as in the reference video.');
+    expect(round.words).toMatch(/ The camera rides with CAB and circles to the left, 7\.1 m round, over the whole shot\.$/u);
+    const waits = on('cab', [CAB, DRIVES], { time: 0, hold: 3, ...FRONT }, { time: 6, ...SIDE });
+    expect(waits.clip).toMatch(/ The camera rides with CAB and is fixed to it until 3 s, then moves as in the reference video until 6 s, then is fixed to it\.$/u);
+    expect(waits.words).toMatch(/ The camera rides with CAB and is fixed to it until 3 s\. Then it circles to the left, 7\.1 m round, from 3 to 6 s\. Then it is fixed to it\.$/u);
+  });
+
+  it('is told as any other where nothing carries it: on a car that stands, or left behind by one that drives off', () => {
+    expect(on('cab', [CAB], { time: 0, ...FRONT }, { time: 8, ...FRONT }).clip).toBe('Wide shot from the front, at chest height. The camera holds still throughout.');
+    const round = on('cab', [CAB], { time: 0, ...FRONT }, { time: 8, ...SIDE });
+    expect(round.clip).toBe('Opens on a wide shot from the front, at chest height.');
+    expect(round.words).toMatch(/ The camera circles to the left, 7\.1 m round, over the whole shot\.$/u);
+    // An operation keeps each key where it stood in the scene, so this car drives out from under it.
+    const off = { ...DRIVES, marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: -30, z: 0 }] };
+    const left = told([CAB, off, keys({ time: 0, z: 8 }, { time: 8, z: 8 }), { op: 'set_camera_options', shotId: 'sh1', rig: 'carMount', mountEntityId: 'cab' }]);
+    expect(`${left.clip} ${left.words}`).not.toMatch(/CAB|fixed/u);
+  });
+
+  it('moves with somebody who carries it', () => {
+    const walks = { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'walk' }, { time: 6, x: 0, z: -6, gait: 'walk' }] };
+    expect(on('june', [JUNE, walks], { time: 0, x: 0, y: 1.6, z: 0, panDeg: 0 }).clip).toMatch(/The camera is fixed to JUNE and moves with them\.$/u);
+  });
+});
+
+describe('how the picture is told', () => {
+  it('goes round somebody as far as the camera does', () => {
+    const round = (presetId: string) => told([JUNE, still({ z: 5 }), { op: 'apply_camera_move', shotId: 'sh1', presetId, subjectId: 'june' }]).words;
+    expect(round('orbit-180')).toMatch(/The camera circles to the right, 1\d m round, over the whole shot/u);
+    expect(round('orbit-360')).toMatch(/circles to the right, all the way round, over the whole shot/u);
+  });
+
+  it('calls the sizes what a film set does', () => {
+    const at = (z: number) => told([JUNE, still({ z })]).clip.split(',')[0];
+    expect([14, 5.5, 3.4, 1.7, 1.1, 0.7].map(at)).toEqual([
+      'Extreme wide shot from the front',
+      'Wide shot from the front',
+      'Full shot from the front',
+      'Medium shot from the front',
+      'Medium close-up from the front',
+      'Close-up from the front',
+    ]);
+    // A car is measured by somebody who would stand there, and not by how low it is.
+    expect(told([put('cab', 'vehicle.sedan', 0, 0, 90), still({ y: 0.5, z: 7 })]).clip).toBe('Wide shot from the side, at knee height. The camera holds still throughout.');
+  });
+
+  it('measures the height by whom it shows, and says where it looks up, down, or straight down', () => {
+    const at = (who: unknown, mark: Record<string, number>) => told([who, still(mark)]).clip.replace(/^[^,]*, |\. The camera.*$/gu, '');
+    expect([0.1, 0.5, 0.9, 1.3, 1.6, 2.2].map((y) => at(JUNE, { y }))).toEqual(['at ground level', 'at knee height', 'at hip height', 'at chest height', 'at eye level', 'from above head height']);
+    expect(at(JUNE, { y: 6, tiltDeg: -40 })).toBe('from high above, looking down');
+    expect(at(JUNE, { y: 0.4, z: 3, tiltDeg: 18 })).toBe('at knee height, looking up');
+    // The same metre is the hip of a man and the eyes of a child.
+    expect(at(put('leo', 'person.man', 0, 0, 180), { y: 1 })).toBe('at hip height');
+    expect(at(put('mia', 'person.child', 0, 0, 180), { y: 1 })).toBe('at eye level');
+    // Of a car or a bus, what is beside it: a bus is no lower for being tall.
+    expect(at(put('bus', 'vehicle.bus', 0, 0, 90), { y: 3, z: 14 })).toBe('from above head height');
+    expect(at(put('bus', 'vehicle.bus', 0, 0, 90), { y: 6, z: 14, tiltDeg: -15 })).toBe('from high above, looking down');
+    expect(told([JUNE, still({ y: 8, z: 0, tiltDeg: -90 })])).toEqual({
+      clip: 'Extreme wide shot from directly above. The camera holds still throughout.',
+      words: 'Extreme wide shot from directly above, 35 mm lens, 8 m up. The camera holds still throughout.',
+    });
+  });
+
+  it('measures the height from what they stand on or fly at, and of nobody from the floor it looks at', () => {
+    const at = (who: unknown[], mark: Record<string, number>) => told([...who, still(mark)]).words.replace(/^.*? lens, |\. The camera.*$/gu, '');
+    const jet = put('jet', 'vehicle.plane', 0, 0, 90, { y: 80 });
+    expect(at([jet], { y: 82, z: 30 })).toBe('level with JET (82 m)');
+    expect(at([jet], { y: 1.6, z: 60, tiltDeg: 53 })).toBe('from below (1.6 m), looking up');
+    expect(at([jet], { y: 110, z: 40, tiltDeg: -35 })).toBe('from above (110 m), looking down');
+    expect(at([put('gull', 'animal.bird', 0, 0, 90, { y: 30 })], { y: 30.35, z: 1 })).toBe('level with GULL (30.4 m)');
+    // On a roof or a balcony, by whoever is up there.
+    expect(at([put('june', 'person.woman', 0, 0, 180, { y: 20 })], { y: 21.5, z: 5 })).toBe('at eye level (1.5 m)');
+    expect(at([put('june', 'person.woman', 0, 0, 180, { y: 3 })], { y: 1.2, z: 5, tiltDeg: 25 })).toBe('from below (1.2 m), looking up');
+    // Nobody in view: the top of a block it looks along, or the floor of somebody near by, but no table's.
+    const block = put('block', 'prim.cube', 0, 0, 0, { y: 16, scale: 4, label: undefined });
+    expect(at([block], { y: 21.5, z: 5 })).toBe('at eye level (1.5 m)');
+    expect(at([put('june', 'person.woman', 0, 9, 180, { y: 20 })], { y: 21.5, z: 5 })).toBe('at eye level (1.5 m)');
+    expect(at([{ ...block, z: 10 }], { y: 21.5, z: 5, tiltDeg: -30 })).toBe('from high above (21.5 m), looking down');
+    expect(at([put('table', 'furniture.diningTable', 0, 0, 0, { label: undefined })], { z: 5 })).toBe('at eye level (1.5 m)');
+  });
+
+  it('takes the size from the shot report, from above too, and says "directly" from 75 degrees', () => {
+    const NAMES: Record<string, string> = { EWS: 'extreme wide shot', WS: 'wide shot', FS: 'full shot', MS: 'medium shot', MCU: 'medium close-up', CU: 'close-up', ECU: 'extreme close-up' };
+    const lies = { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'lie' }] };
+    const sizes = [
+      [JUNE, still({ y: 5, z: 0, tiltDeg: -90 })],
+      [JUNE, still({ y: 3.4, z: 0, tiltDeg: -90 })],
+      [JUNE, lies, still({ y: 3.4, z: 0, tiltDeg: -90 })],
+      [JUNE, lies, still({ y: 2.2, z: 0, tiltDeg: -90 })],
+      [JUNE, still({ y: 6, z: 2.6, tiltDeg: -62 })],
+      [put('jet', 'vehicle.plane', 0, 0, 90), still({ y: 3, z: 30 })],
+      [put('cab', 'vehicle.sedan', 0, 0, 90), still({ y: 7, z: 4, tiltDeg: -55 })],
+    ].map((ops) => {
+      const doc = build(ops);
+      return [toldOf(doc).clip.toLowerCase().replace(/ (?:from|facing) .*$/u, ''), NAMES[buildLayoutShotReport(doc, 'sh1').subjects[0]!.samples[0]!.size!]];
+    });
+    for (const [said, reported] of sizes) expect(said).toBe(reported);
+    expect(new Set(sizes.map(([said]) => said)).size).toBeGreaterThan(2);
+
+    const from = (tiltDeg: number) => told([JUNE, still({ y: 6, z: 1.4, tiltDeg })]).clip.replace(/^.*?(?=from)|\. The camera.*$/gu, '');
+    expect(from(-62)).toBe('from the front, from high above, looking down');
+    expect(from(-74)).toBe('from the front, from high above, looking down');
+    expect(from(-75)).toBe('from directly above');
+
+    // Nor does the rest of the prompt say which way they face, or how tall they stand in it.
+    const above = [JUNE, still({ y: 3.4, z: 0, tiltDeg: -90 })];
+    expect(handed(above, 'wan-2.7').parts.shot).toBe('JUNE is the blue figure in the centre.');
+    expect(handed(above, 'kling-3.0-turbo').parts.shot).toBe('First frame: JUNE in the centre (50% across).');
+    expect(cameraTold(viewLayoutShot(build(above), 'sh1'), true).brief).toBe('35 mm lens, 3.4 m up, looking straight down.');
+  });
+
+  it('says that a camera is tipped, to a model that is not shown it', () => {
+    const tipped = told([JUNE, still({ rollDeg: 18 })]);
+    expect(tipped.words).toBe('Wide shot from the front, 35 mm lens, at eye level (1.5 m), tipped 18° to one side. The camera holds still throughout.');
+    expect(tipped.clip).not.toContain('tipped');
+  });
+
+  it('says "opens on" wherever the size, the side or the height is another by the end, and only there', () => {
+    const goes = (...marks: Array<Record<string, unknown>>) => ({ op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: marks.map((mark) => ({ x: 0, z: 0, ...mark })) });
+    // She walks aside and back, as near as she was, and ends with her back to it.
+    expect(told([JUNE, goes({ time: 0, gait: 'walk' }, { time: 3, x: 1, z: 1, gait: 'walk' }, { time: 5, x: 1, gait: 'walk' }), still()]).clip).toMatch(/^Opens on a wide shot from the front, /u);
+    // She stands up, and the camera is no longer level with her eyes.
+    expect(told([JUNE, goes({ time: 0, gait: 'sit' }, { time: 3, z: 0.1, gait: 'stand' }), still({ y: 1.1 })]).clip).toMatch(/^Opens on a wide shot from the front, at eye level\./u);
+    expect(told([JUNE, goes({ time: 0, gait: 'stand' }, { time: 3, z: 0.1, gait: 'stand' }), still()]).clip).toMatch(/^Wide shot from the front, /u);
+  });
+
+  it('gives one side for all of them, and names whom it is of where they are turned different ways', () => {
+    const pair = (kai: number, ren: number) => told([put('kai', 'person.man', -0.6, 0.6, kai), put('ren', 'person.man', 0.9, 0, ren), still({ z: 7 })]).clip.split(',')[0];
+    expect(pair(-90, 90)).toBe('Wide shot from the side');
+    expect(pair(0, 0)).toBe('Wide shot from behind');
+    expect(pair(0, 180)).toBe('Wide shot from behind KAI');
+    expect(pair(180, 0)).toBe('Wide shot facing KAI');
+    expect(pair(90, 180)).toBe('Wide shot from the side of KAI');
+  });
+
+  it('says how it opens where somebody then comes nearer, and only the height where nobody is in view', () => {
+    const walks = [put('june', 'person.woman', 0, -8, 180), { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: -8, gait: 'walk' }, { time: 7, x: 0, z: 3.6, gait: 'walk' }] }];
+    expect(told([...walks, still()]).clip).toBe('Opens on an extreme wide shot from the front, at eye level. The camera holds still throughout.');
+    expect(told([still()])).toEqual({ clip: 'At eye level. The camera holds still throughout.', words: '35 mm lens, at eye level (1.5 m). The camera holds still throughout.' });
+  });
+});
+
+describe('what the camera costs a long prompt', () => {
+  const walk = (index: number) => {
+    const [x, z] = [(index % 5) * 1.4, -Math.floor(index / 5) * 2];
+    return { op: 'set_marks', shotId: 'sh1', entityId: `p${index}`, marks: [{ time: 0, x: x - 2.8, z, gait: 'walk' }, { time: 3 + index / 2, x: x - 2, z: z + 1, gait: 'walk' }] };
+  };
+  const FIGHT = [
+    { op: 'update_shot', shotId: 'sh1', durationS: 10, notes: 'They settle it on the roof.' },
+    put('marco', 'person.man', -1, 0, -90),
+    put('lin', 'person.woman', 1, 0, 90),
+    { op: 'choreograph_entities', shotId: 'sh1', entityIds: ['marco', 'lin'], kind: 'fight', hitsPerSecond: 1.5, seed: 3 },
+  ];
+  const WALKERS = [
+    { op: 'update_shot', shotId: 'sh1', durationS: 10 },
+    ...Array.from({ length: 10 }, (_, index) => put(`p${index}`, index % 2 ? 'person.man' : 'person.woman', (index % 5) * 1.4 - 2.8, -Math.floor(index / 5) * 2, 180)),
+    ...Array.from({ length: 10 }, (_, index) => walk(index)),
+  ];
+  // It waits a second, then makes three moves.
+  const MOVES = keys({ time: 0, holdS: 1, y: 1.2, focalLengthMm: 28 }, { time: 3, x: 1, y: 1.2, z: 5, panDeg: 10, focalLengthMm: 28 }, { time: 5, y: 2, z: 5, tiltDeg: -5 }, { time: 7, y: 2, z: 5, tiltDeg: -5 });
+  const moments = (action = '') => action.match(/(?:^| )[\d.]+(?: to [\d.]+)? s, /gu)?.length ?? 0;
+
+  // As many as each model was told before a prompt said anything of a camera beside a clip. More is fine.
+  const BLOWS: Record<number, string> = {
+    15: 'seedance-2 seedance-2-5 seedance-2-6 seedance-2-5-flash seedance-2-6-flash minimax-h3 wan-3.0 wan-3.0-prime happywan magi-2 kling-4.5-preview',
+    14: 'kling-4.0 kling-4.0-flash',
+    13: 'wan-2.7',
+    12: 'kling-o3 happywan-prime ltx-2.5-fast ltx-2.5-pro',
+    10: 'kling-3.0-video vidu-q4 pixverse-v7',
+    9: 'seedance-2-fast seedance-2-mini',
+    8: 'hailuo-2.3',
+    7: 'kling-3.0-turbo happyhorse-1.1 gemini-omni-video gemini-omni-1.1-flash gemini-omni-1.2-flash veo-3.1 grok-imagine-video grok-imagine-video-1.5 muse-video-2.0',
+    3: 'pixverse-v6 pixverse-v6-max',
+  };
+  const WALKS: Record<number, string> = {
+    8: 'seedance-2 seedance-2-5 seedance-2-6 seedance-2-5-flash seedance-2-6-flash minimax-h3 wan-2.7 wan-3.0 wan-3.0-prime happywan magi-2 kling-4.5-preview',
+    6: 'seedance-2-fast seedance-2-mini',
+    5: 'kling-4.0 kling-4.0-flash',
+    4: 'kling-o3 happywan-prime ltx-2.5-fast ltx-2.5-pro',
+    3: 'kling-3.0-video vidu-q4 pixverse-v7 gemini-omni-video gemini-omni-1.1-flash',
+    2: 'hailuo-2.3',
+    1: 'kling-3.0-turbo happyhorse-1.1 veo-3.1 muse-video-2.0',
+  };
+  /** The models told fewer than that, or not told when it holds still, whatever else had to go. */
+  const short = (ops: unknown[], camera: unknown, before: Record<number, string>, holds: RegExp): string[] => {
+    const doc = build([...ops, camera]);
+    return Object.entries(before).flatMap(([count, ids]) =>
+      ids.split(' ').flatMap((id) => {
+        const { parts } = buildLayoutHandoff(doc, 'sh1', layoutHandoffModel(models.find((model) => model.id === id)!)!);
+        return moments(parts.action) < Number(count) || !holds.test(parts.camera!) ? [`${id}: ${moments(parts.action)} of ${count}, ${parts.camera}`] : [];
+      }),
+    );
+  };
+
+  it.each([
+    ['a blow of a fight', FIGHT, BLOWS],
+    ['a walk of ten', WALKERS, WALKS],
+  ])('is never %s, on any model', (_, ops, before) => {
+    expect(short(ops, MOVES, before, /(?:^|\. )The camera holds still until 1 s\b.*holds still\.$/u)).toEqual([]);
+  });
+
+  it('is no blow and no walk for a camera of many keys either, which counted for one move and is told wait by wait', () => {
+    const wide = { y: 1.2, focalLengthMm: 28 };
+    const six = keys({ time: 0, ...wide, z: 7 }, { time: 1, ...wide }, { time: 4, ...wide }, { time: 5, ...wide, x: 1 }, { time: 8, ...wide, x: 1 }, { time: 9, ...wide, x: 1, z: 5 });
+    const waits = /holds still until 4 s\b.*holds still until 8 s\b.*holds still\.$/u;
+    expect(short(FIGHT, six, { 14: 'kling-o3 happywan-prime', 11: 'hailuo-2.3', 8: 'kling-3.0-turbo veo-3.1', 7: 'pixverse-v6' }, waits)).toEqual([]);
+    expect(short(WALKERS, six, { 5: 'kling-4.0', 2: 'hailuo-2.3', 1: 'kling-3.0-turbo veo-3.1' }, waits)).toEqual([]);
+  });
+
+  it('is the size, the side and the height, which give way before a blow does', () => {
+    const doc = build([...FIGHT, still({ y: 1.2, focalLengthMm: 28 })]);
+    const model = layoutHandoffModel(models.find(({ id }) => id === 'happywan')!)!;
+    const roomFor = (most: number) => buildLayoutHandoff(doc, 'sh1', { ...model, wordsFor: () => ({ fewest: 1, most }) });
+    const [roomy, tight, short] = [roomFor(300), roomFor(205), roomFor(160)];
+    expect(roomy.parts.camera).toBe('Wide shot from the side, at chest height. The camera holds still throughout.');
+    expect(roomy.left_out).toEqual([]);
+    // No blow is gone yet, and there is no more room.
+    expect(tight.parts.camera).toBe('The camera holds still throughout.');
+    expect(moments(tight.parts.action)).toBe(moments(roomy.parts.action));
+    expect(tight.left_out).toEqual(['Wide shot from the side, at chest height.']);
+    expect(tight.prompt).toContain('\nCAMERA: The camera holds still throughout.\n');
+    expect(short.parts.camera).toBe('The camera holds still throughout.');
+    expect(moments(short.parts.action)).toBeLessThan(moments(roomy.parts.action));
+  });
+});

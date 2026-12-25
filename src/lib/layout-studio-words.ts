@@ -268,8 +268,8 @@ export const LAYOUT_STUDIO_WORDS = {
     /** The catalog could not be read: no list is offered in its place, and the clip is held to no model. */
     modelsFailed: 'The models could not be loaded, so the clip is not checked against one.',
     modelsRetry: 'Try again',
-    /** One model's limits, on its row: "Runs 4 to 15 s. Clips up to 15 s." */
-    modelRuns: (lengths: string) => `Runs ${lengths}.`,
+    /** One model's limits, under its name: "Runs 4 to 15 s with a clip. Clips up to 15 s." Some models run longer without one. */
+    modelRuns: (lengths: string) => `Runs ${lengths} with a clip.`,
     modelClipUpTo: (seconds: number) => `Clips up to ${seconds} s.`,
     clipTitle: 'The clip',
     /** "7 s · 1280 × 720 · 16:9 · 168 frames" */
@@ -282,7 +282,7 @@ export const LAYOUT_STUDIO_WORDS = {
     /** On a clip: the model whose limits it was held to, which the video creator opens on. */
     madeFor: (model: string) => `Made for ${model}.`,
     problems: {
-      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths}. This shot is ${seconds} s.`,
+      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths} with a clip. This shot is ${seconds} s.`,
       clipTooLong: (model: string, seconds: number, most: number) => `${model} takes a clip of up to ${most} s. This shot is ${seconds} s.`,
       clipTooShort: (model: string, seconds: number, least: number) => `${model} takes a clip of ${least} s or more. This shot is ${seconds} s.`,
       shape: (model: string, aspect: string) => `${model} has no ${aspect} shape.`,

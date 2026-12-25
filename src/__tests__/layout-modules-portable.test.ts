@@ -27,6 +27,7 @@ const MODULES = [
   'layout-features.ts',
   'layout-chase.ts',
   'layout-motion-pose.ts',
+  'layout-motions-own.ts',
   'layout-fight-moves.ts',
   'layout-fight-routine.ts',
   'layout-fight.ts',

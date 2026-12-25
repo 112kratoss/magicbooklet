@@ -19,6 +19,7 @@
 
 import { describeLayoutOperations, layoutCatalogueOverview, searchLayoutCatalogue, type LayoutCatalogueKind } from './layout-agent-catalogue';
 import { reportShots, viewLayout, type LayoutAgentReport } from './layout-agent-view';
+import type { LayoutHiddenFinder } from './layout-hidden';
 import { LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_SHOW_OP, LAYOUT_ASSISTANT_WITHHELD_FIELDS, LAYOUT_ASSISTANT_WITHHELD_OPS, layoutAssistantReplyText, type LayoutAssistantTurn } from './layout-assistant';
 import type { LayoutDoc } from './layout-doc-limits';
 import { LAYOUT_COLOR_PATTERN, LAYOUT_LIMITS } from './layout-doc-limits';
@@ -206,7 +207,7 @@ export interface LayoutAssistantView {
  * given asks the creator: there is no second question in a message.
  * `first`: the groups of operations whose lines the report keeps longest.
  */
-export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string, first: readonly string[] = []): LayoutAssistantView {
+export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string, first: readonly string[] = [], hidden?: LayoutHiddenFinder): LayoutAssistantView {
   const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === askedShotId)) ?? doc.scenes[0]!;
   const shotId = scene.shots.some((shot) => shot.id === askedShotId) ? askedShotId! : scene.shots[0]!.id;
   const others = doc.scenes.filter((other) => other.id !== scene.id);
@@ -256,7 +257,7 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string, fir
     leftOut = tried.lines.filter((line): line is string => line !== null);
     break;
   }
-  return { shotId, sceneId: scene.id, json, leftOut, reports: reportShots(doc, [shotId], { first }) };
+  return { shotId, sceneId: scene.id, json, leftOut, reports: reportShots(doc, [shotId], { first, hidden }) };
 }
 
 /**

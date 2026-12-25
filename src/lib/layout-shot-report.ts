@@ -27,7 +27,7 @@ import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } fr
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
 import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
-import { hasMannequinRig, mannequinRig } from './layout-mannequin';
+import { asOnceDrawn, hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
@@ -195,7 +195,11 @@ export type LayoutProblemKind =
   | 'face_in_shadow'
   | 'line_timing'
   | 'speaker_unseen'
-  | 'face_unseen';
+  | 'face_unseen'
+  /** Behind something for the whole shot, or most of it (layout-hidden.ts). */
+  | 'hidden'
+  /** It could not be told whether anybody is: never read as nobody. */
+  | 'hidden_unknown';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -464,7 +468,8 @@ function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   return shape;
 }
 
-function subjectView(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number) {
+/** How a subject looks through a camera: where it is in the picture, how much of its height it fills, and its side. */
+export function subjectView(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number) {
   const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
   // The camera's axes once for the subject, not once for each point of it.
   const lens = projectorOf(camera, aspect);
@@ -600,7 +605,8 @@ const BLOW_REACHES_M = 0.15;
  * How far from where it is aimed a blow ends as the shot plays it, metres, where it no longer reaches:
  * somebody's marks were changed after the fight was set. Null where it does, and where it was never
  * to (a dodge). `stateOf` is of the blow's own moment. Read by the report and by the handoff, so
- * that a prompt never has a blow land that the report says misses.
+ * that a prompt never has a blow land that the report says misses. A fight with an older person that
+ * was saved before they stooped ahead was aimed for the other lean: it falls short only by both.
  */
 export function blowFallsShort(hit: Pick<LayoutShotHit, 'by' | 'on' | 'move' | 'at' | 'outcome'>, entityOf: (id: string) => Entity | undefined, stateOf: (id: string) => EntityState | undefined): number | null {
   if (hit.outcome === 'dodged' || hit.outcome === 'ducked') return null;
@@ -610,7 +616,8 @@ export function blowFallsShort(hit: Pick<LayoutShotHit, 'by' | 'on' | 'move' | '
     return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
   });
   if (!by || !on) return null;
-  const metres = blowMissesBy(by, on, hit);
+  const once = (one: PosedFighter): PosedFighter => ({ ...one, rig: asOnceDrawn(one.rig) });
+  const metres = Math.min(blowMissesBy(by, on, hit), blowMissesBy(once(by), once(on), hit));
   return metres <= BLOW_REACHES_M * on.stand.scale ? null : metres;
 }
 /** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
@@ -1220,7 +1227,11 @@ function* renderPlans(r: LayoutShotReport, asked: readonly string[] | undefined,
   yield plan;
   yield less({ pos: false });
   yield less({ picks: 3 });
-  if (!everyone) yield less({ subjects: 6 });
+  if (!everyone) {
+    // One at a time, or a few words more in a line below would cost a full shot half its people.
+    for (let subjects = r.subjects.length - 1; subjects > 6; subjects--) yield less({ subjects });
+    yield less({ subjects: 6 });
+  }
   yield less({ picks: 2, ...(everyone ? {} : { subjects: 4 }) });
   if (!everyone) {
     while (plan.lines > linesToKeep) yield less({ lines: plan.lines - 1 });
@@ -1321,8 +1332,11 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   const without = r.lines.slice(plan.lines).map((line) => line.name);
   if (without.length) lines.push(`(left out: ${plan.leftOutLines ? without.join(', ') : `${without.length} lines`}${asked ? '. Too long for one report' : askWords ? `. ${askWords}` : ''})`);
   const { problems, warnings } = layoutProblemsAndWarnings(r);
-  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : 'none'}`);
-  if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings, plan.warnings, 'warnings')}`);
+  // "None" would read as if nobody were hidden, so it is said there, and there alone.
+  const unknown = problems.length ? undefined : warnings.find(({ kind }) => kind === 'hidden_unknown');
+  const advice = warnings.filter((warning) => warning !== unknown);
+  lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : unknown ? `none found, but ${unknown.message}` : 'none'}`);
+  if (advice.length) lines.push(`WARNINGS (advice): ${messagesOf(advice, plan.warnings, 'warnings')}`);
   return lines.join('\n');
 }
 

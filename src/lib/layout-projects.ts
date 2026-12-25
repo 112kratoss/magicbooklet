@@ -68,7 +68,7 @@ export const LAYOUT_STORAGE_LIMITS = {
 } as const;
 
 /**
- * Clips an agent asks for (`layout_export_requests`), which an open studio draws. The times are the
+ * Clips an agent asks for (`layout_export_requests`), which this server or an open studio draws. The times are the
  * migration's own (`layout-export-requests-migration.test.ts` holds them together).
  */
 export const LAYOUT_EXPORT_REQUEST_LIMITS = {
@@ -84,14 +84,15 @@ export const LAYOUT_EXPORT_REQUEST_LIMITS = {
 } as const;
 
 /**
- * Why a studio made no clip, in the words it may send. `stopped`: the person stopped it.
+ * Why there is no clip, in the words whoever was to draw it may send. `stopped`: the person stopped it.
  * `editor_gone`: the studio was left with the clip half made; the database says the same of one it
  * stops hearing from. `layout_changed`: the creator changed the layout before it was drawn; the
  * database says so of a request no studio had taken. `editor_busy`: they never let go of what they
- * were doing in it.
+ * were doing in it. And two that are this server's: `too_long`, more than it draws in one clip, and
+ * `no_room`, nowhere to store it.
  */
 export const LAYOUT_EXPORT_FAILURES = [
-  'stopped', 'unsupported', 'export_failed', 'store_failed', 'editor_gone', 'layout_changed', 'editor_busy',
+  'stopped', 'unsupported', 'export_failed', 'store_failed', 'editor_gone', 'layout_changed', 'editor_busy', 'too_long', 'no_room',
 ] as const;
 export type LayoutExportFailure = (typeof LAYOUT_EXPORT_FAILURES)[number];
 
@@ -112,6 +113,8 @@ export interface LayoutExportRequestRecord extends LayoutExportRequestNotice {
   errorCode: string | null;
   /** The clip's record, once done; null again when that record was pruned. */
   exportId: string | null;
+  /** Whether anybody ever took it to draw: one who did and was not heard of again leaves it open. */
+  taken: boolean;
   createdAt: string;
   expiresAt: string;
 }
@@ -228,7 +231,7 @@ export const LAYOUT_API_ERROR_CODES = [
   /** The clip is already recorded as an export of another layout. A clip has one record. */
   'LAYOUT_EXPORT_CLIP_IN_USE',
   'LAYOUT_EXPORT_REQUEST_NOT_FOUND',
-  /** Another open studio is drawing it. */
+  /** Another open studio is drawing it, or this server is. */
   'LAYOUT_EXPORT_REQUEST_TAKEN',
   /** It is over: done, failed, or past its time. */
   'LAYOUT_EXPORT_REQUEST_SETTLED',

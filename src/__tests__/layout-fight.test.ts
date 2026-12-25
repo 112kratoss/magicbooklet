@@ -12,6 +12,7 @@ import { applyLayoutOps, type LayoutOpError } from '@/lib/layout-ops';
 import { hasMannequinRig, lengthOf, mannequinRig, sub } from '@/lib/layout-mannequin';
 import { buildLayoutShotReport, renderLayoutShot } from '@/lib/layout-shot-report';
 import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { mulberry32 } from '@/vendor/blockout/engine/random';
 
 import { LIMB_ENDS, measureFight, moments } from './fixtures/layout-fight-measure';
@@ -548,6 +549,45 @@ describe('what comes after a fight', () => {
     expect(hurried).toEqual([expect.objectContaining({ severity: 'error', entityIds: ['a'], message: expect.stringMatching(/^a slides along the ground from 2\.7s to 3\.4s: .* need 1 s to get up/u) })]);
   });
 
+  it('has somebody who gets up where they fell face as they did, and one who goes on the way they go', () => {
+    // As it was found on the live site: facing the other, brought down by a kick, told to stand there.
+    const facing = [lasting(15), person('a', -0.8, 0, { headingDeg: -90 }), person('b', 0.8, 0, { headingDeg: 90 })];
+    const down = staged([...facing, fight([{ atS: 9.6, by: 'b', on: 'a', move: 'spinning_back_kick', outcome: 'knocks_down' }])]);
+    const { x, z } = trackOf(down).at(-1)!.position;
+    const at = (doc: LayoutDoc, t: number) => new ShotEvaluator(doc.scenes[0]!, doc.scenes[0]!.shots[0]!).evaluate(t).entities.find((one) => one.entityId === 'a')!;
+    // How far they are turned from the other, who is at +x.
+    const away = (doc: LayoutDoc, t: number) => Math.acos(-Math.sin(at(doc, t).heading));
+    expect(away(down, 9.4)).toBeLessThan(0.3);
+    for (const [offX, offZ] of [[0, 0], [0.004, 0], [-0.1, 0], [0.05, -0.08]] as const) {
+      const doc = staged([goes(11.7, x + offX, { z: z + offZ, gait: 'stand' })], down);
+      for (const t of moments(5, 0.05).map((after) => 10 + after)) {
+        expect(away(doc, t), `${offX}, ${offZ} at ${t}`).toBeLessThan(0.3);
+        // Nobody strides on the spot while they come to a stand.
+        if (t > 11.45) expect(at(doc, t).gait, `at ${t}`).toBe('stand');
+      }
+      expect(at(doc, 14).position).toMatchObject({ x: x + offX, z: z + offZ });
+      expect(told(doc)).toEqual([]);
+      // Standing on there later, they still do.
+      expect(away(staged([goes(14, x + offX, { z: z + offZ, gait: 'stand' })], doc), 14.5)).toBeLessThan(0.3);
+    }
+    expect(away(staged([goes(14, x - 2, { z })], down), 14.5)).toBeGreaterThan(3);
+    expect(away(staged([goes(14, x - 2, { z, faceHeadingDeg: -90 })], down), 14.5)).toBeCloseTo(0);
+    const turned = staged([goes(11.7, x, { z, gait: 'stand', faceHeadingDeg: 180 })], down);
+    expect(at(turned, 14).heading).toBeCloseTo(Math.PI);
+  });
+
+  it('leaves somebody standing after a fight until the time they are told to sit, lie, fall or talk', () => {
+    const over = staged([lasting(8), person('a', -0.6), person('b', 0.6), fight([{ atS: 1, by: 'b', on: 'a', move: 'jab', outcome: 'lands' }])]);
+    const last = trackOf(over).at(-1)!;
+    const gaitAt = (doc: LayoutDoc, t: number) => new ShotEvaluator(doc.scenes[0]!, doc.scenes[0]!.shots[0]!).evaluate(t).entities.find((one) => one.entityId === 'a')!.gait;
+    expect(last.time).toBeLessThan(5);
+    for (const gait of ['sit', 'lie', 'fall', 'gesture', 'stand']) {
+      const doc = staged([goes(6, last.position.x, { z: last.position.z, gait })], over);
+      for (let t = last.time + 0.05; t < 6; t += 0.25) expect(gaitAt(doc, t), `${gait} at ${t}`).toBe('stand');
+      expect(gaitAt(doc, 6.5)).toBe(gait);
+    }
+  });
+
   it('gets somebody up from their face too, and lets them swim', () => {
     const lasts = lasting(20);
     const moves = (presetId: string) => [lasts, person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId }];
@@ -742,6 +782,16 @@ describe('what comes after a fight', () => {
     expect(change(crowded, mark.id, 'stand')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('move their mark at 3.3 s to 4.8 s or later') }] });
     expect(springsUp(staged([{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: trackOf(crowded).find((one) => one.time === 3.3)!.id, time: 4.8 }], crowded))).toEqual([]);
     expect(change(staged([goes(3.3, x, { z }), goes(3.6, x - 0.2, { z })], down), mark.id, 'stand')).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining('remove their marks at 3.3, 3.6 s, which come too soon, and add one at 4.1 s or later') }] });
+    // With many, the time is still said; and what the fight wrote itself is never among them.
+    const [many] = (change(staged(Array.from({ length: 40 }, (_, nth) => goes(Math.round((3.05 + nth * 0.025) * 1000) / 1000, x, { z })), down), mark.id, 'stand') as { errors: { message: string }[] }).errors;
+    expect(many!.message).toMatch(/remove their marks at ([\d.]+, ){5}[\d.]+ and \d+ more up to [\d.]+ s, which come too soon, and add one at 4\.1 s or later with that gait$/u);
+    // A mark that has them lie on where they fell is no moment to stand at either, so soon after.
+    const soon = staged([goes(3.4, x, { z, gait: 'lie' })], down);
+    expect(change(soon, trackOf(soon).at(-1)!.id, 'stand')).toMatchObject({ ok: false, errors: [{ path: 'gait', message: expect.stringMatching(/add a mark at 4\.7 s or later/u) }] });
+    const late = staged([goes(6, x, { z, gait: 'lie' })], down);
+    const upAt = change(late, trackOf(late).at(-1)!.id, 'stand');
+    if (!upAt.ok) throw new Error(JSON.stringify(upAt.errors));
+    expect([told(upAt.doc), pitch(upAt.doc, 6)]).toEqual([[], 0]);
     // Knocked down twice, the fight has them up in between.
     const twice = staged([lasting(12), ...before.slice(0, 2), fight([1.61, 6.34].map((atS) => ({ atS, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' as const })))]);
     const first = trackOf(twice).find(liesAt)!;

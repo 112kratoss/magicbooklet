@@ -54,6 +54,7 @@ describe('ffmpeg serverless configuration', () => {
   it('still ships the binary to the routes that transcode', () => {
     for (const route of [
       '/api/cron/backend-jobs',
+      '/api/cron/layout-export-draw',
       '/api/cron/media-preview-repair',
       // The MCP server's create_media runs the unified start, which measures reference media.
       '/api/mcp',
