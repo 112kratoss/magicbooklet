@@ -1050,7 +1050,8 @@ order by created_at desc;
   problem, so two things only are problems, both proved at every half second. One: everybody the shot
   is about who comes into the frame is hidden whenever they are in it, by the set or by things, and no
   labelled thing is in plain sight either (a product, a machine). Two: somebody who strikes or is struck
-  in the shot is hidden by the set for all of it, whoever else is seen. Its words end in "unless the shot
+  in the shot is hidden by the set for all of it while another who fights is seen (a shot cut into a
+  fight shows none of them, and is about something else). Its words end in "unless the shot
   is not about them, or they are meant to be hidden", and whoever would fill under 1.25 % of the frame
   with nothing before them is never one (people in a house seen from outside). Anybody else hidden for
   six tenths of their time in the frame or more is a warning that ends in "unless that is meant" (a

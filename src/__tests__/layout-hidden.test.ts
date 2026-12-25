@@ -81,6 +81,13 @@ describe('a problem: a shot that shows nobody it is about', () => {
     expect(said(rooftopFight(IN_THE_OPEN))).toEqual([]);
   });
 
+  it('but not of the fight behind a shot cut into it, of a product or of who looks on', () => {
+    const before = (asset: string, name: string, more: object = {}) => rooftopFight(BEHIND_THE_ROOF_HOUSE, undefined, [add('one', asset, 3.807, 3.029, { ...label(name), ...more })]);
+    for (const doc of [before('prim.cube', 'Product', { scale: 0.4 }), before('person.woman', 'Ana', { headingDeg: -135 })]) {
+      expect(said(doc)).toEqual([expect.stringMatching(/^warning: RED and BLUE are hidden by the set .*, unless that is meant$/u)]);
+    }
+  });
+
   it('and of the one fighter the set hides for all of it, whoever else is seen', () => {
     // The two as they stood in the first of these reports: BLUE is seen past the roof house.
     const stood = (...more: unknown[]) => rooftopFight(BEHIND_THE_ROOF_HOUSE, [-0.6, 0.6], more);
