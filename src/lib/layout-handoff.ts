@@ -256,19 +256,24 @@ function fit(view: LayoutShotView, model: LayoutHandoffModel, pictures: number, 
   // The longest one run can be, by its own lengths and by the clip it takes.
   const longest = Math.min(Math.max(...lengths.map(({ seconds }) => seconds)), model.clip?.maxSeconds ?? Infinity);
   const wanted = film ? Math.min(duration, longest) : duration;
-  const nearest = lengths.reduce<(typeof model.lengths)[number] | null>(
+  const offered = lengths.filter(({ seconds }) => seconds <= longest && seconds >= (model.clip?.minSeconds ?? 0)).sort((a, b) => a.seconds - b.seconds);
+  // A film is run as a part of a longer one is (`filmRuns`): at the shortest length that has room for it, and what is over is cut off.
+  const withRoom = film ? offered.find(({ seconds }) => seconds >= wanted - SAME_SECONDS) : undefined;
+  const nearest = withRoom ?? lengths.reduce<(typeof model.lengths)[number] | null>(
     (best, one) => (best === null || Math.abs(one.seconds - wanted) < Math.abs(best.seconds - wanted) ? one : best),
     null,
   );
   if (nearest && film && duration > longest + SAME_SECONDS) {
     settings.duration = nearest.value;
-    const offered = lengths.map(({ seconds }) => seconds).filter((seconds) => seconds <= longest && seconds >= (model.clip?.minSeconds ?? 0));
-    doesNotFit.push(film.tooLong(offered.length > 0 ? offered : [longest]));
+    doesNotFit.push(film.tooLong(offered.length > 0 ? offered.map(({ seconds }) => seconds) : [longest]));
     return { settings, doesNotFit };
   }
   if (nearest) {
     settings.duration = nearest.value;
-    if (Math.abs(nearest.seconds - duration) > SAME_SECONDS) {
+    const over = withRoom ? withRoom.seconds - duration : 0;
+    if (over > SAME_SECONDS) {
+      doesNotFit.push(`${model.name} makes no run of ${secondsWords(duration)} s${lengths.length < model.lengths.length ? ` with ${model.clip ? 'a clip' : 'pictures'}` : ''}: run the film at ${secondsWords(nearest.seconds)} s and cut off what comes after ${secondsWords(duration)} s, or make it ${secondsWords(nearest.seconds)} s long.`);
+    } else if (Math.abs(nearest.seconds - duration) > SAME_SECONDS) {
       doesNotFit.push(`The ${what} is ${secondsWords(duration)} s and the nearest run on ${model.name}${lengths.length < model.lengths.length ? ` with ${model.clip ? 'a clip' : 'pictures'}` : ''} is ${secondsWords(nearest.seconds)} s, so the times here would not hold. Make the ${what} ${secondsWords(nearest.seconds)} s.`);
     }
   }

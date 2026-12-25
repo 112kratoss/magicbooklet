@@ -7,6 +7,8 @@ import type { LayoutDoc, LayoutFilmCut } from '@/lib/layout-doc-limits';
 import { buildLayoutHandoff, type LayoutHandoffModel } from '@/lib/layout-handoff';
 import { buildLayoutFilmHandoff } from '@/lib/layout-handoff-film';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
+import { LAYOUT_MOMENT_WEIGHT, type LayoutMomentProvider } from '@/lib/layout-handoff-moments';
+import { LAYOUT_MOMENT_PROVIDERS } from '@/lib/layout-handoff-providers';
 import { countWords } from '@/lib/layout-handoff-shorten';
 import { applyLayoutOps } from '@/lib/layout-ops';
 
@@ -68,6 +70,21 @@ describe('a prompt with no room for all of it', () => {
     }
     // Each of the states has the figures of the one before it but those that went next.
     expect(seen).toEqual(['11111', '01111', '00111', '00011', '00001', '00000']);
+  });
+
+  it('gives up a detail before any of its figures', () => {
+    const detail: LayoutMomentProvider = { id: 'leaf', momentsOf: () => ({ moments: [{ atS: 5, lengthS: 0, who: null, weight: LAYOUT_MOMENT_WEIGHT.extra - 1, words: 'a leaf falls behind them all' }], missing: [] }) };
+    const told = (most: number) => buildLayoutHandoff(doc, 'sh1', best(most), { providers: [...LAYOUT_MOMENT_PROVIDERS, detail] }).prompt;
+    expect(told(5000)).toContain('a leaf falls');
+    const whole = countWords(told(5000));
+    const states: string[] = [];
+    for (let most = whole; most >= 60; most -= 2) {
+      const prompt = told(most);
+      const state = [prompt.includes('a leaf falls'), Object.values(figures(prompt)).every(Boolean) && figures(prompt).frame === 4].map(Number).join('');
+      if (states.at(-1) !== state) states.push(state);
+    }
+    // With all of them; without it alone; and only then without one of them.
+    expect(states).toEqual(['11', '01', '00']);
   });
 
   it('says the same moves without where they end, and the camera’s without how far', () => {

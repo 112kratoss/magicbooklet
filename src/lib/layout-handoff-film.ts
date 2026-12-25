@@ -111,8 +111,8 @@ function comesInWords({ cut, placed }: CutView): string | null {
   return cut.in.kind === 'dissolve' ? `dissolving in over the end of shot ${placed.number - 1} for ${secondsWords(cut.in.s)} s` : `fading up from black over ${secondsWords(cut.in.s)} s`;
 }
 
-/** A camera no further than this from where it stood, and turned no further, is that camera again: metres and radians. */
-const AGAIN = { metres: 0.5, turn: (10 * Math.PI) / 180 };
+/** A camera no further than this from where it stood, turned no further and with a lens no longer or shorter, is that camera again: metres, radians and times. */
+const AGAIN = { metres: 0.5, turn: (10 * Math.PI) / 180, lens: 1.1 };
 
 /** Whether a cut opens as another of the same shot began or ended: a shot whose camera has moved on since is another picture. */
 function opensAs({ view }: CutView, { view: other }: CutView): boolean {
@@ -121,7 +121,7 @@ function opensAs({ view }: CutView, { view: other }: CutView): boolean {
     const { camera: was } = other.at(time);
     const turned = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
     const away = Math.hypot(camera.position.x - was.position.x, camera.position.y - was.position.y, camera.position.z - was.position.z);
-    return away <= AGAIN.metres && turned(was.pan, camera.pan) <= AGAIN.turn && turned(was.tilt, camera.tilt) <= AGAIN.turn;
+    return away <= AGAIN.metres && turned(was.pan, camera.pan) <= AGAIN.turn && turned(was.tilt, camera.tilt) <= AGAIN.turn && Math.abs(Math.log(camera.focalLength / was.focalLength)) <= Math.log(AGAIN.lens);
   });
 }
 
@@ -194,7 +194,9 @@ function castOf(cuts: readonly CutView[]): Cast {
   const names = new Map<string, string>();
   const shown = new Map<string, Entity>();
   const subjects = new Set<string>();
-  for (const { view, placed } of cuts) {
+  /** Whom the name alone does not tell from another: they are told by the shots they are in. */
+  const apart = new Set<string>();
+  for (const { view } of cuts) {
     for (const entity of view.scene.entities) {
       const key = keyOf(view.scene.id, entity.id);
       if (LAYOUT_KIT_IDS.has(entity.assetId)) continue;
@@ -202,19 +204,25 @@ function castOf(cuts: readonly CutView[]): Cast {
       if (!names.has(key)) names.set(key, name);
       if (shown.has(key) || !isEverSeen(view, entity)) continue;
       const known = [...shown].find(([other, { label }]) => Boolean(label) === Boolean(entity.label) && names.get(other) === name);
-      // Two whom nobody has named may be two people: they are one where they look the same, and told apart where both have a look.
-      if (known && (entity.label || (entity.look && known[1].look))) {
+      // Two whom nobody has named may be two people: they are one where they look the same, and told apart where either has a look.
+      if (known && (entity.label || entity.look || known[1].look)) {
         const [other, { look }] = known;
-        if (!entity.look || sameLook(entity.look, look)) continue;
-        if (!look) {
+        if (sameLook(entity.look, look) || (entity.label && !entity.look)) continue;
+        if (entity.label && !look) {
           shown.set(other, { ...known[1], look: entity.look });
           continue;
         }
-        names.set(key, `${name} in shot ${placed.number}`);
+        apart.add(key);
+        // His look is not the other's, whose own nobody has given.
+        if (!entity.look) apart.add(other);
       }
       shown.set(key, { ...entity, id: key });
       if (view.subjects.some(({ id }) => id === entity.id)) subjects.add(key);
     }
+  }
+  for (const key of apart) {
+    const inShots = cuts.flatMap(({ view, placed }) => (view.scene.entities.some((entity) => keyOf(view.scene.id, entity.id) === key && isEverSeen(view, entity)) ? [String(placed.number)] : []));
+    names.set(key, `${names.get(key)} in ${inShots.length === 1 ? 'shot' : 'shots'} ${list(inShots)}`);
   }
   return { entities: [...shown.values()], subjects: [...shown].filter(([key]) => subjects.has(key)).map(([, entity]) => entity), names };
 }

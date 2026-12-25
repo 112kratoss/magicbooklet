@@ -720,6 +720,25 @@ describe("Deliver's prompt", () => {
     await waitFor(() => expect(text()).toContain('GOAL: One continuous 7 s shot'));
   });
 
+  it('is copied as the layout is, pressed in the same moment as a change, and the old one is marked till then', async () => {
+    const writeText = vi.fn<(words: string) => Promise<void>>(async () => {});
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const { controller, show } = studio();
+    render(show(<LayoutDeliverPanel />));
+    const isBusy = () => document.querySelector('[data-layout-studio-prompt-text]')!.getAttribute('aria-busy');
+    await waitFor(() => expect(text()).toContain('GOAL'));
+    await waitFor(() => expect(isBusy()).toBe('false'));
+    const before = text();
+    act(() => void controller.commit('Notes', [{ op: 'update_shot', shotId: 'shot-1', notes: 'Amara waves at a bus' }]));
+    expect(text()).toBe(before);
+    expect(isBusy()).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the prompt' }));
+    expect(writeText.mock.calls.at(-1)![0]).toContain('Amara waves at a bus');
+    await waitFor(() => expect(text()).toBe(writeText.mock.calls.at(-1)![0]));
+    expect(isBusy()).toBe('false');
+    vi.unstubAllGlobals();
+  });
+
   it('is copied with one press, and says when it could not be', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));

@@ -405,6 +405,19 @@ describe('a film that is longer than one run', () => {
     expect(told(model, THREE, TAXI)).not.toHaveProperty('runs');
   });
 
+  it('is given the length its part of a longer film was: the shortest that has room for it', () => {
+    const model: LayoutHandoffModel = { ...HAPPY, lengths: [4, 6, 8, 10].map((seconds) => ({ seconds, value: seconds })), clip: { ...HAPPY.clip!, minSeconds: 3, maxSeconds: 10 } };
+    const long: Op[] = [...TAXI, { op: 'update_shot', shotId: 'sh2', durationS: 40 }];
+    const parted = told(model, [{ shotId: 'sh2', from: 0, to: 10 }, { shotId: 'sh2', from: 20, to: 26.5 }], long);
+    expect(parted.runs!.map(({ lasts_s: lasts, run_s: run }) => [lasts, run])).toEqual([[10, 10], [6.5, 8]]);
+    const part = told(model, [{ shotId: 'sh2', from: 20, to: 26.5 }], long);
+    expect(part.settings.duration).toBe(8);
+    expect(part.does_not_fit).toEqual(['HappyWan makes no run of 6.5 s: run the film at 8 s and cut off what comes after 6.5 s, or make it 8 s long.']);
+    // A shot has one length, which is changed: it is held to the nearest.
+    const shot = buildLayoutHandoff(build([], [...TAXI, { op: 'update_shot', shotId: 'sh2', durationS: 10.4 }]), 'sh2', model);
+    expect(shot.settings.duration).toBe(10);
+  });
+
   it("is held to the longest clip a model takes, where its runs are longer than that", () => {
     const film = told({ ...HAPPY, clip: { ...HAPPY.clip!, maxSeconds: 6 } }, THREE, TAXI);
     expect(film.does_not_fit[0]).toMatch(/HappyWan makes 6 s at most in one run\. Part it in 2, .*: shots 1 to 2 \(0 to 6 s\) and shot 3 \(6 to 10 s\)/u);

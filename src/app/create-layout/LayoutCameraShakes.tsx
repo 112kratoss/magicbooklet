@@ -4,12 +4,13 @@ import { useId, useMemo } from 'react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import type { LayoutShakeFeel } from '@/lib/layout-doc-limits';
+import { feltShakes } from '@/lib/layout-felt-shakes';
 import type { LayoutOpOf } from '@/lib/layout-op-schemas';
 import { snapToFrame } from '@/lib/layout-studio-timeline-math';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import { useLayoutStudio, useLayoutStudioActions, useLayoutStudioStore } from '@/lib/use-layout-studio';
 import { sceneOf, shotOf } from '@/lib/layout-view-host';
-import { layoutShakesAt } from '@/vendor/blockout/engine/evaluate';
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 
 import { STUDIO_PAIR_STYLE, STUDIO_SECTION_STYLE } from './layout-studio-styles';
 import { StudioNumberField, StudioSelect } from './LayoutStudioFields';
@@ -43,7 +44,13 @@ export default function LayoutCameraShakes() {
   const duration = shot?.duration ?? 0;
   const stilled = shakes?.length === 0;
   const byEffects = useMemo(
-    () => (scene && shot ? layoutShakesAt(scene, { ...shot, camera: { ...shot.camera, shakes: undefined } }).flatMap(({ by, time }) => (by && time < shot.duration ? [Number(time.toFixed(2))] : [])) : []),
+    () => {
+      if (!scene || !shot) return [];
+      // Those the camera is near enough to feel, as the report and the prompt have them.
+      const free = { ...shot, camera: { ...shot.camera, shakes: undefined } };
+      const evaluator = new ShotEvaluator(scene, free);
+      return feltShakes(scene, free, (time) => evaluator.evaluate(time, false)).flatMap(({ by, time }) => (by ? [Number(time.toFixed(2))] : []));
+    },
     [scene, shot],
   );
   const inputs: ShakeInput[] = (shakes ?? []).map((shake) => ({ atS: shake.time, durationS: shake.duration, strength: shake.strength, feel: shake.feel }));

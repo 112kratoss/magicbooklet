@@ -835,6 +835,63 @@ describe('a camera with many moves', () => {
     expect(words(past)).not.toMatch(/circles/u);
   });
 
+  it('goes round a car that drives and somebody who runs, and follows whom it stays behind, round a corner too', () => {
+    const on = (assetId: string, id: string, way: number, off: { x: number; z: number }, presetId: string) => {
+      const from = -way / 2;
+      const gait = (name: string) => (assetId.startsWith('person') ? { gait: name } : {});
+      return does(
+        { op: 'update_shot', shotId: 'sh1', durationS: 8 },
+        { op: 'add_entity', sceneId: 'sc1', entityId: id, assetId, x: from, z: 0, headingDeg: -90, label: id.toUpperCase() },
+        { op: 'set_marks', shotId: 'sh1', entityId: id, marks: [{ time: 0, x: from, z: 0, ...gait('stand') }, { time: 8, x: from + way, z: 0, ...gait('run') }] },
+        { op: 'set_camera', shotId: 'sh1', mark: { x: from + off.x, y: 1.6, z: off.z, lookAt: { x: from, y: 1, z: 0 } } },
+        { op: 'apply_camera_move', shotId: 'sh1', presetId, subjectId: id },
+      );
+    };
+    expect(on('vehicle.sedan', 'taxi', 90, { x: -9, z: 0 }, 'orbit-180')).toMatch(/^The camera (?:quickly )?circles to the (?:left|right), /u);
+    expect(on('person.woman', 'june', 40, { x: 0, z: 5 }, 'orbit-360')).toMatch(/circles to the (?:left|right), all the way round/u);
+    // The shortest there is, and one that ends twice as far off as it began.
+    expect(on('person.woman', 'june', 10, { x: -3, z: 0 }, 'orbit-45-low')).toMatch(/circles to the/u);
+    expect(on('person.woman', 'june', 15, { x: -3, z: 0 }, 'spiral-out-ascend')).toMatch(/circles to the/u);
+    expect(on('vehicle.sedan', 'taxi', 90, { x: -9, z: 0 }, 'follow-behind')).toMatch(/follows TAXI/u);
+    // Behind a car that turns off to the side it swings round in the scene, and stays behind it.
+    const corner = does(
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'taxi', assetId: 'vehicle.sedan', x: 0, z: 0, headingDeg: -90, label: 'TAXI' },
+      { op: 'set_marks', shotId: 'sh1', entityId: 'taxi', marks: [{ time: 0, x: 0, z: 0 }, { time: 6, x: 40, z: 0 }, { time: 12, x: 40, z: 40 }] },
+      { op: 'set_camera_marks', shotId: 'sh1', marks: [[0, -8, 0], [5, 26, 0], [6, 33, 1], [7, 38, 4], [8, 40, 7], [12, 40, 32]].map(([time, x, z]) => ({ time, x, y: 2, z, lookAt: { x: Math.min(40, (40 * time!) / 6), y: 1, z: Math.max(0, (40 * (time! - 6)) / 6) } })) },
+      { op: 'aim_lock', shotId: 'sh1', subjectId: 'taxi' },
+    );
+    expect(corner).toMatch(/^The camera (?:quickly )?follows TAXI, \d\d m, over the whole shot\./u);
+  });
+
+  it('goes round nobody it closes in on from far off, though it ends on their other side', () => {
+    // She runs 30 m; it comes from `far` behind her to `near` before her.
+    const words = (far: number, near: number, degrees: number) => {
+      const marks = Array.from({ length: 7 }, (_, index) => {
+        const [x, away, round] = [-15 + 5 * index, far + ((near - far) * index) / 6, ((-90 - (degrees * index) / 6) * Math.PI) / 180];
+        return { time: 2 * index, x: x + away * Math.sin(round), y: 1.6, z: away * Math.cos(round), lookAt: { x, y: 1.2, z: 0 }, focalLengthMm: 35 };
+      });
+      const runs = walks('june', [{ time: 0, x: -15, z: 0, gait: 'run', easeOut: 0 }, { time: 12, x: 15, z: 0, gait: 'run', easeIn: 0 }]);
+      return does(put('june', 'person.woman', -15, 0, -90), runs, { op: 'set_camera_marks', shotId: 'sh1', marks }, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' });
+    };
+    expect(words(12, 3, 120)).not.toMatch(/circles/u);
+    expect(words(6, 4, 120)).toMatch(/circles to the left/u);
+  });
+
+  it('turns the way it goes, past half way round and all the way', () => {
+    const pans = (every: number, ...degrees: number[]) => does(keys(...degrees.map((panDeg, index) => ({ time: 1 + index * every, z: 0, panDeg: ((panDeg + 180) % 360) - 180 }))));
+    expect(pans(2, 0, 90, 180, 270)).toMatch(/turns 270° to the left, from 1 to 7 s/u);
+    expect(pans(2, 0, 90, 180, 270, 360)).toMatch(/turns 360° to the left, from 1 to 9 s/u);
+    expect(pans(2, 0, 85, 170)).toMatch(/turns 170° to the left/u);
+    expect(pans(0.25, 0, 90, 180, 270)).toMatch(/whips 270° to the left/u);
+    expect(pans(0.25, 0, 90, 180, 270, 360)).toMatch(/whips 360° to the left/u);
+  });
+
+  it('passes over nobody who is not there yet', () => {
+    const over = keys({ time: 0, x: -4, y: 2.6, z: 0, panDeg: -90, tiltDeg: -20 }, { time: 12, x: 4, y: 2.6, z: 0, panDeg: 90, tiltDeg: -20 });
+    expect(does(JUNE, over, { op: 'set_presence', entityId: 'june', spans: [{ fromS: 9 }] })).not.toMatch(/JUNE/u);
+    expect(does(JUNE, over, { op: 'set_presence', entityId: 'june', spans: [{ fromS: 4 }] })).toMatch(/passes over JUNE/u);
+  });
+
   it('is a slow push and then a crash, though both go the same way', () => {
     const words = does(JUNE, keys({ time: 0, z: 9 }, { time: 10, z: 6 }, { time: 10.8, z: 2.4 }, { time: 12, z: 2.4 }));
     expect(words).toMatch(/slowly pushes forward, 3 m, from 0 to 10 s\. Then it quickly pushes forward, 3\.6 m, from 10 to 10\.8 s\. Then it holds still\.$/u);

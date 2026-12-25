@@ -66,6 +66,14 @@ describe('what a cut tells is in its picture', () => {
     expect(walks(6)).toContain('up to REN');
   });
 
+  it('nor up to whom somebody walks, of one the picture never has', () => {
+    const goes = (ren: number, to: number) => buildLayoutHandoff(doc([lasts(6), put('june', -2, 0), put('ren', ren, 0), camera(), { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: -2, z: 0, gait: 'walk' }, { time: 6, x: to, z: 0, gait: 'walk' }] }]), 'sh1', WORDS).prompt;
+    expect(goes(1.5, 0.7)).toMatch(/JUNE walks [^.]*up to REN/u);
+    // He stands a step past the edge of the picture, and she stops inside it.
+    expect(goes(2.8, 1.95)).toMatch(/JUNE walks [^.]*and stops/u);
+    expect(goes(2.8, 1.95)).not.toContain('REN');
+  });
+
   it('names a car that stands across the edge of the picture all through', () => {
     const { prompt } = buildLayoutHandoff(doc([lasts(5), put('june', 0.6, 0), put('taxi', -3, 0, { assetId: 'vehicle.sedan', headingDeg: 90, color: '#eab308' }), { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.4, z: 5, panDeg: 0, tiltDeg: -4, focalLengthMm: 35 } }]), 'sh1', CLIP);
     expect(prompt).toMatch(/TAXI is the yellow sedan car /u);
@@ -119,6 +127,13 @@ describe('what a cut says of the cuts round it', () => {
     const second = (from: number, to: number) => cutsOf(goes, [{ shotId: 'sh1', from: 0, to: 2 }, { shotId: 'sh1', from, to }])[1];
     expect(second(8, 10)).not.toContain('again');
     expect(second(2, 4)).toContain('the camera of shot 1 again');
+    // From the same place it is another picture, looking another way or with another lens.
+    const stays = (more: Op): Op[] => [lasts(10), put('kai', 0, 0), { op: 'set_camera_marks', shotId: 'sh1', marks: [{ time: 0, x: 0, y: 1.6, z: 5, panDeg: 0, tiltDeg: 0, focalLengthMm: 24 }, { time: 3, x: 0, y: 1.6, z: 5, panDeg: 0, tiltDeg: 0, focalLengthMm: 24 }, { time: 4, x: 0, y: 1.6, z: 5, panDeg: 0, tiltDeg: 0, focalLengthMm: 24, ...more }] }];
+    const later = (more: Op) => cutsOf(stays(more), [{ shotId: 'sh1', from: 0, to: 2 }, { shotId: 'sh1', from: 5, to: 8 }])[1];
+    expect(later({})).toContain('the camera of shot 1 again');
+    expect(later({ focalLengthMm: 135 })).not.toContain('again');
+    expect(later({ panDeg: 40 })).not.toContain('again');
+    expect(later({ tiltDeg: 30 })).not.toContain('again');
   });
 
   it('tells a sound as often as it is heard, and as long', () => {
@@ -221,6 +236,29 @@ describe('small untruths', () => {
       [{ shotId: 'sh1', from: 0, to: 4 }, { shotId: 'two', from: 0, to: 4 }],
     );
     expect(parts.looks).toBe('The man: a red coat. The man in shot 2: a blue suit.');
+  });
+
+  it('nor is one who has a look taken for one of another scene who has none', () => {
+    const two = (first: Op[], second: Op[]) =>
+      film(
+        [
+          lasts(4),
+          { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: 0, z: 0 },
+          camera(),
+          ...first,
+          { op: 'create_scene', sceneId: 'sc2', shotId: 'two', name: 'Two' },
+          lasts(4, 'two'),
+          { op: 'add_entity', sceneId: 'sc2', entityId: 'b', assetId: 'person.man', x: 0, z: 0 },
+          { op: 'set_camera', shotId: 'two', mark: { x: 0, y: 1.6, z: 7, panDeg: 0, tiltDeg: -3 } },
+          ...second,
+        ],
+        [{ shotId: 'sh1', from: 0, to: 2 }, { shotId: 'two', from: 0, to: 4 }, { shotId: 'sh1', from: 2, to: 4 }],
+      );
+    const red = (entityId: string): Op => ({ op: 'set_look', entityId, words: 'a red coat' });
+    expect(two([red('a')], []).parts.looks).toBe('The man in shots 1 and 3: a red coat.');
+    expect(two([], [red('b')]).parts.looks).toBe('The man in shot 2: a red coat.');
+    // Who looks the same may be the same, and so may two of whom nothing is said.
+    for (const same of [two([red('a')], [red('b')]), two([], [])]) expect(same.prompt).not.toMatch(/man in shot/u);
   });
 
   it('says short things by numbers that differ, and real speed of what is as good as that', () => {

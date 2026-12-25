@@ -87,6 +87,11 @@ describe('a shake of the camera, in the camera card', () => {
     expect([shakes(), state()]).toEqual([[], 'off']);
     press('Let them shake it');
     expect([shakes(), state()]).toEqual([undefined, 'on']);
+    // One too far off to be felt is not said to shake it, as the report does not.
+    const far = applyLayoutOps(burst.doc, [{ op: 'set_effect', sceneId: 'scene-1', effectId: 'far', kind: 'explosion', startS: 5, at: { x: 0, y: 0, z: -90 } }]);
+    if (!far.ok) throw new Error(JSON.stringify(far.errors));
+    act(() => store.setState({ doc: far.doc }));
+    expect(screen.getByText(/by themselves: here at 3 s\./u)).toBeTruthy();
     // With a shake of its own the list is the camera's, and its last one gone leaves the scene's.
     press('Shake the camera here');
     expect(screen.queryByRole('button', { name: 'Keep this camera still' })).toBeNull();

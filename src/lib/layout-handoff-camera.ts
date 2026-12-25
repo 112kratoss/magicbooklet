@@ -336,6 +336,18 @@ function slides(first: CameraState, later: readonly CameraState[], far: number, 
 
 const lengthOf = (places: ReadonlyArray<{ x: number; z: number }>): number => places.slice(1).reduce((sum, place, index) => sum + Math.hypot(place.x - places[index]!.x, place.z - places[index]!.z), 0);
 
+type Offset = { x: number; z: number };
+const roundsOf = (ways: readonly Offset[]): number => ways.slice(1).reduce((sum, way, index) => sum + degreesFrom(Math.atan2(ways[index]!.x, ways[index]!.z), Math.atan2(way.x, way.z)), 0);
+
+/** Whether it gets round somebody on their way, and does not keep its place beside them while their way itself turns a corner. */
+function getsRound(off: readonly Offset[], places: readonly Offset[]): boolean {
+  const first = off[0]!;
+  const isClear = ({ x, z }: Offset): boolean => Math.hypot(x, z) > 0.5;
+  if (!isClear(first) || !off.some((one) => isClear(one) && Math.abs(roundsOf([first, one])) >= ROUND_DEGREES)) return false;
+  const bends = roundsOf(places.slice(1).map((place, index) => offFrom(places[index]!, place)).filter(({ x, z }) => Math.hypot(x, z) > 0.05));
+  return Math.abs(bends) < PART.degrees || Math.abs(roundsOf(off.filter(isClear)) - bends) >= ROUND_DEGREES;
+}
+
 /** Whom the camera goes along with all through a stretch, and on which side of the way they go, whichever way they face: "follows JUNE". Null: it goes its own way. */
 function goesWith(view: LayoutShotView, times: readonly number[]): string | null {
   const cameras = times.map((time) => view.at(time).camera.position);
@@ -346,7 +358,7 @@ function goesWith(view: LayoutShotView, times: readonly number[]): string | null
     const own = lengthOf(places);
     if (own < ALONG.metres || went < own / 2) return [];
     const off = places.map((place, index) => ({ x: cameras[index]!.x - place.x, z: cameras[index]!.z - place.z }));
-    if (off.some(({ x, z }) => Math.hypot(x - off[0]!.x, z - off[0]!.z) > own * ALONG.drift)) return [];
+    if (off.some(({ x, z }) => Math.hypot(x - off[0]!.x, z - off[0]!.z) > own * ALONG.drift) || getsRound(off, places)) return [];
     const seen = times.map((time) => view.seen(entity.id, time));
     if (!seen.every((one) => one?.inFrame && Math.abs(one.across - 0.5) <= ALONG.across)) return [];
     const [from, to] = [places[0]!, places[places.length - 1]!];
@@ -374,6 +386,7 @@ function passesOver(view: LayoutShotView, times: readonly number[]): string | nu
       const p = off[index]!;
       const [dx, dz] = [q.x - p.x, q.z - p.z];
       const share = Math.min(1, Math.max(0, -(p.x * dx + p.z * dz) / (dx * dx + dz * dz || 1)));
+      if (!view.isThere(entity.id, times[index]! + (times[index + 1]! - times[index]!) * share)) return false;
       return Math.hypot(p.x + dx * share, p.z + dz * share) < OVER.above && p.up + (q.up - p.up) * share > -0.1;
     });
   });
@@ -524,10 +537,14 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     return goes && Math.abs(turned) >= ROUND_DEGREES ? turned : 0;
   };
   const tell = (leg: Stretch, lasts = leg.to - leg.from, withFigures = true) => moveWords(stepsOf(leg).map(at), lasts, aimed, withFigures, companyOf(leg), roundAimed(leg), (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
-  const isWhip = ({ from, to }: Stretch): boolean => {
+  const isWhip = (leg: Stretch): boolean => {
+    const { from, to } = leg;
     const [a, b] = [at(from), own(at(from), at(to))];
-    const turns = Math.max(Math.abs(degreesFrom(a.pan, b.pan)), Math.abs(degreesFrom(a.tilt, b.tilt)));
-    return turns >= WHIP.degrees && turns >= WHIP.pace * (to - from) && Math.hypot(b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z) <= WHIP.metres;
+    const steps = stepsOf(leg).map(at);
+    // Step by step: a turn past half way round ends nearer the other way, and one round somebody ends where it began.
+    const [panned, metres] = steps.slice(1).reduce(([pan, way], now, index) => [pan + degreesFrom(steps[index]!.pan, now.pan), way + Math.hypot(now.position.x - steps[index]!.position.x, now.position.y - steps[index]!.position.y, now.position.z - steps[index]!.position.z)], [0, 0]) as [number, number];
+    const turns = Math.max(Math.abs(degreesFrom(a.pan, b.pan)), Math.abs(panned), Math.abs(degreesFrom(a.tilt, b.tilt)));
+    return turns >= WHIP.degrees && turns >= WHIP.pace * (to - from) && metres <= WHIP.metres;
   };
   const farOf = (leg: Stretch): number => wayOf(leg).far;
   const allOf = legs.reduce((sum, leg) => sum + (jumpOf(leg) ? 0 : farOf(leg)), 0);
@@ -622,9 +639,9 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
 /** Going round something is going aside, of all the way it goes, by this share at least: a push into a face that drifts aside is a push. */
 const ASIDE = 0.6;
 /** Round whoever it keeps in its aim, it has gone this far at least: they walk on, so it may go any way in the scene meanwhile. */
-const ROUND_DEGREES = 45;
-/** And no nearer than this of the furthest it was from them. */
-const ROUND_AWAY = 2 / 3;
+const ROUND_DEGREES = 40;
+/** And no nearer than this of the furthest it was from them: a spiral out ends twice as far. */
+const ROUND_AWAY = 1 / 2;
 /** Turned further than this on a straight line, it goes past what it looks at, or over it, and not round it. */
 const PAST_DEGREES = 110;
 const offFrom = (them: { x: number; z: number }, from: { x: number; z: number }): { x: number; z: number } => ({ x: from.x - them.x, z: from.z - them.z });
@@ -637,6 +654,9 @@ interface MoveTold {
   turned: number;
   circles: boolean;
 }
+
+/** How far it turns, the way it went: past half way round its two ends are nearer the other way. */
+const pannedBy = (a: CameraState, b: CameraState, turned: number): number => (Math.abs(turned) > 180 ? turned : degreesFrom(a.pan, b.pan));
 
 /** What a leg does, in words: each part that is large enough to tell, or the one that is seen most. */
 function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, withFigures: boolean, company: string | null, round: number, slid: (a: CameraState, ...later: CameraState[]) => number): MoveTold {
@@ -655,7 +675,7 @@ function moveWords(path: readonly CameraState[], lasts: number, aimed: boolean, 
     sideways += (q.position.x - p.position.x) * across.x + (q.position.z - p.position.z) * across.z;
     turned += degreesFrom(p.pan, q.pan);
   }
-  const [pan, tilt, roll] = [degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt), degreesFrom(a.roll, b.roll)];
+  const [pan, tilt, roll] = [pannedBy(a, b, turned), degreesFrom(a.tilt, b.tilt), degreesFrom(a.roll, b.roll)];
   const zoom = b.focalLength - a.focalLength;
   const by = (figure: string, before = ' '): string => (withFigures ? `${before}${figure}` : '');
   const pace = metres / Math.max(0.1, lasts);
@@ -819,7 +839,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   /** "whips 170° to the left, to THE FIGURE, from 6.1 to 6.3 s": who is in the picture after it is nowhere else said. */
   const whipWords = (leg: Stretch): string => {
     const [a, b] = [view.at(leg.from).camera, view.at(leg.to).camera];
-    const [pan, tilt] = [degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt)];
+    const [pan, tilt] = [pannedBy(a, b, tell(leg).turned), degreesFrom(a.tilt, b.tilt)];
     const way = Math.abs(pan) >= Math.abs(tilt) ? `to the ${pan > 0 ? 'left' : 'right'}` : tilt > 0 ? 'up' : 'down';
     const [who] = shownAt(view, leg.to);
     return `whips${withFigures ? ` ${degreesWords(Math.abs(pan) >= Math.abs(tilt) ? pan : tilt)}` : ''} ${way}${who ? `, to ${view.nameOf(who.id)}` : ''}, ${whenOf(leg)}`;
