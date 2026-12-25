@@ -12,6 +12,7 @@ import type { ActorMark, CameraState, Entity, EntityState, ShotState, V3 } from 
 
 import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { liesAt } from './layout-fight';
+import { isPresentAt } from './layout-presence';
 import { projectPoint, sizeFromFill } from './layout-shot-report';
 
 const NEAR = 0.05;
@@ -174,7 +175,10 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
     seen(entityId, time) {
       const entity = byId.get(entityId);
       const state = stateOf(entityId, time);
-      return entity && state ? see(at(time).camera, aspect, entity, state.position, state.heading) : undefined;
+      if (!entity || !state) return undefined;
+      const seen = see(at(time).camera, aspect, entity, state.position, state.heading);
+      // Who has not appeared yet, or is gone, is in no part of the picture.
+      return isPresentAt(entity.presence, time) ? seen : { ...seen, inFrame: false };
     },
     nameOf(entityId) {
       const entity = byId.get(entityId);
