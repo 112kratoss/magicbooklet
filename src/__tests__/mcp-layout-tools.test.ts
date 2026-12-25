@@ -4,11 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { logBackendError } from '@/lib/backend-logger';
 import {
+  AGENT_LAYOUT_PICTURE_RATE_LIMIT,
   AGENT_LAYOUT_READ_RATE_LIMIT,
   AGENT_LAYOUT_WRITE_RATE_LIMIT,
   BackendRateLimitError,
@@ -22,6 +24,7 @@ import { applyLayoutOps } from '@/lib/layout-ops';
 import { LAYOUT_REPORT_LINES } from '@/lib/layout-report-lines';
 import * as shotReport from '@/lib/layout-shot-report';
 import { LAYOUT_AXES_WORDS, LAYOUT_EXPORT_WAIT_MAX_SECONDS, MCP_LAYOUT_TOOLS, measuredClipSeconds } from '@/lib/mcp-layout-tools';
+import { MCP_IMAGE_BLOCK_MAX_BYTES } from '@/lib/mcp-preview-image';
 import {
   MCP_GENERATION_WAIT_MAX_SECONDS,
   MCP_POSTS_SERVER_INSTRUCTIONS,
@@ -104,16 +107,19 @@ function harness({ doc = staged(place, walk, camera), title = 'Jetty', rpc = {},
     services: { ...defaultMcpToolServices(), enforceBackendRateLimit: enforce as never, now: () => Date.UTC(2026, 11, 22, 10, 0, 0) },
     onToolCall: (record) => records.push(record),
   };
-  const call = async (name: string, args: Record<string, unknown> = {}) => {
+  const raw = async (name: string, args: Record<string, unknown> = {}) => {
     const tool = MCP_TOOLS.find((candidate) => candidate.name === name)!;
-    const result = await runMcpTool(tool, tool.inputSchema.parse(args), context);
+    return runMcpTool(tool, tool.inputSchema.parse(args), context);
+  };
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await raw(name, args);
     return {
       failed: result.isError === true,
       text: result.content.map((block) => (block.type === 'text' ? block.text : '')).join('\n'),
       data: result.structuredContent as Record<string, any>, // eslint-disable-line @typescript-eslint/no-explicit-any
     };
   };
-  return { call, service, user, records, enforce, context };
+  return { call, raw, service, user, records, enforce, context };
 }
 
 describe('the layout tools an agent is offered', () => {
@@ -191,6 +197,123 @@ describe('list_layout_assets', () => {
     expect(fields.data.operations[0].required).toEqual(['shotId', 'entityId', 'mark']);
     expect(fields.text).toContain('"gait"');
     expect(enforce.mock.calls[0]![1]).toEqual({ ...AGENT_LAYOUT_READ_RATE_LIMIT, key: USER });
+  });
+});
+
+describe('a picture in the answer', () => {
+  const pngOf = async (result: { content: Array<{ type: string }> }) => {
+    const image = result.content.find((block) => block.type === 'image') as { data: string; mimeType: string } | undefined;
+    return image ? { mimeType: image.mimeType, bytes: Buffer.from(image.data, 'base64'), ...(await sharp(Buffer.from(image.data, 'base64')).metadata()) } : null;
+  };
+  /** Ana, a wall between her and the camera in the second shot, and a second shot that sees it. */
+  const two = () => staged(place, walk, camera, { op: 'add_entity', sceneId: 'sc1', entityId: 'wall', assetId: 'prim.wall', x: 0, z: -3 },
+    { op: 'create_shot', sceneId: 'sc1', shotId: 'sh2', durationS: 4 },
+    { op: 'set_camera', shotId: 'sh2', mark: { x: 0, y: 1.2, z: -8, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } });
+
+  it('comes only when it is asked for, as an image beside the text', async () => {
+    const { raw, enforce } = harness();
+    const without = await raw('get_layout', { layout_id: LAYOUT });
+    expect(await pngOf(without)).toBeNull();
+    expect(without.structuredContent).not.toHaveProperty('picture');
+
+    const shown = await raw('get_layout', { layout_id: LAYOUT, pictures: 'shot' });
+    const png = (await pngOf(shown))!;
+    expect(png).toMatchObject({ mimeType: 'image/png', format: 'png', width: 1224 });
+    expect(png.bytes.byteLength).toBeLessThan(MCP_IMAGE_BLOCK_MAX_BYTES);
+    const text = shown.content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
+    expect(text).toMatch(/PICTURE: shot sh1 at 0, 1\.6, 3\.2, 4\.8, 6\.4, 8 s/u);
+    expect(text).toMatch(/It is not the clip/u);
+    expect(text).toContain('What the camera sees');
+    expect(shown.structuredContent).toMatchObject({ picture: { drawn: expect.arrayContaining([{ shot_id: 'sh1', at_s: 8 }]) }, reports: expect.any(Array) });
+    // One read each, as without a picture, and the picture's own count beside the second.
+    expect(enforce.mock.calls.map(([, limit]) => limit.scope)).toEqual(['agent:layout-read', 'agent:layout-read', 'agent:layout-picture']);
+  });
+
+  it('draws the plan, chosen moments, and the start and end of every shot, and says what is hidden and by what', async () => {
+    const { raw } = harness({ doc: two() });
+    const plan = await raw('get_layout', { layout_id: LAYOUT, shot_id: 'sh2', pictures: 'above' });
+    expect((await pngOf(plan))!.width).toBeGreaterThan(500);
+    expect(plan.structuredContent).toMatchObject({ picture: { about: expect.stringMatching(/shot sh2 from straight above/u) } });
+
+    const at = await raw('get_layout', { layout_id: LAYOUT, shot_id: 'sh2', pictures_at: [3, 0.5] });
+    expect(at.structuredContent).toMatchObject({
+      picture: { drawn: [{ shot_id: 'sh2', at_s: 0.5 }, { shot_id: 'sh2', at_s: 3 }], hidden: [expect.objectContaining({ shot_id: 'sh2', entity_id: 'ana', behind: 'wall' })] },
+    });
+    expect(JSON.stringify(at.content)).toMatch(/SEEN, each at its worst moment drawn: ana is \d+% hidden by wall at/u);
+
+    const all = await raw('get_layout', { layout_id: LAYOUT, pictures: 'all' });
+    expect(all.structuredContent).toMatchObject({ picture: { drawn: [{ shot_id: 'sh1', at_s: 0 }, { shot_id: 'sh1', at_s: 8 }, { shot_id: 'sh2', at_s: 0 }, { shot_id: 'sh2', at_s: 4 }] } });
+  });
+
+  it('refuses a moment past the shot, or moments for a plan, by the field and what to send', async () => {
+    const { call } = harness();
+    expect((await call('get_layout', { layout_id: LAYOUT, pictures_at: [2, 9] })).text).toMatch(/pictures_at 9 is outside shot sh1: send seconds from 0 to 8/u);
+    expect((await call('get_layout', { layout_id: LAYOUT, pictures: 'above', pictures_at: [1] })).text).toMatch(/pictures_at is for pictures shot, not above/u);
+  });
+
+  it('shows the shots an edit changed, after it, and never fails an edit that was saved', async () => {
+    const edit = { layout_id: LAYOUT, doc_version: 4, ops: [walk], pictures: true };
+    const shown = await harness().raw('edit_layout', edit);
+    expect(await pngOf(shown)).not.toBeNull();
+    expect(shown.structuredContent).toMatchObject({ doc_version: 5, picture: { drawn: [{ shot_id: 'sh1', at_s: 0 }, { shot_id: 'sh1', at_s: 8 }] } });
+
+    const broken = harness();
+    broken.context.services.drawLayoutPictures = async () => { throw new Error('no picture'); };
+    const saved = await broken.raw('edit_layout', edit);
+    expect(saved.isError).toBeFalsy();
+    expect(await pngOf(saved)).toBeNull();
+    expect(saved.structuredContent).toMatchObject({ doc_version: 5, picture: { about: expect.stringMatching(/could not be drawn/u) } });
+    expect(JSON.stringify(saved.content)).toMatch(/Everything else in this answer stands/u);
+    expect(logBackendError).toHaveBeenCalledWith('mcp_layout_picture_failed', expect.anything());
+  });
+
+  it('has a limit of its own: past it the text is answered, the edit is saved, and the words say when to ask again', async () => {
+    expect(AGENT_LAYOUT_PICTURE_RATE_LIMIT).toEqual({ scope: 'agent:layout-picture', limit: 60, windowSeconds: 600 });
+    for (const [name, args] of [['get_layout', { layout_id: LAYOUT, pictures: 'shot' }], ['edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [walk], pictures: true }]] as const) {
+      const { raw, enforce, context } = harness();
+      const draw = vi.fn();
+      context.services.drawLayoutPictures = draw;
+      enforce.mockImplementation(async (_client, limit) => {
+        if (limit.scope === AGENT_LAYOUT_PICTURE_RATE_LIMIT.scope) throw new BackendRateLimitError({ allowed: false, limit: 60, remaining: 0, retryAfterSeconds: 42, resetAt: '2026-12-22T10:10:00Z' });
+      });
+      const result = await raw(name, args);
+      expect(result.isError, name).toBeFalsy();
+      expect(await pngOf(result), name).toBeNull();
+      expect(draw, name).not.toHaveBeenCalled();
+      expect(result.structuredContent, name).toMatchObject({ reports: expect.any(Array), picture: { retry_after_seconds: 42, reset_at: '2026-12-22T10:10:00Z' } });
+      expect(JSON.stringify(result.content), name).toMatch(/No picture: 60 answers with one .* Ask again in 42 seconds \(2026-12-22T10:10:00Z\)\. Everything else in this answer stands/u);
+      expect(enforce.mock.calls.at(-1)![1], name).toEqual({ ...AGENT_LAYOUT_PICTURE_RATE_LIMIT, key: USER });
+    }
+  });
+
+  it('looks for the subjects of report_on, labelled or not', async () => {
+    const half = { op: 'add_entity', sceneId: 'sc1', entityId: 'box', assetId: 'prim.cube', x: 0, z: -4 };
+    const doc = staged(place, { op: 'add_entity', sceneId: 'sc1', entityId: 'ben', assetId: 'person.man', x: 0, z: -2 }, half,
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: -9, lookAt: { x: 0, y: 1, z: 0 }, focalLengthMm: 35 } });
+    const hidden = async (more: Record<string, unknown>) =>
+      ((await harness({ doc }).raw('get_layout', { layout_id: LAYOUT, pictures_at: [0], ...more })).structuredContent as { picture: { hidden: { entity_id: string }[] } }).picture.hidden.map((one) => one.entity_id);
+    expect(await hidden({})).not.toContain('ben');
+    expect(await hidden({ report_on: ['ben'] })).toContain('ben');
+  });
+
+  it('draws no shot after an edit that only took one away', async () => {
+    const result = await harness({ doc: two() }).raw('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'delete_shot', shotId: 'sh2' }], pictures: true });
+    expect(result.isError).toBeFalsy();
+    expect(await pngOf(result)).toBeNull();
+    expect(result.structuredContent).toMatchObject({ picture: { about: expect.stringMatching(/changed no shot that is still in the layout/u) } });
+  });
+
+  it('says nothing of a picture where an edit changed no shot', async () => {
+    const renamed = await harness().raw('edit_layout', { layout_id: LAYOUT, doc_version: 4, title: 'Another name', pictures: true });
+    expect(renamed.isError).toBeFalsy();
+    expect(await pngOf(renamed)).toBeNull();
+    expect(renamed.structuredContent).not.toHaveProperty('picture');
+  });
+
+  it('writes ids in the picture and its words, never the creator’s', async () => {
+    const doc = staged({ ...place, label: HOSTILE.slice(0, 40) }, walk, camera);
+    const result = await harness({ doc, title: HOSTILE }).raw('get_layout', { layout_id: LAYOUT, pictures: 'shot' });
+    expect(JSON.stringify((result.structuredContent as { picture: unknown }).picture)).not.toContain('Ignore');
   });
 });
 

@@ -258,9 +258,9 @@ export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<str
  * changed (shots of a scene film the same people), as the document has them after it. A subject
  * that was removed is in no scene any more: its scene is the one `before`, the document the batch
  * was applied to, has it in. Without that document, or for a removal it does not explain, every
- * scene's shots count. For a batch that names none, the first shot.
+ * scene's shots count.
  */
-export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
+export function shotsChangedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
   const named = new Set<string>();
   for (const op of ops) {
     for (const [key, value] of Object.entries(op)) {
@@ -300,8 +300,13 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
     const inScene = named.has(scene.id) || scene.entities.some((entity) => named.has(entity.id)) || scene.shots.some((shot) => staged.has(shot.id));
     for (const shot of scene.shots) (named.has(shot.id) ? direct : inScene ? beside : tookAway ? maybe : []).push(shot.id);
   }
-  const touched = [...direct, ...beside, ...maybe];
-  return touched.length > 0 ? touched : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
+  return [...direct, ...beside, ...maybe];
+}
+
+/** The shots to report on after a batch: the ones it changed, or the first shot where it changed none that is still here. */
+export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
+  const changed = shotsChangedBy(ops, doc, before);
+  return changed.length > 0 ? changed : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
 }
 
 export interface LayoutAgentReport {

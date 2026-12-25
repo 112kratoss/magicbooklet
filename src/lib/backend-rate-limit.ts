@@ -495,6 +495,17 @@ export const AGENT_LAYOUT_WRITE_RATE_LIMIT = {
 } as const;
 
 /**
+ * Answers with a picture, of either kind of call above and beside its own count: a picture is drawn
+ * here and costs far more than the text it comes with (up to `LAYOUT_PICTURE_LIMITS.work`). Past
+ * it the text is answered and the picture refused, with when the next may be asked for.
+ */
+export const AGENT_LAYOUT_PICTURE_RATE_LIMIT = {
+  scope: 'agent:layout-picture',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
  * `upload_input` calls per account (the MCP server): checked before any byte is fetched, so a
  * loop of large or failing downloads is counted and stopped, where the sign step's own limit
  * (`TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT`) would see only the downloads that reached it.
