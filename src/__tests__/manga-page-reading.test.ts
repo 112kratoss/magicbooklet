@@ -165,7 +165,14 @@ describe('the moments a clip films', () => {
     expect(heard(15, true)).toEqual(['Oh, wow.']);
     expect(heard(5, true)).toEqual(['Oh, wow.']);
     expect(mangaMostSpeechSeconds(15, true)).toBe(4.5);
-    expect(mangaMostSpeechSeconds(5, true)).toBe(2);
+    // The line a reader is told to write, about eight words, is said in a fight of the default length too.
+    expect(heard(10, true)).toEqual(['Oh, wow.']);
+    const one = (seconds: number, line: string) => chooseMangaMoments([panel('a', null, { lines: [says(line)] }), panel('b', null)], seconds, true).flatMap(({ lines }) => lines);
+    expect(one(10, 'You should never have come back here alone.')).toHaveLength(1);
+    expect(one(10, 'お前はここへ戻るべきではなかった')).toHaveLength(1);
+    expect(one(5, 'You should never have come back here alone.')).toHaveLength(0);
+    expect(mangaMostSpeechSeconds(10, true)).toBeLessThan(4.3);
+    expect(mangaMostSpeechSeconds(5, true)).toBeCloseTo(2.1);
   });
 
   it('cuts speech from the lightest panel first until the clip has room for the drawing', () => {

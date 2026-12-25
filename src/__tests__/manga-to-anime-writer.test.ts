@@ -435,6 +435,24 @@ describe('who reads the pages', () => {
     }
   });
 
+  it('turns pages down when the strong reader does so only on the second ask, whatever the everyday writers made of them', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const read = vi.fn(() => {
+        asked += 1;
+        return asked === 1 ? new Promise(() => undefined) : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ blockingProblem: 'sexual' }) }), 60_000); });
+      });
+      const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: (async () => ({ enhancedPrompt: weak })) as never, read: read as never });
+      const turnedDown = expect(reading).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+      await vi.advanceTimersByTimeAsync(175_000);
+      await turnedDown;
+      expect(asked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is the everyday writers when the strong reader fails or answers nothing that can be read', async () => {
     for (const read of [async () => { throw new Error('Kie API returned 500'); }, async () => ({ enhancedPrompt: 'not json' })]) {
       const { asks, call } = writers(weak);
@@ -984,6 +1002,36 @@ describe('the direction', () => {
         expect(directed()).toBe(2);
       } finally {
         vi.useRealTimers();
+      }
+    });
+
+    it('gives a wanting direction a part of its own to be bettered in, not what is left of this one', async () => {
+      vi.useFakeTimers();
+      try {
+        // Asked again with 110 s left, a director who takes up to 151 was answered for by the everyday writers.
+        const { read, directed } = studio([60, 140], [slow, DIRECTION]);
+        const call = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = part(await settled(), { read, call });
+        await vi.advanceTimersByTimeAsync(61_000);
+        const kept = await made;
+        expect(kept).toMatchObject({ unfinished: true, direction: { tries: 1 } });
+        expect(directed()).toBe(1);
+        const again = part(kept, { read, call });
+        await vi.advanceTimersByTimeAsync(141_000);
+        const checked = await part(await again, { read, call });
+        expect(checked.brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('directs afresh when the direction it kept no longer reads, as after a deploy between two parts', async () => {
+      for (const text of ['{"shots":[]}', JSON.stringify({ ...JSON.parse(DIRECTION), worldRules: 'Use original designs.' })]) {
+        const { read, directed } = studio([0]);
+        const done = await part({ ...await settled(), direction: { text, tries: 1, toReview: true } }, { read, call: vi.fn() });
+        expect(done.brief).toContain('sprints over the bridge');
+        expect(directed()).toBe(1);
       }
     });
 

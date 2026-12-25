@@ -284,24 +284,58 @@ function escapeRegExp(value: string): string {
  * among the rules of the world, and one renamed everybody in its shots (2026-12-26). A finished film was made
  * from such a brief: one of its two fighters was somebody else.
  */
-const PUTS_OTHERS_IN = /\boriginal\s+(?:[\w-]+\s+){0,3}(?:designs?|characters?|fighters?|figures?|identit(?:y|ies)|models?|cast|duo|pair|trio|quartet|likeness(?:es)?)\b|\b(?:new|distinct|generic|alternative)\s+(?:new\s+)?(?:character|fighter|cast)\s+(?:designs?|models?)\b|\bproduction labels?\b|\bcopyright\w*|\btrademark\w*|\brecogni[sz]able\s+(?:[\w-]+\s+){0,2}(?:characters?|cast|likeness(?:es)?|franchise)\b/i;
+const CALLS_THEM_ORIGINAL = new RegExp([
+  // "Use original fighter designs", "original character identities": never what a story calls a thing in it.
+  /(?<!\b(?:the|his|her|its|their)\s)\boriginal\s+(?:[\w-]+\s+){0,2}(?:designs?|characters|likenesses|identities)\b/,
+  /\boriginal\s+character\s+(?:designs?|models?|identit(?:y|ies))\b/,
+  // "Use two original adult fighters", "an original quartet".
+  /\b(?:use|with|as|an?|two|three|four)\s+original\s+(?:[\w-]+\s+){0,2}(?:fighters?|figures?|character|cast|duo|pair|trio|quartet)\b/,
+  // "Original adult fighters with distinct silhouettes", at the start of a sentence.
+  /(?:^|[.!?:;]\s+)original\s+(?:[\w-]+\s+){0,2}(?:fighters|figures)\b/,
+].map(({ source }) => source).join('|'), 'i');
+const WILL_NOT_HAVE_THEM = /\b(?:new|distinct|generic|alternative)\s+(?:new\s+)?(?:character|fighter|cast)\s+(?:designs?|models?)\b|\bproduction labels?\b|\bcopyright\w*|\btrademarked\b|\brecogni[sz]able\s+(?:[\w-]+\s+){0,2}(?:characters?|cast|likeness(?:es)?|franchise)\b/i;
+
+/** Somebody named as a screen name is, in capitals, who is neither of the cast nor in the story: "THE KITE". */
+function namesSomebodyElse(text: string, film: Pick<DirectedFilm, 'cast' | 'moments' | 'gist' | 'outcome'>): boolean {
+  const known = new Set([film.gist, film.outcome, ...film.moments.map(({ moment }) => moment), ...film.cast.map(({ screenName }) => screenName)]
+    .flatMap((told) => (told ?? '').toUpperCase().match(/[\p{L}\p{N}]+/gu) ?? []));
+  // A short name is still theirs: THE COOK is THE RED HAIRED COOK.
+  return [...text.matchAll(/\bTHE\s+((?:[A-Z][A-Z'’-]+\s*)+)/g)]
+    .some(([, name]) => (name.replace(/['’]S\b/g, '').match(/[A-Z]+/g) ?? []).every((word) => word === 'THE' || !known.has(word)));
+}
 
 /**
- * Whether an answer about the film is about other people than its cast: it says so somewhere, or gives them
- * all other names. Who they are was settled from the person's own pages, so such a
- * direction is none of this film's, and is not used.
+ * Whether an answer about the film is about other people than its cast: it says so somewhere, or it names
+ * somebody the story does not have where one it is about is nowhere. Who they are was settled from the
+ * person's own pages, so such a direction is none of this film's, and is not used.
  */
-export function replacesTheCast(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments'>): boolean {
-  const said = (value: unknown): boolean => (typeof value === 'string'
-    ? PUTS_OTHERS_IN.test(value)
-    : value !== null && typeof value === 'object' && Object.values(value).some(said));
-  if (said(answer)) return true;
-  // Renamed: the list of who moves how, and every shot, names people and none of them is of the cast.
-  const names = (texts: readonly unknown[]) => namesIn(texts.map((text) => spellScreenNames(textOf(text), film.cast)).join(' '), film.cast).length;
-  const movers = records(answer.movement).map(({ screenName }) => screenName).filter((name) => textOf(name));
-  return movers.length > 0 && names(movers) === 0
-    && names(records(answer.shots).map(({ act }) => act)) === 0
-    && names(film.moments.map(({ moment }) => moment)) > 0;
+export function replacesTheCast(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'gist' | 'outcome'>): boolean {
+  const story = [film.gist, film.outcome, ...film.moments.map(({ moment }) => moment)].join(' ');
+  const texts = (value: unknown): string[] => (typeof value === 'string'
+    ? [value]
+    : value !== null && typeof value === 'object' ? Object.values(value).flatMap(texts) : []);
+  // A story of an original and its copies may speak of them.
+  const calls = /\boriginals?\b/i.test(story) ? WILL_NOT_HAVE_THEM : new RegExp(`${CALLS_THEM_ORIGINAL.source}|${WILL_NOT_HAVE_THEM.source}`, 'i');
+  if (texts(answer).some((text) => calls.test(text))) return true;
+
+  const spelled = (values: readonly unknown[]) => values.map((value) => spellScreenNames(textOf(value), film.cast)).join(' . ');
+  // A review holds only the acts it puts right: one about somebody else is wrong whoever else is missing from it.
+  if (!Array.isArray(answer.shots)) return namesSomebodyElse(spelled(records(answer.faults).map(({ repairedAct }) => repairedAct)), film);
+  const acts = spelled(records(answer.shots).map(({ act }) => act));
+  if (!namesSomebodyElse(acts, film)) return false;
+  const told = `${acts} . ${spelled(records(answer.movement).map(({ screenName }) => screenName))}`;
+  const inMoments = film.moments.map(({ moment }) => namesIn(moment, film.cast));
+  const often = film.cast.map((member) => inMoments.filter((named) => named.includes(member)).length);
+  // Whom the story is about: in half its moments and more, or in more of them than anybody else.
+  const theirs = film.cast.filter((_, index) => often[index] > 0 && (often[index] * 2 >= film.moments.length || often[index] === Math.max(...often)));
+  return theirs.some((member) => !namesIn(told, film.cast).includes(member) && !namedForShort(told, member, film.cast));
+}
+
+/** THE COOK for THE RED HAIRED COOK: the last word of a name, when nobody else's ends so. */
+function namedForShort(text: string, { screenName }: Pick<DirectedCastMember, 'screenName'>, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): boolean {
+  const last = (name: string) => name.split(/[\s-]+/).at(-1) ?? '';
+  return cast.filter((member) => last(member.screenName) === last(screenName)).length === 1
+    && new RegExp(`\\b${escapeRegExp(last(screenName))}\\b`, 'i').test(text);
 }
 
 /** A screen name however a writer spelled it: "the white-haired fighter" is THE WHITE HAIRED FIGHTER. */
@@ -477,7 +511,9 @@ export function slownessOf(answer: Readonly<Record<string, unknown>>, plan: Mang
     problems.push(`Only ${hits} ${plan.fight ? 'hits' : 'moves'}: this film needs at least ${leastHits}. Give the small acts less time and fill the long takes.`);
   }
   if (plan.shots.length < least) problems.push(`Only ${plan.shots.length} shots: cut it into at least ${least}.`);
-  const standing = plan.shots.flatMap(({ says, hits: own }, index) => (says.length > 0 && own === 0 ? [index + 1] : []));
+  // A caption and a thought have nobody who speaks.
+  const lines = filmLines(film.moments);
+  const standing = plan.shots.flatMap(({ says, hits: own }, index) => (own === 0 && says.some((line) => lines[line]?.kind === 'speech' && lines[line].speaker) ? [index + 1] : []));
   if (standing.length) problems.push(`Shot ${standing.join(', ')}: the speaker stands still. Give them a move that carries their whole body while they speak.`);
   const slow = plan.shots.flatMap(({ act, camera }, index) => (SLOW.test(`${act} ${camera}`) || STILL_CAMERA.test(camera) ? [index + 1] : []));
   if (slow.length) problems.push(`Shot ${slow.join(', ')} slows down or stands still: play it at full speed.`);

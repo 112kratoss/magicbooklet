@@ -1,5 +1,6 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { crc32 } from 'node:zlib';
 
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,8 @@ import {
   sheetsToDraw,
 } from '@/lib/manga-close-look';
 import { MANGA_ANSWERING_LINE_RULE } from '@/lib/manga-page-reading';
-import { cutMangaPanels, mangaCutArea } from '@/lib/manga-panel-cuts';
+import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
+import { cutMangaPanels, mangaCutArea, mangaPageSize } from '@/lib/manga-panel-cuts';
 import {
   buildMangaReadingPrompt,
   lookCloser,
@@ -200,12 +202,27 @@ describe('the reading once it is settled', () => {
     expect(plan.map(({ panel }) => panel)).toEqual([2, 3, 4, 5]);
   });
 
+  it('gives nobody real their likeness back, and mixes up nobody who shares a screen name', () => {
+    // Somebody real is filmed as somebody made up, whose look the first reader wrote.
+    const real = { ...reading, cast: [{ ...DUEL.cast[0], realPerson: true }, DUEL.cast[1]] };
+    expect(sheetsToDraw(real).map(({ member }) => member.screenName)).toEqual(['THE GUARD']);
+    const looked = { panels: [], sheets: ['THE COURIER', 'THE GUARD'] };
+    expect(settledReading(real, { story: null, cast: DESIGN }, looked).cast[0].look).toBe(DUEL.cast[0].look);
+    // A child and the same one grown up: one sheet would dress both.
+    const twice = { ...reading, cast: [DUEL.cast[0], { ...DUEL.cast[0], look: 'A small girl in a school coat.' }, DUEL.cast[1]] };
+    expect(sheetsToDraw(twice).map(({ member }) => member.screenName)).toEqual(['THE GUARD']);
+    expect(settledReading(twice, { story: null, cast: DESIGN }, looked).cast.slice(0, 2).map(({ look }) => look)).toEqual([DUEL.cast[0].look, 'A small girl in a school coat.']);
+  });
+
   it('leaves what is said out of what is done: the lines are kept apart, and an act that speaks is voiced twice', () => {
     const act = (bMoment: string) => settle({ story: { ...STORY, bPanels: [{ aPanel: 5, bMoment, cResult: 'no strike', dSpeakers: [] }] } }).panels[4].moment;
     expect(act('THE GUARD flies over the rail. THE COURIER says OH.')).toBe('THE GUARD flies over the rail.');
     expect(act('THE GUARD looks startled and says, “OH. OH, WOW.” He reaches for the rail.')).toBe('THE GUARD looks startled. He reaches for the rail.');
     expect(act('She holds a hand beside her cheek. She says.')).toBe('She holds a hand beside her cheek.');
     expect(act('THE COURIER grins, saying nothing.')).toBe('THE COURIER grins.');
+    // What is done after the words is still done.
+    expect(act('THE GUARD says nothing and drives a knee into her ribs.')).toBe('THE GUARD drives a knee into her ribs.');
+    expect(act('THE GUARD grins, says OH and swings.')).toBe('THE GUARD grins and swings.');
     // Nothing else in it: the act is the first reader's.
     expect(act('THE COURIER says OH.')).toBe(reading.panels[4].moment);
   });
@@ -383,7 +400,22 @@ describe('looking closer, as a part of the write of its own', () => {
 
   it('holds the film to the age anybody wrote down on the way', async () => {
     expect((await studio().look()).reading.underAge).toBe(false);
-    expect((await studio({ panel: { ...PANEL_LOOK, fMoment: 'THE GUARD, a schoolboy, stops the punch.' } }).look()).reading.underAge).toBe(true);
+    const young = { ...PANEL_LOOK, fMoment: 'THE GUARD, a schoolboy, stops the punch.' };
+    expect((await studio({ panel: young }).look()).reading.underAge).toBe(true);
+    // Also when nobody could settle what was seen, and when what was settled is not used.
+    const down = new Error('Kie API returned 503');
+    expect((await studio({ panel: young, story: down, design: down }).look()).reading.underAge).toBe(true);
+    expect((await studio({ panel: young, story: { ...STORY, dGist: 'THE COURIER is naked.' } }).look()).reading.underAge).toBe(true);
+  });
+
+  it('turns pages down that may be filmed of an adult only, once a look has seen somebody younger', async () => {
+    const reading = { cast: [{ ...DUEL.cast[0], look: 'A lean woman in a red bikini.' }, DUEL.cast[1]] };
+    const young = { ...PANEL_LOOK, fMoment: 'THE COURIER, a schoolgirl, punches.' };
+    expect((await studio({ reading }).look()).scene).toBeTruthy();
+    const down = new Error('Kie API returned 503');
+    for (const change of [{}, { story: down, design: down }]) {
+      await expect(studio({ reading, panel: young, ...change }).look()).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+    }
   });
 });
 
@@ -392,6 +424,33 @@ describe('cutting a panel out', () => {
     expect(mangaCutArea(box(100, 200, 300, 600), 1000, 2000)).toEqual({ left: 140, top: 80, width: 520, height: 640 });
     expect(mangaCutArea(box(0, 0, 1000, 1000), 800, 1200)).toEqual({ left: 0, top: 0, width: 800, height: 1200 });
     expect(mangaCutArea(box(990, 990, 1000, 1000), 10, 10)).toEqual({ left: 9, top: 9, width: 1, height: 1 });
+  });
+
+  it('shrinks a page of many pixels before it is held, and turns down one that says it has far more', async () => {
+    const half = (background: string) => sharp({ create: { width: 2500, height: 4000, channels: 3, background } }).png().toBuffer();
+    const large = await sharp({ create: { width: 5000, height: 4000, channels: 3, background: '#000' } })
+      .composite([{ input: await half('#ff0000'), left: 0, top: 0 }, { input: await half('#0000ff'), left: 2500, top: 0 }]).png().toBuffer();
+    // A few hundred bytes that open as a picture of 144 million pixels.
+    const bomb = Buffer.from(await sharp({ create: { width: 10, height: 10, channels: 3, background: '#fff' } }).png().toBuffer());
+    bomb.writeUInt32BE(12_000, 16);
+    bomb.writeUInt32BE(12_000, 20);
+    bomb.writeUInt32BE(crc32(bomb.subarray(12, 29)), 29);
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const server = http.createServer((request, response) => { response.end(request.url === '/large' ? large : bomb); });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    try {
+      const at = (path: string) => `http://127.0.0.1:${(server.address() as AddressInfo).port}/${path}`;
+      const [right, none] = await cutMangaPanels([at('large'), at('bomb')], [{ page: 1, box: box(0, 600, 1000, 1000) }, { page: 2, box: box(0, 0, 500, 500) }], 10_000);
+      const { dominant } = await sharp(Buffer.from(right!.replace(/^data:image\/jpeg;base64,/, ''), 'base64')).stats();
+      expect(dominant.b).toBeGreaterThan(dominant.r);
+      expect(none).toBeNull();
+      expect(JSON.stringify(warned.mock.calls)).toMatch(/pixel limit/);
+      expect(mangaPageSize(5000, 4000)).toBeLessThan(5000);
+      expect(mangaPageSize(1100, 1600)).toBe(1600);
+    } finally {
+      warned.mockRestore();
+      server.close();
+    }
   });
 
   it('answers each panel as a picture, reads a page once, and leaves out what cannot be cut', async () => {

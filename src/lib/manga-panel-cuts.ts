@@ -17,6 +17,10 @@ const MARGIN = 60;
 const LONGEST_SIDE = 1024;
 /** More than any page the app's uploads take: a link that answers with more is not one of them. */
 const MOST_PAGE_BYTES = 40 * 1024 * 1024;
+/** A file of a few kilobytes can say it is a picture of any size: the limit the app's own inputs are held to. */
+const MOST_PAGE_PIXELS = 100_000_000;
+/** What a page is shrunk to before its pixels are held, 36 MB of them: a panel still fills its cut. */
+const HELD_PIXELS = 12_000_000;
 
 export type MangaCut = Readonly<{ page: number; box: MangaBox }>;
 
@@ -33,38 +37,55 @@ export function mangaCutArea(box: MangaBox, width: number, height: number): { le
   };
 }
 
-/** A page's pixels, turned as it is seen: the reader measured it upright. */
-async function readPage(url: string, signal: AbortSignal) {
+/** The longest side a page of this size is held at. */
+export function mangaPageSize(width: number, height: number): number {
+  return Math.ceil(Math.max(width, height) * Math.min(1, Math.sqrt(HELD_PIXELS / (width * height))));
+}
+
+async function fetchPage(url: string, signal: AbortSignal): Promise<Buffer> {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`A page could not be read (${response.status}).`);
   if (Number(response.headers.get('content-length') ?? 0) > MOST_PAGE_BYTES) throw new Error('A page is too large to cut.');
-  return await decodeImage(Buffer.from(await response.arrayBuffer()))
-    .rotate().flatten({ background: '#ffffff' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  return Buffer.from(await response.arrayBuffer());
+}
+
+/** A page's pixels, turned as it is seen: the reader measured it upright. */
+async function readPage(bytes: Buffer) {
+  const limits = { limitInputPixels: MOST_PAGE_PIXELS };
+  const { width, height } = await decodeImage(bytes, limits).metadata();
+  const longest = mangaPageSize(width, height);
+  return await decodeImage(bytes, limits)
+    .rotate().resize({ width: longest, height: longest, fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#ffffff' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
 }
 
 /**
  * Each panel as a JPEG data link, in the order asked for; null for one that could not be cut. A page
- * is read once, however many panels are cut out of it.
+ * is read once, however many panels are cut out of it, and one page's pixels are held at a time.
  */
 export async function cutMangaPanels(pageUrls: readonly string[], cuts: readonly MangaCut[], deadlineMs: number): Promise<(string | null)[]> {
   const signal = AbortSignal.timeout(Math.max(1, deadlineMs));
-  const pages = new Map<number, ReturnType<typeof readPage>>();
-  return await Promise.all(cuts.map(async ({ page, box }) => {
-    const url = pageUrls[page - 1];
-    if (!url) return null;
+  const numbers = [...new Set(cuts.map(({ page }) => page))].filter((page) => pageUrls[page - 1]);
+  const fetched = new Map(numbers.map((page) => [page, fetchPage(pageUrls[page - 1], signal)]));
+  // One that fails is met at its turn below.
+  for (const page of fetched.values()) page.catch(() => undefined);
+  const made: (string | null)[] = cuts.map(() => null);
+  for (const [page, bytes] of fetched) {
     try {
-      const read = pages.get(page) ?? readPage(url, signal);
-      pages.set(page, read);
-      const { data, info } = await read;
-      const cut = await decodeImage(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
-        .extract(mangaCutArea(box, info.width, info.height))
-        .resize({ width: LONGEST_SIDE, height: LONGEST_SIDE, fit: 'inside' })
-        .jpeg({ quality: 88 })
-        .toBuffer();
-      return `data:image/jpeg;base64,${cut.toString('base64')}`;
+      const { data, info } = await readPage(await bytes);
+      signal.throwIfAborted();
+      await Promise.all(cuts.map(async (wanted, index) => {
+        if (wanted.page !== page) return;
+        const cut = await decodeImage(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
+          .extract(mangaCutArea(wanted.box, info.width, info.height))
+          .resize({ width: LONGEST_SIDE, height: LONGEST_SIDE, fit: 'inside' })
+          .jpeg({ quality: 88 })
+          .toBuffer();
+        made[index] = `data:image/jpeg;base64,${cut.toString('base64')}`;
+      }));
     } catch (error) {
       logBackendWarning('manga_panel_not_cut', { page, error });
-      return null;
     }
-  }));
+  }
+  return made;
 }

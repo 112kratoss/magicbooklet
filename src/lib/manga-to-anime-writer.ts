@@ -283,6 +283,8 @@ const LEAST_REVIEW_MS = 15_000;
 const DIRECTOR_MS = 125_000;
 /** How many parts of a write may go to a direction that came back wanting: its story with a hole in it, or slow. */
 const MOST_DIRECTION_TRIES = 2;
+/** What the director needs to better one: with less of a part left than this, it is bettered in the next. */
+const DIRECTION_ROOM_MS = 155_000;
 /** A second look at a repair that lost an exchange is taken with this much time left. */
 const LOOK_AGAIN_MS = 25_000;
 const MIN_REVIEW_MS = 8_000;
@@ -1140,11 +1142,12 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
     .then(({ enhancedPrompt }) => parse(enhancedPrompt));
   let again: Promise<T> | undefined;
   let askAgain: ReturnType<typeof setTimeout> | undefined;
-  const answeredAgain = new Promise<T>((resolve) => {
+  const answeredAgain = new Promise<T>((resolve, reject) => {
     if (ask.againAfterMs === undefined) return;
     askAgain = setTimeout(() => {
       again = askStrongly();
-      again.then(resolve, () => undefined);
+      // Pages it turns down are turned down, whichever of its two asks says so.
+      again.then(resolve, (error) => { if (error instanceof StudioPicturesRefusedError) reject(error); });
     }, ask.againAfterMs);
   });
   const beside = setTimeout(askSecond, ask.secondAfterMs);
@@ -1282,7 +1285,8 @@ async function directFilm(
   }
   // A film that is slow alone is worth another ask, but not at the price of its review.
   const slowAlone = best !== null && best.missed === 0;
-  if (!best || (best.problems.length > 0 && answerBy - deps.now() >= SECOND_DIRECTION_MS + (slowAlone && !reviewLater ? REVIEW_MS : 0))) {
+  const room = reviewLater ? DIRECTION_ROOM_MS : SECOND_DIRECTION_MS + (slowAlone ? REVIEW_MS : 0);
+  if (!best || (best.problems.length > 0 && answerBy - deps.now() >= room)) {
     try {
       const again = await ask(best
         ? `\n\nYour last version, as JSON:\n${best.text}\n\nWhat is wrong with it:\n${best.problems.map((problem) => `- ${problem}`).join('\n')}\nDirect the film again with that put right.`
@@ -1398,7 +1402,7 @@ async function finishMangaScene(
     givenFrame: givenFrameOf(opening, mangaPanelPlace(moments[0]?.box ?? null), durationSeconds),
   };
   const guard = mangaNameGuard({ cast: [...reading.cast, ...(scene.formerCast ?? [])], sourceWorks: scene.sourceWorks, otherNames: [] });
-  const before = scene.direction ? readDirection(scene.direction.text, film, guard) : null;
+  const before = keptDirection(scene, film, guard);
   let directed = before;
   if (!directed || !scene.direction?.toReview) {
     const tries = (scene.direction?.tries ?? 0) + 1;
@@ -1412,6 +1416,17 @@ async function finishMangaScene(
   }
   const plan = await reviewFilm(film, scene.scene, directed.plan, guard, answerBy, deps);
   return { ...rest, filmed: castInAction(film, plan).map(({ screenName }) => screenName), brief: filmedBrief(film, plan) };
+}
+
+/** The direction an earlier part kept; null for none, and for one that a deploy since then no longer reads. */
+function keptDirection({ direction }: MangaScene, film: MangaFilm, guard: MangaNameGuard): Directed | null {
+  if (!direction) return null;
+  try {
+    return readDirection(direction.text, film, guard);
+  } catch (error) {
+    logBackendWarning('manga_kept_direction_not_read', { error });
+    return null;
+  }
 }
 
 /**
@@ -1523,8 +1538,10 @@ function sceneOf(
 
 /**
  * A scene's panels and characters looked at one by one, and its story told again from what was seen. The
- * looks are kept with the scene until they are settled, which may take a part of the write of its own. It
- * never fails: a scene none of this could be done for is directed as it was read.
+ * looks are kept with the scene until they are settled, which may take a part of the write of its own. A
+ * scene none of this could be done for is directed as it was read. What is never lost is somebody's age:
+ * once anybody saw a minor the film is held to it, and pages that may only be filmed of an adult are turned
+ * down here as they are at the first reading.
  */
 export async function lookCloser(
   begun: MangaScene,
@@ -1535,20 +1552,36 @@ export async function lookCloser(
   const asRead = { ...begun };
   delete (asRead as { toLookCloser?: true }).toLookCloser;
   delete (asRead as { toSettle?: CloseLooks }).toSettle;
+  let looks: CloseLooks;
   try {
-    const looks = begun.toSettle ?? await closeLooks(begun.reading, input, deps);
-    if (looks.panels.length + looks.sheets.length === 0) return asRead;
-    if (!begun.toSettle && input.answerBy - deps.now() < SETTLE_ROOM_MS) return { ...asRead, toSettle: looks };
-    const settled = await settleLooks(begun.reading, looks, input, deps);
-    const isWhole = (settled.story || !looks.panels.length) && (settled.cast || !looks.sheets.length);
-    if (!isWhole && settled.tries < MOST_SETTLE_TRIES) return { ...asRead, toSettle: settled };
-    if (!settled.story && !settled.cast) return asRead;
-    const reading = readingOnceSettled(begun.reading, settled);
-    return sceneOf({ reading, moments: momentsOf(reading, input.durationSeconds) }, input);
+    looks = begun.toSettle ?? await closeLooks(begun.reading, input, deps);
   } catch (error) {
     logBackendWarning('manga_pages_not_looked_at_closely', { error });
     return asRead;
   }
+  if (looks.panels.length + looks.sheets.length === 0) return asRead;
+  if (!begun.toSettle && input.answerBy - deps.now() < SETTLE_ROOM_MS) return { ...heldToAge(asRead, looks), toSettle: looks };
+  const settled = await settleLooks(begun.reading, looks, input, deps);
+  const held = heldToAge(asRead, settled);
+  const isWhole = (settled.story || !looks.panels.length) && (settled.cast || !looks.sheets.length);
+  if (!isWhole && settled.tries < MOST_SETTLE_TRIES) return { ...held, toSettle: settled };
+  if (!settled.story && !settled.cast) return held;
+  try {
+    const reading = readingOnceSettled(held.reading, settled);
+    return sceneOf({ reading, moments: momentsOf(reading, input.durationSeconds) }, input);
+  } catch (error) {
+    // Words of the looks' own that the check refuses: the scene as it was read passed it, at this very age.
+    logBackendWarning('manga_pages_not_looked_at_closely', { error });
+    return held;
+  }
+}
+
+/** The scene with the age anybody wrote down on the way, checked again as it is at that age. */
+function heldToAge(scene: MangaScene, looks: CloseLooks): MangaScene {
+  if (scene.reading.underAge || !promptsNameMinor(everyText([looks.panels, looks.sheets, looks.story, looks.cast]))) return scene;
+  const reading = { ...scene.reading, underAge: true };
+  if (getGenerationPromptSafetyViolation([scene.scene, scene.framePrompt].map((prompt) => withAges(reading, prompt))) !== null) throw refusePages('sexual');
+  return { ...scene, reading };
 }
 
 /** An ask made again when it fails, or beside itself when it has not answered in this time; the first answer counts. */
@@ -1645,7 +1678,6 @@ function readingOnceSettled(reading: MangaReading, { panels, sheets, story, cast
       panels: panels.map(({ panel }) => panel),
       sheets: sheets.map(({ screenName }) => screenName),
     }),
-    underAge: reading.underAge || promptsNameMinor(everyText([story, cast, panels, sheets])),
   };
   // The pages passed this check as they were first read: what the looks wrote is not worth a refusal.
   if (getGenerationPromptSafetyViolation(mangaWords(settled, settled.panels)) !== null) {

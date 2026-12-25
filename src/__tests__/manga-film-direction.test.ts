@@ -74,15 +74,40 @@ describe('a director who puts others in the place of the cast', () => {
     expect(replacesTheCast(answer({ shots: renamed, movement }), { ...FILM, moments: [moment('The bridge falls.')] })).toBe(false);
   });
 
+  it('is known when it renames one of two, and not for a short name or a crowd', () => {
+    const acts = (...own: string[]) => own.map((act) => shot(1, act));
+    const two = { ...FILM, moments: [moment('THE RED HAIRED COOK charges THE WAITER.'), moment('THE WAITER trips THE RED HAIRED COOK.')] };
+    expect(replacesTheCast(answer({ shots: acts('THE RED HAIRED COOK swings at THE KITE.', 'THE KITE trips him.') }), two)).toBe(true);
+    expect(replacesTheCast(answer({ shots: acts('THE COOK swings, THE WAITER ducks.', 'THE CROWD scatters.') }), two)).toBe(false);
+    expect(replacesTheCast(answer({ shots: acts('THE COOK swings at him.', 'He trips over THE PASS.') }), { ...two, gist: 'He crashes through THE PASS.' })).toBe(false);
+    // A reviewer has only the acts it puts right.
+    expect(replacesTheCast({ faults: [{ shot: 1, repairedAct: 'THE KITE trips THE MILL.' }] }, two)).toBe(true);
+    expect(replacesTheCast({ faults: [{ shot: 1, repairedAct: 'THE COOK stumbles over the rail.' }] }, two)).toBe(false);
+  });
+
   it('is not one who only speaks of the world', () => {
     expect(replacesTheCast(answer(), FILM)).toBe(false);
-    for (const worldRules of ['The original blade returns to its sheath.', 'Each new figure of smoke fades in a second.', 'The design on the floor lights up.', 'Two distinct shockwaves cross.']) {
+    // A story of clones has an original of its own.
+    const clones = { ...FILM, gist: 'Copies of THE WAITER surround the original.' };
+    expect(replacesTheCast(answer({ worldRules: 'Copies fade; use original figures as the anchor.' }), clones)).toBe(false);
+    for (const worldRules of ['The original blade returns to its sheath.', 'Each new figure of smoke fades in a second.', 'The design on the floor lights up.', 'Two distinct shockwaves cross.', 'He wears his trademark grin.', 'The door swings back to its original place as two figures collide.', 'The original fighter bursts through.']) {
       expect(replacesTheCast(answer({ worldRules }), FILM), worldRules).toBe(false);
     }
   });
 
   it('is told beforehand that the looks are not theirs to choose', () => {
     expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toMatch(/worldRules: .*looks are settled/);
+  });
+});
+
+describe('a caption in a fight', () => {
+  it('has no speaker to stand still', () => {
+    const film = { ...FILM, moments: [moment('THE RED HAIRED COOK charges.', [said('', 'That night, the kitchen fell.', 'narration')]), moment('THE WAITER trips him.', [said('THE WAITER', 'Mind the step.')])] };
+    const shots = [shot(1, 'THE RED HAIRED COOK charges.', { says: [1], aHits: [] }), shot(2, 'THE WAITER hooks the ankle.', { says: [2], aHits: ['hook'] })];
+    const direction = answer({ shots });
+    expect(slownessOf(direction, readMangaFilmPlan(direction, film)!, film).join(' ')).not.toMatch(/speaker stands still/);
+    const mute = answer({ shots: [shots[0], shot(2, 'THE WAITER grins.', { says: [2], aHits: [] })] });
+    expect(slownessOf(mute, readMangaFilmPlan(mute, film)!, film).join(' ')).toMatch(/Shot 2: the speaker stands still/);
   });
 });
 

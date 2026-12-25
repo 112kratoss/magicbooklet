@@ -257,6 +257,9 @@ const SPEECH_SHARE = 0.65;
  * opened on both fighters' speeches, and stood still for half its length (2026-12-26).
  */
 const ACTION_SPEECH_SHARE = 0.3;
+/** In a shorter one, room for a single line of the eight words a reader is told to write, up to this share. */
+const ACTION_LINE_SECONDS = 4.5;
+const ACTION_LINE_SHARE = 0.42;
 /**
  * For whoever plans an action film: the one line it is worth stopping talk for. With talk held down, three
  * plans of three left out the loser's few words of surprise that the comic's fight ends on (2026-12-26).
@@ -268,7 +271,8 @@ export const MANGA_LINE_ONSET_SECONDS = 0.8;
 
 /** The most of a clip this long that may go to what is said in it; the shortest fight has room for a last word. */
 export function mangaMostSpeechSeconds(durationSeconds: number, action: boolean): number {
-  return action ? Math.max(2, durationSeconds * ACTION_SPEECH_SHARE) : durationSeconds * SPEECH_SHARE;
+  if (!action) return durationSeconds * SPEECH_SHARE;
+  return Math.max(durationSeconds * ACTION_SPEECH_SHARE, Math.min(ACTION_LINE_SECONDS, durationSeconds * ACTION_LINE_SHARE));
 }
 
 const MAX_LINES_PER_MOMENT = 2;

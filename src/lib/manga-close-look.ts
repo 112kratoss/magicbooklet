@@ -43,6 +43,8 @@ export type LookedAt = Readonly<{
   look: string;
   marks?: string;
   known?: boolean;
+  /** Somebody real, filmed as somebody the first reader made up: how they are drawn is never written down. */
+  realPerson?: boolean;
 }>;
 
 /** The reading's parts that the looks start from, and that they may put right. */
@@ -101,10 +103,15 @@ export function blowsToLookAtAgain({ panels }: Pick<LookedReading, 'panels'>, lo
     .slice(0, MOST_BLOWS);
 }
 
+/** Whose look the sheets may settle: nobody real, and nobody who shares their screen name (a child, and the same one grown up). */
+function hasOwnSheet<Member extends LookedAt>(member: Member, cast: readonly Member[]): boolean {
+  return member.realPerson !== true && cast.filter(({ screenName }) => screenName === member.screenName).length === 1;
+}
+
 /** For each character on screen, the panels their sheet is drawn from: the largest, those with nobody else in them first. */
 export function sheetsToDraw<Member extends LookedAt>({ panels, cast }: Pick<LookedReading<Member>, 'panels' | 'cast'>): Array<{ member: Member; panels: number[] }> {
   const area = ({ box }: MangaPanel) => (box ? (box.bottom - box.top) * (box.right - box.left) : 0);
-  const seen = cast.map((member) => ({
+  const seen = cast.filter((member) => hasOwnSheet(member, cast)).map((member) => ({
     member,
     panels: panels
       .map((panel, index) => ({ panel, index, named: whoIsIn(`${panel.moment} ${panel.lines.map(({ speaker }) => speaker).join(' ')}`, cast) }))
@@ -318,7 +325,9 @@ const TOLD_RESULT: Partial<Record<StrikeResult, string>> = {
 /** Words for a look too few to draw anybody from: the first reader's stays. */
 const LEAST_LOOK_WORDS = 25;
 
-const SAYS = /[,;]?\s*(?:\b(?:and|while|as|then)\s+(?:(?:he|she|they)\s+)?)?\b(?:says?|saying)\b.*$/;
+const SAYS = /[,;]?\s*(?:\b(?:and|while|as|then)\s+(?:(?:he|she|they)\s+)?)?\b(?:says?|saying)\b(.*)$/;
+/** What somebody does after the words: "says nothing and drives a knee into his ribs". */
+const THEN_ACTS = /\b(?:and|then)\s+(?:then\s+)?([a-z]+s\b.*?)[.!?]*$/;
 
 /** What is done, without who says what: a line is kept apart from its act, and one told in both is voiced twice. */
 function withoutSpeech(moment: string): string {
@@ -328,8 +337,11 @@ function withoutSpeech(moment: string): string {
     // The rest of a quoted cry, which stands in capitals as it is lettered.
     if (!/[a-z]/.test(sentence)) return [];
     if (!/\b(?:says?|saying)\b/.test(sentence)) return [sentence];
-    const act = sentence.replace(SAYS, '');
-    return /\b(?!(?:he|she|they)\b)[a-z]{2,}/.test(act) ? [`${act.trim()}.`] : [];
+    const act = sentence.replace(SAYS, '').trim();
+    const next = THEN_ACTS.exec(SAYS.exec(sentence)?.[1] ?? '')?.[1];
+    const acts = /\b(?!(?:he|she|they)\b)[a-z]{2,}/.test(act);
+    if (next) return [`${act}${acts ? ' and' : ''} ${next}.`];
+    return acts ? [`${act}.`] : [];
   }).join(' ');
 }
 
@@ -374,7 +386,7 @@ export function settledReading<Member extends LookedAt, Reading extends LookedRe
       };
     }),
     cast: cast.map((member) => {
-      const entry = looked.sheets.includes(member.screenName) ? drawn.get(member.screenName) : undefined;
+      const entry = hasOwnSheet(member, cast) && looked.sheets.includes(member.screenName) ? drawn.get(member.screenName) : undefined;
       const look = told(entry?.bLook);
       if (!entry || look.split(' ').length < LEAST_LOOK_WORDS) return member;
       return { ...member, look, marks: told(entry.cMarks) || member.marks };
