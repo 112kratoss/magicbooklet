@@ -245,3 +245,12 @@ export function getsUpFromPose({ assetId, scale }: Pick<MotionMover, 'assetId' |
     ...(there ? [] : [standing]),
   ];
 }
+
+/** The marks that get somebody up off their face (`getsUp`), each pose and the way between them on the floor by what is drawn of them. */
+export function risesOffTheFloor({ assetId, scale }: Pick<MotionMover, 'assetId' | 'scale'>, lying: ActorMark, rises: readonly Omit<ActorMark, 'id'>[]): Omit<ActorMark, 'id'>[] {
+  const down = { ...lying, hold: 0, easeOut: 0 };
+  const steps = rises.map((mark): ActorMark => ({ ...mark, id: '', hold: 0, easeIn: 0, easeOut: 0, keepFacing: true, joints: groundedPose(assetId, mark.joints ?? {}, 0) }));
+  return keptOnTheFloor([down, ...steps], { assetId, scale, floorY: lying.position.y }, Infinity)
+    .slice(1)
+    .map(({ id: _id, joints, ...mark }) => ({ ...mark, ...(joints && Object.keys(joints).length > 0 ? { joints } : {}) }));
+}

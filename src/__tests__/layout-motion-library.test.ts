@@ -26,11 +26,17 @@ const watched = (duration: number): number => duration * 1.8 + 0.4;
 
 const bodies = new Map(PEOPLE.map((who) => [who, buildAsset(`person.${who}`)]));
 
-function played(ops: object[]): LayoutDoc {
-  const result = applyLayoutOps(createLayoutDoc(), ops as never);
-  if (!result.ok) throw new Error(JSON.stringify(result.errors));
-  return result.doc;
+interface Played {
+  doc: LayoutDoc;
+  then: (more: object[]) => Played;
 }
+const playedOn = (ops: object[], from: LayoutDoc = createLayoutDoc()): Played => {
+  const result = applyLayoutOps(from, ops as never);
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  const { doc } = result;
+  return { doc, then: (more: object[]) => playedOn(more, doc) };
+};
+const played = (ops: object[]): LayoutDoc => playedOn(ops).doc;
 const person = (who: string, scale: number, more: object = {}) => ({ op: 'add_entity', sceneId: 'sc1', entityId: who, assetId: `person.${who}`, x: 0, z: 0, headingDeg: -90, scale, ...more });
 const lasting = (durationS: number) => ({ op: 'update_shot', shotId: 'sh1', durationS });
 
@@ -82,6 +88,26 @@ describe('every motion of the library', () => {
           if (y === 0) expect(low, when).toBeLessThan(ASTRAY_M);
         }
         if (who === 'man' && scale === 1) expect(buildLayoutShotReport(doc, 'sh1').problems).toEqual([]);
+      }
+    }
+  });
+
+  it.each(MOTION_PRESETS.map((preset) => [preset.id, preset] as const))('%s: from the mark before it to the mark after it', (presetId, { duration }) => {
+    for (const who of PEOPLE) {
+      for (const scale of SIZES) {
+        // Cut short in the middle of it, and played to its end; then walked away from, and stood up out of.
+        for (const [part, toX] of [[0.55, 2], [1, 0]] as const) {
+          const ends = 2 + duration * part;
+          const begun = playedOn([lasting(Math.max(3, ends)), person(who, scale), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: [who], presetId, startS: Math.max(2, 3 - duration * part) }]);
+          const last = begun.doc.scenes[0]!.blocking[0]!.tracks[0]!.marks.at(-1)!;
+          const next = last.time + 2 + (toX * scale) / 1.2;
+          const { doc } = begun.then([lasting(Math.ceil(next)), { op: 'add_mark', shotId: 'sh1', entityId: who, mark: { time: next, x: last.position.x + toX * scale, z: last.position.z, gait: toX === 0 ? 'stand' : 'walk' } }]);
+          for (const { t, low, y } of seen(doc, scale, next, 1 / 20)) {
+            const when = `${who}, size ${scale}, ${part} of it, at ${t.toFixed(2)} s`;
+            expect(low, when).toBeGreaterThan(-ASTRAY_M);
+            if (y === 0) expect(low, when).toBeLessThan(ASTRAY_M);
+          }
+        }
       }
     }
   });

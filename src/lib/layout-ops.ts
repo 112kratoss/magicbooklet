@@ -69,7 +69,7 @@ import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, g
 import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
-import { getsUpFromPose, keptOnTheFloor, motionMarks } from './layout-motion-play';
+import { getsUpFromPose, keptOnTheFloor, motionMarks, risesOffTheFloor } from './layout-motion-play';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
@@ -531,7 +531,9 @@ function afterFalls(entity: Entity, given: LayoutActorMark[]): LayoutActorMark[]
         done.push({ ...mark, gait: 'stand', arriveHeading: mark.arriveHeading ?? lying.arriveHeading ?? 0, keepFacing: true, joints: { ...lying.joints }, fallen: 'lies' });
         continue;
       }
-      const up = getsUp(who, lying, mark);
+      const rises = getsUp(who, lying, mark);
+      // Off their face it is out of a motion, by the drawn body as the motion is; a fight's own is the fight's.
+      const up = lying.joints!.bodyPitch! < 0 ? risesOffTheFloor(who, lying, rises) : rises;
       const stands = up.at(-1);
       if (stands && !layoutLegSpeed(entity.assetId, stands, mark).tooFast) done.push(...up.map((step): LayoutActorMark => ({ ...step, id: '', fallen: 'rises' })));
     }
