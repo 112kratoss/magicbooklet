@@ -1,4 +1,4 @@
-import { ArchiveRestore, FileText, Globe, ImageOff, Images, Link2, LockKeyhole, MessageCircle, Repeat2, Wand2 } from 'lucide-react-native';
+import { ArchiveRestore, FileText, Globe, ImageOff, Images, Layers, Link2, LockKeyhole, MessageCircle, Repeat2, Wand2 } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { memo } from 'react';
 import { Text, View } from 'react-native';
@@ -13,6 +13,7 @@ import { FEED_CARD_MEDIA_RADIUS, feedCardMediaWidth } from '@/lib/feed-card-geom
 import { formatOutputCount } from '@/lib/immersive-preview-view-model';
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 import { PostReadMore, PostTextBlock } from '@/components/post-text-block';
+import { ProjectChip } from '@/components/project-chip';
 import { ShowcaseMediaPreview } from '@/components/showcase-media-preview';
 import {
   canExpandProfileFeedBody,
@@ -20,6 +21,7 @@ import {
   type ProfileFeedCard,
 } from '@/lib/profile-feed-card-view-model';
 import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { ShareGlyph } from '@/lib/platform-glyphs';
 import { accentColor, appTheme, mediaColors, type ThemeColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -79,6 +81,7 @@ export const ProfileFeedCardView = memo(function ProfileFeedCardView({
     enabled: card.hasMedia,
   });
   const slots = getProfileFeedCardSlots(item);
+  const project = projectOfMedia(item.mediaItems);
   const outputsLabel = formatOutputCount(item.details?.generationInfo?.outputCount);
 
   return (
@@ -137,6 +140,7 @@ export const ProfileFeedCardView = memo(function ProfileFeedCardView({
             videoBackdrop="none"
             videoContentFit="cover"
           />
+          {project ? <ProjectChip project={project} style={{ position: 'absolute', right: 10, top: 10 }} /> : null}
           {outputsLabel ? <OutputsBadge label={outputsLabel} /> : null}
         </MediaZoomSourceView>
       ) : card.sourceUnavailable ? (
@@ -167,7 +171,9 @@ export const ProfileFeedCardView = memo(function ProfileFeedCardView({
           key={slot.id}
           accessibilityLabel={`${slot.a11yLabel ?? slot.label} — ${card.title}`}
           disabled={Boolean(pendingAction) && pendingAction !== slot.action}
-          icon={profileActionIcon(slot.id, item.visibility ?? item.linkedPostVisibility, theme.colors)}
+          icon={slot.action === 'view-shots'
+            ? <Layers size={appTheme.icon.default} color={theme.colors.primary} />
+            : profileActionIcon(slot.id, item.visibility ?? item.linkedPostVisibility, theme.colors)}
           // Share reads from its icon alone, the same as on the Home card, which
           // keeps the ownership actions the only labelled things in the row.
           label={slot.id === 'share' ? undefined : slot.label}

@@ -11,6 +11,7 @@ import {
   FilePlus2,
   Flag,
   Info,
+  Layers,
   Link2,
   LockKeyhole,
   MessageCircle,
@@ -192,6 +193,7 @@ const VIEWER_ACTION_ICONS: Record<string, LucideIcon> = {
   'edit-linked-resources': SlidersHorizontal,
   'change-linked-visibility': Eye,
   'view-details': Info,
+  'view-shots': Layers,
   download: Download,
   'not-interested': EyeOff,
   'hide-creator': UserRoundX,
@@ -245,6 +247,8 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
       return 'Choose what people receive when they unlock this post.';
     case 'view-details':
       return 'See the prompt, model, and creation information.';
+    case 'view-shots':
+      return 'See every shot of this project, and how each was made.';
     case 'download':
       return 'Open the original media file.';
     case 'not-interested':

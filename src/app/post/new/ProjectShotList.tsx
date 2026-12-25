@@ -38,6 +38,8 @@ const SCROLL_EDGE = 120;
 /** The most it scrolls in a sixtieth of a second. */
 const SCROLL_FASTEST = 20;
 const SIXTIETH = 1000 / 60;
+/** The first place and the last come to rest this clear of what covers the window there: less than what stands beside the list is away. */
+const SCROLL_REST = 8;
 const SLIDE: KeyframeAnimationOptions = { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
 
 function slide(row: HTMLElement, from: number) {
@@ -57,6 +59,24 @@ export function placeOfHeldRow(rows: ReadonlyArray<{ top: number; height: number
   while (place > 0 && middle < halfwayAfter(place - 1) - PLACE_SLACK) place -= 1;
   while (place < rows.length - 1 && middle > halfwayAfter(place) + PLACE_SLACK) place += 1;
   return place;
+}
+
+type Span = { top: number; bottom: number };
+
+/**
+ * How far the page scrolls in `ms` under a hand at `y`, up being negative. A hand that took hold
+ * inside an edge (`from`) scrolls from there on, not at once. The page goes on only while the end of
+ * the `list` on that side is out of the part of the window nothing covers (`open`): the held shot
+ * stops with its list, and a page that went on carried it away from the hand and out of the window.
+ */
+export function heldScroll(y: number, from: number, ms: number, list: Span, open: Span): number {
+  const head = Math.min(SCROLL_EDGE, from);
+  const foot = Math.max(open.bottom - SCROLL_EDGE, from);
+  const into = y < head ? y - head : y > foot ? y - foot : 0;
+  const by = Math.min(Math.max(into / 8, -SCROLL_FASTEST), SCROLL_FASTEST) * Math.min(ms / SIXTIETH, 3);
+  return by < 0
+    ? Math.max(by, Math.min(list.top - open.top - SCROLL_REST, 0))
+    : Math.min(by, Math.max(list.bottom - open.bottom + SCROLL_REST, 0));
 }
 
 /** A shot's title, drawn by the server where the editor opens on shots: one typed before the page's script ran is kept. */
@@ -180,14 +200,14 @@ export default function ProjectShotList({ shots, disabled, footRef, reveal = nul
     let last = window.performance.now();
     const scroll = (now: number) => {
       const held = heldRef.current;
-      if (!held) return;
-      // A hand that took hold inside an edge scrolls from there on, not at once.
-      const head = Math.min(SCROLL_EDGE, held.startY);
-      const foot = Math.max((footRef?.current?.getBoundingClientRect().top ?? window.innerHeight) - SCROLL_EDGE, held.startY);
-      const into = held.y < head ? held.y - head : held.y > foot ? held.y - foot : 0;
-      if (into !== 0) {
-        const step = Math.min(Math.max(into / 8, -SCROLL_FASTEST), SCROLL_FASTEST);
-        window.scrollBy({ top: step * Math.min((now - last) / SIXTIETH, 3), behavior: 'instant' });
+      const list = listRef.current;
+      if (!held || !list) return;
+      const by = heldScroll(held.y, held.startY, now - last, list.getBoundingClientRect(), {
+        top: document.querySelector('.app-shell-header')?.getBoundingClientRect().bottom ?? 0,
+        bottom: footRef?.current?.getBoundingClientRect().top ?? window.innerHeight,
+      });
+      if (by !== 0) {
+        window.scrollBy({ top: by, behavior: 'instant' });
         follow();
       }
       last = now;

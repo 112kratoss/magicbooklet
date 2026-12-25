@@ -47,10 +47,14 @@ const PROVIDED_BY_ANCESTOR = new Set([
   'components/creation-publish-card.tsx',
   // The box of the studio templates: swept as a field where each template draws it.
   'components/studio-template-screen.tsx',
+  // The fields the composers of a post of several and of a project share, and a
+  // project's shots with their titles: swept as fields where a composer draws them.
+  'components/creations-composer-parts.tsx',
+  'components/project-shot-list.tsx',
 ]);
 
 // The text inputs, and a component made of them that more than one surface draws.
-const FIELD = /(?:^|\.)(?:TextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput|PublicIdentityCard|CreationPublishCardBody|StudioBox)$/;
+const FIELD = /(?:^|\.)(?:TextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput|PublicIdentityCard|CreationPublishCardBody|StudioBox|TitleField|StoryField|ProjectShotList)$/;
 /** Surfaces drawn somewhere else (the overlay host, a Modal's window): an area around one does not reach inside. */
 const ELSEWHERE = new Set(['Overlay', 'Modal']);
 /** Screens of this app's that make the room themselves for whatever they are given, each shown to below. */

@@ -73,6 +73,7 @@ const baseDetail = {
   postReachable: false,
   post: null,
   mediaItems,
+  isProject: false,
 };
 
 function renderDetail(overrides: Record<string, unknown> = {}) {
@@ -105,7 +106,8 @@ describe('UnlockDetail', () => {
   it('names a project’s prompts by its shots, and any other recipe’s by their outputs', () => {
     renderDetail();
     expect(panelProps).toHaveBeenLastCalledWith(expect.objectContaining({ itemsNameOutputs: false }));
-    renderDetail({ mediaItems: mediaItems.map((item, index) => ({ ...item, projectRole: index === 0 ? 'final_cut' : 'shot' })) });
+    // The server says it, whichever version is read: one its holder took names no shot.
+    renderDetail({ isProject: true });
     expect(panelProps).toHaveBeenLastCalledWith(expect.objectContaining({ itemsNameOutputs: true }));
   });
 

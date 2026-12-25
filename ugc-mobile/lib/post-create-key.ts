@@ -67,3 +67,27 @@ export function postCreateKeyAfterFailure(key: string, error: unknown): string {
   if (error.status >= 400 && error.status < 500) return createPostCreateKey();
   return key;
 }
+
+/**
+ * Creates a composed post under the key its composer keeps in `key` across retries. A publish the
+ * server ended as a private draft is the post, made, and is answered as one.
+ */
+export async function createPostUnderKey(
+  api: { createPost: (body: FormData, idempotencyKey?: string) => Promise<CreatePostResponse> },
+  body: FormData,
+  key: { current: string | null },
+): Promise<CreatePostResponse> {
+  key.current ??= createPostCreateKey();
+  const sentKey = key.current;
+  try {
+    const answer = await api.createPost(body, sentKey);
+    // The post made is this composer's: what it composes next is another.
+    key.current = null;
+    return answer;
+  } catch (error) {
+    const draft = readSavedAsDraft(error);
+    key.current = draft ? null : postCreateKeyAfterFailure(sentKey, error);
+    if (!draft) throw error;
+    return draft;
+  }
+}

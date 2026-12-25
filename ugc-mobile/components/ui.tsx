@@ -713,7 +713,9 @@ export type SegmentedControlOption<Value extends string> = {
  * beside a title or another control. A label stays on one line and truncates
  * where it does not fit, as UIKit's own control does: it never shrinks, since
  * React Native 0.83 reads no `minimumFontScale` and a shrinking label had no
- * floor but 4pt.
+ * floor but 4pt. `fill="by-content"` fills the row too and gives each segment
+ * the room its label needs, as UIKit's `apportionsSegmentWidthsByContent` does,
+ * for labels of unlike length that equal parts would cut.
  *
  * Choosing the segment already in use does nothing, and only a real change
  * ticks (`haptic.select`).
@@ -735,7 +737,7 @@ export function SegmentedControl<Value extends string>({
   /** Names the group for a screen reader: "Appearance", "Sort comments". */
   accessibilityLabel?: string;
   role?: 'radio' | 'tab';
-  fill?: boolean;
+  fill?: boolean | 'by-content';
   disabled?: boolean;
   /** Where the control sits: margins, `alignSelf`, a width. */
   style?: StyleProp<ViewStyle>;
@@ -784,7 +786,7 @@ export function SegmentedControl<Value extends string>({
               onChange(option.value);
             }}
             style={({ pressed }) => ({
-              flex: fill ? 1 : undefined,
+              ...(fill === 'by-content' ? { flexGrow: 1, flexShrink: 1 } : fill ? { flex: 1 } : null),
               minWidth: fill ? undefined : appTheme.touch.default,
               minHeight: SEGMENT_THUMB_HEIGHT,
               alignItems: 'center',

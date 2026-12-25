@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { Copy, Crown, FileText, Lock, MessageCircle, MoreVertical, Repeat2 } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
@@ -13,6 +12,7 @@ import { PostViewCountLine } from '@/components/post-view-count';
 import { ResourceAction } from '@/components/resource-action';
 import { ResourceKindRow } from '@/components/resource-kind-row';
 import { CreatorAvatar, IconButton, iconButtonMenuTrigger, Pill, PrimaryButton, SecondaryButton } from '@/components/ui';
+import { ProjectShots } from '@/components/project-shots';
 import { SaveHeart } from '@/components/save-heart';
 import { ViewerActionsMenu } from '@/components/viewer-actions-menu';
 import { NO_SIDE_INSETS, type SideInsets } from '@/lib/app-shell-layout';
@@ -23,6 +23,7 @@ import { SourceToolLogo } from '@/components/source-tool-logo';
 import { describeGenerationSetup, formatGenerationSetupLine } from '@/lib/generation-setup/generation-setup';
 import { creationItemLabel, MULTI_CREATION_WORDS, remixWithModelLabel, type PostMediaCreation } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
 import { postCreations } from '@/lib/post-creations';
+import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { formatCompactCount } from '@/lib/home-view-model';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import {
@@ -36,16 +37,16 @@ import {
   getUnlockPriceLabel,
   postRemixesLink,
   prepareUnlockedResourcesForDetails,
-  retainedRecipeUnlock,
-  shouldReadRetainedRecipe,
   type PostDetailsSection,
 } from '@/lib/post-details-view-model';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { formatLockedBundleFacts, formatPostResourceBundleCountSummary } from '@/lib/post-resource-bundle-view-model';
 import { accentColor, appTheme, type ToolAccent } from '@/lib/theme';
+import type { GenerationShareSourceSurface } from '@/lib/types';
 import { useAppTheme } from '@/lib/theme-context';
 import { useBundleUnlock } from '@/lib/use-bundle-unlock';
 import { usePostGenerationSetup } from '@/lib/use-post-generation-setup';
+import { usePostRecipe } from '@/lib/use-post-recipe';
 import { verticalHitSlop } from '@/lib/hit-target';
 
 /** The creator byline reads as a single line of text; its reach is widened rather than its height. */
@@ -62,10 +63,11 @@ const CREATOR_ROW_HEIGHT = 36;
  */
 const DETAILS_TITLE_MAX_LINES = 6;
 
-/** A read answered "not found": a post with no recipe, which no retry changes. */
-function isNotFound(error: unknown) {
-  return Boolean(error && typeof error === 'object' && (error as { status?: unknown }).status === 404);
-}
+/** The page's margin at each side, inside the window's own insets. */
+const PAGE_MARGIN = 22;
+
+/** Menu rows that open this page: left out of its own. */
+const DETAILS_PAGE_ACTIONS = ['view-details', 'view-shots'];
 
 /**
  * The details behind a post: who made it, the prompt, the story, and the
@@ -92,6 +94,7 @@ export function PostDetailsPage({
   parts = Number.POSITIVE_INFINITY,
   remixLoading,
   saveLoading,
+  shareSurface,
   sideInsets = NO_SIDE_INSETS,
   topInset,
   width,
@@ -136,6 +139,8 @@ export function PostDetailsPage({
   parts?: number;
   remixLoading?: boolean;
   saveLoading: boolean;
+  /** What a share made on this page counts for, where the item's source does not say: a post's own page. */
+  shareSurface?: GenerationShareSourceSurface;
   /**
    * The window's side insets the page spans (W8): its header and text keep
    * clear of them. None where the page stands inside them already (the reel's
@@ -149,39 +154,20 @@ export function PostDetailsPage({
   const details = item.details;
   const actionsDrawn = parts >= 2;
   const recipeDrawn = parts >= 3;
-  const listingUnlock = details?.unlock ?? null;
   const { api, user } = useAuth();
-  // A post that came with no listing may still hold a recipe this viewer has:
-  // the creator unlisted or retired it after they unlocked it (B-F7). The
-  // post's own read answers them, so it is asked, and the card drawn from it.
-  const retainedPostId = shouldReadRetainedRecipe(item, user?.id) ? item.showcasePostId : null;
   const [fileLoadingPath, setFileLoadingPath] = useState<string | null>(null);
   const [resourceError, setResourceError] = useState<string | null>(null);
   // Which bundle the reader switched to the version they unlocked; any other
   // bundle shows its latest.
   const [purchasedRevisionFor, setPurchasedRevisionFor] = useState<string | null>(null);
 
-  const resourceQuery = useQuery({
-    // The viewer is part of the answer: `resources` and access come back only
-    // for someone entitled, and sign-out keeps the query cache. Without the id,
-    // an account switch showed the last account's unlocked bundle, and a buyer
-    // who had just signed in saw a stale lock for up to a minute.
-    queryKey: ['post-resource-bundle', listingUnlock?.postId ?? retainedPostId, listingUnlock?.resourceId ?? null, user?.id ?? null],
-    enabled: active && Boolean(listingUnlock || retainedPostId),
-    queryFn: async () => {
-      if (listingUnlock) return api.getMarketplaceResourceDetail(listingUnlock.resourceId, { postId: listingUnlock.postId });
-      if (!retainedPostId) throw new Error('Missing recipe details');
-      return api.getMarketplaceResourceDetail(null, { postId: retainedPostId });
-    },
-    retry: (failureCount, error) => failureCount < 1 && !isNotFound(error),
-    staleTime: 1000 * 60,
-  });
-  const bundle = resourceQuery.data?.bundle;
-  const unlock = listingUnlock ?? (retainedPostId ? retainedRecipeUnlock(bundle, retainedPostId) : null);
+  const { query: resourceQuery, bundle, unlock } = usePostRecipe(item, active);
   // The creation's settings, under Made with: everyone's to see (owner, 2026-11-03).
   const generationSetup = usePostGenerationSetup(item, active);
+  // A project's shots stand on the page itself, each with its own Remix (owner, 2026-12-23).
+  const project = projectOfMedia(item.mediaItems);
   // The creations of a post that holds several; none for every other post.
-  const creations = postCreations(item.mediaItems);
+  const creations = project ? [] : postCreations(item.mediaItems);
 
   const bundleUnlock = useBundleUnlock({
     authReturnTo,
@@ -267,7 +253,7 @@ export function PostDetailsPage({
   // in a pill, where a bare "Remix" kind said it least clearly; only on a post
   // that has a Remix at all, since a legacy recipe on an upload can still
   // carry the stored flag.
-  const postRemixes = item.availableActions.includes('recreate') || item.availableActions.includes('unlock-remix');
+  const postRemixes = project !== null || item.availableActions.includes('recreate') || item.availableActions.includes('unlock-remix');
   const includesRemix = postRemixes && Boolean(bundle?.allowRemix ?? unlock?.allowRemix);
   const lockedKinds = includesRemix ? resourceKinds.filter((kind) => kind !== 'remix') : resourceKinds;
   const primaryAction = getDetailsPrimaryAction(item, { canAccess });
@@ -322,6 +308,7 @@ export function PostDetailsPage({
         {prepared && !prepared.isEmpty ? (
           <PostResourceBundleContent
             fileLoadingPath={fileLoadingPath}
+            itemsNameOutputs={project !== null}
             mediaItems={shownRevision?.mediaItems ?? item.mediaItems}
             onCopy={copyText}
             onError={setResourceError}
@@ -365,6 +352,7 @@ export function PostDetailsPage({
         ) : (
           <>
             <PostResourceBundleContent
+              itemsNameOutputs={project !== null}
               lockedPreview={bundle?.lockedPreview}
               mediaItems={item.mediaItems}
               resources={null}
@@ -416,8 +404,8 @@ export function PostDetailsPage({
         contentContainerStyle={{
           paddingTop: 8,
           paddingBottom: bottomInset + 36,
-          paddingLeft: 22 + sideInsets.left,
-          paddingRight: 22 + sideInsets.right,
+          paddingLeft: PAGE_MARGIN + sideInsets.left,
+          paddingRight: PAGE_MARGIN + sideInsets.right,
           gap: appTheme.spacing.panel,
         }}
         showsVerticalScrollIndicator={false}
@@ -646,6 +634,10 @@ export function PostDetailsPage({
         </View>
         ) : null}
 
+        {actionsDrawn && project ? (
+          <ProjectShots active={active} item={item} shareSurface={shareSurface} width={width - PAGE_MARGIN * 2 - sideInsets.left - sideInsets.right} />
+        ) : null}
+
         {actionsDrawn && initialSection === 'story' && captionText ? (
           <DetailSection title="Story">
             <CopyableText text={captionText} onCopy={copyText} />
@@ -729,7 +721,7 @@ function DetailsHeader({
       {onActionsOpen ? (
         <ViewerActionsMenu
           item={item}
-          excludeActions={['view-details']}
+          excludeActions={DETAILS_PAGE_ACTIONS}
           accessibilityLabel="More options"
           trigger={iconButtonMenuTrigger(theme.colors)}
           onFallbackPress={onActionsOpen}

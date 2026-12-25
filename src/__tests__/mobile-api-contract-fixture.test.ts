@@ -375,7 +375,7 @@ describe('shared mobile API v1 contract fixture', () => {
     expect(Object.values(contract.endpoints).every((endpoint) => registeredPaths.has(endpoint.path))).toBe(true);
     expect(Object.values(mobileApiOperationsV1.operations).every((operation) => (
       operation.path.startsWith('/api/')
-      && ['GET', 'POST', 'PATCH', 'DELETE'].includes(operation.method)
+      && ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(operation.method)
       && ['required', 'optional', 'none'].includes(operation.auth)
     ))).toBe(true);
   });

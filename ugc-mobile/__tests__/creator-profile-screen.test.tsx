@@ -80,8 +80,10 @@ vi.mock('lucide-react-native', () => {
     Eye: icon('eye'),
     FileText: icon('file-text'),
     Globe: icon('globe'),
+    Clapperboard: icon('clapperboard'),
     Heart: icon('heart'),
     ImageIcon: icon('image'),
+    Layers: icon('layers'),
     Layers3: icon('layers'),
     Lock: icon('lock'),
     MapPin: icon('map-pin'),
@@ -754,6 +756,84 @@ describe('the header', () => {
 
 // iPhone simulator, 2026-11-03: a creator opened from a reel had slid in by
 // about +400 ms and drew a skeleton until +1100–1750 ms.
+// Owner, 2026-12-23: a project is a post, so it is among the creator's posts; the tab shows them alone.
+describe('the Projects tab', () => {
+  const project = (id: string) => ({
+    ...post(id),
+    mediaKind: 'video' as const,
+    mediaUrl: 'https://cdn.example.test/cut.mp4',
+    mediaItems: [{ id: `${id}-cut`, url: 'https://cdn.example.test/cut.mp4', mediaKind: 'video' as const, project: { shotCount: 24, hasFinalCut: true } }],
+  }) as ShowcaseFeedItem;
+  const stats = (projects?: number) => ({ publicCreations: 3, totalSaves: 0, totalRemixes: 0, unlocks: 0, totalUnlockSales: 0, toolsUsed: [], projects });
+  const tab = (tree: renderer.ReactTestRenderer) => byType(tree, 'pressable').find((node) => String(node.props.accessibilityLabel ?? '').startsWith('Projects'));
+
+  it('is there for a creator who has one, and shows their projects alone', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(1), items: [post('post-1'), project('film')] }));
+    const tree = await renderScreen(newQueryClient());
+    expect(tab(tree)).toBeDefined();
+    await act(async () => { tab(tree)!.props.onPress(); });
+    await settle();
+    expect(tileLabels(tree)).toHaveLength(1);
+    expect(tileLabels(tree)[0]).toContain('Post film');
+  });
+
+  // Equal quarters of a 360pt phone cut "Projects 2" and "Recipes 2" short (emulator, 2026-12-23).
+  it('makes four, each with the room its words need; larger text leaves the counts to be spoken', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(2) }));
+    const tabs = (tree: renderer.ReactTestRenderer) => byType(tree, 'pressable').filter((node) => node.props.accessibilityState?.selected !== undefined);
+    const drawn = (tree: renderer.ReactTestRenderer) => tabs(tree).map((node) => node.findAll((child) => String(child.type) === 'text').map((child) => child.props.children).join(''));
+    const fill = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => node.props.role === 'tab' && Array.isArray(node.props.options))[0]!.props.fill;
+
+    const tree = await renderScreen(newQueryClient());
+    expect(drawn(tree)).toEqual(['Posts 3', 'Projects 2', 'Recipes 0', 'Tools 0']);
+    expect(fill(tree)).toBe('by-content');
+    act(() => tree.unmount());
+
+    mocks.fontScale = 1.3;
+    const larger = await renderScreen(newQueryClient());
+    expect(drawn(larger)).toEqual(['Posts', 'Projects', 'Recipes', 'Tools']);
+    expect(tabs(larger).map((node) => node.props.accessibilityLabel)).toEqual(['Posts 3', 'Projects 2', 'Recipes 0', 'Tools 0']);
+    act(() => larger.unmount());
+
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(0) }));
+    const three = await renderScreen(newQueryClient());
+    expect(drawn(three)).toEqual(['Posts 3', 'Recipes 0', 'Tools 0']);
+    expect(fill(three)).toBe(true);
+  });
+
+  it('is not there without one, or on a server that does not count them', async () => {
+    for (const given of [0, undefined]) {
+      mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({ stats: stats(given) }));
+      expect(tab(await renderScreen(newQueryClient()))).toBeUndefined();
+    }
+  });
+
+  it('reads on for one that is on a later page, and stops once all are here', async () => {
+    mocks.api.getCreatorProfile.mockImplementation(async (_name: string, page?: { offset?: number }) => ((page?.offset ?? 0) > 0
+      ? creatorPage({ stats: stats(1), items: [project('film')], pageInfo: { hasMore: true, nextLimit: 24, nextOffset: 48, limit: 24, offset: 24 } })
+      : creatorPage({ stats: stats(1), pageInfo: { hasMore: true, nextLimit: 24, nextOffset: 24, limit: 24, offset: 0 } })));
+    const tree = await renderScreen(newQueryClient());
+    expect(mocks.api.getCreatorProfile).toHaveBeenCalledTimes(1);
+    await act(async () => { tab(tree)!.props.onPress(); });
+    await settle();
+    expect(tileLabels(tree)).toHaveLength(1);
+    expect(mocks.api.getCreatorProfile).toHaveBeenCalledTimes(2);
+  });
+
+  // Review of #1169, finding 14.
+  it('never says there are none while the page they are on could not be read', async () => {
+    mocks.api.getCreatorProfile.mockImplementation(async (_name: string, page?: { offset?: number }) => {
+      if ((page?.offset ?? 0) > 0) throw new Error('offline');
+      return creatorPage({ stats: stats(1), pageInfo: { hasMore: true, nextLimit: 24, nextOffset: 24, limit: 24, offset: 0 } });
+    });
+    const tree = await renderScreen(newQueryClient());
+    await act(async () => { tab(tree)!.props.onPress(); });
+    await settle();
+    expect(mocks.api.getCreatorProfile).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(tree.toJSON())).not.toContain('No projects yet');
+  });
+});
+
 describe('a page opened from a post of theirs', () => {
   const LANE_KEY = ['showcase-feed', 'infinite', 'viewer-1', { category: 'all', sort: 'for-you' }];
 

@@ -1,26 +1,32 @@
 import { useLeaveGuard } from '@/lib/leave-guard';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { ChevronsLeft, ChevronsRight, ImageIcon, LockKeyholeOpen, Play, X } from 'lucide-react-native';
+import { ChevronsLeft, ChevronsRight, ImageIcon, Play, X } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Share, Text, View } from 'react-native';
 
-import { CompactFieldLabel, ComposerFieldShell, ComposerInput, FieldErrorText } from '@/components/composer-fields';
+import { CompactFieldLabel, ComposerFieldShell } from '@/components/composer-fields';
+import {
+  FreeRecipeNote,
+  MatureField,
+  StoryField,
+  TitleField,
+  titleIsTooShort,
+  VisibilityField,
+} from '@/components/creations-composer-parts';
 import { StableMediaImage } from '@/components/media-preview';
 import { SourceToolLogo } from '@/components/source-tool-logo';
 import {
   AppText,
-  ChoiceChip,
   PrimaryButton,
   Screen,
   SecondaryButton,
   SectionTitle,
   StatusBlock,
-  ToggleRow,
 } from '@/components/ui';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
-import { invalidatePostCaches, MATURE_POST_DETAIL, MATURE_POST_LABEL } from '@/lib/creation-publish';
+import { invalidateEditedPostCaches, invalidatePostCaches } from '@/lib/creation-publish';
 import { showMessageDialog } from '@/lib/dialog';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { env } from '@/lib/env';
@@ -31,18 +37,9 @@ import {
   MULTI_CREATION_REFUSALS,
   MULTI_CREATION_WORDS,
 } from '@/lib/multi-creation-post-policy/multi-creation-post-policy';
-import { createPostCreateKey, postCreateKeyAfterFailure, readSavedAsDraft } from '@/lib/post-create-key';
+import { createPostUnderKey } from '@/lib/post-create-key';
 import { BODY_MAX_LENGTH, TITLE_MAX_LENGTH } from '@/lib/post-new-view-model';
-import {
-  countTitleCharacters,
-  RECIPE_TITLE_MIN_LENGTH,
-  RECIPE_TITLE_TOO_SHORT_HINT,
-} from '@/lib/post-publish-policy/post-publish-policy';
-import {
-  POST_VISIBILITY_CHOICES,
-  POST_VISIBILITY_WORDS,
-  type PostVisibilityChoice,
-} from '@/lib/post-publish-policy/post-visibility';
+import type { PostVisibilityChoice } from '@/lib/post-publish-policy/post-visibility';
 import {
   buildPostTogetherFormData,
   buildPostTogetherUpdate,
@@ -56,8 +53,7 @@ import {
   type PostTogetherItem,
 } from '@/lib/post-together-composer';
 import { clearPostTogetherSelection } from '@/lib/post-together-selection';
-import { isPublicIdentityRefusal } from '@/lib/public-identity';
-import { requestPublicIdentity } from '@/lib/public-identity-prompt';
+import { sendWithPublicIdentity } from '@/lib/public-identity-prompt';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { applyEditedPostToShowcaseFeedLanes } from '@/lib/showcase-feed-lane-refresh';
 import { appTheme, mediaColors } from '@/lib/theme';
@@ -259,9 +255,7 @@ function PostTogetherForm({
     if (titleIsSuggestion) setTitle(suggestPostTogetherTitle(next, TITLE_MAX_LENGTH));
   };
 
-  const titleLength = countTitleCharacters(title);
-  const titleTooShort = titleLength < RECIPE_TITLE_MIN_LENGTH;
-  const canSubmit = !submitting && !titleTooShort && items.length >= MULTI_CREATION_MIN_ITEMS;
+  const canSubmit = !submitting && !titleIsTooShort(title) && items.length >= MULTI_CREATION_MIN_ITEMS;
 
   const finish = async (send: () => Promise<{ postId?: string | null; savedAsDraft?: boolean; message?: string | null }>) => {
     if (busy.current || !canSubmit) return;
@@ -269,27 +263,18 @@ function PostTogetherForm({
     setSubmitting(true);
     setFailure(null);
     // A public post needs a claimed handle and a display name, which the server checks before
-    // anything else. They are asked for here and saved, and the post goes out once more, as the
-    // post lists do (`lib/post-lifecycle.ts`): the refusal used to end here in plain words, with
-    // nothing to do about it but leave for Edit profile (finding 12). Null: the sheet was put away.
-    const sendWithIdentity = () => send().catch(async (error: unknown) => {
-      if (visibility !== 'public' || !isPublicIdentityRefusal(error)) throw error;
-      const identity = await requestPublicIdentity();
-      if (identity.status === 'cancelled') return null;
-      if (identity.status !== 'saved') throw error;
-      return send();
-    });
+    // anything else. They are asked for here and saved, and the post goes out once more: the
+    // refusal used to end here in plain words, with nothing to do about it but leave for Edit
+    // profile (finding 12). Null: the sheet was put away.
     // `.then`/`.catch` rather than try…finally, which React Compiler cannot compile.
-    await sendWithIdentity()
+    await sendWithPublicIdentity(send, visibility === 'public')
       .then((answer) => {
         if (!answer) return;
         haptic.success();
         leaving.current = true;
         void invalidatePostCaches(queryClient, user?.id);
         if (editing) {
-          // The screens a saved edit returns to still hold the post as it was.
-          void queryClient.invalidateQueries({ queryKey: ['immersive-preview-source'] });
-          void queryClient.invalidateQueries({ queryKey: ['showcase-post', editing.postId] });
+          void invalidateEditedPostCaches(queryClient, user?.id, editing.postId);
           // The feed lanes are not read again for an edit: their copy is brought up to date, or
           // leaves if the post is no longer public (`post/new` does the same).
           void applyEditedPostToShowcaseFeedLanes(queryClient, api, editing.postId, visibility);
@@ -332,30 +317,11 @@ function PostTogetherForm({
     setSubmitting(false);
   };
 
-  const publish = () => finish(() => {
-    createKey.current ??= createPostCreateKey();
-    const sentKey = createKey.current;
-    return api
-      .createPost(
-        buildPostTogetherFormData({ generationIds: items.map((item) => item.generationId), title, story, visibility, isNsfw }),
-        sentKey,
-      )
-      .then((response) => {
-        // The post made is this composer's post: a new set of creations is a new post.
-        createKey.current = null;
-        return response;
-      })
-      .catch((error: unknown) => {
-        // A publish the server ended as a private draft is the post, made.
-        const draft = readSavedAsDraft(error);
-        if (draft) {
-          createKey.current = null;
-          return draft;
-        }
-        createKey.current = postCreateKeyAfterFailure(sentKey, error);
-        throw error;
-      });
-  });
+  const publish = () => finish(() => createPostUnderKey(
+    api,
+    buildPostTogetherFormData({ generationIds: items.map((item) => item.generationId), title, story, visibility, isNsfw }),
+    createKey,
+  ));
 
   const save = () => finish(async () => {
     await api.updatePost(editing!.postId, buildPostTogetherUpdate({ title, story, visibility, isNsfw }));
@@ -401,68 +367,26 @@ function PostTogetherForm({
         </ScrollView>
       </ComposerFieldShell>
 
-      <ComposerFieldShell>
-        <CompactFieldLabel label="Title" required valueLength={titleLength} maxLength={TITLE_MAX_LENGTH} />
-        <ComposerInput
-          accessibilityLabel="Title, required"
-          accessibilityHint={`Enter a short title for this post. Maximum ${TITLE_MAX_LENGTH} characters.`}
-          value={title}
-          onChangeText={(text) => {
-            setTitle(text.slice(0, TITLE_MAX_LENGTH));
-            setTitleIsSuggestion(false);
-            setFailure(null);
-          }}
-          placeholder="What are these creations about?"
-          editable={!submitting}
-          returnKeyType="done"
-        />
-        {titleIsSuggestion ? <AppText variant="caption" color="muted">Suggested from the models. Make it yours.</AppText> : null}
-        <FieldErrorText message={titleTooShort ? RECIPE_TITLE_TOO_SHORT_HINT : undefined} />
-      </ComposerFieldShell>
-
-      <ComposerFieldShell>
-        <CompactFieldLabel label="Story" optional valueLength={story.length} maxLength={BODY_MAX_LENGTH} />
-        <ComposerInput
-          accessibilityLabel="Story, optional"
-          accessibilityHint={`Share the idea, process, or story behind this post. Maximum ${BODY_MAX_LENGTH} characters.`}
-          value={story}
-          onChangeText={(text) => setStory(text.slice(0, BODY_MAX_LENGTH))}
-          placeholder="Share the idea, process, or story behind it…"
-          multiline
-          minHeight={120}
-          editable={!submitting}
-        />
-      </ComposerFieldShell>
-
-      <ComposerFieldShell>
-        <CompactFieldLabel label="Who can see it" />
-        <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {POST_VISIBILITY_CHOICES.map((choice) => (
-            <ChoiceChip
-              key={choice}
-              label={POST_VISIBILITY_WORDS[choice].label}
-              active={visibility === choice}
-              accent="primary"
-              disabled={submitting}
-              onPress={() => setVisibility(choice)}
-            />
-          ))}
-        </View>
-        <AppText variant="caption" color="muted">{POST_VISIBILITY_WORDS[visibility].hint}</AppText>
-      </ComposerFieldShell>
-
-      {/* The post composer's own switch and words. A creation marked mature on its own post marks
-          this one whatever is sent, so the switch says so and takes no press. */}
-      <ToggleRow
-        label={MATURE_POST_LABEL}
-        body={matureLocked ? MULTI_CREATION_WORDS.matureFromCreation : MATURE_POST_DETAIL}
-        value={isNsfw || matureLocked}
-        onValueChange={setIsNsfw}
-        accent="primary"
-        disabled={submitting || matureLocked}
+      <TitleField
+        value={title}
+        onChange={(next) => {
+          setTitle(next);
+          setTitleIsSuggestion(false);
+          setFailure(null);
+        }}
+        disabled={submitting}
+        placeholder="What are these creations about?"
+        hint={titleIsSuggestion ? 'Suggested from the models. Make it yours.' : undefined}
       />
-
-      <RecipeNote />
+      <StoryField value={story} onChange={setStory} disabled={submitting} placeholder="Share the idea, process, or story behind it…" />
+      <VisibilityField value={visibility} onChange={setVisibility} disabled={submitting} />
+      <MatureField
+        value={isNsfw}
+        onChange={setIsNsfw}
+        disabled={submitting}
+        lockedBecause={matureLocked ? MULTI_CREATION_WORDS.matureFromCreation : null}
+      />
+      <FreeRecipeNote>{MULTI_CREATION_WORDS.recipeLine}</FreeRecipeNote>
 
       {failure ? <StatusBlock tone="danger" title={editing ? 'Could not save this post' : 'Could not publish this post'} body={failure} /> : null}
 
@@ -476,31 +400,6 @@ function PostTogetherForm({
         onPress={() => void (editing ? save() : publish())}
       />
     </Screen>
-  );
-}
-
-/** What the recipe of such a post is: free, each creation's exact prompt, with its Remix. */
-function RecipeNote() {
-  const theme = useAppTheme();
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        gap: 10,
-        padding: 12,
-        borderRadius: appTheme.radii.md,
-        borderCurve: 'continuous',
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.panel,
-      }}
-    >
-      <LockKeyholeOpen size={appTheme.icon.sm} color={theme.colors.commerce} />
-      <Text style={{ flex: 1, color: theme.colors.muted, ...appTheme.type.bodySm }}>
-        <Text style={{ color: theme.colors.text, fontWeight: '800' }}>Free recipe. </Text>
-        {MULTI_CREATION_WORDS.recipeLine}
-      </Text>
-    </View>
   );
 }
 

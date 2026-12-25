@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLeaveGuard, type LeaveAnswer } from '@/lib/leave-guard';
 import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
 import type { ImagePickerAsset } from 'expo-image-picker';
@@ -11,6 +11,7 @@ import { ContentPolicyGate } from '@/components/content-policy-gate';
 import { SourceToolLogo } from '@/components/source-tool-logo';
 import { AppText, IconButton, PrimaryButton, ReadinessRow, SecondaryButton, StatusBlock, SurfaceSection, ToggleRow } from '@/components/ui';
 import { SideInsetArea } from '@/components/side-inset-area';
+import { UndoBar } from '@/components/undo-bar';
 import { ComposerMediaLightbox, getComposerMediaFileName, getComposerMediaLabel } from '@/components/composer-media-lightbox';
 import { CompactFieldLabel, ComposerFieldShell, ComposerInput, FieldErrorText } from '@/components/composer-fields';
 import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
@@ -27,7 +28,7 @@ import { StableMediaImage } from '@/components/media-preview';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { profileQueryKey } from '@/lib/profile-stats';
-import { applyNewPostToCaches, CREATOR_CARD_HAND_OVER, describeKeptDraftOpened, describeNewPostSaved, getNewPostStart, invalidatePostCaches, MATURE_POST_DETAIL, MATURE_POST_LABEL, publishCreationDraft, restoreKeptDraft, startCreationDraft, validateDraftForPublish } from '@/lib/creation-publish';
+import { applyNewPostToCaches, CREATOR_CARD_HAND_OVER, describeKeptDraftOpened, describeNewPostSaved, getNewPostStart, invalidateEditedPostCaches, invalidatePostCaches, MATURE_POST_DETAIL, MATURE_POST_LABEL, publishCreationDraft, restoreKeptDraft, startCreationDraft, validateDraftForPublish } from '@/lib/creation-publish';
 import { useClaimPublicIdentity } from '@/lib/use-claim-public-identity';
 import {
   CREATION_INPUTS_INCLUDED,
@@ -92,6 +93,8 @@ import {
 } from '@/lib/post-composer-media-recovery';
 import { createPostCreateKey, postCreateKeyAfterFailure, readSavedAsDraft } from '@/lib/post-create-key';
 import { holdsCreations } from '@/lib/post-creations';
+import { PROJECT_WORDS, projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
+import { newProjectHref } from '@/lib/post-together-selection';
 import {
   buildCreatePostFormData,
   buildUpdatePostPayload,
@@ -304,6 +307,29 @@ function HeaderIconButton({ label, icon, onPress }: { label: string; icon: 'back
   return <IconButton icon={icon === 'back' ? BackGlyph : CloseGlyph} label={label} variant="plain" onPress={onPress} />;
 }
 
+/** A post holds five files; a work made of more is a project, which starts here too. */
+function MakeProjectLine({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${PROJECT_WORDS.fromComposer} ${PROJECT_WORDS.makeProject}`}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: appTheme.touch.compact,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        alignContent: 'center',
+        columnGap: 6,
+        opacity: pressed ? appTheme.opacity.pressed : 1,
+      })}
+    >
+      <AppText variant="bodySm" color="muted">{PROJECT_WORDS.fromComposer}</AppText>
+      <AppText variant="bodySm" color="primary" style={{ fontWeight: '700' }}>{PROJECT_WORDS.makeProject}</AppText>
+    </Pressable>
+  );
+}
+
 function PostDetailsPage({
   draft,
   selectedGeneration,
@@ -320,6 +346,7 @@ function PostDetailsPage({
   onModeChange,
   onChange,
   onPickMedia,
+  onMakeProject,
   onRemoveMedia,
   onReorderMedia,
   onUpdateMadeWith,
@@ -342,6 +369,7 @@ function PostDetailsPage({
   onModeChange: (mode: Exclude<PostComposerMode, 'creation'>) => void;
   onChange: (patch: Partial<PostComposerDraft>) => void;
   onPickMedia: () => void;
+  onMakeProject: () => void;
   onRemoveMedia: (id: string) => void;
   onReorderMedia: (id: string, targetIndex: number) => void;
   onUpdateMadeWith: (id: string, patch: Partial<PostComposerMadeWithRow>) => void;
@@ -411,16 +439,19 @@ function PostDetailsPage({
           <GeneratedProofCard item={selectedGeneration} />
         </View>
       ) : (
-        <UploadContent
-          draft={draft}
-          isPicking={isPickingMedia}
-          onPickMedia={onPickMedia}
-          onRemoveMedia={onRemoveMedia}
-          onReorderMedia={onReorderMedia}
-          disabled={isMediaLocked}
-          controlRef={mediaControlRef}
-          error={detailErrors.media}
-        />
+        <View>
+          <UploadContent
+            draft={draft}
+            isPicking={isPickingMedia}
+            onPickMedia={onPickMedia}
+            onRemoveMedia={onRemoveMedia}
+            onReorderMedia={onReorderMedia}
+            disabled={isMediaLocked}
+            controlRef={mediaControlRef}
+            error={detailErrors.media}
+          />
+          {isEditMode ? null : <MakeProjectLine onPress={onMakeProject} />}
+        </View>
       )}
 
       {draft.mode === 'text' ? textField : titleField}
@@ -1235,12 +1266,7 @@ function ResourceTypeIcon({ type, color, size = appTheme.icon.default }: { type:
   }
 }
 
-/**
- * The offer to put back whatever was just removed. It sits directly above the
- * footer rather than in the scroll, because Undo and redo asks that people can
- * see the result of the reversal — an offer that scrolls out of reach with the
- * form is an offer nobody takes.
- */
+/** The offer to put back whatever was just removed (`UndoBar`). */
 function ComposerUndoBar({
   entry,
   columnInset,
@@ -1253,61 +1279,15 @@ function ComposerUndoBar({
   onUndo: () => void;
   onDismiss: () => void;
 }) {
-  const theme = useAppTheme();
   if (!entry) return null;
   return (
-    <View
-      accessibilityLiveRegion="polite"
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: appTheme.spacing.gap,
-        marginHorizontal: appTheme.spacing.screen + columnInset,
-        marginBottom: appTheme.spacing.compact,
-        paddingLeft: appTheme.spacing.card,
-        paddingRight: appTheme.spacing.compact,
-        paddingVertical: appTheme.spacing.compact,
-        borderRadius: appTheme.radii.md,
-        borderCurve: 'continuous',
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.panelSoft,
-      }}
-    >
-      <AppText variant="label" color="text" style={{ flex: 1, minWidth: 0 }} numberOfLines={1}>
-        {describeComposerUndo(entry.label)}
-      </AppText>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={describeComposerUndoAction(entry.label)}
-        onPress={onUndo}
-        style={({ pressed }) => ({
-          minHeight: appTheme.touch.compact,
-          minWidth: 72,
-          paddingHorizontal: appTheme.spacing.gap,
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderRadius: appTheme.radii.pill,
-          backgroundColor: pressed ? theme.colors.surfaceStrong : 'transparent',
-        })}
-      >
-        <AppText variant="button" color="primary">Undo</AppText>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss undo"
-        onPress={onDismiss}
-        style={({ pressed }) => ({
-          width: appTheme.touch.compact,
-          height: appTheme.touch.compact,
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: pressed ? appTheme.opacity.pressed : 1,
-        })}
-      >
-        <X size={appTheme.icon.sm} color={theme.colors.muted} />
-      </Pressable>
-    </View>
+    <UndoBar
+      said={describeComposerUndo(entry.label)}
+      undoLabel={describeComposerUndoAction(entry.label)}
+      columnInset={columnInset}
+      onUndo={onUndo}
+      onDismiss={onDismiss}
+    />
   );
 }
 
@@ -2957,12 +2937,15 @@ function NewPostComposer() {
     );
   }
 
-  // A post of several creations has an editor of its own: its words and who sees it. This
-  // composer would offer it uploads and a priced recipe, which the save refuses for such a post.
-  if (isEditMode && postId && !postQuery.data?.post?.generationId && holdsCreations(postQuery.data?.post?.mediaItems)) {
+  // A post of several creations has an editor of its own, its words and who sees it, and a project
+  // has another, its shots and its final cut too. This composer would offer them uploads and a
+  // priced recipe, which the save refuses for such a post.
+  const editedMedia = postQuery.data?.post?.generationId ? null : postQuery.data?.post?.mediaItems;
+  const ownEditor = projectOfMedia(editedMedia) ? 'project' : holdsCreations(editedMedia) ? 'together' : null;
+  if (isEditMode && postId && ownEditor) {
     // Share pressed on such a post that is still private comes through here: the editor is told,
     // so it opens on Public and shares once saved, as this composer does for a post of its own.
-    return <Redirect href={`/post/together?postId=${encodeURIComponent(postId)}${shareAfterPublish ? '&shareAfterPublish=1' : ''}` as never} />;
+    return <Redirect href={`/post/${ownEditor}?postId=${encodeURIComponent(postId)}${shareAfterPublish ? '&shareAfterPublish=1' : ''}` as never} />;
   }
 
   if (isEditMode && (postQuery.isError || (postQuery.isSuccess && !postQuery.data?.post))) {
@@ -4076,6 +4059,8 @@ function NewPostComposer() {
             onModeChange={setMode}
             onChange={updateDraft}
             onPickMedia={() => void chooseMedia('mixed')}
+            // In this composer's place, unless something is written here to come back to.
+            onMakeProject={() => (hasUnsavedChanges ? router.push(newProjectHref() as never) : router.replace(newProjectHref() as never))}
             onRemoveMedia={removeMediaItem}
             onReorderMedia={reorderMediaItem}
             onUpdateMadeWith={updateMadeWithRow}
@@ -5514,16 +5499,4 @@ function deriveResourceSelections(bundle: any): PostComposerDraft['resource']['s
     notes: Boolean(resources.notesMarkdown || items.some((item: any) => item.type === 'note' || item.type === 'settings')),
     remix: Boolean(resources.allowRemix || items.some((item: any) => item.type === 'remix_access')),
   };
-}
-
-/** The screens a saved edit can return to, which still hold the post as it was. */
-async function invalidateEditedPostCaches(queryClient: QueryClient, userId: string | undefined, postId: string) {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['immersive-preview-source'] }),
-    queryClient.invalidateQueries({ queryKey: ['showcase-post', postId] }),
-    queryClient.invalidateQueries({ queryKey: ['owner-text-post', postId] }),
-    queryClient.invalidateQueries({ queryKey: ['seller-dashboard-posts', userId] }),
-    // The post page keeps its recipe for a minute, and showed the price and cards from before the save.
-    queryClient.invalidateQueries({ queryKey: ['post-resource-bundle', postId] }),
-  ]);
 }

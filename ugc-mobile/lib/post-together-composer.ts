@@ -8,6 +8,8 @@ import {
   suggestMultiCreationTitle,
   type PostMediaCreation,
 } from './multi-creation-post-policy/multi-creation-post-policy';
+import { PROJECT_MAX_SHOTS } from './post-project-policy/post-project-policy';
+import type { LeftOutCreation } from './post-project-policy/project-draft';
 import { readPostVisibilityChoice, type PostVisibilityChoice } from './post-publish-policy/post-visibility';
 import type { ShowcaseMediaItem } from './types';
 
@@ -23,6 +25,11 @@ export interface PostTogetherItem {
   generationId: string;
   mediaKind: 'image' | 'video';
   previewUrl: string | null;
+  /** The size of its picture, where it is known; absent from an older server. */
+  width?: number | null;
+  height?: number | null;
+  /** The creation is marked mature on its own post, which covers any post it is in. */
+  isNsfw?: true;
   creation: PostMediaCreation;
 }
 
@@ -33,18 +40,31 @@ export interface PostCreationDraftResponse {
   suggestedTitle: string;
   /** One of the creations is marked mature on its own post, so this post will be too. Absent from an older server. */
   isNsfw?: boolean;
+  /** Asked for a project: the creations it cannot hold, which it goes on without. */
+  leftOut?: LeftOutCreation[];
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The creations a composer link names (`?generationIds=a,b,c`): 2 to 5 different ids, or null. */
-export function readPostTogetherIds(param: string | string[] | undefined): string[] | null {
-  const raw = Array.isArray(param) ? param[0] : param;
-  if (!raw) return null;
+type LinkParam = string | string[] | undefined;
+
+/** The different creations a composer link names (`?generationIds=a,b,c`), or null for a link that names something else. */
+function readLinkedCreations(param: LinkParam): string[] | null {
+  const raw = (Array.isArray(param) ? param[0] : param) ?? '';
   const ids = raw.split(',').map((id) => id.trim().toLowerCase()).filter(Boolean);
-  if (ids.length < MULTI_CREATION_MIN_ITEMS || ids.length > MULTI_CREATION_MAX_ITEMS) return null;
-  if (ids.some((id) => !UUID_PATTERN.test(id)) || new Set(ids).size !== ids.length) return null;
-  return ids;
+  return ids.some((id) => !UUID_PATTERN.test(id)) || new Set(ids).size !== ids.length ? null : ids;
+}
+
+/** The creations of a new post of several: 2 to 5, or null. */
+export function readPostTogetherIds(param: LinkParam): string[] | null {
+  const ids = readLinkedCreations(param);
+  return ids && ids.length >= MULTI_CREATION_MIN_ITEMS && ids.length <= MULTI_CREATION_MAX_ITEMS ? ids : null;
+}
+
+/** The creations a new project starts with: none, to choose them in its editor, or up to 50; null for a link it cannot take. */
+export function readProjectIds(param: LinkParam): string[] | null {
+  const ids = readLinkedCreations(param);
+  return ids && ids.length <= PROJECT_MAX_SHOTS ? ids : null;
 }
 
 /** The items with one moved a step earlier or later; unchanged at either end. */

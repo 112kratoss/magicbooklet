@@ -26,6 +26,7 @@ import { withInviteShareCode } from './invite-share-link/invite-share-link';
 import type { WarmImage } from './media-image-warmup';
 import { mediaItemAspectRatio } from './media-zoom-transition';
 import { POST_VISIBILITY_WORDS } from './post-publish-policy/post-visibility';
+import { projectOfMedia, type ProjectSummary } from './post-project-policy/post-project-policy';
 import { FREE_RECIPE_LABEL, UNKNOWN_AMOUNT_LABEL, formatUnlockCreditPrice } from './pricing';
 import { creationSelectionRefusal, MULTI_CREATION_WORDS } from './multi-creation-post-policy/multi-creation-post-policy';
 import { postViewCountLabels, type ViewCountLabels } from './view-count/view-count';
@@ -61,6 +62,8 @@ export interface ProfileMediaCard {
   previewState?: ProfilePreviewState;
   previewStatusLabel?: string;
   isGridReady?: boolean;
+  /** A project whose cover is still being made: its tile waits on a plate, and the list is read again. */
+  isCoverOnItsWay?: boolean;
   isArchived?: boolean;
   /** A run that failed: listed under the Failed scope, its tile opens the run's status page. */
   runFailed?: boolean;
@@ -81,6 +84,8 @@ export interface ProfileMediaCard {
    * it, and the details slide lists them all.
    */
   outputCount?: number | null;
+  /** On a project's tile, what its count says of it; null on any other post. */
+  project?: ProjectSummary | null;
   badge?: string;
   detailLabel?: string;
   statusLabel?: string;
@@ -611,6 +616,9 @@ export function ownerPostToProfileMediaCard(item: OwnerPostListItem): ProfileMed
   const sourceUnavailable = Boolean(primaryMedia?.sourceUnavailableAt);
   const previewUrl = sourceUnavailable ? null : descriptor?.previewUrl ?? primaryMedia?.previewUrl ?? null;
   const mediaUrl = sourceUnavailable ? null : item.mediaUrl;
+  const project = projectOfMedia(item.mediaItems);
+  const previewStatus = descriptor?.status ?? primaryMedia?.previewStatus ?? (previewUrl ? 'ready' : 'pending');
+  const isCoverOnItsWay = project !== null && !sourceUnavailable && !previewUrl && previewStatus !== 'failed';
   const previewText =
     item.body?.trim()
     || item.prompt?.trim()
@@ -628,8 +636,10 @@ export function ownerPostToProfileMediaCard(item: OwnerPostListItem): ProfileMed
     previewThumbhash: descriptor?.thumbhash ?? primaryMedia?.previewThumbhash ?? null,
     previewCacheKey: descriptor?.cacheKey ?? primaryMedia?.previewCacheKey ?? previewUrl ?? item.id,
     previewExpiresAt: descriptor?.expiresAt ?? null,
-    previewStatus: descriptor?.status ?? primaryMedia?.previewStatus ?? (previewUrl ? 'ready' : 'pending'),
+    previewStatus,
     mediaKind: item.mediaKind,
+    project,
+    isCoverOnItsWay,
     previewKind: isTextPost ? 'text' : undefined,
     previewText,
     previewState: getProfilePreviewState({
@@ -641,14 +651,18 @@ export function ownerPostToProfileMediaCard(item: OwnerPostListItem): ProfileMed
     }),
     previewStatusLabel: sourceUnavailable
       ? 'File no longer available'
-      : item.mediaKind === 'video' && !previewUrl ? 'Preview unavailable' : undefined,
+      : isCoverOnItsWay
+        ? 'Preparing…'
+        : item.mediaKind === 'video' && !previewUrl ? 'Preview unavailable' : undefined,
     // An image post whose media lives on `posts.output_url` has no `post_media`
     // row to carry a descriptor, so the old check saw no preview and dropped it
     // -- hiding published posts from the grid entirely while the web profile
     // still listed them. getProfilePreviewState already renders that case from
     // `mediaUrl`, so the filter has to accept it too or it discards tiles the
     // renderer could draw. Videos still require a poster, matching `gridReady`
-    // being defined as `mediaKind === 'image'` in showcase-media.
+    // being defined as `mediaKind === 'image'` in showcase-media. A project is
+    // here without one: its cut has only just gone up when its publish lands
+    // on this grid, and its creator would find it missing.
     // Readiness is about whether the tile can be drawn. Whether an archived
     // post belongs in the grid is the grid's call: the Posts tab shows active
     // and archived posts as two scopes, so an archived post must stay
@@ -658,7 +672,8 @@ export function ownerPostToProfileMediaCard(item: OwnerPostListItem): ProfileMed
       : Boolean(
         sourceUnavailable
         || (descriptor?.gridReady ?? primaryMedia?.gridReady ?? previewUrl)
-        || (item.mediaKind === 'image' && mediaUrl),
+        || (item.mediaKind === 'image' && mediaUrl)
+        || project,
       ),
     isArchived: Boolean(item.archivedAt),
     badge: ownerPostBadge(item),
@@ -710,6 +725,7 @@ export function showcaseToSavedProfileMediaCard(item: ShowcaseFeedItem): Profile
     // Read exactly as the reel reads its first slide, which is this media: the
     // zoom out of this tile lands where the reel draws it.
     aspectRatio: mediaItemAspectRatio(primaryMedia),
+    project: projectOfMedia(item.mediaItems),
     // Saved tiles open the reel, which lists them as a saved post.
     post: buildImmersiveShowcaseItems('profile-saved', [item])[0] ?? null,
     previewKind: isTextPost ? 'text' : undefined,

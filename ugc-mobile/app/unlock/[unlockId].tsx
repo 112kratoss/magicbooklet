@@ -190,6 +190,8 @@ export default function ViewerUnlockScreen() {
                 // The outputs' own thumbnails, which pick a resource's scope: a
                 // covered mature post draws none of them until it is shown.
                 mediaItems={matureCovered ? NO_MEDIA_ITEMS : activeMediaItems}
+                // A project's prompts are each named by their shot.
+                itemsNameOutputs={detail.isProject === true}
                 onCopy={(text) => copyToClipboard(text)}
                 onError={setResourceError}
                 onOpenFile={openResourceFile}

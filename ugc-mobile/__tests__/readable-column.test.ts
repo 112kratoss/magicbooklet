@@ -284,11 +284,17 @@ describe('screens in the readable column', () => {
       'contentContainerStyle={{ paddingHorizontal: threadPadding,',
       'right: appTheme.spacing.screen + column.inset,',
     ]],
+    ['components/undo-bar.tsx', ['marginHorizontal: appTheme.spacing.screen + columnInset,']],
+    // The form, the Undo offer and the footer.
+    ['components/project-composer.tsx', [
+      'contentContainerStyle={{ gap: 24, paddingHorizontal: PADDING + column.inset,',
+      'columnInset={column.inset}',
+      'paddingHorizontal: PADDING + column.inset,\n            paddingTop: 10,',
+    ]],
     ['app/post/new.tsx', [
       // The form, the Undo offer, the footer's buttons, and both load failures.
       'paddingHorizontal: horizontalPadding + column.inset,',
       '<ComposerUndoBar entry={shownUndoEntry} columnInset={column.inset}',
-      'marginHorizontal: appTheme.spacing.screen + columnInset,',
       'columnInset={column.inset}',
       'paddingHorizontal: 16 + columnInset,',
     ]],
