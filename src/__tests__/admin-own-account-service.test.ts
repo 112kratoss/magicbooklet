@@ -20,7 +20,7 @@ const PROFILES: Record<string, { id: string; merged_into_user_id: string | null 
  * The two tables as the service role has them: `admin_own_accounts` may be
  * inserted into and deleted from, never updated. `marks` is who marked whom.
  */
-function database(marks: Map<string, string>, failing?: 'profiles' | 'admin_own_accounts' | 'guests') {
+function database(marks: Map<string, string>, failing?: 'profiles' | 'admin_own_accounts' | 'marks' | 'guests') {
   const outage = { data: null, error: { message: 'Isolated outage' } };
   const profiles = {
     eq: (column: 'id' | 'merged_into_user_id', id: string) => ({
@@ -33,7 +33,7 @@ function database(marks: Map<string, string>, failing?: 'profiles' | 'admin_own_
   };
   return {
     from: (table: 'profiles' | 'admin_own_accounts') => ({
-      select: () => (table === 'profiles' ? profiles : Promise.resolve(failing === table ? outage : {
+      select: () => (table === 'profiles' ? profiles : Promise.resolve(failing === 'marks' ? outage : {
         data: [...marks.keys()].map((user_id) => ({ user_id })), error: null,
       })),
       upsert: async (
@@ -156,6 +156,7 @@ describe('marking one, and taking the mark off', () => {
     ['the person cannot be read', 'profiles', true],
     ['the mark cannot be written', 'admin_own_accounts', true],
     ['the mark cannot be taken off', 'admin_own_accounts', false],
+    ['the marks cannot be read', 'marks', false],
     ['the guests with a mark cannot be read', 'guests', false],
   ] as const)('does not say it was saved when %s', async (_name, failing, own) => {
     const marks = new Map([[LINKED_GUEST, FIRST_OPERATOR]]);

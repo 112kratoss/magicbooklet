@@ -9,6 +9,7 @@ import { ADMIN_GENERATION_STATUSES } from '@/lib/admin-generations-service';
 import { adminJobTitle } from '@/lib/admin-job-words';
 import { ADMIN_REVENUE_ORDER_VIEWS } from '@/lib/admin-revenue-service';
 import { ADMIN_JOB_RUN_VIEWS } from '@/lib/admin-system-service';
+import { BACKEND_JOB_REGISTRY } from '@/lib/backend-jobs';
 
 /** Every file that raises an alert. */
 const SOURCES = [
@@ -53,13 +54,14 @@ describe('adminAlertWords', () => {
 
   it.each(CODES)('sends %s only to a page and a filter that exist', (code) => {
     for (const severity of SEVERITIES) {
-      const { href } = adminAlertWords({ code, severity, message: OWN_MESSAGE });
+      const { href } = adminAlertWords({ code, severity, message: 'generation-completions latest run failed.' });
       if (!href) continue;
       const { pathname, searchParams } = new URL(href, 'https://console.invalid');
       const page = pathname.replace('/admin', 'src/app/admin/(console)');
       expect(existsSync(path.join(process.cwd(), page, 'page.tsx')), href).toBe(true);
       const offered: Record<string, readonly string[]> = {
         status: ADMIN_GENERATION_STATUSES, when: ADMIN_WINDOWS, show: ADMIN_REVENUE_ORDER_VIEWS, runs: ADMIN_JOB_RUN_VIEWS,
+        job: BACKEND_JOB_REGISTRY.map((job) => job.name),
       };
       for (const [name, value] of searchParams) expect(offered[name], href).toContain(value);
     }
@@ -97,7 +99,7 @@ describe('adminAlertWords', () => {
     })).toMatchObject({
       title: '“Collect finished generations” failed the last time it ran',
       who: 'developer',
-      href: '/admin/system?runs=failed#runs',
+      href: '/admin/system?runs=failed&job=generation-completions#runs',
     });
   });
 

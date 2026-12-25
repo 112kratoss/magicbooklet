@@ -199,7 +199,7 @@ describe('the tabs of a person’s page', () => {
       expect(await ownForm()).toBe(`${USER_ID} is ${standing}`);
     });
 
-    // What a linked guest made counts as its account's, so a mark on the guest would do nothing.
+    // A linked guest is marked through its account: a mark on the guest would make that whole account ours.
     it('reads a linked guest’s from its account, and offers no mark of its own', async () => {
       mocks.detail.mockResolvedValue({ ...DETAIL, email: null, accountKind: 'guest', linkedToUserId: OTHER_ID });
 

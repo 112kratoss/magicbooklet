@@ -182,9 +182,8 @@ describe('Insights', () => {
       '/admin/users?joined=30d&state=others',
       '/admin/generations?when=30d&whose=others',
       '/admin/posts?when=30d&state=public&whose=others',
-      // Every checkout counts there, paid or not; an app purchase only once it is paid.
-      '/admin/revenue?window=30&place=web&whose=others#orders',
-      '/admin/revenue?window=30&show=paid&place=app&whose=others#orders',
+      '/admin/revenue?window=30&show=web&whose=others#orders',
+      '/admin/revenue?window=30&show=app&whose=others#orders',
     ]);
     expect(['Active accounts', 'People creating', 'Credits on creations'].map((label) => tile(label).href)).toEqual([null, null, null]);
     cleanup();
@@ -194,8 +193,8 @@ describe('Insights', () => {
       '/admin/users?joined=7d',
       '/admin/generations?when=7d',
       '/admin/posts?when=7d&state=public',
-      '/admin/revenue?window=7&place=web#orders',
-      '/admin/revenue?window=7&show=paid&place=app#orders',
+      '/admin/revenue?window=7&show=web#orders',
+      '/admin/revenue?window=7&show=app#orders',
     ]);
   });
 

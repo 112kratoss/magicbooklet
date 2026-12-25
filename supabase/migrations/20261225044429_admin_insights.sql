@@ -16,6 +16,11 @@
 -- guests linked to it (profiles.merged_into_user_id). Days are India's, where the
 -- operator is, as everywhere else in the console.
 
+-- The table's foreign keys lock auth.users, which is written all day: wait at most five
+-- seconds for it and fail rather than queue every sign-in behind this file. A plain SET,
+-- reset at the end, as in 20261221204218: SET LOCAL does nothing outside a transaction.
+SET lock_timeout = '5s';
+
 -- ─── Our own accounts ───────────────────────────────────────────────────────
 
 CREATE TABLE public.admin_own_accounts (
@@ -683,8 +688,9 @@ AS $function$
     FROM public.post_comments AS comment
     JOIN people ON people.user_id = comment.user_id
     UNION ALL
-    -- An order stays when its buyer deletes the account, and nobody can say whose it
-    -- was: it counts as money, as on the Revenue page, and as no person.
+    -- An order for credits, or an app purchase, stays when its buyer deletes the account
+    -- and names nobody: it counts as money, as on the Revenue page, and as no person.
+    -- (A recipe's or an asset's order goes with the account.)
     SELECT CASE WHEN money_order.on_app THEN 'bought in the app' ELSE 'opened a checkout' END,
       people.person_id, coalesce(people.is_account, false), money_order.created_at, money_order.outcome, 0
     FROM public.admin_money_orders() AS money_order
@@ -953,7 +959,8 @@ AS $function$
     WHERE used.at >= p_since - (p_until - p_since)
       AND used.at < p_until
       AND (
-        -- A visitor who is not signed in can share a post: a use, and nobody's.
+        -- A use that is nobody's: a share by somebody not signed in, and the comments,
+        -- shares and invites a deleted account leaves behind.
         used.user_id IS NULL
         OR p_include_own
         OR coalesce(profile.merged_into_user_id, profile.id) NOT IN (SELECT own.user_id FROM public.admin_list_own_accounts() AS own)
@@ -1172,3 +1179,5 @@ REVOKE ALL ON FUNCTION public.set_referral_attribution_reward_state(uuid, text, 
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.set_referral_attribution_reward_state(uuid, text, text, uuid)
   TO service_role;
+
+RESET lock_timeout;

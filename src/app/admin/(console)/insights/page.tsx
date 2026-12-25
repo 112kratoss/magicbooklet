@@ -15,7 +15,7 @@ import {
   type AdminInsightWindow,
   type AdminModelUsage,
 } from '@/lib/admin-insights-service';
-import type { AdminRevenueOrderView, AdminRevenuePlace } from '@/lib/admin-revenue-service';
+import type { AdminRevenueOrderView } from '@/lib/admin-revenue-service';
 import { createServiceClient } from '@/lib/server-helpers';
 
 import { ChoiceLinks, DataTable, EmptyState, PageHeader, StatCard, Td, formatSpan } from '../AdminUi';
@@ -135,8 +135,8 @@ function WhoCounts({ insights, countOurs }: { insights: AdminInsights; countOurs
 function Tiles({ insights, countOurs }: { insights: AdminInsights; countOurs: boolean }) {
   const { now, before, window: when } = insights;
   const whose = countOurs ? undefined : 'others';
-  const revenueHref = (place: AdminRevenuePlace, show?: AdminRevenueOrderView) => (
-    `${hrefFor('/admin/revenue', { window: String(ADMIN_INSIGHT_DAYS[when]), show, place, whose })}#orders`
+  const revenueHref = (show: AdminRevenueOrderView) => (
+    `${hrefFor('/admin/revenue', { window: String(ADMIN_INSIGHT_DAYS[when]), show, whose })}#orders`
   );
   const startUnknown = now.newAccounts - now.newAccountsApp - now.newAccountsWeb;
 
@@ -195,7 +195,7 @@ function Tiles({ insights, countOurs }: { insights: AdminInsights; countOurs: bo
         label="App purchases"
         value={now.appPurchases}
         hint={change(now.appPurchases, before.appPurchases)}
-        href={revenueHref('app', 'paid')}
+        href={revenueHref('app')}
       />
     </section>
   );
@@ -406,7 +406,7 @@ function Features({ features }: { features: AdminInsights['features'] }) {
           </tr>
         ))}
       </DataTable>
-      <Text variant="caption" className="mt-3">A share by someone who is not signed in counts in Times alone.</Text>
+      <Text variant="caption" className="mt-3">Someone who was not signed in, or has deleted their account since, counts in Times alone.</Text>
     </Section>
   );
 }

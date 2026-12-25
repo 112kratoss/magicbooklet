@@ -80,7 +80,14 @@ const RUNS_WITH_WORK = `skip_reason.is.null,skip_reason.not.in.(${ADMIN_IDLE_SKI
 
 export async function collectAdminSystemSnapshot(
   client: SupabaseClient,
-  options: { now?: Date; runs?: AdminJobRunView; /** One job's runs alone. */ job?: string } = {},
+  options: {
+    now?: Date;
+    runs?: AdminJobRunView;
+    /** One job's runs alone. */
+    job?: string;
+    /** The runs of the last 24 hours alone: the ones the counts are of. */
+    lastDay?: boolean;
+  } = {},
 ): Promise<AdminSystemSnapshot> {
   const now = options.now ?? new Date();
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
@@ -92,6 +99,7 @@ export async function collectAdminSystemSnapshot(
   if (options.runs === 'failed') recentRuns = recentRuns.eq('status', 'failed');
   else if (options.runs !== 'all') recentRuns = recentRuns.or(RUNS_WITH_WORK);
   if (options.job) recentRuns = recentRuns.eq('job_name', options.job);
+  if (options.lastDay) recentRuns = recentRuns.gte('started_at', dayAgo);
   // The groups below stop at twenty, so the totals are counted rather than added up from them.
   const appErrorReports = () => client
     .from('mobile_client_errors')

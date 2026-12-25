@@ -11,8 +11,6 @@ import {
   CREDIT_UNLOCK_ORDER_PREFIXES,
   collectAdminRevenueReport,
   type AdminRevenueOrderView,
-  type AdminRevenuePlace,
-  type AdminRevenueReport,
 } from '@/lib/admin-revenue-service';
 
 type TableRows = Record<string, Array<Record<string, unknown>>>;
@@ -422,31 +420,34 @@ describe('admin revenue report', () => {
     expect((await report('paid')).unpaidPeople).toBe(2);
   });
 
-  // Insights counts every web checkout, for credits, a recipe or an asset, and opens this list for them.
-  it('lists the orders made on the web or those made in the app, and counts both either way', async () => {
+  // Insights counts every web checkout, paid or not, and every paid app purchase, and opens these for them.
+  it('lists the web’s checkouts whatever came of them, and the app’s purchases that stand', async () => {
     const at = { created_at: '2026-07-21T00:00:00.000Z' };
-    const report = (orderPlace?: AdminRevenuePlace, orderView?: AdminRevenueOrderView) => collectAdminRevenueReport(createClient({
-      transactions: [
-        { ...at, id: 'credits-paid', user_id: 'ann', status: 'success', amount: 41500, credits: 500 },
-        { ...at, id: 'credits-left', user_id: 'ben', status: 'created', amount: 41500, credits: 500 },
-      ],
-      mobile_store_transactions: [
-        { ...at, id: 'app-paid', user_id: 'ann', status: 'active', amount_subunits: 830000 },
-        { ...at, id: 'app-refunded', user_id: 'ben', status: 'revoked', amount_subunits: 830000 },
-      ],
-      marketplace_orders: [{ ...at, id: 'asset', buyer_user_id: 'ann', status: 'paid', amount_subunits: 300 }],
-      post_resource_bundle_orders: [{ ...at, id: 'recipe', buyer_user_id: 'ben', status: 'created', amount_subunits: 300 }],
-      creator_resource_wallets: [],
-    }), { now: NOW, orderPlace, orderView });
-    const listed = (made: AdminRevenueReport) => made.recentOrders.map((order) => order.id).sort();
+    const listed = async (orderView: AdminRevenueOrderView) => {
+      const report = await collectAdminRevenueReport(createClient({
+        transactions: [
+          { ...at, id: 'credits-paid', user_id: 'ann', status: 'success', amount: 41500, credits: 500 },
+          { ...at, id: 'credits-left', user_id: 'ben', status: 'created', amount: 41500, credits: 500 },
+          { ...at, id: 'credits-refunded', user_id: null, status: 'refunded', amount: 41500, credits: 500 },
+        ],
+        mobile_store_transactions: [
+          { ...at, id: 'app-paid', user_id: 'ann', status: 'active', amount_subunits: 830000 },
+          { ...at, id: 'app-refunded', user_id: 'ben', status: 'revoked', amount_subunits: 830000 },
+        ],
+        marketplace_orders: [{ ...at, id: 'asset', buyer_user_id: 'ann', status: 'paid', amount_subunits: 300 }],
+        post_resource_bundle_orders: [
+          { ...at, id: 'recipe', buyer_user_id: 'ben', status: 'created', amount_subunits: 300 },
+          // Made on the web or in the app: nothing records which.
+          { ...at, id: 'recipe-free', buyer_user_id: 'ben', status: 'paid', amount_subunits: 0 },
+          { ...at, id: 'recipe-for-credits', buyer_user_id: 'ben', status: 'paid', amount_subunits: 300, razorpay_order_id: 'credits_bundle_1' },
+        ],
+        creator_resource_wallets: [],
+      }), { now: NOW, orderView });
+      return report.recentOrders.map((order) => order.id).sort();
+    };
 
-    const web = await report('web');
-    expect(listed(web)).toEqual(['asset', 'credits-left', 'credits-paid', 'recipe']);
-    expect(web.orderTotal).toBe(4);
-    expect(web.rails).toEqual((await report()).rails);
-    expect(listed(await report('app'))).toEqual(['app-paid', 'app-refunded']);
-    expect(listed(await report('app', 'paid'))).toEqual(['app-paid']);
-    expect(listed(await report())).toHaveLength(6);
+    expect(await listed('web')).toEqual(['asset', 'credits-left', 'credits-paid', 'credits-refunded', 'recipe']);
+    expect(await listed('app')).toEqual(['app-paid']);
   });
 
   it('leaves out what our own accounts bought from every count and list, and only when asked', async () => {

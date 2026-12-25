@@ -153,7 +153,7 @@ describe('the health of the backend', () => {
       within(row).queryByRole('link')?.getAttribute('href') ?? null,
     ])).toEqual([
       ['Paid generations failed in the last day', 'For you', 'Open Generations', '/admin/generations?status=failed&when=24h'],
-      ['“Make previews and feed copies” failed the last time it ran', 'For a developer', 'Open System', '/admin/system?runs=failed#runs'],
+      ['“Make previews and feed copies” failed the last time it ran', 'For a developer', 'Open System', '/admin/system?runs=failed&job=media-preview-repair#runs'],
       ['Moving templates along could not be checked', 'For a developer', 'Open System', '/admin/system'],
       ['Some uploads are kept on purpose', 'Nothing to do', null, null],
     ]);

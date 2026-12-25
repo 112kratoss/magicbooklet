@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(81);
+select plan(82);
 
 -- Who may call, and how.
 create temp table console_functions(signature text) on commit drop;
@@ -221,9 +221,51 @@ select is(
 
 insert into public.post_share_events(post_id,actor_user_id,event_type,source_surface,created_at) values
   ('c7a30001-0000-4000-8000-000000000001',null,'share_click','detail-page','2026-03-14T12:00:00+05:30'),
+  ('c7a30001-0000-4000-8000-000000000001',null,'share_click','detail-page','2026-03-06T12:00:00+05:30'),
   ('c7a30001-0000-4000-8000-000000000001','c7a10003-0000-4000-8000-000000000003','share_click','detail-page','2026-03-16T23:30:00+05:30'),
   ('c7a30001-0000-4000-8000-000000000001','c7a10005-0000-4000-8000-000000000005','share_click','detail-page','2026-03-14T12:00:00+05:30');
-select is((select array[people,uses] from features where feature='shares'), array[1,2]::bigint[], 'a visitor''s share is one more time and nobody more');
+select is((select array[people,uses,uses_before] from features where feature='shares'), array[1,2,1]::bigint[], 'a visitor''s share is one more time and nobody more, then as now');
+
+-- Everything else, once by olga and once by our tester, where the row also names someone who did not do it.
+insert into public.workflow_canvases(id,user_id,graph) values
+  ('c7a75001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004','{}'), ('c7a75002-0000-4000-8000-000000000002','c7a10005-0000-4000-8000-000000000005','{}');
+insert into public.workflow_canvas_runs(canvas_id,user_id,start_node_id,mode,created_at) values
+  ('c7a75001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004','node','node','2026-03-14T12:00:00+05:30'),
+  ('c7a75002-0000-4000-8000-000000000002','c7a10005-0000-4000-8000-000000000005','node','node','2026-03-14T12:00:00+05:30');
+insert into public.layout_projects(user_id,title,doc,doc_bytes,created_at) values
+  ('c7a10004-0000-4000-8000-000000000004','Insights','{"name":"Insights"}',20,'2026-03-14T12:00:00+05:30'), ('c7a10005-0000-4000-8000-000000000005','Insights','{"name":"Insights"}',20,'2026-03-14T12:00:00+05:30');
+insert into public.completed_post_remixes(generation_id,post_id,actor_user_id,completed_at) values
+  ('c7a20005-0000-4000-8000-000000000005','c7a30001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004','2026-03-14T12:00:00+05:30'),
+  ('c7a20007-0000-4000-8000-000000000007','c7a30001-0000-4000-8000-000000000001','c7a10005-0000-4000-8000-000000000005','2026-03-14T12:00:00+05:30');
+insert into public.post_resource_bundle_orders(buyer_user_id,razorpay_order_id,amount_subunits,currency,status,created_at) values
+  ('c7a10004-0000-4000-8000-000000000004','free_insights_1',0,'USD','paid','2026-03-14T12:00:00+05:30'), ('c7a10004-0000-4000-8000-000000000004','insights-recipe-refunded',100,'USD','failed','2026-03-14T12:00:00+05:30'), ('c7a10005-0000-4000-8000-000000000005','free_insights_2',0,'USD','paid','2026-03-14T12:00:00+05:30');
+insert into public.post_comments(post_id,user_id,body,created_at) values
+  ('c7a30001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004','Nice','2026-03-14T12:00:00+05:30'), ('c7a30001-0000-4000-8000-000000000001','c7a10005-0000-4000-8000-000000000005','Test','2026-03-14T12:00:00+05:30');
+insert into public.post_saves(post_id,user_id,created_at) values
+  ('c7a30001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004','2026-03-14T12:00:00+05:30'), ('c7a30001-0000-4000-8000-000000000001','c7a10005-0000-4000-8000-000000000005','2026-03-14T12:00:00+05:30');
+insert into public.referral_codes(id,user_id,code) values
+  ('c7a76001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004','insights01'), ('c7a76002-0000-4000-8000-000000000002','c7a10005-0000-4000-8000-000000000005','insights02');
+insert into public.referral_visits(id,referral_code_id,program_id,inviter_user_id,channel,expires_at)
+select visit.id::uuid, visit.code::uuid, program.id, visit.inviter::uuid, 'web', now() + interval '30 days'
+from (select id from public.referral_programs where status='active' order by version desc limit 1) as program,
+  (values ('c7a77001-0000-4000-8000-000000000001','c7a76001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004'),
+    ('c7a77002-0000-4000-8000-000000000002','c7a76002-0000-4000-8000-000000000002','c7a10005-0000-4000-8000-000000000005')) as visit(id,code,inviter);
+insert into public.referral_attributions(program_id,referral_visit_id,inviter_user_id,invitee_user_id,attributed_at)
+select program_id, id, inviter_user_id, case inviter_user_id when 'c7a10004-0000-4000-8000-000000000004' then 'c7a10003-0000-4000-8000-000000000003' else 'c7a10001-0000-4000-8000-000000000001' end::uuid, '2026-03-14T12:00:00+05:30'
+from public.referral_visits where id::text like 'c7a77%';
+insert into public.agent_tool_calls(user_id,client_id,tool,ok,created_at) values
+  ('c7a10004-0000-4000-8000-000000000004','insights','list_models',true,'2026-03-14T12:00:00+05:30'), ('c7a10005-0000-4000-8000-000000000005','insights','list_models',true,'2026-03-14T12:00:00+05:30');
+insert into public.support_conversations(id,user_id) values
+  ('c7a78001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004'), ('c7a78002-0000-4000-8000-000000000002','c7a10005-0000-4000-8000-000000000005');
+insert into public.support_messages(conversation_id,author,body,created_at) values
+  ('c7a78001-0000-4000-8000-000000000001','user','A question','2026-03-14T12:00:00+05:30'), ('c7a78001-0000-4000-8000-000000000001','staff','An answer','2026-03-14T12:00:00+05:30'),
+  ('c7a78002-0000-4000-8000-000000000002','user','A test','2026-03-14T12:00:00+05:30');
+select is(
+  (select array_agg(feature || ' ' || people || '/' || uses order by feature) from features
+    where feature in ('workflows','layouts','remixes','recipes','comments','saves','invites','agents','support')),
+  array['agents 1/1','comments 1/1','invites 1/1','layouts 1/1','recipes 1/1','remixes 1/1','saves 1/1','support 1/1','workflows 1/1'],
+  'each of the others counts what was done and who did it, and leaves ours out'
+);
 
 select is(
   (select array_agg(username || '/' || is_official order by username) from public.admin_list_own_accounts() join public.profiles on profiles.id = user_id where username like 'insights-%' or is_official),

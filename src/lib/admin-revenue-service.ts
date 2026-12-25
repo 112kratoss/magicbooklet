@@ -63,14 +63,11 @@ export type AdminRevenueRail = {
  * Which orders the list shows. `money` is every order that is or was to be paid
  * with money, paid or not: a free recipe unlock writes a $0 'paid' order, and
  * some 150 a month of those buried the few real sales. `unpaid` is a checkout
- * opened and not paid; money refused or given back is `failed`.
+ * opened and not paid; money refused or given back is `failed`. `web` and `app`
+ * are what Insights counts as web checkouts, paid or not, and as app purchases.
  */
-export const ADMIN_REVENUE_ORDER_VIEWS = ['money', 'paid', 'unpaid', 'failed', 'unlocks', 'all'] as const;
+export const ADMIN_REVENUE_ORDER_VIEWS = ['money', 'paid', 'unpaid', 'failed', 'web', 'app', 'unlocks', 'all'] as const;
 export type AdminRevenueOrderView = (typeof ADMIN_REVENUE_ORDER_VIEWS)[number];
-
-/** Where an order was made. The app's purchases are one rail; the other three are the web's. */
-export const ADMIN_REVENUE_PLACES = ['web', 'app'] as const;
-export type AdminRevenuePlace = (typeof ADMIN_REVENUE_PLACES)[number];
 
 export type AdminRevenueOrder = {
   id: string;
@@ -210,8 +207,6 @@ export async function collectAdminRevenueReport(
     orderOffset?: number;
     orderPageSize?: number;
     orderView?: AdminRevenueOrderView;
-    /** Lists the orders of one place alone. The rails count both still. */
-    orderPlace?: AdminRevenuePlace;
     /** Leaves out what our own accounts bought. */
     withoutOwn?: boolean;
   } = {},
@@ -368,10 +363,11 @@ export async function collectAdminRevenueReport(
     if (view === 'paid') return classify(order.status) === 'succeeded';
     if (view === 'unpaid') return classify(order.status) === 'pending';
     if (view === 'failed') return classify(order.status) === 'failed';
+    if (view === 'web') return order.rail !== 'mobile-iap';
+    if (view === 'app') return order.rail === 'mobile-iap' && classify(order.status) === 'succeeded';
     return true;
   });
-  const recentOrders = ordersIn(options.orderView ?? 'money')
-    .filter((order) => !options.orderPlace || (order.rail === 'mobile-iap') === (options.orderPlace === 'app'));
+  const recentOrders = ordersIn(options.orderView ?? 'money');
 
   // This rail merge is paged in memory rather than by `.range()`, so it has to
   // reproduce runPagedQuery's fallback itself: an offset past the end shows the

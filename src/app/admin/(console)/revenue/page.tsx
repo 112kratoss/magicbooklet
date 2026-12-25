@@ -6,10 +6,8 @@ import { pickParam, presentParams } from '@/lib/admin-filter-params';
 import { loadAdminPeople } from '@/lib/admin-people';
 import {
   ADMIN_REVENUE_ORDER_VIEWS,
-  ADMIN_REVENUE_PLACES,
   collectAdminRevenueReport,
   type AdminRevenueOrderView,
-  type AdminRevenuePlace,
   type AdminRevenueWindow,
 } from '@/lib/admin-revenue-service';
 import { formatTokenSubunitsAsUsd } from '@/lib/creator-payouts';
@@ -52,35 +50,28 @@ function parseWindow(value: string | undefined): AdminRevenueWindow {
   return WINDOWS.includes(parsed as AdminRevenueWindow) ? (parsed as AdminRevenueWindow) : 30;
 }
 
-type RevenueAddress = {
-  windowDays: AdminRevenueWindow;
-  view: AdminRevenueOrderView;
-  place?: AdminRevenuePlace;
-  whose?: AdminWhose;
-};
-
-function addressParams({ windowDays, view, place, whose }: RevenueAddress): Record<string, string> {
-  return presentParams({ window: String(windowDays), show: view === 'money' ? undefined : view, place, whose });
+function addressParams(
+  windowDays: AdminRevenueWindow,
+  view: AdminRevenueOrderView,
+  whose: AdminWhose | undefined,
+): Record<string, string> {
+  return presentParams({ window: String(windowDays), show: view === 'money' ? undefined : view, whose });
 }
 
-function revenueHref(address: RevenueAddress): string {
-  return `/admin/revenue?${new URLSearchParams(addressParams(address))}`;
+function revenueHref(...address: Parameters<typeof addressParams>): string {
+  return `/admin/revenue?${new URLSearchParams(addressParams(...address))}`;
 }
 
 export default async function AdminRevenuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ window?: string; orders?: string; show?: string; place?: string; whose?: string }>;
+  searchParams: Promise<{ window?: string; orders?: string; show?: string; whose?: string }>;
 }) {
   await requireAdminIdentity();
-  const { window, orders, show, place: placeParam, whose: whoseParam } = await searchParams;
+  const { window, orders, show, whose: whoseParam } = await searchParams;
   const orderView = pickParam(show, ADMIN_REVENUE_ORDER_VIEWS) ?? 'money';
-  const place = pickParam(placeParam, ADMIN_REVENUE_PLACES);
   const whose = pickParam(whoseParam, ADMIN_WHOSE);
   const windowDays = parseWindow(window);
-  const address: RevenueAddress = { windowDays, view: orderView, place, whose };
-  // A card counts the orders of both places, so it opens both.
-  const cardHref = (view: AdminRevenueOrderView) => `${revenueHref({ windowDays, view, whose })}#orders`;
   const orderOffset = parseOffset(orders, ORDER_PAGE_SIZE);
   const client = createServiceClient();
   const report = await collectAdminRevenueReport(client, {
@@ -88,7 +79,6 @@ export default async function AdminRevenuePage({
     orderOffset,
     orderPageSize: ORDER_PAGE_SIZE,
     orderView,
-    orderPlace: place,
     withoutOwn: whose === 'others',
   });
   const people = await loadAdminPeople(client, report.recentOrders.map((order) => order.userId));
@@ -116,7 +106,7 @@ export default async function AdminRevenuePage({
           <ChoiceLinks
             label="Period"
             choices={WINDOWS.map((option) => ({
-              href: revenueHref({ ...address, windowDays: option }),
+              href: revenueHref(option, orderView, whose),
               label: `${option} days`,
               current: option === windowDays,
             }))}
@@ -129,7 +119,7 @@ export default async function AdminRevenuePage({
           label="Paid orders"
           value={totalSucceeded}
           hint={paidNotes}
-          href={cardHref('paid')}
+          href={`${revenueHref(windowDays, 'paid', whose)}#orders`}
         />
         <StatCard
           label="Unpaid or pending"
@@ -139,13 +129,13 @@ export default async function AdminRevenuePage({
             ? `${report.unpaidPeople.toLocaleString()} ${report.unpaidPeople === 1 ? 'person' : 'people'} left a checkout unpaid`
             : 'Checkouts not paid, or payments still in progress'}
           tone={totalPending > 0 ? 'warning' : 'neutral'}
-          href={cardHref('unpaid')}
+          href={`${revenueHref(windowDays, 'unpaid', whose)}#orders`}
         />
         <StatCard
           label="Failed / refunded"
           value={totalFailed}
           tone={totalFailed > 0 ? 'danger' : 'neutral'}
-          href={cardHref('failed')}
+          href={`${revenueHref(windowDays, 'failed', whose)}#orders`}
         />
         <StatCard
           label="Creator wallets"
@@ -241,17 +231,10 @@ export default async function AdminRevenuePage({
               { value: 'paid', label: 'Paid' },
               { value: 'unpaid', label: 'Unpaid or pending' },
               { value: 'failed', label: 'Failed or refunded' },
+              { value: 'web', label: 'Web checkouts' },
+              { value: 'app', label: 'App purchases, paid' },
               { value: 'unlocks', label: 'Free and credit unlocks' },
               { value: 'all', label: 'Everything' },
-            ],
-          }, {
-            name: 'place',
-            label: 'Where',
-            value: place ?? '',
-            options: [
-              { value: '', label: 'Anywhere' },
-              { value: 'web', label: 'On the web' },
-              { value: 'app', label: 'In the app' },
             ],
           }]}
           keep={{ window: String(windowDays) }}
@@ -281,7 +264,7 @@ export default async function AdminRevenuePage({
           offset={report.orderOffset}
           pageSize={report.orderPageSize}
           total={report.orderTotal}
-          otherParams={addressParams(address)}
+          otherParams={addressParams(windowDays, orderView, whose)}
           noun="orders"
         />
 

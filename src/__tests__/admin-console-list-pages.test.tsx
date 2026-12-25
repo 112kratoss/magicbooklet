@@ -226,23 +226,6 @@ describe('admin revenue page', () => {
     expect(collectAdminRevenueReportMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ withoutOwn: false }));
   });
 
-  // Insights opens the web's checkouts and the app's purchases by this, so it has to hold wherever the page leads.
-  it('keeps to the web or the app from one period and page to the next, but not on its cards', async () => {
-    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({ orderTotal: 90 }));
-    const html = await htmlOf(AdminRevenuePage, { place: 'web', show: 'unpaid' });
-
-    expect(collectAdminRevenueReportMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ orderPlace: 'web', orderView: 'unpaid' }));
-    expect(chosen(html, 'place')).toBe('web');
-    for (const address of [/window=90/, /orders=60/]) {
-      expect(linkParams(html, new RegExp(`^/admin/revenue\\?.*${address.source}`))).toMatchObject({ place: 'web', show: 'unpaid' });
-    }
-    // A card counts the orders of both.
-    expect(linkParams(html, /^\/admin\/revenue\?.*show=paid#orders$/)).not.toHaveProperty('place');
-
-    await htmlOf(AdminRevenuePage, { place: 'shop' });
-    expect(collectAdminRevenueReportMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ orderPlace: undefined }));
-  });
-
   it('says of an app purchase its store gave back that it was refunded', async () => {
     const [order] = revenueReport().recentOrders;
     collectAdminRevenueReportMock.mockResolvedValue(revenueReport({ recentOrders: [{ ...order, rail: 'mobile-iap', status: 'revoked' }] }));

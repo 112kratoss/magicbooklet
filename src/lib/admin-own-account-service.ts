@@ -44,7 +44,7 @@ export async function setAdminOwnAccount(
   const profile = await client.from('profiles').select('id, merged_into_user_id').eq('id', userId).maybeSingle();
   if (profile.error) throw profile.error;
   if (!profile.data) return 'not_found';
-  // Everything a linked guest made counts as its account's, so a mark here would do nothing.
+  // A linked guest is marked through its account: a mark here would make that whole account ours.
   if (own && profile.data.merged_into_user_id) return 'linked_guest';
 
   const { error } = own

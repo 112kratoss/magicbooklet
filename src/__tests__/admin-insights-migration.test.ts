@@ -41,6 +41,14 @@ describe('admin insights migration', () => {
     expect(grants).toContain(`GRANT EXECUTE ON FUNCTION public.${signature} TO service_role;`);
   });
 
+  it('gives up rather than make sign-ins wait behind it', () => {
+    const waits = migration.indexOf("SET lock_timeout = '5s';");
+    expect(waits).toBeGreaterThan(0);
+    expect(waits).toBeLessThan(migration.indexOf('CREATE TABLE'));
+    expect(migration).not.toContain('SET LOCAL lock_timeout');
+    expect(migration.trimEnd().endsWith('RESET lock_timeout;')).toBe(true);
+  });
+
   it('opens nothing to anyone but the server', () => {
     for (const grant of migration.match(/GRANT [^;]*;/g)!) expect(grant).toMatch(/ TO service_role;$/);
     expect(migration).not.toContain('CREATE POLICY');

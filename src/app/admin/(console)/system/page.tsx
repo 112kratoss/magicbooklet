@@ -38,13 +38,16 @@ const PHONE_NAMES: Record<string, string> = { android: 'Android', ios: 'iPhone' 
 const LAST_RUN_STILL_GOING: Extract<BackendJobLockResult<never>, { acquired: false }>['reason'] = 'already_running';
 
 const RUN_VIEWS: Array<{ view?: AdminJobRunView; label: string; none: string }> = [
-  { label: 'With work', none: 'No recorded run had anything to do.' },
+  { label: 'With work', none: 'No run on record had anything to do.' },
   { view: 'failed', label: 'Failed', none: 'No failed run is on record.' },
   { view: 'all', label: 'All', none: 'No job runs recorded.' },
 ];
 
-function runsHref(view?: AdminJobRunView, job?: string): string {
-  const params = new URLSearchParams(presentParams({ runs: view, job })).toString();
+/** `when` is the day a job's count is of; without it the list goes back as far as the log does. */
+type RunsAddress = { runs?: AdminJobRunView; job?: string; when?: '24h' };
+
+function runsHref(address: RunsAddress): string {
+  const params = new URLSearchParams(presentParams(address)).toString();
   return `/admin/system${params ? `?${params}` : ''}#runs`;
 }
 
@@ -132,7 +135,7 @@ function AppErrors({ groups, totalGroups }: { groups: AdminAppErrorGroup[]; tota
 export default async function AdminSystemPage({
   searchParams,
 }: {
-  searchParams: Promise<{ runs?: string; job?: string; queue?: string; contact?: string }>;
+  searchParams: Promise<{ runs?: string; job?: string; when?: string; queue?: string; contact?: string }>;
 }) {
   await requireAdminIdentity();
   const params = await searchParams;
@@ -141,7 +144,10 @@ export default async function AdminSystemPage({
 
   const runs = pickParam(params.runs, ADMIN_JOB_RUN_VIEWS);
   const onlyJob = textParam(params.job, 100);
-  const snapshot = await collectAdminSystemSnapshot(createServiceClient(), { runs, job: onlyJob });
+  const address: RunsAddress = { runs, job: onlyJob, when: onlyJob ? pickParam(params.when, ['24h']) : undefined };
+  const snapshot = await collectAdminSystemSnapshot(createServiceClient(), {
+    runs, job: onlyJob, lastDay: address.when !== undefined,
+  });
   const { appErrors } = snapshot;
   const failingJobs = snapshot.jobSummaries.filter((job) => job.failureCount24h > 0);
 
@@ -191,7 +197,7 @@ export default async function AdminSystemPage({
                 <Td>{job.runCount24h.toLocaleString()}</Td>
                 <Td className={job.failureCount24h > 0 ? 'font-bold text-[var(--ui-accent-danger)]' : undefined}>
                   {job.failureCount24h > 0
-                    ? <Link href={runsHref('failed', job.jobName)} className="underline">{job.failureCount24h.toLocaleString()}</Link>
+                    ? <Link href={runsHref({ runs: 'failed', job: job.jobName, when: '24h' })} className="underline">{job.failureCount24h.toLocaleString()}</Link>
                     : '0'}
                 </Td>
               </tr>
@@ -205,12 +211,16 @@ export default async function AdminSystemPage({
           <Text as="h2" variant="cardTitle">Recent runs</Text>
           <ChoiceLinks
             label="Which runs"
-            choices={RUN_VIEWS.map(({ view, label }) => ({ href: runsHref(view, onlyJob), label, current: view === runs }))}
+            choices={RUN_VIEWS.map(({ view, label }) => ({ href: runsHref({ ...address, runs: view }), label, current: view === runs }))}
           />
         </div>
         {onlyJob ? (
           <Text variant="bodySm" className="mb-3">
-            Only “{adminJobTitle(onlyJob)}”. <Link href={runsHref(runs)} className="underline">Show every job</Link>
+            Only “{adminJobTitle(onlyJob)}”{address.when ? ', in the last 24 hours' : null}.{' '}
+            {address.when ? (
+              <><Link href={runsHref({ ...address, when: undefined })} className="underline">Show older runs too</Link>{' · '}</>
+            ) : null}
+            <Link href={runsHref({ runs })} className="underline">Show every job</Link>
           </Text>
         ) : null}
         {snapshot.recentRuns.length === 0 ? (

@@ -22,7 +22,6 @@ export type AdminAlertWords = {
 type WordableAlert = Pick<BackendAlert, 'code' | 'message' | 'severity'>;
 
 const SYSTEM = '/admin/system';
-const FAILED_RUNS = '/admin/system?runs=failed#runs';
 const RUNNING = '/admin/generations?status=running';
 const FAILED_24H = '/admin/generations?status=failed&when=24h';
 const ALL_ORDERS = '/admin/revenue?show=all';
@@ -38,9 +37,12 @@ const nameIn = (alert: WordableAlert) => alert.message.split(' ', 1)[0];
 /** Where to look, by the title System lists the job under. */
 const jobUnderSystem = (name: BackendJobName) => `“${adminJobTitle(name)}” under System`;
 
-const forJob = (problem: string, next: string, href = SYSTEM) => (alert: WordableAlert) => (
-  forDeveloper(`“${adminJobTitle(nameIn(alert))}” ${problem}`, next, href)
-);
+const forJob = (problem: string, next: string, opens: 'its failures' | 'System' = 'System') => (alert: WordableAlert) => {
+  const name = nameIn(alert);
+  // By itself: a job that fails at every run fills the list, and another's error would be past its end.
+  const href = opens === 'its failures' ? `${SYSTEM}?${new URLSearchParams({ runs: 'failed', job: name })}#runs` : SYSTEM;
+  return forDeveloper(`“${adminJobTitle(name)}” ${problem}`, next, href);
+};
 
 /** The queues of `backend-queue-age.ts`, by what waits in them. */
 const QUEUE_WORDS: Record<string, string> = {
@@ -68,10 +70,10 @@ const UNREFUNDED_HELPER = 'A developer should check that these people got their 
 const WORDS: Record<string, AdminAlertWords | ((alert: WordableAlert) => AdminAlertWords)> = {
   // Background jobs.
   JOB_NO_RECENT_RUN: forJob('has not run for two days', 'It should run on a schedule of its own. A developer should look at why it stopped.'),
-  JOB_LATEST_RUN_FAILED: forJob('failed the last time it ran', 'It runs again on its schedule. If it fails again, a developer needs the error, which System shows.', FAILED_RUNS),
+  JOB_LATEST_RUN_FAILED: forJob('failed the last time it ran', 'It runs again on its schedule. If it fails again, a developer needs the error, which System shows.', 'its failures'),
   JOB_NO_RECENT_SUCCESS: forJob('has not finished well for two days', 'It runs, but no run ended well. A developer should look at its runs under System.'),
   JOB_STALE_SUCCESS: forJob('is overdue', 'It has gone too long without a good run. A developer should look at its runs under System.'),
-  JOB_RECENT_FAILURES: forJob('keeps failing', 'It failed three times or more in two days and has not worked since. A developer needs the error, which System shows.', FAILED_RUNS),
+  JOB_RECENT_FAILURES: forJob('keeps failing', 'It failed three times or more in two days and has not worked since. A developer needs the error, which System shows.', 'its failures'),
   ACCOUNT_DELETION_CLEANUP_RETRY_PENDING: forDeveloper(
     'Clearing up after a deleted account failed',
     `It is tried again by itself. If this is still here tomorrow, a developer should look at ${jobUnderSystem('account-deletion-resweeps')}.`,

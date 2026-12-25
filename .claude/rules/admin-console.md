@@ -27,8 +27,9 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   a way to say "looked at, nothing to change": without one its row never goes.
 - **System** lists the runs that did something. What a job skips with when there was nothing to do is
   `ADMIN_IDLE_SKIP_REASONS` (`admin-job-words.ts`); `runs=all` shows those too, and `runs=failed` the
-  failures alone, whole errors and all, which is where an alert about a failed run leads. `job=`
-  keeps to one job: a job that fails at every run fills the sixty rows that are listed.
+  failures alone, whole errors and all. `job=` keeps to one job, since a job that fails at every run
+  fills the sixty rows that are listed: that is where an alert about a failed run leads, and a job's
+  count of the day, with `when=24h`.
 
 - **Lists and filters** (owner, 2026-12-25: "including more filters to the
   users, to see generations, posts and so on"): Users, Generations, Posts and
@@ -58,8 +59,10 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   PostgREST, is for a list's filter, since it costs a lookup for each row.
 - **What counts as an order for money** is `admin_money_orders`: Revenue's rules, once, for the
   functions that need them. A checkout opened and left is `unpaid`, money given back is `returned`:
-  not a sale, and not "never paid" either. An order outlives its buyer's account, so a count over
-  people keeps the ones that name nobody. Insights opens Revenue's orders by `place` (`web`, `app`).
+  not a sale, and not "never paid" either. An order for credits and an app purchase outlive their
+  buyer's account (a recipe's or an asset's order does not), so a count over people keeps the ones
+  that name nobody. `show=web` and `show=app` on Revenue are what Insights counts as checkouts and
+  as app purchases.
 - **One person is several ids.** What a guest made keeps the guest's `user_id`
   after it signs in, so a person's page (tabs: Overview, Generations, Posts,
   Credits & purchases, Actions) counts and lists over `memberIds`, never the
