@@ -3,6 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError } from '@/lib/backend-logger';
+import { readDeletedGenerationOwnerId } from '@/lib/moderation-ops';
 import { resolveOwnedStoredMediaUrlMap } from '@/lib/owned-media-url-batch';
 import { PRIVATE_POST_MEDIA_BUCKET, postMediaStorageBucket } from '@/lib/post-media-storage';
 import { thumbhashDataUrl } from '@/lib/thumbhash-data-url';
@@ -149,10 +150,14 @@ async function loadUnstoredPostFiles(client: SupabaseClient, posts: Row[]): Prom
     if (error) throw error;
     for (const row of (data ?? []) as unknown as Row[]) creations.set(String(row.id), row);
   }
-  return new Map(posts.map((post) => [
-    String(post.id),
-    creations.get(String(post.generation_id)) ?? { user_id: post.user_id, category: post.category, output_url: post.output_url },
-  ]));
+  return new Map(await Promise.all(posts.map(async (post): Promise<[string, Row]> => {
+    const creation = creations.get(String(post.generation_id));
+    if (creation) return [String(post.id), creation];
+    // Made before its creator signed up, the file sits in the guest's folder.
+    const owner = { user_id: String(post.user_id ?? ''), output_url: text(post.output_url) };
+    const maker = await readDeletedGenerationOwnerId(client, owner);
+    return [String(post.id), { user_id: maker ?? owner.user_id, category: post.category, output_url: owner.output_url }];
+  })));
 }
 
 /** Thumbs by post id: each post's first item, for rows read with at least `POST_STATE_COLUMNS`. */

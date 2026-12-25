@@ -172,6 +172,21 @@ describe('the pictures of a list', () => {
       .toMatchObject({ state: 'shown', url: null, blur: expect.stringMatching(/^data:/) });
   });
 
+  // Made before its creator signed up, a creation's file sits in the guest's folder for good.
+  it('finds the file of a deleted creation its creator made as a guest, and no other account’s', async () => {
+    const guest = '40000000-0000-4000-8000-000000000004';
+    const post = { ...POST, output_url: `generated_images/${guest}/kept.png` };
+    const file = `https://signed.example/${guest}/kept.png`;
+
+    const linked = client({ posts: [post], post_media: [], profiles: [{ id: guest }] });
+    expect((await buildPostThumbs(linked.supabase, [{ ...post, on_show: true }])).get(ID)?.url).toBe(file);
+    expect((await openAdminMedia(linked.supabase, { subject: 'post', id: ID, reviewerId: REVIEWER }))?.media)
+      .toEqual([{ kind: 'image', url: file, poster: null }]);
+
+    const stranger = client({ posts: [post], post_media: [], profiles: [] });
+    expect((await openAdminMedia(stranger.supabase, { subject: 'post', id: ID, reviewerId: REVIEWER }))?.media).toEqual([]);
+  });
+
   it('covers a private post, and says a post of text has no file', async () => {
     const covered = client({ posts: [POST], post_media: [PRIVATE_ITEM] });
     expect((await buildPostThumbs(covered.supabase, [POST])).get(ID))

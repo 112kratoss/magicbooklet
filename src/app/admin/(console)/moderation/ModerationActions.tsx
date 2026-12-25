@@ -8,7 +8,7 @@ import { Text } from '@/components/DesignSystem';
 import type { SubjectReportTargetType } from '@/lib/moderation-ops';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 
-import { useAdminNotice, type AdminNotice } from '../../AdminNotice';
+import { useAdminNotice } from '../../AdminNotice';
 
 type PostAction = 'take_down' | 'dismiss';
 type SubjectAction = 'resolve' | 'dismiss';
@@ -78,7 +78,7 @@ function describeOutcome(payload: Outcome): string {
   return parts.join(' ');
 }
 
-function useDecision(endpoint: string, link?: AdminNotice['link']) {
+function useDecision(endpoint: string, postId?: string) {
   const router = useRouter();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +102,12 @@ function useDecision(endpoint: string, link?: AdminNotice['link']) {
         return;
       }
 
-      say({ text: describeOutcome(payload), link });
+      say({
+        text: describeOutcome(payload),
+        link: postId ? { href: `/admin/posts?q=${postId}`, label: 'See the post' } : undefined,
+        // Only a take-down, a repeated one included, looks again at what is left to do about the post.
+        about: payload.mediaRevocationVerified ? postId : undefined,
+      });
       router.refresh();
     } catch {
       setError('Action failed. Check your connection and try again.');
@@ -115,10 +120,7 @@ function useDecision(endpoint: string, link?: AdminNotice['link']) {
 }
 
 export function PostReportActions({ reportId, postId }: { reportId: string; postId: string }) {
-  const { pending, error, submit } = useDecision(
-    '/api/admin/moderation/post-reports',
-    { href: `/admin/posts?q=${postId}`, label: 'See the post' },
-  );
+  const { pending, error, submit } = useDecision('/api/admin/moderation/post-reports', postId);
   const [note, setNote] = useState('');
   // The queue is drawn on the server, and a note typed before the page's script ran never reached
   // this state: the box showed it while the actions stayed disabled (2026-11-06).

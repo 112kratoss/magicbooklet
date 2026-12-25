@@ -34,6 +34,7 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [term, setTerm] = useState('');
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState(0);
   /** Enter was pressed on these words before their answer came: it opens the first result when it does. */
   const enterWaits = useRef(false);
@@ -91,7 +92,7 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [asks, wanted]);
+  }, [asks, wanted, attempt]);
 
   // The last answer stays up while the next is on its way, but Enter waits for
   // the one that is for these words.
@@ -99,6 +100,12 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
   const hits = asks ? answer?.hits ?? null : null;
   const flat = hits ? allHits(hits) : [];
   const active = flat[selected];
+
+  /** A failure answers nothing. The count asks again where the words themselves have not changed. */
+  function askAgain() {
+    setAnswer(null);
+    setAttempt((count) => count + 1);
+  }
 
   function move(step: number) {
     if (flat.length === 0) return;
@@ -131,6 +138,7 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
           value={term}
           onChange={(event) => {
             enterWaits.current = false;
+            if (answer?.error) askAgain();
             setTerm(event.target.value);
           }}
           onKeyDown={(event) => {
@@ -140,6 +148,10 @@ function SearchDialog({ onClosed }: { onClosed: () => void }) {
             } else if (event.key === 'Enter' && waiting) {
               event.preventDefault();
               enterWaits.current = true;
+            } else if (event.key === 'Enter' && asks && answer?.error) {
+              event.preventDefault();
+              enterWaits.current = true;
+              askAgain();
             } else if (event.key === 'Enter' && active) {
               event.preventDefault();
               open(active);

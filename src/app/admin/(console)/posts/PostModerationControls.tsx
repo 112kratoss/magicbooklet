@@ -190,7 +190,7 @@ export function PostModerationControls({
         return;
       }
 
-      say({ text: describeOutcome(payload), link: { href: `/admin/posts?q=${postId}`, label: 'See the post' } });
+      say({ text: describeOutcome(payload), link: { href: `/admin/posts?q=${postId}`, label: 'See the post' }, about: postId });
       setSubmissionId(crypto.randomUUID());
       setSelected(null);
       setReason('');

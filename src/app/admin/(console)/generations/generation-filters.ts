@@ -44,7 +44,8 @@ export function readGenerationFilters(params: GenerationFilterParams): {
   const when = pickParam(params.when, ADMIN_WINDOWS);
   const model = textParam(params.model, 120);
   // Not trimmed, and cut by letters as the database cuts it: a reason is matched whole.
-  const reason = [...(firstParam(params.reason) ?? '')].slice(0, FAILURE_REASON_LENGTH).join('');
+  // It is dropped with the status it belongs to: a run that did not fail has recorded none either.
+  const reason = status === 'failed' ? [...(firstParam(params.reason) ?? '')].slice(0, FAILURE_REASON_LENGTH).join('') : '';
 
   return {
     filters: {

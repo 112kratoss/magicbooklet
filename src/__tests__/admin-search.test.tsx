@@ -140,6 +140,46 @@ describe('the console’s search from any page', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  // "Search failed. Try again." and nothing to try it with: Enter did nothing.
+  it('asks again on Enter after a failure, and opens what it finds', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<AdminSearch />);
+    const field = await openAndType('zed');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Search failed.'));
+
+    fetchMock.mockResolvedValue(answer(ZED));
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(screen.getByRole('status')).toHaveTextContent('Searching…');
+    await waitFor(() => expect(push).toHaveBeenCalledExactlyOnceWith('/admin/users/u9'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // The same words with a space after them: nothing new to ask for, and "Searching…" stood for good.
+  it('asks again when only a space is typed after a failure', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<AdminSearch />);
+    const field = await openAndType('zed');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Search failed.'));
+
+    fetchMock.mockResolvedValue(answer(ZED));
+    fireEvent.change(field, { target: { value: 'zed ' } });
+    expect(await screen.findByRole('option')).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('takes an early Enter on words whose last answer was a failure', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<AdminSearch />);
+    const field = await openAndType('zed');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Search failed.'));
+
+    fetchMock.mockResolvedValue(answer(ZED));
+    fireEvent.change(field, { target: { value: 'zedd' } });
+    fireEvent.change(field, { target: { value: 'zed' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(push).toHaveBeenCalledExactlyOnceWith('/admin/users/u9'));
+  });
+
   it('opens a result that is clicked', async () => {
     fetchMock.mockResolvedValue(answer(PEOPLE));
     render(<AdminSearch />);

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,9 +9,9 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 import { AdminNoticeHost, useAdminNotice } from '@/app/admin/AdminNotice';
 import { PostReportActions } from '@/app/admin/(console)/moderation/ModerationActions';
 
-function Say({ text, link }: { text: string; link?: { href: string; label: string } }) {
+function Say({ text, ...rest }: { text: string; link?: { href: string; label: string }; about?: string }) {
   const say = useAdminNotice();
-  return <button type="button" onClick={() => say({ text, link })}>{text}</button>;
+  return <button type="button" onClick={() => say({ text, ...rest })}>{text}</button>;
 }
 
 /** Another action, still waiting for its answer. */
@@ -67,18 +70,45 @@ describe('the console’s corner notice', () => {
     expect(shown()).toEqual(['STILL ON SHOW: 2 other posts. See the post']);
   });
 
-  it('lets a later answer about the same thing take an unfinished one’s place', () => {
-    const link = { href: '/admin/posts?q=a', label: 'See the post' };
+  it('lets another action on the same post take an unfinished one’s place', () => {
     render(
       <AdminNoticeHost>
-        <Say text="STILL ON SHOW: 1 other post." link={link} />
-        <Say text="Post taken down." link={link} />
+        <Say text="STILL ON SHOW: 1 other post." about="post-1" />
+        <Say text="STILL ON SHOW: 2 other posts." about="post-2" />
+        <Say text="Post taken down." about="post-1" />
       </AdminNoticeHost>,
     );
     press('STILL ON SHOW: 1 other post.');
+    press('STILL ON SHOW: 2 other posts.');
     press('Post taken down.');
 
-    expect(shown()).toEqual(['Post taken down. See the post']);
+    expect(shown()).toEqual(['STILL ON SHOW: 2 other posts.', 'Post taken down.']);
+  });
+
+  // Dismissing the report about a post hidden a moment ago leaves the posts that show the same creation up.
+  it.each([
+    ['is not settled by dismissing a report about the same post', 'Dismiss', { status: 'dismissed' }, 2],
+    ['is not settled by dismissing one whose post was taken down already', 'Dismiss', {
+      status: 'already_resolved', resolutionAction: 'take_down',
+    }, 2],
+    ['is settled by taking the same post down again, which looks again', 'Take down', {
+      status: 'already_resolved', resolutionAction: 'take_down', mediaRevocationVerified: true,
+    }, 1],
+  ])('%s', async (_name, button, answer, left) => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => answer })));
+    render(
+      <AdminNoticeHost>
+        <Say text="STILL ON SHOW: 2 other posts." link={{ href: '/admin/posts?q=post-1', label: 'See the post' }} about="post-1" />
+        <PostReportActions reportId="report-1" postId="post-1" />
+      </AdminNoticeHost>,
+    );
+    press('STILL ON SHOW: 2 other posts.');
+    fireEvent.change(screen.getByLabelText('Resolution note (required)'), { target: { value: 'Checked.' } });
+    press(button);
+
+    await screen.findByText(/Report dismissed|already been resolved/);
+    expect(shown()).toHaveLength(left);
+    if (left === 2) expect(shown()[0]).toBe('STILL ON SHOW: 2 other posts. See the post');
   });
 
   // Kept, the last answer read as this one's while this one was still on its way.
@@ -88,6 +118,19 @@ describe('the console’s corner notice', () => {
     expect(shown()).toHaveLength(1);
     press('Begin another');
     expect(shown()).toEqual([]);
+  });
+
+  // "Report dismissed." stood in the corner while someone was being suspended, as if it answered that.
+  it('is taken away by every form of the console that sends an action', () => {
+    const root = path.resolve(process.cwd(), 'src/app/admin/(console)');
+    const senders = (fs.readdirSync(root, { recursive: true }) as string[])
+      .filter((file) => file.endsWith('.tsx'))
+      .filter((file) => /method: 'POST'/.test(fs.readFileSync(path.join(root, file), 'utf8')))
+      // Opening a picture decides nothing, and a chat sends "read" and "typing" by itself.
+      .filter((file) => !['MediaThumb.tsx', 'support/AdminSupportThread.tsx'].includes(file.split(path.sep).join('/')));
+
+    expect(senders.length).toBeGreaterThanOrEqual(10);
+    for (const file of senders) expect(fs.readFileSync(path.join(root, file), 'utf8'), file).toContain('say(null)');
   });
 
   it('is replaced by the next action’s, and goes when it is closed', () => {

@@ -66,10 +66,11 @@ split into Generations and Posts on 2026-12-25 and redirects to Posts.)
   `DateCell`), never by the server's or the browser's own zone.
 - What an action did is said through `useAdminNotice()` in the console's corner
   notice, not in the row: a decided report leaves the queue, and a line in it
-  that says "ACTION STILL REQUIRED" left with it. Call `say(null)` as an action
-  begins, which takes a finished answer away. One that says "STILL REQUIRED" or
-  "STILL ON SHOW" stays until it is closed, or until a later answer with the
-  same link takes its place.
+  that says "ACTION STILL REQUIRED" left with it. Every form that sends an action
+  calls `say(null)` as it begins, which takes a finished answer away
+  (`admin-notice.test.tsx` lists the forms). One that says "STILL REQUIRED" or
+  "STILL ON SHOW" stays until it is closed, or until another action changes the
+  same post or creation (`about`). A dismissed report changes neither.
 
 - **Support** (`/admin/support`, owner 2026-11-21: "first do a simple version";
   2026-11-22: "make the functionalities close to whatsapp as much as

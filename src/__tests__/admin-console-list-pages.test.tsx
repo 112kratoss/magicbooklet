@@ -395,6 +395,20 @@ describe('admin generations page', () => {
     expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ reason: 'none' }));
   });
 
+  // A run that succeeded has recorded no reason either: "Failed with: No reason was recorded" stood above them.
+  it('drops the reason with the status it belongs to', async () => {
+    listAdminModelCountsMock.mockResolvedValue(models);
+    listAdminGenerationsMock.mockResolvedValue({ generations: [generationRow()], total: 90, offset: 0 });
+
+    for (const status of ['succeeded', '']) {
+      const html = await htmlOf(AdminGenerationsPage, { status, reason: '0' });
+      expect(listAdminGenerationsMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ reason: undefined }));
+      expect(html).not.toContain('Failed with');
+      expect(html).not.toContain('reason=');
+      expect(html).not.toContain('name="reason"');
+    }
+  });
+
   it('offers the runs that recorded no model as a choice, and reads the choice back', async () => {
     listAdminModelCountsMock.mockResolvedValue([...models, { model: null, total: 3, failed: 3 }]);
     listAdminGenerationsMock.mockResolvedValue({ generations: [], total: 0, offset: 0 });

@@ -98,6 +98,10 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     await db.query('delete from public.contact_messages where id=any($1::uuid[])', [contactIds]);
     await db.query('delete from public.posts where id=any($1::uuid[])', [postIds]);
     await db.query('delete from public.generations where id=any($1::uuid[])', [generationIds]);
+    // Deleting a post queues its files for removal. The files that share this database after this one
+    // start from an empty queue (showcase-revocation-postgrest.test.ts).
+    await db.query('delete from public.showcase_media_revocations where generation_id=any($1::uuid[])', [generationIds]);
+    await db.query("delete from public.post_media_object_cleanup where split_part(storage_path,'/',2)=any($1::text[])", [postIds]);
     await db.query('delete from public.ai_usage_events where id=any($1::uuid[])', [usageIds]);
     await db.query('delete from public.provider_dependency_events where id=any($1::uuid[])', [dependencyIds]);
     await db.query('delete from public.creator_resource_wallets where user_id=any($1::uuid[])', [walletOwnerIds]);

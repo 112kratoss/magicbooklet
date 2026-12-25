@@ -144,6 +144,7 @@ export function GenerationModerationControls({
         link: pointsToHiddenPosts
           ? { href: '/admin/posts?state=hidden', label: 'Hidden posts' }
           : { href: `/admin/generations?q=${generationId}`, label: 'See the generation' },
+        about: generationId,
       });
       setReason('');
       setStep(null);

@@ -5,8 +5,13 @@ import Link from 'next/link';
 import { X } from 'lucide-react';
 import clsx from 'clsx';
 
-/** `link` opens what the action was taken on, or what it leaves to look at. */
-export type AdminNotice = { text: string; link?: { href: string; label: string } };
+export type AdminNotice = {
+  text: string;
+  /** Opens what the action was taken on, or what it leaves to look at. */
+  link?: { href: string; label: string };
+  /** The id of the post or creation the action changed. Left out when it changed neither. */
+  about?: string;
+};
 
 /** Null when an action begins: the answer to the one before it is not this one's. */
 type Say = (notice: AdminNotice | null) => void;
@@ -24,8 +29,8 @@ const isUnfinished = (notice: AdminNotice) => /\bSTILL (REQUIRED|ON SHOW)\b/.tes
  * a decided report leaves the queue, a restored post leaves the Hidden list.
  * Said in the row, the answer left with it, the line that names what is still
  * to be done included. Here it stays, from page to page, until the next action
- * begins, and one that still asks for something until it is closed or a later
- * answer about the same thing takes its place.
+ * begins, and one that still asks for something until it is closed or another
+ * action changes the same post or creation and says how that stands now.
  */
 export function AdminNoticeHost({ children }: { children: ReactNode }) {
   const [notices, setNotices] = useState<Array<AdminNotice & { id: number }>>([]);
@@ -34,7 +39,7 @@ export function AdminNoticeHost({ children }: { children: ReactNode }) {
     lastId.current += 1;
     const id = lastId.current;
     setNotices((current) => [
-      ...current.filter((earlier) => isUnfinished(earlier) && !(notice?.link && earlier.link?.href === notice.link.href)),
+      ...current.filter((earlier) => isUnfinished(earlier) && !(notice?.about && earlier.about === notice.about)),
       ...(notice ? [{ ...notice, id }] : []),
     ]);
   }, []);
