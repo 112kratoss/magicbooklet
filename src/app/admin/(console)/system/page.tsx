@@ -3,9 +3,10 @@ import { redirect } from 'next/navigation';
 
 import { Surface, Text } from '@/components/DesignSystem';
 import { requireAdminIdentity } from '@/lib/admin-auth';
-import { pickParam } from '@/lib/admin-filter-params';
+import { pickParam, presentParams, textParam } from '@/lib/admin-filter-params';
 import { ADMIN_IDLE_SKIP_REASONS, adminJobTitle } from '@/lib/admin-job-words';
 import {
+  ADMIN_JOB_RUNS_LISTED,
   ADMIN_JOB_RUN_VIEWS,
   collectAdminSystemSnapshot,
   type AdminAppErrorGroup,
@@ -42,8 +43,9 @@ const RUN_VIEWS: Array<{ view?: AdminJobRunView; label: string; none: string }> 
   { view: 'all', label: 'All', none: 'No job runs recorded.' },
 ];
 
-function runsHref(view?: AdminJobRunView): string {
-  return `/admin/system${view ? `?runs=${view}` : ''}#runs`;
+function runsHref(view?: AdminJobRunView, job?: string): string {
+  const params = new URLSearchParams(presentParams({ runs: view, job })).toString();
+  return `/admin/system${params ? `?${params}` : ''}#runs`;
 }
 
 function timeTaken(durationMs: number | null): string {
@@ -119,7 +121,7 @@ function AppErrors({ groups, totalGroups }: { groups: AdminAppErrorGroup[]; tota
         </Text>
       ) : null}
       <Text variant="caption" className="mt-2 block">
-        The app reports what broke, with the screen it was on; kept 30 days.
+        What broke in the app in the last 7 days, with the screen it was on.
         {/* Unsaid, an error with 21 reports, one of them a crash, reads as 21 crashes. */}
         {groups.some((group) => group.crashed) ? ' Marked Crash if the app closed even once.' : null}
       </Text>
@@ -130,7 +132,7 @@ function AppErrors({ groups, totalGroups }: { groups: AdminAppErrorGroup[]; tota
 export default async function AdminSystemPage({
   searchParams,
 }: {
-  searchParams: Promise<{ runs?: string; queue?: string; contact?: string }>;
+  searchParams: Promise<{ runs?: string; job?: string; queue?: string; contact?: string }>;
 }) {
   await requireAdminIdentity();
   const params = await searchParams;
@@ -138,7 +140,8 @@ export default async function AdminSystemPage({
   if (params.queue !== undefined || params.contact !== undefined) redirect(contactHref(readContactView(params)));
 
   const runs = pickParam(params.runs, ADMIN_JOB_RUN_VIEWS);
-  const snapshot = await collectAdminSystemSnapshot(createServiceClient(), { runs });
+  const onlyJob = textParam(params.job, 100);
+  const snapshot = await collectAdminSystemSnapshot(createServiceClient(), { runs, job: onlyJob });
   const { appErrors } = snapshot;
   const failingJobs = snapshot.jobSummaries.filter((job) => job.failureCount24h > 0);
 
@@ -152,7 +155,7 @@ export default async function AdminSystemPage({
           label="Jobs failing"
           value={failingJobs.length}
           tone={failingJobs.length > 0 ? 'danger' : 'ok'}
-          href={failingJobs.length > 0 ? runsHref('failed') : undefined}
+          href={failingJobs.length > 0 ? '/admin/system#jobs' : undefined}
         />
         <StatCard
           label="App errors 7 days"
@@ -171,7 +174,7 @@ export default async function AdminSystemPage({
 
       <AppErrors groups={appErrors.groups} totalGroups={appErrors.totalGroups} />
 
-      <section className="mt-8">
+      <section id="jobs" className="mt-8 scroll-mt-4">
         <Text as="h2" variant="cardTitle" className="mb-3">Background jobs, 24 hours</Text>
         {snapshot.jobSummaries.length === 0 ? (
           <EmptyState message="No job runs in the last 24 hours." />
@@ -188,7 +191,7 @@ export default async function AdminSystemPage({
                 <Td>{job.runCount24h.toLocaleString()}</Td>
                 <Td className={job.failureCount24h > 0 ? 'font-bold text-[var(--ui-accent-danger)]' : undefined}>
                   {job.failureCount24h > 0
-                    ? <Link href={runsHref('failed')} className="underline">{job.failureCount24h.toLocaleString()}</Link>
+                    ? <Link href={runsHref('failed', job.jobName)} className="underline">{job.failureCount24h.toLocaleString()}</Link>
                     : '0'}
                 </Td>
               </tr>
@@ -202,9 +205,14 @@ export default async function AdminSystemPage({
           <Text as="h2" variant="cardTitle">Recent runs</Text>
           <ChoiceLinks
             label="Which runs"
-            choices={RUN_VIEWS.map(({ view, label }) => ({ href: runsHref(view), label, current: view === runs }))}
+            choices={RUN_VIEWS.map(({ view, label }) => ({ href: runsHref(view, onlyJob), label, current: view === runs }))}
           />
         </div>
+        {onlyJob ? (
+          <Text variant="bodySm" className="mb-3">
+            Only “{adminJobTitle(onlyJob)}”. <Link href={runsHref(runs)} className="underline">Show every job</Link>
+          </Text>
+        ) : null}
         {snapshot.recentRuns.length === 0 ? (
           <EmptyState message={RUN_VIEWS.find(({ view }) => view === runs)?.none ?? ''} />
         ) : (
@@ -225,6 +233,9 @@ export default async function AdminSystemPage({
             ))}
           </DataTable>
         )}
+        {snapshot.recentRuns.length === ADMIN_JOB_RUNS_LISTED ? (
+          <Text variant="caption" className="mt-2">The latest {ADMIN_JOB_RUNS_LISTED}. There may be older ones.</Text>
+        ) : null}
       </section>
 
       {snapshot.runningJobs.length > 0 ? (

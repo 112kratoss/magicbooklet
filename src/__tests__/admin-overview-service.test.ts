@@ -346,7 +346,7 @@ describe('what needs the operator', () => {
       tables: { post_reports: [{ status: 'open', created_at: ago(age) }] },
     }));
 
-    expect(await report(4 * HOUR - 60_000)).toMatchObject({ urgent: false, detail: 'Each should be decided within 4 hours.' });
+    expect(await report(4 * HOUR - 60_000)).toMatchObject({ urgent: false, detail: 'Look at each within 4 hours, and decide it within 24.' });
     expect(await report(4 * HOUR)).toMatchObject({ urgent: true });
   });
 

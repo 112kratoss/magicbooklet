@@ -16,7 +16,7 @@ const JOB_WORDS: Record<BackendJobName, string> = {
   'post-view-counts': 'Count post views',
   'recipe-copy-sweep': 'Clear unused recipe files',
   'referral-reward-reconciliation': 'Pay invite rewards',
-  'search-dictionary': 'Learn the words people search',
+  'search-dictionary': 'Learn words from posts, for search',
   'search-embeddings': 'Read new posts for search',
   'showcase-media-revocations': 'Take hidden media offline',
   'workflow-run-steps': 'Move workflows along',

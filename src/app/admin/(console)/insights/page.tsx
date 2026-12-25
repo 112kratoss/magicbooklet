@@ -15,6 +15,7 @@ import {
   type AdminInsightWindow,
   type AdminModelUsage,
 } from '@/lib/admin-insights-service';
+import type { AdminRevenueOrderView, AdminRevenuePlace } from '@/lib/admin-revenue-service';
 import { createServiceClient } from '@/lib/server-helpers';
 
 import { ChoiceLinks, DataTable, EmptyState, PageHeader, StatCard, Td, formatSpan } from '../AdminUi';
@@ -134,9 +135,10 @@ function WhoCounts({ insights, countOurs }: { insights: AdminInsights; countOurs
 function Tiles({ insights, countOurs }: { insights: AdminInsights; countOurs: boolean }) {
   const { now, before, window: when } = insights;
   const whose = countOurs ? undefined : 'others';
-  const revenueHref = (show: string) => (
-    `${hrefFor('/admin/revenue', { window: String(ADMIN_INSIGHT_DAYS[when]), show, whose })}#orders`
+  const revenueHref = (place: AdminRevenuePlace, show?: AdminRevenueOrderView) => (
+    `${hrefFor('/admin/revenue', { window: String(ADMIN_INSIGHT_DAYS[when]), show, place, whose })}#orders`
   );
+  const startUnknown = now.newAccounts - now.newAccountsApp - now.newAccountsWeb;
 
   return (
     <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -146,7 +148,9 @@ function Tiles({ insights, countOurs }: { insights: AdminInsights; countOurs: bo
         hint={hint(
           change(now.newAccounts, before.newAccounts),
           now.newAccountsApp + now.newAccountsWeb > 0
-            && `${now.newAccountsApp.toLocaleString()} app, ${now.newAccountsWeb.toLocaleString()} web`,
+            && `${now.newAccountsApp.toLocaleString()} app, ${now.newAccountsWeb.toLocaleString()} web${
+              // Where somebody started is read from their welcome credits, and not everyone claims them.
+              startUnknown > 0 ? `, ${startUnknown.toLocaleString()} not known` : ''}`,
         )}
         href={hrefFor('/admin/users', { joined: when, state: whose })}
       />
@@ -177,7 +181,7 @@ function Tiles({ insights, countOurs }: { insights: AdminInsights; countOurs: bo
         )}
         href={hrefFor('/admin/posts', { when, state: 'public', whose })}
       />
-      <StatCard label="Credits spent" value={now.creditsSpent} hint={change(now.creditsSpent, before.creditsSpent)} />
+      <StatCard label="Credits on creations" value={now.creditsSpent} hint={change(now.creditsSpent, before.creditsSpent)} />
       <StatCard
         label="Web checkouts"
         value={now.webCheckouts}
@@ -185,20 +189,28 @@ function Tiles({ insights, countOurs }: { insights: AdminInsights; countOurs: bo
           change(now.webCheckouts, before.webCheckouts),
           now.webCheckouts > 0 && (now.webCheckoutsPaid > 0 ? `${now.webCheckoutsPaid.toLocaleString()} paid` : 'none paid'),
         )}
-        href={revenueHref('unpaid')}
+        href={revenueHref('web')}
       />
       <StatCard
         label="App purchases"
         value={now.appPurchases}
         hint={change(now.appPurchases, before.appPurchases)}
-        href={revenueHref('paid')}
+        href={revenueHref('app', 'paid')}
       />
     </section>
   );
 }
 
+/** When opening the app was first recorded, if that was after the period began. */
+function opensBeganInside({ opensRecordedSince, window: when }: AdminInsights): string | null {
+  return opensRecordedSince !== null && Date.parse(opensRecordedSince) > Date.parse(adminWindowSince(when) as string)
+    ? DATE_FORMAT.format(new Date(opensRecordedSince))
+    : null;
+}
+
 function DayByDay({ insights }: { insights: AdminInsights }) {
-  const { days, opensRecordedSince, window: when } = insights;
+  const { days, window: when } = insights;
+  const opensBegan = opensBeganInside(insights);
   const chartDays = (values: (day: AdminInsightDay) => number[]) => days.map((day) => ({
     key: day.day,
     label: dayLabel(day.day),
@@ -206,9 +218,6 @@ function DayByDay({ insights }: { insights: AdminInsights }) {
     inPart: day.inPart,
     values: values(day),
   }));
-  const opensBeganInside = opensRecordedSince !== null
-    && Date.parse(opensRecordedSince) > Date.parse(adminWindowSince(when) as string);
-
   return (
     <Section title="Day by day">
       {/* Keyed, so a day tapped open in one period does not stay open in the next. */}
@@ -236,8 +245,8 @@ function DayByDay({ insights }: { insights: AdminInsights }) {
       </div>
       <Text variant="caption" className="mt-3">
         Days are India’s. A fainter bar is a day the period only partly covers.
-        {opensBeganInside
-          ? ` Opening the app is recorded since ${DATE_FORMAT.format(new Date(opensRecordedSince))}; before that, only accounts that did something count as active.`
+        {opensBegan
+          ? ` Opening the app is recorded since ${opensBegan}; before that, only accounts that did something count as active.`
           : null}
       </Text>
 
@@ -249,7 +258,7 @@ function DayByDay({ insights }: { insights: AdminInsights }) {
           <DataTable
             columns={[
               'Day', 'New accounts', 'Active', 'Creating', 'Creations', 'Failed',
-              'Public posts', 'Credits spent', 'Checkouts', 'Paid', 'App purchases',
+              'Public posts', 'Credits on creations', 'Web checkouts', 'Paid', 'App purchases',
             ]}
           >
             {[...days].reverse().map((day) => (
@@ -277,7 +286,9 @@ function DayByDay({ insights }: { insights: AdminInsights }) {
   );
 }
 
-function NewAccountSteps({ steps }: { steps: AdminInsights['steps'] }) {
+function NewAccountSteps({ insights }: { insights: AdminInsights }) {
+  const { steps } = insights;
+  const opensBegan = opensBeganInside(insights);
   return (
     <Section title="How far new accounts got" caption="Everyone who joined in this period, and what each has done so far.">
       {steps.joined === 0 ? <EmptyState message="Nobody joined in this period." /> : (
@@ -312,6 +323,8 @@ function NewAccountSteps({ steps }: { steps: AdminInsights['steps'] }) {
             <Text variant="bodySm" className="mt-4">
               Came back on a later day: {steps.cameBack.toLocaleString()} of the {steps.hadLaterDay.toLocaleString()} who{' '}
               {steps.hadLaterDay === 1 ? 'has' : 'have'} had one ({share(steps.cameBack, steps.hadLaterDay)}).
+              {/* So the older the accounts, the lower this reads. */}
+              {opensBegan ? ` Coming back only to look is recorded since ${opensBegan}.` : null}
             </Text>
           ) : null}
         </Surface>
@@ -389,10 +402,11 @@ function Features({ features }: { features: AdminInsights['features'] }) {
             <Td className="w-2/5">{FEATURE_NAMES[entry.feature]}</Td>
             <Td>{entry.people.toLocaleString()}</Td>
             <Td>{entry.uses.toLocaleString()}</Td>
-            <Td>{entry.usesBefore.toLocaleString()}</Td>
+            <Td>{entry.usesBefore === null ? 'Not kept' : entry.usesBefore.toLocaleString()}</Td>
           </tr>
         ))}
       </DataTable>
+      <Text variant="caption" className="mt-3">A share by someone who is not signed in counts in Times alone.</Text>
     </Section>
   );
 }
@@ -488,7 +502,7 @@ export default async function AdminInsightsPage({
       <WhoCounts insights={insights} countOurs={countOurs} />
       <Tiles insights={insights} countOurs={countOurs} />
       <DayByDay insights={insights} />
-      <NewAccountSteps steps={insights.steps} />
+      <NewAccountSteps insights={insights} />
       <Models
         models={insights.models}
         creations={insights.now.creations}

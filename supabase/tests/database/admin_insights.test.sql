@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(66);
+select plan(81);
 
 -- Who may call, and how.
 create temp table console_functions(signature text) on commit drop;
@@ -25,6 +25,10 @@ select is(
 select is(
   (select count(*) from console_functions where has_function_privilege('service_role',signature,'EXECUTE')),
   12::bigint, 'the console can call all of it'
+);
+select ok(
+  (select proconfig @> array['plan_cache_mode=force_custom_plan'] from pg_proc where oid='public.admin_list_users(text,text,text,text,text,text,timestamptz,text,integer,integer)'::regprocedure),
+  'the Users list is planned for what each call asks, or it stops answering once there are thousands of accounts'
 );
 select ok(not has_table_privilege('authenticated','public.admin_own_accounts','SELECT'), 'a signed-in client cannot read which accounts are ours');
 select ok(not has_table_privilege('anon','public.admin_own_accounts','SELECT'), 'nor can anyone signed out');
@@ -131,6 +135,14 @@ insert into public.mobile_store_transactions(provider,store_transaction_id,exter
   ('sandbox','insights-store-2','mobile_insights_2','c7a50002-0000-4000-8000-000000000002','c7a10004-0000-4000-8000-000000000004','insights.pack','credits',166000,'INR',2000,'active','2026-03-14T12:00:00+05:30');
 select is((select app_purchases from total), 1::bigint, 'a store purchase counts, a sandbox one does not');
 
+-- A deleted account leaves its orders behind, and they are still money. One of ours is still ours.
+insert into public.transactions(user_id,razorpay_order_id,amount,credits,status,is_test,created_at) values
+  (null,'insights-order-6',41500,500,'success',false,'2026-03-15T13:00:00+05:30'),
+  ('c7a10005-0000-4000-8000-000000000005','insights-order-7',41500,500,'success',false,'2026-03-15T13:00:00+05:30');
+select is((select array[web_checkouts,web_checkouts_paid] from total), array[4,2]::bigint[], 'a deleted buyer''s order counts, one of ours does not');
+select is((select array[web_checkouts,web_checkouts_paid] from all_week where day is null and not is_previous), array[5,3]::bigint[], 'until ours are asked for');
+select is((select active_accounts from total), 3::bigint, 'and nobody was active for it');
+
 create temp view steps as select * from public.admin_new_account_steps('2026-03-10T10:00:00+05:30','2026-03-17T10:00:00+05:30');
 select is((select joined from steps), 2::bigint, 'the same two accounts joined');
 select is((select array[made,got_one] from steps), array[1,1]::bigint[], 'one made something, as a guest, and got it');
@@ -138,6 +150,8 @@ select is((select posted from steps), 1::bigint, 'and posted');
 select is((select array[opened_checkout,paid] from steps), array[2,0]::bigint[], 'a refund is a checkout that was opened and not a sale');
 select is((select had_later_day from steps), 2::bigint, 'both have had a day after the one they joined on');
 select is((select came_back from steps), 1::bigint, 'one of them came back');
+insert into public.post_comments(post_id,user_id,body,created_at) values ('c7a30001-0000-4000-8000-000000000001','c7a10003-0000-4000-8000-000000000003','Lovely','2026-03-18T12:00:00+05:30');
+select is((select came_back from steps), 2::bigint, 'and so did one who only wrote a comment');
 select is(
   (select had_later_day from public.admin_new_account_steps('2026-03-10T10:00:00+05:30','2026-03-16T23:59:00+05:30')),
   1::bigint, 'an account that joined today has had no later day'
@@ -166,6 +180,51 @@ select is((select array[people,uses,uses_before] from features where feature='fo
 select is((select feature from features limit 1), 'follows', 'the most used first');
 select is((select sum(uses) from features where feature <> 'follows'), 0::numeric, 'and nothing for the rest');
 
+-- A template's form that was only opened, one given up before it started, a creator's
+-- own test, and one that ran. A one-tap template has no run but the creation.
+insert into public.templates(id,name,creator_user_id,status,is_active) values
+  ('c7a70001-0000-4000-8000-000000000001','Insights template','c7a10004-0000-4000-8000-000000000004','draft',true);
+insert into public.template_runs(id,template_id,user_id,graph_snapshot,graph_hash,output_node_id,output_kind,status,is_test,estimated_total_credits,estimated_remaining_credits,created_at)
+select id::uuid,'c7a70001-0000-4000-8000-000000000001','c7a10003-0000-4000-8000-000000000003','{}',repeat('a',64),'output','image',status,is_test,10,10,'2026-03-16T23:20:00+05:30'
+from (values
+  ('c7a71001-0000-4000-8000-000000000001','collecting_inputs',false),
+  ('c7a71002-0000-4000-8000-000000000002','cancelled',false),
+  ('c7a71003-0000-4000-8000-000000000003','succeeded',true),
+  ('c7a71004-0000-4000-8000-000000000004','failed',false)
+) as run(id,status,is_test);
+insert into public.template_run_steps(run_id,node_id,kind,media_kind,label,status,started_at)
+select id::uuid,'node','generation','image','Picture',status,started_at::timestamptz
+from (values
+  ('c7a71001-0000-4000-8000-000000000001','queued',null),
+  ('c7a71002-0000-4000-8000-000000000002','cancelled',null),
+  ('c7a71003-0000-4000-8000-000000000003','succeeded','2026-03-16T23:21:00+05:30'),
+  ('c7a71004-0000-4000-8000-000000000004','failed','2026-03-16T23:21:00+05:30')
+) as step(id,status,started_at);
+select is((select array[people,uses] from features where feature='templates'), array[1,1]::bigint[], 'a template is used once its run starts, whatever came of it');
+insert into public.generation_presets(id,slug) values ('c7a72001-0000-4000-8000-000000000001','insights-one-tap');
+insert into public.generation_preset_versions(id,preset_id,version,name,output_kind,boxes,model_kind,model_id,prompt,manifest_hash,verified_catalog_revision) values
+  ('c7a72002-0000-4000-8000-000000000002','c7a72001-0000-4000-8000-000000000001',1,'One tap','image','[{"key":"photo"}]','image','insights-one-tap','p',repeat('a',64),'rev-1');
+insert into public.generations(user_id,status,model,cost,refunded,created_at,category,preset_version_id) values
+  ('c7a10004-0000-4000-8000-000000000004','succeeded','insights-one-tap',4,false,'2026-03-14T12:00:00+05:30','image','c7a72002-0000-4000-8000-000000000002');
+select is((select array[people,uses] from features where feature='templates'), array[2,2]::bigint[], 'and a one-tap template by the creation it made');
+
+-- Olga enhanced one prompt, and had a studio write a scene.
+insert into public.ai_usage_events(id,user_id,feature,provider,model,status,created_at) values
+  ('c7a73001-0000-4000-8000-000000000001','c7a10004-0000-4000-8000-000000000004','prompt_enhancement','kie','writer','succeeded','2026-03-14T12:00:00+05:30'),
+  ('c7a73002-0000-4000-8000-000000000002','c7a10004-0000-4000-8000-000000000004','prompt_enhancement','kie','writer','succeeded','2026-03-14T13:00:00+05:30');
+insert into public.anime_studio_runs(user_id,idempotency_key,idea,duration_seconds,quality,surface,quoted_credits,writer_charge,created_at) values
+  ('c7a10004-0000-4000-8000-000000000004','c7a74001-0000-4000-8000-000000000001','two rivals duel on a rooftop',10,'480p','web',100,'{"eventId":"c7a73002-0000-4000-8000-000000000002"}','2026-03-14T13:00:00+05:30');
+select is(
+  (select array_agg(feature || ' ' || people || '/' || uses order by feature) from features where feature in ('enhance','studios')),
+  array['enhance 1/1','studios 1/1'], 'a studio run''s own writer is not a prompt somebody enhanced'
+);
+
+insert into public.post_share_events(post_id,actor_user_id,event_type,source_surface,created_at) values
+  ('c7a30001-0000-4000-8000-000000000001',null,'share_click','detail-page','2026-03-14T12:00:00+05:30'),
+  ('c7a30001-0000-4000-8000-000000000001','c7a10003-0000-4000-8000-000000000003','share_click','detail-page','2026-03-16T23:30:00+05:30'),
+  ('c7a30001-0000-4000-8000-000000000001','c7a10005-0000-4000-8000-000000000005','share_click','detail-page','2026-03-14T12:00:00+05:30');
+select is((select array[people,uses] from features where feature='shares'), array[1,2]::bigint[], 'a visitor''s share is one more time and nobody more');
+
 select is(
   (select array_agg(username || '/' || is_official order by username) from public.admin_list_own_accounts() join public.profiles on profiles.id = user_id where username like 'insights-%' or is_official),
   array['insights-tester/false','magicbooklet/true'], 'who is ours, and why'
@@ -173,6 +232,19 @@ select is(
 -- Which rows are ours, as the lists ask it.
 select is((select array_agg(right(id::text,1) order by id) from public.posts as post where id::text like 'c7a3%' and public.admin_is_own(post)), array['3'], 'a post by a marked account''s guest is ours');
 select is((select array_agg(right(id::text,1) order by id) from public.generations as generation where id::text like 'c7a2%' and public.admin_is_own(generation)), array['6','7'], 'and so is a run by the official account or a marked one');
+
+-- Maya's guest is marked, as a phone of ours is before it signs in: what it became is ours, and once.
+insert into public.admin_own_accounts(user_id,marked_by) values ('c7a10002-0000-4000-8000-000000000002','c7a10007-0000-4000-8000-000000000007');
+select is(
+  (select array_agg(username order by username) from public.admin_list_own_accounts() join public.profiles on profiles.id = user_id where username like 'insights-%'),
+  array['insights-maya','insights-tester'], 'a guest''s mark holds for the account it signed in to'
+);
+select is((select array_agg(right(id::text,1) order by id) from public.posts as post where id::text like 'c7a3%' and public.admin_is_own(post)), array['1','3'], 'that account''s posts are ours');
+select is((select array_agg(right(id::text,1) order by id) from public.generations as generation where id::text like 'c7a2%' and public.admin_is_own(generation)), array['1','2','6','7'], 'and so are both their runs');
+select is((select new_accounts from total), 1::bigint, 'it is left out of the figures');
+insert into public.admin_own_accounts(user_id,marked_by) values ('c7a10001-0000-4000-8000-000000000001','c7a10007-0000-4000-8000-000000000007');
+select is((select count(*) from public.admin_list_own_accounts() where user_id='c7a10001-0000-4000-8000-000000000001'), 1::bigint, 'an account marked twice over is one account');
+delete from public.admin_own_accounts where user_id in ('c7a10001-0000-4000-8000-000000000001','c7a10002-0000-4000-8000-000000000002');
 select is(
   (select array[total,failed] from public.admin_generation_model_counts('2026-03-10T10:00:00+05:30',null,true) where model='insights-model'),
   array[3,1]::bigint[], 'the Generations page counts models without them'
@@ -208,14 +280,19 @@ select is(
   array['insights-ben'], 'someone whose money was taken for an unlock did pay'
 );
 insert into public.marketplace_orders(asset_id,buyer_user_id,razorpay_order_id,amount_subunits,currency,status,created_at) values
-  ('c7a60001-0000-4000-8000-000000000001','c7a10001-0000-4000-8000-000000000001','insights-presets-2',8300,'INR','created','2026-02-03T12:00:00+05:30');
+  ('c7a60001-0000-4000-8000-000000000001','c7a10007-0000-4000-8000-000000000007','insights-presets-2',8300,'INR','created','2026-02-03T12:00:00+05:30'),
+  ('c7a60001-0000-4000-8000-000000000001','c7a10001-0000-4000-8000-000000000001','insights-presets-3',8300,'INR','created','2026-02-03T12:00:00+05:30');
 select is(
   (select array_agg(username order by username) from public.admin_list_users('insights-','registered',p_money => 'unpaid_checkout')),
-  array['insights-ben','insights-maya'], 'and one who opened a checkout for one and left it did not'
+  array['insights-ben','magicbooklet'], 'and one who opened a checkout for one and left it did not, unless they once paid and were refunded'
+);
+select is(
+  (select array_agg(username order by username) from public.admin_list_users('insights-','registered',p_money => 'never_paid')),
+  array['insights-ben','magicbooklet'], 'nor has someone given their money back never paid'
 );
 select is(
   (select array_agg(username order by username) from public.admin_list_users('insights-','registered',p_money => 'paid')),
-  array['insights-olga'], 'paid still means money that stayed'
+  array['insights-olga','insights-tester'], 'paid still means money that stayed'
 );
 select is(
   (select array_agg(username order by username) from public.admin_list_users('insights-','registered',p_state => 'own')),

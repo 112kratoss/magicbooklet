@@ -85,7 +85,8 @@ export type AdminInsights = {
     cameBack: number;
   };
   models: AdminModelUsage[];
-  features: Array<{ feature: AdminFeature; people: number; uses: number; usesBefore: number }>;
+  /** `usesBefore` is null when what was recorded then has been deleted since. */
+  features: Array<{ feature: AdminFeature; people: number; uses: number; usesBefore: number | null }>;
   searches: {
     total: number;
     foundNothing: number;
@@ -99,6 +100,8 @@ export type AdminInsights = {
 };
 
 const SEARCH_ROWS = 10;
+/** `prune_post_share_events` deletes a share this many days on: what came before would read as nobody sharing. */
+const SHARES_KEPT_DAYS = 90;
 const INDIA_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -198,7 +201,9 @@ export async function collectAdminInsights(
         feature: row.feature as AdminFeature,
         people: count(row.people),
         uses: count(row.uses),
-        usesBefore: count(row.uses_before),
+        usesBefore: row.feature === 'shares' && 2 * ADMIN_INSIGHT_DAYS[window] > SHARES_KEPT_DAYS
+          ? null
+          : count(row.uses_before),
       })),
     searches: {
       // Every row carries the period's totals.

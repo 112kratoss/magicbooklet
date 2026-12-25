@@ -35,8 +35,10 @@ GRANT SELECT, INSERT, DELETE ON TABLE public.admin_own_accounts TO service_role;
 COMMENT ON TABLE public.admin_own_accounts IS
   'Accounts the team uses itself, marked from /admin. They are left out of Insights. Service role only.';
 
--- The accounts that are ours: the marked ones, and the official account, which
--- always is. Accounts only; a guest linked to one is found through its account.
+-- The people who are ours, each by its account's id: the marked ones, and the
+-- official account, which always is. A mark belongs to the person: a test phone
+-- marked while it was a guest stays ours once it signs in, and so does everything
+-- else on the account it signed in to.
 CREATE FUNCTION public.admin_list_own_accounts()
 RETURNS TABLE (user_id uuid, is_official boolean)
 LANGUAGE sql
@@ -51,9 +53,10 @@ AS $function$
   FROM official
   WHERE official.id IS NOT NULL
   UNION ALL
-  SELECT own.user_id, false
+  SELECT DISTINCT coalesce(profile.merged_into_user_id, profile.id), false
   FROM public.admin_own_accounts AS own
-  WHERE own.user_id IS DISTINCT FROM (SELECT official.id FROM official);
+  JOIN public.profiles AS profile ON profile.id = own.user_id
+  WHERE coalesce(profile.merged_into_user_id, profile.id) IS DISTINCT FROM (SELECT official.id FROM official);
 $function$;
 
 REVOKE ALL ON FUNCTION public.admin_list_own_accounts() FROM PUBLIC, anon, authenticated;
@@ -79,6 +82,12 @@ AS $function$
           FROM public.admin_own_accounts AS own
           WHERE own.user_id = coalesce(profile.merged_into_user_id, profile.id)
         )
+        OR EXISTS (
+          SELECT 1
+          FROM public.profiles AS guest
+          JOIN public.admin_own_accounts AS own ON own.user_id = guest.id
+          WHERE guest.merged_into_user_id = coalesce(profile.merged_into_user_id, profile.id)
+        )
         OR coalesce(profile.merged_into_user_id, profile.id) = public.support_official_account_id()
       )
   );
@@ -102,6 +111,12 @@ AS $function$
           SELECT 1
           FROM public.admin_own_accounts AS own
           WHERE own.user_id = coalesce(profile.merged_into_user_id, profile.id)
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM public.profiles AS guest
+          JOIN public.admin_own_accounts AS own ON own.user_id = guest.id
+          WHERE guest.merged_into_user_id = coalesce(profile.merged_into_user_id, profile.id)
         )
         OR coalesce(profile.merged_into_user_id, profile.id) = public.support_official_account_id()
       )
@@ -172,6 +187,10 @@ $function$;
 REVOKE ALL ON FUNCTION public.admin_money_orders() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_money_orders() TO service_role;
 
+-- Planned for each call's own values. On its sixth call plpgsql would settle on one
+-- plan for any values, which expects one person to match and adds up everybody's work
+-- again for each: with thousands of accounts, past the Data API's 8 seconds. A later
+-- CREATE OR REPLACE drops the setting unless it repeats it.
 CREATE OR REPLACE FUNCTION public.admin_list_users(
   p_term text DEFAULT NULL,
   p_kind text DEFAULT 'registered',
@@ -210,6 +229,7 @@ LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog, public
+SET plan_cache_mode = force_custom_plan
 AS $function$
 #variable_conflict use_column
 DECLARE
@@ -364,6 +384,7 @@ BEGIN
     SELECT
       members.person_id,
       bool_or(money_order.outcome = 'paid') AS has_paid,
+      bool_or(money_order.outcome = 'returned') AS was_refunded,
       bool_or(money_order.outcome = 'unpaid') AS has_unpaid
     FROM members
     JOIN public.admin_money_orders() AS money_order ON money_order.user_id = members.user_id
@@ -407,6 +428,7 @@ BEGIN
       matched.is_suspended,
       started.joined_on,
       coalesce(orders.has_paid, false) AS has_paid,
+      coalesce(orders.was_refunded, false) AS was_refunded,
       coalesce(orders.has_unpaid, false) AS has_unpaid,
       coalesce(made.total, 0) AS generation_count,
       coalesce(made.failed, 0) AS failed_generation_count,
@@ -450,9 +472,9 @@ BEGIN
   FROM people
   WHERE (p_joined_on IS NULL OR people.joined_on = p_joined_on)
     AND (p_money IS DISTINCT FROM 'paid' OR people.has_paid)
-    AND (p_money IS DISTINCT FROM 'never_paid' OR NOT people.has_paid)
-    -- Opened a checkout and has never paid: whoever came back and paid is a sale.
-    AND (p_money IS DISTINCT FROM 'unpaid_checkout' OR (people.has_unpaid AND NOT people.has_paid))
+    -- Whoever was given their money back did pay, though nothing they bought stands.
+    AND (p_money IS NULL OR p_money NOT IN ('never_paid', 'unpaid_checkout') OR NOT (people.has_paid OR people.was_refunded))
+    AND (p_money IS DISTINCT FROM 'unpaid_checkout' OR people.has_unpaid)
     AND (p_state IS DISTINCT FROM 'reported' OR people.open_report_count > 0)
     AND (
       p_activity IS NULL
@@ -661,10 +683,13 @@ AS $function$
     FROM public.post_comments AS comment
     JOIN people ON people.user_id = comment.user_id
     UNION ALL
+    -- An order stays when its buyer deletes the account, and nobody can say whose it
+    -- was: it counts as money, as on the Revenue page, and as no person.
     SELECT CASE WHEN money_order.on_app THEN 'bought in the app' ELSE 'opened a checkout' END,
-      people.person_id, people.is_account, money_order.created_at, money_order.outcome, 0
+      people.person_id, coalesce(people.is_account, false), money_order.created_at, money_order.outcome, 0
     FROM public.admin_money_orders() AS money_order
-    JOIN people ON people.user_id = money_order.user_id
+    LEFT JOIN people ON people.user_id = money_order.user_id
+    WHERE people.user_id IS NOT NULL OR money_order.user_id IS NULL
   ),
   placed AS (
     SELECT
@@ -765,6 +790,10 @@ AS $function$
     FROM members
     JOIN public.onboarding_events AS event ON event.user_id = members.user_id
     WHERE event.event_name = 'app_opened'
+    UNION ALL
+    SELECT members.person_id, members.joined_day, 'commented', NULL, comment.created_at
+    FROM members
+    JOIN public.post_comments AS comment ON comment.user_id = members.user_id
     UNION ALL
     SELECT members.person_id, members.joined_day, 'ordered', money_order.outcome, money_order.created_at
     FROM members
@@ -868,12 +897,24 @@ AS $function$
       ('comments'), ('saves'), ('follows'), ('shares'), ('invites'), ('agents'), ('support')
   ),
   used AS (
-    SELECT 'templates' AS feature, run.user_id, run.created_at AS at FROM public.template_runs AS run WHERE NOT run.is_test
+    -- A canvas template writes its run as its form opens, so only one that was
+    -- started is a use. A one-tap template's run is the creation itself.
+    SELECT 'templates' AS feature, run.user_id, run.created_at AS at FROM public.template_runs AS run
+    WHERE NOT run.is_test
+      AND EXISTS (SELECT 1 FROM public.template_run_steps AS step WHERE step.run_id = run.id AND step.started_at IS NOT NULL)
+    UNION ALL
+    SELECT 'templates', generation.user_id, generation.created_at FROM public.generations AS generation
+    WHERE generation.preset_version_id IS NOT NULL
     UNION ALL
     SELECT 'studios', run.user_id, run.created_at FROM public.anime_studio_runs AS run
     UNION ALL
+    -- A studio run pays its writer under Enhance's name, and is counted above.
     SELECT 'enhance', usage.user_id, usage.created_at FROM public.ai_usage_events AS usage
     WHERE usage.feature = 'prompt_enhancement' AND usage.status = 'succeeded'
+      AND usage.id::text NOT IN (
+        SELECT run.writer_charge ->> 'eventId' FROM public.anime_studio_runs AS run
+        WHERE run.writer_charge ->> 'eventId' IS NOT NULL
+      )
     UNION ALL
     SELECT 'workflows', run.user_id, run.created_at FROM public.workflow_canvas_runs AS run
     UNION ALL
@@ -908,19 +949,21 @@ AS $function$
       coalesce(profile.merged_into_user_id, profile.id) AS person_id,
       used.at < p_since AS is_previous
     FROM used
-    JOIN public.profiles AS profile ON profile.id = used.user_id
+    LEFT JOIN public.profiles AS profile ON profile.id = used.user_id
     WHERE used.at >= p_since - (p_until - p_since)
       AND used.at < p_until
       AND (
-        p_include_own
+        -- A visitor who is not signed in can share a post: a use, and nobody's.
+        used.user_id IS NULL
+        OR p_include_own
         OR coalesce(profile.merged_into_user_id, profile.id) NOT IN (SELECT own.user_id FROM public.admin_list_own_accounts() AS own)
       )
   )
   SELECT
     features.feature,
     count(DISTINCT counted.person_id) FILTER (WHERE NOT counted.is_previous),
-    count(counted.person_id) FILTER (WHERE NOT counted.is_previous),
-    count(counted.person_id) FILTER (WHERE counted.is_previous)
+    count(*) FILTER (WHERE NOT counted.is_previous),
+    count(*) FILTER (WHERE counted.is_previous)
   FROM features
   LEFT JOIN counted ON counted.feature = features.feature
   GROUP BY features.feature

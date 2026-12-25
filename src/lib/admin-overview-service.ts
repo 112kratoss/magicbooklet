@@ -215,7 +215,7 @@ function reportsNeed({ queue, policy }: BackendModerationHealth): AdminOverviewN
     key: 'reports',
     one: 'report is open',
     many: 'reports are open',
-    detail: `Each should be decided within ${policy.ageWarningMinutes / 60} hours.`,
+    detail: `Look at each within ${policy.ageWarningMinutes / 60} hours, and decide it within ${policy.ageDegradedMinutes / 60}.`,
     href: '/admin/moderation',
     urgent: minutes !== null && minutes >= policy.ageWarningMinutes,
   });

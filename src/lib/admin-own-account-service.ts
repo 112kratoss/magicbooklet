@@ -51,7 +51,18 @@ export async function setAdminOwnAccount(
     ? await client
       .from('admin_own_accounts')
       .upsert({ user_id: userId, marked_by: reviewerId }, { onConflict: 'user_id', ignoreDuplicates: true })
-    : await client.from('admin_own_accounts').delete().eq('user_id', userId);
+    : await client.from('admin_own_accounts').delete().in('user_id', [userId, ...await markedGuestsOf(client, userId)]);
   if (error) throw error;
   return 'saved';
+}
+
+/** A mark put on a guest makes the account it signed in to ours, so it comes off with the account's own. */
+async function markedGuestsOf(client: SupabaseClient, userId: string): Promise<string[]> {
+  const marks = await client.from('admin_own_accounts').select('user_id');
+  if (marks.error) throw marks.error;
+  const marked = (marks.data ?? []).map((row) => String(row.user_id));
+  if (marked.length === 0) return [];
+  const guests = await client.from('profiles').select('id').eq('merged_into_user_id', userId).in('id', marked);
+  if (guests.error) throw guests.error;
+  return (guests.data ?? []).map((row) => String(row.id));
 }

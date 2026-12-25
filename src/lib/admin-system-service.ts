@@ -72,12 +72,15 @@ export type AdminSystemSnapshot = {
 export const ADMIN_JOB_RUN_VIEWS = ['failed', 'all'] as const;
 export type AdminJobRunView = (typeof ADMIN_JOB_RUN_VIEWS)[number];
 
+/** The newest runs listed. */
+export const ADMIN_JOB_RUNS_LISTED = 60;
+
 /** The runs that had something to do. A skip that gave no reason is one of them, and `not.in` alone would drop it. */
 const RUNS_WITH_WORK = `skip_reason.is.null,skip_reason.not.in.(${ADMIN_IDLE_SKIP_REASONS.map(quoteFilterValue).join(',')})`;
 
 export async function collectAdminSystemSnapshot(
   client: SupabaseClient,
-  options: { now?: Date; runs?: AdminJobRunView } = {},
+  options: { now?: Date; runs?: AdminJobRunView; /** One job's runs alone. */ job?: string } = {},
 ): Promise<AdminSystemSnapshot> {
   const now = options.now ?? new Date();
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
@@ -88,6 +91,7 @@ export async function collectAdminSystemSnapshot(
     .select('id, job_name, status, started_at, finished_at, duration_ms, skip_reason, error_message');
   if (options.runs === 'failed') recentRuns = recentRuns.eq('status', 'failed');
   else if (options.runs !== 'all') recentRuns = recentRuns.or(RUNS_WITH_WORK);
+  if (options.job) recentRuns = recentRuns.eq('job_name', options.job);
   // The groups below stop at twenty, so the totals are counted rather than added up from them.
   const appErrorReports = () => client
     .from('mobile_client_errors')
@@ -95,7 +99,7 @@ export async function collectAdminSystemSnapshot(
     .gte('created_at', weekAgo);
 
   const [runs, dayRuns, locks, errorGroups, errorReports, errorCrashes, releases, active] = await Promise.all([
-    recentRuns.order('started_at', { ascending: false }).limit(60),
+    recentRuns.order('started_at', { ascending: false }).limit(ADMIN_JOB_RUNS_LISTED),
     // Aggregate in one database snapshot; the Data API's row ceiling must not
     // hide job failures or understate the day's run counts.
     client.rpc('admin_job_run_summary', { p_since: dayAgo }),

@@ -188,7 +188,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
               { value: 'active', label: 'Last active' },
               { value: 'generations', label: 'Most generations' },
               { value: 'posts', label: 'Most posts' },
-              { value: 'spent', label: 'Most credits spent' },
+              { value: 'spent', label: 'Most credits on creations' },
               { value: 'credits', label: 'Most credits left' },
             ],
           },
@@ -206,7 +206,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
       {users.length === 0 ? (
         <EmptyState message={filtered ? `No ${KIND_NOUNS[kind]} match these filters.` : `No ${KIND_NOUNS[kind]} yet.`} />
       ) : (
-        <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits spent', 'Last active', 'Joined']}>
+        <DataTable columns={['Person', 'Generations', 'Public posts', 'Credits left', 'Credits on creations', 'Last active', 'Joined']}>
           {users.map((user) => (
             <tr key={user.id} className="hover:bg-[var(--ui-surface-2)]">
               <Td className="min-w-48">

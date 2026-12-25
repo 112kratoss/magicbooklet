@@ -68,6 +68,10 @@ export type AdminRevenueRail = {
 export const ADMIN_REVENUE_ORDER_VIEWS = ['money', 'paid', 'unpaid', 'failed', 'unlocks', 'all'] as const;
 export type AdminRevenueOrderView = (typeof ADMIN_REVENUE_ORDER_VIEWS)[number];
 
+/** Where an order was made. The app's purchases are one rail; the other three are the web's. */
+export const ADMIN_REVENUE_PLACES = ['web', 'app'] as const;
+export type AdminRevenuePlace = (typeof ADMIN_REVENUE_PLACES)[number];
+
 export type AdminRevenueOrder = {
   id: string;
   /** A free or credit unlock: an order row that is not a sale. */
@@ -206,6 +210,8 @@ export async function collectAdminRevenueReport(
     orderOffset?: number;
     orderPageSize?: number;
     orderView?: AdminRevenueOrderView;
+    /** Lists the orders of one place alone. The rails count both still. */
+    orderPlace?: AdminRevenuePlace;
     /** Leaves out what our own accounts bought. */
     withoutOwn?: boolean;
   } = {},
@@ -364,7 +370,8 @@ export async function collectAdminRevenueReport(
     if (view === 'failed') return classify(order.status) === 'failed';
     return true;
   });
-  const recentOrders = ordersIn(options.orderView ?? 'money');
+  const recentOrders = ordersIn(options.orderView ?? 'money')
+    .filter((order) => !options.orderPlace || (order.rail === 'mobile-iap') === (options.orderPlace === 'app'));
 
   // This rail merge is paged in memory rather than by `.range()`, so it has to
   // reproduce runPagedQuery's fallback itself: an offset past the end shows the

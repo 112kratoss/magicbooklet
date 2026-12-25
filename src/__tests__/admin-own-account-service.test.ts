@@ -6,27 +6,36 @@ import { listAdminOwnAccounts, loadAdminOwnUserIds, setAdminOwnAccount } from '@
 const ACCOUNT = '20000000-0000-4000-8000-000000000001';
 const LINKED_GUEST = '20000000-0000-4000-8000-000000000002';
 const NOBODY = '20000000-0000-4000-8000-000000000003';
+const OTHERS_GUEST = '20000000-0000-4000-8000-000000000004';
 const FIRST_OPERATOR = '10000000-0000-4000-8000-000000000001';
 const SECOND_OPERATOR = '10000000-0000-4000-8000-000000000002';
 
 const PROFILES: Record<string, { id: string; merged_into_user_id: string | null }> = {
   [ACCOUNT]: { id: ACCOUNT, merged_into_user_id: null },
   [LINKED_GUEST]: { id: LINKED_GUEST, merged_into_user_id: ACCOUNT },
+  [OTHERS_GUEST]: { id: OTHERS_GUEST, merged_into_user_id: NOBODY },
 };
 
 /**
  * The two tables as the service role has them: `admin_own_accounts` may be
  * inserted into and deleted from, never updated. `marks` is who marked whom.
  */
-function database(marks: Map<string, string>, failing?: 'profiles' | 'admin_own_accounts') {
+function database(marks: Map<string, string>, failing?: 'profiles' | 'admin_own_accounts' | 'guests') {
   const outage = { data: null, error: { message: 'Isolated outage' } };
+  const profiles = {
+    eq: (column: 'id' | 'merged_into_user_id', id: string) => ({
+      maybeSingle: async () => (failing === 'profiles' ? outage : { data: PROFILES[id] ?? null, error: null }),
+      in: async (_column: string, ids: string[]) => (failing === 'guests' ? outage : {
+        data: Object.values(PROFILES).filter((profile) => profile[column] === id && ids.includes(profile.id)),
+        error: null,
+      }),
+    }),
+  };
   return {
     from: (table: 'profiles' | 'admin_own_accounts') => ({
-      select: () => ({
-        eq: (_column: string, id: string) => ({
-          maybeSingle: async () => (failing === 'profiles' ? outage : { data: PROFILES[id] ?? null, error: null }),
-        }),
-      }),
+      select: () => (table === 'profiles' ? profiles : Promise.resolve(failing === table ? outage : {
+        data: [...marks.keys()].map((user_id) => ({ user_id })), error: null,
+      })),
       upsert: async (
         row: { user_id: string; marked_by: string },
         options: { onConflict?: string; ignoreDuplicates?: boolean } = {},
@@ -39,9 +48,9 @@ function database(marks: Map<string, string>, failing?: 'profiles' | 'admin_own_
         return { data: null, error: null };
       },
       delete: () => ({
-        eq: async (_column: string, id: string) => {
+        in: async (_column: string, ids: string[]) => {
           if (failing === table) return outage;
-          marks.delete(id);
+          for (const id of ids) marks.delete(id);
           return { data: null, error: null };
         },
       }),
@@ -122,7 +131,17 @@ describe('marking one, and taking the mark off', () => {
     expect(marks.size).toBe(0);
   });
 
-  // What a linked guest made counts as its account's, so its own mark changes nothing: none is made, and an old one can go.
+  // A guest marked as ours makes the account it signs in to ours. That page is the only one left
+  // that offers to take the mark off, so it has to take off the one that holds.
+  it('takes off the marks of the guests an account came from, and nobody else’s guest’s', async () => {
+    const marks = new Map([[LINKED_GUEST, FIRST_OPERATOR], [OTHERS_GUEST, FIRST_OPERATOR]]);
+
+    expect(await setAdminOwnAccount(database(marks), { userId: ACCOUNT, reviewerId: FIRST_OPERATOR, own: false })).toBe('saved');
+
+    expect([...marks.keys()]).toEqual([OTHERS_GUEST]);
+  });
+
+  // A linked guest is marked through its account: none is made for it alone, and an old one can go.
   it('refuses to mark a linked guest, and still takes off a mark from before it was linked', async () => {
     const marks = new Map<string, string>();
     expect(await setAdminOwnAccount(database(marks), { userId: LINKED_GUEST, reviewerId: FIRST_OPERATOR, own: true })).toBe('linked_guest');
@@ -137,8 +156,10 @@ describe('marking one, and taking the mark off', () => {
     ['the person cannot be read', 'profiles', true],
     ['the mark cannot be written', 'admin_own_accounts', true],
     ['the mark cannot be taken off', 'admin_own_accounts', false],
+    ['the guests with a mark cannot be read', 'guests', false],
   ] as const)('does not say it was saved when %s', async (_name, failing, own) => {
-    await expect(setAdminOwnAccount(database(new Map(), failing), { userId: ACCOUNT, reviewerId: FIRST_OPERATOR, own }))
+    const marks = new Map([[LINKED_GUEST, FIRST_OPERATOR]]);
+    await expect(setAdminOwnAccount(database(marks, failing), { userId: ACCOUNT, reviewerId: FIRST_OPERATOR, own }))
       .rejects.toMatchObject({ message: 'Isolated outage' });
   });
 });

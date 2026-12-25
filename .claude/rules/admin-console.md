@@ -23,11 +23,12 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   developer's, nobody's), and `admin-job-words.ts` names the background jobs. A new alert code or
   job without words fails its test. The alert's own message stays one press away.
 - **Overview leads with "Needs you"**: only what is waiting on the operator, most urgent first, each
-  row a link to where it is dealt with. A new queue that waits for a person gets a row there, and
+  row a link to where it is dealt with, if the console has such a place. A new queue that waits for a person gets a row there, and
   a way to say "looked at, nothing to change": without one its row never goes.
 - **System** lists the runs that did something. What a job skips with when there was nothing to do is
   `ADMIN_IDLE_SKIP_REASONS` (`admin-job-words.ts`); `runs=all` shows those too, and `runs=failed` the
-  failures alone, whole errors and all, which is where an alert about a job leads.
+  failures alone, whole errors and all, which is where an alert about a failed run leads. `job=`
+  keeps to one job: a job that fails at every run fills the sixty rows that are listed.
 
 - **Lists and filters** (owner, 2026-12-25: "including more filters to the
   users, to see generations, posts and so on"): Users, Generations, Posts and
@@ -50,12 +51,15 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   December 2026, so it is compared with an earlier stretch only when that one was recorded whole.
 - **Our own accounts** are the ones an operator marks under Actions on a person's page
   (`admin_own_accounts`, `POST /api/admin/users/own`) and the official account, which always is.
-  Insights leaves them out unless asked (`ours=1`), Generations, Posts and Revenue can
+  A mark belongs to the person: a guest's holds for the account it signs in to, and taking it off that
+  account clears both. Insights leaves ours out unless asked (`ours=1`), Generations, Posts and Revenue can
   (`whose=others`), and Users lists either side (`state=own`, `state=others`). `admin_list_own_accounts` says who they are;
   a function that counts joins to it, and `admin_is_own`, a column of `posts` and `generations` to
   PostgREST, is for a list's filter, since it costs a lookup for each row.
 - **What counts as an order for money** is `admin_money_orders`: Revenue's rules, once, for the
-  functions that need them. A checkout opened and left is `unpaid`, money given back is `returned`.
+  functions that need them. A checkout opened and left is `unpaid`, money given back is `returned`:
+  not a sale, and not "never paid" either. An order outlives its buyer's account, so a count over
+  people keeps the ones that name nobody. Insights opens Revenue's orders by `place` (`web`, `app`).
 - **One person is several ids.** What a guest made keeps the guest's `user_id`
   after it signs in, so a person's page (tabs: Overview, Generations, Posts,
   Credits & purchases, Actions) counts and lists over `memberIds`, never the
@@ -108,8 +112,8 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   from Help & support in the app or `/support` on the web. The inbox is a chat
   app's list (unread count, the latest message with its ticks, "typing…"),
   read again every 15 s while visible; the ones waiting on a reply
-  (`support_conversations.awaiting_reply`, also the menu's count) come first,
-  oldest first. The thread is the web's shared `SupportChat` as support
+  (`support_conversations.awaiting_reply`; the menu counts them with the contact
+  messages nobody has handled) come first, oldest first. The thread is the web's shared `SupportChat` as support
   (`GET /api/admin/support?conversationId=`, read again every 3 to 20 s while
   visible): a reply goes through `send_support_message` and tells the account
   with a `support_reply` alert that opens `/support`; `POST /api/admin/support`

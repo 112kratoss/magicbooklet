@@ -145,7 +145,7 @@ describe('the errors the app reported', () => {
   it('says what the mark on an error means, when one is marked', async () => {
     database.answers.admin_app_error_groups = () => ({ data: [appError({ crashed: true, reports: 21 })] });
     const { rerender } = render(await page());
-    expect(section('Errors in the app').getByText(/kept 30 days\. Marked Crash if the app closed even once\.$/)).toBeInTheDocument();
+    expect(section('Errors in the app').getByText(/the screen it was on\. Marked Crash if the app closed even once\.$/)).toBeInTheDocument();
 
     database.answers.admin_app_error_groups = () => ({ data: [appError()] });
     rerender(await page());
@@ -180,7 +180,7 @@ describe('the errors the app reported', () => {
   it('says that a week without a report had none', async () => {
     render(await page());
     expect(section('Errors in the app').getByText('No errors reported in the last 7 days.')).toBeInTheDocument();
-    expect(section('Errors in the app').getByText('The app reports what broke, with the screen it was on; kept 30 days.')).toBeInTheDocument();
+    expect(section('Errors in the app').getByText('What broke in the app in the last 7 days, with the screen it was on.')).toBeInTheDocument();
   });
 });
 
@@ -224,6 +224,39 @@ describe('the background jobs', () => {
     const cell = within(rowOf('Recent runs', 'Make previews and feed copies')).getByText(error);
     expect(cell).not.toHaveClass('truncate');
     expect(cellsOf(rowOf('Recent runs', 'Count post views'))[4]).toBe('No error was recorded');
+  });
+
+  // A job that fails at every run fills sixty rows in half a day, and another's one failure is under them.
+  it('lists one job’s runs by themselves, and leads back to every job', async () => {
+    database.answers.backend_job_runs = () => ({ data: [run('a', { job_name: 'post-view-counts', status: 'failed' })] });
+    render(await page({ runs: 'failed', job: 'post-view-counts' }));
+
+    expect(asked('backend_job_runs')[0]).toEqual(expect.arrayContaining(['eq("status","failed")', 'eq("job_name","post-view-counts")']));
+    expect(views()).toEqual([
+      ['With work', '/admin/system?job=post-view-counts#runs', null],
+      ['Failed', '/admin/system?runs=failed&job=post-view-counts#runs', 'true'],
+      ['All', '/admin/system?runs=all&job=post-view-counts#runs', null],
+      ['Show every job', '/admin/system?runs=failed#runs', null],
+    ]);
+    expect(section('Recent runs').getByText(/^Only “Count post views”\./)).toBeInTheDocument();
+    cleanup();
+
+    database.reads = [];
+    render(await page({ runs: 'failed' }));
+    expect(asked('backend_job_runs')[0].filter((call) => call.startsWith('eq("job_name"'))).toEqual([]);
+    expect(screen.queryByText(/^Only/)).toBeNull();
+  });
+
+  it('says that older runs may be missing once the list is full', async () => {
+    const runs = (count: number) => ({ data: Array.from({ length: count }, (_, index) => run(`run-${index}`)) });
+    database.answers.backend_job_runs = () => runs(59);
+    const { rerender } = render(await page());
+    expect(asked('backend_job_runs')[0]).toContain('limit(60)');
+    expect(screen.queryByText(/There may be older ones/)).toBeNull();
+
+    database.answers.backend_job_runs = () => runs(60);
+    rerender(await page());
+    expect(section('Recent runs').getByText('The latest 60. There may be older ones.')).toBeInTheDocument();
   });
 
   it('says what each run came to, how long it took and why it was skipped, in words', async () => {
@@ -277,9 +310,10 @@ describe('the background jobs', () => {
     ]);
     expect(cardOf('Jobs run 24h')).toHaveTextContent('Jobs run 24h357');
     expect(cardOf('Jobs failing')).toHaveTextContent('Jobs failing1');
-    // Both figures open the failures themselves.
-    expect(screen.getByRole('link', { name: /Jobs failing/ })).toHaveAttribute('href', '/admin/system?runs=failed#runs');
-    expect(section('Background jobs, 24 hours').getByRole('link', { name: '3' })).toHaveAttribute('href', '/admin/system?runs=failed#runs');
+    // The card opens the jobs it counts, and a job's count that job's own failures.
+    expect(screen.getByRole('link', { name: /Jobs failing/ })).toHaveAttribute('href', '/admin/system#jobs');
+    expect(section('Background jobs, 24 hours').getByRole('link', { name: '3' }))
+      .toHaveAttribute('href', '/admin/system?runs=failed&job=kie-account-balance#runs');
   });
 
   it('shows the jobs at work now, and no section when none is', async () => {

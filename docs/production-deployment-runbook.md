@@ -1299,7 +1299,8 @@ These are known gaps, consciously left open under the no-third-party, no-paid-ad
   no crash vendor: the JS errors it catches (its root error boundary, its global
   JS error handler, an unhandled rejection) are sent to `POST /api/mobile/client-errors`
   and kept 30 days in `mobile_client_errors`, and nothing alerts on them, so read
-  them under System in the admin console (`/admin/system`, "Errors in the app")
+  them under System in the admin console (`/admin/system`, "Errors in the app":
+  the last 7 days; older reports are in the table alone)
   when looking into an app fault. Review native iOS crashes in App Store
   Connect and Android crashes in Google Play Console. Backend faults are also covered by
   `backend-health` and the watchdog.

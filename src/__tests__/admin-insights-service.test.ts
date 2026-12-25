@@ -161,6 +161,16 @@ describe('collectAdminInsights', () => {
     expect(features[0]).toEqual({ feature: 'saves', people: 9, uses: 40, usesBefore: 12 });
   });
 
+  // A share is deleted 90 days on, so the quarter before this one would always read as nobody sharing.
+  it('does not count shares from a time whose shares have been deleted', async () => {
+    const before = async (window: '7d' | '30d' | '90d') => (await collect({
+      features: ['shares', 'saves'].map((feature) => ({ feature, people: '3', uses: '4', uses_before: '0' })),
+    }, { window })).features.map((entry) => entry.usesBefore);
+    expect(await before('7d')).toEqual([0, 0]);
+    expect(await before('30d')).toEqual([0, 0]);
+    expect(await before('90d')).toEqual([null, 0]);
+  });
+
   it('takes the searches’ totals from the log, and lists only the ones that went wrong', async () => {
     const { searches } = await collect({
       foundNothing: [search('neon market', { zero_result_searches: '6' }), search('anime', { zero_result_searches: '0' })],

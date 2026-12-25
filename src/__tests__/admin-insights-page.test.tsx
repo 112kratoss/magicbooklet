@@ -138,20 +138,25 @@ describe('Insights', () => {
       now: { newAccounts: 291, newAccountsApp: 210, newAccountsWeb: 80, activeAccounts: 40, makers: 31, creations: 104, failedCreations: 25, creditsSpent: 4120, posters: 12, publicPosts: 18, webCheckouts: 15, webCheckoutsPaid: 2, appPurchases: 1 },
       before: { newAccounts: 44, activeAccounts: 60, makers: 31, creations: 61, creditsSpent: 5230, publicPosts: 18, webCheckouts: 3 },
     });
-    expect(['New accounts', 'Active accounts', 'People creating', 'Creations', 'Public posts', 'Credits spent', 'Web checkouts', 'App purchases']
+    expect(['New accounts', 'Active accounts', 'People creating', 'Creations', 'Public posts', 'Credits on creations', 'Web checkouts', 'App purchases']
       .map((label) => [label, tile(label).value, tile(label).hint])).toEqual([
-      ['New accounts', '291', 'Up from 44 · 210 app, 80 web'],
+      // Where somebody started is known from their welcome credits alone.
+      ['New accounts', '291', 'Up from 44 · 210 app, 80 web, 1 not known'],
       ['Active accounts', '40', 'Down from 60'],
       ['People creating', '31', 'Same as before'],
       ['Creations', '104', 'Up from 61 · 25 failed (24%)'],
       ['Public posts', '18', 'Same as before · by 12 people'],
-      ['Credits spent', '4,120', 'Down from 5,230'],
+      ['Credits on creations', '4,120', 'Down from 5,230'],
       ['Web checkouts', '15', 'Up from 3 · 2 paid'],
       ['App purchases', '1', 'None before'],
     ]);
   });
 
   it('adds only what there is something to say about', async () => {
+    await open({ now: { newAccounts: 3, newAccountsApp: 2, newAccountsWeb: 1 } });
+    expect(tile('New accounts').hint).toBe('None before · 2 app, 1 web');
+    cleanup();
+
     await open({ now: { newAccounts: 1, creations: 3, posters: 1, publicPosts: 2, webCheckouts: 1 } });
     expect(tile('New accounts').hint).toBe('None before');
     expect(tile('Creations').hint).toBe('None before');
@@ -177,10 +182,11 @@ describe('Insights', () => {
       '/admin/users?joined=30d&state=others',
       '/admin/generations?when=30d&whose=others',
       '/admin/posts?when=30d&state=public&whose=others',
-      '/admin/revenue?window=30&show=unpaid&whose=others#orders',
-      '/admin/revenue?window=30&show=paid&whose=others#orders',
+      // Every checkout counts there, paid or not; an app purchase only once it is paid.
+      '/admin/revenue?window=30&place=web&whose=others#orders',
+      '/admin/revenue?window=30&show=paid&place=app&whose=others#orders',
     ]);
-    expect(['Active accounts', 'People creating', 'Credits spent'].map((label) => tile(label).href)).toEqual([null, null, null]);
+    expect(['Active accounts', 'People creating', 'Credits on creations'].map((label) => tile(label).href)).toEqual([null, null, null]);
     cleanup();
 
     await open({}, { ours: '1' });
@@ -188,8 +194,8 @@ describe('Insights', () => {
       '/admin/users?joined=7d',
       '/admin/generations?when=7d',
       '/admin/posts?when=7d&state=public',
-      '/admin/revenue?window=7&show=unpaid#orders',
-      '/admin/revenue?window=7&show=paid#orders',
+      '/admin/revenue?window=7&place=web#orders',
+      '/admin/revenue?window=7&show=paid&place=app#orders',
     ]);
   });
 
@@ -216,7 +222,7 @@ describe('Insights', () => {
     });
     const table = within(section('Day by day')).getByText('Show the days as a table').closest('details')!;
     expect([...table.querySelectorAll('th')].map((heading) => heading.textContent)).toEqual([
-      'Day', 'New accounts', 'Active', 'Creating', 'Creations', 'Failed', 'Public posts', 'Credits spent', 'Checkouts', 'Paid', 'App purchases',
+      'Day', 'New accounts', 'Active', 'Creating', 'Creations', 'Failed', 'Public posts', 'Credits on creations', 'Web checkouts', 'Paid', 'App purchases',
     ]);
     const days = rows(table);
     expect(days.map(([day]) => day)).toEqual([
@@ -265,6 +271,17 @@ describe('Insights', () => {
 
       await open({ steps: { joined: 4, hadLaterDay: 1 } });
       expect(screen.getByText('Came back on a later day: 0 of the 1 who has had one (0%).')).toBeInTheDocument();
+    });
+
+    it('says from when coming back only to look was recorded, if that was inside the period', async () => {
+      const opensRecordedSince = '2026-12-06T18:40:00.000Z';
+      const cameBack = () => screen.getByText(/^Came back on a later day/).textContent;
+      await open({ opensRecordedSince, steps: { joined: 9, hadLaterDay: 8, cameBack: 2 } }, { when: '30d' });
+      expect(cameBack()).toBe('Came back on a later day: 2 of the 8 who have had one (25%). Coming back only to look is recorded since 7 Dec 2026.');
+      cleanup();
+
+      await open({ opensRecordedSince, steps: { joined: 9, hadLaterDay: 8, cameBack: 2 } });
+      expect(cameBack()).toBe('Came back on a later day: 2 of the 8 who have had one (25%).');
     });
 
     it('says so when nobody joined', async () => {
@@ -323,6 +340,11 @@ describe('Insights', () => {
     expect(listed).toHaveLength(ADMIN_FEATURES.length);
     expect(listed[0]).toEqual(['Templates', '14', '60', '12']);
     expect(listed.map(([name]) => name)).toEqual(expect.arrayContaining(['Studio templates (such as Anime Studio)', 'Agents (Claude, ChatGPT)']));
+  });
+
+  it('does not say nobody did what is no longer on record', async () => {
+    await open({ features: [{ feature: 'shares', people: 13, uses: 17, usesBefore: null }] }, { when: '90d' });
+    expect(rows(section('What people use'))).toEqual([['Shares', '13', '17', 'Not kept']]);
   });
 
   describe('the searches', () => {
