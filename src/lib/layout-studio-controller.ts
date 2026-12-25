@@ -14,6 +14,7 @@ import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-l
 import type { LayoutCueKind } from './layout-cues';
 import { LAYOUT_LAMP_REACH_M, lampPosition } from './layout-light';
 import { faceBeatInputs, faceExpression } from './layout-face';
+import { blowsLostBy } from './layout-fight-reach';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
 import {
@@ -152,8 +153,9 @@ export interface LayoutStudioController {
   removeMark(entityId: string, markId: string): void;
   /** Sets an expression at the playhead, in place of one that is there; and takes one away by its time. */
   setFace(entityId: string, expressionId: string): void;
-  removeFace(entityId: string, time: number): void;
-  giveFace(entityId: string): void;
+  removeFace(entityId: string, time: number): boolean;
+  /** False where it was refused, with the reason said. */
+  giveFace(entityId: string): boolean;
   applyMotion(presetId: string, presetName: string): void;
   applyCameraMove(presetId: string, presetName: string): void;
   frameSubject(size: ShotSizeId): void;
@@ -935,12 +937,17 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     removeFace(entityId, time) {
       const open = shot();
       const gone = faceOf(entityId).find((beat) => beat.atS === time);
-      if (!open || !gone) return;
+      if (!open || !gone) return false;
       const beats = faceOf(entityId).filter((beat) => beat !== gone && beat.atS !== time);
-      commit(EDITS.faceRemoved(faceExpression(gone.expression)?.name ?? gone.expression, name(entityId)), [{ op: 'perform_face', shotId: open.id, entityId, beats }]);
+      return commit(EDITS.faceRemoved(faceExpression(gone.expression)?.name ?? gone.expression, name(entityId)), [{ op: 'perform_face', shotId: open.id, entityId, beats }]);
     },
     giveFace(entityId) {
-      commit(EDITS.faceGiven(name(entityId)), [{ op: 'give_face', entityId }]);
+      const before = sceneOf(store.getState());
+      if (!commit(EDITS.faceGiven(name(entityId)), [{ op: 'give_face', entityId }])) return false;
+      const after = sceneOf(store.getState());
+      const lost = before && after ? blowsLostBy(before, after, entityId) : 0;
+      if (lost > 0) say(EDITS.faceGivenAndMisses(name(entityId), lost), 'done');
+      return true;
     },
     applyMotion(presetId, presetName) {
       const open = shot();

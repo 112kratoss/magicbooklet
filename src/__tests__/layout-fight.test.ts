@@ -592,7 +592,9 @@ describe('what comes after a fight', () => {
     const lasts = lasting(20);
     const moves = (presetId: string) => [lasts, person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId }];
     const slides = (doc: LayoutDoc) => buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'slides_lying');
-    const seen = measureFight(staged([...moves('push-ups'), goes(17, 3)]));
+    // They do push-ups for as long as the shot lasted when they were told to.
+    const pushedUp = staged([lasting(13), ...moves('push-ups').slice(1)]);
+    const seen = measureFight(staged([lasts, goes(17, 3)], pushedUp));
     expect(seen.at(13.5).get('a')!.points.head.y).toBeLessThan(1);
     const up = seen.at(15.3).get('a')!;
     expect(up.points.head.y).toBeGreaterThan(1.5);
@@ -861,11 +863,7 @@ describe('what comes after a fight', () => {
   });
 
   it('does all of that for one who lies on their face as well', () => {
-    const tripped = staged([lasting(12), person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'trip-and-fall-flat' }]);
-    const marks = trackOf(tripped);
-    const from = marks.findIndex(liesAt);
-    const until = from + marks.slice(from).findIndex((mark) => !liesAt(mark));
-    const down = staged(marks.slice(until).map((mark) => ({ op: 'remove_mark', shotId: 'sh1', entityId: 'a', markId: mark.id })), tripped);
+    const down = staged([lasting(12), person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'trip-and-fall-flat' }]);
     const last = lies(down);
     expect(last.joints!.bodyPitch).toBeLessThan(-0.5);
     const { x, z } = last.position;

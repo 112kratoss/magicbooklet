@@ -355,3 +355,61 @@ describe('where a close-up finds the face', () => {
     expect(box.max.y - (1.72 - 0.13 * 1.72)).toBeGreaterThan(0.2);
   });
 });
+
+describe('the neck of a head that is turned', () => {
+  /** Whether everything from the shoulders to the chin is drawn, looked at from below, level and above. */
+  const holes = (pitch: number, tilt: number) => {
+    const { head, yoke } = buildFaceHead({ height: 0.2275, chinY: 0.06, shoulderWidth: 0.374 });
+    const joint = new THREE.Group();
+    joint.add(head);
+    joint.rotation.set(pitch, 0, tilt);
+    const body = new THREE.Group();
+    body.add(joint, yoke);
+    body.updateMatrixWorld(true);
+    let through = 0;
+    for (const down of [-25, 0, 25]) {
+      for (const round of [0, 45, 90, 180]) {
+        const [d, r] = [(down * Math.PI) / 180, (round * Math.PI) / 180];
+        const way = new THREE.Vector3(Math.sin(r) * Math.cos(d), -Math.sin(d), Math.cos(r) * Math.cos(d));
+        for (const y of [-0.01, 0, 0.01, 0.02, 0.03, 0.04]) {
+          for (const aside of [-0.025, 0, 0.025]) {
+            const at = new THREE.Vector3(Math.cos(r) * aside, y, -Math.sin(r) * aside);
+            const ray = new THREE.Raycaster(at.addScaledVector(way, -1), way);
+            // As it is drawn: the inside of a surface is not.
+            if (ray.intersectObjects([head, yoke], true).length === 0) through += 1;
+          }
+        }
+      }
+    }
+    return through;
+  };
+
+  it('is never open between the shoulders and the chin, as far as a neck goes', () => {
+    for (const pitch of [-0.7, -0.35, 0, 0.35, 0.7]) for (const tilt of [-0.6, 0, 0.6]) expect(holes(pitch, tilt), `${pitch}, ${tilt}`).toBe(0);
+  });
+
+  it('has what fills it inside the neck, however the head is turned', () => {
+    const { head, yoke } = buildFaceHead({ height: 0.2275, chinY: 0.06, shoulderWidth: 0.374 });
+    const skin = surfaceOf(head);
+    const points = yoke.geometry.getAttribute('position');
+    const inside = Array.from({ length: points.count }, (_, index) => new THREE.Vector3().fromBufferAttribute(points, index)).filter(({ y }) => y > 0.001);
+    expect(inside.length).toBeGreaterThan(50);
+    for (const [pitch, tilt] of [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.6], [0, -0.6], [0.45, 0.45], [-0.45, 0.45]] as const) {
+      head.rotation.set(pitch, 0, tilt);
+      head.updateMatrixWorld(true);
+      (skin.material as THREE.Material).side = THREE.DoubleSide;
+      // Past the lowest ring, which is drawn in, the two run into each other.
+      const inTheNeck = inside.filter((point) => head.worldToLocal(point.clone()).y > 0.001);
+      expect(inTheNeck.length).toBeGreaterThan(50);
+      const out = inTheNeck.filter((point) => {
+        const from = new THREE.Vector3(0, point.y, 0);
+        const way = point.clone().sub(from);
+        const far = way.length();
+        if (far < 1e-6) return false;
+        const hit = new THREE.Raycaster(from, way.normalize()).intersectObject(skin, false)[0];
+        return hit !== undefined && hit.distance < far - 0.0005;
+      });
+      expect(out.length, `${pitch}, ${tilt}`).toBe(0);
+    }
+  });
+});

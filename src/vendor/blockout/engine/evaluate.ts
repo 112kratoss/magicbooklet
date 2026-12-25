@@ -92,8 +92,8 @@ function evaluateTrack<M extends MarkBase>(
   atMark: M | null
   legProgress: number
 } {
-  const sorted = [...marks].sort((a, b) => a.time - b.time)
-  const first = sorted[0]!
+  // Magic Booklet: the legs are in order of time already, and there are none of a single mark.
+  const first = legs[0]?.from ?? marks[0]!
   // Only handle "before the first mark" here — holding AT a mark is the
   // legs loop's job, which respects the truncated departure time (a hold
   // reaching past the next mark's arrival is shortened, not honored).
@@ -189,7 +189,11 @@ export class ShotEvaluator {
   private rigNoise: RigNoise
   private staticEntities: Entity[] = []
 
-  constructor(scene: Scene, shot: Shot) {
+  /**
+   * Magic Booklet: `built` is another evaluator of the same document, whose paths are taken over where
+   * it has the very same list of marks. They are most of what one costs, in time and in memory.
+   */
+  constructor(scene: Scene, shot: Shot, built?: ShotEvaluator) {
     this.scene = scene
     this.shot = shot
     this.cameraLegs = shot.camera.marks.length >= 2 ? buildLegs(shot.camera.marks) : []
@@ -204,10 +208,11 @@ export class ShotEvaluator {
         if (entity && track.layers) this.poseLayers.set(entity.id, track.layers)
         if (!entity || track.marks.length === 0) continue
         tracked.add(entity.id)
+        const same = built?.entityLegs.get(entity.id)
         this.entityLegs.set(entity.id, {
           entity,
           marks: track.marks,
-          legs: track.marks.length >= 2 ? buildLegs(track.marks) : []
+          legs: same?.marks === track.marks ? same.legs : track.marks.length >= 2 ? buildLegs(track.marks) : []
         })
         const sorted = [...track.marks].sort((a, b) => a.time - b.time)
         this.trackFirstTime.set(entity.id, sorted[0]!.time)
@@ -371,6 +376,14 @@ export class ShotEvaluator {
     }
 
     return entities
+  }
+
+  /**
+   * Magic Booklet: the camera at time t, over entities worked out already. Where they are does not
+   * depend on the camera, so the shots that film one take can share them.
+   */
+  cameraOver(entities: EntityState[], t: number): CameraState {
+    return this.evaluateCamera(Math.min(Math.max(0, t), this.shot.duration), entities)
   }
 
   /**

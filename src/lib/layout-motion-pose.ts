@@ -16,10 +16,11 @@
  * A pose is turned as it is put on the timeline, and a mark keeps the pose it was given. So a
  * layout stored before this plays as it did, until its motion is applied again.
  *
- * Three motions are not the library's any more: layout-motions-own.ts.
+ * Six motions are not the library's any more (layout-motions-own.ts), and all of them are played by
+ * layout-motion-play.ts.
  */
 
-import { bodyPoints, mannequinRig, type Joints } from './layout-mannequin';
+import { drawnLows, lowestDrawn, mannequinRig, type Joints } from './layout-mannequin';
 
 /** What the library and the drawing code turn opposite ways, but for the hips. */
 const TURNED: ReadonlySet<string> = new Set(['shoulderLX', 'shoulderRX', 'elbowL', 'elbowR', 'torsoX', 'headX', 'shoulderLZ', 'shoulderRZ', 'hipLZ', 'hipRZ']);
@@ -28,7 +29,7 @@ const TURNED: ReadonlySet<string> = new Set(['shoulderLX', 'shoulderRX', 'elbowL
 const LEGS_BEHIND: ReadonlySet<string> = new Set(['push-heavy-object']);
 
 /** Face down with the body straight. The library folds them flat at the waist over legs that stand. */
-const FACE_DOWN: ReadonlySet<string> = new Set(['trip-and-fall-flat', 'push-ups', 'swim-freestyle']);
+export const FACE_DOWN: ReadonlySet<string> = new Set(['trip-and-fall-flat', 'push-ups', 'swim-freestyle']);
 /** Folded this far, they are down. */
 const FLAT = 1.2;
 
@@ -68,40 +69,63 @@ export function drawnJoints(joints: Joints, motionId?: string): Joints {
 /** A pose of the library as a mark of this person keeps it: `airM` as in `groundedPose`. */
 export function libraryPose(assetId: string, joints: Joints, motionId: string | undefined, airM: number): Joints {
   const drawn = drawnJoints(joints, motionId);
-  if (!faceDown(joints, motionId)) return groundedPose(assetId, drawn, airM);
-  // Held up on the hands, the body slopes from the shoulders to the toes: tipped less, until both are down.
-  const rig = mannequinRig(assetId);
-  for (let step = 0; step < 30; step++) {
-    const { hand, foot } = bodyPoints(rig, drawn);
-    if (Math.min(hand.L.y, hand.R.y) >= Math.min(foot.L.y, foot.R.y) - CLOSE) break;
-    drawn.bodyPitch = drawn.bodyPitch! + 0.02;
-  }
-  // The library held them up by their height off the ground, which they are not off.
-  const down = groundedPose(assetId, drawn, 0);
-  return { ...down, bodyLift: Math.round(((down.bodyLift ?? 0) - airM) * 1000) / 1000 };
+  if (faceDown(joints, motionId)) return groundedPose(assetId, onHandsAndToes(assetId, drawn), 0);
+  return groundedPose(assetId, airM <= CLOSE && (drawn.torsoX ?? 0) >= BACK_DOWN ? onTheBack(assetId, drawn) : drawn, airM);
 }
 
-/** Nearer the floor than this a pose is left as it is, metres. */
+/** Face down, the body slopes from the shoulders to the toes: tipped until both ends of it are down. */
+function onHandsAndToes(assetId: string, joints: Joints): Joints {
+  const rig = mannequinRig(assetId);
+  const tipped = { ...joints };
+  for (let step = 0; step < 80; step++) {
+    const { trunk, arms, legs } = drawnLows(rig, tipped);
+    const over = Math.min(trunk, arms) - Math.min(legs.L, legs.R);
+    if (Math.abs(over) <= CLOSE) break;
+    tipped.bodyPitch = Math.round((tipped.bodyPitch! - Math.sign(over) * 0.01) * 100) / 100;
+  }
+  return tipped;
+}
+
+/** Leaning back this far, somebody is not on their feet any more: they sit, and lie down flat from the second on. */
+const BACK_DOWN = 0.85;
+const BACK_FLAT = 1.2;
+/** The back of somebody who lies on it. */
+const LYING = 1.45;
+
+/**
+ * On their seat or their back. The library leans them back over legs that still stand under them,
+ * which held the back up in the air: each leg is laid out in front, until it holds nothing up.
+ */
+function onTheBack(assetId: string, joints: Joints): Joints {
+  const rig = mannequinRig(assetId);
+  const laid: Joints = { ...joints, torsoX: joints.torsoX! >= BACK_FLAT ? Math.max(joints.torsoX!, LYING) : joints.torsoX! };
+  for (const side of ['L', 'R'] as const) {
+    const hip = `hip${side}X` as const;
+    for (let step = 0; step < 120; step++) {
+      const { trunk, legs } = drawnLows(rig, laid);
+      if (legs[side] >= trunk - CLOSE) break;
+      laid[hip] = Math.round(((laid[hip] ?? 0) + 0.02) * 100) / 100;
+    }
+  }
+  return laid;
+}
+
+/** Nearer the floor than this, something is on it, metres. */
 const CLOSE = 0.01;
+/** Lifted by less than this somebody is on their toes, which no foot here can be, and not in the air. */
+export const LEAP_M = 0.1;
 
 /**
  * The pose with the person on the ground. The library bends legs without lowering the hips, or
  * says to lower them in a way the engine cannot (a place under the floor), so a squat hung in the
- * air and someone knocked down lay at hip height. The lowest of the feet, knees, hands, seat, back
- * and head is put on the floor. `airM`: how high the motion itself carries them (a jump, a ledge);
- * then nothing pulls them down, and they are only kept out of the floor.
+ * air and someone knocked down lay at hip height. The lowest of what is drawn of them is put on the
+ * floor. `airM`: how high the motion itself carries them (a jump, a ledge); then nothing pulls them
+ * down, and they are only kept out of the floor.
  */
 export function groundedPose(assetId: string, joints: Joints, airM: number): Joints {
-  const rig = mannequinRig(assetId);
-  const at = bodyPoints(rig, joints);
-  const lowest = Math.min(
-    ...[at.foot, at.knee, at.hand, at.elbow].flatMap((pair) => [pair.L.y, pair.R.y]),
-    at.pelvis.y - 0.1 * rig.s,
-    at.chest.y - 0.1 * rig.s,
-    at.head.y - rig.headR,
-  );
-  const lift = airM > CLOSE ? Math.max(0, -(lowest + airM)) : -lowest;
-  if (Math.abs(lift) <= CLOSE) return joints;
+  const low = lowestDrawn(mannequinRig(assetId), joints) + Math.max(0, airM);
+  const lift = low < -CLOSE || (airM <= CLOSE && low > CLOSE) ? -low : 0;
+  if (lift === 0) return joints;
   // To a millimetre: a routine of thirty dancers stores this thousands of times.
   return { ...joints, bodyLift: Math.round(((joints.bodyLift ?? 0) + lift) * 1000) / 1000 };
 }

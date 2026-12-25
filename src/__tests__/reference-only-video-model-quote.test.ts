@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -8,7 +11,7 @@ import {
   type GenerationModelDescriptor,
   type GenerationModelQuoteInput,
 } from '@/lib/generation-model-catalog';
-import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
+import { buildCodeGenerationModelOperations, type GenerationModelOperationalConfig } from '@/lib/generation-model-runtime';
 import {
   buildUnifiedGenerationQuoteInput,
   parseUnifiedGenerationRequest,
@@ -338,6 +341,8 @@ describe('starting a run of reference pictures with no referenceMode', () => {
 // adapter and the video start are the real ones, as in "a page run with a named reference
 // picture" (unified-generation-start-service.test.ts), which states the mode as the page does.
 describe('a run of reference pictures with no referenceMode, to the provider', () => {
+  const CLIP = 'https://signed.example.com/uploads/user-1/walk.mp4';
+  const CLIP_SECONDS = 4;
   const PICTURES = Array.from({ length: 6 }, (_, index) => `https://signed.example.com/uploads/user-1/reference-${index + 1}.png`);
 
   beforeEach(() => {
@@ -356,7 +361,12 @@ describe('a run of reference pictures with no referenceMode, to the provider', (
     vi.unstubAllGlobals();
   });
 
-  async function providerRequestFor(settings: Record<string, unknown>) {
+  type Run = { modelId: string; settings: Record<string, unknown>; inputs: Array<Record<string, unknown>>; expectedCostCredits: number };
+  const pictures = (count: number) => PICTURES.slice(0, count).map((url, index) => ({
+    slot: 'imageReferences', kind: 'image', url, storagePath: `uploads/user-1/reference-${index + 1}.png`,
+  }));
+
+  async function providerRequestFor({ modelId, settings, inputs, expectedCostCredits }: Run) {
     const { startUnifiedGenerationForRoute: startRoute } = await import('@/lib/unified-generation-start-service');
     const { startVideoGeneration } = await import('@/lib/generation-services');
     const { loadPublishedGenerationModelCatalog } = await import('@/lib/generation-model-catalog-store');
@@ -371,21 +381,16 @@ describe('a run of reference pictures with no referenceMode, to the provider', (
       {
         request: new Request('http://localhost/api/generations', {
           method: 'POST',
-          headers: { 'Idempotency-Key': `reference-only-${JSON.stringify(settings)}` },
+          headers: { 'Idempotency-Key': `reference-only-${modelId}-${inputs.length}-${JSON.stringify(settings)}` },
         }),
         body: {
           kind: 'video',
-          modelId: 'muse-video-2.0',
+          modelId,
           catalogRevision: published.catalog.revision,
           prompt: 'A woman in a red raincoat hails a taxi on a rainy street at night.',
           settings,
-          inputs: PICTURES.map((url, index) => ({
-            slot: 'imageReferences',
-            kind: 'image',
-            url,
-            storagePath: `uploads/user-1/reference-${index + 1}.png`,
-          })),
-          expectedCostCredits: 60,
+          inputs,
+          expectedCostCredits,
         },
         userId: 'user-1',
         callerIsGuest: false,
@@ -411,6 +416,8 @@ describe('a run of reference pictures with no referenceMode, to the provider', (
       {
         resolveSource: vi.fn(async () => null) as never,
         enforceRateLimit: vi.fn(async () => undefined) as never,
+        resolveInputSource: vi.fn(async (...call: [unknown, string]) => call[1]) as never,
+        probeInputDuration: vi.fn(async () => CLIP_SECONDS),
         startVideo: (params) => startVideoGeneration({ ...params, persistInputMedia: false }),
       },
     );
@@ -418,7 +425,9 @@ describe('a run of reference pictures with no referenceMode, to the provider', (
   }
 
   it('sends Muse Video 2.0 all six as reference_images and holds the quoted 60 credits', async () => {
-    const followed = await providerRequestFor({ aspectRatio: '16:9', resolution: '720p', duration: 10 });
+    const run = { modelId: 'muse-video-2.0', inputs: pictures(6), expectedCostCredits: 60 };
+    const settings = { aspectRatio: '16:9', resolution: '720p', duration: 10 };
+    const followed = await providerRequestFor({ ...run, settings });
     expect(followed.outcome).toMatchObject({ success: true, predictionId: 'provider-task-1', modelId: 'muse-video-2.0' });
     expect(followed.request).toMatchObject({
       model: 'muse/video-2-0',
@@ -427,8 +436,71 @@ describe('a run of reference pictures with no referenceMode, to the provider', (
     expect(followed.held).toEqual([60]);
 
     // And it is the request the same run makes with the mode stated, as the page states it.
-    const spelled = await providerRequestFor({ aspectRatio: '16:9', resolution: '720p', duration: 10, referenceMode: 'elements' });
+    const spelled = await providerRequestFor({ ...run, settings: { ...settings, referenceMode: 'elements' } });
     expect({ ...followed.request, callBackUrl: null }).toEqual({ ...spelled.request, callBackUrl: null });
     expect(spelled.held).toEqual([60]);
+  });
+
+  it.each([
+    { label: 'six pictures', count: 6, clip: false },
+    { label: 'three pictures and a clip', count: 3, clip: true },
+  ])('sends Gemini Omni Video $label and holds the quoted credits', async ({ count, clip }) => {
+    const modelId = 'gemini-omni-video';
+    const settings = { aspectRatio: '16:9', resolution: '720p', duration: 8 };
+    const inputs = [
+      ...pictures(count),
+      ...(clip ? [{ slot: 'videoReferences', kind: 'video', url: CLIP, storagePath: 'uploads/user-1/walk.mp4', durationSeconds: CLIP_SECONDS }] : []),
+    ];
+    const cost = quoteGenerationModel(video(modelId, {
+      settings,
+      inputCounts: { images: count, videos: clip ? 1 : 0 },
+      ...(clip ? { inputMetadata: { referenceVideoDurationsSeconds: [CLIP_SECONDS] } } : {}),
+    })).costCredits;
+    const followed = await providerRequestFor({ modelId, settings, inputs, expectedCostCredits: cost });
+    expect(followed.outcome).toMatchObject({ success: true, modelId });
+    expect(followed.request).toMatchObject({
+      model: modelId,
+      input: { image_urls: PICTURES.slice(0, count), ...(clip ? { video_list: [{ url: CLIP }] } : {}) },
+    });
+    expect(followed.held).toEqual([cost]);
+
+    const spelled = await providerRequestFor({ modelId, settings: { ...settings, referenceMode: 'elements' }, inputs, expectedCostCredits: cost });
+    expect({ ...followed.request, callBackUrl: null }).toEqual({ ...spelled.request, callBackUrl: null });
+    expect(spelled.held).toEqual([cost]);
+  });
+});
+
+// Production quotes from the published release, not from the code catalog: the descriptor and the
+// pricing of the newest manifest entry of each model, as the release holds them.
+describe('the released entries of these models', () => {
+  type Manifest = { release: { revision: string; basedOnRevision: string }; entries: Array<{ modelId: string; publicDescriptor: unknown }> };
+  const folder = path.resolve(process.cwd(), 'config/generation-model-catalog/releases');
+  const manifests = readdirSync(folder).filter((file) => file.endsWith('.json')).map((file) => JSON.parse(readFileSync(path.join(folder, file), 'utf8')) as Manifest);
+  /** How many releases it stands on: the order they publish in, which file names of one day do not give. */
+  const age = ({ release }: Manifest): number => {
+    const base = manifests.find((manifest) => manifest.release.revision === release.basedOnRevision);
+    return base ? age(base) + 1 : 0;
+  };
+  const newestEntryOf = (modelId: string) => manifests
+    .filter((manifest) => manifest.entries.some((entry) => entry.modelId === modelId))
+    .sort((one, other) => age(one) - age(other)).at(-1)!
+    .entries.find((entry) => entry.modelId === modelId)!;
+
+  it.each([
+    { modelId: 'muse-video-2.0', most: 10 },
+    { modelId: 'gemini-omni-video', most: 7 },
+  ])('prices $modelId with its most pictures and no referenceMode', ({ modelId, most }) => {
+    const released = newestEntryOf(modelId);
+    const release = {
+      catalog: { ...catalog, models: [released.publicDescriptor as unknown as GenerationModelDescriptor] },
+      operations: new Map([[modelId, released as unknown as GenerationModelOperationalConfig]]),
+    };
+    const quoted = (settings: Record<string, string>, images: number) => quoteGenerationModel(video(modelId, { settings, inputCounts: { images } }), release);
+    for (const images of [1, 3, most]) {
+      expect(quoted({}, images), `${images}`).toEqual(quoted({ referenceMode: 'elements' }, images));
+      expect(quoted({}, images).costCredits, `${images}`).toBe(quoted({}, 0).costCredits);
+    }
+    expect(() => quoted({}, most + 1)).toThrow(CatalogError);
+    expect(() => quoted({ referenceMode: 'frames' }, 3)).toThrow(CatalogError);
   });
 });

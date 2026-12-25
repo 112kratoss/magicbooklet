@@ -807,17 +807,37 @@ async function quote(context: McpToolContext, body: GenerationModelQuoteInput) {
 }
 
 /**
- * The fields a refusal turns on, for the sentence an agent reads: the refusal's own words say
- * only that something is wrong ("Some model settings are no longer available."), and the field
- * is what to change. `field_errors` carries the same beside it, for a client that reads data.
+ * A refusal in the words an agent reads, with the fields it turns on: its own message says only
+ * that something is wrong ("Some model settings are no longer available."), and the field is what
+ * to change. No sentence is said twice: one the message holds is not said again, and one that
+ * several fields hold is said once, after all their names (a slot and the rule that counts it:
+ * `videoReferences, videos: …`). The plain count of all pictures (`images`, a rule's name and no
+ * slot) is left out beside `imageReferences`; other words of that rule are advice, and stay.
+ * `field_errors` carries every field beside it, for a client that reads data.
  */
-function fieldErrorWords(fieldErrors: unknown): string {
-  if (!isRecord(fieldErrors)) return '';
-  const named = Object.entries(fieldErrors)
-    .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0)
-    .map(([field, words]) => `${field}: ${words}`);
-  return named.length > 0 ? ` ${named.join(' ')}` : '';
+function refusalWithFields(message: string, fieldErrors: unknown): string {
+  if (!isRecord(fieldErrors)) return message;
+  const said = new Set(sentencesOf(message));
+  const fieldsOf = new Map<string, string[]>();
+  for (const [field, words] of Object.entries(fieldErrors)) {
+    if (typeof words !== 'string') continue;
+    if (field === 'images' && 'imageReferences' in fieldErrors && PLAIN_PICTURE_COUNT.test(words)) continue;
+    for (const sentence of new Set(sentencesOf(words))) {
+      if (!said.has(sentence)) fieldsOf.set(sentence, [...(fieldsOf.get(sentence) ?? []), field]);
+    }
+  }
+  const sentencesFor = new Map<string, string[]>();
+  for (const [sentence, fields] of fieldsOf) {
+    const names = fields.join(', ');
+    sentencesFor.set(names, [...(sentencesFor.get(names) ?? []), sentence]);
+  }
+  return [message, ...[...sentencesFor].map(([names, sentences]) => `${names}: ${sentences.join(' ')}`)].join(' ');
 }
+
+/** The rule on all pictures where it only counts them: "… requires at most 10 images.", "… supports up to 5 reference images." */
+const PLAIN_PICTURE_COUNT = /(?:requires at (?:most|least)|supports up to) \d+ (?:reference )?images\.$/u;
+
+const sentencesOf = (words: string): string[] => words.split(/(?<=[.!?])\s+/u).filter(Boolean);
 
 function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGenerationModelQuote>>, { ok: false }>): CallToolResult {
   if (result.code === 'RATE_LIMITED') return rateLimited(result.retryAfterSeconds);
@@ -828,7 +848,7 @@ function quoteRefusal(result: Extract<Awaited<ReturnType<typeof createGeneration
     return toolFailure(MCP_ERROR_CODES.NOT_FOUND, `${result.error} Call list_models for the models on offer.`, { catalog_error: result.code });
   }
   if (result.code === 'INVALID_MODEL_SETTINGS') {
-    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${result.error}${fieldErrorWords(result.fieldErrors)} Check the settings and input_counts against get_model.`, { field_errors: result.fieldErrors });
+    return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${refusalWithFields(result.error, result.fieldErrors)} Check the settings and input_counts against get_model.`, { field_errors: result.fieldErrors });
   }
   if (result.status >= 500) return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, result.error);
   return toolFailure(result.code, result.error, { field_errors: result.fieldErrors });
@@ -984,7 +1004,7 @@ const createMediaTool = defineTool({
     if (Object.keys(unsendable).length > 0) {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        `Some inputs cannot be sent as they are.${fieldErrorWords(unsendable)} This call started nothing. Send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        `${refusalWithFields('Some inputs cannot be sent as they are.', unsendable)} This call started nothing. Send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
         { field_errors: unsendable },
       );
     }
@@ -1096,7 +1116,7 @@ const createMediaTool = defineTool({
     if (code === 'INVALID_GENERATION_REQUEST' || code === 'INVALID_MODEL_SETTINGS') {
       return toolFailure(
         MCP_ERROR_CODES.INVALID_REQUEST,
-        `${message}${fieldErrorWords(result.body.fieldErrors)} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
+        `${refusalWithFields(message, result.body.fieldErrors)} This call started nothing. Check the settings and inputs against get_model, and send the corrected call with a new idempotency_key. ${LOST_CALL_WORDS}`,
         { field_errors: isRecord(result.body.fieldErrors) ? result.body.fieldErrors : {} },
       );
     }

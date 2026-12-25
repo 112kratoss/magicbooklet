@@ -13,7 +13,7 @@
 
 import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
-import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { layoutFaceBeats, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
 import type { LayoutHiddenFinder } from './layout-hidden';
 import type { LayoutFinishedLook } from './layout-look';
@@ -227,6 +227,10 @@ const marksOf = (doc: LayoutDoc): number =>
       scene.shots.reduce((sum, shot) => sum + shot.camera.marks.length, 0),
     0,
   );
+
+/** What a view that counts a list of expressions says of them, or nothing where nobody has any: the list is replaced whole. */
+export const countedFacesWords = (doc: LayoutDoc): string =>
+  layoutFaceBeats(doc) > 0 ? ' Expressions (face) are counted with them, and perform_face replaces a person\'s whole list: read theirs before you change one.' : '';
 
 export interface LayoutView {
   scenes: View[];
