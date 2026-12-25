@@ -863,11 +863,7 @@ describe('what comes after a fight', () => {
   });
 
   it('does all of that for one who lies on their face as well', () => {
-    const tripped = staged([lasting(12), person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'trip-and-fall-flat' }]);
-    const marks = trackOf(tripped);
-    const from = marks.findIndex(liesAt);
-    const until = from + marks.slice(from).findIndex((mark) => !liesAt(mark));
-    const down = staged(marks.slice(until).map((mark) => ({ op: 'remove_mark', shotId: 'sh1', entityId: 'a', markId: mark.id })), tripped);
+    const down = staged([lasting(12), person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'trip-and-fall-flat' }]);
     const last = lies(down);
     expect(last.joints!.bodyPitch).toBeLessThan(-0.5);
     const { x, z } = last.position;

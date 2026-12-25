@@ -857,9 +857,12 @@ function joinRoutine(entity: Entity, routine: ActorMark[], shot: Shot, kind: str
   return fitRoutine(entity, [approach, ...routine.filter((mark) => mark.time >= arrive + 0.1)], shot);
 }
 
+/** Marks a routine leaves free on a track, for what is done with its people next. */
+const ROOM_FOR_MORE = 20;
+
 /** The poses of a dance or a chase, with those between that keep a body on the floor on the way (layout-motion-play.ts). */
 const onTheFloor = (entity: Entity, marks: ActorMark[]): ActorMark[] =>
-  keptOnTheFloor(marks, { assetId: entity.assetId, scale: entity.transform.scale, floorY: entity.transform.position.y }, LIMITS.marksPerTrack);
+  keptOnTheFloor(marks, { assetId: entity.assetId, scale: entity.transform.scale, floorY: entity.transform.position.y }, LIMITS.marksPerTrack - ROOM_FOR_MORE);
 
 /** Where a camera aims to look at an entity at time t: 0.8 of the way up it, as upstream aims. */
 function aimPointOf(motion: BatchMotion, scene: Scene, shot: Shot, entityId: string, t: number): V3 {

@@ -1042,8 +1042,15 @@ order by created_at desc;
   not be drawn: `crawl`, `crawl-fast-military`, `slide-under`, `slide-feet-first`, `sit-ups` and
   `low-sweep`. Not held to the floor yet: a fight, whose toes are 5 to 17 cm in it in most poses, and
   the engine's own run, both of whose feet are up to 46 cm over it in the middle of a stride.
+  A motion that is a single act is played once, and then the person stands there relaxed, or stays as
+  it left them where that is what it is (seated, on the ground, arms folded): `layout-motion-once.ts`
+  lists them with the reasons, and `list_layout_assets` gives `plays: "once"`. What goes on by itself
+  repeats until the shot ends: dances, crawls, rolls, exercises, punches at the air. Until then every
+  motion repeated, and somebody who stepped into a kick walked on through the ball. Turning the person
+  (`move_entity` with `headingDeg`) turns the motion with them; a fight, a dance, a chase and the walks
+  around the motion stay as they were set.
   Told to start later (`startS`), they stand until half a second
-  before it and then go down. A later mark that has them on their feet gets them up first, in marks
+  before it and then go down; with under 0.3 s to spare they begin in the first pose. A later mark that has them on their feet gets them up first, in marks
   that say so (`fallen: 'rises'`, `getting_up` to an agent), as after a fall: so does an edit of
   somebody's marks in a layout saved before, where a pose of theirs would go through the floor.
 - **A foot chase runs along its heading** (`layout-chase.ts`), the first person from the place given

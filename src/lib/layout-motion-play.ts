@@ -1,7 +1,8 @@
 /**
  * A ready-made motion as marks on the timeline: every one of the library's (motions.ts, in the
  * vendored engine) and those written again in layout-motions-own.ts, played for one person until
- * the shot ends, or for about fifteen seconds of the busiest.
+ * the shot ends, or for about fifteen seconds of the busiest; and once where it is a single act
+ * (layout-motion-once.ts).
  *
  * The engine lays a motion down by itself (`choreographMotion`), and three things came out wrong:
  *
@@ -25,6 +26,7 @@ import type { ActorMark, V3 } from '@/vendor/blockout/engine/types';
 import type { LayoutActorMark } from './layout-doc-limits';
 import { lowestDrawn, mannequinRig, type Joints, type MannequinRig } from './layout-mannequin';
 import { FACE_DOWN, groundedPose, LEAP_M, libraryPose } from './layout-motion-pose';
+import { afterMotion } from './layout-motion-once';
 import { OWN_MOTIONS } from './layout-motions-own';
 
 /** One pose of a motion: `ahead` and `air` in metres for a person of the man's height. */
@@ -51,6 +53,8 @@ const REST_S = 0.4;
 const ASTRAY_M = 0.04;
 /** Seconds from standing to the first pose of a motion, and from the last to standing. */
 const WAY_S = 0.5;
+/** With less time than this before the first pose they begin in it, seconds: nobody gets down on the floor in a moment. */
+const LEAST_WAY_S = 0.3;
 /** No two poses are nearer in time than this, seconds: a frame of a clip. */
 const LEAST_S = 0.035;
 /** The most marks of one motion: forty people may each have one in a layout, which has to be stored. */
@@ -168,11 +172,21 @@ export function motionMarks(motionId: string, { assetId, scale, position, headin
   };
   // Not slowly, all the time until then.
   const into = Math.min(WAY_S, startS);
-  if (into >= 2 * LEAST_S) {
+  if (into > 0 && into < LEAST_WAY_S) add({ ...poses[0]!, t: -into }, startS, 0);
+  else if (into > 0) {
     const standing: PlayPose = { t: round3(-into), ahead: 0, air: 0, joints: {} };
     for (const pose of [standing, ...onTheWay(assetId, mannequinRig(assetId), standing, poses[0]!, astrayAt(scale)).slice(0, -1)]) add(pose, startS, 0);
   }
-  for (const pose of poses) add(pose, startS, 0);
+  // Not twice in one moment.
+  for (const pose of into > 0 && into < LEAST_S ? poses.slice(1) : poses) add(pose, startS, 0);
+  const after = afterMotion(motionId);
+  if (after === 'stays') return marks;
+  if (after === 'stands') {
+    const done = poses.at(-1)!;
+    const stands: PlayPose = { ...done, t: round3(done.t + WAY_S), joints: {} };
+    if (Object.values(done.joints).some((angle) => angle !== 0)) for (const pose of onTheWay(assetId, mannequinRig(assetId), done, stands, astrayAt(scale))) add(pose, startS, 0);
+    return marks;
+  }
   for (let nth = 1; marks.length + back.length + poses.length <= MOST_MARKS; nth++) {
     const starts = startS + nth * every;
     if (starts + (loops ? 0 : lasts) > endS + 1e-6) break;
@@ -220,24 +234,29 @@ const isAllPose = (from: ActorMark, to: ActorMark): boolean =>
 
 /**
  * The marks of a routine, with one more wherever the body would be in the floor or over it on the way
- * between two poses. `floorY` is the height they stand at. Left as they were where that is more than `most`.
+ * between two poses. `floorY` is the height they stand at. No more than `most` of them: a little more
+ * astray where there would be, and as they were where that is no help.
  */
 export function keptOnTheFloor(marks: ActorMark[], { assetId, scale, floorY }: { assetId: string; scale: number; floorY: number }, most: number): ActorMark[] {
   // What a car or a bird is made to do has no poses, and neither of them a skeleton.
   if (!marks.some((mark) => mark.joints)) return marks;
   const rig = mannequinRig(assetId);
   const poseOf = (mark: ActorMark): PlayPose => ({ t: mark.time, ahead: 0, air: (mark.position.y - floorY) / (scale * rig.s), joints: mark.joints ?? {} });
-  const kept = marks.flatMap((to, nth) => {
+  const within = (astray: number): ActorMark[] => marks.flatMap((to, nth) => {
     const from = marks[nth - 1];
     if (!from || !isAllPose(from, to)) return [to];
-    return onTheWay(assetId, rig, poseOf(from), poseOf(to), astrayAt(scale)).map(({ t, joints }) => {
+    return onTheWay(assetId, rig, poseOf(from), poseOf(to), astray).map(({ t, joints }) => {
       if (t === to.time) return to;
       const u = (t - from.time) / (to.time - from.time);
       const between = (axis: 'x' | 'y' | 'z'): number => round3(from.position[axis] * (1 - u) + to.position[axis] * u);
       return { ...to, time: t, position: { x: between('x'), y: between('y'), z: between('z') }, arriveHeading: round3(lerpAngle(from.arriveHeading ?? 0, to.arriveHeading ?? 0, u)), joints };
     });
   });
-  return kept.length > most ? marks : kept;
+  for (const more of [1, 1.5, 2, 3, 4]) {
+    const kept = within(astrayAt(scale) * more);
+    if (kept.length <= most) return kept;
+  }
+  return marks;
 }
 
 /** A mark this near is where they already are, metres: they stand up into it. */

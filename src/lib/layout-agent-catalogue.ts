@@ -28,6 +28,7 @@ import {
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove } from './layout-fight-moves';
+import { afterMotion } from './layout-motion-once';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { LAYOUT_SET_FLOORS } from './layout-set-floors';
 import { libraryGroupOf } from './layout-studio-library';
@@ -79,7 +80,7 @@ function catalogue(): Entry[] {
   }
   for (const preset of MOTION_PRESETS) {
     add(
-      { kind: 'motions', id: preset.id, name: preset.name, category: preset.category, duration_s: preset.duration, loops: preset.loop },
+      { kind: 'motions', id: preset.id, name: preset.name, category: preset.category, duration_s: preset.duration, loops: preset.loop, ...(afterMotion(preset.id) ? { plays: 'once' } : {}) },
       preset.category,
     );
   }
@@ -179,7 +180,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.'],
   add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
-  apply_motion_preset: ['presetId is an id of kind motions, and only people perform one.'],
+  apply_motion_preset: ['presetId is an id of kind motions, and only people perform one. One whose plays is once is done once, and then they stand there; the others go on until the shot ends.'],
   apply_action_preset: ['presetId is an id of kind actions.'],
   apply_camera_move: ['presetId is an id of kind camera_moves.'],
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.', FIGHT_NOTE],

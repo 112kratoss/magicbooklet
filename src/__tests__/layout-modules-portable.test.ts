@@ -22,6 +22,7 @@ const MODULES = [
   'layout-doc.ts',
   'layout-features.ts',
   'layout-chase.ts',
+  'layout-motion-once.ts',
   'layout-motion-play.ts',
   'layout-motion-pose.ts',
   'layout-motions-own.ts',
