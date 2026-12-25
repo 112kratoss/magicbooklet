@@ -6798,6 +6798,9 @@ function SearchableModelPickerSheet({
   const [query, setQuery] = useState('');
   // Null while no one has pressed the fold: it then opens as the model in use asks (`olderVersionsOpenFor`).
   const [olderOpen, setOlderOpen] = useState<boolean | null>(null);
+  const listRef = useRef<ScrollView>(null);
+  // From a press that opens the fold until its rows are laid out.
+  const olderToShow = useRef(false);
   const reducedMotion = useReducedMotion();
   // The panel takes a touch only once it is a pull. Held from its start, as a
   // sheet in a Modal must, the touch is taken from the list on Android at the
@@ -6868,14 +6871,23 @@ function SearchableModelPickerSheet({
               <TextInput accessibilityLabel="Search model names" value={query} onChangeText={setQuery} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
             </View>
             {/* `handled`: a press on a model answers with the keyboard up, and a touch on anything else in the list puts the keyboard away. */}
-            <KeyboardInsetScrollView {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>
+            <KeyboardInsetScrollView ref={listRef} testID="model-picker-list" {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>
               <ModelList
                 sections={sections}
                 selectedId={value}
                 pendingId={pendingId}
                 prices={prices}
                 olderOpen={olderShown}
-                onToggleOlder={() => setOlderOpen(!olderShown)}
+                onToggleOlder={() => {
+                  olderToShow.current = !olderShown;
+                  setOlderOpen(!olderShown);
+                }}
+                onOlderLayout={(top) => {
+                  // The fold ends the list, so its rows open below what shows: the list goes to them.
+                  if (!olderToShow.current) return;
+                  olderToShow.current = false;
+                  listRef.current?.scrollTo({ y: top, animated: !reducedMotion });
+                }}
                 onPick={(modelId) => {
                   // Held as it is drawn: the pick changes the model in use, and the fold must not close under the sheet's exit.
                   setOlderOpen(olderShown);

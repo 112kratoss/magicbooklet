@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, X } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -121,11 +121,18 @@ export default function CreatorModelPickerRows({ label, rows, searching, selecte
   // Null until the fold is pressed: it follows the model in use, which can be on a page of the catalog still to come.
   const [olderPressed, setOlderPressed] = useState<boolean | null>(null);
   const olderListId = useId();
+  const olderListRef = useRef<HTMLDivElement>(null);
   const sections: ModelListSection<PickerModelRow>[] = searching
     ? [{ part: 'all', title: null, models: [...rows] }]
     : modelListSections(rows);
   const older = sections.find((section) => section.part === 'older');
   const olderOpen = olderPressed ?? olderVersionsOpenFor(rows, selectedId);
+  // The fold ends the list, so its rows open below what shows: the list goes to them.
+  useEffect(() => {
+    if (!olderPressed) return;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    olderListRef.current?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'instant' : 'smooth' });
+  }, [olderPressed]);
   const drawRows = (models: readonly PickerModelRow[]) => models.map((row) => (
     <ModelRow
       key={row.id}
@@ -156,7 +163,8 @@ export default function CreatorModelPickerRows({ label, rows, searching, selecte
             {olderVersionsLabel(older.models.length)}
             <ChevronDown aria-hidden className={clsx('h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-200', olderOpen && 'rotate-180')} />
           </button>
-          <div id={olderListId} role="listbox" aria-label={MODEL_LIST_TITLES.older} hidden={!olderOpen}>
+          {/* The margin keeps the fold's button in view above its first rows. */}
+          <div ref={olderListRef} id={olderListId} role="listbox" aria-label={MODEL_LIST_TITLES.older} hidden={!olderOpen} className="scroll-mt-12">
             {olderOpen ? drawRows(older.models) : null}
           </div>
         </>

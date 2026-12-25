@@ -78,7 +78,7 @@ export default function StudioModelPicker({
                                 placeholder={searchPlaceholder}
                                 aria-label={searchLabel}
                                 className={clsx(
-                                    'h-11 w-full rounded-xl border border-white/10 bg-black/25 pl-10 pr-10 text-sm text-white outline-none transition placeholder:text-zinc-600',
+                                    'h-11 w-full rounded-xl border border-white/10 bg-black/25 pl-10 pr-10 text-sm text-white outline-none transition placeholder:text-zinc-600 [&::-webkit-search-cancel-button]:hidden',
                                     focusClasses[accent]
                                 )}
                             />

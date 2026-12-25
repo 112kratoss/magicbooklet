@@ -1783,9 +1783,7 @@ function MotionCreator({
                                                                 {motionModel.displayName}
                                                             </span>
                                                             {motionModel.badge ? (
-                                                                <span className={`rounded-full bg-gradient-to-r px-2 py-0.5 text-[10px] font-bold text-white ${motionModel.badgeColor}`}>
-                                                                    {motionModel.badge}
-                                                                </span>
+                                                                <span className={`text-xs font-semibold ${motionAccent.mark}`}>{motionModel.badge}</span>
                                                             ) : null}
                                                         </div>
                                                         <p className="mt-1 text-sm text-zinc-400">{motionModel.description}</p>

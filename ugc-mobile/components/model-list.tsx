@@ -19,7 +19,7 @@ const TICK_GAP = appTheme.spacing.unit;
  * older versions behind a fold, and on each row the price of a run on that model with the settings it
  * is for. Rows keep the catalog's order whatever the prices do.
  */
-export function ModelList({ sections, selectedId, pendingId, prices, olderOpen, onToggleOlder, onPick }: {
+export function ModelList({ sections, selectedId, pendingId, prices, olderOpen, onToggleOlder, onOlderLayout, onPick }: {
   sections: ModelListSection<ModelCatalogSummary>[];
   /** The model in use. */
   selectedId: string;
@@ -29,6 +29,8 @@ export function ModelList({ sections, selectedId, pendingId, prices, olderOpen, 
   prices: ModelListPrices | null;
   olderOpen: boolean;
   onToggleOlder: () => void;
+  /** Where the older versions begin, told each time they are laid out: folded, opened, or moved. */
+  onOlderLayout: (top: number) => void;
   onPick: (modelId: string) => void;
 }) {
   const { fontScale } = useWindowDimensions();
@@ -38,7 +40,7 @@ export function ModelList({ sections, selectedId, pendingId, prices, olderOpen, 
   return (
     <View style={{ gap: appTheme.spacing.gap }}>
       {sections.map((section) => (
-        <View key={section.part}>
+        <View key={section.part} onLayout={section.part === 'older' ? (event) => onOlderLayout(event.nativeEvent.layout.y) : undefined}>
           {section.part === 'older'
             ? <OlderVersionsFold count={section.models.length} open={olderOpen} onPress={onToggleOlder} />
             : section.title ? <AppText variant="caption" color="muted" accessibilityRole="header" selectable={false} style={{ fontWeight: '400', paddingTop: appTheme.spacing.unit, paddingBottom: 2 }}>{section.title}</AppText> : null}

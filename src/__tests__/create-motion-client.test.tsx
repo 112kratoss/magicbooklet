@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import CreateMotionClient from '@/app/create-motion/CreateMotionClient';
 import { CreatorTemplatesTile } from '@/components/CreatorColumn';
+import { getAccentClasses } from '@/components/DesignSystem';
 import type { CreatorOpening } from '@/lib/creator-opening';
 import { clearGenerationsOnPage, GenerationStatusRequestError, subscribeToGenerationOnPage } from '@/lib/generation-status-client';
 import { loadPendingWebStart, savePendingWebStart, type PendingWebStart } from '@/lib/generation-model-client';
@@ -561,6 +562,8 @@ describe('CreateMotionClient model list', () => {
     const list = screen.getByRole('listbox', { name: 'Motion models' });
     expect([...list.children].map((child) => child.getAttribute('role'))).toEqual(['option', 'option']);
     expect(within(list).getByText('Kling 2.6').parentElement).toHaveTextContent(/^Kling 2\.6Start here$/);
+    // The word is said as the other lists say theirs: in the tool's colour, with no pill of its own.
+    expect(within(list).getByText('Start here')).toHaveClass(getAccentClasses('motion').mark);
     expect(within(list).getByText('Kling 3.0 Motion').parentElement!.children).toHaveLength(1);
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search motion models' }), { target: { value: 'sora' } });

@@ -133,6 +133,28 @@ describe('the parts of a model list', () => {
     expect(fromTheTop()).toEqual(FOLDED);
   });
 
+  // The fold ends the list: its rows open below what shows, and nothing would seem to have happened.
+  it('goes to the older versions when they are pressed open, and nowhere when they open by themselves', () => {
+    const scrolledTo: Element[] = [];
+    const scrollIntoView = vi.fn(function scrolls(this: Element) { scrolledTo.push(this); });
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const view = render(<Picker selectedId="Kling 3.0" />);
+      expect(fromTheTop()).toEqual(UNFOLDED);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      view.unmount();
+
+      render(<Picker />);
+      fireEvent.click(fold());
+      expect(scrolledTo).toEqual([screen.getByRole('listbox', { name: 'Older versions' })]);
+      expect(scrollIntoView).toHaveBeenLastCalledWith(expect.objectContaining({ block: 'nearest' }));
+      fireEvent.click(fold());
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
   it('starts the fold afresh each time the list opens', async () => {
     const view = render(<Picker />);
     fireEvent.click(fold());

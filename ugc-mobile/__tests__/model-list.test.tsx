@@ -48,7 +48,7 @@ const MODELS = [
 type Props = React.ComponentProps<typeof ModelList>;
 function render(props: Partial<Props> = {}) {
   const all: Props = {
-    sections: modelListSections(MODELS), selectedId: 'mini', pendingId: null, prices: {}, olderOpen: false, onToggleOlder: vi.fn(), onPick: vi.fn(), ...props,
+    sections: modelListSections(MODELS), selectedId: 'mini', pendingId: null, prices: {}, olderOpen: false, onToggleOlder: vi.fn(), onOlderLayout: vi.fn(), onPick: vi.fn(), ...props,
   };
   let tree!: renderer.ReactTestRenderer;
   renderer.act(() => { tree = renderer.create(<ModelList {...all} />); });
@@ -86,6 +86,15 @@ describe('the model list', () => {
     expect(texts(tree.root).slice(-3)).toEqual(['Older versions (1)', 'Seedance 2', 'Seedance 2 in a line']);
     expect(fold(tree).props.accessibilityState).toEqual({ expanded: true });
     expect(nodes(fold(tree), 'chevron-icon')[0].props.style).toEqual({ transform: [{ rotate: '180deg' }] });
+  });
+
+  it('tells where the older versions begin, and of no other part', () => {
+    const { tree, onOlderLayout } = render({ olderOpen: true });
+    const laidOut = nodes(tree.root, 'view').filter((node) => node.props.onLayout);
+    expect(laidOut).toHaveLength(1);
+    expect(texts(laidOut[0])[0]).toBe('Older versions (1)');
+    laidOut[0].props.onLayout({ nativeEvent: { layout: { x: 0, y: 1240, width: 350, height: 120 } } });
+    expect(onOlderLayout).toHaveBeenCalledExactlyOnceWith(1240);
   });
 
   it('draws a list with no parts, and a search\'s results, as rows alone', () => {

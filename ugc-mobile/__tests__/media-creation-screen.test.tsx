@@ -4078,10 +4078,10 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
   describe('the model picker', () => {
     /** The image composer with its model picker open. */
-    function openPicker() {
+    function openPicker(options?: Parameters<typeof renderer.create>[1]) {
       let tree: renderer.ReactTestRenderer | undefined;
       renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+        tree = renderer.create(<MediaCreationScreen initialTool="image" />, options);
       });
       // Nothing has been asked of the keyboard or the back key by the page alone.
       expect(keyboardState.dismiss).not.toHaveBeenCalled();
@@ -4249,6 +4249,36 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         animatedState.hold = false;
         reopen(tree);
         expect(olderFold(tree).props.accessibilityState).toEqual({ expanded: false });
+      });
+
+      it('goes down to the older versions a press opens, and stays where it is otherwise', () => {
+        const list = railScroller('model-picker-list');
+        const tree = openPicker(list.options);
+        /** The part under the fold is laid out, as Fabric says after each change of its height. */
+        const layOutOlder = (y: number) => renderer.act(() => {
+          ancestors(olderFold(tree)).find((node) => String(node.type) === 'view' && node.props.onLayout)!
+            .props.onLayout({ nativeEvent: { layout: { x: 0, y, width: 350, height: 180 } } });
+        });
+        layOutOlder(620);
+        expect(list.scrollTo).not.toHaveBeenCalled();
+
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        layOutOlder(620);
+        expect(list.scrollTo.mock.calls).toEqual([[{ y: 620, animated: true }]]);
+        // The rows above grow as their prices land: the creator is reading, and the list stays put.
+        layOutOlder(640);
+        renderer.act(() => { olderFold(tree).props.onPress(); });
+        layOutOlder(640);
+        expect(list.scrollTo).toHaveBeenCalledTimes(1);
+
+        try {
+          motionState.reduced = true;
+          renderer.act(() => { olderFold(tree).props.onPress(); });
+          layOutOlder(640);
+          expect(list.scrollTo).toHaveBeenLastCalledWith({ y: 640, animated: false });
+        } finally {
+          motionState.reduced = false;
+        }
       });
 
       it('searches names, words and lines as one flat list, the older versions among the results', () => {
