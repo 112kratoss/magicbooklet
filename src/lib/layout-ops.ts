@@ -2040,7 +2040,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (preset.track) {
         // Under a lock nobody sees where a key looks. It looks where the lock does, so that taking the lock off leaves the
         // picture. Within 30 degrees of straight above somebody a lock goes by the pans of its keys (`composedAim`): a move
-        // that passes there keeps its own, or the lock would turn another way round over their head.
+        // with a key there keeps its own, or the lock would turn another way round over their head.
         const aims = keys.map((key) => composedAt(key.position, key.time, key.focalLength, key.pan));
         const over = aims.some(({ tilt }) => Math.abs(tilt) > Math.PI / 3);
         for (const [i, { pan, tilt }] of aims.entries()) {
@@ -2062,8 +2062,11 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     }
     case 'aim_lock': {
       const { scene, shot } = findShot(doc, op.shotId);
+      const { trackEntityId, trackComposes } = shot.camera;
       lockAim(shot.camera, op.subjectId === null ? undefined : subjectInScene(scene, op.subjectId, 'subjectId').id);
-      return;
+      // The same lock again is another one where the first was stored without composing.
+      if (trackEntityId === undefined || trackEntityId !== op.subjectId || trackComposes) return;
+      return `${describeLayoutOp(op)}, framed better than by the older lock it had: the picture changes`;
     }
     case 'frame_subject': {
       const { scene, shot } = findShot(doc, op.shotId);

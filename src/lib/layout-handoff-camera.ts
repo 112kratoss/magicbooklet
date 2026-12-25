@@ -24,6 +24,10 @@ const STILL = 0.02;
 const FAR_M = 1000;
 /** From here on each part of a move is told. Of a move with nothing this large in it, its largest part is. */
 const PART = { metres: 0.15, degrees: 3, lensMm: 1.5 };
+/** Less than this, degrees, is no turn beside a move of another kind: the keys of one picture, each aimed at somebody who nods, differ by as much. */
+const LEAST_TURN = 1;
+/** Where it looks down or up by this much, degrees, a pan turns the picture round and not the way it looks. */
+const STEEP = 55;
 /** A camera at rest for less than this before its first move, or after its last, is not told to hold. */
 const HOLD_S = 0.3;
 /** Nor for less than this between two of them. */
@@ -356,8 +360,9 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     known.set(time, stance);
     return stance;
   };
+  const unturned = (a: CameraState, b: CameraState): CameraState => ({ ...b, pan: a.pan, tilt: a.tilt });
   // Turning to keep somebody in its aim is no move of its own.
-  const own = (a: CameraState, b: CameraState): CameraState => (aimed ? { ...b, pan: a.pan, tilt: a.tilt } : b);
+  const own = (a: CameraState, b: CameraState): CameraState => (aimed ? unturned(a, b) : b);
 
   const grid = timesOf(view);
   const during = ({ from, to }: Stretch): number[] => [...grid.filter((time) => time > from && time < to), to];
@@ -392,7 +397,12 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
   const carried = mount === undefined && camera.rig === 'carMount' && camera.mountEntityId !== undefined;
   const all = carried ? [...keyed, ...between(keyed).filter(({ from, to }) => to > from)].sort((a, b) => a.from - b.from) : keyed;
   // A leg that would take a whole shot's length to be seen to move takes it nowhere.
-  const legs = slidesOver({ from: 0, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / duration + 1e-9)) : [];
+  const moving = slidesOver({ from: 0, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / duration + 1e-9)) : [];
+  // Nor do those that only turn it, where all of them between two moves of another kind come to no turn.
+  const others = moving.filter((leg) => slidesBy(leg, 0.1, (time) => unturned(at(leg.from), at(time))) > 1e-6);
+  const turned = (a: CameraState, b: CameraState): number => Math.hypot(degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt));
+  const held = (others.length > 0 ? between(others) : []).filter((stretch) => during(stretch).every((time) => turned(at(stretch.from), at(time)) < LEAST_TURN));
+  const legs = moving.filter((leg) => !held.some(({ from, to }) => from <= leg.from && leg.to <= to));
   const rests = between(legs).filter(({ from, to }) => to - from >= (from === 0 || to === duration ? HOLD_S : WAIT_S));
   const played = (time: number): CameraState => view.at(time).camera;
 
@@ -425,6 +435,8 @@ function moveWords(path: readonly CameraState[], { from, to }: Stretch, aimed: b
     const p = path[index]!;
     const across = cameraBasis(p.pan, 0, 0).right;
     metres += Math.hypot(q.position.x - p.position.x, q.position.y - p.position.y, q.position.z - p.position.z);
+    // Straight over somebody whom it keeps in its aim it turns half round, and goes round nothing.
+    if (Math.max(Math.abs(p.tilt), Math.abs(q.tilt)) * DEGREES > STEEP) continue;
     sideways += (q.position.x - p.position.x) * across.x + (q.position.z - p.position.z) * across.z;
     turned += degreesFrom(p.pan, q.pan);
   }
@@ -432,8 +444,8 @@ function moveWords(path: readonly CameraState[], { from, to }: Stretch, aimed: b
   const zoom = b.focalLength - a.focalLength;
   const pace = metres / Math.max(0.1, to - from);
   const adverb = pace < 0.7 ? 'slowly ' : pace > 3 ? 'quickly ' : '';
-  // Turning against its own travel is going round what it looks at. Straight over somebody it turns too, and hardly goes sideways.
-  const circles = Math.abs(sideways) >= Math.max(0.8, metres / 4) && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways);
+  // Turning against its own travel is going round what it looks at.
+  const circles = Math.abs(sideways) >= 0.8 && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways);
   const ways = [
     Math.abs(ahead) >= straight * 0.3 ? (ahead > 0 ? 'pushes forward' : 'pulls back') : '',
     Math.abs(side) >= straight * 0.3 ? `slides to the ${side > 0 ? 'right' : 'left'}` : '',

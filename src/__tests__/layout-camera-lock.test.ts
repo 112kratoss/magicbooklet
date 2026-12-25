@@ -427,6 +427,20 @@ describe('a lock in what a server makes of a shot', () => {
     expect(told(...ops, move('orbit-180'))).toMatch(/^The camera (quickly )?circles to the right, 2\d m round, over the whole shot\. It keeps ANA in its aim\.$/u);
   });
 
+  it.each([
+    ['drone-strafe-reveal', 'pushes forward and slides to the left, 45 m'],
+    ['overhead-track-follow', 'slides to the right, 40 m'],
+    ['top-down-descend', 'slides to the right and sinks, 42 m'],
+  ])('is told to keep over a runner in a %s, not to circle, and so is a lock from before', (presetId, does) => {
+    const doc = made([add('person.man', { label: 'ANA' }), { op: 'apply_action_preset', shotId: 'sh1', entityId: 'a', presetId: 'run-forward' }, move(presetId)]);
+    for (const of of [doc, before(doc)]) expect(cameraTold(viewLayoutShot(of, 'sh1'), true).does).toBe(`The camera quickly ${does}, over the whole shot. It keeps ANA in its aim.`);
+  });
+
+  it('is told to circle a car that drives away under it', () => {
+    const drives = { op: 'set_marks', shotId: 'sh1', entityId: 'a', marks: [{ time: 0, x: 0, z: 0 }, { time: 8, x: 0, z: -40 }] };
+    expect(cameraTold(viewLayoutShot(made([add('vehicle.sedan'), drives, move('orbit-90-right')]), 'sh1'), true).does).toMatch(/^The camera quickly circles to the left, \d\d m round, over the whole shot\./u);
+  });
+
   it('is told to hold still only while nobody takes its aim with them', () => {
     expect(told(move('side-track-left'))).toBe('The camera holds still throughout.');
     expect(told(SITS_DOWN, move('side-track-left'))).toBe('The camera stays in its place throughout. It keeps ANA in its aim.');
@@ -434,6 +448,22 @@ describe('a lock in what a server makes of a shot', () => {
     expect(told(WALKS, move('side-track-left'))).toMatch(/^The camera slides to the right, 8 m, over the whole shot\. It keeps ANA in its aim\.$/u);
   });
 
+  // The squat moves the picture by more than one says of what holds still.
+  it.each([
+    ['nod-yes', 'crash-zoom-out', '9:16', 'holds still'],
+    ['bow', 'crash-zoom-out', '16:9', 'holds still'],
+    ['squat-exercise', 'snap-zoom-punch', '16:9', 'stays in its place'],
+  ])('is told to be where it is in a picture whose keys are aimed at somebody who moves in their place (%s, %s, %s)', (presetId, zoom, aspect, waits) => {
+    const view = viewLayoutShot(made([{ op: 'update_shot', shotId: 'sh1', aspect }, add('person.man', { label: 'ANA' }), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId }, move(zoom)]), 'sh1');
+    expect(cameraTold(view, true).does.replace(/zooms (in|out) from \d+ to \d+ mm/gu, 'zooms')).toBe(`The camera ${waits} until 3.9 s. Then it zooms, from 3.9 to 4 s. Then it zooms, from 4 to 4.2 s. Then it ${waits}.`);
+    expect(cameraTold(view, false).does).toBe(`The camera ${waits} until 3.9 s, then moves as in the reference video until 4.2 s, then ${waits}.`);
+  });
+
+  it('is told of a turn over several keys that come to less than a degree each, beside a move of another kind', () => {
+    const keys = [0, 2, 4, 6].map((time) => ({ time, x: 0, y: 1.6, z: 6, panDeg: time * 0.4, tiltDeg: 0 }));
+    const turns = [0, 2, 4].map((time) => `turns 0.8° to the left, from ${time} to ${time + 2} s. Then it `).join('');
+    expect(told({ op: 'set_camera_marks', shotId: 'sh1', marks: [...keys, { ...keys[3], time: 8, z: 3 }] })).toBe(`The camera ${turns}pushes forward, 3 m, from 6 to 8 s.`);
+  });
 });
 
 describe('a key that looks at somebody', () => {
@@ -610,6 +640,10 @@ describe('the operations that lock a camera', () => {
     const old = structuredClone(locked);
     delete cameraOf(old).trackComposes;
     for (const op of [lock(), move('orbit-180'), { op: 'frame_subject', shotId: 'sh1', subjectIds: ['a'], size: 'CU' }]) expect(cameraOf(made([op], old)).trackComposes, op.op).toBe(true);
+    // Whoever sets what looks like the same lock is told that the picture changes.
+    const said = (doc: LayoutDoc) => (applyLayoutOps(doc, [lock()]) as { progress: string[] }).progress;
+    expect(said(old)).toEqual(['Camera locked on a, framed better than by the older lock it had: the picture changes']);
+    expect(said(locked)).toEqual(['Camera locked on a']);
     for (const op of [{ op: 'set_camera_options', shotId: 'sh1', rig: 'handheld' }, camera(3, 1.6, 3), { op: 'move_entity', entityId: 'a', x: 1 }]) {
       expect(cameraOf(made([op], old)).trackEntityId, op.op).toBe('a');
       expect(cameraOf(made([op], old)).trackComposes, op.op).toBeUndefined();
