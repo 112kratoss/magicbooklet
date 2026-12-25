@@ -141,6 +141,84 @@ const FLAT_ACCENT_TOWARD: Record<FlatAccent, { color: number; share: number }> =
   shade: { color: 0x000000, share: 0.6 },
 };
 
+interface FlatPart {
+  mesh: THREE.Mesh;
+  root: THREE.Object3D;
+  labelColor: string | null;
+  /** The set: each surface in its own grey, where a subject is one colour. */
+  isSet: boolean;
+  /** Has a face, with lines drawn on its skin: as in the editor, the skin lies a hair behind them. */
+  faced: boolean;
+  accent: FlatAccent | null;
+}
+
+/**
+ * What a scene's meshes wear in the flat look, one a mesh, kept from one frame to the next while the
+ * same meshes stand there in the same order. three.js draws what is opaque in the order its
+ * materials were made, so all of them are made again together when anything comes or goes: the same
+ * layout is the same picture however it was arrived at.
+ */
+const flatMaterials = new WeakMap<THREE.Scene, { parts: readonly FlatPart[]; materials: readonly THREE.MeshLambertMaterial[] }>();
+
+/** Lets go of what the flat look keeps for a scene that is drawn no more. */
+export function freeFlatLook(scene: THREE.Scene): void {
+  for (const material of new Set(flatMaterials.get(scene)?.materials)) material.dispose();
+  flatMaterials.delete(scene);
+}
+
+function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readonly THREE.MeshLambertMaterial[] {
+  const kept = flatMaterials.get(scene);
+  if (kept?.parts.length === parts.length && kept.parts.every((part, index) => part.mesh === parts[index]!.mesh && part.root === parts[index]!.root)) return kept.materials;
+  freeFlatLook(scene);
+  // One for all of a subject, and one for each kind of accent on it.
+  const ofSubject = new Map<string, THREE.MeshLambertMaterial>();
+  const materials = parts.map(({ root, isSet, faced, accent }) => {
+    if (isSet) return new THREE.MeshLambertMaterial();
+    const key = `${root.uuid} ${accent}`;
+    let material = ofSubject.get(key);
+    if (!material) {
+      material = new THREE.MeshLambertMaterial(
+        accent === null
+          ? faced
+            ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
+            : {}
+          : {
+              side: THREE.DoubleSide,
+              // A shade lies in the very surface it marks, as a brow does. The others stand clear of it.
+              polygonOffset: accent === 'shade',
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            },
+      );
+      ofSubject.set(key, material);
+    }
+    return material;
+  });
+  flatMaterials.set(scene, { parts, materials });
+  return materials;
+}
+
+/** Gives a kept material the look it has in this frame, before anything fades it. */
+function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
+  let transparent = false;
+  let opacity = 1;
+  if (isSet) {
+    const source = (Array.isArray(worn) ? worn[0] : worn) as THREE.MeshLambertMaterial;
+    const hsl = { h: 0, s: 0, l: 0 };
+    (source.color ?? new THREE.Color(0x999999)).getHSL(hsl);
+    material.color.setHSL(0, 0, Math.min(0.85, hsl.l * 1.05));
+    ({ transparent, opacity } = source);
+  } else {
+    material.color.set(labelColor ?? FLAT_UNLABELLED_SUBJECT);
+    if (accent !== null) material.color.lerp(new THREE.Color(FLAT_ACCENT_TOWARD[accent].color), FLAT_ACCENT_TOWARD[accent].share);
+  }
+  if (material.transparent !== transparent) {
+    material.transparent = transparent;
+    material.needsUpdate = true;
+  }
+  material.opacity = opacity;
+}
+
 export function applyFlatLook(target: FlatLookTarget): () => void {
   const { scene } = target;
   const undo: (() => void)[] = [];
@@ -183,57 +261,27 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
     });
   }
 
-  const swapped: { mesh: THREE.Mesh; material: THREE.Material | THREE.Material[] }[] = [];
-  const made: THREE.Material[] = [];
-  for (const subject of target.subjects()) {
-    const isSet = subject.assetId.startsWith('env.');
-    const solid = isSet
-      ? null
-      : new THREE.MeshLambertMaterial({
-          color: subject.labelColor ?? FLAT_UNLABELLED_SUBJECT,
-          // A face has lines drawn on its skin: as in the editor, the skin lies a hair behind them.
-          ...(hasFace(subject.assetId) ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } : {}),
-        });
-    if (solid) made.push(solid);
-    const accents: Partial<Record<FlatAccent, THREE.Material>> = {};
-    subject.root.traverse((object) => {
+  const parts: FlatPart[] = [];
+  for (const { root, assetId, labelColor } of target.subjects()) {
+    const isSet = assetId.startsWith('env.');
+    const faced = hasFace(assetId);
+    root.traverse((object) => {
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData[DEPTH_ONLY_KEY]) return;
-      swapped.push({ mesh, material: mesh.material });
-      if (solid) {
-        const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
-        if (accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent)) {
-          const toward = FLAT_ACCENT_TOWARD[accent];
-          const material = (accents[accent] ??= new THREE.MeshLambertMaterial({
-            color: solid.color.clone().lerp(new THREE.Color(toward.color), toward.share),
-            side: THREE.DoubleSide,
-            // A shade lies in the very surface it marks, as a brow does. The others stand clear of it.
-            polygonOffset: accent === 'shade',
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-          }));
-          if (!made.includes(material)) made.push(material);
-          mesh.material = material;
-          return;
-        }
-        mesh.material = solid;
-        return;
-      }
-      const source = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshLambertMaterial;
-      const hsl = { h: 0, s: 0, l: 0 };
-      (source.color ?? new THREE.Color(0x999999)).getHSL(hsl);
-      const grey = new THREE.MeshLambertMaterial({
-        color: new THREE.Color().setHSL(0, 0, Math.min(0.85, hsl.l * 1.05)),
-        transparent: source.transparent,
-        opacity: source.opacity,
-      });
-      made.push(grey);
-      mesh.material = grey;
+      const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
+      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null });
     });
   }
+  const materials = flatMaterialsOf(scene, parts);
+  const worn = parts.map(({ mesh }) => mesh.material);
+  parts.forEach((part, index) => {
+    paintFlat(materials[index]!, part, worn[index]!);
+    part.mesh.material = materials[index]!;
+  });
   undo.push(() => {
-    for (const { mesh, material } of swapped) mesh.material = material;
-    for (const material of made) material.dispose();
+    parts.forEach(({ mesh }, index) => {
+      mesh.material = worn[index]!;
+    });
   });
 
   return () => {

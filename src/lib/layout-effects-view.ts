@@ -12,7 +12,7 @@ import { FOG_COLOUR, FOG_HORIZON_M, SCENE_PARTICLES, effectBoundsAt, effectFollo
 import { sceneHosts } from './layout-effects-hosts';
 import { putSceneEffects } from './layout-effects-shape';
 import { PRESENT_ENOUGH, presenceAt } from './layout-presence';
-import { DEPTH_ONLY_KEY, SCENE_EFFECTS_NAME } from './layout-view-looks';
+import { DEPTH_ONLY_KEY, SCENE_EFFECTS_NAME, SCENE_GROUND_NAME, SCENE_SKY_NAME, freeFlatLook } from './layout-view-looks';
 
 /** Where the view has somebody at this moment: the root everything of theirs hangs under. */
 export type RootOf = (entityId: string) => THREE.Object3D | null;
@@ -22,40 +22,65 @@ const WHOLE = 0.999;
 const GONE = 0.001;
 
 interface Fade {
-  /** Each solid mesh, with the copy that fills the depth buffer before it. */
-  parts: { mesh: THREE.Mesh; depth: THREE.Mesh | null; castShadow: boolean }[];
-  amount: number;
+  root: THREE.Object3D;
+  /** Each mesh, with the copy that fills the depth buffer before it. */
+  parts: { mesh: THREE.Mesh; depth: THREE.Mesh; castShadow: boolean }[];
 }
 interface MaterialBefore {
   transparent: boolean;
   opacity: number;
 }
 
+const wornBy = (mesh: THREE.Mesh): THREE.Material[] => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]);
+/** Whether three.js draws it with what can be seen through, after all that cannot. */
+const seeThrough = (object: THREE.Object3D): boolean => {
+  const { material } = object as { material?: THREE.Material | THREE.Material[] };
+  return Array.isArray(material) ? material.some((one) => one.transparent) : material?.transparent === true;
+};
+
 /**
  * Fades a subject as one solid shape. A see-through body shows its arms through its chest and its
  * chest through its back, so its depth is drawn first, with no colour: then only the front of it is
  * left to draw, however little of it there is.
+ *
+ * The depth hides whatever is drawn after it, so it is drawn when everything solid already is: what
+ * is behind somebody half there is the set and the people, not a hole. `putInOrder` sees to that,
+ * and to several who fade, or who are behind glass, from the farthest to the nearest.
  */
 class SubjectFades {
   private readonly fades = new WeakMap<THREE.Object3D, Fade>();
+  /** Those who are neither whole nor gone. */
+  private readonly half = new Set<Fade>();
   private readonly before = new WeakMap<THREE.Material, MaterialBefore>();
-  private readonly depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false });
+  private ordered: THREE.Object3D[] = [];
+  /**
+   * `transparent` only for its place in the order: after everything solid. A part's depth lies where
+   * the part does: a hair in front for what is in the surface of another, as a brow is, and a hair
+   * behind for the skin of a face, which has lines drawn on it.
+   */
+  private readonly depths = ([-1, 0, 1] as const).map((offset) => new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, polygonOffset: offset !== 0, polygonOffsetFactor: offset, polygonOffsetUnits: offset }));
 
   set(root: THREE.Object3D, amount: number): void {
+    const whole = amount >= WHOLE;
     let fade = this.fades.get(root);
     if (!fade) {
-      if (amount >= WHOLE) return;
+      if (whole) return;
       fade = this.begin(root);
       this.fades.set(root, fade);
     }
     // The flat look puts other materials on for one frame, so what a mesh wears is read each time.
-    const whole = amount >= WHOLE;
     for (const { mesh, depth, castShadow } of fade.parts) {
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) this.fadeMaterial(material, whole ? 1 : amount);
-      if (depth) depth.visible = !whole;
+      const worn = wornBy(mesh);
+      // Glass stays glass: with its depth drawn, what is behind it would be gone.
+      const glass = worn.some((material) => (this.before.get(material) ?? material).transparent);
+      for (const material of worn) this.fadeMaterial(material, whole ? 1 : amount);
+      const offset = worn.find((material) => material.polygonOffset)?.polygonOffsetFactor ?? 0;
+      depth.material = this.depths[Math.sign(offset) + 1]!;
+      depth.visible = !whole && !glass;
       mesh.castShadow = castShadow && amount >= PRESENT_ENOUGH;
     }
-    fade.amount = amount;
+    if (whole || amount <= GONE) this.half.delete(fade);
+    else this.half.add(fade);
   }
 
   private begin(root: THREE.Object3D): Fade {
@@ -64,18 +89,13 @@ class SubjectFades {
       if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh);
     });
     return {
-      amount: 1,
+      root,
       parts: meshes.map((mesh) => {
-        // Glass stays glass: with its depth drawn, what is behind it would be gone.
-        const glass = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some((material) => material.transparent);
-        let depth: THREE.Mesh | null = null;
-        if (!glass) {
-          depth = new THREE.Mesh(mesh.geometry, this.depthOnly);
-          depth.userData[DEPTH_ONLY_KEY] = true;
-          depth.raycast = () => {};
-          depth.visible = false;
-          mesh.add(depth);
-        }
+        const depth = new THREE.Mesh(mesh.geometry, this.depths[1]);
+        depth.userData[DEPTH_ONLY_KEY] = true;
+        depth.raycast = () => {};
+        depth.visible = false;
+        mesh.add(depth);
         return { mesh, depth, castShadow: mesh.castShadow };
       }),
     };
@@ -97,8 +117,59 @@ class SubjectFades {
     material.opacity = before.opacity * amount;
   }
 
+  /**
+   * For one drawing by this camera, the order of whatever can be seen through while somebody is half
+   * there: from the farthest to the nearest, and of each who fades the depth before the colour.
+   * three.js orders by the middle of each mesh, which cannot say either. The places are between 0
+   * and 1, so all that has an order of its own (the pale behind a fog, the handles) keeps it.
+   */
+  putInOrder(scene: THREE.Object3D, camera: THREE.Camera): void {
+    this.putBack();
+    for (const fade of this.half) if (!fade.root.parent) this.half.delete(fade);
+    if (this.half.size === 0) return;
+    const middle = new THREE.Vector3();
+    const awayOf = (objects: readonly THREE.Object3D[]): number => {
+      let sum = 0;
+      for (const object of objects) {
+        const { geometry } = object as { geometry?: THREE.BufferGeometry };
+        if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
+        middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0)).applyMatrix4(object.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+        sum -= middle.z;
+      }
+      return sum / Math.max(1, objects.length);
+    };
+    const layers: { away: number; steps: THREE.Object3D[][] }[] = [];
+    const taken = new Set<THREE.Object3D>();
+    for (const { root, parts } of this.half) {
+      if (!root.visible) continue;
+      const own: THREE.Object3D[] = [];
+      root.traverseVisible((object) => {
+        taken.add(object);
+        if (!object.userData[DEPTH_ONLY_KEY] && seeThrough(object)) own.push(object);
+      });
+      layers.push({ away: awayOf(parts.map(({ mesh }) => mesh)), steps: [parts.map(({ depth }) => depth), own] });
+    }
+    scene.traverseVisible((object) => {
+      if (object.renderOrder !== 0 || taken.has(object) || object.name === SCENE_GROUND_NAME || object.name === SCENE_SKY_NAME || !seeThrough(object)) return;
+      layers.push({ away: awayOf([object]), steps: [[object]] });
+    });
+    const steps = layers.sort((a, b) => b.away - a.away).flatMap((layer) => layer.steps);
+    steps.forEach((objects, index) => {
+      for (const object of objects) {
+        if (object.renderOrder !== 0) continue;
+        object.renderOrder = (index + 1) / (steps.length + 1);
+        this.ordered.push(object);
+      }
+    });
+  }
+
+  putBack(): void {
+    for (const object of this.ordered) object.renderOrder = 0;
+    this.ordered = [];
+  }
+
   dispose(): void {
-    this.depthOnly.dispose();
+    for (const depth of this.depths) depth.dispose();
   }
 }
 
@@ -342,7 +413,7 @@ export class LayoutTimedLayer {
       const amount = presenceAt(presence, t);
       this.there.set(id, amount);
       const root = rootOf(id);
-      if (root) (this.fades ??= new SubjectFades()).set(root, amount);
+      if (root) (this.fades ??= this.beginFades()).set(root, amount);
       if (!presence) {
         this.timed.delete(id);
         this.there.delete(id);
@@ -356,6 +427,14 @@ export class LayoutTimedLayer {
     this.bits.fog.density = density;
     if (density > 0) this.scene.fog = this.bits.fog;
     else if (this.scene.fog === this.bits.fog) this.scene.fog = this.sceneFog;
+  }
+
+  /** Only whoever draws knows its camera, and whoever fades is drawn in the order that camera has them. */
+  private beginFades(): SubjectFades {
+    const fades = new SubjectFades();
+    this.scene.onBeforeRender = (_renderer, _scene, camera) => fades.putInOrder(this.scene, camera);
+    this.scene.onAfterRender = () => fades.putBack();
+    return fades;
   }
 
   /** The effect that is selected, or null. Its room is fitted the next time everything is put in its place. */
@@ -426,5 +505,6 @@ export class LayoutTimedLayer {
     (this.room.material as THREE.Material).dispose();
     this.fades?.dispose();
     this.bits?.dispose();
+    freeFlatLook(this.scene);
   }
 }
