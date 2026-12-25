@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import clsx from 'clsx';
@@ -44,6 +44,13 @@ export default function StudioModelPicker({
     /** The results, in a listbox (or several) of their own: a button may stand between two. */
     children: ReactNode;
 }) {
+    const listRef = useRef<HTMLDivElement>(null);
+    /** A search shows from its first result, wherever the list was scrolled to. */
+    const search = (next: string) => {
+        onQueryChange(next);
+        if (listRef.current) listRef.current.scrollTop = 0;
+    };
+
     return (
         <AnimatePresence>
             {isOpen ? (
@@ -71,7 +78,7 @@ export default function StudioModelPicker({
                                 autoFocus
                                 type="search"
                                 value={query}
-                                onChange={(event) => onQueryChange(event.target.value)}
+                                onChange={(event) => search(event.target.value)}
                                 onKeyDown={(event) => {
                                     if (event.key === 'Escape') onDismiss();
                                 }}
@@ -85,7 +92,7 @@ export default function StudioModelPicker({
                             {query ? (
                                 <button
                                     type="button"
-                                    onClick={() => onQueryChange('')}
+                                    onClick={() => search('')}
                                     aria-label={`Clear ${searchLabel.toLowerCase()}`}
                                     className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-white/5 hover:text-white"
                                 >
@@ -98,7 +105,7 @@ export default function StudioModelPicker({
                         </p>
                     </div>
 
-                    <div className="min-h-0 overflow-y-auto overscroll-contain app-scrollbar">
+                    <div ref={listRef} className="min-h-0 overflow-y-auto overscroll-contain app-scrollbar">
                         {/* Hidden, not taken away, while a search finds nothing: what the list remembers (its fold) lasts as long as the panel. */}
                         <div hidden={resultCount === 0}>{children}</div>
                         {resultCount === 0 ? (

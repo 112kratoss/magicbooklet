@@ -4294,6 +4294,13 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         expect(search('nothing like it')).toEqual(['No models found.']);
         expect(search('')[0]).toBe('Recommended');
       });
+
+      it('shows a search from its first result, wherever the list was scrolled to', () => {
+        const list = railScroller('model-picker-list');
+        const tree = openPicker(list.options);
+        renderer.act(() => { searchField(tree).props.onChangeText('kling'); });
+        expect(list.scrollTo.mock.calls).toEqual([[{ y: 0, animated: false }]]);
+      });
     });
 
     it('takes a pull from its title as from its grabber, and leaves a touch-down on its list to the scroll view', () => {

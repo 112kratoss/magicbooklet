@@ -6834,6 +6834,11 @@ function SearchableModelPickerSheet({
     Keyboard.dismiss();
   }, [visible]);
 
+  /** A search shows from its first result, wherever the list was scrolled to. */
+  const search = (text: string) => {
+    setQuery(text);
+    listRef.current?.scrollTo({ y: 0, animated: false });
+  };
   const normalizedQuery = query.trim().toLowerCase();
   const filteredItems = useMemo(() => items.filter((item) => (
     !normalizedQuery || `${item.displayName} ${item.description} ${item.badge ?? ''}`.toLowerCase().includes(normalizedQuery)
@@ -6868,7 +6873,7 @@ function SearchableModelPickerSheet({
             </View>
             <View style={{ minHeight: 52, borderRadius: appTheme.radii.pill, borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
               <Search size={18} color={theme.colors.muted} />
-              <TextInput accessibilityLabel="Search model names" value={query} onChangeText={setQuery} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
+              <TextInput accessibilityLabel="Search model names" value={query} onChangeText={search} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
             </View>
             {/* `handled`: a press on a model answers with the keyboard up, and a touch on anything else in the list puts the keyboard away. */}
             <KeyboardInsetScrollView ref={listRef} testID="model-picker-list" {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>

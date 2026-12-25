@@ -155,6 +155,20 @@ describe('the parts of a model list', () => {
     }
   });
 
+  it('shows a search from its first result, wherever the list was scrolled to', () => {
+    const view = render(<Picker />);
+    const scroller = screen.getByRole('listbox', { name: 'Video models' }).closest<HTMLElement>('.overflow-y-auto')!;
+    const field = screen.getByRole('searchbox', { name: 'Search video models' });
+    scroller.scrollTop = 900;
+    fireEvent.change(field, { target: { value: 'kling' } });
+    expect(scroller.scrollTop).toBe(0);
+
+    view.rerender(<Picker query="kling" />);
+    scroller.scrollTop = 120;
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search video models' }));
+    expect(scroller.scrollTop).toBe(0);
+  });
+
   it('starts the fold afresh each time the list opens', async () => {
     const view = render(<Picker />);
     fireEvent.click(fold());
