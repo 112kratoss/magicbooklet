@@ -48,6 +48,8 @@ export type AdminPostFilters = {
   since?: string;
   term?: string;
   sort?: AdminPostSort;
+  /** Leaves out what our own accounts posted. */
+  withoutOwn?: boolean;
 };
 
 export type AdminPostRow = {
@@ -164,6 +166,8 @@ export async function listAdminPosts(
         `and(body.ilike.${value},${ON_SHOW_FILTER})`,
       ].join(','));
     }
+    // Last: it costs a lookup for each row the rest let through.
+    if (options.withoutOwn) query = query.not('admin_is_own', 'is', true);
 
     if (options.sort && options.sort !== 'newest') {
       query = query.order(SORT_COLUMNS[options.sort], { ascending: false });

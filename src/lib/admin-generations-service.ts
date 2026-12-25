@@ -55,6 +55,8 @@ export type AdminGenerationFilters = {
   /** A failure group's reason, as `admin_failure_reason` words it; '' is "no reason recorded". */
   reason?: string;
   term?: string;
+  /** Leaves out what our own accounts made. */
+  withoutOwn?: boolean;
 };
 
 export type AdminGenerationRow = {
@@ -156,6 +158,8 @@ export async function listAdminGenerations(
         `and(prompt.ilike.${value},${ON_SHOW_FILTER})`,
       ].join(','));
     }
+    // Last: it costs a lookup for each row the rest let through.
+    if (options.withoutOwn) query = query.not('admin_is_own', 'is', true);
 
     return query
       .order('created_at', { ascending: false })
@@ -194,10 +198,12 @@ export async function listAdminModelCounts(
   client: SupabaseClient,
   since?: string,
   userIds?: string[],
+  withoutOwn = false,
 ): Promise<AdminModelCount[]> {
   const { data, error } = await client.rpc('admin_generation_model_counts', {
     p_since: since ?? null,
     p_user_ids: userIds ?? null,
+    p_without_own: withoutOwn,
   });
   if (error) throw error;
   return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
@@ -218,11 +224,12 @@ export type AdminFailureGroup = {
 
 export async function listAdminFailureGroups(
   client: SupabaseClient,
-  options: { since?: string; limit?: number } = {},
+  options: { since?: string; limit?: number; withoutOwn?: boolean } = {},
 ): Promise<{ groups: AdminFailureGroup[]; totalGroups: number }> {
   const { data, error } = await client.rpc('admin_generation_failure_groups', {
     p_since: options.since ?? null,
     p_limit: options.limit ?? 8,
+    p_without_own: options.withoutOwn ?? false,
   });
   if (error) throw error;
   const rows = (data ?? []) as Array<Record<string, unknown>>;

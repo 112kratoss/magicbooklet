@@ -157,11 +157,15 @@ export type AdminUserKind = (typeof ADMIN_USER_KINDS)[number];
 export const ADMIN_USER_ACTIVITIES = ['made', 'none', 'posted', 'only_failed'] as const;
 export type AdminUserActivity = (typeof ADMIN_USER_ACTIVITIES)[number];
 
-/** `low_credits`: under 10, too few for almost any run. */
-export const ADMIN_USER_MONEY = ['paid', 'never_paid', 'low_credits'] as const;
+/**
+ * `unpaid_checkout`: opened a checkout and has never paid for anything.
+ * `low_credits`: under 10, too few for almost any run.
+ */
+export const ADMIN_USER_MONEY = ['paid', 'never_paid', 'unpaid_checkout', 'low_credits'] as const;
 export type AdminUserMoney = (typeof ADMIN_USER_MONEY)[number];
 
-export const ADMIN_USER_STATES = ['suspended', 'reported'] as const;
+/** `own`: the accounts `admin_list_own_accounts` names and their linked guests; `others`: everyone else. */
+export const ADMIN_USER_STATES = ['suspended', 'reported', 'own', 'others'] as const;
 export type AdminUserState = (typeof ADMIN_USER_STATES)[number];
 
 export const ADMIN_JOINED_ON = ['app', 'web'] as const;

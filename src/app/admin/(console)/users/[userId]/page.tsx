@@ -1,10 +1,12 @@
 import { requireAdminIdentity } from '@/lib/admin-auth';
 import Link from 'next/link';
-import { ArrowLeft, ExternalLink, ShieldBan } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Mail, ShieldBan } from 'lucide-react';
 import clsx from 'clsx';
 
 import { Surface, Text } from '@/components/DesignSystem';
 import { listAdminCreditAdjustments } from '@/lib/admin-credit-adjustment-service';
+import { listAdminOwnAccounts, type AdminOwnAccount } from '@/lib/admin-own-account-service';
+import { loadAdminPeople } from '@/lib/admin-people';
 import {
   CREATOR_PARTNER_INVITER_PERCENT,
   getAdminReferralPartnerState,
@@ -25,12 +27,14 @@ import {
   EmptyState,
   PageHeader,
   Pagination,
+  PersonLink,
   StatCard,
   StatusBadge,
   Td,
   formatRelative,
   formatSubunits,
   formatTimestamp,
+  mailtoHref,
   parseOffset,
   paymentStatusLabel,
   shortId,
@@ -42,6 +46,7 @@ import { readGenerationFilters, type GenerationFilterParams } from '../../genera
 import { PostsTable } from '../../posts/PostsTable';
 import { readPostFilters, type PostFilterParams } from '../../posts/post-filters';
 import { CreditAdjustmentForm } from './CreditAdjustmentForm';
+import { OwnAccountForm } from './OwnAccountForm';
 import { ReferralPartnerForm } from './ReferralPartnerForm';
 import { UserNotFoundPanel } from './UserNotFoundPanel';
 import { UserSanctionForm } from './UserSanctionForm';
@@ -72,7 +77,7 @@ type TabParams = GenerationFilterParams & PostFilterParams & { tab?: string; off
 
 type Client = ReturnType<typeof createServiceClient>;
 
-function OverviewTab({ detail }: { detail: AdminUserDetail }) {
+function OverviewTab({ detail, isOurs }: { detail: AdminUserDetail; isOurs: boolean }) {
   return (
     <section>
       <Surface variant="card" padding="md">
@@ -81,18 +86,23 @@ function OverviewTab({ detail }: { detail: AdminUserDetail }) {
           <Detail label="User id" value={<span className="font-mono text-xs">{detail.profile.id}</span>} />
           <Detail
             label="Type"
-            value={detail.accountKind === 'registered'
-              ? 'Registered account'
-              : detail.linkedToUserId
-                ? (
-                  <>
-                    Guest, linked to{' '}
-                    <Link href={`/admin/users/${detail.linkedToUserId}`} className="underline">
-                      {shortId(detail.linkedToUserId)}
-                    </Link>
-                  </>
-                )
-                : 'Guest session (never signed up)'}
+            value={(
+              <>
+                {detail.accountKind === 'registered'
+                  ? 'Registered account'
+                  : detail.linkedToUserId
+                    ? (
+                      <>
+                        Guest, linked to{' '}
+                        <Link href={`/admin/users/${detail.linkedToUserId}`} className="underline">
+                          {shortId(detail.linkedToUserId)}
+                        </Link>
+                      </>
+                    )
+                    : 'Guest session (never signed up)'}
+                {isOurs ? ', one of ours' : null}
+              </>
+            )}
           />
           <Detail label="Email" value={detail.email ?? '—'} />
           <Detail label="Joined" value={formatTimestamp(detail.profile.createdAt)} />
@@ -255,10 +265,12 @@ async function ActionsTab({
   client,
   detail,
   accountState,
+  ownAccount,
 }: {
   client: Client;
   detail: AdminUserDetail;
   accountState: Awaited<ReturnType<typeof getAdminUserAccountState>>;
+  ownAccount: AdminOwnAccount | undefined;
 }) {
   // The program's terms only name the standard rate beside the partner form,
   // so a failed read (null) leaves the words generic rather than failing the page.
@@ -267,6 +279,10 @@ async function ActionsTab({
     getAdminReferralPartnerState(client, detail.profile.id),
     loadReferralProgramTerms(),
   ]);
+  const operators = await loadAdminPeople(
+    client,
+    [...sanctions, ...partner.history].map((decision) => decision.reviewerId),
+  );
 
   return (
     <>
@@ -303,7 +319,7 @@ async function ActionsTab({
                 </Td>
                 <Td>{sanction.action === 'suspend' ? formatTimestamp(sanction.suspendedUntil) : '—'}</Td>
                 <Td truncateWidth={320}>{sanction.reason}</Td>
-                <Td mono>{shortId(sanction.reviewerId)}</Td>
+                <Td><PersonLink userId={sanction.reviewerId} person={operators.get(sanction.reviewerId)} /></Td>
               </tr>
             ))}
           </DataTable>
@@ -338,7 +354,7 @@ async function ActionsTab({
                       />
                     </Td>
                     <Td truncateWidth={320}>{decision.reason}</Td>
-                    <Td mono>{shortId(decision.reviewerId)}</Td>
+                    <Td><PersonLink userId={decision.reviewerId} person={operators.get(decision.reviewerId)} /></Td>
                   </tr>
                 ))}
               </DataTable>
@@ -346,6 +362,16 @@ async function ActionsTab({
           ) : null}
         </>
       ) : null}
+
+      {/* A linked guest is its account's, and so is the mark. */}
+      {detail.linkedToUserId ? null : (
+        <section className="mt-8">
+          <OwnAccountForm
+            userId={detail.profile.id}
+            standing={!ownAccount ? 'unmarked' : ownAccount.isOfficial ? 'official' : 'marked'}
+          />
+        </section>
+      )}
     </>
   );
 }
@@ -371,7 +397,11 @@ export default async function AdminUserDetailPage({
 
   // An unknown access state must reach the console's recoverable error
   // boundary: "not suspended" is a factual claim.
-  const accountState = await getAdminUserAccountState(client, userId);
+  const [accountState, ownAccounts] = await Promise.all([
+    getAdminUserAccountState(client, userId),
+    listAdminOwnAccounts(client),
+  ]);
+  const ownAccount = ownAccounts.find((account) => account.userId === (detail.linkedToUserId ?? detail.profile.id));
   const query = await searchParams;
   const tab: Tab = TABS.find((entry) => entry.value === query.tab)?.value ?? 'overview';
   const tabCounts: Partial<Record<Tab, number>> = {
@@ -392,16 +422,26 @@ export default async function AdminUserDetailPage({
       <PageHeader
         title={detail.profile.displayName || (detail.accountKind === 'guest' ? 'Guest session' : 'No name set')}
         description={detail.profile.username ? `@${detail.profile.username}` : 'No username set'}
-        actions={detail.profile.username ? (
-          <Link
-            href={`/creators/${detail.profile.username}`}
-            target="_blank"
-            rel="noreferrer"
-            className="ui-button ui-button-secondary ui-focus-ring"
-          >
-            Public profile
-            <ExternalLink className="h-4 w-4" aria-hidden />
-          </Link>
+        actions={detail.email || detail.profile.username ? (
+          <>
+            {detail.email ? (
+              <a href={mailtoHref(detail.email)} className="ui-button ui-button-secondary ui-focus-ring">
+                <Mail className="h-4 w-4" aria-hidden />
+                Email
+              </a>
+            ) : null}
+            {detail.profile.username ? (
+              <Link
+                href={`/creators/${detail.profile.username}`}
+                target="_blank"
+                rel="noreferrer"
+                className="ui-button ui-button-secondary ui-focus-ring"
+              >
+                Public profile
+                <ExternalLink className="h-4 w-4" aria-hidden />
+              </Link>
+            ) : null}
+          </>
         ) : undefined}
       />
 
@@ -468,11 +508,13 @@ export default async function AdminUserDetailPage({
         ))}
       </nav>
 
-      {tab === 'overview' ? <OverviewTab detail={detail} /> : null}
+      {tab === 'overview' ? <OverviewTab detail={detail} isOurs={Boolean(ownAccount)} /> : null}
       {tab === 'generations' ? <GenerationsTab client={client} detail={detail} params={query} /> : null}
       {tab === 'posts' ? <PostsTab client={client} detail={detail} params={query} /> : null}
       {tab === 'money' ? <MoneyTab client={client} detail={detail} /> : null}
-      {tab === 'actions' ? <ActionsTab client={client} detail={detail} accountState={accountState} /> : null}
+      {tab === 'actions'
+        ? <ActionsTab client={client} detail={detail} accountState={accountState} ownAccount={ownAccount} />
+        : null}
     </>
   );
 }
