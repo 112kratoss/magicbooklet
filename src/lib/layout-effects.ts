@@ -12,8 +12,9 @@
  */
 
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
-import type { Entity, V3 } from '@/vendor/blockout/engine/types';
+import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
 
+import { add, bodyPoints, hasMannequinRig, mix, stagedBody, sub, times, toScene, v3, type BodyPoints } from './layout-mannequin';
 import { presenceAt, type LayoutPresenceSpan } from './layout-presence';
 
 /** One colour a family, the same in the studio and in the clip: what lets a prompt say "the orange is fire". */
@@ -187,6 +188,8 @@ export interface EffectHost {
   position: V3;
   /** Which way they are turned, radians as the engine has it. Left out, the way they were placed. */
   heading?: number;
+  /** How they hold themselves then. Asked only for an effect on a part of a body; left out, they stand. */
+  posed?: () => Pick<EntityState, 'gait' | 'joints'> | null;
 }
 
 /**
@@ -208,12 +211,32 @@ function frontOf({ entity }: EffectHost, height: number): number {
   return spec.category === 'people' ? height * 0.34 : spec.footprint * entity.transform.scale;
 }
 
+const cross = (a: V3, b: V3): V3 => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+const unitOf = (way: V3): V3 => times(way, 1 / (Math.hypot(way.x, way.y, way.z) || 1));
+/** The part of a body, where the pose has it: a head is by the ground when its owner lies there. */
+const ON_BODY: Record<Exclude<EffectPart, 'feet'>, (body: BodyPoints, tall: number) => V3> = {
+  middle: ({ pelvis, chest }) => mix(pelvis, chest, 0.1),
+  head: ({ head }) => head,
+  // Before the chest, the way the chest faces.
+  front: ({ pelvis, chest, shoulder }, tall) => add(chest, times(unitOf(cross(sub(chest, pelvis), sub(shoulder.R, shoulder.L))), 0.34 * tall)),
+};
+
+function placeOnBody(host: EffectHost, part: EffectPart): V3 | null {
+  const { assetId, transform } = host.entity;
+  const state = part !== 'feet' && hasMannequinRig(assetId) ? host.posed?.() : null;
+  if (part === 'feet' || !state) return null;
+  const { rig, joints, stand } = stagedBody({ assetId, transform }, { ...state, position: host.position, heading: host.heading ?? transform.rotationY });
+  return toScene(stand, ON_BODY[part](bodyPoints(rig, joints), assetSpec(assetId).height));
+}
+
 /** The point an effect is at, or null for weather, and where it follows somebody who is not in the scene. */
 export function effectPlace(anchor: LayoutEffectAnchor | undefined, hostOf: EffectHosts, at?: number): V3 | null {
   if (!anchor) return null;
   if (!('entityId' in anchor)) return anchor;
   const host = hostOf(anchor.entityId, at);
   if (!host) return null;
+  const onBody = placeOnBody(host, anchor.part);
+  if (onBody) return onBody;
   const height = entityHeight(host.entity.assetId, host.entity.transform.scale, host.entity.params);
   const place = { x: host.position.x, y: host.position.y + height * PART_HEIGHT[anchor.part], z: host.position.z };
   if (anchor.part !== 'front') return place;
@@ -255,13 +278,42 @@ export function effectStand(effect: LayoutEffect, t: number, hostOf: EffectHosts
     // Read on one grid of times, so that the streak does not crawl as the shot plays.
     const first = Math.floor(t / TRAIL_STEP_S + 1e-6);
     const from = Math.max(effect.start, t - trailSeconds(effect), 0);
-    stand.path.push(place);
+    const been = [place];
     for (let step = first; step * TRAIL_STEP_S >= from; step--) {
-      const was = effectPlace(effect.at, hostOf, step * TRAIL_STEP_S);
-      if (was) stand.path.push(was);
+      const [at, host] = [step * TRAIL_STEP_S, effectFollows(effect)];
+      const was = effectPlace(effect.at, hostOf, at);
+      // Nobody leaves a streak where they were not.
+      if (!was || presenceAt(host === null ? undefined : hostOf(host, at)?.entity.presence, at) <= 0) break;
+      been.push(was);
     }
+    stand.path = been.slice(0, untilJump(been));
   }
   return stand;
+}
+
+/** A step of a way longer than this, metres, and this many times the steps on both sides of it, was not gone but jumped. */
+const JUMP = { metres: 1, times: 4 } as const;
+/** How many places of a way, the newest first, were come to without a jump. */
+function untilJump(way: readonly V3[]): number {
+  const steps = way.slice(1).map((was, index) => Math.hypot(was.x - way[index]!.x, was.y - way[index]!.y, was.z - way[index]!.z));
+  const jumped = steps.findIndex((step, index) => step > JUMP.metres && step > JUMP.times * (steps[index - 1] ?? 0) && step > JUMP.times * (steps[index + 1] ?? 0));
+  return jumped === -1 ? way.length : jumped + 1;
+}
+
+/**
+ * The time of a shot an effect is there in: its own, and no longer than whoever it is on is there.
+ * Null where that is never. `presenceOf` gives the times somebody is there in the shot
+ * (`entitiesInShot`).
+ */
+export function effectTimes(effect: Pick<LayoutEffect, 'start' | 'length' | 'at'>, shotEnd: number, presenceOf: (entityId: string) => readonly LayoutPresenceSpan[] | undefined): { from: number; to: number } | null {
+  const [from, to] = [effect.start, Math.min(shotEnd, effect.length === undefined ? shotEnd : effect.start + effect.length)];
+  if (from >= to) return null;
+  const host = effectFollows(effect);
+  const spans = host === null ? undefined : presenceOf(host);
+  if (!spans?.length) return { from, to };
+  const there = spans.filter((span) => span.from < to && (span.to ?? Infinity) > from);
+  if (there.length === 0) return null;
+  return { from: Math.max(from, there[0]!.from), to: Math.min(to, there.at(-1)!.to ?? Infinity) };
 }
 
 function unit(to: V3, from: V3): V3 | null {

@@ -24,10 +24,10 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity } from './layout-doc-limits';
+import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, type LayoutScene } from './layout-doc-limits';
 import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
-import { asOnceDrawn, hasMannequinRig, mannequinRig } from './layout-mannequin';
+import { asOnceDrawn, hasMannequinRig, headOf, mannequinRig, stagedBody } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
@@ -35,7 +35,7 @@ import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout
 import { effectsOffTheirBlow } from './layout-effects-blows';
 import { sceneHosts } from './layout-effects-hosts';
 import { EffectWatch, type LayoutShotEffect } from './layout-effects-report';
-import { isPresentAt, presenceWords } from './layout-presence';
+import { entitiesInShot, isPresentAt, presenceWords } from './layout-presence';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -643,9 +643,11 @@ export function buildLayoutShotReport(
   shotId: string,
   opts: LayoutReportOptions = {},
 ): LayoutShotReport {
-  const scene = doc.scenes.find((s) => s.shots.some((x) => x.id === shotId));
-  if (!scene) throw new Error(`no shot "${shotId}"`);
-  const shot = scene.shots.find((x) => x.id === shotId)!;
+  const stored = doc.scenes.find((s) => s.shots.some((x) => x.id === shotId));
+  if (!stored) throw new Error(`no shot "${shotId}"`);
+  const shot = stored.shots.find((x) => x.id === shotId)!;
+  const present = entitiesInShot(stored, shot);
+  const scene: LayoutScene = present === stored.entities ? stored : { ...stored, entities: present };
   const evaluator = new ShotEvaluator(scene, shot);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const n = Math.max(2, opts.samples ?? 9);
@@ -656,7 +658,7 @@ export function buildLayoutShotReport(
   /** Whether it is there to be seen, walked into or timed. */
   const isThere = (e: LayoutEntity, t: number) => isPresentAt(e.presence, t);
   const past = scene.effects ? sceneHosts(scene, shot) : null;
-  const watch = scene.effects ? new EffectWatch(scene.effects, shot.duration, effectsOffTheirBlow(scene)) : null;
+  const watch = scene.effects ? new EffectWatch(scene.effects, shot.duration, { astray: effectsOffTheirBlow(scene), presenceOf: (id) => byId.get(id)?.presence }) : null;
   const isKit = (e: Entity) => assetSpec(e.assetId).category === 'environment';
   const named = scene.entities.filter((e) => e.label && !isKit(e));
   const labelled = opts.includeUnlabelled ? scene.entities.filter((e) => !isKit(e)) : named;
@@ -712,13 +714,15 @@ export function buildLayoutShotReport(
           if (when !== undefined && when !== t) return past!(id, when);
           const entity = byId.get(id);
           const at = states.get(id);
-          return entity && at ? { entity, position: at.position, heading: at.heading } : null;
+          return entity && at ? { entity, position: at.position, heading: at.heading, posed: () => at } : null;
         },
         camera: cam.position,
         project: (point) => projectPoint(cam, aspect, point),
         subjects: named.flatMap((e) => {
           const box = boxes.get(e.id);
-          return box ? [{ id: e.id, x: box.cx, y: (box.y0 + box.y1) / 2, z: box.cz, halfWidth: box.halfWidth, halfHeight: (box.y1 - box.y0) / 2 }] : [];
+          const at = states.get(e.id);
+          const head = at && hasMannequinRig(e.assetId) ? headOf(stagedBody(e, at)) : undefined;
+          return box ? [{ id: e.id, x: box.cx, y: (box.y0 + box.y1) / 2, z: box.cz, halfWidth: box.halfWidth, halfHeight: (box.y1 - box.y0) / 2, ...(head ? { head } : {}) }] : [];
         }),
       },
       only,
@@ -762,8 +766,10 @@ export function buildLayoutShotReport(
         const before = offFloor.get(e.id);
         if (by > reach && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
       }
-      maxSpeed.set(e.id, Math.max(maxSpeed.get(e.id) ?? 0, s.speed));
       const prev = lastPos.get(e.id);
+      // The moment it comes: how it got there was seen by nobody.
+      const comes = !prev && e.presence !== undefined && t > 0;
+      if (!comes) maxSpeed.set(e.id, Math.max(maxSpeed.get(e.id) ?? 0, s.speed));
       if (prev)
         travelled.set(
           e.id,
@@ -772,6 +778,8 @@ export function buildLayoutShotReport(
       lastPos.set(e.id, { ...s.position });
       if (carried(e)) {
         // Judged as its vehicle is, by the vehicle's own entry.
+      } else if (comes) {
+        // Nor is it judged by it.
       } else if (spec.motion === 'biped' || spec.motion === 'quadruped') {
         const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor * reels(e);
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
@@ -967,7 +975,7 @@ export function buildLayoutShotReport(
         kind: 'never_in_frame',
         severity: 'error',
         message: !thereCount.get(e.id)
-          ? `${name(e.id)} is never there in this shot: it is ${presenceWords(e.presence, shot.duration)}, and the shot is ${shot.duration}s`
+          ? `${name(e.id)} is never there in this shot: it is ${presenceWords(e.presence, shot.duration) ?? 'there all along'}, and the shot is ${shot.duration}s`
           : e.presence
             ? `${name(e.id)} is never in frame while it is there`
             : `${name(e.id)} is never in frame`,
@@ -1045,8 +1053,14 @@ export function buildLayoutShotReport(
     const mover = byId.get(w.entityId);
     if (mover && !layoutMovesByGait(mover.assetId)) continue;
     if (mover && reels(mover) > 1 && w.verdict.impliedSpeed <= GAITS.run.maxSpeed * assetSpec(mover.assetId).speedScale * reels(mover)) continue;
-    const arrival = tracks.find((track) => track.entityId === w.entityId)?.marks.find((mark) => mark.id === w.toMarkId);
-    if (mover && arrival && !isThere(mover, arrival.time)) continue;
+    const way = tracks.find((track) => track.entityId === w.entityId)?.marks ?? [];
+    const arrival = way.findIndex((mark) => mark.id === w.toMarkId);
+    if (mover?.presence && arrival >= 0) {
+      const [from, to] = [arrival > 0 ? way[arrival - 1]!.time + way[arrival - 1]!.hold : 0, way[arrival]!.time];
+      // A way gone while away is a jump, and nobody sees how fast it was.
+      const seen = [0.1, 0.3, 0.5, 0.7, 0.9].filter((share) => isThere(mover, from + (to - from) * share));
+      if (seen.length < 3) continue;
+    }
     problems.push({
       kind: 'gait_speed',
       severity: 'warning',

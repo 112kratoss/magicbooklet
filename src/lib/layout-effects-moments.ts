@@ -9,9 +9,10 @@ import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import type { EntityState, ShotState } from '@/vendor/blockout/engine/types';
 
 import { presenceAt } from './layout-presence';
-import type { LayoutScene, LayoutShot } from './layout-doc-limits';
-import { EFFECT_FAMILIES, effectFamily, effectFollows, effectReaches, type EffectFamily, type EffectHosts, type EffectPart, type LayoutEffect } from './layout-effects';
-import { EffectWatch } from './layout-effects-report';
+import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
+import { EFFECT_FAMILIES, effectFamily, effectFollows, effectReaches, effectTimes, type EffectFamily, type EffectHosts, type EffectPart, type LayoutEffect } from './layout-effects';
+import { EffectWatch, effectPromptWords } from './layout-effects-report';
+import { viewLayoutShot } from './layout-handoff-view';
 import { projectPoint } from './layout-shot-report';
 
 /** The part of the handoff's request this reads. */
@@ -90,25 +91,39 @@ function said(effect: LayoutEffect, nameOf: (id: string) => string, withNumbers:
 /** Moments of an effect that are looked at for whether the camera sees it, as shares of the time it plays. */
 const LOOKS = [0.02, 0.25, 0.5, 0.75, 0.98];
 
-/** The effects that are in the picture at some moment they play. Weather is all round the camera. */
-function seenEffects({ scene, shot, at, stateOf }: MomentRequest['view']): LayoutEffect[] {
-  const playing = (scene.effects ?? []).filter((effect) => effect.start < shot.duration);
-  const watch = new EffectWatch(playing, shot.duration);
+/** An effect that is in the picture at some moment it is there, and the time of the shot it is there in. Weather is all round the camera. */
+interface SeenEffect {
+  effect: LayoutEffect;
+  from: number;
+  to: number;
+}
+
+function seenEffects({ scene, shot, at, stateOf }: MomentRequest['view']): SeenEffect[] {
   const entities = new Map(scene.entities.map((entity) => [entity.id, entity]));
-  for (const effect of playing) {
-    const end = Math.min(shot.duration, effect.length === undefined ? shot.duration : effect.start + effect.length);
+  const playing = (scene.effects ?? []).flatMap((effect): SeenEffect[] => {
+    const times = effectTimes(effect, shot.duration, (id) => entities.get(id)?.presence);
+    return times ? [{ effect, ...times }] : [];
+  });
+  const watch = new EffectWatch(playing.map(({ effect }) => effect), shot.duration);
+  for (const { effect, from, to } of playing) {
     for (const share of LOOKS) {
-      const t = effect.start + (end - effect.start) * share;
+      const t = from + (to - from) * share;
       const hostOf: EffectHosts = (id, then = t) => {
         const [entity, state] = [entities.get(id), stateOf(id, then)];
-        return entity && state ? { entity, position: state.position, heading: state.heading } : null;
+        return entity && state ? { entity, position: state.position, heading: state.heading, posed: () => state } : null;
       };
       const { camera } = at(t);
       watch.look(t, { hostOf, camera: camera.position, project: (point) => projectPoint(camera, ASPECT_RATIOS[shot.aspect], point), subjects: [] }, effect.id);
     }
   }
   const seen = new Set(watch.report().filter((effect) => effect.inFrameShare > 0).map((effect) => effect.id));
-  return playing.filter((effect) => seen.has(effect.id));
+  return playing.filter(({ effect }) => seen.has(effect.id));
+}
+
+/** What the colours of a shot's effects are, for the prompt that goes with its clip: of what the clip shows, and no more. '' where it shows none. */
+export function shotEffectPromptWords(doc: LayoutDoc, shotId: string): string {
+  if (!doc.scenes.some((scene) => scene.effects && scene.shots.some((shot) => shot.id === shotId))) return '';
+  return effectPromptWords(seenEffects(viewLayoutShot(doc, shotId)).map(({ effect }) => ({ kind: effect.kind, family: effectFamily(effect) })));
 }
 
 export const effectMoments = {
@@ -116,17 +131,21 @@ export const effectMoments = {
   momentsOf({ view, withNumbers }: MomentRequest): { moments: Moment[]; unseen?: boolean } {
     const { scene, shot, nameOf } = view;
     const end = shot.duration;
-    const seen = seenEffects(view).sort((a, b) => a.start - b.start);
+    const seen = seenEffects(view).sort((a, b) => a.from - b.from);
+    const presenceOf = (id: string) => scene.entities.find((entity) => entity.id === id)?.presence;
     // A model that is shown the clip is told once what each colour in it stands for.
     const told = new Set<EffectFamily>();
-    const moments: Moment[] = seen.map((effect) => {
+    const moments: Moment[] = seen.map(({ effect: whole, from, to }) => {
+      // Nothing flies at somebody who is not there.
+      const target = effectReaches(whole);
+      const effect = target !== null && presenceAt(presenceOf(target), (from + to) / 2) <= 0 ? { ...whole, to: undefined } : whole;
       const family = effectFamily(effect);
       const { words, weight } = said(effect, nameOf, withNumbers, effect.start === 0);
       const key = withNumbers || told.has(family) ? '' : ` (${EFFECT_FAMILIES[family].word} in the clip)`;
       told.add(family);
       return {
-        atS: effect.start,
-        lengthS: Math.min(end, effect.length === undefined ? end : effect.start + effect.length) - effect.start,
+        atS: from,
+        lengthS: to - from,
         who: effectFollows(effect),
         words: `${words}${key}`,
         weight,

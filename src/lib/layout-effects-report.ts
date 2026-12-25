@@ -9,7 +9,6 @@
 
 import type { Entity, V3 } from '@/vendor/blockout/engine/types';
 
-import type { LayoutDoc } from './layout-doc-limits';
 import {
   EFFECT_FAMILIES,
   LOST_IN_FOG,
@@ -17,7 +16,10 @@ import {
   effectFamily,
   effectFollows,
   effectKind,
+  effectMoment,
   effectReaches,
+  effectStand,
+  effectTimes,
   fogClarity,
   fogsTogether,
   type EffectBox,
@@ -27,6 +29,8 @@ import {
   type LayoutEffect,
   type LayoutEffectKind,
 } from './layout-effects';
+import { bitsWanted, putEffectBits } from './layout-effects-shape';
+import { presenceAt, type LayoutPresenceSpan } from './layout-presence';
 
 export interface LayoutShotEffect {
   id: string;
@@ -50,6 +54,8 @@ export interface LayoutShotEffect {
 /** A thing in the picture, for asking whether an effect stands before it. */
 interface WatchedBox extends EffectBox {
   id: string;
+  /** The middle of the head of a person, where their pose has it. */
+  head?: V3;
 }
 interface Projected {
   x: number;
@@ -70,8 +76,14 @@ type EffectWarning = { kind: 'effect_unseen' | 'effect_off_blow' | 'effect_hides
 const NEAR_M = 0.1;
 /** A puffed shape fills about this much of the box round it. */
 const FILLS_OF_ITS_BOX = 0.75;
-/** This much of somebody behind an effect is somebody hidden. */
+/** This much of somebody, or of their head, behind what is drawn of the effects is somebody hidden. */
 const HIDDEN_SHARE = 0.7;
+/** How many moments of a shot are looked at for that. */
+const LOOKS_BEHIND = 24;
+/** And how many of those, for each who is hidden, are asked for everything that is before them and not for the first thing. */
+const LOOKS_BY_WHOM = 3;
+/** The most lines on who is hidden: they share the few places an answer has for problems. */
+const HIDDEN_LINES = 3;
 /** Two colours nearer than this, in steps of 255, are one colour in a clip. */
 const ONE_COLOUR = 55;
 const MOST_NAMED = 3;
@@ -79,29 +91,28 @@ const MOST_NAMED = 3;
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
-/** The rectangle a box has in the picture, not cut to it. Null for one behind the camera. */
+/** The rectangle a box has in the picture, not cut to it: of the part of it that is before the lens. Null for one behind the camera. */
 function rectOf(box: EffectBox, project: (point: V3) => Projected): Rect | null {
-  const rect: Rect = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity, depth: project(box).depth };
   const halfDepth = box.halfDepth ?? box.halfWidth;
-  let behind = 0;
-  for (const sx of [-1, 1]) {
-    for (const sy of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const point = project({ x: box.x + sx * box.halfWidth, y: box.y + sy * box.halfHeight, z: box.z + sz * halfDepth });
-        if (point.depth < NEAR_M) {
-          behind++;
-          continue;
-        }
-        rect.left = Math.min(rect.left, point.x);
-        rect.right = Math.max(rect.right, point.x);
-        rect.top = Math.min(rect.top, point.y);
-        rect.bottom = Math.max(rect.bottom, point.y);
+  const corners = Array.from({ length: 8 }, (_, corner) => {
+    const at = { x: box.x + (corner & 1 ? 1 : -1) * box.halfWidth, y: box.y + (corner & 2 ? 1 : -1) * box.halfHeight, z: box.z + (corner & 4 ? 1 : -1) * halfDepth };
+    return { at, seen: project(at) };
+  });
+  const points = corners.filter(({ seen }) => seen.depth >= NEAR_M).map(({ seen }) => seen);
+  if (points.length === 0) return null;
+  if (points.length < 8) {
+    // An edge that runs past the lens is followed as far as the lens and no farther.
+    corners.forEach((one, index) => {
+      for (const side of [1, 2, 4]) {
+        const other = corners[index ^ side]!;
+        if (one.seen.depth < NEAR_M || other.seen.depth >= NEAR_M) continue;
+        const share = (one.seen.depth - NEAR_M) / (one.seen.depth - other.seen.depth);
+        points.push(project({ x: one.at.x + (other.at.x - one.at.x) * share, y: one.at.y + (other.at.y - one.at.y) * share, z: one.at.z + (other.at.z - one.at.z) * share }));
       }
-    }
+    });
   }
-  if (behind === 8) return null;
-  // Some of it is beside or behind the lens: it runs off every side it could.
-  return behind > 0 ? { left: Math.min(rect.left, 0), right: Math.max(rect.right, 1), top: Math.min(rect.top, 0), bottom: Math.max(rect.bottom, 1), depth: Math.max(rect.depth, NEAR_M) } : rect;
+  const [across, down] = [points.map((point) => point.x), points.map((point) => point.y)];
+  return { left: Math.min(...across), right: Math.max(...across), top: Math.min(...down), bottom: Math.max(...down), depth: Math.max(project(box).depth, NEAR_M) };
 }
 
 const shared = (a: Omit<Rect, 'depth'>, b: Omit<Rect, 'depth'>): number =>
@@ -135,28 +146,81 @@ function lineSeen({ from, to, radius }: EffectLine, project: (point: V3) => Proj
   return middle.of > 0 ? { share: Math.min(1, share), at: { x: middle.x / middle.of, y: middle.y / middle.of } } : null;
 }
 
+/** A bit of an effect as it is drawn: a ball `wide` and `tall` from its middle, and whose it is. */
+interface Bit {
+  x: number;
+  y: number;
+  z: number;
+  wide: number;
+  tall: number;
+  of: LayoutEffect;
+}
+
+/** Whether a bit stands between the eye and a place. */
+function standsBefore({ x, y, z, wide, tall }: Bit, eye: V3, place: V3): boolean {
+  // As if the bit were a ball of 1 about the middle of everything.
+  const from = { x: (eye.x - x) / wide, y: (eye.y - y) / tall, z: (eye.z - z) / wide };
+  const way = { x: (place.x - x) / wide - from.x, y: (place.y - y) / tall - from.y, z: (place.z - z) / wide - from.z };
+  const far = way.x * way.x + way.y * way.y + way.z * way.z;
+  const share = far > 0 ? Math.max(0, Math.min(1, -(from.x * way.x + from.y * way.y + from.z * way.z) / far)) : 0;
+  return Math.hypot(from.x + way.x * share, from.y + way.y * share, from.z + way.z * share) < 1;
+}
+
+/** The places of somebody that are asked after: up the body and across it, and close together on the head. */
+function placesOf({ x, y, z, halfWidth, halfHeight, head }: WatchedBox, eye: V3): { body: V3[]; head: V3[] } {
+  const far = Math.hypot(x - eye.x, z - eye.z) || 1;
+  const across = { x: (eye.z - z) / far, z: (x - eye.x) / far };
+  const [foot, top] = [{ x, y: y - halfHeight, z }, head ?? { x, y: y + halfHeight, z }];
+  const beside = (place: V3, by: number): V3 => ({ x: place.x + across.x * by, y: place.y, z: place.z + across.z * by });
+  const body = [0.08, 0.22, 0.36, 0.5, 0.64, 0.78, ...(head ? [] : [0.92])].flatMap((share) => {
+    const place = { x: foot.x + (top.x - foot.x) * share, y: foot.y + (top.y - foot.y) * share, z: foot.z + (top.z - foot.z) * share };
+    return [-0.45, 0, 0.45].map((side) => beside(place, side * halfWidth));
+  });
+  const size = halfHeight * 0.08;
+  return { body, head: head ? [head, beside(head, size), beside(head, -size), { ...head, y: head.y + size }, { ...head, y: head.y - size }] : [] };
+}
+
+/** How much of somebody the effects have been before, over the moments looked at. */
+interface Hidden {
+  /** Moments they and an effect that could stand before them were in the picture. */
+  both: number;
+  hidden: number;
+  /** Of those, the ones only their face was hidden in. */
+  face: number;
+  from: number;
+  /** How many of their places each effect was before, at the first of those moments. */
+  by: Map<LayoutEffect, number>;
+}
+
 interface Seen {
   plays: number;
   inFrame: number;
   /** Moments it would play and the one it is on is not there. */
   hostAway: number;
+  /** Moments it plays and the one it goes to is not there. */
+  targetAway: number;
   most: number;
   at: { x: number; y: number } | null;
 }
 
 export class EffectWatch {
   private readonly seen = new Map<string, Seen>();
-  /** By effect and subject: moments both were in the picture, moments it hid them, and the first. */
-  private readonly hides = new Map<string, { effect: LayoutEffect; subjectId: string; both: number; hidden: number; from: number }>();
+  private readonly hides = new Map<string, Hidden>();
+  /** The next moment to look for who is behind what. */
+  private nextBehind = 0;
   private readonly inFog = new Map<string, { both: number; lost: number; from: number; metres: number }>();
 
   constructor(
     private readonly effects: readonly LayoutEffect[],
     private readonly duration: number,
-    /** Those that were put on a blow which no longer lands (`effectsOffTheirBlow`). */
-    private readonly astray: readonly LayoutEffect[] = [],
+    private readonly known: {
+      /** Those that were put on a blow which no longer lands (`effectsOffTheirBlow`). */
+      astray?: readonly LayoutEffect[];
+      /** When somebody is there in this shot (`entitiesInShot`). */
+      presenceOf?: (entityId: string) => readonly LayoutPresenceSpan[] | undefined;
+    } = {},
   ) {
-    for (const effect of effects) this.seen.set(effect.id, { plays: 0, inFrame: 0, hostAway: 0, most: 0, at: null });
+    for (const effect of effects) this.seen.set(effect.id, { plays: 0, inFrame: 0, hostAway: 0, targetAway: 0, most: 0, at: null });
   }
 
   /** The middle of each effect that began and ended between the moments looked at. */
@@ -184,6 +248,10 @@ export class EffectWatch {
       rects.set(subject.id, cut);
       return cut;
     };
+    const looksBehind = only === undefined && t >= this.nextBehind;
+    if (looksBehind) this.nextBehind = t + this.duration / LOOKS_BEHIND - 1e-6;
+    /** What is in the picture now and could stand before somebody. */
+    const covers: { effect: LayoutEffect; rect: Rect; level: number }[] = [];
     const fogs: number[] = [];
     for (const effect of this.effects) {
       if (only !== undefined && effect.id !== only) continue;
@@ -194,6 +262,8 @@ export class EffectWatch {
         continue;
       }
       seen.plays++;
+      const target = effectReaches(effect);
+      if (target !== null && presenceAt(hostOf(target)?.entity.presence, t) <= 0) seen.targetAway++;
       if (bounds.fogDensity > 0) fogs.push(bounds.fogDensity);
       if (!bounds.box) {
         seen.inFrame++;
@@ -216,22 +286,9 @@ export class EffectWatch {
         seen.most = share;
         seen.at = { x: (cut.left + cut.right) / 2, y: (cut.top + cut.bottom) / 2 };
       }
-      if (effectKind(effect.kind).clear) continue;
-      for (const subject of subjects) {
-        if (effectFollows(effect) === subject.id) continue;
-        const theirs = rectOfSubject(subject);
-        if (!theirs) continue;
-        const key = `${effect.id}|${subject.id}`;
-        const pair = this.hides.get(key) ?? { effect, subjectId: subject.id, both: 0, hidden: 0, from: t };
-        pair.both++;
-        const room = (theirs.right - theirs.left) * (theirs.bottom - theirs.top);
-        if (rect.depth < theirs.depth && shared(rect, theirs) >= room * HIDDEN_SHARE) {
-          if (pair.hidden === 0) pair.from = t;
-          pair.hidden++;
-        }
-        this.hides.set(key, pair);
-      }
+      if (looksBehind && !effectKind(effect.kind).clear) covers.push({ effect, rect, level: bounds.level });
     }
+    if (covers.length > 0) this.lookBehind(t, covers, subjects, rectOfSubject, camera, hostOf);
     for (const subject of subjects) {
       if (only !== undefined || !this.effects.some((effect) => effect.kind === 'fog')) break;
       if (!rectOfSubject(subject)) continue;
@@ -246,18 +303,96 @@ export class EffectWatch {
     }
   }
 
+  /** Who is behind what is drawn of the effects at a moment: all of it together, as it is seen. */
+  private lookBehind(t: number, covers: readonly { effect: LayoutEffect; rect: Rect; level: number }[], subjects: readonly WatchedBox[], rectOfSubject: (subject: WatchedBox) => Rect | null, camera: V3, hostOf: EffectHosts): void {
+    const drawn = new Map<LayoutEffect, Bit[]>();
+    const bitsOf = ({ effect, level }: (typeof covers)[number]): Bit[] => {
+      let bits = drawn.get(effect);
+      if (!bits) {
+        const made: Bit[] = [];
+        putEffectBits(effect, effectMoment(effect, t), { stand: effectStand(effect, t, hostOf), camera, level, bits: bitsWanted(effect) }, (_kind, x, y, z, wide, tall) => made.push({ x, y, z, wide, tall, of: effect }));
+        drawn.set(effect, (bits = made));
+      }
+      return bits;
+    };
+    for (const subject of subjects) {
+      const theirs = rectOfSubject(subject);
+      if (!theirs) continue;
+      // One that is on them and no taller than they are is what they wear: a cape of fire hides nobody it was put on.
+      const before = covers.filter(({ effect, rect }) => shared(rect, theirs) > 0 && !(effectFollows(effect) === subject.id && (effect.size ?? 0) <= subject.halfHeight * 2));
+      if (before.length === 0) continue;
+      const found = this.hides.get(subject.id) ?? { both: 0, hidden: 0, face: 0, from: t, by: new Map() };
+      this.hides.set(subject.id, found);
+      found.both++;
+      // Only what is near the way from the eye to them can be on it.
+      const way = { x: subject.x - camera.x, y: subject.y - camera.y, z: subject.z - camera.z };
+      const far = Math.hypot(way.x, way.y, way.z) || 1;
+      const near = before.flatMap(bitsOf).filter((bit) => {
+        const from = { x: bit.x - camera.x, y: bit.y - camera.y, z: bit.z - camera.z };
+        const along = (from.x * way.x + from.y * way.y + from.z * way.z) / far;
+        const reach = Math.max(bit.wide, bit.tall) + subject.halfHeight + subject.halfWidth;
+        return along > -reach && along < far + reach && Math.hypot(from.x, from.y, from.z) ** 2 - along * along < reach * reach;
+      });
+      const { body, head } = placesOf(subject, camera);
+      const behind = (places: readonly V3[]): number =>
+        places.filter((place) => near.some((bit) => standsBefore(bit, camera, place))).length;
+      const ofHead = behind(head);
+      const whole = behind(body) + ofHead >= (body.length + head.length) * HIDDEN_SHARE;
+      const face = head.length > 0 && ofHead >= head.length * HIDDEN_SHARE;
+      if (!whole && !face) continue;
+      if (found.hidden === 0) found.from = t;
+      found.hidden++;
+      if (!whole) found.face++;
+      if (found.hidden > LOOKS_BY_WHOM) continue;
+      for (const { effect } of before) {
+        const own = near.filter((bit) => bit.of === effect);
+        const places = (whole ? [...body, ...head] : head).filter((place) => own.some((bit) => standsBefore(bit, camera, place))).length;
+        if (places > 0) found.by.set(effect, (found.by.get(effect) ?? 0) + places);
+      }
+    }
+  }
+
+  /** One line for each group that is behind the same effects, and one for the rest where that would be many. */
+  private hiddenLines(nameOf: (id: string) => string): EffectWarning[] {
+    const groups = new Map<string, { what: string; ids: string[]; face: boolean; from: number }>();
+    for (const [id, { both, hidden, face, from, by }] of this.hides) {
+      if (hidden === 0 || hidden * 2 < both) continue;
+      const most = Math.max(...by.values());
+      const covers = [...by].sort((a, b) => b[1] - a[1]).filter(([, places]) => places >= most * 0.3).map(([effect]) => `${effect.id} (${effect.kind})`);
+      const onlyFace = face * 2 > hidden;
+      const what = covers.length > 2 ? `${covers[0]} and ${covers.length - 1} more effects` : covers.join(' and ');
+      const key = `${what} ${onlyFace}`;
+      const group = groups.get(key) ?? { what, ids: [], face: onlyFace, from };
+      group.ids.push(id);
+      group.from = Math.min(group.from, from);
+      groups.set(key, group);
+    }
+    const told = [...groups.values()].sort((a, b) => b.ids.length - a.ids.length);
+    const apart = told.length > HIDDEN_LINES ? told.slice(0, HIDDEN_LINES - 1) : told;
+    const rest = told.slice(apart.length);
+    if (rest.length > 0) apart.push({ what: 'other effects', ids: rest.flatMap(({ ids }) => ids), face: false, from: Math.min(...rest.map(({ from }) => from)) });
+    return apart.map(({ what, ids, face, from }) => ({
+      kind: 'effect_hides_subject',
+      severity: 'warning',
+      message: `${face ? `the face${ids.length > 1 ? 's' : ''} of ` : ''}${namesOf(ids, nameOf)} ${ids.length > 1 ? 'are' : 'is'} hidden by ${what} for most of the time both are there, from ${round1(from)}s: move one of them or make it smaller`,
+      entityIds: ids,
+      t: round2(from),
+    }));
+  }
+
   /** The effects that play in this shot, the first to start first. */
   report(): LayoutShotEffect[] {
     return this.effects
       .filter((effect) => effect.start < this.duration)
       .map((effect) => {
         const seen = this.seen.get(effect.id)!;
+        const { from, to } = effectTimes(effect, this.duration, (id) => this.known.presenceOf?.(id)) ?? effectTimes({ ...effect, at: undefined }, this.duration, () => undefined)!;
         return {
           id: effect.id,
           kind: effect.kind,
           family: effectFamily(effect),
-          fromS: round2(effect.start),
-          toS: round2(Math.min(this.duration, effect.length === undefined ? this.duration : effect.start + effect.length)),
+          fromS: round2(from),
+          toS: round2(to),
           sizeM: effect.size ?? null,
           on: effectFollows(effect),
           ...(effectReaches(effect) !== null ? { to: effectReaches(effect)! } : {}),
@@ -281,24 +416,19 @@ export class EffectWatch {
         found.push({ kind: 'effect_unseen', severity: 'warning', message: `${called(effect)} is on ${nameOf(on)}, who is not there while it plays`, entityIds: [on] });
       } else if (seen.plays > 0 && seen.inFrame === 0) {
         found.push({ kind: 'effect_unseen', severity: 'warning', message: `${called(effect)} is never in frame` });
+      } else if (seen.targetAway * 2 > seen.plays) {
+        const to = effectReaches(effect)!;
+        found.push({ kind: 'effect_unseen', severity: 'warning', message: `${called(effect)} goes to ${nameOf(to)}, who is not there while it plays`, entityIds: [to] });
       }
     }
-    for (const { effect, subjectId, both, hidden, from } of this.hides.values()) {
-      if (hidden * 2 < both || hidden === 0) continue;
-      found.push({
-        kind: 'effect_hides_subject',
-        severity: 'warning',
-        message: `${called(effect)} hides ${nameOf(subjectId)} for most of the time both are there, from ${round1(from)}s: move one of them or make it smaller`,
-        entityIds: [subjectId],
-        t: round2(from),
-      });
-    }
-    if (this.astray.length > 0) {
-      const [first] = this.astray;
+    found.push(...this.hiddenLines(nameOf));
+    const { astray = [] } = this.known;
+    if (astray.length > 0) {
+      const [first] = astray;
       found.push({
         kind: 'effect_off_blow',
         severity: 'warning',
-        message: `${called(first!)} was put on a blow of ${nameOf(first!.blow!.by)} at ${round2(first!.start)}s, and none of theirs lands then now${this.astray.length > 1 ? ` (and ${this.astray.length - 1} more like it)` : ''}: send set_effect with onBlow again`,
+        message: `${called(first!)} was put on a blow of ${nameOf(first!.blow!.by)} at ${round2(first!.start)}s, and none of theirs lands then now${astray.length > 1 ? ` (and ${astray.length - 1} more like it)` : ''}: send set_effect with onBlow again`,
         entityIds: [first!.blow!.by],
         t: round2(first!.start),
       });
@@ -327,6 +457,13 @@ export class EffectWatch {
     }
     return found;
   }
+}
+
+/** `ana, ben and 3 more`. */
+function namesOf(ids: readonly string[], nameOf: (id: string) => string): string {
+  const names = ids.slice(0, MOST_NAMED).map(nameOf);
+  if (ids.length > names.length) names.push(`${ids.length - names.length} more`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]!;
 }
 
 function apart(a: string, b: string): number {
@@ -359,9 +496,11 @@ const TOLD = 6;
 /** The report's two lines on effects: what plays when and where, and what their colours stand for. */
 export function effectReportLines(effects: readonly LayoutShotEffect[]): { name: string; says: string; whole?: string }[] {
   if (effects.length === 0) return [];
+  // A prompt that names what the clip never shows has it made.
+  const shown = effects.filter((effect) => effect.inFrameShare > 0);
   return [
     { name: 'EFFECTS', says: effectsSaid(effects, TOLD), ...(effects.length > TOLD ? { whole: effectsSaid(effects, Infinity) } : {}) },
-    { name: 'EFFECT_COLOURS', says: `${effectColours(effects)} in the clip. Say so in the prompt.` },
+    ...(shown.length > 0 ? [{ name: 'EFFECT_COLOURS', says: `${effectColours(shown)} in the clip. Say so in the prompt.` }] : []),
   ];
 }
 
@@ -377,12 +516,4 @@ export function effectPromptWords(effects: readonly Pick<LayoutShotEffect, 'kind
   if (families.length === 0) return '';
   const said = families.map((family) => `the ${EFFECT_FAMILIES[family].word} shapes are ${nounsOf(family, effects)}`);
   return `The exception is the effects, whose colours say what they are: ${said.join(', and ')}. Make them real, at the same place, size and time.`;
-}
-
-/** That sentence for one shot of a layout. '' where no effect plays in it. */
-export function shotEffectPromptWords(doc: LayoutDoc, shotId: string): string {
-  const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
-  const shot = scene?.shots.find((candidate) => candidate.id === shotId);
-  if (!scene?.effects || !shot) return '';
-  return effectPromptWords(scene.effects.filter((effect) => effect.start < shot.duration).map((effect) => ({ kind: effect.kind, family: effectFamily(effect) })));
 }

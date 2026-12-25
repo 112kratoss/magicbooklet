@@ -22,7 +22,7 @@ import {
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import { LAYOUT_CREATOR_WORDS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
-import { shotEffectPromptWords } from '@/lib/layout-effects-report';
+import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';

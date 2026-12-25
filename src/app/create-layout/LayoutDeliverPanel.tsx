@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { Button, Surface, Text } from '@/components/DesignSystem';
 import { useWebGenerationModelCatalog } from '@/lib/generation-model-client';
-import { shotEffectPromptWords } from '@/lib/layout-effects-report';
+import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';

@@ -89,7 +89,7 @@ import {
   type LayoutEffect,
   type LayoutEffectAnchor,
 } from './layout-effects';
-import { BlowReader, BlowTies, landedBlows } from './layout-effects-blows';
+import { BlowReader, BlowTies, goesOnBlows, landedBlows, type FollowedBlow } from './layout-effects-blows';
 import {
   LAYOUT_OPS,
   LAYOUT_OP_NAMES,
@@ -128,7 +128,14 @@ export interface LayoutApplyOptions {
 }
 
 export type LayoutApplyResult =
-  { ok: true; doc: LayoutDoc; progress: string[] } | { ok: false; errors: LayoutOpError[] };
+  | {
+      ok: true;
+      doc: LayoutDoc;
+      progress: string[];
+      /** What became of effects that were on a blow, where the batch moved or removed any: their words are in `progress` too. */
+      followed?: FollowedBlow[];
+    }
+  | { ok: false; errors: LayoutOpError[] };
 
 class ApplyError extends Error {
   constructor(
@@ -1314,7 +1321,7 @@ function setEffect(doc: LayoutDoc, op: LayoutOpOf<'set_effect'>): string {
   if (op.to && !kind.to) throw new ApplyError(`${kindId} goes nowhere; to is for ${EFFECT_KINDS.filter((one: EffectKindSpec) => one.to).map((one) => one.id).join(', ')}`, 'to');
   if (op.to === null && kind.to === 'must') throw new ApplyError(`${kindId} needs to: where it goes`, 'to');
   if (op.onBlow && (op.at !== undefined || op.startS !== undefined)) throw new ApplyError('onBlow gives the place and the time; send it, or at and startS', 'onBlow');
-  if (op.onBlow && (kind.onSomebody || kind.to === 'must')) throw new ApplyError(`${kindId} is not put on a blow; impact_flash, shockwave, dust and explosion are`, 'onBlow');
+  if (op.onBlow && !goesOnBlows(kindId)) throw new ApplyError(`${kindId} is not put on a blow; impact_flash, shockwave, dust and explosion are`, 'onBlow');
   if (op.family !== undefined && !effectFamilies(kindId).includes(op.family)) {
     throw new ApplyError(`${kindId} is ${effectFamilies(kindId).join(' or ')}, not ${op.family}`, 'family');
   }
@@ -1326,6 +1333,7 @@ function setEffect(doc: LayoutDoc, op: LayoutOpOf<'set_effect'>): string {
   const to = !kind.to || op.to === null ? undefined : op.to ? effectAnchor(scene, op.to, 'to', 'middle') : held?.effect.to;
   if (kind.to === 'must' && !to) throw new ApplyError(`${kindId} needs to: where it goes, a point {x, y, z} or {entityId}`, 'to');
 
+  if (at && to && effectFollows({ at }) !== null && effectFollows({ at }) === effectReaches({ to })) throw new ApplyError(`${kindId} would go from "${effectReaches({ to })}" to themself; name somebody else in at or in to, or a point`, op.to ? 'to' : 'at');
   const start = blow?.start ?? op.startS ?? held?.effect.start ?? 0;
   const end = Math.max(...scene.shots.map((shot) => shot.duration));
   if (start >= end) throw new ApplyError(`it would start at ${start} s, and the scene's longest shot ends at ${end} s`, 'startS');
@@ -1334,7 +1342,8 @@ function setEffect(doc: LayoutDoc, op: LayoutOpOf<'set_effect'>): string {
   const onHost = at && 'entityId' in at ? scene.entities.find((entity) => entity.id === at.entityId) : undefined;
   const usual = kindId === 'aura' && onHost ? Math.min(LIMITS.effectSizeMaxM, Math.max(LIMITS.effectSizeMinM, Math.round(entityHeight(onHost.assetId, onHost.transform.scale, onHost.params) * AURA_OVER_HOST * 100) / 100)) : kind.size;
   const family = op.family ?? was?.family;
-  const onBlowOf = op.onBlow ? { by: op.onBlow.by } : op.at !== undefined || op.startS !== undefined ? undefined : was?.blow;
+  // It stays on its blow until it is given a time or a place of its own, whatever else of it changes.
+  const onBlowOf = op.onBlow ? { by: op.onBlow.by } : op.at !== undefined || op.startS !== undefined || !goesOnBlows(kindId) ? undefined : held?.effect.blow;
 
   const effect: LayoutEffect = {
     id: op.effectId,
@@ -1351,7 +1360,7 @@ function setEffect(doc: LayoutDoc, op: LayoutOpOf<'set_effect'>): string {
   };
   if (held) {
     scene.effects = scene.effects!.map((other) => (other === held.effect ? effect : other));
-    return `Changed ${op.effectId} (${kindId})`;
+    return `Changed ${op.effectId} (${kindId})${held.effect.blow && !onBlowOf ? ', which is on no blow now' : ''}`;
   }
   if ((scene.effects?.length ?? 0) >= LIMITS.effectsPerScene) throw new ApplyError(`a scene holds at most ${LIMITS.effectsPerScene} effects`, 'effectId');
   scene.effects = [...(scene.effects ?? []), effect];
@@ -1520,8 +1529,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         if (shot.camera.trackEntityId === entity.id) delete shot.camera.trackEntityId;
         lines += dropCues(shot, (cue) => cue.by === entity.id);
       }
-      const effects = keepEffects(scene, (effect) => effectFollows(effect) !== entity.id && effectReaches(effect) !== entity.id);
-      for (const effect of scene.effects ?? []) if (effect.blow?.by === entity.id) delete effect.blow;
+      // With them go the effects on them, those that go to them, and those on a blow of theirs.
+      const effects = keepEffects(scene, (effect) => ![effectFollows(effect), effectReaches(effect), effect.blow?.by].includes(entity.id));
       const gone = [lines > 0 ? `${lines} ${lines === 1 ? 'line' : 'lines'} they say` : '', lamps > 0 ? `${lamps} ${lamps === 1 ? 'lamp' : 'lamps'} on them` : '', effects.join(', ')].filter(Boolean);
       return gone.length > 0 ? `Removed ${entity.id}, with ${gone.join(' and ')}` : undefined;
     }
@@ -2393,12 +2402,12 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
       // A vehicle that was moved, or given marks that start elsewhere, carries its riders: their
       // stored places follow, so the next operation moves, marks or seats them from where they sit.
       for (const scene of next.scenes) settleRiders(scene);
-      ties.after();
+      ties.after(index);
     }
     written.note(next, index);
   }
-  // The effects that are on a blow go where it ends now.
-  BlowTies.settle(next.scenes);
+  // The effects that are on a blow go where it ends now, or with it.
+  const followed = ties.settle(next.scenes);
   const issues = validateLayoutDoc(next);
   if (issues.length > 0) {
     return {
@@ -2415,7 +2424,8 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
       }),
     };
   }
-  return { ok: true, doc: next, progress: ops.map((op, index) => said[index] ?? describeLayoutOp(op)) };
+  const progress = ops.map((op, index) => [said[index] ?? describeLayoutOp(op), ...followed.filter((one) => one.index === index).map(({ words }) => words)].join('; '));
+  return { ok: true, doc: next, progress, ...(followed.length > 0 ? { followed } : {}) };
 }
 
 /** A plain progress line built from the operation itself (plan decision 5): "Placed June", "Keyed the camera at 3s". */

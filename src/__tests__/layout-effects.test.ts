@@ -22,7 +22,7 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { effectMoments } from '@/lib/layout-effects-moments';
 import { bitNoise, bitsWanted, putEffectBits, putSceneEffects } from '@/lib/layout-effects-shape';
 import { applyLayoutOps } from '@/lib/layout-ops';
-import { presenceAt, presenceFault, presenceWords } from '@/lib/layout-presence';
+import { entitiesInShot, presenceAt, presenceFault, presenceWords } from '@/lib/layout-presence';
 
 const apply = (doc: LayoutDoc, ops: unknown[]): LayoutDoc => {
   const result = applyLayoutOps(doc, ops);
@@ -69,6 +69,52 @@ describe('when a thing is there', () => {
     expect(presenceFault([{ from: 1, fadeIn: 0, fadeOut: 1 }])?.message).toMatch(/needs toS/u);
     expect(presenceFault([{ from: 0, fadeIn: 0, fadeOut: 0 }, { from: 4, fadeIn: 0, fadeOut: 0 }])).toMatchObject({ index: 1 });
     expect(presenceFault([{ from: 0, to: 4, fadeIn: 1, fadeOut: 1 }, { from: 4, fadeIn: 0, fadeOut: 0 }])).toBeNull();
+  });
+});
+
+describe('when somebody is there in one shot', () => {
+  const shot = { duration: 8, blockingTakeId: 'take' };
+  const at = { x: 0, y: 0, z: 0, rotY: 0 };
+  const inShot = (entities: Parameters<typeof entitiesInShot>[0]['entities'], marks: Record<string, number[]> = {}) => {
+    const tracks = Object.entries(marks).map(([entityId, times]) => ({ entityId, marks: times.map((time) => ({ time })) }));
+    return Object.fromEntries(entitiesInShot({ entities, blocking: [{ id: 'take', tracks }] }, shot).map((entity) => [entity.id, entity.presence]));
+  };
+
+  it('leaves a scene where everybody always is as it was, object for object', () => {
+    const scene = { entities: [{ id: 'ana' }, { id: 'car' }], blocking: [] };
+    expect(entitiesInShot(scene, shot)).toBe(scene.entities);
+    const some = { entities: [{ id: 'ana' }, { id: 'car', presence: [{ from: 2, fadeIn: 0, fadeOut: 0 }] }], blocking: [] };
+    expect(entitiesInShot(some, shot)[0]).toBe(some.entities[0]);
+  });
+
+  it('gives a rider the times of what they ride in, down a chain, with its fades', () => {
+    const car = { id: 'car', presence: [{ from: 2, to: 6, fadeIn: 1, fadeOut: 0.5 }] };
+    const ana = { id: 'ana', attachedTo: 'car', attachedLocal: at };
+    const cat = { id: 'cat', attachedTo: 'ana', attachedLocal: at, presence: [{ from: 2.5, fadeIn: 0, fadeOut: 0 }] };
+    const there = inShot([cat, ana, car]);
+    expect(there.ana).toEqual(car.presence);
+    expect(there.cat).toEqual([{ from: 2.5, to: 6, fadeIn: 0.5, fadeOut: 0.5 }]);
+    expect(presenceAt(there.cat, 1)).toBe(0);
+  });
+
+  it('lets a rider go where their own marks take them out of it', () => {
+    const car = { id: 'car', presence: [{ from: 0, to: 5, fadeIn: 0, fadeOut: 0 }] };
+    const ana = { id: 'ana', attachedTo: 'car', attachedLocal: at };
+    expect(inShot([ana, car], { ana: [4, 7] }).ana).toBeUndefined();
+    expect(inShot([ana, car], { ana: [6, 7] }).ana).toEqual([{ from: 0, to: 5, fadeIn: 0, fadeOut: 0 }, { from: 6, fadeIn: 0, fadeOut: 0 }]);
+  });
+
+  it('takes an end at the end of the shot for no end, but for a fade, and stays that touch for one', () => {
+    expect(inShot([{ id: 'ana', presence: [{ from: 4, to: 8, fadeIn: 0, fadeOut: 0 }] }]).ana).toEqual([{ from: 4, fadeIn: 0, fadeOut: 0 }]);
+    const fades = [{ from: 4, to: 8, fadeIn: 0, fadeOut: 1 }];
+    expect(inShot([{ id: 'ana', presence: fades }]).ana).toEqual(fades);
+    expect(inShot([{ id: 'ana', presence: [{ from: 1, to: 4, fadeIn: 0, fadeOut: 0 }, { from: 4, to: 6, fadeIn: 0, fadeOut: 0 }] }]).ana).toEqual([{ from: 1, to: 6, fadeIn: 0, fadeOut: 0 }]);
+  });
+
+  it('is never there where the two are never there together', () => {
+    const there = inShot([{ id: 'ana', attachedTo: 'car', attachedLocal: at, presence: [{ from: 0, to: 2, fadeIn: 0, fadeOut: 0 }] }, { id: 'car', presence: [{ from: 5, fadeIn: 0, fadeOut: 0 }] }]);
+    expect([0, 1, 3, 6, 8].map((t) => presenceAt(there.ana, t))).toEqual([0, 0, 0, 0, 0]);
+    expect(presenceWords(there.ana, 8)).toBe('not there at any time');
   });
 });
 
@@ -329,6 +375,40 @@ describe('effects that go somewhere, burst, or stay on somebody', () => {
     expect(Math.max(...drawn(moving))).toBeLessThan(here);
   });
 
+  it('trail from where somebody came to, and not across a jump or from where they were not', () => {
+    const doc = stage();
+    const run = effectOf(apply(doc, [{ op: 'set_effect', sceneId: 'sc1', effectId: 'tr', kind: 'trail', at: { entityId: 'june' }, strength: 1 }]), 'tr');
+    const june = doc.scenes[0]!.entities.find(({ id }) => id === 'june')!;
+    const hosts = (xAt: (t: number) => number, presence?: EffectHost['entity']['presence']) => (t: number) => (_id: string, at = t): EffectHost => ({ entity: { ...june, presence }, position: { x: xAt(at), y: 0, z: 0 } });
+    const reach = (hostOf: ReturnType<ReturnType<typeof hosts>>, t: number) => Math.max(...effectStand(run, t, hostOf)!.path.map(({ x }) => Math.abs(x - effectStand(run, t, hostOf)!.place.x)));
+    // Walks, is 20 m on from one moment to the next at 4 s, and walks on.
+    const jumps = hosts((t) => t + (t >= 4 ? 20 : 0));
+    expect(reach(jumps(4.3), 4.3)).toBeLessThan(0.5);
+    // A dash of 40 m/s is a way gone, however fast.
+    const dash = hosts((t) => Math.max(0, t - 4) * 40);
+    expect(reach(dash(4.5), 4.5)).toBeGreaterThan(15);
+    // Away from 3 s to 4: what was before is not joined to what is after.
+    const back = hosts((t) => t * 2, [{ from: 0, to: 3, fadeIn: 0, fadeOut: 0 }, { from: 4, fadeIn: 0, fadeOut: 0 }]);
+    expect(reach(back(4.2), 4.2)).toBeLessThan(0.45);
+  });
+
+  it('go with the part of the body they are on, also of somebody who lies down', () => {
+    const ops = (more: object) => [
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'bo', assetId: 'person.man', x: 3, z: 0, headingDeg: 0 },
+      { op: 'set_marks', shotId: 'sh1', entityId: 'bo', marks: [{ time: 0, x: 3, z: 0, gait: 'stand', ...more }] },
+      { op: 'set_effect', sceneId: 'sc1', effectId: 'burn', kind: 'fire', at: { entityId: 'bo', part: 'head' } },
+    ];
+    const headAt = (more: object) => {
+      const scene = apply(createLayoutDoc(), ops(more)).scenes[0]!;
+      return effectStand(scene.effects![0]!, 1, sceneHosts(scene, scene.shots[0]!))!.place;
+    };
+    expect(headAt({}).y).toBeCloseTo(1.8, 1);
+    const lying = headAt({ gait: 'lie' });
+    expect(lying.y).toBeLessThan(0.45);
+    // By where the head is, and not over the feet.
+    expect(Math.hypot(lying.x - 3, lying.z)).toBeGreaterThan(0.5);
+  });
+
   it('leave dust where it was kicked up, and do not carry it along', () => {
     const doc = apply(pair(), [
       { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: 0, z: 0, gait: 'run' }, { time: 2, x: 12, z: 0, gait: 'run' }] },
@@ -446,13 +526,58 @@ describe('an effect put on a blow', () => {
     const doc = put(fought(), 'hit', 2.4);
     const starts = (...beats: Beat[]) => effectOf(apply(doc, [fight(...beats)]), 'hit').start;
     expect(starts(JAB, { ...CROSS, atS: 3 }, { ...KICK, atS: 5 })).toBe(3);
-    // One put in before it, one taken out, and another move in its place.
+    // One put in before it, and one taken out.
     expect(starts({ ...JAB, atS: 0.6 }, { atS: 2, move: 'hook' }, { ...CROSS, atS: 3.2 }, { ...KICK, atS: 5 })).toBe(3.2);
     expect(starts({ ...CROSS, atS: 1.5 }, KICK)).toBe(1.5);
-    expect(starts(JAB, { ...CROSS, move: 'uppercut', atS: 2.8 }, KICK)).toBe(2.8);
     // The same with two operations in one batch, and the effect made in it.
     const once = apply(fought(), [{ op: 'set_effect', effectId: 'hit', kind: 'dust', onBlow: { by: 'june', atS: 2.4 } }, fight(JAB, { ...CROSS, atS: 3 }, { ...KICK, atS: 5 })]);
     expect(effectOf(once, 'hit').start).toBe(3);
+  });
+
+  /** The effects there are after a batch, and what its answer says of those that were on a blow. */
+  const after = (doc: LayoutDoc, ...ops: unknown[]) => {
+    const result = applyLayoutOps(doc, ops);
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    return { ids: (result.doc.scenes[0]!.effects ?? []).map((effect) => effect.id), doc: result.doc, progress: result.progress, followed: (result.followed ?? []).map(({ effectId, gone }) => [effectId, gone]) };
+  };
+
+  it('stays on its blow when its kind changes, and leaves it for a time, a place or a kind of its own', () => {
+    const doc = put(fought(), 'hit', 2.4);
+    const ring = after(doc, { op: 'set_effect', effectId: 'hit', kind: 'shockwave' }, fight(JAB, { ...CROSS, atS: 3 }, { ...KICK, atS: 5 }));
+    expect(effectOf(ring.doc, 'hit')).toMatchObject({ kind: 'shockwave', start: 3, blow: { by: 'june' } });
+    expect(placeOf(ring.doc, 'hit').y).toBeCloseTo(0, 2);
+    const own = after(doc, { op: 'set_effect', effectId: 'hit', startS: 3 });
+    expect(effectOf(own.doc, 'hit').blow).toBeUndefined();
+    expect(own.progress[0]).toMatch(/, which is on no blow now$/u);
+    expect(after(doc, { op: 'set_effect', effectId: 'hit', strength: 1 }).progress[0]).not.toMatch(/blow/u);
+  });
+
+  it('goes with a blow that goes, is dodged now, or is another move, never to another blow, and the answer says so', () => {
+    const doc = put(fought(), 'hit', 2.4);
+    for (const beats of [[JAB, KICK], [JAB, { ...CROSS, move: 'uppercut' }, KICK]]) {
+      const { ids, followed, progress } = after(doc, fight(...beats));
+      expect([ids, followed]).toEqual([[], [['hit', true]]]);
+      expect(progress[0]).toMatch(/; hit \(impact_flash\) went with the blow it was on, which is there no more$/u);
+    }
+    const dodged = after(doc, { op: 'set_environment', sceneId: 'sc1', lighting: 'night' }, fight(JAB, { ...CROSS, outcome: 'dodged' }, KICK));
+    expect(dodged.ids).toEqual([]);
+    expect(dodged.progress[0]).not.toMatch(/hit/u);
+    expect(dodged.progress[1]).toMatch(/; hit \(impact_flash\) went with the blow it was on, which is dodged now$/u);
+    expect(validateLayoutDoc(dodged.doc)).toEqual([]);
+    // One that only moved is told too, and one that did not is not.
+    const later = after(doc, fight(JAB, { ...CROSS, atS: 3 }, KICK));
+    expect(later.progress[0]).toMatch(/; hit \(impact_flash\) moved with its blow to 3s$/u);
+    expect(after(doc, fight(JAB, CROSS, { ...KICK, atS: 5 })).followed).toEqual([]);
+  });
+
+  it('is put back on it by a later operation of the same batch, and goes with the one who strikes', () => {
+    const doc = put(fought(), 'hit', 2.4);
+    const again = after(doc, { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [] }, fight(JAB, { ...CROSS, atS: 3.4 }));
+    expect([again.ids, again.followed]).toEqual([['hit'], [['hit', false]]]);
+    expect(effectOf(again.doc, 'hit').start).toBe(3.4);
+    const alone = after(doc, { op: 'remove_entity', entityId: 'june' });
+    expect(alone.ids).toEqual([]);
+    expect(alone.progress[0]).toMatch(/hit/u);
   });
 
   it('goes where the blow lands now when the fighters are moved, and stands still when nothing of it changed', () => {
@@ -468,18 +593,13 @@ describe('an effect put on a blow', () => {
     expect(other.scenes[0]!.effects).toEqual(doc.scenes[0]!.effects);
   });
 
-  it('is told of when the blow lands no more: dodged now, gone, or out of reach', () => {
+  it('is told of when its blow is out of reach, and is still on it', () => {
     const doc = put(fought(), 'hit', 2.4);
-    expect(stray(apply(doc, [fight(JAB, { ...CROSS, outcome: 'dodged' }, KICK)]))).toEqual(['hit']);
-    const gone = apply(doc, [fight(JAB, KICK)]);
-    expect(stray(gone)).toEqual(['hit']);
-    expect(effectOf(gone, 'hit')).toEqual(effectOf(doc, 'hit'));
     // Only one of them is moved: the report calls it a blow that misses, and no effect can be put on it.
     const apart = apply(doc, [{ op: 'move_entity', entityId: 'ray', x: 6, z: 0 }]);
     expect(stray(apart)).toEqual(['hit']);
     expect(refusal(apart, { op: 'set_effect', effectId: 'x', kind: 'dust', onBlow: { by: 'june' } }).message).toMatch(/no blow of "june" lands/u);
-    // Given a time of its own it is on no blow.
-    expect(effectOf(apply(doc, [{ op: 'set_effect', effectId: 'hit', startS: 3 }]), 'hit').blow).toBeUndefined();
+    expect(effectOf(apart, 'hit')).toEqual(effectOf(doc, 'hit'));
   });
 
   it('is on the blow meant among many alike', () => {

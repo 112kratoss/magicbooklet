@@ -13,7 +13,7 @@ import { FOG_COLOUR, FOG_HORIZON_M, effectBoundsAt, fogLosesAt, fogsTogether, ty
 import { sceneHosts } from './layout-effects-hosts';
 import { EffectBits, hostsAt, type EffectRoom, type RootOf } from './layout-effects-view';
 import type { PictureHaze, PictureVeil } from './layout-picture-raster';
-import { isPresentAt } from './layout-presence';
+import { entitiesInShot, isPresentAt } from './layout-presence';
 
 /** A frame a few hundred pixels wide: a flake is less than one of them, and a puff needs no more than 80 triangles. */
 const PICTURE_ROOM: EffectRoom = { puffs: 600, rods: 600, flakes: 1500, roundness: 1 };
@@ -26,7 +26,7 @@ export class PictureEffects {
   private readonly past: EffectHosts | null;
 
   constructor(scene: THREE.Scene, layoutScene: LayoutScene, shot: LayoutShot) {
-    this.entities = new Map(layoutScene.entities.map((entity) => [entity.id, entity]));
+    this.entities = new Map(entitiesInShot(layoutScene, shot).map((entity) => [entity.id, entity]));
     const all = layoutScene.effects ?? [];
     this.effects = all.filter((effect) => effect.kind !== 'fog');
     this.fogs = all.filter((effect) => effect.kind === 'fog');

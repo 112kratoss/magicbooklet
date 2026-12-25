@@ -5,7 +5,8 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { searchLayoutCatalogue } from '@/lib/layout-agent-catalogue';
 import { EFFECT_KINDS } from '@/lib/layout-effects';
-import { effectPromptWords, shotEffectPromptWords } from '@/lib/layout-effects-report';
+import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
+import { effectPromptWords } from '@/lib/layout-effects-report';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { LAYOUT_REPORT_RENDER_LIMIT, buildLayoutReport, buildLayoutShotReport, renderLayoutReport, renderLayoutShot } from '@/lib/layout-shot-report';
 
@@ -77,6 +78,47 @@ describe('the report of somebody who is not always there', () => {
   });
 });
 
+describe('the report of who comes and goes with somebody else, or is moved while away', () => {
+  const ride = [
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'car', assetId: 'vehicle.suv', x: 0, z: 0, label: 'Car' },
+    person('ana', 0, 0),
+    { op: 'attach_entity', entityId: 'ana', parentId: 'car' },
+    { op: 'set_presence', entityId: 'car', spans: [{ fromS: 4 }] },
+  ];
+
+  it('has a rider there as long as what they ride in is', () => {
+    const ana = report(...ride).subjects.find(({ id }) => id === 'ana')!;
+    expect(ana.there).toBe('there 4-8s');
+    expect(ana.samples.map(({ absent }) => absent === true)).toEqual(ana.samples.map(({ t }) => t < 4));
+  });
+
+  it('keeps somebody who is there until the shot ends in its last frame', () => {
+    const last = (spans: object[]) => report(person('ana', 0, 0), { op: 'set_presence', entityId: 'ana', spans }).subjects[0]!.samples.at(-1)!;
+    expect(last([{ fromS: 4, toS: 8 }])).toMatchObject({ t: 8 });
+    expect(last([{ fromS: 4, toS: 8 }]).absent).toBeUndefined();
+    // One who fades out as it ends is gone when it has.
+    expect(last([{ fromS: 4, toS: 8, fadeOutS: 1 }]).absent).toBe(true);
+    expect(last([{ fromS: 4, toS: 7.9 }]).absent).toBe(true);
+  });
+
+  it('says somebody comes after the shot has ended, and not from ten to eight', () => {
+    const late = report(person('ana', 0, 0), { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 10 }] });
+    expect(problem(late, 'never_in_frame')?.message).toContain('it comes at 10s, after the shot has ended');
+    expect(JSON.stringify(late)).not.toContain('10-8s');
+  });
+
+  it('does not judge how fast somebody went while they were away', () => {
+    const jump = (spans: object[]) => {
+      const marks = [{ time: 0, x: -2, z: 0, gait: 'walk' }, { time: 3, x: -2, z: 0, gait: 'walk' }, { time: 4, x: 10, z: -4, gait: 'walk' }];
+      return report(person('ana', -2, 0), { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks }, { op: 'set_presence', entityId: 'ana', spans }).problems.map(({ kind }) => kind);
+    };
+    expect(jump([])).toEqual(expect.arrayContaining(['impossible_speed', 'gait_speed']));
+    const away = jump([{ fromS: 0, toS: 3 }, { fromS: 4 }]);
+    expect(away).not.toContain('impossible_speed');
+    expect(away).not.toContain('gait_speed');
+  });
+});
+
 describe('the report of effects', () => {
   it('gives each its time, size, place in the picture and colour', () => {
     const said = text(person('ana', -2, 0), effect('burn', 'fire', { at: { x: 1.5, z: 0 }, startS: 1, lengthS: 3 }), effect('flakes', 'snow'));
@@ -93,7 +135,58 @@ describe('the report of effects', () => {
   it('warns of one that stands before somebody, and not of the one that is on them', () => {
     const wall = report(person('ana', 0, -2), effect('wall', 'smoke', { at: { x: 0, z: 2 }, sizeM: 6 }));
     expect(problem(wall, 'effect_hides_subject')?.entityIds).toEqual(['ana']);
-    expect(problem(report(person('ana', 0, 0), effect('burn', 'fire', { at: { entityId: 'ana' }, sizeM: 3 })), 'effect_hides_subject')).toBeUndefined();
+    expect(problem(report(person('ana', 0, 0), effect('burn', 'fire', { at: { entityId: 'ana' }, sizeM: 1.5 })), 'effect_hides_subject')).toBeUndefined();
+  });
+
+  it('counts what is on somebody too, once it is more than they wear', () => {
+    const smoke = report(person('ana', 0, 0), effect('sm', 'smoke', { at: { entityId: 'ana' }, sizeM: 4, strength: 1 }));
+    expect(problem(smoke, 'effect_hides_subject')?.message).toMatch(/^ana .*is hidden by sm \(smoke\) for most of the time/);
+    expect(problem(report(person('ana', 0, 0), effect('glow', 'aura', { at: { entityId: 'ana' }, sizeM: 4 })), 'effect_hides_subject')).toBeUndefined();
+  });
+
+  it('says nothing of a fire far to the side, level with the camera or behind it', () => {
+    for (const z of [6, 5.9, 12]) {
+      const found = report(person('ana', 0, 0), effect('burn', 'fire', { at: { x: -50, z } }));
+      expect(problem(found, 'effect_hides_subject')).toBeUndefined();
+      expect(found.effects![0]).toMatchObject({ inFrameShare: 0, frameShare: 0 });
+    }
+    // One right before the lens still fills the picture.
+    expect(report(person('ana', 0, 0), effect('burn', 'fire', { at: { x: 0, z: 5.5 }, sizeM: 3 })).effects![0]!.frameShare).toBeGreaterThan(0.6);
+  });
+
+  it('adds effects up, and tells of a face that is covered by itself', () => {
+    const ana = person('ana', 0, 0);
+    const beside = (id: string, x: number) => effect(id, 'fire', { at: { x, z: 1 }, sizeM: 2, strength: 1 });
+    const [left, right] = [beside('left', -0.4), beside('right', 0.4)];
+    expect(problem(report(ana, left), 'effect_hides_subject')).toBeUndefined();
+    expect(problem(report(ana, right), 'effect_hides_subject')).toBeUndefined();
+    const both = problem(report(ana, left, right), 'effect_hides_subject');
+    expect(both?.entityIds).toEqual(['ana']);
+    expect(both?.message).toMatch(/left \(fire\)/);
+    expect(both?.message).toMatch(/right \(fire\)/);
+    const face = report(person('ana', 0, 0), effect('puff', 'fire', { at: { x: 0, y: 1.45, z: 0.6 }, sizeM: 0.8, strength: 1 }));
+    expect(problem(face, 'effect_hides_subject')?.message).toMatch(/^the face of ana .*is hidden by puff \(fire\)/);
+  });
+
+  it('takes one line for all who are behind the same, however many they are', () => {
+    const crowd = Array.from({ length: 10 }, (_, i) => person(`p${i}`, (i - 4.5) * 0.5, -3));
+    const smokes = [-1.4, -0.5, 0.5, 1.4].map((x, i) => effect(`s${i}`, 'smoke', { at: { x, z: 2 }, sizeM: 5, strength: 1 }));
+    const found = report(...crowd, ...smokes).problems.filter(({ kind }) => kind === 'effect_hides_subject');
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.length).toBeLessThanOrEqual(3);
+    // Nobody is in two of them.
+    const named = found.flatMap(({ entityIds }) => entityIds ?? []);
+    expect(new Set(named).size).toBe(named.length);
+    expect(named.length).toBeGreaterThan(3);
+  });
+
+  it('cuts the time of an effect to the time whom it is on is there, and says who is away of those it goes to', () => {
+    const late = [person('ana', -1, 0), person('ben', 1, 0), { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 5 }] }];
+    expect(report(...late, effect('glow', 'aura', { at: { entityId: 'ana' } })).effects![0]).toMatchObject({ fromS: 5, toS: 8 });
+    const leaves = [person('ana', -1, 0), { op: 'set_presence', entityId: 'ana', spans: [{ fromS: 0, toS: 3 }] }];
+    expect(report(...leaves, effect('boom', 'explosion', { at: { entityId: 'ana' }, startS: 2 })).effects![0]).toMatchObject({ fromS: 2, toS: 3 });
+    const ray = report(...late, effect('ray', 'beam', { at: { entityId: 'ben' }, to: { entityId: 'ana' }, startS: 1 }));
+    expect(problem(ray, 'effect_unseen')?.message).toMatch(/^ray \(beam\) goes to ana.*, who is not there while it plays/);
   });
 
   it('warns of fog that leaves nothing of somebody, and not of a thin one', () => {
@@ -136,7 +229,7 @@ describe('the report of effects', () => {
 
   it('stays inside the length a report may have, however many there are', () => {
     const many = Array.from({ length: 24 }, (_, i) => effect(`a-long-name-for-a-fire-${i}`, 'fire', { at: { x: i % 5, z: -i } }));
-    const crowd = Array.from({ length: 8 }, (_, i) => person(`person-${i}`, i - 4, -3));
+    const crowd = Array.from({ length: 30 }, (_, i) => person(`person-${i}`, (i % 8) - 4, -3 - Math.floor(i / 8)));
     const said = text(...crowd, ...many);
     expect(said.length).toBeLessThanOrEqual(LAYOUT_REPORT_RENDER_LIMIT);
     // Its lines go whole before the people do, and are given whole to who asks for them.
@@ -147,6 +240,16 @@ describe('the report of effects', () => {
 });
 
 describe('what a prompt says of effects', () => {
+  it('names only what the camera sees', () => {
+    const doc = build([camera, person('ana', 0, 0), effect('burn', 'fire', { at: { x: 0, z: 30 } }), effect('flakes', 'snow')]);
+    expect(shotEffectPromptWords(doc, 'sh1')).toContain('the white shapes are snow');
+    expect(shotEffectPromptWords(doc, 'sh1')).not.toContain('fire');
+    expect(renderLayoutReport(buildLayoutReport(doc))).toContain('EFFECT_COLOURS: white = snow in the clip');
+    const none = build([{ op: 'remove_entity', entityId: 'flakes' }], doc);
+    expect(shotEffectPromptWords(none, 'sh1')).toBe('');
+    expect(renderLayoutReport(buildLayoutReport(none))).not.toContain('EFFECT_COLOURS');
+  });
+
   it('names each colour once, whatever wears it', () => {
     expect(effectPromptWords([])).toBe('');
     expect(effectPromptWords([{ kind: 'fire', family: 'hot' }, { kind: 'explosion', family: 'hot' }, { kind: 'snow', family: 'air' }])).toContain(
@@ -155,7 +258,7 @@ describe('what a prompt says of effects', () => {
   });
 
   it('leaves out one that starts after the shot is over', () => {
-    const doc = build([effect('burn', 'fire', { at: { x: 0, z: 0 }, startS: 6 })]);
+    const doc = build([camera, effect('burn', 'fire', { at: { x: 0, z: 0 }, startS: 6 })]);
     expect(shotEffectPromptWords(doc, 'sh1')).toContain('fire');
     expect(shotEffectPromptWords(build([{ op: 'update_shot', shotId: 'sh1', durationS: 4 }], doc), 'sh1')).toBe('');
   });

@@ -12,7 +12,7 @@ import type { ActorMark, CameraState, Entity, EntityState, ShotState, V3 } from 
 
 import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { liesAt } from './layout-fight';
-import { isPresentAt } from './layout-presence';
+import { entitiesInShot, isPresentAt } from './layout-presence';
 import { projectPoint, sizeFromFill } from './layout-shot-report';
 
 const NEAR = 0.05;
@@ -148,9 +148,11 @@ function namesOf(subjects: readonly Entity[]): Map<string, string> {
 }
 
 export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
-  const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
-  if (!scene) throw new Error(`no shot "${shotId}"`);
-  const shot = scene.shots.find((candidate) => candidate.id === shotId)!;
+  const stored = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
+  if (!stored) throw new Error(`no shot "${shotId}"`);
+  const shot = stored.shots.find((candidate) => candidate.id === shotId)!;
+  const entities = entitiesInShot(stored, shot);
+  const scene: LayoutScene = entities === stored.entities ? stored : { ...stored, entities };
   const evaluator = new ShotEvaluator(scene, shot);
   const aspect = ASPECT_RATIOS[shot.aspect];
   const byId = new Map(scene.entities.map((entity) => [entity.id, entity]));

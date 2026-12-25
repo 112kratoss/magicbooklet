@@ -9,14 +9,17 @@ import type { EntityState } from '@/vendor/blockout/engine/types';
 
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { EffectHost, EffectHosts } from './layout-effects';
+import { entitiesInShot } from './layout-presence';
 
 /** Times nearer than this are one moment. */
 const GRID_S = 1 / 120;
+/** Moments remembered: a streak holds about thirty, and what is played is not asked for again. */
+const REMEMBERED = 256;
 
 /** Answers for the time asked, or for `now()` where none is. It holds for as long as the scene and the shot are these objects. */
 export function sceneHosts(scene: LayoutScene, shot: LayoutShot, now: () => number = () => 0): EffectHosts {
   const evaluator = new ShotEvaluator(scene, shot);
-  const entities = new Map(scene.entities.map((entity) => [entity.id, entity]));
+  const entities = new Map(entitiesInShot(scene, shot).map((entity) => [entity.id, entity]));
   const moments = new Map<number, Map<string, EntityState>>();
   return (entityId, at): EffectHost | null => {
     const entity = entities.get(entityId);
@@ -26,8 +29,9 @@ export function sceneHosts(scene: LayoutScene, shot: LayoutShot, now: () => numb
     if (!states) {
       states = new Map(evaluator.evaluate(step * GRID_S).entities.map((state) => [state.entityId, state]));
       moments.set(step, states);
+      if (moments.size > REMEMBERED) moments.delete(moments.keys().next().value!);
     }
     const state = states.get(entityId);
-    return { entity, position: state?.position ?? entity.transform.position, heading: state?.heading ?? entity.transform.rotationY };
+    return { entity, position: state?.position ?? entity.transform.position, heading: state?.heading ?? entity.transform.rotationY, posed: () => state ?? null };
   };
 }

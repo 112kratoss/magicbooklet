@@ -5,7 +5,8 @@
  * An effect on a blow stores its own time and place, as every effect does, so that whatever draws
  * or reads it needs no fight. What ties it to the blow is that each batch of operations puts it
  * back on that blow (`BlowTies`), whichever operation moved it: a beat sent at another time, one put
- * in before it, or the fighters taken somewhere else.
+ * in before it, or the fighters taken somewhere else. The blow is known by who strikes whom with
+ * what. When it is there no more, or is dodged, the effect goes with it, and the batch says so.
  */
 
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
@@ -62,7 +63,7 @@ export class BlowReader {
 
   /** Whether it strikes anything: not one that is dodged or ducked, nor one the shot report says misses. A blocked one does. */
   lands(blow: SceneBlow): boolean {
-    if (blow.outcome === 'dodged' || blow.outcome === 'ducked') return false;
+    if (isDodged(blow)) return false;
     const meeting = this.meeting(blow);
     return meeting !== null && blowMissesBy(meeting.by, meeting.on, blow) <= BLOW_REACHES_M * meeting.on.stand.scale;
   }
@@ -83,6 +84,12 @@ export function landedBlows(scene: LayoutScene, by?: string): SceneBlow[] {
   return sceneBlows(scene).filter((blow) => (by === undefined || blow.by === by) && reader.lands(blow));
 }
 
+/** Whether an effect of this kind can be on a blow: not weather, not one that is drawn round somebody, nor one that has to go somewhere. */
+export const goesOnBlows = (kind: LayoutEffect['kind']): boolean => {
+  const { weather, onSomebody, to } = effectKind(kind);
+  return !weather && !onSomebody && to !== 'must';
+};
+
 /** Whether an effect of this kind goes on the ground under a blow, and not where it strikes. */
 export const blowGround = (effect: Pick<LayoutEffect, 'kind'>): boolean => effectKind(effect.kind).part === 'feet';
 
@@ -99,8 +106,8 @@ const ALONE = 1e5;
 /**
  * Which blow of a fighter one of their earlier blows has become, in a fight that was sent again. The
  * two lists are laid side by side, in order: as many pairs as can be of the same move at the same
- * person, and of those that would do as well the nearest in time. A blow without a partner is the
- * one with its number, if there are as many as before: its move was changed.
+ * person, and of those that would do as well the nearest in time. A blow without a partner is gone:
+ * another move, or the same at somebody else, is another blow.
  */
 export function sameBlow(before: readonly SceneBlow[], after: readonly SceneBlow[], blow: SceneBlow): SceneBlow | null {
   const pair = (i: number, j: number): number => {
@@ -120,7 +127,7 @@ export function sameBlow(before: readonly SceneBlow[], after: readonly SceneBlow
     } else if (cost[i]![j] === ALONE + cost[i + 1]![j]!) i++;
     else j++;
   }
-  return before.length === after.length ? (after[at] ?? null) : null;
+  return null;
 }
 
 /** The effects that were put on a blow which is no longer there, or no longer lands. */
@@ -135,53 +142,106 @@ export function effectsOffTheirBlow(scene: LayoutScene): LayoutEffect[] {
   });
 }
 
+/** What became of an effect that was on a blow, for the answer to the batch that did it. */
+export interface FollowedBlow {
+  /** The operation that did it. */
+  index: number;
+  effectId: string;
+  gone: boolean;
+  /** `hit (impact_flash) moved with its blow to 3s`. */
+  words: string;
+}
+
+interface Tie {
+  scene: LayoutScene;
+  /** All the fighter's blows, as they were when this one was last there. */
+  own: SceneBlow[];
+  blow: SceneBlow;
+  /** Not there after the last operation. A later one of the batch may still put it back, as one that clears a fight and sets it again does. */
+  lost: boolean;
+  /** The operation that last changed it. */
+  index: number;
+  /** The effect as it was before the batch. */
+  was: Pick<LayoutEffect, 'start' | 'at'>;
+}
+
+/** Nearer than this to where it was, metres, an effect has not moved. */
+const STILL_M = 0.005;
+const isDodged = ({ outcome }: Pick<SceneBlow, 'outcome'>): boolean => outcome === 'dodged' || outcome === 'ducked';
+
 /**
  * Keeps the effects that are on a blow on it while a batch changes the fights: `before` ahead of an
  * operation and `after` behind it follow each blow to the time it has now, and `settle` at the end
- * of the batch puts each effect where its blow ends. An effect whose blow is gone stays where it
- * was, and the shot report says so.
+ * of the batch puts each effect where its blow ends, and takes away those whose blow is gone or
+ * dodged. One whose blow falls short, since only one of the two was moved, stays where it was: the
+ * blow is still meant, and the shot report says that it misses.
+ *
+ * Effects are known by the object: one that an operation wrote anew is what that operation made it.
  */
 export class BlowTies {
-  private held: { scene: LayoutScene; blows: SceneBlow[]; ties: { effectId: string; blow: SceneBlow }[] }[] = [];
+  private readonly ties = new Map<LayoutEffect, Tie>();
+  private last = 0;
 
   before(scenes: readonly LayoutScene[]): void {
-    this.held = scenes.flatMap((scene) => {
-      if (!scene.effects?.some((effect) => effect.blow)) return [];
+    for (const scene of scenes) {
+      if (!scene.effects?.some((effect) => effect.blow)) continue;
       const blows = sceneBlows(scene);
-      const ties = scene.effects.flatMap((effect) => {
-        const blow = blowOf(effect, blows);
-        return blow ? [{ effectId: effect.id, blow }] : [];
-      });
-      return ties.length > 0 ? [{ scene, blows, ties }] : [];
-    });
-  }
-
-  after(): void {
-    for (const { scene, blows, ties } of this.held) {
-      const now = sceneBlows(scene);
-      for (const { effectId, blow } of ties) {
-        const effect = scene.effects?.find((one) => one.id === effectId);
-        // The operation itself may have taken it off, or put it on another.
-        if (effect?.blow?.by !== blow.by || Math.abs(effect.start - blow.atS) > SAME_S) continue;
-        const own = (all: readonly SceneBlow[]) => all.filter((one) => one.by === blow.by);
-        const meant = sameBlow(own(blows), own(now), blow);
-        if (meant) effect.start = meant.atS;
+      for (const effect of scene.effects) {
+        const tie = this.ties.get(effect);
+        const blow = tie?.lost ? null : blowOf(effect, blows);
+        if (blow) this.ties.set(effect, { scene, own: blows.filter((one) => one.by === blow.by), blow, lost: false, index: tie?.index ?? 0, was: tie?.was ?? { start: effect.start, at: effect.at } });
       }
     }
-    this.held = [];
   }
 
-  static settle(scenes: readonly LayoutScene[]): void {
+  after(index: number): void {
+    this.last = index;
+    for (const [effect, tie] of this.ties) {
+      if (!tie.scene.effects?.includes(effect)) {
+        this.ties.delete(effect);
+        continue;
+      }
+      const own = sceneBlows(tie.scene).filter((one) => one.by === tie.blow.by);
+      const meant = sameBlow(tie.own, own, tie.blow);
+      if (!meant) {
+        if (!tie.lost) Object.assign(tie, { lost: true, index });
+        continue;
+      }
+      if (tie.lost || meant.atS !== tie.blow.atS || meant.outcome !== tie.blow.outcome) tie.index = index;
+      Object.assign(tie, { own, blow: meant, lost: false });
+      effect.start = meant.atS;
+    }
+  }
+
+  settle(scenes: readonly LayoutScene[]): FollowedBlow[] {
+    const found: FollowedBlow[] = [];
     for (const scene of scenes) {
       const tied = (scene.effects ?? []).filter((effect) => effect.blow);
       if (tied.length === 0) continue;
       const blows = sceneBlows(scene);
       const reader = new BlowReader(scene);
       for (const effect of tied) {
+        const tie = this.ties.get(effect);
+        const called = `${effect.id} (${effect.kind})`;
+        if (tie && (tie.lost || isDodged(tie.blow))) {
+          found.push({ index: tie.index, effectId: effect.id, gone: true, words: `${called} went with the blow it was on, which is ${tie.lost ? 'there no more' : 'dodged now'}` });
+          continue;
+        }
         const blow = blowOf(effect, blows);
-        const place = blow && reader.place(blow, blowGround(effect));
+        const place = blow && reader.lands(blow) ? reader.place(blow, blowGround(effect)) : null;
         if (place) effect.at = place;
+        if (!tie) continue;
+        const later = Math.abs(effect.start - tie.was.start) > SAME_S;
+        const [from, to] = [tie.was.at as V3, effect.at as V3];
+        if (later || Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) > STILL_M) {
+          found.push({ index: later ? tie.index : this.last, effectId: effect.id, gone: false, words: `${called} moved with its blow${later ? ` to ${Math.round(effect.start * 100) / 100}s` : ''}` });
+        }
       }
+      const gone = new Set(found.filter((one) => one.gone).map((one) => one.effectId));
+      const kept = scene.effects!.filter((effect) => !gone.has(effect.id));
+      if (kept.length > 0) scene.effects = kept;
+      else delete scene.effects;
     }
+    return found;
   }
 }
