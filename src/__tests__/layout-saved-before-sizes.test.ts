@@ -21,7 +21,9 @@ import saved from './fixtures/layout-before-sizes.json';
 // changes these, and one that only gives things sizes does not. The reports are since then without the
 // overlaps nobody would see: a couch was held to be as deep as it is wide, and a tree as wide as its
 // crown from the ground up. Held against the models as they are drawn, 178 such lines of this layout
-// went, none of two that are more than 10 cm in each other, and 6 came.
+// went, none of two that are more than 10 cm in each other, and 6 came. Of the drawing two things are
+// meant to be new, both plain faults before: the goal has a net of strands in place of a board, and the
+// gazebo a railing in place of a plate across its floor. Every other piece is where it was.
 const doc = saved as unknown as LayoutDoc;
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
 
@@ -72,6 +74,6 @@ describe('a layout saved before things had sizes', () => {
   });
 
   it('is drawn the same, piece by piece', () => {
-    expect(digest(drawn(doc))).toBe('c189b75ea9cefd8ac904911184378ffb7344a86c92f2edb51cf5f01d060997be');
+    expect(digest(drawn(doc))).toBe('0297cb1e0365caa02366fbc9efc2e9478f3bdf29c3d8f78ff2e24b34eab4607e');
   });
 });

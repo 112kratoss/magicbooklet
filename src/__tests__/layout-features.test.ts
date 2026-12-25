@@ -43,7 +43,7 @@ describe('the features a layout uses', () => {
     expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses']);
     expect(layoutFeaturesOf(savedFight)).toEqual([]);
     // Its street goes on, as every street chosen now does; one that was saved before does not.
-    expect(layoutFeaturesOf(buildSampleLayout())).toEqual(['realSizes', 'onwardSets']);
+    expect(layoutFeaturesOf(buildSampleLayout())).toEqual(['onwardSets']);
     expect(layoutFeaturesOf(createLayoutDoc())).toEqual([]);
   });
 
@@ -157,6 +157,8 @@ describe('a field or a value new to the document is a feature with a name', () =
         continue;
       }
       for (const key of optional) {
+        // It holds nothing of its own: whatever object is in it has its line above, and its fields a name.
+        if (key === 'params') continue;
         if (!(known.optional as string[]).includes(key) && !keysNamed.has(key)) problems.push(`${where}: "${key}" is a new field. Name it in LAYOUT_FEATURES`);
       }
     }
@@ -198,7 +200,7 @@ describe('a field or a value new to the document is a feature with a name', () =
   });
 
   it('and no name is given to what every layout may already hold, which would ask old pages to reload for nothing', () => {
-    const old = new Set([...vocabulary.joints, ...vocabulary.objects.filter((object) => !object.required.some((key) => ['outcome', 'goesOnM'].includes(key))).flatMap((object) => [...object.required, ...object.optional])]);
+    const old = new Set([...vocabulary.joints, ...vocabulary.objects.filter((object) => !object.required.some((key) => ['outcome', 'sizeX', 'goesOnM'].includes(key))).flatMap((object) => [...object.required, ...object.optional])]);
     expect([...keysNamed].filter((key) => old.has(key))).toEqual([]);
     for (const [name, feature] of Object.entries(FEATURES)) {
       expect((feature.keys ?? []).length + Object.keys(feature.values ?? {}).length + Object.keys(feature.beyond ?? {}).length, name).toBeGreaterThan(0);

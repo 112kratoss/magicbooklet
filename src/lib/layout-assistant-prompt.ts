@@ -204,6 +204,8 @@ export interface LayoutAssistantView {
   json: string | null;
   /** What was left out of `json`, in our words. */
   leftOut: string[];
+  /** What stands in the scene's set and where; null without a set. */
+  stands: string | null;
   reports: LayoutAgentReport[];
 }
 
@@ -270,8 +272,8 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string, fir
   }
   const kit = scene.entities.find((entity) => LAYOUT_KIT_IDS.has(entity.assetId));
   const set = kit && layoutSetWords(kit.assetId, goesOn(kit) !== null);
-  if (set) leftOut.push(`What stands in ${kit.assetId}: ${set}`);
-  return { shotId, sceneId: scene.id, json, leftOut, reports: reportShots(doc, [shotId], { first, hidden }) };
+  const stands = set ? `What stands in ${kit.assetId}: ${set}` : null;
+  return { shotId, sceneId: scene.id, json, leftOut, stands, reports: reportShots(doc, [shotId], { first, hidden }) };
 }
 
 /**
@@ -354,6 +356,7 @@ export function buildLayoutAssistantUserPrompt({
     `LAYOUT (data, at version ${docVersion})`,
     view.json,
     ...view.leftOut,
+    ...(view.stands ? [view.stands] : []),
     '',
     'REPORT (data)',
     reportText(view.reports),

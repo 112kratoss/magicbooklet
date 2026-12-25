@@ -52,8 +52,8 @@ export const LAYOUT_FEATURES = {
   presence: { keys: ['presence'] },
   /** Fire, smoke, weather, beams and blasts (layout-effects.ts). */
   effects: { keys: ['effects'] },
-  /** Things in metres: a shape's sides, a built thing, a giant or a toy, a camera under 10 cm up, and a camera or a thing over 500 m up (layout-entity-size.ts). */
-  realSizes: { keys: ['params', 'parts'], values: { assetId: ['prim.sphere', 'prim.cone', 'prim.ring', 'prim.capsule', 'prim.object'] }, beyond: { scale: [0.25, 4], y: [-500, 500], cameraY: [0.1, 1000] } },
+  /** Things in metres: a shape's sides, a built thing, a giant or a toy, a camera under 10 cm up, and a camera or a thing over 500 m up (layout-entity-size.ts). `params` holds a size, a stage's sides, a crowd or how far a street goes on: each names itself. */
+  realSizes: { keys: ['sizeX', 'parts'], values: { assetId: ['prim.sphere', 'prim.cone', 'prim.ring', 'prim.capsule', 'prim.object'] }, beyond: { scale: [0.25, 4], y: [-500, 500], cameraY: [0.1, 1000] } },
   /** Animals, creatures and vehicles of our own (layout-creatures.ts, layout-vehicle-models.ts). */
   standIns: { values: { assetId: ['animal.ridingHorse', 'animal.wolf', 'animal.bigCat', 'animal.elephant', 'animal.beast', 'animal.giant', 'animal.dragon', 'vehicle.fighterJet', 'vehicle.helicopter', 'vehicle.speedboat', 'vehicle.ship'] } },
   /** Open ground, a room and a corridor of any size (layout-stages.ts). */

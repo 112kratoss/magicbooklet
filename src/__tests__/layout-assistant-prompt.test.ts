@@ -135,7 +135,7 @@ describe('the layout as one message can hold it', () => {
   it('is whole, with its marks, for an ordinary layout', () => {
     const doc = buildSampleLayout();
     const view = viewLayoutForAssistant(doc, 'shot-1');
-    expect(view).toMatchObject({ shotId: 'shot-1', sceneId: 'scene-1', leftOut: [] });
+    expect(view).toMatchObject({ shotId: 'shot-1', sceneId: 'scene-1', leftOut: [], stands: expect.stringMatching(/^What stands in env\.cityStreet: Ground .*goes on to z -150 and 150/u) });
     const scenes = JSON.parse(view.json!) as Array<{ entities: Array<{ entity_id: string; marks?: unknown[] }> }>;
     expect(scenes[0].entities.find((entity) => entity.entity_id === 'amara')!.marks).toHaveLength(3);
     expect(view.reports).toHaveLength(1);

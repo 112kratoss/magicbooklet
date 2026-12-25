@@ -279,9 +279,9 @@ describe('somebody half there, in the clip', () => {
       car.traverse((object) => object.userData[DEPTH_ONLY_KEY] && seen.push(object.visible));
       return seen;
     };
-    // In the clip a car is one solid colour, its windows too.
+    // In the clip too, where the rest of it is one solid colour.
     clip(1);
-    expect(copies()).toEqual([true, true]);
+    expect(copies()).toEqual([true, false]);
     timed.apply(1, camera.position, (id) => roots.get(id) ?? null);
     expect(copies()).toEqual([true, false]);
   });

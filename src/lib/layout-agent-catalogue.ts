@@ -235,7 +235,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'x and z are the crowd\'s middle. count is needed the first time. block is a standing audience, rows an army or seats, ring a circle facing in, line a queue from front to back, scattered each their own way. The room is worked out unless given. doing is what they do where they stand; with marks they walk or run together; gait sit, crouch or gesture has them sit, kneel or cheer. Whoever acts is a stand-in beside it.',
   ],
   move_entity: [STANDS_NOTE, LAYOUT_SIZE_NOTE],
-  add_mark: ['x and z are where the entity is at that time, not a distance to move.', STANDS_NOTE],
+  add_mark: ['x and z are where the entity is at that time, not a distance to move. Without y they stand on what is under them there, as add_entity says.'],
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
   apply_motion_preset: ['presetId is an id of kind motions, and only people perform one. One whose plays is once is done once, and then they stand there; the others go on until the shot ends.'],
   apply_action_preset: ['presetId is an id of kind actions.'],

@@ -288,6 +288,12 @@ describe('problems', () => {
 const car = (entityId: string, x: number, z: number, extra: Record<string, unknown> = {}) =>
   person(entityId, x, z, { assetId: 'vehicle.sedan', ...extra });
 const set = (kit: string) => ({ op: 'set_environment', sceneId: 'sc1', kit });
+/** The same as it was saved before a street went on past its 30 m. */
+const older = (doc: LayoutDoc): LayoutDoc => {
+  const saved = structuredClone(doc);
+  for (const { entities } of saved.scenes) for (const entity of entities) if (entity.assetId === 'env.cityStreet') delete entity.params;
+  return saved;
+};
 const messages = (doc: LayoutDoc, severity: string): string[] =>
   buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.severity === severity).map((problem) => problem.message);
 
@@ -296,7 +302,7 @@ describe('a subject off the floor of its set', () => {
 
   it('is named, with the floor and how far off it goes: the first real street', () => {
     // Cars 21 to 62 m ahead on a street 30 m long read "PROBLEMS: none" (2026-12-23).
-    const doc = build([
+    const doc = older(build([
       set('env.cityStreet'),
       car('hero', 1.9, 0),
       car('taxi', 1.9, -21, { label: undefined }),
@@ -304,7 +310,7 @@ describe('a subject off the floor of its set', () => {
       { op: 'add_mark', shotId: 'sh1', entityId: 'near', mark: { time: 8, x: -1.9, z: 20, gait: 'walk' } },
       car('far', -3.8, -41),
       wide,
-    ]);
+    ]));
     const off = buildLayoutShotReport(doc, 'sh1').problems.filter((problem) => problem.kind === 'off_floor');
     expect(off).toHaveLength(1);
     expect(off[0]).toMatchObject({ severity: 'warning', entityIds: ['taxi', 'far', 'near'] });
@@ -315,12 +321,14 @@ describe('a subject off the floor of its set', () => {
   });
 
   it('is not said of what stands on it, of what flies, of a rider beside its car, or without a set', () => {
-    const none = (ops: unknown[]) => expect(kinds(build(ops))).not.toContain('off_floor');
+    const none = (ops: unknown[]) => expect(kinds(older(build(ops)))).not.toContain('off_floor');
     none([set('env.cityStreet'), car('a', 1.9, -15), wide]);
     none([set('env.cityStreet'), person('jet', 0, -80, { assetId: 'vehicle.plane', y: 20 }), wide]);
     none([car('a', 1.9, -60), wide]);
+    // Nor on a street that goes on, up to where it is closed.
+    expect([-60, -149, -160].map((z) => kinds(build([set('env.cityStreet'), car('a', 1.9, z), wide])).includes('off_floor'))).toEqual([false, false, true]);
     none([set('env.sky'), car('a', 1.9, -60), wide]);
-    const ridden = build([set('env.cityStreet'), car('a', 1.9, -21), person('driver', 1.9, -21), { op: 'attach_entity', entityId: 'driver', parentId: 'a' }, wide]);
+    const ridden = older(build([set('env.cityStreet'), car('a', 1.9, -21), person('driver', 1.9, -21), { op: 'attach_entity', entityId: 'driver', parentId: 'a' }, wide]));
     expect(buildLayoutShotReport(ridden, 'sh1').problems.find((problem) => problem.kind === 'off_floor')!.entityIds).toEqual(['a']);
   });
 
@@ -329,7 +337,7 @@ describe('a subject off the floor of its set', () => {
     const sample = buildSampleLayout();
     for (const { shots } of sample.scenes) for (const shot of shots) expect(buildLayoutShotReport(sample, shot.id).problems, shot.id).toEqual([]);
 
-    const off = (ops: unknown[]) => kinds(build([set('env.cityStreet'), ...ops, wide])).includes('off_floor');
+    const off = (ops: unknown[]) => kinds(older(build([set('env.cityStreet'), ...ops, wide]))).includes('off_floor');
     // Its own half length is what a sedan may be past the edge (2.4 m), and a person (0.3 m).
     expect([off([car('a', 1.9, -17.3)]), off([car('a', 1.9, -17.5)])]).toEqual([false, true]);
     expect([off([car('a', 1.9, -19, { scale: 2 })]), off([car('a', 1.9, -20, { scale: 2 })])]).toEqual([false, true]);
@@ -338,7 +346,7 @@ describe('a subject off the floor of its set', () => {
 
   it('is not said where the set does not stand where its measures are true', () => {
     // No operation moves a set. A document that has one moved is not judged by a floor it has not got.
-    const doc = build([set('env.cityStreet'), car('a', 1.9, -40), wide]);
+    const doc = older(build([set('env.cityStreet'), car('a', 1.9, -40), wide]));
     expect(kinds(doc)).toContain('off_floor');
     doc.scenes[0]!.entities.find((entity) => entity.assetId === 'env.cityStreet')!.transform.position.z = -40;
     expect(kinds(doc)).not.toContain('off_floor');
