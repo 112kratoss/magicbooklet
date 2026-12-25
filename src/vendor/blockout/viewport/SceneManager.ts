@@ -32,6 +32,7 @@ import {
   type ViewportHostState
 } from '@/lib/layout-view-host'
 import { entityLabelKey, entityVisualKey, environmentKey, overlayKey } from '@/lib/layout-view-diff'
+import { withSpokenMouths } from '@/lib/layout-face-speech'
 import { aimShotCamera, followParents, poseStandIns, trackedEntityIds } from '@/lib/layout-scene-pose'
 import { createViewGlide, VIEW_DAMPING_AT_60, type ViewGlide } from '@/lib/layout-view-glide'
 import {
@@ -1589,8 +1590,8 @@ export class SceneManager {
   /* ------------------------------- playback ----------------------------- */
 
   private applyTime(t: number): void {
-    if (!this.evaluator || !this.shot) return
-    const state = this.evaluator.evaluate(t)
+    if (!this.evaluator || !this.docScene || !this.shot) return
+    const state = withSpokenMouths(this.evaluator.evaluate(t), this.docScene, this.shot, t)
 
     // An active gizmo drag owns this object's transform: re-applying the
     // evaluator pose every frame would freeze the drag in place. Same for

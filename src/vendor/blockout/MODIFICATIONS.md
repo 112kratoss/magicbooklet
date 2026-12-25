@@ -155,6 +155,9 @@ How it is driven:
   shot's camera is `src/lib/layout-scene-pose.ts`: upstream's lines, moved (see
   "Code adapted from upstream outside this folder"), which `applyTime` calls and anything else that draws a layout can
   call too. What a drag holds still is decided in `applyTime`, as before.
+- **A speaker's mouth moves.** `applyTime` hands the evaluator's state through
+  `withSpokenMouths` (`src/lib/layout-face-speech.ts`), which opens the mouth of
+  a stand-in with a face to the lines the shot has them say.
 
 Removed, because the studio does not have the feature or does it elsewhere:
 

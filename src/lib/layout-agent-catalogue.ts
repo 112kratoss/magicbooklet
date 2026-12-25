@@ -200,6 +200,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'overS is how long the change to it takes (0.3 when left out); before the first beat the face is at rest. strength 0 to 1 scales the expression.',
     'headTurnDeg turns the head to its left when positive, as a heading does; headNodDeg lowers the chin; headTiltDeg tilts it to its right. They add to what the body does with the head.',
     'A face is read at MS or closer, from the front or the side: the report says how each beat is seen.',
+    "The mouth moves by itself with the lines they say (set_cues).",
   ],
   apply_camera_move: ['presetId is an id of kind camera_moves.'],
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.', FIGHT_NOTE],

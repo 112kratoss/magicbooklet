@@ -13,6 +13,7 @@ import type { Entity } from '@/vendor/blockout/engine/types';
 import { buildAsset, type BuiltAsset } from '@/vendor/blockout/viewport/builders';
 
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
+import { withSpokenMouths } from './layout-face-speech';
 import { drawPicture, type PictureFrame, type PictureRequest, type PictureSubject } from './layout-picture-raster';
 import { aimShotCamera, followParents, poseStandIns, trackedEntityIds, type PosedStandIn } from './layout-scene-pose';
 import { applyFlatLook } from './layout-view-looks';
@@ -43,7 +44,7 @@ export class PictureStage {
   private readonly evaluator: ShotEvaluator;
   private readonly tracked: ReadonlySet<string>;
 
-  constructor(layoutScene: LayoutScene, readonly shot: LayoutShot, build: typeof buildAsset = buildAsset) {
+  constructor(private readonly layoutScene: LayoutScene, readonly shot: LayoutShot, build: typeof buildAsset = buildAsset) {
     for (const entity of layoutScene.entities) {
       // As the studio's clip: what is kept out of exports is not in the picture.
       if (entity.excludeFromExport) continue;
@@ -77,7 +78,7 @@ export class PictureStage {
 
   /** Puts everything where the shot has it, `time` seconds in. */
   poseAt(time: number): void {
-    const state = this.evaluator.evaluate(time);
+    const state = withSpokenMouths(this.evaluator.evaluate(time), this.layoutScene, this.shot, time);
     poseStandIns(this.standIns, state, time, this.tracked);
     followParents(this.standIns, this.tracked);
     aimShotCamera(this.camera, state.camera, this.shot);
