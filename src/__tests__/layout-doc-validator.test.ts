@@ -182,7 +182,7 @@ describe('values the engine would choke on', () => {
 
   it('a pose on a joint a mannequin does not have, or bent past a full turn', () => {
     expect([...LAYOUT_JOINT_KEYS].sort()).toEqual(
-      ['elbowL', 'elbowR', 'headX', 'headY', 'headZ', 'hipLX', 'hipLZ', 'hipRX', 'hipRZ', 'kneeL', 'kneeR'].concat([
+      ['bodyLift', 'bodyPitch', 'elbowL', 'elbowR', 'headX', 'headY', 'headZ', 'hipLX', 'hipLZ', 'hipRX', 'hipRZ', 'kneeL', 'kneeR'].concat([
         'shoulderLX',
         'shoulderLZ',
         'shoulderRX',

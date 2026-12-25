@@ -1,3 +1,4 @@
+// Modified by Magic Booklet in 2026; see MODIFICATIONS.md.
 /**
  * The heart of Blockout: state(t).
  *
@@ -151,6 +152,17 @@ function evaluateTrack<M extends MarkBase>(
   }
 }
 
+/**
+ * Magic Booklet: the heading of footwork, a leg whose arrival mark keeps its
+ * facing: turned the short way from one mark's heading to the next, with the
+ * same easing as the travel. Null on any other leg.
+ */
+function footworkHeading(leg: Leg<ActorMark> | null, legProgress: number): number | null {
+  if (!leg?.to.keepFacing || leg.to.arriveHeading === undefined) return null
+  const from = leg.from.arriveHeading ?? leg.to.arriveHeading
+  return lerpAngle(from, leg.to.arriveHeading, easedProgress(legProgress, leg.from.easeOut, leg.to.easeIn))
+}
+
 export interface SpeedWarning {
   entityId: string | 'camera'
   entityName: string
@@ -213,6 +225,7 @@ export class ShotEvaluator {
     if (trackInfo) {
       const r = evaluateTrack(trackInfo.marks, trackInfo.legs, t)
       const heading =
+        footworkHeading(r.leg, r.legProgress) ??
         r.travelHeading ??
         r.atMark?.arriveHeading ??
         this.lastTravelHeading(trackInfo.legs, t) ??
@@ -281,7 +294,11 @@ export class ShotEvaluator {
       const r = evaluateTrack(marks, legs, time)
       const arriveHeading = r.atMark?.arriveHeading
       const heading =
-        r.travelHeading ?? arriveHeading ?? this.lastTravelHeading(legs, time) ?? entity.transform.rotationY
+        footworkHeading(r.leg, r.legProgress) ??
+        r.travelHeading ??
+        arriveHeading ??
+        this.lastTravelHeading(legs, time) ??
+        entity.transform.rotationY
       // Gait: while travelling, the gait of the mark we travel toward;
       // while holding, the gait of the mark we're at.
       const gait: GaitId = r.leg ? r.leg.to.gait : (r.atMark?.gait ?? 'stand')
@@ -302,7 +319,7 @@ export class ShotEvaluator {
         entityId: entity.id,
         position: r.position,
         heading,
-        gait: r.leg && spec.travels ? gait : r.leg ? 'walk' : gait,
+        gait: r.leg && spec.travels ? gait : r.leg && !r.leg.to.keepFacing ? 'walk' : gait,
         distanceTravelled: r.distanceTravelled,
         speed: r.speed,
         joints
@@ -500,7 +517,10 @@ export class ShotEvaluator {
         const duration = leg.arriveTime - leg.departTime
         if (duration <= 0 || leg.path.length < 0.05) return
         const impliedSpeed = leg.path.length / duration
-        const verdict = checkSpeed(leg.to.gait, impliedSpeed, spec.speedScale)
+        // Footwork has no gait to be too fast for; past a running pace it is still told.
+        const gait = leg.to.keepFacing ? 'run' : leg.to.gait
+        const verdict = checkSpeed(gait, impliedSpeed, spec.speedScale)
+        if (leg.to.keepFacing && !verdict.ok && verdict.kind === 'tooSlow') return
         if (!verdict.ok) {
           out.push({
             entityId: entity.id,
@@ -509,7 +529,7 @@ export class ShotEvaluator {
             toMarkId: leg.to.id,
             legIndex: i,
             verdict,
-            gait: leg.to.gait
+            gait
           })
         }
       })

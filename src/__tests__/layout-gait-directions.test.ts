@@ -81,6 +81,8 @@ describe("the signs a pose's joints are drawn with", () => {
     ['headX', 'the chin lifts', (body) => -body.head.ahead],
     ['headY', 'the face turns to its left', (body) => -body.nose.right],
     ['headZ', 'the head tilts to its right', (body) => body.head.right],
+    ['bodyPitch', 'the whole body tips onto its back', (body) => -body.head.ahead],
+    ['bodyLift', 'the whole body rises', (body) => body.hips.up],
   ];
   it('looks at every joint a pose can carry', () => {
     expect(moves.map(([joint]) => joint).sort()).toEqual([...LAYOUT_JOINT_KEYS].sort());

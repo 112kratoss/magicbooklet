@@ -66,7 +66,7 @@
       "upstreamPath": "src/engine/evaluate.ts",
       "upstreamGitBlob": "4a39a3d93d5522a02af3a31d395354a95d5fe397",
       "upstreamSha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b",
-      "sha256": "f96ba8b10d8d51128598652e3a769c7ca9361fa4a77d311054568536b62c966b"
+      "sha256": "4e01a49800da8cf3033c186c78379abb97a3b3d1f5812df55ee187b164b463e7"
     },
     "engine/gaits.ts": {
       "upstreamPath": "src/engine/gaits.ts",
@@ -138,7 +138,7 @@
       "upstreamPath": "src/engine/types.ts",
       "upstreamGitBlob": "f4349c6442c9dd49448240882f788e29102540c0",
       "upstreamSha256": "388d4bbf3655715094beea156cbfed424bc3d117309ead87f5a197b224068742",
-      "sha256": "388d4bbf3655715094beea156cbfed424bc3d117309ead87f5a197b224068742"
+      "sha256": "9e49effd1c3769b86b635bb9db72bfab5dea6024791ee92c9096e4c5d808dcdb"
     },
     "shared/portable-paths.ts": {
       "upstreamPath": "src/shared/portable-paths.ts",
@@ -156,7 +156,7 @@
       "upstreamPath": "src/renderer/viewport/builders.ts",
       "upstreamGitBlob": "1392e2b49a60106481851555f01ca32ee1486919",
       "upstreamSha256": "3c853c288e6dc89605828544d2abe5ec059eb5250e8d937a36ad791d4f22f6ba",
-      "sha256": "6c5a6d3cc11c3b85184a6485c25edb35b5008592b45a4cf1edd05d37bfd3dceb"
+      "sha256": "eea71bc6284d8226039f88d33f2e313ca5ea02599dddff36df161202de924118"
     }
   }
 }

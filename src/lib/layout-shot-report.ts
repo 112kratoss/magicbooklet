@@ -8,6 +8,9 @@
  * `rotation.set(tilt, pan, roll, 'YXZ')`, looking down its local -Z, with the engine's vertical
  * field of view and the shot's aspect.
  *
+ * Of a fight it lists every move, from what `perform_fight` and a ready-made fight leave on the
+ * marks (`hits`), and says when one no longer reaches because somebody's marks were changed since.
+ *
  * What it cannot tell: whether one thing hides another (a car in front of a person still counts
  * the person as in frame), what a face is doing, light and focus, the limbs of a motion preset
  * (it follows the root), and the walls of an environment kit, which is one entity to it: of a set
@@ -21,6 +24,9 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
+import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
+import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
+import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
@@ -174,7 +180,11 @@ export type LayoutProblemKind =
   | 'vehicle_speed'
   | 'off_floor'
   | 'line_crossing'
-  | 'rider_with_marks';
+  | 'rider_with_marks'
+  | 'blow_misses'
+  | 'slides_lying'
+  /** Somebody who lies is on their feet at the next mark, with no time to get up. */
+  | 'springs_up';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -183,6 +193,12 @@ export interface LayoutProblem {
   message: string;
   entityIds?: string[];
   t?: number;
+}
+
+/** One move of a fight, at the moment it arrives. */
+export interface LayoutShotHit extends FightHit {
+  t: number;
+  by: string;
 }
 
 export interface LayoutShotReport {
@@ -206,6 +222,12 @@ export interface LayoutShotReport {
   };
   subjects: SubjectReport[];
   entityCount: number;
+  /** The moves of the fights in this shot, in time order. */
+  hits: LayoutShotHit[];
+  /** How many of them there are for each second of the shot, to a tenth. */
+  hitsPerSecond: number;
+  /** Who was placed higher than their fight is fought, and comes down to it. */
+  broughtDown: BroughtDown[];
   problems: LayoutProblem[];
 }
 
@@ -555,6 +577,10 @@ function topDrivingSpeed(assetId: string): number | null {
 const STANDS_BELOW_M = 0.5;
 /** Subjects one line names before it counts the rest. */
 const NAMED_PER_LINE = 6;
+/** A blow ends on the body it is aimed at when it is nearer than this to the place, metres. */
+const BLOW_REACHES_M = 0.15;
+/** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
+const FIGHTERS_MEET_M = 0.35;
 
 export function buildLayoutShotReport(
   doc: LayoutDoc,
@@ -582,6 +608,12 @@ export function buildLayoutShotReport(
   const tracks = scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? [];
   const marked = new Set(tracks.filter((track) => track.marks.length > 0).map((track) => track.entityId));
   const carried = (e: Entity) => e.attachedTo !== undefined && !marked.has(e.id);
+  const hits = tracks
+    .flatMap((track) => track.marks.flatMap((mark): LayoutShotHit[] => (mark.hit && mark.time <= shot.duration ? [{ t: round3(mark.time), by: track.entityId, ...mark.hit }] : [])))
+    .sort((a, b) => a.t - b.t);
+  const fighting = new Set(hits.flatMap((hit) => [hit.by, hit.on]));
+  /** A giant in a fight is driven back as far, for its size, as anyone is, and as quickly. */
+  const reels = (entity: Entity): number => (fighting.has(entity.id) ? Math.max(1, entity.transform.scale) : 1);
   // A person and the seat they come to sit or lie on. Their boxes meet on the way to it, before
   // the gait says so, and that is what sitting down is.
   const seatedPairs = new Set<string>();
@@ -656,7 +688,7 @@ export function buildLayoutShotReport(
       if (carried(e)) {
         // Judged as its vehicle is, by the vehicle's own entry.
       } else if (spec.motion === 'biped' || spec.motion === 'quadruped') {
-        const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor;
+        const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor * reels(e);
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
       } else if (!layoutMovesByGait(e.assetId)) {
         const top = topDrivingSpeed(e.assetId);
@@ -684,7 +716,10 @@ export function buildLayoutShotReport(
           if (boxesOverlap(ba, bb, 0.85)) seatedPairs.add(k);
           continue;
         }
-        if (!overlapSeen.has(k) && boxesOverlap(ba, bb, 0.85)) overlapSeen.set(k, t);
+        if (overlapSeen.has(k)) continue;
+        // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
+        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, 0.85);
+        if (meet) overlapSeen.set(k, t);
       }
     }
     for (const e of labelled) {
@@ -750,6 +785,43 @@ export function buildLayoutShotReport(
       t: round3(t),
     });
   }
+  for (const { entityId, marks } of tracks) {
+    const mover = byId.get(entityId);
+    const inTime = [...marks].sort((a, b) => a.time - b.time);
+    const slides = inTime.findIndex((mark, index) => {
+      const next = inTime[index + 1];
+      if (!mover || !next || mark.time >= shot.duration || !(liesAt(mark) || liesAt(next))) return false;
+      // The whole of the way there, bends and height too.
+      const way = [mark.position, ...(next.via ?? []), next.position];
+      const far = way.slice(1).reduce((sum, at, nth) => sum + Math.hypot(at.x - way[nth]!.x, at.y - way[nth]!.y, at.z - way[nth]!.z), 0);
+      return far > LYING_TRAVEL_M * mover.transform.scale;
+    });
+    // On their feet at the next mark with none that gets them up, and quicker than anybody gets up.
+    const springs = inTime.findIndex((mark, index) => {
+      const next = inTime[index + 1];
+      return next !== undefined && next.time <= shot.duration && liesAt(mark) && !liesAt(next) && !next.joints && next.time - mark.time - mark.hold < RISE_SECONDS - 0.1;
+    });
+    if (springs >= 0 && (slides < 0 || springs < slides)) {
+      const [from, to] = [inTime[springs]!, inTime[springs + 1]!];
+      problems.push({
+        kind: 'springs_up',
+        severity: 'error',
+        message: `${name(entityId)} springs up off the ground from ${round1(from.time)}s to ${round1(to.time)}s: getting up takes ${RISE_SECONDS} s and a step, so put the mark at ${round1(to.time)}s at least ${UP_AND_A_STEP_S} s after they lie still`,
+        entityIds: [entityId],
+        t: round3(from.time),
+      });
+      continue;
+    }
+    if (slides < 0) continue;
+    const [from, to] = [inTime[slides]!, inTime[slides + 1]!];
+    problems.push({
+      kind: 'slides_lying',
+      severity: 'error',
+      message: `${name(entityId)} slides along the ground from ${round1(from.time)}s to ${round1(to.time)}s: they lie there, and need ${RISE_SECONDS} s to get up before they go anywhere, so give them more time`,
+      entityIds: [entityId],
+      t: round3(from.time),
+    });
+  }
   for (const [eid, t] of belowSeen) {
     problems.push({
       kind: 'below_floor',
@@ -786,6 +858,31 @@ export function buildLayoutShotReport(
         entityIds: [e.id],
       });
   }
+  const missed = new Map<string, { hit: LayoutShotHit; by: number; more: number }>();
+  for (const hit of hits) {
+    if (hit.outcome === 'dodged' || hit.outcome === 'ducked') continue;
+    if (![hit.by, hit.on].every((id) => hasMannequinRig(byId.get(id)!.assetId))) continue;
+    const there = evaluator.evaluate(hit.t).entities;
+    const posed = (id: string): PosedFighter => {
+      const entity = byId.get(id)!;
+      const state = there.find((one) => one.entityId === id)!;
+      return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
+    };
+    const by = blowMissesBy(posed(hit.by), posed(hit.on), hit);
+    if (by <= BLOW_REACHES_M * posed(hit.on).stand.scale) continue;
+    const before = missed.get(`${hit.by}|${hit.on}`);
+    if (before) before.more += 1;
+    else missed.set(`${hit.by}|${hit.on}`, { hit, by, more: 0 });
+  }
+  for (const { hit, by, more } of missed.values()) {
+    problems.push({
+      kind: 'blow_misses',
+      severity: 'error',
+      message: `the ${fightMove(hit.move).name} of ${name(hit.by)} at ${round2(hit.t)}s ends ${round1(by)} m from ${name(hit.on)}${more > 0 ? `, and ${more} more of theirs miss` : ''}: their marks were changed after the fight was set, so set it again, with all of their beats in one perform_fight`,
+      entityIds: [hit.by, hit.on],
+      t: hit.t,
+    });
+  }
   const moved = camTravel >= 0.25 || camTurn >= 3 || fMax / Math.max(fMin, 1e-6) >= 1.05;
   if (opts.cameraMoveRequested && !moved) {
     problems.push({
@@ -821,6 +918,7 @@ export function buildLayoutShotReport(
     // The engine checks every mark's gait, and its advice is another gait: nothing to tell a car.
     const mover = byId.get(w.entityId);
     if (mover && !layoutMovesByGait(mover.assetId)) continue;
+    if (mover && reels(mover) > 1 && w.verdict.impliedSpeed <= GAITS.run.maxSpeed * assetSpec(mover.assetId).speedScale * reels(mover)) continue;
     problems.push({
       kind: 'gait_speed',
       severity: 'warning',
@@ -900,6 +998,12 @@ export function buildLayoutShotReport(
       travelledM: round3(travelled.get(e.id) ?? 0),
     })),
     entityCount: solid.length,
+    hits,
+    hitsPerSecond: round1(hits.length / shot.duration),
+    broughtDown: broughtDown(
+      scene.entities.filter((e) => fighting.has(e.id)).map((e) => ({ id: e.id, y: e.transform.position.y })),
+      new Map(tracks.map((track) => [track.entityId, track.marks])),
+    ),
     problems,
   };
 }
@@ -921,6 +1025,8 @@ export const LAYOUT_REPORT_RENDER_LIMIT = 1500;
 export const LAYOUT_REPORT_ASKED_LIMIT = 6000;
 /** Problems, and warnings, one report gives: in its text and in the lists beside it alike. */
 export const LAYOUT_PROBLEMS_PER_REPORT = 12;
+/** Moves of a fight one report lists. Its text says how many there are. */
+export const LAYOUT_HITS_PER_REPORT = 120;
 /** Characters of the ids of the subjects a report left out. */
 const LEFT_OUT_IDS_CHARACTERS = 240;
 
@@ -951,13 +1057,15 @@ interface RenderPlan {
   subjects: number;
   /** Whether the subjects left out are named, or only counted. */
   leftOutIds: boolean;
+  /** Moves of a fight. */
+  hits: number;
   problems: number;
   warnings: number;
 }
 
 /**
  * The plans to try in turn, each giving less than the one before, until the text fits. Detail of the
- * subjects goes first. Then the PROBLEMS line gives fewer messages, so that the WARNINGS line, which
+ * subjects goes first, then a long fight is told by its first moves. Then the PROBLEMS line gives fewer messages, so that the WARNINGS line, which
  * comes last, is whole. Only a shot with the longest words and every kind of fault gets past that:
  * it stops naming whom it left out, then gives fewer warnings, then no subjects. A line that gives
  * fewer messages than its list says so, and no line is cut in two.
@@ -969,6 +1077,7 @@ function* renderPlans(r: LayoutShotReport, everyone: boolean): Generator<RenderP
     pos: true,
     subjects: Infinity,
     leftOutIds: true,
+    hits: r.hits.length,
     problems: Math.min(problems.length, LAYOUT_PROBLEMS_PER_REPORT),
     warnings: Math.min(warnings.length, LAYOUT_PROBLEMS_PER_REPORT),
   };
@@ -979,6 +1088,7 @@ function* renderPlans(r: LayoutShotReport, everyone: boolean): Generator<RenderP
   if (!everyone) yield less({ subjects: 6 });
   yield less({ picks: 2, ...(everyone ? {} : { subjects: 4 }) });
   if (!everyone) yield less({ subjects: 2 });
+  while (plan.hits > 8) yield less({ hits: Math.max(8, plan.hits - 4) });
   while (plan.problems > 1) yield less({ problems: plan.problems - 1 });
   yield less({ leftOutIds: false });
   while (plan.warnings > 1) yield less({ warnings: plan.warnings - 1 });
@@ -1052,10 +1162,32 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   }
   const left = r.subjects.slice(shown.length).map((s) => s.id);
   if (left.length) lines.push(`(+${left.length} more labelled subjects${plan.leftOutIds ? `: ${someIds(left)}` : ''}${askWords ? `. ${askWords}` : ''})`);
+  if (r.hits.length) lines.push(hitsLine(r, plan.hits));
   const { problems, warnings } = layoutProblemsAndWarnings(r);
   lines.push(`PROBLEMS: ${problems.length ? messagesOf(problems, plan.problems, 'problems') : 'none'}`);
   if (warnings.length) lines.push(`WARNINGS (advice): ${messagesOf(warnings, plan.warnings, 'warnings')}`);
   return lines.join('\n');
+}
+
+/**
+ * A fight in words, by the ids: `f-1>f-2 0.4 jab head blocked, 0.86 cross head lands; f-2>f-1 …`.
+ * Who strikes whom is said once for as long as it stays the same.
+ */
+export function hitsInWords(hits: LayoutShotReport['hits']): string {
+  let pair = '';
+  const said = hits.map((hit, index) => {
+    const now = `${hit.by}>${hit.on}`;
+    const start = now === pair ? (index ? ', ' : '') : `${index ? '; ' : ''}${now} `;
+    pair = now;
+    return `${start}${round2(hit.t)} ${hit.move} ${hit.at} ${hit.outcome}`;
+  });
+  return said.join('');
+}
+
+function hitsLine(r: LayoutShotReport, most: number): string {
+  const left = r.hits.length - most;
+  const listed = r.hits.length > LAYOUT_HITS_PER_REPORT ? `the hits list has the first ${LAYOUT_HITS_PER_REPORT}` : 'in the hits list';
+  return `FIGHT ${r.hits.length} moves, ${r.hitsPerSecond} a second (who>whom, second, move, where, what came of it): ${hitsInWords(r.hits.slice(0, most))}${left > 0 ? `; and ${left} more (${listed})` : ''}${r.broughtDown.length > 0 ? `. ${broughtDownInWords(r.broughtDown)}` : ''}`;
 }
 
 /** What a report found, in the two words its text and its readers use for it. */
@@ -1078,6 +1210,9 @@ function messagesOf(found: readonly LayoutProblem[], most: number, list: 'proble
 
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
+}
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
 }
 function round3(v: number): number {
   return Math.round(v * 1000) / 1000;

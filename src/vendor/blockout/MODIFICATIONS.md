@@ -73,7 +73,7 @@ build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Eighteen of the twenty-two files are byte-identical to the pinned commit. Four
+Sixteen of the twenty-two files are byte-identical to the pinned commit. Six
 are changed, and each says so in its first line:
 
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
@@ -82,9 +82,15 @@ are changed, and each says so in its first line:
   `danceRoutine` and `choreoStyles('dance')`. A routine asked for that style is
   staged as `mixed`, which is what upstream already does for a style it does
   not know. Nothing else in the file differs.
+- `engine/evaluate.ts`: a leg whose arrival mark says `keepFacing` turns from one
+  mark's heading to the next instead of facing the way it travels, stands
+  instead of walking, and is warned of only past a running pace
+  ("Footwork" below). Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
+- `engine/types.ts`: `ActorMark.keepFacing`, and the two whole-body channels
+  named in the note on `joints`. Nothing else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
@@ -102,7 +108,8 @@ are changed, and each says so in its first line:
   even in a run: that is not changed here and is to follow. The notes on
   `AnimInput.overrides` give each joint the sign it is drawn with; those at the
   top of `engine/motions.ts` are upstream's and are not to be trusted for signs.
-  Nothing else in the file differs.
+  `animatePerson` also reads two more pose channels, `bodyPitch` and `bodyLift`
+  ("Footwork" below). Nothing else in the file differs.
 
 ## The viewport
 
@@ -296,6 +303,30 @@ Also changed:
   `SCENE_SUN_TARGET_NAME`, `SCENE_AIDS_NAME`), all for
   `src/lib/layout-view-looks.ts`, which draws the clean frame from this scene
   and has to find them.
+
+## Footwork
+
+Upstream turns everyone to face the way they travel, so a fighter who steps back
+turns their back, and it has no way to lower a body or tip it over. Magic
+Booklet's fights (`src/lib/layout-fight.ts`, 2026-12-24) need both:
+
+- A mark may say `keepFacing: true`. On the way to it the body turns the short
+  way from the heading of the mark before to its own, and the legs are posed by
+  `joints` alone, with no walk under them. The engine still tells a step that is
+  faster than a run.
+- `joints` may hold `bodyPitch`, the whole body tipped about the ground it stands
+  on in radians (positive: onto its back), and `bodyLift`, its height in metres
+  (negative: knees bent). They are blended between marks as every joint is.
+
+A mark with none of these plays exactly as it did, which
+`src/__tests__/layout-fight-saved.test.ts` holds for a fight staged before them.
+The engine's own fight routine (`engine/choreography.ts`) is unchanged.
+
+One thing to know before writing a pose: the notes in `engine/motions.ts` say a
+negative shoulder or hip raises the limb to the front. As `viewport/builders.ts`
+draws it, a negative one swings it to the back, where the toes do not point.
+The library's own moves are left as they are; a new pose follows the drawing
+(`src/lib/layout-mannequin.ts`).
 
 ## Removed motion presets
 

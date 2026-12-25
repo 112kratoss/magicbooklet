@@ -104,31 +104,31 @@ describe('B4: a rider seated on a vehicle whose first mark is not where the vehi
 });
 
 describe('N6: a rider given a routine', () => {
-  // Two people on the bed of a pickup, both facing the way it does, given a fight: a fight turns
-  // its people to face each other.
+  // Two people on the bed of a pickup, one of them facing its side, given a dance: a dance turns
+  // its people to face one way. (A fight turns them by their marks and leaves them placed as they were.)
   const seated = ok([
     thing('stage', 'vehicle.pickup', 0, 0),
     person('p', 0.4, 0),
-    person('q', -0.4, 0),
+    { ...person('q', -0.4, 0), headingDeg: 90 },
     { op: 'attach_entity', entityId: 'p', parentId: 'stage' },
     { op: 'attach_entity', entityId: 'q', parentId: 'stage' },
   ]);
-  const fighting = ok([{ op: 'choreograph_entities', shotId: 'sh1', kind: 'fight', entityIds: ['p', 'q'], seed: 7 }], seated);
-  const turned = (['p', 'q'] as const).filter((id) => Math.abs(entityOf(fighting, id).transform.rotationY - entityOf(seated, id).transform.rotationY) > 0.01);
+  const dancing = ok([{ op: 'choreograph_entities', shotId: 'sh1', kind: 'dance', entityIds: ['p', 'q'], seed: 7 }], seated);
+  const turned = (['p', 'q'] as const).filter((id) => Math.abs(entityOf(dancing, id).transform.rotationY - entityOf(seated, id).transform.rotationY) > 0.01);
 
   it('is turned by it (or this file tests nothing)', () => {
     expect(turned.length).toBeGreaterThan(0);
   });
 
   it('keeps the heading the routine gave it through the next edit', () => {
-    const after = ok([{ op: 'set_label', entityId: 'stage', label: 'Stage' }], fighting);
-    for (const id of turned) expect(entityOf(after, id).transform.rotationY).toBe(entityOf(fighting, id).transform.rotationY);
+    const after = ok([{ op: 'set_label', entityId: 'stage', label: 'Stage' }], dancing);
+    for (const id of turned) expect(entityOf(after, id).transform.rotationY).toBe(entityOf(dancing, id).transform.rotationY);
   });
 
   it('has a seat that says the same as its heading', () => {
-    const stage = entityOf(fighting, 'stage');
+    const stage = entityOf(dancing, 'stage');
     for (const id of turned) {
-      const rider = entityOf(fighting, id);
+      const rider = entityOf(dancing, id);
       expect(rider.attachedLocal!.rotY).toBeCloseTo(rider.transform.rotationY - stage.transform.rotationY, 9);
     }
   });

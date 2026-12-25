@@ -911,7 +911,7 @@ order by created_at desc;
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
 - **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 29 operations and
+  connected agent would carry in every conversation. `edit_layout` names the 30 operations and
   passes their fields through; the server's own parser judges them.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
@@ -920,6 +920,52 @@ order by created_at desc;
   leaves subjects out: it names them, `not_shown` lists them all, and `report_on` gives theirs,
   under 6,000 characters. Where that is not enough the PROBLEMS line gives fewer messages and says
   that the list has the rest, so that the WARNINGS line, the last, is not cut.
+- **A fight is told move by move.** Where a shot has one (`perform_fight`, or a routine of kind
+  `fight`) the report has a FIGHT line and the answer the same as `hits`: the second, who at whom,
+  the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
+  `hits_per_second`. A long fight's line gives its first moves and says how many are left; `hits`
+  has up to 120, and the line says so where there are more. `blow_misses` is the problem that says
+  somebody's marks were changed after the fight was set, so that a blow no longer reaches. A
+  ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
+  half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
+  Where people cannot keep the pace asked for, the edit's progress line says what it came to.
+- **A fight leaves room for what comes next.** A fighter's footwork ends a second after their last
+  beat and the guard is held from there, so somebody can be walked off, or the shot cut, by an
+  ordinary edit. Somebody left on the ground gets up by themselves before a later mark that has them
+  standing (`getsUp` in `layout-fight.ts`), and one told to `lie` there lies as they fell; where there
+  is no time to get up the report says `slides_lying`, or `springs_up` where they stay in one place. A
+  mark of the fall itself cannot be given a standing gait: the refusal says from when one can be
+  added. The marks that are worked out carry `fallen` and are never the truth: every operation starts from the marks somebody gave (`givenMarks` in `layout-ops.ts`) and
+  `setTrack` works the rest out again, so moving or removing the later mark leaves none behind. An
+  agent sees them as `getting_up`, and changing one is refused with the mark it follows from.
+- **A fight is on one level**: whoever stands more than a step above the lowest of them comes down to
+  it, as soon as the shot starts. That never costs a beat: where there is no time for it they are down
+  there from 0 s. The edit's progress line and the report's `FIGHT` line say whom a fight brings down.
+- **Two pairs in one `perform_fight` are two fights.** Whoever is joined by a beat is one group, and
+  each group keeps to the place it began in. Distances and speeds go with the fighters' scale, so
+  people of any one size can fight; two whose heights differ more than three times are refused once
+  (`beats.0.on`). A batch sets at most four fights (`fights_per_edit` in the overview's limits).
+- **A blow that does not reach is refused with one that does** (a child has 9 of the 22 against a
+  man), tried between those two before it is named, and no slower than the one it stands in for. A
+  person `mannequinRig` has no lengths for is refused by it rather than fought with the wrong reach.
+- **A fight with beats that cannot be played is refused once, with all of them**: out of reach, a
+  wrong word and too early in one answer, the times worked out with the others put right. Each is
+  an error of its own (`beats.7.atS`) with the time it can come, and the times go together: sent
+  again with every one of them, the fight is taken, because the server tried it (where there was
+  more to change than its 60 tries, the first error says that another beat may be refused again).
+  A move has its own time to recover (`recovers` and `gathers` in `layout-fight-moves.ts`); the
+  operation's notes give the rule in plain numbers, and `layout-fight.test.ts` holds the notes to
+  the code. A fight with more in it than a track holds is refused at `beats`, with how many of
+  them fit. One batch sets at most four fights (`fightsPerBatch`), so that no batch holds the
+  server for long.
+- **After a release that adds a field to the layout document, an open studio tab must be reloaded,
+  and the release is rolled forward, not back.** The document's validator is strict: a page or a
+  server from before the field refuses every edit of a layout that has it ("is not a field of a
+  layout") and draws it wrongly. Nothing stored is lost. The fights told beat by beat (`hit`,
+  `keepFacing` and the joints `bodyPitch` and `bodyLift`) are such a release: a tab open since before
+  it must be reloaded once an agent sets a fight in its layout, before it is edited or a clip is
+  exported from it; and with the server rolled back, layouts with a new fight cannot be edited until
+  it is rolled forward again. The page does not ask for the reload itself.
 - **A subject off its set's floor is a warning** (`off_floor`), at any moment of the shot: its middle
   more than its own half length past the edge (2.4 m for a sedan, 0.3 m for a person), so a car that
   drives in from just outside is not one; what flies, rides or is held more than half a metre up is not judged. The floors and

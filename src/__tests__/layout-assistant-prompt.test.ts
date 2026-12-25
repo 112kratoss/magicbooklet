@@ -13,7 +13,7 @@ import {
   viewLayoutForAssistant,
 } from '@/lib/layout-assistant-prompt';
 import { createLayoutDoc } from '@/lib/layout-doc';
-import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { LAYOUT_LIMITS, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
@@ -270,7 +270,11 @@ describe('the message a model answers', () => {
     expect(unreadable).toContain('IT WAS NOT APPLIED: It was not JSON. Nothing changed.');
     // However long the refused answer, what is sent back of it is bounded.
     const long = buildLayoutAssistantRepairPrompt({ userPrompt: 'u', previousAnswer: 'x'.repeat(50_000), unreadable: 'It was not JSON.' });
-    expect(long.length).toBeLessThan(7_000);
+    expect(long.length).toBeLessThan(9_000);
+    // And the longest fight there is goes back whole.
+    const beats = Array.from({ length: LAYOUT_LIMITS.fightBeats }, (_, i) => ({ atS: 10.25 + i * 0.75, by: 'fighter-a', on: 'fighter-b', move: 'roundhouse_kick', at: 'body', outcome: 'staggers' }));
+    const fight = JSON.stringify({ reply: 'They fight.', operations: [{ op: 'perform_fight', shotId: 'sh1', beats }] });
+    expect(buildLayoutAssistantRepairPrompt({ userPrompt: 'u', previousAnswer: fight, errors: [] })).toContain(fight);
   });
 
   it('calls what the report found a problem or advice, as the report does, and names no tool it does not have', () => {
@@ -284,6 +288,23 @@ describe('the message a model answers', () => {
     expect(text).toMatch(/^warning \(advice\): off the floor of City street/mu);
     expect(text).toMatch(/more labelled subjects: .*extra-1[0-9]/u);
     expect(text).not.toContain('get_layout');
+  });
+
+  it('gives every move of a fight the report cuts short, and asks for no fight nobody could send whole', () => {
+    // A minute's fight for three pairs is more moves than one perform_fight takes.
+    const told = (durationS: number, pairs: number) => {
+      const fights = Array.from({ length: pairs }, (_, index) => ({ op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: `p${index}`, x: index * 5, z: 0, seed: 3 }));
+      const fought = after(createLayoutDoc(), { op: 'update_shot', shotId: 'sh1', durationS }, ...fights);
+      return { fought, text: buildLayoutAssistantUserPrompt({ view: { ...viewLayoutForAssistant(fought, 'sh1'), json: '{}' }, docVersion: 1, history: [], message: 'x' }) };
+    };
+    const long = told(30, 1);
+    expect(long.text).toMatch(/^FIGHT 60 moves.* more \(in the hits list\)$/mu);
+    const whole = /^FIGHT, every move: (.*)$/mu.exec(long.text)![1]!;
+    const hits = long.fought.scenes[0]!.blocking[0]!.tracks.flatMap((track) => track.marks.flatMap((mark) => (mark.hit ? [mark.time] : [])));
+    expect(whole.split(/[,;] /u)).toHaveLength(60);
+    for (const t of hits) expect(whole).toContain(` ${Math.round(t * 100) / 100} `);
+    expect(told(8, 1).text).not.toContain('every move:');
+    expect(told(30, 2).text).toContain('do not send perform_fight for its people');
   });
 
   it('is counted in bytes, which a token is at least one of', () => {

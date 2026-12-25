@@ -1157,6 +1157,8 @@ select generation_id, public.settle_generation_start_failed(
 select count(*) from public.generation_queued_submissions;
 ```
 
+**Rolling back past the fights told beat by beat (Layout Studio).** A build from before them refuses every edit of a layout that has a new fight, and draws it wrongly. Nothing stored is lost, but reloading the page does not help while the old build is live: roll forward with a fix instead (`docs/mcp-server-operations.md`, "After a release that adds a field to the layout document").
+
 ### Database Recovery
 
 Production migrations are forward-only. Do not run destructive down migrations during an incident. Prefer a corrective additive migration, restore a feature flag/default, or temporarily disable the affected route.

@@ -59,10 +59,14 @@ import {
   LAYOUT_LIMITS as LIMITS,
   layoutMovesByGait,
   type LayoutBlockingTake as BlockingTake,
+  type LayoutActorMark,
   type LayoutDoc,
   type LayoutScene as Scene,
   type LayoutShot as Shot,
 } from './layout-doc-limits';
+import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
+import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
+import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
   LAYOUT_OPS,
@@ -106,6 +110,8 @@ class ApplyError extends Error {
   constructor(
     message: string,
     readonly path?: string,
+    /** What else is wrong with the same operation, where that is known too. */
+    readonly more: readonly { path: string; message: string }[] = [],
   ) {
     super(message);
   }
@@ -411,6 +417,85 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
 }
 
 /**
+ * The marks somebody gave a person, without what was worked out from them for one who was knocked
+ * down (`fallen`): every edit starts from these, and `setTrack` works the rest out again.
+ */
+function givenMarks(marks: readonly LayoutActorMark[]): LayoutActorMark[] {
+  return marks.flatMap((mark, index): LayoutActorMark[] => {
+    if (mark.fallen === undefined) return [mark];
+    if (mark.fallen === 'rises') return [];
+    const given: LayoutActorMark = { ...mark, gait: 'lie' };
+    delete given.fallen;
+    delete given.joints;
+    delete given.keepFacing;
+    // The way they lay is theirs from the fall, and not a heading somebody asked for.
+    if (given.arriveHeading === (marks[index - 1]?.arriveHeading ?? 0)) delete given.arriveHeading;
+    return [given];
+  });
+}
+
+const marksOf = (take: BlockingTake, entity: Entity): LayoutActorMark[] => givenMarks(take.tracks.find((track) => track.entityId === entity.id)?.marks ?? []);
+
+/** The mark an operation names. One that gets somebody up is nobody's to change: what it follows from is. */
+function namedMark(take: BlockingTake, entity: Entity, markId: string): LayoutActorMark {
+  const stored = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
+  const at = stored.findIndex((mark) => mark.id === markId);
+  if (at < 0) throw new ApplyError(`"${entity.id}" has no mark "${markId}"`, 'markId');
+  if (stored[at]!.fallen === 'rises') {
+    // By who and when, which is what the studio shows of a mark; an agent finds it by its time.
+    const next = stored.slice(at).find((mark) => mark.fallen !== 'rises');
+    const who = entity.label?.text ?? entity.id;
+    throw new ApplyError(`"${who}" is getting up off the ground there${next ? `, in time for their mark at ${next.time} s: change or remove that one instead` : ''}`, 'markId');
+  }
+  return givenMarks(stored).find((mark) => mark.id === markId)!;
+}
+
+const staysDown = (gait: GaitId | undefined): boolean => gait === 'lie' || gait === 'fall';
+
+/** A mark that is a part of a fall cannot have them standing: they would be on their feet in the middle of it. */
+function refuseSpringingUp(entity: Entity, marks: readonly LayoutActorMark[], current: LayoutActorMark, shot: Shot): never {
+  const from = marks.findIndex((mark) => mark.id === current.id);
+  const after = marks.slice(from).findIndex((mark) => !liesAt(mark));
+  const last = marks[after < 0 ? marks.length - 1 : from + after - 1]!;
+  const soonest = Math.ceil((last.time + last.hold + UP_AND_A_STEP_S) * 10 - 1e-6) / 10;
+  throw new ApplyError(
+    `"${entity.label?.text ?? entity.id}" is down on the ground at ${current.time} s: to get them up, add a mark at ${soonest} s or later with that gait${soonest > shot.duration ? ` (the shot ends at ${shot.duration} s: lengthen it first)` : ''}`,
+    'gait',
+  );
+}
+
+/**
+ * With what follows from somebody lying on the ground: the marks that get them up before one that
+ * has them on their feet, or, where they are told to lie there, the pose they fell into. All of it
+ * says so (`fallen`), and is worked out again whenever the marks are written.
+ */
+function afterFalls(entity: Entity, marks: LayoutActorMark[]): LayoutActorMark[] {
+  if (!marks.some(liesAt)) return marks;
+  const { scale } = entity.transform;
+  const who = { id: entity.id, assetId: entity.assetId, scale };
+  const done: LayoutActorMark[] = [];
+  for (const mark of [...marks].sort((a, b) => a.time - b.time)) {
+    const lying = done.at(-1);
+    // A fall and a getting up are written pose by pose: only a mark that is neither is for someone standing.
+    const posed = mark.joints && lying && mark.time - lying.time <= RISE_SECONDS;
+    if (lying && liesAt(lying) && !liesAt(mark) && !posed) {
+      const { x, y, z } = lying.position;
+      // There, and not up in the air or by way of somewhere else: for those they get up and go.
+      const there = !mark.via && Math.abs(mark.position.y - y) <= STEP_DOWN_M && Math.hypot(mark.position.x - x, mark.position.z - z) <= LYING_TRAVEL_M * scale;
+      if (staysDown(mark.gait) && !mark.joints && there) {
+        done.push({ ...mark, gait: 'stand', arriveHeading: mark.arriveHeading ?? lying.arriveHeading ?? 0, keepFacing: true, joints: { ...lying.joints }, fallen: 'lies' });
+        continue;
+      }
+      const up = getsUp(who, lying, mark);
+      const stands = up.at(-1);
+      if (stands && !layoutLegSpeed(entity.assetId, stands, mark).tooFast) done.push(...up.map((step): LayoutActorMark => ({ ...step, id: '', fallen: 'rises' })));
+    }
+    done.push(mark);
+  }
+  return done;
+}
+
+/**
  * Write an entity's marks: sorted, started at 0 s, the new ones named. An empty list leaves the
  * track in place with no marks, so the numbers it has given out are not given out again; the
  * engine plays an entity with an empty track as it plays one with none, standing where it was put.
@@ -419,10 +504,12 @@ function withStartMark(entity: Entity, marks: ActorMark[]): ActorMark[] {
  * blocking run longer than it did must end inside every shot of the scene, not only the one the
  * operation named: otherwise a shorter shot is left filming a walk it cannot finish.
  */
-function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: ActorMark[]): void {
+function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: LayoutActorMark[]): void {
   const track = take.tracks.find((candidate) => candidate.entityId === entity.id);
   if (marks.length === 0 && !track) return;
-  const started = withStartMark(entity, marks);
+  // A mark worked out again for the same moment keeps the id it had.
+  const had = new Map((track?.marks ?? []).flatMap((mark) => (mark.fallen === 'rises' ? [[mark.time, mark.id] as const] : [])));
+  const started = afterFalls(entity, withStartMark(entity, marks)).map((mark) => (mark.fallen === 'rises' ? { ...mark, id: had.get(mark.time) ?? '' } : mark));
   const end = started.reduce((latest, mark) => Math.max(latest, mark.time), 0);
   if (end > takeEnd(take) + SAME_TIME) {
     const short = scene.shots.find((shot) => shot.duration + 1e-9 < end);
@@ -434,8 +521,9 @@ function setTrack(scene: Scene, take: BlockingTake, entity: Entity, marks: Actor
     }
   }
   if (started.length > LIMITS.marksPerTrack) {
+    const rising = started.filter((mark) => mark.fallen === 'rises').length;
     throw new ApplyError(
-      `"${entity.id}" would have ${started.length} marks; a track holds at most ${LIMITS.marksPerTrack}`,
+      `"${entity.id}" would have ${started.length} marks${rising > 0 ? `, ${rising} of them to get up off the ground` : ''}; a track holds at most ${LIMITS.marksPerTrack}`,
     );
   }
   if (track) {
@@ -494,6 +582,121 @@ function fromGenerated(spec: {
   if (spec.arriveHeading !== undefined) mark.arriveHeading = spec.arriveHeading;
   if (spec.joints) mark.joints = { ...spec.joints };
   return mark;
+}
+
+const fighterOf = (entity: Entity) => ({
+  id: entity.id,
+  assetId: entity.assetId,
+  scale: entity.transform.scale,
+  position: { ...entity.transform.position },
+  heading: entity.transform.rotationY,
+});
+
+/** A mark of a fight, as a mark of the document. */
+const fromFight = (mark: FightMark): LayoutActorMark => ({ ...mark, id: '' });
+
+/** The options of a fight that both ways of staging one take. */
+const routineOf = (op: { style?: string; ending?: string; hitsPerSecond?: number; seed?: number }, shot: Shot): Omit<FightRoutine, 'fighters'> => ({
+  durationS: shot.duration,
+  seed: routineSeed(op),
+  mostMarks: LIMITS.marksPerTrack,
+  ...given({ style: op.style, ending: op.ending, pace: op.hitsPerSecond }),
+});
+
+/** What a fight's progress line says of those it brings down to the others' level. */
+function comesDown(people: Iterable<Entity>, marks: ReadonlyMap<string, readonly FightMark[]>): string {
+  const words = broughtDownInWords(broughtDown([...people].map((one) => ({ id: one.id, y: one.transform.position.y })), marks));
+  return words && `; ${words}`;
+}
+
+/** Writes a ready-made fight, and says so where it is clearly slower than it was asked to be. */
+function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: FightRoutine, people: readonly Entity[]): string {
+  const plan = planFightRoutine(routine);
+  if (!plan.ok) {
+    if (plan.reason === 'too_many') throw new ApplyError(plan.message, 'hitsPerSecond');
+    if (plan.reason === 'unequal') throw new ApplyError(plan.message, 'entityIds');
+    throw new ApplyError(`these people have no time to fight before the shot ends at ${shot.duration} s: ${plan.message}`, 'shotId');
+  }
+  for (const entity of people) setTrack(scene, take, entity, plan.marks.get(entity.id)!.map(fromFight));
+  const slower = plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
+  return slower + comesDown(people, plan.marks);
+}
+
+/** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
+const FIGHT_HALF_M = 0.6;
+const FIGHT_RING_M = 1.9;
+
+/** People made for a fight: two facing each other across the way it faces, or a hero with the others round them. */
+function stageFight(
+  doc: LayoutDoc,
+  scene: Scene,
+  take: BlockingTake,
+  shot: Shot,
+  op: Extract<LayoutOp, { op: 'stage_routine' }>,
+  origin: { x: number; z: number; heading: number },
+): string {
+  const place = (right: number, front: number) => ({
+    x: origin.x + right * Math.cos(origin.heading) - front * Math.sin(origin.heading),
+    z: origin.z - right * Math.sin(origin.heading) - front * Math.cos(origin.heading),
+  });
+  const two = op.performers === 2;
+  const people = Array.from({ length: op.performers }, (_, i): Entity => {
+    const id = `${op.idPrefix}-${i + 1}`;
+    if (id.length > LIMITS.idLength) throw new ApplyError(`id "${id}" is too long`, 'idPrefix');
+    requireFreeId(doc, id, 'idPrefix');
+    const round = ((i - 1) / (op.performers - 1)) * 2 * Math.PI;
+    const at = two ? place(i === 0 ? -FIGHT_HALF_M : FIGHT_HALF_M, 0) : i === 0 ? place(0, 0) : place(Math.cos(round) * FIGHT_RING_M, Math.sin(round) * FIGHT_RING_M);
+    const faces = two ? place(0, 0) : i === 0 ? place(FIGHT_RING_M, 0) : place(0, 0);
+    const own = two ? `Fighter ${'AB'[i]}` : i === 0 ? 'Hero' : `Attacker ${i}`;
+    const text = op.labels?.[i] ?? (two || i === 0 ? own.toUpperCase() : undefined);
+    const color = i === 0 ? DEFAULT_LABEL_COLOR : two ? '#e5484d' : ROUTINE_LABEL_COLOR;
+    return {
+      id,
+      assetId: (two ? i === 0 : i === 0 || i % 2 === 1) ? 'person.man' : 'person.woman',
+      name: own,
+      transform: { position: { x: at.x, y: 0, z: at.z }, rotationY: Math.atan2(at.x - faces.x, at.z - faces.z), scale: 1 },
+      ...(text ? { label: { text: text.slice(0, LIMITS.labelLength), color } } : {}),
+    };
+  });
+  for (const entity of people) addEntityToScene(scene, entity);
+  return writeFight(scene, take, shot, { ...routineOf(op, shot), fighters: people.map(fighterOf) }, people);
+}
+
+/**
+ * People of the scene, given a fight. Those near each other fight where they stand. From farther
+ * off they run to the middle of them all, and the fight begins when they are there.
+ */
+function choreographFight(
+  scene: Scene,
+  take: BlockingTake,
+  shot: Shot,
+  op: Extract<LayoutOp, { op: 'choreograph_entities' }>,
+  people: readonly Entity[],
+): string {
+  const at = people.map((entity) => entity.transform.position);
+  const middle = { x: at.reduce((sum, p) => sum + p.x, 0) / at.length, z: at.reduce((sum, p) => sum + p.z, 0) / at.length };
+  const two = people.length === 2;
+  const largest = Math.max(...people.map((entity) => entity.transform.scale));
+  const spots = at.map((p, i) => {
+    const far = Math.hypot(p.x - middle.x, p.z - middle.z);
+    // One who stands on the middle itself has no side of it: they are given one.
+    const way = far > 0.05 ? { x: (p.x - middle.x) / far, z: (p.z - middle.z) / far } : { x: Math.cos(i * 2.4), z: Math.sin(i * 2.4) };
+    const out = (two ? FIGHT_HALF_M : i === 0 ? 0 : FIGHT_RING_M) * largest;
+    return { x: middle.x + way.x * out, z: middle.z + way.z * out };
+  });
+  // Down from wherever they stand, too: a fight is on one level.
+  const levels = fightLevels(at.map((p) => p.y));
+  const away = at.map((p, i) => Math.hypot(p.x - spots[i]!.x, p.z - spots[i]!.z, p.y - levels[i]!));
+  const farthest = Math.max(...away);
+  // Three quarters of a run, and a moment to stop in.
+  const startS = farthest <= largest ? 0 : Math.max(...away.map((far, i) => far / (layoutRunSpeed(people[i]!.assetId) * fightPace(people[i]!.transform.scale) * 0.7))) + 0.3;
+  if (startS > shot.duration - 1) {
+    throw new ApplyError(
+      `"${people[away.indexOf(farthest)]!.id}" is too far from the fight (${Math.round(farthest)} m) to reach it before the shot ends at ${shot.duration} s; move it closer or lengthen the shot`,
+      'entityIds',
+    );
+  }
+  return writeFight(scene, take, shot, { ...routineOf(op, shot), startS, fighters: people.map((entity, i) => ({ ...fighterOf(entity), spot: spots[i]! })) }, people);
 }
 
 /** The marks of a generated performance that fall inside the shot: a generator may run a beat past its end. */
@@ -678,7 +881,9 @@ function checkRoutineOptions(
   kind: 'dance' | 'fight' | 'chase',
   style: string | undefined,
   ending: string | undefined,
+  hitsPerSecond: number | undefined,
 ): void {
+  if (hitsPerSecond !== undefined && kind !== 'fight') throw new ApplyError('hitsPerSecond is for a fight', 'hitsPerSecond');
   const styles = choreoStyles(kind).map((choice) => choice.id);
   if (style !== undefined && !styles.includes(style)) {
     throw new ApplyError(`unknown ${kind} style "${style}" (one of: ${styles.join(', ')})`, 'style');
@@ -919,6 +1124,12 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           }));
         }
       }
+      // How soon somebody has to get up goes with their size.
+      if (op.scale !== undefined) {
+        for (const take of scene.blocking) {
+          if (take.tracks.some((track) => track.entityId === entity.id && track.marks.some((mark) => mark.fallen || liesAt(mark)))) setTrack(scene, take, entity, marksOf(take, entity));
+        }
+      }
       // A rider is drawn where its seat is, not where it was placed: moving it moves its seat.
       // Not one with marks of its own. It does not ride while it has them: it is at its marks,
       // its stored place with them, and a move of it is a move of its walk. Its seat is where it
@@ -951,7 +1162,19 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         });
       }
       scene.entities = scene.entities.filter((existing) => existing.id !== entity.id);
-      for (const take of scene.blocking) take.tracks = take.tracks.filter((track) => track.entityId !== entity.id);
+      for (const take of scene.blocking) {
+        take.tracks = take.tracks.filter((track) => track.entityId !== entity.id);
+        // A blow at someone who is no longer there is a movement and nothing more.
+        for (const track of take.tracks) {
+          if (!track.marks.some((mark) => mark.hit?.on === entity.id)) continue;
+          track.marks = track.marks.map((mark) => {
+            if (mark.hit?.on !== entity.id) return mark;
+            const rest: LayoutActorMark = { ...mark };
+            delete rest.hit;
+            return rest;
+          });
+        }
+      }
       for (const rider of scene.entities) {
         if (rider.attachedTo === entity.id) {
           delete rider.attachedTo;
@@ -987,7 +1210,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const { scene, shot, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
       checkMarkTimes([op.mark.time], shot, 'mark.time');
-      const existing = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
+      const existing = marksOf(take, entity);
       // A mark at a time that already has one takes its place, and its id.
       const replaced = existing.find((mark) => Math.abs(mark.time - op.mark.time) <= SAME_TIME);
       const mark = toActorMark(op.mark, entity, 'mark');
@@ -1000,13 +1223,15 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     case 'update_mark': {
       const { scene, shot, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
-      const marks = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
-      const current = marks.find((mark) => mark.id === op.markId);
-      if (!current) throw new ApplyError(`"${entity.id}" has no mark "${op.markId}"`, 'markId');
-      const next: ActorMark = { ...current, position: { ...current.position } };
+      const marks = marksOf(take, entity);
+      const current = namedMark(take, entity, op.markId);
+      if (op.gait !== undefined && liesAt(current) && !staysDown(op.gait)) refuseSpringingUp(entity, marks, current, shot);
+      /** Told to lie where it lies already, a mark keeps the pose of the fall. */
+      const gait = liesAt(current) ? undefined : op.gait;
+      const next: LayoutActorMark = { ...current, position: { ...current.position } };
       if (op.time !== undefined) {
         checkMarkTimes([op.time], shot, 'time');
-        if (marks.some((other) => other !== current && Math.abs(other.time - op.time!) <= SAME_TIME)) {
+        if (marks.some((other) => other.id !== current.id && Math.abs(other.time - op.time!) <= SAME_TIME)) {
           throw new ApplyError(`"${entity.id}" already has a mark at ${op.time} s`, 'time');
         }
         next.time = op.time;
@@ -1014,7 +1239,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.x !== undefined) next.position.x = op.x;
       if (op.y !== undefined) next.position.y = op.y;
       if (op.z !== undefined) next.position.z = op.z;
-      if (op.gait !== undefined) next.gait = op.gait;
+      // A gait or a heading of its own is what the mark does from now on, footwork or not.
+      if (gait !== undefined || op.faceHeadingDeg === null) delete next.keepFacing;
+      if (gait !== undefined) next.gait = gait;
       if (op.holdS !== undefined) next.hold = op.holdS;
       if (op.easeIn !== undefined) next.easeIn = op.easeIn;
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
@@ -1026,17 +1253,15 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         scene,
         take,
         entity,
-        marks.map((mark) => (mark === current ? next : mark)),
+        marks.map((mark) => (mark.id === current.id ? next : mark)),
       );
       return;
     }
     case 'remove_mark': {
       const { scene, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
-      const marks = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
-      const removed = marks.find((mark) => mark.id === op.markId);
-      if (!removed) throw new ApplyError(`"${entity.id}" has no mark "${op.markId}"`, 'markId');
-      const rest = marks.filter((mark) => mark !== removed);
+      const removed = namedMark(take, entity, op.markId);
+      const rest = marksOf(take, entity).filter((mark) => mark.id !== removed.id);
       if (removed.time > SAME_TIME || rest.length === 0) {
         setTrack(scene, take, entity, rest);
         return;
@@ -1074,7 +1299,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     case 'shift_marks': {
       const { scene, shot, take } = findShot(doc, op.shotId);
       const entity = subjectInScene(scene, op.entityId);
-      const marks = take.tracks.find((track) => track.entityId === entity.id)?.marks ?? [];
+      const marks = marksOf(take, entity);
       if (marks.length === 0) throw new ApplyError(`"${entity.id}" has no marks to shift`, 'entityId');
       const from = op.fromS ?? 0;
       const shifted = marks.map((mark) => (mark.time >= from - 1e-9 ? { ...mark, time: mark.time + op.byS } : mark));
@@ -1138,13 +1363,17 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const origin = { x: op.x, z: op.z, heading: toRad(op.headingDeg ?? 0) };
       let specs: ChoreoEntitySpec[];
       if (op.kind === 'car_chase') {
+        if (op.hitsPerSecond !== undefined) throw new ApplyError('hitsPerSecond is for a fight', 'hitsPerSecond');
         const style = op.style ?? 'straight';
         if (style !== 'straight' && style !== 'weaving') {
           throw new ApplyError('car_chase style is "straight" or "weaving"', 'style');
         }
         specs = generateSequence({ type: 'carChase', count: op.performers, style, origin, duration: shot.duration });
       } else {
-        checkRoutineOptions(op.kind, op.style, op.ending);
+        checkRoutineOptions(op.kind, op.style, op.ending, op.hitsPerSecond);
+        if (op.kind === 'fight') {
+          return describeLayoutOp(op) + stageFight(doc, scene, take, shot, op, origin);
+        }
         specs = buildRoutine(
           {
             kind: op.kind,
@@ -1170,7 +1399,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
     }
     case 'choreograph_entities': {
       const { scene, shot, take } = findShot(doc, op.shotId);
-      checkRoutineOptions(op.kind, op.style, op.ending);
+      checkRoutineOptions(op.kind, op.style, op.ending, op.hitsPerSecond);
       const people = op.entityIds.map((entityId) => {
         const entity = entityInScene(scene, entityId, 'entityIds');
         if (!isPerson(entity))
@@ -1182,6 +1411,9 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const minimum = op.kind === 'dance' ? 1 : 2;
       if (people.length < minimum || people.length > LIMITS.performers[op.kind]) {
         throw new ApplyError(`a ${op.kind} takes ${minimum} to ${LIMITS.performers[op.kind]} people`, 'entityIds');
+      }
+      if (op.kind === 'fight') {
+        return describeLayoutOp(op) + choreographFight(scene, take, shot, op, people);
       }
       const centreX = people.reduce((sum, entity) => sum + entity.transform.position.x, 0) / people.length;
       const centreZ = people.reduce((sum, entity) => sum + entity.transform.position.z, 0) / people.length;
@@ -1209,6 +1441,37 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         setTrack(scene, take, entity, joinRoutine(entity, routine, shot, op.kind));
       });
       return;
+    }
+    case 'perform_fight': {
+      const { scene, shot, take } = findShot(doc, op.shotId);
+      const people = new Map<string, Entity>();
+      op.beats.forEach((beat, index) => {
+        for (const field of ['by', 'on'] as const) {
+          const entity = entityInScene(scene, beat[field], `beats.${index}.${field}`);
+          if (!isPerson(entity)) throw new ApplyError(`fighters are people; "${entity.id}" is ${entity.assetId}`, `beats.${index}.${field}`);
+          people.set(entity.id, entity);
+        }
+        if (beat.by === beat.on) throw new ApplyError('a fighter cannot strike themselves', `beats.${index}.on`);
+      });
+      if (people.size > LIMITS.performers.fight) {
+        throw new ApplyError(`a fight takes at most ${LIMITS.performers.fight} people`, 'beats');
+      }
+      // It ends before the shortest shot that films it does, or that shot is too short for it.
+      const short = scene.shots.reduce((least, one) => (one.duration < least.duration ? one : least));
+      const over = Math.max(...op.beats.map((beat) => beat.atS + (beat.outcome === 'knocks_down' ? FALL_SECONDS : 0)));
+      if (over > short.duration && over <= shot.duration) {
+        throw new ApplyError(
+          `shot "${short.id}" films the same scene and ends at ${short.duration} s, before this fight does: lengthen it to ${Math.ceil(over * 100 - 1e-6) / 100} s with update_shot first`,
+          'shotId',
+        );
+      }
+      const plan = directFight(
+        { fighters: [...people.values()].map(fighterOf), beats: op.beats, durationS: shot.duration, filmedS: short.duration },
+        LIMITS.marksPerTrack,
+      );
+      if (!plan.ok) throw new ApplyError(plan.faults[0]!.message, plan.faults[0]!.path, plan.faults.slice(1));
+      for (const [entityId, marks] of plan.marks) setTrack(scene, take, people.get(entityId)!, marks.map(fromFight));
+      return describeLayoutOp(op) + comesDown(people.values(), plan.marks);
     }
     case 'create_shot': {
       const scene = findScene(doc, op.sceneId);
@@ -1254,7 +1517,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           const latest = Math.max(takeEnd(take), ...shot.camera.marks.map((mark) => mark.time));
           if (op.durationS + 1e-9 < latest) {
             throw new ApplyError(
-              `marks run to ${latest} s; move or shift them before making the shot ${op.durationS} s long`,
+              `marks run to ${latest} s; move or shift them before making the shot ${op.durationS} s long, or clear them with set_marks and no marks where they are to be set again`,
               'durationS',
             );
           }
@@ -1292,7 +1555,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const next: CameraMark = { ...current, position: { ...current.position } };
       if (op.time !== undefined) {
         checkMarkTimes([op.time], shot, 'time');
-        if (marks.some((other) => other !== current && Math.abs(other.time - op.time!) <= SAME_TIME)) {
+        if (marks.some((other) => other.id !== current.id && Math.abs(other.time - op.time!) <= SAME_TIME)) {
           throw new ApplyError(`shot "${shot.id}" already has a camera key at ${op.time} s`, 'time');
         }
         next.time = op.time;
@@ -1314,7 +1577,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       if (op.easeOut !== undefined) next.easeOut = op.easeOut;
       setCameraMarks(
         shot,
-        marks.map((mark) => (mark === current ? next : mark)),
+        marks.map((mark) => (mark.id === current.id ? next : mark)),
       );
       return;
     }
@@ -1606,15 +1869,23 @@ export function applyLayoutOps(doc: LayoutDoc, rawOps: unknown, options: LayoutA
   const motion = new BatchMotion();
   const written = new WrittenBy(next);
   const said: (string | undefined)[] = [];
+  let fights = 0;
   for (let index = 0; index < ops.length; index++) {
     const op = ops[index]!;
+    if (op.op === 'perform_fight' || ('kind' in op && op.kind === 'fight')) fights++;
+    if (fights > LIMITS.fightsPerBatch) {
+      return { ok: false, errors: [bounded({ index, op: op.op, message: `one batch sets at most ${LIMITS.fightsPerBatch} fights; send the others in another batch` })] };
+    }
     try {
       said.push(applyOne(next, op, motion) ?? undefined);
     } catch (error) {
       if (error instanceof ApplyError || error instanceof LayoutFramingError) {
+        const more = error instanceof ApplyError ? error.more : [];
         return {
           ok: false,
-          errors: [bounded({ index, op: op.op, ...(error.path ? { path: error.path } : {}), message: error.message })],
+          errors: [{ path: error.path, message: error.message }, ...more]
+            .slice(0, LIMITS.issues)
+            .map(({ path, message }) => bounded({ index, op: op.op, ...(path ? { path } : {}), message })),
         };
       }
       if (error instanceof LayoutMarkIdsSpentError) {
@@ -1692,6 +1963,8 @@ export function describeLayoutOp(op: LayoutOp): string {
       return `Staged a ${op.kind.replace('_', ' ')} with ${op.performers}`;
     case 'choreograph_entities':
       return `Choreographed a ${op.kind} for ${op.entityIds.join(', ')}`;
+    case 'perform_fight':
+      return `${[...new Set(op.beats.flatMap((beat) => [beat.by, beat.on]))].join(' and ')} fight (${op.beats.length} ${op.beats.length === 1 ? 'beat' : 'beats'})`;
     case 'create_shot':
       return `New shot ${op.name ?? op.shotId}`;
     case 'update_shot': {

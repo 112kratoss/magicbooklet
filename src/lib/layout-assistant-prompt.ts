@@ -22,6 +22,7 @@ import type { LayoutDoc } from './layout-doc-limits';
 import { LAYOUT_COLOR_PATTERN, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutOpError } from './layout-ops';
 import { LAYOUT_OP_NAMES } from './layout-op-schemas';
+import { hitsInWords } from './layout-shot-report';
 
 type Json = Record<string, unknown>;
 
@@ -119,7 +120,7 @@ export function buildLayoutAssistantSystemPrompt(): string {
     'ANSWER',
     'Answer with one JSON object and nothing else: {"reply": "...", "ops": [...]}.',
     '- reply: one or two short plain sentences to the creator, in the language they wrote in, saying what you did, or why you did nothing. No markdown, no JSON, no ids.',
-    `- ops: the operations, in order, at most ${LAYOUT_LIMITS.opsPerBatch}, each {"op": name, ...its fields}. An empty list when the creator only asks a question, or when what they ask cannot be done here.`,
+    `- ops: the operations, in order, at most ${LAYOUT_LIMITS.opsPerBatch} and at most ${LAYOUT_LIMITS.fightsPerBatch} fights, each {"op": name, ...its fields}. An empty list when the creator only asks a question, or when what they ask cannot be done here.`,
     'Where the form you must answer in has "ops_json" in place of "ops", it is that same list written out as a JSON string: always a JSON array, "[]" for no operations and "[{...}]" for one, never a bare object and never an object around the list.',
     'A batch applies whole or not at all: one refused operation undoes the others. A field that is not listed for an operation is refused, and so is an id that is not in the lists below or in LAYOUT. Send what the request needs and leave what is already right as it is.',
     '',
@@ -222,10 +223,21 @@ export function viewLayoutForAssistant(doc: LayoutDoc, askedShotId?: string): La
   return { shotId, sceneId: scene.id, json, leftOut, reports: reportShots(doc, [shotId]) };
 }
 
+/**
+ * A fight the report's text gives only the first moves of. Nobody reads a list beside the text here,
+ * and `perform_fight` replaces a fight whole: a writer that was not shown it all would drop the rest.
+ */
+function fightInFull({ report, hits }: LayoutAgentReport): string[] {
+  const words = hitsInWords(hits ?? []);
+  if (report.includes(words)) return [];
+  if (hits!.length > LAYOUT_LIMITS.fightBeats) return ['That fight is too long to give or to send whole: do not send perform_fight for its people, which would lose the moves not shown.'];
+  return [`FIGHT, every move: ${words}`];
+}
+
 const reportText = (reports: readonly LayoutAgentReport[]): string =>
   reports
     .map((report) =>
-      [report.report, ...[...report.problems, ...report.warnings].map((problem) => `${problem.severity === 'error' ? 'problem' : 'warning (advice)'}: ${problem.message}`)].join('\n'),
+      [report.report, ...fightInFull(report), ...[...report.problems, ...report.warnings].map((problem) => `${problem.severity === 'error' ? 'problem' : 'warning (advice)'}: ${problem.message}`)].join('\n'),
     )
     .join('\n');
 
@@ -268,7 +280,8 @@ export function buildLayoutAssistantUserPrompt({
   ].join('\n');
 }
 
-const ANSWER_ECHO_CHARACTERS = 6_000;
+/** Room for the longest fight there is, which comes to about 6,300: a cut one has beats missing when it is sent again. */
+const ANSWER_ECHO_CHARACTERS = 8_000;
 
 /** The same message again, with what was wrong with the answer to it: asked once, never twice. */
 export function buildLayoutAssistantRepairPrompt({

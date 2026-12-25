@@ -110,7 +110,9 @@ export default function LayoutShootPanel() {
   const markGait = useLayoutStudio((state) => {
     if (state.selection?.kind !== 'mark' || state.selection.entityId === CAMERA_LANE_ID) return null;
     const { entityId, markId } = state.selection;
-    return takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks.find((mark) => mark.id === markId)?.gait ?? null;
+    const mark = takeOf(state)?.tracks.find((track) => track.entityId === entityId)?.marks.find((candidate) => candidate.id === markId);
+    // One told to lie where they fell is stored in the pose of the fall: what was chosen is Lie down.
+    return mark?.fallen === 'lies' ? 'lie' : (mark?.gait ?? null);
   });
   const mark = selection?.kind === 'mark' && markTime !== null ? selection : null;
 

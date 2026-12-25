@@ -15,7 +15,7 @@ import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import type { LayoutOp } from './layout-op-schemas';
 import { layoutEntityPlace } from './layout-ops';
-import { LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem } from './layout-shot-report';
+import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemsAndWarnings, renderLayoutShot, type LayoutProblem, type LayoutShotHit } from './layout-shot-report';
 
 /**
  * The fields of an agent's view that hold a person's words, by the names the view gives them. A
@@ -65,7 +65,7 @@ const MOUNTED_KEYS_WORDS =
 class MarkBudget {
   private left = LAYOUT_VIEW_MARKS_CHARACTERS;
   omitted = 0;
-  /** Whether any mark given has a pose, or easing of its own. */
+  /** Whether any mark given has a pose, a fight's or its own, or easing of its own. */
   holdMore = false;
 
   take(marks: View[]): View[] {
@@ -80,7 +80,7 @@ class MarkBudget {
       }
       this.left -= size;
       taken.push(mark);
-      if ('posed' in mark || 'ease_in' in mark || 'ease_out' in mark) this.holdMore = true;
+      if ('posed' in mark || 'fight' in mark || 'ease_in' in mark || 'ease_out' in mark) this.holdMore = true;
     }
     return taken;
   }
@@ -126,12 +126,20 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                     x: metres(mark.position.x),
                     ...(mark.position.y !== 0 ? { y: metres(mark.position.y) } : {}),
                     z: metres(mark.position.z),
-                    gait: mark.gait,
-                    ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
-                    ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
-                    ...viaOf(mark.via),
-                    ...easeOf(mark, DEFAULT_EASE.mark),
-                    ...(mark.joints ? { posed: true } : {}),
+                    // A fight's own steps: how they are posed, turned and eased is the fight's, and
+                    // there are five a second of them.
+                    ...(mark.fallen === 'rises'
+                      ? { getting_up: true }
+                      : mark.keepFacing && !mark.fallen
+                      ? { fight: true }
+                      : {
+                          gait: mark.fallen ? 'lie' : mark.gait,
+                          ...(mark.hold ? { hold_s: metres(mark.hold) } : {}),
+                          ...(mark.arriveHeading !== undefined ? { face_heading_deg: degrees(mark.arriveHeading) } : {}),
+                          ...viaOf(mark.via),
+                          ...easeOf(mark, DEFAULT_EASE.mark),
+                          ...(mark.joints && !mark.fallen ? { posed: true } : {}),
+                        }),
                   })),
                 ),
               }
@@ -280,8 +288,8 @@ export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
     if (there.has(op.entityId)) continue;
     if (!before || !placed.has(op.entityId)) tookAway = true;
   }
-  // A routine names only the shot it is staged in, and puts its people into the whole scene.
-  const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' ? [op.shotId] : [])));
+  // A routine or a fight names only the shot it is staged in, and moves people of the whole scene.
+  const staged = new Set(ops.flatMap((op) => (op.op === 'stage_routine' || op.op === 'perform_fight' ? [op.shotId] : [])));
   const direct: string[] = [];
   const beside: string[] = [];
   // The scenes that count only because something was taken away from one of them, nobody can say
@@ -303,6 +311,9 @@ export interface LayoutAgentReport {
   problems: LayoutAgentProblem[];
   /** What the text calls WARNINGS: advice. */
   warnings: LayoutAgentProblem[];
+  /** The moves of a fight in time order, where the shot has one: at most LAYOUT_HITS_PER_REPORT. */
+  hits?: LayoutShotHit[];
+  hits_per_second?: number;
   /** The ids of the labelled subjects the text had no room for, when there are any. */
   not_shown?: string[];
 }
@@ -342,6 +353,7 @@ export function reportShots(
       report: text,
       problems: saidOf(problems),
       warnings: saidOf(warnings),
+      ...(report.hits.length ? { hits: report.hits.slice(0, LAYOUT_HITS_PER_REPORT), hits_per_second: report.hitsPerSecond } : {}),
       ...(notShown.length ? { not_shown: notShown } : {}),
     });
   }
