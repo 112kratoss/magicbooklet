@@ -900,15 +900,17 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
   steps between the blows left to it; the lightest are left out when the prompt is longer than the model
-  works best with, and `left_out` says which. The size, the side and the height give way before a move
-  or a blow does. That the camera holds still never does, and nothing is left out for it. It invents nothing: `missing` lists the goal, looks
-  and sounds the layout does not hold. With a film's id as `shot_id` it is one prompt with a part for each
-  cut (`layout-handoff-film.ts`), each with its seconds in the film and a camera of its own, and what the
-  film says once (looks, sound) once; `cuts` lists the parts, and `runs` says where to part a film that is
-  longer than the model makes in one run. The studio's Deliver writes the same words. Where someone in the
-  shot has a picture, the prompt calls it by
-  an @name (`@june`) and `inputs` gives its slot, `handle`, `label` and `generation_id`, with no
-  address: the agent gets that from `get_generation`. Every `@` of the creator's own words is taken
+  works best with, and `left_out` says which. The size, the side and the height give way before a
+  move or a blow does. That the camera holds still never does, and nothing is left out for it. The
+  jolts and the focus set on the camera have their seconds there, and a jump of the camera is told as
+  one. It invents nothing: `missing` lists the goal, looks and sounds the layout does not hold. With
+  a film's id as `shot_id` it is one prompt with a part for each cut (`layout-handoff-film.ts`), each
+  with its seconds in the film and a camera of its own, and what the film says once (looks, sound)
+  once; `cuts` lists the parts, and `runs` says where to part a film that is longer than the model
+  makes in one run. The studio's Deliver writes the same words. Where someone in the shot has a
+  picture, the prompt calls it by an @name (`@june`) and `inputs` gives its slot, `handle`, `label`
+  and `generation_id`, with no address: the agent gets that from `get_generation`. Every `@` of the
+  creator's own words is taken
   out first ("@JUNE" is JUNE), because a start refuses a prompt that names a picture it was not given.
   What a start of that model would refuse is in `does_not_fit`: a length its reference runs do not
   have, more pictures than it takes beside a clip, a start frame it cannot do without, and a prompt too
@@ -1040,7 +1042,7 @@ order by created_at desc;
   the shot and the title; with something unsaved the choice between the newer version and a copy
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
-- **The operations' fields are not in the tool list.** As JSON Schema they are 20 KB, which every
+- **The operations' fields are not in the tool list.** As JSON Schema they are 31 KB, which every
   connected agent would carry in every conversation. `edit_layout` names the 40 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
@@ -1224,8 +1226,9 @@ order by created_at desc;
 - **A camera move in a window of the shot** (`apply_camera_move` with `fromS` or `toS`) changes nothing
   outside it: before it, and from the shot's next key on, every frame is the one it was. A key put into
   the camera's way to that end carries the whole way it was put into (`partOf` on the key, the
-  `cameraTravel` feature), for as long as the keys at both ends of it are left as they are. The move
-  starts from where the camera is. One
+  `cameraTravel` feature), for as long as the keys at both ends of it are left as they are, and the
+  camera does not come to rest there. `set_camera_marks` with the keys as `get_layout` lists them leaves
+  them so. The move starts from where the camera is. One
   whose kind starts elsewhere (a flyover) is jumped to, which the operation's line in `applied` names
   with its second and how far. The shot's report warns of every such jump (`camera_jumps`), whoever wrote
   the keys: a cut inside one shot, which a shot of its own avoids.
@@ -1235,7 +1238,8 @@ order by created_at desc;
   film or a shot in one: `FILM` lists each cut's time and first frame, and the checks say where a cut
   jumps, two people change sides, somebody turns round in mid-run, nobody is in the picture or action
   is seen twice. A film's
-  clip is asked for with its id in `shot_id`; the request and the export are stored as a shot's are,
+  clip is asked for with its id in `shot_id`, and is drawn by an open studio: the server draws a shot's
+  and not yet a film's, and says so. The request and the export are stored as a shot's are,
   with the film's id and its first cut's scene, so no table changed. `get_layout_export` therefore reads
   the layout to know a film's clip: it gives `film_id`, the cuts with their seconds while the layout is
   still the version that was drawn, and an opening line that says the clip has cuts; the studio's
@@ -1246,7 +1250,7 @@ order by created_at desc;
   it, and is told which films it was not shown whole; a `set_film` with cuts for one of those is refused
   (`LAYOUT_ASSISTANT_FILM_NOT_SHOWN_WORDS`), since the list would lose the cuts it did not see.
 - **Shakes are drawn and focus is told.** `set_camera_shakes` jolts the camera at moments, in the clip
-  too. `set_focus` says who is in focus from when; the clip stays sharp all through, since a blur would
+  too. So does an explosion, a shockwave or lightning, by itself, less from farther off. `set_focus` says who is in focus from when; the clip stays sharp all through, since a blur would
   hide the positions it is there to show, and the report warns when the one in focus is out of the
   picture at any time they are (`focus_unseen`). The report has a line for each, `SHAKES` and `FOCUS`,
   which `report_on` gives whole. A shake that should follow a blow takes the blow's second from the
