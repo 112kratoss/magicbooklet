@@ -13,7 +13,7 @@ import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import { RigNoise } from '@/vendor/blockout/engine/rigs';
 import type { CameraState, Entity, EntityState, ShotSizeId } from '@/vendor/blockout/engine/types';
 
-import { layoutCameraJumps } from './layout-camera-jumps';
+import { layoutCameraJumps, type LayoutCameraJump } from './layout-camera-jumps';
 import type { LayoutShot } from './layout-doc-limits';
 import { isInside, isOn, nearestInFrame, partInFrame } from './layout-handoff-frame';
 import { isLying, isMover, looksSteeply, secondsWords, timesOf, type LayoutShotView, type LayoutSubjectSeen } from './layout-handoff-view';
@@ -30,8 +30,14 @@ const PART = { metres: 0.15, degrees: 3, lensMm: 1.5 };
 const HOLD_S = 0.3;
 /** Nor for less than this between two of them. */
 const WAIT_S = 1;
-/** Legs told one by one; a camera with more is told by where it first leaves and last comes to. */
+/** Moves told one by one; those of a camera with more are told together, by where it first leaves and last comes to. */
 const MOST_LEGS = 4;
+/** A key nearer to the next than this, in frames, is no leg of its own. */
+const SAME_FRAME = 0.5;
+/** Through a key a camera goes on with one move: the cosine of the ways before and after it, of the way it set out and the last, and how many times faster it may become. */
+const GOES_ON = { way: 0.8, since: 0.5, faster: 5 };
+/** A move is seen in so many steps at least, however short it is: a whole turn in a quarter of a second is no turn in two. */
+const LEAST_STEPS = 10;
 /** A hand that shakes less than this is not seen to. */
 const LEAST_SHAKE = 0.05;
 /** Somebody standing, to measure by where the picture is of nobody, or of a car. */
@@ -319,6 +325,9 @@ interface Path {
   keyed: Stretch[];
   /** The legs that take it somewhere. */
   legs: Stretch[];
+  /** The same as the moves they are: one move goes through many keys, and two that a wait, a halt or a jump parts are two, as are two ways. */
+  moves: Stretch[];
+  jumpOf(leg: Stretch): LayoutCameraJump | undefined;
   /** When it stays where it is for long enough to be told. */
   rests: Stretch[];
   /** What it does on one, in words, and whether any of it is large. */
@@ -365,6 +374,10 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
 
   const grid = timesOf(view);
   const during = ({ from, to }: Stretch): number[] => [...grid.filter((time) => time > from && time < to), to];
+  const stepsOf = (leg: Stretch): number[] => {
+    const seen = during(leg);
+    return seen.length >= LEAST_STEPS ? [leg.from, ...seen] : Array.from({ length: LEAST_STEPS + 1 }, (_, step) => leg.from + ((leg.to - leg.from) * step) / LEAST_STEPS);
+  };
   const close = new Map<number, number>();
   /** How far ahead the nearest of all that it shows then is, metres, asked at a few of the moments that the engine has played. */
   const nearest = ({ from, to }: Stretch): number =>
@@ -397,6 +410,48 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
   const all = carried ? [...keyed, ...between(keyed).filter(({ from, to }) => to > from)].sort((a, b) => a.from - b.from) : keyed;
   // A leg that would take a whole shot's length to be seen to move takes it nowhere.
   const legs = slidesOver({ from: begins, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / lasts + 1e-9)) : [];
+
+  const jumps = layoutCameraJumps(view.shot);
+  const jumpOf = (leg: Stretch) => jumps.find(({ from, t }) => leg.from >= from - 1e-6 && Math.abs(leg.to - t) < 1e-6);
+  /** What it does on a leg, as whoever holds it would say, each second: ahead, aside, up, turned and zoomed, a turn by what it does to something a few metres off. */
+  const wayOf = ({ from, to }: Stretch): { way: number[]; far: number } => {
+    const [a, b] = [at(from), own(at(from), at(to))];
+    const { forward, right } = cameraBasis(a.pan, 0, 0);
+    const [x, y, z] = [b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z];
+    const turns = [degreesFrom(a.pan, b.pan), degreesFrom(a.tilt, b.tilt), degreesFrom(a.roll, b.roll)].map((by) => (by / DEGREES) * AHEAD_M);
+    const all = [x * forward.x + z * forward.z, x * right.x + z * right.z, y, ...turns, Math.log(b.focalLength / a.focalLength) * AHEAD_M];
+    return { way: all.map((by) => by / (to - from)), far: Math.hypot(...all) };
+  };
+  const alike = (a: readonly number[], b: readonly number[]): number => a.reduce((sum, by, index) => sum + by * b[index]!, 0) / (Math.hypot(...a) * Math.hypot(...b) || 1);
+  const halts = new Set(camera.path === 'flow' ? [] : keys.filter(({ easeIn, easeOut }) => easeIn > 0 || easeOut > 0).map(({ time }) => time));
+  const tell = (leg: Stretch) => moveWords(stepsOf(leg).map(at), leg, aimed, (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect));
+  const moves: Stretch[] = [];
+  /** The leg that gave the move its way. */
+  let led = legs[0];
+  for (const [index, leg] of legs.entries()) {
+    const [before, move] = [legs[index - 1], moves.at(-1)];
+    const isOneMove = (): boolean => {
+      if (!before || !led || !move || leg.from - before.to > 1e-6 || jumpOf(before) || jumpOf(leg)) return false;
+      if (Math.min(leg.to - leg.from, before.to - before.from) * view.shot.fps < SAME_FRAME) return true;
+      if (halts.has(before.to)) return false;
+      // How a move sets off and how it ends is part of it, where it is too little to be told by itself.
+      const isLast = !legs[index + 1] || legs[index + 1]!.from - leg.to > 1e-6;
+      if (isLast && !tell(leg).large) return true;
+      if (!tell(move).large) {
+        led = leg;
+        return true;
+      }
+      const [last, next, first] = [wayOf(before), wayOf(leg), wayOf(led)];
+      const [slow, fast] = [Math.hypot(...last.way), Math.hypot(...next.way)].sort((a, b) => a - b);
+      const samePace = fast! < slow! * GOES_ON.faster || Math.min(last.far, next.far) < PART.metres;
+      return samePace && alike(last.way, next.way) >= GOES_ON.way && alike(first.way, next.way) >= GOES_ON.since;
+    };
+    if (isOneMove()) move!.to = leg.to;
+    else {
+      moves.push({ ...leg });
+      led = leg;
+    }
+  }
   const rests = between(legs).filter(({ from, to }) => to - from >= (from === begins || to === duration ? HOLD_S : WAIT_S));
   const played = (time: number): CameraState => view.at(time).camera;
 
@@ -408,8 +463,10 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     }, 0),
     keyed,
     legs,
+    moves,
+    jumpOf,
     rests,
-    tell: (leg) => moveWords([leg.from, ...during(leg)].map(at), leg, aimed, (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect)),
+    tell,
     holds: (rest) => slidesBy(rest, FAR_M, played) <= STILL && slidesBy(rest, nearest(rest), played) <= STILL,
     turns: (rest) => slidesBy(rest, FAR_M, at) > STILL,
   };
@@ -525,7 +582,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   // On what stands, or left behind by what drives off, it is a camera like any other.
   const mount = onIt.way < inScene.way - Math.max(0.01, inScene.way * 0.01) ? camera.mountEntityId : undefined;
   const shaken = camera.rig === 'handheld' && camera.rigIntensity >= LEAST_SHAKE;
-  const { keyed, legs, rests, tell, holds, turns } = mount === undefined ? inScene : onIt;
+  const { keyed, legs, moves, jumpOf, rests, tell, holds, turns } = mount === undefined ? inScene : onIt;
   const { opening, brief } = framingWords(view, legs.length > 0, withNumbers);
   const sentences: string[] = [];
   let counted = 0;
@@ -547,18 +604,17 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     say(mount === undefined ? `The camera ${waits({ from: begins, to: duration })} throughout${clock ? ' this shot' : ''}` : `The camera is fixed to ${view.nameOf(mount)} and ${rides} with ${them}`, 0);
     if (aim !== undefined && turns({ from: begins, to: duration })) say(`It keeps ${view.nameOf(aim)} in its aim`);
   } else if (withNumbers) {
-    const whole = { from: legs[0]!.from, to: legs[legs.length - 1]!.to };
-    const many = legs.length > MOST_LEGS;
-    const onTheWay = many ? rests.filter(({ from, to }) => from > whole.from && to < whole.to) : [];
-    const jumps = layoutCameraJumps(view.shot);
-    const jumpOf = (leg: Stretch) => jumps.find(({ from, t }) => leg.from >= from - 1e-6 && Math.abs(leg.to - t) < 1e-6);
-    // Many keys are one move, but for where the camera jumps among them.
-    const moves = legs.reduce<Stretch[]>((all, leg) => {
-      const last = all.at(-1);
-      if (last && !jumpOf(last) && !jumpOf(leg)) last.to = leg.to;
-      else all.push({ ...leg });
-      return all;
-    }, []);
+    /** The moves with no wait as long as this between them as one, but for where the camera jumps. */
+    const together = (wait: number): Stretch[] =>
+      moves.reduce<Stretch[]>((all, move) => {
+        const last = all.at(-1);
+        if (last && move.from - last.to < wait && !jumpOf(last) && !jumpOf(move)) last.to = move.to;
+        else all.push({ ...move });
+        return all;
+      }, []);
+    // More of them than are told one by one go together, those with the least between them first.
+    const told = [moves, together(HOLD_S), together(WAIT_S)].find(({ length }) => length <= MOST_LEGS) ?? together(Infinity);
+    const onTheWay = rests.filter((rest) => told.some(({ from, to }) => rest.from > from && rest.to < to));
     const moveIn = (leg: Stretch): { from: number; words: string; counts: number } => {
       const jump = jumpOf(leg);
       if (jump) {
@@ -573,7 +629,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     const once = keyed.length > MOST_LEGS ? moveIn({ from: keyed[0]!.from, to: keyed[keyed.length - 1]!.to }).counts : null;
     const steps = [
       ...rests.filter((rest) => !onTheWay.includes(rest)).map((rest) => ({ from: rest.from, words: `${waits(rest)}${until(rest.to)}`, counts: 0 })),
-      ...(many ? moves : legs).map(moveIn).map((move, index) => (once === null ? move : { ...move, counts: index === 0 ? once : 0 })),
+      ...told.map(moveIn).map((move, index) => (once === null ? move : { ...move, counts: index === 0 ? once : 0 })),
     ].sort((a, b) => a.from - b.from);
     for (const [index, { words, counts }] of steps.entries()) say(`${index === 0 ? it : 'Then it'} ${words}`, counts);
     if (onTheWay.length > 0) say(`On the way it ${waits(onTheWay[0]!)} ${onTheWay.map(({ from, to }) => `from ${second(from)} to ${second(to)} s`).join(' and ')}`, 0);

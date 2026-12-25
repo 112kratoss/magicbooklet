@@ -64,9 +64,9 @@ describe('when a camera is told to hold still', () => {
   });
 
   it('is never while it moves, however slowly it sets off or wherever it ends', () => {
-    // Out and back by six keys, which end where they began.
+    // Out and back by six keys: two moves, and not five.
     const back = told([JUNE, keys({ time: 0 }, { time: 1, z: 5.5 }, { time: 2, z: 5 }, { time: 4, z: 4 }, { time: 6, z: 5 }, { time: 8 })]);
-    expect(back.words).toContain('The camera moves, and comes back to where it began, over the whole shot.');
+    expect(back.words).toContain('The camera slowly pushes forward, 2 m, from 0 to 4 s. Then it slowly pulls back, 2 m, from 4 to 8 s.');
     expect(back.clip).toBe('Opens on a wide shot from the front, at eye level.');
     // A first second in which it has hardly left is not a second of holding still.
     expect(told([JUNE, keys({ time: 0 }, { time: 1, z: 5.95 }, { time: 8, z: 4 })]).clip).not.toContain('still');
@@ -87,9 +87,9 @@ describe('when a camera is told to hold still', () => {
     expect(words).toMatch(/The camera pushes forward, 1 m, from 0 to 1 s\. Then it holds still until 7 s\. Then it pushes forward, 1 m, from 7 to 8 s\.$/u);
     // A shorter one is part of the moving.
     expect(told([JUNE, keys({ time: 0, z: 7 }, { time: 3 }, { time: 3.9 }, { time: 8, z: 5 })]).clip).not.toMatch(/still|video/u);
-    // Of more moves than are told one by one, the waits still are.
+    // Of more moves than are told one by one, the waits still are, each in its turn.
     const zigzag = Array.from({ length: 6 }, (_, i) => [{ time: i * 1.4, x: i % 2 }, { time: i * 1.4 + (i === 2 ? 1.1 : 0.3), x: i % 2 }]).flat();
-    expect(told([JUNE, keys(...zigzag)]).words).toMatch(/On the way it holds still from 2\.8 to 3\.9 s\.$/u);
+    expect(told([JUNE, keys(...zigzag)]).words).toMatch(/, from 1\.7 to 2\.8 s\. Then it holds still until 3\.9 s\. Then it slides .*, from 3\.9 to 7 s\. Then it holds still\.$/u);
   });
 
   it('is of a camera in its place: not one that turns after somebody, shakes in a hand or rides on a car', () => {
@@ -679,5 +679,43 @@ describe('what is set at moments of the camera', () => {
     const { words } = told([JUNE, keys({ time: 0 }, { time: 2 }, { time: 2.04, x: 4, z: 3, panDeg: 50 }, { time: 5, x: 4, z: 3, panDeg: 50 })]);
     expect(words).toContain('Then it jumps to another place at 2 s, as a cut does.');
     expect(words).not.toMatch(/quickly/u);
+  });
+
+  const move = (presetId: string, fromS: number, toS: number) => ({ op: 'apply_camera_move', shotId: 'sh1', subjectId: 'june', presetId, fromS, toS });
+  /** What the camera does, without the size of its picture. */
+  const does = (...ops: unknown[]) => told([JUNE, still(), ...ops]).words.replace(/^.*? \(1\.5 m\)\. /u, '');
+
+  it('is each move of a shot that has several, and when it holds between them', () => {
+    expect(does(move('pedestal-up', 1, 2), move('orbit-90-left', 4, 6))).toMatch(
+      /^The camera holds still until 1 s\. Then it (?:slowly |quickly )?rises, [^.]*(?:\.\d[^.]*)*, from 1 to 2 s\. Then it holds still until 4 s\. Then it (?:quickly )?circles to the right, [\d.]+ m round, from 4 to 6 s\. Then it holds still\.$/u,
+    );
+    // One straight after the other, with nothing between them, are two all the same.
+    const both = does(move('slow-push-in', 1, 3), move('orbit-90-left', 3, 5));
+    expect(both).toMatch(/Then it pushes forward, .*, from 1 to 3 s\. Then it (?:quickly )?circles to the right, .*, from 3 to 5 s\. Then it holds still\.$/u);
+    expect(both.match(/Then it/gu)).toHaveLength(3);
+  });
+
+  it('is one move through the many keys it is made of, whole or in a cut of a film', () => {
+    const round = build([JUNE, still(), move('orbit-360', 1, 5)]);
+    expect(toldOf(round).words).toMatch(/holds still until 1 s\. Then it quickly circles to the right, all the way round, from 1 to 5 s\. Then it holds still\.$/u);
+    const cut = cameraWords(viewLayoutShot(round, 'sh1', { from: 2, to: 3.5 }));
+    expect(cut).toMatch(/The camera quickly circles to the right, 14 m round, over the whole shot\.$/u);
+  });
+
+  it('is a whip pan as one turn, though its first and last keys stand in one frame with the next', () => {
+    const doc = build([JUNE, still(), move('whip-pan', 3, 3.4)]);
+    const times = doc.scenes[0]!.shots[0]!.camera.marks.map(({ time }) => time);
+    expect(times.some((time, index) => index > 0 && time - times[index - 1]! < 0.01)).toBe(true);
+    expect(toldOf(doc).words).toMatch(/The camera holds still until 3 s\. Then it turns 90° to the left(?:, tilts [a-z]+ [\d.]+°)?, from 3 to 3\.4 s\. Then it holds still\.$/u);
+  });
+
+  it('is a whole turn in a quarter of a second as that, and not the short way back', () => {
+    expect(does(move('orbit-360', 3, 3.25))).toMatch(/Then it quickly circles to the right, all the way round, from 3 to 3\.3 s\./u);
+  });
+
+  it('halts at the keys of a camera that stops at each, and is told so', () => {
+    const three = [{ op: 'set_camera_options', shotId: 'sh1', path: 'stops' }, keys({ time: 0 }, { time: 4, z: 4 }, { time: 8, z: 2 })];
+    expect(told([JUNE, ...three]).words).toMatch(/pushes forward, 2 m, from 0 to 4 s\. Then it slowly pushes forward, 2 m, from 4 to 8 s\.$/u);
+    expect(told([JUNE, three[1]!]).words).toMatch(/pushes forward, 4 m, over the whole shot\.$/u);
   });
 });
