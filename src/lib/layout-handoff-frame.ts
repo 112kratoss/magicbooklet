@@ -24,6 +24,13 @@ const CABIN_M: Readonly<Record<string, readonly [back: number, front: number, ro
   'vehicle.helicopter': [-1.5, 3.1, 2.85],
   'vehicle.fighterJet': [1.85, 4.55, 3.04],
 };
+/** What is drawn above the point it is kept at, from how high to how high, metres. */
+const HANGS_M: Readonly<Record<string, readonly [number, number]>> = { 'furniture.chandelier': [2.28, 2.7], 'prop.helicopter': [2.61, 4.38], 'prop.cloud': [2.8, 5.2] };
+/** What is open where its middle is: whoever is in it or behind it is seen through it. */
+const OPEN_THROUGH: ReadonlySet<string> = new Set([
+  'furniture.doorOpen', 'prop.gazebo', 'prop.swingSet', 'prop.soccerGoal', 'prop.scaffold', 'prop.kiosk', 'prop.ladder', 'prop.tripod', 'prop.basketballHoop',
+  'prop.patioUmbrellaTable', 'prop.streetlightSingle', 'prop.flagpole', 'prop.trafficLight', 'prop.stopSign', 'prop.microphone', 'furniture.lamp', 'furniture.chandelier', 'prop.slide',
+]);
 /** Nobody sits further from the middle line than this: a plane is drawn as wide as its wings. */
 const CABIN_HALF_WIDTH_M = 1.5;
 /** A camera this near what carries it is on it. */
@@ -33,7 +40,8 @@ type Stands = Pick<EntityState, 'position' | 'heading'>;
 
 /**
  * The box it is drawn in, on its own axes, metres. One of an ordinary size has its middle on its mark
- * and is as tall as the catalogue has it, and a person takes the room they are given among others.
+ * and is as tall as the catalogue has it, but for what hangs above its mark, and a person takes the
+ * room they are given among others.
  */
 function drawn(entity: Entity): Readonly<LayoutBox> {
   if (isSizedThing(entity)) return layoutEntityBox(entity);
@@ -41,8 +49,12 @@ function drawn(entity: Entity): Readonly<LayoutBox> {
   const { category, footprint } = assetSpec(assetId);
   const { min, max } = layoutEntityBox(entity);
   const [across, along] = category === 'people' ? [footprint * scale, footprint * scale] : [(max.x - min.x) / 2, (max.z - min.z) / 2];
-  return { min: { x: -across, y: 0, z: -along }, max: { x: across, y: entityHeight(assetId, scale, params), z: along } };
+  const [low, top] = HANGS_M[assetId]?.map((up) => up * scale) ?? [0, entityHeight(assetId, scale, params)];
+  return { min: { x: -across, y: low!, z: -along }, max: { x: across, y: top!, z: along } };
 }
+
+/** Whether whoever is in something, or behind it, is seen through its middle. */
+export const isOpenThrough = ({ assetId }: Entity): boolean => OPEN_THROUGH.has(assetId);
 
 /** A place on something's own axes, metres: x to its right, y up from what it stands on, and z behind it. */
 function placeOn({ position, heading }: Stands, place: V3): V3 {
@@ -69,10 +81,10 @@ export function isInside(entity: Entity, state: Stands, place: V3): boolean {
   return y > max.y * 0.2 && y < roof && Math.abs(x) < Math.min(max.x, CABIN_HALF_WIDTH_M * scale) && -z > cabin[0] * scale && -z < cabin[1] * scale;
 }
 
-/** Whether a place is in something or on it. */
-export function isOn(entity: Entity, state: Stands, place: V3): boolean {
+/** Whether a place is in something or on it, or no higher over it than `over`: the eyes of who stands on it. */
+export function isOn(entity: Entity, state: Stands, place: V3, over = ON_IT_M): boolean {
   const [box, at] = [drawn(entity), placeOn(state, place)];
-  return past(box, at, 'x') < ON_IT_M && past(box, at, 'y') < ON_IT_M && past(box, at, 'z') < ON_IT_M;
+  return past(box, at, 'x') < ON_IT_M && past(box, at, 'z') < ON_IT_M && at.y > box.min.y - ON_IT_M && at.y < box.max.y + over;
 }
 
 /** Whether a place is beside something, no further along than it reaches: of a bus it sees a side from there, and neither end. */

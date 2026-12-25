@@ -34,6 +34,13 @@ describe('what a layout can hold, as an agent looks it up', () => {
     expect(all('people')[0]).toEqual({ kind: 'people', id: 'person.man', name: 'Man', height_m: 1.78 });
   });
 
+  it('still takes the two houses it offers no more, from whoever learnt their names', () => {
+    for (const kit of ['env.houseInterior', 'env.houseFull']) {
+      const chosen = applyLayoutOps(createLayoutDoc(), [{ op: 'set_environment', sceneId: 'sc1', kit }]);
+      expect(chosen.ok && chosen.doc.scenes[0]!.entities.map(({ assetId }) => assetId), kit).toEqual([kit]);
+    }
+  });
+
   it('gives every set the size of its floor, and a street its road', () => {
     const sets = Object.fromEntries(all('sets').map((item) => [item.id, item]));
     expect(sets['env.cityStreet']).toEqual({

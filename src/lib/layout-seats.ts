@@ -11,7 +11,7 @@
 import { assetSpec } from '@/vendor/blockout/engine/assets';
 import type { Entity, V3 } from '@/vendor/blockout/engine/types';
 
-import { layoutEntitySolids, solidsBox } from './layout-entity-size';
+import { layoutEntityBox, layoutEntitySolids, solidsBox } from './layout-entity-size';
 
 export interface LayoutSeat {
   /** How a person names it: 'saddle', 'front-left', 'middle'. */
@@ -107,5 +107,10 @@ export function isSatOn(thing: Entity, { position, heading }: { position: V3; he
     return under.some(({ min, max }) => max.y - feet === top && Math.min(x - min.x, max.x - x, z - min.z, max.z - z) <= FROM_AN_EDGE_M * size);
   }
   if (!LAIN_ON.has(thing.assetId) && !Object.hasOwn(SEATS, thing.assetId)) return false;
+  // Anywhere on a couch, a bench or a bed, as it is drawn: at the end of one they are on it too.
+  if (isSeat(thing)) {
+    const { min, max } = layoutEntityBox(thing);
+    if (x > min.x && x < max.x && z > min.z && z < max.z) return true;
+  }
   return Math.hypot(x, z) <= Math.min(assetSpec(thing.assetId).footprint, ON_IT_M) * scale || layoutSeats(thing).some((seat) => Math.hypot(x - seat.x, z - seat.z) <= ON_A_SEAT_M * scale);
 }

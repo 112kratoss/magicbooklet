@@ -38,6 +38,9 @@ interface Moment {
 /** As `LAYOUT_MOMENT_WEIGHT`: what the shot is about, what moves in it, and a detail. */
 const WEIGHT = { story: 100, move: 60, detail: 20 } as const;
 
+/** A fade quicker than this is seen as a cut, seconds. */
+const SHOWS_S = 0.3;
+
 const ON_PART: Record<EffectPart, string> = { feet: 'at the feet of', middle: 'on', head: 'at the head of', front: 'in front of' };
 
 const howMuch = (strength: number, little: string, much: string): string => (strength < 0.35 ? `${little} ` : strength > 0.75 ? `${much} ` : '');
@@ -161,12 +164,17 @@ export const effectMoments = {
     // Whoever comes or goes: a prompt that names them from the start would have them there from the start.
     for (const entity of scene.entities) {
       for (const span of entity.presence ?? []) {
-        const [slowIn, slowOut] = [span.fadeIn >= 0.3, span.fadeOut >= 0.3];
-        if (span.from > 0 && span.from < end) {
-          moments.push({ atS: span.from, lengthS: span.fadeIn, who: entity.id, words: `${nameOf(entity.id)} ${slowIn ? 'slowly fades into view' : 'appears'}`, weight: WEIGHT.story });
+        const [slowIn, slowOut] = [span.fadeIn >= SHOWS_S, span.fadeOut >= SHOWS_S];
+        // Cut in at the first frame they are simply there; faded in from it, that is seen.
+        if ((span.from > 0 || slowIn) && span.from < end) {
+          moments.push({ atS: span.from, lengthS: Math.min(span.fadeIn, end - span.from), who: entity.id, words: `${nameOf(entity.id)} ${slowIn ? 'slowly fades into view' : 'appears'}`, weight: WEIGHT.story });
         }
         if (span.to !== undefined && span.to < end && presenceAt(entity.presence, span.to) === 0) {
           moments.push({ atS: span.to - span.fadeOut, lengthS: span.fadeOut, who: entity.id, words: `${nameOf(entity.id)} ${slowOut ? 'fades away' : 'is gone'}`, weight: WEIGHT.story });
+        } else if (span.to !== undefined && slowOut && span.to >= end && end - (span.to - span.fadeOut) >= SHOWS_S) {
+          // The most usual end of all: they fade as the shot does, or have only begun to.
+          const start = span.to - span.fadeOut;
+          moments.push({ atS: start, lengthS: end - start, who: entity.id, words: `${nameOf(entity.id)} ${span.to > end ? 'begins to fade away' : 'fades away'}`, weight: WEIGHT.story });
         }
       }
     }

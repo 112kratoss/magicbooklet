@@ -9,6 +9,7 @@ import type { Entity, EntityState, GaitId } from '@/vendor/blockout/engine/types
 
 import { reachToward } from './layout-handoff-size';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutFootwork, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
+import { isInside, isOn } from './layout-handoff-frame';
 import { isLying, marksOf, placeWords, SAME_PLACE_M, sizeWords, STEP_S, timesOf, type LayoutShotView } from './layout-handoff-view';
 import { cameraBasis } from './layout-shot-report';
 
@@ -123,7 +124,7 @@ function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): st
     return Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) - sizes;
   };
   const near = view.subjects
-    .filter((other) => other.id !== entity.id && other.attachedTo !== entity.id && entity.attachedTo !== other.id)
+    .filter((other) => other.id !== entity.id && other.attachedTo !== entity.id && entity.attachedTo !== other.id && view.isThere(other.id, to))
     .map((other) => ({ other, end: gap(other, to), start: gap(other, from) }))
     .filter(({ end, start }) => end < BESIDE_M && start > end + 0.5)
     .sort((a, b) => a.end - b.end)[0];
@@ -243,6 +244,14 @@ function moveWords(view: LayoutShotView, entity: Entity, seen: Seen, verb: strin
   return `${goes}, ${stops ? 'and stops' : 'still moving at the end,'} ${endWords(view, entity, seen.to)}`;
 }
 
+/** Whether the camera is in it, or stands on it and rides with it: then it goes nowhere in the picture. */
+function carriesCamera(view: LayoutShotView, entity: Entity, time: number): boolean {
+  const state = view.stateOf(entity.id, time);
+  const { rig, mountEntityId } = view.shot.camera;
+  const { position } = view.at(time).camera;
+  return state !== undefined && !hasBody(entity) && (isInside(entity, state, position) || (rig === 'carMount' && mountEntityId === entity.id && isOn(entity, state, position, 1.7)));
+}
+
 /** One move, of what goes or, where that is out of the picture all along, of whoever it carries. Null: none of it is seen. */
 function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers: boolean): LayoutMoment | null {
   const midway = (leg.from + leg.to) / 2;
@@ -252,6 +261,11 @@ function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers:
     if (!seen) continue;
     const state = view.stateOf(one.id, midway)!;
     const verb = one !== entity ? 'rides' : isLying(state) ? 'slides along the ground' : verbOf(entity, state);
+    // All the way: a train that goes over a camera in its way has it inside for a moment.
+    if (one === entity && [leg.from, midway, leg.to].every((time) => carriesCamera(view, entity, time))) {
+      const stops = leg.to < view.shot.duration - STEP_S;
+      return { atS: leg.from, lengthS: leg.to - leg.from, who: one.id, words: `${view.nameOf(entity.id)} ${verb} on, the camera on board${stops ? ', and stops' : ''}`, weight: weightOf([entity, ...carries]) };
+    }
     const words = moveWords(view, one, seen, verb, one === entity ? carries : [], withNumbers);
     return { atS: seen.from, lengthS: seen.to - seen.from, who: one.id, words, weight: weightOf([entity, ...carries]) };
   }
@@ -326,6 +340,7 @@ function bodyMoves(view: LayoutShotView, entity: Entity, legs: readonly Leg[]): 
   for (let step = 1; step < times.length; step++) {
     const [start, end] = [times[step - 1]!, times[step]!];
     const [before, now] = [view.stateOf(entity.id, start), view.stateOf(entity.id, end)];
+    if (!view.isThere(entity.id, start) || !view.isThere(entity.id, end)) continue;
     if (!before || !now || isLying(before) || isLying(now) || legs.some(({ from, to }) => end > from && start < to)) continue;
     const [was, is] = [view.bodyOf(entity.id, start), view.bodyOf(entity.id, end)];
     const turned = [...new Set([...Object.keys(was), ...Object.keys(is)])].reduce((all, joint) => all + Math.abs((is[joint] ?? 0) - (was[joint] ?? 0)), 0);
