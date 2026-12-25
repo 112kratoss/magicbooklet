@@ -503,7 +503,8 @@ so high that their feet are cut under an empty sky. A camera that says
   seen by its eyes and its mouth.
   From a side those are well in front of the middle of the head: the aim goes over
   to them as the narrower side of the frame gets too small for all of the head.
-  Of a car, or anything else that reaches further than a metre, `H` is measured
+  Of a car, or anything else that reaches further than a metre and is longer than it
+  is tall (a giant or a tree is not), `H` is measured
   halfway to its near end, or it would lose its roof, and `f` is a fifth of its
   height: the top of a plane is its fin, with the sky under it, so nothing that long
   is aimed at higher than upstream's lock would.

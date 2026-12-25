@@ -889,9 +889,11 @@ function aimOn({ place, crown, feet }: TrackedBody, holds: number, aspect: numbe
 function composedAim(entity: Entity, quick: TrackedBody, calm: TrackedBody, from: V3, keyPan: number, halfView: number, aspect: number): { pan: number; tilt: number; distance: number } {
   const height = drawnHeight(entity);
   const reach = entity.assetId.startsWith('person.') ? 0 : assetSpec(entity.assetId).footprint * entity.transform.scale;
-  const least = height * (entity.assetId === FACED ? FACE : reach > 1 ? LONG_TOP : TOP);
+  // Longer than it is tall. What stands, a giant or a tree, is aimed at as a person is, or its feet would be cut.
+  const long = reach > Math.max(1, height / 2);
+  const least = height * (entity.assetId === FACED ? FACE : long ? LONG_TOP : TOP);
   // The near side of a car is a good deal nearer than its middle, and it would lose its roof.
-  const nearer = reach > 1 ? reach / 2 : 0;
+  const nearer = long ? reach / 2 : 0;
   // What the frame holds goes by how far off the aim is, and the aim by what the frame holds.
   let to = blended([quick.place, quick.crown, from], [1, 1, -1]);
   for (let pass = 0; pass < 3; pass++) {
