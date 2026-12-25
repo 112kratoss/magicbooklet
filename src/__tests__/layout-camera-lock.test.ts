@@ -124,8 +124,10 @@ describe('a lock and a framing of the same subject', () => {
     for (const size of ['FS', 'MS', 'MCU']) expect(moved([add('person.man', { scale: 4 })], { size, angle: 'left' }), size).toBeLessThan(0.03);
   });
 
-  it.each(['sit', 'crouch', 'lie', 'fall'])('agree on the head of somebody whose gait is "%s"', (gait) => {
-    for (const size of ['MS', 'MCU', 'CU', 'ECU']) expect(moved([add('person.man'), marks({ time: 0, x: 0, z: 0, gait })], { size, angle: 'left' }), size).toBeLessThan(0.05);
+  it.each(['sit', 'crouch', 'lie', 'fall'])('agree on somebody whose gait is "%s", in every size, also where they lie across a tall frame', (gait) => {
+    for (const aspect of ['16:9', '9:16'] as const)
+      for (const size of ['EWS', 'WS', 'FS', 'MS', 'MCU', 'CU', 'ECU'])
+        expect(moved([add('person.man'), marks({ time: 0, x: 0, z: 0, gait })], { size, angle: 'left' }, aspect), `${size} ${aspect}`).toBeLessThan(0.05);
   });
 });
 

@@ -10,7 +10,7 @@
 
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject, verticalFov } from '@/vendor/blockout/engine/camera';
-import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import { ShotEvaluator, drawnEnds } from '@/vendor/blockout/engine/evaluate';
 import { headingOf } from '@/vendor/blockout/engine/path';
 import type { Entity, EntityState, Scene, Shot, ShotSizeId, ShotState, V3 } from '@/vendor/blockout/engine/types';
 
@@ -128,6 +128,13 @@ function headElsewhere(entity: Entity, state: EntityState, height: number): Draw
   };
 }
 
+/** The middle of a person as they are drawn, and the way from their feet to their crown. Null for anything else. */
+function bodyAsDrawn(entity: Entity, state: EntityState): { middle: V3; length: V3 } | null {
+  if (!hasMannequinRig(entity.assetId)) return null;
+  const { crown, feet } = drawnEnds(entity, state);
+  return { middle: add(state.position, times(add(crown, feet), 0.5)), length: sub(crown, feet) };
+}
+
 /**
  * Where the scene's entities and the shot's camera are at a moment. A caller that has already
  * worked the scene's movement out passes its own, so a framing does not work it out again.
@@ -160,6 +167,7 @@ export function frameSubjectsPose(
       heading: evaluated?.heading ?? entity.transform.rotationY,
       face: hasFace(entity.assetId),
       head: () => (evaluated ? headElsewhere(entity, evaluated, drawnHeight(entity)) : null),
+      body: () => (evaluated ? bodyAsDrawn(entity, evaluated) : null),
       height: drawnHeight(entity),
       // How far the subject reaches from its centre on the ground (a car's half length).
       reach: assetSpec(entity.assetId).footprint * entity.transform.scale,
@@ -316,11 +324,29 @@ export function frameSubjectsPose(
   // Turning a horizontal direction counter-clockwise seen from above by r takes heading h to h + r.
   const turned = headingOf({ x: fx, y: 0, z: fz }) + (ANGLE_TURN_DEG[angle] ?? 0) * DEG;
   const direction = { x: -Math.sin(turned), z: -Math.cos(turned) };
-  const aim = size === 'ECU' && subjects.length === 1 && subjects[0]!.face ? tallest * (1 - FACE_BELOW_CROWN) : framing.targetHeight;
-  const target = head ? add(head.at, times(head.down, head.standsAt - aim)) : { x: mid.x, y: mid.y + aim, z: mid.z };
+  const closest = subjects.length === 1 && subjects[0]!.face ? tallest * (1 - FACE_BELOW_CROWN) : frameSubject('ECU', tallest, sensor, focal, aspect).targetHeight;
+  const aim = size === 'ECU' ? closest : framing.targetHeight;
+  let target: V3 = { x: mid.x, y: mid.y + aim, z: mid.z };
+  let level = target.y;
+  const wide = ASPECT_RATIOS[aspect];
+  // How much of a way goes across the picture, which a tall frame is narrow for, and how much of it toward the camera, where all is seen larger.
+  const across = (way: V3): number => Math.abs(way.x * direction.z - way.z * direction.x);
+  const nearer = (way: V3): number => way.x * direction.x + way.z * direction.z;
+  const body = subjects.length === 1 && WHOLE_SUBJECT_SIZES.has(size) ? subjects[0]!.body() : null;
+  if (body) {
+    // The whole of one person is what is drawn of them, seen from as high as a standing one is.
+    target = body.middle;
+    distance = Math.max(distance, frameSubject(size, across(body.length) / wide, sensor, focal, aspect).distance + Math.abs(nearer(body.length)) / 2);
+  } else if (head) {
+    // Where the side of the frame is nearer along their body than its foot, less is shown under the head, but no less than in the closest size.
+    const under = tallest - aim;
+    const room = Math.min(1, wide / (across(head.down) + (Math.max(0, -nearer(head.down)) * wide * under) / distance));
+    target = add(head.at, times(head.down, head.standsAt - Math.min(closest, tallest - under * room)));
+    level = target.y;
+  }
   const position = {
     x: target.x + direction.x * distance * Math.cos(elevation),
-    y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation))),
+    y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, level + distance * Math.sin(elevation))),
     z: target.z + direction.z * distance * Math.cos(elevation),
   };
   return { position, ...aimAngles(position, target), focal };
