@@ -401,9 +401,11 @@ function goesWith(view: LayoutShotView, times: readonly number[]): string | null
     const places = times.flatMap((time) => view.stateOf(entity.id, time)?.position ?? []);
     if (places.length < times.length) return [];
     const own = lengthOf(places);
-    if (own < ALONG.metres || went < own / 2) return [];
+    // Of somebody who steps to and fro it keeps beside where they are, and goes along with nobody.
+    const gone = Math.max(...places.map(({ x, z }) => Math.hypot(x - places[0]!.x, z - places[0]!.z)));
+    if (gone < ALONG.metres || went < own / 2) return [];
     const off = places.map((place, index) => ({ x: cameras[index]!.x - place.x, z: cameras[index]!.z - place.z }));
-    if (off.some(({ x, z }) => Math.hypot(x - off[0]!.x, z - off[0]!.z) > own * ALONG.drift) || getsRound(off, places)) return [];
+    if (off.some(({ x, z }) => Math.hypot(x - off[0]!.x, z - off[0]!.z) > gone * ALONG.drift) || getsRound(off, places)) return [];
     const seen = times.map((time) => view.seen(entity.id, time));
     if (!seen.every((one) => one?.inFrame && Math.abs(one.across - 0.5) <= ALONG.across)) return [];
     const [from, to] = [places[0]!, places[places.length - 1]!];
@@ -665,9 +667,9 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     const { circles, turned } = tell(all);
     return circles && parts.every((part) => tell(part).turned * Math.sign(turned) >= PART.degrees);
   };
-  /** Up, over somebody it keeps in its aim and down behind them, in a line on the ground: one pass. */
-  const passesStraight = (all: Stretch): boolean => {
-    if (!aimed || !companyOf(all)?.startsWith('passes')) return false;
+  /** Up, over somebody it keeps in its aim and down behind them, in a line on the ground: one pass, but where it stays with them after it. */
+  const passesStraight = (parts: readonly Stretch[], all: Stretch): boolean => {
+    if (!aimed || !companyOf(all)?.startsWith('passes') || parts.some((part) => companyOf(part)?.match(/^(?:goes|follows)/u))) return false;
     const places = stepsOf(all).map((time) => at(time).position);
     const [first, last] = [places[0]!, places[places.length - 1]!];
     return Math.hypot(last.x - first.x, last.z - first.z) >= lengthOf(places) * STRAIGHT;
@@ -678,7 +680,7 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
     while (moves[last + 1] && moves[last + 1]!.from - moves[last]!.to < HOLD_S && !alone(moves[last]!) && !alone(moves[last + 1]!)) last++;
     for (; last > first; last--) {
       const all = { from: moves[first]!.from, to: moves[last]!.to };
-      if (!companyOf(all)?.match(/^(?:goes|follows)/u) && !passesStraight(all) && !goesRound(moves.slice(first, last + 1), all)) continue;
+      if (!companyOf(all)?.match(/^(?:goes|follows)/u) && !passesStraight(moves.slice(first, last + 1), all) && !goesRound(moves.slice(first, last + 1), all)) continue;
       moves.splice(first, last - first + 1, all);
       break;
     }

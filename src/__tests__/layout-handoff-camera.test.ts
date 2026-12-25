@@ -830,6 +830,17 @@ describe('a camera with many moves', () => {
     expect(does(JUNE, walks('june', [{ time: 0, x: 0, z: -12, gait: 'walk' }, { time: 12, x: 0, z: 0, gait: 'walk' }]), keys({ time: 0, z: 9 }, { time: 12, z: 4 }))).toMatch(/pushes forward, 5 m/u);
   });
 
+  it('goes along with nobody who only steps to and fro, and stays with somebody after it passed them', () => {
+    const steps = walks('june', [0, 2, 4, 6, 8, 10, 12].map((time, index) => ({ time, x: 0, z: index % 2 ? -0.9 : 0, gait: 'walk' })));
+    const sinks = keys(...[0, 2, 4, 6, 8, 10, 12].map((time, index) => ({ time, y: 7 - index * 0.8, z: index % 2 ? 6.1 : 7 })));
+    const beside = does(JUNE, steps, sinks, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' });
+    expect(beside).toContain('sinks');
+    expect(beside).not.toMatch(/goes along|follows/u);
+    const runs = walks('june', [{ time: 0, x: 0, z: 0, gait: 'run' }, { time: 12, x: 0, z: -30, gait: 'run' }]);
+    const over = keys({ time: 0, y: 2.6, z: 6 }, { time: 2, y: 2.6, z: -11 }, { time: 12, y: 2.6, z: -36 });
+    expect(does(JUNE, runs, over, { op: 'aim_lock', shotId: 'sh1', subjectId: 'june' })).toMatch(/passes over JUNE, .*\. Then it (?:quickly )?goes along ahead of JUNE, /u);
+  });
+
   it('passes over a head, and circles nobody it goes straight across', () => {
     const over = does(JUNE, keys({ time: 0, x: -4, y: 2.6, z: 0, panDeg: -90, tiltDeg: -20 }, { time: 12, x: 4, y: 2.6, z: 0, panDeg: 90, tiltDeg: -20 }));
     expect(over).toMatch(/^The camera slowly passes over JUNE, 8 m, over the whole shot\.$/u);
