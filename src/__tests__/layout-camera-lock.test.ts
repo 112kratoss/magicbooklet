@@ -11,6 +11,7 @@ import { crownOf, headOf, lengthOf, mannequinRig, stagedBody, sub, times } from 
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { PictureStage } from '@/lib/layout-picture-stage';
 import { cameraBasis, projectPoint } from '@/lib/layout-shot-report';
+import { entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject } from '@/vendor/blockout/engine/camera';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
 import { ShotEvaluator, drawnEnds } from '@/vendor/blockout/engine/evaluate';
@@ -55,14 +56,16 @@ const looks = ({ pan, tilt }: Pick<CameraState, 'pan' | 'tilt'>): V3 => cameraBa
 const largestTurn = (row: V3[]): number => Math.max(...row.slice(1).map((next, i) => (2 * Math.asin(Math.min(1, lengthOf(sub(next, row[i]!)) / 2)) * 180) / Math.PI));
 
 describe('a locked camera composes its picture', () => {
-  it.each(['crash-in', 'slow-push-in', 'push-in-dutch-roll'])('%s ends on a whole head, close under the top edge', (presetId) => {
-    const doc = made([add('person.man'), move(presetId)]);
-    const { crown, chin, middle } = picture(doc, doc.scenes[0]!.shots[0]!.duration);
-    expect(crown.up).toBeLessThan(1);
-    expect(crown.up).toBeGreaterThan(0.75);
-    expect(chin.up).toBeGreaterThan(-0.6);
-    // A camera that is rolled carries the head a little to one side.
-    expect(Math.abs(middle.right)).toBeLessThan(0.15);
+  it.each(['crash-in', 'slow-push-in', 'push-in-dutch-roll'])('%s ends on a whole head, close under the top edge, also when the lock is then taken off', (presetId) => {
+    const held = made([add('person.man'), move(presetId)]);
+    for (const doc of [held, made([lock(null)], held)]) {
+      const { crown, chin, middle } = picture(doc, doc.scenes[0]!.shots[0]!.duration);
+      expect(crown.up).toBeLessThan(1);
+      expect(crown.up).toBeGreaterThan(0.75);
+      expect(chin.up).toBeGreaterThan(-0.6);
+      // A camera that is rolled carries the head a little to one side.
+      expect(Math.abs(middle.right)).toBeLessThan(0.15);
+    }
   });
 
   it.each(CAMERA_MOVE_PRESETS.filter((preset) => preset.category === 'orbit & arc').map((preset) => preset.id))('%s starts on a whole body in the middle of the frame', (presetId) => {
@@ -431,6 +434,61 @@ describe('a key that looks at somebody', () => {
     const ridden = made([add('person.man'), ...truck, look(0), look(5, { focalLengthMm: 85 })]);
     const grown = made([add('person.child'), camera(3, 1.5, 1, { panDeg: undefined, tiltDeg: undefined, lookAt: { entityId: 'a' } }), { op: 'move_entity', entityId: 'a', scale: 1.8 }, look(4, { x: 2 })]);
     for (const { time, key, lock: held } of [...besideLock(ridden), besideLock(grown).at(-1)!]) expect(largestTurn([looks(key), looks(held)]), `${time}`).toBeLessThan(1e-6);
+  });
+
+  const HELD = CAMERA_MOVE_PRESETS.filter(({ track }) => track).map(({ id }) => id);
+  // These pass over somebody's head, where a lock turns with the pans of its keys, so there the keys keep the move's own.
+  const OVER = ['boom-over', 'flyover', 'top-down-descend', 'overhead-track-follow', 'drone-strafe-reveal'];
+  const UNDER_A_LOCK: Record<string, object[]> = {
+    ...WHO,
+    'lies there': [add('person.man'), marks({ time: 0, x: 0, z: 0, gait: 'lie' })],
+    'walks to the end': [add('person.woman'), marks({ time: 0, x: -3, z: 0, gait: 'stand' }, { time: 8, x: 3, z: 1, gait: 'walk', easeOut: 0 })],
+    'is a car': [add('vehicle.sedan', { headingDeg: 30 })],
+  };
+
+  it('is written by 34 moves that lock their aim', () => {
+    expect(HELD).toHaveLength(34);
+    expect(HELD).toEqual(expect.arrayContaining(OVER));
+  });
+
+  it.each(HELD)('looks where the lock of a %s does, so that the picture it ends on stays when the lock is taken off', (presetId) => {
+    for (const [who, ops] of Object.entries(UNDER_A_LOCK)) {
+      const doc = made([...ops, move(presetId)]);
+      const free = made([lock(null)], doc);
+      expect(free.scenes[0]!.shots[0]!.camera.trackEntityId).toBeUndefined();
+      const both = [doc, free].map(evaluatorOf);
+      const apart = (time: number) => largestTurn(both.map((of) => looks(of.evaluate(time).camera)));
+      const { frames, end } = scriptOfShot(doc, 'sh1');
+      const most = !OVER.includes(presetId) ? 1e-6 : who === 'lies there' ? 4 : 0.05;
+      expect(apart(end.time), `${who}: at the end`).toBeLessThan(most);
+      // The last frame of the clip is a moment before the last key.
+      expect(apart(frames.at(-1)!.time), `${who}: in the last frame`).toBeLessThan(most + 0.2);
+    }
+  });
+
+  it.each(HELD)('changes nothing of what the lock of a %s shows', (presetId) => {
+    const { generate } = CAMERA_MOVE_PRESETS.find(({ id }) => id === presetId)!;
+    for (const [who, ops] of Object.entries(UNDER_A_LOCK)) {
+      const doc = made([...ops, move(presetId)]);
+      const entity = doc.scenes[0]!.entities[0]!;
+      const held = evaluatorOf(doc);
+      const { position, pan, tilt, focalLength } = evaluatorOf(createLayoutDoc()).evaluate(0).camera;
+      // The keys with the pans and the tilts the move has for them by itself.
+      const own = structuredClone(doc);
+      const written = generate({
+        subjectAt: (t) => {
+          const at = held.evaluate(t).entities[0]!;
+          return { ...at.position, heading: at.heading };
+        },
+        subjectHeight: entityHeight(entity.assetId, entity.transform.scale, entity.params),
+        camera: { ...position, pan, tilt, focalLength },
+        duration: doc.scenes[0]!.shots[0]!.duration,
+      });
+      for (const [i, key] of keysOf(own).entries()) Object.assign(key, { pan: written[i]!.pan, tilt: written[i]!.tilt });
+      expect(keysOf(own)).not.toEqual(keysOf(doc));
+      const before = evaluatorOf(own);
+      for (let i = 0; i <= 48; i++) expect(held.evaluate(i / 6).camera, `${who} at ${i / 6}`).toEqual(before.evaluate(i / 6).camera);
+    }
   });
 
   it('is sane straight above them', () => {

@@ -280,13 +280,16 @@ class BatchMotion {
     return state ? { position: state.position, heading: state.heading } : null;
   }
 
-  /** The pan and tilt a lock on an entity has at t, for a camera at `from` in the world: what a key that looks at it is written with. */
-  lookAt(scene: Scene, shot: Shot, entity: Entity, from: V3, t: number, focalLength: number): { pan: number; tilt: number } {
+  /**
+   * The pan and tilt a lock on an entity has at t, for a camera at `from` in the world: what a key that looks at it is
+   * written with. A lock near straight above goes by the pan of the key (`keyPan`), if there is one.
+   */
+  lookAt(scene: Scene, shot: Shot, entity: Entity, from: V3, t: number, focalLength: number, keyPan?: number): { pan: number; tilt: number } {
     const { position } = this.stateAt(scene, shot, entity.id, t)!;
     const { evaluator, marks } = this.prepared.get(scene)!.get(entity.id)!;
     // It goes by the body at three moments about t, and at three further apart.
     this.spend(6 * (Math.ceil(marks / 200) + 1));
-    const camera = { position: from, pan: aimAngles(from, position).pan, vfov: verticalFov(shot.camera.sensorId, focalLength, shot.aspect) };
+    const camera = { position: from, pan: keyPan ?? aimAngles(from, position).pan, vfov: verticalFov(shot.camera.sensorId, focalLength, shot.aspect) };
     return evaluator.composedLook(entity, position, t, camera, shot.aspect);
   }
 
@@ -1969,6 +1972,8 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const camera = motion.cameraAt(scene, shot, 0);
       const duration = shot.duration;
       const placed = subject.transform;
+      const composedAt = (from: V3, t: number, focalLength: number, keyPan?: number) =>
+        motion.lookAt(scene, shot, subject, { ...from, y: clampCameraHeight(from.y) }, t, focalLength, keyPan);
       const specs = preset.generate({
         subjectAt: (t) => {
           const evaluated = motion.entityAt(scene, shot, subject.id, Math.min(Math.max(t, 0), duration));
@@ -1986,26 +1991,40 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           focalLength: camera.focalLength,
         },
         duration,
-        composedAt: (from, t, focalLength) => motion.lookAt(scene, shot, subject, { ...from, y: clampCameraHeight(from.y) }, t, focalLength),
+        composedAt,
       });
+      const keys = specs.map(
+        (spec): CameraMark => ({
+          id: '',
+          time: Math.min(Math.max(0, spec.time), duration),
+          hold: spec.hold,
+          easeIn: spec.easeIn,
+          easeOut: spec.easeOut,
+          position: { ...spec.position },
+          pan: spec.pan,
+          tilt: spec.tilt,
+          roll: spec.roll,
+          focalLength: Math.min(LIMITS.focalMaxMm, Math.max(LIMITS.focalMinMm, spec.focalLength)),
+        }),
+      );
+      if (preset.track) {
+        // Under a lock nobody sees where a key looks. It looks where the lock does, so that taking the lock off leaves the
+        // picture. Within 30 degrees of straight above somebody a lock goes by the pans of its keys (`composedAim`): a move
+        // that passes there keeps its own, or the lock would turn another way round over their head.
+        const aims = keys.map((key) => composedAt(key.position, key.time, key.focalLength, key.pan));
+        const over = aims.some(({ tilt }) => Math.abs(tilt) > Math.PI / 3);
+        for (const [i, { pan, tilt }] of aims.entries()) {
+          const key = keys[i]!;
+          if (!over) key.pan = pan;
+          // As far down as the lock looks, along the pan the key has.
+          key.tilt = Math.atan2(Math.sin(tilt), Math.cos(tilt) * Math.max(0, Math.cos(pan - key.pan)));
+        }
+      }
       // The engine's moves are written in the world. Each key is kept under the camera's ceiling
       // and, for a camera that rides a vehicle, stored as its offset from the vehicle at that time.
       setCameraMarks(
         shot,
-        specs.map((spec) =>
-          storeWorldKey(motion, scene, shot, {
-            id: '',
-            time: Math.min(Math.max(0, spec.time), duration),
-            hold: spec.hold,
-            easeIn: spec.easeIn,
-            easeOut: spec.easeOut,
-            position: { ...spec.position },
-            pan: spec.pan,
-            tilt: spec.tilt,
-            roll: spec.roll,
-            focalLength: Math.min(LIMITS.focalMaxMm, Math.max(LIMITS.focalMinMm, spec.focalLength)),
-          }),
-        ),
+        keys.map((key) => storeWorldKey(motion, scene, shot, key)),
       );
       // A move that follows its subject also locks the aim on it, as the preset says.
       lockAim(shot.camera, preset.track ? subject.id : undefined);

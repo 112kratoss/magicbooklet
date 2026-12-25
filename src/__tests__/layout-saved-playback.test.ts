@@ -135,6 +135,15 @@ describe('a camera locked on somebody before a lock composed its picture', () =>
     // And a lock set now does not, or this would hold nothing.
     expect(off(new ShotEvaluator(scene, { ...shot, camera: { ...shot.camera, trackComposes: true } }))).toBeGreaterThan(0.05);
   });
+
+  it('has the keys it was stored with when the lock is taken off, and when it was set again before that', () => {
+    const [again, away] = ['f-1', null].map((subjectId) => ({ op: 'aim_lock', shotId: 'sh1', subjectId }));
+    for (const ops of [[away], [again, away]]) {
+      const freed = applyLayoutOps(doc, ops);
+      if (!freed.ok) throw new Error(JSON.stringify(freed.errors));
+      expect(freed.doc.scenes[0]!.shots[0]!.camera.marks).toEqual(shot.camera.marks);
+    }
+  });
 });
 
 // The keys of a snap zoom on a fighter, and between them one told to look at the other, before a key
