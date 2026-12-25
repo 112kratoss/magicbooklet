@@ -373,7 +373,7 @@ export default function LayoutDeliverPanel() {
           </Surface>
         ) : null}
 
-        <LayoutPromptCard clipModelId={model?.id ?? null} />
+        <LayoutPromptCard clipModelId={model?.id ?? null} filmId={filmId} />
       </div>
 
       {/*

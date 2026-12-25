@@ -80,6 +80,13 @@ describe('a film handed to a model in words alone', () => {
     expect(handoff.loose).toContain('Shots 1 and 3: Left and right: at the end TAXI is left of JUNE.');
   });
 
+  it('calls a shot what it is asked to in what is said beside the prompt, and in the prompt by its number', () => {
+    const named = buildLayoutFilmHandoff(build(THREE, TAXI), 'fm1', ROOMY, { shotName: (id) => `“${id === 'sh2' ? 'Close' : 'Wide'}”` });
+    expect(named.missing[0]).toContain('what happens in shot 2 (“Close”)');
+    expect(named.prompt).toBe(handoff.prompt);
+    expect(JSON.stringify([named.missing, named.loose, named.left_out, named.does_not_fit])).not.toMatch(/sh[12]/u);
+  });
+
   it('is the same answer twice, and changes nothing of the layout', () => {
     const doc = build(THREE, TAXI);
     const before = serializeLayoutDoc(doc);

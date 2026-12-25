@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutDeliverPanel from '@/app/create-layout/LayoutDeliverPanel';
 import LayoutMarkLane from '@/app/create-layout/LayoutMarkLane';
+import LayoutPromptCard from '@/app/create-layout/LayoutPromptCard';
 import LayoutStudioBar from '@/app/create-layout/LayoutStudioBar';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
@@ -667,6 +668,40 @@ describe("Deliver's prompt", () => {
     expect([...listed.querySelectorAll('li')].map((one) => one.textContent)).toEqual(['@amara: AMARA']);
     expect(listed.querySelector('img')!.getAttribute('src')).toContain(JUNE);
     expect(document.querySelector('[data-layout-studio-prompt-notes="does-not-fit"]')!.textContent).toContain('There is no picture to send for KENJI');
+  });
+
+  it('is of the film where the clip is, with what happens in each of its shots kept as that shot\'s notes', async () => {
+    const KENJIS = 'aaaaaaaa-0000-4000-8000-000000000002';
+    const find = vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, { id, name: '', src: `https://media.example/${id}.png` }])));
+    const { controller, store, show } = studio({}, { pictures: { page: vi.fn(), find } });
+    controller.commit('Shot', [{ op: 'create_shot', sceneId: 'scene-1', shotId: 'close', durationS: 7, name: 'Close' }]);
+    controller.setLook('kenji', { words: 'grey suit', generationId: KENJIS });
+    const cuts = [{ shotId: 'shot-1', from: 0, to: 3 }, { shotId: 'close', from: 3, to: 5 }, { shotId: 'shot-1', from: 5, to: 7 }];
+    store.setState({ doc: { ...store.getState().doc!, films: [{ id: 'film-1', name: 'Film', cuts }] } });
+    // The open shot is one of them, and what it is called is what the field and the notes call it.
+    const wide = shotOf(store.getState())!;
+    expect(wide.id).toBe('shot-1');
+    render(show(<LayoutPromptCard clipModelId="seedance-2-5" filmId="film-1" />));
+    await waitFor(() => expect(text()).toContain('GOAL: One film of 7 s in 3 shots'));
+    expect(text()).toMatch(/\nShot 2 \(3-5 s\): /);
+    expect(text()).toContain('@kenji is KENJI: grey suit.');
+    expect(screen.queryByRole('textbox', { name: 'What happens in this shot' })).toBeNull();
+    const fields = screen.getAllByRole('textbox').map((field) => (field as HTMLTextAreaElement).labels![0]!.textContent);
+    expect(fields).toEqual([`What happens in “${wide.name}”`, 'What happens in “Close”']);
+    const missing = () => document.querySelector('[data-layout-studio-prompt-notes="missing"]')!.textContent!;
+    expect(missing()).toContain('shot 2 (“Close”)');
+    expect(document.querySelector('[data-layout-studio-prompt]')!.textContent).not.toMatch(/_|undefined|shot-1|film-1/);
+
+    const field = screen.getByRole('textbox', { name: 'What happens in “Close”' });
+    fireEvent.change(field, { target: { value: 'Kenji looks up' } });
+    fireEvent.blur(field);
+    expect(store.getState().doc!.scenes[0]!.shots.map(({ id, notes }) => [id, notes])).toContainEqual(['close', 'Kenji looks up']);
+    expect(shotOf(store.getState())!.id).toBe('shot-1');
+    await waitFor(() => expect(text()).toMatch(/\nShot 2 \(3-5 s\): Kenji looks up\./));
+    expect(missing()).not.toContain('“Close”');
+    // The film undone, the card is the open shot's again.
+    act(() => store.setState({ doc: { ...store.getState().doc!, films: [] } }));
+    await waitFor(() => expect(text()).toContain('GOAL: One continuous 7 s shot'));
   });
 
   it('is copied with one press, and says when it could not be', async () => {

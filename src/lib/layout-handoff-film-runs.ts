@@ -86,12 +86,12 @@ export function filmRunsWords(
   film: { seconds: number; films: number },
   model: { name: string; longest: number },
   runs: ReturnType<typeof filmRuns>,
-  insideAt: (shot: number, seconds: number) => { shotId: string; at: number },
+  insideAt: (shot: number, seconds: number) => { shot: string; at: number },
 ): string {
   const dissolves = runs.filter(({ begins }, index) => index > 0 && begins === 'dissolve').map(({ from_shot: shot }) => `shot ${shot}`);
   const inside = runs.filter(({ begins }) => begins === 'inside').map(({ from_shot: shot, at_s: at }) => {
-    const { shotId, at: own } = insideAt(shot, at);
-    return `Shot ${shot} is longer than a run by itself: part it at ${secondsWords(own)} s of ${shotId}.`;
+    const { shot: name, at: own } = insideAt(shot, at);
+    return `Shot ${shot} is longer than a run by itself: part it at ${secondsWords(own)} s of ${name}.`;
   });
   return [
     `The film is ${secondsWords(film.seconds)} s and ${model.name} makes ${secondsWords(model.longest)} s at most in one run.`,

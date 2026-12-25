@@ -287,6 +287,8 @@ export interface LayoutHandoffOptions {
   providers?: readonly LayoutMomentProvider[];
   /** Creations a look names that are not the creator's to use: never offered as an input. */
   picturesGone?: ReadonlySet<string>;
+  /** What a shot of a film is called in the notes beside the prompt. Its id, where nobody says. */
+  shotName?: (shotId: string) => string;
   /** Given by layout-handoff-film.ts, which asks for a film piece by piece and puts it together. */
   film?: LayoutFilmCutAsked | LayoutFilmWhole;
 }

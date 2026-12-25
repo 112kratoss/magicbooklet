@@ -5,7 +5,6 @@
  * Nothing is imported: the table imports the groups, and holds them to its type.
  */
 
-
 /** How the shots of a layout and its films hang together: with the notes of set_film, create_shot and create_scene. */
 const FILM_RULES = [
   'Shots and film: the shots of a scene are cameras on the same action, on the same clock. For another angle or a close-up use create_shot with copyCameraFrom and the durationS of the open shot, then aim its camera; it opens by itself. create_scene is another place with people of its own. FILMS has the films there are: send set_film the whole list, with the cuts that stay. Say in reply that a film plays from the strip under the timeline in Shoot. Its storyboard sheet is a button there, which no operation makes.',

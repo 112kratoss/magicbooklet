@@ -345,8 +345,11 @@ export const LAYOUT_STUDIO_WORDS = {
   prompt: {
     title: 'The prompt',
     about: 'Your shot in words, to paste into any video model.',
+    aboutFilm: 'Your film in words, a part for each cut, to paste into any video model.',
     model: 'Write it for',
     goal: 'What happens in this shot',
+    /** One for each shot of a film. */
+    goalOf: (shot: string) => `What happens in “${shot}”`,
     goalHint: 'June hails a taxi and walks to it.',
     text: 'Prompt',
     copy: 'Copy the prompt',

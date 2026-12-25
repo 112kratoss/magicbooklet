@@ -236,7 +236,7 @@ interface Heard {
  * shows it a second time. What goes on (rain, music) is told from where it is first heard to where it
  * is last, across cuts between shots of one scene. `unheard` are the lines no cut shows the start of.
  */
-function filmCues(cuts: readonly CutView[]): { cues: LayoutCue[]; unheard: string[] } {
+function filmCues(cuts: readonly CutView[], shotName: (shotId: string) => string): { cues: LayoutCue[]; unheard: string[] } {
   const heard: Heard[] = [];
   const cutOff: Array<Omit<Heard, 'from' | 'to' | 'last'> & { words: string }> = [];
   for (const { cut, view, clock, placed } of cuts) {
@@ -251,7 +251,7 @@ function filmCues(cuts: readonly CutView[]): { cues: LayoutCue[]; unheard: strin
         if (cue.at >= cut.from && cue.at < cut.to) {
           if (!known) heard.push({ cue, scene, own: cue.at, from: clock(cue.at), to: clock(cue.at), last: placed.number });
         } else if (cue.kind === 'line' && cue.at < cut.to && ends > cut.from + AT_ONCE_S) {
-          cutOff.push({ cue, scene, own: cue.at, words: `The line “${cue.text}” begins before shot ${placed.number} does, at ${secondsWords(cue.at)} s of ${placed.shotId}, so it is not in the prompt.` });
+          cutOff.push({ cue, scene, own: cue.at, words: `The line “${cue.text}” begins before shot ${placed.number} does, at ${secondsWords(cue.at)} s of ${shotName(placed.shotId)}, so it is not in the prompt.` });
         }
         continue;
       }
@@ -297,15 +297,15 @@ function wholeView(film: LayoutFilm, plan: LayoutFilmPlan, cuts: readonly CutVie
 const someOf = (lines: readonly string[]): string[] => (lines.length > MOST_LINES ? [...lines.slice(0, MOST_LINES), `And ${lines.length - MOST_LINES} more.`] : [...lines]);
 
 /** The same advice of many cuts said once, with whose it is: "Shots 1 and 3: Left and right: …". */
-function byShots(parts: readonly Part[], linesOf: (handoff: LayoutHandoff) => readonly string[]): string[] {
+function byShots(parts: readonly Part[], shotName: (shotId: string) => string, linesOf: (handoff: LayoutHandoff) => readonly string[]): string[] {
   const whose = new Map<string, LayoutFilmCutPlan[]>();
   for (const { one, handoff } of parts) for (const line of new Set(linesOf(handoff))) whose.set(line, [...(whose.get(line) ?? []), one.placed]);
   return [...whose].map(([line, of]) => {
     // A time in what a cut says is missing is the shot's own, which is what its marks are put right by.
     const timed = /\d s\b/u.test(line);
     if (of.length === parts.length && !timed) return line;
-    const ids = [...new Set(of.map(({ shotId }) => shotId))].join(', ');
-    return `${of.length === 1 ? 'Shot' : 'Shots'} ${list(of.map(({ number }) => String(number)))}${timed ? ` (seconds of ${ids})` : ''}: ${line}`;
+    const names = [...new Set(of.map(({ shotId }) => shotId))].map(shotName).join(', ');
+    return `${of.length === 1 ? 'Shot' : 'Shots'} ${list(of.map(({ number }) => String(number)))}${timed ? ` (seconds of ${names})` : ''}: ${line}`;
   });
 }
 
@@ -321,7 +321,8 @@ export function buildLayoutFilmHandoff(document: LayoutDoc, filmId: string, mode
   if (!film || !plan) throw new Error(`no film "${filmId}"`);
   const cuts = cutViewsOf(doc, film, plan);
   const seconds = plan.durationS;
-  const { cues, unheard } = filmCues(cuts);
+  const { shotName = (shotId: string) => shotId } = options;
+  const { cues, unheard } = filmCues(cuts, shotName);
 
   let runs: LayoutFilmRun[] | undefined;
   const whole = buildLayoutHandoff(doc, filmId, { ...model, wordsFor: () => ({ fewest: 0, most: Infinity }), mostCharacters: Infinity }, {
@@ -337,7 +338,7 @@ export function buildLayoutFilmHandoff(document: LayoutDoc, filmId: string, mode
         runs = parted.map(({ from_shot, to_shot, at_s, lasts_s }) => ({ from_shot, to_shot, at_s: milli(at_s), lasts_s: milli(lasts_s) }));
         return filmRunsWords({ seconds, films: LAYOUT_LIMITS.films }, { name: model.name, longest }, parted, (shot, at) => {
           const { cut, placed } = cuts[shot - 1]!;
-          return { shotId: placed.shotId, at: filmCutMoment(cut, at - placed.startS) };
+          return { shot: shotName(placed.shotId), at: filmCutMoment(cut, at - placed.startS) };
         });
       },
     },
@@ -401,13 +402,13 @@ export function buildLayoutFilmHandoff(document: LayoutDoc, filmId: string, mode
     does_not_fit: [...whole.does_not_fit, ...tooManyCharacters(prompt, model, pictures)],
     loose: [
       ...(at.length > 0 ? [`Cuts: a model may cut early, late or not at all. Hold the result against ${list(at)}.`] : []),
-      ...someOf(byShots(parts, ({ loose }) => loose)),
+      ...someOf(byShots(parts, shotName, ({ loose }) => loose)),
       ...tooManyWords(prompt, model, seconds),
     ],
     missing: [
-      ...(unsaid.length > 0 ? [`Goal: what happens in ${list(unsaid.map(({ number, shotId }) => `shot ${number} (${shotId})`))}, in one sentence${unsaid.length > 1 ? ' each' : ''}. Kept in a shot's notes, it is here next time.`] : []),
+      ...(unsaid.length > 0 ? [`Goal: what happens in ${list(unsaid.map(({ number, shotId }) => `shot ${number} (${shotName(shotId)})`))}, in one sentence${unsaid.length > 1 ? ' each' : ''}. Kept in a shot's notes, it is here next time.`] : []),
       ...whole.missing,
-      ...someOf(byShots(parts, ({ missing }) => missing)),
+      ...someOf(byShots(parts, shotName, ({ missing }) => missing)),
     ],
     left_out: someOf([...unheard, ...left, ...parts.flatMap(({ one, camera, opened }) => (opened || !camera.opening ? [] : [`Shot ${one.placed.number}: ${camera.opening}`]))]),
   };
