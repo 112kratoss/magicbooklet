@@ -64,6 +64,22 @@ describe('a shot handed to a model that takes no clip', () => {
   });
 });
 
+describe('someone who turns back before a camera that stands still', () => {
+  // 6 m to the right by 4 s, then 5 m back to the left by 8 s.
+  const doc = build([
+    { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: 10, panDeg: 0, tiltDeg: 0, focalLengthMm: 24 } },
+    { op: 'add_entity', sceneId: 'sc1', entityId: 'june', assetId: 'person.woman', x: -3, z: 0, label: 'JUNE' },
+    { op: 'set_marks', shotId: 'sh1', entityId: 'june', marks: [{ time: 0, x: -3, z: 0, gait: 'walk' }, { time: 4, x: 3, z: 0, gait: 'walk' }, { time: 8, x: -2, z: 0, gait: 'walk' }] },
+  ]);
+
+  it('is told both ways, with the numbers and, to a model that is shown the clip, without', () => {
+    expect(buildLayoutHandoff(doc, 'sh1', MUSE).parts.action).toBe(
+      "0 to 8 s, JUNE walks to the right, then back to the left, still moving at the end, on the left (31% across), head to toe, about a quarter of the frame's height.",
+    );
+    expect(buildLayoutHandoff(doc, 'sh1', on('seedance-2')).parts.action).toBe('0 to 8 s, JUNE walks to the right, then back to the left.');
+  });
+});
+
 describe('a shot handed to a model that takes a clip', () => {
   const handoff = buildLayoutHandoff(build(TAXI), 'sh1', HAPPY);
 

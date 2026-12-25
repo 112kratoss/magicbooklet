@@ -132,13 +132,24 @@ function arrivesAt(view: LayoutShotView, entity: Entity, { from, to }: Seen): st
   return near ? view.nameOf(near.other.id) : null;
 }
 
-/** How far something goes in the picture: to the right (or left, below 0) and away from us (or toward us). */
+/**
+ * How far something goes in the picture, to the right (or left, below 0) and away from us (or toward
+ * us), and over the ground, which says who turned round: it did, or the camera.
+ */
 interface Way {
   side: number;
   away: number;
+  x: number;
+  z: number;
 }
 
-const sum = (ways: readonly Way[]): Way => ways.reduce((all, way) => ({ side: all.side + way.side, away: all.away + way.away }), { side: 0, away: 0 });
+const sum = (ways: readonly Way[]): Way =>
+  ways.reduce((all, way) => ({ side: all.side + way.side, away: all.away + way.away, x: all.x + way.x, z: all.z + way.z }), { side: 0, away: 0, x: 0, z: 0 });
+
+const metresOf = ({ x, z }: Way): number => Math.hypot(x, z);
+
+/** How far two ways agree over the ground: 1 is the same way, -1 straight back. */
+const agree = (one: Way, other: Way): number => (one.x * other.x + one.z * other.z) / (metresOf(one) * metresOf(other) || 1);
 
 function wayWords({ side, away }: Way): string {
   const depth = away > 0 ? 'away from us' : 'toward us';
@@ -148,46 +159,71 @@ function wayWords({ side, away }: Way): string {
   return `${across} and ${depth}`;
 }
 
-/** A camera that turns less than this in a move shows it one way throughout, radians. */
-const COMES_ROUND = Math.PI / 6;
+/** Two ways over the ground that agree this much are one way and, this much below 0, there and back. */
+const SAME_WAY = 0.8;
 
 /**
- * Where left becomes right, or right left, in the picture of a move: its two parts, each one way.
- * Null where it goes one way all along, or changes over and over.
+ * A move cut wherever it turns round in the picture, across it or in depth: its stretches, each one
+ * way, and how far it reaches. Going back by less than a quarter of that is a stride within one.
  */
-function turnsOver(ways: readonly Way[]): [Way, Way] | null {
-  const across = (part: readonly Way[]) => part.reduce((all, { side }) => all + Math.abs(side), 0);
-  let best: [Way, Way] | null = null;
-  for (let at = 1; at < ways.length; at++) {
-    const parts = [ways.slice(0, at), ways.slice(at)] as const;
-    const [first, second] = [sum(parts[0]), sum(parts[1])];
-    if (Math.sign(first.side) === Math.sign(second.side)) continue;
-    if (![first, second].every(({ side }, index) => Math.abs(side) >= Math.max(SAME_PLACE_M, across(ways) * 0.2) && Math.abs(side) >= across(parts[index]!) * 0.8)) continue;
-    if (!best || Math.abs(first.side) + Math.abs(second.side) > Math.abs(best[0].side) + Math.abs(best[1].side)) best = [first, second];
-  }
-  return best;
+function turnsOver(ways: readonly Way[], axis: 'side' | 'away'): { parts: Way[]; reach: number } {
+  const places = [0];
+  for (const way of ways) places.push(places[places.length - 1]! + way[axis]);
+  const reach = Math.max(...places) - Math.min(...places);
+  const turn = Math.max(SAME_PLACE_M, reach / 4);
+  const cuts = [0];
+  let [heading, low, high] = [0, 0, 0];
+  places.forEach((place, at) => {
+    if (place < places[low]!) low = at;
+    if (place > places[high]!) high = at;
+    if (heading >= 0 && places[high]! - place >= turn) {
+      if (heading > 0) cuts.push(high);
+      [heading, low] = [-1, at];
+    } else if (heading <= 0 && place - places[low]! >= turn) {
+      if (heading < 0) cuts.push(low);
+      [heading, high] = [1, at];
+    }
+  });
+  return { parts: cuts.map((cut, index) => sum(ways.slice(cut, cuts[index + 1]))), reach };
 }
 
-/** Which way it goes, as the camera sees it from moment to moment: one that comes round to the other side has it go the other way. */
+/** How a move that turns round is told: its ways one after the other, or "back and forth". Null for one that goes one way, or weaves as it goes. */
+function turnWords(parts: readonly Way[], inDepth: boolean): string | null {
+  const turns = parts.slice(1).map((part, index) => agree(parts[index]!, part));
+  const staysAbout = metresOf(sum(parts)) <= Math.max(...parts.map(metresOf)) + SAME_PLACE_M;
+  // Round a table is three ways too, but there the third is not the first again.
+  const paces = parts.length > 3 || (parts.length === 3 && turns.every((turn) => turn < -SAME_WAY) && agree(parts[0]!, parts[2]!) > SAME_WAY);
+  if (staysAbout && paces) return `back and forth${inDepth ? ', toward us and away' : ''}`;
+  // Walking on while the camera goes round and round is not turning.
+  if (parts.length > 3 || (parts.length === 3 && turns.every((turn) => turn > SAME_WAY))) return null;
+  const words = parts.map(wayWords);
+  const told = words.flatMap((way, index) => {
+    if (index === 0) return way;
+    // "Back away from us" would be walking backwards.
+    const back = turns[index - 1]! < -SAME_WAY && !way.startsWith('away') ? 'back ' : '';
+    return way === words[index - 1] ? [] : `then ${back}${way}`;
+  });
+  return told.length < 2 ? null : `${told.join(', ')}${parts.length === 2 && turns[0]! > SAME_WAY ? ' as the camera comes round' : ''}`;
+}
+
+/** Which way it goes, as the camera sees it from moment to moment: one that turns back goes the other way, and so does one that the camera comes round. */
 function directionOf(view: LayoutShotView, id: string, { from, to }: Seen): string {
   const times = [from, ...timesOf(view).filter((time) => time > from + SAME_TIME && time < to - SAME_TIME), to];
   const [begins, ends] = [view.stateOf(id, from)!.position, view.stateOf(id, to)!.position];
-  const net = Math.hypot(ends.x - begins.x, ends.z - begins.z);
-  if (net < SAME_PLACE_M) return ends.y - begins.y > SAME_PLACE_M ? 'up' : begins.y - ends.y > SAME_PLACE_M ? 'down' : 'and comes back to the same place';
-  const pan = view.at(from).camera.pan;
-  let turned = 0;
+  const [net, rise] = [Math.hypot(ends.x - begins.x, ends.z - begins.z), ends.y - begins.y];
+  if (net < SAME_PLACE_M && Math.abs(rise) > SAME_PLACE_M) return rise > 0 ? 'up' : 'down';
   const ways = times.slice(1).map((time, index): Way => {
     const [a, b] = [view.stateOf(id, times[index]!)!.position, view.stateOf(id, time)!.position];
-    const { camera } = view.at(time);
-    turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(camera.pan - pan), Math.cos(camera.pan - pan))));
-    const { forward, right } = cameraBasis(camera.pan, 0, 0);
+    const { forward, right } = cameraBasis(view.at(time).camera.pan, 0, 0);
     const moved = { x: b.x - a.x, z: b.z - a.z };
-    return { side: moved.x * right.x + moved.z * right.z, away: moved.x * forward.x + moved.z * forward.z };
+    return { side: moved.x * right.x + moved.z * right.z, away: moved.x * forward.x + moved.z * forward.z, ...moved };
   });
+  const [across, deep] = [turnsOver(ways, 'side'), turnsOver(ways, 'away')];
+  // Depth counts where it is most of the move: a walk across the picture that bends away and back has not turned.
+  const turning = (deep.reach > across.reach ? turnWords(deep.parts, true) : null) ?? turnWords(across.parts, false);
+  if (turning) return turning;
+  if (net < SAME_PLACE_M) return 'and comes back to the same place';
   const whole = sum(ways);
-  if (turned < COMES_ROUND) return wayWords(whole);
-  const parts = turnsOver(ways);
-  if (parts) return `${wayWords(parts[0])}, then ${wayWords(parts[1])} as the camera comes round`;
   return Math.hypot(whole.side, whole.away) < net / 2 ? 'on while the camera goes round' : wayWords(whole);
 }
 
@@ -226,13 +262,31 @@ function moveMoment(view: LayoutShotView, entity: Entity, leg: Leg, withNumbers:
 
 /* -------------------------------------------- bodies ------------------------------------------- */
 
+/**
+ * What someone does at each look, as it plays, but for the tenth of a second that the engine takes from
+ * a hold that reaches the next mark, to arrive there: nobody gets up for that.
+ */
+function gaitsOf(view: LayoutShotView, id: string): Array<GaitId | undefined> {
+  const marks = marksOf(view.scene, id);
+  return timesOf(view).map((time) => {
+    const next = marks.findIndex((mark) => mark.time >= time - SAME_TIME);
+    const [before, to] = [marks[next - 1], marks[next]];
+    if (!before || !to || to.time - before.time - before.hold > STEP_S + SAME_TIME) return view.stateOf(id, time)?.gait;
+    return time < to.time - SAME_TIME ? before.gait : to.gait;
+  });
+}
+
 /** Someone who comes to sit, lie, crouch or fall, at the mark where they do. */
-function poseMoments(view: LayoutShotView, entity: Entity): LayoutMoment[] {
+function poseMoments(view: LayoutShotView, entity: Entity, gaits: ReadonlyArray<GaitId | undefined>): LayoutMoment[] {
   const marks = marksOf(view.scene, entity.id);
+  const times = timesOf(view);
   return marks.flatMap((mark, index): LayoutMoment[] => {
     const words = POSES[mark.gait];
     const before = marks[index - 1];
-    if (!words || mark.time > view.shot.duration || (before ? before.gait === mark.gait : mark.gait !== 'gesture')) return [];
+    if (!words || mark.time > view.shot.duration || (!before && mark.gait !== 'gesture')) return [];
+    const [earlier, later] = [times.findLastIndex((time) => time < mark.time - SAME_TIME), times.findIndex((time) => time > mark.time + SAME_TIME)];
+    // One they are in already is not told again, and one that the next mark ends at once is never seen. Only a crouch is seen on the way to its mark.
+    if (mark.gait === 'crouch' ? before?.gait === 'crouch' : (before && gaits[earlier] === mark.gait) || (later >= 0 && gaits[later] !== mark.gait)) return [];
     // Creeping somewhere is told as the move it is.
     if (before && mark.gait === 'crouch' && Math.hypot(mark.position.x - before.position.x, mark.position.z - before.position.z) >= SAME_PLACE_M) return [];
     return [{ atS: mark.time, lengthS: Math.min(mark.hold, view.shot.duration - mark.time), who: entity.id, words: `${view.nameOf(entity.id)} ${words}`, weight: LAYOUT_MOMENT_WEIGHT.move }];
@@ -240,17 +294,17 @@ function poseMoments(view: LayoutShotView, entity: Entity): LayoutMoment[] {
 }
 
 /** Someone who lay or sat and is on their feet, when they are: no mark says so of one who gets up between two blows. */
-function riseMoments(view: LayoutShotView, entity: Entity): LayoutMoment[] {
+function riseMoments(view: LayoutShotView, entity: Entity, gaits: ReadonlyArray<GaitId | undefined>): LayoutMoment[] {
   const times = timesOf(view);
   const stateAt = (step: number) => view.stateOf(entity.id, times[step]!);
   const tilt = (step: number) => Math.abs(stateAt(step)?.joints?.bodyPitch ?? 0);
-  const isDown = (step: number) => isLying(stateAt(step)) || stateAt(step)?.gait === 'fall';
+  const isDown = (step: number) => isLying(stateAt(step)) || gaits[step] === 'lie' || gaits[step] === 'fall';
   const moments: LayoutMoment[] = [];
   let stood = false;
   for (let step = 1; step < times.length; step++) {
     const [was, is] = [isDown(step - 1), isDown(step)];
     stood ||= !was;
-    const stands = !is && stateAt(step - 1)?.gait === 'sit' && stateAt(step)?.gait !== 'sit';
+    const stands = !is && gaits[step - 1] === 'sit' && gaits[step] !== 'sit';
     if (!stands && (!was || is)) continue;
     let [from, to] = [step - 1, step];
     // From lying still until they are upright: past halfway up is not yet on their feet.
@@ -315,7 +369,8 @@ export const movementMoments: LayoutMomentProvider = {
         if (seenIn(view, entity.id, stretch)) moving.push({ entity, ...stretch });
         else unseen = true;
       }
-      const poses = [...poseMoments(view, entity), ...riseMoments(view, entity)];
+      const gaits = gaitsOf(view, entity.id);
+      const poses = [...poseMoments(view, entity, gaits), ...riseMoments(view, entity, gaits)];
       const shown = poses.filter(({ atS, lengthS }) => [atS, atS + lengthS].some((time) => view.seen(entity.id, time)?.inFrame));
       unseen ||= shown.length < poses.length;
       return [...moves, ...shown];

@@ -139,6 +139,53 @@ describe('the moments of marks', () => {
     expect(round(8, [{ time: 0, x: -4 }, { time: 8, x: 4 }])).toEqual([expect.stringMatching(/^ANA walks to the right[^,]*, then to the left[^,]* as the camera comes round, /u)]);
   });
 
+  describe('of someone who turns back', () => {
+    /** Ana walks from place to place, each at its time, as told to a model that is shown the clip. */
+    const walk = (places: [time: number, x: number, z: number][], ...camera: unknown[]) =>
+      moments([put('ana', 'person.woman', places[0]![1], places[0]![2], { label: 'ANA' }), marks('ana', places.map(([time, x, z]) => ({ time, x, z, gait: 'walk' }))), ...camera], false).map((moment) => moment.words);
+
+    it('say both ways, across the picture and in depth', () => {
+      expect(walk([[0, -3, 0], [4, 3, 0], [8, -2, 0]])).toEqual(['ANA walks to the right, then back to the left']);
+      expect(walk([[0, -2, 0], [4, 2, 0], [8, -2, 0]])).toEqual(['ANA walks to the right, then back to the left']);
+      // Not "back away from us", which is walking backwards.
+      expect(walk([[0, 0, -6], [4, 0, 4], [8, 0, -4]])).toEqual(['ANA walks toward us, then away from us']);
+      expect(walk([[0, 0, -4], [3, 0, 3], [5, -4, 3], [7, 2, 3]])).toEqual([expect.stringMatching(/^ANA walks .*, then .*to the right, and stops$/u)]);
+    });
+
+    it('say "back and forth" of one who paces, wherever it ends', () => {
+      expect(walk([[0, -2, 0], [2, 2, 0], [4, -2, 0], [6, 2, 0], [8, 0, 0]])).toEqual(['ANA walks back and forth']);
+      expect(walk([[0, -2, 0], [2.5, 2, 0], [5, -2, 0], [8, 2, 0]])).toEqual(['ANA walks back and forth']);
+      expect(walk([[0, 0, -4], [2, 0, 2], [4, 0, -4], [6, 0, 2], [8, 0, -4]])).toEqual(['ANA walks back and forth, toward us and away']);
+      // Once round a table is not pacing.
+      expect(walk([[0, 0, 3], [2, 3, 0], [4, 0, -3], [6, -3, 0], [8, 0, 3]]).join(' ')).not.toMatch(/back and forth/u);
+    });
+
+    it('say it is the person who turned, where the camera only follows them', () => {
+      const follows = { op: 'set_camera_marks', shotId: 'sh1', marks: [[0, 17], [4, -17], [8, 12]].map(([time, panDeg]) => ({ time, x: 0, y: 1.5, z: 10, panDeg, tiltDeg: 0, focalLengthMm: 24 })) };
+      expect(walk([[0, -3, 0], [4, 3, 0], [8, -2, 0]], follows)).toEqual(['ANA walks to the right, then back to the left']);
+    });
+
+    it('say one way of a step back, a bend, and a weave on the way', () => {
+      expect(walk([[0, -4, 0], [5, 3, 0], [6, 2.6, 0], [8, 4, 0]])).toEqual(['ANA walks to the right']);
+      expect(walk([[0, -4, 0], [4, 0, -3], [8, 4, 0]])).toEqual(['ANA walks to the right']);
+      expect(walk([[0, -1.5, -8], [2, 1.5, -5], [4, -1.5, -2], [6, 1.5, 1], [8, -1.5, 4]])).toEqual(['ANA walks toward us']);
+    });
+  });
+
+  it('tell a pose where it plays, and getting up only where someone does', () => {
+    const told = (...list: [time: number, gait: string, holdS?: number][]) =>
+      moments([put('ana', 'person.woman', 0, 0, { label: 'ANA' }), marks('ana', list.map(([time, gait, holdS]) => ({ time, x: 0, z: 0, gait, ...(holdS === undefined ? {} : { holdS }) })))]).map(({ atS, words }) => `${Number(atS.toFixed(1))} s, ${words}`);
+    // The next mark ends these at once: she is on her feet before and after.
+    for (const gait of ['sit', 'lie', 'gesture', 'fall']) expect(told([0, 'stand'], [2, gait], [6, 'stand'])).toEqual([]);
+    expect(told([0, 'stand'], [2, 'sit', 2], [6, 'stand'])).toEqual(['2 s, ANA sits down', '4 s, ANA stands up']);
+    expect(told([0, 'stand'], [2, 'sit'], [6, 'sit'])).toEqual(['6 s, ANA sits down']);
+    // Held up to the next mark, she goes on sitting, or lies down from there: the engine's last tenth of a second is no getting up.
+    expect(told([0, 'stand'], [2, 'sit', 4], [6, 'sit'])).toEqual(['2 s, ANA sits down']);
+    expect(told([0, 'stand'], [2, 'sit', 4], [6, 'lie'])).toEqual(['2 s, ANA sits down', '6 s, ANA lies down']);
+    // At the shot's last moment she is only just there, and it is where the shot ends.
+    expect(told([0, 'stand'], [8, 'sit'])).toEqual(['8 s, ANA sits down']);
+  });
+
   it('are the same every time they are asked for', () => {
     const ops = [put('ana', 'person.woman', -3, 0), marks('ana', [{ time: 0, x: -3, z: 0, gait: 'walk' }, { time: 4, x: 2, z: 0, gait: 'walk' }])];
     expect(moments(ops)).toEqual(moments(ops));
