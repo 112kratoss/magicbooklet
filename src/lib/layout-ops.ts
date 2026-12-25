@@ -337,7 +337,8 @@ function keyOnMount(mount: Placed | null, key: CameraMark): CameraMark {
 
 /**
  * The framings an aim lock on their subject is kept under. A lock aims at four fifths of its
- * subject's height: where a medium shot aims too (0.775), and near enough for an extreme wide
+ * subject's height in the catalogue: near where a medium shot aims (0.775 of the height they are
+ * drawn at, which is up to a tenth more), and near enough for an extreme wide
  * one, whose picture is four times the subject's height. A full shot and a wide one aim at the
  * middle, and a closer one at the face.
  */

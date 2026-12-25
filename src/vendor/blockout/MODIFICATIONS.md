@@ -93,7 +93,12 @@ are changed, and each says so in its first line:
   track's `layers` are added to the pose of whoever has them, last, after the
   marks, the boardings and the riders (`layeredJoints`, in the same file); a head
   goes no further with its layers than a neck does. A track with none is
-  evaluated as before. Nothing else in the file differs.
+  evaluated as before. A track's marks are no longer sorted each time it is
+  asked where somebody is: its legs are in order already, and the result is the
+  same. An evaluator can take over the paths another one of the same document has
+  built (the third argument of `ShotEvaluator`), and `cameraOver` works a shot's
+  camera out over entities that are worked out already; neither changes a result.
+  Nothing else in the file differs.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.

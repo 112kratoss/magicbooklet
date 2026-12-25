@@ -970,9 +970,12 @@ export function buildLayoutShotReport(
   const sceneFaces = facesOfReport({ scene, evaluator, measures: LAYOUT_VIEW_MEASURES });
   const faces = sceneFaces.in(shot);
   for (const who of new Set(faces.map((face) => face.who))) {
-    const best = bestFace(faces.filter((face) => face.who === who))!;
+    const own = faces.filter((face) => face.who === who);
+    const best = bestFace(own)!;
+    // Nothing is said against a face that was not looked at.
+    if (own.some((face) => face.seen === 'not-looked-at')) continue;
     // The shots of a scene film one performance, so a wide one need not show what a close one does.
-    if (faceIsRead(best) || sceneFaces.readElsewhere(who, shot)) continue;
+    if (faceIsRead(best) || sceneFaces.mayBeReadElsewhere(who, shot)) continue;
     const t = best.bestFrom ?? best.t;
     problems.push({
       kind: 'face_unseen',

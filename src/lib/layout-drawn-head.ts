@@ -8,7 +8,7 @@ import { entityHeight } from '@/vendor/blockout/engine/assets';
 import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
 
 import { hasFace } from './layout-face';
-import { add, bodyPoints, crownOf, fromHead, hasMannequinRig, headOf, lengthOf, mix, stagedBody, sub, times, toScene, v3 } from './layout-mannequin';
+import { add, bodyPoints, crownOf, fromHead, hasMannequinRig, headOf, lengthOf, mix, stagedBody, sub, times, toScene, v3, type StagedBody } from './layout-mannequin';
 
 type Staged = Pick<EntityState, 'position' | 'heading' | 'gait' | 'joints'>;
 
@@ -16,6 +16,8 @@ type Staged = Pick<EntityState, 'position' | 'heading' | 'gait' | 'joints'>;
 const STANDS_WITHIN = 0.02;
 /** One farther than this from where their own is when they stand, stoop and all, is of somebody not on their feet: a guard or a run is less. */
 const LOW_FROM = 0.15;
+/** The way from the head to the chest is less than this far down, as a share of it, in somebody laid down: 45 degrees. */
+const LAID_DOWN = -0.7;
 /** How far in front of the middle of a head its eyes and mouth are, in its radius. */
 const FACE_AHEAD = 0.75;
 /** What a lens this near to cuts open, metres: the drawing's own nearest plane. */
@@ -26,6 +28,7 @@ export const drawnHeight = ({ assetId, transform, params }: Entity): number =>
   hasMannequinRig(assetId) ? crownOf(assetId) * transform.scale : entityHeight(assetId, transform.scale, params);
 
 export interface DrawnPerson {
+  body: StagedBody;
   /** The middle of the head. */
   head: V3;
   headRadius: number;
@@ -43,6 +46,15 @@ export interface DrawnPerson {
   stands: boolean;
   /** They are not on their feet: they sit, crouch, kneel or lie, or are on the way down. */
   low: boolean;
+  /** Their back is nearer to the ground than to upright. */
+  laidDown: boolean;
+}
+
+/** Where the head of each kind of person is when they stand, stoop and all, in its body frame. */
+const onFoot = new Map<string, V3>();
+function headOnFoot(assetId: string, rig: StagedBody['rig']): V3 {
+  if (!onFoot.has(assetId)) onFoot.set(assetId, bodyPoints(rig, {}).head);
+  return onFoot.get(assetId)!;
 }
 
 /** Null for what has no skeleton to go by: a thing, an animal. */
@@ -51,18 +63,19 @@ export function drawnPerson(entity: Entity, state: Staged): DrawnPerson | null {
   const body = stagedBody(entity, state);
   const height = drawnHeight(entity);
   const headRadius = body.rig.headR * body.stand.scale;
-  const { chest, foot } = bodyPoints(body.rig, body.joints);
-  const head = headOf(body);
+  const points = bodyPoints(body.rig, body.joints);
+  const head = toScene(body.stand, points.head);
   const standsAt = height - headRadius;
   const off = lengthOf(sub(head, { ...state.position, y: state.position.y + standsAt }));
-  const ownOff = lengthOf(sub(head, toScene({ ...body.stand, ...state.position }, bodyPoints(body.rig, {}).head)));
-  const toChest = sub(toScene(body.stand, chest), head);
+  const ownOff = lengthOf(sub(head, toScene({ ...body.stand, ...state.position }, headOnFoot(entity.assetId, body.rig))));
+  const toChest = sub(toScene(body.stand, points.chest), head);
   const down = times(toChest, 1 / Math.max(1e-6, lengthOf(toChest)));
   /** How much of the way the face looks is along an axis of the scene. */
   const looks = (along: V3): number => -fromHead(body, add(head, times(along, body.stand.scale))).z;
   const ahead = { x: looks(v3(1, 0, 0)), y: looks(v3(0, 1, 0)), z: looks(v3(0, 0, 1)) };
-  const feet = toScene(body.stand, mix(foot.L, foot.R, 0.5));
+  const feet = toScene(body.stand, mix(points.foot.L, points.foot.R, 0.5));
   return {
+    body,
     head,
     headRadius,
     standsAt,
@@ -74,6 +87,7 @@ export function drawnPerson(entity: Entity, state: Staged): DrawnPerson | null {
     crown: add(head, times(down, -headRadius)),
     stands: off <= STANDS_WITHIN * height,
     low: ownOff > LOW_FROM * height,
+    laidDown: down.y > LAID_DOWN,
   };
 }
 

@@ -110,7 +110,7 @@ export const faceMoments: LayoutMomentProvider = {
   id: 'face',
   momentsOf({ view }) {
     const { scene, shot, nameOf } = view;
-    const faces = new SceneFaces(scene, LAYOUT_VIEW_MEASURES).in(shot);
+    const faces = new SceneFaces(scene, LAYOUT_VIEW_MEASURES, view.evaluator).in(shot);
     const moments: LayoutMoment[] = [];
     const missing: string[] = [];
     let unseen = false;

@@ -47,6 +47,10 @@ export interface LayoutShotView {
   /** Everything at a moment, as the engine plays it. */
   at(time: number): ShotState;
   stateOf(entityId: string, time: number): EntityState | undefined;
+  /** Their pose without what lies over the marks (a face, and the head with it): what the body does by itself. */
+  bodyOf(entityId: string, time: number): Readonly<Record<string, number>>;
+  /** What plays the shot: a feature that needs another of the same scene takes its paths over. */
+  evaluator: ShotEvaluator;
   /** How a subject looks from the camera at a moment. Undefined where it is not in the scene. */
   seen(entityId: string, time: number): LayoutSubjectSeen | undefined;
   /** What the prompt calls it: its label, or "the sedan", told apart from others of its kind. */
@@ -157,6 +161,11 @@ function namesOf(subjects: readonly Entity[]): Map<string, string> {
   return names;
 }
 
+const withoutLayers = (scene: LayoutScene): LayoutScene => ({
+  ...scene,
+  blocking: scene.blocking.map((take) => ({ ...take, tracks: take.tracks.map((track) => (track.layers ? { ...track, layers: undefined } : track)) })),
+});
+
 export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
   const scene = doc.scenes.find((candidate) => candidate.shots.some((shot) => shot.id === shotId));
   if (!scene) throw new Error(`no shot "${shotId}"`);
@@ -175,6 +184,9 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
     played.set(time, state);
     return state;
   };
+  const layered = new Set(scene.blocking[0]?.tracks.filter((track) => track.layers).map((track) => track.entityId));
+  const bodies = new Map<number, Map<string, Record<string, number>>>();
+  let bare: ShotEvaluator | undefined;
   const stateOf = (entityId: string, time: number) => at(time).entities.find((state) => state.entityId === entityId);
   return {
     scene,
@@ -182,6 +194,12 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
     subjects,
     at,
     stateOf,
+    evaluator,
+    bodyOf(entityId, time) {
+      if (!layered.has(entityId)) return stateOf(entityId, time)?.joints ?? {};
+      if (!bodies.has(time)) bodies.set(time, new Map((bare ??= new ShotEvaluator(withoutLayers(scene), shot, evaluator)).evaluate(time).entities.map((state) => [state.entityId, state.joints ?? {}])));
+      return bodies.get(time)!.get(entityId) ?? {};
+    },
     seen(entityId, time) {
       const entity = byId.get(entityId);
       const state = stateOf(entityId, time);

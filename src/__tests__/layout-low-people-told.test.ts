@@ -36,7 +36,7 @@ function told(assetId: string, ops: object[], size: string, atS: number, more: {
   const report = buildLayoutShotReport(made.doc, 'sh1', { samples: 121 });
   const sample = report.subjects.find(({ id }) => id === 'a')!.samples.find(({ t }) => Math.abs(t - atS) < 0.026)!;
   const { shot } = buildLayoutHandoff(made.doc, 'sh1', WORDS_ALONE).parts;
-  return { sample, kinds: report.problems.map(({ kind }) => kind), first: /First frame: ([^.]*)\./u.exec(shot)?.[1], last: /Last frame: ([^.]*)\./u.exec(shot)?.[1] };
+  return { sample, kinds: report.problems.map(({ kind }) => kind), first: /First frame: ([^.]*)\./u.exec(shot ?? '')?.[1], last: /Last frame: ([^.]*)\./u.exec(shot ?? '')?.[1] };
 }
 
 describe('somebody who is not on their feet, in a close shot of them', () => {
