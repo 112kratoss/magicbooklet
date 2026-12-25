@@ -79,7 +79,7 @@ describe("Deliver's panel", () => {
     expect(options.length).toBeGreaterThan(5);
     // What the chosen model asks of a clip, and the video creator's own sentence for it.
     const card = document.querySelector('[data-layout-studio-models]')!;
-    expect(card.textContent).toMatch(/Runs \d+ to \d+ s\./);
+    expect(card.textContent).toMatch(/Runs \d+ to \d+ s with a clip\. Clips up to \d+ s\./);
     expect(screen.getByText('Seedance 2.5 follows a layout clip: its camera, positions and timing.')).toBeTruthy();
     // The encoder is fetched as the panel opens.
     expect(deliver.warm).toHaveBeenCalledTimes(1);
@@ -181,7 +181,7 @@ describe("Deliver's panel", () => {
     expect(shotOf(store.getState())!.aspect).toBe('16:9');
 
     const length = document.querySelector('[data-layout-studio-problem="length"]') as HTMLElement;
-    expect(length.textContent).toMatch(/Seedance 2\.5 runs \d+ to \d+ s\. This shot is 7\.5 s\./);
+    expect(length.textContent).toMatch(/Seedance 2\.5 runs \d+ to \d+ s with a clip\. This shot is 7\.5 s\./);
     // 7.5 s is as near to 8 as to 7: the shorter is offered, and the walk that ends at 7 s allows it.
     fireEvent.click(within(length).getByRole('button', { name: 'Set the shot to 7 s' }));
     expect(shotOf(store.getState())!.duration).toBe(7);
@@ -189,6 +189,31 @@ describe("Deliver's panel", () => {
     // Each press was an edit like any other.
     act(() => controller.undo());
     expect(shotOf(store.getState())!.duration).toBe(7.5);
+  });
+
+  it('says before anything is pressed that a shot is longer than any run the model makes with a clip', () => {
+    // Wan 2.7 makes 15 s from words and 10 s from a clip: a 12 s clip for it was made, and then refused.
+    const { store, controller, deliver, show } = studio({ deliverModelId: 'wan-2.7' });
+    act(() => controller.setShot({ durationS: 12 }));
+    render(show(<LayoutDeliverPanel />));
+    expect(document.querySelector('[data-layout-studio-models]')!.textContent).toContain('Runs 2 to 10 s with a clip.');
+    const length = document.querySelector('[data-layout-studio-problem="length"]') as HTMLElement;
+    expect(length.textContent).toContain('Wan 2.7 runs 2 to 10 s with a clip. This shot is 12 s.');
+    const press = () => screen.getByRole('button', { name: 'Export layout clip' }) as HTMLButtonElement;
+    expect(press().disabled).toBe(true);
+    expect(screen.getByText('Make the shot fit Wan 2.7 to export it.')).toBeTruthy();
+
+    fireEvent.click(within(length).getByRole('button', { name: 'Set the shot to 10 s' }));
+    expect(shotOf(store.getState())!.duration).toBe(10);
+    expect(document.querySelector('[data-layout-studio-problem]')).toBeNull();
+    fireEvent.click(press());
+    expect(deliver.start).toHaveBeenCalledWith(expect.objectContaining({ durationS: 10 }), { model: expect.objectContaining({ id: 'wan-2.7' }) });
+
+    // One frame past the longest clip a model takes is past it too.
+    act(() => store.setState({ deliverModelId: 'seedance-2-5' }));
+    act(() => controller.setShot({ durationS: 30.04 }));
+    expect(document.querySelector('[data-layout-studio-problem="length"]')!.textContent).toContain('Seedance 2.5 takes a clip of up to 30 s. This shot is 30.04 s.');
+    expect(press().disabled).toBe(true);
   });
 
   it('exports only a shot the chosen model can take', () => {
