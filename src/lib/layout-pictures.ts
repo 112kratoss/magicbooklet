@@ -39,6 +39,15 @@ export const LAYOUT_PICTURE_LIMITS = {
   frameWork: 20_000_000,
   planWork: 40_000_000,
   work: 150_000_000,
+  /**
+   * What of `planWork` may go to posing everyone along the paths, and what a pose costs in the same
+   * samples: so much a subject, and so much more for each mark it has in the shot. As measured, or
+   * a little over. It gives way to other calls every so many moments.
+   */
+  poseWork: 10_000_000,
+  poseSubjectWork: 100,
+  poseMarkWork: 2,
+  posesATurn: 50,
   /** Names written in one frame. */
   names: 12,
   /** The most lines of what is hidden, and the least hidden that is worth one. */
@@ -55,6 +64,8 @@ export const LAYOUT_PICTURE_LIMITS = {
   closeCovers: 0.02,
   /** Seconds between two points of a path on a plan, beside its marks. */
   pathStepS: 0.2,
+  /** Seconds a mark must be from the moments a path already goes through to have one of its own. */
+  pathGapS: 0.04,
 } as const;
 
 /** `about`: subjects named by whoever asks, which count as the ones a shot is about, beside those with a label. */
@@ -274,13 +285,46 @@ const toneOf = (colour: string | undefined): Tone => {
   return [r * 190, g * 190, b * 190];
 };
 
-/** The moments a plan's paths go through: often enough for a quick run in a long shot, and every mark. */
-function pathTimes(scene: LayoutScene, shot: LayoutShot): number[] {
-  const steps = Math.max(1, Math.ceil(shot.duration / LAYOUT_PICTURE_LIMITS.pathStepS));
-  const take = scene.blocking.find((candidate) => candidate.id === shot.blockingTakeId);
-  const marks = [...(take?.tracks ?? []).flatMap((track) => track.marks), ...shot.camera.marks].map((mark) => mark.time);
+interface PathTimes {
+  times: number[];
+  /** What posing everyone at all of them costs. */
+  work: number;
+  /** Marks with no moment of their own, and how near each is to one that is there, in seconds. */
+  marksLeftOut: number;
+  gapS: number;
+}
+
+/**
+ * The moments a plan's paths go through: every mark, and between them often enough for a quick run
+ * in a long shot. Marks that crowd together share a moment, and the more so the more it would cost.
+ */
+function pathTimes(scene: LayoutScene, shot: LayoutShot, subjects: number): PathTimes {
+  const { pathStepS, pathGapS, poseWork, poseSubjectWork, poseMarkWork } = LAYOUT_PICTURE_LIMITS;
+  const steps = Math.max(1, Math.ceil(shot.duration / pathStepS));
   const evenly = Array.from({ length: steps + 1 }, (_, index) => (index / steps) * shot.duration);
-  return [...new Set([...evenly, ...marks.filter((time) => time > 0 && time < shot.duration)])].sort((a, b) => a - b);
+  const take = scene.blocking.find((candidate) => candidate.id === shot.blockingTakeId);
+  const marks = [...(take?.tracks ?? []).flatMap((track) => track.marks), ...shot.camera.marks]
+    .map((mark) => mark.time)
+    .filter((time) => time > 0 && time < shot.duration)
+    .sort((a, b) => a - b);
+  const each = subjects * poseSubjectWork + marks.length * poseMarkWork;
+  for (let gapS: number = pathGapS; ; gapS *= 2) {
+    const own = [0];
+    for (const time of marks) if (time - own.at(-1)! >= gapS && shot.duration - time >= gapS) own.push(time);
+    // The even moments fill what the marks leave open. Both lists are in order.
+    const times: number[] = [];
+    let next = 0;
+    for (const time of [...evenly.slice(1, -1), shot.duration]) {
+      while (next < own.length && own[next]! <= time) times.push(own[next++]!);
+      const near = Math.min(time - times.at(-1)!, (own[next] ?? Infinity) - time);
+      if (time === shot.duration || near >= pathGapS) times.push(time);
+    }
+    const work = times.length * each;
+    // The even moments alone always fit: three hundred of them, of the most marks a scene may hold.
+    if (work > poseWork && gapS < shot.duration) continue;
+    const there = new Set(times);
+    return { times, work, marksLeftOut: marks.filter((time) => !there.has(time)).length, gapS };
+  }
 }
 
 /** What the camera takes in on the ground, as the directions of its two edges, whichever way up it is held. */
@@ -302,6 +346,7 @@ interface Plan {
   canvas: PictureFrame;
   metres: number;
   hidden: Hiding[];
+  path: PathTimes;
   /** Subjects that stand outside the page and never come onto it. */
   outside: string[];
   boxed: readonly string[];
@@ -314,7 +359,9 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   const actors = stage.subjects.filter(({ id }) => id !== kit);
   const paths = new Map<string, THREE.Vector3[]>(actors.map(({ id }) => [id, []]));
   const cameraPath: { at: THREE.Vector3; left: THREE.Vector3; right: THREE.Vector3 }[] = [];
-  for (const time of pathTimes(scene, shot)) {
+  const path = pathTimes(scene, shot, actors.length);
+  for (const [index, time] of path.times.entries()) {
+    if (index % LAYOUT_PICTURE_LIMITS.posesATurn === 0) await turn();
     stage.poseAt(time);
     for (const { id, root } of actors) paths.get(id)!.push(root.position.clone());
     cameraPath.push({ at: stage.camera.position.clone(), ...wedgeOf(stage.camera) });
@@ -342,7 +389,7 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   eye.position.set(middle.x, Math.max(200, bounds.max.y + 50), middle.z);
   // Straight down, with -z up the page and +x to the right.
   eye.rotation.set(-Math.PI / 2, 0, 0);
-  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork });
+  const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork - path.work });
   // Looked for before anything of ours is drawn over it.
   const hidden = hiddenIn(canvas, scene, shot.id, 0, about);
   const onPage = ({ x, z }: { x: number; z: number }): [number, number] => [((x - middle.x) / metresWide + 0.5) * width, ((z - middle.z) / metresHigh + 0.5) * height];
@@ -389,7 +436,7 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   const long = Math.round((metres / metresWide) * width);
   fillBox(canvas, 10, height - 14, long, 4, PLATE);
   write(canvas, `${metres} m`, 10, height - 32, PLATE, 2);
-  return { canvas, metres, hidden, outside, boxed: stage.boxed };
+  return { canvas, metres, hidden, path, outside, boxed: stage.boxed };
 }
 
 /* ---------------------------------- the answer ---------------------------------- */
@@ -404,7 +451,7 @@ const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve)
 
 /** What is hidden, in words, and of whom that is said: an agent that reads no picture must not be told all is well. */
 function hiddenWords({ told, more }: { told: readonly HiddenSubject[]; more: number }, fromAbove = false): string {
-  const covers = 'This is of the labelled subjects and report_on, or of everyone where that is nobody, and of anyone wholly hidden.';
+  const covers = 'This is of the labelled subjects and report_on, or of everyone where that is nobody, and of anyone wholly hidden but the very small.';
   if (told.length === 0) return `SEEN: nobody is a quarter hidden or more ${fromAbove ? 'from above' : 'at the moments drawn'}. ${covers}`;
   const lines = told.map((one) => {
     const by = one.behind === 'set' ? 'the set' : one.behind;
@@ -423,7 +470,7 @@ const boxedWords = (boxed: Iterable<string>): string => {
 export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureRequest): Promise<LayoutPictures> {
   if (request.kind === 'above') {
     const { scene, shot } = findShot(doc, request.shotId);
-    const { canvas, metres, hidden, outside, boxed } = await planOf(scene, shot, aboutOf(scene, request.about));
+    const { canvas, metres, hidden, path, outside, boxed } = await planOf(scene, shot, aboutOf(scene, request.about));
     const worst = worstOf(hidden);
     const drawn = [{ shot_id: shot.id, at_s: 0 }];
     return {
@@ -439,6 +486,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
         hiddenWords(worst, true),
         outside.length ? `Outside this page: ${someOf(outside)}.` : '',
         canvas.coarse ? 'Drawn coarse, since so much stands on this page.' : '',
+        path.marksLeftOut > 0 ? `Not in the paths: ${path.marksLeftOut} marks, each less than ${path.gapS} s from a moment that is. A plan has a limit to how much it works out.` : '',
         boxedWords(boxed),
       ].filter(Boolean).join('\n'),
     };
@@ -459,7 +507,7 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
     const about = aboutOf(scene, several ? [] : request.about);
     const times = several
       ? [0, shot.duration]
-      : (request.at ?? Array.from({ length: LAYOUT_PICTURE_LIMITS.shotFrames }, (_, index) => (index / (LAYOUT_PICTURE_LIMITS.shotFrames - 1)) * shot.duration));
+      : (request.at ? [...new Set(request.at)] : Array.from({ length: LAYOUT_PICTURE_LIMITS.shotFrames }, (_, index) => (index / (LAYOUT_PICTURE_LIMITS.shotFrames - 1)) * shot.duration));
     const size = sizeOf(shot, several ? 300 : 400);
     tall &&= size.height > size.width;
     let stage: PictureStage | null = null;

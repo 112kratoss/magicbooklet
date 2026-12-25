@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs';
 
 import sharp from 'sharp';
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { drawLine, write, writingWidth } from '@/lib/layout-picture-letters';
 import { PictureOverBudget, drawPicture } from '@/lib/layout-picture-raster';
@@ -193,6 +194,62 @@ describe('what a picture may cost', () => {
     expect(second.notDrawn).toEqual(first.notDrawn);
     expect(second.image.data).toBe(first.image.data);
   }, 60_000);
+
+  it('counts the posing of a plan too, gives way while it poses, and says what the paths leave out', async () => {
+    // Forty people with two hundred marks each, all at times of their own: the most a scene can hold.
+    const crowd = (count: number) => {
+      const doc = structuredClone(made([
+        { op: 'update_shot', shotId: 'sh1', durationS: 60 },
+        ...Array.from({ length: 40 }, (_, index) => add(`p${index}`, 'person.man', index % 8, -Math.floor(index / 8))),
+        ...Array.from({ length: 40 }, (_, index) => run(`p${index}`, [[0, index % 8, 0], [30, index % 8, 5]])),
+        camera('sh1', 4, 12),
+      ]));
+      doc.scenes[0]!.blocking[0]!.tracks.forEach((track, person) => {
+        const [mark] = track.marks;
+        track.marks = Array.from({ length: count }, (_, index) => ({ ...structuredClone(mark!), id: `${track.entityId}.m${index + 1}`, time: index === 0 ? 0 : index * (59 / count) + person * 0.007, position: { x: (person % 8) + (index % 2), y: 0, z: -Math.floor(person / 8) } }));
+        Object.assign(track, { markSeq: count });
+      });
+      expect(validateLayoutDoc(doc)).toEqual([]);
+      return doc;
+    };
+    const posed = vi.spyOn(PictureStage.prototype, 'poseAt');
+    let [before, longest, done] = [0, 0, false];
+    const watch = () => {
+      longest = Math.max(longest, posed.mock.calls.length - before);
+      before = posed.mock.calls.length;
+      if (!done) setImmediate(watch);
+    };
+    try {
+      setImmediate(watch);
+      const plan = await drawLayoutPictures(crowd(200), { kind: 'above', shotId: 'sh1' });
+      done = true;
+      // No more than fifty moments, and the two the plan itself is drawn from, between two turns of other calls.
+      expect(longest).toBeLessThanOrEqual(52);
+      const work = posed.mock.calls.length * (40 * LAYOUT_PICTURE_LIMITS.poseSubjectWork + 40 * 200 * LAYOUT_PICTURE_LIMITS.poseMarkWork);
+      expect(work).toBeLessThan(LAYOUT_PICTURE_LIMITS.poseWork * 1.05);
+      expect(plan.words).toMatch(/Not in the paths: \d{4} marks, each less than 0\.\d+ s from a moment that is\./u);
+    } finally {
+      done = true;
+      posed.mockRestore();
+    }
+  }, 60_000);
+
+  it('goes through every mark of an ordinary shot, and says nothing of it', async () => {
+    const times = [1.23, 1.31, 4.01, 5.77];
+    const posed = vi.spyOn(PictureStage.prototype, 'poseAt');
+    const { words } = await drawLayoutPictures(made([
+      { op: 'update_shot', shotId: 'sh1', durationS: 8 }, add('ana', 'person.woman', 0, 0), run('ana', [[0, 0, 0], ...times.map((time, index): [number, number, number] => [time, index % 2, 1])]), camera('sh1', 0, 6),
+    ]), { kind: 'above', shotId: 'sh1' });
+    const moments = posed.mock.calls.map(([time]) => time);
+    posed.mockRestore();
+    expect(moments).toEqual(expect.arrayContaining([0, ...times, 8]));
+    expect(words).not.toContain('Not in the paths');
+  });
+
+  it('draws a moment asked for twice once', async () => {
+    const { drawn } = await drawLayoutPictures(made([add('ana', 'person.woman', 0, 0), camera('sh1', 0, 6)]), { kind: 'shot', shotId: 'sh1', at: [0, 0, 1, 1] });
+    expect(drawn.map((one) => one.at_s)).toEqual([0, 1]);
+  });
 
   it('takes nothing from a picture asked for beside a heavy one', async () => {
     const plain = made([add('ana', 'person.woman', 0, 0, { label: 'Ana' }), camera('sh1', 2, 6)]);

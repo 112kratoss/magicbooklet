@@ -877,14 +877,17 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 - **The picture also says in words who is hidden, and by what** (`SEEN`), since an agent may not look
   closely. Of the moments drawn it tells of the labelled subjects and those in `report_on`, or of
   everyone where that is nobody, a quarter hidden or more, and of anybody at all who is wholly
-  hidden. Each is told once for each thing that hides them, at the moment that loses the most of the
+  hidden, but the very small. Each is told once for each thing that hides them, at the moment that loses the most of the
   frame, with that thing's own share. Eight lines, then how many more. A plan tells the same from
   above, where a roof or a shelf covers people.
 - **What a picture may cost is counted, never timed** (`LAYOUT_PICTURE_LIMITS`). The work is added up
   in samples before any is drawn, so the same layout gives the same bytes on a busy server. A plan
   has a limit and a frame has one (`planWork`, `frameWork`), since each holds the server without a
   break: past it the picture is drawn coarse and says so. An answer has one for all its frames
-  (`work`): the ones past it are not drawn, and are named. On the dev Mac a limit's worth is about a
+  (`work`): the ones past it are not drawn, and are named. A plan's paths are paid from `planWork`
+  too, up to `poseWork`: marks that crowd together share a moment, wider apart the more it would
+  cost, the answer says how many have none of their own, and other calls get a turn every 50
+  moments. On the dev Mac a limit's worth is about a
   quarter of a second for a plan and a second for a whole answer. To change one, measure
   the heaviest layout again: 39 clouds of scale 4, one in another, held the server for 11 seconds
   before there were limits.
