@@ -12,6 +12,10 @@ import { useAdminNotice } from '../../AdminNotice';
 
 type PayoutAction = 'mark_paid' | 'reject';
 
+const INPUT_CLASSES = 'ui-focus-ring w-full rounded-xl border border-[var(--ui-border-default)] '
+  + 'bg-[var(--ui-surface-inset)] px-3 py-2 text-sm text-[var(--ui-text-primary)] '
+  + 'placeholder:text-[var(--ui-text-faint)]';
+
 export function PayoutActions({ requestId, amountUsd }: { requestId: string; amountUsd: string }) {
   const router = useRouter();
   const say = useAdminNotice();
@@ -66,7 +70,7 @@ export function PayoutActions({ requestId, amountUsd }: { requestId: string; amo
           value={reference}
           onChange={(event) => setReference(event.target.value)}
           placeholder="Bank reference / UTR"
-          className="ui-input"
+          className={INPUT_CLASSES}
           aria-label="Payout reference"
         />
         <input
@@ -75,7 +79,7 @@ export function PayoutActions({ requestId, amountUsd }: { requestId: string; amo
           value={note}
           onChange={(event) => setNote(event.target.value)}
           placeholder="Note (required to reject)"
-          className="ui-input"
+          className={INPUT_CLASSES}
           aria-label="Payout note"
         />
       </div>

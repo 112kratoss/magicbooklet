@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
   buildBackendAlertSummary,
+  type BackendAlert,
   type BackendAlertSummary,
   type BackendAlertStatus,
 } from '@/lib/backend-alerts';
@@ -49,6 +50,9 @@ export type BackendOpsDashboard = {
     alerts: string;
   };
   panels: BackendOpsDashboardPanel[];
+  /** What the health, cost and moderation checks raised. The balance is beside them, not among them. */
+  alerts: BackendAlert[];
+  kieBalance: KieBalanceStatus | null;
   alertDelivery: BackendAlertSummary['delivery'];
   monitorEndpoints: string[];
 };
@@ -167,7 +171,10 @@ export function buildBackendOpsDashboard({
         aiUsageCreditCost: costs.aiUsageSpend.recentCreditCost,
         quoteRequests: costs.rateLimitPressure.quoteRequests,
         mediaReadRequests: costs.rateLimitPressure.mediaReadRequests,
-        storageBytes: costs.storageGrowth.recentBytes,
+        // The report counts nothing where it could not read the files, and that is not zero bytes.
+        storageBytes: costs.issues.some((issue) => issue.code === 'STORAGE_GROWTH_UNAVAILABLE')
+          ? null
+          : costs.storageGrowth.recentBytes,
       },
     },
     {
@@ -194,6 +201,8 @@ export function buildBackendOpsDashboard({
     buildId: health.buildId,
     sources: SOURCES,
     panels,
+    alerts: alerts.alerts,
+    kieBalance: kieBalance ?? null,
     alertDelivery: alerts.delivery,
     monitorEndpoints: [DASHBOARD_ENDPOINT, ...alerts.monitorEndpoints],
   };

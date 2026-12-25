@@ -39,6 +39,10 @@ const FILTERS: Array<{ value: AdminReferralFilter; label: string }> = [
 const GUARD_REASONS: Record<string, string> = {
   same_device_as_inviter: 'Signed up on the inviter’s own device',
   device_reused_by_invitees: 'Signed up on a device another friend of this inviter used',
+  no_device: 'Signed up without saying which device, so it could not be checked',
+  inviter_device_cap: 'The inviter has used too many devices to check them all',
+  invitee_device_cap: 'The friend has used too many devices to check them all',
+  identity_unchecked: 'The account has no sign-in it could be checked by',
 };
 
 const RISK_FLAGS: Record<string, string> = {
@@ -175,6 +179,7 @@ export default async function AdminReferralsPage({
                   <ReferralReviewActions
                     attributionId={referral.id}
                     rewardState={referral.rewardState}
+                    blockedByGuard={referral.rewardState === 'blocked' && referral.rewardStateSource === 'system'}
                     inviterCode={referral.inviterCode
                       ? { id: referral.inviterCode.id, enabled: referral.inviterCode.enabled }
                       : null}

@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   ScrollText,
   BadgeIndianRupee,
+  ChartColumn,
   Gift,
   GalleryVerticalEnd,
   LayoutDashboard,
@@ -25,12 +26,13 @@ import { Text } from '@/components/DesignSystem';
 
 export type AdminNavBadges = {
   moderation?: number;
-  /** Support conversations waiting on a reply. */
+  /** Support chats waiting on a reply, and contact-form messages not handled. */
   support?: number;
 };
 
 const NAV_ITEMS = [
   { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
+  { href: '/admin/insights', label: 'Insights', icon: ChartColumn },
   { href: '/admin/moderation', label: 'Moderation', icon: ShieldAlert, badgeKey: 'moderation' as const },
   { href: '/admin/support', label: 'Support', icon: LifeBuoy, badgeKey: 'support' as const },
   { href: '/admin/updates', label: 'Updates', icon: Megaphone },
@@ -60,6 +62,18 @@ export function AdminShell({
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const currentRef = useRef<HTMLAnchorElement>(null);
+
+  // On a phone the sections are a strip that scrolls sideways, and the open one can be out of its sight.
+  useEffect(() => {
+    const link = currentRef.current;
+    const strip = link?.parentElement;
+    if (!link || !strip) return;
+    const { left, right } = link.getBoundingClientRect();
+    const frame = strip.getBoundingClientRect();
+    if (left >= frame.left && right <= frame.right) return;
+    strip.scrollLeft += (left + right) / 2 - (frame.left + frame.right) / 2;
+  }, [pathname]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -99,6 +113,7 @@ export function AdminShell({
             return (
               <Link
                 key={item.href}
+                ref={active ? currentRef : undefined}
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
                 className={clsx(

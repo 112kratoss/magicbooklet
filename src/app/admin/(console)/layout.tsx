@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { AdminNoticeHost } from '@/app/admin/AdminNotice';
 import { AdminShell } from '@/app/admin/AdminShell';
 import { authenticateAdminPage } from '@/lib/admin-auth';
+import { countOpenContactMessages } from '@/lib/admin-contact-service';
 import { countOpenModerationReports } from '@/lib/admin-moderation-service';
 import { countSupportConversationsAwaitingReply } from '@/lib/admin-support-service';
 import { createServiceClient } from '@/lib/server-helpers';
@@ -21,13 +22,17 @@ export default async function AdminConsoleLayout({ children }: { children: React
   // A failed count must not take down the whole console, so each badge degrades
   // to zero rather than throwing out of the layout.
   const client = createServiceClient();
-  const [openReports, supportWaiting] = await Promise.all([
+  const [openReports, supportWaiting, contactOpen] = await Promise.all([
     countOpenModerationReports(client).catch(() => 0),
     countSupportConversationsAwaitingReply(client).catch(() => 0),
+    countOpenContactMessages(client).catch(() => 0),
   ]);
 
   return (
-    <AdminShell username={auth.identity.username} badges={{ moderation: openReports, support: supportWaiting }}>
+    <AdminShell
+      username={auth.identity.username}
+      badges={{ moderation: openReports, support: supportWaiting + contactOpen }}
+    >
       <AdminNoticeHost>{children}</AdminNoticeHost>
     </AdminShell>
   );
