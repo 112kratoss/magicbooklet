@@ -432,8 +432,8 @@ function moveWords(path: readonly CameraState[], { from, to }: Stretch, aimed: b
   const zoom = b.focalLength - a.focalLength;
   const pace = metres / Math.max(0.1, to - from);
   const adverb = pace < 0.7 ? 'slowly ' : pace > 3 ? 'quickly ' : '';
-  // Turning against its own travel is going round what it looks at.
-  const circles = Math.abs(sideways) >= 0.8 && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways);
+  // Turning against its own travel is going round what it looks at. Straight over somebody it turns too, and hardly goes sideways.
+  const circles = Math.abs(sideways) >= Math.max(0.8, metres / 4) && Math.abs(turned) >= 20 && Math.sign(turned) === Math.sign(sideways);
   const ways = [
     Math.abs(ahead) >= straight * 0.3 ? (ahead > 0 ? 'pushes forward' : 'pulls back') : '',
     Math.abs(side) >= straight * 0.3 ? `slides to the ${side > 0 ? 'right' : 'left'}` : '',

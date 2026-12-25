@@ -7,6 +7,8 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { drawnPerson } from '@/lib/layout-drawn-head';
 import { SceneFaces } from '@/lib/layout-face-report';
+import { cameraTold } from '@/lib/layout-handoff-camera';
+import { viewLayoutShot } from '@/lib/layout-handoff-view';
 import { findLayoutHidden } from '@/lib/layout-hidden';
 import { leanScene } from '@/lib/layout-lean-scene';
 import { add as plus, crownOf, headOf, lengthOf, mannequinRig, stagedBody, sub, times } from '@/lib/layout-mannequin';
@@ -378,6 +380,23 @@ describe('a lock in what a server makes of a shot', () => {
     expect(found(doc)).toEqual([expect.objectContaining({ who: 'a', seen: 'profile', size: 'MCU' })]);
     expect(found(doc)).toEqual(found(stoodStill(doc, 7)));
     expect(found(doc, evaluatorOf(doc))).toEqual(found(doc));
+  });
+
+  const WALKS = marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 8, x: 0, z: -8, gait: 'walk' });
+  const SITS_DOWN = marks({ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 3, x: 0, z: 0, gait: 'stand' }, { time: 4, x: 0, z: 0, gait: 'sit' });
+  /** What a prompt says the camera does, for a model that is not shown the clip. */
+  const told = (...ops: object[]) => cameraTold(viewLayoutShot(made([add('person.man', { label: 'ANA' }), ...ops]), 'sh1'), true).does;
+
+  it.each([['stands there', []], ['walks', [WALKS]], ['sits down', [SITS_DOWN]]])('is told to go straight over somebody who %s, though it turns round with them below it', (_who, ops) => {
+    for (const presetId of ['boom-over', 'flyover', 'drone-strafe-reveal']) expect(told(...ops, move(presetId)), presetId).toMatch(/^The camera (quickly )?pushes forward.*, \d\d m, over the whole shot\. It keeps ANA in its aim\.$/u);
+    expect(told(...ops, move('orbit-180'))).toMatch(/^The camera (quickly )?circles to the right, 2\d m round, over the whole shot\. It keeps ANA in its aim\.$/u);
+  });
+
+  it('is told to hold still only while nobody takes its aim with them', () => {
+    expect(told(move('side-track-left'))).toBe('The camera holds still throughout.');
+    expect(told(SITS_DOWN, move('side-track-left'))).toBe('The camera stays in its place throughout. It keeps ANA in its aim.');
+    expect(told(WALKS, camera(4, 1.6, 0), lock())).toBe('The camera stays in its place throughout. It keeps ANA in its aim.');
+    expect(told(WALKS, move('side-track-left'))).toMatch(/^The camera slides to the right, 8 m, over the whole shot\. It keeps ANA in its aim\.$/u);
   });
 });
 
