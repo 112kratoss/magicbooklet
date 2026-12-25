@@ -85,7 +85,7 @@ export const MCP_LAYOUT_INSTRUCTIONS = [
 type AnySchema = z.ZodObject<z.ZodRawShape>;
 const defineTool = <Schema extends AnySchema>(definition: McpToolDefinition<Schema>): McpToolDefinition => definition;
 
-const LAYOUT_ID = z.uuid().describe('From create_layout or list_layouts.');
+const LAYOUT_ID = z.uuid().describe('The layout_id create_layout or list_layouts gave.');
 /**
  * A create's key. Written out rather than `z.uuid()`, whose JSON schema spells out the all-zero and
  * all-f UUIDs as values it takes: a model asked for a UUID would have one there to copy, and the
@@ -487,7 +487,7 @@ const createLayoutTool = defineTool({
   description: [
     'Make a new 3D layout for the creator: a scene staged with grey stand-ins, a camera and a timeline, which shows how a shot moves before it is made. Private to them, and it spends no credits.',
     'A new layout has one scene, sc1, with one 8 second shot, sh1, and nothing in it. Give ops to stage it in the same call; if any is refused, no layout is made.',
-    'Each call makes another layout, unless its idempotency_key has already made one: then that layout is the answer (idempotent_replay true), as it stands now, and nothing is made.',
+    'Each call makes another layout, unless it carries an idempotency_key a layout was already made with: then that layout is the answer (idempotent_replay true), as it stands now, and nothing is made.',
     'Then change it with edit_layout, naming the doc_version the last answer gave. Give the person studio_url to see it move.',
     LAYOUT_AXES_WORDS,
   ].join(' '),
@@ -589,7 +589,7 @@ const getLayoutTool = defineTool({
   name: 'get_layout',
   title: 'Read a layout',
   description: [
-    'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, PROBLEMS to fix and WARNINGS, which are advice).',
+    'Read one of the creator\'s 3D layouts: its scenes, subjects and shots with the ids edit_layout names, its doc_version, and a report of what the camera sees in one shot (who is in frame, how large, from which side, the PROBLEMS to fix and the WARNINGS, which are advice).',
     'Call it before you change a layout you did not just make or edit, and again after LAYOUT_VERSION_CONFLICT.',
     'One with many marks gives only those of the entities or shots in marks_of.',
     `Look at pictures before you call a shot right. ${WORDS_ARE_CONTENT}`,
@@ -683,16 +683,16 @@ const editLayoutTool = defineTool({
   description: [
     'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks, motions and fights to perform, dress the set, make shots and move the camera. It spends no credits.',
     'Send the doc_version your last answer gave. If the layout has moved on since, nothing is written and the answer is LAYOUT_VERSION_CONFLICT: get_layout, then work your change out again.',
-    'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done; a warning is advice.',
+    'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done; a warning is advice. A refusal names the operation and why.',
     'If an answer is lost, send the same call again: an edit is never applied twice. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page takes your change within seconds while it is in front, as one step they can undo, and asks them to choose if they have unsaved work: tell them. Ask before you clear or replace what they staged themselves.',
     LAYOUT_AXES_WORDS,
   ].join(' '),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   inputSchema: z.strictObject({
     layout_id: LAYOUT_ID,
-    doc_version: z.int().min(1).max(2 ** 31 - 1).describe('From your last answer about this layout.'),
+    doc_version: z.int().min(1).max(2 ** 31 - 1).describe('The doc_version your last answer about this layout gave.'),
     ops: operations(OP_NAME).optional().describe(OPERATIONS_WORDS),
-    title: TITLE.optional().describe('A new title.'),
+    title: TITLE.optional().describe('A new title for the layout.'),
     pictures: z.boolean().optional().describe('Draw the shots you changed.'),
   }),
   async handle({ layout_id: layoutId, doc_version: docVersion, ops = [], title, pictures }, context) {
