@@ -28,7 +28,7 @@ import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, ty
 import { layoutEntityBox, isSizedThing, layoutEntityReach } from './layout-entity-size';
 import { crowdChests, crowdOf, crowdRoom, CROWD_COUNT, CROWD_SIDE_M, isLayoutCrowd } from './layout-crowd';
 import { setFloorOf, stageOf } from './layout-stages';
-import { BODY, BuiltOverlaps, boxesDeep, boxesOverlap } from './layout-built-overlap';
+import { BuiltOverlaps } from './layout-built-overlap';
 import { NEAR_M, nearestSeen } from './layout-view-range';
 import { crowdPastFloor, hasKnownSize, insideSolids, isHuge, isOpenShape, meetsCrowd, metresWords, setShowsScale, sizeWords, sizedBox, sizedView, type StandingBox } from './layout-size-report';
 import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
@@ -862,13 +862,13 @@ export function buildLayoutShotReport(
         };
         if (seated(a, b) || seated(b, a)) {
           // A built thing can be a bench and a wall in one: whoever sits on it is told of the wall.
-          if (!built.has(a.id) && !built.has(b.id) && boxesOverlap(ba, bb, BODY)) seatedPairs.add(k);
+          if (!built.has(a.id) && !built.has(b.id) && built.deep(a, b, ba, bb) !== null) seatedPairs.add(k);
           continue;
         }
         if (overlapSeen.has(k) || roughSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
-        const meet: boolean | null = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, BODY) && meetsCrowd(a, b, (e) => states.get(e.id)) !== false
-          && (isLayoutCrowd(a) || isLayoutCrowd(b) || built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]));
+        const meet: boolean | null = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : built.deep(a, b, ba, bb) !== null
+          && (built.has(a.id) || built.has(b.id) ? built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]) : meetsCrowd(a, b, (e) => states.get(e.id)) !== false);
         if (meet === false || takesSeat(a, b, states) || takesSeat(b, a, states)) continue;
         if (meet) overlapSeen.set(k, t);
         else roughSeen.set(k, t);
@@ -892,7 +892,7 @@ export function buildLayoutShotReport(
   for (const { k, a, b } of [...waiting].sort((one, other) => partsOf(one) - partsOf(other))) {
     for (const { t, boxes, states } of moments) {
       const [ba, bb] = [boxes.get(a.id), boxes.get(b.id)];
-      if (!ba || !bb || !boxesOverlap(ba, bb, BODY)) continue;
+      if (!ba || !bb || built.deep(a, b, ba, bb) === null) continue;
       const meet = built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]);
       if (meet === false) continue;
       (meet ? overlapSeen : roughSeen).set(k, t);
@@ -972,7 +972,7 @@ export function buildLayoutShotReport(
   const rough = [...roughSeen].filter(([k]) => !overlapSeen.has(k)).map(([k, from]) => {
     const [a, b] = k.split('|') as [string, string];
     // How deep they get by their boxes: where their tries ended, and at every eighth moment after it.
-    const met = moments.filter(({ t }, index) => t === from || (t > from && index % 8 === 0)).map(({ t, boxes }) => ({ t, deep: boxes.has(a) && boxes.has(b) ? (boxesDeep(boxes.get(a)!, boxes.get(b)!, BODY) ?? 0) : 0 }));
+    const met = moments.filter(({ t }, index) => t === from || (t > from && index % 8 === 0)).map(({ t, boxes }) => ({ t, deep: boxes.has(a) && boxes.has(b) ? (built.deep(byId.get(a)!, byId.get(b)!, boxes.get(a)!, boxes.get(b)!) ?? 0) : 0 }));
     return { a, b, parts: partsOf({ a: byId.get(a)!, b: byId.get(b)! }), ...met.reduce((deepest, one) => (one.deep > deepest.deep ? one : deepest)) };
   });
   if (rough.length > 0) {

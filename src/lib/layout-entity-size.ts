@@ -203,8 +203,19 @@ export function layoutEntitySolids(entity: Sized): LayoutSolid[] {
   return [boxSolid({ min: { x: -half, y: 0, z: -half }, max: { x: half, y: height, z: half } })];
 }
 
+/** The boxes of built things: a report asks for one at each of its moments, and the parts are only ever replaced as a whole. */
+const builtBoxes = new WeakMap<object, { scale: number; box: Readonly<LayoutBox> }>();
+
 /** The box a thing is drawn in, at its size, from its own origin and before its heading. */
-export function layoutEntityBox(entity: Sized): LayoutBox {
+export function layoutEntityBox(entity: Sized): Readonly<LayoutBox> {
+  const { parts, transform } = entity;
+  if (parts) {
+    const known = builtBoxes.get(parts);
+    if (known?.scale === transform.scale) return known.box;
+    const box = solidsBox(layoutEntitySolids(entity));
+    builtBoxes.set(parts, { scale: transform.scale, box });
+    return box;
+  }
   const crowd = crowdOf(entity);
   if (!crowd) return solidsBox(layoutEntitySolids(entity));
   const { min, max } = crowdBox(crowd);

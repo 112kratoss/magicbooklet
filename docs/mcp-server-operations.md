@@ -1093,11 +1093,13 @@ order by created_at desc;
   back; up to 8,000 characters in one answer, past which it says `part_count` alone, and `marks_of`
   naming the thing gives them. The report judges people by the parts and not by the box round them
   (a gate can be walked through), and takes what somebody sits or lies on for a seat, near where they
-  do. That check has a most of tries a report (`LAYOUT_OVERLAP_TRIES`, `layout-built-overlap.ts`):
+  do. A built thing counts at the size it was built, less 5 cm a side at the most (`TOUCH_M`), so what
+  touches it or leans on it is not in it; each of a crowd is held against its parts, and two built
+  things part against part. That check has a most of tries a report (`LAYOUT_OVERLAP_TRIES`, `layout-built-overlap.ts`):
   forty things of 24 rings in one place took 52 seconds before it had one. Two that have not moved
   against each other are looked at once; past the limit they are judged by their boxes, in one
   warning that says so, never as a problem. People, animals and vehicles are looked at first, in the
-  whole shot, then things against things, those of the fewest parts first. Each two have 3,000 tries of
+  whole shot, then things against things, those of the fewest parts first. Each two have 2,000 tries of
   their own past the limit (`LAYOUT_OVERLAP_OWN_TRIES`), so that a busy corner does not hide who walks
   through a wall in another, and the warning names the pair whose boxes are deepest in each other. A `color` goes
   with a `label`: sent with none, on a thing that has none, it is refused.
