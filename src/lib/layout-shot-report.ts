@@ -23,7 +23,7 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
+import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { hasMannequinRig, mannequinRig } from './layout-mannequin';
@@ -597,6 +597,14 @@ const NAMED_PER_LINE = 6;
 /** A blow ends on the body it is aimed at when it is nearer than this to the place, metres. */
 const BLOW_REACHES_M = 0.15;
 
+/** The moves of a shot's fight, in order. */
+export function layoutShotHits(scene: Pick<LayoutScene, 'blocking'>, shot: Pick<LayoutShot, 'blockingTakeId' | 'duration'>): LayoutShotHit[] {
+  const tracks = scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? [];
+  return tracks
+    .flatMap((track) => track.marks.flatMap((mark): LayoutShotHit[] => (mark.hit && mark.time <= shot.duration ? [{ t: round3(mark.time), by: track.entityId, ...mark.hit }] : [])))
+    .sort((a, b) => a.t - b.t);
+}
+
 /**
  * How far from where it is aimed a blow ends as the shot plays it, metres, where it no longer reaches:
  * somebody's marks were changed after the fight was set. Null where it does, and where it was never
@@ -645,9 +653,7 @@ export function buildLayoutShotReport(
   const tracks = scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? [];
   const marked = new Set(tracks.filter((track) => track.marks.length > 0).map((track) => track.entityId));
   const carried = (e: Entity) => e.attachedTo !== undefined && !marked.has(e.id);
-  const hits = tracks
-    .flatMap((track) => track.marks.flatMap((mark): LayoutShotHit[] => (mark.hit && mark.time <= shot.duration ? [{ t: round3(mark.time), by: track.entityId, ...mark.hit }] : [])))
-    .sort((a, b) => a.t - b.t);
+  const hits = layoutShotHits(scene, shot);
   const fighting = new Set(hits.flatMap((hit) => [hit.by, hit.on]));
   /** A giant in a fight is driven back as far, for its size, as anyone is, and as quickly. */
   const reels = (entity: Entity): number => (fighting.has(entity.id) ? Math.max(1, entity.transform.scale) : 1);
