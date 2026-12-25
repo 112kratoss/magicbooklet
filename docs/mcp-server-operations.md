@@ -1034,8 +1034,9 @@ order by created_at desc;
 - **A face lies over the marks.** `perform_face` writes a stand-in's expressions beside its marks and
   never into them, so an agent can send a walk or a motion and a face in either order, and changing
   one leaves the other. The operation lists its sixteen expressions, so a wrong one is refused with
-  all of them. `give_face` turns any other person into the stand-in with a face, marks and lines
-  kept. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
+  all of them. `give_face` turns any other person into the stand-in with a face, as tall as they were
+  drawn, marks and lines kept; its answer says how many blows of a fight of theirs do not reach any
+  more. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
   Its answer's report has a FACES line: each expression, its second, and the best view the camera has
   of it until the next (`CU front`, `CU front from 5`, `WS behind`, `out of frame`). The warning
   `face_unseen` means no shot of the scene shows that face well enough to read. A shot is not cut or
@@ -1094,7 +1095,8 @@ order by created_at desc;
   the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
   `hits_per_second`. A long fight's line gives its first moves and says how many are left; `hits`
   has up to 120, and the line says so where there are more. `blow_misses` is the problem that says
-  somebody's marks were changed after the fight was set, so that a blow no longer reaches. A
+  somebody was changed after the fight was set (their marks, or their body with `give_face`), so that
+  a blow no longer reaches. A
   ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
   half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
   Where people cannot keep the pace asked for, the edit's progress line says what it came to.

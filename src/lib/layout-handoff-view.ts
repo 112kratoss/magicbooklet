@@ -11,8 +11,10 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import type { ActorMark, CameraState, Entity, EntityState, ShotState, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_KIT_IDS, type LayoutDoc, type LayoutScene, type LayoutShot } from './layout-doc-limits';
+import { drawnPerson } from './layout-drawn-head';
 import { liesAt } from './layout-fight';
-import { projectPoint, sizeFromFill } from './layout-shot-report';
+import { mix } from './layout-mannequin';
+import { projectPoint, seenAsDrawn, sizeFromFill } from './layout-shot-report';
 
 const NEAR = 0.05;
 const DEGREES = 180 / Math.PI;
@@ -95,29 +97,38 @@ function edgeOf(points: ReadonlyArray<{ x: number; y: number }>): LayoutSubjectS
   return by > 0 ? edge : null;
 }
 
-function see(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number): LayoutSubjectSeen {
+function see(camera: CameraState, aspect: number, entity: Entity, state: EntityState): LayoutSubjectSeen {
+  const { position, heading } = state;
   const height = entityHeight(entity.assetId, entity.transform.scale, entity.params);
-  const points = Array.from({ length: 13 }, (_, step) => projectPoint(camera, aspect, { ...position, y: position.y + (height * step) / 12 }));
+  const drawn = drawnPerson(entity, state);
+  // Somebody who sits, crouches or lies is looked for along their body, and not above their mark.
+  const along = (step: number): V3 => (drawn?.low ? mix(drawn.feet, drawn.crown, step / 12) : { ...position, y: position.y + (height * step) / 12 });
+  const points = Array.from({ length: 13 }, (_, step) => projectPoint(camera, aspect, along(step)));
   const ahead = points.filter((point) => point.depth >= NEAR);
   const within = ahead.filter((point) => point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1);
   const middle = within.length > 0 ? within : ahead;
-  const box = corners(entity, position, heading).map((point) => projectPoint(camera, aspect, point));
+  const box = (drawn?.low ? [drawn.feet, drawn.crown] : corners(entity, position, heading)).map((point) => projectPoint(camera, aspect, point));
   const [bottom, top] = [points[0]!, points[points.length - 1]!];
   const inPicture = (point: { depth: number; x: number; y: number }) => point.depth >= NEAR && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
   // The angle from where it faces to the camera, seen from above: + is the camera on its left.
   const forward = { x: -Math.sin(heading), z: -Math.cos(heading) };
-  const to = { x: camera.position.x - position.x, z: camera.position.z - position.z };
+  const from = drawn?.low ? drawn.head : position;
+  const to = { x: camera.position.x - from.x, z: camera.position.z - from.z };
   const turned = -Math.atan2(forward.x * to.z - forward.z * to.x, forward.x * to.x + forward.z * to.z) * DEGREES;
+  const whole = box.every(inPicture);
+  const asDrawn = drawn && seenAsDrawn(camera, aspect, drawn, height, within.length > 0);
   return {
-    inFrame: within.length > 0,
-    across: middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5,
-    tall: ahead.length > 1 ? Math.abs(ahead[0]!.y - ahead[ahead.length - 1]!.y) : 0,
-    whole: box.every(inPicture),
+    inFrame: within.length > 0 || Boolean(asDrawn?.inFrame),
+    across: asDrawn?.screen?.x ?? (middle.length > 0 ? middle.reduce((sum, point) => sum + point.x, 0) / middle.length : 0.5),
+    // Of somebody low who is cut by the frame, how large they are says more than how high they reach.
+    tall: asDrawn && !whole ? asDrawn.fill : ahead.length > 1 ? Math.abs(ahead[0]!.y - ahead[ahead.length - 1]!.y) : 0,
+    whole,
     cutBy: edgeOf(box.filter((point) => point.depth >= NEAR)),
-    topIn: inPicture(top),
+    // A face can fill the picture with its crown above it.
+    topIn: inPicture(top) || Boolean(drawn && [drawn.head, drawn.face ?? drawn.head].some((place) => inPicture(projectPoint(camera, aspect, place)))),
     bottomIn: inPicture(bottom),
     facing: Math.abs(turned) < 50 ? 'front' : Math.abs(turned) > 130 ? 'back' : turned > 0 ? 'left' : 'right',
-    metresAway: Math.hypot(to.x, camera.position.y - position.y - height / 2, to.z),
+    metresAway: Math.hypot(to.x, camera.position.y - (drawn?.low ? drawn.head.y : position.y + height / 2), to.z),
     metresAhead: Math.max(NEAR, Math.min(...box.map((point) => point.depth))),
   };
 }
@@ -174,7 +185,7 @@ export function viewLayoutShot(doc: LayoutDoc, shotId: string): LayoutShotView {
     seen(entityId, time) {
       const entity = byId.get(entityId);
       const state = stateOf(entityId, time);
-      return entity && state ? see(at(time).camera, aspect, entity, state.position, state.heading) : undefined;
+      return entity && state ? see(at(time).camera, aspect, entity, state) : undefined;
     },
     nameOf(entityId) {
       const entity = byId.get(entityId);
@@ -224,6 +235,9 @@ export function tallWords(tall: number): string {
 /** Whether somebody lies: told to, or knocked down, which tips the whole body and leaves the gait as it was. */
 export const isLying = (state: EntityState | undefined): boolean => state !== undefined && (state.gait === 'lie' || liesAt(state));
 
+/** The same, with somebody who falls: that gait draws them flat from its first moment. */
+const isOnTheGround = (state: EntityState | undefined): boolean => isLying(state) || state?.gait === 'fall';
+
 /** Whether a camera looks so steeply down that it sees no side of anybody, nor how tall they are. */
 export const looksStraightDown = ({ tilt }: CameraState): boolean => tilt * DEGREES <= -75;
 
@@ -234,7 +248,7 @@ export function lookWords(view: LayoutShotView, entity: Entity, time: number, wi
   const { category } = assetSpec(entity.assetId);
   const words = [placeWords(seen.across, withNumbers)];
   // Which way they are turned and how tall they stand is of somebody on their feet.
-  if (isLying(view.stateOf(entity.id, time))) return [...words, 'lying down'].join(', ');
+  if (isOnTheGround(view.stateOf(entity.id, time))) return [...words, 'lying down'].join(', ');
   if (['people', 'animals', 'vehicles'].includes(category) && !looksStraightDown(view.at(time).camera)) {
     words.push({ front: 'facing us', back: 'from behind', left: 'facing left', right: 'facing right' }[seen.facing]);
   }
@@ -250,19 +264,24 @@ export function sizeWords(view: LayoutShotView, entity: Entity, time: number): s
   const seen = view.seen(entity.id, time);
   const state = view.stateOf(entity.id, time);
   if (!seen?.inFrame) return [];
-  if (isLying(state)) return ['lying down'];
+  if (isOnTheGround(state)) return ['lying down'];
   if (looksStraightDown(view.at(time).camera)) return [];
-  if (assetSpec(entity.assetId).category === 'people' && state?.gait !== 'sit') {
+  // Of somebody who sits, their height says less than what the picture has of them, once it cuts them.
+  const sits = state?.gait === 'sit' && !(seen.topIn && !seen.bottomIn && seen.tall >= CUT_AT_THE_WAIST);
+  if (assetSpec(entity.assetId).category === 'people' && !sits) {
     const body = seen.topIn && seen.bottomIn ? 'head to toe' : bodyWords(seen);
     return seen.tall <= 1.05 ? [body, tallWords(seen.tall)] : [body];
   }
   return [tallWords(seen.tall), ...(seen.cutBy ? [`cut by the ${seen.cutBy} edge`] : [])];
 }
 
+/** Somebody who is this many times as tall as the picture is cut above the legs. */
+const CUT_AT_THE_WAIST = 1.4;
+
 /** A person cut by the frame, by the report's own shot sizes. */
 function bodyWords({ topIn, tall }: LayoutSubjectSeen): string {
   if (!topIn) return 'their head out of the frame';
-  if (tall < 1.4) return 'cut at the legs';
+  if (tall < CUT_AT_THE_WAIST) return 'cut at the legs';
   return { EWS: 'cut at the legs', WS: 'cut at the legs', FS: 'cut at the legs', MS: 'from the waist up', MCU: 'from the chest up', CU: 'head and shoulders', ECU: 'the face filling the frame' }[sizeFromFill(tall)];
 }
 

@@ -67,6 +67,8 @@ import {
 } from './layout-doc-limits';
 import { planFootChase, type ChasePerformer } from './layout-chase';
 import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, idleRiseEnds, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
+import { blowsLostBy } from './layout-fight-reach';
+import { crownOf } from './layout-mannequin';
 import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
@@ -618,10 +620,12 @@ function setFace(doc: LayoutDoc, take: BlockingTake, entity: Entity, beats: Face
 function keepsFaces(scene: Scene, take: BlockingTake, shot: Shot, durationS: number, path: string): void {
   const filmed = Math.max(durationS, ...scene.shots.map((one) => (one === shot ? 0 : one.duration)));
   for (const { entityId, layers } of take.tracks) {
+    // A creator who shortens a shot knows them by the label, and an agent sends the id.
+    const label = scene.entities.find(({ id }) => id === entityId)?.label?.text;
     const latest = layers?.face?.at(-1)?.time ?? 0;
     if (latest <= filmed + 1e-9) continue;
     throw new ApplyError(
-      `"${entityId}" has an expression at ${latest} s, and no shot of the scene would last that long; take that expression out first, or keep a shot of ${latest} s`,
+      `${label ? `${label} ("${entityId}")` : `"${entityId}"`} has an expression at ${latest} s, and no shot of the scene would last that long; take that expression out first, or keep a shot of ${latest} s`,
       path,
     );
   }
@@ -1598,15 +1602,19 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       return;
     }
     case 'give_face': {
-      const { entity } = findEntity(doc, op.entityId);
+      const { scene, entity } = findEntity(doc, op.entityId);
       if (hasFace(entity.assetId)) return;
       if (!entity.assetId.startsWith('person.')) throw new ApplyError(`only a person has a face, and "${entity.id}" is ${entity.assetId}`, 'entityId');
       const [actor] = FACE_ASSET_IDS;
-      // As tall as before, so that marks, cameras and whoever stands with them still fit.
-      const scale = (entity.transform.scale * assetSpec(entity.assetId).height) / assetSpec(actor!).height;
-      entity.transform = { ...entity.transform, scale: Math.min(LIMITS.scaleMax, Math.max(LIMITS.scaleMin, Math.round(scale * 1000) / 1000)) };
-      entity.assetId = actor!;
-      return;
+      // As tall as they were drawn, which is over the catalogue's height, so that a framing still has
+      // their face and a blow still ends on it.
+      const scale = (entity.transform.scale * crownOf(entity.assetId)) / crownOf(actor!);
+      const transform = { ...entity.transform, scale: Math.min(LIMITS.scaleMax, Math.max(LIMITS.scaleMin, Math.round(scale * 1000) / 1000)) };
+      const before = { ...scene, entities: scene.entities.map((one) => (one === entity ? { ...one } : one)) };
+      Object.assign(entity, { transform, assetId: actor! });
+      // An arm of theirs is a little shorter all the same.
+      const lost = blowsLostBy(before, scene, entity.id);
+      return lost > 0 ? `${describeLayoutOp(op)}. ${lost === 1 ? 'One blow of their fight does' : `${lost} blows of their fight do`} not reach any more: send all the beats of that fight again, in one perform_fight` : undefined;
     }
     case 'stage_routine': {
       const { scene, shot, take } = findShot(doc, op.shotId);

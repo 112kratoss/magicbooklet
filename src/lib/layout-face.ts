@@ -263,7 +263,7 @@ export const hasFace = (assetId: string): boolean => FACE_ASSET_IDS.has(assetId)
 export const FACE_WORDS: readonly string[] = [
   'face', 'faces', 'facial', 'expression*', 'emotion*', 'smil*', 'smirk*', 'grin', 'grins', 'grinning', 'laugh*', 'frown*', 'sad', 'sadly', 'cry', 'cries', 'crying', 'tears', 'teary', 'tearful*', 'pout*', 'surpris*', 'shocked', 'scream*', 'shout*', 'yell', 'yells', 'yelling', 'snarl*',
   'angry', 'angrily', 'anger', 'scared', 'afraid', 'fear', 'fearful*', 'happy', 'happi*', 'tongue', 'blink*', 'wink*', 'eyes closed', 'closes her eyes', 'closes his eyes', 'closes their eyes',
-  'close her eyes', 'close his eyes', 'close their eyes', 'rolls her eyes', 'rolls his eyes', 'rolls their eyes', 'eyebrow*', 'furious*', 'terrif*', 'worried', 'worries', 'sob', 'sobs', 'sobbing', 'giggl*', 'gasp*', 'disgust*', 'confused', 'bored', 'sneer*', 'glares',
+  'close her eyes', 'close his eyes', 'close their eyes', 'rolls her eyes', 'rolls his eyes', 'rolls their eyes', 'eyebrow*', 'furious*', 'terrif*', 'worried', 'worries', 'sob', 'sobs', 'sobbing', 'giggl*', 'gasp*', 'disgust*', 'confused', 'bored', 'delight*', 'proud', 'proudly', 'blush*', 'sneer*', 'glares',
   'nod', 'nods', 'nodding', 'shakes her head', 'shakes his head', 'shakes their head', 'shaking her head', 'shaking his head', 'shake her head', 'shake his head', 'looks away',
 ];
 

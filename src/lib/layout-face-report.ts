@@ -12,7 +12,8 @@ import type { CameraState, EntityState, ShotSizeId, V3 } from '@/vendor/blockout
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
 import { isFaceHeadJoint, type FaceBeat } from './layout-face';
 import { leanScene } from './layout-lean-scene';
-import { fromHead, hasMannequinRig, headOf, stagedBody, type StagedBody } from './layout-mannequin';
+import { drawnPerson } from './layout-drawn-head';
+import { fromHead, hasMannequinRig, stagedBody, type StagedBody } from './layout-mannequin';
 import type { LayoutReportLines } from './layout-report-lines';
 
 /** How a face is had: a turned one still reads, one from behind or out of the frame does not. */
@@ -34,6 +35,8 @@ export interface LayoutShotFace {
   size?: ShotSizeId;
   /** They lie on their face then, which no camera can show. */
   faceDown?: true;
+  /** The head itself is out of the frame at `t`, so a turn it makes then is not seen. */
+  headOut?: true;
   /** The second that view begins, where it is later than `t`. */
   bestFrom?: number;
   /** The second it is first in the frame and not from behind, where that is later than `t`. */
@@ -47,8 +50,6 @@ export interface ViewMeasures {
 }
 
 const DEG = 180 / Math.PI;
-/** The middle of the head, as a share of a standing person's height. */
-const HEAD_AT = 0.93;
 /** Seen from this far above or below, degrees, a head is its crown or its chin. */
 const ONLY_CROWN_OR_CHIN = 65;
 /** Shot sizes at which a face is large enough to be read. */
@@ -62,6 +63,9 @@ const inView = (seen: FaceSeen): boolean => seen !== 'behind' && seen !== 'out';
 
 export const faceIsRead = ({ size, seen }: Pick<LayoutShotFace, 'size' | 'seen'>): boolean => size !== undefined && READABLE.has(size) && inView(seen);
 
+/** A head large enough for its turn to be seen, whichever way the face looks. */
+export const headIsRead = ({ size, headOut }: Pick<LayoutShotFace, 'size' | 'headOut'>): boolean => size !== undefined && READABLE.has(size) && !headOut;
+
 /** Lower is better: one that is read, then one more from the front, then a larger one. */
 const rank = (view: Pick<LayoutShotFace, 'size' | 'seen'>): number =>
   (faceIsRead(view) ? 0 : 100) + SEEN_BEST_FIRST.indexOf(view.seen) * 10 + (view.size ? SIZE_BEST_FIRST.indexOf(view.size) : 9);
@@ -74,8 +78,10 @@ const round = (t: number): number => Math.round(t * 1000) / 1000;
 interface Head {
   body: StagedBody;
   at: V3;
+  /** Between its eyes and its mouth. */
+  face: V3;
   faceDown: boolean;
-  /** Somebody of the same height who stands with their head there: it is as large as theirs. */
+  /** Somebody of the same height who reaches to the middle of it: a head is as large as they are there. */
   standing: EntityState;
 }
 
@@ -141,9 +147,9 @@ export class SceneFaces {
         if (!state) return null;
         // Where it is drawn: somebody knocked down has their face near the ground, and up.
         const body = stagedBody(entity, state);
-        const at = headOf(body);
+        const { head: at, face } = drawnPerson(entity, state)!;
         const up = fromHead(body, { ...at, y: at.y + entity.transform.scale });
-        return { body, at, faceDown: up.z > 0.7, standing: { ...state, position: { x: at.x, y: at.y - heightM * HEAD_AT, z: at.z } } };
+        return { body, at, face: face ?? at, faceDown: up.z > 0.7, standing: { ...state, position: { x: at.x, y: at.y - heightM, z: at.z } } };
       });
       return [{ id, beats: layers.face, heightM, headAt }];
     });
@@ -168,8 +174,11 @@ export class SceneFaces {
       const head = headAt(t);
       if (!head) return { seen: 'out' };
       const camera = cameraAt(t);
-      const at = this.measures.project(camera, aspect, head.at);
-      if (!(at.depth > 0.05 && at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1)) return { seen: 'out' };
+      const inFrame = (place: V3) => {
+        const at = this.measures.project(camera, aspect, place);
+        return at.depth > 0.05 && at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1;
+      };
+      if (!inFrame(head.face) && !inFrame(head.at)) return { seen: 'out' };
       // The camera as the face has it: how far round to a side, and how far up or down.
       const eye = fromHead(head.body, camera.position);
       const off = Math.abs(Math.atan2(eye.x, -eye.z)) * DEG;
@@ -182,7 +191,8 @@ export class SceneFaces {
       const next = beats[index + 1];
       // It is worn until the next begins to replace it, or to the end of the shot.
       const until = Math.max(beat.time, Math.min(shot.duration, next ? next.time - next.over : shot.duration));
-      let best = { ...viewAt(beat.time), from: beat.time };
+      const first = viewAt(beat.time);
+      let best = { ...first, from: beat.time };
       let shown = inView(best.seen) ? beat.time : undefined;
       for (let t = beat.time, step = Math.floor(beat.time / LOOK_EVERY_S) + 1; t < until; step++) {
         t = Math.min(step * LOOK_EVERY_S, until);
@@ -200,6 +210,7 @@ export class SceneFaces {
           ...(beat.strength !== undefined ? { strength: beat.strength } : {}),
           head: Object.fromEntries(Object.entries(beat.joints).filter(([joint]) => isFaceHeadJoint(joint))),
           ...view,
+          ...(first.seen === 'out' ? { headOut: true as const } : {}),
           ...(from > beat.time ? { bestFrom: round(from) } : {}),
           ...(shown !== undefined && shown > beat.time ? { shownFrom: round(shown) } : {}),
         },

@@ -21,6 +21,7 @@ import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
 import { tellLooks, withoutAt, type LayoutPictureTold } from './layout-handoff-looks';
 import { cuePromptWords } from './layout-cues';
+import { hasFace } from './layout-face';
 import { colourWord, layoutLightFacts, lightPromptWords } from './layout-light';
 
 /** What the handoff asks of a model, read off its published description (layout-handoff-model.ts). */
@@ -266,7 +267,9 @@ export function buildLayoutHandoff(
   let moments = answers.flatMap((answer) => answer.moments).sort((a, b) => a.atS - b.atS || b.weight - a.weight || (a.words < b.words ? -1 : a.words > b.words ? 1 : 0));
 
   const labelled = view.subjects.filter((entity) => entity.label).slice(0, MOST_SUBJECTS);
-  const looks = tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, labelled, picturesGone);
+  // The stand-in with a face is only "a person": with no label, nothing says who is filmed.
+  const anybody = toldSubjects(view).told.filter((entity) => !entity.label && hasFace(entity.assetId));
+  const looks = tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, [...labelled, ...anybody], picturesGone);
   const parts: LayoutHandoff['parts'] = { goal: goalPart(view), ...(looks.words ? { looks: looks.words } : {}), shot: shotPart(view, withNumbers, true) };
   // In words alone, there is nothing to refer to.
   const titles = looks.pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };

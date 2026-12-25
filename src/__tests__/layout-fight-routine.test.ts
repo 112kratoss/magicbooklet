@@ -323,7 +323,7 @@ describe('a fight in the shot report', () => {
         severity: 'error',
         entityIds: ['red', 'blue'],
         t: 0.8,
-        message: expect.stringMatching(/^the jab of red at 0\.8s ends [\d.]+ m from blue, and 2 more of theirs miss: their marks were changed after the fight was set, so set it again, with all of their beats in one perform_fight$/u),
+        message: expect.stringMatching(/^the jab of red at 0\.8s ends [\d.]+ m from blue, and 2 more of theirs miss: one of them was changed after the fight was set, so set it again, with all of their beats in one perform_fight$/u),
       }),
     ]);
   });
