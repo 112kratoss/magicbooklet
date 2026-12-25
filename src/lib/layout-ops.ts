@@ -69,7 +69,7 @@ import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, g
 import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
-import { ownMotionMarks } from './layout-motions-own';
+import { getsUpFromPose, ownMotionMarks } from './layout-motions-own';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
@@ -517,7 +517,7 @@ function withoutIdleRises(marks: readonly LayoutActorMark[]): LayoutActorMark[] 
  * says so (`fallen`), and is worked out again whenever the marks are written.
  */
 function afterFalls(entity: Entity, given: LayoutActorMark[]): LayoutActorMark[] {
-  if (!given.some(liesAt)) return given;
+  if (!given.some((mark) => mark.joints)) return given;
   const marks = withoutIdleRises([...given].sort((a, b) => a.time - b.time));
   const { scale } = entity.transform;
   const who = { id: entity.id, assetId: entity.assetId, scale };
@@ -532,6 +532,12 @@ function afterFalls(entity: Entity, given: LayoutActorMark[]): LayoutActorMark[]
         continue;
       }
       const up = getsUp(who, lying, mark);
+      const stands = up.at(-1);
+      if (stands && !layoutLegSpeed(entity.assetId, stands, mark).tooFast) done.push(...up.map((step): LayoutActorMark => ({ ...step, id: '', fallen: 'rises' })));
+    }
+    else if (lying) {
+      // A motion that ends on all fours: up from there, and not through the floor all the way to the next mark.
+      const up = getsUpFromPose(who, lying, mark);
       const stands = up.at(-1);
       if (stands && !layoutLegSpeed(entity.assetId, stands, mark).tooFast) done.push(...up.map((step): LayoutActorMark => ({ ...step, id: '', fallen: 'rises' })));
     }
@@ -1504,7 +1510,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         }
         const { scale, position, rotationY } = entity.transform;
         const own = ownMotionMarks(op.presetId, { assetId: entity.assetId, scale, position, heading: rotationY }, op.startS ?? 0, shot.duration, LIMITS.marksPerTrack - 1);
-        if (own) {
+        if (own?.length) {
           setTrack(scene, take, entity, withinShot(own.map(unnamed), shot));
           continue;
         }

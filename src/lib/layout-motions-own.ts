@@ -114,11 +114,16 @@ const FOOT = { toes: 0.16, heel: -0.06 } as const;
  * foot are what touches.
  */
 function lowered(assetId: string, joints: Joints): Joints {
+  return { ...joints, bodyLift: round3((joints.bodyLift ?? 0) - lowestOf(assetId, joints)) };
+}
+
+/** How low the lowest of what is drawn of them is in this pose, metres over the floor they stand on, for somebody of size 1. */
+function lowestOf(assetId: string, joints: Joints): number {
   const rig = mannequinRig(assetId);
   const at = bodyPoints(rig, joints);
   // Where the feet point: where a shin a quarter turn further ahead would go.
   const ahead = bodyPoints(rig, { ...joints, kneeL: (joints.kneeL ?? 0) - Math.PI / 2, kneeR: (joints.kneeR ?? 0) - Math.PI / 2 });
-  const lowest = Math.min(
+  return Math.min(
     ...(['L', 'R'] as const).flatMap((side) => {
       const way = times(sub(ahead.foot[side], ahead.knee[side]), rig.s / rig.lowerLeg);
       const sole = [FOOT.toes, FOOT.heel].map((far) => add(at.foot[side], times(way, far)).y);
@@ -126,7 +131,51 @@ function lowered(assetId: string, joints: Joints): Joints {
     }),
     at.pelvis.y - 0.1 * rig.s,
   );
-  return { ...joints, bodyLift: round3(-lowest) };
+}
+
+/** Seconds from standing to the first pose of a motion, and from its last to standing. */
+const WAY_S = 0.5;
+
+/** The poses on the way from standing to this one, each on the floor: the blend of the two alone puts a foot through it. `u`: how far down. */
+function wayDown(assetId: string, low: Joints, seconds: number): { u: number; joints: Joints }[] {
+  const { bodyLift: _lift, ...bent } = low;
+  const steps = Math.ceil(seconds / BETWEEN_S - 1e-6);
+  return Array.from({ length: steps - 1 }, (_, nth) => ({ u: (nth + 1) / steps, joints: lowered(assetId, blend({}, bent, (nth + 1) / steps)) }));
+}
+
+/** In the floor or over it by more than this on the way up, a pose needs others after it, metres. */
+const ASTRAY_M = 0.05;
+/** A mark this near is where they already are: they stand up into it. */
+const THERE_M = 0.15;
+const WALK_MS = 1.4;
+
+/**
+ * The marks that get somebody up from the pose a motion left them in, before a mark that has them on
+ * their feet: as late as leaves them time to go there. None where they are on their feet already,
+ * or where there is no time for it.
+ */
+export function getsUpFromPose({ assetId, scale }: Pick<OwnMotionMover, 'assetId' | 'scale'>, low: ActorMark, next: ActorMark): Omit<ActorMark, 'id'>[] {
+  if (!low.joints || !low.keepFacing || low.gait !== 'stand' || next.joints || next.keepFacing || Math.abs(low.position.y - next.position.y) > ASTRAY_M) return [];
+  const strays = (joints: Joints): boolean => Math.abs(lowestOf(assetId, joints)) * scale > ASTRAY_M;
+  if (strays(low.joints) || ![0.25, 0.5, 0.75].some((u) => strays(blend(low.joints!, {}, u)))) return [];
+  const from = low.time + low.hold;
+  const far = Math.hypot(next.position.x - low.position.x, next.position.z - low.position.z);
+  const there = far <= THERE_M * scale && !next.via?.length;
+  const lasts = Math.min(WAY_S, next.time - from - (there ? 0 : Math.max(0.3, far / (WALK_MS * scale))));
+  // Hurried, they are up in half the time, and go the rest of the way as fast as the mark has them.
+  const seconds = lasts >= WAY_S / 2 ? lasts : Math.min(WAY_S / 2, (next.time - from) / 2);
+  if (seconds < 2 * BETWEEN_S) return [];
+  const starts = Math.max(from, next.time - (there ? 0 : Math.max(0.3, far / (WALK_MS * scale))) - seconds);
+  const { hit: _hit, id: _id, ...pose } = { hit: undefined, ...low, hold: 0, easeIn: 0, easeOut: 0 };
+  const at = (u: number): V3 => (there ? add(times(low.position, 1 - u), times(next.position, u)) : { ...low.position });
+  const { joints: _joints, ...standing } = pose;
+  return [
+    ...(starts > from + 0.05 ? [{ ...pose, time: round3(starts) }] : []),
+    ...wayDown(assetId, low.joints, seconds)
+      .reverse()
+      .map(({ u, joints }) => ({ ...pose, time: round3(starts + (1 - u) * seconds), position: at(1 - u), joints })),
+    ...(there ? [] : [{ ...standing, time: round3(starts + seconds) }]),
+  ];
 }
 
 /** The poses of a motion and those between them, each on the floor. */
@@ -159,28 +208,33 @@ export interface OwnMotionMover {
 export function ownMotionMarks(motionId: string, { assetId, scale, position, heading }: OwnMotionMover, startS: number, endS: number, most: number): Omit<ActorMark, 'id'>[] | null {
   const motion = Object.hasOwn(OWN, motionId) ? OWN[motionId]! : null;
   if (!motion) return null;
+  if (startS > endS + 1e-6) return [];
   const size = mannequinRig(assetId).s * scale;
   const last = motion.keys.at(-1)!;
   const play = onTheFloor(assetId, motion.keys);
+  // From where one play ends to where the next begins, on the spot.
+  const back = motion.restS === 0 ? [] : onTheFloor(assetId, [{ ...last, t: -motion.restS, ahead: 0 }, { ...motion.keys[0]!, t: 0, ahead: 0 }]).slice(1, -1);
   const marks: Omit<ActorMark, 'id'>[] = [];
+  const stands = { hold: 0, easeIn: 0, easeOut: 0, position: { ...position }, gait: 'stand' as const, arriveHeading: heading, keepFacing: true as const };
+  // Told to start later, they stand until just before it and then go down: not slowly, all the time until then.
+  const down = Math.min(WAY_S, startS);
+  if (down >= 2 * BETWEEN_S) {
+    marks.push({ ...stands, time: round3(startS - down) });
+    for (const { u, joints } of wayDown(assetId, play[0]!.joints, down)) marks.push({ ...stands, time: round3(startS - down * (1 - u)), joints });
+  }
   for (let nth = 0; ; nth++) {
     const starts = startS + nth * (last.t + motion.restS);
     // A play begun is one that ends, but for the first; one that goes straight on has its first pose already.
     if (nth > 0 && starts + last.t > endS + 1e-6) break;
-    const poses = nth > 0 && motion.restS === 0 ? play.slice(1) : play;
+    const poses = nth === 0 ? play : motion.restS === 0 ? play.slice(1) : [...back, ...play];
     if (marks.length + poses.length > most) break;
     for (const pose of poses) {
       if (starts + pose.t > endS + 1e-6) break;
       const ahead = (nth * last.ahead + pose.ahead) * size;
       marks.push({
+        ...stands,
         time: round3(starts + pose.t),
-        hold: 0,
-        easeIn: 0,
-        easeOut: 0,
         position: { x: position.x - Math.sin(heading) * ahead, y: position.y, z: position.z - Math.cos(heading) * ahead },
-        gait: 'stand',
-        arriveHeading: heading,
-        keepFacing: true,
         joints: { ...pose.joints },
       });
     }

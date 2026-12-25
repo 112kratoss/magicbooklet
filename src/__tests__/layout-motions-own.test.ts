@@ -38,7 +38,7 @@ function seen(doc: LayoutDoc, untilS: number) {
     body.group.rotation.y = state.heading;
     body.animate!({ gait: state.gait, phase: (state.distanceTravelled / 1.5) % 1, speed: state.speed, distance: state.distanceTravelled, time: frame * FRAME_S, overrides: state.joints });
     const { min, max } = new THREE.Box3().setFromObject(body.group, true);
-    return { t: frame * FRAME_S, low: min.y, high: max.y, x: state.position.x, heading: state.heading };
+    return { t: frame * FRAME_S, low: min.y, high: max.y, x: state.position.x, heading: state.heading, gait: state.gait };
   });
 }
 
@@ -50,6 +50,28 @@ describe('a motion written again', () => {
     for (const { t, low } of seen(played(id, 4, `person.${who}`), LASTS[id])) {
       expect(low, `at ${t}`).toBeGreaterThan(-0.04);
       expect(low, `at ${t}`).toBeLessThan(0.04);
+    }
+  });
+
+  // From before it to after it: they stand, go down, play it, and get up for the walk that follows.
+  it.each(IDS.flatMap((id) => ['man', 'woman', 'child', 'elderly'].map((who) => [id, who] as const)))('%s, %s: on the floor from the mark before it to the mark after it', (id, who) => {
+    for (const [cut, walksAt, toX] of [[5.2, 8.4, 6], [5.9, 8, 3], [4.6, 5.6, 0]] as const) {
+      const begun = applyLayoutOps(played('low-sweep', cut, `person.${who}`), [{ op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: id, startS: 3 }]);
+      if (!begun.ok) throw new Error(JSON.stringify(begun.errors));
+      const last = begun.doc.scenes[0]!.blocking[0]!.tracks[0]!.marks.at(-1)!;
+      const doc = applyLayoutOps(begun.doc, [
+        { op: 'update_shot', shotId: 'sh1', durationS: 12 },
+        { op: 'add_mark', shotId: 'sh1', entityId: 'a', mark: { time: walksAt, x: last.position.x + toX, z: 0, gait: toX === 0 ? 'stand' : 'walk' } },
+      ]);
+      if (!doc.ok) throw new Error(JSON.stringify(doc.errors));
+      expect(validateLayoutDoc(doc.doc)).toEqual([]);
+      for (const { t, low, gait } of seen(doc.doc, walksAt)) {
+        expect(low, `cut at ${cut}, at ${t}`).toBeGreaterThan(-0.05);
+        // A stride leaves the floor by itself.
+        if (gait === 'stand') expect(low, `cut at ${cut}, at ${t}`).toBeLessThan(0.05);
+      }
+      // They wait on their feet until half a second before it.
+      for (const { t, high } of seen(doc.doc, 2.5)) expect(high, `waiting at ${t}`).toBeGreaterThan(who === 'child' ? 1 : 1.5);
     }
   });
 
@@ -92,6 +114,23 @@ describe('a motion written again', () => {
       expect(told).toContain('"posed":true');
       expect(told).not.toContain('"fight":true');
     }
+  });
+
+  it('is told as posed beside a fight, whose own two are told as fighting', () => {
+    const person = (entityId: string, x: number, z: number) => ({ op: 'add_entity', sceneId: 'sc1', entityId, assetId: 'person.man', x, z });
+    const applied = applyLayoutOps(played('crawl-fast-military', 8), [person('b', 0, 5), person('c', 1.5, 5), { op: 'choreograph_entities', shotId: 'sh1', kind: 'fight', entityIds: ['b', 'c'], seed: 1 }] as never);
+    if (!applied.ok) throw new Error(JSON.stringify(applied.errors));
+    const told = new Map(viewLayout(applied.doc, { marksOf: ['a', 'b', 'c'] }).scenes[0]!.entities.map((entity) => [entity.entity_id, JSON.stringify(entity)]));
+    expect(told.get('a')).not.toContain('"fight":true');
+    expect(told.get('a')).toContain('"posed":true');
+    for (const id of ['b', 'c']) expect(told.get(id), id).toContain('"fight":true');
+  });
+
+  it.each([...IDS, 'jab-cross'])('%s, told to start after the shot ends, is refused and takes nobody’s marks', (presetId) => {
+    const walking = applyLayoutOps(played('low-sweep', 8), [{ op: 'set_marks', shotId: 'sh1', entityId: 'a', marks: [{ time: 0, x: 0, z: 0, gait: 'stand' }, { time: 4, x: 3, z: 0, gait: 'walk' }] }] as never);
+    if (!walking.ok) throw new Error(JSON.stringify(walking.errors));
+    const late = applyLayoutOps(walking.doc, [{ op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId, startS: 9 }]);
+    expect(late.ok ? 'applied' : late.errors[0]!.message).toBe(`motion preset "${presetId}" produced no marks`);
   });
 
   it('plays from where it is told to, and stops with its track full', () => {

@@ -109,8 +109,8 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
   const kitId = layoutKitId(scene.id);
   const tracks = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.marks]));
   const shows = (id: string) => wanted === null || wanted.has(id);
-  // Footwork is a fight's where there is one: a crawl of the motion library is posed, and no fight.
-  const fought = [...tracks.values()].some((marks) => marks.some((mark) => mark.hit));
+  // Footwork is a fight's for those who are in one: a crawl of the motion library beside it is posed, and no fight.
+  const fighters = new Set([...tracks].flatMap(([entityId, marks]) => marks.flatMap((mark) => (mark.hit ? [entityId, mark.hit.on] : []))));
   return {
     scene_id: scene.id,
     name: scene.name,
@@ -151,7 +151,7 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
                     // there are five a second of them.
                     ...(mark.fallen === 'rises'
                       ? { getting_up: true }
-                      : fought && mark.keepFacing && !mark.fallen
+                      : fighters.has(entity.id) && mark.keepFacing && !mark.fallen
                       ? { fight: true }
                       : {
                           gait: mark.fallen ? 'lie' : mark.gait,
