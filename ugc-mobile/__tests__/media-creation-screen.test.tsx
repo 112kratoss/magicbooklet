@@ -257,6 +257,7 @@ vi.mock('lucide-react-native', () => ({
   AudioLines: (props: MockProps) => React.createElement('audio-lines-icon', props),
   Check: (props: MockProps) => React.createElement('check-icon', props),
   ChevronDown: (props: MockProps) => React.createElement('chevron-down-icon', props),
+  ChevronUp: (props: MockProps) => React.createElement('chevron-up-icon', props),
   ChevronRight: (props: MockProps) => React.createElement('chevron-right-icon', props),
   Expand: (props: MockProps) => React.createElement('expand-icon', props),
   Globe2: (props: MockProps) => React.createElement('globe-icon', props),

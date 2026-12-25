@@ -22,7 +22,8 @@ vi.mock('react-native', () => ({
 
 vi.mock('lucide-react-native', () => ({
   Check: (props: MockProps) => React.createElement('check-icon', props),
-  ChevronDown: (props: MockProps) => React.createElement('chevron-icon', props),
+  ChevronDown: (props: MockProps) => React.createElement('chevron-down', props),
+  ChevronUp: (props: MockProps) => React.createElement('chevron-up', props),
 }));
 
 vi.mock('@/components/ui', () => ({
@@ -76,7 +77,7 @@ describe('the model list', () => {
       .toEqual(['Recommended', 'More models, newest first']);
 
     expect(fold(tree).props).toMatchObject({ accessibilityRole: 'button', accessibilityState: { expanded: false } });
-    expect(nodes(fold(tree), 'chevron-icon')[0].props.style).toEqual({ transform: [{ rotate: '0deg' }] });
+    expect([nodes(fold(tree), 'chevron-down').length, nodes(fold(tree), 'chevron-up').length]).toEqual([1, 0]);
     renderer.act(() => fold(tree).props.onPress());
     expect(onToggleOlder).toHaveBeenCalledTimes(1);
   });
@@ -85,7 +86,7 @@ describe('the model list', () => {
     const { tree } = render({ olderOpen: true });
     expect(texts(tree.root).slice(-3)).toEqual(['Older versions (1)', 'Seedance 2', 'Seedance 2 in a line']);
     expect(fold(tree).props.accessibilityState).toEqual({ expanded: true });
-    expect(nodes(fold(tree), 'chevron-icon')[0].props.style).toEqual({ transform: [{ rotate: '180deg' }] });
+    expect([nodes(fold(tree), 'chevron-down').length, nodes(fold(tree), 'chevron-up').length]).toEqual([0, 1]);
   });
 
   it('tells where the older versions begin, and of no other part', () => {

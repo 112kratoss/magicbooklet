@@ -1,4 +1,4 @@
-import { Check, ChevronDown } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
@@ -65,6 +65,8 @@ export function ModelList({ sections, selectedId, pendingId, prices, olderOpen, 
 function OlderVersionsFold({ count, open, onPress }: { count: number; open: boolean; onPress: () => void }) {
   const theme = useAppTheme();
   const label = olderVersionsLabel(count);
+  // Two glyphs, not one turned: a transform on an icon turns it about its corner on Android, out of sight.
+  const Chevron = open ? ChevronUp : ChevronDown;
 
   return (
     <Pressable
@@ -75,7 +77,7 @@ function OlderVersionsFold({ count, open, onPress }: { count: number; open: bool
       style={({ pressed }) => ({ minHeight: ROW_MIN_HEIGHT, paddingVertical: appTheme.spacing.compact, flexDirection: 'row', alignItems: 'center', gap: appTheme.spacing.gap, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.border, opacity: pressed ? appTheme.opacity.pressed : 1 })}
     >
       <AppText variant="button" selectable={false} style={{ flex: 1, fontWeight: '600' }}>{label}</AppText>
-      <ChevronDown size={appTheme.icon.default} color={theme.colors.muted} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
+      <Chevron size={appTheme.icon.default} color={theme.colors.muted} />
     </Pressable>
   );
 }
