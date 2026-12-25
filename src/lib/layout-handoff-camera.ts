@@ -441,8 +441,16 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     const many = legs.length > MOST_LEGS;
     const onTheWay = many ? rests.filter(({ from, to }) => from > whole.from && to < whole.to) : [];
     const jumps = layoutCameraJumps(view.shot);
+    const jumpOf = (leg: Stretch) => jumps.find(({ from, t }) => leg.from >= from - 1e-6 && Math.abs(leg.to - t) < 1e-6);
+    // Many keys are one move, but for where the camera jumps among them.
+    const moves = legs.reduce<Stretch[]>((all, leg) => {
+      const last = all.at(-1);
+      if (last && !jumpOf(last) && !jumpOf(leg)) last.to = leg.to;
+      else all.push({ ...leg });
+      return all;
+    }, []);
     const moveIn = (leg: Stretch): { from: number; words: string; counts: number } => {
-      const jump = jumps.find(({ from, t }) => leg.from >= from - 1e-6 && Math.abs(leg.to - t) < 1e-6);
+      const jump = jumpOf(leg);
       if (jump) {
         const words = `jumps to ${jump.metres > 0.3 ? 'another place' : jump.degrees > 10 ? 'look another way' : 'another lens'} at ${second(leg.to)} s, as a cut does`;
         return { from: leg.from, words, counts: countWords(`${it} ${words}`) };
@@ -455,7 +463,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     const once = keyed.length > MOST_LEGS ? moveIn({ from: keyed[0]!.from, to: keyed[keyed.length - 1]!.to }).counts : null;
     const steps = [
       ...rests.filter((rest) => !onTheWay.includes(rest)).map((rest) => ({ from: rest.from, words: `${waits(rest)}${until(rest.to)}`, counts: 0 })),
-      ...(many ? [whole] : legs).map(moveIn).map((move, index) => (once === null ? move : { ...move, counts: index === 0 ? once : 0 })),
+      ...(many ? moves : legs).map(moveIn).map((move, index) => (once === null ? move : { ...move, counts: index === 0 ? once : 0 })),
     ].sort((a, b) => a.from - b.from);
     for (const [index, { words, counts }] of steps.entries()) say(`${index === 0 ? it : 'Then it'} ${words}`, counts);
     if (onTheWay.length > 0) say(`On the way it ${waits(onTheWay[0]!)} ${onTheWay.map(({ from, to }) => `from ${second(from)} to ${second(to)} s`).join(' and ')}`, 0);

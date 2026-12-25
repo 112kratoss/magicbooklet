@@ -13,9 +13,11 @@ const JUMP_FRAMES = 3.05;
 /** The least anyone would see as a jump, and how fast it has to be: in metres, degrees and a lens's ratio (as a logarithm). */
 const LEAST = { metres: 0.3, degrees: 10, lens: Math.log(1.15) };
 const PER_SECOND = { metres: 7, degrees: 240, lens: Math.log(1.15) * 24 };
-/** From one frame to the next it is a jump whatever is beside it. Over two or three, among moves as fast, it is that much faster than they are. */
+/** From one frame to the next it is a jump. Over two or three, among moves as fast, it is that much faster than they are. */
 const ONE_FRAME = 1.05;
 const STANDS_OUT = 3;
+/** But not where a frame beside it goes on the same way (the cosine between the two, 45 degrees of a circle and no more) about as fast: a crash in, or once round, keyed frame by frame. */
+const SAME_WAY = 0.7;
 
 export interface LayoutCameraJump {
   /** The last second it is where it was, and the one at which it has landed. */
@@ -31,6 +33,8 @@ export interface LayoutCameraJump {
 interface Travel extends LayoutCameraJump {
   /** How many times faster than the slowest jump it is, in whichever of the three it is fastest. */
   fast: number;
+  /** The way it goes and how fast, in all it does at once: the place, the turn and the lens, each in jumps. */
+  way: readonly number[];
 }
 
 /** What to do about one, for whoever is told of it. */
@@ -50,7 +54,10 @@ export function layoutCameraJumps(shot: Pick<Shot, 'camera' | 'fps'>): LayoutCam
     const zoom = Math.abs(Math.log(b.focalLength / a.focalLength));
     const span = Math.max(b.time - from, 0.001);
     const speed = (by: number, of: keyof typeof LEAST): number => (by > LEAST[of] ? by / span / PER_SECOND[of] : 0);
-    return { from, t: b.time, metres, degrees, lens: [a.focalLength, b.focalLength], fast: Math.max(speed(metres, 'metres'), speed(degrees, 'degrees'), speed(zoom, 'lens')) };
+    const [pan, tilt, roll] = [aims ? cameraTurn(a.pan, b.pan) : 0, aims ? cameraTurn(a.tilt, b.tilt) : 0, cameraTurn(a.roll, b.roll)].map((by) => (by * 180) / Math.PI / PER_SECOND.degrees);
+    const place = [b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z].map((by) => by / PER_SECOND.metres);
+    const way = [...place, pan!, tilt!, roll!, Math.log(b.focalLength / a.focalLength) / PER_SECOND.lens].map((by) => by / span);
+    return { from, t: b.time, metres, degrees, lens: [a.focalLength, b.focalLength], fast: Math.max(speed(metres, 'metres'), speed(degrees, 'degrees'), speed(zoom, 'lens')), way };
   };
   const longest = JUMP_FRAMES / shot.fps;
   const jumps: LayoutCameraJump[] = [];
@@ -64,6 +71,11 @@ export function layoutCameraJumps(shot: Pick<Shot, 'camera' | 'fps'>): LayoutCam
     const whole = travels[index];
     return whole && whole.to.time - whole.from.time > longest ? { ...leg, fast: 0 } : leg;
   });
+  const goesOn = (one: Travel, other: Travel | undefined): boolean => {
+    if (!other) return false;
+    const [a, b] = [Math.hypot(...one.way), Math.hypot(...other.way)];
+    return Math.max(a, b) < STANDS_OUT * Math.min(a, b) && one.way.reduce((sum, by, index) => sum + by * other.way[index]!, 0) >= SAME_WAY * a * b;
+  };
   for (let start = 0; start < legs.length; start++) {
     if (legs[start]!.fast < 1) continue;
     let end = start;
@@ -71,14 +83,18 @@ export function layoutCameraJumps(shot: Pick<Shot, 'camera' | 'fps'>): LayoutCam
     if (legs[end]!.t - legs[start]!.from <= longest) {
       // Several keys inside one jump are still one jump.
       const whole = travel(marks[start]!, marks[end + 1]!, legs[start]!.from);
-      if (whole.fast >= 1) add(whole);
+      if (whole.fast >= 1) {
+        // Hardly over the least, and the end of a move as fast that is hardly under it.
+        if (!goesOn(whole, legs[start - 1]) && !goesOn(whole, legs[end + 1])) add(whole);
+      }
       // There and back again, from one frame to the next, is a flash of another picture.
       else for (const leg of legs.slice(start, end + 1)) if ((leg.t - leg.from) * shot.fps <= ONE_FRAME) add(leg);
     } else {
       for (let i = start; i <= end; i++) {
         const beside = Math.max(legs[i - 1]?.fast ?? 0, legs[i + 1]?.fast ?? 0);
         const frames = (legs[i]!.t - legs[i]!.from) * shot.fps;
-        if (frames <= ONE_FRAME || (frames <= JUMP_FRAMES && legs[i]!.fast >= STANDS_OUT * beside)) add(legs[i]!);
+        const inARow = goesOn(legs[i]!, legs[i - 1]) || goesOn(legs[i]!, legs[i + 1]);
+        if ((frames <= ONE_FRAME && !inARow) || (frames <= JUMP_FRAMES && legs[i]!.fast >= STANDS_OUT * beside)) add(legs[i]!);
       }
     }
     start = end;

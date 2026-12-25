@@ -287,8 +287,8 @@ describe('a key that a move put into the way of the camera', () => {
     for (const path of ['stops', 'flow']) {
       const { was, is } = made(path);
       const listed = (viewLayout(is).scenes[0] as { shots: { camera: { keys: Record<string, number>[] } }[] }).shots[0]!.camera.keys;
-      const back = listed.map(({ mark_id: _, pan_deg: panDeg, tilt_deg: tiltDeg, roll_deg: rollDeg, focal_length_mm: focalLengthMm, hold_s: holdS, ease_in: easeIn, ease_out: easeOut, ...place }) =>
-        Object.fromEntries(Object.entries({ ...place, panDeg, tiltDeg, rollDeg, focalLengthMm, holdS, easeIn, easeOut }).filter(([, value]) => value !== undefined)));
+      const back = listed.map(({ pan_deg: panDeg, tilt_deg: tiltDeg, roll_deg: rollDeg, focal_length_mm: focalLengthMm, hold_s: holdS, ease_in: easeIn, ease_out: easeOut, ...place }) =>
+        Object.fromEntries(Object.entries({ ...place, panDeg, tiltDeg, rollDeg, focalLengthMm, holdS, easeIn, easeOut }).filter(([name, value]) => name !== 'mark_id' && value !== undefined)));
       const send = (change: (keys: Record<string, number>[]) => void) => {
         const keys = structuredClone(back) as Record<string, number>[];
         change(keys);

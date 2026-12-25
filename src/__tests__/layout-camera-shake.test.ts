@@ -108,7 +108,7 @@ describe('an explosion near the camera', () => {
     const still = { travelM: 0, turnDeg: 0, moved: false };
     expect([near, placed].map((doc) => buildLayoutShotReport(doc, 'sh1').camera)).toEqual([expect.objectContaining(still), expect.objectContaining(still)]);
     expect(cameraWords(viewLayoutShot(near, 'sh1'))).toBe(cameraWords(viewLayoutShot(placed, 'sh1')));
-    const moved = (doc: LayoutDoc) => apply(doc, { op: 'apply_camera_move', shotId: 'sh1', subjectId: 'a', presetId: 'slow-push-in', fromS: 2, toS: 4 }).scenes[0]!.shots[0]!.camera.marks.map(({ id: _, ...mark }) => mark);
+    const moved = (doc: LayoutDoc) => apply(doc, { op: 'apply_camera_move', shotId: 'sh1', subjectId: 'a', presetId: 'slow-push-in', fromS: 2, toS: 4 }).scenes[0]!.shots[0]!.camera.marks.map((mark) => ({ ...mark, id: '' }));
     expect(moved(near)).toEqual(moved(placed));
   });
 

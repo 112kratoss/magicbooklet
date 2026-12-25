@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { layoutCameraJumps } from '@/lib/layout-camera-jumps';
 import { createLayoutDoc } from '@/lib/layout-doc';
+import { cameraWords } from '@/lib/layout-handoff-camera';
+import { viewLayoutShot } from '@/lib/layout-handoff-view';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { buildLayoutShotReport } from '@/lib/layout-shot-report';
 import { CAMERA_MOVE_PRESETS } from '@/vendor/blockout/engine/camera-moves';
@@ -35,6 +37,29 @@ describe('where a camera jumps inside a shot', () => {
     expect(jumps(withKeys([{ time: 0, x: 0 }, { time: 2, x: 0 }, { time: 2.04, x: 4 }, { time: 2.08, x: 8 }, { time: 6, x: 8 }]))).toEqual([[2.08, 8, 0]]);
     const placed = withKeys([{ time: 0, x: 0 }], { op: 'add_entity', sceneId: 'sc1', entityId: 'june', assetId: 'person.woman', x: 0, z: 0 });
     expect(jumps(apply(placed, { op: 'apply_camera_move', shotId: 'sh1', presetId: 'flyover', subjectId: 'june', fromS: 3, toS: 3.5 })).map(([t]) => t)).toEqual([3]);
+  });
+
+  it('takes a named move in a quarter of a second for the one fast move it is, and names what is a jump beside it', () => {
+    const placed = withKeys([{ time: 0, x: 0 }], { op: 'add_entity', sceneId: 'sc1', entityId: 'june', assetId: 'person.woman', x: 0, z: 0 });
+    for (const { id: presetId } of CAMERA_MOVE_PRESETS) {
+      for (const toS of [3.25, 3.3]) {
+        const doc = apply(placed, { op: 'apply_camera_move', shotId: 'sh1', presetId, subjectId: 'june', fromS: 3, toS });
+        // To where it starts, if that is elsewhere; and half round in a frame or two, as one flies over her.
+        const found = jumps(doc);
+        expect(found.filter(([t, , degrees]) => t !== 3 && degrees! < 170), `${presetId} to ${toS} s`).toEqual([]);
+        expect(found.length, `${presetId} to ${toS} s`).toBeLessThanOrEqual(2);
+      }
+    }
+    const crash = apply(placed, { op: 'apply_camera_move', shotId: 'sh1', presetId: 'crash-in', subjectId: 'june', fromS: 3, toS: 3.25 });
+    expect(said(crash)).toEqual([]);
+    expect(cameraWords(viewLayoutShot(crash, 'sh1'))).toMatch(/holds still until 3 s\. Then it quickly pushes forward, 3\.8 m, .*, from 3 to 3\.3 s\. Then it holds still\.$/u);
+    const over = apply(placed, { op: 'apply_camera_move', shotId: 'sh1', presetId: 'flyover', subjectId: 'june', fromS: 3, toS: 5 });
+    expect(cameraWords(viewLayoutShot(over, 'sh1'))).toMatch(/holds still until 3 s\. Then it jumps to another place at 3 s, as a cut does\. Then it quickly .*, from 3 to 5 s\. Then it holds still\.$/u);
+    // One frame among them that goes ten times as far, or the other way, is a jump all the same.
+    const row = (...xs: number[]) => withKeys([{ time: 0, x: 0 }, ...xs.map((x, index) => ({ time: 2 + index / 24, x }))]);
+    expect(jumps(row(0, 0.5, 1, 1.5, 2, 2.5))).toEqual([]);
+    expect(jumps(row(0, 0.5, 1, 11, 11.5, 12))).toEqual([[2.13, 10, 0]]);
+    expect(jumps(row(0, 0.5, 1, 0.5, 1, 1.5)).length).toBeGreaterThan(0);
   });
 
   it('takes no fast move for one, nor what an aim lock turns', () => {
