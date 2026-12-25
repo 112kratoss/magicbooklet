@@ -4200,7 +4200,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           placed('nano-banana-2', 'Nano Banana 2.0', 10, 'Start here', 'Good at most things'),
           placed('kling-image', 'Kling Image 4.0', 20, null, 'Stills at 2K or 4K'),
           placed('flux', 'FLUX.3 Klein', 10_010, 'Quick', 'Low cost'),
-          placed('kling-image-old', 'Kling Image 3.0', 20_010, null, 'Newer version: Kling Image 4.0'),
+          { ...placed('kling-image-old', 'Kling Image 3.0', 20_010, null, 'Newer version: Kling Image 4.0'), ...{ about: 'Kling edits with exact typography' } },
           placed('flux-old', 'FLUX.2', 20_020, null, 'Newer version: FLUX.3 Klein'),
         ]);
       });
@@ -4282,7 +4282,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         }
       });
 
-      it('searches names, words and lines as one flat list, the older versions among the results', () => {
+      it('searches names, words, lines and what each model is as one flat list, the older versions among the results', () => {
         const tree = openPicker();
         const search = (query: string) => {
           renderer.act(() => { searchField(tree).props.onChangeText(query); });
@@ -4291,6 +4291,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         expect(search('kling image')).toEqual(['Kling Image 4.0', 'Stills at 2K or 4K', 'Kling Image 3.0', 'Newer version: Kling Image 4.0']);
         expect(search('quick')).toEqual(['FLUX.3 Klein', 'Quick', 'Low cost']);
         expect(search('stills')).toEqual(['Kling Image 4.0', 'Stills at 2K or 4K']);
+        expect(search('typography')).toEqual(['Kling Image 3.0', 'Newer version: Kling Image 4.0']);
         expect(search('nothing like it')).toEqual(['No models found.']);
         expect(search('')[0]).toBe('Recommended');
       });

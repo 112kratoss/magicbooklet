@@ -55,7 +55,7 @@ const testDescriptors = vi.hoisted(() => ({
 const modelCatalogState = vi.hoisted(() => ({
   missingIds: [] as string[],
   error: null as Error | null,
-  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number }>,
+  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number; about?: string }>,
   /** The models whose details have loaded; null is Nano Banana 2 alone. */
   models: null as Array<Record<string, unknown>> | null,
   /** False while the catalog has not arrived. */
@@ -3446,7 +3446,7 @@ describe('CreateImageClient prices', () => {
   it('draws the catalog\'s word beside a name in the list, reads it in the search, and keeps it off the chip', async () => {
     modelCatalogState.summaries = [
       { ...imageModelSummaries[0], badge: 'Start here', recommended: true, sortOrder: 0 },
-      { ...imageModelSummaries[1], badge: null, recommended: false, sortOrder: 20_100 },
+      { ...imageModelSummaries[1], badge: null, recommended: false, sortOrder: 20_100, about: 'Google pictures with fine typography' },
     ];
     const view = render(<CreateImageClient prefill={{}} />);
     expect(modelChip(view.container)).toHaveTextContent(/^Nano Banana 2\.0$/);
@@ -3459,8 +3459,11 @@ describe('CreateImageClient prices', () => {
     const search = screen.getByRole('searchbox', { name: 'Search image models' });
     fireEvent.change(search, { target: { value: 'start here' } });
     expect(screen.getAllByRole('option')).toEqual([screen.getByRole('option', { name: /^Nano Banana 2\.0/ })]);
-    fireEvent.change(search, { target: { value: 'imagen' } });
-    expect(screen.getAllByRole('option')).toEqual([screen.getByRole('option', { name: /^Imagen 4/ })]);
+    // By its name, and by what the server says it is, which its short line leaves out.
+    for (const query of ['imagen', 'typography']) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(screen.getAllByRole('option')).toEqual([screen.getByRole('option', { name: /^Imagen 4/ })]);
+    }
   });
 
   it('says what each model keeps of every picture on the grid, the model in use too', async () => {

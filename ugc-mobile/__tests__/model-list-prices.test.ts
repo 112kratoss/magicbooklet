@@ -156,21 +156,34 @@ describe('createModelListPricer', () => {
     });
   });
 
-  it('gives up on the rest of a list once one request fails, and still answers a later one', async () => {
+  it('leaves only its own rows unpriced when one request of a list fails', async () => {
     const models = pictureModels(40);
-    const loadDetails = vi.fn(async (_ids: string[]) => catalogOf(models)).mockRejectedValueOnce(new Error('offline'));
-    const { pricer, quoting, prices } = pricerOver(models, { loadDetails });
-    pricer.ask(models.slice(0, 35).map((model) => model.id), none);
+    const loadDetails = vi.fn(async (_ids: string[]) => catalogOf(models)).mockRejectedValueOnce(new Error('A bad gateway'));
+    const { pricer, prices } = pricerOver(models, { loadDetails });
+    pricer.ask(models.map((model) => model.id), none);
     await settle();
-    expect(loadDetails).toHaveBeenCalledTimes(1);
+    expect(loadDetails).toHaveBeenCalledTimes(3);
+    expect(prices()['picture-16']).toEqual({ status: 'failed' });
+    expect(prices()['picture-17']).toEqual({ status: 'ready', cost: 8, settings: '1K' });
+    expect(prices()['picture-40']).toEqual({ status: 'ready', cost: 8, settings: '1K' });
+  });
+
+  it('gives up on the rest of a list once two requests in a row fail, and still answers a later one', async () => {
+    const models = pictureModels(60);
+    const offline = new Error('offline');
+    const loadDetails = vi.fn(async (_ids: string[]) => catalogOf(models)).mockRejectedValueOnce(offline).mockRejectedValueOnce(offline);
+    const { pricer, quoting, prices } = pricerOver(models, { loadDetails });
+    pricer.ask(models.slice(0, 50).map((model) => model.id), none);
+    await settle();
+    expect(loadDetails).toHaveBeenCalledTimes(2);
     expect(quoting).not.toHaveBeenCalled();
-    expect(Object.values(prices())).toHaveLength(35);
+    expect(Object.values(prices())).toHaveLength(50);
     expect(Object.values(prices()).every((price) => price.status === 'failed')).toBe(true);
 
     // The older versions, their fold opened a moment later.
-    pricer.ask(models.slice(35).map((model) => model.id), none);
+    pricer.ask(models.slice(50).map((model) => model.id), none);
     await settle();
-    expect(prices()['picture-36']).toEqual({ status: 'ready', cost: 8, settings: '1K' });
+    expect(prices()['picture-51']).toEqual({ status: 'ready', cost: 8, settings: '1K' });
   });
 
   it('takes no price from an answer that does not match the runs sent', async () => {

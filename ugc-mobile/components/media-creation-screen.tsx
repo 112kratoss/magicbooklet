@@ -207,7 +207,7 @@ import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBar
 import { announceQueued } from '@/lib/accessibility-announcement';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
 import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_CEILING, MOTION_PROMPT_MAX_LENGTH } from '@/lib/model-catalog/protocol';
-import { modelListSections, olderVersionsOpenFor, type ModelListSection } from '@/lib/model-list-sections/model-list-sections';
+import { modelListSections, modelSearchText, olderVersionsOpenFor, type ModelListSection } from '@/lib/model-list-sections/model-list-sections';
 import { createSeedanceAssetMetadata, isSeedance2VideoModelId, type SeedanceAssetKind, type SeedanceAssetMetadata } from '@/lib/model-catalog/seedance-assets';
 import type { PromptLengthMeter } from '@/lib/model-catalog/provider-prompt-limits';
 import { useGenerationModelCatalog } from '@/lib/use-generation-model-catalog';
@@ -6840,9 +6840,10 @@ function SearchableModelPickerSheet({
     listRef.current?.scrollTo({ y: 0, animated: false });
   };
   const normalizedQuery = query.trim().toLowerCase();
-  const filteredItems = useMemo(() => items.filter((item) => (
-    !normalizedQuery || `${item.displayName} ${item.description} ${item.badge ?? ''}`.toLowerCase().includes(normalizedQuery)
-  )), [items, normalizedQuery]);
+  const filteredItems = useMemo(
+    () => items.filter((item) => !normalizedQuery || modelSearchText(item).includes(normalizedQuery)),
+    [items, normalizedQuery],
+  );
   const olderShown = olderOpen ?? olderVersionsOpenFor(items, value);
   // A search is one flat list, older versions among its results.
   const sections = useMemo((): ModelListSection<ModelCatalogSummary>[] => (

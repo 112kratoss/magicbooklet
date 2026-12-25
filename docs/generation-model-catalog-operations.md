@@ -238,6 +238,12 @@ deploy and no app update. `src/__tests__/model-list-order.test.ts` holds the rul
   on four models at most, over all tools, because What's new shows four.
 - Price, balance and usage never decide the order (owner, 2026-12-20 and 2026-12-25).
 
+The short line leaves out most of what a model does, so each row of `/models` also carries `about`,
+the model's sentence from the code (`src/lib/model-about.ts`). No list draws it; the search of every
+list reads it, so "audio", "Google" or "typography" still finds a model whose line does not say so.
+It is served, not published: a change to it is a web deploy, and a model the server's code does not
+know falls back to its published line.
+
 To change the lists:
 
 1. Edit `MODEL_LISTS` and run its test. It checks every figure a line names against the model's own
@@ -289,7 +295,7 @@ deploy before a catalog release that uses them.
 | GET endpoint (every one takes `platform=`) | Response | Decoded UTF-8 ceiling |
 | --- | --- | --- |
 | `/current?platform=…` | Revision, platform defaults, category counts | 2 KiB |
-| `/models?platform=…&revision=…&kind=…&cursor=…&limit=…` | Ordered summaries and `nextCursor` | 16 KiB |
+| `/models?platform=…&revision=…&kind=…&cursor=…&limit=…` | Ordered summaries, each with `about`, and `nextCursor` | 16 KiB |
 | `/models/{id}?platform=…&revision=…` | One descriptor in a details envelope | 16 KiB |
 | `/details?platform=…&revision=…&ids=…` | Up to eight descriptors and `missingIds` | 128 KiB |
 

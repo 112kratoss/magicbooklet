@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { modelAbout } from '@/lib/model-about';
 import { buildListedGenerationModelCatalog } from '@/lib/model-list-order';
+import { modelListPart } from '../../ugc-mobile/lib/model-list-sections/model-list-sections';
 
 const listed = buildListedGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models;
 
@@ -14,9 +15,12 @@ describe('what a model is, away from the model list', () => {
     }
   });
 
-  it('calls no model the newest or latest of a family a newer one has joined', () => {
-    expect(modelAbout({ id: 'seedance-2-5', description: '' })).not.toMatch(/latest|newest/i);
-    expect(modelAbout({ id: 'nano-banana-2.1', description: '' })).not.toMatch(/latest|newest/i);
+  it('calls no model the newest, latest or top of a family a newer one has joined', () => {
+    const replaced = listed.filter((model) => modelListPart(model) === 'older').map(({ id }) => id);
+    expect(replaced.length).toBeGreaterThan(10);
+    for (const id of [...replaced, 'seedance-2-5', 'nano-banana-2.1']) {
+      expect(modelAbout({ id, description: '' }), id).not.toMatch(/\b(latest|newest|top)\b/i);
+    }
   });
 
   it('falls back to the published words for a model the code does not know', () => {

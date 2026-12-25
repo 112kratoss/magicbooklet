@@ -134,16 +134,19 @@ export function createModelListPricer({ draft, loadDetails, quote, onPrices }: {
   };
 
   const priceInTurn = async (askings: string[][]) => {
+    let failedBefore = false;
     for (const [index, ids] of askings.entries()) {
       if (controller.signal.aborted) return;
       try {
         const prices = await priceModels(ids);
+        failedBefore = false;
         if (!controller.signal.aborted) onPrices(prices);
       } catch {
-        // Offline, the rest would each wait out the same failure.
-        const unanswered = askings.slice(index).flat();
+        // One request can fail by itself. Two in a row are the connection or a limit, and the rest would each wait out the same failure.
+        const unanswered = failedBefore ? askings.slice(index).flat() : ids;
         if (!controller.signal.aborted) onPrices(Object.fromEntries(unanswered.map((id) => [id, { status: 'failed' as const }])));
-        return;
+        if (failedBefore) return;
+        failedBefore = true;
       }
     }
   };

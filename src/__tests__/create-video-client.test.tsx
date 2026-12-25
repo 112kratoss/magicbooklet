@@ -74,7 +74,7 @@ const generationCatalogRefetchMock = vi.hoisted(() => vi.fn());
 const modelCatalogState = vi.hoisted(() => ({
   missingIds: [] as string[],
   error: null as Error | null,
-  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number }>,
+  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number; about?: string }>,
   // Catalog entries a test adds to the hook's five, as the server publishes them.
   extraModels: [] as Array<Record<string, unknown>>,
   // The catalog's default video model, which a page with no draft opens on.
@@ -8668,7 +8668,7 @@ describe('CreateVideoClient Kling video elements', () => {
     const MINI = { id: 'seedance-2-mini', kind: 'video', displayName: 'Seedance 2 Mini', description: 'Quick clips at a low price', badge: 'Start here', recommended: true, sortOrder: 0 };
     const summaries = [
       MINI,
-      { id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Up to 30 s and 4K', badge: 'Live action', recommended: true, sortOrder: 3 },
+      { id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Up to 30 s and 4K', badge: 'Live action', recommended: true, sortOrder: 3, about: 'ByteDance video with 30-second output' },
       { id: 'seedance-1.5-pro', kind: 'video', displayName: 'Seedance 1.5 Pro', description: 'Resolution, duration and audio controls', badge: null, recommended: false, sortOrder: 10_100 },
       { id: 'kling-3.0-video', kind: 'video', displayName: 'Kling 3.0 Cinematic', description: 'Newer version: Kling 4.0', badge: null, recommended: false, sortOrder: 20_100 },
     ];
@@ -8727,6 +8727,9 @@ describe('CreateVideoClient Kling video elements', () => {
       const search = screen.getByRole('searchbox', { name: 'Search video models' });
 
       fireEvent.change(search, { target: { value: 'live action' } });
+      expect(rowNames(list)).toEqual(['Seedance 2.5 Live action']);
+      // By what the server says each model is, which its short line leaves out.
+      fireEvent.change(search, { target: { value: 'bytedance video' } });
       expect(rowNames(list)).toEqual(['Seedance 2.5 Live action']);
 
       fireEvent.change(search, { target: { value: 'kling 3' } });

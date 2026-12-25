@@ -8,6 +8,7 @@ import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
 const CORRECTED: Readonly<Record<string, string>> = {
   'seedance-2-5': 'ByteDance video with 30-second output and picture, clip and audio references',
   'nano-banana-2.1': 'Nano Banana generation and multi-image edits up to 4K at a lower price',
+  'pixverse-v6-max': 'Higher-quality PixVerse V6 from text or a start frame, up to 1080p, with optional audio',
 };
 
 const ABOUT: ReadonlyMap<string, string> = new Map(
@@ -24,4 +25,9 @@ const ABOUT: ReadonlyMap<string, string> = new Map(
  */
 export function modelAbout(model: { id: string; description: string }): string {
   return ABOUT.get(model.id) ?? model.description;
+}
+
+/** A model list's row with that sentence beside its short line, for the list's search (`modelSearchText`). */
+export function withModelAbout<T extends { id: string; description: string }>(row: T): T & { about: string } {
+  return { ...row, about: modelAbout(row) };
 }

@@ -171,6 +171,8 @@ test.describe('signed in', () => {
 
   test('the model picker\'s phone sheet stands above the bottom edge, and its end can be pressed: the older versions\' fold, then the last model', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    // The fold brings its rows into view with a scroll of its own, which would pull against the jumps to the end below.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, '/create-image');
     // The model chip at the head of the creator's column.
     const trigger = page.locator('button[aria-haspopup="listbox"]');

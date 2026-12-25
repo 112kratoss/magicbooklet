@@ -1,6 +1,6 @@
 /**
- * How a list of models is split, on the web and in the app (owner, 2026-12-25): the few a
- * newcomer can choose between, every other current model newest first, and the ones a newer
+ * How a list of models is split and searched, on the web and in the app (owner, 2026-12-25): the
+ * few a newcomer can choose between, every other current model newest first, and the ones a newer
  * model replaced, folded away. The order, and which part a model is in, are published with the
  * catalog (`src/lib/model-list-order.ts` on the server), so a release changes both on every
  * client; price, balance and usage never do. The web bundle compiles this file too: keep it
@@ -62,6 +62,14 @@ export function modelListSections<T extends ListedModel>(models: readonly T[]): 
     const held = models.filter((model) => modelListPart(model) === part);
     return held.length > 0 ? [{ part, title: MODEL_LIST_TITLES[part], models: held }] : [];
   });
+}
+
+/**
+ * What a search of the list reads of a model, in lower case: what its row says, and the sentence
+ * the server sends with it. The row's line is short, so "audio" or "Google" is often only there.
+ */
+export function modelSearchText(model: { displayName: string; description: string; badge?: string | null; about?: string }): string {
+  return [model.displayName, model.badge, model.description, model.about].filter(Boolean).join(' ').toLowerCase();
 }
 
 /** The fold's own words: "Older versions (10)". */

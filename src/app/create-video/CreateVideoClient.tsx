@@ -169,6 +169,7 @@ import {
     type WebGenerationStartResponse,
 } from '@/lib/generation-model-client';
 import { catalogInputTooShort, catalogRunQuoteInput, catalogSettingsAtControlDefaults, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { modelSearchText } from '../../../ugc-mobile/lib/model-list-sections/model-list-sections';
 import {
     creatorPromptViolation,
     promptLengthMeter,
@@ -1596,9 +1597,7 @@ function VideoCreator({
     const filteredVideoModelOptions = normalizedModelSearchQuery
         ? videoModelOptions.filter((modelOption) => {
             const searchableModelText = [
-                modelOption.displayName,
-                modelOption.description,
-                modelOption.badge,
+                modelSearchText(modelOption),
                 modelOption.supportsMultiShot ? 'multi-shot multi shot' : '',
                 modelOption.supportsSound ? 'sound audio' : '',
                 modelOption.supportsFixedLens ? 'fixed lens' : '',

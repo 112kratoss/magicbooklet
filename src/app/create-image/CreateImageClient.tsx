@@ -6,6 +6,7 @@ import { Loader2, Download, Image as ImageIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '@/lib/supabase';
 import { catalogRunQuoteInput, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { modelSearchText } from '../../../ugc-mobile/lib/model-list-sections/model-list-sections';
 import {
     creatorPromptViolation,
     promptLengthMeter,
@@ -616,9 +617,7 @@ function ImageCreator({
     const normalizedModelSearchQuery = modelSearchQuery.trim().toLowerCase();
     const filteredImageModelOptions = normalizedModelSearchQuery
         ? imageModelOptions.filter((imageModel) => [
-            imageModel.displayName,
-            imageModel.description,
-            imageModel.badge,
+            modelSearchText(imageModel),
             imageModel.supportsGoogleSearch ? 'google search grounded grounding' : '',
             imageModel.maxImages > 0 ? `reference images ${imageModel.maxImages}` : 'prompt only',
         ].join(' ').toLowerCase().includes(normalizedModelSearchQuery))

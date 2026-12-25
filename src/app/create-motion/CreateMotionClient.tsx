@@ -122,6 +122,7 @@ import { heldLengthNote, lengthReading, motionRunClipSlot, planMotionRunInputs }
 import type { CatalogPrimitive } from '@/lib/generation-model-catalog';
 // Kie's motion cap; the motion start refuses a longer prompt before anything is held.
 import { catalogInputTooShort, catalogRunQuoteInput, MOTION_CLIP_NAME, MOTION_PROMPT_MAX_LENGTH } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { modelSearchText } from '../../../ugc-mobile/lib/model-list-sections/model-list-sections';
 import { useTicker } from '@/lib/use-ticker';
 import { useTypedBeforeHydration } from '@/lib/use-typed-before-hydration';
 import { useUnmountSignal } from '@/lib/use-unmount-signal';
@@ -488,9 +489,7 @@ function MotionCreator({
     const normalizedModelSearchQuery = modelSearchQuery.trim().toLowerCase();
     const filteredMotionModelOptions = normalizedModelSearchQuery
         ? motionModelOptions.filter((motionModel) => [
-            motionModel.displayName,
-            motionModel.description,
-            motionModel.badge,
+            modelSearchText(motionModel),
             'motion transfer character animation video image 720p 1080p',
         ].join(' ').toLowerCase().includes(normalizedModelSearchQuery))
         : motionModelOptions;

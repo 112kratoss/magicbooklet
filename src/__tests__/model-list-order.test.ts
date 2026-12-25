@@ -7,8 +7,9 @@ import {
   type GenerationModelKind,
 } from '@/lib/generation-model-catalog';
 import { selectWhatsNewModels } from '@/lib/home-dashboard';
+import { withModelAbout } from '@/lib/model-about';
 import { MODEL_LISTS, buildListedGenerationModelCatalog } from '@/lib/model-list-order';
-import { modelListPart, modelListSections } from '../../ugc-mobile/lib/model-list-sections/model-list-sections';
+import { modelListPart, modelListSections, modelSearchText } from '../../ugc-mobile/lib/model-list-sections/model-list-sections';
 
 /**
  * The model lists people see: the order, words and lines `src/lib/model-list-order.ts` lays over
@@ -25,6 +26,26 @@ const namesOf = (kind: GenerationModelKind) => {
 };
 const modelsOf = (kind: GenerationModelKind) => listed.models.filter((model) => model.kind === kind);
 const model = (id: string) => listed.models.find((candidate) => candidate.id === id)!;
+
+describe('a search of the model lists', () => {
+  /** Found by what each row says today: the short line, and the sentence sent with it. */
+  const found = (query: string) => listed.models.filter((candidate) => modelSearchText(withModelAbout(candidate)).includes(query)).map(({ id }) => id);
+
+  it.each(['audio', 'google', 'bytedance', 'alibaba', 'start frame', 'references', 'typography', 'edit', 'multi-shot', 'xai'])('finds by "%s" every model it found before the lines were short', (query) => {
+    const before = code.models.filter(({ displayName, description }) => `${displayName} ${description}`.toLowerCase().includes(query)).map(({ id }) => id);
+    expect(before.length).toBeGreaterThan(0);
+    expect(found(query)).toEqual(expect.arrayContaining(before));
+  });
+
+  it('finds by the word beside a name and by the short line too', () => {
+    expect(found('live action')).toEqual(['happywan', 'seedance-2-5']);
+    expect(found('newer version: pixverse v7')).toEqual(['pixverse-v6-max', 'pixverse-v6']);
+  });
+
+  it('reads a row with no word and no sentence, as an earlier server sends it', () => {
+    expect(modelSearchText({ displayName: 'Kling 4.0', description: 'Sound built in', badge: null })).toBe('kling 4.0 sound built in');
+  });
+});
 
 describe('the model lists', () => {
   it.each(KINDS)('names every offered %s model once, and no other', (kind) => {
