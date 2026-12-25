@@ -2,7 +2,7 @@
   "expo": {
     "name": "Magic Booklet",
     "slug": "magicbooklet-mobile",
-    "version": "0.2.3",
+    "version": "0.2.4",
     "icon": "./assets/images/icon.png",
     "scheme": "magicbooklet",
     "userInterfaceStyle": "automatic",
