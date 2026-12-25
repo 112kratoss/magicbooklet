@@ -342,7 +342,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
       vi.mocked(logBackendError).mockClear();
       const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
       expect(read.data.reports[0].report).toContain('EFFECTS: could not be worked out');
-      expect(vi.mocked(logBackendError).mock.calls).toEqual([['layout_report_line_failed', { error: why, group: 'effects' }]]);
+      expect(vi.mocked(logBackendError).mock.calls).toEqual([['layout_report_line_failed', { error: why, group: 'effects', line: 'EFFECTS' }]]);
       const asked = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT, report_on: ['SMOKE'] });
       expect(asked.text).toContain('has no report_on "SMOKE" (its report\'s lines are EFFECTS)');
     } finally {

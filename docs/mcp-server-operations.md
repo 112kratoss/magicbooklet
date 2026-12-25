@@ -970,9 +970,11 @@ order by created_at desc;
   is no time to get up the report says `slides_lying`, or `springs_up` where they go no farther than a
   step. A mark of the fall itself cannot be given a standing gait, unless it is moved in the same
   operation to where there is time: the refusal says from when one can be added, which mark comes too
-  soon, or from when the fight has them up already. The marks that are worked out carry `fallen` and are never the truth: every operation starts from the marks somebody gave (`givenMarks` in `layout-ops.ts`) and
-  `setTrack` works the rest out again, so moving or removing the later mark leaves none behind. An
-  agent sees them as `getting_up`, and changing one is refused with the mark it follows from.
+  soon, or from when the fight has them up already. The marks that are worked out carry `fallen` and
+  are never the truth: every operation starts from the marks somebody gave (`givenMarks` in
+  `layout-ops.ts`) and `setTrack` works the rest out again, so moving or removing the later mark
+  leaves none behind. An agent sees them as `getting_up`, and changing one is refused with the mark it
+  follows from.
 - **A fight is on one level**: whoever stands more than a step above the lowest of them comes down to
   it, as soon as the shot starts. That never costs a beat: where there is no time for it they are down
   there from 0 s. The edit's progress line and the report's `FIGHT` line say whom a fight brings down.

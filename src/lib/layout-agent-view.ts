@@ -355,7 +355,7 @@ export function reportShots(
     if (reports.length > 0 && now() - began >= LAYOUT_REPORT_TIME_MS) break;
     const report = buildLayoutShotReport(doc, shotId, { includeUnlabelled: reportOn !== undefined });
     // The report is given all the same, and only here is there somebody who can put the fault right.
-    for (const line of report.lines) if (line.error !== undefined) logBackendError('layout_report_line_failed', { error: line.error, group: line.group });
+    for (const line of report.lines) if (line.error !== undefined) logBackendError('layout_report_line_failed', { error: line.error, group: line.group, line: line.name });
     const { text, notShown, linesNotShown } = renderLayoutShot(report, { only: reportOn, askWords: askWords?.(shotId), first });
     const { problems, warnings } = layoutProblemsAndWarnings(report);
     reports.push({

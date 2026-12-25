@@ -469,16 +469,21 @@ function refuseSpringingUp(take: BlockingTake, entity: Entity, current: LayoutAc
   while (stored[at + 1] && stored[at + 1]!.fallen !== 'rises' && liesAt(stored[at + 1]!)) at++;
   const after = stored.slice(at + 1);
   const seconds = (time: number) => Math.round(time * 100) / 100;
-  const soonest = Math.ceil((stored[at]!.time + stored[at]!.hold + UP_AND_A_STEP_S) * 10 - 1e-6) / 10;
   const next = after.find((mark) => mark.fallen !== 'rises');
+  const upAfter = (mark: LayoutActorMark) => Math.ceil((mark.time + mark.hold + UP_AND_A_STEP_S) * 10 - 1e-6) / 10;
+  // With the marks that come too soon out of the way, one told to lie after them is a part of this too.
+  const soonest = after.reduce((time, mark) => (staysDown(mark.gait) && mark.time < time ? Math.max(time, upAfter(mark)) : time), upAfter(stored[at]!));
   const gotUp = after[0]?.fallen === 'rises' || (next && (next.joints || next.keepFacing));
   const up = gotUp && after.find((mark) => mark.fallen !== 'rises' && Math.abs(mark.joints?.bodyPitch ?? 0) < 0.05);
+  const tooSoon = gotUp ? [] : after.filter((mark) => mark.time < soonest && !staysDown(mark.gait));
   const instead =
     up && (next!.joints || next!.keepFacing || up.time <= soonest)
       ? `they are on their feet by ${seconds(up.time)} s already, so change what comes after that`
-      : next && !gotUp && next.time < soonest
-        ? `to have them on their feet, move their mark at ${seconds(next.time)} s to ${soonest} s or later`
-        : `to have them on their feet, add a mark at ${soonest} s or later with that gait`;
+      : tooSoon.length === 1
+        ? `to have them on their feet, move their mark at ${seconds(tooSoon[0]!.time)} s to ${soonest} s or later`
+        : tooSoon.length > 1
+          ? `to have them on their feet, remove their marks at ${tooSoon.map((mark) => seconds(mark.time)).join(', ')} s, which come too soon, and add one at ${soonest} s or later with that gait`
+          : `to have them on their feet, add a mark at ${soonest} s or later with that gait`;
   const late = soonest > shot.duration && !instead.startsWith('they') ? ` (the shot ends at ${shot.duration} s: lengthen it first)` : '';
   throw new ApplyError(`"${entity.label?.text ?? entity.id}" is lying at ${seconds(current.time)} s: ${instead}${late}`, 'gait');
 }
