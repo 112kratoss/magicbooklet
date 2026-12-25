@@ -10,10 +10,11 @@
 
 import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { Entity, ShotSizeId } from '@/vendor/blockout/engine/types';
+import type { ShotSizeId } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, type LayoutDoc, type LayoutFilmCut } from './layout-doc-limits';
+import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, type LayoutDoc, type LayoutEntity, type LayoutFilmCut } from './layout-doc-limits';
 import { filmCutMoment, filmRateAt, filmCutScreenTime, layoutFilmById, layoutShotById, planLayoutFilm, type LayoutFilmCutPlan } from './layout-film-frames';
+import { entitiesInShot, isPresentAt } from './layout-presence';
 import {
   LAYOUT_PROBLEMS_PER_REPORT,
   LAYOUT_REPORT_RENDER_LIMIT,
@@ -70,7 +71,7 @@ const s2 = (seconds: number): string => String(round(seconds, 2));
 
 interface Seen {
   id: string;
-  entity: Entity;
+  entity: LayoutEntity;
   fill: number;
   facing: Facing;
   x: number;
@@ -84,13 +85,13 @@ interface Seen {
 class ShotSight {
   private readonly evaluator: ShotEvaluator;
   private readonly aspect: number;
-  readonly named: Entity[];
+  readonly named: LayoutEntity[];
 
   constructor(doc: LayoutDoc, shotId: string, aspect: number) {
     const { scene, shot } = layoutShotById(doc, shotId)!;
     this.evaluator = new ShotEvaluator(scene, shot);
     this.aspect = aspect;
-    this.named = scene.entities.filter((entity) => entity.label && !LAYOUT_KIT_IDS.has(entity.assetId));
+    this.named = entitiesInShot(scene, shot).filter((entity) => entity.label && !LAYOUT_KIT_IDS.has(entity.assetId));
   }
 
   at(time: number): Seen[] {
@@ -103,10 +104,10 @@ class ShotSight {
       .flatMap((entity): Seen[] => {
         const state = now.states.get(entity.id);
         if (!state) return [];
-        const view = subjectView(camera, this.aspect, entity, state.position, state.heading);
+        const view = subjectView(camera, this.aspect, entity, state);
         if (!view.inFrame || !view.screen) return [];
         const after = next.states.get(entity.id);
-        const later = after && subjectView(camera, this.aspect, entity, after.position, after.heading).screen;
+        const later = after && subjectView(camera, this.aspect, entity, after).screen;
         return [
           {
             id: entity.id,
@@ -127,13 +128,17 @@ class ShotSight {
     const { camera, states } = this.look(time);
     return this.named.flatMap((entity) => {
       const state = states.get(entity.id);
-      return state && subjectView(camera, this.aspect, entity, state.position, state.heading).inFrame ? [entity.id] : [];
+      return state && subjectView(camera, this.aspect, entity, state).inFrame ? [entity.id] : [];
     });
   }
 
   private look(time: number) {
-    const { camera, entities } = this.evaluator.evaluate(time);
-    return { camera, states: new Map(entities.map((state) => [state.entityId, state])) };
+    // Without what jolts the camera, as a shot's own report has it.
+    const { camera, entities } = this.evaluator.evaluate(time, false);
+    const states = new Map(entities.map((state) => [state.entityId, state]));
+    // Whoever has not appeared yet, or is gone, is in no picture.
+    for (const { id, presence } of this.named) if (!isPresentAt(presence, time)) states.delete(id);
+    return { camera, states };
   }
 }
 

@@ -11,13 +11,17 @@ import type { CameraState, EntityState, ShotSizeId, V3 } from '@/vendor/blockout
 
 import type { LayoutScene, LayoutShot } from './layout-doc-limits';
 import { isFaceHeadJoint, type FaceBeat } from './layout-face';
-import { leanScene } from './layout-lean-scene';
-import { fromHead, hasMannequinRig, headOf, stagedBody, type StagedBody } from './layout-mannequin';
+import { ridesWith } from './layout-lean-scene';
+import { drawnPerson } from './layout-drawn-head';
+import { fromHead, hasMannequinRig, type StagedBody } from './layout-mannequin';
 import { isPresentAt } from './layout-presence';
 import type { LayoutReportLines } from './layout-report-lines';
 
-/** How a face is had: a turned one still reads, one from behind or out of the frame does not. */
-export type FaceSeen = 'front' | 'three-quarter' | 'profile' | 'behind' | 'out';
+/**
+ * How a face is had: a turned one still reads, one from behind or out of the frame does not. One that
+ * was not looked at, because the scene has too many, may be any of these: it is never told as unseen.
+ */
+export type FaceSeen = 'front' | 'three-quarter' | 'profile' | 'behind' | 'out' | 'not-looked-at';
 
 export interface LayoutShotFace {
   /** The second the expression is reached, and the one it is worn until: the next begins, or the shot ends. */
@@ -35,6 +39,8 @@ export interface LayoutShotFace {
   size?: ShotSizeId;
   /** They lie on their face then, which no camera can show. */
   faceDown?: true;
+  /** The head itself is out of the frame at `t`, so a turn it makes then is not seen. */
+  headOut?: true;
   /** The second that view begins, where it is later than `t`. */
   bestFrom?: number;
   /** The second it is first in the frame and not from behind, where that is later than `t`. */
@@ -48,20 +54,29 @@ export interface ViewMeasures {
 }
 
 const DEG = 180 / Math.PI;
-/** The middle of the head, as a share of a standing person's height. */
-const HEAD_AT = 0.93;
 /** Seen from this far above or below, degrees, a head is its crown or its chin. */
 const ONLY_CROWN_OR_CHIN = 65;
 /** Shot sizes at which a face is large enough to be read. */
 const READABLE: ReadonlySet<ShotSizeId> = new Set<ShotSizeId>(['MS', 'MCU', 'CU', 'ECU']);
-const SEEN_BEST_FIRST: readonly FaceSeen[] = ['front', 'three-quarter', 'profile', 'behind', 'out'];
+const SEEN_BEST_FIRST: readonly FaceSeen[] = ['front', 'three-quarter', 'profile', 'behind', 'out', 'not-looked-at'];
 const SIZE_BEST_FIRST: readonly ShotSizeId[] = ['ECU', 'CU', 'MCU', 'MS', 'FS', 'WS', 'EWS'];
 /** An expression is looked at this often while it is worn, seconds, at the same seconds for everybody. */
 const LOOK_EVERY_S = 0.5;
 
-const inView = (seen: FaceSeen): boolean => seen !== 'behind' && seen !== 'out';
+/**
+ * What all the looks of one report, or one prompt, may come to: a look at a face is one, and so are
+ * five tracks of marks gone through for a moment, or five cameras. It is counted before it is done, so
+ * a scene of forty who all ride one another, filmed by twelve cameras that follow them, holds nobody up.
+ */
+const MOST_LOOKS = 100_000;
+const PER_LOOK = 5;
+
+const inView = (seen: FaceSeen): boolean => seen !== 'behind' && seen !== 'out' && seen !== 'not-looked-at';
 
 export const faceIsRead = ({ size, seen }: Pick<LayoutShotFace, 'size' | 'seen'>): boolean => size !== undefined && READABLE.has(size) && inView(seen);
+
+/** A head large enough for its turn to be seen, whichever way the face looks. */
+export const headIsRead = ({ size, headOut }: Pick<LayoutShotFace, 'size' | 'headOut'>): boolean => size !== undefined && READABLE.has(size) && !headOut;
 
 /** Lower is better: one that is read, then one more from the front, then a larger one. */
 const rank = (view: Pick<LayoutShotFace, 'size' | 'seen'>): number =>
@@ -75,8 +90,10 @@ const round = (t: number): number => Math.round(t * 1000) / 1000;
 interface Head {
   body: StagedBody;
   at: V3;
+  /** Between its eyes and its mouth. */
+  face: V3;
   faceDown: boolean;
-  /** Somebody of the same height who stands with their head there: it is as large as theirs. */
+  /** Somebody of the same height who reaches to the middle of it: a head is as large as they are there. */
   standing: EntityState;
 }
 
@@ -84,93 +101,193 @@ interface Performer {
   id: string;
   beats: readonly FaceBeat[];
   heightM: number;
+  /** Those they ride and those who ride them: one is where the others take them. */
+  together: Together;
   headAt(t: number): Head | null;
 }
 
+/** Entities that ride one another, however long the chain. Each moment of theirs is worked out once, for whoever asks. */
+interface Together {
+  tracks: number;
+  at: Kept<EntityState[]>;
+}
+
+interface Kept<Value> {
+  (t: number): Value;
+  has(t: number): boolean;
+}
+
 /** The moment `t` of a shot, worked out once however often it is asked for. */
-function once<Value>(work: (t: number) => Value): (t: number) => Value {
+function once<Value>(work: (t: number) => Value): Kept<Value> {
   const done = new Map<number, Value>();
-  return (t) => {
+  const kept = (t: number): Value => {
     if (!done.has(t)) done.set(t, work(t));
     return done.get(t)!;
   };
+  return Object.assign(kept, { has: (t: number) => done.has(t) });
+}
+
+interface Filmed {
+  /** Those its camera follows or is mounted on. */
+  follows: readonly Together[];
+  at: Kept<CameraState>;
+  /** The expressions looked at in it: a report asks for them for its warnings and again for its line. */
+  faces: Map<FaceBeat, LayoutShotFace>;
+}
+
+/** The seconds an expression is looked at: where it is reached, each half second it is worn, and its last. */
+function looksAt(from: number, until: number): number[] {
+  const looks = [from];
+  for (let t = from, step = Math.floor(from / LOOK_EVERY_S) + 1; t < until; step++) looks.push((t = Math.min(step * LOOK_EVERY_S, until)));
+  return looks;
 }
 
 /**
  * The faces performed in a scene, and how its shots have them.
  *
- * The shots of a scene film one performance, so where a head is, is worked out once for them all, of
- * a scene that holds nobody else; what a shot adds is its camera. A report on one shot may have to
- * look at every other, and asks them all of one of these.
+ * The shots of a scene film one performance, so where everybody is, is worked out once for them all,
+ * and of nobody the faces and the cameras do not depend on; what a shot adds is its camera. A report on
+ * one shot may have to look at every other, and asks them all of one of these.
  */
 export class SceneFaces {
-  private readonly cameras = new Map<LayoutShot, (t: number) => CameraState>();
+  private readonly shots = new Map<LayoutShot, Filmed>();
+  private readonly riders = new Map<string, Together>();
   private people: Performer[] | null = null;
+  private looked = 0;
+  /** Once there was too much to look at, nothing after it is looked at either: what was, is the first of them. */
+  private stopped = false;
 
+  /** `built`: an evaluator of the same scene, whose paths are used again. */
   constructor(
     private readonly scene: LayoutScene,
     private readonly measures: ViewMeasures,
+    private readonly built?: ShotEvaluator,
   ) {}
 
   /** Every expression reached within the shot, in time order. */
   in(shot: LayoutShot): LayoutShotFace[] {
     return this.performers()
-      .flatMap((person) => this.of(person, shot))
-      .sort((a, b) => a.t - b.t);
+      .flatMap((person) => person.beats.map((beat, index) => ({ person, beat, index })))
+      .filter(({ beat }) => beat.time <= shot.duration + 1e-9)
+      .sort((a, b) => a.beat.time - b.beat.time)
+      .map(({ person, index }) => this.of(person, index, shot));
   }
 
-  /** Whether any shot but this one shows one of the person's expressions well enough to be read. */
-  readElsewhere(who: string, shot: LayoutShot): boolean {
+  /** Whether another shot shows one of the person's expressions well enough to be read, or may, not having been looked at. */
+  mayBeReadElsewhere(who: string, shot: LayoutShot): boolean {
     const person = this.performers().find(({ id }) => id === who);
-    return person !== undefined && this.scene.shots.some((other) => other !== shot && this.of(person, other).some(faceIsRead));
+    if (!person) return false;
+    return this.scene.shots.some(
+      (other) =>
+        other !== shot &&
+        person.beats.some((beat, index) => {
+          if (beat.time > other.duration + 1e-9) return false;
+          const face = this.of(person, index, other);
+          return face.seen === 'not-looked-at' || faceIsRead(face);
+        }),
+    );
   }
 
   private performers(): Performer[] {
     if (this.people) return this.people;
     const { scene } = this;
-    const longest = scene.shots.reduce((most, shot) => (shot.duration > most.duration ? shot : most));
-    const take = scene.blocking.find(({ id }) => id === longest.blockingTakeId);
-    // Where somebody is does not depend on the camera, so this one is given nothing to work out.
-    const filmed: LayoutShot = { ...longest, camera: { ...longest.camera, marks: [], trackEntityId: undefined, mountEntityId: undefined } };
+    const take = scene.blocking[0];
     this.people = (take?.tracks ?? []).flatMap(({ entityId: id, layers }): Performer[] => {
       const entity = scene.entities.find((candidate) => candidate.id === id);
       if (!layers?.face?.length || !entity || !hasMannequinRig(entity.assetId)) return [];
       const heightM = entityHeight(entity.assetId, entity.transform.scale, entity.params);
-      const evaluator = new ShotEvaluator(leanScene(scene, take!, [id]), filmed);
+      const together = this.togetherWith(id);
       const headAt = once((t): Head | null => {
-        const state = evaluator.evaluate(t).entities.find((candidate) => candidate.entityId === id);
+        const state = together.at(t).find((candidate) => candidate.entityId === id);
+        // Nobody reads the face of who is not there yet, or is gone.
         if (!state || !isPresentAt(entity.presence, t)) return null;
         // Where it is drawn: somebody knocked down has their face near the ground, and up.
-        const body = stagedBody(entity, state);
-        const at = headOf(body);
-        const up = fromHead(body, { ...at, y: at.y + entity.transform.scale });
-        return { body, at, faceDown: up.z > 0.7, standing: { ...state, position: { x: at.x, y: at.y - heightM * HEAD_AT, z: at.z } } };
+        const { head: at, face, ahead, body } = drawnPerson(entity, state)!;
+        return { body, at, face: face ?? at, faceDown: ahead.y < -0.7, standing: { ...state, position: { x: at.x, y: at.y - heightM, z: at.z } } };
       });
-      return [{ id, beats: layers.face, heightM, headAt }];
+      return [{ id, beats: layers.face, heightM, together, headAt }];
     });
     return this.people;
   }
 
-  private cameraOf(shot: LayoutShot): (t: number) => CameraState {
-    let camera = this.cameras.get(shot);
-    if (!camera) {
-      const take = this.scene.blocking.find(({ id }) => id === shot.blockingTakeId);
-      const { mountEntityId, trackEntityId } = shot.camera;
-      const evaluator = new ShotEvaluator(take ? leanScene(this.scene, take, [mountEntityId, trackEntityId]) : this.scene, shot);
-      this.cameras.set(shot, (camera = once((t) => evaluator.evaluate(t).camera)));
-    }
-    return camera;
+  private togetherWith(id: string): Together {
+    const known = this.riders.get(id);
+    if (known) return known;
+    const { scene } = this;
+    const take = scene.blocking[0];
+    const ids = ridesWith(scene, take, id);
+    const longest = scene.shots.reduce((most, shot) => (shot.duration > most.duration ? shot : most));
+    // Where somebody is does not depend on the camera, so this one is given nothing to work out.
+    const filmed: LayoutShot = { ...longest, camera: { ...longest.camera, marks: [], trackEntityId: undefined, mountEntityId: undefined } };
+    const tracks = (take?.tracks ?? []).filter((track) => ids.has(track.entityId));
+    const theirs: LayoutScene = { ...scene, entities: scene.entities.filter((entity) => ids.has(entity.id)), blocking: take ? [{ ...take, tracks }] : [] };
+    let evaluator: ShotEvaluator | undefined;
+    const together: Together = { tracks: tracks.length, at: once((t) => (evaluator ??= new ShotEvaluator(theirs, filmed, this.built)).evaluate(t).entities) };
+    for (const each of ids) this.riders.set(each, together);
+    return together;
   }
 
-  private of({ id, beats, heightM, headAt }: Performer, shot: LayoutShot): LayoutShotFace[] {
-    const cameraAt = this.cameraOf(shot);
+  private filmedBy(shot: LayoutShot): Filmed {
+    let filmed = this.shots.get(shot);
+    if (!filmed) {
+      const { mountEntityId, trackEntityId } = shot.camera;
+      const follows = [...new Set([mountEntityId, trackEntityId].flatMap((id) => (id === undefined ? [] : [this.togetherWith(id)])))];
+      // How large a face is in the picture is read without what jolts the camera, as the shot report reads it.
+      const evaluator = new ShotEvaluator({ ...this.scene, blocking: [] }, shot);
+      this.shots.set(shot, (filmed = { follows, faces: new Map(), at: once((t) => evaluator.cameraOver(follows.flatMap((each) => each.at(t)), t, false)) }));
+    }
+    return filmed;
+  }
+
+  /** Whether there is room for these looks: what they would come to, counted before any is taken. */
+  private hasRoomFor(looks: readonly number[], person: Performer, { follows, at }: Filmed): boolean {
+    if (this.stopped) return false;
+    const groups = new Set([person.together, ...follows]);
+    let work = looks.length;
+    for (const t of looks) {
+      for (const each of groups) if (!each.at.has(t)) work += each.tracks / PER_LOOK;
+      if (!at.has(t)) work += 1 / PER_LOOK;
+    }
+    this.stopped = this.looked + work > MOST_LOOKS;
+    if (!this.stopped) this.looked += work;
+    return !this.stopped;
+  }
+
+  /** One expression as a shot has it, looked at the first time it is asked for. */
+  private of(person: Performer, index: number, shot: LayoutShot): LayoutShotFace {
+    const filmed = this.filmedBy(shot);
+    const beat = person.beats[index]!;
+    let face = filmed.faces.get(beat);
+    if (!face) filmed.faces.set(beat, (face = this.look(person, index, shot, filmed)));
+    return face;
+  }
+
+  private look(person: Performer, index: number, shot: LayoutShot, filmed: Filmed): LayoutShotFace {
+    const { id, beats, heightM, headAt } = person;
     const aspect = ASPECT_RATIOS[shot.aspect];
+    const beat = beats[index]!;
+    const next = beats[index + 1];
+    // It is worn until the next begins to replace it, or to the end of the shot.
+    const until = Math.max(beat.time, Math.min(shot.duration, next ? next.time - next.over : shot.duration));
+    const worn = {
+      t: round(beat.time),
+      until: round(until),
+      who: id,
+      expression: beat.expression,
+      ...(beat.strength !== undefined ? { strength: beat.strength } : {}),
+      head: Object.fromEntries(Object.entries(beat.joints).filter(([joint]) => isFaceHeadJoint(joint))),
+    };
+    const looks = looksAt(beat.time, until);
+    if (!this.hasRoomFor(looks, person, filmed)) return { ...worn, seen: 'not-looked-at' };
+    const isInFrame = (place: V3, t: number): boolean => {
+      const at = this.measures.project(filmed.at(t), aspect, place);
+      return at.depth > 0.05 && at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1;
+    };
     const viewAt = (t: number): Pick<LayoutShotFace, 'seen' | 'size' | 'faceDown'> => {
       const head = headAt(t);
-      if (!head) return { seen: 'out' };
-      const camera = cameraAt(t);
-      const at = this.measures.project(camera, aspect, head.at);
-      if (!(at.depth > 0.05 && at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1)) return { seen: 'out' };
+      // An expression is in the eyes and the mouth: a forehead at the edge of the picture shows none.
+      if (!head || !isInFrame(head.face, t)) return { seen: 'out' };
+      const camera = filmed.at(t);
       // The camera as the face has it: how far round to a side, and how far up or down.
       const eye = fromHead(head.body, camera.position);
       const off = Math.abs(Math.atan2(eye.x, -eye.z)) * DEG;
@@ -178,34 +295,25 @@ export class SceneFaces {
       const seen: FaceSeen = over > ONLY_CROWN_OR_CHIN || off > 110 ? 'behind' : off <= 25 ? 'front' : off <= 65 ? 'three-quarter' : 'profile';
       return { seen, size: this.measures.sizeOf(camera, head.standing, heightM), ...(head.faceDown ? { faceDown: true } : {}) };
     };
-    return beats.flatMap((beat, index): LayoutShotFace[] => {
-      if (beat.time > shot.duration + 1e-9) return [];
-      const next = beats[index + 1];
-      // It is worn until the next begins to replace it, or to the end of the shot.
-      const until = Math.max(beat.time, Math.min(shot.duration, next ? next.time - next.over : shot.duration));
-      let best = { ...viewAt(beat.time), from: beat.time };
-      let shown = inView(best.seen) ? beat.time : undefined;
-      for (let t = beat.time, step = Math.floor(beat.time / LOOK_EVERY_S) + 1; t < until; step++) {
-        t = Math.min(step * LOOK_EVERY_S, until);
-        const view = viewAt(t);
-        if (shown === undefined && inView(view.seen)) shown = t;
-        if (rank(view) < rank(best)) best = { ...view, from: t };
-      }
-      const { from, ...view } = best;
-      return [
-        {
-          t: round(beat.time),
-          until: round(until),
-          who: id,
-          expression: beat.expression,
-          ...(beat.strength !== undefined ? { strength: beat.strength } : {}),
-          head: Object.fromEntries(Object.entries(beat.joints).filter(([joint]) => isFaceHeadJoint(joint))),
-          ...view,
-          ...(from > beat.time ? { bestFrom: round(from) } : {}),
-          ...(shown !== undefined && shown > beat.time ? { shownFrom: round(shown) } : {}),
-        },
-      ];
-    });
+    const first = viewAt(looks[0]!);
+    // What the head does is seen of all of it.
+    const head = first.seen === 'out' ? headAt(looks[0]!) : null;
+    const isHeadOut = first.seen === 'out' && !(head && isInFrame(head.at, looks[0]!));
+    let best = { ...first, from: beat.time };
+    let shown = inView(first.seen) ? beat.time : undefined;
+    for (const t of looks.slice(1)) {
+      const view = viewAt(t);
+      if (shown === undefined && inView(view.seen)) shown = t;
+      if (rank(view) < rank(best)) best = { ...view, from: t };
+    }
+    const { from, ...view } = best;
+    return {
+      ...worn,
+      ...view,
+      ...(isHeadOut ? { headOut: true as const } : {}),
+      ...(from > beat.time ? { bestFrom: round(from) } : {}),
+      ...(shown !== undefined && shown > beat.time ? { shownFrom: round(shown) } : {}),
+    };
   }
 }
 
@@ -215,7 +323,7 @@ const ofReport = new WeakMap<ShotEvaluator, SceneFaces>();
 /** The faces of the scene a report is on. Its evaluator is made for that report and so stands for it. */
 export function facesOfReport({ scene, evaluator, measures }: { scene: LayoutScene; evaluator: ShotEvaluator; measures: ViewMeasures }): SceneFaces {
   let faces = ofReport.get(evaluator);
-  if (!faces) ofReport.set(evaluator, (faces = new SceneFaces(scene, measures)));
+  if (!faces) ofReport.set(evaluator, (faces = new SceneFaces(scene, measures, evaluator)));
   return faces;
 }
 
@@ -241,9 +349,13 @@ const SAID = 8;
 
 /** The report's line on the faces of a shot. */
 export const faceReportLines: LayoutReportLines = (of) => {
-  const faces = facesOfReport(of).in(of.shot);
-  if (faces.length === 0) return [];
-  const whole = `(second, expression, its best view) ${facesInWords(faces)}`;
+  const all = facesOfReport(of).in(of.shot);
+  if (all.length === 0) return [];
+  const faces = all.filter((face) => face.seen !== 'not-looked-at');
+  const rest = all.length - faces.length;
+  const notLooked = rest > 0 ? `${faces.length > 0 ? '; the ' : ''}${rest} from ${second(all[faces.length]!.t)} on: not looked at, too many` : '';
+  const line = (said: readonly LayoutShotFace[], more: string) => `(second, expression, its best view) ${facesInWords(said)}${more}${notLooked}`;
+  const whole = line(faces, '');
   if (faces.length <= SAID) return [{ name: 'FACES', says: whole }];
-  return [{ name: 'FACES', says: `(second, expression, its best view) ${facesInWords(faces.slice(0, SAID))}; and ${faces.length - SAID} more`, whole }];
+  return [{ name: 'FACES', says: line(faces.slice(0, SAID), `; and ${faces.length - SAID} more`), whole }];
 };

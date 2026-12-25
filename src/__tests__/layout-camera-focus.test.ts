@@ -59,6 +59,8 @@ describe('who is in focus', () => {
     expect(gone).toHaveLength(1);
     expect(gone[0]![1]).toBeGreaterThan(2);
     expect(gone[0]![2]).toMatch(/^the focus stays on .*, who is out of the picture at [\d.]+s$/u);
+    // Gone from the scene is gone from the picture.
+    expect(unseen(apply(two, focus({ atS: 0, on: 'mara' }), { op: 'set_presence', entityId: 'mara', spans: [{ fromS: 0, toS: 3 }] })).map(([id, t]) => [id, Math.floor(t as number)])).toEqual([['mara', 3]]);
     // On somebody else by the time they are gone.
     expect(unseen(apply(leaves, focus({ atS: 0, on: 'mara' }, { atS: 1.5, on: 'leo' }))).filter(([id]) => id === 'mara')).toEqual([]);
     // Taken back before it gets there: she has left the picture by the sixth second, and the focus her long ago.

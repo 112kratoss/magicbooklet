@@ -635,7 +635,7 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   reset_scene: 'empty the scene, its cues, light and look too; shots stay, their cameras are cleared',
   set_environment: 'set the environment kit (an env.* asset, or "none"), lighting, sun and fog',
   add_entity: 'place a catalogue asset; label = the name shown in reports (give people names)',
-  move_entity: 'move or turn an entity; its marks move with it by the same offset, and a rider moves on what it rides',
+  move_entity: 'move or turn an entity; its marks move with it by the same offset, a ready-made motion turns with it, and a rider moves on what it rides',
   set_label: "set or clear an entity's label",
   remove_entity: 'delete an entity, its marks, lines and lamps, the effects on it and any camera aim on it, or delete an effect by its id; a camera that rode it stays where it was, on sticks',
   attach_entity: 'make an entity ride another (driver in a car); null detaches',

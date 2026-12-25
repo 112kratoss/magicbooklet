@@ -20,7 +20,7 @@ import {
   type LayoutCatalogueItem,
 } from '@/lib/layout-agent-catalogue';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
-import { LAYOUT_CREATOR_WORDS, LAYOUT_REPORT_TIME_MS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
+import { LAYOUT_CREATOR_WORDS, LAYOUT_REPORT_TIME_MS, countedFacesWords, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { filmEffectPromptWords, shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipPlace, layoutFilmById, planLayoutFilm } from '@/lib/layout-film-frames';
@@ -712,8 +712,8 @@ const getLayoutTool = defineTool({
     // A scene, or somebody, asked for alone is not a question about the film.
     const films = film ? filmReportsOf(doc, [film.id]) : sceneId || reportOn ? null : filmReportsOf(doc, layoutFilmIds(doc));
     const notes = [
-      view.marksOnRequest ? 'It has many marks: name entities or shots in marks_of for theirs.' : '',
-      view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.` : '',
+      view.marksOnRequest ? `It has many marks: name entities or shots in marks_of for theirs.${countedFacesWords(doc)}` : '',
+      view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.${countedFacesWords(doc)}` : '',
       view.scenesShortened.length > 0 ? `It is large, so ${view.scenesShortened.join(', ')} ${view.scenesShortened.length === 1 ? 'is' : 'are'} only counted: ask for one with scene_id.` : '',
     ].filter(Boolean);
     // The film asked for comes first, so it is whole where they do not all fit.
@@ -847,6 +847,7 @@ function drawerWords(drawer: LayoutClipDrawer, url: string): string {
     off: '',
     film: 'This server draws the clip of a shot, and not yet of a film. ',
     too_long: 'This shot would take longer to draw than this server gives one clip. ',
+    too_heavy: 'This shot has too much close to the camera for this server to draw: with fewer things or effects there, or the camera further off, it would. ',
     day_used: 'This server has drawn all the clips it draws in a UTC day. ',
   }[drawer.why];
   return `${why}${studioMustBeOpen(url)}`;

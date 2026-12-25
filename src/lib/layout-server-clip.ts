@@ -56,8 +56,12 @@ export function areLayoutServerClipsDisabled(env: Record<string, string | undefi
 export type LayoutClipDrawer =
   /** `expectedSeconds` is left out where the request was made before, and its first answer said it. */
   | { by: 'server'; expectedSeconds?: number }
-  /** `off`: switched off, or a wake cannot be sent from here. `film`: of several shots. `too_long`: past the limit above, or stopped there before. `day_used`: the site's day is spent. */
-  | { by: 'studio'; why: 'off' | 'film' | 'too_long' | 'day_used' };
+  /**
+   * `off`: switched off, or a wake cannot be sent from here. `film`: of several shots. `too_long`: past
+   * the limit above, or stopped before. `too_heavy`: a frame of it is more than a clip's may be, mostly
+   * for what is close to the camera. `day_used`: the site's day is spent.
+   */
+  | { by: 'studio'; why: 'off' | 'film' | 'too_long' | 'too_heavy' | 'day_used' };
 
 export async function chooseLayoutClipDrawer({
   serviceClient,
@@ -71,7 +75,7 @@ export async function chooseLayoutClipDrawer({
   serviceClient: SupabaseClient;
   request: Pick<LayoutExportRequestRecord, 'id' | 'projectId' | 'docVersion' | 'shotId'>;
   doc: LayoutDoc;
-  /** Draws a few of the clip's frames and says how long all of them take (`estimateLayoutClipMs`). */
+  /** Draws a few of the clip's frames and says how long all of them take, without end where one is too heavy (`estimateLayoutClipMs`). */
   estimateMs: (doc: LayoutDoc, shotId: string) => Promise<number>;
   env?: Record<string, string | undefined>;
   canWake?: () => boolean;
@@ -92,6 +96,7 @@ export async function chooseLayoutClipDrawer({
     if (before.error) throw before.error;
     if ((before.data ?? []).length > 0) return { by: 'studio', why: 'too_long' };
     const expected = await estimateMs(doc, request.shotId);
+    if (expected === Infinity) return { by: 'studio', why: 'too_heavy' };
     if (!(expected <= LAYOUT_SERVER_CLIP_LIMITS.expectedMs)) return { by: 'studio', why: 'too_long' };
     // Counted last, so a clip this server will not draw takes nobody's place.
     await enforceRateLimit(serviceClient as never, { ...LAYOUT_SERVER_CLIP_DAY_LIMIT, key: 'site' });

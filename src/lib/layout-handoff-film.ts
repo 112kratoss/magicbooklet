@@ -286,8 +286,12 @@ function wholeView(film: LayoutFilm, plan: LayoutFilmPlan, cuts: readonly CutVie
     subjects,
     at: () => opening,
     stateOf: () => undefined,
+    bodyOf: () => ({}),
+    evaluator: first.evaluator,
+    isThere: (key) => entities.some(({ id }) => id === key),
+    thingsAt: () => [],
     // Whoever is in the cast is seen: where is each cut's to say.
-    seen: (key) => (entities.some(({ id }) => id === key) ? { inFrame: true, across: 0.5, tall: 0.5, whole: true, cutBy: null, topIn: true, bottomIn: true, facing: 'front', metresAway: 5, metresAhead: 5 } : undefined),
+    seen: (key) => (entities.some(({ id }) => id === key) ? { inFrame: true, across: 0.5, tall: 0.5, whole: true, cutBy: null, topIn: true, bottomIn: true, facing: 'front', metresAway: 5 } : undefined),
     nameOf: (key) => names.get(key) ?? key,
   };
 }

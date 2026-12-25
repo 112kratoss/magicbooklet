@@ -54,6 +54,8 @@ describe('who draws a clip an agent asks for', () => {
     expect(await at(200_000)).toEqual([{ by: 'server', expectedSeconds: 200 }, 2]);
     expect(await at(200_001)).toEqual([{ by: 'studio', why: 'too_long' }, 0]);
     expect(await at(Number.NaN)).toEqual([{ by: 'studio', why: 'too_long' }, 0]);
+    // One of its frames is more than a clip's may be: that is another thing to be told.
+    expect(await at(Infinity)).toEqual([{ by: 'studio', why: 'too_heavy' }, 0]);
   });
 
   it('is a studio for a shot this server ran out of time on, as the shot still stands', async () => {

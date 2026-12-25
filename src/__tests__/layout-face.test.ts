@@ -20,8 +20,10 @@ import {
   hasFace,
   isFaceChannel,
 } from '@/lib/layout-face';
+import { drawnPerson } from '@/lib/layout-drawn-head';
+import { crownOf } from '@/lib/layout-mannequin';
 import { applyLayoutOps, type LayoutApplyResult } from '@/lib/layout-ops';
-import { buildLayoutShotReport, renderLayoutShot } from '@/lib/layout-shot-report';
+import { buildLayoutShotReport, projectPoint, renderLayoutShot } from '@/lib/layout-shot-report';
 import { overlayKey } from '@/lib/layout-view-diff';
 import { ASSET_CATALOG, assetSpec } from '@/vendor/blockout/engine/assets';
 import { verticalFov } from '@/vendor/blockout/engine/camera';
@@ -346,6 +348,27 @@ describe('what the shot report says of a face', () => {
     }
   });
 
+  // An extreme close-up of a man, who is given a face afterwards: his eyes are below the picture then.
+  it('sees no face where only a forehead is in the picture, and says so', () => {
+    for (const gait of ['sit', 'crouch']) {
+      const framed = ok(applyLayoutOps(createLayoutDoc(), [
+        { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.man', x: 0, z: 0, headingDeg: 180 },
+        { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 0, z: 0, gait, faceHeadingDeg: 180 }] },
+        frame('ECU'),
+      ]));
+      const given = ok(applyLayoutOps(framed, [{ op: 'give_face', entityId: 'ana' }, face([{ atS: 1, expression: 'sad' }])]));
+      const scene = given.scenes[0]!;
+      const state = new ShotEvaluator(scene, scene.shots[0]!).evaluate(1);
+      const head = drawnPerson(scene.entities.find(({ id }) => id === 'ana')!, state.entities.find(({ entityId }) => entityId === 'ana')!)!;
+      const at = projectPoint(state.camera, 16 / 9, head.face ?? head.head);
+      expect(at.y < 0 || at.y > 1, gait).toBe(true);
+      const unseen = (doc: LayoutDoc) => report(doc).problems.filter(({ kind }) => kind === 'face_unseen');
+      expect(unseen(given), gait).toMatchObject([{ severity: 'warning', entityIds: ['ana'], message: expect.stringMatching(/out of frame at 1s; frame .* alone with frame_subject/) }]);
+      // Framed again, as it says, it is seen.
+      expect(unseen(ok(applyLayoutOps(given, [frame('ECU')]))), gait).toEqual([]);
+    }
+  });
+
   it('frames the head of somebody who sits, crouches or lies where it is, so that its advice can be followed', () => {
     for (const gait of ['sit', 'crouch', 'fall']) {
       for (const size of ['MS', 'MCU', 'CU', 'ECU']) {
@@ -472,12 +495,52 @@ describe('give_face', () => {
       const after = ok(applyLayoutOps(before, [{ op: 'give_face', entityId: 'bo' }, { op: 'perform_face', shotId: 'sh1', entityId: 'bo', beats: [{ atS: 1, expression: 'sad' }] }]));
       const [was, is] = [before, after].map((doc) => doc.scenes[0].entities.find(({ id }) => id === 'bo')!);
       expect(is).toEqual({ ...was, assetId: 'person.actor', transform: { ...was.transform, scale: expect.any(Number) } });
-      expect(is.transform.scale * assetSpec('person.actor').height, assetId).toBeCloseTo(was.transform.scale * assetSpec(assetId).height, 2);
+      // As they are drawn: the plain people are drawn over their catalogue height.
+      expect(is.transform.scale * crownOf('person.actor'), assetId).toBeCloseTo(was.transform.scale * crownOf(assetId), 2);
       const track = (doc: LayoutDoc) => doc.scenes[0].blocking[0].tracks.find(({ entityId }) => entityId === 'bo')!;
       expect(track(after).marks).toEqual(track(before).marks);
       expect(after.scenes[0].shots).toEqual(before.scenes[0].shots);
       expect(validateLayoutDoc(after)).toEqual([]);
     }
+  });
+
+  it('leaves a face where a framing had it, for everybody', () => {
+    for (const assetId of ['person.man', 'person.woman', 'person.child', 'person.elderly']) {
+      for (const size of ['CU', 'ECU']) {
+        const framed = ok(applyLayoutOps(createLayoutDoc(), [
+          { op: 'add_entity', sceneId: 'sc1', entityId: 'bo', assetId, x: 0, z: 0, headingDeg: 180, label: 'BO' },
+          { op: 'frame_subject', shotId: 'sh1', subjectIds: ['bo'], size },
+        ]));
+        const given = ok(applyLayoutOps(framed, [{ op: 'give_face', entityId: 'bo' }]));
+        const crown = (doc: LayoutDoc) => {
+          const [bo] = doc.scenes[0].entities;
+          const { x, y, z } = drawnPerson(bo!, new ShotEvaluator(doc.scenes[0], doc.scenes[0].shots[0]).evaluate(0).entities[0]!)!.crown;
+          return projectPoint(new ShotEvaluator(doc.scenes[0], doc.scenes[0].shots[0]).evaluate(0).camera, 16 / 9, { x, y, z }).y;
+        };
+        // An older person has straightened up with it, and is a little higher.
+        expect(Math.abs(crown(given) - crown(framed)), `${assetId} in ${size}`).toBeLessThan(assetId === 'person.elderly' ? 0.4 : 0.03);
+      }
+    }
+  });
+
+  it('says how many blows of a fight of theirs do not reach any more, and only where one does not', () => {
+    const fight = (by: string, on: string) =>
+      ok(applyLayoutOps(createLayoutDoc(), [
+        { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: by, x: 0, z: 0 },
+        { op: 'add_entity', sceneId: 'sc1', entityId: 'b', assetId: on, x: 1.2, z: 0 },
+        { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'a', on: 'b', move: 'jab', at: 'head', outcome: 'lands' }, { atS: 2, by: 'a', on: 'b', move: 'cross', at: 'head', outcome: 'lands' }] },
+      ]));
+    const give = (doc: LayoutDoc, ...ids: string[]) => {
+      const made = applyLayoutOps(doc, ids.map((entityId) => ({ op: 'give_face', entityId })));
+      if (!made.ok) throw new Error(JSON.stringify(made.errors));
+      return { said: made.progress, misses: buildLayoutShotReport(made.doc, 'sh1').problems.filter(({ kind }) => kind === 'blow_misses') };
+    };
+    expect(give(fight('person.man', 'person.woman'), 'a', 'b')).toEqual({ said: ['Gave a a face that moves', 'Gave b a face that moves'], misses: [] });
+    const older = give(fight('person.man', 'person.elderly'), 'a', 'b');
+    expect(older.misses).toHaveLength(1);
+    expect(older.said.join(' ')).toMatch(/2 blows of their fight do not reach any more: send all the beats of that fight again, in one perform_fight/);
+    // It is of the body and not of anybody's marks, and the report does not blame them.
+    expect(older.misses[0]!.message).toMatch(/one of them was changed after the fight was set/);
   });
 
   it('changes nothing of one who has a face, and is refused for a thing', () => {

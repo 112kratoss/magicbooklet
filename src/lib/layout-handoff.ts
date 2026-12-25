@@ -21,6 +21,7 @@ import { LAYOUT_MOMENT_PROVIDERS } from './layout-handoff-providers';
 import { lookWords, secondsWords, viewLayoutShot, type LayoutShotView } from './layout-handoff-view';
 import { isEverSeen, tellLooks, withoutAt, type LayoutLooksTold, type LayoutPictureTold, type LayoutPlaceLook } from './layout-handoff-looks';
 import { cuePromptWords } from './layout-cues';
+import { hasFace } from './layout-face';
 import { colourWord, layoutLightFacts, lightPromptWords } from './layout-light';
 
 /** What the handoff asks of a model, read off its published description (layout-handoff-model.ts). */
@@ -142,10 +143,12 @@ function standInWords(view: LayoutShotView, known = NOBODY): string {
       if (!entity.label) return [];
       const kind = assetSpec(entity.assetId).category === 'people' ? 'figure' : assetSpec(entity.assetId).promptNoun.replace(/^an? /u, '');
       const look = lookWords(view, entity, view.from, false);
+      const { rig, mountEntityId } = view.shot.camera;
+      const carries = rig === 'carMount' && mountEntityId === entity.id;
       // Said of someone who never comes, "comes in later" would bring them in.
-      if (!look && !isEverSeen(view, entity)) return [];
+      if (!look && !carries && !isEverSeen(view, entity)) return [];
       if (alone && known.has(entity.id)) return look ? [`${view.nameOf(entity.id)} is ${look}`] : [];
-      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind} ${look ?? 'that comes in later'}`];
+      return [`${view.nameOf(entity.id)} is the ${alone ? `${colour} ` : ''}${kind} ${look ?? (carries ? 'that carries the camera' : 'that comes in later')}`];
     })
     .map(sentence)
     .join(' ');
@@ -345,7 +348,9 @@ export function buildLayoutHandoff(
   let moments = answers.flatMap((answer) => answer.moments).sort((a, b) => a.atS - b.atS || b.weight - a.weight || (a.words < b.words ? -1 : a.words > b.words ? 1 : 0));
 
   const labelled = view.subjects.filter((entity) => entity.label).slice(0, MOST_SUBJECTS);
-  const looks = cut ? NO_LOOKS : tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, labelled, picturesGone, whole?.places);
+  // The stand-in with a face is only "a person": with no label, nothing says who is filmed.
+  const anybody = toldSubjects(view).told.filter((entity) => !entity.label && hasFace(entity.assetId));
+  const looks = cut ? NO_LOOKS : tellLooks(view, { name: model.name, most: model.pictures?.max ?? null }, [...labelled, ...anybody], picturesGone, whole?.places);
   const parts: LayoutHandoff['parts'] = { goal: goalPart(view, cut), ...(looks.words ? { looks: looks.words } : {}), shot: shotPart(view, withNumbers, cut?.lastFrame ?? true, cut?.known) };
   // In words alone, there is nothing to refer to.
   const titles = looks.pictures.length > 0 ? TITLES : { ...TITLES, looks: 'LOOKS' };

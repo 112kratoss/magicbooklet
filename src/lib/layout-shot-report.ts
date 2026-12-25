@@ -9,7 +9,7 @@
  * field of view and the shot's aspect.
  *
  * Of a fight it lists every move, from what `perform_fight` and a ready-made fight leave on the
- * marks (`hits`), and says when one no longer reaches because somebody's marks were changed since.
+ * marks (`hits`), and says when one no longer reaches because somebody was changed since.
  *
  * What it cannot tell: whether one thing hides another (a car in front of a person still counts
  * the person, and their face, as in frame; a picture of the shot can tell, layout-pictures.ts),
@@ -26,11 +26,14 @@ import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } fr
 
 import { LAYOUT_CAMERA_JUMP_WAY_OUT, layoutCameraJumps, layoutCameraJumpWords } from './layout-camera-jumps';
 import { layoutCameraStops } from './layout-camera-stops';
-import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutCameraPath, type LayoutDoc, type LayoutEntity, type LayoutScene } from './layout-doc-limits';
-import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
+import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutCameraPath, type LayoutDoc, type LayoutEntity, type LayoutScene, type LayoutShot } from './layout-doc-limits';
+import { LYING_TRAVEL_M, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
-import { asOnceDrawn, hasMannequinRig, headOf, mannequinRig, stagedBody } from './layout-mannequin';
+import { drawnPerson, isInsidePerson, type DrawnPerson } from './layout-drawn-head';
+import { blowFallsShort } from './layout-fight-reach';
+import { hasMannequinRig, headOf, mix, stagedBody } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
+import { isSeat } from './layout-seats';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
@@ -85,7 +88,7 @@ type Lens = Pick<CameraState, 'position' | 'pan' | 'tilt' | 'roll' | 'vfov'>;
  * A camera's projection for a frame of the given aspect (width / height), with its axes worked
  * out once: a report projects hundreds of points through each sample's camera.
  */
-function projectorOf(camera: Lens, aspect: number) {
+export function projectorOf(camera: Lens, aspect: number) {
   const basis = cameraBasis(camera.pan, camera.tilt, camera.roll);
   const tanV = Math.tan(camera.vfov / 2);
   const tanH = tanV * aspect;
@@ -106,7 +109,7 @@ function projectorOf(camera: Lens, aspect: number) {
   };
   return { basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
 }
-type Projector = ReturnType<typeof projectorOf>;
+export type Projector = ReturnType<typeof projectorOf>;
 
 /** Project a world point through a camera state for a frame of the given aspect (width / height). */
 export function projectPoint(camera: Lens, aspect: number, p: V3): Projection {
@@ -398,10 +401,6 @@ function pointInBox(p: V3, box: Box): boolean {
 /** Less than this over a whole shot is standing still. */
 const MOVES_AT_ALL_M = 0.05;
 
-/** Something a person sits or lies on: the furniture, and the props that are seats. */
-const SEAT_PROPS = new Set(['prop.bench', 'prop.hammock']);
-const isSeat = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'furniture' || SEAT_PROPS.has(entity.assetId);
-
 /** Is a related to b by riding (marriage chain or boarding marks)? */
 function riders(scene: Scene, shot: Shot): Set<string> {
   const pairs = new Set<string>();
@@ -474,7 +473,7 @@ function uprightView(
  * cut by the near plane and the frame's four sides. Empty when none of it shows. A face larger
  * than the picture, with the picture inside it, comes back as the picture's own four corners.
  */
-function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
+export function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   // Each side of the picture as a test a point passes when it is on the picture's side of it.
   const sides: ((c: V3) => number)[] = [
     (c) => c.z - NEAR,
@@ -503,8 +502,52 @@ function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   return shape;
 }
 
+/**
+ * What a picture has of a person as they are drawn, from their feet to their head. `fill` is as large
+ * as somebody of their height who stands with their head there, so a close-up of a face on the ground
+ * is one. `head` is where the head is on the screen, where the picture has it, and of somebody with a
+ * face where that is. A picture that a face fills is of the face, wherever the rest of them goes.
+ */
+export function drawnView(camera: Lens, aspect: number, { feet, crown, head, face }: DrawnPerson, heightM: number) {
+  const lens = projectorOf(camera, aspect);
+  const middle = lens.project(head);
+  const spot = lens.project(face ?? head);
+  const points = [middle, spot, ...Array.from({ length: 13 }, (_, step) => lens.project(mix(feet, crown, step / 12)))];
+  const ahead = points.filter((point) => point.depth >= NEAR);
+  const within = ahead.filter(inside);
+  const shown = within.length > 0 ? within : ahead;
+  const mean = (of: 'x' | 'y' | 'depth') => shown.reduce((sum, point) => sum + point[of], 0) / shown.length;
+  const seen = [spot, middle].find((point) => within.includes(point));
+  const fill = shown.length > 0 ? heightM / (2 * (seen ? middle.depth : mean('depth')) * lens.tanV) : 0;
+  const at = seen && { x: seen.x, y: seen.y };
+  return {
+    inFrame: within.length > 0,
+    screen: at && sizeFromFill(fill) === 'ECU' ? at : within.length > 0 ? { x: mean('x'), y: mean('y') } : undefined,
+    fill,
+    head: at,
+  };
+}
+
+/** Sizes at which a leaning head can be in the picture and the upright line over its mark beside it. */
+const HEAD_FILLS: ReadonlySet<ShotSizeId> = new Set<ShotSizeId>(['MCU', 'CU', 'ECU']);
+
+/**
+ * How a person is seen who has to be looked for where they are drawn, or null where the upright line
+ * over their mark says it. That line is right for anybody on their feet, and is what they have always
+ * been told by; only where a close picture misses it and has their head does the head speak for them,
+ * and in a picture that is all face, the face.
+ */
+export function seenAsDrawn(camera: Lens, aspect: number, drawn: DrawnPerson, heightM: number, uprightSeen: boolean): ReturnType<typeof drawnView> | null {
+  if (!drawn.low && uprightSeen && !drawn.face) return null;
+  const view = drawnView(camera, aspect, drawn, heightM);
+  if (drawn.low) return view;
+  if (uprightSeen && sizeFromFill(view.fill) !== 'ECU') return null;
+  return view.head && HEAD_FILLS.has(sizeFromFill(view.fill)) ? { ...view, screen: view.head } : null;
+}
+
 /** How a subject looks through a camera: where it is in the picture, how much of its height it fills, and its side. */
-export function subjectView(camera: CameraState, aspect: number, entity: Entity, position: V3, heading: number) {
+export function subjectView(camera: CameraState, aspect: number, entity: Entity, state: Pick<EntityState, 'position' | 'heading' | 'gait' | 'joints'>) {
+  const { position, heading } = state;
   const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
   // The camera's axes once for the subject, not once for each point of it.
   const lens = projectorOf(camera, aspect);
@@ -584,20 +627,25 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
       fill = shown;
     }
   }
+  const drawn = drawnPerson(entity, state);
+  const asDrawn = drawn && seenAsDrawn(camera, aspect, drawn, h, inFrame);
+  if (asDrawn) ({ inFrame, screen, fill } = asDrawn);
+  // The middle of them, and what they are turned to the camera with: their head, where they are low.
+  const [centre, turns] = drawn?.low ? [mix(drawn.feet, drawn.crown, 0.5), drawn.head] : [{ ...position, y: position.y + h / 2 }, position];
   // Facing: angle from the subject's forward to the camera, seen from above.
   const fx = -Math.sin(heading);
   const fz = -Math.cos(heading);
-  const tx = camera.position.x - position.x;
-  const tz = camera.position.z - position.z;
+  const tx = camera.position.x - turns.x;
+  const tz = camera.position.z - turns.z;
   const signed = Math.atan2(fx * tz - fz * tx, fx * tx + fz * tz) * DEG;
   // atan2(cross, dot) with cross = f × toCam (y component, sign flipped so + = subject's left).
   const facingDeg = -signed;
   const a = Math.abs(facingDeg);
   const facing: Facing = a < 50 ? 'front' : a > 130 ? 'back' : 'profile';
   const distance = Math.hypot(
-    position.x - camera.position.x,
-    position.y + h / 2 - camera.position.y,
-    position.z - camera.position.z,
+    centre.x - camera.position.x,
+    centre.y - camera.position.y,
+    centre.z - camera.position.z,
   );
   return { inFrame, screen, fill, facing, facingDeg, distance, height: h };
 }
@@ -633,25 +681,15 @@ function topDrivingSpeed(assetId: string): number | null {
 const STANDS_BELOW_M = 0.5;
 /** Subjects one line names before it counts the rest. */
 const NAMED_PER_LINE = 6;
-/**
- * How far from where it is aimed a blow ends as the shot plays it, metres, where it no longer reaches:
- * somebody's marks were changed after the fight was set. Null where it does, and where it was never
- * to (a dodge). `stateOf` is of the blow's own moment. Read by the report and by the handoff, so
- * that a prompt never has a blow land that the report says misses. A fight with an older person that
- * was saved before they stooped ahead was aimed for the other lean: it falls short only by both.
- */
-export function blowFallsShort(hit: Pick<LayoutShotHit, 'by' | 'on' | 'move' | 'at' | 'outcome'>, entityOf: (id: string) => Entity | undefined, stateOf: (id: string) => EntityState | undefined): number | null {
-  if (hit.outcome === 'dodged' || hit.outcome === 'ducked') return null;
-  const [by, on] = [hit.by, hit.on].map((id): PosedFighter | null => {
-    const [entity, state] = [entityOf(id), stateOf(id)];
-    if (!entity || !state || !hasMannequinRig(entity.assetId)) return null;
-    return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
-  });
-  if (!by || !on) return null;
-  const once = (one: PosedFighter): PosedFighter => ({ ...one, rig: asOnceDrawn(one.rig) });
-  const metres = Math.min(blowMissesBy(by, on, hit), blowMissesBy(once(by), once(on), hit));
-  return metres <= BLOW_REACHES_M * on.stand.scale ? null : metres;
+
+/** The moves of a shot's fight, in order. */
+export function layoutShotHits(scene: Pick<LayoutScene, 'blocking'>, shot: Pick<LayoutShot, 'blockingTakeId' | 'duration'>): LayoutShotHit[] {
+  const tracks = scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? [];
+  return tracks
+    .flatMap((track) => track.marks.flatMap((mark): LayoutShotHit[] => (mark.hit && mark.time <= shot.duration ? [{ t: round3(mark.time), by: track.entityId, ...mark.hit }] : [])))
+    .sort((a, b) => a.t - b.t);
 }
+
 /** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
 const FIGHTERS_MEET_M = 0.35;
 /** The longest one leg of a dive or a fall takes, seconds. */
@@ -674,7 +712,7 @@ function shownInOtherShots(scene: LayoutScene, shot: Shot, missing: readonly Ent
       for (const entity of missing) {
         if (shown.has(entity.id)) continue;
         const state = entities.find((candidate) => candidate.entityId === entity.id);
-        if (state && subjectView(camera, aspect, entity, state.position, state.heading).inFrame) shown.add(entity.id);
+        if (state && subjectView(camera, aspect, entity, state).inFrame) shown.add(entity.id);
       }
     }
   }
@@ -713,9 +751,7 @@ export function buildLayoutShotReport(
   const tracks = scene.blocking.find((take) => take.id === shot.blockingTakeId)?.tracks ?? [];
   const marked = new Set(tracks.filter((track) => track.marks.length > 0).map((track) => track.entityId));
   const carried = (e: Entity) => e.attachedTo !== undefined && !marked.has(e.id);
-  const hits = tracks
-    .flatMap((track) => track.marks.flatMap((mark): LayoutShotHit[] => (mark.hit && mark.time <= shot.duration ? [{ t: round3(mark.time), by: track.entityId, ...mark.hit }] : [])))
-    .sort((a, b) => a.t - b.t);
+  const hits = layoutShotHits(scene, shot);
   const fighting = new Set(hits.flatMap((hit) => [hit.by, hit.on]));
   /** A giant in a fight is driven back as far, for its size, as anyone is, and as quickly. */
   const reels = (entity: Entity): number => (fighting.has(entity.id) ? Math.max(1, entity.transform.scale) : 1);
@@ -832,8 +868,9 @@ export function buildLayoutShotReport(
         const top = topDrivingSpeed(e.assetId);
         if (top !== null && s.speed > top * LAYOUT_LIMITS.flagSpeedFactor && !drivenSeen.has(e.id)) drivenSeen.set(e.id, { t, v: s.speed, top });
       }
-      if (e.id !== shot.camera.mountEntityId && pointInBox(cam.position, boxes.get(e.id)!) && !insideSeen.has(e.id))
-        insideSeen.set(e.id, t);
+      if (e.id === shot.camera.mountEntityId || insideSeen.has(e.id)) continue;
+      // A person's room is wider than they are, and an extreme close-up of a face is rightly in it.
+      if (hasMannequinRig(e.assetId) ? isInsidePerson(e, s, cam.position) : pointInBox(cam.position, boxes.get(e.id)!)) insideSeen.set(e.id, t);
     }
     for (let i = 0; i < solid.length; i++) {
       for (let j = i + 1; j < solid.length; j++) {
@@ -864,7 +901,7 @@ export function buildLayoutShotReport(
       const s = states.get(e.id);
       if (!s || !isThere(e, t)) continue;
       thereCount.set(e.id, (thereCount.get(e.id) ?? 0) + 1);
-      const v = subjectView(cam, aspect, e, s.position, s.heading);
+      const v = subjectView(cam, aspect, e, s);
       if (v.inFrame) {
         inFrameCount.set(e.id, (inFrameCount.get(e.id) ?? 0) + 1);
         if (!firstIn.has(e.id)) firstIn.set(e.id, t);
@@ -1052,7 +1089,7 @@ export function buildLayoutShotReport(
     problems.push({
       kind: 'blow_misses',
       severity: 'error',
-      message: `the ${fightMove(hit.move).name} of ${name(hit.by)} at ${round2(hit.t)}s ends ${round1(by)} m from ${name(hit.on)}${more > 0 ? `, and ${more} more of theirs miss` : ''}: their marks were changed after the fight was set, so set it again, with all of their beats in one perform_fight`,
+      message: `the ${fightMove(hit.move).name} of ${name(hit.by)} at ${round2(hit.t)}s ends ${round1(by)} m from ${name(hit.on)}${more > 0 ? `, and ${more} more of theirs miss` : ''}: one of them was changed after the fight was set, so set it again, with all of their beats in one perform_fight`,
       entityIds: [hit.by, hit.on],
       t: hit.t,
     });
@@ -1060,9 +1097,12 @@ export function buildLayoutShotReport(
   const sceneFaces = facesOfReport({ scene, evaluator, measures: LAYOUT_VIEW_MEASURES });
   const faces = sceneFaces.in(shot);
   for (const who of new Set(faces.map((face) => face.who))) {
-    const best = bestFace(faces.filter((face) => face.who === who))!;
+    const own = faces.filter((face) => face.who === who);
+    const best = bestFace(own)!;
+    // Nothing is said against a face that was not looked at.
+    if (own.some((face) => face.seen === 'not-looked-at')) continue;
     // The shots of a scene film one performance, so a wide one need not show what a close one does.
-    if (faceIsRead(best) || sceneFaces.readElsewhere(who, shot)) continue;
+    if (faceIsRead(best) || sceneFaces.mayBeReadElsewhere(who, shot)) continue;
     const t = best.bestFrom ?? best.t;
     problems.push({
       kind: 'face_unseen',
@@ -1085,7 +1125,7 @@ export function buildLayoutShotReport(
     const outAt = (t: number): boolean => {
       const state = evaluator.evaluate(t);
       const subject = state.entities.find((candidate) => candidate.entityId === pull.entityId);
-      return subject !== undefined && !subjectView(state.camera, aspect, entity, subject.position, subject.heading).inFrame;
+      return subject !== undefined && (!isThere(entity, t) || !subjectView(state.camera, aspect, entity, subject).inFrame);
     };
     let out: number | null = outAt(there) ? there : null;
     for (let t = there + FOCUS_LOOK_S; out === null && t < ends; t += FOCUS_LOOK_S) if (outAt(t)) out = t;
@@ -1234,7 +1274,7 @@ export function buildLayoutShotReport(
     for (const e of labelled) {
       const s = state.entities.find((x) => x.entityId === e.id);
       if (!s) continue;
-      const v = subjectView(cam, aspect, e, s.position, s.heading);
+      const v = subjectView(cam, aspect, e, s);
       subjectSamples.get(e.id)!.push({
         t,
         position: r3(s.position),
@@ -1255,7 +1295,7 @@ export function buildLayoutShotReport(
     for (const e of labelled) {
       if (assetSpec(e.assetId).category !== 'people') continue;
       const dark = subjectSamples.get(e.id)!.find((sample) => {
-        if (sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
+        if (sample.absent || sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
         const { entities } = evaluator.evaluate(sample.t);
         const stateOf = (id: string) => entities.find((state) => state.entityId === id);
         return faceIsInShadow(scene.environment, stateOf(e.id)!, stateOf);
@@ -1276,8 +1316,8 @@ export function buildLayoutShotReport(
   const advice = cueAdvice(cues, shot.duration, calls, (id, t) => {
     const state = evaluator.evaluate(t);
     const speaker = state.entities.find((one) => one.entityId === id);
-    if (!speaker) return 'out_of_frame';
-    const looks = subjectView(state.camera, aspect, byId.get(id)!, speaker.position, speaker.heading);
+    if (!speaker || !isThere(byId.get(id)!, t)) return 'out_of_frame';
+    const looks = subjectView(state.camera, aspect, byId.get(id)!, speaker);
     if (!looks.inFrame) return 'out_of_frame';
     return looks.facing === 'back' && ['MCU', 'CU', 'ECU'].includes(sizeFromFill(looks.fill)) ? 'back_turned' : 'seen';
   });

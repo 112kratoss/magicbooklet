@@ -32,7 +32,7 @@ import {
   type ChoreoEntitySpec,
 } from '@/vendor/blockout/engine/choreography';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import { choreographMotion, generateSequence } from '@/vendor/blockout/engine/sequences';
+import { generateSequence } from '@/vendor/blockout/engine/sequences';
 import type { ActorMark, CameraMark, CameraState, Entity, EntityState, GaitId, V3 } from '@/vendor/blockout/engine/types';
 
 import {
@@ -71,12 +71,15 @@ import {
 } from './layout-doc-limits';
 import { planFootChase, type ChasePerformer } from './layout-chase';
 import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, idleRiseEnds, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
+import { blowsLostBy } from './layout-fight-reach';
+import { crownOf } from './layout-mannequin';
 import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
-import { getsUpFromPose, ownMotionMarks } from './layout-motions-own';
+import { getsUpFromPose, keptOnTheFloor, motionMarks, risesOffTheFloor, turnedWith } from './layout-motion-play';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
 import { leanScene } from './layout-lean-scene';
+import { isSatOn } from './layout-seats';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import { FACE_ASSET_IDS, faceBeats, hasFace, type FaceBeat } from './layout-face';
@@ -252,10 +255,11 @@ type Placed = { position: V3; heading: number };
 const marksIn = (tracks: readonly { marks: readonly unknown[] }[]): number =>
   tracks.reduce((sum, track) => sum + track.marks.length, 0);
 
-/** Operations that change a camera, a shot or a name, and nothing about where an entity is. */
+/** Operations that change a camera, a shot, a name or a face, and nothing about where an entity is. */
 const LEAVES_MOVEMENT_ALONE: ReadonlySet<LayoutOpName> = new Set<LayoutOpName>([
   'create_scene',
   'set_label',
+  'give_face',
   'create_shot',
   'update_shot',
   'delete_shot',
@@ -392,7 +396,8 @@ function keyOnMount(mount: Placed | null, key: CameraMark): CameraMark {
 
 /**
  * The framings an aim lock on their subject is kept under. A lock aims at four fifths of its
- * subject's height: where a medium shot aims too (0.775), and near enough for an extreme wide
+ * subject's height in the catalogue: near where a medium shot aims (0.775 of the height they are
+ * drawn at, which is up to a tenth more), and near enough for an extreme wide
  * one, whose picture is four times the subject's height. A full shot and a wide one aim at the
  * middle, and a closer one at the face.
  */
@@ -595,7 +600,9 @@ function afterFalls(entity: Entity, given: LayoutActorMark[]): LayoutActorMark[]
         done.push({ ...mark, gait: 'stand', arriveHeading: mark.arriveHeading ?? lying.arriveHeading ?? 0, keepFacing: true, joints: { ...lying.joints }, fallen: 'lies' });
         continue;
       }
-      const up = getsUp(who, lying, mark);
+      const rises = getsUp(who, lying, mark);
+      // Off their face it is out of a motion, by the drawn body as the motion is; a fight's own is the fight's.
+      const up = lying.joints!.bodyPitch! < 0 ? risesOffTheFloor(who, lying, rises) : rises;
       const stands = up.at(-1);
       if (stands && !layoutLegSpeed(entity.assetId, stands, mark).tooFast) done.push(...up.map((step): LayoutActorMark => ({ ...step, id: '', fallen: 'rises' })));
     }
@@ -692,10 +699,12 @@ function setFace(doc: LayoutDoc, take: BlockingTake, entity: Entity, beats: Face
 function keepsFaces(scene: Scene, take: BlockingTake, shot: Shot, durationS: number, path: string): void {
   const filmed = Math.max(durationS, ...scene.shots.map((one) => (one === shot ? 0 : one.duration)));
   for (const { entityId, layers } of take.tracks) {
+    // A creator who shortens a shot knows them by the label, and an agent sends the id.
+    const label = scene.entities.find(({ id }) => id === entityId)?.label?.text;
     const latest = layers?.face?.at(-1)?.time ?? 0;
     if (latest <= filmed + 1e-9) continue;
     throw new ApplyError(
-      `"${entityId}" has an expression at ${latest} s, and no shot of the scene would last that long; take that expression out first, or keep a shot of ${latest} s`,
+      `${label ? `${label} ("${entityId}")` : `"${entityId}"`} has an expression at ${latest} s, and no shot of the scene would last that long; take that expression out first, or keep a shot of ${latest} s`,
       path,
     );
   }
@@ -715,16 +724,20 @@ function toActorMark(input: LayoutActorMarkInput, entity: Entity, path: string):
   return mark;
 }
 
+const toMillimetre = (metres: number): number => Math.round(metres * 1000) / 1000 + 0;
+
 /**
  * What the generators of the engine made for someone, as marks of the document. A pose is the
  * motion library's, given to the mannequin in its own signs and with its feet on the ground
- * (layout-motion-pose.ts). `motionId`: the motion it is of, where there is one.
+ * (layout-motion-pose.ts).
  */
-const fromGenerated = (entity: Entity, motionId?: string) => (spec: GeneratedMark): ActorMark => {
+const fromGenerated = (entity: Entity) => (spec: GeneratedMark): ActorMark => {
   const mark = plainFromGenerated(spec);
+  // To a millimetre, as its pose is: thirty dancers store where they stand thousands of times.
+  mark.position = { x: toMillimetre(mark.position.x), y: toMillimetre(mark.position.y), z: toMillimetre(mark.position.z) };
   if (mark.joints) {
     const airM = (mark.position.y - entity.transform.position.y) / entity.transform.scale;
-    mark.joints = libraryPose(entity.assetId, mark.joints, motionId, airM);
+    mark.joints = libraryPose(entity.assetId, mark.joints, undefined, airM);
   }
   return mark;
 };
@@ -817,6 +830,9 @@ function writeFight(scene: Scene, take: BlockingTake, shot: Shot, routine: Fight
   const slower = plan.slower === undefined ? '' : `: ${plan.slower} moves a second, since moves that did not fit or could not reach were left out`;
   return slower + comesDown(people, plan.marks) + shakesLeftBehind(scene, shot, blows);
 }
+
+/** Somebody told to sit or lie this near a seat's middle, at its own size, is on it, metres: further off they are on the floor beside it. */
+const ON_A_SEAT_M = 0.6;
 
 /** Half of how far apart two start, metres at scale 1; and how far from a hero the others do. */
 const FIGHT_HALF_M = 0.6;
@@ -964,6 +980,13 @@ function joinRoutine(entity: Entity, routine: ActorMark[], shot: Shot, kind: str
   });
   return fitRoutine(entity, [approach, ...routine.filter((mark) => mark.time >= arrive + 0.1)], shot);
 }
+
+/** Marks a routine leaves free on a track, for what is done with its people next. */
+const ROOM_FOR_MORE = 20;
+
+/** The poses of a dance or a chase, with those between that keep a body on the floor on the way (layout-motion-play.ts). */
+const onTheFloor = (entity: Entity, marks: ActorMark[]): ActorMark[] =>
+  keptOnTheFloor(marks, { assetId: entity.assetId, scale: entity.transform.scale, floorY: entity.transform.position.y }, LIMITS.marksPerTrack - ROOM_FOR_MORE);
 
 /** Where a camera aims to look at an entity at time t: 0.8 of the way up it, as upstream aims. */
 function aimPointOf(motion: BatchMotion, scene: Scene, shot: Shot, entityId: string, t: number): V3 {
@@ -1495,6 +1518,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const from = entity.transform.position;
       const to = { x: op.x ?? from.x, y: op.y ?? from.y, z: op.z ?? from.z };
       const by = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+      const { rotationY: faced, scale: sized } = entity.transform;
       entity.transform.position = to;
       if (op.headingDeg !== undefined) entity.transform.rotationY = toRad(op.headingDeg);
       if (op.scale !== undefined) entity.transform.scale = op.scale;
@@ -1512,6 +1536,16 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
             ...(mark.via ? { via: mark.via.map(shifted) } : {}),
           }));
         }
+      }
+      // A motion they were given is done the way they face; a fight is the way it was staged.
+      const isSeated = ({ gait, position }: LayoutActorMark): boolean =>
+        (gait === 'sit' || gait === 'lie') &&
+        scene.entities.some(({ assetId, transform: seat }) => isSatOn(assetId) && Math.hypot(position.x - seat.position.x, position.z - seat.position.z) <= Math.min(assetSpec(assetId).footprint, ON_A_SEAT_M) * seat.scale);
+      for (const take of scene.blocking) {
+        if (take.tracks.some((track) => track.marks.some((mark) => mark.hit && (track.entityId === entity.id || mark.hit.on === entity.id)))) continue;
+        const marks = marksOf(take, entity);
+        const turned = turnedWith(marks, to, entity.transform.rotationY - faced, sized, isSeated);
+        if (turned !== marks) setTrack(scene, take, entity, [...turned]);
       }
       // How soon somebody has to get up goes with their size.
       if (op.scale !== undefined) {
@@ -1737,22 +1771,11 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
           throw new ApplyError(`motion presets are for people; "${entityId}" is ${entity.assetId}`, 'entityIds');
         }
         const { scale, position, rotationY } = entity.transform;
-        const own = ownMotionMarks(op.presetId, { assetId: entity.assetId, scale, position, heading: rotationY }, op.startS ?? 0, shot.duration, LIMITS.marksPerTrack - 1);
-        if (own?.length) {
-          setTrack(scene, take, entity, withinShot(own.map(unnamed), shot));
-          continue;
-        }
-        const specs = choreographMotion(
-          op.presetId,
-          { ...entity.transform.position },
-          entity.transform.rotationY,
-          shot.duration,
-          op.startS ?? 0,
-        );
-        if (!specs || specs.length === 0) {
+        const marks = motionMarks(op.presetId, { assetId: entity.assetId, scale, position, heading: rotationY }, op.startS ?? 0, shot.duration);
+        if (!marks || marks.length === 0) {
           throw new ApplyError(`motion preset "${op.presetId}" produced no marks`, 'presetId');
         }
-        setTrack(scene, take, entity, withinShot(specs.map(fromGenerated(entity, op.presetId)), shot));
+        setTrack(scene, take, entity, withinShot(marks.map(unnamed), shot));
       }
       return;
     }
@@ -1796,15 +1819,20 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       return;
     }
     case 'give_face': {
-      const { entity } = findEntity(doc, op.entityId);
+      const { scene, entity } = findEntity(doc, op.entityId);
       if (hasFace(entity.assetId)) return;
       if (!entity.assetId.startsWith('person.')) throw new ApplyError(`only a person has a face, and "${entity.id}" is ${entity.assetId}`, 'entityId');
       const [actor] = FACE_ASSET_IDS;
-      // As tall as before, so that marks, cameras and whoever stands with them still fit.
-      const scale = (entity.transform.scale * assetSpec(entity.assetId).height) / assetSpec(actor!).height;
-      entity.transform = { ...entity.transform, scale: Math.min(LIMITS.scaleMax, Math.max(LIMITS.scaleMin, Math.round(scale * 1000) / 1000)) };
-      entity.assetId = actor!;
-      return;
+      // As tall as they were drawn, which is over the catalogue's height, so that a framing still has
+      // their face and a blow still ends on it.
+      const scale = (entity.transform.scale * crownOf(entity.assetId)) / crownOf(actor!);
+      const transform = { ...entity.transform, scale: Math.min(LIMITS.scaleMax, Math.max(LIMITS.scaleMin, Math.round(scale * 1000) / 1000)) };
+      const before = { ...scene, entities: scene.entities.map((one) => (one === entity ? { ...one } : one)) };
+      Object.assign(entity, { transform, assetId: actor! });
+      // An arm of theirs is a little shorter all the same.
+      const longest = scene.shots.reduce((most, shot) => (shot.duration > most.duration ? shot : most));
+      const lost = blowsLostBy(before, scene, entity.id, (id, t) => motion.stateAt(scene, longest, id, t));
+      return lost > 0 ? `${describeLayoutOp(op)}. ${lost === 1 ? 'One blow of their fight does' : `${lost} blows of their fight do`} not reach any more: send all the beats of that fight again, in one perform_fight` : undefined;
     }
     case 'stage_routine': {
       const { scene, shot, take } = findShot(doc, op.shotId);
@@ -1837,7 +1865,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
             ...(i === 0 ? { label: { text: 'RUNNER', color: '#e5484d' } } : {}),
             marks: marks.map(fromChase),
           }));
-          materializeRoutine(doc, scene, take, chase, op.idPrefix, op.labels, (_entity, i) => chase[i]!.marks);
+          materializeRoutine(doc, scene, take, chase, op.idPrefix, op.labels, (entity, i) => onTheFloor(entity, chase[i]!.marks));
           return;
         }
         specs = buildRoutine(
@@ -1860,7 +1888,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         );
       }
       if (!specs || specs.length === 0) throw new ApplyError('the routine produced no performers', 'kind');
-      materializeRoutine(doc, scene, take, specs, op.idPrefix, op.labels, (entity, i) => fitRoutine(entity, specs[i]!.marks.map(fromGenerated(entity)), shot));
+      materializeRoutine(doc, scene, take, specs, op.idPrefix, op.labels, (entity, i) => onTheFloor(entity, fitRoutine(entity, specs[i]!.marks.map(fromGenerated(entity)), shot)));
       return;
     }
     case 'choreograph_entities': {
@@ -1896,7 +1924,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         people.forEach((entity, i) => {
           entity.transform.rotationY = chase[i]!.rotationY;
           const marks = chase[i]!.marks.map(fromChase).map((mark) => ({ ...mark, position: { ...mark.position, y: mark.position.y + position.y } }));
-          setTrack(scene, take, entity, joinRoutine(entity, marks, shot, op.kind));
+          setTrack(scene, take, entity, joinRoutine(entity, onTheFloor(entity, marks), shot, op.kind));
         });
         if (rotationY !== faced) return `${describeLayoutOp(op)}: "${people[0]!.id}" runs away from the others, who stand in the way they faced`;
         return;
@@ -1923,7 +1951,10 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         // marks is stored where they are, and its seat is not made again from there.
         const ridden = entity.attachedTo === undefined ? undefined : scene.entities.find((candidate) => candidate.id === entity.attachedTo);
         if (ridden && entity.attachedLocal) entity.attachedLocal = { ...entity.attachedLocal, rotY: entity.attachedLocal.rotY + turned };
-        const routine = fitRoutine(entity, spec.marks.map(fromGenerated(entity)), shot);
+        // It is written for the ground: somebody on a stage dances up there.
+        const { y } = entity.transform.position;
+        const steps = spec.marks.map((mark) => ({ ...mark, position: { ...mark.position, y: mark.position.y + y } }));
+        const routine = onTheFloor(entity, fitRoutine(entity, steps.map(fromGenerated(entity)), shot));
         setTrack(scene, take, entity, joinRoutine(entity, routine, shot, op.kind));
       });
       return;

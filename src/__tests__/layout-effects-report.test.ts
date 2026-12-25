@@ -61,6 +61,13 @@ describe('the report of somebody who is not always there', () => {
     expect(problem(found, 'never_in_frame')?.message).toMatch(/never there in this shot/);
   });
 
+  it('says that somebody speaks out of the frame who is not there as they speak', () => {
+    const says = { op: 'set_cues', shotId: 'sh1', cues: [{ cueId: 'hello', kind: 'line', by: 'ana', text: 'Hello there.', atS: 1 }] };
+    const unseen = (fromS: number) => problem(report(person('ana', 0, 0), says, { op: 'set_presence', entityId: 'ana', spans: [{ fromS }] }), 'speaker_unseen');
+    expect(unseen(4)?.message).toMatch(/ana speaks at 1s out of frame/u);
+    expect(unseen(0)).toBeUndefined();
+  });
+
   it('warns of a face or a blow at a moment its actor, or the one it is for, is not there', () => {
     const away = (entityId: string, spans: object[] = [{ fromS: 4 }]) => ({ op: 'set_presence', entityId, spans });
     const actor = { op: 'add_entity', sceneId: 'sc1', entityId: 'ana', assetId: 'person.actor', x: 0, z: 0, headingDeg: 180, label: 'ana' };

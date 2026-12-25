@@ -137,6 +137,8 @@ export type FlatAccent = 'light' | 'dark' | 'shade';
  */
 export const BEFORE_DRAWN_KEY = 'layoutBeforeDrawn';
 export type BeforeDrawn = (camera: THREE.Camera, pixelsHigh: number) => void;
+/** A part's `userData` key for how much of its subject is there, 0 to 1, while the studio fades them: a part that sets its own opacity before it is drawn takes that share of it. */
+export const THERE_KEY = 'layoutThere';
 const FLAT_ACCENT_TOWARD: Record<FlatAccent, { color: number; share: number }> = {
   light: { color: 0xffffff, share: 0.78 },
   dark: { color: 0x000000, share: 0.8 },
@@ -291,4 +293,37 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
   return () => {
     for (const step of undo.reverse()) step();
   };
+}
+
+/*
+ * The order in which whoever fades, and whatever can be seen through while somebody does, is laid
+ * over what is behind it. The studio's view and what the server draws both take it from here, since
+ * a clip is the same clip whoever makes it: somebody laid after one who stands before them is lost
+ * behind them.
+ */
+const middle = new THREE.Vector3();
+
+/** The shapes somebody is made of, without those that only hide what is behind them. */
+export function shapesOf(root: THREE.Object3D): THREE.Mesh[] {
+  const shapes: THREE.Mesh[] = [];
+  root.traverse((object) => {
+    if ((object as THREE.Mesh).isMesh && !object.userData[DEPTH_ONLY_KEY]) shapes.push(object as THREE.Mesh);
+  });
+  return shapes;
+}
+
+/**
+ * How far before this camera some shapes are, taken together: the mean of the middles of each. Not
+ * their farthest or nearest point: a car that points at the camera is no farther than its middle
+ * from whoever stands beside its boot. What is farthest is laid first.
+ */
+export function awayFrom(camera: THREE.Camera, shapes: readonly THREE.Object3D[]): number {
+  let sum = 0;
+  for (const shape of shapes) {
+    const { geometry } = shape as { geometry?: THREE.BufferGeometry };
+    if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
+    middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0)).applyMatrix4(shape.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+    sum -= middle.z;
+  }
+  return sum / Math.max(1, shapes.length);
 }

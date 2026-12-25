@@ -2512,12 +2512,18 @@ test.describe('Layout Studio', () => {
     // they are in the middle of its room, half as high as it is (a fire is 1.5 m).
     await page.keyboard.press('r');
     expect(await askStudio(page, (studio) => (studio.state() as { gizmo?: string }).gizmo)).toBe('rotate');
-    const put = (await effects())[0] as { at: { x: number } };
+    const put = (await effects())[0] as { at: { x: number; z: number } };
     await page.mouse.move(spot.x, spot.y - metre * 0.75);
     await page.mouse.down();
     await page.mouse.move(spot.x + 60, spot.y - metre * 0.75, { steps: 6 });
     await page.mouse.up();
-    await expect.poll(async () => Math.abs(((await effects())[0] as { at: { x: number } }).at.x - put.at.x)).toBeGreaterThan(0.2);
+    // Whichever handle is under the pointer, the one along x or the one along z: how far it went over the ground.
+    await expect
+      .poll(async () => {
+        const { at } = (await effects())[0] as typeof put;
+        return Math.hypot(at.x - put.at.x, at.z - put.at.z);
+      })
+      .toBeGreaterThan(0.2);
     await page.keyboard.press('Control+z');
     await expect.poll(effects).toMatchObject([{ id: 'fire-1', at: put.at }]);
     await page.keyboard.press('g');

@@ -350,6 +350,12 @@ describe('the report of a film', () => {
     expect(kinds(filmed())).toEqual([['cut 3 (sky) shows nobody who has a name', 'warning', 4]]);
     const entered = apply(filmed({ cuts: [{ shotId: 'close', toS: 6 }] }), { op: 'set_marks', shotId: 'close', entityId: 'june', marks: [{ time: 0, x: -9, z: 0, gait: 'walk' }, { time: 6, x: -1, z: 0, gait: 'walk' }] });
     expect(kinds(entered)).toEqual([]);
+    // Nor is somebody there who has not appeared yet, or who is gone.
+    const once = filmed({ cuts: [{ shotId: 'close', toS: 2 }, { shotId: 'close', fromS: 4, toS: 6 }] });
+    expect(kinds(once)).toEqual([]);
+    const later = apply(once, ...['june', 'marco'].map((entityId) => ({ op: 'set_presence', entityId, spans: [{ fromS: 3 }] })));
+    expect(kinds(later)).toEqual([['cut 1 (close) shows nobody who has a name', 'warning', 0]]);
+    expect(buildLayoutFilmReport(later, 'film1')!.cuts[1]!.shows.length).toBeGreaterThan(0);
     // With nobody named there is nobody to miss.
     expect(kinds(apply(createLayoutDoc(), { ...FILM, cuts: [{ shotId: 'sh1' }] }))).toEqual([]);
   });

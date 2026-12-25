@@ -93,11 +93,15 @@ are changed, and each says so in its first line:
   track's `layers` are added to the pose of whoever has them, last, after the
   marks, the boardings and the riders (`layeredJoints`, in the same file); a head
   goes no further with its layers than a neck does. A track with none is
-  evaluated as before. A camera may flow through its keys ("A camera that flows"
-  below), be shaken at moments of the shot ("A camera shaken at a moment"
-  below) and have a mark put into its way that changes nothing before it ("A
-  mark that is a part of a travel" below). A shot with none of them is evaluated
-  by upstream's own lines.
+  evaluated as before. A track's marks are no longer sorted each time it is
+  asked where somebody is: its legs are in order already, and the result is the
+  same. An evaluator can take over the paths another one of the same document has
+  built (the third argument of `ShotEvaluator`), and `cameraOver` works a shot's
+  camera out over entities that are worked out already; neither changes a result.
+  A camera may flow through its keys ("A camera that flows" below), be shaken at
+  moments of the shot ("A camera shaken at a moment" below) and have a mark put
+  into its way that changes nothing before it ("A mark that is a part of a
+  travel" below). A shot with none of them is evaluated by upstream's own lines.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
@@ -383,8 +387,9 @@ A track with none of these plays exactly as it did, which
 `src/__tests__/layout-saved-playback.test.ts` holds for a fight staged before them.
 The engine's own fight and foot chase (`engine/choreography.ts`) are unchanged, and
 no longer used: `src/lib/layout-fight-routine.ts` and `src/lib/layout-chase.ts` are.
-Nor are three of its motions, `crawl-fast-military`, `slide-under` and `low-sweep`:
-`src/lib/layout-motions-own.ts` has them.
+Nor are `choreographMotion` (`engine/sequences.ts`), whose work `src/lib/layout-motion-play.ts`
+does, and six of its motions, `crawl`, `crawl-fast-military`, `slide-under`,
+`slide-feet-first`, `sit-ups` and `low-sweep`: `src/lib/layout-motions-own.ts` has them.
 
 One thing to know before writing a pose: the notes in `engine/motions.ts` say a
 negative shoulder or hip raises the limb to the front. As `viewport/builders.ts`

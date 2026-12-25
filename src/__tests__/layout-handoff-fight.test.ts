@@ -98,7 +98,7 @@ describe("a fight in a prompt's ACTION", () => {
     // What the layout plays: he strikes the air, and she falls all the same.
     expect(parts.action).toContain("2 s, MARCO throws a left jab at LIN's head and misses. 3 s, MARCO throws a right cross at LIN's head and misses; LIN goes down.");
     expect(parts.action).not.toMatch(/ lands /u);
-    expect(missing.join(' ')).toMatch(/The left jab MARCO throws at LIN at 2 s ends [\d.]+ m away from them, and 1 more of theirs misses: marks were changed after the fight was set\./u);
+    expect(missing.join(' ')).toMatch(/The left jab MARCO throws at LIN at 2 s ends [\d.]+ m away from them, and 1 more of theirs misses: one of them was changed after the fight was set\./u);
     // One whose fall was taken out of the layout does not go down.
     const stands = fight([beat(3, 'marco', 'lin', 'cross', 'head', 'knocks_down')], [{ op: 'set_marks', shotId: 'sh1', entityId: 'lin', marks: [{ time: 0, x: 1, z: 0, gait: 'stand' }] }]);
     expect(handed(stands, 'muse-video-2.0').parts.action).not.toMatch(/goes down/u);

@@ -9,7 +9,7 @@ import { FALL_SECONDS, fightMove, takes, type FightOutcome } from './layout-figh
 import type { FightHit } from './layout-fight';
 import { LAYOUT_MOMENT_WEIGHT, type LayoutFootwork, type LayoutMoment, type LayoutMomentProvider } from './layout-handoff-moments';
 import { isLying, secondsWords, type LayoutShotView } from './layout-handoff-view';
-import { blowFallsShort } from './layout-shot-report';
+import { blowFallsShort } from './layout-fight-reach';
 
 /** A blow that changes the fight is what the shot is about; one that is kept out is the first to go. */
 const WEIGHT: Record<FightOutcome, number> = {
@@ -103,7 +103,7 @@ function missesOf(view: LayoutShotView, blows: readonly Blow[]): string[] {
   return [...missed.values()].map((all) => {
     const [first] = [...all].sort((a, b) => a.t - b.t) as [Blow];
     const more = all.length > 1 ? `, and ${all.length - 1} more of theirs ${all.length === 2 ? 'misses' : 'miss'}` : '';
-    return `The ${first.name} ${view.nameOf(first.by)} throws at ${view.nameOf(first.hit.on)} at ${secondsWords(first.t)} s ends ${secondsWords(first.short!)} m away from them${more}: marks were changed after the fight was set. Set the fight again, or say what happens there.`;
+    return `The ${first.name} ${view.nameOf(first.by)} throws at ${view.nameOf(first.hit.on)} at ${secondsWords(first.t)} s ends ${secondsWords(first.short!)} m away from them${more}: one of them was changed after the fight was set. Set the fight again, or say what happens there.`;
   });
 }
 

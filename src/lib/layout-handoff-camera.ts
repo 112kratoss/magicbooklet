@@ -3,23 +3,27 @@
  * from which side and how high, then its moves. A model that is shown the clip is told it too, in
  * fewer words: the clip is the path, and no clip says that a camera is to hold still.
  *
- * Whether it holds still is measured in the picture, as whoever watches it would: two degrees are
- * nothing on a wide lens and a fifth of the picture on a long one.
+ * Whether it holds still is measured in the picture, as whoever watches it would, on all that is in
+ * it, near and far: two degrees are nothing on a wide lens and a fifth of the picture on a long one,
+ * and a drift that keeps somebody in the middle slides what is behind them.
  */
 
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 import { RigNoise } from '@/vendor/blockout/engine/rigs';
-import type { CameraState, Entity, ShotSizeId } from '@/vendor/blockout/engine/types';
+import type { CameraState, Entity, EntityState, ShotSizeId } from '@/vendor/blockout/engine/types';
 
 import { layoutCameraJumps } from './layout-camera-jumps';
 import type { LayoutShot } from './layout-doc-limits';
-import { isLying, isMover, looksStraightDown, secondsWords, timesOf, type LayoutShotView, type LayoutSubjectSeen } from './layout-handoff-view';
-import { cameraBasis, projectPoint, sizeFromFill, subjectView } from './layout-shot-report';
+import { isInside, isOn, nearestInFrame, partInFrame } from './layout-handoff-frame';
+import { isLying, isMover, looksSteeply, secondsWords, timesOf, type LayoutShotView, type LayoutSubjectSeen } from './layout-handoff-view';
+import { cameraBasis, projectorOf, sizeFromFill, subjectView, type Projector } from './layout-shot-report';
 
 const DEGREES = 180 / Math.PI;
-/** A camera holds still while nothing it shows slides or grows by more than this share of the picture's width. */
+/** A camera holds still while nothing it shows, near or far, slides or grows by more than this share of the picture's width. */
 const STILL = 0.02;
+/** As far as anything it shows can be, metres. */
+const FAR_M = 1000;
 /** From here on each part of a move is told. Of a move with nothing this large in it, its largest part is. */
 const PART = { metres: 0.15, degrees: 3, lensMm: 1.5 };
 /** A camera at rest for less than this before its first move, or after its last, is not told to hold. */
@@ -28,6 +32,8 @@ const HOLD_S = 0.3;
 const WAIT_S = 1;
 /** Legs told one by one; a camera with more is told by where it first leaves and last comes to. */
 const MOST_LEGS = 4;
+/** A hand that shakes less than this is not seen to. */
+const LEAST_SHAKE = 0.05;
 /** Somebody standing, to measure by where the picture is of nobody, or of a car. */
 const PERSON_M = 1.7;
 /** How far ahead a camera looks that shows nobody, metres. */
@@ -35,22 +41,35 @@ const AHEAD_M = 5;
 
 const degreesFrom = (from: number, to: number): number => ((((to - from) * DEGREES) % 360) + 540) % 360 - 180;
 const tenth = (value: number): number => Math.round(value * 10) / 10;
-const metresWords = (metres: number): string => (metres < 0.2 ? `${Math.round(metres * 100)} cm` : `${metres < 10 ? tenth(metres) : Math.round(metres)} m`);
-const degreesWords = (degrees: number): string => `${Math.abs(degrees) < 1 ? tenth(Math.abs(degrees)) : Math.round(Math.abs(degrees))}°`;
+const metresWords = (metres: number): string => (metres < 0.2 ? `${Math.max(1, Math.round(metres * 100))} cm` : `${metres < 10 ? tenth(metres) : Math.round(metres)} m`);
+const degreesWords = (degrees: number): string => `${Math.abs(degrees) < 1 ? Math.max(0.1, tenth(Math.abs(degrees))) : Math.round(Math.abs(degrees))}°`;
 const countWords = (text: string): number => text.split(/\s+/u).filter(Boolean).length;
 const asSentences = (sentences: readonly string[]): string => sentences.map((sentence) => `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`).join(' ');
+const isPerson = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'people';
 
 /* ---------------------------------------- what it shows --------------------------------------- */
 
+/** The sizes a film set has for somebody in the picture. */
 const SIZES: Record<ShotSizeId, string> = {
-  EWS: 'extreme wide shot',
-  WS: 'wide shot',
-  FS: 'full shot',
-  MS: 'medium shot',
-  MCU: 'medium close-up',
-  CU: 'close-up',
-  ECU: 'extreme close-up',
+  EWS: 'an extreme wide shot',
+  WS: 'a wide shot',
+  FS: 'a full shot',
+  MS: 'a medium shot',
+  MCU: 'a medium close-up',
+  CU: 'a close-up',
+  ECU: 'an extreme close-up',
 };
+/** From this share of the picture on, the larger of its height and its width, a car, an animal or a thing is large in it. */
+const LARGE = 0.4;
+/** The sizes there are for one of those, up to a share of the picture. */
+const SHARES: ReadonlyArray<readonly [number, (name: string) => string]> = [
+  [1 / 7, (name) => `${name} far off in a very wide shot`],
+  [LARGE, (name) => `a wide shot of ${name}`],
+  [0.75, (name) => `a medium shot of ${name}`],
+  [Infinity, (name) => `a close-up of ${name}`],
+];
+/** What a car, an animal or a thing counts for beside somebody as large in the picture. */
+const BESIDE_PEOPLE = 0.4;
 /** Where the camera stands: to everybody in the picture, or to the one who is named after it. */
 const SIDES: Record<LayoutSubjectSeen['facing'], readonly [string, string]> = {
   front: ['from the front', 'facing'],
@@ -75,27 +94,66 @@ const HEIGHTS: ReadonlyArray<readonly [number, string]> = [
 const SITTING = 0.75;
 /** Higher than this off the ground, what flies is in the air. */
 const AIRBORNE_M = 0.5;
-/** Others this near stand on the floor the camera looks at. */
+/** Others this near stand on the same floor. */
 const NEAR_BY_M = 8;
-/** Something this wide either way from its middle is a floor to stand on. */
+const BLOCKS: ReadonlySet<string> = new Set(['prim.cube', 'prim.cylinder']);
 const FLOOR_M = 2;
+
+const aspectOf = (view: LayoutShotView): number => ASPECT_RATIOS[view.shot.aspect];
+const lensAt = (view: LayoutShotView, time: number): Projector => projectorOf(view.at(time).camera, aspectOf(view));
+/** A person or a vehicle, which stands on a floor. An animal gets onto a table. */
+const standsOnFloors = (entity: Entity): boolean => isMover(entity) && assetSpec(entity.assetId).category !== 'animals' && assetSpec(entity.assetId).motion !== 'flying';
+/** What a stage or a roof is built of: a block at least this wide either way from its middle. */
+const isStage = ({ assetId, transform }: Entity): boolean => BLOCKS.has(assetId) && assetSpec(assetId).footprint * transform.scale >= FLOOR_M;
+const tallOf = ({ assetId, transform, params }: Entity): number => entityHeight(assetId, transform.scale, params);
 
 /** The shot report's own measure of how much of the picture's height a subject fills: from above, its length. */
 function fillOf(view: LayoutShotView, entity: Entity, time: number): number {
   const state = view.stateOf(entity.id, time);
-  return state ? subjectView(view.at(time).camera, ASPECT_RATIOS[view.shot.aspect], entity, state.position, state.heading).fill : 0;
+  return state ? subjectView(view.at(time).camera, aspectOf(view), entity, state).fill : 0;
 }
 
-/** Whom the picture is of, first whoever has most of it nearest its middle: the named before passers-by, a thing only where nobody is. */
+/** How large the picture is of somebody or something: "a wide shot", "a medium shot of CAB". */
+function sizeOf(view: LayoutShotView, entity: Entity, time: number): string {
+  if (isPerson(entity)) return SIZES[sizeFromFill(fillOf(view, entity, time))];
+  const state = view.stateOf(entity.id, time);
+  const share = (state && partInFrame(lensAt(view, time), entity, state)?.share) ?? 0;
+  return SHARES.find(([most]) => share < most)![1](view.nameOf(entity.id));
+}
+
+/** The vehicle that the camera is in, where it is in one. */
+const vehicleRound = (view: LayoutShotView, time: number): Entity | undefined =>
+  view.thingsAt(time).find(({ entity, state }) => isInside(entity, state, view.at(time).camera.position))?.entity;
+
+/**
+ * Whom the picture is of, first whoever has most of it nearest its middle, and people before a train
+ * behind them: the labelled before the others, and a thing only where nobody else is. What stands
+ * large in the middle before them all is first, whatever it is. What the camera is in is never told,
+ * nor the car whose bonnet it is on.
+ */
 function shownAt(view: LayoutShotView, time: number): Entity[] {
+  const { camera } = view.at(time);
+  const { rig, mountEntityId } = view.shot.camera;
+  const [lens, round] = [lensAt(view, time), vehicleRound(view, time)];
   const all = view.subjects.flatMap((entity) => {
-    const seen = view.seen(entity.id, time);
-    return seen?.inFrame ? [{ entity, share: Math.min(1, fillOf(view, entity, time)) * (1 - Math.abs(seen.across - 0.5)) }] : [];
+    const [state, seen] = [view.stateOf(entity.id, time), view.seen(entity.id, time)];
+    const part = state && partInFrame(lens, entity, state);
+    const person = isPerson(entity);
+    // The box of a person stands on their mark, and somebody who lies is drawn beside it: of them it is enough that they are seen.
+    if (!state || !seen || !view.isThere(entity.id, time) || (!part && !person) || entity === round) return [];
+    if (rig === 'carMount' && entity.id === mountEntityId && !person && isOn(entity, state, camera.position)) return [];
+    const large = !!part && part.share >= LARGE;
+    // Of a bus the middle may be out of the picture that its side fills.
+    if (!seen.inFrame && (person || !large)) return [];
+    const share = person ? Math.min(1, fillOf(view, entity, time)) : part!.share * BESIDE_PEOPLE;
+    return [{ entity, ahead: part?.ahead ?? seen.metresAway, central: large && part!.middle && !person, share: share * (1 - Math.abs(seen.across - 0.5)) }];
   });
-  const movers = all.filter(({ entity }) => isMover(entity));
-  const some = movers.length > 0 ? movers : all;
-  const named = some.filter(({ entity }) => entity.label);
-  return [...(named.length > 0 ? named : some)].sort((a, b) => b.share - a.share).map(({ entity }) => entity);
+  const named = all.filter(({ entity }) => entity.label);
+  const some = named.length > 0 ? named : all;
+  const movers = some.filter(({ entity }) => isMover(entity));
+  const first = some.filter((one) => one.central && movers.every((other) => other === one || one.ahead < other.ahead));
+  const then = (movers.length > 0 ? movers : some).filter((one) => !first.includes(one));
+  return [first, then].flatMap((group) => group.sort((a, b) => b.share - a.share).map(({ entity }) => entity));
 }
 
 /** Which side of somebody the camera sees. Of a thing, or of somebody lying, none. */
@@ -104,43 +162,73 @@ const sideOf = (view: LayoutShotView, entity: Entity, time: number): readonly [s
   return seen && isMover(entity) && !isLying(view.stateOf(entity.id, time)) ? SIDES[seen.facing] : null;
 };
 
-/** The floor under what a camera looks at that shows nobody: the ground, the top of what is built there, or what others stand on near by. */
-function floorAhead(view: LayoutShotView, time: number): number {
-  const { camera, entities } = view.at(time);
-  const { forward } = cameraBasis(camera.pan, 0, 0);
-  const levels = entities.flatMap((state): number[] => {
-    const entity = view.scene.entities.find(({ id }) => id === state.entityId);
-    if (!entity || assetSpec(entity.assetId).category === 'environment') return [];
-    const { footprint, motion } = assetSpec(entity.assetId);
-    const wide = footprint * entity.transform.scale;
-    const stands = isMover(entity);
-    if (stands ? motion === 'flying' : wide < FLOOR_M) return [];
-    const level = state.position.y + (stands ? 0 : entityHeight(entity.assetId, entity.transform.scale, entity.params));
-    if (level > camera.position.y) return [];
-    // Where its look comes down to that level, and no further off than it looks.
-    const reach = camera.tilt < 0 ? Math.min(AHEAD_M, (camera.position.y - level) / Math.tan(-camera.tilt)) : AHEAD_M;
-    const away = (ahead: number) => Math.hypot(camera.position.x + forward.x * ahead - state.position.x, camera.position.z + forward.z * ahead - state.position.z);
-    return stands ? (Math.min(away(0), away(reach)) <= NEAR_BY_M ? [level] : []) : away(reach) <= wide ? [level] : [];
-  });
-  return Math.max(0, ...levels);
+/**
+ * The highest floor at a place that is no higher than `most`: the ground, the top of a stage or a
+ * roof, or what somebody near by stands on, near it or near the camera.
+ */
+function floorUnder(view: LayoutShotView, time: number, most: number, placeAt: (level: number) => { x: number; z: number }, but?: Entity): number {
+  const { position } = view.at(time).camera;
+  let floor = 0;
+  for (const { entity, state } of view.thingsAt(time)) {
+    const stage = isStage(entity);
+    if (entity === but || !(stage || standsOnFloors(entity))) continue;
+    const level = state.position.y + (stage ? tallOf(entity) : 0);
+    if (level <= floor || level > most) continue;
+    const from = ({ x, z }: { x: number; z: number }): number => Math.hypot(x - state.position.x, z - state.position.z);
+    if (stage ? from(placeAt(level)) <= assetSpec(entity.assetId).footprint * entity.transform.scale : Math.min(from(placeAt(level)), from(position)) <= NEAR_BY_M) floor = level;
+  }
+  return floor;
 }
 
-/** How high the camera is, from whatever whom it shows stands on or flies at: in words, and in metres. */
+/** The floor that something stands on, or the one under whatever holds it: a table, or a crate on a table. */
+function floorOf(view: LayoutShotView, time: number, entity: Entity, state: EntityState): number {
+  const { y } = state.position;
+  if (standsOnFloors(entity)) return y;
+  const holder = view.thingsAt(time).find((other) => other.state.position.y < y - 0.01 && Math.abs(other.state.position.y + tallOf(other.entity) - y) < 0.1 && isOn(other.entity, other.state, state.position));
+  return holder && !isStage(holder.entity) ? floorOf(view, time, holder.entity, holder.state) : floorUnder(view, time, y + 0.05, () => state.position, entity);
+}
+
+/** The floor a camera looks at that shows nobody: where its look comes down to it, and no further off than it looks. */
+function floorAhead(view: LayoutShotView, time: number): number {
+  const { position, pan, tilt } = view.at(time).camera;
+  const { forward } = cameraBasis(pan, 0, 0);
+  return floorUnder(view, time, position.y, (level) => {
+    const reach = tilt < 0 ? Math.min(AHEAD_M, (position.y - level) / Math.tan(-tilt)) : AHEAD_M;
+    return { x: position.x + forward.x * reach, z: position.z + forward.z * reach };
+  });
+}
+
+/**
+ * How high the camera is, in words and in metres: from what a person or a vehicle stands on, a stage or
+ * a roof; of a thing or an animal, from the floor under whatever holds it; or by what flies in the air.
+ */
 function heightOf(view: LayoutShotView, main: Entity | undefined, time: number): { words: string; metres: string } {
   const { y } = view.at(time).camera.position;
   const state = main && view.stateOf(main.id, time);
-  const base = state ? state.position.y : floorAhead(view, time);
-  const { category, motion } = main ? assetSpec(main.assetId) : { category: null, motion: null };
-  const tall = main ? entityHeight(main.assetId, main.transform.scale, main.params) : PERSON_M;
-  if (main && motion === 'flying' && base > AIRBORNE_M) {
-    const words = y < base - AIRBORNE_M ? 'from below' : y > base + tall + AIRBORNE_M ? 'from above' : `level with ${view.nameOf(main.id)}`;
+  const tall = main ? tallOf(main) : PERSON_M;
+  if (state && assetSpec(main.assetId).motion === 'flying' && state.position.y > AIRBORNE_M) {
+    const { y: flies } = state.position;
+    const words = y < flies - AIRBORNE_M ? 'from below' : y > flies + tall + AIRBORNE_M ? 'from above' : `level with ${view.nameOf(main.id)}`;
     return { words, metres: `${tenth(y)} m` };
   }
-  const person = category === 'people' ? tall * (state?.gait === 'sit' ? SITTING : 1) : PERSON_M;
+  const base = state ? floorOf(view, time, main, state) : floorAhead(view, time);
+  const person = main && isPerson(main) ? tall * (state?.gait === 'sit' ? SITTING : 1) : PERSON_M;
   const own = (y - base) / person;
   // Over somebody's head beside it, it is not yet high above a bus.
   const share = own > OVERHEAD ? Math.max(OVERHEAD, (y - base) / Math.max(person, tall)) : own;
-  return { words: HEIGHTS.find(([most]) => share < most)![1], metres: `${tenth(share < HEIGHTS[0]![0] ? y : y - base)} m` };
+  return { words: HEIGHTS.find(([most]) => share < most)![1], metres: `${tenth(share < HEIGHTS[0]![0] ? y : Math.max(0, y - base))} m` };
+}
+
+/** Where a camera in a vehicle looks: "from inside CAB, looking out at JUNE", or "inside CAB" at somebody who sits in it too. */
+function insideWords(view: LayoutShotView, main: Entity | undefined, vehicle: Entity | undefined): string {
+  const [round, state] = [vehicle && view.stateOf(vehicle.id, view.from), main && view.stateOf(main.id, view.from)];
+  if (!vehicle || !round) return '';
+  const name = view.nameOf(vehicle.id);
+  // Of somebody who sits in it, about the middle.
+  if (state && isInside(vehicle, round, { ...state.position, y: state.position.y + SITTING })) return `inside ${name}`;
+  const turned = degreesFrom(round.heading, view.at(view.from).camera.pan);
+  const way = Math.abs(turned) < 45 ? 'ahead' : Math.abs(turned) > 135 ? 'behind it' : `to its ${turned > 0 ? 'left' : 'right'}`;
+  return `from inside ${name}, looking out ${main ? `at ${isPerson(main) ? view.nameOf(main.id) : 'it'}` : way}`;
 }
 
 /**
@@ -150,36 +238,39 @@ function heightOf(view: LayoutShotView, main: Entity | undefined, time: number):
 function framingWords(view: LayoutShotView, moves: boolean, withNumbers: boolean): { opening: string; brief: string } {
   const begins = view.from;
   const { camera } = view.at(begins);
-  const end = view.shot.duration;
   const shown = shownAt(view, begins);
   const [main] = shown;
+  const vehicle = vehicleRound(view, begins);
   const [tilt, roll] = [camera.tilt * DEGREES, camera.roll * DEGREES];
-  const overhead = looksStraightDown(camera);
+  const straight = !looksSteeply(camera) ? '' : tilt > 0 ? 'below' : 'above';
   const height = heightOf(view, main, begins);
-  let shot = overhead ? 'from directly above' : '';
+  let shot = straight ? `from directly ${straight}` : '';
   if (main) {
     const side = sideOf(view, main, begins);
-    const alike = side !== null && shown.every((one) => sideOf(view, one, begins)?.[0] === side[0]);
-    const from = shot || (alike ? side[0] : side && main.label ? `${side[1]} ${view.nameOf(main.id)}` : '');
-    const size = SIZES[sizeFromFill(fillOf(view, main, begins))];
-    // Where it is another picture by the end, this is only how the shot begins.
-    const last = sideOf(view, main, end);
+    const alike = side !== null && shown.every((one) => !isMover(one) || sideOf(view, one, begins)?.[0] === side[0]);
+    const from = shot || (alike || (side && !isPerson(main)) ? side[0] : side && main.label ? `${side[1]} ${view.nameOf(main.id)}` : '');
+    const size = sizeOf(view, main, begins);
+    // Where it is another picture at any time after, this is only how the shot begins.
+    const times = timesOf(view);
     const opens =
       moves ||
-      !view.seen(main.id, end)?.inFrame ||
-      SIZES[sizeFromFill(fillOf(view, main, end))] !== size ||
-      (!overhead && ((side !== null && last !== null && last[0] !== side[0]) || heightOf(view, main, end).words !== height.words));
-    shot = `${opens ? `opens on ${/^e/u.test(size) ? 'an' : 'a'} ${size}` : size} ${from}`.trim();
+      [0.25, 0.5, 0.75, 1].some((share) => {
+        const time = times[Math.round(share * (times.length - 1))]!;
+        if (vehicleRound(view, time) !== vehicle || (!view.seen(main.id, time)?.inFrame && view.seen(main.id, begins)?.inFrame)) return true;
+        const then = sideOf(view, main, time);
+        return sizeOf(view, main, time) !== size || (!straight && ((side !== null && then !== null && then[0] !== side[0]) || heightOf(view, main, time).words !== height.words));
+      });
+    shot = `${opens ? `opens on ${size}` : size.replace(/^an? /u, '')} ${from}`.trim();
   }
   const looks = [
-    overhead || Math.abs(tilt) <= 12 ? '' : tilt > 0 ? 'looking up' : 'looking down',
+    straight || Math.abs(tilt) <= 12 ? '' : tilt > 0 ? 'looking up' : 'looking down',
     withNumbers && Math.abs(roll) >= 5 ? `tipped ${degreesWords(roll)} to one side` : '',
   ];
   const lens = withNumbers ? `${Math.round(camera.focalLength)} mm lens` : '';
-  const high = overhead ? (withNumbers ? `${height.metres} up` : '') : `${height.words}${withNumbers ? ` (${height.metres})` : ''}`;
+  const high = straight ? (withNumbers ? `${height.metres} up` : '') : `${height.words}${withNumbers ? ` (${height.metres})` : ''}`;
   return {
-    opening: [shot, lens, high, ...looks].filter(Boolean).join(', '),
-    brief: withNumbers ? [lens, `${height.metres} up`, overhead ? 'looking straight down' : '', ...looks].filter(Boolean).join(', ') : '',
+    opening: [shot, insideWords(view, main, vehicle), lens, high, ...looks].filter(Boolean).join(', '),
+    brief: withNumbers ? [lens, `${height.metres} up`, straight ? `looking straight ${tilt > 0 ? 'up' : 'down'}` : '', ...looks].filter(Boolean).join(', ') : '',
   };
 }
 
@@ -190,32 +281,39 @@ interface Stretch {
   to: number;
 }
 
-/** How far what is `far` metres ahead slides or grows in the picture from one stance of the camera to another, as a share of its width. */
-function slides(a: CameraState, b: CameraState, far: number, aspect: number): number {
-  const { forward, right, up } = cameraBasis(a.pan, a.tilt, a.roll);
-  const high = Math.tan(a.vfov / 2) * far;
-  const now = ([x, y]: readonly [number, number]) => {
-    const [across, above] = [high * aspect * x, high * y];
-    const point = projectPoint(b, aspect, {
-      x: a.position.x + forward.x * far + right.x * across + up.x * above,
-      y: a.position.y + forward.y * far + right.y * across + up.y * above,
-      z: a.position.z + forward.z * far + right.z * across + up.z * above,
-    });
+/** The middle of a picture and its corners. */
+const PLACES = [
+  [0, 0],
+  [-1, 1],
+  [1, 1],
+  [-1, -1],
+  [1, -1],
+] as const;
+
+/** How far what is `far` metres ahead slides or grows in the picture between any two stances of the camera, as a share of its width. */
+function slides(first: CameraState, later: readonly CameraState[], far: number, aspect: number): number {
+  const opening = projectorOf(first, aspect);
+  const places = PLACES.map(([x, y]) => opening.toWorld({ x: x * opening.tanH * far, y: y * opening.tanV * far, z: far }));
+  const spans = PLACES.map(() => ({ left: Infinity, right: -Infinity, low: Infinity, high: -Infinity }));
+  let [least, most] = [Infinity, -Infinity];
+  for (const stance of [first, ...later]) {
+    const points = places.map(projectorOf(stance, aspect).project);
+    if (points.some(({ depth }) => depth <= 0)) return Infinity;
     // From the picture's middle, in its widths.
-    return { x: point.ndcX / 2, y: point.ndcY / 2 / aspect, behind: point.depth <= 0 };
-  };
-  // Its middle and the middle of each edge.
-  const places = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]] as const;
-  const points = places.map(now);
-  if (points.some(({ behind }) => behind)) return Infinity;
-  const slid = places.map(([x, y], index) => Math.hypot(points[index]!.x - x / 2, points[index]!.y - y / 2 / aspect));
-  const grown = Math.abs(Math.hypot(points[2]!.x - points[1]!.x, points[2]!.y - points[1]!.y) - 1);
-  return Math.max(...slid, grown);
+    for (const [index, { ndcX, ndcY }] of points.entries()) {
+      const [span, x, y] = [spans[index]!, ndcX / 2, ndcY / 2 / aspect];
+      [span.left, span.right] = [Math.min(span.left, x), Math.max(span.right, x)];
+      [span.low, span.high] = [Math.min(span.low, y), Math.max(span.high, y)];
+    }
+    const wide = Math.hypot(points[2]!.ndcX - points[1]!.ndcX, (points[2]!.ndcY - points[1]!.ndcY) / aspect) / 2;
+    [least, most] = [Math.min(least, wide), Math.max(most, wide)];
+  }
+  return Math.max(most - least, ...spans.map(({ left, right, low, high }) => Math.hypot(right - left, high - low)));
 }
 
 /** What the camera's keys do with it, stretch by stretch: in the scene, or on what carries it. */
 interface Path {
-  /** How far it goes in all, step by step, in widths of its picture. */
+  /** How far it goes in all, step by step, metres: a turn counts as the way round something a few metres off. */
   way: number;
   /** From key to key, the legs that take it nowhere among them. */
   keyed: Stretch[];
@@ -233,7 +331,8 @@ interface Path {
 
 function pathOf(view: LayoutShotView, mount?: string): Path {
   const { from: begins, shot: { camera, duration } } = view;
-  const aspect = ASPECT_RATIOS[view.shot.aspect];
+  const lasts = duration - begins;
+  const aspect = aspectOf(view);
   const aimed = camera.trackEntityId !== undefined;
   const shake = new RigNoise(camera.rig, camera.seed);
   const known = new Map<number, CameraState>();
@@ -264,52 +363,60 @@ function pathOf(view: LayoutShotView, mount?: string): Path {
   // Turning to keep somebody in its aim is no move of its own.
   const own = (a: CameraState, b: CameraState): CameraState => (aimed ? { ...b, pan: a.pan, tilt: a.tilt } : b);
 
-  /** How far ahead the nearest of whom it shows then is, metres. */
-  const nearest = ({ from, to }: Stretch): number => {
-    const near = [0, 0.25, 0.5, 0.75, 1].flatMap((share) =>
-      view.subjects.flatMap((entity) => {
-        const seen = view.seen(entity.id, from + (to - from) * share);
-        return seen?.inFrame ? [seen.metresAhead] : [];
+  const grid = timesOf(view);
+  const during = ({ from, to }: Stretch): number[] => [...grid.filter((time) => time > from && time < to), to];
+  const close = new Map<number, number>();
+  /** How far ahead the nearest of all that it shows then is, metres, asked at a few of the moments that the engine has played. */
+  const nearest = ({ from, to }: Stretch): number =>
+    Math.min(
+      FAR_M,
+      ...[0, 0.25, 0.5, 0.75, 1].map((share) => {
+        const time = grid[Math.round(((from - begins + (to - from) * share) / lasts) * (grid.length - 1))]!;
+        const ahead = close.get(time) ?? nearestInFrame(lensAt(view, time), view.at(time).camera.position, view.thingsAt(time), floorAhead(view, time));
+        close.set(time, ahead);
+        return ahead;
       }),
     );
-    return near.length > 0 ? Math.min(...near) : AHEAD_M;
-  };
-  const during = ({ from, to }: Stretch): number[] => [...timesOf(view).filter((time) => time > from && time < to), to];
-  const slidesBy = (stretch: Stretch, far: number, stance: (time: number) => CameraState): number =>
-    Math.max(...during(stretch).map((time) => slides(at(stretch.from), stance(time), far, aspect)));
-  /** Asked how near anybody is only where that decides it. */
+  const slidesBy = (stretch: Stretch, far: number, stance: (time: number) => CameraState): number => slides(stance(stretch.from), during(stretch).map(stance), far, aspect);
+  /** What is between the nearest and the furthest slides by no more than the one of them that slides more. How near is asked only where it decides. */
   const slidesOver = (stretch: Stretch, most: number): boolean => {
     const stance = (time: number) => own(at(stretch.from), at(time));
-    return slidesBy(stretch, 0.1, stance) > most && slidesBy(stretch, nearest(stretch), stance) > most;
+    return slidesBy(stretch, FAR_M, stance) > most || (slidesBy(stretch, 0.1, stance) > most && slidesBy(stretch, nearest(stretch), stance) > most);
   };
 
   // A key's hold, then the leg to the next: as the engine plays them, to the end of the shot, or what of them a cut of a film shows.
   const keys = [...camera.marks].sort((a, b) => a.time - b.time);
   const leaves = keys.map((key, index) => (keys[index + 1] ? Math.min(key.time + key.hold, Math.max(key.time, keys[index + 1]!.time - 0.1)) : duration));
-  const all = keys
+  const keyed = keys
     .slice(1)
     .map((key, index) => ({ from: Math.max(begins, leaves[index]!), to: Math.min(key.time, duration) }))
     .filter(({ from, to }) => to > from);
+  const between = (parts: readonly Stretch[]): Stretch[] => [...parts, { from: duration, to: duration }].map(({ from }, index) => ({ from: parts[index - 1]?.to ?? begins, to: from }));
+  // Mounted on something, and told as it goes in the scene, it may be taken along between its keys as well.
+  const carried = mount === undefined && camera.rig === 'carMount' && camera.mountEntityId !== undefined;
+  const all = carried ? [...keyed, ...between(keyed).filter(({ from, to }) => to > from)].sort((a, b) => a.from - b.from) : keyed;
   // A leg that would take a whole shot's length to be seen to move takes it nowhere.
-  const legs = slidesOver({ from: begins, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / (duration - begins) + 1e-9)) : [];
-  const rests = [...legs, { from: duration, to: duration }]
-    .map((leg, index) => ({ from: index === 0 ? begins : legs[index - 1]!.to, to: leg.from }))
-    .filter(({ from, to }) => to - from >= (from === begins || to === duration ? HOLD_S : WAIT_S));
+  const legs = slidesOver({ from: begins, to: duration }, STILL) ? all.filter((leg) => slidesOver(leg, (STILL * (leg.to - leg.from)) / lasts + 1e-9)) : [];
+  const rests = between(legs).filter(({ from, to }) => to - from >= (from === begins || to === duration ? HOLD_S : WAIT_S));
+  const played = (time: number): CameraState => view.at(time).camera;
 
   return {
-    way: during({ from: begins, to: duration }).reduce((way, time, index, times) => way + slides(at(times[index - 1] ?? begins), at(time), AHEAD_M, aspect), 0),
-    keyed: all,
+    way: during({ from: begins, to: duration }).reduce((way, time, index, times) => {
+      const a = at(times[index - 1] ?? begins);
+      const b = own(a, at(time));
+      return way + Math.hypot(b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z) + (Math.abs(degreesFrom(a.pan, b.pan)) / DEGREES) * AHEAD_M;
+    }, 0),
+    keyed,
     legs,
     rests,
-    tell: (leg) => moveWords(at, leg, aimed, (a, b) => slides(a, b, nearest(leg), aspect)),
-    holds: (rest) => slidesBy(rest, nearest(rest), (time) => view.at(time).camera) <= STILL,
-    turns: (rest) => slidesBy(rest, nearest(rest), at) > STILL,
+    tell: (leg) => moveWords([leg.from, ...during(leg)].map(at), leg, aimed, (a, ...later) => slides(a, later.map((b) => own(a, b)), nearest(leg), aspect)),
+    holds: (rest) => slidesBy(rest, FAR_M, played) <= STILL && slidesBy(rest, nearest(rest), played) <= STILL,
+    turns: (rest) => slidesBy(rest, FAR_M, at) > STILL,
   };
 }
 
 /** What a leg does, in words: each part that is large enough to tell, or the one that is seen most. */
-function moveWords(at: (time: number) => CameraState, { from, to }: Stretch, aimed: boolean, slid: (a: CameraState, b: CameraState) => number): { words: string; large: boolean } {
-  const path = Array.from({ length: 21 }, (_, step) => at(from + ((to - from) * step) / 20));
+function moveWords(path: readonly CameraState[], { from, to }: Stretch, aimed: boolean, slid: (a: CameraState, ...later: CameraState[]) => number): { words: string; large: boolean } {
   const [a, b] = [path[0]!, path[path.length - 1]!];
   const { forward, right } = cameraBasis(a.pan, 0, 0);
   const moved = { x: b.position.x - a.position.x, y: b.position.y - a.position.y, z: b.position.z - a.position.z };
@@ -356,8 +463,9 @@ function moveWords(at: (time: number) => CameraState, { from, to }: Stretch, aim
   ];
   const told = parts.filter((part) => part.told);
   if (told.length > 0) return { words: told.map(({ words }) => words).join(', '), large: true };
+  if (slid(a, b) < slid(a, ...path) / 2) return { words: 'moves, and comes back to where it began', large: false };
   const [most] = parts.map(({ words, alone }) => ({ words, share: slid(a, { ...a, ...alone }) })).sort((x, y) => y.share - x.share);
-  return { words: most!.share > STILL / 2 ? most!.words : 'moves, and comes back to where it began', large: false };
+  return { words: most!.words, large: false };
 }
 
 /* ------------------------------------------ told ------------------------------------------- */
@@ -415,8 +523,8 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   const inScene = pathOf(view);
   const onIt = camera.rig === 'carMount' && camera.mountEntityId !== undefined ? pathOf(view, camera.mountEntityId) : inScene;
   // On what stands, or left behind by what drives off, it is a camera like any other.
-  const mount = onIt.way < inScene.way * 0.99 ? camera.mountEntityId : undefined;
-  const shaken = camera.rig === 'handheld' && camera.rigIntensity > 0;
+  const mount = onIt.way < inScene.way - Math.max(0.01, inScene.way * 0.01) ? camera.mountEntityId : undefined;
+  const shaken = camera.rig === 'handheld' && camera.rigIntensity >= LEAST_SHAKE;
   const { keyed, legs, rests, tell, holds, turns } = mount === undefined ? inScene : onIt;
   const { opening, brief } = framingWords(view, legs.length > 0, withNumbers);
   const sentences: string[] = [];
@@ -432,6 +540,8 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
   /** In one place it may still shake in a hand, or turn after whoever is in its aim. */
   const waits = (rest: Stretch): string => (mount !== undefined ? `is fixed to ${them}` : shaken || !holds(rest) ? 'stays in its place' : 'holds still');
   const until = (time: number): string => (time < duration ? ` until ${second(time)} s` : '');
+  /** A cut made of two keys begins and ends at one time, as it is told. */
+  const atOnce = ({ from, to }: Stretch): boolean => second(from) === second(to);
 
   if (legs.length === 0) {
     say(mount === undefined ? `The camera ${waits({ from: begins, to: duration })} throughout${clock ? ' this shot' : ''}` : `The camera is fixed to ${view.nameOf(mount)} and ${rides} with ${them}`, 0);
@@ -453,11 +563,11 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
       const jump = jumpOf(leg);
       if (jump) {
         const words = `jumps to ${jump.metres > 0.3 ? 'another place' : jump.degrees > 10 ? 'look another way' : 'another lens'} at ${second(leg.to)} s, as a cut does`;
-        return { from: leg.from, words, counts: countWords(`${it} ${words}`) };
+        return { from: leg.from, words, counts: countWords(`Then it ${words}`) };
       }
-      const when = leg.from <= begins + 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : `from ${second(leg.from)} to ${second(leg.to)} s`;
+      const when = leg.from <= begins + 0.1 && leg.to >= duration - 0.1 ? 'over the whole shot' : atOnce(leg) ? `at ${second(leg.from)} s` : `from ${second(leg.from)} to ${second(leg.to)} s`;
       const { words, large } = tell(leg);
-      return { from: leg.from, words: `${words}, ${when}`, counts: large ? countWords(`${it} ${words}, ${when}`) : 0 };
+      return { from: leg.from, words: `${words}, ${when}`, counts: large ? countWords(`Then it ${words}, ${when}`) : 0 };
     };
     // However many of a camera's many keys are told, they count as the one move they come to.
     const once = keyed.length > MOST_LEGS ? moveIn({ from: keyed[0]!.from, to: keyed[keyed.length - 1]!.to }).counts : null;
@@ -473,7 +583,7 @@ export function cameraTold(view: LayoutShotView, withNumbers: boolean, clock?: (
     let [time, moved] = [begins, false];
     const goesOn = (to: number): void => {
       if (to <= time) return;
-      clauses.push(`moves ${moved ? 'again' : 'as in the reference video'}${until(to)}`);
+      clauses.push(atOnce({ from: time, to }) ? `jumps${moved ? '' : ' as in the reference video'}` : `moves ${moved ? 'again' : 'as in the reference video'}${until(to)}`);
       moved = true;
     };
     for (const rest of rests) {

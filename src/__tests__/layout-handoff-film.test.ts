@@ -137,7 +137,7 @@ describe('the camera of each cut', () => {
   it('is told with every cut, whether the model takes the clip or not, and holds still only where that cut does', () => {
     for (const model of [ROOMY, HAPPY]) {
       const { cuts, prompt } = told(model, THREE, TAXI);
-      expect(cuts[1]!.words, model.id).toMatch(/Medium close-up from behind, .*at eye level.*\. The camera holds still throughout this shot\./u);
+      expect(cuts[1]!.words, model.id).toMatch(/Medium close-up from behind JUNE, .*at eye level.*\. The camera holds still throughout this shot\./u);
       expect(prompt.match(/holds still/gu), model.id).toHaveLength(1);
       expect(prompt, model.id).not.toMatch(/holds still throughout\./u);
       for (const cut of [cuts[0]!, cuts[2]!]) expect(cut.words, model.id).toMatch(/Opens on a wide shot from behind JUNE, .*at hip height/u);
@@ -309,6 +309,20 @@ describe('a cut that begins after things in its shot did', () => {
     expect(second).toMatch(/JUNE grins widely, teeth showing/u);
     expect(second).toMatch(/The focus is on JUNE/u);
     expect(second).not.toMatch(/catches|breaks into|sad/u);
+  });
+
+  it('does not turn a head again that turned before it, and does tell one that turns in it', () => {
+    const turned = [...STREET.slice(0, -2), { op: 'perform_face', shotId: 'sh1', entityId: 'june', beats: [{ atS: 1, expression: 'sad', headTurnDeg: 40 }, { atS: 7.5, expression: 'sad' }] }];
+    const [, later] = buildLayoutFilmHandoff(build([{ shotId: 'sh1', from: 0, to: 2.5 }, { shotId: 'sh1', from: 6, to: 9 }], turned), 'fm1', ROOMY).cuts.map((cut) => cut.words);
+    expect(later).toMatch(/JUNE looks sad/u);
+    expect(later).toMatch(/JUNE turns the head back to the front/u);
+    expect(later).not.toMatch(/to their left|to their right/u);
+  });
+
+  it('asks once who is filmed where nobody has a name, however many cuts show them', () => {
+    const nameless = STREET.map((op) => ('label' in op ? { ...op, label: undefined } : op));
+    const { missing } = buildLayoutFilmHandoff(build([{ shotId: 'sh1', from: 0, to: 2.5 }, { shotId: 'sh1', from: 6, to: 9 }], nameless), 'fm1', ROOMY);
+    expect(missing.filter((line) => line.startsWith('Looks:'))).toEqual([expect.stringMatching(/^Looks: how the person and the place should look/u)]);
   });
 
   it('says of what burst before it that it is under way, and what the colours of the clip are for the whole film', () => {

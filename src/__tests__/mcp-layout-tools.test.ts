@@ -386,6 +386,15 @@ describe('list_layouts and get_layout', () => {
     const asked = await call('get_layout', { layout_id: LAYOUT, marks_of: Array.from({ length: 20 }, (_, i) => `d-${i + 1}`) });
     expect(asked.data.truncated).toBeUndefined();
     expect(asked.data.left_out[0]).toMatch(/marks did not fit/u);
+    // Expressions are counted with the marks, and the operation that sets them replaces them all.
+    const faces = staged(
+      { op: 'stage_routine', shotId: 'sh1', kind: 'dance', performers: 30, idPrefix: 'd', x: 0, z: 0, formationChange: true },
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'act', assetId: 'person.actor', x: 9, z: 9 },
+      { op: 'perform_face', shotId: 'sh1', entityId: 'act', beats: [{ atS: 1, expression: 'smile' }] },
+    );
+    expect((await harness({ doc: faces }).call('get_layout', { layout_id: LAYOUT })).data.left_out).toEqual([
+      "It has many marks: name entities or shots in marks_of for theirs. Expressions (face) are counted with them, and perform_face replaces a person's whole list: read theirs before you change one.",
+    ]);
     expect(JSON.stringify(asked.data).length).toBeLessThan(MCP_RESULT_CHARACTER_CAP);
   });
 });
@@ -834,7 +843,7 @@ describe('a clip of a layout, asked for and waited for', () => {
   });
 
   it('is an open studio’s where the server does not draw it, and says why', async () => {
-    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
+    for (const [why, words] of [['off', /^(?![^]*This (shot|server has))[^]*ask the person to open/u], ['too_long', /This shot would take longer[^]*ask the person to open/u], ['too_heavy', /too much close to the camera[^]*with fewer things or effects there[^]*ask the person to open/u], ['day_used', /all the clips it draws in a UTC day[^]*ask the person to open/u]] as const) {
       const { call, wake } = asking({ by: 'studio', why });
       const { data, text } = await call('request_layout_export', { layout_id: LAYOUT });
       expect(data.drawn_by, why).toBe('studio');
