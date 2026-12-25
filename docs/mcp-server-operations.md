@@ -928,8 +928,8 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   break: past it the picture is drawn coarse and says so. An answer has one for all its frames
   (`work`): the ones past it are not drawn, and are named. A plan's paths are paid from `planWork`
   too, up to `poseWork`: marks that crowd together share a moment, wider apart the more it would
-  cost, the answer says how many have none of their own, and other calls get a turn every 50
-  moments. On the dev Mac a limit's worth is about a
+  cost (and then the answer says how many have none of their own), and other calls get a turn every
+  50 moments. On the dev Mac a limit's worth is about a
   quarter of a second for a plan and a second for a whole answer. To change one, measure
   the heaviest layout again: 39 clouds of scale 4, one in another, held the server for 11 seconds
   before there were limits.

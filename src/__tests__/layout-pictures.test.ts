@@ -246,6 +246,17 @@ describe('what a picture may cost', () => {
     expect(words).not.toContain('Not in the paths');
   });
 
+  it('says nothing of a fight’s marks that fall together: no limit left them out', async () => {
+    const { words } = await drawLayoutPictures(made([
+      add('red', 'person.man', -0.6, 0), add('blue', 'person.woman', 0.6, 0), camera('sh1', 0, 6),
+      { op: 'perform_fight', shotId: 'sh1', beats: [
+        { atS: 0.8, by: 'red', on: 'blue', move: 'jab', at: 'head', outcome: 'blocked' }, { atS: 1.3, by: 'red', on: 'blue', move: 'cross', at: 'body', outcome: 'lands' },
+        { atS: 1.9, by: 'blue', on: 'red', move: 'high_kick', at: 'head', outcome: 'ducked' }, { atS: 2.45, by: 'red', on: 'blue', move: 'uppercut', at: 'head', outcome: 'knocks_down' },
+      ] },
+    ]), { kind: 'above', shotId: 'sh1' });
+    expect(words).not.toContain('Not in the paths');
+  });
+
   it('draws a moment asked for twice once', async () => {
     const { drawn } = await drawLayoutPictures(made([add('ana', 'person.woman', 0, 0), camera('sh1', 0, 6)]), { kind: 'shot', shotId: 'sh1', at: [0, 0, 1, 1] });
     expect(drawn.map((one) => one.at_s)).toEqual([0, 1]);
