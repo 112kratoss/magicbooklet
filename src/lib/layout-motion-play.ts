@@ -206,22 +206,44 @@ function tidied(n: number): number {
 /** Whether these are the marks of somebody a ready-made motion was given, and not of one who is chased, whose footwork is a run. */
 const holdsMotion = (marks: readonly LayoutActorMark[]): boolean => marks.some((mark) => mark.keepFacing) && marks.every((mark) => !mark.keepFacing || (mark.gait === 'stand' && !mark.hit));
 
+/** No two marks of a motion are further apart than this, metres: one with its pose that is, was given another place. */
+const STRIDE_M = 1.5;
+
+/** How far a place is from the straight way between two others, over the ground, metres. */
+function offTheWay(from: V3, to: V3, at: V3): number {
+  const [x, z] = [to.x - from.x, to.z - from.z];
+  const u = Math.min(1, Math.max(0, ((at.x - from.x) * x + (at.z - from.z) * z) / (x * x + z * z || 1)));
+  return Math.hypot(at.x - from.x - u * x, at.z - from.z - u * z);
+}
+
+/**
+ * Whether a mark that is not a motion's own is where the motion has them: where its mark before left
+ * them, or on the way from there to its next. Sat down at a mark of the motion itself, it still has
+ * the motion's pose, and that is as far off as one mark is from another.
+ */
+function goesWith(left: ActorMark, mark: ActorMark, next: ActorMark | undefined, scale: number): boolean {
+  if (mark.via?.length) return false;
+  const on = next?.keepFacing && Math.hypot(next.position.x - left.position.x, next.position.z - left.position.z) <= STRIDE_M * scale ? next : left;
+  return offTheWay(left.position, on.position, mark.position) <= (mark.joints ? STRIDE_M : THERE_M) * scale + HAIR_M;
+}
+
 /**
  * The marks of somebody who is turned by so much where they stand: the motion they were given turns
- * with them, about that place, and with it what they do where it left them, such as sitting down
- * there. Where they were told to walk, and a chase, stay as they are; that nobody is fighting is the
- * caller's to know. The same list where there is nothing to turn.
+ * with them, about that place, and with it what they do where it has them, such as sitting down
+ * there. What they were told of the room stays: a place to walk to, a way to look, a seat
+ * (`isSeated`, the caller's to know, as it is that nobody is fighting); and so does a chase. The same
+ * list where there is nothing to turn.
  */
-export function turnedWith<Mark extends LayoutActorMark>(marks: readonly Mark[], about: V3, by: number, scale: number): readonly Mark[] {
+export function turnedWith<Mark extends LayoutActorMark>(marks: readonly Mark[], about: V3, by: number, scale: number, isSeated: (mark: Mark) => boolean): readonly Mark[] {
   if (by === 0 || !holdsMotion(marks)) return marks;
   const [c, s] = [Math.cos(by), Math.sin(by)];
-  let left: V3 | null = null;
-  return marks.map((mark) => {
-    if (mark.keepFacing && mark.arriveHeading !== undefined) left = mark.position;
-    else if (left && !staysAt(left, mark, scale)) left = null;
+  let left: Mark | null = null;
+  return marks.map((mark, nth) => {
+    if (mark.keepFacing && mark.arriveHeading !== undefined) left = mark;
+    else if (left && (!goesWith(left, mark, marks[nth + 1], scale) || isSeated(mark))) left = null;
     if (!left) return mark;
     const [x, z] = [mark.position.x - about.x, mark.position.z - about.z];
-    const facing = mark.arriveHeading === undefined ? undefined : mark.arriveHeading + by;
+    const facing = mark.arriveHeading !== undefined && mark.arriveHeading === left.arriveHeading ? mark.arriveHeading + by : undefined;
     return {
       ...mark,
       ...(facing === undefined ? {} : { arriveHeading: tidied(Math.abs(facing) > Math.PI * 2 ? facing - Math.sign(facing) * Math.PI * 2 : facing) }),
@@ -265,10 +287,12 @@ export function keptOnTheFloor(marks: ActorMark[], { assetId, scale, floorY }: {
 
 /** A mark this near is where they already are, metres: they stand up into it. */
 const THERE_M = 0.15;
+/** What is laid down at just that distance is within it, whichever way it is turned. */
+const HAIR_M = 1e-5;
 /** No way is shorter than a moment, however quick they are, seconds. */
 const STEP_S = 0.3;
 const WALK_MS = 1.4;
-const staysAt = (from: V3, next: ActorMark, scale: number): boolean => Math.hypot(next.position.x - from.x, next.position.z - from.z) <= THERE_M * scale && !next.via?.length;
+const staysAt = (from: V3, next: ActorMark, scale: number): boolean => Math.hypot(next.position.x - from.x, next.position.z - from.z) <= THERE_M * scale + HAIR_M && !next.via?.length;
 
 /**
  * The marks that get somebody up from the pose a motion left them in, before a mark that has them on

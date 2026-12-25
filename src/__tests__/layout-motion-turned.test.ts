@@ -5,6 +5,7 @@ import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutActorMark, LayoutDoc } from '@/lib/layout-doc-limits';
 import { validateLayoutDoc } from '@/lib/layout-doc-validator';
 import type { LayoutOp } from '@/lib/layout-op-schemas';
+import { turnedWith } from '@/lib/layout-motion-play';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { MOTION_PRESETS } from '@/vendor/blockout/engine/motions';
@@ -64,11 +65,55 @@ describe('somebody turned after they were given a motion', () => {
     const own = marksOf(turned).filter((mark) => !mark.keepFacing);
     const left = marksOf(turned).filter((mark) => mark.keepFacing && !mark.fallen).at(-1)!.position;
     expect(own.map((mark) => Math.hypot(mark.position.x - left.x, mark.position.z - left.z) < 0.11)).toEqual([true, true, false]);
-    expect(own[1]!.arriveHeading! * (180 / Math.PI)).toBeCloseTo(120);
+    // The way they were told to look is a way in the room.
+    expect(own[1]!.arriveHeading! * (180 / Math.PI)).toBeCloseTo(30);
     expect(own[2]).toEqual(marksOf(doc).at(-1));
-    // Turned back they are as before; a facing somebody was told is kept to a millionth.
-    const facings = (of: LayoutDoc) => marksOf(of).map((mark) => ({ ...mark, arriveHeading: mark.arriveHeading === undefined ? null : Math.round(mark.arriveHeading * 1e5) }));
-    expect(facings(edited(turned, turn(0)))).toEqual(facings(doc));
+    expect(marksOf(edited(turned, turn(0)))).toEqual(marksOf(doc));
+  });
+
+  it('look where they were told to after it, whichever way they are turned', () => {
+    const doc = edited(doing('wave'), lasting(12), { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: 10, x: 1, z: -2, gait: 'stand', faceHeadingDeg: -90 } } as LayoutOp);
+    expect(marksOf(edited(doc, turn(180))).at(-1)).toEqual(marksOf(doc).at(-1));
+  });
+
+  // Those whose last marks are the furthest apart, or on the ground.
+  it.each(['crawl', 'blown-back-explosion', 'goal-celebration', 'ledge-shimmy', 'dive-roll', 'dragged-by-feet', 'crawl-fast-military'])('%s: sat down at a mark of the motion itself, or stopped in the middle of it, they stay on its way', (id) => {
+    const alone = doing(id);
+    const last = marksOf(alone).at(-1)!;
+    const sat = edited(alone, { op: 'update_mark', shotId: 'sh1', entityId: 'max', markId: last.id, gait: 'sit' } as LayoutOp);
+    const [before, after] = marksOf(alone).filter((mark) => mark.keepFacing).slice(2, 4) as [LayoutActorMark, LayoutActorMark];
+    const halfway = (axis: 'x' | 'z') => Math.round((before.position[axis] + after.position[axis]) * 500) / 1000;
+    const middle = { x: halfway('x'), z: halfway('z') };
+    const stopped = edited(alone, { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: (before.time + after.time) / 2, ...middle, gait: 'stand' } } as LayoutOp);
+    for (const doc of [sat, stopped]) {
+      const turned = edited(doc, turn(90));
+      const steps = (of: LayoutDoc) => marksOf(of).slice(1).map((mark, nth) => Math.hypot(mark.position.x - marksOf(of)[nth]!.position.x, mark.position.z - marksOf(of)[nth]!.position.z));
+      steps(turned).forEach((step, nth) => expect(step, `step ${nth}`).toBeCloseTo(steps(doc)[nth]!, 2));
+      expect(marksOf(edited(turned, turn(0)))).toEqual(marksOf(doc));
+    }
+  });
+
+  it.each([10, 90, 180])('stay on the chair they were told to sit on, turned to %i', (heading) => {
+    const alone = doing('crawl');
+    const { time, position: { x, z } } = marksOf(alone).at(-1)!;
+    const doc = edited(
+      alone,
+      lasting(20),
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'seat', assetId: 'furniture.chair', x, z } as LayoutOp,
+      { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: time + 6, x, z, gait: 'sit' } } as LayoutOp,
+    );
+    expect(marksOf(edited(doc, turn(heading))).at(-1)).toEqual(marksOf(doc).at(-1));
+  });
+
+  it('walks between two motions to where it was told to, and what is near is so for the size they had', () => {
+    const mark = (time: number, x: number, more: object = {}) => ({ id: `m${time}`, time, position: { x, y: 0, z: 0 }, gait: 'stand', hold: 0, easeIn: 0, easeOut: 0, ...more }) as LayoutActorMark;
+    const own = { keepFacing: true, arriveHeading: 0 };
+    const marks = [mark(0, 0, own), mark(1, 0.4, own), mark(3, 3, { gait: 'walk' }), mark(5, 6, own), mark(6, 6.1, { gait: 'sit' })];
+    const turned = turnedWith(marks, { x: 0, y: 0, z: 0 }, Math.PI / 2, 1, () => false);
+    expect(turned.map(({ position: { x, z } }) => [x, z])).toEqual([[0, 0], [0, -0.4], [3, 0], [0, -6], [0, -6.1]]);
+    // Three times as large, a mark 0.3 m off is where they already are; told their size in the same breath, it is the size they had.
+    const large = edited(createLayoutDoc(), man(0, { scale: 3 }), lasting(8), play('wave'), lasting(20), { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: 12, x: 1.3, z: -2, gait: 'sit' } } as LayoutOp);
+    expect(marksOf(edited(large, turn(90, { scale: 1 }))).at(-1)!.position).toMatchObject({ x: 1, z: -2.3 });
   });
 
   it('leaves alone where they were told to walk, before it and after it', () => {

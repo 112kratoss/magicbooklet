@@ -35,6 +35,7 @@ const MODULES = [
   'layout-projects.ts',
   'layout-report-lines.ts',
   'layout-scene-pose.ts',
+  'layout-seats.ts',
   'layout-shot-report.ts',
   'layout-cues.ts',
   'layout-handoff-camera.ts',

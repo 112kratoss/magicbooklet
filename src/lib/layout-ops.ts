@@ -71,6 +71,7 @@ import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
 import { getsUpFromPose, keptOnTheFloor, motionMarks, risesOffTheFloor, turnedWith } from './layout-motion-play';
 import { LAYOUT_CUES, type LayoutCue } from './layout-cues';
+import { isSeat } from './layout-seats';
 import { LAYOUT_LAMP_DEFAULTS, LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE, headingOfSide, sunAzimuthFromHeading, type LayoutLamp } from './layout-light';
 import { layoutLegSpeed, layoutRunSpeed, validateLayoutDoc, type LayoutDocIssue } from './layout-doc-validator';
 import {
@@ -1288,7 +1289,7 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
       const from = entity.transform.position;
       const to = { x: op.x ?? from.x, y: op.y ?? from.y, z: op.z ?? from.z };
       const by = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
-      const faced = entity.transform.rotationY;
+      const { rotationY: faced, scale: sized } = entity.transform;
       entity.transform.position = to;
       if (op.headingDeg !== undefined) entity.transform.rotationY = toRad(op.headingDeg);
       if (op.scale !== undefined) entity.transform.scale = op.scale;
@@ -1308,10 +1309,13 @@ function applyOne(doc: LayoutDoc, op: LayoutOp, motion: BatchMotion): string | v
         }
       }
       // A motion they were given is done the way they face; a fight is the way it was staged.
+      const isSeated = ({ gait, position }: LayoutActorMark): boolean =>
+        (gait === 'sit' || gait === 'lie') &&
+        scene.entities.some(({ assetId, transform: seat }) => isSeat({ assetId }) && Math.hypot(position.x - seat.position.x, position.z - seat.position.z) <= assetSpec(assetId).footprint * seat.scale);
       for (const take of scene.blocking) {
         if (take.tracks.some((track) => track.marks.some((mark) => mark.hit && (track.entityId === entity.id || mark.hit.on === entity.id)))) continue;
         const marks = marksOf(take, entity);
-        const turned = turnedWith(marks, to, entity.transform.rotationY - faced, entity.transform.scale);
+        const turned = turnedWith(marks, to, entity.transform.rotationY - faced, sized, isSeated);
         if (turned !== marks) setTrack(scene, take, entity, [...turned]);
       }
       // How soon somebody has to get up goes with their size.
