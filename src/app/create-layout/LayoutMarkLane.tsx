@@ -35,7 +35,8 @@ export default function LayoutMarkLane() {
     return id ? subjectName(sceneOf(state), id) : null;
   });
   const words = LAYOUT_STUDIO_WORDS.lane;
-  const delivering = useLayoutStudio((state) => state.mode === 'deliver');
+  // A film on screen too: the times over the lane are then the film's, and the marks are a shot's.
+  const delivering = useLayoutStudio((state) => state.mode === 'deliver' || state.filmView !== null);
   const shooting = useLayoutStudio((state) => state.mode === 'shoot');
   const selectedMarkId = selection?.kind === 'mark' ? selection.markId : null;
   const isCamera = laneId === CAMERA_LANE_ID;

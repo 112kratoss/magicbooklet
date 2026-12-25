@@ -52,6 +52,16 @@ export const LAYOUT_FEATURES = {
   presence: { keys: ['presence'] },
   /** Fire, smoke, weather, beams and blasts (layout-effects.ts). */
   effects: { keys: ['effects'] },
+  /** A camera that flows through its keys: every shot made since 2026-12-24 (layout-camera-stops.ts). */
+  cameraPath: { keys: ['path'] },
+  /** A camera shaken at moments of its shot. */
+  cameraShakes: { keys: ['shakes'] },
+  /** Who is in focus, from when. */
+  focus: { keys: ['focus'] },
+  /** Shots cut into one film (layout-film-frames.ts). */
+  film: { keys: ['films'] },
+  /** A camera's key put into its way, which goes on as it went (layout-camera-window.ts). */
+  cameraTravel: { keys: ['partOf'] },
 } as const satisfies Readonly<Record<string, LayoutFeature>>;
 
 export type LayoutFeatureName = keyof typeof LAYOUT_FEATURES;

@@ -59,12 +59,11 @@ export const LAYOUT_ASSISTANT_LIMITS = {
 } as const;
 
 /**
- * Operations the assistant is not offered and may not send, though the parser knows them: the
- * studio shows one shot of one scene and has no way to open another, so a shot or a scene made by
- * a message would be charged for and seen by nobody. An agent over MCP may make them: it is not
- * sold to the creator in the studio's own panel. To be given back when the studio can switch shots.
+ * Operations the assistant is not offered and may not send, though the parser knows them: what a
+ * message would be charged for and the studio could not show. None now. Making a shot or a scene
+ * was one until the studio could open another (the film strip, 2026-12-24).
  */
-export const LAYOUT_ASSISTANT_WITHHELD_OPS: readonly string[] = ['create_shot', 'create_scene'];
+export const LAYOUT_ASSISTANT_WITHHELD_OPS: readonly string[] = [];
 /**
  * Fields of an operation the assistant is not offered and may not send. It is never shown the
  * creator's pictures, so a picture from it would be a guess: they choose one in the studio, by eye.
@@ -79,7 +78,10 @@ export const LAYOUT_ASSISTANT_WITHHELD_FIELDS: Readonly<Record<string, { fields:
  */
 export const LAYOUT_ASSISTANT_SHOW_OP = 'show_operations';
 export const LAYOUT_ASSISTANT_WITHHELD_WORDS =
-  'The studio shows one shot of one scene: making another shot or scene is not available here yet. Send no operations for it, and say so in reply, with what can be done in the open shot instead.';
+  'The studio cannot show this yet, so it is not available here. Send no operations for it, and say so in reply, with what can be done in the open shot instead.';
+/** Why a list of cuts is refused for a film whose cuts the message only counts: the ones not shown would be lost, or made up. */
+export const LAYOUT_ASSISTANT_FILM_NOT_SHOWN_WORDS =
+  'This film has more cuts than were shown here, so a new list would lose the others. Send no set_film for it, and say in reply that this film is changed one cut at a time: press the cut on the strip under the timeline in Shoot, and its settings open beside it. Or they open one of the shots of the film and ask again.';
 
 /** Why an operation of the assistant's is not taken, whatever the parser would say of it, or null where it may go on. */
 export function layoutAssistantWithheldWords(operation: unknown): string | null {

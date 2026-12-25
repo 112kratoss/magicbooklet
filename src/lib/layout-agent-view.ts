@@ -20,6 +20,7 @@ import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
 import type { LayoutHiddenFinder } from './layout-hidden';
 import type { LayoutFinishedLook } from './layout-look';
 import { faceBeatInputs, type FaceBeat } from './layout-face';
+import { shotsWrittenByFilms } from './layout-film-view';
 import type { LayoutOp } from './layout-op-schemas';
 import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemSubject, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
@@ -227,6 +228,9 @@ function shotView(shot: LayoutShot, withKeys: boolean, budget: MarkBudget): View
     camera: {
       rig: camera.rig,
       sensor: camera.sensorId,
+      path: camera.path ?? 'stops',
+      ...(camera.shakes ? { shakes: camera.shakes.map((shake) => ({ atS: metres(shake.time), durationS: metres(shake.duration), strength: metres(shake.strength), feel: shake.feel })) } : {}),
+      ...(camera.focus ? { focus: camera.focus.map((pull) => ({ atS: metres(pull.time), on: pull.entityId, overS: metres(pull.duration) })) } : {}),
       ...(camera.mountEntityId ? { mounted_on: camera.mountEntityId } : {}),
       ...(camera.mountEntityId && camera.rig === 'carMount' ? { keys_are: MOUNTED_KEYS_WORDS } : {}),
       ...(camera.trackEntityId ? { aim_locked_on: camera.trackEntityId } : {}),
@@ -309,11 +313,12 @@ export function viewLayout(doc: LayoutDoc, options: { sceneId?: string; marksOf?
 }
 
 /** Every place of a document an id names: what `marksOf` and a report may be asked for. */
-export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<string>; entities: Set<string> } {
+export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<string>; entities: Set<string>; films: Set<string> } {
   return {
     scenes: new Set(doc.scenes.map((scene) => scene.id)),
     shots: new Set(doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id))),
     entities: new Set(doc.scenes.flatMap((scene) => scene.entities.map((entity) => entity.id))),
+    films: new Set((doc.films ?? []).map((film) => film.id)),
   };
 }
 
@@ -333,6 +338,7 @@ export function shotsChangedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
       else if (Array.isArray(value)) for (const item of value) if (typeof item === 'string') named.add(item);
     }
   }
+  for (const shotId of shotsWrittenByFilms(ops)) named.add(shotId);
   // What a batch took away is in no scene of the document after it, so its scene cannot be told
   // from that document. The document from before says where it stood, and the batch itself names
   // the scene of what it placed and took away again. A removal neither explains may have been in
@@ -367,9 +373,13 @@ export function shotsChangedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
   return [...direct, ...beside, ...maybe];
 }
 
-/** The shots to report on after a batch: the ones it changed, or the first shot where it changed none that is still here. */
+/**
+ * The shots to report on after a batch: the ones it changed, or the first shot where it changed none
+ * that is still here. For one that only cut films, none: a film has a report of its own.
+ */
 export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
   const changed = shotsChangedBy(ops, doc, before);
+  if (changed.length === 0 && ops.length > 0 && ops.every((op) => op.op === 'set_film')) return [];
   return changed.length > 0 ? changed : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
 }
 

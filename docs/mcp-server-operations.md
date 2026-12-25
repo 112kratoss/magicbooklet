@@ -1036,8 +1036,8 @@ order by created_at desc;
   the shot and the title; with something unsaved the choice between the newer version and a copy
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
-- **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 37 operations and
+- **The operations' fields are not in the tool list.** As JSON Schema they are 20 KB, which every
+  connected agent would carry in every conversation. `edit_layout` names the 40 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
@@ -1209,6 +1209,58 @@ order by created_at desc;
   fog. Whoever rides in something that is away is away with it. `get_layout_export` adds the colours to the lines a prompt opens with, where
   the layout is still at the version the clip was drawn from. Times are the scene's, which its shots
   share, as marks are.
+- **A camera flows through its keys, or stops at each** (`path` in a shot's camera, set with
+  `set_camera_options`). A shot made anew since this shipped is stored with `flow` (a copy keeps its
+  original's way, and the studio's New shot is a copy): the camera passes its middle keys at speed and
+  stops only at a key with a hold, or where it turns straight back. A shot stored without the field
+  plays as the engine always had it, halting at every key, and its report carries a warning
+  (`camera_stops`) with the times and the operation that takes it through, for the keys it would go
+  through. A page or a server from
+  before knows no `path` and refuses the layout, so the release is rolled forward, never back.
+- **A camera move in a window of the shot** (`apply_camera_move` with `fromS` or `toS`) changes nothing
+  outside it: before it, and from the shot's next key on, every frame is the one it was. A key put into
+  the camera's way to that end carries the whole way it was put into (`partOf` on the key, the
+  `cameraTravel` feature), for as long as the keys at both ends of it are left as they are. The move
+  starts from where the camera is. One
+  whose kind starts elsewhere (a flyover) is jumped to, which the operation's line in `applied` names
+  with its second and how far. The shot's report warns of every such jump (`camera_jumps`), whoever wrote
+  the keys: a cut inside one shot, which a shot of its own avoids.
+- **A film is cuts of the layout's shots** (`set_film`: at most 4 films, 40 cuts each, 60 s). A cut is
+  a window of a shot in that shot's own seconds, comes in as a cut, a fade or a dissolve, and may play
+  slower or faster. `get_layout` gives `films` and `film_reports`, and so does an edit that touches a
+  film or a shot in one: `FILM` lists each cut's time and first frame, and the checks say where a cut
+  jumps, two people change sides, somebody turns round in mid-run, nobody is in the picture or action
+  is seen twice. A film's
+  clip is asked for with its id in `shot_id`; the request and the export are stored as a shot's are,
+  with the film's id and its first cut's scene, so no table changed. `get_layout_export` therefore reads
+  the layout to know a film's clip: it gives `film_id`, the cuts with their seconds while the layout is
+  still the version that was drawn, and an opening line that says the clip has cuts; the studio's
+  hand-off to the video creator says the same by `layoutFilm=1` in the address. A shot a film uses is not
+  deleted, nor made shorter than its cuts. The length is held to in whole frames, as the clip is drawn.
+- **Films past 24,000 characters are counted, not cut short**: `cut_count` in place of `cuts`, named in
+  `left_out`. The assistant in the studio has 8,000 for them, 16,000 where the open shot's own film needs
+  it, and is told which films it was not shown whole; a `set_film` with cuts for one of those is refused
+  (`LAYOUT_ASSISTANT_FILM_NOT_SHOWN_WORDS`), since the list would lose the cuts it did not see.
+- **Shakes are drawn and focus is told.** `set_camera_shakes` jolts the camera at moments, in the clip
+  too. `set_focus` says who is in focus from when; the clip stays sharp all through, since a blur would
+  hide the positions it is there to show, and the report warns when the one in focus is out of the
+  picture at any time they are (`focus_unseen`). The report has a line for each, `SHAKES` and `FOCUS`,
+  which `report_on` gives whole. A shake that should follow a blow takes the blow's second from the
+  report's `FIGHT` line; it is not tied to the blow, so once the fight is set again the line says which
+  jolt is on no blow, and the edit's own line in `applied` says which it left behind.
+- **The server's pictures show the shot's camera as the clip does**, flowing and shaken; a plan shows the
+  way it goes without its shakes. `get_layout` takes a film's id where a shot's goes: `pictures_at` is then
+  in the film's seconds, each moment drawn through the shot on screen (`film_at_s` beside its `at_s`),
+  and in a dissolve the one there is more of. No picture shows a dissolve or a fade.
+- **A subject missing from one shot is a problem only where no shot of its scene shows them**
+  (`never_in_frame`, since films): a close-up of one person used to be told that the others were never
+  in frame. A shot whose camera was never set shows nobody. A shot in which nobody with a name is ever
+  seen has a warning of its own (`nobody_in_frame`), whatever the others show. The problems of layouts
+  made before are listed anew by this rule.
+- **`films`, `shakes`, `focus` and `path` are new fields**, named in `LAYOUT_FEATURES`: a studio tab
+  from before them asks for a reload. A shot made anew has a `path`, so that is every new layout. A
+  server from before them refuses such a layout, so a release that has them is rolled forward, never
+  back.
 - **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`
   without); a vehicle's or a thing's mark takes none and is stored as `walk`, which the engine reads
   as driving. A gait given for one is kept and ignored by the report, which warns of a vehicle only

@@ -10,12 +10,17 @@
 // studio is left.
 import { isLayoutAssistantPricing, LAYOUT_ASSISTANT_LIMITS, LAYOUT_ASSISTANT_PRICING, type LayoutAssistantTurn } from './layout-assistant';
 import type { LayoutAssistantSend, LayoutAssistantSendAnswer } from './layout-assistant-client';
+import type { LayoutDoc } from './layout-doc-limits';
+import { layoutFilmById } from './layout-film-frames';
 import { layoutStudioAddress } from './layout-list';
+import { openLayoutShot } from './layout-studio-commands';
 import type { LayoutAssistantChange, LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import { layoutExportIsUnfinished, type LayoutStudioStore } from './layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 
 const WORDS = LAYOUT_STUDIO_WORDS.assistant;
+
+const shotIdsOf = (doc: LayoutDoc | null): string[] => (doc?.scenes ?? []).flatMap((scene) => scene.shots.map((shot) => shot.id));
 
 /**
  * Whether the studio offers the assistant: once its price is set (layout-assistant.ts). Until then
@@ -297,7 +302,17 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
       fromVersion: sent.docVersion,
       ...(answer.layout ? { title: answer.layout.title, doc: answer.layout.doc, features: answer.layout.features } : {}),
     };
+    // A shot the message asked for is opened as it arrives: the creator would else see nothing of it.
+    const known = new Set(shotIdsOf(store.getState().doc));
+    const openMade = (): void => {
+      // Not over a film in Deliver: the panel and the clip stay on it, and so does the view.
+      const { mode, doc, deliverFilmId } = store.getState();
+      if (mode === 'deliver' && layoutFilmById(doc, deliverFilmId ?? '')) return;
+      const made = shotIdsOf(doc).find((id) => !known.has(id));
+      if (made !== undefined) openLayoutShot(store, made);
+    };
     const took = await take(change, (how) => {
+      if (how === 'shown') openMade();
       // The promise that it will show here is kept or void, so it is no longer made.
       const newest = state.entries.at(-1)?.id === waitingId || state.entries.at(-1)?.id === answerId;
       const undoable = how === 'shown' && newest;
@@ -310,6 +325,7 @@ export function createLayoutStudioAssistant(options: LayoutStudioAssistantOption
     if (last) last.key = null;
     if (disposed) return;
     const shown = took === 'shown';
+    if (shown) openMade();
     answerId = add({
       role: 'assistant',
       text: answer.reply || WORDS.changedNoWords,

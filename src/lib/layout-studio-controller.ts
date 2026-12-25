@@ -9,12 +9,13 @@ import { SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import type { AspectId, GaitId, LightingPresetId, ShotSizeId } from '@/vendor/blockout/engine/types';
 
-import type { LayoutDoc, LayoutScene } from './layout-doc-limits';
+import type { LayoutCameraPath, LayoutDoc, LayoutScene } from './layout-doc-limits';
 import { LAYOUT_ID_PATTERN, LAYOUT_KIT_IDS, LAYOUT_LIMITS } from './layout-doc-limits';
 import type { LayoutCueKind } from './layout-cues';
 import { LAYOUT_LAMP_REACH_M, lampPosition } from './layout-light';
 import { effectFollows, effectKind, effectPlace, effectReaches, type EffectFamily, type EffectKindSpec, type EffectPart, type LayoutEffectAnchor, type LayoutEffectKind } from './layout-effects';
 import { faceBeatInputs, faceExpression } from './layout-face';
+import { selectedCutIn } from './layout-film-edit';
 import type { LayoutOp } from './layout-op-schemas';
 import { applyLayoutOps, layoutEntityHasMarks, layoutEntityPlace } from './layout-ops';
 import type { FollowedBlow } from './layout-effects-blows';
@@ -188,6 +189,8 @@ export interface LayoutStudioController {
   setLens(focalLengthMm: number, live?: boolean): void;
   setCameraHere(): void;
   setShot(change: { durationS?: number; aspect?: AspectId; notes?: string | null }): boolean;
+  /** Whether the shot's camera flows through its middle keys or stops at each. */
+  setCameraPath(path: LayoutCameraPath): void;
 }
 
 /** The name a creator knows a subject by: its label, or the name it was placed under. */
@@ -294,6 +297,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       time: Math.min(state.time, shotOf({ doc, ...place })?.duration ?? state.time),
       // An undo or a redo may have taken what was selected out of the layout.
       selection: selectionIn({ doc, ...place, selection: state.selection }),
+      filmCut: selectedCutIn(state.doc, doc, state.filmCut),
       saveState: waiting ? 'conflict' : 'unsaved',
       // A change is a new try at storing the layout: what was wrong with the last one is no longer said.
       ...(waiting ? {} : { saveProblem: null }),
@@ -442,7 +446,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     if (!open || !current) return null;
     const full = new ShotEvaluator(current, open).evaluate(time);
     const plain = { ...open, camera: { ...open.camera, rig: 'sticks' as const, rigIntensity: 0, mountEntityId: undefined, trackEntityId: undefined } };
-    const own = new ShotEvaluator(current, plain).evaluate(time).camera;
+    const own = new ShotEvaluator(current, plain).evaluate(time, false).camera;
     const mounted = open.camera.rig === 'carMount' && open.camera.mountEntityId !== undefined;
     const heading = mounted ? (full.entities.find((candidate) => candidate.entityId === open.camera.mountEntityId)?.heading ?? 0) : 0;
     // As filmed but for the aim lock: where the keys alone would point the camera from its
@@ -583,6 +587,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
         doc,
         ...stillHidden(open),
         selection: selectionIn({ ...open, selection: state.selection }),
+        filmCut: selectedCutIn(state.doc, doc, state.filmCut),
         time: Math.min(state.time, shotOf(open)?.duration ?? 0),
         ...historyFlags(),
         ...patch,
@@ -592,7 +597,7 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     replaceDocument(doc, patch) {
       history = EMPTY_LAYOUT_HISTORY;
       liveEdit = null;
-      store.setState({ doc, selection: null, tool: null, hidden: [], time: 0, playing: false, ...historyFlags(), ...patch });
+      store.setState({ doc, selection: null, filmCut: null, tool: null, hidden: [], time: 0, playing: false, ...historyFlags(), ...patch });
     },
 
     gesture(gesture) {
@@ -1115,7 +1120,11 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
       const open = shot();
       const subjectId = subject();
       if (!open || !subjectId) return say(EDITS.needsSubject, 'refused');
-      commit(EDITS.cameraMoveApplied(presetName), [{ op: 'apply_camera_move', shotId: open.id, presetId, subjectId }]);
+      // With a cut of this shot selected the move is that cut's: the rest of the shot keeps its camera.
+      const { doc, filmCut } = store.getState();
+      const cut = doc?.films?.find((film) => film.id === filmCut?.filmId)?.cuts[filmCut!.index];
+      const window = cut?.shotId === open.id && (cut.from > 0 || cut.to < open.duration) ? { fromS: cut.from, toS: cut.to } : {};
+      commit(EDITS.cameraMoveApplied(presetName), [{ op: 'apply_camera_move', shotId: open.id, presetId, subjectId, ...window }]);
     },
     frameSubject(size) {
       const open = shot();
@@ -1144,6 +1153,10 @@ export function createLayoutStudioController(store: LayoutStudioStore): LayoutSt
     },
     setCameraHere() {
       cameraHere(EDITS.cameraKeyAdded);
+    },
+    setCameraPath(path) {
+      const open = shot();
+      if (open && (open.camera.path ?? 'stops') !== path) commit(EDITS.cameraPath(path), [{ op: 'set_camera_options', shotId: open.id, path }]);
     },
     setShot(change) {
       const open = shot();

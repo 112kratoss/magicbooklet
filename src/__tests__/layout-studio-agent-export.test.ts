@@ -55,7 +55,7 @@ function studio(more: Partial<LayoutStudioState> = {}, busy = { now: false }) {
     upload,
     pause,
   });
-  const frames: LayoutCleanFrameSource = { canvas: {} as HTMLCanvasElement, draw: vi.fn() };
+  const frames: LayoutCleanFrameSource = { canvas: {} as HTMLCanvasElement, draw: vi.fn(), showShot: vi.fn(() => true) };
   deliver.attachFrames(frames);
   const claimExportRequest = vi.fn<LayoutStudioApi['claimExportRequest']>(async () => ({ ok: true, askedBy: 'Claude' }));
   const finishExportRequest = vi.fn<LayoutStudioApi['finishExportRequest']>(async () => 'finished');
@@ -114,6 +114,26 @@ describe('a clip an agent asked for', () => {
     expect(h.store.getState()).toMatchObject({ ...theirs, selection: { kind: 'camera' }, shotId: 'shot-2' });
     expect(h.recordExport.mock.calls[0]![1]).toMatchObject({ shotId: 'shot-2', durationS: 6 });
     expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ exportId: 'export-1' });
+  });
+
+  it('draws a film asked for by its id: the view on its first shot, the clip as long as its cuts', async () => {
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ drawImage: vi.fn(), fillRect: vi.fn() }) }) });
+    try {
+      const h = studio();
+      expect(h.controller.commit('Film', [{ op: 'set_film', filmId: 'film-1', name: 'Whiteout', cuts: [{ shotId: 'shot-2', toS: 2 }, { shotId: 'shot-1', toS: 1 }] }])).toBe(true);
+      h.store.setState({ docVersion: 4, saveState: 'saved' });
+      const done = h.agentExport.offer(h.request({ shotId: 'film-1' }));
+      await h.drawing();
+      expect(h.store.getState().agentExport).toMatchObject({ shotId: 'shot-2', filmId: 'film-1', shotName: 'Whiteout' });
+      expect(h.drawn).toMatchObject([{ sceneId: 'scene-1', shotId: 'shot-2', readOnly: true }]);
+      expect(h.exportLayoutClip.mock.calls[0]![1]).toMatchObject({ frameCount: 72, durationS: 3 });
+      h.finishDrawing();
+      await done;
+      expect(h.recordExport.mock.calls[0]![1]).toMatchObject({ sceneId: 'scene-1', shotId: 'film-1', durationS: 3 });
+      expect(h.finishExportRequest.mock.calls[0]![3]).toEqual({ exportId: 'export-1' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('holds the layout while it is drawn, and at no other time', async () => {

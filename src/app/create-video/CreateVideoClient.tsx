@@ -1272,6 +1272,8 @@ export interface CreateVideoPrefill {
     /** Layout Studio's hand-off (`layout-handoff-client.ts`): an export of a layout, and that layout. */
     layoutExportId?: string | null;
     layoutId?: string | null;
+    /** The clip is a film's, with cuts in it, and not of one shot. */
+    layoutFilm?: boolean;
 }
 
 const CATALOG_HANDLED_KEYS = ['mode', 'aspectRatio', 'sound', 'duration', 'resolution', 'fixedLens', 'isMultiShot', 'referenceMode'] as const;
@@ -1512,6 +1514,8 @@ function VideoCreator({
     const multiShotTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
     const elementsRef = useRef<VideoElementDraft[]>([]);
     const referenceVideosRef = useRef<SeedanceMediaReferenceDraft[]>([]);
+    /** The clip Layout Studio handed over that is a film's: the layout lines then say it has cuts. */
+    const filmLayoutClipRef = useRef<string | null>(null);
     const referenceAudiosRef = useRef<SeedanceMediaReferenceDraft[]>([]);
     const klingVideoElementsRef = useRef<KlingVideoElementDraft[]>([]);
     const [isDraggingKlingVideos, setIsDraggingKlingVideos] = useState(false);
@@ -3757,12 +3761,13 @@ function VideoCreator({
     /**
      * A reference video marked as the run's layout: it goes first, where the model's prompt
      * reads it, any other mark comes off, the model's lines go on top of the prompt and the run
-     * takes the clip's length.
+     * takes the clip's length. `film`: the clip is a film's, and its lines say it has cuts.
      */
-    const markLayoutClip = async (clipId: string) => {
+    const markLayoutClip = async (clipId: string, film = filmLayoutClipRef.current === clipId) => {
         const clip = referenceVideosRef.current.find((reference) => reference.id === clipId);
         if (!clip || !layoutGrammar) return;
-        setPrompt((current) => layoutPromptOnModel(current, { hasLayoutClip: true, modelId: selectedModel, carriesClips: true }));
+        if (film) filmLayoutClipRef.current = clipId;
+        setPrompt((current) => layoutPromptOnModel(current, { hasLayoutClip: true, modelId: selectedModel, carriesClips: true, film }));
         followLayoutClipLength(clip);
         await saveMediaReferences('video', withLayoutClip(referenceVideosRef.current, clipId));
     };
@@ -3852,7 +3857,7 @@ function VideoCreator({
         const said = layoutWaitNoticeRef.current;
         layoutWaitNoticeRef.current = null;
         if (said) setPickNotice((current) => (current === said ? null : current));
-        void markLayoutClip(clipId);
+        void markLayoutClip(clipId, prefill.layoutFilm === true);
     });
     const sayLayoutWaitsEvent = useEffectEvent((why: 'noSlot' | 'notMarked') => {
         const line = LAYOUT_HAND_OFF_WORDS[why](videoModel.displayName);
@@ -5372,7 +5377,9 @@ function VideoCreator({
                 modelId,
                 { mode: settings.mode, isMultiShot: nextModel.supportsMultiShot ? isMultiShot : false },
             ).referenceVideos.max > 0;
-            setPrompt((current) => layoutPromptOnModel(current, { hasLayoutClip: true, modelId, carriesClips }));
+            // A film's lines, taken off for a model with no clip, come back as a film's.
+            const film = filmLayoutClipRef.current === markedLayout.id || undefined;
+            setPrompt((current) => layoutPromptOnModel(current, { hasLayoutClip: true, modelId, carriesClips, film }));
             const followed = layoutLengthOnSwitch({
                 followed: layoutLengthFollowed({ said: layoutLength, clip: markedLayout, duration: currentDuration, lengths: lengthOptions }),
                 carried: carriesClips && layoutGrammarForModel(modelId) !== null,

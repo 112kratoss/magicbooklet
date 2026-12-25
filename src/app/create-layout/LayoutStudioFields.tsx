@@ -320,6 +320,23 @@ export function StudioIconButton({
   );
 }
 
+/** The design system's secondary button for a step that can run out while it has the focus: it stays where it is and does nothing, where a disabled one would drop the focus to the page. */
+export function StudioStepButton({ onClick, disabled, children }: { onClick: () => void; disabled: boolean; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="ui-button ui-focus-ring ui-button-secondary"
+      aria-disabled={disabled || undefined}
+      style={disabled ? STUDIO_DISABLED_STYLE : undefined}
+      onClick={() => {
+        if (!disabled) onClick();
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function StudioSectionTitle({ children }: { children: ReactNode }) {
   return (
     <Text as="h2" variant="label" className="px-3 pb-2 pt-1">

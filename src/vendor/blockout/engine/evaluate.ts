@@ -14,17 +14,21 @@ import { verticalFov } from './camera'
 import { easedProgress, lerp, lerpAngle, smoothstep } from './easing'
 import { GAITS, checkSpeed, type SpeedVerdict } from './gaits'
 import { Path, headingOf } from './path'
-import { RigNoise } from './rigs'
+import { FractalNoise1D } from './random'
+import { RigNoise, type RigOffset } from './rigs'
 import type {
   ActorMark,
   CameraMark,
   CameraState,
+  CameraTravel,
+  CameraTravelEnd,
   Entity,
   EntityState,
   GaitId,
   MarkBase,
   Scene,
   Shot,
+  ShotCamera,
   ShotState,
   V3,
   PoseBeat,
@@ -185,15 +189,27 @@ export class ShotEvaluator {
   readonly scene: Scene
   readonly shot: Shot
   private cameraLegs: Leg<CameraMark>[]
+  /** Magic Booklet: set where the camera flows through its keys (`path: 'flow'`). */
+  private cameraFlow: CameraFlow | null
+  /** Magic Booklet: the travel each leg of the camera is a part of, by the leg (`partOf`). */
+  private cameraTravels: (CameraTravel | null)[]
   private entityLegs = new Map<string, { entity: Entity; marks: ActorMark[]; legs: Leg<ActorMark>[] }>()
   private rigNoise: RigNoise
+  /** Magic Booklet: what shakes this shot's camera, each with noise of its own. */
+  private shakes: ShakeNoise[]
   private staticEntities: Entity[] = []
 
   constructor(scene: Scene, shot: Shot) {
     this.scene = scene
     this.shot = shot
     this.cameraLegs = shot.camera.marks.length >= 2 ? buildLegs(shot.camera.marks) : []
+    this.cameraTravels = cameraTravels(shot.camera.marks, shot.camera.path)
+    this.cameraFlow =
+      shot.camera.path === 'flow' && this.cameraLegs.length > 0
+        ? new CameraFlow(this.cameraLegs, this.cameraTravels)
+        : null
     this.rigNoise = new RigNoise(shot.camera.rig, shot.camera.seed)
+    this.shakes = layoutShakesAt(scene, shot).map((source, index) => new ShakeNoise(source, shot.camera.seed, index))
 
     const take = scene.blocking.find((b) => b.id === shot.blockingTakeId) ?? scene.blocking[0]
     const tracked = new Set<string>()
@@ -298,7 +314,48 @@ export class ShotEvaluator {
     }
   }
 
-  evaluate(t: number): ShotState {
+  /** The travel the camera's leg at a time is a part of. */
+  private travelAt(time: number): CameraTravel | null {
+    const index = this.cameraLegs.findIndex((leg) => time > leg.from.time && time < leg.to.time)
+    return this.cameraTravels[index] ?? null
+  }
+
+  /**
+   * Magic Booklet: the whole travel the camera is on at a time, its end among it, for a mark put
+   * there to be a part of. Null where it stands at a mark.
+   */
+  cameraTravelAt(time: number): CameraTravel | null {
+    const index = this.cameraLegs.findIndex((leg) => time <= leg.arriveTime)
+    const leg = this.cameraLegs[index]
+    if (!leg) return null
+    const known = this.cameraTravels[index]
+    if (known) return time > known.from.time ? known : null
+    if (time <= leg.departTime) return null
+    const rates = this.cameraFlow?.ratesOf(index)
+    const turns = this.cameraFlow?.turnsOf(index)
+    const end = (mark: CameraMark, at: number, ease: number, rate?: number[]): CameraTravelEnd => ({
+      time: at,
+      ease,
+      position: { ...mark.position },
+      pan: mark.pan,
+      tilt: mark.tilt,
+      roll: mark.roll,
+      focalLength: mark.focalLength,
+      ...(rate ? { rate } : {})
+    })
+    return {
+      from: end(leg.from, leg.departTime, leg.from.easeOut, rates?.[0]),
+      to: { ...end(leg.to, leg.arriveTime, leg.to.easeIn, rates?.[1]), ...turns }
+    }
+  }
+
+  /** Magic Booklet: whether anything shakes the camera at a time, of the shot's own or of the scene. */
+  isShaken(time: number): boolean {
+    return this.shakes.some((shake) => shake.isOn(time))
+  }
+
+  /** Magic Booklet: not `shaken`, the camera is where its keys and its rig have it, whatever shakes it. */
+  evaluate(t: number, shaken = true): ShotState {
     const time = Math.min(Math.max(0, t), this.shot.duration)
     const entities: EntityState[] = []
 
@@ -361,7 +418,7 @@ export class ShotEvaluator {
       }
     }
 
-    return { time, camera: this.evaluateCamera(time, entities), entities }
+    return { time, camera: this.evaluateCamera(time, entities, shaken), entities }
   }
 
   /**
@@ -423,7 +480,7 @@ export class ShotEvaluator {
     return latest.path.headingAt(latest.path.length)
   }
 
-  private evaluateCamera(time: number, entities: EntityState[]): CameraState {
+  private evaluateCamera(time: number, entities: EntityState[], shaken: boolean): CameraState {
     const cam = this.shot.camera
     const marks = cam.marks
 
@@ -450,26 +507,14 @@ export class ShotEvaluator {
       roll = m.roll
       focalLength = m.focalLength
       focusDistance = m.focusDistance
+    } else if (this.cameraFlow) {
+      ;({ position, pan, tilt, roll, focalLength, focusDistance } = this.cameraFlow.at(time))
     } else {
-      const r = evaluateTrack(marks, this.cameraLegs, time)
-      position = r.position
-      if (r.leg) {
-        const u = smoothstep(easedProgress(r.legProgress, r.leg.from.easeOut, r.leg.to.easeIn))
-        pan = lerpAngle(r.leg.from.pan, r.leg.to.pan, u)
-        tilt = lerpAngle(r.leg.from.tilt, r.leg.to.tilt, u)
-        roll = lerpAngle(r.leg.from.roll, r.leg.to.roll, u)
-        focalLength = lerp(r.leg.from.focalLength, r.leg.to.focalLength, u)
-        const f0 = r.leg.from.focusDistance
-        const f1 = r.leg.to.focusDistance
-        focusDistance = f0 !== undefined && f1 !== undefined ? lerp(f0, f1, u) : (f1 ?? f0)
-      } else {
-        const m = r.atMark!
-        pan = m.pan
-        tilt = m.tilt
-        roll = m.roll
-        focalLength = m.focalLength
-        focusDistance = m.focusDistance
-      }
+      const travel = this.cameraTravels.some(Boolean) ? this.travelAt(time) : null
+      const parted = travel ? travelMarks(travel) : null
+      ;({ position, pan, tilt, roll, focalLength, focusDistance } = parted
+        ? stoppingCamera(parted, buildLegs(parted), time)
+        : stoppingCamera(marks, this.cameraLegs, time))
     }
 
     // Car mount: marks are in the mount entity's local frame.
@@ -517,6 +562,19 @@ export class ShotEvaluator {
     }
 
     const noise = this.rigNoise.offsetAt(time, cam.rigIntensity)
+    if (shaken && this.isShaken(time)) {
+      for (const shake of this.shakes) {
+        const by = shake.offsetAt(time, position)
+        noise.dx += by.dx
+        noise.dy += by.dy
+        noise.dz += by.dz
+        noise.dpan += by.dpan
+        noise.dtilt += by.dtilt
+        noise.droll += by.droll
+      }
+      // A blow does not put a camera near the floor through it.
+      noise.dy = Math.max(noise.dy, Math.min(0, SHAKE_FLOOR_M - position.y))
+    }
     return {
       position: {
         x: position.x + noise.dx,
@@ -611,8 +669,12 @@ export class ShotEvaluator {
         out.push({ entityId: entity.id, color: entity.label?.color, points: leg.path.polyline() })
       }
     }
-    for (const leg of this.cameraLegs) {
-      out.push({ entityId: 'camera', points: leg.path.polyline() })
+    if (this.cameraFlow) {
+      out.push({ entityId: 'camera', points: this.cameraFlow.polyline() })
+    } else {
+      for (const leg of this.cameraLegs) {
+        out.push({ entityId: 'camera', points: leg.path.polyline() })
+      }
     }
     return out
   }
@@ -665,4 +727,399 @@ export function layeredJoints(
     joints[key] = Math.min(most, Math.max(-most, sum));
   }
   return joints;
+}
+
+// ---------------------------------------------------------------------------
+// Magic Booklet: a camera that flows through its keys.
+// ---------------------------------------------------------------------------
+
+/** One end of a leg as a curve needs it: the values there, and how fast each is changing. */
+interface FlowEnd {
+  value: Float64Array
+  rate: Float64Array
+}
+
+interface FlowLeg {
+  leg: Leg<CameraMark>
+  from: FlowEnd
+  to: FlowEnd
+  /** Both ends are at rest: the one move is eased as its keys say. */
+  alone: boolean
+  /** Where the camera is at its next key: before the leg's own end, where the leg is a part of a longer travel. */
+  until: number
+}
+
+// The numbers of a key, in this order. x and z are one direction on the ground and are bent
+// together, so a move looks the same whichever way it faces; the rest are bent each on its own.
+const FLOW_X = 0
+const FLOW_Z = 1
+const FLOW_ALONE = [2, 3, 4, 5, 6] // y, pan, tilt, roll, focal length
+/** Two keys this near have no frame between them: a frame at the slowest rate, and a little. */
+const FLOW_JUMP_S = 0.05
+
+/** How fast a value goes through a key between two slopes: never past either neighbour's value. */
+function flowRate(before: number, after: number, spanBefore: number, spanAfter: number): number {
+  if (before * after <= 0) return 0
+  const a = 2 * spanAfter + spanBefore
+  const b = spanAfter + 2 * spanBefore
+  return (a + b) / (a / before + b / after)
+}
+
+/** Where a camera that stops at its marks is: upstream's lines, in one place for a shot's marks and a travel's. */
+function stoppingCamera(marks: CameraMark[], legs: Leg<CameraMark>[], time: number): Omit<CameraState, 'vfov'> {
+  const r = evaluateTrack(marks, legs, time)
+  if (!r.leg) {
+    const { pan, tilt, roll, focalLength, focusDistance } = r.atMark!
+    return { position: r.position, pan, tilt, roll, focalLength, focusDistance }
+  }
+  const u = smoothstep(easedProgress(r.legProgress, r.leg.from.easeOut, r.leg.to.easeIn))
+  const f0 = r.leg.from.focusDistance
+  const f1 = r.leg.to.focusDistance
+  return {
+    position: r.position,
+    pan: lerpAngle(r.leg.from.pan, r.leg.to.pan, u),
+    tilt: lerpAngle(r.leg.from.tilt, r.leg.to.tilt, u),
+    roll: lerpAngle(r.leg.from.roll, r.leg.to.roll, u),
+    focalLength: lerp(r.leg.from.focalLength, r.leg.to.focalLength, u),
+    focusDistance: f0 !== undefined && f1 !== undefined ? lerp(f0, f1, u) : (f1 ?? f0)
+  }
+}
+
+/** A key's numbers, its angles the short way on from those of the key before. */
+function flowValue(mark: CameraMark, before?: Float64Array): Float64Array {
+  const turned = (angle: number, channel: number): number => (before ? lerpAngle(before[channel]!, angle, 1) : angle)
+  return Float64Array.of(
+    mark.position.x,
+    mark.position.z,
+    mark.position.y,
+    turned(mark.pan, 3),
+    turned(mark.tilt, 4),
+    turned(mark.roll, 5),
+    mark.focalLength
+  )
+}
+
+/** The numbers of a leg at a time past its departure. */
+function flowAt({ leg, from, to, alone }: FlowLeg, time: number): Float64Array {
+  const span = leg.arriveTime - leg.departTime
+  const u = (time - leg.departTime) / span
+  const u2 = u * u
+  const u3 = u2 * u
+  const eased = alone ? easedProgress(u, leg.from.easeOut, leg.to.easeIn) : 0
+  return from.value.map((start, channel) => {
+    const end = to.value[channel]!
+    if (alone) return lerp(start, end, eased)
+    return (
+      (2 * u3 - 3 * u2 + 1) * start +
+      (u3 - 2 * u2 + u) * span * from.rate[channel]! +
+      (3 * u2 - 2 * u3) * end +
+      (u3 - u2) * span * to.rate[channel]!
+    )
+  })
+}
+
+/** How fast each number of a leg changes at a time, a second. */
+function flowRateAt({ leg, from, to, alone }: FlowLeg, time: number): Float64Array {
+  const span = leg.arriveTime - leg.departTime
+  const u = (time - leg.departTime) / span
+  const step = 1e-4
+  const early = Math.min(1 - step, Math.max(0, u - step / 2))
+  const eased = alone
+    ? (easedProgress(early + step, leg.from.easeOut, leg.to.easeIn) - easedProgress(early, leg.from.easeOut, leg.to.easeIn)) / step
+    : 0
+  return from.value.map((start, channel) => {
+    const by = (to.value[channel]! - start) / span
+    if (alone) return by * eased
+    return (
+      6 * (u - u * u) * by +
+      (3 * u * u - 4 * u + 1) * from.rate[channel]! +
+      (3 * u * u - 2 * u) * to.rate[channel]!
+    )
+  })
+}
+
+/** A speed as a leg can be entered or left with: at most what keeps it between its own two ends, as `flowRate` has it. */
+function flowWithin(rate: Float64Array, slope: Float64Array): Float64Array {
+  const within = rate.map((value, channel) =>
+    value * slope[channel]! > 0 ? Math.sign(value) * Math.min(Math.abs(value), 3 * Math.abs(slope[channel]!)) : 0
+  )
+  const speed = Math.hypot(rate[FLOW_X]!, rate[FLOW_Z]!)
+  const most = 3 * Math.hypot(slope[FLOW_X]!, slope[FLOW_Z]!)
+  const keeps = speed > most ? most / speed : 1
+  within[FLOW_X] = rate[FLOW_X]! * keeps
+  within[FLOW_Z] = rate[FLOW_Z]! * keeps
+  return within
+}
+
+/** A travel as the two marks it goes between. */
+function travelMarks({ from, to }: CameraTravel): CameraMark[] {
+  return [from, to].map(({ time, ease, position, pan, tilt, roll, focalLength }) => ({
+    id: '',
+    time,
+    hold: 0,
+    easeIn: ease,
+    easeOut: ease,
+    position,
+    pan,
+    tilt,
+    roll,
+    focalLength
+  }))
+}
+
+/** A travel as a leg of a flowing camera, up to the key that was put into it. */
+function flowTravel(travel: CameraTravel, until: number): FlowLeg {
+  const [leg] = buildLegs(travelMarks(travel))
+  const { from, to } = travel
+  // Its angles are written as it turned, so that half a turn goes the way it went.
+  return {
+    leg: leg!,
+    from: { value: flowValue(leg!.from), rate: Float64Array.from(from.rate ?? []) },
+    to: { value: flowValue(leg!.to), rate: Float64Array.from(to.rate ?? []) },
+    alone: from.rate === undefined,
+    until
+  }
+}
+
+/**
+ * Magic Booklet: for each leg of a camera's marks, the travel it is a part of (`partOf`), or null.
+ * A travel is what the camera did before a mark was put into it. Where either mark has been moved,
+ * retimed or eased since, or the camera plays its marks another way, it is no longer that.
+ */
+export function cameraTravels(all: readonly CameraMark[], path: ShotCamera['path']): (CameraTravel | null)[] {
+  const marks = [...all].sort((a, b) => a.time - b.time)
+  const same = (a: number, b: number): boolean => Math.abs(a - b) < 1e-5
+  return marks.slice(1).map((mark, index) => {
+    const travel = mark.partOf
+    if (!travel) return null
+    const { from, to } = travel
+    const before = marks[index]!
+    if ((from.rate !== undefined) !== (to.rate !== undefined) || (from.rate && path !== 'flow')) return null
+    const departs = Math.min(before.time + before.hold, Math.max(before.time, to.time - 0.1))
+    if (!same(departs, from.time) || !same(before.easeOut, from.ease) || mark.time > to.time + 1e-6) return null
+    if (!same(mark.easeIn, same(mark.time, to.time) ? to.ease : 0)) return null
+    const ends = travelMarks(travel)
+    const meets = (at: Pick<CameraMark, 'position' | 'pan' | 'tilt' | 'roll' | 'focalLength'>, key: CameraMark): boolean =>
+      same(at.position.x, key.position.x) &&
+      same(at.position.y, key.position.y) &&
+      same(at.position.z, key.position.z) &&
+      same(at.focalLength, key.focalLength) &&
+      same(lerpAngle(at.pan, key.pan, 1), at.pan) &&
+      same(lerpAngle(at.tilt, key.tilt, 1), at.tilt) &&
+      same(lerpAngle(at.roll, key.roll, 1), at.roll)
+    if (!meets(ends[0]!, before)) return null
+    if (path === 'flow') {
+      const value = flowAt(flowTravel(travel, mark.time), mark.time)
+      const [x, z, y, pan, tilt, roll, focalLength] = value as unknown as [number, number, number, number, number, number, number]
+      return meets({ position: { x, y, z }, pan, tilt, roll, focalLength }, mark) ? travel : null
+    }
+    return meets(stoppingCamera(ends, buildLegs(ends), mark.time), mark) ? travel : null
+  })
+}
+
+/**
+ * The camera's whole move as one curve. Upstream eases every leg by itself, so a camera with three
+ * keys comes to a stop at the second. Here a key in the middle is passed through at speed, exactly
+ * at its time and place; the camera rests only at the first and the last key, at a key with a
+ * hold and on both sides of a jump. No value goes beyond the keys on either side of it: a lens does not overshoot a snap zoom,
+ * and a camera coming down to the ground does not dip under it.
+ */
+class CameraFlow {
+  private readonly legs: FlowLeg[]
+  /** Where the camera stays after its last key. */
+  private readonly last: { value: Float64Array; focusDistance: number | undefined }
+
+  constructor(legs: Leg<CameraMark>[], travels: readonly (CameraTravel | null)[] = []) {
+    // Angles are unwound along the shot, each the short way from the one before, as upstream turns.
+    const values: Float64Array[] = []
+    const marks = [legs[0]!.from, ...legs.map((leg) => leg.to)]
+    marks.forEach((mark, index) => values.push(flowValue(mark, values[index - 1])))
+    this.last = { value: values[values.length - 1]!, focusDistance: marks[marks.length - 1]!.focusDistance }
+    const spans = legs.map((leg) => leg.arriveTime - leg.departTime)
+    const slopes = legs.map((_, index) =>
+      values[index]!.map((value, channel) => (values[index + 1]![channel]! - value) / spans[index]!)
+    )
+    const parts = legs.map((leg, index) => (travels[index] ? flowTravel(travels[index]!, leg.to.time) : null))
+    /** A leg too short for a frame is a jump. One that is a part of a travel is what the travel is. */
+    const jumps = legs.map((_, index) => {
+      const travel = travels[index]
+      return (travel ? travel.to.time - travel.from.time : spans[index]!) < FLOW_JUMP_S
+    })
+    /**
+     * Whether the camera starts or ends a movement at a key: the ends of the move, a key it is held
+     * at, and both sides of a jump, whose speed is no speed of the camera's.
+     */
+    const rests = marks.map((_, index) => {
+      const next = legs[index]
+      const departs = parts[index]?.leg.departTime ?? next?.departTime
+      if (index === 0 || !next || departs! - next.from.time > 1e-6) return true
+      return jumps[index]! || jumps[index - 1]!
+    })
+    const through = (index: number): Float64Array => {
+      const before = slopes[index - 1]!
+      const after = slopes[index]!
+      const spanBefore = spans[index - 1]!
+      const spanAfter = spans[index]!
+      const rate = new Float64Array(before.length)
+      for (const channel of FLOW_ALONE) {
+        rate[channel] = flowRate(before[channel]!, after[channel]!, spanBefore, spanAfter)
+      }
+      const speedBefore = Math.hypot(before[FLOW_X]!, before[FLOW_Z]!)
+      const speedAfter = Math.hypot(after[FLOW_X]!, after[FLOW_Z]!)
+      const speed = flowRate(speedBefore, speedAfter, spanBefore, spanAfter)
+      if (speed > 0) {
+        const x = before[FLOW_X]! * spanAfter + after[FLOW_X]! * spanBefore
+        const z = before[FLOW_Z]! * spanAfter + after[FLOW_Z]! * spanBefore
+        const length = Math.hypot(x, z)
+        const cosine =
+          (before[FLOW_X]! * after[FLOW_X]! + before[FLOW_Z]! * after[FLOW_Z]!) / (speedBefore * speedAfter)
+        // Turning back on itself the camera slows, down to a stop where it goes straight back.
+        const keeps = Math.min(1, Math.max(0, 1 + cosine))
+        if (length > 1e-9) {
+          rate[FLOW_X] = (x / length) * speed * keeps
+          rate[FLOW_Z] = (z / length) * speed * keeps
+        }
+      }
+      return rate
+    }
+    // Beside a part of a travel the camera goes through the key as fast as the travel does.
+    const at = (index: number, slope: Float64Array): Float64Array => {
+      const starts = parts[index]
+      const ends = parts[index - 1]
+      if (starts) return flowWithin(flowRateAt(starts, starts.leg.departTime), slope)
+      return ends ? flowWithin(flowRateAt(ends, ends.until), slope) : through(index)
+    }
+    const still = new Float64Array(7)
+    this.legs = legs.map(
+      (leg, index) =>
+        parts[index] ?? {
+          leg,
+          // An end with no easing is met at full speed: the move was already going, or goes on.
+          from: {
+            value: values[index]!,
+            rate: rests[index] ? (leg.from.easeOut > 0 ? still : slopes[index]!) : at(index, slopes[index]!)
+          },
+          to: {
+            value: values[index + 1]!,
+            rate: rests[index + 1] ? (leg.to.easeIn > 0 ? still : slopes[index]!) : at(index + 1, slopes[index]!)
+          },
+          alone: rests[index]! && rests[index + 1]!,
+          until: leg.arriveTime
+        }
+    )
+  }
+
+  /** How fast a leg goes at its two ends. Null where it is one eased move, at rest at both. */
+  ratesOf(index: number): [number[], number[]] | null {
+    const { from, to, alone } = this.legs[index]!
+    return alone ? null : [[...from.rate], [...to.rate]]
+  }
+
+  /** The angles a leg ends at, counted on from those of its first key the way it turns. */
+  turnsOf(index: number): Pick<CameraMark, 'pan' | 'tilt' | 'roll'> {
+    const { leg, from, to } = this.legs[index]!
+    const turned = (channel: number): number => to.value[channel]! - from.value[channel]!
+    return { pan: leg.from.pan + turned(3), tilt: leg.from.tilt + turned(4), roll: leg.from.roll + turned(5) }
+  }
+
+  at(time: number): Omit<CameraState, 'vfov'> {
+    const next = this.legs.find((candidate) => time < candidate.until)
+    if (!next) return this.stateOf(this.last.value, this.last.focusDistance)
+    const { leg } = next
+    if (time <= leg.departTime) return this.stateOf(next.from.value, leg.from.focusDistance)
+    const near = leg.from.focusDistance
+    const far = leg.to.focusDistance
+    const u = smoothstep((time - leg.departTime) / (leg.arriveTime - leg.departTime))
+    return this.stateOf(flowAt(next, time), near !== undefined && far !== undefined ? lerp(near, far, u) : (far ?? near))
+  }
+
+  private stateOf(value: Float64Array, focusDistance: number | undefined): Omit<CameraState, 'vfov'> {
+    return {
+      position: { x: value[FLOW_X]!, y: value[2]!, z: value[FLOW_Z]! },
+      pan: value[3]!,
+      tilt: value[4]!,
+      roll: value[5]!,
+      focalLength: value[6]!,
+      focusDistance
+    }
+  }
+
+  /** The line the camera flies, for the view. */
+  polyline(): V3[] {
+    const points = [this.at(this.legs[0]!.leg.departTime).position]
+    for (const { leg, until } of this.legs) {
+      for (let step = 1; step <= 32; step++) {
+        points.push(this.at(leg.departTime + ((until - leg.departTime) * step) / 32).position)
+      }
+    }
+    return points
+  }
+}
+
+/* ------------------------- a camera shaken at a moment ------------------------- */
+
+/** The lowest a shake takes the camera. */
+const SHAKE_FLOOR_M = 0.05
+
+/**
+ * Magic Booklet: something that shakes a shot's camera. With a place it is felt less the farther
+ * the camera is from it, and half as much at `reach`.
+ */
+export interface ShakeSource {
+  time: number
+  duration: number
+  strength: number
+  feel: 'hit' | 'rumble'
+  at?: V3
+  /** Metres. */
+  reach?: number
+}
+
+/**
+ * Magic Booklet: everything that shakes this shot's camera, in the shot's own seconds: its own
+ * shakes, and whatever in the scene is heavy enough to be felt. The one place a source is added.
+ */
+export function layoutShakesAt(_scene: Scene, shot: Shot): ShakeSource[] {
+  return [...(shot.camera.shakes ?? [])]
+}
+
+/** What each feel does at strength 1: how far in metres and radians, how fast in Hz. */
+const SHAKE_FEELS = {
+  hit: { posAmp: 0.22, rotAmp: 0.075, frequency: 9, octaves: 2 },
+  rumble: { posAmp: 0.07, rotAmp: 0.022, frequency: 12, octaves: 2 }
+} as const
+
+/** One shake's movement: a pure function of the shot's time, seeded as the rig's noise is. */
+class ShakeNoise {
+  private channels: FractalNoise1D[]
+
+  constructor(private source: ShakeSource, seed: number, index: number) {
+    const { octaves } = SHAKE_FEELS[source.feel]
+    this.channels = Array.from({ length: 6 }, (_, c) => new FractalNoise1D(seed + 7919 * (index + 1), c + 1, octaves))
+  }
+
+  isOn(time: number): boolean {
+    return time >= this.source.time && time < this.source.time + this.source.duration
+  }
+
+  offsetAt(time: number, camera: V3): RigOffset {
+    const { source } = this
+    const feel = SHAKE_FEELS[source.feel]
+    const u = (time - source.time) / source.duration
+    if (!this.isOn(time)) return { dx: 0, dy: 0, dz: 0, dpan: 0, dtilt: 0, droll: 0 }
+    // A hit is at its fullest in its first moment and has settled by its end; a rumble comes and goes.
+    const swell = source.feel === 'hit' ? (1 - u) ** 2 : Math.sin(Math.PI * u)
+    const from = source.at
+    const far = from ? Math.hypot(camera.x - from.x, camera.y - from.y, camera.z - from.z) / (source.reach ?? 8) : 0
+    const amount = (source.strength * swell) / (1 + far * far)
+    const at = (channel: number): number => this.channels[channel]!.sample(time, feel.frequency)
+    return {
+      dx: at(0) * feel.posAmp * amount,
+      dy: at(1) * feel.posAmp * amount,
+      dz: at(2) * feel.posAmp * amount * 0.5,
+      dpan: at(3) * feel.rotAmp * amount,
+      dtilt: at(4) * feel.rotAmp * amount,
+      droll: at(5) * feel.rotAmp * amount * 0.6
+    }
+  }
 }

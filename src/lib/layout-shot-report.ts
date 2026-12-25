@@ -24,7 +24,9 @@ import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, type LayoutScene } from './layout-doc-limits';
+import { LAYOUT_CAMERA_JUMP_WAY_OUT, layoutCameraJumps, layoutCameraJumpWords } from './layout-camera-jumps';
+import { layoutCameraStops } from './layout-camera-stops';
+import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutCameraPath, type LayoutDoc, type LayoutEntity, type LayoutScene } from './layout-doc-limits';
 import { BLOW_REACHES_M, LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { asOnceDrawn, hasMannequinRig, headOf, mannequinRig, stagedBody } from './layout-mannequin';
@@ -188,11 +190,16 @@ export type LayoutProblemKind =
   | 'camera_inside_object'
   | 'impossible_speed'
   | 'never_in_frame'
+  /** Nobody who has a name is in this shot's picture, whatever the scene's other shots show. */
+  | 'nobody_in_frame'
   | 'static_camera'
   | 'gait_speed'
   | 'vehicle_speed'
   | 'off_floor'
   | 'line_crossing'
+  | 'camera_stops'
+  | 'camera_jumps'
+  | 'focus_unseen'
   | 'rider_with_marks'
   | 'blow_misses'
   | 'slides_lying'
@@ -213,7 +220,16 @@ export type LayoutProblemKind =
   | 'effect_hides_subject'
   | 'fog_hides_subject'
   | 'effect_colour'
-  | 'effect_off_blow';
+  | 'effect_off_blow'
+  // Of a film (layout-film-report.ts).
+  | 'film_shape'
+  | 'film_long'
+  | 'never_in_film'
+  | 'empty_cut'
+  | 'jump_cut'
+  | 'sides_swap'
+  | 'direction_flips'
+  | 'action_repeats';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -239,6 +255,7 @@ export interface LayoutShotReport {
   aspect: string;
   sensor: string;
   rig: string;
+  cameraPath: LayoutCameraPath;
   aimLock: string | null;
   times: number[];
   camera: {
@@ -640,6 +657,30 @@ const FIGHTERS_MEET_M = 0.35;
 /** The longest one leg of a dive or a fall takes, seconds. */
 const GOES_DOWN_S = 0.6;
 
+/** How often a picture is looked at for the one in focus, seconds. */
+const FOCUS_LOOK_S = 0.25;
+/** Moments of each other shot looked at for a subject this one never shows. */
+const ELSEWHERE_SAMPLES = 49;
+
+/** Which of these subjects some other shot of the scene has in frame. One with no camera key was never framed on anybody, and shows nobody. */
+function shownInOtherShots(scene: LayoutScene, shot: Shot, missing: readonly Entity[]): Set<string> {
+  const shown = new Set<string>();
+  for (const other of scene.shots) {
+    if (other.id === shot.id || other.camera.marks.length === 0 || shown.size === missing.length) continue;
+    const evaluator = new ShotEvaluator(scene, other);
+    const aspect = ASPECT_RATIOS[other.aspect];
+    for (let i = 0; i < ELSEWHERE_SAMPLES && shown.size < missing.length; i++) {
+      const { camera, entities } = evaluator.evaluate((other.duration * i) / (ELSEWHERE_SAMPLES - 1));
+      for (const entity of missing) {
+        if (shown.has(entity.id)) continue;
+        const state = entities.find((candidate) => candidate.entityId === entity.id);
+        if (state && subjectView(camera, aspect, entity, state.position, state.heading).inFrame) shown.add(entity.id);
+      }
+    }
+  }
+  return shown;
+}
+
 export function buildLayoutShotReport(
   doc: LayoutDoc,
   shotId: string,
@@ -730,9 +771,10 @@ export function buildLayoutShotReport(
       only,
     );
 
+  // How far the camera goes is said of its own way, as a plan draws it: a jolt takes it nowhere.
   for (const t of fineTimes) {
     const state = evaluator.evaluate(t);
-    const cam = state.camera;
+    const cam = evaluator.isShaken(t) ? evaluator.evaluate(t, false).camera : state.camera;
     if (prevCam) {
       camTravel += Math.hypot(
         cam.position.x - prevCam.position.x,
@@ -746,7 +788,8 @@ export function buildLayoutShotReport(
     yMax = Math.max(yMax, cam.position.y);
     fMin = Math.min(fMin, cam.focalLength);
     fMax = Math.max(fMax, cam.focalLength);
-    if (cam.position.y < 0.05 && !belowSeen.has('camera')) belowSeen.set('camera', t);
+    // A jolt near the floor is stopped at 0.05 m, which a sum of its height and the jolt can miss by a rounding.
+    if (state.camera.position.y < 0.05 - 1e-6 && !belowSeen.has('camera')) belowSeen.set('camera', t);
 
     const states = new Map(state.entities.map((s) => [s.entityId, s]));
     const boxes = new Map<string, Box>();
@@ -971,8 +1014,12 @@ export function buildLayoutShotReport(
       t: round3(s.t),
     });
   }
-  for (const e of named) {
-    if (!inFrameCount.get(e.id))
+  // Every shot of a scene films the same people, so a close-up of one leaves the others out by
+  // design: a subject is missing only where no shot of the scene ever shows it.
+  const missing = named.filter((e) => !inFrameCount.get(e.id));
+  const elsewhere = missing.length > 0 ? shownInOtherShots(scene, shot, missing) : new Set<string>();
+  for (const e of missing) {
+    if (!elsewhere.has(e.id))
       problems.push({
         kind: 'never_in_frame',
         severity: 'error',
@@ -983,6 +1030,14 @@ export function buildLayoutShotReport(
             : `${name(e.id)} is never in frame`,
         entityIds: [e.id],
       });
+  }
+  if (named.length > 0 && missing.length === named.length) {
+    problems.push({
+      kind: 'nobody_in_frame',
+      severity: 'warning',
+      message: 'nobody who has a name is in the picture of this shot at any time: turn or move its camera, unless it is meant to be empty',
+      t: 0,
+    });
   }
   const missed = new Map<string, { hit: LayoutShotHit; by: number; more: number }>();
   for (const hit of hits) {
@@ -1019,6 +1074,33 @@ export function buildLayoutShotReport(
       t,
     });
   }
+  const pulls = shot.camera.focus ?? [];
+  pulls.forEach((pull, index) => {
+    const entity = byId.get(pull.entityId);
+    if (!entity) return;
+    // From when the focus is on them to when the next pull takes it, or the shot ends: a pull that
+    // the next one begins under never arrives, and is over there.
+    const ends = Math.min(pulls[index + 1]?.time ?? shot.duration, shot.duration);
+    const there = Math.min(pull.time + pull.duration, ends);
+    const outAt = (t: number): boolean => {
+      const state = evaluator.evaluate(t);
+      const subject = state.entities.find((candidate) => candidate.entityId === pull.entityId);
+      return subject !== undefined && !subjectView(state.camera, aspect, entity, subject.position, subject.heading).inFrame;
+    };
+    let out: number | null = outAt(there) ? there : null;
+    for (let t = there + FOCUS_LOOK_S; out === null && t < ends; t += FOCUS_LOOK_S) if (outAt(t)) out = t;
+    if (out === null) return;
+    problems.push({
+      kind: 'focus_unseen',
+      severity: 'warning',
+      message:
+        out === there
+          ? `the focus is on ${name(pull.entityId)} at ${round1(there)}s, who is out of the picture then`
+          : `the focus stays on ${name(pull.entityId)}, who is out of the picture at ${round1(out)}s`,
+      entityIds: [pull.entityId],
+      t: round3(out),
+    });
+  });
   const moved = camTravel >= 0.25 || camTurn >= 3 || fMax / Math.max(fMin, 1e-6) >= 1.05;
   if (opts.cameraMoveRequested && !moved) {
     problems.push({
@@ -1109,6 +1191,33 @@ export function buildLayoutShotReport(
   const hiddenByEffects = watch?.hidden();
   if (watch) problems.push(...watch.warnings(named, name));
 
+  const jumps = layoutCameraJumps(shot);
+  if (jumps.length > 0) {
+    problems.push({
+      kind: 'camera_jumps',
+      severity: 'warning',
+      message: `${layoutCameraJumpWords(jumps, NAMED_PER_LINE)} inside one shot: ${LAYOUT_CAMERA_JUMP_WAY_OUT}`,
+      t: round3(jumps[0]!.t),
+    });
+  }
+  const { halts, turnHalts } = layoutCameraStops(shot);
+  if (halts.length + turnHalts.length > 0) {
+    const at = (times: number[]): string =>
+      `${times.length > 1 ? 'keys' : 'key'} at ${times.slice(0, NAMED_PER_LINE).map((t) => `${round1(t)}s`).join(', ')}${times.length > NAMED_PER_LINE ? ` and ${times.length - NAMED_PER_LINE} more` : ''}`;
+    // The keys of a camera on a vehicle are places on it: it stops there and the vehicle goes on.
+    const rides = shot.camera.rig === 'carMount' ? shot.camera.mountEntityId : undefined;
+    const said = [
+      ...(halts.length > 0 ? [`the camera comes to a stop${rides ? ` on ${name(rides)}, which carries it on,` : ''} at its ${at(halts)}`] : []),
+      ...(turnHalts.length > 0 ? [`the camera's turn or zoom comes to a stop at its ${at(turnHalts)}`] : []),
+    ];
+    problems.push({
+      kind: 'camera_stops',
+      severity: 'warning',
+      message: `${said.join(', and ')}: set_camera_options with path "flow" takes it through without stopping`,
+      t: round3(Math.min(...halts, ...turnHalts)),
+    });
+  }
+
   const camSamples: CameraSample[] = [];
   const subjectSamples = new Map<string, SubjectSample[]>(labelled.map((e) => [e.id, []]));
   for (const t of times) {
@@ -1183,6 +1292,7 @@ export function buildLayoutShotReport(
     aspect: shot.aspect,
     sensor: shot.camera.sensorId,
     rig: shot.camera.rig,
+    cameraPath: shot.camera.path ?? 'stops',
     aimLock: shot.camera.trackEntityId ?? null,
     times,
     camera: {
@@ -1412,7 +1522,7 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   const c = r.camera;
   const lines: string[] = [];
   lines.push(
-    `SHOT ${r.shotId} "${r.shotName}" ${r.durationS}s ${r.fps}fps ${r.aspect} ${r.sensor} rig:${r.rig}${r.aimLock ? ` aim-lock:${r.aimLock}` : ''} entities:${r.entityCount}`,
+    `SHOT ${r.shotId} "${r.shotName}" ${r.durationS}s ${r.fps}fps ${r.aspect} ${r.sensor} rig:${r.rig}${r.cameraPath === 'flow' ? ' path:flow' : ''}${r.aimLock ? ` aim-lock:${r.aimLock}` : ''} entities:${r.entityCount}`,
   );
   const cs = (s: CameraSample) =>
     `t${f1(s.t)} (${f1(s.position.x)},${f1(s.position.y)},${f1(s.position.z)}) pan${Math.round(s.panDeg)} tilt${Math.round(s.tiltDeg)}${s.rollDeg ? ` roll${Math.round(s.rollDeg)}` : ''} ${Math.round(s.focalMm)}mm`;

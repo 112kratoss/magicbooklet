@@ -26,9 +26,12 @@ import {
   LAYOUT_ACTOR_MARK_ID_PATTERN,
   LAYOUT_ASPECT_IDS,
   LAYOUT_ASSET_IDS,
+  LAYOUT_CAMERA_PATHS,
   LAYOUT_CAMERA_MARK_ID_PATTERN,
   LAYOUT_CAMERA_MOVE_IDS,
   LAYOUT_COLOR_PATTERN,
+  LAYOUT_FILM_TRANSITIONS,
+  LAYOUT_SHAKE_FEELS,
   LAYOUT_GAIT_IDS,
   LAYOUT_ID_PATTERN,
   LAYOUT_KIT_IDS,
@@ -223,6 +226,27 @@ const faceBeat = z.strictObject({
   headTiltDeg: num(-35, 35).optional(),
 });
 
+/** One cut of a film: a window of a shot, in the shot's own seconds. */
+const filmCut = z.strictObject({
+  shotId: id,
+  fromS: time.optional(),
+  toS: time.optional(),
+  in: z
+    .strictObject({ kind: z.enum(LAYOUT_FILM_TRANSITIONS), s: num(LIMITS.transitionMinS, LIMITS.transitionMaxS) })
+    .optional()
+    .describe('Left out: a plain cut.'),
+  speed: z
+    .union([
+      num(LIMITS.speedMin, LIMITS.speedMax),
+      z
+        .array(z.strictObject({ atS: time, rate: num(LIMITS.speedMin, LIMITS.speedMax) }))
+        .min(1)
+        .max(LIMITS.speedPointsPerCut),
+    ])
+    .optional()
+    .describe('1 is life. One number for the whole cut, or the speed at moments of the shot, straight between them.'),
+});
+
 /** True when an update names at least one thing to change. */
 const changesSomething = (op: Record<string, unknown>, fields: readonly string[]) =>
   fields.some((field) => op[field] !== undefined);
@@ -278,7 +302,7 @@ const effectAt = z.union([z.strictObject({ entityId: id, part: z.enum(EFFECT_PAR
 const EFFECT_FAMILY_IDS = Object.keys(EFFECT_FAMILIES) as [EffectFamily, ...EffectFamily[]];
 const EFFECT_FIELDS = ['kind', 'at', 'to', 'onBlow', 'family', 'startS', 'lengthS', 'sizeM', 'strength', 'seed'] as const;
 const SHOT_FIELDS = ['name', 'durationS', 'fps', 'aspect', 'notes'] as const;
-const CAMERA_OPTION_FIELDS = ['sensor', 'rig', 'rigIntensity', 'mountEntityId'] as const;
+const CAMERA_OPTION_FIELDS = ['sensor', 'rig', 'rigIntensity', 'mountEntityId', 'path'] as const;
 
 /* ---------------------------------------- operations ---------------------------------------- */
 
@@ -478,13 +502,37 @@ export const LAYOUT_OPS = {
       rig: z.enum(LAYOUT_RIG_IDS as [RigId, ...RigId[]]).optional(),
       rigIntensity: num(0, 1).optional(),
       mountEntityId: z.union([id, z.null()]).optional(),
+      path: z.enum(LAYOUT_CAMERA_PATHS).optional(),
     })
     .refine((op) => changesSomething(op, CAMERA_OPTION_FIELDS), NOTHING_TO_CHANGE),
+  set_camera_shakes: z.strictObject({
+    op: z.literal('set_camera_shakes'),
+    shotId: id,
+    shakes: z
+      .array(
+        z.strictObject({
+          atS: num(0, LIMITS.shotDurationMaxS),
+          durationS: num(LIMITS.shakeMinS, LIMITS.shakeMaxS).optional(),
+          strength: num(0, 1).optional(),
+          feel: z.enum(LAYOUT_SHAKE_FEELS).optional(),
+        }),
+      )
+      .max(LIMITS.shakesPerShot),
+  }),
+  set_focus: z.strictObject({
+    op: z.literal('set_focus'),
+    shotId: id,
+    pulls: z
+      .array(z.strictObject({ atS: num(0, LIMITS.shotDurationMaxS), on: id, overS: num(0, LIMITS.focusPullMaxS).optional() }))
+      .max(LIMITS.focusPullsPerShot),
+  }),
   apply_camera_move: z.strictObject({
     op: z.literal('apply_camera_move'),
     shotId: id,
     presetId: z.string().refine((value) => LAYOUT_CAMERA_MOVE_IDS.has(value), 'unknown camera move id'),
     subjectId: id,
+    fromS: time.optional(),
+    toS: time.optional(),
   }),
   aim_lock: z.strictObject({ op: z.literal('aim_lock'), shotId: id, subjectId: z.union([id, z.null()]) }),
   frame_subject: z.strictObject({
@@ -563,6 +611,15 @@ export const LAYOUT_OPS = {
       seed: seed.optional(),
     })
     .refine((op) => changesSomething(op, EFFECT_FIELDS), NOTHING_TO_CHANGE),
+  set_film: z.strictObject({
+    op: z.literal('set_film'),
+    filmId: id,
+    name: plainText(LIMITS.nameLength).optional(),
+    aspect: z.enum(LAYOUT_ASPECT_IDS as [AspectId, ...AspectId[]]).optional(),
+    fps: z.union([z.literal(24), z.literal(25), z.literal(30)]).optional(),
+    cuts: z.array(filmCut).max(LIMITS.cutsPerFilm),
+    fadeOutS: num(LIMITS.transitionMinS, LIMITS.transitionMaxS).optional(),
+  }),
 } as const;
 
 export type LayoutOpName = keyof typeof LAYOUT_OPS;
@@ -574,7 +631,7 @@ export type LayoutCameraMarkInput = z.output<typeof cameraMark>;
 
 /** One line per operation: what it does. The assistant's prompt and an agent's tool list are built from these. */
 export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
-  create_scene: 'new scene with one empty master take and one 8 s shot (24 fps, 16:9)',
+  create_scene: 'new scene with one empty master take and one 8 s shot, in the shape and rate the others have (else 16:9 at 24 fps)',
   reset_scene: 'empty the scene, its cues, light and look too; shots stay, their cameras are cleared',
   set_environment: 'set the environment kit (an env.* asset, or "none"), lighting, sun and fog',
   add_entity: 'place a catalogue asset; label = the name shown in reports (give people names)',
@@ -609,8 +666,10 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   remove_camera_mark: 'delete one camera key by its id',
   set_camera_marks: "replace the shot's camera keys ([] clears)",
   set_camera_options:
-    'sensor, rig (sticks, dolly, steadicam, handheld, crane, drone, carMount), rig shake, and mountEntityId, the vehicle a carMount camera rides (kept only on that rig). Changing the rig or the vehicle leaves the camera where it is. On carMount, the x, y, z of a camera key are offsets from the vehicle',
-  apply_camera_move: 'a camera-move preset built around a subject over the whole shot (replaces camera keys)',
+    'sensor, rig (sticks, dolly, steadicam, handheld, crane, drone, carMount), rig shake, and mountEntityId, the vehicle a carMount camera rides (kept only on that rig). Changing the rig or the vehicle leaves the camera where it is. On carMount, the x, y, z of a camera key are offsets from the vehicle. path: flow, as new shots have, halts only at a key with holdS; stops halts at every key',
+  set_camera_shakes: 'shake the camera at moments of the shot (replaces its shakes; [] clears them)',
+  set_focus: 'who is in focus, from when (replaces the list; [] clears it)',
+  apply_camera_move: 'a camera-move preset built around a subject, over the whole shot or from fromS to toS (replaces the keys there)',
   aim_lock: 'keep the camera pointed at a subject whatever its keys say; null turns it off',
   frame_subject:
     'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept only where it is on the one subject framed, the size is MS or EWS and the angle is not top_down, and is let go otherwise',
@@ -619,4 +678,5 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   set_look: 'how a subject, or the place, is to look in the finished shot: in words, by one of the creator\'s own pictures, or both',
   set_presence: 'when an entity is there: it appears, fades and is gone at set times ([] = always there)',
   set_effect: 'make an effect, or change the fields sent of the one with that id',
+  set_film: 'cut shots into one film, in order, with slow motion and transitions; cuts [] removes the film',
 };

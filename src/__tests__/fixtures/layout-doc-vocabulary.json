@@ -23,7 +23,15 @@
     {"required": ["from", "fadeIn", "fadeOut"], "optional": ["to"]},
     {"required": ["entityId", "part"], "optional": []},
     {"required": ["id", "kind", "start", "strength", "seed"], "optional": ["at", "to", "length", "size", "family", "blow"]},
-    {"required": ["by"], "optional": []}
+    {"required": ["by"], "optional": []},
+    {"required": ["time", "duration", "strength", "feel"], "optional": []},
+    {"required": ["time", "entityId", "duration"], "optional": []},
+    {"required": ["id", "name", "cuts"], "optional": ["fadeOut"]},
+    {"required": ["shotId", "from", "to"], "optional": ["in", "speed"]},
+    {"required": ["kind", "s"], "optional": []},
+    {"required": ["at", "rate"], "optional": []},
+    {"required": ["from", "to"], "optional": []},
+    {"required": ["time", "ease", "position", "pan", "tilt", "roll", "focalLength"], "optional": ["rate"]}
   ],
   "joints": ["shoulderLX", "shoulderRX", "elbowL", "elbowR", "torsoX", "torsoY", "hipRX", "kneeR", "headX", "hipLX", "kneeL", "shoulderRZ", "shoulderLZ", "headY", "torsoZ", "hipRZ", "hipLZ", "headZ"],
   "values": {

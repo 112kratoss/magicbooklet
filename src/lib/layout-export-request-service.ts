@@ -9,6 +9,7 @@ import { startOfUtcDay } from '@/lib/agent-tool-calls';
 import { logBackendError } from '@/lib/backend-logger';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
 import { readLayoutExport } from '@/lib/layout-export-service';
+import { layoutClipPlace } from '@/lib/layout-film-frames';
 import { isLayoutRowId, readLayoutProject, type LayoutServiceResult } from '@/lib/layout-project-service';
 import {
   LAYOUT_EXPORT_FAILURES,
@@ -85,9 +86,9 @@ const NOT_FOUND = {
 /* ------------------------------------------- the agent's side ------------------------------------------- */
 
 export type LayoutExportRequestResult =
-  /** `replayed`: the key had made it, or the same clip was already asked for and is still open. `doc`: the layout it was asked of. */
-  | { ok: true; request: LayoutExportRequestRecord; replayed: boolean; doc: LayoutDoc }
-  | { ok: false; kind: 'noShot'; docVersion: number; shots: string[] }
+  /** `replayed`: the key had made it, or the same clip was already asked for and is still open. `film`: the clip is of a film, whose id the request holds as its shot's. `doc`: the layout it was asked of. */
+  | { ok: true; request: LayoutExportRequestRecord; replayed: boolean; film: boolean; doc: LayoutDoc }
+  | { ok: false; kind: 'noShot'; docVersion: number; shots: string[]; films: string[] }
   /** Another clip of this layout is still open: one at a time. */
   | { ok: false; kind: 'busy'; request: LayoutExportRequestRecord }
   | { ok: false; kind: 'keyReused' }
@@ -96,7 +97,17 @@ export type LayoutExportRequestResult =
   | { ok: false; kind: 'moving' }
   | { ok: false; kind: 'service'; failure: Extract<LayoutServiceResult<never>, { ok: false }> };
 
-/** Asks for a clip of a shot of the layout as it stands now. With no shot named, the first. */
+/** What a clip is asked of: the shot or the film of this id, or with none named the first shot. */
+const clipAskedFor = (doc: LayoutDoc, id: string | undefined) => layoutClipPlace(doc, id ?? doc.scenes[0]!.shots[0]!.id);
+
+/** Every shot and film a clip can be asked of, for the answer to one that is neither. */
+const clipsOf = (doc: LayoutDoc) => ({ shots: doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id)), films: (doc.films ?? []).map((film) => film.id) });
+
+/**
+ * Asks for a clip of a shot of the layout as it stands now, or of a film, by its id where a shot's
+ * goes: the two share one space of ids, and a film's clip is recorded with its first cut's scene.
+ * With neither named, the first shot.
+ */
 export async function requestLayoutExport({
   supabase,
   serviceClient,
@@ -173,14 +184,13 @@ export async function requestLayoutExport({
         const read = await readLayoutProject({ supabase, userId, projectId });
         if (!read.ok) return { ok: false, kind: 'service', failure: read };
         const { doc, docVersion } = read.body.layout;
-        const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id));
-        const wanted = shotId === undefined ? shots[0] : shots.find((id) => id === shotId);
-        if (!wanted) return { ok: false, kind: 'noShot', docVersion, shots };
+        const wanted = clipAskedFor(doc, shotId);
+        if (!wanted) return { ok: false, kind: 'noShot', docVersion, ...clipsOf(doc) };
         // A request of a version the layout has left would be ended by the function, which would
         // then count for a new one: the day is spent. Not one a studio is drawing now: that one
         // stands, and the layout is busy with it.
         if (waiting.doc_version !== docVersion) return drawing ? { ok: false, kind: 'busy', request: toRecord(waiting) } : { ok: false, kind: 'limit', limit: perDay };
-        return waiting.shot_id === wanted ? { ok: true, request: toRecord(waiting), replayed: true, doc } : { ok: false, kind: 'busy', request: toRecord(waiting) };
+        return waiting.shot_id === wanted.shotId ? { ok: true, request: toRecord(waiting), replayed: true, film: wanted.film !== null, doc } : { ok: false, kind: 'busy', request: toRecord(waiting) };
       }
     }
   }
@@ -190,9 +200,8 @@ export async function requestLayoutExport({
     const read = await readLayoutProject({ supabase, userId, projectId });
     if (!read.ok) return { ok: false, kind: 'service', failure: read };
     const { doc, docVersion } = read.body.layout;
-    const shots = doc.scenes.flatMap((scene) => scene.shots.map((shot) => ({ sceneId: scene.id, shotId: shot.id })));
-    const wanted = shotId === undefined ? shots[0] : shots.find((shot) => shot.shotId === shotId);
-    if (!wanted) return { ok: false, kind: 'noShot', docVersion, shots: shots.map((shot) => shot.shotId) };
+    const wanted = clipAskedFor(doc, shotId);
+    if (!wanted) return { ok: false, kind: 'noShot', docVersion, ...clipsOf(doc) };
 
     const { data, error } = await serviceClient.rpc('request_layout_export', {
       p_user_id: userId,
@@ -211,7 +220,7 @@ export async function requestLayoutExport({
       return { ok: false, kind: 'service', failure: failed('ask for the clip') };
     }
     if (answer.status === 'requested' && answer.request) {
-      return { ok: true, request: toRecord(answer.request), replayed: answer.replayed === true, doc };
+      return { ok: true, request: toRecord(answer.request), replayed: answer.replayed === true, film: wanted.film !== null, doc };
     }
     if (answer.status === 'busy' && answer.request) return { ok: false, kind: 'busy', request: toRecord(answer.request) };
     if (answer.status === 'key_reused') return { ok: false, kind: 'keyReused' };

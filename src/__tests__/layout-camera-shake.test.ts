@@ -1,0 +1,180 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+
+import { createLayoutDoc, serializeLayoutDoc } from '@/lib/layout-doc';
+import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { validateLayoutDoc } from '@/lib/layout-doc-validator';
+import { reportShots, viewLayout } from '@/lib/layout-agent-view';
+import { applyLayoutOps } from '@/lib/layout-ops';
+import { buildLayoutShotReport, renderLayoutReport } from '@/lib/layout-shot-report';
+import { buildSampleLayout } from '@/lib/layout-studio-sample-scene';
+import { layoutShakesAt, ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+
+const apply = (doc: LayoutDoc, ...ops: unknown[]): LayoutDoc => {
+  const result = applyLayoutOps(doc, ops);
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  return result.doc;
+};
+const refusal = (doc: LayoutDoc, ...ops: unknown[]) => {
+  const result = applyLayoutOps(doc, ops);
+  if (result.ok) throw new Error('it was applied');
+  return result.errors[0]!;
+};
+const shaken = (shakes: Record<string, unknown>[], doc = buildSampleLayout()) => apply(doc, { op: 'set_camera_shakes', shotId: 'shot-1', shakes });
+const cameraOf = (doc: LayoutDoc) => {
+  const evaluator = new ShotEvaluator(doc.scenes[0]!, doc.scenes[0]!.shots[0]!);
+  return (t: number) => evaluator.evaluate(t).camera;
+};
+/** How far the shaken camera is from the steady one at a time: metres, and degrees of pan. */
+const off = (doc: LayoutDoc, t: number) => {
+  const [a, b] = [cameraOf(doc)(t), cameraOf(buildSampleLayout())(t)];
+  return { m: Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y, a.position.z - b.position.z), deg: (Math.abs(a.pan - b.pan) * 180) / Math.PI };
+};
+const most = (doc: LayoutDoc, from: number, to: number) => {
+  let m = 0;
+  for (let t = from; t < to; t += 1 / 60) m = Math.max(m, off(doc, t).m);
+  return m;
+};
+
+describe('a camera shaken at a moment', () => {
+  it('jumps with a hit at its frame, settles by its end, and is the steady camera before and after', () => {
+    const doc = shaken([{ atS: 3, durationS: 0.5, strength: 1 }]);
+    for (const t of [0, 1, 2.99, 3.5, 5, 7]) expect(off(doc, t)).toEqual({ m: 0, deg: 0 });
+    expect(most(doc, 3, 3.13)).toBeGreaterThan(0.04);
+    // Felt, and not thrown out of the scene.
+    expect(most(doc, 3, 3.5)).toBeLessThan(0.35);
+    expect(most(doc, 3.38, 3.5)).toBeLessThan(most(doc, 3, 3.13) / 3);
+    // Half as strong is half as far.
+    expect(off(shaken([{ atS: 3, durationS: 0.5, strength: 0.5 }]), 3.05).m).toBeCloseTo(off(doc, 3.05).m / 2, 9);
+  });
+
+  it('is read without its shakes wherever it is measured, planned or keyed from', () => {
+    const doc = shaken([{ atS: 3, durationS: 0.5, strength: 1 }]);
+    const evaluator = new ShotEvaluator(doc.scenes[0]!, doc.scenes[0]!.shots[0]!);
+    expect([2.99, 3, 3.4, 3.5].map((t) => evaluator.isShaken(t))).toEqual([false, true, true, false]);
+    for (const t of [0, 3, 3.1, 3.4, 6]) expect(evaluator.evaluate(t, false).camera).toEqual(cameraOf(buildSampleLayout())(t));
+    expect(evaluator.evaluate(3.05).entities).toEqual(evaluator.evaluate(3.05, false).entities);
+  });
+
+  it('swells into a rumble and out of it, less far than a blow', () => {
+    const doc = shaken([{ atS: 2, durationS: 2, strength: 1, feel: 'rumble' }]);
+    expect(most(doc, 2, 2.1)).toBeLessThan(most(doc, 2.9, 3.1));
+    expect(most(doc, 3.9, 4)).toBeLessThan(most(doc, 2.9, 3.1));
+    expect(most(doc, 2, 4)).toBeLessThan(0.12);
+  });
+
+  it('is the same however it is played, and two shakes are not the same movement', () => {
+    const doc = shaken([{ atS: 1, strength: 1 }, { atS: 4, strength: 1 }]);
+    const once = cameraOf(doc);
+    const forward = [1.02, 1.1, 4.02, 4.1].map((t) => once(t));
+    expect([4.1, 4.02, 1.1, 1.02].map((t) => cameraOf(doc)(t)).reverse()).toEqual(forward);
+    expect(off(doc, 1.05).m).not.toBeCloseTo(off(doc, 4.05).m, 4);
+  });
+
+  it('never puts a low camera through the floor', () => {
+    const low = apply(createLayoutDoc(), { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 0.1, z: 4, lookAt: { x: 0, y: 1, z: 0 } } }, { op: 'set_camera_shakes', shotId: 'sh1', shakes: [{ atS: 1, durationS: 3, strength: 1 }] });
+    const at = cameraOf(low);
+    for (let t = 1; t < 4; t += 0.01) expect(at(t).position.y).toBeGreaterThanOrEqual(0.05 - 1e-9);
+  });
+
+  it('is on one list of what shakes a shot, for what else in the scene can be felt', () => {
+    const { scenes } = shaken([{ atS: 3 }, { atS: 1, feel: 'rumble', strength: 0.2 }]);
+    expect(layoutShakesAt(scenes[0]!, scenes[0]!.shots[0]!)).toEqual([
+      { time: 1, duration: 1.5, strength: 0.2, feel: 'rumble' },
+      { time: 3, duration: 0.4, strength: 0.5, feel: 'hit' },
+    ]);
+  });
+});
+
+describe('set_camera_shakes', () => {
+  it('replaces the shot’s shakes, and with none leaves a layout stored as one that never had any', () => {
+    const doc = shaken([{ atS: 3 }]);
+    expect(validateLayoutDoc(JSON.parse(JSON.stringify(doc)))).toEqual([]);
+    expect(serializeLayoutDoc(shaken([], doc))).toBe(serializeLayoutDoc(buildSampleLayout()));
+  });
+
+  it('refuses a shake past the shot, and a shot made shorter than its shakes', () => {
+    expect(refusal(buildSampleLayout(), { op: 'set_camera_shakes', shotId: 'shot-1', shakes: [{ atS: 1 }, { atS: 8 }] })).toMatchObject({ path: 'shakes.1.atS', message: expect.stringContaining('lies past the end') });
+    const doc = shaken([{ atS: 6.5 }]);
+    expect(refusal(doc, { op: 'update_shot', shotId: 'shot-1', durationS: 6 }).message).toContain('its camera is shaken at 6.5 s');
+    const stored = JSON.parse(JSON.stringify(doc));
+    stored.scenes[0].shots[0].camera.shakes[0].feel = 'wobble';
+    expect(validateLayoutDoc(stored).map((issue) => issue.path)).toEqual(['scenes[0].shots[0].camera.shakes[0].feel']);
+  });
+
+  it('goes with the camera to a new shot of the same action, and is told in the view and the report', () => {
+    const doc = apply(shaken([{ atS: 3, strength: 0.7 }]), { op: 'create_shot', sceneId: 'scene-1', shotId: 'b', copyCameraFrom: 'shot-1' });
+    expect(doc.scenes[0]!.shots[1]!.camera.shakes).toEqual([{ time: 3, duration: 0.4, strength: 0.7, feel: 'hit' }]);
+    expect(viewLayout(doc).scenes[0]).toMatchObject({ shots: [{ camera: { shakes: [{ atS: 3, durationS: 0.4, strength: 0.7, feel: 'hit' }] } }, {}] });
+    expect(renderLayoutReport(buildLayoutShotReport(doc, 'shot-1'))).toContain('\nSHAKES: hit at 3s\n');
+    expect(renderLayoutReport(buildLayoutShotReport(buildSampleLayout(), 'shot-1'))).not.toContain('SHAKES');
+    const many = shaken(Array.from({ length: 8 }, (_, index) => ({ atS: index * 0.9 })));
+    expect(renderLayoutReport(buildLayoutShotReport(many, 'shot-1'))).toContain('hit at 4.5s and 2 more');
+    expect(reportShots(doc, ['shot-1'], { reportOn: ['SHAKES'] })[0]!.report).toContain('SHAKES: hit at 3s for 0.4s, strength 0.7');
+  });
+
+  it('can follow a blow: given the seconds of a fight’s blows, the camera jumps on each and not before', () => {
+    const fight = apply(
+      createLayoutDoc(),
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: -0.7, z: 0 },
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'b', assetId: 'person.woman', x: 0.7, z: 0 },
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: 5, lookAt: { x: 0, y: 1, z: 0 } } },
+      { op: 'perform_fight', shotId: 'sh1', beats: [{ atS: 1, by: 'a', on: 'b', move: 'cross' }, { atS: 2.2, by: 'b', on: 'a', move: 'front_kick', outcome: 'knocks_down' }] },
+    );
+    const { hits } = reportShots(fight, ['sh1'])[0]!;
+    expect(hits!.map((hit) => hit.t)).toEqual([1, 2.2]);
+    const felt = apply(fight, { op: 'set_camera_shakes', shotId: 'sh1', shakes: hits!.map((hit) => ({ atS: hit.t, strength: 0.8 })) });
+    const [still, jumps] = [cameraOf(fight), cameraOf(felt)];
+    const moved = (t: number) => Math.hypot(...(['x', 'y', 'z'] as const).map((axis) => jumps(t).position[axis] - still(t).position[axis]));
+    for (const { t } of hits!) {
+      expect(moved(t - 1 / 24)).toBe(0);
+      expect(Math.max(moved(t), moved(t + 1 / 24), moved(t + 2 / 24))).toBeGreaterThan(0.01);
+    }
+    // The fight is what it was: a shake is the camera's alone.
+    expect(reportShots(felt, ['sh1'])[0]!.hits).toEqual(hits);
+  });
+
+  // Review of the film (nit 6): the report says so, and so does the edit that did it.
+  it('is said to be on no blow once the fight is set again elsewhere, by the report and by the edit', () => {
+    const beats = (...atS: number[]) => atS.map((time, index) => ({ atS: time, by: index % 2 ? 'b' : 'a', on: index % 2 ? 'a' : 'b', move: 'cross' }));
+    const fight = apply(
+      createLayoutDoc(),
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: -0.7, z: 0, label: 'A' },
+      { op: 'add_entity', sceneId: 'sc1', entityId: 'b', assetId: 'person.woman', x: 0.7, z: 0, label: 'B' },
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.5, z: 5, lookAt: { x: 0, y: 1, z: 0 } } },
+      { op: 'perform_fight', shotId: 'sh1', beats: beats(1, 2.2) },
+      { op: 'set_camera_shakes', shotId: 'sh1', shakes: [{ atS: 1 }, { atS: 2.2 }, { atS: 4, feel: 'rumble' }] },
+    );
+    const told = (doc: LayoutDoc) => renderLayoutReport(buildLayoutShotReport(doc, 'sh1'));
+    expect(told(fight)).toContain('\nSHAKES: hit at 1s, hit at 2.2s, rumble at 4s\n');
+    const again = applyLayoutOps(fight, [{ op: 'perform_fight', shotId: 'sh1', beats: beats(1, 3) }]);
+    if (!again.ok) throw new Error(JSON.stringify(again.errors));
+    expect(told(again.doc)).toContain('\nSHAKES: hit at 1s, hit at 2.2s (on no blow: the nearest is at 3s), rumble at 4s\n');
+    expect(again.progress[0]).toContain('the camera still shakes at 2.2s of sh1, for a blow that is gone: set_camera_shakes moves it');
+    // Nothing of it where every blow is where it was, or in a shot with no fight.
+    const same = applyLayoutOps(fight, [{ op: 'perform_fight', shotId: 'sh1', beats: beats(1, 2.2) }]);
+    expect(same.ok && same.progress[0]).not.toContain('still shakes');
+    expect(renderLayoutReport(buildLayoutShotReport(shaken([{ atS: 3 }]), 'shot-1'))).toContain('\nSHAKES: hit at 3s\n');
+  });
+});
+
+describe('what a shake is not', () => {
+  const at = (y: number, shakes: Record<string, unknown>[]) =>
+    buildLayoutShotReport(apply(createLayoutDoc(), { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y, z: 4, lookAt: { x: 0, y: 1, z: 0 } } }, { op: 'set_camera_shakes', shotId: 'sh1', shakes }), 'sh1');
+
+  it('is no move of the camera: one that stands still is said to', () => {
+    const report = at(1.6, [{ atS: 1, durationS: 2, strength: 1 }, { atS: 4, durationS: 2, strength: 1, feel: 'rumble' }]);
+    expect(report.camera).toMatchObject({ moved: false, travelM: 0, turnDeg: 0 });
+    expect(renderLayoutReport(report)).toContain('CAM moved:no travel 0m turn 0°');
+  });
+
+  it('puts no camera below the floor by a rounding', () => {
+    // Heights whose way down to 0.05 m and back comes out a rounding short of it.
+    const heights = Array.from({ length: 1000 }, (_, index) => 0.1 + index / 10_000).filter((y) => y + (0.05 - y) < 0.05);
+    expect(heights.length).toBeGreaterThan(5);
+    // Shaken hard enough to be held at it.
+    const hard = Array.from({ length: 12 }, (_, index) => ({ atS: 0.5 + index / 100, durationS: 3, strength: 1 }));
+    const below = heights.slice(0, 40).filter((y) => at(y, hard).problems.some((problem) => problem.kind === 'below_floor'));
+    expect(below).toEqual([]);
+  });
+});

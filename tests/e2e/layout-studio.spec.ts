@@ -2159,6 +2159,47 @@ test.describe('Layout Studio', () => {
     await expect(page.locator('[data-layout-studio-field="name"]')).not.toHaveAttribute('readonly', '');
   });
 
+  test('any shot is drawn without being opened, the same picture as when it is, and the studio stays where it was', async ({ page }) => {
+    await openStudio(page);
+    const before = await askStudio(page, (studio) => studio.state());
+    // A second scene, with a set, a person and a camera of its own.
+    const built = applyLayoutOps(before.doc as LayoutDoc, [
+      { op: 'create_scene', sceneId: 'room', shotId: 'far', name: 'The room' },
+      { op: 'set_environment', sceneId: 'room', kit: 'env.hotelRoom' },
+      { op: 'add_entity', sceneId: 'room', entityId: 'lena', assetId: 'person.elderly', x: 0, z: 0, headingDeg: 180, label: 'LENA' },
+      { op: 'set_camera_marks', shotId: 'far', marks: [
+        { time: 0, x: -1.5, y: 1.6, z: 3, lookAt: { x: 0, y: 1.2, z: 0 } }, { time: 3, x: 0, y: 1.6, z: 2.6, lookAt: { x: 0, y: 1.2, z: 0 } }, { time: 6, x: 1.5, y: 1.6, z: 3, lookAt: { x: 0, y: 1.2, z: 0 } },
+      ] },
+    ]);
+    if (!built.ok) throw new Error(JSON.stringify(built.errors));
+    const drawn = await askStudio(
+      page,
+      (studio, { doc, size }) => {
+        studio.setState({ doc, selection: { kind: 'entity', entityId: 'kenji' }, time: 2 });
+        const frames = studio.deliver.frames()!;
+        const picture = (time: number) => {
+          frames.draw(time, size.width, size.height);
+          return frames.canvas.toDataURL('image/png');
+        };
+        const at = () => (({ sceneId, shotId, selection, time, playing }) => ({ sceneId, shotId, selection, time, playing }))(studio.state());
+        const [place, own] = [at(), picture(2)];
+        const shown = frames.showShot({ sceneId: 'room', shotId: 'far' });
+        const unopened = [0, 3, 4.5].map(picture);
+        const during = at();
+        const gone = frames.showShot({ sceneId: 'room', shotId: 'nobody' });
+        frames.showShot(null);
+        const [after, ownAfter] = [at(), picture(2)];
+        studio.setState({ sceneId: 'room', shotId: 'far', selection: null, time: 0 });
+        return { place, during, after, shown, gone, own, ownAfter, unopened, opened: [0, 3, 4.5].map(picture) };
+      },
+      { doc: built.doc, size: FRAME },
+    );
+    expect(drawn).toMatchObject({ shown: true, gone: false, during: drawn.place, after: drawn.place });
+    expect(new Set([drawn.own, ...drawn.unopened]).size).toBe(4);
+    expect(drawn.unopened.every((picture, index) => picture === drawn.opened[index])).toBe(true);
+    expect(drawn.ownAfter === drawn.own).toBe(true);
+  });
+
   test('Deliver shows the clip itself, fixes a shot that does not fit in one press, and exports it frame by frame', async ({ page }) => {
     test.setTimeout(120_000);
     const pageErrors: string[] = [];

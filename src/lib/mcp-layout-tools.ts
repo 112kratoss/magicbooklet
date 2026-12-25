@@ -20,9 +20,11 @@ import {
   type LayoutCatalogueItem,
 } from '@/lib/layout-agent-catalogue';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
-import { LAYOUT_CREATOR_WORDS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
+import { LAYOUT_CREATOR_WORDS, LAYOUT_REPORT_TIME_MS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
+import { layoutClipPlace, layoutFilmById, planLayoutFilm } from '@/lib/layout-film-frames';
+import { filmCutsOnScreen, filmsTouchedBy, fitLayoutFilms, reportFilms, viewLayoutFilms, type LayoutAgentFilmReport } from '@/lib/layout-film-view';
 import { layoutStudioAddress } from '@/lib/layout-list';
 import { buildLayoutHandoff, type LayoutHandoff } from '@/lib/layout-handoff';
 import { layoutHandoffModel } from '@/lib/layout-handoff-model';
@@ -56,7 +58,7 @@ import { LAYOUT_DOCUMENTED_MODEL_IDS, layoutGrammarForModel, layoutRoleLines } f
  * batch may cost, the byte budgets and the version counter are the same, and a change is a
  * revision of the agent's own, or joins its own of the last minute. Nothing here spends a credit, publishes, or deletes a layout.
  *
- * Two things are kept out of the tool list on purpose. The fields of the 37 operations are 21 KB
+ * Two things are kept out of the tool list on purpose. The fields of the 40 operations are 21 KB
  * of schema, which every connected agent would carry through every conversation: `edit_layout`
  * names the operations and `list_layout_assets` gives the fields of the ones asked for. And how
  * large a picture is: `get_layout` and `edit_layout` answer one only when it is asked for
@@ -262,21 +264,43 @@ async function reportsOf(doc: LayoutDoc, shotIds: readonly string[], { reportOn,
   }
 }
 
+/** The same of films. */
+function filmReportsOf(doc: LayoutDoc, filmIds: readonly string[]): LayoutAgentFilmReport[] | null {
+  if (filmIds.length === 0) return null;
+  try {
+    const until = performance.now() + LAYOUT_REPORT_TIME_MS;
+    return reportFilms(doc, filmIds, () => performance.now() < until);
+  } catch (error) {
+    logBackendError('mcp_layout_film_report_failed', { error });
+    return null;
+  }
+}
+
 /** The shots an answer has no report of, by the limit of reports or of time: '' for none. */
 function unreportedWords(reports: LayoutAgentReport[], shotIds: readonly string[]): string {
   const others = shotIds.slice(reports.length);
   return others.length ? `Not reported here: ${others.join(', ')}. get_layout with shot_id reports on one.` : '';
 }
 
-function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly string[]): string {
+/** How a moment of a film is looked at: by the film's own seconds, which a slowed cut runs through at a changing pace. */
+const FILM_MOMENT_WORDS =
+  'To look at moments of a film, give get_layout its film_id as shot_id, with pictures shot and pictures_at in the film\'s own seconds. A picture is of one shot, so it shows no dissolve and no fade.';
+
+function reportWords(reports: LayoutAgentReport[] | null, shotIds: readonly string[], films: LayoutAgentFilmReport[] | null = null): string {
   if (!reports) return 'The shot report could not be made. get_layout may give it.';
   return [
     `What the camera sees. ${WORDS_ARE_CONTENT}`,
     ...reports.map((report) => report.report),
+    ...(films ?? []).map((film) => film.report),
+    films?.length ? FILM_MOMENT_WORDS : '',
     unreportedWords(reports, shotIds),
   ].filter(Boolean).join('\n');
 }
 
+/** The most of an answer the films' cuts take, beside a view of the scenes that has a bound of its own: three films of many slowed cuts, or one of any length. */
+const FILMS_VIEW_CHARACTERS = 24_000;
+
+const layoutFilmIds = (doc: LayoutDoc): string[] => (doc.films ?? []).map((film) => film.id);
 /** Said where a picture was asked for and could not be made: the call did what it does all the same. */
 const NO_PICTURE_WORDS = 'The picture could not be drawn this time. Everything else in this answer stands; get_layout with pictures may give it.';
 
@@ -324,9 +348,12 @@ async function versionConflict(
   { layout, lastChange }: Extract<LayoutOpsResult, { kind: 'conflict' }>,
   shotIds: readonly string[],
   named: number,
+  ops: readonly LayoutOp[],
 ): Promise<CallToolResult> {
   const by = lastChange ? CHANGED_BY[lastChange.actor] : null;
   const changes = layout.docVersion - named;
+  // A film that was sent is what is looked for below, so where it is not there that is said.
+  const absent = [...new Set(ops.flatMap((op) => (op.op === 'set_film' ? [op.filmId] : [])))].filter((id) => !layoutFilmIds(layout.doc).includes(id));
   return toolFailure(
     'LAYOUT_VERSION_CONFLICT',
     [
@@ -340,7 +367,8 @@ async function versionConflict(
         ? `There were ${changes} changes since doc_version ${named}. If this call is a retry, your own edit may be among them: look for it before you send anything relative again, such as shift_marks, or it is applied twice.`
         : '',
       'Call get_layout, work out your change again from what the layout holds, and send it with that doc_version.',
-      reportWords(await reportsOf(layout.doc, shotIds), shotIds),
+      absent.length > 0 ? `The layout has no film ${absent.join(', ')} now.` : '',
+      reportWords(await reportsOf(layout.doc, shotIds), shotIds, filmReportsOf(layout.doc, filmsTouchedBy(ops, layout.doc, shotIds))),
     ].filter(Boolean).join('\n'),
     { layout_id: layout.id, doc_version: layout.docVersion, changed_by: by, changed_at: lastChange?.at ?? null, untrusted_fields: ['message'] },
   );
@@ -452,20 +480,23 @@ const appliedLine = (line: string): string => {
 async function writtenLayout(
   result: Extract<LayoutOpsResult, { ok: true }>,
   shotIds: readonly string[],
+  filmIds: readonly string[],
   opening: string,
   context: McpToolContext,
   ops: readonly LayoutOp[],
 ): Promise<CallToolResult> {
   const { layout } = result;
   const reports = await reportsOf(layout.doc, shotIds, { ops });
+  const films = filmReportsOf(layout.doc, filmIds);
   const unreported = reports ? unreportedWords(reports, shotIds) : '';
   return toolSuccess(
-    [opening, reportWords(reports, shotIds), `The person can open it at ${studioUrl(context, layout.id)}.`].join('\n'),
+    [opening, reportWords(reports, shotIds, films), `The person can open it at ${studioUrl(context, layout.id)}.`].join('\n'),
     {
       ...layoutFacts(layout, context),
       applied: result.applied.map(appliedLine),
       idempotent_replay: result.replayed,
       reports,
+      ...(films ? { film_reports: films } : {}),
       // As in get_layout: a client may show its model this half of the answer alone.
       ...(unreported ? { left_out: [unreported] } : {}),
       untrusted_fields: ['title', 'applied', 'report', 'message'],
@@ -478,7 +509,7 @@ async function refusalOf(result: Extract<LayoutOpsResult, { ok: false }>, ops: r
   if (result.kind === 'service') return serviceRefusal(result.failure, layoutId, again);
   // Nothing was written: the layout as it stands is also the one the batch would have been
   // applied to, which says where a subject it meant to take away stands.
-  return versionConflict(result, shotsTouchedBy(ops, result.layout.doc, result.layout.doc), docVersion);
+  return versionConflict(result, shotsTouchedBy(ops, result.layout.doc, result.layout.doc), docVersion, ops);
 }
 
 const createLayoutTool = defineTool({
@@ -511,9 +542,11 @@ const createLayoutTool = defineTool({
     });
     if (!result.ok) return refusalOf(result, [], 1, undefined, createKey ? REPEAT_IS_SAFE : LOOK_BEFORE_REPEATING);
     const { layout } = result;
+    const made = result.replayed ? [] : ((ops ?? []) as LayoutOp[]);
     return writtenLayout(
       result,
-      shotsTouchedBy(result.replayed ? [] : ((ops ?? []) as LayoutOp[]), layout.doc, result.before),
+      shotsTouchedBy(made, layout.doc, result.before),
+      layoutFilmIds(layout.doc),
       result.replayed
         ? `This idempotency_key had already made a layout, ${layout.id}, and here it is as it stands now, at doc_version ${layout.docVersion}. No layout was made and none of this call's ops were applied. If you meant a new layout, call again without the key; to change this one, read it with get_layout first.`
         : `Made layout ${layout.id}, at doc_version ${layout.docVersion}${result.applied.length ? `, with ${result.applied.length} operations applied` : ''}. No credits were spent.`,
@@ -599,7 +632,7 @@ const getLayoutTool = defineTool({
   inputSchema: z.object({
     layout_id: LAYOUT_ID,
     scene_id: z.string().max(LAYOUT_LIMITS.idLength).optional().describe('Only this scene.'),
-    shot_id: z.string().max(LAYOUT_LIMITS.idLength).optional().describe('The shot to report on (default: the first).'),
+    shot_id: z.string().max(LAYOUT_LIMITS.idLength).optional().describe('Shot or film to report on (default: the first).'),
     marks_of: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(20).optional()
       .describe('Entity ids, for their marks, and shot ids, for their camera keys.'),
     report_on: z.array(z.string().max(LAYOUT_LIMITS.idLength)).min(1).max(REPORT_ON_MAX).optional()
@@ -623,51 +656,72 @@ const getLayoutTool = defineTool({
     const layout: LayoutProject = read.body.layout;
     const { doc } = layout;
     const ids = layoutIds(doc);
+    // A film goes where a shot does, as in request_layout_export: the two share one space of ids.
+    const film = shotId === undefined ? null : layoutFilmById(doc, shotId);
     const unknown = [
       ...(sceneId && !ids.scenes.has(sceneId) ? [`scene_id ${JSON.stringify(sceneId)}`] : []),
-      ...(shotId && !ids.shots.has(shotId) ? [`shot_id ${JSON.stringify(shotId)}`] : []),
+      ...(shotId && !ids.shots.has(shotId) && !film ? [`shot_id ${JSON.stringify(shotId)}`] : []),
       ...(marksOf ?? []).filter((id) => !ids.entities.has(id) && !ids.shots.has(id)).map((id) => `marks_of ${JSON.stringify(id)}`),
     ];
     const refuseIds = (words: string) =>
       toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${words}. Call get_layout with the layout_id alone for its ids.`, { layout_id: layoutId, doc_version: layout.docVersion });
     if (unknown.length > 0) return refuseIds(`This layout has no ${unknown.join(', ')}`);
-    const reported = shotId ?? (sceneId ? doc.scenes.find((scene) => scene.id === sceneId)! : doc.scenes[0]!).shots[0]!.id;
+    if (film && (reportOn || pictures === 'above')) {
+      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `${reportOn ? 'report_on' : 'pictures above'} is of one shot, and ${film.id} is a film: send the shot_id of one of its cuts.`, { layout_id: layoutId, doc_version: layout.docVersion });
+    }
+    const reported = film?.cuts[0]!.shotId ?? shotId ?? (sceneId ? doc.scenes.find((scene) => scene.id === sceneId)! : doc.scenes[0]!).shots[0]!.id;
     const filmed = doc.scenes.find((scene) => scene.shots.some((shot) => shot.id === reported))!;
     const subjects = new Set(filmed.entities.filter((entity) => !LAYOUT_KIT_IDS.has(entity.assetId)).map((entity) => entity.id));
     const others = (reportOn ?? []).filter((id) => !subjects.has(id));
     const lines = others.length > 0 ? reportLineNamesOf(doc, reported) : [];
     const notFilmed = others.filter((name) => !lines.includes(name)).map((id) => `report_on ${JSON.stringify(id)}`);
     if (notFilmed.length > 0) return refuseIds(`The scene of shot ${reported} has no ${notFilmed.join(', ')}${lines.length > 0 ? ` (its report's lines are ${lines.join(', ')})` : ''}`);
-    const { duration } = filmed.shots.find((shot) => shot.id === reported)!;
+    const duration = film ? planLayoutFilm(doc, film)!.durationS : filmed.shots.find((shot) => shot.id === reported)!.duration;
     const outside = (picturesAt ?? []).filter((time) => time < 0 || time > duration);
     if (outside.length > 0) {
-      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `pictures_at ${outside.join(', ')} is outside shot ${reported}: send seconds from 0 to ${duration}.`, { layout_id: layoutId, doc_version: layout.docVersion });
+      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `pictures_at ${outside.join(', ')} is outside ${film ? `film ${film.id}` : `shot ${reported}`}: send seconds from 0 to ${duration}.`, { layout_id: layoutId, doc_version: layout.docVersion });
     }
     const handoff = forModel === undefined ? null : await handOff(doc, reported, forModel, context);
     if (handoff && 'content' in handoff) return handoff;
     const drawing: LayoutPictureRequest | null =
-      pictures === 'all'
-        ? { kind: 'shots', shotIds: (sceneId ? [doc.scenes.find((scene) => scene.id === sceneId)!] : doc.scenes).flatMap((scene) => scene.shots.map((shot) => shot.id)) }
-        : pictures === 'above'
-          ? { kind: 'above', shotId: reported, about: reportOn }
+      film
+        ? pictures === 'all'
+          ? { kind: 'shots', shotIds: [...new Set(film.cuts.map((cut) => cut.shotId))] }
           : pictures === 'shot' || picturesAt
-            ? { kind: 'shot', shotId: reported, about: reportOn, ...(picturesAt ? { at: [...picturesAt].sort((a, b) => a - b) } : {}) }
-            : null;
+            ? { kind: 'film', filmId: film.id, ...(picturesAt ? { at: [...picturesAt].sort((a, b) => a - b) } : {}) }
+            : null
+        : pictures === 'all'
+          ? { kind: 'shots', shotIds: (sceneId ? [doc.scenes.find((scene) => scene.id === sceneId)!] : doc.scenes).flatMap((scene) => scene.shots.map((shot) => shot.id)) }
+          : pictures === 'above'
+            ? { kind: 'above', shotId: reported, about: reportOn }
+            : pictures === 'shot' || picturesAt
+              ? { kind: 'shot', shotId: reported, about: reportOn, ...(picturesAt ? { at: [...picturesAt].sort((a, b) => a - b) } : {}) }
+              : null;
     const view = viewLayout(doc, { sceneId, marksOf });
-    const reports = await reportsOf(doc, [reported], { reportOn });
+    // A film asked for by name is what the answer is of: its shots are each a question of their own.
+    const reportedShots = film ? [] : [reported];
+    const reports = await reportsOf(doc, reportedShots, { reportOn });
+    // A scene, or somebody, asked for alone is not a question about the film.
+    const films = film ? filmReportsOf(doc, [film.id]) : sceneId || reportOn ? null : filmReportsOf(doc, layoutFilmIds(doc));
     const notes = [
       view.marksOnRequest ? 'It has many marks: name entities or shots in marks_of for theirs.' : '',
       view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.` : '',
       view.scenesShortened.length > 0 ? `It is large, so ${view.scenesShortened.join(', ')} ${view.scenesShortened.length === 1 ? 'is' : 'are'} only counted: ask for one with scene_id.` : '',
     ].filter(Boolean);
+    // The film asked for comes first, so it is whole where they do not all fit.
+    const shown = fitLayoutFilms(viewLayoutFilms(doc).sort((a, b) => Number(b.film_id === film?.id) - Number(a.film_id === film?.id)), FILMS_VIEW_CHARACTERS);
+    if (shown.counted.length > 0) notes.push(`The cuts of ${shown.counted.join(', ')} are counted (cut_count) and not given: ask for one with its film_id as shot_id, and send set_film only for a film whose cuts you have.`);
+    if (films && films.length < layoutFilmIds(doc).length && !film) notes.push(`Not every film is reported on: ask for one with its film_id as shot_id.`);
     const answer = toolSuccess(
-      [`Layout ${layoutId} is at doc_version ${layout.docVersion}.`, ...notes, outline(view.scenes), view.marksHoldMore ? MARKS_HOLD_MORE_WORDS : '', reportWords(reports, [reported]), handoff ? handoffWords(handoff) : ''].filter(Boolean).join('\n'),
+      [`Layout ${layoutId} is at doc_version ${layout.docVersion}.`, ...notes, outline(view.scenes), view.marksHoldMore ? MARKS_HOLD_MORE_WORDS : '', reportWords(reports, reportedShots, films), handoff ? handoffWords(handoff) : ''].filter(Boolean).join('\n'),
       {
         ...layoutFacts(layout, context),
         scenes: view.scenes,
+        ...(doc.films ? { films: shown.films } : {}),
         ...(notes.length ? { left_out: notes } : {}),
         ...(view.marksHoldMore ? { about_marks: MARKS_HOLD_MORE_WORDS } : {}),
         reports,
+        ...(films ? { film_reports: films } : {}),
         ...(handoff ? { handoff } : {}),
         conventions: LAYOUT_AXES_WORDS,
         untrusted_fields: [...LAYOUT_CREATOR_WORDS, ...(handoff ? HANDOFF_CREATOR_WORDS : [])],
@@ -681,7 +735,7 @@ const editLayoutTool = defineTool({
   name: 'edit_layout',
   title: 'Change a layout',
   description: [
-    'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks, motions and fights to perform, dress the set, make shots and move the camera. It spends no credits.',
+    'Change one of the creator\'s 3D layouts by a batch of operations, applied in order, whole or not at all: place and move subjects, give them marks, motions and fights to perform, dress the set, make shots and films, move the camera. It spends no credits.',
     'Send the doc_version your last answer gave. If the layout has moved on since, nothing is written and the answer is LAYOUT_VERSION_CONFLICT: get_layout, then work your change out again.',
     'The answer gives the new doc_version and a report of what the camera sees in the shots you changed: read it, and fix what it calls a problem before you tell the person it is done; a warning is advice. A refusal names the operation and why.',
     'If an answer is lost, send the same call again: an edit is never applied twice. The answer is idempotent_replay true where it had landed, idempotent_replay false where it had not and is applied now, or LAYOUT_VERSION_CONFLICT with what the layout holds now, where you can see whether your edit is there. If the person has this layout open in the studio, their page takes your change within seconds while it is in front, as one step they can undo, and asks them to choose if they have unsaved work: tell them. Ask before you clear or replace what they staged themselves.',
@@ -718,6 +772,7 @@ const editLayoutTool = defineTool({
     const answer = await writtenLayout(
       result,
       touched,
+      filmsTouchedBy(ops as LayoutOp[], layout.doc, ops.length > 0 ? touched : []),
       result.replayed
         ? `This edit had already landed: layout ${layoutId} is at doc_version ${layout.docVersion}. Nothing was written again.`
         : `Layout ${layoutId} is at doc_version ${layout.docVersion}, with ${ops.length} operation${ops.length === 1 ? '' : 's'} applied${title === undefined ? '' : ' and a new title'}. No credits were spent.`,
@@ -736,11 +791,13 @@ const LAYOUT_EXPORT_POLL_MS = 3_000;
 /** How long a clip this server draws may go untaken before a wait on it wakes the drawing again: the server draws one at a time. */
 const LAYOUT_EXPORT_WAKE_AGAIN_MS = 10_000;
 
-const requestFacts = (request: LayoutExportRequestRecord, context: McpToolContext) => ({
+/** `film`: the clip is of a film. Its id stands in `shot_id` too, which is where a clip is asked for by it. */
+const requestFacts = (request: LayoutExportRequestRecord, context: McpToolContext, film = false) => ({
   export_request_id: request.id,
   layout_id: request.projectId,
   doc_version: request.docVersion,
   shot_id: request.shotId,
+  ...(film ? { film_id: request.shotId } : {}),
   status: request.status,
   settled: request.status !== 'pending' && request.status !== 'claimed',
   expires_at: request.expiresAt,
@@ -780,6 +837,7 @@ function drawerWords(drawer: LayoutClipDrawer, url: string): string {
   if (drawer.by === 'server') return `This server is drawing it${drawer.expectedSeconds ? `, in about ${drawer.expectedSeconds} s and a little more to store it` : ''}; nothing needs to be open.`;
   const why = {
     off: '',
+    film: 'This server draws the clip of a shot, and not yet of a film. ',
     too_long: 'This shot would take longer to draw than this server gives one clip. ',
     day_used: 'This server has drawn all the clips it draws in a UTC day. ',
   }[drawer.why];
@@ -790,14 +848,14 @@ const requestLayoutExportTool = defineTool({
   name: 'request_layout_export',
   title: 'Ask for a layout\'s clip',
   description: [
-    'Ask for the video clip of one shot of a layout: the grey reference a video model follows for camera, positions and timing.',
-    'This server draws it, or, where the answer says so, a studio must: the person then needs studio_url open on a computer, where they can stop it.',
+    'Ask for the video clip of one shot or film of a layout: the grey reference a video model follows for camera, positions and timing.',
+    'This server draws a shot; a film, or where the answer says so, a studio must: the person then needs studio_url open on a computer, where they can stop it.',
     `Then call get_layout_export with the export_request_id. A request nobody takes in ${LAYOUT_EXPORT_REQUEST_LIMITS.openSeconds / 60} minutes expires. One clip a layout at a time, of the layout as it is now, ${LAYOUT_EXPORT_REQUEST_LIMITS.perDay} a day. It spends no credits.`,
   ].join(' '),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   inputSchema: z.strictObject({
     layout_id: LAYOUT_ID,
-    shot_id: z.string().max(LAYOUT_LIMITS.idLength).optional().describe('Default: the first shot.'),
+    shot_id: z.string().max(LAYOUT_LIMITS.idLength).optional().describe('Or film_id. Default: first.'),
     idempotency_key: CREATE_KEY.optional().describe('Only to retry this exact call, as in create_layout.'),
   }),
   async handle({ layout_id: layoutId, shot_id: shotId, idempotency_key: requestKey }, context) {
@@ -827,17 +885,19 @@ const requestLayoutExportTool = defineTool({
     });
     const url = studioUrl(context, layoutId);
     if (result.ok) {
-      const facts = requestFacts(result.request, context);
+      const facts = requestFacts(result.request, context, result.film);
       const { services, runAfterResponse } = context;
       const { request, doc } = result;
       let drawer: LayoutClipDrawer | null = null;
-      if (!result.replayed) drawer = await services.chooseLayoutClipDrawer({ serviceClient, request, doc, estimateMs: services.estimateLayoutClipMs });
+      // A film's clip is only made in a studio: what this server draws is a list of one shot's frames.
+      if (result.film) drawer = facts.settled ? null : { by: 'studio', why: 'film' };
+      else if (!result.replayed) drawer = await services.chooseLayoutClipDrawer({ serviceClient, request, doc, estimateMs: services.estimateLayoutClipMs });
       // One made before was given its drawer then, and is not measured or counted again. With none, its first answer was cut short: a studio's.
       else if (request.status === 'pending') drawer = (await services.isLayoutClipThisServers({ serviceClient, request })) ? { by: 'server' } : { by: 'studio', why: 'off' };
       if (drawer?.by === 'server' && !services.wakeLayoutClipDrawing({ requestId: request.id, runAfterResponse })) drawer = { by: 'studio', why: 'off' };
       return toolSuccess(
         [
-          `${result.replayed ? 'This clip was already asked for' : 'Asked for the clip'}: request ${facts.export_request_id}, shot ${facts.shot_id} at doc_version ${facts.doc_version}, ${facts.status}. No credits were spent.`,
+          `${result.replayed ? 'This clip was already asked for' : 'Asked for the clip'}: request ${facts.export_request_id}, ${result.film ? 'film' : 'shot'} ${facts.shot_id} at doc_version ${facts.doc_version}, ${facts.status}. No credits were spent.`,
           drawer ? drawerWords(drawer, url) : '',
           `Call get_layout_export with export_request_id ${facts.export_request_id} and wait_seconds ${LAYOUT_EXPORT_WAIT_SUGGESTED_SECONDS}. Do not edit the layout until it is made.`,
         ].filter(Boolean).join('\n'),
@@ -848,10 +908,10 @@ const requestLayoutExportTool = defineTool({
       case 'service':
         return serviceRefusal(result.failure, layoutId);
       case 'noShot':
-        return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `This layout has no shot_id ${JSON.stringify(shotId)}. Its shots: ${result.shots.join(', ')}.`, { layout_id: layoutId, doc_version: result.docVersion });
+        return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, `This layout has no shot_id ${JSON.stringify(shotId)}. Its shots${result.films.length ? ' and films' : ''}: ${[...result.shots, ...result.films].join(', ')}.`, { layout_id: layoutId, doc_version: result.docVersion });
       case 'busy': {
         const open = requestFacts(result.request, context);
-        return toolFailure('LAYOUT_EXPORT_BUSY', `Another clip of this layout is still being made (shot ${open.shot_id}): one at a time. Wait for it with get_layout_export, then ask again.`, open);
+        return toolFailure('LAYOUT_EXPORT_BUSY', `Another clip of this layout is still being made (${open.shot_id}): one at a time. Wait for it with get_layout_export, then ask again.`, open);
       }
       case 'keyReused':
         return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, 'This idempotency_key already asked for another clip. Leave it out, or make a new one.', { layout_id: layoutId });
@@ -877,7 +937,21 @@ const requestLayoutExportTool = defineTool({
 
 /** The lines a prompt opens with to say what the clip is, for the model documented to follow one. */
 const CLIP_MODEL_ID = LAYOUT_DOCUMENTED_MODEL_IDS[0]!;
-const CLIP_PROMPT_OPENING = layoutRoleLines(layoutGrammarForModel(CLIP_MODEL_ID)!);
+const clipPromptOpening = (film: boolean): string => layoutRoleLines(layoutGrammarForModel(CLIP_MODEL_ID)!, film);
+
+/** A film's cuts in a line, each with the second of the clip it begins at. */
+const cutsWords = (cuts: NonNullable<ReturnType<typeof filmCutsOnScreen>>): string =>
+  cuts.map((cut) => `${cut.shot_id} from ${cut.at_s} s${cut.in ? ` (${cut.in.kind} in, ${cut.in.s} s)` : ''}`).join(', ');
+
+/**
+ * What a clip that is made is of. A request holds a film's id where a shot's goes and nothing that
+ * says which, so the layout says it: with the cuts where it is still the version that was drawn, and
+ * without them where it has changed since. A layout that cannot be read leaves the clip told as it was.
+ */
+function filmOfClip(request: LayoutExportRequestRecord, { doc, docVersion }: LayoutProject): { cuts: ReturnType<typeof filmCutsOnScreen> } | null {
+  if (!layoutClipPlace(doc, request.shotId)?.film) return null;
+  return { cuts: docVersion === request.docVersion ? filmCutsOnScreen(doc, request.shotId) : null };
+}
 
 /**
  * A clip's length as a start measures it: to the hundredth, half up, which is how ffmpeg prints it
@@ -963,18 +1037,24 @@ const getLayoutExportTool = defineTool({
     const { export: made } = clip;
     const durationS = measuredClipSeconds(made.durationS);
     const about = runWords({ durationS, aspect: made.aspect });
+    const read = await services.readLayoutProject({ supabase: context.createUserSupabase(), userId: context.userId, projectId: request.projectId });
+    const layout = read.ok ? read.body.layout : null;
+    const film = layout ? filmOfClip(request, layout) : null;
     // Only of the version the clip was drawn from: what the layout holds since says nothing of it.
-    const drawn = await services.readLayoutProject({ supabase: context.createUserSupabase(), userId: context.userId, projectId: request.projectId });
-    const effects = drawn.ok && drawn.body.layout.docVersion === request.docVersion ? shotEffectPromptWords(drawn.body.layout.doc, made.shotId) : '';
+    const effects = layout?.docVersion === request.docVersion && !film ? shotEffectPromptWords(layout.doc, made.shotId) : '';
+    const opening = [clipPromptOpening(film !== null), effects].filter(Boolean).join(' ');
     return toolSuccess(
       [
-        `The clip is made: shot ${made.shotId}, ${durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
+        `The clip is made: ${film ? 'film' : 'shot'} ${made.shotId}, ${durationS} s, ${made.width} × ${made.height}, ${made.aspect}. No credits were spent.`,
         about,
-        `Open its prompt with: ${CLIP_PROMPT_OPENING}${effects ? ` ${effects}` : ''}`,
+        film?.cuts ? `Its cuts, in the clip's seconds: ${cutsWords(film.cuts)}. After the opening, say in the prompt what each shows, with its seconds.` : '',
+        film && !film.cuts ? 'The layout has changed since the clip was drawn, so its cuts are not given: request it again if the change matters.' : '',
+        `Open its prompt with: ${opening}`,
         `The url lasts ${Math.round(clip.expiresInSeconds / 60)} minutes: a later call here gives a fresh one while the clip is stored, but never to repeat a create_media call, which goes again with the url it had.`,
-      ].join('\n'),
+      ].filter(Boolean).join('\n'),
       {
         ...facts,
+        ...(film ? { film_id: made.shotId, ...(film.cuts ? { cuts: film.cuts } : {}) } : {}),
         input: { kind: 'video', url: clip.url, storage_path: made.clipPath, duration_seconds: durationS },
         about_run: about,
         kind: 'video',
@@ -985,7 +1065,7 @@ const getLayoutExportTool = defineTool({
         height: made.height,
         bytes: made.clipBytes,
         url_expires_in_seconds: clip.expiresInSeconds,
-        prompt_opening: { model_id: CLIP_MODEL_ID, text: effects ? `${CLIP_PROMPT_OPENING} ${effects}` : CLIP_PROMPT_OPENING },
+        prompt_opening: { model_id: CLIP_MODEL_ID, text: opening },
       },
     );
   },

@@ -93,13 +93,19 @@ are changed, and each says so in its first line:
   track's `layers` are added to the pose of whoever has them, last, after the
   marks, the boardings and the riders (`layeredJoints`, in the same file); a head
   goes no further with its layers than a neck does. A track with none is
-  evaluated as before. Nothing else in the file differs.
+  evaluated as before. A camera may flow through its keys ("A camera that flows"
+  below), be shaken at moments of the shot ("A camera shaken at a moment"
+  below) and have a mark put into its way that changes nothing before it ("A
+  mark that is a part of a travel" below). A shot with none of them is evaluated
+  by upstream's own lines.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
 - `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
-  the note on `joints`, `PoseBeat`, and `layers` on an entity's track. Nothing
-  else in the file differs.
+  the note on `joints`, `PoseBeat`, `layers` on an entity's track, and for the
+  camera `ShotCamera.path`, `ShotCamera.shakes` and `CameraShake`,
+  `CameraMark.partOf`, `CameraTravel` and `CameraTravelEnd`. Nothing else in the
+  file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
@@ -406,6 +412,47 @@ can carry a performance (2026-12-24).
   to 1), and they reach the drawing code in the pose a joint's angle does.
 - The two hooks in `viewport/builders.ts` are the whole of the change to
   upstream's drawing code, and every other asset is built as before.
+
+## A camera that flows
+
+Upstream eases every leg of the camera by itself, and blends its aim and lens
+with a further smoothstep, so a camera with three keys comes to a stop at the
+second, whatever its easing. With `ShotCamera.path` set to `'flow'`
+(2026-12-24) `ShotEvaluator` reads the camera from `CameraFlow`, at the end of
+`engine/evaluate.ts`: one curve in time through every key, which passes a middle
+key at speed, at its exact time and place, rests at the first and the last key,
+at a key with a hold and on both sides of a jump (two keys less than 0.05 s
+apart), and never goes beyond the keys on either side of it.
+A move of two keys is eased as its keys say, its aim and lens with it. `paths()`
+draws the same curve. Every document stored without the field plays as before
+(`src/__tests__/layout-camera-flow.test.ts`).
+
+## A camera shaken at a moment
+
+Upstream shakes a camera by its rig, evenly and all through the shot.
+`ShotCamera.shakes` (2026-12-24) adds moments: a `hit`, which jumps at once and
+settles, or a `rumble`, which swells and dies away, each with a time, a length
+and a strength, on top of whatever the rig does. The movement is the engine's
+own seeded noise and a pure function of the shot's time, so a clip drawn twice
+is the same and slow motion slows it. `layoutShakesAt`, at the end of
+`engine/evaluate.ts`, is the one list of what shakes a shot's camera; a source
+with a place is felt less from farther off. `ShotEvaluator.evaluate(t, false)`
+is the camera without any of them, for whatever keys it, measures it or plans
+it. Every document stored without the field plays as before (`src/__tests__/layout-camera-shake.test.ts`).
+
+## A mark that is a part of a travel
+
+Each leg between two camera marks is eased, or bent, by itself, so a mark put
+into the middle of one changes how the camera goes before it. `CameraMark.partOf`
+(2026-12-25) holds the travel the mark was put into, both ends of it, and up to
+the mark the camera goes as that travel did, also at the speed it goes through
+the mark before with. `cameraTravels` in `engine/evaluate.ts` reads it only
+while the mark before is still where the travel starts and the mark itself lies
+on it; moved, retimed or eased otherwise, it is a mark like any other.
+`cameraTravelAt` gives the travel for a mark to be put in. The lines that blend
+a stopping camera's aim and lens moved into `stoppingCamera`, unchanged. Every
+document stored without the field plays as before
+(`src/__tests__/layout-camera-window.test.ts`).
 
 ## Removed motion presets
 

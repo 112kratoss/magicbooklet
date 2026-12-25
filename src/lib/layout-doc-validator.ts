@@ -26,6 +26,8 @@ import {
   LAYOUT_ASSET_IDS,
   LAYOUT_CAMERA_MARK_ID_PATTERN,
   LAYOUT_COLOR_PATTERN,
+  LAYOUT_FILM_TRANSITIONS,
+  LAYOUT_SHAKE_FEELS,
   LAYOUT_FPS,
   LAYOUT_GAIT_IDS,
   LAYOUT_JOINT_KEYS,
@@ -39,6 +41,7 @@ import {
   isLayoutPromptText,
   layoutFaceBeats,
   type LayoutDoc,
+  type LayoutFilm,
 } from './layout-doc-limits';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS } from './layout-fight-moves';
 import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
@@ -46,6 +49,7 @@ import { LAYOUT_LAMP_REACH_M, LAYOUT_LAMPS_PER_SCENE } from './layout-light';
 import { LAYOUT_LOOK_WORDS_LENGTH, LAYOUT_PICTURE_ID_PATTERN, LAYOUT_PICTURE_ID_WORDS } from './layout-look';
 import { EFFECT_KIND_IDS, EFFECT_PARTS, effectFamilies, effectKind } from './layout-effects';
 import { presenceFault, type LayoutPresenceSpan } from './layout-presence';
+import { filmClipSeconds, filmCutSeconds } from './layout-film-frames';
 
 export interface LayoutDocIssue {
   /** Where in the document, for example `scenes[0].shots[1].camera.marks[2].focalLength`. */
@@ -74,6 +78,9 @@ const echoKey = (key: string): string => (PLAIN_KEY.test(key) ? key : echoLayout
 const clip = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
 
 const TIME_STEP = 1e-6;
+/** A camera's x, z, y, pan, tilt, roll and lens, and the fastest any of them is ever stored to change, a second. */
+const CAMERA_NUMBERS = 7;
+const CAMERA_RATE_MAX = 1e6;
 const DOC_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
@@ -575,6 +582,33 @@ function checkCues(issues: Issues, value: unknown, path: string, duration: numbe
   }
 }
 
+/** The travel a camera's key was put into: how the camera went, from one end of it to the other. */
+function checkTravel(issues: Issues, value: unknown, at: string, mounted: boolean): void {
+  const travel = issues.dict(value, at, '');
+  if (!travel || !issues.keys(travel, at, '', ['from', 'to'])) return;
+  const ends = [travel.from, travel.to].map((end, index) => {
+    const path = `${at}.${index === 0 ? 'from' : 'to'}`;
+    const mark = issues.dict(end, path, '');
+    if (!mark || !issues.keys(mark, path, '', ['time', 'ease', 'position', 'pan', 'tilt', 'roll', 'focalLength'], ['rate'])) return null;
+    const okTime = issues.number(mark.time, path, '.time', 0, LIMITS.shotDurationMaxS);
+    issues.number(mark.ease, path, '.ease', 0, 1);
+    point(issues, mark.position, path, '.position', mounted ? -LIMITS.cameraYMaxM : LIMITS.cameraYMinM, LIMITS.cameraYMaxM);
+    angle(issues, mark.pan, path, '.pan');
+    issues.number(mark.tilt, path, '.tilt', -Math.PI / 2 - TIME_STEP, Math.PI / 2 + TIME_STEP);
+    angle(issues, mark.roll, path, '.roll');
+    issues.number(mark.focalLength, path, '.focalLength', LIMITS.focalMinMm, LIMITS.focalMaxMm);
+    if (mark.rate !== undefined) {
+      const rate = issues.listOf(mark.rate, path, '.rate', CAMERA_NUMBERS, CAMERA_NUMBERS);
+      for (let i = 0; rate && i < rate.length; i++) issues.number(rate[i], path, `.rate[${i}]`, -CAMERA_RATE_MAX, CAMERA_RATE_MAX);
+    }
+    return okTime ? { time: mark.time as number, flows: mark.rate !== undefined } : null;
+  });
+  const [from, to] = ends;
+  if (!from || !to) return;
+  if (to.time <= from.time) issues.add(`${at}.to.time`, 'comes after the time it starts from');
+  if (from.flows !== to.flows) issues.add(`${at}.to.rate`, 'is at both ends or at neither');
+}
+
 function checkShot(
   issues: Issues,
   value: unknown,
@@ -609,13 +643,16 @@ function checkShot(
       cameraPath,
       '',
       ['sensorId', 'rig', 'rigIntensity', 'seed', 'marks', 'markSeq'],
-      ['mountEntityId', 'trackEntityId'],
+      ['mountEntityId', 'trackEntityId', 'path', 'shakes', 'focus'],
     )
   ) {
     issues.oneOf(camera.sensorId, cameraPath, '.sensorId', LAYOUT_SENSOR_IDS);
     issues.oneOf(camera.rig, cameraPath, '.rig', LAYOUT_RIG_IDS);
     issues.number(camera.rigIntensity, cameraPath, '.rigIntensity', 0, 1);
     issues.integer(camera.seed, cameraPath, '.seed', 0, 2 ** 31 - 1);
+    if (camera.path !== undefined) issues.oneOf(camera.path, cameraPath, '.path', ['flow']);
+    if (camera.shakes !== undefined) checkShakes(issues, camera.shakes, cameraPath, typeof shot.duration === 'number' ? shot.duration : 0);
+    if (camera.focus !== undefined) checkFocus(issues, camera.focus, cameraPath, typeof shot.duration === 'number' ? shot.duration : 0, entities);
     for (const field of ['mountEntityId', 'trackEntityId'] as const) {
       const target = camera[field];
       if (target === undefined) continue;
@@ -646,7 +683,7 @@ function checkShot(
         'tilt',
         'roll',
         'focalLength',
-      ]);
+      ], ['partOf']);
       const idMatch = typeof mark.id === 'string' ? LAYOUT_CAMERA_MARK_ID_PATTERN.exec(mark.id) : null;
       if (!idMatch || idMatch[1] !== shot.id) {
         // The shot's id is repeated only when it is an id: anything else there is the sender's own text.
@@ -679,6 +716,7 @@ function checkShot(
       issues.number(mark.tilt, markPath, '.tilt', -Math.PI / 2 - TIME_STEP, Math.PI / 2 + TIME_STEP);
       angle(issues, mark.roll, markPath, '.roll');
       issues.number(mark.focalLength, markPath, '.focalLength', LIMITS.focalMinMm, LIMITS.focalMaxMm);
+      if (mark.partOf !== undefined) checkTravel(issues, mark.partOf, `${markPath}.partOf`, mounted);
       if (time !== null) {
         if (previousTime !== null && time <= previousTime + TIME_STEP / 2) {
           issues.add(`${markPath}.time`, 'camera marks are in time order and no two share a time');
@@ -688,6 +726,19 @@ function checkShot(
     }
   }
   return okId ? (shot.id as string) : null;
+}
+
+/** Each shot's length and rate by its id, reading only shots that have a length. A rate that is not one is told of the shot itself. */
+function shotLengths(scenes: unknown[] | null): Map<string, { duration: number; fps: number }> {
+  const lengths = new Map<string, { duration: number; fps: number }>();
+  for (const scene of scenes ?? []) {
+    const shots = isRecord(scene) && Array.isArray(scene.shots) ? scene.shots : [];
+    for (const shot of shots) {
+      if (!isRecord(shot) || typeof shot.id !== 'string' || typeof shot.duration !== 'number') continue;
+      lengths.set(shot.id, { duration: shot.duration, fps: typeof shot.fps === 'number' && shot.fps > 0 ? shot.fps : 24 });
+    }
+  }
+  return lengths;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -846,12 +897,128 @@ function checkScene(issues: Issues, value: unknown, path: string, taken: Set<str
   }
 }
 
+/** Two decimals, as a message says a time. */
+const said = (seconds: number): string => String(Number(seconds.toFixed(2)));
+
+/** The moments a shot's camera is shaken, in time order. One may run past the end of the shot, which cuts it off. */
+function checkShakes(issues: Issues, value: unknown, cameraPath: string, duration: number): void {
+  const shakes = issues.listOf(value, cameraPath, '.shakes', LIMITS.shakesPerShot);
+  let before = 0;
+  for (let i = 0; shakes && i < shakes.length && !issues.full; i++) {
+    const path = `${cameraPath}.shakes[${i}]`;
+    const shake = issues.dict(shakes[i], path, '');
+    if (!shake || !issues.keys(shake, path, '', ['time', 'duration', 'strength', 'feel'])) continue;
+    if (issues.number(shake.time, path, '.time', before, duration)) before = shake.time as number;
+    issues.number(shake.duration, path, '.duration', LIMITS.shakeMinS, LIMITS.shakeMaxS);
+    issues.number(shake.strength, path, '.strength', 0, 1);
+    issues.oneOf(shake.feel, path, '.feel', LAYOUT_SHAKE_FEELS);
+  }
+}
+
+/** What is in focus: subjects of the scene, in time order. */
+function checkFocus(issues: Issues, value: unknown, cameraPath: string, duration: number, entities: ReadonlyMap<string, { isKit: boolean }>): void {
+  const pulls = issues.listOf(value, cameraPath, '.focus', LIMITS.focusPullsPerShot, 1);
+  let before = 0;
+  for (let i = 0; pulls && i < pulls.length && !issues.full; i++) {
+    const path = `${cameraPath}.focus[${i}]`;
+    const pull = issues.dict(pulls[i], path, '');
+    if (!pull || !issues.keys(pull, path, '', ['time', 'entityId', 'duration'])) continue;
+    if (issues.number(pull.time, path, '.time', before, duration)) before = pull.time as number;
+    issues.number(pull.duration, path, '.duration', 0, LIMITS.focusPullMaxS);
+    const entity = typeof pull.entityId === 'string' ? entities.get(pull.entityId) : undefined;
+    if (!entity) issues.add(`${path}.entityId`, 'names an entity that is not in the scene');
+    else if (entity.isKit) issues.add(`${path}.entityId`, 'cannot be the environment kit');
+  }
+}
+
+/**
+ * The films of a document: each cut a window inside a shot that exists, each transition shorter
+ * than the cuts it joins, and the whole no longer than one clip may be.
+ */
+function checkFilms(issues: Issues, value: unknown, taken: Set<string>, shots: ReadonlyMap<string, { duration: number; fps: number }>): void {
+  const films = issues.listOf(value, '', 'films', LIMITS.films);
+  for (let i = 0; films && i < films.length && !issues.full; i++) {
+    const path = `films[${i}]`;
+    const film = issues.dict(films[i], path, '');
+    if (!film || !issues.keys(film, path, '', ['id', 'name', 'cuts'], ['fadeOut'])) continue;
+    if (issues.id(film.id, path, '.id')) {
+      if (taken.has(film.id)) issues.add(`${path}.id`, `the id "${film.id}" is used more than once in the document`);
+      taken.add(film.id);
+    }
+    issues.text(film.name, path, '.name', LIMITS.nameLength);
+    const okFade = film.fadeOut === undefined || issues.number(film.fadeOut, path, '.fadeOut', LIMITS.transitionMinS, LIMITS.transitionMaxS);
+    const cuts = issues.listOf(film.cuts, path, '.cuts', LIMITS.cutsPerFilm, 1);
+    if (!cuts) continue;
+    let sound = okFade;
+    for (let c = 0; c < cuts.length && !issues.full; c++) sound = checkCut(issues, cuts[c], `${path}.cuts[${c}]`, c, shots) && sound;
+    // What follows adds the cuts up, so it is asked only of cuts that are each right by themselves.
+    if (!sound) continue;
+    const read = film as unknown as LayoutFilm;
+    read.cuts.forEach((cut, c) => {
+      const next = read.cuts[c + 1];
+      const comes = cut.in?.s ?? 0;
+      const goes = next ? (next.in?.s ?? 0) : (read.fadeOut ?? 0);
+      const lasts = filmCutSeconds(cut);
+      if (comes + goes > lasts + TIME_STEP) {
+        issues.add(`${path}.cuts[${c}]`, `cut ${c + 1} lasts ${said(lasts)} s and its transitions take ${said(comes + goes)} s; make it longer or them shorter`);
+      }
+    });
+    // By whole frames, as its clip is drawn and stored: a film the clip's own check would turn down
+    // is turned down here, before anybody waits for its frames.
+    const lasts = filmClipSeconds(read.cuts, shots.get(read.cuts[0]!.shotId)!.fps);
+    if (lasts > LIMITS.filmMaxS) {
+      issues.add(`${path}.cuts`, `the film lasts ${said(lasts)} s and one film may last ${LIMITS.filmMaxS} s; make its cuts shorter or fewer`);
+    } else if (lasts < LIMITS.shotDurationMinS) {
+      issues.add(`${path}.cuts`, `the film lasts ${said(lasts)} s; the shortest clip is ${LIMITS.shotDurationMinS} s`);
+    }
+  }
+}
+
+/** One cut by itself. False where anything about it is wrong. */
+function checkCut(issues: Issues, value: unknown, path: string, index: number, shots: ReadonlyMap<string, { duration: number; fps: number }>): boolean {
+  const cut = issues.dict(value, path, '');
+  if (!cut || !issues.keys(cut, path, '', ['shotId', 'from', 'to'], ['in', 'speed'])) return false;
+  const before = issues.list.length;
+  const lasts = typeof cut.shotId === 'string' ? shots.get(cut.shotId)?.duration : undefined;
+  if (lasts === undefined) {
+    issues.add(`${path}.shotId`, 'names a shot that is not in the layout');
+    return false;
+  }
+  const okFrom = issues.number(cut.from, path, '.from', 0, lasts);
+  const okTo = issues.number(cut.to, path, '.to', 0, lasts + TIME_STEP);
+  if (okFrom && okTo && (cut.to as number) - (cut.from as number) < LIMITS.cutMinS - TIME_STEP) {
+    issues.add(`${path}.to`, `a cut ends at least ${LIMITS.cutMinS} s after it starts`);
+  }
+  if (cut.in !== undefined) {
+    const comes = issues.dict(cut.in, path, '.in');
+    if (comes && issues.keys(comes, path, '.in', ['kind', 's'])) {
+      issues.oneOf(comes.kind, path, '.in.kind', LAYOUT_FILM_TRANSITIONS);
+      issues.number(comes.s, path, '.in.s', LIMITS.transitionMinS, LIMITS.transitionMaxS);
+      if (index === 0 && comes.kind === 'dissolve') issues.add(`${path}.in.kind`, 'the first cut has nothing to dissolve from; a fade comes up from black');
+    }
+  }
+  if (cut.speed !== undefined) {
+    const points = issues.listOf(cut.speed, path, '.speed', LIMITS.speedPointsPerCut, 1);
+    let previous = -1;
+    for (let p = 0; points && p < points.length; p++) {
+      const where = `${path}.speed[${p}]`;
+      const point = issues.dict(points[p], where, '');
+      if (!point || !issues.keys(point, where, '', ['at', 'rate'])) continue;
+      issues.number(point.rate, where, '.rate', LIMITS.speedMin, LIMITS.speedMax);
+      if (!issues.number(point.at, where, '.at', 0, lasts + TIME_STEP)) continue;
+      if ((point.at as number) <= previous + TIME_STEP) issues.add(`${where}.at`, 'speeds are in time order and no two share a time');
+      previous = point.at as number;
+    }
+  }
+  return issues.list.length === before;
+}
+
 /** Every problem with a document, at most `LAYOUT_LIMITS.issues` of them. An empty list means it is a layout. */
 export function validateLayoutDoc(input: unknown): LayoutDocIssue[] {
   const issues = new Issues();
   const doc = issues.dict(input, '$', '');
   if (!doc) return issues.list;
-  if (!issues.keys(doc, '$', '', ['version', 'id', 'name', 'settings', 'scenes'])) return issues.list;
+  if (!issues.keys(doc, '$', '', ['version', 'id', 'name', 'settings', 'scenes'], ['films'])) return issues.list;
   if (doc.version !== 1) issues.add('version', 'must be 1');
   if (typeof doc.id !== 'string' || !DOC_ID_PATTERN.test(doc.id)) {
     issues.add('id', 'must be 1 to 64 letters, digits, "-" or "_"');
@@ -868,6 +1035,7 @@ export function validateLayoutDoc(input: unknown): LayoutDocIssue[] {
   }
   const faces = issues.list.length === 0 ? layoutFaceBeats(input as LayoutDoc) : 0;
   if (faces > LIMITS.faceBeatsPerDoc) issues.add('scenes', `hold ${faces} expressions; a layout holds at most ${LIMITS.faceBeatsPerDoc}`);
+  if (doc.films !== undefined && !issues.full) checkFilms(issues, doc.films, taken, shotLengths(scenes));
   return issues.list;
 }
 

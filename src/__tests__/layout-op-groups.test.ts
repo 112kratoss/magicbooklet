@@ -26,6 +26,13 @@ const chosenFor = (message: string, history: { role: 'user' | 'assistant'; text:
 const sizeWith = (groups: readonly string[]) => bytes(buildLayoutAssistantSystemPrompt()) + groups.reduce((sum, group) => sum + bytes(layoutOpGroupText(group)), 0);
 
 describe('the groups of operations a message may leave out', () => {
+  // Review of the film (nit 13).
+  it('knows another angle however it is asked for, and does not take flour or a tremendous thing for the camera’s', () => {
+    for (const message of ['Duplicate this shot', 'Copy the shot and go closer', 'Agrega otro ángulo', 'Adiciona outro ângulo']) expect(chosenFor(message), message).toContain('film');
+    for (const message of ['Put flour on the table', 'Make the tower tremendous', 'Un éxito tremendo']) expect(chosenFor(message), message).not.toContain('shake_and_focus');
+    for (const message of ['Rends le fond flou', 'A câmera treme no golpe']) expect(chosenFor(message), message).toContain('shake_and_focus');
+  });
+
   it('hold each operation once, none of them unknown or withheld, and only features there are', () => {
     const grouped = Object.values(TABLE).flatMap((group) => Object.keys(group.ops));
     expect(new Set(grouped).size).toBe(grouped.length);
@@ -100,12 +107,21 @@ describe('the notes a message is sent with', () => {
     ['बारिश करो', 'effects'],
     ['Кенджи исчезает в дыму', 'effects'],
     ['雨を降らせて', 'effects'],
+    ['Add a close-up of June as another shot', 'film'],
+    ['Cut from the wide to her face, then hold in slow motion', 'film'],
+    ['Haz otra toma desde el otro lado', 'film'],
+    ['Mach daraus einen Film mit drei Einstellungen', 'film'],
+    ['把这三个镜头剪辑在一起', 'film'],
+    ['Shake the camera when the door slams', 'shake_and_focus'],
+    ['Rack focus from June to Kenji at 3 seconds', 'shake_and_focus'],
+    ['Enfoca a Kenji cuando June se vaya', 'shake_and_focus'],
+    ['カメラが揺れるようにして', 'shake_and_focus'],
   ])('are there for "%s"', (message, group) => {
     expect(chosenFor(message)).toContain(group);
   });
 
   it('are not sent for a word that only begins or ends alike', () => {
-    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid', 'Do it asap, and closer', 'Explore another angle', 'A better apparel shop', 'Поставь его лучше сюда', 'आगे बढ़ो', '火车在左边', '연기자를 왼쪽으로']) {
+    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid', 'Do it asap, and closer', 'Explore another angle', 'A better apparel shop', 'Поставь его лучше сюда', 'आगे बढ़ो', '火车在左边', '연기자를 왼쪽으로', 'Make the shot ten seconds long.', 'Put the camera on a dolly for this shot.', 'Un trem passa atrás dela', 'Abre la cortina', 'اجعل الغرفة جاهزة', 'Put a fire hydrant by the scene']) {
       expect(chosenFor(message), message).toEqual([]);
     }
   });

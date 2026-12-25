@@ -158,11 +158,17 @@ export function layoutLengthOnSwitch(input: {
  */
 export function layoutPromptOnModel(
   prompt: string,
-  input: { hasLayoutClip: boolean; modelId: string; carriesClips: boolean },
+  input: {
+    hasLayoutClip: boolean;
+    modelId: string;
+    carriesClips: boolean;
+    /** Whether the clip is a film's, with cuts in it. Left out, untouched lines keep what they say. */
+    film?: boolean;
+  },
 ): string {
   if (!input.hasLayoutClip) return prompt;
   const grammar = input.carriesClips ? layoutGrammarForModel(input.modelId) : null;
-  return grammar ? withLayoutBlock(prompt, grammar) : withoutLayoutBlock(prompt);
+  return grammar ? withLayoutBlock(prompt, grammar, input.film) : withoutLayoutBlock(prompt);
 }
 
 /**

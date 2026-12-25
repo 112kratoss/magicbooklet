@@ -8,6 +8,9 @@ import type { LayoutExportReport, LayoutStudioApi } from './layout-studio-api';
 import type { LayoutClipModel } from './layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutExportPlan } from './layout-export-plan';
 import type { LayoutExportFailure } from './layout-projects';
+import { layoutClipPlace } from './layout-film-frames';
+import { createLayoutFilmSource, planLayoutFilmExport, type LayoutFilmSource } from './layout-film-source';
+import { drawLayoutStoryboard, layoutStoryboard } from './layout-storyboard';
 import type { LayoutSaveCoordinator } from './layout-studio-save-coordinator';
 import {
   IDLE_LAYOUT_DELIVER,
@@ -38,7 +41,7 @@ export interface LayoutDeliverOptions {
   urls?: { create(blob: Blob): string; revoke(url: string): void };
 }
 
-/** A clip to make for an agent: a shot of the stored version that is open. */
+/** A clip to make for an agent: a shot of the stored version that is open, or a film of it, whose id stands where a shot's does. */
 export interface LayoutAgentClip {
   sceneId: string;
   shotId: string;
@@ -59,9 +62,10 @@ export interface LayoutDeliver {
   /**
    * Draws and encodes the open shot, then stores the clip. Resolves when the storing is over.
    * `model` is the model the clip is for: a shot it cannot take is not exported, and the clip
-   * remembers it for the hand-off. With no model there is nothing to hold the clip to.
+   * remembers it for the hand-off. With no model there is nothing to hold the clip to. `filmId`
+   * makes the clip of that film, with its cuts in it, in place of the open shot's.
    */
-  start(plan: LayoutExportPlan, madeFor?: { model: LayoutClipModel | null }): Promise<void>;
+  start(plan: LayoutExportPlan, madeFor?: { model?: LayoutClipModel | null; filmId?: string | null }): Promise<void>;
   /** Stops the making of a clip. Heard up to the moment the clip is on the page. */
   cancel(): void;
   /** Stores the clip that was made: for the retry after a failure. */
@@ -74,6 +78,11 @@ export interface LayoutDeliver {
    * view the clip's shot) until `onDrawn`, or until this ends without one.
    */
   makeForAgent(clip: LayoutAgentClip): Promise<{ ok: true; exportId: string } | { ok: false; reason: LayoutExportFailure }>;
+  /**
+   * A film's storyboard: one picture with a frame of every cut, as a PNG. Null where it cannot be
+   * drawn (no such film, no view, a clip being drawn). `font` is the page's own, for its words.
+   */
+  storyboard(filmId: string, font?: string): Promise<{ picture: Blob; fileName: string } | null>;
   /** For the E2E spec, whose browser holds no session to upload under. */
   useUploader(upload: LayoutUploader): void;
   /** Lets the clip go, with its object URLs. */
@@ -165,9 +174,13 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       const doc = opened.doc;
       if (!doc || !source || !opened.sceneId || !opened.shotId) return;
       const model = madeFor?.model ?? null;
+      const filmId = madeFor?.filmId ?? null;
+      // What the record names: the film where a shot's id goes, in the scene of its first cut.
+      const place = layoutClipPlace(doc, filmId ?? opened.shotId);
+      if (!place) return;
       // The clip's own length and shape, held to what the model takes. The panel offers the change
       // that makes it fit and keeps Export from being pressed; this is the rule itself.
-      if (model && layoutClipProblems({ duration: plan.endTime, fps: plan.fps, aspect: plan.aspect }, model).length > 0) return;
+      if (model && layoutClipProblems({ duration: filmId ? plan.durationS : plan.endTime, fps: plan.fps, aspect: plan.aspect }, model).length > 0) return;
       // The clip that is there stays, stored or being stored, until this one is made: an export
       // that is cancelled, or fails, takes nothing away.
       const before = opened.deliver.clip;
@@ -197,11 +210,15 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       const supported = await exporter.canExportLayoutClip(plan);
       if (stop.signal.aborted) return over('cancelled');
       if (!supported) return over('unsupported');
+      const film = filmId ? createLayoutFilmSource(source, doc, filmId) : null;
+      if (filmId && !film) return over('failed');
       set({ phase: 'drawing', done: 0, total: plan.frameCount });
-      const outcome = await exporter.exportLayoutClip(source, plan, {
-        signal: stop.signal,
-        onProgress: (done, total) => set({ done, total }),
-      });
+      const outcome = await exporter
+        .exportLayoutClip(film ?? source, plan, {
+          signal: stop.signal,
+          onProgress: (done, total) => set({ done, total }),
+        })
+        .finally(() => film?.release());
       // Looked at here too, whatever the exporter answered: a cancel that landed as the last frame
       // went in is a cancel, and the finished file is dropped.
       if (stop.signal.aborted) return over('cancelled');
@@ -233,18 +250,44 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
           ms: outcome.ms,
           doc,
           modelId: model?.id ?? null,
-          sceneId: opened.sceneId,
-          shotId: opened.shotId,
+          sceneId: place.sceneId,
+          shotId: place.shotId,
+          filmId,
         },
       });
       // The clip plays and downloads while it is stored.
       await deliver.store();
     },
 
+    async storyboard(filmId, font) {
+      const { doc, title, filmView } = store.getState();
+      if (!doc || !source || layoutExportIsDrawing(store.getState())) return null;
+      const board = layoutStoryboard(doc, filmId);
+      if (!board) return null;
+      // The film on screen is put down first and taken up again after: it holds the view on a shot
+      // of its own, and would go on as if the view were still there.
+      if (filmView) store.setState({ filmView: null });
+      let canvas: HTMLCanvasElement | null = null;
+      try {
+        canvas = drawLayoutStoryboard(board, source, font ? { font } : {});
+      } catch {
+        // Said by the caller, who is answered null.
+      } finally {
+        if (filmView) store.setState({ filmView: { ...filmView, playing: false } });
+      }
+      const drawn = canvas;
+      const picture = drawn && (await new Promise<Blob | null>((done) => drawn.toBlob(done, 'image/png')));
+      return picture && { picture, fileName: layoutClipFileName(title).replace(/-layout\.mp4$/, '-storyboard.png') };
+    },
+
     async makeForAgent({ sceneId, shotId, docVersion, signal, onProgress, onDrawn }) {
       const { doc, layoutId, title } = store.getState();
+      const place = doc && layoutClipPlace(doc, shotId);
       const shot = shotOf({ doc, sceneId, shotId });
-      if (!doc || !layoutId || !shot || !source || agentView) return { ok: false, reason: 'export_failed' };
+      if (!doc || !layoutId || !source || agentView) return { ok: false, reason: 'export_failed' };
+      const film: LayoutFilmSource | null = place?.film ? createLayoutFilmSource(source, doc, shotId) : null;
+      const plan = film ? planLayoutFilmExport(film.plan) : shot && planLayoutExport(shot);
+      if (!plan) return { ok: false, reason: 'export_failed' };
       const view = new AbortController();
       agentView = view;
       // One signal for both ends, joined by hand: `AbortSignal.any` is newer than the encoder in Safari.
@@ -266,7 +309,6 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
             signal.addEventListener('abort', () => reject(signal.reason), { once: true });
           }),
         ]);
-      const plan = planLayoutExport(shot);
       let made: Extract<Awaited<ReturnType<LayoutExporter['exportLayoutClip']>>, { ok: true }>;
       // The view is on this shot already and lets nothing be taken hold of (`stateForView` in the
       // store), and the controller lets no edit through. A layout replaced whole ends it.
@@ -278,13 +320,14 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
       try {
         const exporter = await loadExporter();
         if (stop.aborted) return ended('export_failed');
-        const outcome = await exporter.exportLayoutClip(source, plan, { signal: stop, onProgress });
+        const outcome = await exporter.exportLayoutClip(film ?? source, plan, { signal: stop, onProgress });
         if (stop.aborted) return ended('export_failed');
         if (!outcome.ok) return { ok: false, reason: outcome.reason === 'unsupported' ? 'unsupported' : 'export_failed' };
         made = outcome;
       } catch {
         return ended('export_failed');
       } finally {
+        film?.release();
         unwatch();
         if (agentView === view) agentView = null;
       }
@@ -410,9 +453,10 @@ export function createLayoutDeliver(options: LayoutDeliverOptions): LayoutDelive
 /**
  * The video creator, opened on an export with the model and the shape the clip was made for.
  * `layoutOf` names the layout the export is of: the route that reads an export is the layout's own.
+ * `layoutFilm` says the clip has cuts in it, which the prompt's opening lines then tell the model.
  */
-export function layoutHandOffAddress(input: { exportId: string; layoutId: string; modelId: string | null; aspect: string | null }): string {
-  const params = new URLSearchParams({ layout: input.exportId, layoutOf: input.layoutId });
+export function layoutHandOffAddress(input: { exportId: string; layoutId: string; modelId: string | null; aspect: string | null; film?: boolean }): string {
+  const params = new URLSearchParams({ layout: input.exportId, layoutOf: input.layoutId, ...(input.film ? { layoutFilm: '1' } : {}) });
   if (input.modelId) params.set('model', input.modelId);
   if (input.aspect) params.set('aspectRatio', input.aspect);
   return `/create-video?${params.toString()}`;

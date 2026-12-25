@@ -152,4 +152,32 @@ export interface LayoutCleanFrameSource {
   canvas: HTMLCanvasElement;
   /** Draws the shot at `time` seconds, through its camera, flat and with no editor aid, at this size. */
   draw(time: number, width: number, height: number): void;
+  /**
+   * Puts any shot of the layout before the camera, in whichever scene, without opening it: every
+   * `draw` after this is of that shot, until another is named or `null` gives the view back. The
+   * studio round the view stays where the creator is: the open shot, what is selected, the clock.
+   * False, and nothing changed, where the layout has no such shot.
+   *
+   * While a shot is shown the 3D view shows it too and lets nothing be taken hold of, so a caller
+   * that waits between frames asks first whether the creator is busy, and always gives the view
+   * back. A shot of the open scene costs next to nothing; one of another scene is built first, so a
+   * sheet of many goes scene by scene.
+   */
+  showShot(place: LayoutShotPlace | null): boolean;
+}
+
+export interface LayoutShotPlace {
+  sceneId: string;
+  shotId: string;
+}
+
+/** One frame of any shot, into the source's canvas, with the view given back whatever happens. False where there is no such shot. */
+export function drawLayoutShot(source: LayoutCleanFrameSource, place: LayoutShotPlace, time: number, size: { width: number; height: number }): boolean {
+  if (!source.showShot(place)) return false;
+  try {
+    source.draw(time, size.width, size.height);
+  } finally {
+    source.showShot(null);
+  }
+  return true;
 }

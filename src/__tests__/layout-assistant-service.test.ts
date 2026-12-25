@@ -318,6 +318,21 @@ describe('a message that changes the layout', () => {
     expect(result.body.problems).toContainEqual({ shotId: 'shot-1', severity: 'warning', message: expect.stringContaining('off the floor of City street') });
   });
 
+  it('refuses a new list of cuts for a film whose cuts the message only counted, and takes one for the film it was shown', async () => {
+    const cuts = Array.from({ length: 40 }, (_, index) => ({ shotId: 'shot-1', fromS: index / 8, toS: (index + 1) / 8, in: { kind: 'fade', s: 0.05 }, speed: [{ atS: index / 8, rate: 0.5 }, { atS: (index + 1) / 8, rate: 0.75 }] }));
+    const made = applyLayoutOps(buildSampleLayout(), ['one', 'two', 'three'].map((filmId) => ({ op: 'set_film', filmId, cuts })));
+    if (!made.ok) throw new Error(JSON.stringify(made.errors));
+    const short = (filmId: string) => ({ op: 'set_film', filmId, cuts: [{ shotId: 'shot-1', toS: 2 }] });
+    const { dependencies, layouts, models } = world([says(TERRA, { reply: 'Shorter.', ops: [short('three')] }), says(TERRA, { reply: 'Shorter.', ops: [short('one')] })], { doc: made.doc });
+    const result = await message({ body: { message: 'Make cut 3 of the film shorter.', docVersion: 4, shotId: 'shot-1' }, dependencies });
+    if (!result.ok) throw new Error('refused');
+    expect(models.asked[0]!.user).toContain('The cuts of two, three are counted (cut_count) and not shown');
+    expect(models.asked[1]!.user).toContain('This film has more cuts than were shown here');
+    expect(models.asked[1]!.user).toContain('Or they open one of the shots of the film and ask again.');
+    expect(layouts.state.edits.map((edit) => edit.ops)).toEqual([[short('one')]]);
+    expect(layouts.state.doc.films!.map((film) => film.cuts.length)).toEqual([1, 40, 40]);
+  });
+
   it('stores an answer to replay without the document', async () => {
     const { credits, dependencies } = world([says(TERRA, { reply: 'Done.', ops: [moveKenji] })]);
     await message({ dependencies });
@@ -709,31 +724,16 @@ describe('a settle the ledger refuses for its amount', () => {
   });
 });
 
-describe('an operation the studio could not show', () => {
-  // Page review of 1153: a second shot or scene made by a message is charged and seen by nobody.
-  it('is refused before it reaches the layout, and the model is told to say so instead', async () => {
-    const { layouts, models, credits, dependencies } = world([
-      says(TERRA, { reply: 'Added a close-up as shot 2.', ops: [{ op: 'create_shot', sceneId: 'scene-1', shotId: 'closeup' }, moveKenji] }),
-      says(TERRA, { reply: 'The studio shows one shot for now. I can reframe this one as a close-up.', ops: [] }),
+describe('a shot the assistant makes', () => {
+  // Withheld until the studio could open another shot (page review of 1153): it can since the film strip.
+  it('reaches the layout as any other change does', async () => {
+    const { layouts, dependencies } = world([
+      says(TERRA, { reply: 'Added a close-up.', ops: [{ op: 'create_shot', sceneId: 'scene-1', shotId: 'closeup', copyCameraFrom: 'shot-1' }] }),
     ]);
     const result = await message({ dependencies });
     if (!result.ok) throw new Error('refused');
-    expect(result.body).toMatchObject({ outcome: 'answered', reply: 'The studio shows one shot for now. I can reframe this one as a close-up.' });
-    // Whole or not at all: the move that came with it was not applied either.
-    expect(layouts.editLayoutWithOps).not.toHaveBeenCalled();
-    expect(layouts.state.version).toBe(4);
-    expect(models.asked[1].user).toContain('- operation 1 (create_shot): The studio shows one shot of one scene');
-    // Both calls were answered: the message is charged for them.
-    expect(credits.state.kept).toEqual([5]);
-  });
-
-  it('sent twice changes nothing and costs nothing', async () => {
-    const { layouts, dependencies } = world([
-      says(TERRA, { reply: 'x', ops: [{ op: 'create_scene', sceneId: 'night' }] }),
-      says(TERRA, { reply: 'x', ops: [{ op: 'create_scene', sceneId: 'night' }] }),
-    ]);
-    expect(await message({ dependencies })).toMatchObject({ status: 200, body: { outcome: 'not_applied' }, unpaidAsk: true });
-    expect(layouts.editLayoutWithOps).not.toHaveBeenCalled();
+    expect(result.body).toMatchObject({ outcome: 'applied', reply: 'Added a close-up.' });
+    expect(layouts.editLayoutWithOps).toHaveBeenCalledTimes(1);
   });
 });
 

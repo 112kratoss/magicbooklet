@@ -8,6 +8,10 @@ import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutClipModelsFromCatalog } from '@/lib/layout-deliver-catalog';
 import { chosenLayoutClipModel, LAYOUT_CLIP_MODEL_IDS, runLengthsInWords, type LayoutClipModel } from '@/lib/layout-deliver-models';
 import { layoutClipProblems, planLayoutExport, type LayoutClipProblem } from '@/lib/layout-export-plan';
+import { filmOfLength } from '@/lib/layout-film-edit';
+import { layoutFilmById, planLayoutFilm } from '@/lib/layout-film-frames';
+import { filmInput } from '@/lib/layout-film-ops';
+import { planLayoutFilmExport } from '@/lib/layout-film-source';
 import { layoutHandOffAddress } from '@/lib/layout-studio-deliver';
 import { agentClipIsDrawing } from '@/lib/layout-studio-store';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
@@ -50,14 +54,14 @@ function useLayoutClipModels(): { models: LayoutClipModel[]; standing: 'loading'
   return { models, standing: settled ? 'ready' : catalog.error ? 'failed' : 'loading', retry: catalog.refetch };
 }
 
-function problemWords(problem: LayoutClipProblem, model: LayoutClipModel): string {
+function problemWords(problem: LayoutClipProblem, model: LayoutClipModel, what: 'shot' | 'film'): string {
   if (problem.kind === 'shape') {
     return problem.setTo ? words.problems.shape(model.name, problem.shotAspect) : words.problems.shapeNone(model.name);
   }
   const seconds = Math.round(problem.shotSeconds * 100) / 100;
-  if (problem.why === 'clipTooLong') return words.problems.clipTooLong(model.name, seconds, model.maxClipSeconds ?? problem.setTo);
-  if (problem.why === 'clipTooShort') return words.problems.clipTooShort(model.name, seconds, model.minClipSeconds ?? problem.setTo);
-  return words.problems.notARunLength(model.name, runLengthsInWords(model.runLengths), seconds);
+  if (problem.why === 'clipTooLong') return words.problems.clipTooLong(model.name, seconds, model.maxClipSeconds ?? problem.setTo, what);
+  if (problem.why === 'clipTooShort') return words.problems.clipTooShort(model.name, seconds, model.minClipSeconds ?? problem.setTo, what);
+  return words.problems.notARunLength(model.name, runLengthsInWords(model.runLengths), seconds, what);
 }
 
 /**
@@ -82,9 +86,43 @@ export default function LayoutDeliverPanel() {
   const model = chosenLayoutClipModel(models, chosenId);
   const documented = models.find((candidate) => candidate.documented) ?? null;
 
-  const shot = useMemo(() => ({ duration, fps, aspect }), [duration, fps, aspect]);
-  const plan = useMemo(() => planLayoutExport(shot), [shot]);
+  const films = doc?.films;
+  const askedFilmId = useLayoutStudio((studio) => studio.deliverFilmId);
+  // A film that was undone, or removed by an agent, leaves the shot to be delivered.
+  const film = askedFilmId ? layoutFilmById(doc, askedFilmId) : null;
+  const filmPlan = useMemo(() => (doc && film ? planLayoutFilm(doc, film) : null), [doc, film]);
+  const filmId = filmPlan ? filmPlan.filmId : null;
+  const what = filmId ? 'film' : 'shot';
+  const shot = useMemo(
+    () => (filmPlan ? { duration: filmPlan.durationS, fps: filmPlan.fps, aspect: filmPlan.aspect } : { duration, fps, aspect }),
+    [filmPlan, duration, fps, aspect],
+  );
+  const plan = useMemo(() => (filmPlan ? planLayoutFilmExport(filmPlan) : planLayoutExport(shot)), [filmPlan, shot]);
   const problems = model ? layoutClipProblems(shot, model) : [];
+
+  // The nearest length the model runs that the film's last cut can make up by itself.
+  const wrongLength = problems.find((problem) => problem.kind === 'length');
+  let filmFit: { seconds: number; op: NonNullable<ReturnType<typeof filmOfLength>> } | null = null;
+  if (doc && film && model && wrongLength) {
+    const offered = model.runLengths
+      .filter((length) => length <= (model.maxClipSeconds ?? Infinity) && length >= (model.minClipSeconds ?? 0))
+      .sort((a, b) => Math.abs(a - shot.duration) - Math.abs(b - shot.duration));
+    for (const seconds of [wrongLength.setTo, ...offered]) {
+      const op = filmOfLength(doc, film, seconds);
+      if (!op) continue;
+      filmFit = { seconds, op };
+      break;
+    }
+  }
+
+  // What the clip will be is what the view shows: the film, or the open shot. A film that comes up
+  // from black is shown from where it has: black would read as nothing there.
+  useEffect(() => {
+    const { doc: now } = store.getState();
+    const opens = filmId && now ? layoutFilmById(now, filmId) : null;
+    const first = opens && now ? planLayoutFilm(now, opens) : null;
+    store.setState({ filmView: first ? { id: first.filmId, time: first.cuts[0]!.inFrames / first.fps, playing: false } : null });
+  }, [store, filmId]);
 
   // The encoder is fetched as Deliver opens, so the press on Export does not wait for it.
   useEffect(() => deliver.warm(), [deliver]);
@@ -129,17 +167,33 @@ export default function LayoutDeliverPanel() {
 
   const busy = phase === 'checking' || phase === 'drawing';
   const clip = state.clip;
+  // Of the layout as it was, or of the film while the shot is asked for, or the other way round.
   const stale = clip !== null && clip.doc !== doc;
+  const ofAnother = clip !== null && (clip.filmId ?? null) !== filmId;
   /** A clip of the layout as it stands. */
-  const current = clip !== null && !stale;
+  const current = clip !== null && !stale && !ofAnother;
   // A clip is made for the chosen model and held to its limits, so one that does not fit is not
   // made: what is wrong and the press that fixes it are in the card above. Until the models are
   // here there is nothing to hold it to; when they cannot be read, the clip is made for none.
   const fitsModel = model !== null && problems.length === 0;
   const canExport = !held && standing !== 'loading' && (model === null || fitsModel);
+  const madeOf = filmId ? { model, filmId } : { model };
   const madeFor = clip?.modelId ? (models.find((candidate) => candidate.id === clip.modelId)?.name ?? null) : null;
   /** The clip stands, and was made for another model than the one chosen now. */
   const forAnotherModel = current && model !== null && clip !== null && clip.modelId !== model.id;
+
+  const saveStoryboard = async (id: string): Promise<void> => {
+    const board = await deliver.storyboard(id, getComputedStyle(document.body).fontFamily);
+    if (!board) return void controller.announce(words.storyboardFailed, 'refused');
+    const url = URL.createObjectURL(board.picture);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = board.fileName;
+    link.click();
+    // The browser has the file's bytes once the press is over.
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    controller.announce(words.storyboardSaved);
+  };
 
   // The cards scroll as one column, over the actions. A finished clip's card is brought into sight
   // as it arrives.
@@ -220,10 +274,28 @@ export default function LayoutDeliverPanel() {
         <Surface variant="panel" padding="sm" className="rounded-3xl">
           <StudioSectionTitle>{words.clipTitle}</StudioSectionTitle>
           <div style={STUDIO_SECTION_STYLE} data-layout-studio-clip-plan>
+            {films?.length ? (
+              <StudioSelect
+                label={words.clipOf}
+                value={filmId ?? ''}
+                options={[{ value: '', label: words.thisShot }, ...films.map((each) => ({ value: each.id, label: words.wholeFilm(each.name) }))]}
+                onChange={(id) => store.setState({ deliverFilmId: id || null })}
+                dataName="deliver-film"
+              />
+            ) : null}
             <Text variant="label" as="p" className="tabular-nums">
               {words.clipLine({ seconds: plan.durationS, width: plan.width, height: plan.height, aspect: plan.aspect, frames: plan.frameCount })}
             </Text>
             <Text variant="bodySm">{words.clipLook}</Text>
+            {filmPlan ? (
+              <>
+                <Text variant="bodySm">{words.filmCuts(filmPlan.cuts.length)}</Text>
+                <Button variant="secondary" disabled={busy || held} onClick={() => void saveStoryboard(filmPlan.filmId)}>
+                  {words.storyboard}
+                </Button>
+                <Text variant="bodySm">{words.storyboardWhat}</Text>
+              </>
+            ) : null}
             {effectWords ? (
               <div style={STUDIO_SECTION_STYLE} data-layout-studio-effect-words>
                 <Text variant="bodySm">{words.effectWords}</Text>
@@ -238,9 +310,21 @@ export default function LayoutDeliverPanel() {
               ? problems.map((problem) => (
                   <div key={problem.kind} style={STUDIO_SECTION_STYLE} data-layout-studio-problem={problem.kind}>
                     <Text variant="bodySm">
-                      <span style={STUDIO_REFUSED_STYLE}>{problemWords(problem, model)}</span>
+                      <span style={STUDIO_REFUSED_STYLE}>{problemWords(problem, model, what)}</span>
                     </Text>
-                    {problem.kind === 'length' ? (
+                    {/* A film is as long as its cuts are: the last one gives, where it has enough. */}
+                    {problem.kind === 'length' && film ? (
+                      filmFit ? (
+                        <>
+                          <Button variant="secondary" disabled={busy || held} onClick={() => controller.commit(words.setFilmLength(filmFit.seconds), [filmFit.op])}>
+                            {words.setFilmLength(filmFit.seconds)}
+                          </Button>
+                          <Text variant="bodySm">{words.setFilmLengthHow}</Text>
+                        </>
+                      ) : (
+                        <Text variant="bodySm">{words.filmLength}</Text>
+                      )
+                    ) : problem.kind === 'length' ? (
                       <Button variant="secondary" disabled={busy || held} onClick={() => controller.setShot({ durationS: problem.setTo })}>
                         {words.setLength(problem.setTo)}
                       </Button>
@@ -249,7 +333,9 @@ export default function LayoutDeliverPanel() {
                         variant="secondary"
                         disabled={busy || held}
                         onClick={() => {
-                          if (problem.setTo) controller.setShot({ aspect: problem.setTo });
+                          if (!problem.setTo) return;
+                          if (film) controller.commit(words.setShape(problem.setTo), [{ ...filmInput(film), aspect: problem.setTo }]);
+                          else controller.setShot({ aspect: problem.setTo });
                         }}
                       >
                         {words.setShape(problem.setTo)}
@@ -347,7 +433,7 @@ export default function LayoutDeliverPanel() {
                     variant="primary"
                     // The model the clip was made for and held to, whichever is chosen now. And the
                     // layout the export was recorded for, which after a copy is not the one open.
-                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId: state.exportLayoutId, modelId: clip.modelId, aspect: clip.aspect })}
+                    href={layoutHandOffAddress({ exportId: state.exportId, layoutId: state.exportLayoutId, modelId: clip.modelId, aspect: clip.aspect, film: Boolean(clip.filmId) })}
                     prefetch={false}
                   >
                     {words.useInCreator}
@@ -363,10 +449,10 @@ export default function LayoutDeliverPanel() {
                 {/* Another model chosen since: the same shot is made again for it, held to its limits. */}
                 {forAnotherModel && model ? (
                   <>
-                    <Button variant="secondary" disabled={!canExport} onClick={() => void deliver.start(plan, { model })}>
+                    <Button variant="secondary" disabled={!canExport} onClick={() => void deliver.start(plan, madeOf)}>
                       {words.exportFor(model.name)}
                     </Button>
-                    {!fitsModel ? <Text variant="bodySm">{words.exportNeedsFit(model.name)}</Text> : null}
+                    {!fitsModel ? <Text variant="bodySm">{words.exportNeedsFit(model.name, what)}</Text> : null}
                   </>
                 ) : null}
               </>
@@ -383,10 +469,10 @@ export default function LayoutDeliverPanel() {
                     <span style={STUDIO_REFUSED_STYLE}>{words.stale}</span>
                   </Text>
                 ) : null}
-                <Button variant="primary" disabled={!canExport} onClick={() => void deliver.start(plan, { model })}>
-                  {clip ? words.exportAgain : words.export}
+                <Button variant="primary" disabled={!canExport} onClick={() => void deliver.start(plan, madeOf)}>
+                  {clip && !ofAnother ? words.exportAgain : filmId ? words.exportFilm : words.export}
                 </Button>
-                {model && !fitsModel ? <Text variant="bodySm">{words.exportNeedsFit(model.name)}</Text> : null}
+                {model && !fitsModel ? <Text variant="bodySm">{words.exportNeedsFit(model.name, what)}</Text> : null}
                 {/* The clip made before the change can still be played above, and kept. */}
                 {clip ? (
                   <a href={clip.url} download={clip.fileName} className="ui-button ui-button-secondary ui-focus-ring" data-layout-studio-download>

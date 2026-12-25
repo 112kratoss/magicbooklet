@@ -56,8 +56,8 @@ export function areLayoutServerClipsDisabled(env: Record<string, string | undefi
 export type LayoutClipDrawer =
   /** `expectedSeconds` is left out where the request was made before, and its first answer said it. */
   | { by: 'server'; expectedSeconds?: number }
-  /** `off`: switched off, or a wake cannot be sent from here. `too_long`: past the limit above, or stopped there before. `day_used`: the site's day is spent. */
-  | { by: 'studio'; why: 'off' | 'too_long' | 'day_used' };
+  /** `off`: switched off, or a wake cannot be sent from here. `film`: of several shots. `too_long`: past the limit above, or stopped there before. `day_used`: the site's day is spent. */
+  | { by: 'studio'; why: 'off' | 'film' | 'too_long' | 'day_used' };
 
 export async function chooseLayoutClipDrawer({
   serviceClient,

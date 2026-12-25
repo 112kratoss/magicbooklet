@@ -88,13 +88,13 @@ export class PictureStage {
   }
 
   /** Puts everything where the shot has it, `time` seconds in. */
-  poseAt(time: number): void {
-    this.poseTo(withSpokenMouths(this.evaluator.evaluate(time), this.layoutScene, this.shot, time), time);
+  poseAt(time: number, shaken = true): void {
+    this.poseTo(withSpokenMouths(this.evaluator.evaluate(time, shaken), this.layoutScene, this.shot, time), time);
   }
 
-  /** The same with every face still: for where everything stands, and not for a frame. */
+  /** The same with every face still and the camera unshaken: for where everything stands, and not for a frame. */
   placeAt(time: number): void {
-    this.poseTo(withStillFaces(this.evaluator.evaluate(time)), time);
+    this.poseTo(withStillFaces(this.evaluator.evaluate(time, false)), time);
   }
 
   private poseTo(state: ShotState, time: number): void {
