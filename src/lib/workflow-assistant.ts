@@ -1006,7 +1006,9 @@ export function createWorkflowAssistantGraphProposal({
             Math.min(shot.duration, videoInputs.mostSeconds ?? shot.duration),
           ),
           mode: 'std',
-          sound: shot.referenceAudioSlotKeys.length === 0,
+          // A song the model takes is heard in the clip; one it cannot take is laid over a silent clip.
+          sound: shot.referenceAudioSlotKeys.length === 0
+            || videoInputs.inputs.some(({ targetHandle }) => targetHandle === 'reference-audio'),
           resolution: '720p',
           fixedLens: false,
         }),

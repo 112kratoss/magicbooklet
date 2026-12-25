@@ -4409,11 +4409,10 @@ export function inspectWorkflowNodeDependencies(
 
   const capabilityValidation = inspectWorkflowNodeCapabilities(graph, node);
   const resolvedInputs = resolveNodeInputs(graph, node.id);
-  if (!capabilityValidation.isValid) {
-    return {
-      kind: 'blocked',
-      message: capabilityValidation.issues[0]?.message || 'This node has unsupported workflow settings.',
-    };
+  // A reference with no file yet is read below, edge by edge, as a frame is: a step still making it is waited for.
+  const refusal = capabilityValidation.issues.find(({ code }) => code !== 'missing-element-sources');
+  if (refusal) {
+    return { kind: 'blocked', message: refusal.message };
   }
 
   if (node.type === 'image-generate' && !resolvedInputs.prompt?.trim()) {
@@ -4484,7 +4483,7 @@ export function inspectWorkflowNodeDependencies(
   }
 
   if (blockingMessages.length > 0) {
-    return { kind: 'blocked', message: blockingMessages[0] };
+    return { kind: 'blocked', message: capabilityValidation.issues[0]?.message ?? blockingMessages[0] };
   }
 
   if (waitingMessages.length > 0) {

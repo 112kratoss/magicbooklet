@@ -23,7 +23,7 @@ const TRACK_NEEDS_A_PICTURE: ReadonlySet<string> = new Set(['minimax-h3', 'wan-2
 /**
  * What the assistant connects to a shot's video step. A run is made from frames or from
  * references (`getWorkflowVideoStepInputSides`), so the step takes one side and as much of the
- * shot as the model has room for there:
+ * shot as the model has room for there, the start frame before any other picture:
  *
  * - a start and an end frame stay a pair on a model that takes one, whatever else the shot names;
  * - otherwise references, once the shot has one the model takes, its frames among its pictures;
@@ -38,10 +38,18 @@ export function assistantVideoInputs(
 ): { inputs: AssistantVideoInput[]; mostSeconds: number | null } {
   const { frames, references } = getWorkflowVideoStepInputSides({ ...step, isMultiShot: false });
   const { startSlotKey: start, endSlotKey: end } = shot;
-  const pictures = [...new Set([...shot.referenceImageSlotKeys, start, end])].filter((key): key is string => Boolean(key));
+  const pictures = [...new Set([start, ...shot.referenceImageSlotKeys, end])].filter((key): key is string => Boolean(key));
+  // The tracks and clips have their places first: there are few, and a picture more or less changes the run least.
   const media = references ? getVideoReferenceSupport(step.model) : { videos: 0, audios: 0 };
-  const clips = shot.referenceVideoSlotKeys.slice(0, media.videos);
-  const tracks = shot.referenceAudioSlotKeys.slice(0, media.audios);
+  let room = references?.budget?.max ?? Infinity;
+  /** The first of these the model has a place for, each once. */
+  const placed = (keys: readonly string[], most: number, weight = 0) => {
+    const kept = [...new Set(keys)].slice(0, weight > 0 ? Math.min(most, Math.floor(room / weight)) : most);
+    room -= kept.length * weight;
+    return kept;
+  };
+  const tracks = placed(shot.referenceAudioSlotKeys, media.audios, references?.budget?.weights.tracks);
+  const clips = placed(shot.referenceVideoSlotKeys, media.videos, references?.budget?.weights.clips);
   const caps = VIDEO_RUN_DURATION_CAPS[step.model];
 
   const keepsPair = Boolean(start && end && frames?.end) && !isSeedance2VideoModel(step.model);
@@ -49,11 +57,7 @@ export function assistantVideoInputs(
   const needsReferences = !frames || isSeedance2VideoModel(step.model) || refersTo || Boolean(end && !frames.end);
   if (references && !keepsPair && needsReferences && pictures.length + clips.length + tracks.length > 0) {
     const ownStart = references.keepsStart ? start : null;
-    // The clips and tracks first: there are few, and a picture more or less changes the run least.
-    const { budget } = references;
-    const used = clips.length * (budget?.weights.clips ?? 0) + tracks.length * (budget?.weights.tracks ?? 0);
-    const room = Math.min(references.pictures, budget ? budget.max - used : Infinity);
-    const referred: Array<string | null> = pictures.filter((key) => key !== ownStart).slice(0, room);
+    const referred: Array<string | null> = placed(pictures.filter((key) => key !== ownStart), references.pictures, references.budget?.weights.pictures);
     if (referred.length + clips.length === 0 && TRACK_NEEDS_A_PICTURE.has(step.model)) referred.push(null);
     return {
       inputs: [

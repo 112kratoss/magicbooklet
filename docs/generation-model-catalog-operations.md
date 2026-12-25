@@ -241,8 +241,9 @@ deploy and no app update. `src/__tests__/model-list-order.test.ts` holds the rul
 The short line leaves out most of what a model does, so each row of `/models` also carries `about`,
 the model's sentence from the code (`src/lib/model-about.ts`). No list draws it; the search of every
 list reads it, so "audio", "Google" or "typography" still finds a model whose line does not say so.
-It is served, not published: a change to it is a web deploy, and a model the server's code does not
-know falls back to its published line.
+It is served, not published: a change to it is a web deploy, which people who already loaded this
+release's list see at the next release, since a list is cached for good under its revision. A model
+the server's code does not know falls back to its published line.
 
 To change the lists:
 

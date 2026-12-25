@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import { planWorkflowStepPrice } from '@/app/create-workflow/useWorkflowRunPrices';
+import { getVideoReferenceSupport } from '@/lib/client-generation-models';
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 import { createWorkflowAssistantGraphProposal, sanitizeWorkflowAssistantBlueprint } from '@/lib/workflow-assistant';
 import { assistantVideoInputs, type AssistantShotSlots } from '@/lib/workflow-assistant-video-inputs';
 import {
+  getWorkflowVideoStepInputSides,
   inspectWorkflowNodeCapabilities,
+  inspectWorkflowNodeDependencies,
+  normalizeNodeData,
   normalizeWorkflowGraph,
+  type VideoGenerateNodeData,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
 } from '@/lib/workflow-canvas';
@@ -40,7 +45,7 @@ const SHOTS = {
 } satisfies Record<string, Partial<AssistantShotSlots>>;
 
 /** The shot as the assistant draws it, each of the person's files and the still already there. */
-function draw(shot: Partial<AssistantShotSlots>, { video = 'kling-3.0-video', image = 'nano-banana-pro' } = {}) {
+function draw(shot: Partial<AssistantShotSlots>, { video = 'kling-3.0-video', image = 'nano-banana-pro', stillIsMade = true } = {}) {
   const blueprint = sanitizeWorkflowAssistantBlueprint({
     assetSlots: SLOTS.map((slot) => ({ ...slot, label: slot.slotKey, purpose: slot.slotKey, required: true })),
     shots: [{ shotKey: 'one', title: 'One', purpose: '', beat: '', visualPrompt: 'A still.', videoPrompt: 'It moves.', motionPrompt: 'It moves.', duration: 12, startSlotKey: null, endSlotKey: null, referenceImageSlotKeys: [], referenceVideoSlotKeys: [], referenceAudioSlotKeys: [], ...structuredClone(shot) as object }],
@@ -56,7 +61,10 @@ function draw(shot: Partial<AssistantShotSlots>, { video = 'kling-3.0-video', im
         const file = { [FILES[node.type as keyof typeof FILES]]: `https://cdn.example.com/${node.data.slotKey}` };
         return { ...node, data: { ...node.data, ...file, ...(node.type === 'video-input' ? { durationSeconds: 5 } : {}) } } as WorkflowCanvasNode;
       }
-      if (node.type === 'image-generate') return { ...node, data: { ...node.data, runState: { ...node.data.runState, status: 'succeeded', outputUrl: 'https://cdn.example.com/still.jpg' } } } as WorkflowCanvasNode;
+      if (node.type === 'image-generate') {
+        const runState = { ...node.data.runState, ...(stillIsMade ? { status: 'succeeded', outputUrl: 'https://cdn.example.com/still.jpg' } : { status: 'processing' }) };
+        return { ...node, data: { ...node.data, runState } } as WorkflowCanvasNode;
+      }
       return node;
     }),
   };
@@ -90,6 +98,9 @@ describe('what the assistant connects to a shot\'s video step', () => {
   describe.each(Object.entries(SHOTS))('a shot with %s', (_what, shot) => {
     it.each(idsOf('video'))('runs on %s', (video) => {
       expect(refusals(draw(shot, { video }))).toEqual([]);
+      // In a run of the whole shot the step waits for the still where it needs it, and is never turned away.
+      const { graph, video: { node, inputs } } = draw(shot, { video, stillIsMade: false });
+      expect(inspectWorkflowNodeDependencies(graph, node).kind).toBe(inputs.some((input) => input.startsWith('the still')) ? 'queued' : 'ready');
     });
   });
 
@@ -115,12 +126,59 @@ describe('what the assistant connects to a shot\'s video step', () => {
     expect(draw(shot, { video }).video.inputs).toEqual(inputs);
   });
 
-  it('fills no more than the count a model\'s references share, the clip before the pictures', () => {
-    const { inputs } = assistantVideoInputs({ model: 'gemini-omni-video', mode: 'std' }, {
-      startSlotKey: null, endSlotKey: null, referenceImageSlotKeys: [...'abcdefgh'], referenceVideoSlotKeys: ['clip'], referenceAudioSlotKeys: ['song'],
-    });
+  const NONE: AssistantShotSlots = { startSlotKey: null, endSlotKey: null, referenceImageSlotKeys: [], referenceVideoSlotKeys: [], referenceAudioSlotKeys: [] };
+  /** The step as the canvas keeps it: Veo's inputs follow its own modes. */
+  const stepOn = (video: string) => normalizeNodeData('video-generate', { model: video as never, mode: 'std' } as never) as VideoGenerateNodeData;
+  const inputsFor = (video: string, shot: Partial<AssistantShotSlots>) => assistantVideoInputs(stepOn(video), { ...NONE, ...shot }).inputs;
+  const slotsFor = (video: string, shot: Partial<AssistantShotSlots>) => inputsFor(video, shot).map(({ slotKey }) => slotKey);
+
+  it('fills no more than the count a model\'s references share, tracks and clips before the pictures', () => {
     // Seven in all, a clip counting as two, and no track.
-    expect(inputs.map(({ slotKey }) => slotKey)).toEqual(['a', 'b', 'c', 'd', 'e', 'clip']);
+    expect(slotsFor('gemini-omni-video', { referenceImageSlotKeys: [...'abcdefgh'], referenceVideoSlotKeys: ['clip'], referenceAudioSlotKeys: ['song'] }))
+      .toEqual(['a', 'b', 'c', 'd', 'e', 'clip']);
+    // Five in all.
+    expect(slotsFor('wan-2.7', { referenceImageSlotKeys: ['a'], referenceVideoSlotKeys: ['1', '2', '3', '4', '5'], referenceAudioSlotKeys: ['song'] }))
+      .toEqual(['1', '2', '3', '4', 'song']);
+  });
+
+  it('keeps the start frame first where there are more pictures than room, and the end frame last', () => {
+    expect(slotsFor('veo-3.1', { startSlotKey: 'before', referenceImageSlotKeys: ['a', 'b', 'c'] })).toEqual(['before', 'a', 'b']);
+    expect(slotsFor('seedance-2-mini', { startSlotKey: 'before', endSlotKey: 'after', referenceImageSlotKeys: [...'abcd'] })).toEqual(['before', ...'abcd']);
+  });
+
+  it('connects a file named twice once', () => {
+    expect(slotsFor('seedance-2-mini', { startSlotKey: 'a', referenceImageSlotKeys: ['a', 'a'], referenceVideoSlotKeys: ['clip', 'clip'], referenceAudioSlotKeys: ['song', 'song'] }))
+      .toEqual(['a', 'clip', 'song']);
+  });
+
+  it.each(idsOf('video'))('stays inside every limit of %s, however many files a shot names', (video) => {
+    const { references } = getWorkflowVideoStepInputSides(stepOn(video));
+    const media = getVideoReferenceSupport(video as never);
+    const some = (letter: string, count: number) => Array.from({ length: count }, (_, index) => `${letter}${index}`);
+    for (const pictures of [0, 1, 4, 12, 40]) for (const clips of [0, 1, 5, 12]) for (const tracks of [0, 1, 3, 12]) for (const frames of [{}, { startSlotKey: 'start' }, { startSlotKey: 'start', endSlotKey: 'end' }]) {
+      const inputs = inputsFor(video, {
+        ...frames, referenceImageSlotKeys: some('p', pictures), referenceVideoSlotKeys: some('v', clips), referenceAudioSlotKeys: some('a', tracks),
+      });
+      const count = (handle: string) => inputs.filter(({ targetHandle }) => targetHandle === handle).length;
+      const [pictured, clipped, tracked] = [count('image-reference'), count('reference-video'), count('reference-audio')];
+      expect(pictured).toBeLessThanOrEqual(references?.pictures ?? 0);
+      expect(clipped).toBeLessThanOrEqual(media.videos);
+      expect(tracked).toBeLessThanOrEqual(media.audios);
+      if (references?.budget) {
+        const { max, weights } = references.budget;
+        expect(pictured * weights.pictures + clipped * weights.clips + tracked * weights.tracks).toBeLessThanOrEqual(max);
+      }
+    }
+  });
+});
+
+describe('whether the assistant\'s step makes sound', () => {
+  it.each([
+    ['with the song it was given', 'seedance-2-mini', SHOTS['a song alone'], true],
+    ['silent, for the song to be laid over, on a model that takes no track', 'kling-3.0-video', SHOTS['a song alone'], false],
+    ['by itself where the shot has no song', 'kling-3.0-video', SHOTS['a start frame'], true],
+  ] as const)('%s: %s', (_what, video, shot, sound) => {
+    expect((draw(shot, { video }).video.node.data as VideoGenerateNodeData).sound).toBe(sound);
   });
 });
 

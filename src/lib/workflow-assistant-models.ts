@@ -40,13 +40,14 @@ const OFFERED: readonly NamedModel[] = ([['video', VIDEO_MODELS], ['image', IMAG
   ))
   .filter(({ id }) => !isRetiredGenerationModel(id));
 
-/** Lower case, one space between words, and 2 for 2.0: "Seedance-2.0 (Mini)" and "seedance 2 mini" are one name. */
+/** Lower case, one space between words, and 2 for 2.0: "Seedance-2.0 (Mini)", "seedance-2-0-mini" and "seedance 2 mini" are one name. */
 function plainWords(value: string): string {
   return value
     .toLowerCase()
     .replace(/\bchat[\s_-]?gpt\b/g, 'gpt')
     .replace(/\bversion\b/g, ' ')
-    .replace(/\((\w+)\)/g, ' $1 ')
+    .replace(/[([](\w+)[)\]]/g, ' $1 ')
+    .replace(/(?<=[a-z][_-]\d)[_-]0(?!\d)/g, '')
     .replace(/[_/\s-]+/g, ' ')
     .replace(/([a-z])\.(?=\d)/g, '$1 ')
     .replace(/(\d)\.0(?!\d|\.\d)/g, '$1')
