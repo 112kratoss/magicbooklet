@@ -318,11 +318,11 @@ describe('a shot and the blocking it films', () => {
   // The shots of a scene share one blocking, so none of them may end before its last mark: the
   // operations refuse to write that, and a stored document is held to the same rule.
   it('refuses a shot shorter than its scene\'s marks run, naming the shot', () => {
-    // The driver's wave runs to 7.6 s (a float a hair over it) and both shots are 8 s long.
+    // The driver has waved by then: the walk is the last of it, and both shots are 8 s long.
     expectRefused((doc) => {
       scene(doc).shots[1].duration = 3;
       scene(doc).shots[1].camera.marks = scene(doc).shots[1].camera.marks.filter((mark: any) => mark.time <= 3); // eslint-disable-line @typescript-eslint/no-explicit-any
-    }, /^scenes\[0\]\.shots\[1\]\.duration: the scene's marks run to 7\.6 s; a shot is at least as long as the blocking it films$/);
+    }, /^scenes\[0\]\.shots\[1\]\.duration: the scene's marks run to 4 s; a shot is at least as long as the blocking it films$/);
     const problems = after((doc) => (anaMarks(doc).at(-1).time = 8.5));
     expect(problems.filter((line) => /marks run to 8\.5 s/.test(line)).map((line) => line.split(':')[0])).toEqual([
       'scenes[0].shots[0].duration',

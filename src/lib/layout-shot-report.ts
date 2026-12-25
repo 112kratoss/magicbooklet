@@ -31,6 +31,7 @@ import { drawnPerson, isInsidePerson, type DrawnPerson } from './layout-drawn-he
 import { blowFallsShort } from './layout-fight-reach';
 import { hasMannequinRig, mix } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
+import { isSeat } from './layout-seats';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
@@ -364,10 +365,6 @@ function pointInBox(p: V3, box: Box): boolean {
 
 /** Less than this over a whole shot is standing still. */
 const MOVES_AT_ALL_M = 0.05;
-
-/** Something a person sits or lies on: the furniture, and the props that are seats. */
-const SEAT_PROPS = new Set(['prop.bench', 'prop.hammock']);
-const isSeat = (entity: Entity): boolean => assetSpec(entity.assetId).category === 'furniture' || SEAT_PROPS.has(entity.assetId);
 
 /** Is a related to b by riding (marriage chain or boarding marks)? */
 function riders(scene: Scene, shot: Shot): Set<string> {
