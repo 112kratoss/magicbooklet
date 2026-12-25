@@ -106,28 +106,32 @@ const ALONE = 1e5;
 /**
  * Which blow of a fighter one of their earlier blows has become, in a fight that was sent again. The
  * two lists are laid side by side, in order: as many pairs as can be of the same move at the same
- * person, and of those that would do as well the nearest in time. A blow without a partner is gone:
+ * person, and of those that would do as well the nearest in time. Of blows that changed places some
+ * are left over, and each of those takes the nearest that is. A blow without a partner is gone:
  * another move, or the same at somebody else, is another blow.
  */
 export function sameBlow(before: readonly SceneBlow[], after: readonly SceneBlow[], blow: SceneBlow): SceneBlow | null {
-  const pair = (i: number, j: number): number => {
-    const [a, b] = [before[i]!, after[j]!];
-    return a.move === b.move && a.on === b.on ? Math.abs(a.atS - b.atS) + cost[i + 1]![j + 1]! : Infinity;
-  };
+  const apart = (i: number, j: number): number => (before[i]!.move === after[j]!.move && before[i]!.on === after[j]!.on ? Math.abs(before[i]!.atS - after[j]!.atS) : Infinity);
+  const pair = (i: number, j: number): number => apart(i, j) + cost[i + 1]![j + 1]!;
   const cost = Array.from({ length: before.length + 1 }, (_, i) => Array.from({ length: after.length + 1 }, (__, j) => (before.length - i + after.length - j) * ALONE));
   for (let i = before.length - 1; i >= 0; i--) {
     for (let j = after.length - 1; j >= 0; j--) cost[i]![j] = Math.min(pair(i, j), ALONE + cost[i + 1]![j]!, ALONE + cost[i]![j + 1]!);
   }
-  const at = before.indexOf(blow);
-  for (let i = 0, j = 0; i <= at && j < after.length; ) {
-    if (cost[i]![j] === pair(i, j)) {
-      if (i === at) return after[j]!;
-      i++;
-      j++;
-    } else if (cost[i]![j] === ALONE + cost[i + 1]![j]!) i++;
+  const partner = new Map<number, number>();
+  for (let i = 0, j = 0; i < before.length && j < after.length; ) {
+    if (cost[i]![j] === pair(i, j)) partner.set(i++, j++);
+    else if (cost[i]![j] === ALONE + cost[i + 1]![j]!) i++;
     else j++;
   }
-  return null;
+  const taken = new Set(partner.values());
+  for (const i of before.keys()) {
+    if (partner.has(i)) continue;
+    const [nearest] = [...after.keys()].filter((j) => !taken.has(j) && apart(i, j) < Infinity).sort((a, b) => apart(i, a) - apart(i, b));
+    if (nearest === undefined) continue;
+    partner.set(i, nearest);
+    taken.add(nearest);
+  }
+  return after[partner.get(before.indexOf(blow)) ?? -1] ?? null;
 }
 
 /** The effects that were put on a blow which is no longer there, or no longer lands. */

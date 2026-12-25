@@ -10,8 +10,9 @@ import type { EntityState, ShotState } from '@/vendor/blockout/engine/types';
 
 import { presenceAt } from './layout-presence';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
-import { EFFECT_FAMILIES, effectFamily, effectFollows, effectReaches, effectTimes, type EffectFamily, type EffectHosts, type EffectPart, type LayoutEffect } from './layout-effects';
-import { EffectWatch, effectPromptWords } from './layout-effects-report';
+import { EFFECT_FAMILIES, effectFamily, effectFollows, effectMoment, effectReaches, effectTimes, type EffectFamily, type EffectHosts, type EffectPart, type LayoutEffect } from './layout-effects';
+import { sceneHosts } from './layout-effects-hosts';
+import { EffectWatch, effectPromptWords, shotWalk } from './layout-effects-report';
 import { viewLayoutShot } from './layout-handoff-view';
 import { projectPoint } from './layout-shot-report';
 
@@ -88,9 +89,6 @@ function said(effect: LayoutEffect, nameOf: (id: string) => string, withNumbers:
   }
 }
 
-/** Moments of an effect that are looked at for whether the camera sees it, as shares of the time it plays. */
-const LOOKS = [0.02, 0.25, 0.5, 0.75, 0.98];
-
 /** An effect that is in the picture at some moment it is there, and the time of the shot it is there in. Weather is all round the camera. */
 interface SeenEffect {
   effect: LayoutEffect;
@@ -98,26 +96,35 @@ interface SeenEffect {
   to: number;
 }
 
-function seenEffects({ scene, shot, at, stateOf }: MomentRequest['view']): SeenEffect[] {
+/**
+ * Those the report has in the picture: it is the report's own walk through the shot (`shotWalk`),
+ * asked no further than the first moment that sees each, so the prompt never leaves out what the
+ * report says is in the clip.
+ */
+function seenEffects({ scene, shot, at }: MomentRequest['view']): SeenEffect[] {
+  const effects = scene.effects ?? [];
+  if (effects.length === 0) return [];
   const entities = new Map(scene.entities.map((entity) => [entity.id, entity]));
-  const playing = (scene.effects ?? []).flatMap((effect): SeenEffect[] => {
-    const times = effectTimes(effect, shot.duration, (id) => entities.get(id)?.presence);
+  const watch = new EffectWatch(effects, shot.duration);
+  const past = sceneHosts(scene, shot);
+  const look = (t: number, ids: readonly string[]): void => {
+    const { camera, entities: states } = at(t);
+    const hostOf: EffectHosts = (id, when = t) => {
+      if (when !== t) return past(id, when);
+      const [entity, state] = [entities.get(id), states.find(({ entityId }) => entityId === id)];
+      return entity && state ? { entity, position: state.position, heading: state.heading, posed: () => state } : null;
+    };
+    for (const id of ids) watch.look(t, { hostOf, camera: camera.position, project: (point) => projectPoint(camera, ASPECT_RATIOS[shot.aspect], point), subjects: [] }, id);
+  };
+  for (const t of shotWalk(shot.duration)) {
+    const wanted = effects.filter((effect) => !watch.hasSeen(effect.id) && effectMoment(effect, t).playing);
+    if (wanted.length > 0) look(t, wanted.map(({ id }) => id));
+  }
+  for (const { t, effectId } of watch.missed()) look(t, [effectId]);
+  return effects.flatMap((effect): SeenEffect[] => {
+    const times = watch.hasSeen(effect.id) ? effectTimes(effect, shot.duration, (id) => entities.get(id)?.presence) : null;
     return times ? [{ effect, ...times }] : [];
   });
-  const watch = new EffectWatch(playing.map(({ effect }) => effect), shot.duration);
-  for (const { effect, from, to } of playing) {
-    for (const share of LOOKS) {
-      const t = from + (to - from) * share;
-      const hostOf: EffectHosts = (id, then = t) => {
-        const [entity, state] = [entities.get(id), stateOf(id, then)];
-        return entity && state ? { entity, position: state.position, heading: state.heading, posed: () => state } : null;
-      };
-      const { camera } = at(t);
-      watch.look(t, { hostOf, camera: camera.position, project: (point) => projectPoint(camera, ASPECT_RATIOS[shot.aspect], point), subjects: [] }, effect.id);
-    }
-  }
-  const seen = new Set(watch.report().filter((effect) => effect.inFrameShare > 0).map((effect) => effect.id));
-  return playing.filter(({ effect }) => seen.has(effect.id));
 }
 
 /** What the colours of a shot's effects are, for the prompt that goes with its clip: of what the clip shows, and no more. '' where it shows none. */
