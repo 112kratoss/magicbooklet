@@ -204,7 +204,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     'THE STORY IS FIXED',
     '- Every moment is in the film, in order, and is the key pose of its shot: same limbs, same result, same winner. It is hit in full motion and gone again, never posed.',
     '- Between two moments you invent the movement that carries the bodies from one to the next: footwork, feints, slips, parries, blocked counters, a grab that is torn loose, a chase along a wall. Whatever you invent is blocked, dodged, parried or glances off. No blow lands that the moments do not show, and nobody gains an upper hand they do not have there.',
-    '- Name characters only by the screen names you are given, spelled exactly so. Never describe their face, hair or clothes: that is already written, and must not be told twice.',
+    '- Name characters only by the screen names you are given, spelled exactly so and in full every time, never by initials. Never describe their face, hair or clothes: that is already written, and must not be told twice.',
     '',
     'actionFilm: true for a fight, a chase, a battle or a disaster; false for a talk, a joke, a quiet or a romantic scene.',
     `actionKind: "fight" when anybody strikes anybody, "${NOBODY_STRIKES}" when nobody does.`,
@@ -284,58 +284,86 @@ function escapeRegExp(value: string): string {
  * among the rules of the world, and one renamed everybody in its shots (2026-12-26). A finished film was made
  * from such a brief: one of its two fighters was somebody else.
  */
-const CALLS_THEM_ORIGINAL = new RegExp([
-  // "Use original fighter designs", "original character identities": never what a story calls a thing in it.
-  /(?<!\b(?:the|his|her|its|their)\s)\boriginal\s+(?:[\w-]+\s+){0,2}(?:designs?|characters|likenesses|identities)\b/,
-  /\boriginal\s+character\s+(?:designs?|models?|identit(?:y|ies))\b/,
-  // "Use two original adult fighters", "an original quartet".
-  /\b(?:use|with|as|an?|two|three|four)\s+original\s+(?:[\w-]+\s+){0,2}(?:fighters?|figures?|character|cast|duo|pair|trio|quartet)\b/,
-  // "Original adult fighters with distinct silhouettes", at the start of a sentence.
-  /(?:^|[.!?:;]\s+)original\s+(?:[\w-]+\s+){0,2}(?:fighters|figures)\b/,
-].map(({ source }) => source).join('|'), 'i');
+const CALLS_THEM_ORIGINAL = /(?<!\b(?:the|his|her|its|their|these|those)\s(?:[\w-]+\s)?)\boriginal\s+(?:[\w-]+\s+){0,2}(?:designs?|characters?|fighters|figures|models?|model sheets?|likenesses|identit(?:y|ies)|cast|duo|pair|trio|quartet)\b/i;
 const WILL_NOT_HAVE_THEM = /\b(?:new|distinct|generic|alternative)\s+(?:new\s+)?(?:character|fighter|cast)\s+(?:designs?|models?)\b|\bproduction labels?\b|\bcopyright\w*|\btrademarked\b|\brecogni[sz]able\s+(?:[\w-]+\s+){0,2}(?:characters?|cast|likeness(?:es)?|franchise)\b/i;
 
-/** Somebody named as a screen name is, in capitals, who is neither of the cast nor in the story: "THE KITE". */
-function namesSomebodyElse(text: string, film: Pick<DirectedFilm, 'cast' | 'moments' | 'gist' | 'outcome'>): boolean {
-  const known = new Set([film.gist, film.outcome, ...film.moments.map(({ moment }) => moment), ...film.cast.map(({ screenName }) => screenName)]
-    .flatMap((told) => (told ?? '').toUpperCase().match(/[\p{L}\p{N}]+/gu) ?? []));
-  // A short name is still theirs: THE COOK is THE RED HAIRED COOK.
-  return [...text.matchAll(/\bTHE\s+((?:[A-Z][A-Z'’-]+\s*)+)/g)]
-    .some(([, name]) => (name.replace(/['’]S\b/g, '').match(/[A-Z]+/g) ?? []).every((word) => word === 'THE' || !known.has(word)));
+/** The words of a name, without its article. */
+function nameWords(name: string): string[] {
+  return name.toUpperCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word && word !== 'THE');
+}
+
+/** Everybody named in capitals, as a screen name is: "THE KITE's blade" names KITE. A cast without articles is named without them. */
+function capitalNames(text: string, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): string[][] {
+  const article = cast.some(({ screenName }) => /^THE\s/i.test(screenName)) ? 'THE\\s+' : '(?:THE\\s+)?';
+  const word = '\\p{Lu}[\\p{Lu}\\p{N}]+(?!\\p{Ll})';
+  return [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${article}(${word}(?:[\\s-]+${word})*)`, 'gu'))].map(([, name]) => nameWords(name)).filter((words) => words.length > 0);
 }
 
 /**
  * Whether an answer about the film is about other people than its cast: it says so somewhere, or it names
- * somebody the story does not have where one it is about is nowhere. Who they are was settled from the
- * person's own pages, so such a direction is none of this film's, and is not used.
+ * somebody nobody has heard of where one the story is about is nowhere. Who they are was settled from the
+ * person's own pages, so such a direction is none of this film's, and is not used. A review holds only the
+ * acts it puts right, and may name whoever `directed`, the shots it was shown, already does.
  */
-export function replacesTheCast(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'gist' | 'outcome'>): boolean {
-  const story = [film.gist, film.outcome, ...film.moments.map(({ moment }) => moment)].join(' ');
+export function replacesTheCast(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'gist' | 'outcome'>, directed = ''): boolean {
+  const { cast, moments } = film;
+  const story = [film.gist, film.outcome, ...moments.map(({ moment }) => moment)].join(' . ');
   const texts = (value: unknown): string[] => (typeof value === 'string'
     ? [value]
     : value !== null && typeof value === 'object' ? Object.values(value).flatMap(texts) : []);
   // A story of an original and its copies may speak of them.
-  const calls = /\boriginals?\b/i.test(story) ? WILL_NOT_HAVE_THEM : new RegExp(`${CALLS_THEM_ORIGINAL.source}|${WILL_NOT_HAVE_THEM.source}`, 'i');
-  if (texts(answer).some((text) => calls.test(text))) return true;
+  const redraws = (text: string) => WILL_NOT_HAVE_THEM.test(text) || (!/\boriginals?\b/i.test(story) && CALLS_THEM_ORIGINAL.test(text));
+  if (texts(answer).some(redraws)) return true;
 
-  const spelled = (values: readonly unknown[]) => values.map((value) => spellScreenNames(textOf(value), film.cast)).join(' . ');
-  // A review holds only the acts it puts right: one about somebody else is wrong whoever else is missing from it.
-  if (!Array.isArray(answer.shots)) return namesSomebodyElse(spelled(records(answer.faults).map(({ repairedAct }) => repairedAct)), film);
-  const acts = spelled(records(answer.shots).map(({ act }) => act));
-  if (!namesSomebodyElse(acts, film)) return false;
-  const told = `${acts} . ${spelled(records(answer.movement).map(({ screenName }) => screenName))}`;
-  const inMoments = film.moments.map(({ moment }) => namesIn(moment, film.cast));
-  const often = film.cast.map((member) => inMoments.filter((named) => named.includes(member)).length);
+  const full = (values: readonly unknown[]) => values.map((value) => fullScreenNames(textOf(value), cast)).join(' . ');
+  const heard = ` ${`${story} . ${directed}`.toUpperCase().split(/[^\p{L}\p{N}]+/u).join(' ')} `;
+  /** Named in capitals, and neither one of the cast, in whole or for short, nor somebody of the story. */
+  const namesAnother = (text: string) => capitalNames(text, cast).some((words) => (
+    !heard.includes(` ${words.join(' ')} `) && !cast.some(({ screenName }) => words.every((word) => nameWords(screenName).includes(word)))
+  ));
+  if (!Array.isArray(answer.shots)) return namesAnother(full(records(answer.faults).map(({ repairedAct }) => repairedAct)));
+
+  const acts = full(records(answer.shots).map(({ act }) => act));
+  if (!namesAnother(acts)) return false;
+  const told = `${acts} . ${full(records(answer.movement).map(({ screenName }) => screenName))}`;
+  const inMoments = moments.map(({ moment }) => namesIn(moment, cast));
+  const often = cast.map((member) => inMoments.filter((named) => named.includes(member)).length);
   // Whom the story is about: in half its moments and more, or in more of them than anybody else.
-  const theirs = film.cast.filter((_, index) => often[index] > 0 && (often[index] * 2 >= film.moments.length || often[index] === Math.max(...often)));
-  return theirs.some((member) => !namesIn(told, film.cast).includes(member) && !namedForShort(told, member, film.cast));
+  const theirs = cast.filter((_, index) => often[index] > 0 && (often[index] * 2 >= moments.length || often[index] === Math.max(...often)));
+  return theirs.some((member) => {
+    if (namesIn(told, cast).includes(member)) return false;
+    const last = ownLastWord(member, cast);
+    const own = nameWords(member.screenName).map(escapeRegExp).join('|');
+    return !last || !new RegExp(`(?<![\\p{L}\\p{N}])the\\s+(?:(?:${own})[\\s-]+)*${escapeRegExp(last)}(?![\\p{L}\\p{N}])`, 'iu').test(told);
+  });
 }
 
-/** THE COOK for THE RED HAIRED COOK: the last word of a name, when nobody else's ends so. */
-function namedForShort(text: string, { screenName }: Pick<DirectedCastMember, 'screenName'>, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): boolean {
-  const last = (name: string) => name.split(/[\s-]+/).at(-1) ?? '';
-  return cast.filter((member) => last(member.screenName) === last(screenName)).length === 1
-    && new RegExp(`\\b${escapeRegExp(last(screenName))}\\b`, 'i').test(text);
+/** The last word of a character's name, when it is in nobody else's: RITUALIST is THE MARKED RITUALIST. */
+function ownLastWord({ screenName }: Pick<DirectedCastMember, 'screenName'>, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): string | undefined {
+  const last = nameWords(screenName).at(-1);
+  return last && cast.filter((member) => nameWords(member.screenName).includes(last)).length === 1 ? last : undefined;
+}
+
+/** Two letters in capitals that are a word, whoever's initials they are. */
+const NO_INITIALS = new Set(['AM', 'AT', 'BY', 'DR', 'GO', 'HE', 'IN', 'IS', 'IT', 'MR', 'MS', 'NO', 'OF', 'OH', 'OK', 'ON', 'OR', 'PM', 'SO', 'TO', 'TV', 'UP', 'US', 'WE']);
+
+/**
+ * A text with everybody in it named in full. A director short of words wrote "RITUALIST's knee meets WHF's
+ * forearms" (2026-12-26), and the film model is told of nobody by those names.
+ */
+export function fullScreenNames(text: string, cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName'>>): string {
+  const initialsOf = ({ screenName }: Pick<DirectedCastMember, 'screenName'>) => nameWords(screenName).map((word) => word[0]).join('');
+  return cast.reduce((told, member) => {
+    const { screenName } = member;
+    const initials = initialsOf(member);
+    const last = ownLastWord(member, cast);
+    const short = [
+      ...(last ? [`(?<!\\p{Lu}{2}[\\s-]+)(?:THE\\s+)?(?:(?:${nameWords(screenName).map(escapeRegExp).join('|')})[\\s-]+)*${escapeRegExp(last)}(?!\\s+\\p{Lu}{2})`] : []),
+      ...(initials.length >= 2 && !NO_INITIALS.has(initials) && cast.filter((other) => initialsOf(other) === initials).length === 1 ? [`(?:THE\\s+)?${escapeRegExp(initials)}`] : []),
+    ];
+    if (!short.length) return told;
+    return told.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${[escapeRegExp(screenName), ...short].join('|')})(?![\\p{L}\\p{N}])`, 'gu'), () => screenName);
+  }, spellScreenNames(text, cast));
 }
 
 /** A screen name however a writer spelled it: "the white-haired fighter" is THE WHITE HAIRED FIGHTER. */
@@ -431,7 +459,7 @@ function shotSeconds(
  */
 export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>): MangaFilmPlan | null {
   const { cast, moments } = film;
-  const told = (value: unknown) => spellScreenNames(textOf(value), cast);
+  const told = (value: unknown) => fullScreenNames(textOf(value), cast);
   const lines = filmLines(moments);
   let reached = 0;
   const shots = records(answer.shots).flatMap((shot) => {
@@ -608,7 +636,7 @@ export function repairMangaPlan(
   const left: string[] = [];
   const faults = records(answer.faults).flatMap((entry) => {
     const at = Math.round(Number(entry.shot)) - 1;
-    const act = spellScreenNames(textOf(entry.repairedAct), film.cast);
+    const act = fullScreenNames(textOf(entry.repairedAct), film.cast);
     if (!act || !plan.shots[at]) return [];
     const said = `Shot ${at + 1}: ${textOf(entry.fault)}`;
     named.push(at);

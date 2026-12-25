@@ -206,6 +206,11 @@ describe('the reading once it is settled', () => {
     // Somebody real is filmed as somebody made up, whose look the first reader wrote.
     const real = { ...reading, cast: [{ ...DUEL.cast[0], realPerson: true }, DUEL.cast[1]] };
     expect(sheetsToDraw(real).map(({ member }) => member.screenName)).toEqual(['THE GUARD']);
+    const sheets = ['THE COURIER', 'THE GUARD'].map((screenName) => ({ screenName, answer: SHEET }));
+    expect(mangaCastRequest(real, sheets)).not.toMatch(/THE COURIER|Ida Voss/);
+    expect(mangaStoryRequest(real, [], '')).not.toContain('Ida Voss');
+    // Nor is anybody looked for by a look that is not how they are drawn.
+    expect(mangaPanelLookRequest(real.cast, [])).toMatch(/THE COURIER: whoever is none of the others\nTHE GUARD: /);
     const looked = { panels: [], sheets: ['THE COURIER', 'THE GUARD'] };
     expect(settledReading(real, { story: null, cast: DESIGN }, looked).cast[0].look).toBe(DUEL.cast[0].look);
     // A child and the same one grown up: one sheet would dress both.
@@ -223,6 +228,9 @@ describe('the reading once it is settled', () => {
     // What is done after the words is still done.
     expect(act('THE GUARD says nothing and drives a knee into her ribs.')).toBe('THE GUARD drives a knee into her ribs.');
     expect(act('THE GUARD grins, says OH and swings.')).toBe('THE GUARD grins and swings.');
+    expect(act('THE COURIER bows and says his father and his brothers are dead.')).toBe('THE COURIER bows.');
+    expect(act('THE GUARD says nothing as his fist lands on her jaw.')).toBe('His fist lands on her jaw.');
+    expect(act('THE GUARD grins, saying nothing, as his fist lands on her jaw.')).toBe('THE GUARD grins as his fist lands on her jaw.');
     // Nothing else in it: the act is the first reader's.
     expect(act('THE COURIER says OH.')).toBe(reading.panels[4].moment);
   });

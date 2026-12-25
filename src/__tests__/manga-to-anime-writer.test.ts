@@ -453,6 +453,26 @@ describe('who reads the pages', () => {
     }
   });
 
+  it('turns them down as well when its first ask had failed and the everyday writers are still reading', async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const read = vi.fn(() => {
+        asked += 1;
+        return asked === 1
+          ? new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('Kie API returned 503')), 60_000); })
+          : new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: answer({ blockingProblem: 'sexual' }) }), 20_000); });
+      });
+      const call = () => new Promise((resolve) => { setTimeout(() => resolve({ enhancedPrompt: weak }), 60_000); });
+      const reading = readMangaScene({ ...input, readingAlone: true, answerBy: Date.now() + 175_000 }, { call: call as never, read: read as never });
+      const turnedDown = expect(reading).rejects.toBeInstanceOf(StudioPicturesRefusedError);
+      await vi.advanceTimersByTimeAsync(175_000);
+      await turnedDown;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is the everyday writers when the strong reader fails or answers nothing that can be read', async () => {
     for (const read of [async () => { throw new Error('Kie API returned 500'); }, async () => ({ enhancedPrompt: 'not json' })]) {
       const { asks, call } = writers(weak);

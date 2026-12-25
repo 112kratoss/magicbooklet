@@ -103,8 +103,8 @@ export function blowsToLookAtAgain({ panels }: Pick<LookedReading, 'panels'>, lo
     .slice(0, MOST_BLOWS);
 }
 
-/** Whose look the sheets may settle: nobody real, and nobody who shares their screen name (a child, and the same one grown up). */
-function hasOwnSheet<Member extends LookedAt>(member: Member, cast: readonly Member[]): boolean {
+/** Who gets a sheet: nobody real, and nobody who shares their screen name, as a child and the same one grown up now and then do. */
+function hasOwnSheet(member: LookedAt, cast: readonly LookedAt[]): boolean {
   return member.realPerson !== true && cast.filter(({ screenName }) => screenName === member.screenName).length === 1;
 }
 
@@ -152,11 +152,12 @@ export const MANGA_PANEL_LOOK_PROMPT = [
 ].join('\n');
 
 /** Who may be in the panel, told apart by their sheets, or by what the reader saw of somebody who has none. */
-export function mangaPanelLookRequest(cast: ReadonlyArray<Pick<LookedAt, 'screenName' | 'marks' | 'look'>>, sheets: readonly SheetLook[]): string {
+export function mangaPanelLookRequest(cast: ReadonlyArray<Pick<LookedAt, 'screenName' | 'marks' | 'look' | 'realPerson'>>, sheets: readonly SheetLook[]): string {
   return `The characters who may be in it, and how to tell them apart:\n${cast.map((member) => {
     const sheet = sheets.find(({ screenName }) => screenName === member.screenName)?.answer;
     const drawn = sheet ? [...['dHair', 'hTop', 'aArms', 'lLegs'].map((field) => textOf(sheet[field])), `Carries: ${textOf(sheet.oCarries) || 'nothing'}.`].filter(Boolean).join(' ') : '';
-    return `${member.screenName}: ${drawn || member.marks || member.look}`;
+    // The look on file for somebody real is made up, and is not how they are drawn.
+    return `${member.screenName}: ${member.realPerson ? 'whoever is none of the others' : drawn || member.marks || member.look}`;
   }).join('\n')}`;
 }
 
@@ -229,14 +230,14 @@ export const MANGA_CAST_PROMPT = [
 ].join('\n');
 
 /** A character with who they really are, for a model that settles accounts of somebody it may know. */
-function whoTheyAre({ screenName, known, sourceNames }: LookedAt, sourceWorks: readonly string[]): string {
-  return known && sourceNames[0] ? `${screenName} (${sourceNames[0]}${sourceWorks[0] ? ` of ${sourceWorks[0]}` : ''})` : screenName;
+function whoTheyAre({ screenName, known, realPerson, sourceNames }: LookedAt, sourceWorks: readonly string[]): string {
+  return known && realPerson !== true && sourceNames[0] ? `${screenName} (${sourceNames[0]}${sourceWorks[0] ? ` of ${sourceWorks[0]}` : ''})` : screenName;
 }
 
-/** What the character designer is sent: each character as the first reader saw them, and their sheets. */
+/** What the character designer is sent: each character as the first reader saw them, and their sheets; nothing when there is nobody to settle. */
 export function mangaCastRequest({ cast, sourceWorks }: Pick<LookedReading, 'cast' | 'sourceWorks'>, sheets: readonly SheetLook[]): string {
   return cast.flatMap((member) => {
-    const own = sheets.filter(({ screenName }) => screenName === member.screenName);
+    const own = hasOwnSheet(member, cast) ? sheets.filter(({ screenName }) => screenName === member.screenName) : [];
     return own.length ? [[
       `${whoTheyAre(member, sourceWorks)}. First reader: ${member.look}`,
       ...own.map(({ answer }, at) => `  Sheet ${at + 1}: ${Object.entries(answer).map(([field, value]) => `${field.slice(1)}: ${textOf(value)}`).join(' | ')}`),
@@ -326,8 +327,10 @@ const TOLD_RESULT: Partial<Record<StrikeResult, string>> = {
 const LEAST_LOOK_WORDS = 25;
 
 const SAYS = /[,;]?\s*(?:\b(?:and|while|as|then)\s+(?:(?:he|she|they)\s+)?)?\b(?:says?|saying)\b(.*)$/;
-/** What somebody does after the words: "says nothing and drives a knee into his ribs". */
-const THEN_ACTS = /\b(?:and|then)\s+(?:then\s+)?([a-z]+s\b.*?)[.!?]*$/;
+/** What is done after nothing said, or after lettering: "says nothing and drives a knee into his ribs", "says OH as he falls". */
+const AFTER_NO_WORDS = /^\s*(?:nothing|[^\p{Ll}]*)\s*,?\s*\b(and|then|as|while)\s+(?:then\s+)?(.+?)[.!?]*$/u;
+/** The same after words that are told: only what is surely an act, and no more of what was said. */
+const AFTER_WORDS = /\b(?:and|then)\s+(?:then\s+)?((?!(?:his|its|is|was|has|this|us|always|as|does|yes)\b)[a-z]+s\b.*?)[.!?]*$/;
 
 /** What is done, without who says what: a line is kept apart from its act, and one told in both is voiced twice. */
 function withoutSpeech(moment: string): string {
@@ -338,8 +341,11 @@ function withoutSpeech(moment: string): string {
     if (!/[a-z]/.test(sentence)) return [];
     if (!/\b(?:says?|saying)\b/.test(sentence)) return [sentence];
     const act = sentence.replace(SAYS, '').trim();
-    const next = THEN_ACTS.exec(SAYS.exec(sentence)?.[1] ?? '')?.[1];
+    const words = SAYS.exec(sentence)?.[1] ?? '';
     const acts = /\b(?!(?:he|she|they)\b)[a-z]{2,}/.test(act);
+    const [, how, then] = AFTER_NO_WORDS.exec(words) ?? [];
+    if (how === 'as' || how === 'while') return [acts ? `${act} ${how} ${then}.` : `${then[0].toUpperCase()}${then.slice(1)}.`];
+    const next = then ?? AFTER_WORDS.exec(words)?.[1];
     if (next) return [`${act}${acts ? ' and' : ''} ${next}.`];
     return acts ? [`${act}.`] : [];
   }).join(' ');

@@ -85,6 +85,26 @@ describe('a director who puts others in the place of the cast', () => {
     expect(replacesTheCast({ faults: [{ shot: 1, repairedAct: 'THE COOK stumbles over the rail.' }] }, two)).toBe(false);
   });
 
+  it('is known however much of a name it keeps, and by whole names only', () => {
+    const duel = { ...FILM, cast: [{ ...FILM.cast[0], screenName: 'THE WHITE HAIRED FIGHTER' }, { ...FILM.cast[1], screenName: 'THE HORNED KING' }],
+      moments: [moment('THE WHITE HAIRED FIGHTER kicks THE HORNED KING in the dark.'), moment('THE HORNED KING falls.')] };
+    const film = (...acts: string[]) => answer({ movement: [], shots: acts.map((act) => shot(1, act)) });
+    for (const act of ['THE SILVER FIGHTER kicks THE OBSIDIAN KING.', 'THE WHITE HAIRED FIGHTER kicks THE CRYSTAL KING.', 'THE DARK DUELIST trips THE HORNED KING.', 'THE KÖNIG kicks THE WHITE HAIRED FIGHTER.']) {
+      expect(replacesTheCast(film(act), duel), act).toBe(true);
+    }
+    for (const act of ['THE WHITE FIGHTER kicks THE KING through THE CROWD.', 'THE WHITE HAIRED FIGHTER kicks the king through THE RAIL.', 'WHF kicks KING through THE RAIL.']) {
+      expect(replacesTheCast(film(act), duel), act).toBe(false);
+    }
+    const repaired = (repairedAct: string) => ({ faults: [{ shot: 1, repairedAct }] });
+    expect(replacesTheCast(repaired('THE CRYSTAL KING falls.'), duel)).toBe(true);
+    expect(replacesTheCast(repaired('THE HORNED KING crashes through THE CROWD.'), duel, 'THE CROWD scatters.')).toBe(false);
+    const owner = { ...duel, cast: [...duel.cast, { ...FILM.cast[0], screenName: 'THE CAFÉ OWNER' }] };
+    expect(replacesTheCast(repaired('THE CAFÉ OWNER ducks.'), owner)).toBe(false);
+    for (const worldRules of ['The film features original adult fighters.', 'Wholly original fighters clash.', 'Use original model sheets.', 'It has an entirely original cast.']) {
+      expect(replacesTheCast(answer({ worldRules }), FILM), worldRules).toBe(true);
+    }
+  });
+
   it('is not one who only speaks of the world', () => {
     expect(replacesTheCast(answer(), FILM)).toBe(false);
     // A story of clones has an original of its own.
@@ -97,6 +117,20 @@ describe('a director who puts others in the place of the cast', () => {
 
   it('is told beforehand that the looks are not theirs to choose', () => {
     expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toMatch(/worldRules: .*looks are settled/);
+  });
+});
+
+describe('who a shot names', () => {
+  it('is written out in full: the film model is told of nobody called WHF', () => {
+    const cast = [{ ...FILM.cast[0], screenName: 'THE WHITE HAIRED FIGHTER' }, { ...FILM.cast[1], screenName: 'THE MARKED RITUALIST' }];
+    const full = (act: string, own = cast) => readMangaFilmPlan(answer({ shots: [shot(1, act)] }), { ...FILM, cast: own })!.shots[0].act;
+    expect(full('RITUALIST\'s knee meets WHF\'s crossed forearms, and THE RITUALIST skids.'))
+      .toBe('THE MARKED RITUALIST\'s knee meets THE WHITE HAIRED FIGHTER\'s crossed forearms, and THE MARKED RITUALIST skids.');
+    expect(full('The white-haired fighter ducks THE MARKED RITUALIST.')).toBe('THE WHITE HAIRED FIGHTER ducks THE MARKED RITUALIST.');
+    // A word two of them share is nobody's, and neither are initials two of them share.
+    const both = [cast[0], { ...FILM.cast[1], screenName: 'THE WELL HIDDEN FIGHTER' }];
+    expect(full('FIGHTER trips WHF.', both)).toBe('FIGHTER trips WHF.');
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toMatch(/in full every time, never by initials/);
   });
 });
 

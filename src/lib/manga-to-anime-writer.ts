@@ -1171,7 +1171,14 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
     if (error instanceof StudioPicturesRefusedError) throw error;
     clearTimeout(settle);
     logBackendWarning(event, { reason: 'failed', error, afterMs: Date.now() - startedAt });
-    return await askSecond();
+    // The strong model may still be asked again while the everyday writers answer: it is heard as well.
+    return await Promise.race([
+      askSecond().catch((failed) => {
+        if (failed instanceof StudioPicturesRefusedError || !again) throw failed;
+        return again;
+      }),
+      answeredAgain,
+    ]);
   } finally {
     clearTimeout(beside);
     clearTimeout(askAgain);
@@ -1334,7 +1341,7 @@ async function reviewFilm(
         responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.min(answerBy - now(), MOST_REVIEW_MS),
       });
       const review = answerWithoutNames(enhancedPrompt, 'review', guard);
-      if (replacesTheCast(review, film)) throw new AnimeStudioWriterError('The review puts others in the place of the cast.');
+      if (replacesTheCast(review, film, checked.shots.map(({ act }) => act).join(' . '))) throw new AnimeStudioWriterError('The review puts others in the place of the cast.');
       const reviewed = repairMangaPlan(checked, review, film, { last: look === 1 || answerBy - now() < LOOK_AGAIN_MS });
       if (reviewed.faults.length + reviewed.left.length === 0) {
         owed = owed.filter(({ at }) => !reviewed.named.includes(at));
@@ -1563,7 +1570,7 @@ export async function lookCloser(
   if (!begun.toSettle && input.answerBy - deps.now() < SETTLE_ROOM_MS) return { ...heldToAge(asRead, looks), toSettle: looks };
   const settled = await settleLooks(begun.reading, looks, input, deps);
   const held = heldToAge(asRead, settled);
-  const isWhole = (settled.story || !looks.panels.length) && (settled.cast || !looks.sheets.length);
+  const isWhole = (settled.story || !looks.panels.length) && (settled.cast || !mangaCastRequest(begun.reading, looks.sheets));
   if (!isWhole && settled.tries < MOST_SETTLE_TRIES) return { ...held, toSettle: settled };
   if (!settled.story && !settled.cast) return held;
   try {
@@ -1664,9 +1671,10 @@ async function settleLooks(reading: MangaReading, looks: CloseLooks, input: Mang
       return null;
     }
   };
+  const castRequest = mangaCastRequest(reading, looks.sheets);
   const [story, cast] = await Promise.all([
     looks.story ?? (looks.panels.length ? settle(MANGA_STORY_EDITOR, buildMangaStoryPrompt(input.durationSeconds), mangaStoryRequest(reading, looks.panels, input.note ?? ''), MANGA_STORY_SCHEMA, 'bPanels') : null),
-    looks.cast ?? (looks.sheets.length ? settle(MANGA_DESIGNER, MANGA_CAST_PROMPT, mangaCastRequest(reading, looks.sheets), MANGA_CAST_SCHEMA, 'bCast') : null),
+    looks.cast ?? (castRequest ? settle(MANGA_DESIGNER, MANGA_CAST_PROMPT, castRequest, MANGA_CAST_SCHEMA, 'bCast') : null),
   ]);
   return { ...looks, story, cast, tries: looks.tries + 1 };
 }
