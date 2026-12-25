@@ -8,7 +8,7 @@
  * Named angles (front, three-quarter, side, back) and heights (eye, low, high) are ours.
  */
 
-import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
+import { assetSpec } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject, verticalFov } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { headingOf } from '@/vendor/blockout/engine/path';
@@ -16,7 +16,8 @@ import type { Entity, EntityState, Scene, Shot, ShotSizeId, ShotState, V3 } from
 
 import { LAYOUT_LIMITS as LIMITS } from './layout-doc-limits';
 import { hasFace } from './layout-face';
-import { add, bodyPoints, crownOf, fromHead, hasMannequinRig, headOf, lengthOf, stagedBody, sub, times, toScene } from './layout-mannequin';
+import { drawnHeight, drawnPerson, type DrawnPerson } from './layout-drawn-head';
+import { add, sub, times } from './layout-mannequin';
 
 const DEG = Math.PI / 180;
 
@@ -92,46 +93,29 @@ const WHOLE_SUBJECT_SIZES: ReadonlySet<ShotSizeId> = new Set(['EWS', 'WS', 'FS']
  * of the eyes and the mouth.
  */
 const FACE_BELOW_CROWN = 0.083;
+/** How wide that is, from eye to eye and a little more: a tall picture that has less of it cuts both eyes. */
+const FACE_ACROSS = 0.068;
+/** The same of a whole head, in its own width. */
+const AROUND_A_HEAD = 1.05;
 
 /** Sizes that are of a head, or of a head and what is under it. */
 const HEAD_SIZES: ReadonlySet<ShotSizeId> = new Set(['MS', 'MCU', 'CU', 'ECU']);
-/** A head nearer than this to where a standing one is, as a share of the height, is where the size's own numbers aim. */
-const HEAD_STANDS_WITHIN = 0.02;
-/** One farther from there than this is of somebody who is not on their feet: a guard, a run or a stoop is less. */
-const HEAD_LOW_FROM = 0.15;
-/** A face that looks up is seen from at least this far above, degrees: level with it there is only its chin. */
+/** The face of somebody laid down that looks up is seen from at least this far above, degrees: level with it there is only its chin. */
 const OVER_A_FACE_THAT_LOOKS_UP_DEG = 50;
+/** It looks up from here: the share of the way it looks that is upward. */
+const LOOKS_UP = 0.5;
 
-/** How tall a subject is as it is drawn, which of a plain person is over the catalogue's height: framed by that, they lose their crown. */
-const drawnHeight = ({ assetId, transform, params }: Entity): number =>
-  hasMannequinRig(assetId) ? crownOf(assetId) * transform.scale : entityHeight(assetId, transform.scale, params);
+/** What of `way` is across a view along `view`, a unit vector: nothing of it is toward the camera or away. */
+const asideFrom = (view: V3, way: V3): V3 => add(way, times(view, -(way.x * view.x + way.y * view.y + way.z * view.z)));
 
-interface DrawnHead {
-  at: V3;
-  /** How high above the ground it is when they stand. */
-  standsAt: number;
-  /** Which way their body goes from it. */
-  down: V3;
-  facesUp: boolean;
-  low: boolean;
-}
-
-/** Where somebody's head is as they are drawn: leaning into a fight, running, sitting, lying. Null where a standing one is. */
-function headElsewhere(entity: Entity, state: EntityState, height: number): DrawnHead | null {
-  if (!hasMannequinRig(entity.assetId)) return null;
-  const body = stagedBody(entity, state);
-  const at = headOf(body);
-  const standsAt = height - body.rig.headR * body.stand.scale;
-  const off = lengthOf({ x: at.x - state.position.x, y: at.y - state.position.y - standsAt, z: at.z - state.position.z });
-  if (off <= HEAD_STANDS_WITHIN * height) return null;
-  const down = sub(toScene(body.stand, bodyPoints(body.rig, body.joints).chest), at);
-  return {
-    at,
-    standsAt,
-    down: times(down, 1 / Math.max(1e-6, lengthOf(down))),
-    facesUp: fromHead(body, { ...at, y: at.y + body.stand.scale }).z < -0.5,
-    low: off > HEAD_LOW_FROM * height,
-  };
+/**
+ * How high somebody reaches who is framed with others: one alone is followed to where their head is,
+ * and a picture of two who sit has to be of two who sit. Whoever lies counts as when they stand, or
+ * the picture would be of the ground around them.
+ */
+function heightAmongOthers(entity: Entity, state: EntityState): number {
+  const drawn = drawnPerson(entity, state);
+  return drawn && !drawn.stands && !drawn.laidDown ? drawn.crown.y - state.position.y : drawnHeight(entity);
 }
 
 /**
@@ -161,12 +145,13 @@ export function frameSubjectsPose(
     const entity = scene.entities.find((candidate) => candidate.id === subjectId);
     if (!entity) throw new LayoutFramingError(`no entity "${subjectId}" in scene "${scene.id}"`, 'subjectIds');
     const evaluated = state.entities.find((candidate) => candidate.entityId === subjectId);
+    const pos = evaluated?.position ?? entity.transform.position;
     return {
-      pos: evaluated?.position ?? entity.transform.position,
+      pos,
       heading: evaluated?.heading ?? entity.transform.rotationY,
       face: hasFace(entity.assetId),
-      head: () => (evaluated ? headElsewhere(entity, evaluated, drawnHeight(entity)) : null),
-      height: drawnHeight(entity),
+      drawn: (): DrawnPerson | null => (evaluated ? drawnPerson(entity, evaluated) : null),
+      height: request.subjectIds.length > 1 && evaluated ? heightAmongOthers(entity, evaluated) : drawnHeight(entity),
       // How far the subject reaches from its centre on the ground (a car's half length).
       reach: assetSpec(entity.assetId).footprint * entity.transform.scale,
     };
@@ -245,9 +230,10 @@ export function frameSubjectsPose(
   }
 
   // One person whose head is not where a standing one is, is framed by where it is.
-  const head = subjects.length === 1 && HEAD_SIZES.has(size) ? subjects[0]!.head() : null;
+  const drawn = subjects.length === 1 && HEAD_SIZES.has(size) ? subjects[0]!.drawn() : null;
+  const head = drawn?.stands ? null : drawn;
   const asked = request.height === 'low' ? -20 : request.height === 'high' ? 30 : 0;
-  const elevation = (head?.facesUp ? Math.max(asked, OVER_A_FACE_THAT_LOOKS_UP_DEG) : asked) * DEG;
+  const elevation = (head?.laidDown && head.ahead.y > LOOKS_UP ? Math.max(asked, OVER_A_FACE_THAT_LOOKS_UP_DEG) : asked) * DEG;
   // Distance for the size (the engine's frameSubject), widened to fit a group's span (upstream's two-shot).
   const framing = frameSubject(size, tallest, sensor, focal, aspect);
   let distance = framing.distance;
@@ -322,8 +308,14 @@ export function frameSubjectsPose(
   // Turning a horizontal direction counter-clockwise seen from above by r takes heading h to h + r.
   const turned = headingOf({ x: fx, y: 0, z: fz }) + (ANGLE_TURN_DEG[angle] ?? 0) * DEG;
   const direction = { x: -Math.sin(turned), z: -Math.cos(turned) };
-  const aim = size === 'ECU' && subjects.length === 1 && subjects[0]!.face ? tallest * (1 - FACE_BELOW_CROWN) : framing.targetHeight;
-  const target = head ? add(head.at, times(head.down, head.standsAt - aim)) : { x: mid.x, y: mid.y + aim, z: mid.z };
+  const ofFace = size === 'ECU' && subjects.length === 1 && subjects[0]!.face;
+  const aim = ofFace ? tallest * (1 - FACE_BELOW_CROWN) : framing.targetHeight;
+  // What a tall picture must not cut at its sides: the eyes of a face that fills it, and else the head.
+  const across = ofFace ? tallest * FACE_ACROSS : drawn && size !== 'ECU' ? 2 * drawn.headRadius * AROUND_A_HEAD : 0;
+  distance = Math.max(distance, across / (2 * Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect]));
+  const middle = head ? add(head.head, times(head.down, head.standsAt - aim)) : { x: mid.x, y: mid.y + aim, z: mid.z };
+  // From a side, the face is beside the middle of the head.
+  const target = ofFace && drawn?.face ? add(middle, asideFrom({ x: direction.x * Math.cos(elevation), y: Math.sin(elevation), z: direction.z * Math.cos(elevation) }, sub(drawn.face, drawn.head))) : middle;
   const position = {
     x: target.x + direction.x * distance * Math.cos(elevation),
     y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation))),

@@ -840,6 +840,9 @@ export const LAYOUT_STUDIO_EDITS = {
   markRemoved: (name: string) => `Removed a mark of ${name}`,
   faceSet: (expression: string, name: string, seconds: number) => `${expression} for ${name} at ${seconds} s`,
   faceGiven: (name: string) => `${name} has a face now`,
+  /** Another body has other arms: a blow of a fight set before can end short of the one it is aimed at. */
+  faceGivenAndMisses: (name: string, blows: number) =>
+    `${name} has a face now. ${blows === 1 ? 'One blow of the fight misses' : `${blows} blows of the fight miss`} now: ask the assistant to set the fight again.`,
   faceRemoved: (expression: string, name: string) => `Removed ${expression} from ${name}`,
   motionApplied: (motion: string, name: string) => `${name}: ${motion}`,
   cameraMoved: 'Moved the camera',

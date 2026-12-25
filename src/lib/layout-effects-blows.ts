@@ -10,12 +10,13 @@
  */
 
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
-import type { EntityState, V3 } from '@/vendor/blockout/engine/types';
+import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
 
 import type { LayoutScene } from './layout-doc-limits';
 import { effectKind, type LayoutEffect } from './layout-effects';
-import { BLOW_REACHES_M, blowMissesBy, standingPoints, strikingEnd, type FightHit, type PosedFighter } from './layout-fight';
+import { standingPoints, strikingEnd, type FightHit, type PosedFighter } from './layout-fight';
 import { fightMove } from './layout-fight-moves';
+import { blowFallsShort } from './layout-fight-reach';
 import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 
 export interface SceneBlow extends FightHit {
@@ -49,11 +50,16 @@ export class BlowReader {
     this.evaluator = shot ? new ShotEvaluator(scene, shot) : null;
   }
 
-  private meeting(blow: SceneBlow): Meeting | null {
+  private readonly entityOf = (id: string): Entity | undefined => this.scene.entities.find((one) => one.id === id);
+
+  private statesAt(blow: SceneBlow): (id: string) => EntityState | undefined {
     const states = this.evaluator?.evaluate(blow.atS).entities;
+    return (id) => states?.find((one) => one.entityId === id);
+  }
+
+  private meeting(blow: SceneBlow, stateOf = this.statesAt(blow)): Meeting | null {
     const posed = (id: string): PosedFighter | null => {
-      const entity = this.scene.entities.find((one) => one.id === id);
-      const state: EntityState | undefined = states?.find((one) => one.entityId === id);
+      const [entity, state] = [this.entityOf(id), stateOf(id)];
       if (!entity || !state || !hasMannequinRig(entity.assetId)) return null;
       return { rig: mannequinRig(entity.assetId), stand: { ...state.position, heading: state.heading, scale: entity.transform.scale }, joints: state.joints ?? {} };
     };
@@ -64,8 +70,8 @@ export class BlowReader {
   /** Whether it strikes anything: not one that is dodged or ducked, nor one the shot report says misses. A blocked one does. */
   lands(blow: SceneBlow): boolean {
     if (isDodged(blow)) return false;
-    const meeting = this.meeting(blow);
-    return meeting !== null && blowMissesBy(meeting.by, meeting.on, blow) <= BLOW_REACHES_M * meeting.on.stand.scale;
+    const stateOf = this.statesAt(blow);
+    return this.meeting(blow, stateOf) !== null && blowFallsShort(blow, this.entityOf, stateOf) === null;
   }
 
   /** Where the limb that strikes ends or, with `ground`, under the feet of the one struck, for a ring or dust. */

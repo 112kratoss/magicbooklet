@@ -81,7 +81,7 @@ const FLOOR_M = 2;
 /** The shot report's own measure of how much of the picture's height a subject fills: from above, its length. */
 function fillOf(view: LayoutShotView, entity: Entity, time: number): number {
   const state = view.stateOf(entity.id, time);
-  return state ? subjectView(view.at(time).camera, ASPECT_RATIOS[view.shot.aspect], entity, state.position, state.heading).fill : 0;
+  return state ? subjectView(view.at(time).camera, ASPECT_RATIOS[view.shot.aspect], entity, state).fill : 0;
 }
 
 /** Whom the picture is of, first whoever has most of it nearest its middle: the named before passers-by, a thing only where nobody is. */

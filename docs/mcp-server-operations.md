@@ -1053,8 +1053,9 @@ order by created_at desc;
 - **A face lies over the marks.** `perform_face` writes a stand-in's expressions beside its marks and
   never into them, so an agent can send a walk or a motion and a face in either order, and changing
   one leaves the other. The operation lists its sixteen expressions, so a wrong one is refused with
-  all of them. `give_face` turns any other person into the stand-in with a face, marks and lines
-  kept. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
+  all of them. `give_face` turns any other person into the stand-in with a face, as tall as they were
+  drawn, marks and lines kept; its answer says how many blows of a fight of theirs do not reach any
+  more. A person holds 60 expressions and a layout 600: each is looked at in every shot of a report.
   Its answer's report has a FACES line: each expression, its second, and the best view the camera has
   of it until the next (`CU front`, `CU front from 5`, `WS behind`, `out of frame`). The warning
   `face_unseen` means no shot of the scene shows that face well enough to read. A shot is not cut or
@@ -1062,26 +1063,33 @@ order by created_at desc;
 - **A report says who is hidden behind something** (`layout-hidden.ts`), since the rest of it reads the
   layout alone and calls somebody behind a wall "in-frame 100%". The shot is drawn small, with no
   colours, at five moments; at thirteen where two in a row lose somebody; and every half second where
-  it may be that it shows nobody. It is about the labelled and whoever `report_on` names, and about the
-  people, animals and vehicles too where only things are labelled, or nothing is. Hidden is nine tenths
-  or more. Agents are told to fix every problem, so only one thing is a problem: everybody the shot is
-  about who comes into the frame is hidden whenever they are in it, by the set or by things, at every
-  half second. Anybody else hidden for six tenths of their time in the frame or more is a warning that
-  ends in "unless that is meant" (a killer behind a curtain, somebody in a bathtub), with one line for
-  all who are hidden by somebody else the shot is about (a queue, an embrace). Nothing is said of a
-  wall walked past, of whoever is attached to what hides them, any number of steps up, of unnamed
-  people behind each other, or of anybody while they are not there (`set_presence`). It draws no
-  effects: whoever smoke, fire or fog hides the report tells of by itself, in the same words
-  (`hiddenByEffectsLines` in `layout-effects-report.ts`), and never of somebody told of here. Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
+  it may be that it shows nobody. It is about the labelled, and about the people, animals and vehicles
+  too where only things are labelled, or nothing is; whoever `report_on` names is looked for and told of
+  as well, and changes nothing else. Hidden is nine tenths or more. Agents are told to fix every
+  problem, so two things only are problems, both proved at every half second. One: everybody the shot
+  is about who comes into the frame is hidden whenever they are in it, by the set or by things, and no
+  labelled thing is in plain sight either (a product, a machine). Two: somebody who strikes or is struck
+  in the shot is hidden by the set for all of it, whoever else is seen. Its words end in "unless the shot
+  is not about them, or they are meant to be hidden", and whoever would fill under 1.25 % of the frame
+  with nothing before them is never one (people in a house seen from outside). Anybody else hidden for
+  six tenths of their time in the frame or more is a warning that ends in "unless that is meant" (a
+  killer behind a curtain, somebody in a bathtub), with one line for all who are hidden by somebody else
+  the shot is about (a queue, an embrace). Nothing is said of a wall walked past, of whoever is attached
+  to what hides them, any number of steps up, of unnamed people behind people and cars behind cars, or of
+  anybody while they are not there (`set_presence`). It draws no effects: whoever smoke, fire or fog
+  hides the report tells of by itself, in the same words (`hiddenByEffectsLines` in
+  `layout-effects-report.ts`), and never of somebody told of here.
+  Agents get it from `create_layout`, `edit_layout` and `get_layout`, and the
   chat assistant before its change and after. `findLayoutHidden` is the one door to it.
   What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
   marks and the points between them with it: an equal share for each shot, then what is left to the one
   that needs the least. On the dev Mac (M4, 2026-12-25) that came to 5 to 25 ms for a few people,
-  0.13 s for a crowd of 40, 0.16 s at the most for 40 of any one model, and 0.24 s for the heaviest
+  0.15 s for a crowd of 40, 0.18 s at the most for 40 of any one model, and 0.26 s for the heaviest
   layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
-  reports take 0.34 s without it. A shot the work does not reach, or one that could not be drawn
-  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", and
-  nothing is claimed of it.
+  reports take 0.38 s without it. A shot the work does not reach, or one that could not be drawn
+  (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", with
+  "read this shot alone" only where the work would then reach. Whoever was hidden at each of the looks
+  it did have is a warning, "at every moment looked at".
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
@@ -1115,7 +1123,8 @@ order by created_at desc;
   the move, where it is aimed (`head`, `body`, `legs`) and what came of it, with
   `hits_per_second`. A long fight's line gives its first moves and says how many are left; `hits`
   has up to 120, and the line says so where there are more. `blow_misses` is the problem that says
-  somebody's marks were changed after the fight was set, so that a blow no longer reaches. A
+  somebody was changed after the fight was set (their marks, or their body with `give_face`), so that
+  a blow no longer reaches. A
   ready-made fight has two moves a second unless `hitsPerSecond` says otherwise, never more than
   half a second between two of them, and fewer past 30 s, where a track's 200 marks are the limit.
   Where people cannot keep the pace asked for, the edit's progress line says what it came to.

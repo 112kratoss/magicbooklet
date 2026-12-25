@@ -151,6 +151,49 @@ describe('a face set by hand', () => {
     done();
   });
 
+  it('leaves the focus alone where an edit is refused, then and when the list changes later', () => {
+    const { studio, done } = withThree();
+    act(() => studio.store.setState({ assistantBusy: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Smile at 1 s' }));
+    expect(studio.face()).toHaveLength(3);
+    act(() => studio.store.setState({ assistantBusy: false }));
+    // The creator goes on to type, and the assistant's change to this very face arrives.
+    const name = screen.getByLabelText('Name');
+    act(() => name.focus());
+    act(() => void studio.controller.setFace('ana', 'grin'));
+    expect(document.activeElement).toBe(name);
+    done();
+  });
+
+  it('keeps the focus after an Undo that takes the row, or the whole list, so that Delete is never of the person', () => {
+    const { studio, reached, done } = withThree();
+    act(() => screen.getByRole('button', { name: 'Go to 3 s · Angry' }).focus());
+    act(() => void studio.controller.undo());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Go to 2 s · Shock' }));
+    act(() => studio.store.setState({ selection: { kind: 'entity', entityId: 'kenji' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Give them a face' }));
+    act(() => void studio.controller.undo());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Give them a face' }));
+    for (const key of ['Delete', 'Backspace', 'x']) fireEvent.keyDown(document.activeElement!, { key });
+    expect(reached).not.toHaveBeenCalled();
+    done();
+  });
+
+  it('says so where a face given to somebody in a fight leaves a blow short', () => {
+    const studio = withActor();
+    const { sceneId, shotId } = studio.store.getState();
+    const fighters = (...people: string[]) =>
+      studio.controller.commit('Staged', [
+        ...people.map((assetId, index) => ({ op: 'add_entity' as const, sceneId: sceneId!, entityId: `f${index}`, assetId, x: 6 + 1.2 * index, z: 6, label: `F${index}` })),
+        { op: 'perform_fight', shotId: shotId!, beats: [{ atS: 1, by: 'f0', on: 'f1', move: 'jab', at: 'head', outcome: 'lands' }] },
+      ]);
+    fighters('person.man', 'person.elderly');
+    studio.controller.giveFace('f0');
+    expect(studio.store.getState().notice?.text).toBe('F0 has a face now');
+    studio.controller.giveFace('f1');
+    expect(studio.store.getState().notice?.text).toBe('F1 has a face now. One blow of the fight misses now: ask the assistant to set the fight again.');
+  });
+
   it('goes no further than the end of the shot, where another shot films an expression after it', () => {
     const studio = withActor();
     const { sceneId, shotId } = studio.store.getState();

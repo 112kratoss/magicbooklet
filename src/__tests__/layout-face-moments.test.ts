@@ -66,9 +66,9 @@ describe('the moments of a face', () => {
   it('tell what the head does, and an expression that stays only once', () => {
     const turns = (expression: string, key: string, ...angles: number[]) => staged(face(...angles.map((angle, index) => ({ atS: 1 + index * 0.5, expression, [key]: angle }))), frame('CU'));
     expect(says(turns('neutral', 'headTurnDeg', 40, -40, 40, 0))).toEqual(['1 shakes the head']);
-    expect(says(turns('smile', 'headNodDeg', 15, 0, 15, 0))).toEqual(['1 smiles warmly, lips closed and nods']);
+    expect(says(turns('smile', 'headNodDeg', 15, 0, 15, 0))).toEqual(['1 smiles warmly, lips closed, and nods']);
     expect(says(turns('neutral', 'headTurnDeg', 35, 0))).toEqual(['1 turns the head to their left', '1.5 turns the head back to the front']);
-    expect(says(turns('angry', 'headTiltDeg', -12))).toEqual(['1 glares, brows down and mouth tight and tilts the head to their left']);
+    expect(says(turns('angry', 'headTiltDeg', -12))).toEqual(['1 glares, brows down and mouth tight, and tilts the head to their left']);
     expect(says(turns('neutral', 'headNodDeg', 25))).toEqual(['1 lowers the chin']);
     expect(says(turns('neutral', 'headNodDeg', -25))).toEqual(['1 lifts the chin']);
     expect(says(turns('smile', 'headTurnDeg', 3, -3, 3))).toEqual(['1 smiles warmly, lips closed']);
@@ -76,6 +76,39 @@ describe('the moments of a face', () => {
     expect(says(staged(face({ atS: 1, expression: 'neutral', headTurnDeg: 40 }, { atS: 4, expression: 'neutral', headTurnDeg: -40 }, { atS: 7, expression: 'neutral' }), frame('CU')))).toEqual([
       '1 turns the head to their left', '4 turns the head to their right', '7 turns the head back to the front',
     ]);
+  });
+
+  it('tell a head that turns away though its face cannot be seen, and a return only from a turn that was told', () => {
+    const looksAway = face({ atS: 0, expression: 'smile' }, { atS: 2, expression: 'smile', headTurnDeg: -60 }, { atS: 4, expression: 'smile' });
+    // From her left, a look to her right is of the back of the head.
+    expect(told(staged(looksAway, frame('CU', 'left')))).toMatchObject({ unseen: true, moments: [
+      { atS: 0, words: 'ANA smiles warmly, lips closed' }, { atS: 2, words: 'ANA turns the head to their right', weight: 100 }, { atS: 4, words: 'ANA turns the head back to the front' },
+    ] });
+    // Turned while she is out of the picture, and back when she is in it.
+    const comesIn = staged(looksAway, { op: 'set_marks', shotId: 'sh1', entityId: 'ana', marks: [{ time: 0, x: 9, z: 0, gait: 'stand', faceHeadingDeg: 180, holdS: 2.5 }, { time: 3.5, x: 0, z: 0, gait: 'run', faceHeadingDeg: 180 }] }, { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 1.5, lookAt: { x: 0, y: 1.6, z: 0 }, focalLengthMm: 50 } });
+    expect(says(comesIn).join(' ')).not.toContain('head');
+  });
+
+  it('join what the head does into one plain sentence', () => {
+    const both = staged(face({ atS: 1, expression: 'smirk', headTurnDeg: 30, headNodDeg: -20, headTiltDeg: 12 }, { atS: 4, expression: 'smirk' }), frame('CU'));
+    expect(says(both)).toEqual(['1 smirks, turns the head to their left, lifts the chin and tilts it to their right', '4 turns the head back to the front, lowers the chin again and straightens it']);
+  });
+
+  it('leave a tongue out of the picture that a line is spoken with, and say so', () => {
+    const doc = staged(face({ atS: 1, expression: 'tongue-out' }, { atS: 5, expression: 'smile' }), { op: 'set_cues', shotId: 'sh1', cues: [{ cueId: 'l1', kind: 'line', atS: 1, by: 'ana', text: 'Hello, it is so good to see you' }] }, frame('CU'));
+    expect(says(doc)).toEqual(['5 smiles warmly, lips closed']);
+    expect(told(doc).missing).toEqual([expect.stringMatching(/^ANA has the tongue out at 1 s and speaks then, which nobody can/)]);
+    expect(says(staged(face({ atS: 1, expression: 'tongue-out' }), frame('CU')))).toEqual(['1 sticks the tongue out']);
+  });
+
+  it('ask how an actor without a label should look, since nothing else says who is filmed', () => {
+    const looks = (assetId: string) => {
+      const made = applyLayoutOps(createLayoutDoc(), [{ op: 'add_entity', sceneId: 'sc1', entityId: 'x', assetId, x: 0, z: 0 }]);
+      if (!made.ok) throw new Error(JSON.stringify(made.errors));
+      return buildLayoutHandoff(made.doc, 'sh1', MUSE).missing.find((line) => line.startsWith('Looks:'));
+    };
+    expect(looks('person.actor')).toMatch(/^Looks: how the person and the place should look/);
+    expect(looks('person.woman')).toMatch(/^Looks: how the place should look/);
   });
 
   it('call no expression one where there is none, and say when one that stays grows', () => {
@@ -112,6 +145,11 @@ describe('the moments of a face', () => {
     const moves = (...ops: Record<string, unknown>[]) => movementMoments.momentsOf(asked(staged(shakes, ...ops, frame('MS')))).moments;
     expect(moves()).toHaveLength(1);
     expect(moves(face({ atS: 7, expression: 'smile', headTurnDeg: 20 }))).toEqual(moves());
+    // Nor add to it where the neck stops a head that both of them turn: a pause stays one.
+    for (const presetId of ['facepalm', 'thinking-chin', 'bow-formal', 'kiss-lean', 'ko-collapse']) {
+      const does = (...ops: Record<string, unknown>[]) => movementMoments.momentsOf(asked(staged({ op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['ana'], presetId, startS: 0 }, ...ops, frame('MS')))).moments;
+      expect(does(face({ atS: 0, expression: 'smile', headTurnDeg: 80, headNodDeg: 45 })), presetId).toEqual(does());
+    }
   });
 
   it('are in the prompt, and a face that changes is not called a body that moves on the spot', () => {

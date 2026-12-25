@@ -20,7 +20,7 @@ import {
   type LayoutCatalogueItem,
 } from '@/lib/layout-agent-catalogue';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
-import { LAYOUT_CREATOR_WORDS, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
+import { LAYOUT_CREATOR_WORDS, countedFacesWords, layoutIds, loadLayoutHidden, reportLineNamesOf, reportShots, shotsChangedBy, shotsTouchedBy, viewLayout, type LayoutAgentReport } from '@/lib/layout-agent-view';
 import { LAYOUT_KIT_IDS, LAYOUT_LIMITS, isLayoutPlainText, type LayoutDoc } from '@/lib/layout-doc-limits';
 import { shotEffectPromptWords } from '@/lib/layout-effects-moments';
 import { layoutStudioAddress } from '@/lib/layout-list';
@@ -656,8 +656,8 @@ const getLayoutTool = defineTool({
     const view = viewLayout(doc, { sceneId, marksOf });
     const reports = await reportsOf(doc, [reported], { reportOn });
     const notes = [
-      view.marksOnRequest ? 'It has many marks: name entities or shots in marks_of for theirs.' : '',
-      view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.` : '',
+      view.marksOnRequest ? `It has many marks: name entities or shots in marks_of for theirs.${countedFacesWords(doc)}` : '',
+      view.marksOmitted > 0 ? `${view.marksOmitted} marks did not fit: ask for fewer in marks_of.${countedFacesWords(doc)}` : '',
       view.scenesShortened.length > 0 ? `It is large, so ${view.scenesShortened.join(', ')} ${view.scenesShortened.length === 1 ? 'is' : 'are'} only counted: ask for one with scene_id.` : '',
     ].filter(Boolean);
     const answer = toolSuccess(
