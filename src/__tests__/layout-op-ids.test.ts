@@ -20,13 +20,21 @@ describe('an id nobody has', () => {
   });
 
   it('is said back with a few like it, or with none', () => {
-    const near = [...asset('prop.chair').matchAll(/"([^"]+)"/gu)].map((match) => match[1]!).slice(1);
+    const near = [...asset('chair').matchAll(/"([^"]+)"/gu)].map((match) => match[1]!).slice(1);
     expect(near.length).toBeGreaterThan(0);
     expect(near.length).toBeLessThanOrEqual(4);
     for (const id of near) expect(LAYOUT_ASSET_IDS.has(id), id).toBe(true);
     expect(set('houseInterior')).toBe('"houseInterior" is not the id of a set; did you mean "env.houseInterior"?');
-    for (const id of ['...', 'zzqx', 'prop.☎']) expect(asset(id)).toBe(`${JSON.stringify(id)} is not an asset id, and none is like it`);
+    for (const id of ['...', 'zzqx', 'prop.☎']) expect(asset(id)).toBe(`${JSON.stringify(id)} is not an asset id, and none is like it (use one from the catalogue)`);
     expect(asset('x'.repeat(5_000)).length).toBeLessThan(200);
+  });
+
+  it('is not taken for another kind of thing, or for a word that only holds it', () => {
+    for (const id of ['car', 'kid', 'box', 'street']) for (const [near] of asset(id).matchAll(/"(?:prop|vehicle|person|animal|nature)\.[^"]+"/gu)) expect(near!.replace(/([a-z])([A-Z])/gu, '$1 $2').toLowerCase().split(/[^a-z]+/u), id).toContain(id);
+    for (const word of ['shoppingCart', 'kiddiePool', 'tree"']) for (const id of ['car', 'kid', 'street']) expect(asset(id)).not.toContain(word);
+    expect(asset('office')).toBe('"office" is not an asset id: "env.office" is a set, which set_environment takes');
+    // Whatever is offered can be placed.
+    for (const kit of LAYOUT_KIT_IDS) for (const [, id] of asset(kit.split('.').at(-1)!).split('did you mean')[1]?.matchAll(/"([^"]+)"/gu) ?? []) expect(LAYOUT_KIT_IDS.has(id!), kit).toBe(false);
   });
 
   it('is never one there is', () => {

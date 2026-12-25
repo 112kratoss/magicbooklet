@@ -975,6 +975,8 @@ order by created_at desc;
   `layout-ops.ts`) and `setTrack` works the rest out again, so moving or removing the later mark
   leaves none behind. An agent sees them as `getting_up`, and changing one is refused with the mark it
   follows from.
+  Told to be on their feet between two falls, somebody stays up until the next blow: the fight's own
+  getting-up there is dropped, and a stored layout that still has both is reported as `tips_over`.
 - **A fight is on one level**: whoever stands more than a step above the lowest of them comes down to
   it, as soon as the shot starts. That never costs a beat: where there is no time for it they are down
   there from 0 s. The edit's progress line and the report's `FIGHT` line say whom a fight brings down.

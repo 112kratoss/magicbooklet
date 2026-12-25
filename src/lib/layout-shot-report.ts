@@ -24,7 +24,7 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc } from './layout-doc-limits';
-import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
+import { LYING_TRAVEL_M, blowMissesBy, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit, type PosedFighter } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { hasMannequinRig, mannequinRig } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
@@ -185,7 +185,9 @@ export type LayoutProblemKind =
   | 'blow_misses'
   | 'slides_lying'
   /** Somebody who lies is on their feet at the next mark, with no time to get up. */
-  | 'springs_up';
+  | 'springs_up'
+  /** Somebody on their feet goes to the ground of a fight's getting-up, with no blow. */
+  | 'tips_over';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -826,6 +828,17 @@ export function buildLayoutShotReport(
         t: round3(from.time),
       });
       continue;
+    }
+    const tips = inTime.findIndex((mark, index) => mark.time < shot.duration && index + 1 < inTime.length && idleRiseEnds(mark, inTime, index + 1) > index + 1);
+    if (tips >= 0 && slides < 0) {
+      const [from, to] = [inTime[tips]!, inTime[tips + 1]!];
+      problems.push({
+        kind: 'tips_over',
+        severity: 'error',
+        message: `${name(entityId)} tips over from ${round1(from.time)}s to ${round1(to.time)}s with no blow: a fight has them on the ground there, so move or remove their mark at ${round1(from.time)}s`,
+        entityIds: [entityId],
+        t: round3(from.time),
+      });
     }
     if (slides < 0) continue;
     const [from, to] = [inTime[slides]!, inTime[slides + 1]!];

@@ -74,23 +74,49 @@ const plainText = (max: number) =>
     .refine((value) => isLayoutPlainText(value, max), 'plain text only (no control characters or angle brackets)');
 const color = z.string().regex(LAYOUT_COLOR_PATTERN, 'a colour is "#rrggbb"');
 
-/** An id nobody has, said back with those it may have been meant for: the ones that end as it does. */
-function unknownId(value: unknown, ids: Iterable<string>, what: string): string {
-  const said = String(value);
-  const tail = (id: string) => id.split('.').at(-1)!.toLowerCase().replace(/[^a-z0-9]/gu, '');
-  const last = tail(said);
-  const all = [...ids];
-  const same = all.filter((id) => tail(id) === last);
-  const near = (same.length > 0 ? same : last.length < 3 ? [] : all.filter((id) => tail(id).includes(last) || (tail(id).length > 2 && last.includes(tail(id))))).slice(0, 4);
-  return `${JSON.stringify(said.slice(0, 60))} is not ${what}${near.length > 0 ? `; did you mean ${near.map((id) => `"${id}"`).join(' or ')}?` : ', and none is like it'}`;
+/** The words of the last part of an id, in small letters and without the s of more than one: "prop.officeChair" is office, chair. */
+const wordsOfId = (id: string): string[] =>
+  id
+    .split('.')
+    .at(-1)!
+    .replace(/([a-z])([A-Z])/gu, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u)
+    .filter(Boolean)
+    .map((word) => (word.length > 3 ? word.replace(/s$/u, '') : word));
+
+/** The ids that end as this one does; or, `loosely`, those whose name has every word of it: nothing rather than a far guess. */
+function idsLike(value: unknown, ids: readonly string[], loosely: boolean): string[] {
+  const words = wordsOfId(String(value));
+  if (words.length === 0) return [];
+  return ids.filter((id) => (loosely ? words.every((word) => wordsOfId(id).includes(word)) : wordsOfId(id).join('') === words.join(''))).slice(0, 4);
 }
 
-const knownAsset = z.string().refine((value) => LAYOUT_ASSET_IDS.has(value), { error: ({ input }) => unknownId(input, LAYOUT_ASSET_IDS, 'an asset id') });
-const placeableAsset = knownAsset.refine(
-  (value) => !LAYOUT_KIT_IDS.has(value),
-  'environment kits are set with set_environment',
-);
-const kitAsset = z.string().refine((value) => LAYOUT_KIT_IDS.has(value), { error: ({ input }) => unknownId(input, LAYOUT_KIT_IDS, 'the id of a set') });
+const KIT_IDS = [...LAYOUT_KIT_IDS];
+const PLACEABLE_IDS = [...LAYOUT_ASSET_IDS].filter((id) => !LAYOUT_KIT_IDS.has(id));
+const quoted = (value: unknown): string => JSON.stringify(String(value).slice(0, 60));
+const meant = (ids: readonly string[]): string => `did you mean ${ids.map((id) => `"${id}"`).join(' or ')}?`;
+
+/** What an id that cannot be placed is refused with: those it may have been meant for, or where the set of that name goes. */
+function notPlaceable(value: unknown): string {
+  if (LAYOUT_KIT_IDS.has(String(value))) return 'environment kits are set with set_environment';
+  for (const loosely of [false, true]) {
+    const like = idsLike(value, PLACEABLE_IDS, loosely);
+    if (like.length > 0) return `${quoted(value)} is not an asset id; ${meant(like)}`;
+    const sets = idsLike(value, KIT_IDS, loosely);
+    if (sets.length > 0) return `${quoted(value)} is not an asset id: ${sets.map((id) => `"${id}"`).join(' and ')} ${sets.length === 1 ? 'is a set' : 'are sets'}, which set_environment takes`;
+  }
+  return `${quoted(value)} is not an asset id, and none is like it (use one from the catalogue)`;
+}
+
+const placeableAsset = z.string().refine((value) => LAYOUT_ASSET_IDS.has(value) && !LAYOUT_KIT_IDS.has(value), { error: ({ input }) => notPlaceable(input) });
+const kitAsset = z.string().refine((value) => LAYOUT_KIT_IDS.has(value), {
+  error: ({ input }) => {
+    const same = idsLike(input, KIT_IDS, false);
+    const like = same.length > 0 ? same : idsLike(input, KIT_IDS, true);
+    return `${quoted(input)} is not the id of a set${like.length > 0 ? `; ${meant(like)}` : ', and none is like it (use one from the catalogue)'}`;
+  },
+});
 const gait = z.enum(LAYOUT_GAIT_IDS as [GaitId, ...GaitId[]]);
 const shotSize = z.enum(LAYOUT_SHOT_SIZE_IDS as [ShotSizeId, ...ShotSizeId[]]);
 const actorMarkId = z.string().regex(LAYOUT_ACTOR_MARK_ID_PATTERN, 'a mark id is "<entity id>.m<number>"');

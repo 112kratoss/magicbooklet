@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LayoutOpsResult } from '@/lib/layout-agent-service';
 import {
   LAYOUT_ASSISTANT_CHARGES_GIVEN_UP_CALLS,
+  LAYOUT_ASSISTANT_LIMITS,
   LAYOUT_ASSISTANT_PRICING,
   isLayoutAssistantPricing,
   layoutAssistantCallWorstKieCredits,
@@ -1146,6 +1147,27 @@ describe('an operation whose fields the message only names', () => {
     expect(await message({ dependencies: twice.dependencies })).toMatchObject({ ok: true, body: { outcome: 'not_applied', charge: { credits: 0 } } });
     expect(twice.models.asked).toHaveLength(3);
     expect(twice.models.asked[2]!.user).toContain('show_operations cannot be sent again.');
+  });
+
+  it('keeps the round where the refused answer would take the message past its limit', async () => {
+    const was = LAYOUT_ASSISTANT_LIMITS.promptBytes;
+    const limits = LAYOUT_ASSISTANT_LIMITS as { promptBytes: number };
+    const { models, dependencies } = world([
+      says(TERRA, { reply: 'नमस्ते '.repeat(3_000), ops: [moveNobody] }),
+      // The first two rounds fit, and the limit comes down to what the third takes without the long answer.
+      () => {
+        limits.promptBytes = layoutAssistantPromptBytes(models.asked[0]!.system, models.asked[0]!.user) + 6_000;
+        return says(TERRA, { reply: 'x', ops: [show(['perform_fight'])] });
+      },
+      says(TERRA, { reply: 'Kenji lands a jab.', ops: [jab] }),
+    ]);
+    try {
+      expect(await message({ dependencies })).toMatchObject({ ok: true, body: { outcome: 'applied' } });
+      expect(models.asked).toHaveLength(3);
+      expect(models.asked[2]!.user).toContain('What was refused:');
+    } finally {
+      limits.promptBytes = was;
+    }
   });
 
   it('is found by a loose asking too', async () => {

@@ -754,6 +754,33 @@ describe('what comes after a fight', () => {
     expect(short).toMatchObject({ ok: false, errors: [{ message: expect.stringMatching(/\(the shot ends at 3 s: lengthen it first\)$/u) }] });
   });
 
+  it('leaves somebody on their feet between two falls where they are told to be', () => {
+    const twice = staged([lasting(14), ...before.slice(0, 2), fight([2, 8].map((atS) => ({ atS, by: 'b', on: 'a', move: 'cross', outcome: 'knocks_down' as const })))]);
+    const end = trackOf(twice).filter((mark) => liesAt(mark) && mark.time < 3).at(-1)!;
+    const { x, z } = end.position;
+    const upright = (doc: LayoutDoc, from: number) => {
+      for (let t = from; t <= 8; t += 0.1) expect(Math.abs(pitch(doc, t)), `at ${t.toFixed(1)}`).toBeLessThan(0.05);
+      expect(pitch(doc, 9)).toBeGreaterThan(1.4);
+      expect(spells(doc, 9)).toHaveLength(2);
+      expect(told(doc)).toEqual([]);
+    };
+    for (const time of [4, 5]) upright(staged([{ op: 'update_mark', shotId: 'sh1', entityId: 'a', markId: end.id, gait: 'walk', time }], twice), time);
+    for (const gait of ['stand', 'walk']) upright(staged([goes(4.5, x, { z, gait })], twice), 4.5);
+    // Taken away again, they lie there and get up for the second blow.
+    const stood = staged([goes(4.5, x, { z, gait: 'stand' })], twice);
+    const back = staged([{ op: 'remove_mark', shotId: 'sh1', entityId: 'a', markId: trackOf(stood).find((mark) => mark.time === 4.5)!.id }], stood);
+    expect([pitch(back, 4.5) > 1.4, pitch(back, 8)]).toEqual([true, 0]);
+    expect(told(back)).toEqual([]);
+
+    // One saved with both is told, and put right by the next edit of that person.
+    const saved = structuredClone(twice);
+    const marks = trackOf(saved);
+    marks.splice(marks.findIndex((mark) => mark.time > 4.5), 0, { id: 'a.m900', time: 4.5, hold: 0, easeIn: 0.25, easeOut: 0.25, position: { ...end.position }, gait: 'stand' });
+    expect(buildLayoutShotReport(saved, 'sh1').problems.filter((problem) => problem.kind === 'tips_over').map((problem) => problem.message)).toEqual([expect.stringMatching(/^a tips over from 4\.5s to [\d.]+s with no blow: .*move or remove their mark at 4\.5s$/u)]);
+    // Somebody who gets down for their push-ups does not.
+    expect(told(staged([lasting(12), person('a', 0), { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'push-ups', startS: 3 }])).filter((message) => message.includes('tips'))).toEqual([]);
+  });
+
   it('says that somebody springs up where the next mark comes too soon to get up for', () => {
     const down = floored();
     const { x, z } = lies(down).position;

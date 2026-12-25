@@ -65,7 +65,7 @@ import {
   type LayoutShot as Shot,
 } from './layout-doc-limits';
 import { planFootChase, type ChasePerformer } from './layout-chase';
-import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
+import { broughtDown, broughtDownInWords, directFight, fightLevels, fightPace, getsUp, idleRiseEnds, liesAt, LYING_TRAVEL_M, STEP_DOWN_M, type FightMark } from './layout-fight';
 import { FALL_SECONDS, RISE_SECONDS, UP_AND_A_STEP_S } from './layout-fight-moves';
 import { planFightRoutine, type FightRoutine } from './layout-fight-routine';
 import { libraryPose } from './layout-motion-pose';
@@ -472,7 +472,8 @@ function refuseSpringingUp(take: BlockingTake, entity: Entity, current: LayoutAc
   const next = after.find((mark) => mark.fallen !== 'rises');
   const upAfter = (mark: LayoutActorMark) => Math.ceil((mark.time + mark.hold + UP_AND_A_STEP_S) * 10 - 1e-6) / 10;
   // With the marks that come too soon out of the way, one told to lie after them is a part of this too.
-  const soonest = after.reduce((time, mark) => (staysDown(mark.gait) && mark.time < time ? Math.max(time, upAfter(mark)) : time), upAfter(stored[at]!));
+  let soonest = after.reduce((time, mark) => (staysDown(mark.gait) && mark.time < time ? Math.max(time, upAfter(mark)) : time), upAfter(stored[at]!));
+  while (after.some((mark) => mark.fallen !== 'rises' && Math.abs(mark.time - soonest) <= SAME_TIME)) soonest = Math.round((soonest + 0.1) * 10) / 10;
   const gotUp = after[0]?.fallen === 'rises' || (next && (next.joints || next.keepFacing));
   const up = gotUp && after.find((mark) => mark.fallen !== 'rises' && Math.abs(mark.joints?.bodyPitch ?? 0) < 0.05);
   const tooSoon = gotUp ? [] : after.filter((mark) => mark.time < soonest && !staysDown(mark.gait));
@@ -488,17 +489,28 @@ function refuseSpringingUp(take: BlockingTake, entity: Entity, current: LayoutAc
   throw new ApplyError(`"${entity.label?.text ?? entity.id}" is lying at ${seconds(current.time)} s: ${instead}${late}`, 'gait');
 }
 
+/** Without a fight's own getting-up where they are on their feet before it (`idleRiseEnds`). In order of time. */
+function withoutIdleRises(marks: readonly LayoutActorMark[]): LayoutActorMark[] {
+  const kept: LayoutActorMark[] = [];
+  for (let at = 0; at < marks.length; at++) {
+    at = idleRiseEnds(kept.at(-1), marks, at);
+    kept.push(marks[at]!);
+  }
+  return kept;
+}
+
 /**
  * With what follows from somebody lying on the ground: the marks that get them up before one that
  * has them on their feet, or, where they are told to lie there, the pose they fell into. All of it
  * says so (`fallen`), and is worked out again whenever the marks are written.
  */
-function afterFalls(entity: Entity, marks: LayoutActorMark[]): LayoutActorMark[] {
-  if (!marks.some(liesAt)) return marks;
+function afterFalls(entity: Entity, given: LayoutActorMark[]): LayoutActorMark[] {
+  if (!given.some(liesAt)) return given;
+  const marks = withoutIdleRises([...given].sort((a, b) => a.time - b.time));
   const { scale } = entity.transform;
   const who = { id: entity.id, assetId: entity.assetId, scale };
   const done: LayoutActorMark[] = [];
-  for (const mark of [...marks].sort((a, b) => a.time - b.time)) {
+  for (const mark of marks) {
     const lying = done.at(-1);
     // A fall and a getting up are written pose by pose: only a mark that is neither is for someone standing.
     const posed = mark.joints && lying && mark.time - lying.time <= RISE_SECONDS;

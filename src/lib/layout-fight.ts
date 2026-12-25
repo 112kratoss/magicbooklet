@@ -460,6 +460,20 @@ const LIES_ABOVE_M = 0.6;
 export const liesAt = (mark: Pick<ActorMark, 'joints'>): boolean => Math.abs(mark.joints?.bodyPitch ?? 0) > LYING_PITCH;
 
 /**
+ * Where a fight's getting-up that begins at `at` has them on their feet, when a mark of somebody's
+ * has them so before it: they would tip slowly over to it with no blow. `at` where it is no such
+ * thing. A fall tips farther from mark to mark, and what gets them up only less. In order of time.
+ */
+export function idleRiseEnds(before: ActorMark | undefined, marks: readonly ActorMark[], at: number): number {
+  const tilt = (mark: ActorMark) => Math.abs(mark.joints?.bodyPitch ?? 0);
+  const first = marks[at]!;
+  if (!before || before.keepFacing || before.joints || before.gait === 'lie' || before.gait === 'fall' || !first.keepFacing || !liesAt(first)) return at;
+  let up = at;
+  while (marks[up]?.keepFacing && tilt(marks[up]!) > 0.05 && (up === at || tilt(marks[up]!) <= tilt(marks[up - 1]!) + 1e-6)) up++;
+  return marks[up]?.keepFacing && tilt(marks[up]!) <= 0.05 ? up : at;
+}
+
+/**
  * The marks that get somebody from the ground to their feet before a mark that has them standing:
  * as late as leaves them time to go there, however they go, or at once where there is little. None
  * where there is no time to get up at all.

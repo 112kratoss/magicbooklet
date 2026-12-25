@@ -610,7 +610,10 @@ export async function answerLayoutAssistantMessage({
       let next: string | null;
       if (before.kind === 'asked' && !again) {
         // Null: the notes it asked for do not fit beside the layout, and without them it could only guess.
-        next = noted && buildLayoutAssistantShownPrompt(noted.user, before.groups.length > 0, refused);
+        // The refused answer is what gives way where the message is near the limit: the round is worth more.
+        const showing = (characters: number) => noted && buildLayoutAssistantShownPrompt(noted.user, before.groups.length > 0, refused && { ...refused, previousAnswer: refused.previousAnswer.slice(0, characters) });
+        next = showing(Infinity);
+        if (refused && next !== null && layoutAssistantPromptBytes(system, next) > LAYOUT_ASSISTANT_LIMITS.promptBytes) next = showing(500);
         shown = true;
       } else {
         refused = {
