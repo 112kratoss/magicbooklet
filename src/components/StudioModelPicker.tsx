@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import clsx from 'clsx';
@@ -20,7 +20,6 @@ export default function StudioModelPicker({
     onDismiss,
     searchLabel,
     searchPlaceholder,
-    resultListLabel,
     resultCount,
     accent,
     children,
@@ -40,11 +39,18 @@ export default function StudioModelPicker({
     onDismiss: () => void;
     searchLabel: string;
     searchPlaceholder: string;
-    resultListLabel: string;
     resultCount: number;
     accent: StudioModelPickerAccent;
+    /** The results, in a listbox (or several) of their own: a button may stand between two. */
     children: ReactNode;
 }) {
+    const listRef = useRef<HTMLDivElement>(null);
+    /** A search shows from its first result, wherever the list was scrolled to. */
+    const search = (next: string) => {
+        onQueryChange(next);
+        if (listRef.current) listRef.current.scrollTop = 0;
+    };
+
     return (
         <AnimatePresence>
             {isOpen ? (
@@ -72,21 +78,21 @@ export default function StudioModelPicker({
                                 autoFocus
                                 type="search"
                                 value={query}
-                                onChange={(event) => onQueryChange(event.target.value)}
+                                onChange={(event) => search(event.target.value)}
                                 onKeyDown={(event) => {
                                     if (event.key === 'Escape') onDismiss();
                                 }}
                                 placeholder={searchPlaceholder}
                                 aria-label={searchLabel}
                                 className={clsx(
-                                    'h-11 w-full rounded-xl border border-white/10 bg-black/25 pl-10 pr-10 text-sm text-white outline-none transition placeholder:text-zinc-600',
+                                    'h-11 w-full rounded-xl border border-white/10 bg-black/25 pl-10 pr-10 text-sm text-white outline-none transition placeholder:text-zinc-600 [&::-webkit-search-cancel-button]:hidden',
                                     focusClasses[accent]
                                 )}
                             />
                             {query ? (
                                 <button
                                     type="button"
-                                    onClick={() => onQueryChange('')}
+                                    onClick={() => search('')}
                                     aria-label={`Clear ${searchLabel.toLowerCase()}`}
                                     className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-white/5 hover:text-white"
                                 >
@@ -99,18 +105,16 @@ export default function StudioModelPicker({
                         </p>
                     </div>
 
-                    <div
-                        role="listbox"
-                        aria-label={resultListLabel}
-                        className="min-h-0 overflow-y-auto overscroll-contain app-scrollbar"
-                    >
-                        {resultCount > 0 ? children : (
+                    <div ref={listRef} className="min-h-0 overflow-y-auto overscroll-contain app-scrollbar">
+                        {/* Hidden, not taken away, while a search finds nothing: what the list remembers (its fold) lasts as long as the panel. */}
+                        <div hidden={resultCount === 0}>{children}</div>
+                        {resultCount === 0 ? (
                             <div className="px-5 py-10 text-center">
                                 <Search className="mx-auto h-5 w-5 text-zinc-600" />
                                 <p className="mt-3 text-sm font-medium text-zinc-300">No models found</p>
                                 <p className="mt-1 text-xs text-zinc-500">Try a model name or capability.</p>
                             </div>
-                        )}
+                        ) : null}
                     </div>
                     {resultCount > 0 ? footer : null}
                 </motion.div>

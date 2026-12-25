@@ -83,6 +83,7 @@ import {
   readModelCatalogDetails,
   readModelCatalogPage,
 } from '@/lib/model-catalog-read-service';
+import { modelAbout } from '@/lib/model-about';
 import {
   ModelCatalogTransportError,
   decodeCatalogCursor,
@@ -688,7 +689,7 @@ const listModelsTool = defineTool({
         model_id: model.id,
         kind: model.kind,
         display_name: model.displayName,
-        description: model.description,
+        description: modelAbout(model),
         badge: model.badge,
         recommended: model.recommended,
       }));
@@ -747,13 +748,14 @@ const getModelTool = defineTool({
       }
       // The compact descriptor the catalog route serves: the legacy `inputs` block is the
       // schema-v1 projection, superseded by inputModes and inputConstraints.
-      const { inputs: _legacyInputs, ...descriptor } = model;
+      const { inputs: _legacyInputs, ...published } = model;
       void _legacyInputs;
+      const descriptor = { ...published, description: modelAbout(model) };
       const controls = model.controls.map((control) => control.key).join(', ');
       return toolSuccess(
         [
           `${model.displayName} (${model.id}, ${model.kind}), catalog revision ${current.revision}.`,
-          model.description,
+          descriptor.description,
           controls ? `Settings: ${controls}.` : 'No settings to choose.',
           `Quote a run on it with quote_generation, naming catalog_revision ${current.revision}.`,
         ].join('\n'),

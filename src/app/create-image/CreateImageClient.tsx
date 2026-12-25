@@ -6,6 +6,7 @@ import { Loader2, Download, Image as ImageIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '@/lib/supabase';
 import { catalogRunQuoteInput, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { modelSearchText } from '../../../ugc-mobile/lib/model-list-sections/model-list-sections';
 import {
     creatorPromptViolation,
     promptLengthMeter,
@@ -616,9 +617,7 @@ function ImageCreator({
     const normalizedModelSearchQuery = modelSearchQuery.trim().toLowerCase();
     const filteredImageModelOptions = normalizedModelSearchQuery
         ? imageModelOptions.filter((imageModel) => [
-            imageModel.displayName,
-            imageModel.description,
-            imageModel.badge,
+            modelSearchText(imageModel),
             imageModel.supportsGoogleSearch ? 'google search grounded grounding' : '',
             imageModel.maxImages > 0 ? `reference images ${imageModel.maxImages}` : 'prompt only',
         ].join(' ').toLowerCase().includes(normalizedModelSearchQuery))
@@ -2178,7 +2177,10 @@ function ImageCreator({
         const kept = isSelected ? runInputs.length : run?.inputs.length ?? null;
         return {
             id: option.id,
+            sortOrder: option.sortOrder,
+            recommended: option.recommended,
             name: option.displayName,
+            word: option.badge || null,
             description: option.description,
             price: isSelected
                 ? selectedPrice
@@ -2289,8 +2291,6 @@ function ImageCreator({
                         <div className="relative min-w-0 flex-1" ref={dropdownRef}>
                             <CreatorModelChip
                                 name={model.displayName}
-                                badge={model.badge}
-                                badgeClassName={model.badgeColor}
                                 isOpen={isModelDropdownOpen}
                                 onToggle={() => {
                                     if (isModelDropdownOpen) setModelSearchQuery('');
@@ -2311,16 +2311,16 @@ function ImageCreator({
                                 }}
                                 searchLabel="Search image models"
                                 searchPlaceholder="Search image models..."
-                                resultListLabel="Image models"
                                 resultCount={filteredImageModelOptions.length}
                                 accent="blue"
                                 footer={<CreatorModelPickerFoot />}
                             >
                                 <CreatorModelPickerRows
+                                    label="Image models"
                                     rows={pickerRows}
+                                    searching={Boolean(normalizedModelSearchQuery)}
                                     selectedId={selectedModel}
                                     balance={listBalance}
-                                    balanceLabel={isVisitor ? `the ${listBalance} free credits` : `your ${listBalance} credits`}
                                     accent="image"
                                     onSelect={(id) => {
                                         // A notice about the previous model no longer applies.

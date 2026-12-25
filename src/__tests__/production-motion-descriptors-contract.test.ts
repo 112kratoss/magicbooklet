@@ -12,7 +12,9 @@ import productionMotion from '../../contracts/production-motion-descriptors-v1.j
  * came from the compatibility release, which no release touched until kling-3-motion-inputs-20261101),
  * and nothing else would tell the two suites they now test a shape production no longer sends. A
  * re-emit that serves the same descriptor (kling-3-image-orientation-20261105 moved Kling 3.0's
- * validation rules only) leaves the contract true.
+ * validation rules only) leaves the contract true, and so does one that moves only a model's place
+ * and words in the model list (model-lists-20261225, src/lib/model-list-order.ts): the suites read
+ * the models' controls and slots.
  */
 
 type Manifest = {
@@ -35,6 +37,13 @@ function served(entry: Manifest['entries'][number]): Record<string, unknown> {
   ), 3) as unknown as Record<string, unknown>;
   delete descriptor.inputs;
   return descriptor;
+}
+
+/** What a model runs on: its descriptor without its place, word and line in the model list. */
+function runShape(descriptor: Record<string, unknown>): string {
+  const shape = { ...descriptor };
+  for (const listed of ['sortOrder', 'badge', 'recommended', 'description']) delete shape[listed];
+  return JSON.stringify(shape);
 }
 
 const RELEASES = path.resolve(process.cwd(), 'config/generation-model-catalog/releases');
@@ -69,13 +78,14 @@ describe('the production motion descriptors contract', () => {
       `${productionMotion.revision} is a release in config/generation-model-catalog/releases`,
     ).toBe(true);
 
-    const contractModels = new Map(productionMotion.models.map((model) => [model.id, model as unknown]));
+    const contractModels = new Map(productionMotion.models.map((model) => [model.id, model as Record<string, unknown>]));
     const reEmitted: string[] = [];
     let unchanged = 0;
     for (let next = byBase.get(productionMotion.revision); next; next = byBase.get(next.release.revision)) {
       for (const entry of next.entries) {
-        if (!contractModels.has(entry.modelId)) continue;
-        if (JSON.stringify(served(entry)) === JSON.stringify(contractModels.get(entry.modelId))) unchanged += 1;
+        const contractModel = contractModels.get(entry.modelId);
+        if (!contractModel) continue;
+        if (runShape(served(entry)) === runShape(contractModel)) unchanged += 1;
         else reEmitted.push(`${next.release.revision}: ${entry.modelId}`);
       }
     }

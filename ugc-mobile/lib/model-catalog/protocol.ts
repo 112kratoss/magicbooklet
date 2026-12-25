@@ -9,6 +9,8 @@ export type ModelCatalogSummary = {
   badge: string | null;
   recommended: boolean;
   sortOrder: number;
+  /** What the model is, in a sentence: never drawn in a list, but its search reads it. */
+  about?: string;
 };
 export type ModelCatalogCurrent = {
   transportVersion: 1;

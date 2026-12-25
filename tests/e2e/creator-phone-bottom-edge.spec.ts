@@ -169,8 +169,10 @@ test.describe('signed in', () => {
     await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
   });
 
-  test('the model picker\'s phone sheet stands above the bottom edge, and its last model can be pressed', async ({ page }) => {
+  test('the model picker\'s phone sheet stands above the bottom edge, and its end can be pressed: the older versions\' fold, then the last model', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    // The fold brings its rows into view with a scroll of its own, which would pull against the jumps to the end below.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, '/create-image');
     // The model chip at the head of the creator's column.
     const trigger = page.locator('button[aria-haspopup="listbox"]');
@@ -184,7 +186,13 @@ test.describe('signed in', () => {
     await expect.poll(() => models.count(), { message: 'the picker lists models', timeout: 15_000 }).toBeGreaterThan(3);
     expect(await sheet.evaluate((element) => window.innerHeight - element.getBoundingClientRect().bottom), 'the sheet ends 1rem above the edge')
       .toBeCloseTo(16, 0);
-    await sheet.getByRole('listbox').evaluate((list) => { list.scrollTop = list.scrollHeight; });
+    const toTheEnd = () => sheet.locator('.overflow-y-auto').evaluate((list) => { list.scrollTop = list.scrollHeight; });
+    const older = sheet.getByRole('button', { name: /^Older versions/ });
+    await toTheEnd();
+    await expectPressable(older, 'the older versions\' fold', { ratio: 0.95 });
+    await older.click();
+    await expect(older).toHaveAttribute('aria-expanded', 'true');
+    await toTheEnd();
     await expectPressable(models.last(), 'the last model', { ratio: 0.95 });
   });
 

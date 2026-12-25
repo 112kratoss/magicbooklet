@@ -1,7 +1,6 @@
 import 'server-only';
 import { aiMakerForApps } from './app-model-maker-consent';
 import {
-  buildGenerationModelCatalog,
   projectGenerationModelDescriptor,
 } from './generation-model-catalog';
 import { parsePublishedModelDescriptor } from './generation-model-descriptor-parser';
@@ -15,6 +14,8 @@ import {
   type ModelCatalogPlatform,
   type ModelCatalogSummary,
 } from './model-catalog-transport';
+import { withModelAbout } from './model-about';
+import { buildListedGenerationModelCatalog } from './model-list-order';
 import { parseModelCatalogCurrent } from '../../ugc-mobile/lib/model-catalog/protocol';
 
 const reads = new Map<string, { expires: number; value: Promise<unknown> }>();
@@ -57,7 +58,7 @@ function codeCatalog(platform: ModelCatalogPlatform) {
     (process.env.NODE_ENV === 'production' ? 'database' : 'code');
   // Shadow mode must never make an unpublished release public.
   return source === 'code'
-    ? buildGenerationModelCatalog({ platform, schemaVersion: 3 })
+    ? buildListedGenerationModelCatalog({ platform, schemaVersion: 3 })
     : null;
 }
 async function rpc(
@@ -124,20 +125,20 @@ export async function readModelCatalogPage(input: {
           (m.sortOrder === input.after.sortOrder && m.id > input.after.id),
       )
       .slice(0, input.limit + 1)
-      .map(catalogSummary);
+      .map((model) => withModelAbout(catalogSummary(model)));
   }
   return cached(
     `page:${JSON.stringify(input)}`,
     60 * 60_000,
     async () =>
-      (await rpc('read_model_catalog_v1_page', {
+      ((await rpc('read_model_catalog_v1_page', {
         p_revision: input.revision,
         p_platform: input.platform,
         p_kind: input.kind,
         p_after_sort: input.after?.sortOrder ?? null,
         p_after_id: input.after?.id ?? null,
         p_limit: input.limit + 1,
-      })) as ModelCatalogSummary[],
+      })) as ModelCatalogSummary[]).map(withModelAbout),
   );
 }
 /**

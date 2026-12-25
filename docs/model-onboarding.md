@@ -110,6 +110,7 @@ The compiler and the tests below name anything left out. This is where each fact
 | Prompt enhancer aliases, and the prompt length limit the creators warn from (`prompt-enhancer-model-limits.test.ts` fails until each playbook's `budget.maxChars` and label match) | `src/lib/prompt-enhancer-model-limits.ts` | `MODEL_ALIASES`, `ENHANCER_PROMPT_LIMITS` |
 | "Made with" attribution | `src/lib/source-tools.ts` | `APP_SOURCE_TOOL` |
 | The model's name in the app: feed cards, Details, the composer's Made with (`src/__tests__/app-model-display-names.test.ts` fails until it matches the browser copy) | `ugc-mobile/lib/model-display-names.ts` | `MODEL_DISPLAY_NAMES` |
+| Its place in the model lists, the word beside its name and the line under it (`model-list-order.test.ts` fails until every offered model has one) | `src/lib/model-list-order.ts` | `MODEL_LISTS` |
 | Who receives the prompt and media: the model's maker, named in the privacy policy | `src/lib/ai-data-recipients.ts` | `AI_MODEL_MAKER_BY_MODEL_ID` |
 
 A maker new to us needs no app update (owner, 2026-12-25), but it needs three entries, because App Review requires the app and the privacy policy to name everyone who receives a person's data (guidelines 5.1.1(i) and 5.1.2(i)):
@@ -118,6 +119,11 @@ A maker new to us needs no app update (owner, 2026-12-25), but it needs three en
 - `MAKERS_THE_APPS_ASK_ABOUT_ALONE` in the same file. The app asks a person about a company their answer does not cover, by the name the server sent, once, at their first run on its model, and nobody else is asked again; the run then names the company in `x-magicbooklet-ai-maker`, and `POST /api/generations` refuses it without (`src/lib/app-model-maker-consent.ts`), which stops a bundle from before that question.
 
 Spell the maker the same everywhere: another spelling is another company to the app. Keep the name to one line of at most 40 letters, digits, spaces and `. , & + / ( ) ' ’ -` (`isAiMakerName` in `ugc-mobile/lib/model-catalog/protocol.ts`): the app drops any other, so it could not ask, and every run would be refused. When the app is next updated for some other reason, add the maker to `AI_MODEL_MAKERS` in `ugc-mobile/lib/ai-data-consent.ts` with a line in its `LATER_MAKERS`, and raise `AI_DATA_CONSENT_VERSION`: a first answer then names it with the rest. `src/__tests__/ai-data-recipients.test.ts` fails until the server's lists are complete.
+
+Ask the owner three things about the lists before you write its row
+([The model lists](generation-model-catalog-operations.md#the-model-lists)): is it a pick, and in
+place of which one; which model does it make an older version; and which model loses `New`, once four
+carry it. The answers change other models' rows, so those models go in the release too (`--models`).
 
 Only when it applies:
 

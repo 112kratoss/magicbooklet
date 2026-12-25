@@ -204,6 +204,22 @@ describe('model catalog session', () => {
     // A 304 keeps the restored revision; only the page result is worth a write.
     expect(storage.setItem).toHaveBeenCalledTimes(1);
   });
+  it('loads details quietly: a batch that fails sets no error, and one that lands clears none', async () => {
+    const request = transport();
+    const session = new ModelCatalogSession(request, parseModelCatalogDetail);
+    await session.initialize();
+    request.mockRejectedValueOnce(new Error('offline'));
+    await session.ensureDetails(['future-image-model'], { quiet: true });
+    expect(session.getSnapshot()).toMatchObject({ details: [], missingIds: [], error: null });
+
+    // The error that stands is the page's, for a model it waits for: its Retry must not go.
+    request.mockRejectedValueOnce(new Error('offline'));
+    await session.ensureDetails(['another-image-model']);
+    expect(session.getSnapshot().error?.message).toBe('offline');
+    await session.ensureDetails(['future-image-model'], { quiet: true });
+    expect(session.getSnapshot().details).toHaveLength(1);
+    expect(session.getSnapshot().error?.message).toBe('offline');
+  });
   it('batches eight at a time with two workers and deduplicates matching requests', async () => {
     let concurrent = 0,
       maxConcurrent = 0;

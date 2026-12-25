@@ -2094,6 +2094,45 @@ describe('mobile api client caching', () => {
     expect(getAccessToken).not.toHaveBeenCalled();
   });
 
+  it('prices many runs in one request, without the session token, and gives it up when told to', async () => {
+    const answer = {
+      quotes: [
+        { ok: true, quote: { modelId: 'nano-banana-2', catalogRevision: 'rev-1', normalizedSettings: { resolution: '1K' }, costCredits: 8 } },
+        { ok: false, status: 422, code: 'INVALID_MODEL_SETTINGS', error: 'Some model settings are no longer available.', fieldErrors: {} },
+      ],
+    };
+    const fetcher = vi.fn(async () => jsonResponse(answer));
+    const getAccessToken = vi.fn(() => new Promise<string>(() => undefined));
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken,
+      clientInfo: { appVersion: '0.2.3', apiVersion: 1, catalogSchemaVersion: 3 },
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+    const run = (modelId: string) => ({
+      kind: 'image' as const,
+      modelId,
+      settings: { resolution: '1K' },
+      inputCounts: { images: 0, videos: 0, audios: 0 },
+      catalogRevision: 'rev-1',
+    });
+    const caller = new AbortController();
+
+    await expect(api.quoteGenerationModels([run('nano-banana-2'), run('z-image')], caller.signal)).resolves.toEqual(answer);
+
+    const [url, init] = fetcher.mock.calls[0] as unknown as [RequestInfo | URL, RequestInit];
+    expect(url).toBe('https://magicbooklet.test/api/generation-models/quotes');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ quotes: [run('nano-banana-2'), run('z-image')] });
+    expect((init.headers as Headers).get('Authorization')).toBeNull();
+    // The server prices the runs for the platform this header names.
+    expect((init.headers as Headers).get('x-magicbooklet-client')).toBe('mobile');
+    expect(getAccessToken).not.toHaveBeenCalled();
+
+    caller.abort();
+    await expect(api.quoteGenerationModels([run('nano-banana-2')], caller.signal)).rejects.toMatchObject({ name: 'ApiError', status: 0 });
+  });
+
   it('sends idempotency keys on generation starts', async () => {
     const fetcher = vi.fn(async () => jsonResponse({
       success: true,

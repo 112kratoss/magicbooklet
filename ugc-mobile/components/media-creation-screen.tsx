@@ -2,7 +2,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import {
   AudioLines,
-  Check,
   ChevronDown,
   Image as ImageIcon,
   Plus,
@@ -22,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingArea, KeyboardInsetScrollView, useKeyboardHidden, useKeyboardShown } from '@/components/keyboard-aware';
 import { MediaPreview, StableMediaImage } from '@/components/media-preview';
+import { ModelList } from '@/components/model-list';
 import { Overlay } from '@/components/overlay-host';
 import { CreationPublishCardAction, CreationPublishCardBody } from '@/components/creation-publish-card';
 import { PushOfferCard } from '@/components/push-offer-card';
@@ -207,9 +207,11 @@ import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBar
 import { announceQueued } from '@/lib/accessibility-announcement';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
 import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_CEILING, MOTION_PROMPT_MAX_LENGTH } from '@/lib/model-catalog/protocol';
+import { modelListSections, modelSearchText, olderVersionsOpenFor, type ModelListSection } from '@/lib/model-list-sections/model-list-sections';
 import { createSeedanceAssetMetadata, isSeedance2VideoModelId, type SeedanceAssetKind, type SeedanceAssetMetadata } from '@/lib/model-catalog/seedance-assets';
 import type { PromptLengthMeter } from '@/lib/model-catalog/provider-prompt-limits';
 import { useGenerationModelCatalog } from '@/lib/use-generation-model-catalog';
+import { useModelListPrices, type ModelListPricing } from '@/lib/use-model-list-prices';
 import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { haptic } from '@/lib/haptics';
 import { ParameterSlider } from '@/components/parameter-slider';
@@ -1780,6 +1782,16 @@ function IdentityCreationScreen({
   );
   const creatorQuoteStatus = catalogUnavailable ? 'error' as const : activeQuote.status;
   const creatorRetryLabel = catalogUnavailable ? 'Retry settings' : 'Retry quote';
+  const modelListPricing: ModelListPricing = {
+    api,
+    catalog,
+    // As `pickModel` takes it: each row prices the draft its pick would leave.
+    draft: rawDraft,
+    loadDetails: loadCatalogDetails,
+    quote: { status: creatorQuoteStatus, cost: activeQuote.cost, attempt: quoteAttempt },
+    inputsMissing: motionInputsMissing,
+    held: revisionUnconfirmed || priceHeldForRemix,
+  };
   const retryCreatorQuote = () => {
     if (catalogUnavailable) {
       void refetchCatalog();
@@ -1966,8 +1978,8 @@ function IdentityCreationScreen({
   /**
    * A model tapped in the What's new strip: its tool, as the tool switcher opens one, then the picker's
    * own pick. A model whose details are in lands at once. One whose details still have to load turns on
-   * its chip until it lands, or says under the strip why it could not. The picker stays shut: the newest
-   * models end their kind's list, so it would open on rows above the one it waits for, then shut itself.
+   * its chip until it lands, or says under the strip why it could not. The picker stays shut: it would
+   * come up for that wait alone and shut itself, with the row it waits for often below the ones in view.
    */
   const pickWhatsNewModel = (model: ModelCatalogSummary) => {
     if (model.kind !== activeTool && !changeTool(model.kind)) return;
@@ -3870,6 +3882,7 @@ function IdentityCreationScreen({
 
         <SearchableModelPickerSheet
           visible={modelPickerVisible}
+          pricing={modelListPricing}
           loading={catalogQuery.isLoadingModels}
           pendingId={modelPick && !modelPick.error ? modelPick.modelId : null}
           error={modelPick?.error ?? catalogQuery.error?.message}
@@ -4153,6 +4166,7 @@ function IdentityCreationScreen({
 
         <SearchableModelPickerSheet
           visible={modelPickerVisible}
+          pricing={modelListPricing}
           loading={catalogQuery.isLoadingModels}
           pendingId={modelPick && !modelPick.error ? modelPick.modelId : null}
           error={modelPick?.error ?? catalogQuery.error?.message}
@@ -6766,6 +6780,7 @@ function SearchableModelPickerSheet({
   pendingId = null,
   error,
   onRetry,
+  pricing,
 }: {
   visible: boolean;
   loading?: boolean;
@@ -6773,6 +6788,7 @@ function SearchableModelPickerSheet({
   pendingId?: string | null;
   error?: string;
   onRetry?: () => void;
+  pricing: ModelListPricing;
   items: ModelCatalogSummary[];
   value: string;
   onClose: () => void;
@@ -6780,6 +6796,11 @@ function SearchableModelPickerSheet({
 }) {
   const theme = useAppTheme();
   const [query, setQuery] = useState('');
+  // Null while no one has pressed the fold: it then opens as the model in use asks (`olderVersionsOpenFor`).
+  const [olderOpen, setOlderOpen] = useState<boolean | null>(null);
+  const listRef = useRef<ScrollView>(null);
+  // From a press that opens the fold until its rows are laid out.
+  const olderToShow = useRef(false);
   const reducedMotion = useReducedMotion();
   // The panel takes a touch only once it is a pull. Held from its start, as a
   // sheet in a Modal must, the touch is taken from the list on Android at the
@@ -6791,7 +6812,11 @@ function SearchableModelPickerSheet({
     // The search goes once the sheet has gone. Cleared as it closed, the list
     // would grow back to every model under its own exit. A Modal's `onDismiss`
     // did this on iOS only: on Android the picker reopened on its last search.
-    onExited: () => setQuery(''),
+    // The fold goes back with it, for the same reason.
+    onExited: () => {
+      setQuery('');
+      setOlderOpen(null);
+    },
   });
   // An overlay is an ordinary view: unlike a Modal it has no native claim on
   // Android's back key, so it takes one (Modality: always an obvious way out).
@@ -6809,10 +6834,28 @@ function SearchableModelPickerSheet({
     Keyboard.dismiss();
   }, [visible]);
 
+  /** A search shows from its first result, wherever the list was scrolled to. */
+  const search = (text: string) => {
+    setQuery(text);
+    listRef.current?.scrollTo({ y: 0, animated: false });
+  };
   const normalizedQuery = query.trim().toLowerCase();
-  const filteredItems = useMemo(() => items.filter((item) => (
-    !normalizedQuery || `${item.displayName} ${item.description} ${item.badge ?? ''}`.toLowerCase().includes(normalizedQuery)
-  )), [items, normalizedQuery]);
+  const filteredItems = useMemo(
+    () => items.filter((item) => !normalizedQuery || modelSearchText(item).includes(normalizedQuery)),
+    [items, normalizedQuery],
+  );
+  const olderShown = olderOpen ?? olderVersionsOpenFor(items, value);
+  // A search is one flat list, older versions among its results.
+  const sections = useMemo((): ModelListSection<ModelCatalogSummary>[] => (
+    !normalizedQuery ? modelListSections(items) : filteredItems.length > 0 ? [{ part: 'all', title: null, models: filteredItems }] : []
+  ), [filteredItems, items, normalizedQuery]);
+  const prices = useModelListPrices({
+    visible,
+    settled: presentation.settled,
+    modelIds: sections.flatMap((section) => section.part === 'older' && !olderShown ? [] : section.models.map((model) => model.id)),
+    selectedId: value,
+    pricing,
+  });
   const motion = sheetMotion(drag, presentation);
 
   return (
@@ -6826,47 +6869,37 @@ function SearchableModelPickerSheet({
             {/* The title takes a pull as the grabber does, wherever the list is scrolled to. The panel's own
                 drag waits for the list to be at its top, so a pull from here did nothing once it had scrolled. */}
             <View {...drag.panHandlers} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={{ color: theme.colors.text, fontSize: 21, fontWeight: '800' }}>Choose model</Text>
-                <Text style={{ color: theme.colors.muted, fontSize: 12 }}>Defaults and quote update after selection.</Text>
-              </View>
+              <Text style={{ flex: 1, color: theme.colors.text, fontSize: 21, fontWeight: '800' }}>Choose model</Text>
               <IconButton icon={CloseGlyph} label="Close model picker" onPress={onClose} />
             </View>
             <View style={{ minHeight: 52, borderRadius: appTheme.radii.pill, borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
               <Search size={18} color={theme.colors.muted} />
-              <TextInput accessibilityLabel="Search model names" value={query} onChangeText={setQuery} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
+              <TextInput accessibilityLabel="Search model names" value={query} onChangeText={search} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
             </View>
             {/* `handled`: a press on a model answers with the keyboard up, and a touch on anything else in the list puts the keyboard away. */}
-            <KeyboardInsetScrollView {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>
-              {filteredItems.map((item) => {
-                const selected = item.id === value;
-                const pending = item.id === pendingId;
-                return (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected, busy: pending, disabled: pendingId !== null }}
-                    accessibilityLabel={`${item.displayName}. ${item.description}`}
-                    disabled={pendingId !== null}
-                    onPress={() => onChange(item.id)}
-                    style={({ pressed }) => ({ minHeight: 76, borderRadius: appTheme.radii.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: selected ? hexWithAlpha(theme.colors.image, 0.55) : theme.colors.border, backgroundColor: selected ? hexWithAlpha(theme.colors.image, 0.1) : theme.colors.surfaceStrong, padding: 13, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: pressed ? appTheme.opacity.pressed : 1 })}
-                  >
-                    <View style={{ width: 40, height: 40, borderRadius: appTheme.radii.sm, borderCurve: 'continuous', backgroundColor: selected ? hexWithAlpha(theme.colors.image, 0.18) : theme.colors.surfaceInset, alignItems: 'center', justifyContent: 'center' }}>
-                      <ImageIcon size={19} color={selected ? theme.colors.image : theme.colors.muted} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                        <Text numberOfLines={1} style={{ flexShrink: 1, color: theme.colors.text, fontSize: 14, fontWeight: '800' }}>{item.displayName}</Text>
-                        {item.badge ? <Text style={{ color: theme.colors.image, fontSize: 11, fontWeight: '800' }}>{item.badge}</Text> : null}
-                      </View>
-                      <Text numberOfLines={2} style={{ color: theme.colors.muted, fontSize: 11, lineHeight: 15 }}>{item.description}</Text>
-                    </View>
-                    {pending
-                      ? <ActivityIndicator testID="model-picker-row-loading" color={theme.colors.image} size="small" />
-                      : selected ? <Check size={19} color={theme.colors.image} /> : null}
-                  </Pressable>
-                );
-              })}
+            <KeyboardInsetScrollView ref={listRef} testID="model-picker-list" {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>
+              <ModelList
+                sections={sections}
+                selectedId={value}
+                pendingId={pendingId}
+                prices={prices}
+                olderOpen={olderShown}
+                onToggleOlder={() => {
+                  olderToShow.current = !olderShown;
+                  setOlderOpen(!olderShown);
+                }}
+                onOlderLayout={(top) => {
+                  // The fold ends the list, so its rows open below what shows: the list goes to them.
+                  if (!olderToShow.current) return;
+                  olderToShow.current = false;
+                  listRef.current?.scrollTo({ y: top, animated: !reducedMotion });
+                }}
+                onPick={(modelId) => {
+                  // Held as it is drawn: the pick changes the model in use, and the fold must not close under the sheet's exit.
+                  setOlderOpen(olderShown);
+                  onChange(modelId);
+                }}
+              />
               {loading ? <Text accessibilityRole="text" style={{ color: theme.colors.muted, paddingVertical: 12 }}>Loading models…</Text> : null}
               {error ? <Pressable accessibilityRole="button" onPress={onRetry} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: theme.colors.text }}>{error} Tap to retry.</Text></Pressable> : null}
               {!loading && !error && filteredItems.length === 0 ? <Text style={{ color: theme.colors.muted, textAlign: 'center', paddingVertical: 28 }}>No models found.</Text> : null}

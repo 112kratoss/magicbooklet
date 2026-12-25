@@ -1137,6 +1137,30 @@ describe('workflow canvas helpers', () => {
     expect(dependencyState.message).toMatch(/does not have an image output yet/i);
   });
 
+  it.each([
+    ['waits for a reference still being made', 'processing', { kind: 'queued', message: 'Hero is still generating.' }],
+    ['waits for a reference still in line', 'queued', { kind: 'queued', message: 'Hero is still generating.' }],
+    ['stops on a reference that failed', 'failed', { kind: 'blocked', message: expect.stringMatching(/does not have an image output yet/i) }],
+  ] as const)('%s, on a picture step and on a video step', (_what, status, state) => {
+    const prompt = createWorkflowNode('text-input', { x: 0, y: 0 });
+    const hero = createWorkflowNode('image-generate', { x: 0, y: 160 });
+    for (const [type, settings] of [['image-generate', {}], ['video-generate', { model: 'minimax-h3' }]] as const) {
+      const step = createWorkflowNode(type, { x: 260, y: 0 });
+      const graph = normalizeWorkflowGraph({
+        nodes: [
+          { ...prompt, data: { ...prompt.data, text: 'The hero walks on.' } },
+          { ...hero, data: { ...hero.data, title: 'Hero', runState: { ...hero.data.runState, status } } },
+          { ...step, data: { ...step.data, ...settings } } as typeof step,
+        ],
+        edges: [
+          { id: 'prompt', source: prompt.id, target: step.id, sourceHandle: 'text', targetHandle: 'prompt' },
+          { id: 'hero', source: hero.id, target: step.id, sourceHandle: 'image', targetHandle: 'image-reference' },
+        ],
+      });
+      expect(inspectWorkflowNodeDependencies(graph, graph.nodes.find((node) => node.id === step.id)!), type).toEqual(state);
+    }
+  });
+
   it('rejects extra reference image and video connections on motion nodes', () => {
     const motionNode = createWorkflowNode('motion-generate', { x: 240, y: 0 });
     const firstImage = createWorkflowNode('image-input', { x: 0, y: 0 });

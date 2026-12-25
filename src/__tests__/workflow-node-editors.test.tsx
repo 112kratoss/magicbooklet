@@ -3,7 +3,7 @@ import { useLayoutEffect, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkflowModelCatalogContext, type useWebGenerationModelCatalog } from '@/lib/generation-model-client';
-import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
+import { buildListedGenerationModelCatalog } from '@/lib/model-list-order';
 import { WorkflowCanvasInspector } from '@/app/create-workflow/WorkflowNodeEditors';
 import { PROMPT_ENHANCEMENT_COST_CREDITS } from '../../ugc-mobile/lib/model-catalog/protocol';
 import {
@@ -108,8 +108,8 @@ function renderInteractiveInspector(
 
     return (
       <WorkflowModelCatalogContext.Provider value={{
-        catalog: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }),
-        summaries: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models,
+        catalog: buildListedGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }),
+        summaries: buildListedGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models,
         error: null,
       } as unknown as ReturnType<typeof useWebGenerationModelCatalog>}>
       <div className="relative h-[800px]">
@@ -408,6 +408,29 @@ describe('WorkflowNodeEditors', () => {
     expect(screen.getByTestId('workflow-inspector-menu')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /connection/i }));
     expect(onPanelChange).toHaveBeenCalledWith('connection');
+  });
+
+  it('groups the model menu as the model lists are: recommended, the rest newest first, older versions last', () => {
+    renderInteractiveInspector(createWorkflowNode('video-generate', { x: 0, y: 0 }));
+
+    const menu = screen.getByLabelText('Model') as HTMLSelectElement;
+    const groups = Array.from(menu.querySelectorAll('optgroup'));
+    expect(groups.map((group) => group.label)).toEqual(['Recommended', 'More models, newest first', 'Older versions']);
+    expect(groups[0].querySelector('option')).toHaveTextContent('Seedance 2 Mini');
+    expect(Array.from(groups[2].querySelectorAll('option')).map((option) => option.textContent)).toContain('Seedance 2');
+    expect(Array.from(menu.options).map((option) => option.value)).toEqual(
+      buildListedGenerationModelCatalog({ platform: 'web', schemaVersion: 3 }).models.filter(({ kind }) => kind === 'video').map(({ id }) => id),
+    );
+  });
+
+  it('draws the two motion models, and the menus that hold no models, with no groups', () => {
+    renderInteractiveInspector(createWorkflowNode('motion-generate', { x: 0, y: 0 }));
+
+    for (const label of ['Model', 'Resolution']) {
+      const menu = screen.getByLabelText(label) as HTMLSelectElement;
+      expect(menu.querySelector('optgroup')).toBeNull();
+      expect(menu.options.length).toBe(2);
+    }
   });
 
   it('updates image-node fields when the model changes', () => {

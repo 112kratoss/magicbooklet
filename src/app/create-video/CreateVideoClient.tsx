@@ -169,6 +169,7 @@ import {
     type WebGenerationStartResponse,
 } from '@/lib/generation-model-client';
 import { catalogInputTooShort, catalogRunQuoteInput, catalogSettingsAtControlDefaults, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { modelSearchText } from '../../../ugc-mobile/lib/model-list-sections/model-list-sections';
 import {
     creatorPromptViolation,
     promptLengthMeter,
@@ -1596,8 +1597,7 @@ function VideoCreator({
     const filteredVideoModelOptions = normalizedModelSearchQuery
         ? videoModelOptions.filter((modelOption) => {
             const searchableModelText = [
-                modelOption.displayName,
-                modelOption.description,
+                modelSearchText(modelOption),
                 modelOption.supportsMultiShot ? 'multi-shot multi shot' : '',
                 modelOption.supportsSound ? 'sound audio' : '',
                 modelOption.supportsFixedLens ? 'fixed lens' : '',
@@ -6544,7 +6544,10 @@ function VideoCreator({
                 : referenceKeepWords(pageTally.frames, tally.frames, 'frame');
         return {
             id: modelOption.id,
+            sortOrder: modelOption.sortOrder,
+            recommended: modelOption.recommended,
             name: modelOption.displayName,
+            word: modelOption.badge || null,
             description: modelOption.description,
             price: isSelected
                 ? listedFromQuote(quoteState)
@@ -6595,16 +6598,16 @@ function VideoCreator({
                                     }}
                                     searchLabel="Search video models"
                                     searchPlaceholder="Search video models..."
-                                    resultListLabel="Video models"
                                     resultCount={filteredVideoModelOptions.length}
                                     accent="rose"
                                     footer={<CreatorModelPickerFoot />}
                                 >
                                     <CreatorModelPickerRows
+                                        label="Video models"
                                         rows={pickerRows}
+                                        searching={Boolean(normalizedModelSearchQuery)}
                                         selectedId={selectedModel}
                                         balance={listBalance}
-                                        balanceLabel={isVisitor ? `the ${listBalance} free credits` : `your ${listBalance} credits`}
                                         accent="video"
                                         onSelect={(id) => handleSelectModel(id as VideoModelId)}
                                     />

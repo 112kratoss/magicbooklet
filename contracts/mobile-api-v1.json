@@ -4377,6 +4377,91 @@
         "costCredits": 8
       }
     },
+    "quoteGenerationModels": {
+      "method": "POST",
+      "path": "/api/generation-models/quotes",
+      "auth": "none",
+      "cacheControl": "private, no-store",
+      "maxQuotes": 48,
+      "request": {
+        "quotes": [
+          {
+            "schemaVersion": 2,
+            "kind": "image",
+            "modelId": "nano-banana-2",
+            "settings": {
+              "aspectRatio": "1:1",
+              "resolution": "1K",
+              "outputFormat": "jpg"
+            },
+            "inputCounts": {
+              "images": 0,
+              "videos": 0,
+              "audios": 0,
+              "preparedAudios": 0,
+              "characters": 0
+            },
+            "inputMetadata": {
+              "slots": {},
+              "referenceVideoDurationsSeconds": []
+            },
+            "catalogRevision": "catalog-rev-1"
+          },
+          {
+            "schemaVersion": 2,
+            "kind": "video",
+            "modelId": "hailuo-2.3",
+            "settings": {
+              "aspectRatio": "Auto",
+              "mode": "standard",
+              "resolution": "768P",
+              "duration": "6",
+              "referenceMode": "frames"
+            },
+            "inputCounts": {
+              "images": 0,
+              "videos": 0,
+              "audios": 0,
+              "preparedAudios": 0,
+              "characters": 0
+            },
+            "inputMetadata": {
+              "slots": {},
+              "referenceVideoDurationsSeconds": []
+            },
+            "catalogRevision": "catalog-rev-1"
+          }
+        ]
+      },
+      "response": {
+        "quotes": [
+          {
+            "ok": true,
+            "quote": {
+              "modelId": "nano-banana-2",
+              "catalogRevision": "catalog-rev-1",
+              "normalizedSettings": {
+                "aspectRatio": "1:1",
+                "resolution": "1K",
+                "outputFormat": "jpg",
+                "googleSearch": false
+              },
+              "costCredits": 8
+            }
+          },
+          {
+            "ok": false,
+            "status": 422,
+            "code": "INVALID_MODEL_SETTINGS",
+            "error": "Some model settings are no longer available.",
+            "fieldErrors": {
+              "startFrame": "Start frame requires at least 1.",
+              "images": "Hailuo 2.3 requires a start image."
+            }
+          }
+        ]
+      }
+    },
     "listPresets": {
       "method": "GET",
       "path": "/api/presets",

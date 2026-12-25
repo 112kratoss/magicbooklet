@@ -134,6 +134,27 @@ describe('bounded public catalog reads', () => {
     const { revision } = await readModelCatalogCurrent('mobile');
     expect((await readModelCatalogDetails(revision, [muse.id], 'mobile'))[0]).toMatchObject({ id: muse.id, maker: 'Meta' });
   });
+  it('says in a sentence what each listed model is, on both platforms, from a stored release or the code catalog', async () => {
+    // The published line is short ("Newer version: PixVerse V7"), and the model list is searched by more than it says.
+    rpc.mockResolvedValue({
+      data: [
+        { id: 'pixverse-v6', kind: 'video', displayName: 'PixVerse V6', description: 'Newer version: PixVerse V7', badge: null, recommended: false, sortOrder: 20_100 },
+        { id: 'published-after-this-deploy', kind: 'video', displayName: 'Later', description: 'As it was published', badge: null, recommended: false, sortOrder: 10_100 },
+      ],
+      error: null,
+    });
+    const page = { kind: 'video', after: null, limit: 32 } as const;
+    for (const platform of ['web', 'mobile'] as const) {
+      const [pixverse, later] = await readModelCatalogPage({ ...page, platform, revision: 'published' });
+      expect(pixverse).toMatchObject({ description: 'Newer version: PixVerse V7', about: expect.stringContaining('start frame') });
+      expect(later.about).toBe('As it was published');
+    }
+
+    vi.stubEnv('GENERATION_MODEL_CATALOG_SOURCE', 'code');
+    const { revision } = await readModelCatalogCurrent('web');
+    const listed = await readModelCatalogPage({ ...page, platform: 'web', revision, limit: 50 });
+    expect(listed.every((model) => model.about && model.about !== model.description)).toBe(true);
+  });
   it('evicts old request entries when the bounded server cache fills', async () => {
     rpc.mockResolvedValue({ data: [], error: null });
     const page = (revision: string) =>

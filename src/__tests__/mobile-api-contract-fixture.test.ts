@@ -20,6 +20,9 @@ import { getCreditHistoryRouteResponse } from '@/lib/credit-history-route-adapte
 import type { getCreatorProfilePageData } from '@/lib/creator-profile';
 import { getCreatorProfileRouteResponse } from '@/lib/creator-profile-route-adapter-service';
 import { postResourceBundleCreditUnlockRouteResponse } from '@/lib/credit-unlock-route-adapter-service';
+import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
+import { postGenerationModelQuoteBatchRouteResponse } from '@/lib/generation-model-quote-batch-route-adapter-service';
+import { GENERATION_MODEL_QUOTE_BATCH_MAX } from '@/lib/generation-model-quote-batch-service';
 import type { HomeShelfAction, HomeShelfBadge, HomeShelfCreation, HomeShelfPrice } from '@/lib/home-shelf';
 import { formatHomeShelfPrice, homeShelfActionCopy, homeShelfBadge } from '@/lib/home-shelf-copy';
 import {
@@ -280,6 +283,7 @@ const expectedEndpointKeys = [
   'listSourceTools',
   'listGenerationModels',
   'quoteGenerationModel',
+  'quoteGenerationModels',
   'listPresets',
   'getPreset',
   'quotePreset',
@@ -1619,6 +1623,32 @@ describe('shared mobile API v1 contract fixture', () => {
 
     expect(post.remixesAllowed).toBe(true);
     expect(post).toHaveProperty('remixRecipeMode', null);
+  });
+
+  // The app's model list asks for its rows' prices together (owner, 2026-12-25): a run with no
+  // price is refused in its own place, beside the others' prices.
+  it('prices the runs the fixture sends in one request, each answered in its place as the fixture says', async () => {
+    const endpoint = mobileApiContract.endpoints.quoteGenerationModels;
+    const { revision } = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 3 });
+    const response = await postGenerationModelQuoteBatchRouteResponse({
+      request: new Request(`http://localhost${endpoint.path}`, {
+        method: endpoint.method,
+        headers: { 'x-magicbooklet-client': 'mobile' },
+        body: JSON.stringify({ quotes: endpoint.request.quotes.map((run) => ({ ...run, catalogRevision: revision })) }),
+      }),
+      dependencies: {
+        createServiceClient: () => ({
+          rpc: async () => ({ data: { allowed: true, limit: 120, remaining: 119, retryAfterSeconds: 0, resetAt: '2026-12-25T12:00:00.000Z' }, error: null }),
+        }) as unknown as SupabaseClient,
+      },
+    });
+
+    expect(response.headers.get('Cache-Control')).toBe(endpoint.cacheControl);
+    const [priced, refused] = endpoint.response.quotes;
+    await expect(response.json()).resolves.toEqual({
+      quotes: [{ ...priced, quote: { ...priced.quote, catalogRevision: revision, costCredits: expect.any(Number) } }, refused],
+    });
+    expect(endpoint.maxQuotes).toBe(GENERATION_MODEL_QUOTE_BATCH_MAX);
   });
 
   // The unified start carries the price its quote showed (`expectedCostCredits`). The
