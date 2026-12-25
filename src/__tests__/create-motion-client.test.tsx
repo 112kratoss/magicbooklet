@@ -23,7 +23,7 @@ import { advancePastTheHour, expectOpensObject, movePageClock, previewLink, sign
 const modelCatalogState = vi.hoisted(() => ({
   missingIds: [] as string[],
   error: null as Error | null,
-  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string }>,
+  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number }>,
   /** The network has not yet confirmed the revision: the catalog is the browser's stored copy. */
   checkingRevision: false,
   /** The catalog has not come back yet, as on a first visit's first frames. */
@@ -544,6 +544,28 @@ describe('CreateMotionClient model notices', () => {
 
     expect(await screen.findByText(/Your prompt and references stay on this page/)).toBeInTheDocument();
     expect(screen.queryByText(/Your draft is saved/)).not.toBeInTheDocument();
+  });
+});
+
+describe('CreateMotionClient model list', () => {
+  it('lists its models in one part, with a word beside a name only where there is one and none on the chip', async () => {
+    modelCatalogState.summaries = [
+      { ...motionModelSummaries[1], badge: 'Start here', recommended: true, sortOrder: 0 },
+      { ...motionModelSummaries[0], badge: null, recommended: true, sortOrder: 1 },
+    ];
+    const view = render(<CreateMotionClient prefill={{}} />);
+    await waitFor(() => expect(modelChip(view.container)).toHaveTextContent(/^Kling 3\.0$/));
+
+    fireEvent.click(modelChip(view.container)!);
+
+    const list = screen.getByRole('listbox', { name: 'Motion models' });
+    expect([...list.children].map((child) => child.getAttribute('role'))).toEqual(['option', 'option']);
+    expect(within(list).getByText('Kling 2.6').parentElement).toHaveTextContent(/^Kling 2\.6Start here$/);
+    expect(within(list).getByText('Kling 3.0 Motion').parentElement!.children).toHaveLength(1);
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search motion models' }), { target: { value: 'sora' } });
+    expect(screen.getByText('No models found')).toBeInTheDocument();
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 });
 

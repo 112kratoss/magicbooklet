@@ -74,7 +74,7 @@ const generationCatalogRefetchMock = vi.hoisted(() => vi.fn());
 const modelCatalogState = vi.hoisted(() => ({
   missingIds: [] as string[],
   error: null as Error | null,
-  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string }>,
+  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number }>,
   // Catalog entries a test adds to the hook's five, as the server publishes them.
   extraModels: [] as Array<Record<string, unknown>>,
   // The catalog's default video model, which a page with no draft opens on.
@@ -8664,12 +8664,13 @@ describe('CreateVideoClient Kling video elements', () => {
   // balance read under the bar; a short balance is sold credits on the page (owner, 2026-11-02),
   // never offered a picture instead. Prices come from the price lists' stand-in.
   describe('prices and affordability', () => {
-    const MINI = { id: 'seedance-2-mini', kind: 'video', displayName: 'Seedance 2 Mini', description: 'Lower cost' };
+    // Placed as the catalog places them: two recommended, one more, and an older version.
+    const MINI = { id: 'seedance-2-mini', kind: 'video', displayName: 'Seedance 2 Mini', description: 'Quick clips at a low price', badge: 'Start here', recommended: true, sortOrder: 0 };
     const summaries = [
       MINI,
-      { id: 'seedance-1.5-pro', kind: 'video', displayName: 'Seedance 1.5 Pro', description: 'Resolution, duration and audio controls' },
-      { id: 'kling-3.0-video', kind: 'video', displayName: 'Kling 3.0 Cinematic', description: 'Test video model' },
-      { id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Runs up to 30s' },
+      { id: 'seedance-2-5', kind: 'video', displayName: 'Seedance 2.5', description: 'Up to 30 s and 4K', badge: 'Live action', recommended: true, sortOrder: 3 },
+      { id: 'seedance-1.5-pro', kind: 'video', displayName: 'Seedance 1.5 Pro', description: 'Resolution, duration and audio controls', badge: null, recommended: false, sortOrder: 10_100 },
+      { id: 'kling-3.0-video', kind: 'video', displayName: 'Kling 3.0 Cinematic', description: 'Newer version: Kling 4.0', badge: null, recommended: false, sortOrder: 20_100 },
     ];
     // Production's prices for these runs (release mini-default-video-20261028).
     const MINI_PER_LENGTH: Record<number, number> = { 4: 16, 5: 19, 6: 23, 7: 27, 8: 31, 9: 35, 10: 38, 11: 42, 12: 46, 13: 50, 14: 54, 15: 57 };
@@ -8697,23 +8698,40 @@ describe('CreateVideoClient Kling video elements', () => {
       return within(group).getAllByRole('option').map((option) => option.querySelector('span span')?.textContent?.trim());
     }
 
-    it('prices each model at this run\'s settings, and splits the list by the balance', async () => {
+    it('prices each model at this run\'s settings, in the catalog\'s places whatever the balance', async () => {
       authState.credits = 22;
       render(<CreateVideoClient prefill={{}} />);
       await waitFor(() => expect(costShown()).toBe('19 credits'));
 
       openModelList();
 
-      const fits = screen.getByRole('group', { name: 'Fits your 22 credits' });
-      expect(rowNames(fits)).toEqual(['Seedance 2 Mini', 'Seedance 1.5 Pro']);
-      expect(within(fits).getByRole('option', { name: /Seedance 1\.5 Pro/ })).toHaveTextContent('7 credits480P · 4s');
-      expect(within(fits).getByRole('option', { name: /Seedance 2 Mini/ })).toHaveTextContent('19 credits480P · 5s');
-      const needsMore = screen.getByRole('group', { name: 'Needs more credits' });
-      expect(rowNames(needsMore)).toEqual(['Kling 3.0 Cinematic', 'Seedance 2.5']);
-      expect(within(needsMore).getByRole('option', { name: /Seedance 2\.5/ })).toHaveTextContent('140 credits480P · 5s');
+      const recommended = screen.getByRole('group', { name: 'Recommended' });
+      expect(rowNames(recommended)).toEqual(['Seedance 2 Mini Start here', 'Seedance 2.5 Live action']);
+      expect(within(recommended).getByRole('option', { name: /Seedance 2 Mini/ })).toHaveTextContent('19 credits480P · 5s');
+      expect(within(recommended).getByRole('option', { name: /Seedance 2\.5/ })).toHaveTextContent('140 credits480P · 5s');
+      const more = screen.getByRole('group', { name: 'More models, newest first' });
+      expect(rowNames(more)).toEqual(['Seedance 1.5 Pro']);
+      expect(within(more).getByRole('option', { name: /Seedance 1\.5 Pro/ })).toHaveTextContent('7 credits480P · 4s');
+      fireEvent.click(screen.getByRole('button', { name: 'Older versions (1)' }));
+      expect(within(screen.getByRole('listbox', { name: 'Older versions' })).getByRole('option', { name: /Kling 3\.0 Cinematic/ })).toHaveTextContent('70 credits');
       // Each run is this one moved to its model: Seedance 1.5 Pro makes 4, 8 or 12 seconds.
       expect(priceListStandIn.askedRuns().find((run) => run.modelId === 'seedance-1.5-pro')?.settings)
         .toMatchObject({ duration: 4, resolution: '480p', aspectRatio: '16:9' });
+    });
+
+    it('finds a model by the word beside its name, and an older version with no fold to open', async () => {
+      render(<CreateVideoClient prefill={{}} />);
+      await waitFor(() => expect(costShown()).toBe('19 credits'));
+      openModelList();
+      const list = screen.getByRole('listbox', { name: 'Video models' });
+      const search = screen.getByRole('searchbox', { name: 'Search video models' });
+
+      fireEvent.change(search, { target: { value: 'live action' } });
+      expect(rowNames(list)).toEqual(['Seedance 2.5 Live action']);
+
+      fireEvent.change(search, { target: { value: 'kling 3' } });
+      expect(rowNames(list)).toEqual(['Kling 3.0 Cinematic']);
+      expect(screen.queryByRole('button', { name: /^Older versions/ })).toBeNull();
     });
 
     it('opens a picked model on this run\'s settings where it offers them', async () => {
@@ -8939,7 +8957,8 @@ describe('CreateVideoClient Kling video elements', () => {
         // The creator opens the list: every model is priced, and the page learns that the balance
         // is short of every video. On a remix that still offers the top-up alone.
         openModelList();
-        expect(await screen.findByRole('group', { name: 'Needs more credits' })).toBeInTheDocument();
+        await waitFor(() => expect(screen.getAllByTestId('model-row-price').map((price) => price.textContent))
+          .toEqual(['19 credits', '140 credits', '7 credits']));
         await act(async () => {});
         expect(screen.getByRole('button', { name: /Top Up Credits/ })).toBeInTheDocument();
         expect(screen.queryByRole('link', { name: /Make an image instead/ })).toBeNull();
@@ -9014,8 +9033,7 @@ describe('CreateVideoClient Kling video elements', () => {
         expect(await screen.findByRole('button', { name: /Top Up Credits/ })).toBeInTheDocument();
 
         openModelList();
-        const fits = screen.getByRole('group', { name: 'Fits your 22 credits' });
-        fireEvent.click(within(fits).getByRole('option', { name: /Seedance 2 Mini/ }));
+        fireEvent.click(screen.getByRole('option', { name: /Seedance 2 Mini/ }));
 
         await waitFor(() => expect(costShown()).toBe('19 credits'));
         expect(screen.getByRole('button', { name: /^Generation settings: / })).toHaveAccessibleName('Generation settings: 480P · 9:16 · 5s · Sound off');
@@ -9031,7 +9049,7 @@ describe('CreateVideoClient Kling video elements', () => {
         expect(await screen.findByText('Settings pre-filled from "intense".')).toBeInTheDocument();
         fireEvent.change(remixPromptBox(), { target: { value: 'A duel on a rooftop at night' } });
         openModelList();
-        fireEvent.click(within(screen.getByRole('group', { name: 'Fits your 22 credits' })).getByRole('option', { name: /Seedance 2 Mini/ }));
+        fireEvent.click(screen.getByRole('option', { name: /Seedance 2 Mini/ }));
         await waitFor(() => expect(costShown()).toBe('19 credits'));
 
         authState.token = 'renewed-token';

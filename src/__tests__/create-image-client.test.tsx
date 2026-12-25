@@ -55,7 +55,7 @@ const testDescriptors = vi.hoisted(() => ({
 const modelCatalogState = vi.hoisted(() => ({
   missingIds: [] as string[],
   error: null as Error | null,
-  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string }>,
+  summaries: [] as Array<{ id: string; kind: string; displayName: string; description: string; badge?: string | null; recommended?: boolean; sortOrder?: number }>,
   /** The models whose details have loaded; null is Nano Banana 2 alone. */
   models: null as Array<Record<string, unknown>> | null,
   /** False while the catalog has not arrived. */
@@ -3430,17 +3430,37 @@ describe('CreateImageClient prices', () => {
     authState.credits = 10_000;
   });
 
-  it('prices each model at this run\'s settings and splits the list by the balance', async () => {
+  it('prices each model at this run\'s settings, each in its place whatever the balance', async () => {
     const view = render(<CreateImageClient prefill={{}} />);
     // 8 credits is past the 6: Top up stands in Generate's place.
     expect(await screen.findByRole('button', { name: /Top Up Credits/ })).toBeInTheDocument();
 
     fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!);
 
-    expect(within(screen.getByRole('group', { name: 'Fits your 6 credits' })).getByRole('option', { name: /Imagen 4/ }))
-      .toHaveTextContent('4 credits');
-    expect(within(screen.getByRole('group', { name: 'Needs more credits' })).getByRole('option', { name: /Nano Banana 2\.0/ }))
-      .toHaveTextContent('8 credits');
+    const rows = within(screen.getByRole('listbox', { name: 'Image models' })).getAllByRole('option');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent(/^Nano Banana 2\.0.*8 credits/);
+    expect(rows[1]).toHaveTextContent(/^Imagen 4.*4 credits/);
+  });
+
+  it('draws the catalog\'s word beside a name in the list, reads it in the search, and keeps it off the chip', async () => {
+    modelCatalogState.summaries = [
+      { ...imageModelSummaries[0], badge: 'Start here', recommended: true, sortOrder: 0 },
+      { ...imageModelSummaries[1], badge: null, recommended: false, sortOrder: 20_100 },
+    ];
+    const view = render(<CreateImageClient prefill={{}} />);
+    expect(modelChip(view.container)).toHaveTextContent(/^Nano Banana 2\.0$/);
+
+    fireEvent.click(modelChip(view.container)!);
+    expect(within(screen.getByRole('group', { name: 'Recommended' })).getByRole('option', { name: /^Nano Banana 2\.0 Start here/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Older versions (1)' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('option', { name: /Imagen 4/ })).toBeNull();
+
+    const search = screen.getByRole('searchbox', { name: 'Search image models' });
+    fireEvent.change(search, { target: { value: 'start here' } });
+    expect(screen.getAllByRole('option')).toEqual([screen.getByRole('option', { name: /^Nano Banana 2\.0/ })]);
+    fireEvent.change(search, { target: { value: 'imagen' } });
+    expect(screen.getAllByRole('option')).toEqual([screen.getByRole('option', { name: /^Imagen 4/ })]);
   });
 
   it('says what each model keeps of every picture on the grid, the model in use too', async () => {
@@ -3459,10 +3479,11 @@ describe('CreateImageClient prices', () => {
     expect(screen.getByRole('option', { name: /Imagen 4/ })).toHaveTextContent('Drops your references');
   });
 
-  it('splits the list once every price is in, a model whose details are missing among the unpriced', async () => {
+  it('leaves a model whose details are missing in its place, with no price', async () => {
     modelCatalogState.summaries = [
-      ...imageModelSummaries,
+      imageModelSummaries[0],
       { id: 'ideogram-v3', kind: 'image', displayName: 'Ideogram V3', description: 'Test model without details' },
+      imageModelSummaries[1],
     ];
     modelCatalogState.missingIds = ['ideogram-v3'];
     const view = render(<CreateImageClient prefill={{}} />);
@@ -3470,8 +3491,8 @@ describe('CreateImageClient prices', () => {
 
     fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!);
 
-    expect(screen.getByRole('group', { name: 'Fits your 6 credits' })).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Not priced' })).getByRole('option', { name: /Ideogram V3/ })).toBeInTheDocument();
+    expect(screen.getAllByTestId('model-row-price').map((price) => price.textContent)).toEqual(['8 credits', '—', '4 credits']);
+    expect(screen.getAllByRole('option')[1]).toHaveTextContent(/^Ideogram V3/);
   });
 
   it('prices every option of the settings, and reads the balance under the bar', async () => {
