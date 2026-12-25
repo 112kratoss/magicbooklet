@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { planWorkflowStepPrice } from '@/app/create-workflow/useWorkflowRunPrices';
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
-import { createWorkflowAssistantGraphProposal, sanitizeWorkflowAssistantBlueprint, type WorkflowAssistantShot } from '@/lib/workflow-assistant';
-import { assistantVideoInputs } from '@/lib/workflow-assistant-video-inputs';
+import { createWorkflowAssistantGraphProposal, sanitizeWorkflowAssistantBlueprint } from '@/lib/workflow-assistant';
+import { assistantVideoInputs, type AssistantShotSlots } from '@/lib/workflow-assistant-video-inputs';
 import {
   inspectWorkflowNodeCapabilities,
   normalizeWorkflowGraph,
@@ -37,13 +37,13 @@ const SHOTS = {
   'two references, a clip and a song': { referenceImageSlotKeys: ['hero', 'product'], referenceVideoSlotKeys: ['clip'], referenceAudioSlotKeys: ['song'] },
   'a clip alone': { referenceVideoSlotKeys: ['clip'] },
   'a song alone': { referenceAudioSlotKeys: ['song'] },
-} satisfies Record<string, Partial<WorkflowAssistantShot>>;
+} satisfies Record<string, Partial<AssistantShotSlots>>;
 
 /** The shot as the assistant draws it, each of the person's files and the still already there. */
-function draw(shot: Partial<WorkflowAssistantShot>, { video = 'kling-3.0-video', image = 'nano-banana-pro' } = {}) {
+function draw(shot: Partial<AssistantShotSlots>, { video = 'kling-3.0-video', image = 'nano-banana-pro' } = {}) {
   const blueprint = sanitizeWorkflowAssistantBlueprint({
     assetSlots: SLOTS.map((slot) => ({ ...slot, label: slot.slotKey, purpose: slot.slotKey, required: true })),
-    shots: [{ shotKey: 'one', title: 'One', purpose: '', beat: '', visualPrompt: 'A still.', videoPrompt: 'It moves.', motionPrompt: 'It moves.', duration: 12, startSlotKey: null, endSlotKey: null, referenceImageSlotKeys: [], referenceVideoSlotKeys: [], referenceAudioSlotKeys: [], ...shot }],
+    shots: [{ shotKey: 'one', title: 'One', purpose: '', beat: '', visualPrompt: 'A still.', videoPrompt: 'It moves.', motionPrompt: 'It moves.', duration: 12, startSlotKey: null, endSlotKey: null, referenceImageSlotKeys: [], referenceVideoSlotKeys: [], referenceAudioSlotKeys: [], ...structuredClone(shot) as object }],
     deliveryPlan: { primaryModel: video as never, stillImageModel: image as never, motionModel: 'kling-3.0', aspectRatio: '9:16' },
   }, { latestUserMessage: 'Build it.' });
   const { proposedGraph } = createWorkflowAssistantGraphProposal({
