@@ -65,17 +65,30 @@ function sameCharacter(one: readonly string[], other: readonly string[]): boolea
   return shared.some((name) => !isOnlyAPart(name)) || (shared.length > 0 && someFullNames((a, b) => isWithin(a, b) || isWithin(b, a)));
 }
 
+type Named = Pick<RememberedCharacter, 'sourceNames'>;
+
+function keepingNames<Member extends Named>(cast: readonly Member[], isKept: (name: string) => boolean): Member[] {
+  return cast.map((member) => ({ ...member, sourceNames: member.sourceNames.filter((name) => isKept(plainName(name))) }));
+}
+
 /**
- * A cast with only the names that are a character's own. A reader that does not know who somebody is may
- * list their series as their name (a run of 2026-12-26 did, for both of its two), and by that name
- * everybody in the series would be one person here. The same goes for a name two of the cast bear, even
- * where it is all either has: one person in two forms and two strangers of one series look alike.
+ * A cast to be looked up: without the names of anything but people. A reader that does not know who
+ * somebody is may list their series as their name (a run of 2026-12-26 did, for both of its two), and by
+ * that name everybody in the series would be one person here.
  */
-export function withOwnNames<Member extends Pick<RememberedCharacter, 'sourceNames'>>(cast: readonly Member[], notPeople: readonly string[]): Member[] {
+export function withPeoplesNames<Member extends Named>(cast: readonly Member[], notPeople: readonly string[]): Member[] {
   const taken = new Set(['', ...notPeople.map(plainName)]);
-  const names = cast.map(({ sourceNames }) => new Set(sourceNames.map(plainName)));
-  const isOwn = (name: string) => !taken.has(name) && names.filter((borne) => borne.has(name)).length === 1;
-  return cast.map((member) => ({ ...member, sourceNames: member.sourceNames.filter((name) => isOwn(plainName(name))) }));
+  return keepingNames(cast, (name) => !taken.has(name));
+}
+
+/**
+ * A cast to be remembered: with only the names that are each one's own, so without a name two of them
+ * bear, even where it is all either has. One person in two forms and two strangers of one series look alike.
+ */
+export function withOwnNames<Member extends Named>(cast: readonly Member[], notPeople: readonly string[]): Member[] {
+  const people = withPeoplesNames(cast, notPeople);
+  const names = people.map(({ sourceNames }) => new Set(sourceNames.map(plainName)));
+  return keepingNames(people, (name) => names.filter((borne) => borne.has(name)).length === 1);
 }
 
 type Shown = ReadonlyArray<readonly string[]>;
@@ -133,6 +146,7 @@ function bySuspicion<Member extends RememberedCharacter>(cast: readonly Member[]
     .sort((a, b) => (
       (b.refused / (b.refused + b.passed || 1)) - (a.refused / (a.refused + a.passed || 1))
       || b.refused - a.refused
+      || a.passed - b.passed
       || Number(faceIsMarked(b)) - Number(faceIsMarked(a))
     ));
 }

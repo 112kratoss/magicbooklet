@@ -134,6 +134,14 @@ describe('whose face is turned away first after a refusal', () => {
     expect(faceToTurnAwayFirst([heron, { ...monk, look: 'Broad.', marks: '' }], [])).toBe('THE HERON');
     expect(faceToTurnAwayFirst([], [])).toBeNull();
   });
+
+  it('is not the one whose face has passed before, however marked, beside one it knows nothing of', () => {
+    const stranger = { ...heron, screenName: 'THE STRANGER', sourceNames: [] };
+    const passed = [film(false, [monk.sourceNames, true])];
+    const own = [film(true, [monk.sourceNames, true], [[], true])];
+    expect(faceToTurnAwayFirst([monk, stranger], [passed, own])).toBe('THE STRANGER');
+    expect(faceToTurnAwayFirst([monk, stranger], [own])).toBe('THE STRIPED MONK');
+  });
 });
 
 describe('the names a character has of their own', () => {

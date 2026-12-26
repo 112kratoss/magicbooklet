@@ -366,6 +366,18 @@ describe('a run of Manga to anime', () => {
       expect(characters(next)[0]).toContain('Her eyes are grey');
     });
 
+    it('is known from earlier films though another of its cast is listed by their name as well', async () => {
+      const refusedAlone: FilmTry[] = [{ at: new Date().toISOString(), refused: true, characters: [{ names: ['Goro'], face: true }] }];
+      const cast = DUEL.cast.map((member) => (member.screenName === 'THE RAIN SWORDSWOMAN' ? { ...member, sourceNames: ['Ren', 'Goro'] } : member));
+      const run = await open({ pictures: [page(1), page(2)] }, { ...DUEL, cast }, [refusedAlone, refusedAlone]);
+      await run.drive();
+      expect(characters(run)[0]).toContain('THE STRIPED MONK: A broad man with short black hair. A white robe. Seen only from behind');
+      expect(characters(run)[0]).toContain('Her eyes are grey');
+      await run.drive('video-1', filmed);
+      // Of this film only what is theirs alone is kept.
+      expect(triesOf(run)).toEqual([{ at: expect.any(String), refused: false, characters: [{ names: ['Ren'], face: true }, { names: [], face: false }] }]);
+    });
+
     it('teaches nothing by itself, however often its film was refused', async () => {
       const film = (wasRefused: boolean, goro: boolean): FilmTry => ({ at: new Date().toISOString(), refused: wasRefused, characters: [{ names: ['Ren'], face: true }, { names: ['Goro'], face: goro }] });
       const run = await open({ pictures: [page(1), page(2)] }, DUEL, [[film(true, true), film(true, true), film(false, false)]]);

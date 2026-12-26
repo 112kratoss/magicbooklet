@@ -42,7 +42,7 @@ import 'server-only';
 import { callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import { cameraKeepingFacesAway, lookWithoutFace, marksWithoutFace, textKeepingFacesAway } from '@/lib/film-face-staging';
-import { facesRefusedLately, faceToTurnAwayFirst, withOwnNames, type RememberedFilm } from '@/lib/film-refusal-memory';
+import { facesRefusedLately, faceToTurnAwayFirst, withPeoplesNames, type RememberedFilm } from '@/lib/film-refusal-memory';
 import {
   AnimeStudioWriterError,
   bannedNameReplacements,
@@ -1086,7 +1086,7 @@ function isFilmedFromWords({ opening, filmWithoutFrame }: Pick<MangaScene, 'open
 
 /** Those of a reading in its film, by the names they are looked up by: what is lettered of anything else is nobody's. */
 function rememberedCast({ sourceWorks, otherNames }: Pick<MangaReading, 'sourceWorks' | 'otherNames'>, filmed: readonly MangaCastMember[]): MangaCastMember[] {
-  return withOwnNames(filmed, [...sourceWorks, ...otherNames]);
+  return withPeoplesNames(filmed, [...sourceWorks, ...otherNames]);
 }
 
 /**
