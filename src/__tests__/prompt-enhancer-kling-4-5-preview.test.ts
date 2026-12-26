@@ -164,6 +164,7 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
       '0-1 impact frame\n1-4 she runs\n4-10 she jumps',
       'Shot 1, 0-1, impact frame. Shot 2, 1-4, she runs. Shot 3, 4-10, she jumps',
       'an impact frame for one second, she runs for three seconds, then she jumps',
+      'an impact frame held for a second, then she runs and jumps',
     ]) {
       expect(windows(timed), timed).toEqual(['0-1', '1-4', '4-10']);
     }
@@ -218,10 +219,38 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
       'she says "it dries in 2 seconds"',
       'an 80s/90s look, she talks',
       'a woman in her 20s talks for a 10 second ad',
+      '2-6 kids run past while she talks',
+      'chapter 2-6: she talks',
     ]) {
       expect(first(untimed), untimed).toBeGreaterThan(4.5);
     }
     expect(first('0-2s: she talks. 2-6s: the bottle. 6-10s: her smile')).toBe(2);
+  });
+
+  it('holds each cut a creator timed, however many shots stand between two of them', () => {
+    // Held shot by shot, a stretch the writer split in two was no shot's own, and a line took its
+    // time from across the cut (third review of #1215).
+    const line = 'MIRA: "I told you I would be here well before the rain did"';
+    const cutsOf = (seconds: number[], speaks: number, userPrompt: string, context: EnhancerContext) => {
+      const shots = seconds.map((length, index) => ({ index: index + 1, seconds: length, actionBeat: 'She moves.', camera: 'Wide.', transition: '', dialogue: index === speaks ? line : '' }));
+      return windowsOf(compiled(plan({ shots, sheetPanels: context.hasStartImage ? ['MIRA', 'the roof'] : [] }), context, 'kling-4.5-preview', userPrompt)).map((window) => Number(window.split('-')[1]));
+    };
+    const sheet = { duration: 15, hasStartImage: true, frameImageUrls: ['https://cdn.example/sheet.png'] };
+    expect(cutsOf([1.5, 1.5, 2, 1, 1.5, 2.5], 3, '0-5s: they clash. 5-10s: she wins and says it', { duration: 10 })[2]).toBe(5);
+    const three = cutsOf([1.5, 1.5, 4, 1.5, 1.5], 0, '0-3s she talks, 3-7s the bottle, 7-10s her smile', { duration: 10 });
+    expect([three[1], three[2]]).toEqual([3, 7]);
+    expect(cutsOf([2, 4, 4], 0, 'she talks. 2-6s: the bottle. her smile', { duration: 10 })).toEqual([2, 6, 10]);
+    expect(cutsOf([3, 3, 3], 0, '0-3s, 3-6s, 6-9s', { duration: 10 })).toEqual([3, 6, 10]);
+    expect(cutsOf([2, 3, 5], 1, '[0:00] she looks [0:05] she runs', { duration: 10 })[1]).toBe(5);
+    // Behind a picture sheet's second too, in each way of timing, and where the writer took it out itself.
+    expect(cutsOf([5, 5, 5], 1, '5s run, 5s jump, 5s land', sheet)).toEqual([5, 10, 15]);
+    expect(cutsOf([3, 7, 5], 0, 'she runs for 3 seconds, jumps for 7 seconds, lands for 5 seconds', sheet)).toEqual([3, 10, 15]);
+    expect(cutsOf([6, 9], 0, '0s: she runs. 6s: she lands', sheet)).toEqual([6, 15]);
+    expect(cutsOf([4, 5, 5], 0, '0-5s she runs, 5-10s she jumps, 10-15s she lands', sheet)).toEqual([5, 10, 15]);
+    // A cut with no room for the shots before it is let go, and the later ones still hold.
+    const crowded = cutsOf([1, 4, 10], -1, '0-1s flash, 1-5s she runs, 5-15s she lands', sheet);
+    expect(crowded[0]).toBeGreaterThan(1.1);
+    expect(crowded.slice(1)).toEqual([5, 15]);
   });
 
   it('gives one stated length to the shot it can be, not to the one whose line needs more', () => {
