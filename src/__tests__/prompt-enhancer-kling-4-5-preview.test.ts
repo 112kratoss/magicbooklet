@@ -247,10 +247,29 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(cutsOf([3, 7, 5], 0, 'she runs for 3 seconds, jumps for 7 seconds, lands for 5 seconds', sheet)).toEqual([3, 10, 15]);
     expect(cutsOf([6, 9], 0, '0s: she runs. 6s: she lands', sheet)).toEqual([6, 15]);
     expect(cutsOf([4, 5, 5], 0, '0-5s she runs, 5-10s she jumps, 10-15s she lands', sheet)).toEqual([5, 10, 15]);
+    // A list of starts in seconds, whatever stands after each time, with a line and behind a sheet.
+    for (const list of ['0s - wide\n4s - she talks\n7s - her smile', '0s wide, 4s she talks, 7s her smile', 'after 4 seconds she talks, 7 seconds in she smiles', '0s - wide\n4s - she talks for 2 seconds\n7s - her smile']) {
+      expect(cutsOf([4, 3, 3], 1, list, { duration: 10 }), list).toEqual([4, 7, 10]);
+    }
+    expect(cutsOf([3, 6, 6], -1, '0s - run\n3s - jump\n9s - land', sheet)).toEqual([3, 9, 15]);
+    // Lengths that fill the clip time its cuts too, where the writer made two shots of one.
+    expect(cutsOf([1.5, 1.5, 2, 1, 1.5, 2.5], 3, 'they clash for 5 seconds, then for 5 seconds she wins and says it', { duration: 10 })[2]).toBe(5);
+    // Two lengths alike are no list of starts, though the first is also where a cut is: each shot runs its own.
+    expect(cutsOf([3, 3, 9], -1, 'her face for 3 seconds, then 3 seconds of running, then she lands', sheet)).toEqual([4, 7, 15]);
+    // Lengths that do not fill it are scaled to it, and a range the plan did not keep holds nothing.
+    expect(cutsOf([2, 2, 2, 2], -1, 'four shots, 2 seconds each', { duration: 12 })).toEqual([3, 6, 9, 12]);
+    expect(cutsOf([2, 4, 4], 0, 'she talks. 2-5s: the bottle. her smile', { duration: 10 })[0]).toBeGreaterThan(4.5);
     // A cut with no room for the shots before it is let go, and the later ones still hold.
     const crowded = cutsOf([1, 4, 10], -1, '0-1s flash, 1-5s she runs, 5-15s she lands', sheet);
     expect(crowded[0]).toBeGreaterThan(1.1);
     expect(crowded.slice(1)).toEqual([5, 15]);
+  });
+
+  it('reads half a second', () => {
+    const shots = shotsWith([0.5, 3.5, 6]).slice(0, 3);
+    shots[0] = { ...shots[0], actionBeat: 'Impact frame, a white slash on black.' };
+    shots[2] = { ...shots[2], dialogue: '' };
+    expect(windowsOf(compiled(plan({ shots }), { duration: 10 }, 'kling-4.5-preview', 'an impact frame for half a second, then she runs'))[0]).toBe('0-0.5');
   });
 
   it('gives one stated length to the shot it can be, not to the one whose line needs more', () => {

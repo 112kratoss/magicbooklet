@@ -4481,8 +4481,9 @@ const sameSeconds = (one: number, other: number) => Math.abs(one - other) < 0.05
  * (25-35)") or "shots 1-3" was one (reviews of #1215).
  *
  * A cut is theirs by a range between two of the plan's cuts ("0-3s", "0:00 to 0:03") that starts the
- * clip, goes on from another or is a label, or by a time a shot starts at ("[0:03]", "3s:"). It is the
- * cut that is held and not the shot, since a planner may make two shots of one stretch. A length alone
+ * clip, goes on from another or is a label, by a time a shot starts at ("[0:03]", "3s:", "0s - …,
+ * 3s - …"), or by lengths that fill the clip. It is the cut that is held and not the shot, since a
+ * planner may make two shots of one stretch. A length alone
  * ("hold on her face for 3 seconds") goes to a shot that long, first to one whose own line fits in it
  * (`needed`), and to no more shots than it is said of; where every shot has its own, so has every cut.
  * What the prompt quotes times nothing, nor does the clip's own length.
@@ -4518,7 +4519,17 @@ function creatorTimings(
   const inPlan = (time: number) => time === 0
     || (clipSeconds !== null && sameSeconds(time, clipSeconds))
     || ends.some((end) => sameSeconds(end, time));
+  // "0s - wide, 4s - she talks, 7s - her smile": starts and not lengths, since no shot lasts no time
+  // ("0s"), or since they only rise and each is a cut of the plan.
+  const areStarts = lengths.length > 1
+    && (lengths.includes(0) || lengths.every((time, index) => inPlan(time) && (index === 0 || time > lengths[index - 1])));
+  // Lengths that fill the clip time each cut where one ends, though the planner made two shots of one.
+  let filled = 0;
+  const lengthEnds = lengths.map((length) => (filled += length));
+  const fillTheClip = clipSeconds !== null && sameSeconds(filled, clipSeconds);
   const stated = [
+    ...(areStarts ? lengths : []),
+    ...(fillTheClip ? lengthEnds : []),
     ...ranges
       .filter(({ from, to, isLabel }) => (from === 0 || isLabel || rangeEnds.has(from)) && inPlan(from) && inPlan(to))
       .flatMap(({ from, to }) => [from, to]),
