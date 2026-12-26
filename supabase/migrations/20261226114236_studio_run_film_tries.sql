@@ -1,7 +1,8 @@
 -- What became of each film a studio run finished or had refused (src/lib/film-refusal-memory.ts):
 -- when, whether the film model refused it, and who was in it by the names they are known by, with
 -- whether their face was to be seen. The next films of the last days' refused characters are staged
--- without their face. A real person is never kept here.
+-- without their face. Only characters known from their own series are named: nobody real, and nobody
+-- a person made up.
 --
 -- The table's grants stay as they are: the service role's alone.
 

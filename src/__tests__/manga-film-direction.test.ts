@@ -465,12 +465,18 @@ describe('a film that never shows a face', () => {
     const directed = plan({ shots: FACES, firstFrame: 'THE RED HAIRED COOK glares from the pass.' }, HIDDEN);
     expect(directed.shots.map(({ camera, act }) => [camera, act])).toEqual([
       ['From behind THE RED HAIRED COOK, low, past the shoulder', 'THE RED HAIRED COOK hurls a pan at THE WAITER.'],
-      ['Side view, both whole, circling them, THE RED HAIRED COOK with the back to the lens', 'THE WAITER\'s knee snaps up into THE RED HAIRED COOK\'s head.'],
+      ['Both whole, THE RED HAIRED COOK with the back to the lens', 'THE WAITER\'s knee snaps up into THE RED HAIRED COOK\'s head.'],
       ["Over THE RED HAIRED COOK's shoulder onto THE WAITER.", 'THE WAITER smiles over the tray.'],
       // Nothing was left of the act but the eyes, so it is of the hands, and as close as it was asked for.
       ['Extreme close-up, THE RED HAIRED COOK with the back to the lens', 'THE RED HAIRED COOK\'s hands close into fists'],
     ]);
     expect(directed.firstFrame).not.toMatch(/glares/);
+    const cameraLife = 'Orbits the fight, tracks at ankle height, a jolt on every impact.';
+    expect(plan({ shots: FACES, cameraLife }, HIDDEN).cameraLife).toBe('Tracks at ankle height, a jolt on every impact.');
+    expect(plan({ shots: FACES, cameraLife }).cameraLife).toBe(cameraLife);
+    const asked = (facesAway: string[]) => /cameraLife: .*/.exec(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false, facesAway }))![0];
+    expect(asked([])).toContain('orbits');
+    expect(asked([cook.screenName])).not.toContain('orbits');
     const problems = slownessOf(answer({ shots: FACES }), directed, HIDDEN);
     expect(problems.join(' ')).toContain('Shot 1, 2, 4 would show the face of THE RED HAIRED COOK');
     expect(slownessOf(answer({ shots: FACES }), plan({ shots: FACES }), FILM).join(' ')).not.toContain('would show the face');

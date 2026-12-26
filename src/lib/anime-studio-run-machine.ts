@@ -194,7 +194,7 @@ function afterFailedTry(
   if (sort === 'final') return { type: 'fail', reason: 'provider' };
   // What a person's photo began is sent to a model once (`rewriteAfterRefusal`).
   const filmJudged = step === 'video' && sort === 'content_filter' && (state.video?.tookMs ?? 0) >= FILM_JUDGED_AFTER_MS;
-  if (filmJudged && !state.photographed && !state.filmRefusals && state.rewritesUsed === 0) return { type: 'resend', step, refused: true };
+  if (filmJudged && !state.photographed && !state.filmRefusals) return { type: 'resend', step, refused: true };
   const rewrite = rewriteAfterRefusal(state, step, sort);
   return rewrite ? { type: 'rewrite', rewrite: { ...rewrite, ...(filmJudged ? { filmJudged } : {}) } } : { type: 'fail', reason: 'refused' };
 }

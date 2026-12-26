@@ -12,7 +12,7 @@
  * Nothing in this file calls a model, reads the database or spends a credit.
  */
 
-import { cameraKeepingFacesAway, placeKeepingFacesAway, showsFaceOf, textKeepingFacesAway } from '@/lib/film-face-staging';
+import { cameraKeepingFacesAway, placeKeepingFacesAway, showsFaceOf, textKeepingFacesAway, viewWithoutCircling } from '@/lib/film-face-staging';
 import { MANGA_LINE_ONSET_SECONDS, mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
 import { ANIME_STUDIO_VIDEO_MODEL_ID } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import { startPromptMaxLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
@@ -262,7 +262,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     '',
     'AROUND THE SHOTS',
     'movement: for each character, under their screen name: how they fight or move, in at most 15 words, so that no two move alike.',
-    'cameraLife: at most 35 words: the camera as an operator who is in it: orbits, tracks at ankle height, whip pans that overshoot, crash zooms, a jolt on every impact.',
+    `cameraLife: at most 35 words: the camera as an operator who is in it: ${facesAway.length ? 'half circles behind the back' : 'orbits'}, tracks at ankle height, whip pans that overshoot, crash zooms, a jolt on every impact.`,
     'geography: at most 35 words: who holds which side of the screen, which way the action runs, where it travels to.',
     opensOnPicture
       ? 'firstFrame: "" : the film opens on a picture that is given, and the first shot moves out of it.'
@@ -545,7 +545,7 @@ export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, fil
     action,
     fight,
     audio: told(answer.audio),
-    cameraLife: told(answer.cameraLife),
+    cameraLife: away.length ? viewWithoutCircling(told(answer.cameraLife)) : told(answer.cameraLife),
     firstFrame: placeKeepingFacesAway(told(answer.firstFrame), away, cast),
     geography: told(answer.geography),
     movement: new Map(records(answer.movement).map((entry) => {

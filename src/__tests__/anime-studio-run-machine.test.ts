@@ -147,7 +147,10 @@ describe('nextAnimeStudioAction', () => {
     expect(nextAnimeStudioAction(state({ video: judged }))).toEqual({ type: 'resend', step: 'video', refused: true });
     expect(nextAnimeStudioAction(state({ video: judged, filmRefusals: 1 })))
       .toEqual({ type: 'rewrite', rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, filmJudged: true } });
-    expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed: 1 }))).toMatchObject({ type: 'rewrite', rewrite: { level: 2, filmJudged: true } });
+    // One written again before, for its words or its frame, was never judged as a film: it is sent again too.
+    for (const rewritesUsed of [1, 2]) expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed }))).toEqual({ type: 'resend', step: 'video', refused: true });
+    expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed: 1, filmRefusals: 1 }))).toMatchObject({ type: 'rewrite', rewrite: { level: 2, filmJudged: true } });
+    expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed: 2, filmRefusals: 1 }))).toEqual({ type: 'fail', reason: 'refused' });
     // Its count is not the glitches' one.
     expect(nextAnimeStudioAction(state({ video: judged, resendsUsed: ANIME_STUDIO_MAX_RESENDS }))).toMatchObject({ type: 'resend' });
   });

@@ -16,12 +16,19 @@ export type FilmTry = Readonly<{
   characters: ReadonlyArray<Readonly<{ names: readonly string[]; face: boolean }>>;
 }>;
 
+/** One film's tries, in the order they were made: as it was, sent again, and written again. */
+export type RememberedFilm = readonly FilmTry[];
+
 export type RememberedCharacter = Readonly<{ screenName: string; sourceNames: readonly string[]; look?: string; marks?: string }>;
 
 /** How far back a refusal counts: what the model turns down changes within days. */
 export const FILM_TRIES_COUNT_FOR_MS = 4 * 24 * 60 * 60_000;
-/** Refusals before a face is kept out of a film from its start: one may be chance. */
-const LEAST_REFUSALS = 2;
+/**
+ * Films refused for a face before it is kept out of others from their start. One film sent twice is one:
+ * a single person's run, with whatever else was in it, must not decide for everybody's. A film that was
+ * refused with the face and passed without it proves it alone.
+ */
+const LEAST_FILMS_REFUSED = 2;
 /** A face that passes more often than this is worth showing. */
 const MOST_PASSES = 0.25;
 
@@ -35,18 +42,41 @@ function sameCharacter(one: readonly string[], other: readonly string[]): boolea
   return other.some((name) => known.has(plainName(name)));
 }
 
-/** What the tries say of one character's face: how often it passed, and how often it is what was refused. */
-function recordOf(character: RememberedCharacter, tries: readonly FilmTry[]): { passed: number; refused: number } {
-  const passes = (names: readonly string[]) => tries.filter((film) => !film.refused && film.characters.some((other) => other.face && sameCharacter(other.names, names))).length;
+type Shown = ReadonlyArray<readonly string[]>;
+
+/** Whose faces a try showed, by their names. */
+function shownIn(film: FilmTry): Shown {
+  return film.characters.filter(({ face }) => face).map(({ names }) => names);
+}
+
+const holds = (faces: Shown, names: readonly string[]) => faces.some((other) => sameCharacter(other, names));
+
+/**
+ * The faces one film may have been refused for. Whoever passed in it with their face shown is cleared,
+ * and so is whoever was already hidden when it was refused again: the faces still in it were enough.
+ * A film refused with no face in it that we know of was refused for something else, and blames nobody.
+ * `isProven`: one face is left, and the film passed once it was gone.
+ */
+function blameIn(film: RememberedFilm): { faces: Shown; isProven: boolean } {
+  const cleared = film.filter(({ refused }) => !refused).flatMap(shownIn);
+  const refused = film.filter((one) => one.refused).map((one) => shownIn(one).filter((names) => !holds(cleared, names)));
+  if (refused.length === 0 || refused.some((faces) => faces.length === 0)) return { faces: [], isProven: false };
+  const faces = refused.reduce((least, one) => (one.length < least.length && one.every((names) => holds(least, names)) ? one : least));
+  const isProven = faces.length === 1 && film.some((one) => !one.refused && !holds(shownIn(one), faces[0]));
+  return { faces, isProven };
+}
+
+type FaceRecord = Readonly<{ passed: number; refused: number; isProven: boolean }>;
+
+/** What the films say of one character's face: in how many it passed, and how many were refused for it. */
+function recordOf(character: RememberedCharacter, films: readonly RememberedFilm[]): FaceRecord {
+  const passes = (names: readonly string[]) => films.filter((film) => film.some((one) => !one.refused && holds(shownIn(one), names))).length;
   const own = passes(character.sourceNames);
-  const refused = tries.filter((film) => {
-    if (!film.refused) return false;
-    const shown = film.characters.filter(({ face }) => face);
-    if (!shown.some(({ names }) => sameCharacter(names, character.sourceNames))) return false;
+  const blamed = films.map(blameIn).filter(({ faces }) => (
     // Of two faces in a refused film, the one that has passed more often is not the one it was refused for.
-    return own <= Math.min(...shown.map(({ names }) => passes(names)));
-  }).length;
-  return { passed: own, refused };
+    holds(faces, character.sourceNames) && own <= Math.min(...faces.map(passes))
+  ));
+  return { passed: own, refused: blamed.length, isProven: blamed.some(({ isProven }) => isProven) };
 }
 
 /** The look of a face that is told apart by what is drawn on it: the likeliest to be recognised. */
@@ -58,8 +88,8 @@ function faceIsMarked({ look = '', marks = '' }: RememberedCharacter): boolean {
 }
 
 /** The cast from the likeliest to have been refused to the least. */
-function bySuspicion<Member extends RememberedCharacter>(cast: readonly Member[], tries: readonly FilmTry[]): Array<Member & { passed: number; refused: number }> {
-  return cast.map((member) => ({ ...member, ...recordOf(member, tries) }))
+function bySuspicion<Member extends RememberedCharacter>(cast: readonly Member[], films: readonly RememberedFilm[]): Array<Member & FaceRecord> {
+  return cast.map((member) => ({ ...member, ...recordOf(member, films) }))
     .sort((a, b) => (
       (b.refused / (b.refused + b.passed || 1)) - (a.refused / (a.refused + a.passed || 1))
       || b.refused - a.refused
@@ -71,15 +101,17 @@ function bySuspicion<Member extends RememberedCharacter>(cast: readonly Member[]
  * The screen names of those whose face is kept out of a film from its start. Never everybody's: a
  * film with no face in it is the last thing tried, not the first.
  */
-export function facesRefusedLately(cast: readonly RememberedCharacter[], tries: readonly FilmTry[]): string[] {
-  const refused = bySuspicion(cast, tries).filter(({ refused: times, passed }) => times >= LEAST_REFUSALS && passed / (times + passed) <= MOST_PASSES);
+export function facesRefusedLately(cast: readonly RememberedCharacter[], films: readonly RememberedFilm[]): string[] {
+  const refused = bySuspicion(cast, films).filter(({ refused: times, isProven, passed }) => (
+    (times >= LEAST_FILMS_REFUSED || isProven) && passed / (times + passed) <= MOST_PASSES
+  ));
   const names = refused.slice(0, Math.max(0, cast.length - 1)).map(({ screenName }) => screenName);
   return cast.map(({ screenName }) => screenName).filter((name) => names.includes(name));
 }
 
 /** Whose face is turned away first once a film was refused: the likeliest, or null for a film of nobody. */
-export function faceToTurnAwayFirst(cast: readonly RememberedCharacter[], tries: readonly FilmTry[]): string | null {
-  return bySuspicion(cast, tries)[0]?.screenName ?? null;
+export function faceToTurnAwayFirst(cast: readonly RememberedCharacter[], films: readonly RememberedFilm[]): string | null {
+  return bySuspicion(cast, films)[0]?.screenName ?? null;
 }
 
 /** The tries stored with a run, as far as they can be read. */

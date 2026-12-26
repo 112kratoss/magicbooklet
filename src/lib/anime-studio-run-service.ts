@@ -31,7 +31,7 @@ import {
   type AiUsageLedger,
 } from '@/lib/ai-usage-ledger';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
-import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, type FilmTry } from '@/lib/film-refusal-memory';
+import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, type FilmTry, type RememberedFilm } from '@/lib/film-refusal-memory';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { quotePublishedGenerationModel } from '@/lib/generation-model-catalog-store';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
@@ -562,20 +562,23 @@ function filmedCast({ cast, filmed }: FilmedScene): readonly AnimeStudioScene['c
 
 /**
  * The run's films with the one that has just settled: finished, or refused once it was made. One the
- * provider lost, or turned down unmade, says nothing of who was in it. A real person is never kept.
+ * provider lost, or turned down unmade, says nothing of who was in it. Who that was is kept only for a
+ * template that looks back on it, and only of characters the film model knows from their own series:
+ * other people's films are staged by it, so nobody real and nobody a person made up is ever in it.
  */
 function withSettledFilm(context: PassContext, row: AnimeStudioRunRow, generations: Map<string, GenerationRow>): Partial<AnimeStudioRunRow> {
   const film = row.status === 'filming' ? toMachineState(row, generations).video : null;
   if (!film || !row.scene || film.status === 'processing') return {};
   const refused = film.status === 'failed';
   if (refused && (sortGenerationFailure(film.errorMessage) !== 'content_filter' || (film.tookMs ?? 0) < FILM_JUDGED_AFTER_MS)) return {};
-  const characters = filmedCast(row.scene).filter(({ realPerson, sourceNames }) => !realPerson && sourceNames.length > 0)
+  const isKept = recipeOf(row).keepsRefusedFacesAway === true && !filmsPhoto(row.scene);
+  const characters = (isKept ? filmedCast(row.scene) : []).filter(({ realPerson, known, sourceNames }) => known === true && !realPerson && sourceNames.length > 0)
     .map(({ sourceNames, faceAway }) => ({ names: [...sourceNames], face: faceAway !== true }));
   return { film_tries: [...readFilmTries(row.film_tries), { at: new Date(context.deps.now()).toISOString(), refused, characters }] };
 }
 
 /** Every film of the last days, this run's among them; none when they cannot be read, which only costs a try. */
-async function recentFilmTries(context: PassContext): Promise<FilmTry[]> {
+async function recentFilmTries(context: PassContext): Promise<RememberedFilm[]> {
   const since = new Date(context.deps.now() - FILM_TRIES_COUNT_FOR_MS).toISOString();
   const { data, error } = await context.client.from(TABLE)
     .select('film_tries')
@@ -587,7 +590,7 @@ async function recentFilmTries(context: PassContext): Promise<FilmTry[]> {
     logBackendWarning('anime_studio_film_tries_not_read', { error });
     return [];
   }
-  return ((data ?? []) as Array<Pick<AnimeStudioRunRow, 'film_tries'>>).flatMap((row) => readFilmTries(row.film_tries)).filter(({ at }) => at >= since);
+  return ((data ?? []) as Array<Pick<AnimeStudioRunRow, 'film_tries'>>).map((row) => readFilmTries(row.film_tries).filter(({ at }) => at >= since)).filter((film) => film.length > 0);
 }
 
 async function settleWriterCharge(context: PassContext, row: AnimeStudioRunRow, outcome: 'succeeded' | 'refunded', note: string) {
@@ -1125,10 +1128,12 @@ export async function resumeAnimeStudioRun(client: SupabaseClient, userId: strin
 export type AnimeStudioRunDto = AnimeStudioRunView;
 
 /** A stage as the template names it on a first try; after a refusal every template says the same. */
-function stageLabelOf(recipe: StudioRecipe, row: Pick<AnimeStudioRunRow, 'status' | 'rewrites_used' | 'film_tries'>): string {
+function stageLabelOf(recipe: StudioRecipe, row: Pick<AnimeStudioRunRow, 'status' | 'rewrites_used' | 'film_tries'> & Partial<Pick<AnimeStudioRunRow, 'pending_rewrite'>>): string {
   const stages: Readonly<Partial<Record<AnimeStudioStatus, string>>> = recipe.words.stages ?? {};
   const filmedAgain = row.status === 'filming' && readFilmTries(row.film_tries).some(({ refused }) => refused);
-  return (row.rewrites_used === 0 && !filmedAgain ? stages[row.status] : undefined) ?? animeStudioStageLabel(row.status, row.rewrites_used, filmedAgain);
+  // One being written counts: a rewrite reads no pages again, whatever its template says of a first write.
+  const rewrites = row.rewrites_used + (row.pending_rewrite ? 1 : 0);
+  return (rewrites === 0 && !filmedAgain ? stages[row.status] : undefined) ?? animeStudioStageLabel(row.status, rewrites, filmedAgain);
 }
 
 /** The run as its owner sees it: never the names it was written from, nor the brief. */

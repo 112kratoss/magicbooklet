@@ -26,7 +26,7 @@ import {
   type EnhancerContext,
 } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
-import type { FilmTry } from '@/lib/film-refusal-memory';
+import type { RememberedFilm } from '@/lib/film-refusal-memory';
 import { StudioPicturesRefusedError, studioAspectRatio, type StudioRecipe } from '@/lib/studio-recipe';
 import {
   ANIME_STUDIO_ASPECT_RATIO,
@@ -46,6 +46,8 @@ export type AnimeStudioCastMember = Readonly<{
   look: string;
   /** A real human named in the idea: filmed as an original character with an original face. */
   realPerson: boolean;
+  /** The film model knows them from their own series, in a template whose reader says so. */
+  known?: boolean;
   /** The film never shows their face, which the film model refuses: their look says nothing of it. */
   faceAway?: true;
 }>;
@@ -108,7 +110,7 @@ export type AnimeStudioWriteInput = Readonly<{
   /** On a rewrite: whether the run's film starts from a frame (the person's or its own). */
   runHasFrame?: boolean;
   /** What became of the films of the last days, in a template that asks for it (`StudioRecipe.keepsRefusedFacesAway`). */
-  filmTries?: readonly FilmTry[];
+  filmTries?: readonly RememberedFilm[];
   /** Absolute time (ms since epoch) the whole write must answer by. */
   answerBy: number;
 }>;
