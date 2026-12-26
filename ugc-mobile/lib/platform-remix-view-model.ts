@@ -3,6 +3,7 @@ import {
   platformRemixOf,
   type PlatformRemix,
   type PlatformRemixRecipe,
+  type RecipeVersion,
   type RemixLinkRecipeItem,
 } from './platform-remix/platform-remix';
 import { formatUnlockCreditPrice } from './pricing';
@@ -87,6 +88,17 @@ export function platformRemixFor({ item, media, bundle }: {
       remixLinkCount: bundle.lockedPreview?.itemCounts?.remix_link ?? 0,
     },
   });
+}
+
+/** Where a link stands in the recipe, for a page that leads to it: in the recipe as it is now, or in the version they took. Null for a Remix whose link is not read. */
+export function remixLinkRowOf(
+  remix: PlatformRemix | null,
+  bundle: Pick<MarketplaceResourceDetail, 'resources'> | null | undefined,
+): { url: string; version: RecipeVersion } | null {
+  if (remix?.kind === 'in-recipe') return { url: remix.url, version: remix.version };
+  if (remix?.kind !== 'open') return null;
+  const holdsIt = bundle?.resources?.items?.some((entry) => entry.type === 'remix_link' && entry.externalUrl?.trim() === remix.url);
+  return { url: remix.url, version: holdsIt ? 'current' : 'taken' };
 }
 
 /** What the recipe costs: its own price once it is read, the list's until then. */

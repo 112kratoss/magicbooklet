@@ -6,7 +6,7 @@ import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 
 type MockProps = { children?: React.ReactNode; label?: string } & Record<string, unknown>;
 
-const { remixPress, sendAccessibilityEvent, authState, bundleContentProps, generationSetupState, mutationOptions, queryOptions, queryState, mutationState, router, showActionSheet } = vi.hoisted(() => ({
+const { remixPress, sendAccessibilityEvent, navState, authState, bundleContentProps, generationSetupState, mutationOptions, queryOptions, queryState, mutationState, router, showActionSheet } = vi.hoisted(() => ({
   // The Remix of a post made elsewhere: what a press asks for, and where it leaves to.
   remixPress: { press: vi.fn(), ask: vi.fn(), open: vi.fn(), inView: null as { id: string; media: unknown } | null },
   authState: {
@@ -30,6 +30,8 @@ const { remixPress, sendAccessibilityEvent, authState, bundleContentProps, gener
   mutationState: { mutate: vi.fn(), isPending: false, error: null as unknown },
   router: { push: vi.fn() },
   sendAccessibilityEvent: vi.fn(),
+  // Whether the page's screen is the one in front.
+  navState: { focused: true },
   showActionSheet: vi.fn(),
 }));
 
@@ -94,6 +96,8 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/action-sheet', () => ({ showActionSheet }));
 
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => navState.focused }));
+
 vi.mock('@/lib/use-platform-remix-press', () => ({
   askToLeaveForRemix: remixPress.ask,
   openRemixLink: remixPress.open,
@@ -151,7 +155,7 @@ vi.mock('@/components/post-resource-bundle-content', () => ({
   ),
 }));
 
-import { leadToRemixLink, runRemixLinkPress } from '@/lib/remix-link-state';
+import { leadToRemixLink, REMIX_LINK_LEAD_MS, runRemixLinkPress } from '@/lib/remix-link-state';
 import { PostDetailsPage } from '@/components/post-details-page';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '@/lib/creator-profile-opening';
 import { postViewCountLabels } from '@/lib/view-count/view-count';
@@ -1261,6 +1265,7 @@ describe('the Remix of a post made on another platform', () => {
     remixPress.ask.mockReset();
     remixPress.open.mockReset();
     sendAccessibilityEvent.mockClear();
+    navState.focused = true;
     showActionSheet.mockClear();
     mutationState.mutate.mockClear();
     router.push.mockClear();
@@ -1293,6 +1298,10 @@ describe('the Remix of a post made on another platform', () => {
     const tree = render(page({ item, mediaInView: picture }));
     press(tree, 'Remix link · Free. Gets the free recipe of Minnal Murali, which holds a link to remix it on another site');
     expect(remixPress.press).toHaveBeenCalledWith({ item, media: picture });
+    // Once the recipe is read, the press starts from the copy the button was drawn from.
+    queryState.current = recipe('', { viewerCanAccess: false, resources: null });
+    press(render(page({ item, mediaInView: picture })), 'Remix link · Free. Gets the free recipe of Minnal Murali, which holds a link to remix it on another site');
+    expect(remixPress.press.mock.calls.at(-1)![0].bundle).toMatchObject({ id: 'bundle-1' });
     expect(remixPress.inView).toEqual({ id: 'post-1', media: picture });
   });
 
@@ -1436,6 +1445,72 @@ describe('the Remix of a post made on another platform', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Second review of #1209.
+  describe('asked for the link from outside the page', () => {
+    const NAMED = 'https://higgsfield.ai/share/x';
+    const asked = (id: string, props: Partial<React.ComponentProps<typeof PostDetailsPage>> = {}) => {
+      const item = made({ viewerHasIt: true }, { id });
+      const tree = render(page({ item, ...props }));
+      renderer.act(() => { leadToRemixLink(id); });
+      return { tree, again: (next: Partial<React.ComponentProps<typeof PostDetailsPage>>) => renderer.act(() => { tree.update(page({ item, ...next })); }) };
+    };
+
+    it('leads to the link itself where the site is one the button names too', () => {
+      queryState.current = recipe(NAMED);
+      const { tree } = asked('post-named');
+      expect(contentKeyProps().linkRow).toMatchObject({ url: NAMED });
+      renderer.act(() => { tree.unmount(); });
+    });
+
+    it('answers from the page in front alone, once it is open and has drawn its recipe', () => {
+      queryState.current = recipe(NAMED);
+      navState.focused = false;
+      const { tree, again } = asked('post-covered');
+      expect(contentKeyProps().linkRow).toBeNull();
+      navState.focused = true;
+      again({ active: false });
+      expect(contentKeyProps().linkRow).toBeNull();
+      again({});
+      expect(contentKeyProps().linkRow).toMatchObject({ url: NAMED });
+      renderer.act(() => { tree.unmount(); });
+    });
+
+    it('scrolls once the recipe is drawn, where the page was still being built when it was asked', () => {
+      vi.useFakeTimers();
+      try {
+        queryState.current = recipe(NAMED);
+        const scrollTo = vi.fn();
+        const measureLayout = (_content: unknown, done: (x: number, y: number) => void) => done(0, 640);
+        const item = made({ viewerHasIt: true }, { id: 'post-building' });
+        let tree!: renderer.ReactTestRenderer;
+        renderer.act(() => { tree = renderer.create(page({ item, parts: 2 }), { createNodeMock: () => ({ scrollTo, measureLayout }) }); });
+        renderer.act(() => { leadToRemixLink('post-building'); });
+        renderer.act(() => { vi.advanceTimersByTime(1000); });
+        expect(scrollTo).not.toHaveBeenCalled();
+        renderer.act(() => { tree.update(page({ item, parts: 3 })); });
+        renderer.act(() => { vi.advanceTimersByTime(1000); });
+        expect(scrollTo).toHaveBeenCalledTimes(1);
+        renderer.act(() => { tree.unmount(); });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is not led there by an asking from half a minute ago', () => {
+      vi.useFakeTimers();
+      try {
+        queryState.current = recipe(NAMED);
+        const { tree, again } = asked('post-later', { active: false });
+        renderer.act(() => { vi.advanceTimersByTime(REMIX_LINK_LEAD_MS); });
+        again({});
+        expect(contentKeyProps().linkRow).toBeNull();
+        renderer.act(() => { tree.unmount(); });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('leads to a link it will not name, in the version that holds it', () => {

@@ -9,6 +9,8 @@ import { useSyncExternalStore } from 'react';
 const running = new Set<string>();
 /** The post whose Details page is asked to lead to its remix link, and which asking it is. */
 let lead: { itemId: string; at: number } | null = null;
+/** How long an asking waits for its page. A reader who left before the page could answer is not led there on a later visit. */
+export const REMIX_LINK_LEAD_MS = 30_000;
 let leads = 0;
 
 const listeners = new Set<() => void>();
@@ -40,8 +42,10 @@ export function useRemixLinkRunning(itemId: string) {
 /** Asks the post's Details page to lead to its remix link; the caller brings the page into view. */
 export function leadToRemixLink(itemId: string) {
   leads += 1;
-  lead = { itemId, at: leads };
+  const at = leads;
+  lead = { itemId, at };
   changed();
+  setTimeout(() => answerRemixLinkLead(at), REMIX_LINK_LEAD_MS);
 }
 
 /** The asking the post's Details page has yet to answer, or 0. */

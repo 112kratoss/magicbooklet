@@ -281,6 +281,27 @@ describe('UnlockRemixPrompt', () => {
     expect(routerState.push).toHaveBeenCalledWith('/pricing');
   });
 
+  // Second review of #1209: the list said 1,200, the press had just read 900, and a reader with
+  // 1,000 was told to buy credits.
+  it('sells at the price just read, where the item it was opened from is behind', async () => {
+    authState.credits = 1000;
+    authState.marketplaceSpendableCredits = 1000;
+    const item = lockedRemixItem();
+    const listed = {
+      ...item,
+      resource: { resourceId: 'asset-123', priceUsdCents: 1200 },
+      details: { ...item.details!, unlock: { ...item.details!.unlock!, priceLabel: '1,200 credits' } },
+    } as unknown as ImmersivePreviewItem;
+    const { tree } = renderPrompt({ item: listed, priceNow: 900 });
+    const cta = findPressableByAccessibilityLabel(tree.root, 'Unlock for 900 credits');
+    expect(cta.props.disabled).not.toBe(true);
+    dialogState.showConfirmDialog.mockResolvedValue(true);
+    authState.api.unlockBundleWithCredits.mockResolvedValue({ success: true, credits: 100 });
+    renderer.act(() => { cta.props.onPress(); });
+    await flush();
+    expect(authState.api.unlockBundleWithCredits).toHaveBeenCalledWith('post-123', 900);
+  });
+
   it('says why a total that covers the price cannot buy it', () => {
     // 1,200 credits, every one of them welcome or referral credits.
     authState.credits = 1200;

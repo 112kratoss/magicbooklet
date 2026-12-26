@@ -343,6 +343,7 @@ import type { FeedUndoNoticeModel } from '@/components/feed-undo-notice';
 import { focusedRouteReturnPath } from '@/lib/auth-navigation';
 import { haptic } from '@/lib/haptics';
 import { immersiveViewerReturnPath, type ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
+import { buildImmersiveSlidePages } from '@/lib/immersive-slide-pages';
 import { REMIX_LAUNCH_PARAM, findRemixLaunch, startShowcaseRemix } from '@/lib/remix-start';
 import {
   filterAnonymousSessionShowcaseFeedItems,
@@ -354,6 +355,7 @@ import { answerRemixLinkLead, useRemixLinkLead } from '@/lib/remix-link-state';
 import type { CreatorProfileResponse, ShowcaseFeedItem, ShowcaseFeedResponse } from '@/lib/types';
 import { creatorFollowStateQueryKey } from '@/lib/use-creator-follow';
 import { useViewerActionHandlers } from '@/lib/use-viewer-action-handlers';
+import { slidePageKey } from '@/lib/viewer-position';
 
 const LANE = { sort: 'for-you' } as const;
 const maya = { id: 'creator-maya', username: 'maya' };
@@ -1099,6 +1101,41 @@ describe("the reel's Remix of a post made elsewhere", () => {
     expect(authState.api.unlockFreeBundle).not.toHaveBeenCalled();
   });
 
+  it('opens the sheet at the price it has just read, not the list\'s', async () => {
+    const link = linkTo('https://higgsfield.ai/share/made-up-id');
+    seed(link, { accessMode: 'paid', priceUsdCents: 1200 });
+    readsAs(link, { accessMode: 'paid', priceUsdCents: 900, viewerCanAccess: false, viewerHasPurchased: false, resources: null });
+    const tree = await renderReel('post-b');
+    expect(unlockSheet(tree).priceNow).toBeNull();
+    await pressRow();
+    expect(unlockSheet(tree)).toMatchObject({ visible: true, priceNow: 900 });
+  });
+
+  it('opens the link of the picture in view, on a post where it is for that one alone', async () => {
+    const link = linkTo('https://higgsfield.ai/share/made-up-id', ['one']);
+    seed(link, { viewerHasUnlocked: true });
+    readsAs(link);
+    const tree = await renderReel('post-b');
+    await pressRow();
+    expect(dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Remix on Higgsfield?' }));
+
+    // Turned to the other picture before the answer came: nothing is asked about the first.
+    dialogs.confirm.mockClear();
+    queryClient.removeQueries({ queryKey: ['post-resource-bundle'] });
+    const read = await authState.api.getMarketplaceResourceDetail();
+    const answer = deferred<unknown>();
+    authState.api.getMarketplaceResourceDetail.mockReturnValueOnce(answer.promise);
+    await act(async () => { (screenState.callbacksFor!(activeItem()).onRecreate as () => void)(); });
+    const list = tree.root.findByType('flat-list' as never).props as {
+      renderItem: (info: { item: ImmersivePreviewItem; index: number }) => React.ReactElement<{ onPageChange: (itemId: string, pageKey: string) => void }>;
+    };
+    const pages = buildImmersiveSlidePages(activeItem());
+    act(() => { list.renderItem({ item: activeItem(), index: 1 }).props.onPageChange('post-b', slidePageKey(pages[1])); });
+    await act(async () => { answer.resolve(read); });
+    await settle();
+    expect(dialogs.confirm).not.toHaveBeenCalled();
+  });
+
   it('asks a signed-out reader to join before a free recipe is taken, and brings them back', async () => {
     authState.user = null;
     authState.identityUserId = 'guest-1';
@@ -1113,9 +1150,16 @@ describe("the reel's Remix of a post made elsewhere", () => {
     const strange = linkTo('https://kling.ai-app.example.com/x');
     seed(strange, { viewerHasUnlocked: true });
     readsAs(strange);
-    await renderReel('post-b');
+    const reel = await renderReel('post-b');
+    // The slide in view, as it hands the reel its way to the Details page.
+    const list = reel.root.findByType('flat-list' as never).props as {
+      renderItem: (info: { item: ImmersivePreviewItem; index: number }) => React.ReactElement<{ activeSlideRef: { current: unknown } }>;
+    };
+    const openDetails = vi.fn();
+    list.renderItem({ item: activeItem(), index: 1 }).props.activeSlideRef.current = { openDetails, showMedia: vi.fn() };
     await pressRow();
     expect(dialogs.confirm).not.toHaveBeenCalled();
+    expect(openDetails).toHaveBeenCalledTimes(1);
     expect(ledTo()).toBe(true);
 
     const priced = linkTo('https://higgsfield.ai/share/made-up-id');

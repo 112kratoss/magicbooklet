@@ -7,6 +7,7 @@ import {
   getPlatformRemixDetailsSpoken,
   getPlatformRemixRailButton,
   platformRemixFor,
+  remixLinkRowOf,
 } from '@/lib/platform-remix-view-model';
 import type { MarketplaceResourceDetail, ShowcaseFeedItem } from '@/lib/types';
 import { applyBundleUnlockToItem } from '@/lib/unlock-cache';
@@ -229,14 +230,14 @@ describe('a press', () => {
 
   it('never spends: a paid recipe is answered as locked, whatever the list said', async () => {
     const paid = press({ item: listedPaid(), readRecipe: vi.fn(async () => recipe(PAID)) });
-    await expect(paid.result).resolves.toEqual({ kind: 'locked' });
+    await expect(paid.result).resolves.toEqual({ kind: 'locked', priceUsdCents: 900 });
     expect(paid.calls.claim).not.toHaveBeenCalled();
 
     const stale = press({
       item: read(madeElsewhere({}, { viewerHasUnlocked: true })),
       readRecipe: vi.fn(async () => recipe(PAID)),
     });
-    await expect(stale.result).resolves.toEqual({ kind: 'locked' });
+    await expect(stale.result).resolves.toEqual({ kind: 'locked', priceUsdCents: 900 });
   });
 
   // Reviews of #1209: the list a button is drawn from can be a week old.
@@ -256,7 +257,7 @@ describe('a press', () => {
 
   it('answers from the recipe as it is now where the claim is refused: priced since, or withdrawn', async () => {
     const priced = press({ claim: vi.fn(async () => { throw failure(400); }), readRecipe: vi.fn(async () => recipe(PAID)) });
-    await expect(priced.result).resolves.toEqual({ kind: 'locked' });
+    await expect(priced.result).resolves.toEqual({ kind: 'locked', priceUsdCents: 900 });
     expect(priced.calls.readRecipe).toHaveBeenCalledWith({ fresh: true });
     expect(priced.calls.onRecipeTaken).not.toHaveBeenCalled();
     const withdrawn = press({
@@ -280,6 +281,30 @@ describe('a press', () => {
     const behind = press({ item: listedPaid(), afterUnlock: true, readRecipe: vi.fn(async () => recipe(PAID)) });
     await expect(behind.result).rejects.toThrow('The recipe is yours, but it could not be opened here. Try again.');
     expect(behind.calls.claim).not.toHaveBeenCalled();
+  });
+
+  // Second review of #1209: only the claim and the read had the limit, and what stood between them did not.
+  it('is held up by nothing the caches do once the recipe is theirs', async () => {
+    const failed = press({ onRecipeTaken: vi.fn(async () => { throw new Error('refresh failed'); }) });
+    await expect(failed.result).resolves.toMatchObject({ kind: 'open' });
+    vi.useFakeTimers();
+    try {
+      const stalled = press({ onRecipeTaken: vi.fn(() => new Promise<void>(() => undefined)) });
+      await vi.advanceTimersByTimeAsync(PLATFORM_REMIX_WAIT_MS);
+      await expect(stalled.result).resolves.toMatchObject({ kind: 'open' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('knows which version of the recipe holds a link a page leads to', () => {
+    const item = read(madeElsewhere({}, { viewerHasUnlocked: true }));
+    const now = recipe();
+    expect(remixLinkRowOf(platformRemixFor({ item, media: null, bundle: now }), now)).toEqual({ url: HIGGSFIELD, version: 'current' });
+    const taken = recipe({ resources: { items: [], sections: [] }, purchasedRevision: { resources: { items: [link()], sections: [] } } });
+    expect(remixLinkRowOf(platformRemixFor({ item, media: null, bundle: taken }), taken)).toEqual({ url: HIGGSFIELD, version: 'taken' });
+    expect(remixLinkRowOf({ kind: 'read' }, now)).toBeNull();
+    expect(remixLinkRowOf(null, now)).toBeNull();
   });
 
   it('waits fifteen seconds for each answer, then settles or says so', async () => {

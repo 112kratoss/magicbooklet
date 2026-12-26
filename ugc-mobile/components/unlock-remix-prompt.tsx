@@ -20,6 +20,7 @@ export function UnlockRemixPrompt({
   onClose,
   onUnlocked,
   authReturnTo,
+  priceNow = null,
   visible,
 }: {
   authReturnTo?: string;
@@ -27,6 +28,8 @@ export function UnlockRemixPrompt({
   item: ImmersivePreviewItem | null;
   onClose: () => void;
   onUnlocked: (item: ImmersivePreviewItem) => void | Promise<void>;
+  /** The recipe's price where the press that opened this has just read it: the item's own can be behind. */
+  priceNow?: number | null;
   visible: boolean;
 }) {
   const theme = useAppTheme();
@@ -52,7 +55,7 @@ export function UnlockRemixPrompt({
         postId: unlock.postId,
         resourceId: unlock.resourceId,
         accessMode: unlock.accessMode,
-        priceUsdCents: typeof resource?.priceUsdCents === 'number' ? resource.priceUsdCents : null,
+        priceUsdCents: priceNow ?? (typeof resource?.priceUsdCents === 'number' ? resource.priceUsdCents : null),
         priceLabel: unlock.priceLabel,
       }
       : null,

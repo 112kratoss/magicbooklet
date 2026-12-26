@@ -512,6 +512,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const [commentsOpenItemId, setCommentsOpenItemId] = useState<string | null>(null);
   const [commentsReplyToId, setCommentsReplyToId] = useState<string | null>(null);
   const [unlockRemixOpenItemId, setUnlockRemixOpenItemId] = useState<string | null>(null);
+  // The price a press on a remix link has just read, for the sheet it opens on that post.
+  const [remixLinkPrice, setRemixLinkPrice] = useState<{ itemId: string; priceUsdCents: number | null } | null>(null);
   // Remixing is two round trips — this endpoint, then the restore on the
   // create screen — and the tap has to look like it landed for both.
   const [remixingItemId, setRemixingItemId] = useState<string | null>(null);
@@ -1529,6 +1531,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         return;
       }
       if (next.kind === 'locked' && item.platformRemix?.accessMode === 'paid') {
+        setRemixLinkPrice({ itemId: item.id, priceUsdCents: next.priceUsdCents });
         setUnlockRemixOpenItemId(item.id);
         return;
       }
@@ -2406,6 +2409,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         item={unlockRemixSheetItem}
         onClose={() => setUnlockRemixOpenItemId(null)}
         onUnlocked={(item) => recreateItem(item, { afterUnlock: true })}
+        priceNow={remixLinkPrice && remixLinkPrice.itemId === unlockRemixSheetItem?.id ? remixLinkPrice.priceUsdCents : null}
         visible={Boolean(unlockRemixOpenItemId)}
       />
       </AppSchemeScope>

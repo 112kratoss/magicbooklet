@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import React from 'react';
 import renderer from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +19,7 @@ vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => nav.focused }));
 vi.mock('@/lib/dialog', () => dialog);
 vi.mock('@/lib/haptics', () => ({ haptic }));
 
+import { PLATFORM_REMIX_WAIT_MS } from '@/lib/platform-remix-press';
 import { readRecipeUnlockedNotice } from '@/lib/recipe-unlocked-notice';
 import { useRemixLinkRunning } from '@/lib/remix-link-state';
 import type { ShowcaseMediaItem } from '@/lib/types';
@@ -166,6 +167,61 @@ describe('a press on a remix link', () => {
     expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
   });
 
+  // Second review of #1209: the button is drawn for the picture under the finger, and the reel says
+  // where it is only once the swipe has stopped. The press was dropped, with nothing said.
+  it('answers a press made before the swipe to its picture has stopped, and not one from a third picture', async () => {
+    const { item, pictures, read } = gallery([linkFor(LINK, ['two'])]);
+    api.getMarketplaceResourceDetail.mockResolvedValue(read);
+    await mount({ id: 'post-1', media: pictures[0] }).press({ item, media: pictures[1] });
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+
+    const answer = heldRead();
+    const screen = mount({ id: 'post-1', media: pictures[0] });
+    const pressed = screen.press({ item, media: pictures[1] });
+    screen.turnTo({ id: 'post-1', media: picture('three') });
+    answer(read);
+    await expect(pressed).resolves.toBeNull();
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing of a read that failed once the reader has left', async () => {
+    let fail!: (error: Error) => void;
+    api.getMarketplaceResourceDetail.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    const screen = mount();
+    const pressed = screen.press({ item: post(true), media: null });
+    screen.turnTo({ id: 'post-2', media: null });
+    await vi.waitFor(() => expect(api.getMarketplaceResourceDetail).toHaveBeenCalled());
+    fail(new Error('Network request failed'));
+    await expect(pressed).resolves.toBeNull();
+    expect(dialog.showErrorDialog).not.toHaveBeenCalled();
+  });
+
+  // Second review of #1209: with the Details page's own re-read stalled, the button turned for 76 s.
+  it('ends within one wait of a claim that landed on a connection that then died, and says the recipe is theirs at once', async () => {
+    vi.useFakeTimers();
+    try {
+      const before = readRecipeUnlockedNotice()?.id ?? 0;
+      const { client, press } = mount();
+      const recipeOf = postRecipeQuery(api as never, { postId: 'post-1', resourceId: 'bundle-1' }, 'viewer-1');
+      client.setQueryData(recipeOf.queryKey, { bundle: { ...recipe().bundle, viewerCanAccess: false, resources: null } });
+      // The page on screen, which reads again when the recipe is told to be old.
+      const page = new QueryObserver(client, { ...recipeOf, retry: 1 });
+      const leave = page.subscribe(() => undefined);
+      api.getMarketplaceResourceDetail.mockImplementation(() => new Promise(() => undefined));
+      let ended = false;
+      const pressed = press({ item: post(false), media: null }).then(() => { ended = true; });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(readRecipeUnlockedNotice()?.id ?? 0).toBeGreaterThan(before);
+      await vi.advanceTimersByTimeAsync(PLATFORM_REMIX_WAIT_MS);
+      expect(ended).toBe(true);
+      await pressed;
+      leave();
+    } finally {
+      vi.useRealTimers();
+      api.getMarketplaceResourceDetail.mockReset();
+    }
+  });
+
   it('says there is no link on a picture none is for, before it sells or sends anyone to sign up', async () => {
     const { item, pictures } = gallery([linkFor(LINK, ['two'])], { viewerHasIt: false, accessMode: 'paid', priceLabel: '900 credits' });
     for (const user of [{ id: 'viewer-1' }, null]) {
@@ -180,9 +236,22 @@ describe('a press on a remix link', () => {
   it('hands a signed-out reader to sign-up, or to what a paid recipe costs, and reads nothing', async () => {
     auth.user = null;
     await expect(mount().press({ item: post(false), media: null })).resolves.toEqual({ kind: 'sign-in' });
-    await expect(mount().press({ item: post(false, {}, { accessMode: 'paid' }), media: null })).resolves.toEqual({ kind: 'locked' });
+    await expect(mount().press({ item: post(false, {}, { accessMode: 'paid' }), media: null })).resolves.toEqual({ kind: 'locked', priceUsdCents: null });
     expect(api.unlockFreeBundle).not.toHaveBeenCalled();
     expect(api.getMarketplaceResourceDetail).not.toHaveBeenCalled();
+  });
+
+  it('settles a claim that never answered by a read of its own, not by one that left before it', async () => {
+    const { client, press } = mount();
+    const answerBefore = heldRead();
+    void client.fetchQuery(postRecipeQuery(api as never, { postId: 'post-1', resourceId: 'bundle-1' }, 'viewer-1')).catch(() => undefined);
+    api.unlockFreeBundle.mockRejectedValue(new Error('Network request failed'));
+    const pressed = press({ item: post(false), media: null });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    answerBefore({ bundle: { ...recipe().bundle, viewerCanAccess: false, resources: null } });
+    await expect(pressed).resolves.toBeNull();
+    expect(dialog.showErrorDialog).not.toHaveBeenCalled();
+    expect(dialog.showConfirmDialog).toHaveBeenCalledTimes(1);
   });
 
   it('never keeps the answer of a read that left before the claim', async () => {

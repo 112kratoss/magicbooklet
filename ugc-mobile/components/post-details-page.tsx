@@ -27,8 +27,9 @@ import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { formatCompactCount } from '@/lib/home-view-model';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { PLATFORM_REMIX_WORDS } from '@/lib/platform-remix/platform-remix';
-import { getPlatformRemixDetailsLabel, getPlatformRemixDetailsSpoken, platformRemixFor } from '@/lib/platform-remix-view-model';
+import { getPlatformRemixDetailsLabel, getPlatformRemixDetailsSpoken, platformRemixFor, remixLinkRowOf } from '@/lib/platform-remix-view-model';
 import {
   buildGenerationStats,
   buildPostDetailsMeta,
@@ -240,11 +241,13 @@ export function PostDetailsPage({
   };
   // The reel, or this page's own ••• row, asks for the link: led to once the recipe is read and drawn.
   const leadAsked = useRemixLinkLead(item.id);
+  const isFocused = useIsFocused();
   const recipeRead = Boolean(unlock) && !resourceQuery.isFetching;
   useEffect(() => {
-    if (!leadAsked || !active || !recipeDrawn || !recipeRead) return;
+    // By the page in front alone: the same post can be open on a screen under this one.
+    if (!leadAsked || !active || !isFocused || !recipeDrawn || !recipeRead) return;
     answerRemixLinkLead(leadAsked);
-    leadToRecipe(platformRemix?.kind === 'in-recipe' ? platformRemix : null);
+    leadToRecipe(remixLinkRowOf(platformRemix, bundle));
   });
 
   const resolveResourceFileUrl = useCallback((storagePath: string) => {

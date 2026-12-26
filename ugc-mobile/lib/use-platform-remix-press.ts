@@ -92,14 +92,17 @@ export function usePlatformRemixPress(inView: RemixLinkInView | null) {
     }
     const unlock = item.details?.unlock;
     if (!unlock) return null;
-    if (!user) return { kind: remix.kind === 'paid-recipe' ? 'locked' : 'sign-in' };
+    if (!user) return remix.kind === 'paid-recipe' ? { kind: 'locked', priceUsdCents: null } : { kind: 'sign-in' };
 
     const recipe = postRecipeQuery(api, unlock, user.id);
     const cancelReads = () => queryClient.cancelQueries({ queryKey: recipe.queryKey });
+    // A button is drawn for the picture under the finger, which a swipe can be ahead of the reel on:
+    // the reel still being where it was at the press is no picture the reader has left.
+    const settledOn = inViewRef.current?.media?.id;
     const stillInView = () => {
       const now = inViewRef.current;
       if (now?.id !== item.id) return false;
-      if (now.media?.id === media?.id) return true;
+      if (now.media?.id === media?.id || now.media?.id === settledOn) return true;
       // Another picture of the post, whose link may be the same one.
       const read = queryClient.getQueryData<MarketplaceResourceDetailResponse>(recipe.queryKey)?.bundle ?? bundle;
       return sameRemix(
@@ -123,8 +126,10 @@ export function usePlatformRemixPress(inView: RemixLinkInView | null) {
         // The page's first read, still out, left before the claim: its answer would be kept as
         // news, and say for a minute that the recipe is not theirs (review of #1209).
         await cancelReads();
-        await refreshUnlockedBundleCaches(queryClient, unlock);
         if (justTaken) announceRecipeUnlocked();
+        // Not waited for: the caches know at once, and a page's own re-read, which this starts, is
+        // the read the press joins next. Waited for, a dead connection held the button over a minute.
+        void refreshUnlockedBundleCaches(queryClient, unlock).catch(() => undefined);
       },
     }).then((result) => {
       if (!stillInView()) return null;

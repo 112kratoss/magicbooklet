@@ -9,8 +9,9 @@ export type PlatformRemixPressResult =
   | Extract<PlatformRemix, { kind: 'open' }>
   /** The link is at an address the app will not name: the caller leads to the recipe, which holds it. */
   | Extract<PlatformRemix, { kind: 'in-recipe' }>
-  /** The recipe costs credits and is not theirs, and holds a link for this picture: the caller sells it. */
-  | { kind: 'locked' }
+  /** The recipe costs credits and is not theirs, and holds a link for this picture: the caller sells
+   * it, at the price just read, which the list's can be behind. */
+  | { kind: 'locked'; priceUsdCents: number | null }
   /** No link for this picture: it never had one, or its creator has since taken it out. */
   | { kind: 'gone' };
 
@@ -64,10 +65,11 @@ export async function pressPlatformRemix({ item, media, bundle = null, afterUnlo
   claim: () => Promise<PostResourceBundleFreeUnlockResponse>;
   /** The recipe; `fresh` where one read moments ago, or on its way already, will not do. */
   readRecipe: (options: { fresh: boolean }) => Promise<MarketplaceResourceDetail>;
-  /** The recipe is theirs: the caches learn it, and it is said where this press took it. */
+  /** The recipe is theirs: the caches learn it, and it is said where this press took it. What fails here, or never ends, holds nothing up. */
   onRecipeTaken: (claim: { justTaken: boolean }) => Promise<void>;
 }): Promise<PlatformRemixPressResult> {
   let theirs = afterUnlock;
+  let priceUsdCents: number | null = null;
 
   const take = async () => {
     const taken = await inTime(claim()).then(
@@ -82,7 +84,7 @@ export async function pressPlatformRemix({ item, media, bundle = null, afterUnlo
     );
     if (!taken) return false;
     theirs = true;
-    await onRecipeTaken(taken);
+    await inTime(onRecipeTaken(taken)).catch(() => undefined);
     return true;
   };
 
@@ -92,6 +94,7 @@ export async function pressPlatformRemix({ item, media, bundle = null, afterUnlo
       if (statusOf(error) === 404) return null;
       throw error;
     });
+    priceUsdCents = recipe?.priceUsdCents ?? null;
     return recipe && platformRemixFor({ item, media, bundle: recipe });
   };
 
@@ -108,5 +111,5 @@ export async function pressPlatformRemix({ item, media, bundle = null, afterUnlo
   if (remix.kind === 'open' || remix.kind === 'in-recipe') return remix;
   // Theirs, and this read does not know it yet: never offered for sale again.
   if (theirs) throw new Error(PLATFORM_REMIX_WORDS.recipeTakenUnread);
-  return { kind: 'locked' };
+  return { kind: 'locked', priceUsdCents };
 }
