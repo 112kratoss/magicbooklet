@@ -202,3 +202,47 @@ describe('the reel rail Remix behind a paid recipe', () => {
     expect(button!.findAll((node) => String(node.type) === 'lock-icon')).toHaveLength(0);
   });
 });
+
+describe('the reel rail on a post made elsewhere', () => {
+  const linked = (listing: Record<string, unknown> = {}) => reelItem({
+    generationId: null,
+    remixAccess: null,
+    madeElsewhere: true,
+    platformRemix: {
+      accessMode: 'free', priceLabel: 'Free', viewerHasIt: false, remixLinkCount: 1,
+      preview: [{ type: 'remix_link', scope: { kind: 'media', mediaKeys: ['one'] } }],
+      ...listing,
+    },
+    mediaItems: [{ id: 'one', mediaKey: 'one' }, { id: 'two', mediaKey: 'two' }],
+    availableActions: ['save', 'comment', 'share', 'platform-remix', 'view-details'],
+  } as unknown as Partial<ImmersivePreviewItem>);
+  const words = (button: renderer.ReactTestInstance) => button.findAll((node) => String(node.type) === 'text').map((node) => node.props.children);
+
+  it('says it is a link, and hands the press to the reel', () => {
+    const onRecreate = vi.fn();
+    const button = remixButton(
+      renderRail(linked(), { onRecreate }),
+      'Remix link · Free. Gets the free recipe of Neon portrait, which holds a link to remix it on another site',
+    );
+    expect(words(button!)).toEqual(['Remix link']);
+    expect(button!.findAll((node) => String(node.type) === 'repeat-icon')).toHaveLength(1);
+    renderer.act(() => button!.props.onPress());
+    expect(onRecreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws the lock and the price behind a paid recipe', () => {
+    const button = remixButton(
+      renderRail(linked({ accessMode: 'paid', priceLabel: '900 credits' })),
+      'Remix link · 900 credits. Goes to the recipe of Neon portrait, which holds a link to remix it on another site',
+    );
+    expect(words(button!)).toEqual(['900 credits']);
+    expect(button!.findAll((node) => String(node.type) === 'lock-icon')).toHaveLength(1);
+  });
+
+  it('stays in place, and off, on a picture the link is not for', () => {
+    const item = linked({ viewerHasIt: true });
+    const label = 'Remix link of Neon portrait, to remix it on another site';
+    expect(remixButton(renderRail(item), label)!.props.disabled).toBe(false);
+    expect(remixButton(renderRail({ ...item, mediaItems: [...item.mediaItems].reverse() }), label)!.props.disabled).toBe(true);
+  });
+});

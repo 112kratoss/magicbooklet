@@ -334,6 +334,13 @@ describe('PostResourceBundleContent', () => {
     expect(onOpenUrl).toHaveBeenCalledWith('https://example.com/workflow');
     expect(onOpenUrl).toHaveBeenCalledWith('https://example.com/remix');
     expect(onOpenFile).toHaveBeenCalledWith(expect.objectContaining({ storagePath: 'user/source.zip' }));
+
+    // The page's own button leads to the link: its row says the whole address, and no other row does.
+    expect(values).not.toContain('https://example.com/remix');
+    const led = renderContent(
+      <PostResourceBundleContent linkRow={{ url: 'https://example.com/remix', ref: { current: null } }} onOpenUrl={onOpenUrl} resources={resources} />
+    );
+    expect(textValues(led).filter((value) => value.startsWith('https://'))).toEqual(['https://example.com/remix']);
   });
 
   // Neither client can open a workflow snapshot (the web shows a workflow only

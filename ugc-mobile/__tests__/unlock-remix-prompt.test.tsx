@@ -407,5 +407,13 @@ describe('UnlockRemixPrompt', () => {
     const texts = tree.root.findAll((node) => String(node.type) === 'text').map((node) => node.props.children);
     expect(texts).toEqual(expect.arrayContaining(['1,200 credits', 'The price changed to 1,200 credits.']));
   });
-});
 
+  it('says a post made elsewhere sells a link out, before it is paid for', () => {
+    const listing = { accessMode: 'paid', priceLabel: '900 credits', viewerHasIt: false, preview: null, remixLinkCount: 1 } as const;
+    const said = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => String(node.type) === 'text').map((node) => node.props.children);
+    const elsewhere = said(renderPrompt({ item: lockedRemixItem({ madeElsewhere: true, platformRemix: listing }) }).tree);
+    expect(elsewhere).toContain('Remix link');
+    expect(elsewhere).toContain('The recipe holds a link to remix this on another site.');
+    expect(said(renderPrompt().tree)).not.toContain('The recipe holds a link to remix this on another site.');
+  });
+});

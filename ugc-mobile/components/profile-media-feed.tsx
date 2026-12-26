@@ -603,6 +603,10 @@ export function ProfileMediaFeedScreen() {
       case 'view-shots':
         openItem(item, { initialPage: 'details' });
         return;
+      case 'platform-remix':
+        // Its Details page names the site before the reader leaves for it.
+        openItem(item, { initialPage: 'details' });
+        return;
       case 'recreate':
       case 'unlock-remix':
         recreateItem(item);
@@ -714,7 +718,7 @@ export function ProfileMediaFeedScreen() {
       // A project's shots head its Details page; anything else opens as its card does.
       openItem(item, projectOfMedia(item.mediaItems) ? { initialPage: 'details' } : {});
     },
-    onRecreate: () => recreateItem(item),
+    onRecreate: () => (item.platformRemix ? openItem(item, { initialPage: 'details' }) : recreateItem(item)),
     onShare: () => void shareItem(item),
     onDeleted: () => {
       setActionsOpenItemId(null);

@@ -6,6 +6,7 @@ import { currentInviteShareCode } from './invite-share-code-state';
 import { withInviteShareCode } from './invite-share-link/invite-share-link';
 import { SEEDANCE_PREVIEW_WORDS } from './seedance-preview/seedance-preview';
 import { postName } from './placeholder-title';
+import { PLATFORM_REMIX_WORDS } from './platform-remix/platform-remix';
 import { PROJECT_WORDS, projectOfMedia, shotCountLabel } from './post-project-policy/post-project-policy';
 import { POST_VISIBILITY_WORDS, SHARE_CREATION_LINK_LABEL } from './post-publish-policy/post-visibility';
 import type { ShareLink } from './share-sheet-content';
@@ -382,6 +383,8 @@ export function getViewerActionLabel(action: string, sourceType?: ImmersivePrevi
       return sourceType === 'showcase' ? 'Remix' : 'Recreate';
     case 'unlock-remix':
       return 'Remix';
+    case 'platform-remix':
+      return PLATFORM_REMIX_WORDS.link;
     case 'view-shots':
       return PROJECT_WORDS.seeShots;
     case 'publish':
@@ -719,6 +722,8 @@ export function getViewerActionSlots(item: ImmersivePreviewItem): ViewerActionSl
     slots.push({ id: 'create', action: 'unlock-remix', label: 'Remix', tone: 'primary' });
   } else if (available.has('recreate')) {
     slots.push({ id: 'create', action: 'recreate', label: getViewerItemActionLabel('recreate', item), tone: 'primary' });
+  } else if (available.has('platform-remix')) {
+    slots.push({ id: 'create', action: 'platform-remix', label: PLATFORM_REMIX_WORDS.link, tone: 'primary' });
   }
 
   return slots;

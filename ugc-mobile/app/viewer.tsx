@@ -136,6 +136,7 @@ import { prefetchCreatorFollowState, useCreatorFollow } from '@/lib/use-creator-
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { isAppForeground } from '@/lib/app-foreground';
 import { createPostViewLook, isReelSlideOnScreen, viewReportPostId, type PostViewLook } from '@/lib/post-view-look';
+import { usePlatformRemixPress } from '@/lib/use-platform-remix-press';
 import { usePostViewLook } from '@/lib/use-post-view-look';
 import {
   buildViewerItems,
@@ -1514,7 +1515,33 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     }
   };
 
+  const pressRemixLink = usePlatformRemixPress(activeItem?.id ?? null);
+  /** The Remix of media made on another platform: its recipe's link, for the picture in view (owner, 2026-12-24). */
+  const remixElsewhere = (item: ImmersivePreviewItem, { afterUnlock }: { afterUnlock: boolean }) => {
+    const listing = item.platformRemix;
+    if (listing?.accessMode === 'paid' && !listing.viewerHasIt && !afterUnlock) {
+      setUnlockRemixOpenItemId(item.id);
+      return;
+    }
+    if (!user) {
+      openSignUpSheet(router, returnPathFor(item));
+      return;
+    }
+    setRemixingItemId(item.id);
+    void pressRemixLink({ item, media: mediaAtViewerPosition(item, position), afterUnlock })
+      .then((next) => {
+        if (next?.kind === 'locked') setUnlockRemixOpenItemId(item.id);
+        // The link is at an address the app will not name: the Details page leads to it in the recipe.
+        if (next?.kind === 'in-recipe' && !detailsPanel) activeSlideRef.current?.openDetails();
+      })
+      .finally(() => setRemixingItemId(null));
+  };
+
   const recreateItem = async (item: ImmersivePreviewItem, { afterUnlock = false }: { afterUnlock?: boolean } = {}) => {
+    if (item.platformRemix) {
+      remixElsewhere(item, { afterUnlock });
+      return;
+    }
     // Opened from a creator's remix row: Remix goes back to that creator rather than
     // stacking a second one on the same remix draft.
     if (backToRemixCreator(item, { afterUnlock })) return;
@@ -2420,6 +2447,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           deliveryId={activeItem.recommendation?.deliveryId ?? null}
           initialReplyToId={commentsReplyToId}
           initialSection={activeItem.id === openedSection?.itemId ? openedSection.section : undefined}
+          mediaInView={mediaAtViewerPosition(activeItem, position)}
           onCommentCountChange={(commentCount) => applyCommentCount(activeItem, commentCount)}
           onActionsOpen={() => slideHandlers.onActionsOpen(activeItem.id)}
           onCreatorOpen={slideHandlers.onCreatorOpen}
@@ -3166,6 +3194,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             onComments={openComments}
             onCreatorOpen={onCreatorOpen}
             onRecreate={page.type === 'details' ? recreateFromDetails : onRecreate}
+            mediaInView={page.type === 'details' ? rememberedMedia : null}
             remixCreation={page.type === 'details' ? rememberedMedia?.creation ?? null : null}
             onSave={onSave}
             onDoubleTapSave={saveFromDoubleTap}
@@ -3366,6 +3395,7 @@ function MediaSlidePage({
   onCreatorOpen,
   onDoubleTapSave,
   onRecreate,
+  mediaInView = null,
   remixCreation = null,
   onSave,
   onShare,
@@ -3402,6 +3432,8 @@ function MediaSlidePage({
   onCreatorOpen?: (item: ImmersivePreviewItem) => void;
   onDoubleTapSave: (position: DoubleTapSavePosition) => void;
   onRecreate: (item: ImmersivePreviewItem) => void;
+  /** For the details page: the picture the reader came from. */
+  mediaInView?: ShowcaseMediaItem | null;
   /** For the details page of a post of several creations: the creation its Remix starts from. */
   remixCreation?: PostMediaCreation | null;
   onSave: (item: ImmersivePreviewItem) => void;
@@ -3436,6 +3468,7 @@ function MediaSlidePage({
           height={height}
           item={item}
           initialSection={initialSection}
+          mediaInView={mediaInView}
           onActionsOpen={onActionsOpen}
           onBack={onShowMedia}
           onComments={onComments}

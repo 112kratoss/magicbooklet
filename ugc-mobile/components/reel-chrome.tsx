@@ -10,6 +10,7 @@ import { formatCompactCount } from '@/lib/home-view-model';
 import { getLockedRemixRailLabel, hasImmersiveDetailsPage, type ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
+import { getPlatformRemixRailButton } from '@/lib/platform-remix-view-model';
 import { REEL_RAIL_COLUMN_GAP, reelChromeLayoutFor, splitReelRail } from '@/lib/reel-chrome-layout';
 import { buildReelCaption, getRailCountLabel } from '@/lib/reel-overlay-view-model';
 import { useReelStageSides } from '@/lib/reel-stage-sides';
@@ -277,19 +278,22 @@ export function ReelSlideChrome({
       // Behind a paid recipe the lock and the price, as the Home card's
       // pill draws them (B-F15): the tap opens the unlock, not the editor.
       const locked = slot.action === 'unlock-remix' ? getLockedRemixRailLabel(item) : null;
-      const CreateIcon = locked ? Lock : Repeat2;
+      // Media made on another platform: its recipe's link back there (owner, 2026-12-24). The press
+      // names the site and asks before it leaves (`lib/use-platform-remix-press.ts`).
+      const remixLink = slot.action === 'platform-remix' ? getPlatformRemixRailButton(item, mediaInView) : null;
+      const CreateIcon = locked || remixLink?.locked ? Lock : Repeat2;
       return (
         <RailActionButton
           key={slot.id}
           primary
           // Never back to undefined: Android keeps a label that is (hig-accessibility-label-states).
-          accessibilityLabel={locked?.accessibilityLabel ?? slot.label}
+          accessibilityLabel={(locked ?? remixLink)?.accessibilityLabel ?? slot.label}
           icon={<CreateIcon size={26} color="#050505" />}
-          label={locked?.label ?? slot.label}
+          label={(locked ?? remixLink)?.label ?? slot.label}
           loading={slot.action === 'unlock-remix' ? false : remixLoading}
           // A place whose creation was deleted has nothing to start from, as on the Home card:
           // a press there started another creation of the post than the page showed.
-          disabled={slot.action !== 'unlock-remix' && holdsCreations(item.mediaItems) && !creationShown}
+          disabled={remixLink?.disabled ?? (slot.action !== 'unlock-remix' && holdsCreations(item.mediaItems) && !creationShown)}
           onPress={slot.action === 'unlock-remix'
             ? () => onUnlockRemix(item)
             : () => void onRecreate(immersiveItemForCreation(item, mediaInView))}

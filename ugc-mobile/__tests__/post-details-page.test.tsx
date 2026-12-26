@@ -6,7 +6,9 @@ import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 
 type MockProps = { children?: React.ReactNode; label?: string } & Record<string, unknown>;
 
-const { authState, bundleContentProps, generationSetupState, mutationOptions, queryOptions, queryState, mutationState, router, showActionSheet } = vi.hoisted(() => ({
+const { remixPress, authState, bundleContentProps, generationSetupState, mutationOptions, queryOptions, queryState, mutationState, router, showActionSheet } = vi.hoisted(() => ({
+  // The Remix of a post made elsewhere: what a press asks for, and where it leaves to.
+  remixPress: { press: vi.fn(), ask: vi.fn(), open: vi.fn(), inView: null as string | null },
   authState: {
     user: { id: 'viewer-1' } as { id: string } | null,
     api: { getMarketplaceResourceDetail: vi.fn(), resolvePostResourceFileUrl: vi.fn() },
@@ -49,6 +51,7 @@ vi.mock('lucide-react-native', () => {
     ChevronLeft: icon('chevron-left'),
     Copy: icon('copy'),
     Crown: icon('crown'),
+    ExternalLink: icon('external-link'),
     Eye: icon('eye'),
     FileText: icon('file'),
     Lock: icon('lock'),
@@ -85,6 +88,15 @@ vi.mock('@/lib/auth', () => ({
 }));
 
 vi.mock('@/lib/action-sheet', () => ({ showActionSheet }));
+
+vi.mock('@/lib/use-platform-remix-press', () => ({
+  askToLeaveForRemix: remixPress.ask,
+  openRemixLink: remixPress.open,
+  usePlatformRemixPress: (inView: string | null) => {
+    remixPress.inView = inView;
+    return remixPress.press;
+  },
+}));
 
 vi.mock('@/lib/use-post-generation-setup', () => ({
   usePostGenerationSetup: (item: { id: string }, active: boolean) => {
@@ -1212,5 +1224,106 @@ describe("the details page and the window's side insets", () => {
     const cutout = render(page({ onBack: vi.fn(), sideInsets: { left: 48, right: 0 } }));
     expect(rowsOf(cutout)).toMatchObject({ paddingLeft: 70, paddingRight: 22 });
     expect(headerOf(cutout)).toMatchObject({ paddingLeft: 60, paddingRight: 12 });
+  });
+});
+
+describe('the Remix of a post made on another platform', () => {
+  const PREVIEW = { itemPreviews: [{ type: 'remix_link', scope: { kind: 'all' } }], itemCounts: { remix_link: 1 } };
+  const made = (listing: Record<string, unknown> = {}, overrides: Partial<ImmersivePreviewItem> = {}) => showcaseItem({
+    generationId: null,
+    madeElsewhere: true,
+    platformRemix: { accessMode: 'free', priceLabel: 'Free', viewerHasIt: false, preview: PREVIEW.itemPreviews, remixLinkCount: 1, ...listing },
+    availableActions: ['save', 'comment', 'share', 'platform-remix', 'view-details'],
+    ...overrides,
+  } as unknown as Partial<ImmersivePreviewItem>);
+  const recipe = (url: string, overrides: Record<string, unknown> = {}) => ({
+    data: {
+      bundle: {
+        id: 'bundle-1', status: 'published', title: 'Kit', accessMode: 'free', priceUsdCents: 0, viewerCanAccess: true,
+        viewerIsOwner: false, resourceKinds: ['link'], lockedPreview: PREVIEW,
+        resources: { sections: [], items: [{ id: 'l', type: 'remix_link', title: 'Remix link', externalUrl: url, scope: { kind: 'all' }, sortOrder: 0 }] },
+        ...overrides,
+      },
+    },
+    isError: false, error: null, refetch: vi.fn(),
+  });
+  const press = (tree: renderer.ReactTestRenderer, label: string) => renderer.act(() => { pressable(tree, label).props.onPress(); });
+  const contentKeyProps = () => bundleContentProps.mock.calls.at(-1)![0] as { linkRow: { url: string } | null; resources: { items: unknown[] } };
+
+  beforeEach(() => {
+    remixPress.press.mockReset().mockResolvedValue(null);
+    remixPress.ask.mockReset();
+    remixPress.open.mockReset();
+    showActionSheet.mockClear();
+    mutationState.mutate.mockClear();
+    router.push.mockClear();
+    authState.user = { id: 'viewer-1' };
+    queryState.current = { data: undefined, isError: false, error: null, refetch: vi.fn() };
+  });
+
+  it('names a platform it knows, says it is outside, and one press opens it', () => {
+    queryState.current = recipe('https://higgsfield.ai/share/x');
+    const tree = render(page({ item: made({ viewerHasIt: true }) }));
+    expect(textValues(tree)).toContain('Remix on Higgsfield');
+    press(tree, 'Remix on Higgsfield, at higgsfield.ai, outside Magic Booklet');
+    expect(remixPress.open).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://higgsfield.ai/share/x' }));
+    expect(remixPress.ask).not.toHaveBeenCalled();
+  });
+
+  it('asks first for any other site, which the button cannot be sure to show whole', () => {
+    queryState.current = recipe('https://remix.example.com/x');
+    const tree = render(page({ item: made({ viewerHasIt: true }) }));
+    expect(textValues(tree)).toContain('Remix link');
+    press(tree, 'Remix on remix.example.com, outside Magic Booklet');
+    expect(remixPress.ask).toHaveBeenCalledWith(expect.objectContaining({ host: 'remix.example.com' }));
+    expect(remixPress.open).not.toHaveBeenCalled();
+  });
+
+  it('takes a free recipe with the press, for the picture the reader came from', () => {
+    const picture = { id: 'two', mediaKey: 'two' } as never;
+    const item = made();
+    const tree = render(page({ item, mediaInView: picture }));
+    press(tree, 'Remix link · Free. Gets the free recipe of Minnal Murali, which holds a link to remix it on another site');
+    expect(remixPress.press).toHaveBeenCalledWith({ item, media: picture });
+    expect(remixPress.inView).toBe('post-1');
+  });
+
+  it('asks before a paid recipe is bought, and never buys with the press', () => {
+    const item = made({ accessMode: 'paid', priceLabel: '900 credits' });
+    queryState.current = recipe('', { accessMode: 'paid', priceUsdCents: 900, viewerCanAccess: false, resources: null });
+    const paid = { ...item, details: { ...item.details!, unlock: { ...item.details!.unlock!, accessMode: 'paid', priceLabel: '900 credits' } } } as ImmersivePreviewItem;
+    const tree = render(page({ item: paid }));
+    press(tree, 'Remix link · 900 credits. Goes to the recipe of Minnal Murali, which holds a link to remix it on another site');
+    expect(showActionSheet).toHaveBeenCalledWith(expect.objectContaining({ title: 'Unlock this recipe?' }));
+    expect(remixPress.press).not.toHaveBeenCalled();
+    expect(mutationState.mutate).not.toHaveBeenCalled();
+  });
+
+  it('sends a signed-out reader to sign in, and back', () => {
+    authState.user = null;
+    const tree = render(page({ item: made(), authReturnTo: '/viewer?initialId=post-1' }));
+    press(tree, 'Remix link · Free. Gets the free recipe of Minnal Murali, which holds a link to remix it on another site');
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/auth', params: { returnTo: '/viewer?initialId=post-1' } });
+    expect(remixPress.press).not.toHaveBeenCalled();
+  });
+
+  it('leads to a link it will not name, in the version that holds it', () => {
+    const url = 'https://kling.ai-app.example.com/x';
+    const taken = recipe(url).data.bundle.resources;
+    queryState.current = recipe(url, {
+      resources: { sections: [], items: [{ id: 'p', type: 'prompt', title: 'Prompt', textContent: 'A rider', scope: { kind: 'all' }, sortOrder: 0 }] },
+      purchasedRevision: { revisionNumber: 1, resources: taken, mediaItems: [] },
+    });
+    const tree = render(page({ item: made({ viewerHasIt: true }) }));
+    expect(contentKeyProps().linkRow).toBeNull();
+    press(tree, 'Go to remix link');
+    expect(contentKeyProps().linkRow).toMatchObject({ url });
+    expect(pressable(tree, 'Show purchased recipe version').props.accessibilityState).toEqual({ selected: true });
+    expect(remixPress.open).not.toHaveBeenCalled();
+  });
+
+  it('leaves every other post its own Remix', () => {
+    const tree = render(page({ item: showcaseItem() }));
+    expect(textValues(tree).filter((text) => text.startsWith('Remix link'))).toEqual([]);
   });
 });
