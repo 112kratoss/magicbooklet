@@ -128,6 +128,22 @@ describe('what is done in a film that keeps a face away', () => {
     ];
     const pair = [{ screenName: 'THE COOK' }, { screenName: 'THE MONK' }];
     const wrong: string[] = [];
+    // A look in the middle, one aimed at the other, and one with a deed told after it.
+    const middles = ['eyes locked on THE MONK', 'grinning at THE MONK', 'gaze fixed on THE MONK', 'eyes wide', 'teeth bared', 'jaw set', 'a grin on his face', 'brow furrowed', 'glaring at THE MONK', 'with a grin'];
+    const acts = ['charges and drives a shoulder into the wall', 'drives a knee into the wall', 'leaps over the rail', 'raises a hand'];
+    const openings = ["THE COOK's eyes narrow", "THE COOK's jaw tightens", 'THE COOK grins', "THE COOK's eyes lock on THE MONK", 'THE COOK glares at THE MONK', "A grin crosses THE COOK's face", "THE COOK's face hardens"];
+    const after = ['with one hand he catches the blade', 'with a roar he hurls the table', 'suddenly he is behind the table', 'in a flash his heel cracks the table', 'one arm sweeps the table aside', 'THE MONK steps back'];
+    const longer = [
+      ...middles.flatMap((look) => acts.flatMap((act) => [[`THE COOK, ${look}, ${act}.`, act], [`THE MONK falls. THE COOK turns, ${look}, and ${act}.`, act], [`${look.charAt(0).toUpperCase()}${look.slice(1)}, THE COOK ${act}.`, act], [`THE COOK lands in a crouch, ${look}. He ${act}.`, act]])),
+      ...openings.flatMap((look) => after.flatMap((act) => [[`${look}, and ${act}.`, act], [`THE MONK ducks. ${look} and ${act}.`, act]])),
+      ...acts.flatMap((act) => [[`With a grin THE COOK ${act}.`, act], [`THE COOK ${act}, grinning at THE MONK.`, act], [`THE COOK lands in a crouch. His eyes lock on THE MONK. He ${act}.`, act]]),
+    ];
+    for (const hidden of [['THE COOK'], ['THE COOK', 'THE MONK']]) for (const [written, act] of longer) {
+      const kept = textKeepingFacesAway(written, hidden, pair);
+      const before = kept.slice(0, Math.max(0, kept.indexOf(act)));
+      const isTheirs = /THE MONK\b/.test(act) || !/(?:^|[,.] |and )(?:THE )?MONK $/.test(before);
+      if (!kept.includes(act) || !kept.includes('THE COOK') || !isTheirs || /\b(?:faces?|eyes?|grin\w*|glar\w*|jaw|teeth|gaze|brow)\b/i.test(kept) || textKeepingFacesAway(kept, hidden, pair) !== kept) wrong.push(`${written} → ${kept}`);
+    }
     for (const hidden of [['THE COOK'], ['THE COOK', 'THE MONK']]) for (const look of looks) for (const joint of joints) for (const [deed, ...parts] of deeds) {
       const written = `${look}${joint}${joint === '. ' ? deed.charAt(0).toUpperCase() + deed.slice(1) : deed}.`;
       const kept = textKeepingFacesAway(written, hidden, pair);
@@ -136,6 +152,29 @@ describe('what is done in a film that keeps a face away', () => {
       if (!isWhole || !isClean || textKeepingFacesAway(kept, hidden, pair) !== kept) wrong.push(`${written} → ${kept}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  it('knows whose look it is from whom it is aimed at, and a look from what is done after it', () => {
+    for (const [written, kept] of [
+      ['THE STRIPED MONK, eyes locked on THE HERON, charges and drives a shoulder into his chest.', 'THE STRIPED MONK, turning to THE HERON, charges and drives a shoulder into his chest.'],
+      ['THE STRIPED MONK lands in a crouch. His eyes lock on THE HERON. He drives a knee into his chest.', 'THE STRIPED MONK lands in a crouch. He turns to THE HERON. He drives a knee into his chest.'],
+      ["THE STRIPED MONK's eyes narrow, and with one hand he catches THE HERON's blade.", "THE STRIPED MONK tenses, and with one hand he catches THE HERON's blade."],
+      ["THE HERON ducks. THE STRIPED MONK's jaw tightens, and with a roar he hurls THE HERON through the door.", 'THE HERON ducks. THE STRIPED MONK tenses, and with a roar he hurls THE HERON through the door.'],
+      ['THE STRIPED MONK charges, drives a knee into THE HERON, and grins.', 'THE STRIPED MONK charges, drives a knee into THE HERON.'],
+      ["THE STRIPED MONK catches THE HERON's wrist with a smile.", "THE STRIPED MONK catches THE HERON's wrist."],
+      ['THE HERON hits THE STRIPED MONK with a grin.', 'THE HERON hits THE STRIPED MONK with a grin.'],
+      ['THE STRIPED MONK leans aside, then flicks his forehead with one finger.', 'THE STRIPED MONK leans aside, then flicks his head with one finger.'],
+      ['THE HERON grips his jaw and lifts THE STRIPED MONK off the floor.', 'THE HERON grips his head and lifts THE STRIPED MONK off the floor.'],
+      ["THE STRIPED MONK's cheek bulges round THE HERON's fist.", "THE HERON's fist drives into THE STRIPED MONK's head."],
+      ["THE STRIPED MONK's teeth sink into THE HERON's shoulder.", "THE STRIPED MONK bites into THE HERON's shoulder."],
+      ['In a blink the blade is through his sleeve.', 'In an instant the blade is through his sleeve.'],
+      ['THE STRIPED MONK looks THE HERON in the eye and nods.', 'THE STRIPED MONK turns to THE HERON and nods.'],
+      ['THE STRIPED MONK and THE HERON lock eyes, then charge.', 'THE STRIPED MONK and THE HERON square off, then charge.'],
+      ['THE STRIPED MONK turns his face away as the blast hits.', 'THE STRIPED MONK turns his head away as the blast hits.'],
+      ['THE STRIPED MONK opens one eye. THE HERON is gone.', 'THE STRIPED MONK tenses. THE HERON is gone.'],
+      ['THE STRIPED MONK shields his eyes from the glare.', 'THE STRIPED MONK shields his head from the glare.'],
+      ['THE STRIPED MONK cracks a smile and lunges.', 'THE STRIPED MONK lunges.'],
+    ]) expect(told(written), written).toBe(kept);
   });
 
   it('snaps no head open, and lets no foot planted in a face go astray', () => {
