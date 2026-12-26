@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+
+import type { VideoEditDoc } from '@/lib/video-edit-doc';
+import { addLayer, addSound, addText, setJoin, setShot, setSound, setText, trimShot } from '@/lib/video-edit-ops';
+import {
+  DUCKED_VOLUME,
+  editClock,
+  fitPixelsPerSecond,
+  layOutRow,
+  layerOpacityAt,
+  planVideoEdit,
+  screenAt,
+  shotAt,
+  shotVolumeAt,
+  snapMarks,
+  snapTime,
+  soundVolumeAt,
+  sourceTime,
+} from '@/lib/video-edit-time';
+
+import { creationId, editOf, made, picture } from './video-edit-test-support';
+
+const joined = (kind: 'fade' | 'black', seconds = 1): VideoEditDoc => {
+  const doc = editOf(5, 6, 4);
+  return made(setJoin(doc, doc.shots[1].id, { kind, seconds }));
+};
+const music = { role: 'music' as const, source: { kind: 'creation' as const, id: creationId(30) }, name: 'Theme', seconds: 60 };
+
+describe('where an edit stands in time', () => {
+  it('lays shots one after the other, and a join over both', () => {
+    expect(planVideoEdit(editOf(5, 6, 4)).shots.map(({ start, end }) => [start, end])).toEqual([[0, 5], [5, 11], [11, 15]]);
+    const plan = planVideoEdit(joined('fade'));
+    expect(plan.shots.map(({ start, end }) => [start, end])).toEqual([[0, 5], [4, 10], [10, 14]]);
+    expect(plan.length).toBe(14);
+    expect(planVideoEdit(joined('black')).length).toBe(15);
+  });
+
+  it('never lets a join take more than half of either shot', () => {
+    let doc = editOf(5, 1);
+    doc = made(setJoin(doc, doc.shots[1].id, { kind: 'fade', seconds: 2 }));
+    expect(planVideoEdit(doc).shots[1]).toMatchObject({ start: 4.5, end: 5.5, join: 0.5 });
+  });
+
+  it('knows the shot at a moment and the place in its source', () => {
+    let doc = editOf(5, 6);
+    doc = made(trimShot(doc, doc.shots[1].id, { in: 2 }));
+    doc = made(setShot(doc, doc.shots[1].id, { speed: 2 }));
+    const plan = planVideoEdit(doc);
+    expect(plan.length).toBe(7);
+    const second = shotAt(plan, 6)!;
+    expect(second.index).toBe(1);
+    expect(sourceTime(second, 6)).toBe(4);
+    expect(sourceTime(second, 99)).toBe(6);
+    expect(shotAt(plan, 5)!.index).toBe(1);
+    expect(shotAt(plan, 4.999)!.index).toBe(0);
+    expect(shotAt(planVideoEdit(editOf()), 0)).toBeNull();
+  });
+
+  it('shows both shots through a fade, and one shot and a colour through a dip', () => {
+    const fade = planVideoEdit(joined('fade'));
+    expect(screenAt(fade, 3.9).shots.map((shot) => shot.placed.index)).toEqual([0]);
+    const half = screenAt(fade, 4.5);
+    expect(half.shots.map((shot) => [shot.placed.index, shot.come])).toEqual([[0, 1], [1, 0.5]]);
+    expect(half.dip).toBeNull();
+    const dip = planVideoEdit(joined('black'));
+    expect(screenAt(dip, 5).dip).toEqual({ ink: '#000000', amount: 1 });
+    expect(screenAt(dip, 4.75).dip?.amount).toBeCloseTo(0.5);
+    expect(screenAt(dip, 5.25).dip?.amount).toBeCloseTo(0.5);
+    expect(screenAt(dip, 4.4).dip).toBeNull();
+    expect(screenAt(dip, 4.75).shots.map((shot) => shot.placed.index)).toEqual([0]);
+  });
+
+  it('fades sound with its picture: never two shots at full, never a gap', () => {
+    const plan = planVideoEdit(joined('fade'));
+    for (const time of [4, 4.25, 4.5, 4.75, 4.999]) {
+      expect(shotVolumeAt(plan, plan.shots[0], time) + shotVolumeAt(plan, plan.shots[1], time)).toBeCloseTo(1);
+    }
+    let doc = editOf(5);
+    doc = made(setShot(doc, doc.shots[0].id, { fadeIn: 1, fadeOut: 2, volume: 0.5 }));
+    const one = planVideoEdit(doc);
+    expect(shotVolumeAt(one, one.shots[0], 0.5)).toBeCloseTo(0.25);
+    expect(shotVolumeAt(one, one.shots[0], 2)).toBeCloseTo(0.5);
+    expect(shotVolumeAt(one, one.shots[0], 4)).toBeCloseTo(0.25);
+    doc = made(setShot(doc, doc.shots[0].id, { muted: true }));
+    expect(shotVolumeAt(planVideoEdit(doc), planVideoEdit(doc).shots[0], 2)).toBe(0);
+  });
+
+  it('brings music down under a voice and back again', () => {
+    let doc = made(addSound(editOf(10, 10), 0, music));
+    doc = made(addSound(doc, 5, { ...music, role: 'voice', name: 'Line', seconds: 2 }));
+    doc = made(setSound(doc, doc.sounds[0].id, { volume: 1, fadeOut: 0 }));
+    const plan = planVideoEdit(doc);
+    const theme = plan.sounds[0];
+    expect(soundVolumeAt(plan, theme, 2)).toBeCloseTo(1);
+    expect(soundVolumeAt(plan, theme, 6)).toBeCloseTo(DUCKED_VOLUME);
+    expect(soundVolumeAt(plan, theme, 4.85)).toBeGreaterThan(DUCKED_VOLUME);
+    expect(soundVolumeAt(plan, theme, 9)).toBeCloseTo(1);
+    const loud = planVideoEdit(made(setSound(doc, doc.sounds[0].id, { duck: false })));
+    expect(soundVolumeAt(loud, loud.sounds[0], 6)).toBeCloseTo(1);
+  });
+
+  it('stops what hangs from a shot at the end of the film, and moves it when the shot moves', () => {
+    let doc = made(addText(editOf(5, 6), 10, 'The end'));
+    doc = made(setText(doc, doc.texts[0].id, { seconds: 8 }));
+    expect(planVideoEdit(doc).texts[0]).toMatchObject({ start: 10, end: 11 });
+    doc = made(trimShot(doc, doc.shots[0].id, { out: 3 }));
+    expect(planVideoEdit(doc).texts[0]).toMatchObject({ start: 8, end: 9 });
+    const layered = made(addLayer(editOf(5), 1, picture(8, 2)));
+    const placed = planVideoEdit(layered).layers[0];
+    expect([placed.start, placed.end]).toEqual([1, 3]);
+    expect(layerOpacityAt({ ...placed, item: { ...placed.item, fade: 1 } }, 1.5)).toBeCloseTo(0.5);
+  });
+});
+
+describe('the row of shots in pixels', () => {
+  const plan = planVideoEdit(joined('fade'));
+  const row = layOutRow(plan, 30);
+
+  it('leaves room between shots, and goes there and back', () => {
+    expect(row.tiles.map(({ x, width }) => [x, width])).toEqual([[0, 150], [194, 180], [418, 120]]);
+    expect(row.width).toBe(538);
+    for (const time of [0, 1.234, 3.5, 4.8, 7, 9.9, 12, 14]) expect(row.timeAt(row.xAt(time))).toBeCloseTo(time, 1);
+  });
+
+  it('only ever moves forward', () => {
+    let last = -1;
+    for (let time = 0; time <= plan.length; time += 0.05) {
+      const x = row.xAt(time);
+      expect(x).toBeGreaterThanOrEqual(last);
+      last = x;
+    }
+  });
+
+  it('keeps a short shot wide enough to press, and reads inside it', () => {
+    let doc = editOf(5, 5);
+    doc = made(trimShot(doc, doc.shots[0].id, { out: 0.2 }));
+    const short = layOutRow(planVideoEdit(doc), 20);
+    expect(short.tiles[0].width).toBe(44);
+    expect(short.timeAt(22)).toBeCloseTo(0.1);
+  });
+
+  it('fits a film to a width, within what can be read', () => {
+    const scale = fitPixelsPerSecond(plan, 1000);
+    expect(layOutRow(plan, scale).width).toBeLessThanOrEqual(1003);
+    expect(fitPixelsPerSecond(planVideoEdit(editOf(1)), 4000)).toBe(80);
+    expect(fitPixelsPerSecond(planVideoEdit(editOf()), 1000)).toBe(40);
+  });
+
+  it('snaps to a cut that is near and to nothing that is not', () => {
+    const marks = snapMarks(plan);
+    expect(marks).toEqual([0, 4, 5, 10, 14]);
+    expect(snapTime(4.06, marks, 0.1)).toBe(4);
+    expect(snapTime(7, marks, 0.1)).toBe(7);
+    expect(snapMarks(planVideoEdit(made(addText(editOf(5), 1, 'Hi'))), undefined)).toContain(1);
+  });
+
+  it('writes a clock to the tenth', () => {
+    expect([editClock(0), editClock(7.44), editClock(59.96), editClock(125.3)]).toEqual(['0:00.0', '0:07.4', '1:00.0', '2:05.3']);
+  });
+});

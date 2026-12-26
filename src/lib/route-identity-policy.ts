@@ -241,6 +241,9 @@ const REGISTERED_ROUTES = [
   // The layout assistant: the one layout route that spends credits, by use (layout-assistant.ts).
   '/api/layouts/[id]/assistant',
   '/api/layouts/[id]/export-requests/[requestId]',
+  // The video editor: a creator's edits. Nothing here spends a credit; its shots are filmed through /api/generations.
+  '/api/edits',
+  '/api/edits/[id]',
   '/api/workflow-shares/[shareId]',
   '/api/workflow-shares/[shareId]/import',
   '/api/workflow-blueprint',
