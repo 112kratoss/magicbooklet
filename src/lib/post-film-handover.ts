@@ -3,13 +3,19 @@
  * load), so the file itself is handed over and never goes up twice. It is taken once: opened again
  * later, or after a reload, the post page starts empty.
  */
-let film: File | null = null;
-
-export function handOverFilm(file: File): void {
-  film = file;
+export interface HandedFilm {
+  file: File;
+  /** What its creator called it, or empty where they never named it. */
+  title: string;
 }
 
-export function takeHandedFilm(): File | null {
+let film: HandedFilm | null = null;
+
+export function handOverFilm(made: HandedFilm): void {
+  film = made;
+}
+
+export function takeHandedFilm(): HandedFilm | null {
   const taken = film;
   // Let go a moment later: a component that is mounted twice in a row (React's check in development) finds it both times.
   if (taken) setTimeout(() => {

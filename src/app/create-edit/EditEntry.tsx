@@ -5,10 +5,10 @@ import { useSearchParams } from 'next/navigation';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
+import { PageCodeBoundary } from '@/components/PageCodeBoundary';
 import { readVideoEditAddress } from '@/lib/video-edit-address';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 
-import { LayoutStudioLoadBoundary as LoadBoundary } from '../create-layout/LayoutStudioLoadBoundary';
 import EditList from './EditList';
 import EditPlaceholder from './EditPlaceholder';
 
@@ -38,9 +38,9 @@ export default function EditEntry() {
   const open = readVideoEditAddress(useSearchParams());
   if ('id' in open) {
     return (
-      <LoadBoundary fallback={<LoadFailed />}>
+      <PageCodeBoundary what="The video editor" fallback={<LoadFailed />}>
         <EditEditor key={open.id} id={open.id} />
-      </LoadBoundary>
+      </PageCodeBoundary>
     );
   }
   return <EditList key={'clips' in open ? open.clips.join() : 'list'} clips={'clips' in open ? open.clips : null} />;

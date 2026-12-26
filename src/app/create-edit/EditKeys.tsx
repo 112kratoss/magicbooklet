@@ -11,9 +11,9 @@ export default function EditKeys({ onClose }: { onClose: () => void }) {
     <EditDialog name="keys" title={words.title} closeLabel={words.close} onClose={onClose}>
       <dl style={{ ...EDIT_TIGHT_STACK_STYLE, paddingBottom: '0.5rem' }}>
         {words.list.map(([key, what]) => (
-          <div key={key} style={EDIT_BETWEEN_STYLE}>
-            <dd><Text as="span" variant="bodySm" className="text-[var(--ui-text-primary)]">{what}</Text></dd>
+          <div key={key} style={{ ...EDIT_BETWEEN_STYLE, flexDirection: 'row-reverse' }}>
             <dt style={EDIT_KEY_STYLE}>{key}</dt>
+            <dd><Text as="span" variant="bodySm" className="text-[var(--ui-text-primary)]">{what}</Text></dd>
           </div>
         ))}
       </dl>

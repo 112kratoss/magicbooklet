@@ -472,6 +472,7 @@ describe('AppShellClient', () => {
       'Marketplace',
       'Studio',
       'Templates',
+      'Edit',
       'Workflow Canvas',
       'AI agents',
       'Profile',
@@ -516,6 +517,7 @@ describe('AppShellClient', () => {
       'Marketplace',
       'Studio',
       'Templates',
+      'Edit',
       'Workflow Canvas',
       'AI agents',
       'Profile',
@@ -550,6 +552,7 @@ describe('AppShellClient', () => {
         'Marketplace',
         'Studio',
         'Templates',
+        'Edit',
         'Workflow Canvas',
         'AI agents',
         'Profile',
@@ -1252,6 +1255,7 @@ describe('AppShellClient', () => {
         ['Post', '/post/new', null],
         ['Studio', '/creations', null],
         ['Templates', '/templates', null],
+        ['Edit', '/create-edit', null],
         ['Workflow Canvas', '/create-workflow', null],
         ['AI agents', '/developers/mcp', null],
         ['Alerts', '/notifications', null],
@@ -1313,7 +1317,7 @@ describe('AppShellClient', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
 
       expect(drawerLinks().map(([label]) => label)).toEqual([
-        'Magic Booklet', 'Home', 'Explore', 'Marketplace', 'Studio', 'Templates', 'Workflow Canvas', 'AI agents', 'Profile', 'Help & feedback',
+        'Magic Booklet', 'Home', 'Explore', 'Marketplace', 'Studio', 'Templates', 'Edit', 'Workflow Canvas', 'AI agents', 'Profile', 'Help & feedback',
       ]);
     });
   });

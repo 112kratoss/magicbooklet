@@ -7,12 +7,12 @@ import {
   newVideoEditItemId,
   summarizeVideoEditDoc,
   validateVideoEditDoc,
-  videoEditCreationIds,
+  videoEditSeenSources,
   videoEditSeconds,
   videoEditTextBytes,
   type VideoEditDoc,
 } from '@/lib/video-edit-doc';
-import { addLayer, addSound, addText, setJoin } from '@/lib/video-edit-ops';
+import { addLayer, addSound, addTake, addText, duplicateShot, setJoin } from '@/lib/video-edit-ops';
 
 import { clip, creationId, editOf, made, ownFile, picture } from './video-edit-test-support';
 
@@ -93,10 +93,11 @@ describe('an edit document', () => {
     expect(summarizeVideoEditDoc(createVideoEditDoc())).toEqual({ shots: 0, seconds: 0, cover: null });
   });
 
-  it('lists every creation it names once, and no file', () => {
-    const doc = full();
-    expect(videoEditCreationIds(doc)).toEqual([creationId(1), creationId(2), creationId(3), creationId(9)]);
-    expect(videoEditCreationIds(editOf())).toEqual([]);
+  it('lists what is seen in the film once each, in the order it comes: no sound, no take put by and no file', () => {
+    const film = full();
+    const doc = made(duplicateShot(made(addTake(film, film.shots[1].id, creationId(30))), film.shots[0].id));
+    expect(videoEditSeenSources(doc).map(({ id }) => id)).toEqual([creationId(1), creationId(2), creationId(3), creationId(9)]);
+    expect(videoEditSeenSources(editOf())).toEqual([]);
   });
 
   it('gives ids that differ and stand by its own rule', () => {

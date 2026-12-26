@@ -5,7 +5,7 @@ import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, neares
 import { createEditFilming, type FilmingDeps, type FilmSendAnswer } from '@/lib/video-edit-filming-run';
 import { validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { readEditCreation } from '@/lib/video-edit-library';
-import { addFilmedShot, removeShots, setShot, settleSource, trimShot } from '@/lib/video-edit-ops';
+import { addFilmedShot, addText, removeShots, setJoin, setShot, settleSource, trimShot } from '@/lib/video-edit-ops';
 import type { EditSources, EditSourceState } from '@/lib/video-edit-sources';
 import { createEditStudio } from '@/lib/video-edit-studio';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
@@ -168,6 +168,37 @@ describe('filming a shot', () => {
     expect(send.mock.calls.map((call) => (call as unknown[])[1])).toEqual(['key-1', 'key-1']);
     expect(studio.getState().doc.shots).toHaveLength(2);
     await expect(filming.again()).resolves.toBe(false);
+  });
+
+  it('films one that failed again in its own place, with what hangs from it and how it comes in', async () => {
+    const film = editOf(5, 6);
+    let doc = made(addFilmedShot(film, film.shots[0].id, creationId(50), 6, filmSkip('gap')));
+    const [before, failed, after] = doc.shots;
+    doc = made(setJoin(doc, failed.id, { kind: 'fade', seconds: 0.5 }));
+    doc = made(addText(doc, 5.5, 'Then it broke'));
+    expect(doc.texts[0].shotId).toBe(failed.id);
+    const { studio, filming } = room(doc, [yes(54)]);
+    const place = { kind: 'gap' as const, shotId: before.id, nextId: after.id, insteadOf: failed.id };
+    await expect(filming.film(place, ask({ seconds: 5 }), plain)).resolves.toBe(true);
+    const now = studio.getState().doc;
+    expect(now.shots.map(({ id }) => id)).toEqual([before.id, failed.id, after.id]);
+    expect(now.shots[1]).toMatchObject({ source: { id: creationId(54) }, takes: [creationId(54)], long: 5, in: 0.042, out: 4.958, join: { kind: 'fade' } });
+    expect(now.texts[0].shotId).toBe(failed.id);
+    expect(validateVideoEditDoc(now)).toEqual([]);
+    // One undo step takes it back.
+    studio.undo();
+    expect(studio.getState().doc.shots[1].source.id).toBe(creationId(50));
+  });
+
+  it('puts it after the shot it followed where the failed one was taken out meanwhile', async () => {
+    const film = editOf(5, 6);
+    const doc = made(addFilmedShot(film, film.shots[0].id, creationId(50), 6, filmSkip('gap')));
+    const [before, failed, after] = doc.shots;
+    const { studio, filming } = room(doc, [yes(55)]);
+    const running = filming.film({ kind: 'gap', shotId: before.id, nextId: after.id, insteadOf: failed.id }, ask(), plain);
+    studio.change((now) => removeShots(now, [failed.id]));
+    await expect(running).resolves.toBe(true);
+    expect(studio.getState().doc.shots.map(({ source }) => source.id)).toEqual([creationId(1), creationId(55), creationId(2)]);
   });
 
   it('says why the site refused, and puts a paid shot at the end where its place is gone', async () => {

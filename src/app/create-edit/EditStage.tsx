@@ -211,7 +211,7 @@ export default function EditStage({ onAdd }: { onAdd: () => void }) {
           </Button>
           <IconButton icon={SkipForward} label={words.next} onClick={() => player.seek(plan.shots.find((placed) => placed.start > time + 0.01)?.start ?? plan.length)} />
         </div>
-        <div className="flex items-center justify-end" style={{ minWidth: '7.5rem' }}>
+        <div className="flex items-center justify-end" style={{ flex: '0 1 7.5rem', minWidth: '2.75rem' }}>
           <IconButton
             icon={isFull ? Minimize : Maximize}
             label={isFull ? words.leaveFull : words.full}

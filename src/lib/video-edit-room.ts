@@ -2,14 +2,15 @@
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
 import { createGenerationIdempotencyKey } from './generation-idempotency-client';
 import { isAmbiguousWebStartFailure, requestWebGenerationStart, WebCatalogRequestError } from './generation-model-client';
-import { announceGenerationStarted } from './generation-status-client';
+import { announceGenerationFollowedOnPage, announceGenerationLeftOnPage, announceGenerationSettledOnPage, announceGenerationStarted } from './generation-status-client';
 import { createLayoutSessionFetch, type LayoutSession } from './layout-session-fetch';
 import { uploadMediaToTemporaryStorage } from './temporary-media-upload';
-import type { EditRoom } from './use-video-edit';
+import { editPlanOf, type EditRoom } from './use-video-edit';
 import { createEditApi } from './video-edit-api';
 import { VIDEO_EDIT_LIMITS, type VideoEditSource } from './video-edit-doc';
 import { createEditFiles } from './video-edit-files';
 import { createEditFilming, type FilmSendAnswer } from './video-edit-filming-run';
+import { editLeaves } from './video-edit-leaving';
 import { createEditLibrary } from './video-edit-library';
 import { createEditLookMaker } from './video-edit-look';
 import { settleSource } from './video-edit-ops';
@@ -26,6 +27,17 @@ export interface OpenRoom extends EditRoom {
 }
 
 const media = () => import('./video-edit-media');
+
+/**
+ * The site says when a creation is ready, in a notice that would cover the row. The shot says it here,
+ * so the site is told this page is watching. A run that failed gave its credits back.
+ */
+function sayFilming(id: string, state: 'following' | 'ready' | 'failed' | 'left'): void {
+  if (state === 'following') announceGenerationFollowedOnPage(id);
+  else if (state === 'left') announceGenerationLeftOnPage(id);
+  else announceGenerationSettledOnPage({ id, status: state === 'ready' ? 'succeeded' : 'failed' });
+  if (state === 'failed') window.dispatchEvent(new Event('credits_updated'));
+}
 
 /** Sends a run as the site's own creators do, and says what came of it in the few ways the editor acts on. */
 async function sendRun(run: CatalogGenerationRequestPayload, key: string, fetcher: typeof fetch): Promise<FilmSendAnswer> {
@@ -53,7 +65,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   const api = createEditApi(requests.fetch);
   const library = createEditLibrary(requests.fetch);
   const files = createEditFiles(userId, VIDEO_EDIT_LIMITS.fileNameLength);
-  const sources = createEditSources({ library, files });
+  const sources = createEditSources({ library, files, onFilming: sayFilming });
   const studio = createEditStudio(edit.doc);
   const siteFamily = getComputedStyle(document.body).fontFamily;
   const painter = createEditPainter(createEditLookMaker(), siteFamily);
@@ -74,9 +86,15 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     },
     send: (run, key) => sendRun(run, key, requests.fetch as typeof fetch),
     started: (outcome) => {
+      if (outcome === 'lost') {
+        onLost();
+        return;
+      }
       // Stored at once: a shot that is paid for is in the edit even if the page goes now.
-      if (outcome === 'placed') void saves.flush();
-      else onLost();
+      void saves.flush();
+      const { doc, selection } = studio.getState();
+      const placed = editPlanOf(doc).shots.find(({ shot }) => shot.id === selection?.id);
+      if (placed && !player.getState().playing) player.seek(placed.start);
     },
     newKey: () => createGenerationIdempotencyKey('video'),
   });
@@ -84,7 +102,8 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   player.setDoc(edit.doc);
   let shown = edit.doc;
   const offStudio = studio.subscribe(() => {
-    const { doc } = studio.getState();
+    const { doc, selection } = studio.getState();
+    player.hold(selection?.kind === 'text' || selection?.kind === 'layer' ? selection.id : null);
     if (doc === shown) return;
     shown = doc;
     player.setDoc(doc);
@@ -104,7 +123,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       strips.dispose();
       sources.dispose();
       painter.dispose();
-      void saves.flush(true).finally(() => saves.dispose());
+      editLeaves(edit.id, saves.flush(true).finally(() => saves.dispose()));
     },
   };
 }

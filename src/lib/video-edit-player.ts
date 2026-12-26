@@ -17,6 +17,8 @@ export interface EditPlayerState {
 
 export interface EditPlayer {
   setDoc(doc: VideoEditDoc): void;
+  /** What is being worked on: seen whole while the film stands still, whatever its way in or out. */
+  hold(id: string | null): void;
   /** Draws here from now on, at this size in real pixels. Null while there is nowhere to draw. */
   attach(canvas: HTMLCanvasElement | null): void;
   resize(width: number, height: number): void;
@@ -47,6 +49,7 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
   let canvas: HTMLCanvasElement | null = null;
   let state: EditPlayerState = { time: 0, playing: false, waiting: false };
   let stage = { width: 640, height: 360 };
+  let held: string | null = null;
   const listeners = new Set<() => void>();
   const media = new Map<string, Media>();
   const pictures = new Map<string, HTMLImageElement>();
@@ -154,6 +157,7 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
     painter.paint(context, plan, time, stage, {
       shot: ({ placed }) => visual(placed.shot.id, placed.shot.source, placed.shot.media === 'picture'),
       layer: ({ item }) => visual(item.id, item.source, item.media === 'picture'),
+      held: state.playing ? null : held,
     });
   };
 
@@ -240,6 +244,11 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
       const same = before ? plan.shots.find((placed) => placed.shot.id === before.shot.id) : undefined;
       const time = same && !state.playing ? Math.min(same.end - 0.001, same.start + into) : Math.min(state.time, plan.length);
       tell({ time: Math.max(0, Math.min(plan.length, time)) });
+      request();
+    },
+    hold(id) {
+      if (held === id) return;
+      held = id;
       request();
     },
     attach(next) {

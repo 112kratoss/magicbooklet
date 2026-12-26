@@ -16,6 +16,7 @@ import { createEditApi } from '@/lib/video-edit-api';
 import { createVideoEditDoc, VIDEO_EDIT_LIMITS } from '@/lib/video-edit-doc';
 import { createEditFiles } from '@/lib/video-edit-files';
 import { nearestAspect } from '@/lib/video-edit-frame';
+import { editsAreStored } from '@/lib/video-edit-leaving';
 import { createEditLibrary, type EditCreation } from '@/lib/video-edit-library';
 import { addShots } from '@/lib/video-edit-ops';
 import { readMediaFacts } from '@/lib/video-edit-sources';
@@ -28,7 +29,7 @@ const words = VIDEO_EDIT_WORDS.list;
 type Load = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; edits: VideoEditListItem[]; limit: number };
 
 /** The creator's edits: open one, delete one, start another. With `clips` it starts one of those at once. */
-export default function EditList({ clips }: { clips: string[] | null }) {
+export default function EditList({ clips }: { clips: readonly string[] | null }) {
   const router = useRouter();
   const { session } = useAuth();
   const [requests] = useState(() => createLayoutSessionFetch(session));
@@ -47,7 +48,7 @@ export default function EditList({ clips }: { clips: string[] | null }) {
 
   useEffect(() => {
     let live = true;
-    void api.list().then((answer) => {
+    void editsAreStored().then(() => api.list()).then((answer) => {
       if (!live) return;
       if (!answer.ok) {
         setLoad({ status: 'failed' });
@@ -77,6 +78,8 @@ export default function EditList({ clips }: { clips: string[] | null }) {
       const usable = visuals.filter((visual) => visual !== null);
       const added = addShots({ ...doc, aspect: usable[0] ? nearestAspect(usable[0].facts) : doc.aspect }, usable.map(({ media, source, seconds }) => ({ media, source, seconds })));
       if (added.ok) doc = added.doc;
+      const lost = from.length - (added.ok ? usable.length : 0);
+      if (lost > 0) pushToast({ tone: 'info', message: words.notAdded(lost) });
     }
     const answer = await api.create(key.current, doc);
     if (answer.ok) {

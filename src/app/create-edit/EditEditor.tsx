@@ -11,12 +11,14 @@ import { createLayoutSessionFetch, type LayoutSession } from '@/lib/layout-sessi
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { createEditApi } from '@/lib/video-edit-api';
 import type { BringFor } from '@/lib/video-edit-bring';
+import type { VideoEditShot } from '@/lib/video-edit-doc';
 import { editCommandFor, handLed, keyIsTheFields, watchHand, type EditCommand } from '@/lib/video-edit-keys';
 import { addText, duplicateItem, duplicateShot, removeItems, removeShots, setJoin, setLayer, setShot, splitShotAt, splitSoundAt } from '@/lib/video-edit-ops';
+import { editsAreStored } from '@/lib/video-edit-leaving';
 import { openEditRoom, type OpenRoom } from '@/lib/video-edit-room';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import type { StoredVideoEdit } from '@/lib/video-edits';
-import { EditRoomProvider, editPlanOf, useEditPlan, useEditRoom, useEditSaveState, type EditRoom } from '@/lib/use-video-edit';
+import { EditRoomProvider, editPlanOf, useEditPlan, useEditRoom, useEditSaveState, useEditSource, type EditRoom } from '@/lib/use-video-edit';
 
 import EditBar from './EditBar';
 import EditDialog from './EditDialog';
@@ -57,13 +59,14 @@ export default function EditEditor({ id }: { id: string }) {
   const roomy = useRoomy();
   const [reading, setReading] = useState<Reading>({ state: 'reading' });
   const [attempt, setAttempt] = useState(0);
+  const [opened, setOpened] = useState(false);
   const signedIn = Boolean(session);
   const [requests] = useState(() => createLayoutSessionFetch(session));
   useEffect(() => requests.hold(session), [requests, session]);
   useEffect(() => {
     if (!signedIn) return;
     let here = true;
-    void createEditApi(requests.fetch).read(id).then((answer) => {
+    void editsAreStored(id).then(() => createEditApi(requests.fetch).read(id)).then((answer) => {
       if (here) setReading(answer.ok ? { state: 'read', edit: answer.body.edit } : { state: answer.status === 404 ? 'gone' : 'failed' });
     });
     return () => {
@@ -82,12 +85,19 @@ export default function EditEditor({ id }: { id: string }) {
       />
     );
   }
-  if (!roomy) return <Notice title={words.small.title} body={words.small.body} action={<Button variant="secondary" href={list}>{words.small.back}</Button>} />;
-  if (reading.state === 'reading' || !session) return <EditPlaceholder />;
-  return <OpenEdit edit={reading.edit} session={session} />;
+  // On a screen too small for it nothing is opened, so no clip is fetched. One that is open stays open while its window is narrow.
+  if (reading.state === 'read' && session && (roomy || opened)) {
+    if (!opened) setOpened(true);
+    return <OpenEdit edit={reading.edit} session={session} roomy={roomy} />;
+  }
+  return roomy ? <EditPlaceholder /> : <TooSmall />;
 }
 
-function OpenEdit({ edit, session }: { edit: StoredVideoEdit; session: LayoutSession }) {
+function TooSmall() {
+  return <Notice title={words.small.title} body={words.small.body} action={<Button variant="secondary" href={videoEditAddress({ list: true })}>{words.small.back}</Button>} />;
+}
+
+function OpenEdit({ edit, session, roomy }: { edit: StoredVideoEdit; session: LayoutSession; roomy: boolean }) {
   const [held] = useState(() => {
     const room = openEditRoom({ edit, session, onLost: () => pushToast({ tone: 'info', message: words.ai.lost }) });
     // Taken down a moment after the page lets go of it, unless it takes it up again: React mounts a component twice in development.
@@ -108,35 +118,10 @@ function OpenEdit({ edit, session }: { edit: StoredVideoEdit; session: LayoutSes
   useEffect(() => held.hold(), [held]);
   const { room } = held;
   useEffect(() => room.requests.hold(session), [room, session]);
-  return (
-    <EditRoomProvider value={room}>
-      <EditFilmDesk>
-        <EditScreen room={room} />
-      </EditFilmDesk>
-      <CreditTopUpHost />
-    </EditRoomProvider>
-  );
-}
-
-type Dialog = { is: 'picker'; where: BringFor } | { is: 'export' } | { is: 'keys' } | null;
-
-function EditScreen({ room }: { room: OpenRoom }) {
-  const [dialog, setDialog] = useState<Dialog>(null);
-  const [dropping, setDropping] = useState(false);
-  const save = useEditSaveState();
-  const { studio, player, saves } = room;
-  const close = useCallback(() => setDialog(null), []);
-  useEditorKeys(room);
-  useEffect(() => watchHand(), []);
+  const { player, saves } = room;
   useEffect(() => {
-    let told = studio.getState().refused?.count ?? 0;
-    return studio.subscribe(() => {
-      const { refused } = studio.getState();
-      if (!refused || refused.count === told) return;
-      told = refused.count;
-      pushToast({ tone: 'error', message: words.refused[refused.why] });
-    });
-  }, [studio]);
+    if (!roomy) player.pause();
+  }, [roomy, player]);
   useEffect(() => {
     const going = () => void saves.flush(true);
     const ask = (event: BeforeUnloadEvent) => {
@@ -149,6 +134,36 @@ function EditScreen({ room }: { room: OpenRoom }) {
       window.removeEventListener('beforeunload', ask);
     };
   }, [saves]);
+  return (
+    <EditRoomProvider value={room}>
+      <EditFilmDesk>
+        {roomy ? <EditScreen room={room} /> : <TooSmall />}
+      </EditFilmDesk>
+      <CreditTopUpHost />
+    </EditRoomProvider>
+  );
+}
+
+type Dialog = { is: 'picker'; where: BringFor } | { is: 'export' } | { is: 'keys' } | null;
+
+function EditScreen({ room }: { room: OpenRoom }) {
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [dropping, setDropping] = useState(false);
+  const save = useEditSaveState();
+  const { studio, player } = room;
+  const close = useCallback(() => setDialog(null), []);
+  const showKeys = useCallback(() => setDialog({ is: 'keys' }), []);
+  useEditorKeys(room, showKeys);
+  useEffect(() => watchHand(), []);
+  useEffect(() => {
+    let told = studio.getState().refused?.count ?? 0;
+    return studio.subscribe(() => {
+      const { refused } = studio.getState();
+      if (!refused || refused.count === told) return;
+      told = refused.count;
+      pushToast({ tone: 'error', message: words.refused[refused.why] });
+    });
+  }, [studio]);
 
   const choose = useCallback((where: (time: number) => BringFor) => {
     player.pause();
@@ -176,7 +191,7 @@ function EditScreen({ room }: { room: OpenRoom }) {
         void bringFilesIn(room, { for: 'row', index: studio.getState().doc.shots.length }, Array.from(event.dataTransfer.files));
       }}
     >
-      <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={() => setDialog({ is: 'keys' })} />
+      <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={showKeys} />
       <EditStage onAdd={() => add(0)} />
       <EditPanel onAdd={add} onReplace={(shotId) => choose(() => ({ for: 'replace', shotId }))} />
       <EditRow
@@ -196,20 +211,28 @@ function EditScreen({ room }: { room: OpenRoom }) {
 
 /** After the last shot: films what comes next. */
 function ContinueTile() {
-  const desk = useFilmDesk();
-  const { studio } = useEditRoom();
   const plan = useEditPlan();
   const last = plan.shots[plan.shots.length - 1];
-  if (!last) return null;
+  return last ? <ContinueFrom shot={last.shot} /> : null;
+}
+
+function ContinueFrom({ shot }: { shot: VideoEditShot }) {
+  const desk = useFilmDesk();
+  const { studio } = useEditRoom();
+  const { state } = useEditSource(shot.source);
+  // One that is not there yet has no last picture to start on.
+  const isThere = state === 'ready' || state === 'loading';
   return (
     <button
       type="button"
-      className="ui-focus-ring"
+      className="ui-focus-ring disabled:cursor-default disabled:opacity-50"
       style={ROW_FILM_TILE_STYLE}
       data-edit-continue
+      disabled={!isThere}
+      title={isThere ? undefined : words.ai.notReady}
       onClick={() => {
-        studio.select({ kind: 'shot', id: last.shot.id });
-        desk.setOpen(filmPlace('next', last.shot.id));
+        studio.select({ kind: 'shot', id: shot.id });
+        desk.setOpen(filmPlace('next', shot.id));
       }}
     >
       <Sparkles className="h-4 w-4" aria-hidden />
@@ -286,7 +309,7 @@ function runCommand({ studio, player }: EditRoom, command: EditCommand): void {
   }
 }
 
-function useEditorKeys(room: EditRoom): void {
+function useEditorKeys(room: EditRoom, showKeys: () => void): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || keyIsTheFields(event.target, event.key, handLed())) return;
@@ -295,9 +318,10 @@ function useEditorKeys(room: EditRoom): void {
       event.preventDefault();
       // The button pressed a moment ago would take the space bar for itself as it is let go.
       if (command === 'toggle' && event.target instanceof HTMLElement && event.target !== document.body) event.target.blur();
-      runCommand(room, command);
+      if (command === 'keys') showKeys();
+      else runCommand(room, command);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [room]);
+  }, [room, showKeys]);
 }

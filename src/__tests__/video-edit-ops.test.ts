@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { VIDEO_EDIT_JOINS, VIDEO_EDIT_LIMITS, createVideoEditDoc, validateVideoEditDoc, videoEditSeconds, type VideoEditDoc } from '@/lib/video-edit-doc';
 import {
   addFilmedShot, addLayer, addShots, addSound, addTake, addText, chooseTake, detachSound, dropTake, duplicateItem, duplicateShot, joinForAll, lookForAll, moveHung, moveShot,
-  removeItems, removeShots, renameEdit, replaceShot, setAspect, setJoin, setLayer, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt, textStyleForAll, trimItem, trimShot,
+  refilmShot, removeItems, removeShots, renameEdit, replaceShot, setAspect, setJoin, setLayer, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt, textStyleForAll, trimItem, trimShot,
   type VideoEditChange,
 } from '@/lib/video-edit-ops';
 import { planVideoEdit } from '@/lib/video-edit-time';
@@ -282,6 +282,7 @@ describe('any run of changes', () => {
           ['take', () => addTake(doc, shot, creationId(next))],
           ['choose', () => chooseTake(doc, shot, pick(doc.shots.find((candidate) => candidate.id === shot)?.takes ?? []) ?? creationId(1), 0.3 + roll() * 12)],
           ['filmed', () => addFilmedShot(doc, shot, creationId(next), 5)],
+          ['filmed again', () => refilmShot(doc, shot, creationId(next), 5, { start: 0.042, end: 0.042 })],
           ['settle', () => ({ ok: true, doc: settleSource(doc, pick(doc.shots)?.source.id ?? 'x', 0.2 + roll() * 12), made: [] })],
           ['text', () => addText(doc, time, 'Words')],
           ['layer', () => addLayer(doc, time, roll() < 0.5 ? clip(next, 0.3 + roll() * 6) : picture(next))],
@@ -305,6 +306,6 @@ describe('any run of changes', () => {
         doc = answer.doc;
       }
     }
-    expect([...tried.keys()].sort()).toHaveLength(21);
+    expect([...tried.keys()].sort()).toHaveLength(22);
   });
 });

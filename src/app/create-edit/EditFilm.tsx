@@ -12,14 +12,14 @@ import { useWebGenerationModelCatalog, webCatalogStartRequest } from '@/lib/gene
 import { useCreatorQuote } from '@/lib/use-creator-quote';
 import type { VideoEditAspect, VideoEditShot } from '@/lib/video-edit-doc';
 import { FILM_MODEL_FIRST, filmModels, filmRun, nearestLength, type FilmAsk, type FilmKind, type FilmModel } from '@/lib/video-edit-filming';
-import type { FilmPlace } from '@/lib/video-edit-filming-run';
+import { sameFilmPlace, type FilmPlace } from '@/lib/video-edit-filming-run';
 import { nearestAspect } from '@/lib/video-edit-frame';
 import { chooseTake, dropTake } from '@/lib/video-edit-ops';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditListed, useEditRoom, useEditSource } from '@/lib/use-video-edit';
 import { catalogRunQuoteInput } from '../../../ugc-mobile/lib/model-catalog/protocol';
 
-import { EditIconButton, EditSelect, EditSwitch } from './EditFields';
+import { EditIconButton, EditSelect, EditSwitch, EditTrouble } from './EditFields';
 import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CARD_STYLE, FILM_CHIP_STYLE, FILM_EDGE_STYLE, FILM_NEW_STYLE, FILM_PRESS_STYLE, FILM_ROW_STYLE, FILM_TRIO_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.ai;
@@ -112,7 +112,7 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
 }
 
 /** One way to film with AI: what it does, and what it costs as it is first offered. */
-export function FilmRow({ label, about, cost, onOpen }: { label: string; about: string; cost: number | null; onOpen: () => void }) {
+export function FilmRow({ label, about, cost = null, onOpen }: { label: string; about: string; cost?: number | null; onOpen: () => void }) {
   return (
     <button type="button" className="ui-focus-ring w-full" style={FILM_ROW_STYLE} onClick={onOpen}>
       <span className="min-w-0 flex-1">
@@ -120,7 +120,7 @@ export function FilmRow({ label, about, cost, onOpen }: { label: string; about: 
         <Text as="span" variant="bodySm" className="block">{about}</Text>
       </span>
       {cost === null ? <ArrowRight className="h-4 w-4 shrink-0" aria-hidden /> : (
-        <Text as="span" variant="bodySm" className="shrink-0 text-[var(--ui-primary-strong)]">{VIDEO_EDIT_WORDS.credits(cost)}</Text>
+        <Text as="span" variant="bodySm" className="shrink-0"><span style={{ color: 'var(--ui-primary-strong)' }}>{VIDEO_EDIT_WORDS.credits(cost)}</span></Text>
       )}
     </button>
   );
@@ -166,8 +166,11 @@ const useClipShape = (shot: VideoEditShot, aspect: VideoEditAspect): VideoEditAs
   return state.state === 'ready' && state.width > 0 ? nearestAspect(state) : aspect;
 };
 
+/** There, or on its way to this page: a picture can be taken of it. */
+const canStartOn = ({ state }: { state: string }): boolean => state === 'ready' || state === 'loading';
+
 /** What to film, with what and for how much. One form for the three ways: again, next, and in between. */
-export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoEditShot; next: VideoEditShot | null }) {
+export function FilmForm({ place, shot, next, instead = null }: { place: FilmPlace; shot: VideoEditShot; next: VideoEditShot | null; instead?: VideoEditShot | null }) {
   const { kind } = place;
   const desk = useFilmDesk();
   const { filming } = useEditRoom();
@@ -175,8 +178,12 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
   const doc = useEditDoc();
   const { starting, trouble } = useEditFilming();
   const own = useClipShape(shot, doc.aspect);
-  const creation = useEditListedOf(shot);
-  const key = `${kind}-${shot.id}`;
+  // What was asked for before: of this shot, or of the one that was never made.
+  const before = kind === 'take' ? shot : instead;
+  const creation = useEditListedOf(before ?? shot);
+  const key = `${kind}-${(instead ?? shot).id}`;
+  const starts = useEditSource(shot.source);
+  const ends = useEditSource((next ?? shot).source);
   const [draft, setDraft] = useState(() => desk.draftOf(key));
   const [showSettings, setShowSettings] = useState(false);
   const [asked, setAsked] = useState(false);
@@ -191,7 +198,7 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
     field.current?.focus({ preventScroll: true });
   }, []);
   // A shot is filmed again by what filmed it first, where that can start on a picture.
-  const madeBy = kind === 'take' ? creation?.model || null : null;
+  const madeBy = before ? creation?.model || null : null;
   const { readOne } = desk;
   useEffect(() => {
     if (madeBy) readOne(madeBy);
@@ -200,8 +207,8 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
   const { models: descriptors, revision } = desk;
   const models = useMemo(() => filmModels(descriptors, kind), [descriptors, kind]);
   const model = pick(models, draft.modelId ?? madeBy);
-  const said = draft.words ?? (kind === 'take' ? creation?.prompt ?? '' : '');
-  const seconds = model ? nearestLength(model, draft.seconds ?? (kind === 'gap' ? GAP_SECONDS : kind === 'take' && shot.long > 0 ? shot.long : NEXT_SECONDS)) : NEXT_SECONDS;
+  const said = draft.words ?? (before ? creation?.prompt ?? '' : '');
+  const seconds = model ? nearestLength(model, draft.seconds ?? (before && before.long > 0 ? before.long : kind === 'gap' ? GAP_SECONDS : NEXT_SECONDS)) : NEXT_SECONDS;
   const quality = model ? (model.qualities.some(({ value }) => value === draft.quality) ? draft.quality ?? '' : model.quality) : '';
   const fromPicture = kind !== 'take' || draft.fromPicture || !model?.needsNoPicture;
   const aspect = kind === 'take' ? own : doc.aspect;
@@ -215,9 +222,10 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
   const price = useFilmPrice(priced);
   const cost = price.status === 'ready' ? price.quote?.costCredits ?? null : null;
   const short = cost !== null && balance !== null && balance < cost;
-  const here = trouble && trouble.place.kind === kind && trouble.place.shotId === shot.id ? trouble : null;
+  const here = trouble && sameFilmPlace(trouble.place, place) ? trouble : null;
   const busy = starting !== null;
-  const mine = starting?.kind === kind && starting.shotId === shot.id;
+  const mine = sameFilmPlace(starting, place);
+  const blocked = fromPicture && !(canStartOn(starts) && canStartOn(ends));
   const wordless = said.trim() === '';
 
   const start = async () => {
@@ -246,7 +254,7 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
     <section style={EDIT_STACK_STYLE} aria-label={title} data-edit-film={kind}>
       <div style={EDIT_BETWEEN_STYLE}>
         <Text as="h2" variant="cardTitle">{title}</Text>
-        {kind === 'gap' ? null : <EditIconButton icon={X} label={words.cancel} onClick={() => desk.setOpen(null)} />}
+        {kind === 'gap' && !instead ? null : <EditIconButton icon={X} label={words.cancel} onClick={() => desk.setOpen(null)} />}
       </div>
       <Text variant="bodySm">{kind === 'gap' ? words.gapAbout : kind === 'next' ? words.nextAbout : words.takeAbout}</Text>
       {kind === 'gap' && next ? (
@@ -261,7 +269,7 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
         <textarea
           ref={field}
           value={said}
-          rows={4}
+          rows={3}
           maxLength={5_000}
           placeholder={kind === 'gap' ? words.gapExample : kind === 'next' ? words.nextExample : undefined}
           aria-invalid={asked && wordless}
@@ -269,7 +277,7 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
           style={EDIT_TEXT_AREA_STYLE}
           onChange={(event) => change({ words: event.currentTarget.value })}
         />
-        {asked && wordless ? <span role="alert"><Text as="span" variant="bodySm" className="text-[var(--ui-accent-danger)]">{words.needsWords}</Text></span> : null}
+        {asked && wordless ? <EditTrouble>{words.needsWords}</EditTrouble> : null}
         {kind === 'next' && shot.media === 'clip' ? <Text as="span" variant="bodySm">{words.nextMoving}</Text> : null}
       </label>
       {kind === 'take' && model?.needsNoPicture ? (
@@ -325,22 +333,21 @@ export function FilmForm({ place, shot, next }: { place: FilmPlace; shot: VideoE
       ) : (
         <>
           {here ? (
-            <span role="alert">
-              <Text as="span" variant="bodySm" className="text-[var(--ui-accent-danger)]">
-                {here.why === 'picture' ? words.trouble.picture : here.why === 'room' ? VIDEO_EDIT_WORDS.refused[here.refusal] : here.why === 'price' ? words.trouble.priced : here.why === 'models' ? words.trouble.models : here.message}
-              </Text>
-            </span>
+            <EditTrouble>
+              {here.why === 'picture' ? words.trouble.picture : here.why === 'room' ? VIDEO_EDIT_WORDS.refused[here.refusal] : here.why === 'price' ? words.trouble.priced : here.why === 'models' ? words.trouble.models : here.message}
+            </EditTrouble>
           ) : null}
           {short ? <Text variant="bodySm">{words.short(cost, balance)}</Text> : null}
           {short || here?.why === 'credits' ? (
             <Button variant={short ? 'primary' : 'secondary'} onClick={() => openCreditTopUp(cost !== null && balance !== null ? { cost, balance } : null)}>{words.topUp}</Button>
           ) : null}
+          {blocked ? <Text variant="bodySm">{words.notReady}</Text> : null}
           {short ? null : (
-            <Button variant="primary" pending={mine} disabled={cost === null || busy} onClick={() => void start()}>
+            <Button variant="primary" pending={mine} disabled={cost === null || busy || blocked} onClick={() => void start()}>
               {mine ? words.pictures : cost === null ? words.asking : press(cost)}
             </Button>
           )}
-          <Text variant="bodySm">{words.back}</Text>
+          {short ? null : <Text variant="bodySm">{words.back}</Text>}
         </>
       )}
       </div>
@@ -418,4 +425,4 @@ function FreshTakeCard({ shot, takeId, onKeep, onUse, onDrop }: { shot: VideoEdi
   );
 }
 
-export const filmPlace = (kind: FilmKind, shotId: string, nextId: string | null = null): FilmPlace => ({ kind, shotId, nextId });
+export const filmPlace = (kind: FilmKind, shotId: string, nextId: string | null = null, insteadOf?: string): FilmPlace => ({ kind, shotId, nextId, ...(insteadOf ? { insteadOf } : {}) });

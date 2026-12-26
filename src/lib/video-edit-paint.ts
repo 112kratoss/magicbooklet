@@ -15,6 +15,8 @@ export interface EditPicture extends Size {
 export interface EditPictures {
   shot(on: ShotOnScreen): EditPicture | null;
   layer(placed: PlacedItem<VideoEditLayer>, at: number): EditPicture | null;
+  /** What is being worked on: drawn as it stands once it has come in, or it could not be seen at its own first moment. */
+  held?: string | null;
 }
 
 export interface EditPainter {
@@ -47,9 +49,9 @@ export function placeWords(context: CanvasRenderingContext2D, text: VideoEditTex
   return { ...block, x: text.x * stage.width, y: text.y * stage.height };
 }
 
-function drawWords(context: CanvasRenderingContext2D, placed: PlacedItem<VideoEditText>, time: number, stage: Size, siteFamily: string | undefined): void {
+function drawWords(context: CanvasRenderingContext2D, placed: PlacedItem<VideoEditText>, time: number, stage: Size, siteFamily: string | undefined, held: boolean): void {
   const text = placed.item;
-  const coming = wordsComing(text, time - placed.start, placed.end - time);
+  const coming = wordsComing(held ? { arrive: 'none' } : text, time - placed.start, placed.end - time);
   if (coming.opacity <= 0) return;
   const block = placeWords(context, text, stage, siteFamily);
   const pad = block.pixels * 0.32;
@@ -185,11 +187,11 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
           continue;
         }
         context.save();
-        context.globalAlpha = layerOpacityAt(placed, time);
+        context.globalAlpha = placed.item.id === pictures.held ? placed.item.opacity : layerOpacityAt(placed, time);
         drawPlaced(context, picture.image, placeLayer(placed.item, picture, stage), placed.item.round);
         context.restore();
       }
-      for (const placed of itemsAt(plan.texts, time)) drawWords(context, placed, time, stage, siteFamily);
+      for (const placed of itemsAt(plan.texts, time)) drawWords(context, placed, time, stage, siteFamily, placed.item.id === pictures.held);
       context.restore();
       return { missing };
     },

@@ -10,6 +10,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { pushToast } from '@/components/feedback-state';
 import { forgetCreationsWorkspaceCache, isStudioPath } from '@/lib/creations-workspace-cache';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
+import { takeHandedFilm } from '@/lib/post-film-handover';
 import { TITLE_MAX_LENGTH } from '@/lib/post-limits';
 import { readPostTogetherCreateOutcome } from '@/lib/post-together-submit';
 import type { PublicIdentityProfile } from '@/lib/public-identity';
@@ -128,6 +129,14 @@ export default function ProjectComposer({
   // on what its creator was shown.
   const [opened] = useState({ shots: initialShots, words, base: editing?.base ?? [] });
   const finalCut = useFinalCut({ initial: editing?.finalCut ?? null, userId: session?.user?.id });
+  // A film just made in the video editor comes with the page, as if it were chosen here.
+  const { choose: chooseCut } = finalCut;
+  useEffect(() => {
+    const film = editing ? null : takeHandedFilm();
+    if (!film) return;
+    setWords((current) => (current.title || !film.title ? current : { ...current, title: film.title.slice(0, TITLE_MAX_LENGTH) }));
+    void chooseCut(film.file);
+  }, [editing, chooseCut]);
   // The last change to the list that takes back in one press: shots added, one taken out, or the
   // order turned round. Taken back from the list as it is by then, so a title written since stays.
   const [lastChange, setLastChange] = useState<{ said: string; undo: ShotsChange } | null>(null);

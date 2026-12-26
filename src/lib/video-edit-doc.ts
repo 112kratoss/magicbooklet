@@ -470,17 +470,12 @@ export function videoEditTextBytes(value: string): number {
   return bytes;
 }
 
-/** Every creation an edit names: the takes in use, the takes put by, and what is on top or heard. */
-export function videoEditCreationIds(doc: VideoEditDoc): string[] {
-  const ids = new Set<string>();
-  const add = (from: VideoEditSource) => {
-    if (from.kind === 'creation') ids.add(from.id);
-  };
-  for (const shot of doc.shots) {
-    add(shot.source);
-    for (const take of shot.takes) ids.add(take);
-  }
-  for (const layer of doc.layers) add(layer.source);
-  for (const sound of doc.sounds) add(sound.source);
-  return [...ids];
+/** The creations seen in the film, in the order they come: what a post of it says it was made of. */
+export function videoEditSeenSources(doc: VideoEditDoc): Array<Extract<VideoEditSource, { kind: 'creation' }>> {
+  const seen = new Set<string>();
+  return [...doc.shots, ...doc.layers].flatMap(({ source }) => {
+    if (source.kind !== 'creation' || seen.has(source.id)) return [];
+    seen.add(source.id);
+    return [source];
+  });
 }

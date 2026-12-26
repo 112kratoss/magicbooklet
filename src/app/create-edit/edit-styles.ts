@@ -9,6 +9,9 @@ export const EDIT_FRAME_STYLE: CSSProperties = {
   gridTemplateRows: 'auto minmax(0, 1fr) auto',
   gap: '0.75rem',
   padding: '0.75rem',
+  // A drag that leaves what it holds must not start choosing the page's words.
+  userSelect: 'none',
+  WebkitUserSelect: 'none',
 };
 export const EDIT_WIDE_STYLE: CSSProperties = { gridColumn: '1 / -1' };
 export const EDIT_STACK_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.75rem' };
@@ -29,7 +32,7 @@ export const EDIT_FIELD_STYLE: CSSProperties = {
   padding: '0 0.75rem',
   fontSize: '0.875rem',
 };
-export const EDIT_TEXT_AREA_STYLE: CSSProperties = { ...EDIT_FIELD_STYLE, height: 'auto', minHeight: '5.5rem', padding: '0.625rem 0.75rem', lineHeight: 1.45, resize: 'vertical' };
+export const EDIT_TEXT_AREA_STYLE: CSSProperties = { ...EDIT_FIELD_STYLE, height: 'auto', minHeight: '4.75rem', padding: '0.625rem 0.75rem', lineHeight: 1.45, resize: 'vertical' };
 /** The name in the bar: a field that looks like a heading until it is pointed at. */
 export const EDIT_NAME_STYLE: CSSProperties = {
   height: '2.5rem',
@@ -51,8 +54,9 @@ export const EDIT_DROP_STYLE: CSSProperties = { position: 'fixed', inset: '0.75r
 export const EDIT_PANEL_STYLE: CSSProperties = { overflowY: 'auto', padding: '1rem', borderRadius: 'var(--ui-radius-xl)', backgroundColor: 'var(--ui-surface-1)', minHeight: 0 };
 export const EDIT_STAGE_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, borderRadius: 'var(--ui-radius-xl)', backgroundColor: 'var(--ui-surface-1)', overflow: 'hidden' };
 export const EDIT_STAGE_ROOM_STYLE: CSSProperties = { position: 'relative', flex: '1 1 0%', minHeight: 0, margin: '0.75rem 0.75rem 0' };
-export const EDIT_FILM_STYLE: CSSProperties = { position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', backgroundColor: '#000', borderRadius: 'var(--ui-radius-sm)', overflow: 'hidden' };
-export const EDIT_CANVAS_STYLE: CSSProperties = { display: 'block', width: '100%', height: '100%' };
+export const EDIT_FILM_STYLE: CSSProperties = { position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', backgroundColor: '#000', borderRadius: 'var(--ui-radius-sm)' };
+// The film is cut at its edge; the box around what is held is not, so its corner stays in reach.
+export const EDIT_CANVAS_STYLE: CSSProperties = { display: 'block', width: '100%', height: '100%', borderRadius: 'var(--ui-radius-sm)' };
 export const EDIT_TRANSPORT_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: '0.25rem', height: '3.5rem', padding: '0 0.75rem' };
 export const EDIT_CLOCK_STYLE: CSSProperties = { fontVariantNumeric: 'tabular-nums', minWidth: '7.5rem' };
 export const EDIT_STAGE_NOTE_STYLE: CSSProperties = {
@@ -80,7 +84,7 @@ export const FILM_ROW_STYLE: CSSProperties = { display: 'flex', alignItems: 'cen
 export const FILM_CARD_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.875rem', borderRadius: 'var(--ui-radius-lg)', border: '1px solid var(--ui-primary)', backgroundColor: 'var(--ui-surface-inset)' };
 export const FILM_CHIP_STYLE: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: '0.5rem', alignSelf: 'flex-start', maxWidth: '100%', minHeight: '2.25rem', padding: '0.25rem 0.75rem', borderRadius: '999px', border: '1px solid var(--ui-border-default)', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-secondary)', fontSize: '0.8125rem', lineHeight: '1.125rem', textAlign: 'left' };
 export const FILM_TRIO_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' };
-export const FILM_EDGE_STYLE: CSSProperties = { aspectRatio: '4 / 5', borderRadius: 'var(--ui-radius-md)', overflow: 'hidden', backgroundColor: 'var(--ui-surface-inset)' };
+export const FILM_EDGE_STYLE: CSSProperties = { aspectRatio: '1', borderRadius: 'var(--ui-radius-md)', overflow: 'hidden', backgroundColor: 'var(--ui-surface-inset)' };
 export const FILM_NEW_STYLE: CSSProperties = { ...FILM_EDGE_STYLE, border: '1.5px dashed var(--ui-primary)', color: 'var(--ui-primary-strong)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '4px', fontSize: '0.75rem', textAlign: 'center' };
 /** What it costs and the press for it stay in sight however long the form is. */
 export const FILM_PRESS_STYLE: CSSProperties = { position: 'sticky', bottom: '-1rem', zIndex: 2, display: 'flex', flexDirection: 'column', gap: '0.5rem', margin: '0 -1rem', padding: '0.75rem 1rem 1rem', backgroundColor: 'var(--ui-surface-1)' };
@@ -127,6 +131,8 @@ export const ROW_LABEL_STYLE: CSSProperties = {
   textOverflow: 'ellipsis',
   pointerEvents: 'none',
 };
+/** A shot that is not there yet: hatched, and saying what it waits for. */
+export const ROW_FILMING_STYLE: CSSProperties = { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ui-primary-strong)', fontSize: '0.75rem', fontWeight: 600, backgroundImage: 'repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0 8px, transparent 8px 16px)', pointerEvents: 'none' };
 export const ROW_HANDLE_STYLE: CSSProperties = { position: 'absolute', top: 0, bottom: 0, width: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-primary)', cursor: 'ew-resize', touchAction: 'none', border: 0, padding: 0 };
 export const ROW_HANDLE_GRIP_STYLE: CSSProperties = { width: '2px', height: '24px', borderRadius: '2px', backgroundColor: 'var(--ui-primary-on)' };
 export const ROW_SEAM_STYLE: CSSProperties = { position: 'absolute', top: 0, height: `${ROW_HEIGHT}px`, display: 'flex', alignItems: 'center', justifyContent: 'center' };

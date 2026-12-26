@@ -106,12 +106,20 @@ async function download(url: string, onPart: (part: number) => void, signal: Abo
   return new Blob(parts, { type });
 }
 
-export function createEditSources({ library, files }: { library: EditLibrary; files: EditFiles }): EditSources {
+export interface EditSourcesDeps {
+  library: EditLibrary;
+  files: EditFiles;
+  /** Told of each creation still being filmed that this page is watching, how it ended, and when the page stops watching. */
+  onFilming?: (id: string, state: 'following' | 'ready' | 'failed' | 'left') => void;
+}
+
+export function createEditSources({ library, files, onFilming = () => {} }: EditSourcesDeps): EditSources {
   const states = new Map<string, EditSourceState>();
   const listeners = new Set<(id: string) => void>();
   const known = new Map<string, { creation: EditCreation | null; at: number }>();
   /** Only looked at: nobody asked for their files yet. */
   const looked = new Set<string>();
+  const followed = new Set<string>();
   const waiting: Array<() => Promise<void>> = [];
   const stop = new AbortController();
   let running = 0;
@@ -190,6 +198,12 @@ export function createEditSources({ library, files }: { library: EditLibrary; fi
         for (const [asked, creation] of found) {
           const before = known.get(asked)?.creation;
           known.set(asked, { creation, at: Date.now() });
+          if (creation?.state === 'filming') {
+            if (!followed.has(asked)) onFilming(asked, 'following');
+            followed.add(asked);
+          } else if (followed.delete(asked)) {
+            onFilming(asked, creation?.state === 'ready' ? 'ready' : 'failed');
+          }
           const now = states.get(asked);
           if (!now) {
             if (before?.state !== creation?.state || !before) tell(asked);
@@ -306,6 +320,7 @@ export function createEditSources({ library, files }: { library: EditLibrary; fi
     },
     dispose() {
       stop.abort();
+      for (const id of followed) onFilming(id, 'left');
       if (filmingTimer) clearTimeout(filmingTimer);
       document.removeEventListener('visibilitychange', watchFilming);
       for (const state of states.values()) if (state.state === 'ready') URL.revokeObjectURL(state.url);

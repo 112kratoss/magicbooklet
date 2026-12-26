@@ -1,6 +1,7 @@
 import {
   Bell,
   Bot,
+  Clapperboard,
   Gift,
   Home,
   Layers3,
@@ -18,7 +19,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { CREATOR_PAGE_PATHS } from '@/lib/creator-pages';
 
 export interface AppNavItem {
-  id: 'home' | 'create' | 'studio' | 'templates' | 'showcase' | 'search' | 'marketplace' | 'workflow' | 'agents' | 'profile' | 'alerts' | 'invite';
+  id: 'home' | 'create' | 'studio' | 'templates' | 'showcase' | 'search' | 'marketplace' | 'edit' | 'workflow' | 'agents' | 'profile' | 'alerts' | 'invite';
   label: string;
   shortLabel: string;
   href: string;
@@ -137,6 +138,16 @@ export const APP_NAV_ITEMS: AppNavItem[] = [
     description: 'Reusable post recipes and creator assets',
     icon: Store,
     match: (pathname) => isExactOrChild(pathname, '/marketplace'),
+  },
+  {
+    // The video editor: it works on a desktop's width, and a phone is told so on its page.
+    id: 'edit',
+    label: 'Edit',
+    shortLabel: 'Edit',
+    href: '/create-edit',
+    description: 'Join your clips, film what is missing',
+    icon: Clapperboard,
+    match: (pathname) => isExactOrChild(pathname, '/create-edit'),
   },
   {
     id: 'workflow',
@@ -269,7 +280,6 @@ export function getAppShellTitle(pathname: string): string | null {
   if (pathname.startsWith('/signup')) return 'Sign up';
   // No navigation item claims the layout studio yet, so without this the bar read "Workspace".
   if (isExactOrChild(pathname, '/create-layout')) return 'Layout Studio';
-  if (isExactOrChild(pathname, '/create-edit')) return 'Edit';
   if (pathname.startsWith('/templates/new')) return 'Create Template';
   if (pathname.startsWith('/template-runs')) return 'Create From Template';
   if (pathname.startsWith('/templates')) return 'Templates';

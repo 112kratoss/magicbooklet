@@ -338,18 +338,28 @@ export interface FilmSkip {
   end?: number;
 }
 
-/**
- * Puts a shot that is being filmed in its place: after a shot, as long as it was asked to be. `skip` is
- * what is left out at either end: the picture it shares with the shot beside it, which would be seen twice.
- */
+/** A shot that is being filmed, as long as it was asked to be. `skip` is the picture it shares with the shot at either end, which would be seen twice. */
+function filmedShot(creationId: string, seconds: number, skip: FilmSkip): VideoEditShot {
+  const whole = makeShot({ media: 'clip', source: { kind: 'creation', id: creationId }, seconds });
+  const from = Math.min(skip.start ?? 0, whole.long - L.shortestS);
+  return { ...whole, in: editTime(Math.max(0, from)), out: editTime(Math.max(from + L.shortestS, whole.long - (skip.end ?? 0))) };
+}
+
+/** Puts a shot that is being filmed in its place: after a shot, or at the end. */
 export function addFilmedShot(doc: VideoEditDoc, after: string | null, creationId: string, seconds: number, skip: FilmSkip = {}): VideoEditChange {
   const index = after === null ? doc.shots.length : doc.shots.findIndex((shot) => shot.id === after) + 1;
   if (after !== null && index === 0) return no('gone');
   if (doc.shots.length >= L.shots) return no('too_many');
-  const whole = makeShot({ media: 'clip', source: { kind: 'creation', id: creationId }, seconds });
-  const from = Math.min(skip.start ?? 0, whole.long - L.shortestS);
-  const shot: VideoEditShot = { ...whole, in: editTime(Math.max(0, from)), out: editTime(Math.max(from + L.shortestS, whole.long - (skip.end ?? 0))) };
+  const shot = filmedShot(creationId, seconds, skip);
   return held({ ...doc, shots: tidy([...doc.shots.slice(0, index), shot, ...doc.shots.slice(index)]) }, doc, shot.id);
+}
+
+/** Films a shot that was never made once more: the new clip takes its place, and what hangs from it and how it comes in stay. */
+export function refilmShot(doc: VideoEditDoc, id: string, creationId: string, seconds: number, skip: FilmSkip = {}): VideoEditChange {
+  const shot = doc.shots.find((candidate) => candidate.id === id);
+  if (!shot) return no('gone');
+  const { media, source, takes, long, ...made } = filmedShot(creationId, seconds, skip);
+  return held({ ...doc, shots: swap(doc.shots, { ...shot, media, source, takes, long, in: made.in, out: made.out }) }, doc, id);
 }
 
 /**

@@ -7,14 +7,16 @@ import { Download, Film, Send } from 'lucide-react';
 import { Button, Text } from '@/components/DesignSystem';
 import { handOverFilm } from '@/lib/post-film-handover';
 import { videoEditAddress } from '@/lib/video-edit-address';
-import { videoEditCreationIds } from '@/lib/video-edit-doc';
+import { videoEditSeenSources } from '@/lib/video-edit-doc';
 import { EDIT_EXPORT_DEFAULTS, EDIT_EXPORT_RATES, EDIT_EXPORT_SIDES, editFileNameOf, planEditExport, type EditExportRate, type EditExportSettings, type EditExportSide } from '@/lib/video-edit-export-plan';
 import type { EditFileOf } from '@/lib/video-edit-media';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditPlan, useEditRoom, type EditRoom } from '@/lib/use-video-edit';
 
+import { PROJECT_MAX_SHOTS } from '../../../ugc-mobile/lib/post-project-policy/post-project-policy';
+
 import EditDialog from './EditDialog';
-import { EditChoice } from './EditFields';
+import { EditChoice, EditTrouble } from './EditFields';
 import { EDIT_STACK_STYLE, PROGRESS_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.export;
@@ -57,9 +59,11 @@ export default function EditExport({ onClose }: { onClose: () => void }) {
     const wanted = [...doc.shots, ...doc.layers, ...doc.sounds].map(({ source }) => source);
     const settled = await Promise.all(wanted.map((source) => sources.settled(source)));
     if (controller.signal.aborted) return;
-    const missing = settled.slice(0, doc.shots.length).filter(({ state }) => state !== 'ready').length;
-    if (missing > 0) {
-      setMaking({ state: 'choose', trouble: words.notAll(missing) });
+    const notHere = settled.map(({ state }) => state !== 'ready');
+    const shots = notHere.slice(0, doc.shots.length).filter(Boolean).length;
+    const beside = notHere.slice(doc.shots.length).filter(Boolean).length;
+    if (shots > 0 || beside > 0) {
+      setMaking({ state: 'choose', trouble: shots > 0 ? words.notAll(shots) : words.notBeside(beside) });
       return;
     }
     try {
@@ -93,12 +97,12 @@ export default function EditExport({ onClose }: { onClose: () => void }) {
     setMaking({ state: 'choose', trouble: null });
   };
   const post = async (file: File) => {
-    handOverFilm(file);
+    handOverFilm({ file, title: doc.name === VIDEO_EDIT_WORDS.list.untitled ? '' : doc.name });
     await saves.flush();
     const back = encodeURIComponent(videoEditAddress({ id }));
-    const shots = videoEditCreationIds(doc);
+    const shots = videoEditSeenSources(doc).filter((source) => sources.get(source).state === 'ready').slice(0, PROJECT_MAX_SHOTS).map((source) => source.id);
     // A film of the creator's own creations is posted as a project: the film, and what it was made of.
-    router.push(shots.length > 0 ? `/post/new?project=1&generationIds=${shots.join(',')}&returnTo=${back}` : `/post/new?returnTo=${back}`);
+    router.push(shots.length > 0 ? `/post/new?project=1&generationIds=${shots.join(',')}&returnTo=${back}` : `/post/new?from=edit&returnTo=${back}`);
   };
 
   return (
@@ -110,7 +114,7 @@ export default function EditExport({ onClose }: { onClose: () => void }) {
             <EditChoice label={words.rate} value={String(settings.fps)} options={EDIT_EXPORT_RATES.map((fps) => ({ value: String(fps), label: String(fps) }))} onChange={(fps) => setSettings({ ...settings, fps: Number(fps) as EditExportRate })} />
             <Text variant="bodySm">{empty ? words.empty : `${size.width} × ${size.height} · ${words.about(plan.length, size.bytes)}`}</Text>
             <Text variant="bodySm">{words.here}</Text>
-            {making.trouble ? <span role="alert"><Text as="span" variant="bodySm" className="text-[var(--ui-accent-danger)]">{making.trouble}</Text></span> : null}
+            {making.trouble ? <EditTrouble>{making.trouble}</EditTrouble> : null}
             <Button variant="primary" icon={Film} iconPosition="start" disabled={empty} onClick={() => void start()}>{words.start}</Button>
           </>
         ) : null}

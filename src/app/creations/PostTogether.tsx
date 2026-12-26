@@ -164,9 +164,9 @@ const BAR_PRIMARY = `${BAR_ACTION} bg-[var(--ui-primary)] text-[var(--ui-primary
 const BAR_SECONDARY = `${BAR_ACTION} bg-[var(--ui-surface-3)] text-[var(--ui-text-primary)] hover:bg-white/15`;
 
 /**
- * The bar along the bottom while selecting: the chosen creations as a stack, how many, and the two
- * ways on, each to its composer with them in this order. Post together is there for as many as one
- * post holds, a project for any number; past five only the project is left. It sticks to the bottom
+ * The bar along the bottom while selecting: the chosen creations as a stack, how many, and the ways
+ * on, each with them in this order: into the video editor, or to a composer. Post together is there
+ * for as many as one post holds, a project for any number; past five only the project is left. It sticks to the bottom
  * of the view inside the grid's own column (so it is centred under the creations, clear of the
  * shell's sidebar), above the shell's bottom navigation, and rests under the grid once that is
  * passed.
@@ -175,12 +175,15 @@ export function PostTogetherBar({
   chosen,
   togetherHref,
   projectHref,
+  editHref,
   onCancel,
 }: {
   chosen: ReadonlyArray<{ id: string; thumbUrl: string | null }>;
   /** The composer of one post holding them, and of a project. Followed only where the count allows it. */
   togetherHref: string;
   projectHref: string;
+  /** The video editor, starting a film of them in this order. It needs a desktop's width, so a narrower page does not offer it. */
+  editHref: string;
   onCancel: () => void;
 }) {
   const { canPost } = multiCreationSelectionState(chosen.length);
@@ -222,6 +225,9 @@ export function PostTogetherBar({
       </button>
       {canMake ? (
         <div className="flex w-full gap-2 sm:w-auto">
+          <Link href={editHref} prefetch={false} data-testid="edit-together" className={`${BAR_SECONDARY} max-lg:hidden`}>
+            Edit
+          </Link>
           {canPost ? (
             <Link href={togetherHref} prefetch={false} data-testid="post-together-continue" className={BAR_PRIMARY}>
               {MULTI_CREATION_WORDS.postTogether}

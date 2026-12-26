@@ -12,6 +12,7 @@ describe('the editor’s keys', () => {
       expect([press('z', held), press('Z', { ...held, shiftKey: true }), press('d', held)]).toEqual(['undo', 'redo', 'copy']);
     }
     expect(press('ArrowRight', { shiftKey: true })).toBe('on-second');
+    expect(press('?', { shiftKey: true })).toBe('keys');
   });
 
   it('leaves the browser’s alone', () => {

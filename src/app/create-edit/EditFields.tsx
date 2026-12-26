@@ -69,6 +69,11 @@ export function EditSlider({ label, value, min, max, step, show, onChange, onDon
   );
 }
 
+/** What went wrong, said where it was pressed. */
+export function EditTrouble({ children }: { children: ReactNode }) {
+  return <p role="alert" style={{ color: 'var(--ui-accent-danger)', fontSize: '0.875rem', lineHeight: '1.375rem' }}>{children}</p>;
+}
+
 /** On or off, with what it means under it. */
 export function EditSwitch({ label, about, value, onChange }: { label: string; about?: string; value: boolean; onChange: (value: boolean) => void }) {
   const id = useId();

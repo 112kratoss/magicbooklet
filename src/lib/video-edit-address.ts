@@ -3,7 +3,7 @@ import { isVideoEditRowId, VIDEO_EDIT_LIMITS } from './video-edit-doc';
 
 export const VIDEO_EDIT_PATH = '/create-edit';
 
-export type VideoEditOpen = { list: true } | { id: string } | { clips: string[] };
+export type VideoEditOpen = { list: true } | { id: string } | { clips: readonly string[] };
 
 export function readVideoEditAddress(params: { get(name: string): string | null }): VideoEditOpen {
   const id = params.get('id')?.trim().toLowerCase();

@@ -9,7 +9,7 @@
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
 import type { VideoEditDoc, VideoEditSource } from './video-edit-doc';
 import { filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk, type FilmKind, type FilmPicture } from './video-edit-filming';
-import { addFilmedShot, addTake, type VideoEditRefusal } from './video-edit-ops';
+import { addFilmedShot, addTake, refilmShot, type VideoEditRefusal } from './video-edit-ops';
 import type { EditSources } from './video-edit-sources';
 import type { EditStudio } from './video-edit-studio';
 
@@ -18,7 +18,13 @@ export interface FilmPlace {
   kind: FilmKind;
   shotId: string;
   nextId: string | null;
+  /** The shot this one is filmed in place of: it was asked for before and never made. */
+  insteadOf?: string;
 }
+
+export const sameFilmPlace = (one: FilmPlace | null, other: FilmPlace): boolean => (
+  one !== null && one.kind === other.kind && one.shotId === other.shotId && one.insteadOf === other.insteadOf
+);
 
 export type FilmTrouble =
   /** The pictures could not be taken or uploaded, so nothing was sent. */
@@ -89,7 +95,7 @@ export function createEditFilming({ studio, sources, picture, upload, send, star
     return false;
   };
 
-  const place = ({ place: { kind, shotId }, seconds }: Sent, creationId: string): boolean => {
+  const place = ({ place: { kind, shotId, insteadOf }, seconds }: Sent, creationId: string): boolean => {
     if (kind === 'take') {
       const put = studio.change((doc) => addTake(doc, shotId, creationId), { select: { kind: 'shot', id: shotId } });
       if (put) show({ fresh: new Map(state.fresh).set(shotId, creationId) });
@@ -97,7 +103,9 @@ export function createEditFilming({ studio, sources, picture, upload, send, star
     }
     // Where the shot it follows was taken out meanwhile, it goes to the end: it is paid for.
     const { doc } = studio.getState();
-    const after = doc.shots.some((shot) => shot.id === shotId) ? shotId : null;
+    const isThere = (id: string | undefined) => doc.shots.some((shot) => shot.id === id);
+    if (insteadOf && isThere(insteadOf)) return studio.change((now) => refilmShot(now, insteadOf, creationId, seconds, filmSkip(kind)));
+    const after = isThere(shotId) ? shotId : null;
     return studio.change((now) => addFilmedShot(now, after, creationId, seconds, filmSkip(kind)));
   };
 
@@ -135,7 +143,9 @@ export function createEditFilming({ studio, sources, picture, upload, send, star
       show({ starting: where, trouble: null });
       const { doc } = studio.getState();
       const seconds = nearestLength(ask.model, ask.seconds);
-      const fits = ask.kind === 'take' ? addTake(doc, where.shotId, NOBODY) : addFilmedShot(doc, where.shotId, NOBODY, seconds, filmSkip(ask.kind));
+      const fits = ask.kind === 'take'
+        ? addTake(doc, where.shotId, NOBODY)
+        : where.insteadOf ? refilmShot(doc, where.insteadOf, NOBODY, seconds, filmSkip(ask.kind)) : addFilmedShot(doc, where.shotId, NOBODY, seconds, filmSkip(ask.kind));
       if (!fits.ok) return stop(where, { why: 'room', refusal: fits.why });
       let start: FilmPicture | null = null;
       let end: FilmPicture | null = null;

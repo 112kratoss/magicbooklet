@@ -30,6 +30,7 @@ export const VIDEO_EDIT_WORDS = {
     removed: (title: string) => `“${title}” was deleted.`,
     notRemoved: 'The edit was not deleted. Try again.',
     untitled: 'Untitled edit',
+    notAdded: (count: number) => `${count} of them could not be added.`,
   },
 
   open: {
@@ -130,7 +131,7 @@ export const VIDEO_EDIT_WORDS = {
     detach: 'Move the sound to its own strip',
     picture: 'Picture',
     fit: 'In the shape',
-    fits: { fill: 'Fill', fit: 'Whole', blur: 'Blurred edges' } satisfies Record<VideoEditFit, string>,
+    fits: { fill: 'Fill', fit: 'Whole', blur: 'Blurred' } satisfies Record<VideoEditFit, string>,
     zoom: 'Closer',
     across: 'Across',
     down: 'Up and down',
@@ -220,6 +221,9 @@ export const VIDEO_EDIT_WORDS = {
     continueAbout: 'Films what comes next',
     bring: 'Bring it to life',
     bringAbout: 'Films a clip that starts on this picture',
+    again: 'Film it again',
+    againAbout: 'Opens what you asked for, to send once more',
+    notReady: 'The shot beside it is not ready, so there is no picture to start from yet.',
     gapTitle: 'Film the part between',
     gapAbout: 'It starts on the last picture of one shot and ends on the first picture of the next.',
     gapWhat: 'What happens in between?',
@@ -319,6 +323,7 @@ export const VIDEO_EDIT_WORDS = {
     failed: 'The film was not made. Try again.',
     silent: 'This browser cannot write sound into a film, so this one has none. Use Chrome or Safari for the sound.',
     notAll: (count: number) => `${count} ${count === 1 ? 'shot is' : 'shots are'} not ready, and would be black. Wait for ${count === 1 ? 'it' : 'them'}, or take ${count === 1 ? 'it' : 'them'} out.`,
+    notBeside: (count: number) => `${count} ${count === 1 ? 'thing' : 'things'} over the film or in its sound ${count === 1 ? 'is' : 'are'} not here, and would be missing. Put ${count === 1 ? 'it' : 'them'} back, or take ${count === 1 ? 'it' : 'them'} out.`,
     empty: 'Add a clip first.',
     notPosted: 'The film did not reach the post page. Download it, then post it from there.',
   },
@@ -350,6 +355,7 @@ export const VIDEO_EDIT_WORDS = {
       ['Shift ⌘ or Ctrl Z', 'Redo'],
       ['+ −', 'Row closer or further'],
       ['Esc', 'Choose nothing'],
+      ['?', 'Show these shortcuts'],
     ] as ReadonlyArray<readonly [string, string]>,
   },
 } as const;

@@ -20,7 +20,7 @@ import { useEditDoc, useEditFilming, useEditListed, useEditPlan, useEditRoom, us
 
 import { filmPlace, FilmForm, FilmRow, FreshTake, TakeRow, useFilmDesk } from './EditFilm';
 import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch } from './EditFields';
-import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_PANEL_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, EDIT_TRIO_STYLE, TAKE_DROP_STYLE, TAKE_TILE_STYLE } from './edit-styles';
+import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_PANEL_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, EDIT_TRIO_STYLE, FILM_CARD_STYLE, TAKE_DROP_STYLE, TAKE_TILE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS;
 const L = VIDEO_EDIT_LIMITS;
@@ -59,7 +59,7 @@ function Take({ shot, id, n }: { shot: VideoEditShot; id: string; n: number }) {
           type="button"
           className="ui-focus-ring"
           aria-pressed={inUse}
-          aria-label={inUse ? words.shot.take(n) : words.shot.useTake(n)}
+          aria-label={words.shot.take(n)}
           title={inUse ? words.shot.take(n) : words.shot.useTake(n)}
           disabled={inUse || failed || making || choosing}
           data-edit-take={id}
@@ -88,16 +88,32 @@ function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace: (shot
   const { shot, index } = placed;
   const source = useEditSource(shot.source);
   const isClip = shot.media === 'clip';
-  const open = desk.open && desk.open.kind !== 'gap' && desk.open.shotId === shot.id ? desk.open : null;
+  const open = desk.open?.insteadOf === shot.id || (desk.open && desk.open.kind !== 'gap' && !desk.open.insteadOf && desk.open.shotId === shot.id) ? desk.open : null;
   const set = (patch: ShotPatch, gesture?: string) => void studio.change((doc) => setShot(doc, shot.id, patch), gesture ? { gesture: `${gesture}-${shot.id}` } : {});
   const done = () => studio.settle();
   const lookId = VIDEO_EDIT_LOOKS.find(({ look }) => (Object.keys(look) as (keyof VideoEditLook)[]).every((key) => look[key] === shot.look[key]))?.id ?? 'own';
-  if (open) return <FilmForm key={`${open.kind}-${shot.id}`} place={open} shot={shot} next={null} />;
-  const canFilm = source.state === 'ready' || source.state === 'loading';
   const next = plan.shots[index + 1];
+  const earlier = plan.shots[index - 1];
+  if (open?.insteadOf && earlier) return <FilmForm key={`${open.kind}-${shot.id}`} place={open} shot={earlier.shot} next={open.kind === 'gap' ? next?.shot ?? null : null} instead={shot} />;
+  if (open && !open.insteadOf) return <FilmForm key={`${open.kind}-${shot.id}`} place={open} shot={shot} next={null} />;
+  const canFilm = source.state === 'ready' || source.state === 'loading';
+  // One that stops short of its clip's end was filmed to meet the shot after it.
+  const between = next && shot.out < shot.long;
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="shot">
       <PanelTitle title={words.shot.title(index + 1)} about={words.shot.long(placed.end - placed.start)} />
+      {source.state === 'filming' ? (
+        <div style={FILM_CARD_STYLE} role="status">
+          <Text variant="label" className="animate-pulse motion-reduce:animate-none">{words.stage.states.filming}</Text>
+          <Text variant="bodySm">{words.ai.going}</Text>
+        </div>
+      ) : null}
+      {source.state === 'failed' ? (
+        <div style={EDIT_TIGHT_STACK_STYLE} role="status">
+          <Text variant="bodySm">{words.stage.states.failed}</Text>
+          {earlier ? <FilmRow label={words.ai.again} about={words.ai.againAbout} onOpen={() => desk.setOpen(filmPlace(between ? 'gap' : 'next', earlier.shot.id, between ? next.shot.id : null, shot.id))} /> : null}
+        </div>
+      ) : null}
       <FreshTake shot={shot} />
       {canFilm ? (
         <div style={EDIT_TIGHT_STACK_STYLE}>

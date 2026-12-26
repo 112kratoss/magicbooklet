@@ -15,10 +15,12 @@ import { useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVe
 import { followPointer } from './edit-drag';
 import { EditIconButton } from './EditFields';
 import {
-  LANE_BAR_STYLE, LANE_COLOURS, LANE_HEIGHT, ROW_AREA_STYLE, ROW_DROP_STYLE, ROW_END_TILE_STYLE, ROW_HANDLE_GRIP_STYLE, ROW_HANDLE_STYLE, ROW_HEIGHT, ROW_LABEL_STYLE, ROW_MARK_STYLE, ROW_PAD,
+  LANE_BAR_STYLE, LANE_COLOURS, LANE_HEIGHT, ROW_AREA_STYLE, ROW_DROP_STYLE, ROW_END_TILE_STYLE, ROW_FILMING_STYLE, ROW_HANDLE_GRIP_STYLE, ROW_HANDLE_STYLE, ROW_HEIGHT, ROW_LABEL_STYLE, ROW_MARK_STYLE, ROW_PAD,
   ROW_PLAYHEAD_STYLE, ROW_PLAYHEAD_TOP_STYLE, ROW_RULER_STYLE, ROW_SCROLL_STYLE, ROW_SEAM_BUTTON_STYLE, ROW_SEAM_STYLE, ROW_TILE_RING_STYLE, ROW_TILE_STYLE, ROW_TOOLS_STYLE,
 } from './edit-styles';
 
+/** A tool keeps its words on one line. */
+const ROW_TOOL = 'shrink-0 whitespace-nowrap';
 const words = VIDEO_EDIT_WORDS.row;
 const SNAP_PIXELS = 8;
 
@@ -54,8 +56,8 @@ function ShotPictures({ source, from, to, width, isPicture }: { source: VideoEdi
 
 function ShotState({ source, muted }: { source: VideoEditSource; muted: boolean }) {
   const { state } = useEditSource(source);
-  if (state === 'filming') return <span className="animate-pulse motion-reduce:animate-none" style={{ ...ROW_LABEL_STYLE, bottom: 'auto', top: '6px', color: 'var(--ui-primary-strong)' }}>{words.filming}</span>;
-  if (state === 'failed') return <span style={{ ...ROW_LABEL_STYLE, bottom: 'auto', top: '6px', color: 'var(--ui-accent-danger)' }}>{words.failed}</span>;
+  if (state === 'filming') return <span className="animate-pulse motion-reduce:animate-none" style={ROW_FILMING_STYLE}>{words.filming}</span>;
+  if (state === 'failed') return <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{words.failed}</span>;
   if (!muted) return null;
   return <span title={words.muted} style={{ ...ROW_LABEL_STYLE, left: 'auto', right: '6px', padding: '2px 4px' }}><VolumeX className="h-3 w-3" aria-label={words.muted} /></span>;
 }
@@ -302,12 +304,12 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
   return (
     <section style={ROW_AREA_STYLE} aria-label={words.label} data-edit-row>
       <div style={ROW_TOOLS_STYLE}>
-        <Button variant="ghost" icon={Plus} iconPosition="start" onClick={() => onAdd(plan.shots.length)}>{words.addClips}</Button>
-        <Button variant="ghost" icon={Type} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_TITLE, VIDEO_EDIT_WORDS.text.first)}>{words.words}</Button>
-        <Button variant="ghost" icon={Captions} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_CAPTION, VIDEO_EDIT_WORDS.text.caption)}>{words.caption}</Button>
-        <Button variant="ghost" icon={Music} iconPosition="start" onClick={onAddSound}>{words.sound}</Button>
-        <Button variant="ghost" icon={Layers} iconPosition="start" onClick={onAddOver}>{words.over}</Button>
-        <Button variant="ghost" icon={Scissors} iconPosition="start" onClick={() => void studio.change((doc) => splitShotAt(doc, player.getState().time))}>{words.split}</Button>
+        <Button variant="ghost" className={ROW_TOOL} icon={Plus} iconPosition="start" onClick={() => onAdd(plan.shots.length)}>{words.addClips}</Button>
+        <Button variant="ghost" className={ROW_TOOL} icon={Type} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_TITLE, VIDEO_EDIT_WORDS.text.first)}>{words.words}</Button>
+        <Button variant="ghost" className={ROW_TOOL} icon={Captions} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_CAPTION, VIDEO_EDIT_WORDS.text.caption)}>{words.caption}</Button>
+        <Button variant="ghost" className={ROW_TOOL} icon={Music} iconPosition="start" onClick={onAddSound}>{words.sound}</Button>
+        <Button variant="ghost" className={ROW_TOOL} icon={Layers} iconPosition="start" onClick={onAddOver}>{words.over}</Button>
+        <Button variant="ghost" className={ROW_TOOL} icon={Scissors} iconPosition="start" onClick={() => void studio.change((doc) => splitShotAt(doc, player.getState().time))}>{words.split}</Button>
         <div className="min-w-0 flex-1" />
         <input
           type="range"
@@ -317,7 +319,8 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
           value={Math.log(scale)}
           aria-label={words.zoom}
           title={words.zoom}
-          className="ui-focus-ring"
+          // On a narrow window the tools need its room; + and - do the same.
+          className="ui-focus-ring max-xl:hidden"
           style={{ width: '7rem', accentColor: 'var(--ui-text-secondary)' }}
           onChange={(event) => setCloseness(Math.exp(Number(event.currentTarget.value)))}
         />
@@ -363,7 +366,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                   >
                     <ShotPictures source={shot.source} from={shot.in} to={shot.out} width={tile.width} isPicture={shot.media === 'picture'} />
                     <ShotState source={shot.source} muted={shot.muted || shot.volume === 0} />
-                    <span style={ROW_LABEL_STYLE}>
+                    <span style={chosen ? { ...ROW_LABEL_STYLE, left: '20px' } : ROW_LABEL_STYLE}>
                       {shot.media === 'picture' ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : null}
                       {index + 1} · {VIDEO_EDIT_WORDS.seconds(long)}
                       {shot.speed !== 1 ? ` · ${shot.speed}×` : ''}
