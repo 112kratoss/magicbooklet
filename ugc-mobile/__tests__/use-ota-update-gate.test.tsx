@@ -549,4 +549,105 @@ describe('the OTA gate’s routine prompt', () => {
     await downloadFinishes(downloaded({ updateId: 'update-2' }), tree, calm());
     expect(probe.gate?.promptVisible).toBe(true);
   });
+
+  // Second look at #1211. expo-updates runs checks, downloads and restarts one at a time, so a
+  // restart asked for behind a check waits for the network and lands on someone already at work.
+  describe('and the check it shares a queue with', () => {
+    async function comeBackAfter(ms: number, clock: { now: number }) {
+      await act(async () => { for (const handler of [...appState.handlers]) handler('background'); });
+      clock.now += ms;
+      await act(async () => { for (const handler of [...appState.handlers]) handler('active'); });
+      await settle();
+    }
+
+    function fakeClock() {
+      const clock = { now: Date.parse('2026-12-26T10:00:00.000Z') };
+      vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+      return clock;
+    }
+
+    /** A check that answers only when told to. */
+    function slowCheck() {
+      let finish!: () => void;
+      updates.checkForUpdateAsync.mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ isAvailable: false });
+      }));
+      return async () => {
+        await act(async () => { finish(); });
+        await settle();
+      };
+    }
+
+    it('restarts at once on a long return, with no check ahead of it', async () => {
+      const clock = fakeClock();
+      const tree = await mountGate();
+      await downloadFinishes(downloaded(), tree);
+
+      await comeBackAfter(THRESHOLD + 1, clock);
+      expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
+      expect(updates.checkForUpdateAsync).not.toHaveBeenCalled();
+    });
+
+    it('starts no check on a return that opens the sheet', async () => {
+      const clock = fakeClock();
+      keyboard.visible = true;
+      const tree = await mountGate(calm());
+      await downloadFinishes(downloaded(), tree, calm());
+      expect(probe.gate?.promptVisible).toBe(false);
+
+      // The keyboard went with the app.
+      keyboard.visible = false;
+      await comeBackAfter(OTA_CHECK_MIN_INTERVAL_MS + 1, clock);
+      expect(probe.gate?.promptVisible).toBe(true);
+      expect(updates.checkForUpdateAsync).not.toHaveBeenCalled();
+    });
+
+    it('asks only once a check under way has ended', async () => {
+      const clock = fakeClock();
+      const tree = await mountGate();
+      await downloadFinishes(downloaded(), tree);
+      const finishCheck = slowCheck();
+      await comeBackAfter(OTA_CHECK_MIN_INTERVAL_MS + 1, clock);
+      expect(updates.checkForUpdateAsync).toHaveBeenCalledTimes(1);
+
+      await act(async () => { tree.update(calm()); });
+      expect(probe.gate?.promptVisible).toBe(false);
+
+      await finishCheck();
+      expect(probe.gate?.promptVisible).toBe(true);
+    });
+
+    it('does not restart behind a check still under way at a long return, and asks instead', async () => {
+      const clock = fakeClock();
+      const tree = await mountGate(calm());
+      const finishCheck = slowCheck();
+      await comeBackAfter(OTA_CHECK_MIN_INTERVAL_MS + 1, clock);
+      await downloadFinishes(downloaded(), tree, calm());
+
+      await comeBackAfter(THRESHOLD + 1, clock);
+      expect(updates.reloadAsync).not.toHaveBeenCalled();
+
+      await finishCheck();
+      expect(updates.reloadAsync).not.toHaveBeenCalled();
+      expect(probe.gate?.promptVisible).toBe(true);
+    });
+
+    it('gives up a restart that work got ahead of, and takes the next chance', async () => {
+      const clock = fakeClock();
+      const tree = await mountGate(calm());
+      await downloadFinishes(downloaded(), tree, calm());
+
+      let release!: () => void;
+      await act(async () => {
+        probe.gate!.updateNow();
+        release = acquireActivityLock('purchase');
+      });
+      await settle();
+      expect(updates.reloadAsync).not.toHaveBeenCalled();
+
+      await act(async () => { release(); });
+      await comeBackAfter(THRESHOLD + 1, clock);
+      expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
+    });
+  });
 });

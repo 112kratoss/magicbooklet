@@ -19,7 +19,7 @@ import * as Updates from 'expo-updates';
 import type { MagicbookletApiClient } from './api-client';
 import { hasActiveWork, subscribeToActivity } from './app-activity';
 import { claimAppReload, releaseAppReload } from './app-reload-claim';
-import { decideUpdateActionNow, type DismissedPrompt } from './app-update-policy';
+import { decideUpdateActionNow, type DismissedPrompt, type UpdateDecision } from './app-update-policy';
 import {
   IDLE_CLOCK,
   advanceBackgroundClock,
@@ -66,9 +66,12 @@ export function useOtaUpdateGate(
   // The update the server has been asked about, so each is asked about once.
   const askedUpdateIdRef = useRef<string | null>(null);
   // The checks after launch (lib/ota-update-check.ts): when the server was last asked, and whether
-  // it is being asked now.
+  // it is being asked now. expo-updates runs checks, downloads and restarts one at a time, so a
+  // restart asked for behind a check would wait for the network and land on someone already at
+  // work: the two are kept apart below, and the end of a check is a moment to decide.
   const lastCheckAtRef = useRef<number | null>(null);
   const checkingRef = useRef(false);
+  const [checksEnded, setChecksEnded] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -119,7 +122,11 @@ export function useOtaUpdateGate(
     if (!claimAppReload()) return;
     reloadingRef.current = true;
     const noted = pendingUpdateId === null ? Promise.resolve() : writeOtaUpdateAttempt(pendingUpdateId);
-    noted.then(() => Updates.reloadAsync()).catch(() => {
+    noted.then(() => {
+      // A run or a purchase that began while the id was written is not cut through.
+      if (hasActiveWork()) throw new Error('Work began before the restart');
+      return Updates.reloadAsync();
+    }).catch(() => {
       // A failed reload is not worth surfacing. The update stays pending and
       // lands at the next cold start, which is exactly where it would have
       // landed if this hook did not exist.
@@ -130,8 +137,8 @@ export function useOtaUpdateGate(
 
   // The absence is told only as the app comes back. A decision made later, a render finishing in
   // front of someone who returned a minute ago, is about a person using the app: they are asked.
-  const evaluate = useCallback((backgroundedForMs = 0) => {
-    if (!Updates.isEnabled || isRestarting || reloadingRef.current) return;
+  const evaluate = useCallback((backgroundedForMs = 0): UpdateDecision => {
+    if (!Updates.isEnabled || isRestarting || reloadingRef.current || checkingRef.current) return 'wait';
 
     const decision = decideUpdateActionNow({
       isUpdatePending,
@@ -144,12 +151,14 @@ export function useOtaUpdateGate(
 
     if (decision === 'apply-silently') reload();
     else if (decision === 'prompt') setPrompting(true);
+    return decision;
   }, [atCalmPlace, covered, isCritical, isRestarting, isUpdatePending, reload]);
 
-  // Asks the update server, never during a purchase, a run or an upload, nor under the sheet, and at
-  // most once per interval. The gate decides on what it fetches as on any download. Failures leave
-  // the cold start's check.
+  // Asks the update server, never during a purchase, a run or an upload, nor under the sheet or
+  // behind a restart, and at most once per interval. The gate decides on what it fetches as on any
+  // download. Failures leave the cold start's check.
   const checkForUpdate = useCallback(() => {
+    if (isRestarting || reloadingRef.current) return;
     const nowMs = Date.now();
     if (!shouldCheckForUpdate({
       enabled: Updates.isEnabled,
@@ -163,20 +172,21 @@ export function useOtaUpdateGate(
     lastCheckAtRef.current = nowMs;
     void checkAndFetchUpdate(Updates, pendingUpdateId).finally(() => {
       checkingRef.current = false;
+      setChecksEnded((ended) => ended + 1);
     });
-  }, [pendingUpdateId, prompting]);
+  }, [isRestarting, pendingUpdateId, prompting]);
 
   // The decision follows signals, not a timer: a return, a download or its
-  // answer landing, a screen or the keyboard leaving, the last activity lock
-  // releasing. These are the moments where the answer can have changed.
+  // answer landing, a check ending, a screen or the keyboard leaving, the last
+  // activity lock releasing. These are the moments where the answer can have
+  // changed.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       const previous = clockRef.current;
       clockRef.current = advanceBackgroundClock(previous, next as AppLifecycleState, Date.now());
       if (isReturnFromBackground(previous, next as AppLifecycleState)) {
         askServer();
-        evaluate(clockRef.current.backgroundedForMs);
-        checkForUpdate();
+        if (evaluate(clockRef.current.backgroundedForMs) === 'wait') checkForUpdate();
       }
     });
     return () => subscription.remove();
@@ -200,7 +210,7 @@ export function useOtaUpdateGate(
 
   useEffect(() => {
     evaluate();
-  }, [evaluate]);
+  }, [checksEnded, evaluate]);
 
   // A notification can open another screen under a sheet that is up. It steps
   // aside, and whether to ask is decided afresh once the person is back: they
