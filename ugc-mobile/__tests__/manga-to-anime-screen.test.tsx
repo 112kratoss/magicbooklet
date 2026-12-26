@@ -8,6 +8,7 @@ type MockProps = Record<string, unknown> & { children?: React.ReactNode };
 const api = vi.hoisted(() => ({ quoteAnimeStudio: vi.fn(), listAnimeStudioRuns: vi.fn(), startAnimeStudioRun: vi.fn() }));
 const media = vi.hoisted(() => ({ pickMediaList: vi.fn(), uploadPickedMedia: vi.fn() }));
 const sheets = vi.hoisted(() => ({ showActionSheet: vi.fn() }));
+const auth = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 
 vi.mock('react-native', () => ({
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
@@ -42,10 +43,7 @@ vi.mock('@/lib/action-sheet', () => sheets);
 vi.mock('@/lib/active-generations', () => ({ invalidateActiveGenerations: vi.fn() }));
 vi.mock('@/lib/ai-data-consent', () => ({ withAiDataConsent: async (action: () => void) => action() }));
 vi.mock('@/lib/api-client', () => ({ ApiError: class ApiError extends Error {} }));
-vi.mock('@/lib/auth', () => {
-  const state = { api, user: { id: 'user-1' }, identityUserId: 'user-1', credits: 500, refreshProfile: async () => undefined, updateCredits: () => undefined };
-  return { useAuth: () => state };
-});
+vi.mock('@/lib/auth', () => ({ useAuth: () => auth.state }));
 vi.mock('@/lib/haptics', () => ({ haptic: { light: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/media', () => media);
 vi.mock('@/lib/post-create-key', () => ({ createPostCreateKey: () => 'key-1' }));
@@ -79,6 +77,7 @@ describe('Manga to anime in the app', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    auth.state = { api, user: { id: 'user-1' }, identityUserId: 'user-1', credits: 500, refreshProfile: async () => undefined, updateCredits: () => undefined };
     api.quoteAnimeStudio.mockResolvedValue({ quote: { total: 100 } });
     api.listAnimeStudioRuns.mockResolvedValue({ runs: [] });
     api.startAnimeStudioRun.mockResolvedValue({ run: RUN });
@@ -141,6 +140,29 @@ describe('Manga to anime in the app', () => {
     expect(media.uploadPickedMedia.mock.calls.map(([uri]) => uri)).toEqual(['1.png', '2.png', '3.png', '4.png', '2.png'].map((name) => `file:///${name}`));
     expect((api.startAnimeStudioRun.mock.calls[0][0] as { pictures: Array<{ storagePath: string }> }).pictures.map(({ storagePath }) => storagePath))
       .toEqual(['user-1/1.png', 'user-1/2.png', 'user-1/3.png', 'user-1/4.png']);
+  });
+
+  it('starts no page still waiting once another account has signed in, and leaves that one a free box', async () => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+    const land = media.uploadPickedMedia.getMockImplementation()!;
+    media.uploadPickedMedia.mockImplementation(async (uri: string, options: { fileName: string }) => {
+      await arrived;
+      return land(uri, options);
+    });
+    await addPages('1.png', '2.png', '3.png', '4.png');
+    await press(() => { void make().onPress(); });
+    expect(media.uploadPickedMedia).toHaveBeenCalledTimes(2);
+
+    auth.state = { ...auth.state, user: { id: 'user-2' }, identityUserId: 'user-2' };
+    await renderer.act(async () => { tree.update(<MangaToAnimeScreen />); });
+    const free = make().label;
+    await press(() => { arrive(); });
+
+    expect(media.uploadPickedMedia).toHaveBeenCalledTimes(2);
+    expect(make().label).toBe(free);
+    expect(hosts('secondary-button').find((node) => node.props.label === 'Pages')!.props.disabled).not.toBe(true);
+    expect(api.startAnimeStudioRun).not.toHaveBeenCalled();
   });
 
   it('moves a page from its menu, and takes one out', async () => {

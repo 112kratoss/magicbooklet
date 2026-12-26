@@ -26,7 +26,7 @@ import { useAuth } from '@/lib/auth';
 import { haptic } from '@/lib/haptics';
 import { pickMedia, uploadPickedMedia } from '@/lib/media';
 import { createPostCreateKey } from '@/lib/post-create-key';
-import { runWeightedUploadQueue } from '@/lib/upload-file';
+import { runWeightedUploadQueue, UploadCancelledError } from '@/lib/upload-file';
 
 /** One of the person's own pictures, on the phone until its scene is made. */
 export type PickedPicture = { uri: string; mimeType: string | null; fileName: string | null; sizeBytes: number | null };
@@ -206,6 +206,8 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
     const account = accountRef.current;
     const accountLeft = () => accountRef.current !== account;
     const upload = async (picked: PickedPicture): Promise<AnimeStudioFrame> => {
+      // A page whose turn comes after that is not sent: it would go into the next account's folder.
+      if (accountLeft()) throw new UploadCancelledError();
       const kept = uploads.get(picked.uri);
       if (kept) return kept;
       setStart({ phase: 'uploading' });
