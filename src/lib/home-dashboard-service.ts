@@ -11,6 +11,7 @@ import { GENERATION_MODEL_CATALOG_SCHEMA_VERSION } from '@/lib/generation-model-
 import { loadPublishedGenerationModelCatalog } from '@/lib/generation-model-catalog-store';
 import { listOwnerGenerationsForRoute } from '@/lib/owner-generations-route-service';
 import { FEED_PAGE_SIZE, type FeedChip } from '@/lib/post-feed-chips';
+import { getPostModelDisplayName } from '@/lib/post-model-labels';
 import { createServiceClient } from '@/lib/server-helpers';
 import type { ShowcaseFeedPage } from '@/lib/showcase';
 import { getShowcaseFeedPage } from '@/lib/showcase-feed';
@@ -42,7 +43,8 @@ export async function loadHomeWorkspaceGenerations({
 
     return payload.generations
       .map((row) => toHomeWorkspaceGenerationView(row))
-      .filter((view): view is HomeWorkspaceGenerationView => view !== null);
+      .filter((view): view is HomeWorkspaceGenerationView => view !== null)
+      .map((view) => ({ ...view, modelName: getPostModelDisplayName(view.model) }));
   } catch (error) {
     logBackendError('home_dashboard_workspace_load_failed', { error });
     return [];

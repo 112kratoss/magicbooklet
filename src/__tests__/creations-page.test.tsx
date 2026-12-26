@@ -2350,6 +2350,43 @@ describe('CreationsPage', () => {
     expect(fetchMock).not.toHaveBeenCalledWith('/api/showcase/publish', expect.anything());
   });
 
+  // An untitled creation was called "Video · kling-4.5-preview · Dec 26" (owner, 2026-12-26).
+  it('names an untitled creation by its model’s name, never the model’s id', async () => {
+    const creation = makeGeneration({
+      id: 'gen-duel', category: 'video', model: 'kling-4.5-preview', title: null, output_url: 'https://example.com/duel.mp4', created_at: '2026-12-26T10:00:00.000Z',
+    });
+    stubStudioFetch((url) => (
+      url === GENERATIONS_PAGE_URL || url === generationDetailUrl('gen-duel')
+        ? Promise.resolve(jsonResponse({ generations: [creation] }))
+        : null
+    ));
+
+    render(<CreationsPage />);
+
+    fireEvent.click(within(await screen.findByTestId('creation-card-gen-duel')).getByRole('button', { name: 'Details' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Video · Kling 4.5 Preview · Dec 26' });
+    expect(within(dialog).getByTitle('Model')).toHaveTextContent('Kling 4.5 Preview');
+    expect(document.body).not.toHaveTextContent('kling-4.5-preview');
+  });
+
+  it('leaves the model out where it has no name, as a template’s result', async () => {
+    const creation = makeGeneration({
+      id: 'gen-template', category: 'video', model: 'template-workflow', origin: 'template', title: null, output_url: 'https://example.com/result.mp4', created_at: '2026-12-26T10:00:00.000Z',
+    });
+    stubStudioFetch((url) => (
+      url === GENERATIONS_PAGE_URL || url === generationDetailUrl('gen-template')
+        ? Promise.resolve(jsonResponse({ generations: [creation] }))
+        : null
+    ));
+
+    render(<CreationsPage />);
+
+    fireEvent.click(within(await screen.findByTestId('creation-card-gen-template')).getByRole('button', { name: 'Details' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Video · Dec 26' });
+    expect(within(dialog).queryByTitle('Model')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('template-workflow');
+  });
+
   // As the app's (owner, 2026-10-31): Publish opens the full composer for the
   // creation, not a pop-up, and the composer's Back returns to this view.
   it('opens the full composer from a creation’s Publish, on its card and in its details', async () => {

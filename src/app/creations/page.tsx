@@ -84,6 +84,7 @@ import type { GenerationInputMediaItem } from '@/lib/generation-input-media';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
 import { buildMediaProxyUrl, getDisplayMediaUrl, getStoredMediaLocation } from '@/lib/media-urls';
 import { isAudioModel, isImageModel, isMotionModel } from '@/lib/client-generation-models';
+import { getPostModelDisplayName } from '@/lib/post-model-labels';
 import { pushToast, requestConfirmation } from '@/components/feedback-state';
 import { HOME_WORKSPACE_ACTIVE_STATUSES } from '@/lib/home-dashboard';
 import { reportGeneration } from '@/lib/moderation-client';
@@ -2158,7 +2159,7 @@ export default function CreationsPage() {
             day: 'numeric',
         });
 
-        return `${mediaLabel} · ${generation.model} · ${shortDate}`;
+        return [mediaLabel, getPostModelDisplayName(generation.model), shortDate].filter(Boolean).join(' · ');
     };
 
     const getPreviewSummary = (generation: Generation): string => {
@@ -2237,13 +2238,15 @@ export default function CreationsPage() {
         // A failed run's end is not a render time.
         const completedLabel = generation.status === 'succeeded' ? getCompletedInLabel(generation) : null;
         const endedRunStatus = getEndedTemplateRunStatus(generation);
+        // Left out where it has no name (a template's result, a provider's old id): an id tells its maker nothing.
+        const modelName = getPostModelDisplayName(generation.model);
 
         return [
             { label: 'Type', value: mediaLabel },
             generation.origin === 'template'
                 ? { label: 'Origin', value: endedRunStatus ? `Template · run ${endedRunStatus}` : 'Template' }
                 : null,
-            { label: 'Model', value: generation.model },
+            modelName ? { label: 'Model', value: modelName } : null,
             { label: 'Created', value: createdLabel },
             // A refunded run's credits are told by its status note instead: it cost nothing.
             generation.cost !== null && !getReturnedCreditsLabel(generation)

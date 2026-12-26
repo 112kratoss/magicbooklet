@@ -28,6 +28,11 @@ export interface HomeWorkspaceGenerationView {
   status: HomeWorkspaceGenerationStatus;
   category: string | null;
   model: string;
+  /**
+   * The model as a person reads it; null where it has no name. The service fills it in: the names are
+   * a 40 KB table, which this module's client importers have no other use for.
+   */
+  modelName?: string | null;
   origin: 'template' | 'creation';
   title: string | null;
   createdAt: string;
