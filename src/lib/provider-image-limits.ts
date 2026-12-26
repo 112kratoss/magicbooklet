@@ -217,6 +217,9 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
     limit('first_frame_url', 'frame', 30),
     limit('last_frame_url', 'frame', 30),
   ],
+  // Kling 4.5 Preview's reference-to-video: image_urls "PNG or JPEG, up to 30 MB per image"
+  // (kling/v4-5-preview-reference-to-video, image_urls; read 2026-12-26).
+  'kling-4.5-preview/reference-to-video': [limit('image_urls', 'reference', 30)],
 
   // ── 50 MB a picture ──
   // Nano Banana 3: image_input "max 50 MB per file" (google/nano-banana-3:206-214, read

@@ -17,6 +17,7 @@ import {
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 
+import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
 import { descriptorBeforeMiniDefault } from './fixtures/mini-default-video-2026-10-28';
 import { descriptorBeforeVeoLiteOnly, operationBeforeVeoLiteOnly } from './fixtures/veo-lite-only-2026-12-14';
 import { descriptorBeforeVeoQualityReferences } from './fixtures/veo-quality-references-2026-10-30';
@@ -85,8 +86,8 @@ const CHANGED = [
   'veo-3.1',
 ];
 
-const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
-const operations = operationsBeforeKieSync(operationsBeforeSeedancePreview(buildCodeGenerationModelOperations()));
+const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }))));
+const operations = operationsBeforeKieSync(operationsBeforeSeedancePreview(operationsBeforeKieAdditions(buildCodeGenerationModelOperations())));
 
 function entry(modelId: string): ManifestEntry {
   const found = manifest.entries.find((candidate) => candidate.modelId === modelId);

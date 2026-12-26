@@ -1682,7 +1682,7 @@ describe('a page run the provider is sent', () => {
 
   async function startFromPage(body: Record<string, unknown>, { measuredSeconds = 4 }: { measuredSeconds?: number } = {}) {
     const { startUnifiedGenerationForRoute: startRoute } = await import('@/lib/unified-generation-start-service');
-    const { startCatalogGeneration, startVideoGeneration } = await import('@/lib/generation-services');
+    const { startCatalogGeneration, startImageGeneration, startVideoGeneration } = await import('@/lib/generation-services');
     const { loadPublishedGenerationModelCatalog } = await import('@/lib/generation-model-catalog-store');
     const { catalog } = await loadPublishedGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
 
@@ -1736,6 +1736,7 @@ describe('a page run the provider is sent', () => {
         probeInputDuration,
         // The real starts. Keeping a run's inputs has its own suite.
         startCatalog: (params) => startCatalogGeneration({ ...params, persistInputMedia: false }),
+        startImage: (params) => startImageGeneration({ ...params, persistInputMedia: false }),
         startVideo: (params) => startVideoGeneration({ ...params, persistInputMedia: false }),
       },
     );
@@ -2040,6 +2041,50 @@ describe('a page run the provider is sent', () => {
     expect(sent?.input?.image_input).toEqual([HERO]);
     expect(reservation?.p_prompt).toBe('@hero on a clean tabletop.');
     expect(reservation?.p_workflow_settings).toMatchObject({ compiledPrompt: sent?.input?.prompt });
+  });
+
+  // docs/model-api-references/muse-image-2-0.md: Muse Image reads its pictures as @Image1, @Image2 …, not
+  // by a legend, so it stays off the generic adapter, which knows only the legend (PR 1210's review).
+  describe('Muse Image 2.0', () => {
+    const MODEL_SHOT = 'https://signed.example.com/uploads/user-1/model.png';
+    const picture = (url: string, handle?: string) => ({
+      slot: 'imageReferences', kind: 'image', url, storagePath: new URL(url).pathname.slice(1), ...(handle ? { handle } : {}),
+    });
+    const run = (prompt: string, inputs: unknown[]) => ({
+      kind: 'image', modelId: 'muse-image-2.0', prompt, settings: { aspectRatio: '1:1', resolution: '2K' }, inputs,
+    });
+
+    it('is sent each picture by the name of its place, and keeps the prompt as written', async () => {
+      const { outcome, request, reservation } = await startFromPage(run(
+        'Put @hero in the hand of @model.',
+        [picture(MODEL_SHOT, '@model'), picture(HERO, '@hero')],
+      ));
+
+      expect(outcome).toMatchObject({ success: true, modelId: 'muse-image-2.0' });
+      expect(request).toMatchObject({
+        model: 'muse/image-2-0',
+        input: {
+          prompt: 'Put @Image2 in the hand of @Image1.',
+          images: [MODEL_SHOT, HERO],
+          aspect_ratio: '1:1',
+          resolution: '2K',
+          output_format: 'jpeg',
+        },
+      });
+      expect(reservation).toMatchObject({ p_prompt: 'Put @hero in the hand of @model.', p_cost: 1 });
+    });
+
+    it('names the right picture when only a later one came with a name', async () => {
+      const { request } = await startFromPage(run('Put @hero in her hand.', [picture(MODEL_SHOT), picture(HERO, '@hero')]));
+      expect(request).toMatchObject({ input: { prompt: 'Put @Image2 in her hand.', images: [MODEL_SHOT, HERO] } });
+    });
+
+    it('is refused a name with no picture behind it before anything is held', async () => {
+      await expectRefusedFromPage(
+        run('Light it like @Image3.', [picture(HERO, '@hero')]),
+        'Muse Image 2.0 reads @Image3 as an attached picture, and this run has one. Mention a picture by its @name, or attach it.',
+      );
+    });
   });
 
   // Product decision 20: a motion run on this route is held to Kie's own 2,500 characters.

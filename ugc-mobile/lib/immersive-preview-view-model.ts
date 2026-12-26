@@ -1074,7 +1074,7 @@ function getGenerationAvailableActions(
       : ['recreate', 'archive', ...remove, 'view-details'];
   }
 
-  // A Seedance 2.5 preview offers its finish while Kie keeps it (`lib/seedance-preview/`); the
+  // A preview offers its finish while Kie keeps it (`lib/seedance-preview/`); the
   // server prices it and refuses one past its window, so a list read earlier offers no wrong price.
   const finish = item.seedance_preview === true && seedancePreviewFinishState({
     model: item.model,

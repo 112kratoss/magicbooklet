@@ -675,11 +675,12 @@ function preparedSeedanceAssets(
 }
 
 /**
- * A run's reference pictures, every one under an @handle or none of them. The video start takes
- * them as one list or as named elements, never both, so a picture without a handle beside one that
- * has it was priced and not sent (Muse Video 2.0, six pictures and one name: one was). It is named
- * as the creators name theirs, and never by a handle the words mention, which would bind that
- * mention to a picture it did not mean. A handle no prompt can mention counts as none.
+ * A run's reference pictures, every one under an @handle or none of them. The image start pairs
+ * names with pictures by place, so a name on a later picture alone went to the first one. The video
+ * start takes them as one list or as named elements, never both, so a picture without a handle
+ * beside one that has it was priced and not sent (Muse Video 2.0, six pictures and one name: one
+ * was). It is named as the creators name theirs, and never by a handle the words mention, which
+ * would bind that mention to a picture it did not mean. A handle no prompt can mention counts as none.
  */
 function nameEveryPictureOrNone(
   pictures: CatalogGenerationInputAsset[],
@@ -754,8 +755,10 @@ export async function dispatchCatalogGenerationAdapter({
   }
 
   if (operation.adapterKey === 'image-v1' && request.kind === 'image') {
-    const imageInputs = request.inputs
-      .filter((asset) => asset.kind === 'image' && asset.url);
+    const imageInputs = nameEveryPictureOrNone(
+      request.inputs.filter((asset) => asset.kind === 'image' && asset.url),
+      [request.prompt],
+    );
     return dependencies.startImage({
       supabase,
       creditSupabase: adminSupabase,

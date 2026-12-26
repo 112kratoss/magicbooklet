@@ -697,6 +697,45 @@ const IMAGE_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       defaultSafeguards: [PRESERVE_INTENT_SAFEGUARD],
     },
   },
+  // docs/model-api-references/muse-image-2-0.md: Kie's page with Runware's four Muse Image 2 guides
+  // (prompting, text and layouts, editing, reference images; read 2026-12-26). Meta has published
+  // no guide for the image model that we found. The start sends each picture's @name as @ImageN.
+  'muse-image-2.0': {
+    modelId: 'muse-image-2.0',
+    label: 'Muse Image 2.0',
+    medium: 'image',
+    plannerMode: 'structured-image',
+    compilerProfile: 'narrative',
+    // Kie takes 32,000 characters, held under the app's 20,480 ceiling. No guide gives a length;
+    // Runware's examples run 30 to 90 words, an edit 20 to 50.
+    budget: { targetWords: [40, 140], maxChars: 19000 },
+    strategyRules: [
+      'Write Muse Image 2.0 in plain sentences: what kind of picture it is, the subject and what it is doing, where it sits in the frame and which way it faces, the setting, the camera’s height and angle, then the light.',
+      'Say where the empty space goes when something will be laid over the picture ("keep the left half open water"), and what fills it.',
+      'An edit names the picture and the one change, says what fills any gap it leaves, then what stays exactly as it is. When several objects look alike, say which by its place ("the middle chair").',
+      'With several pictures, say what each one gives and where it goes ("take the flask from @flask, stand it on the flat rock in @lake"), how it is lit there, and whether a garment is worn over or replaces what is there.',
+      'Use each @name once, exactly as the user wrote it, then call the thing by a plain name: every repeat counts toward the model’s ten pictures. Never add an @name.',
+    ],
+    workflowRules: [
+      'If stillImageModel is muse-image-2.0, write the kind of picture, subject, placement, setting, camera and light as plain sentences, and name each @picture once.',
+    ],
+    plannerNotes: [
+      'Up to ten pictures. Each run stands alone: a further change needs the last result attached.',
+      'The shape and size are settings: write no ratio, pixel size or file format.',
+    ],
+    textRenderingRules: [
+      'Put the exact words in double quotes, one pair for each line or label, with its place, size, case and colour outside the quotes; keep an item and its price in the same quotes.',
+      'Close with "Use only this text" when nothing else should be written, or "no lettering" when there should be none.',
+    ],
+    agent: {
+      id: 'muse-image-2-art-director',
+      label: 'Muse Image 2.0 art director',
+      strategyRules: [
+        'Start a variant from the original picture, never from the last variant, and change one thing.',
+      ],
+      defaultSafeguards: [PRESERVE_INTENT_SAFEGUARD],
+    },
+  },
   'ideogram-character': {
     modelId: 'ideogram-character',
     label: 'Ideogram Character',
@@ -1657,7 +1696,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'sectioned-brief',
-    // Under the 22,000 Kie takes from a prompt with no English in it. The two briefs ran about 630
+    // Under the 20,000 Kie takes from a prompt with no English in it. The two briefs ran about 630
     // words for 15 seconds and 1,350 for 35; a 5-second shot needs a few sections.
     budget: {
       targetWords: [150, 900],
@@ -1685,6 +1724,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       'Audio is always generated and cannot be switched off: write the music or that there is none, the ambience, the effects tied to what makes them, and where silence falls. A spoken line gives the speaker, how they say it and its language, and the words in quotes, in the shot it is said in.',
       'Constraints are rules every frame keeps, written as what to do ("every character looks as described in every shot"); what the creator ruled out goes in exclusions, never in constraints.',
       'With a start frame the picture is given: leave the first frame and the place to it, name the characters without describing what the frame shows, and write what moves, where the camera goes and how the clip ends; with an end frame too, write the path between them and end "as in the last frame".',
+      'With reference pictures, tie each character, prop or place to its picture at its first mention ("MIRA, from @mira, the same face and red coat") and say what to keep; describe only what the pictures do not show, and give the action, the camera and the light in words. Keep every @name exactly as the user wrote it and never add one: the app turns each into the place of its picture.',
     ],
     workflowRules: [
       'If primaryModel is kling-4.5-preview, fill the sectioned brief: the scene, style, lighting, characters, location and its rules, the camera, the first frame, the shots with their seconds, physics, audio and constraints.',
@@ -1693,6 +1733,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       'Three to forty-five seconds: a short clip fills a few fields and one or two shots; a long one fills the brief, with a shot for every change of view.',
       'When the creator’s prompt is already a brief with sections or timed shots, carry every detail into its field, keep their names and their timings as the shots’ seconds, and add only what is missing.',
       'A prompt with only a story in plain sentences is valid: the model fills in what is left open. Every choice the creator made goes into the brief so the model does not choose it again.',
+      'Up to nine reference pictures, or a start frame with an optional end frame, never both.',
     ],
     agent: {
       id: 'kling-45-director',

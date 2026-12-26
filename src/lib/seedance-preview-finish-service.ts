@@ -25,15 +25,16 @@ import {
 } from '@/lib/generation-start-idempotency';
 import { loadUnifiedGenerationCatalog } from '@/lib/unified-generation-start-service';
 import {
+  isPreviewModel,
   isSeedanceFinishResolution,
-  SEEDANCE_FINISH_RESOLUTIONS,
+  previewFinishResolutions,
   SEEDANCE_FINISHED_PREVIEW_KEY,
   SEEDANCE_PREVIEW_CLIP_SECONDS_KEY,
-  SEEDANCE_PREVIEW_MODEL_ID,
   SEEDANCE_PREVIEW_WORDS,
   seedanceFinishResolutionLabel,
   seedancePreviewFinishClosesAt,
   seedancePreviewFinishState,
+  type PreviewModelId,
   type SeedanceFinishResolution,
   type SeedancePreviewFinishOffer,
 } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
@@ -41,10 +42,11 @@ import {
 export type { SeedancePreviewFinishOffer };
 
 /**
- * A Seedance 2.5 preview's finish (owner, 2026-12-16): its offer, what each finish costs, and
- * its start. A finish is priced as a direct run of the preview at the finish's resolution,
- * which is how Kie bills it: the resolution's rate, with-clip where the preview was sent a
- * clip, over the clips' seconds and the output's (seedance-2-5-draft-2026-12-16.md). The
+ * A preview's finish (owner, 2026-12-16 for Seedance 2.5, 2026-12-26 for Kling 4.5 Preview): its
+ * offer, what each finish costs, and its start. A finish is priced as a direct run of the preview
+ * at the finish's resolution, which is how Kie bills it: the resolution's rate, with-clip where
+ * the preview was sent a clip, over the clips' seconds and the output's
+ * (seedance-2-5-draft-2026-12-16.md; kling-4-5-preview.md, whose previews take no clip). The
  * price comes from the published catalog's operation, as every start's does.
  */
 
@@ -167,7 +169,7 @@ export function seedancePreviewFinishRefusal(
     createdAt: row.created_at,
   }, now);
   if (state === 'not-a-preview') {
-    return new SeedancePreviewFinishError('Only a Seedance 2.5 preview can be finished.', 409, 'NOT_A_PREVIEW');
+    return new SeedancePreviewFinishError('Only a preview can be finished.', 409, 'NOT_A_PREVIEW');
   }
   if (row.archived_at || row.moderation_removed_at) {
     return new SeedancePreviewFinishError(SEEDANCE_PREVIEW_WORDS.closed, 409, 'PREVIEW_UNAVAILABLE');
@@ -209,8 +211,17 @@ export function priceSeedancePreviewFinish(
   );
 }
 
-function requireSeedanceOperation(snapshot: PublishedGenerationModelCatalogSnapshot): GenerationModelOperationalConfig {
-  const operation = snapshot.operations.get(SEEDANCE_PREVIEW_MODEL_ID);
+/** The model of a row `seedancePreviewFinishRefusal` let through. */
+function requirePreviewModel(row: SeedancePreviewRow): PreviewModelId {
+  if (isPreviewModel(row.model)) return row.model;
+  throw new SeedancePreviewFinishError(SEEDANCE_PREVIEW_WORDS.closed, 409, 'PREVIEW_UNAVAILABLE');
+}
+
+function requirePreviewOperation(
+  snapshot: PublishedGenerationModelCatalogSnapshot,
+  model: PreviewModelId,
+): GenerationModelOperationalConfig {
+  const operation = snapshot.operations.get(model);
   if (!operation) {
     throw new SeedancePreviewFinishError(SEEDANCE_PREVIEW_WORDS.closed, 409, 'PREVIEW_UNAVAILABLE');
   }
@@ -245,7 +256,7 @@ export async function readSeedancePreviewFinishOffer({
   const row = await loadOwnSeedancePreview(adminSupabase, userId, generationId);
   const refusal = seedancePreviewFinishRefusal(row, now);
   if (refusal?.code === 'NOT_A_PREVIEW') throw refusal;
-  const closesAt = seedancePreviewFinishClosesAt(row.created_at);
+  const closesAt = seedancePreviewFinishClosesAt(row.model, row.created_at);
   const offer = {
     generationId: row.id,
     closesAt: closesAt === null ? null : new Date(closesAt).toISOString(),
@@ -259,13 +270,13 @@ export async function readSeedancePreviewFinishOffer({
     };
   }
   const snapshot = await loadUnifiedGenerationCatalog(loadCatalog, platform);
-  const operation = requireSeedanceOperation(snapshot);
+  const operation = requirePreviewOperation(snapshot, requirePreviewModel(row));
   requireFinishProviderModelId(operation);
   return {
     ...offer,
     state: 'open',
     catalogRevision: snapshot.catalog.revision,
-    options: SEEDANCE_FINISH_RESOLUTIONS.map((resolution) => ({
+    options: previewFinishResolutions(row.model).map((resolution) => ({
       resolution,
       label: seedanceFinishResolutionLabel(resolution),
       costCredits: priceSeedancePreviewFinish(operation, row, resolution),
@@ -313,6 +324,21 @@ function readFinishRequest(body: Record<string, unknown>): {
   return { resolution, expectedCostCredits };
 }
 
+/** The model a replayed finish was recorded under: a replay starts nothing, so it read no preview. */
+async function replayedFinishModel(
+  adminSupabase: SupabaseClient,
+  finishGenerationId: string | null | undefined,
+): Promise<string | null> {
+  if (!finishGenerationId) return null;
+  const { data, error } = await adminSupabase
+    .from('generations')
+    .select('model')
+    .eq('id', finishGenerationId)
+    .maybeSingle();
+  if (error) throw error;
+  return isRecord(data) && typeof data.model === 'string' ? data.model : null;
+}
+
 export interface SeedancePreviewFinishStartPayload {
   success: true;
   predictionId: string;
@@ -322,7 +348,8 @@ export interface SeedancePreviewFinishStartPayload {
   remainingCredits: number;
   cost: number;
   catalogRevision: string;
-  modelId: typeof SEEDANCE_PREVIEW_MODEL_ID;
+  /** The preview's model; null only for a replay whose creation has since been deleted. */
+  modelId: string | null;
   idempotentReplay?: true;
 }
 
@@ -353,6 +380,7 @@ export async function startSeedancePreviewFinishForRoute({
   // Read once, so a replay answers a revision too: the published one, as a first start would.
   const snapshot = await loadUnifiedGenerationCatalog(loadCatalog, platform);
   const catalogRevision = snapshot.catalog.revision;
+  let startedModel: PreviewModelId | null = null;
   const result = await withGenerationStartIdempotency({
     client: adminSupabase,
     userId,
@@ -370,15 +398,26 @@ export async function startSeedancePreviewFinishForRoute({
       if (await seedancePreviewFinishUnderWay(adminSupabase, owners, row.id, resolution)) {
         throw new SeedancePreviewFinishError(SEEDANCE_PREVIEW_WORDS.finishUnderWay, 409, 'PREVIEW_FINISH_IN_PROGRESS');
       }
-      const operation = requireSeedanceOperation(snapshot);
+      const model = requirePreviewModel(row);
+      const offered = previewFinishResolutions(model);
+      if (!offered.includes(resolution)) {
+        throw new SeedancePreviewFinishError(
+          `Choose ${offered.map(seedanceFinishResolutionLabel).join(' or ')}.`,
+          400,
+          'INVALID_REQUEST',
+        );
+      }
+      const operation = requirePreviewOperation(snapshot, model);
       const providerModelId = requireFinishProviderModelId(operation);
       const cost = priceSeedancePreviewFinish(operation, row, resolution);
       // Never charged above the price shown: a higher one sends the person to look again.
       if (cost > expectedCostCredits) throw generationCostChangedError();
+      startedModel = model;
       return startFinish({
         creditSupabase: adminSupabase,
         userId,
         clientRequestKeyHash,
+        model,
         preview: {
           id: row.id,
           predictionId: row.prediction_id as string,
@@ -405,7 +444,7 @@ export async function startSeedancePreviewFinishForRoute({
     remainingCredits: result.remainingCredits,
     cost: result.cost,
     catalogRevision,
-    modelId: SEEDANCE_PREVIEW_MODEL_ID,
+    modelId: startedModel ?? await replayedFinishModel(adminSupabase, result.generationId),
     ...(result.idempotentReplay ? { idempotentReplay: true as const } : {}),
   };
 }

@@ -59,7 +59,7 @@ Meta's API, no "limited-time", "until" or "% off" wording.
   once that app update is out on both platforms: it is also the one that teaches the app to ask
   about a company the server names, so a later company's model waits for none.
 - Text, or up to **ten** reference pictures (Kie takes 20) sent as `reference_images`; the start
-  rewrites each picture's @name to the `@ImageN` of its place (`src/lib/muse-video-prompt.ts`), so
+  rewrites each picture's @name to the `@ImageN` of its place (`src/lib/muse-prompt.ts`), so
   the prompt Kie reads names its pictures as Meta's grammar asks. A start frame is refused: a
   picture opens the clip only when the prompt says so.
 - 720p, the six fixed ratios, 4–30 s in whole seconds (default 10, Meta's sweet spot), always

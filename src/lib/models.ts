@@ -69,9 +69,9 @@ export const IMAGE_MODELS = {
             '4K': 4,
         },
     },
-    // Re-checked 2026-10-20 (docs/model-api-references/nano_banana2.0.md): `image_input` is
-    // maxItems 10, and `google_search` is gone from the input schema, so there is no
-    // grounding to offer and no Google Search control to show.
+    // docs/model-api-references/nano_banana2.0.md: `image_input` is maxItems 14 again (read
+    // 2026-12-26; it was 10 on 2026-10-20), and `google_search` is gone from the input schema since
+    // 2026-10-20, so there is no grounding to offer and no Google Search control to show.
     'nano-banana-2': {
         id: 'nano-banana-2' as const,
         displayName: 'Nano Banana 2.0',
@@ -79,7 +79,7 @@ export const IMAGE_MODELS = {
         badge: 'Recommended',
         badgeColor: 'from-blue-500 to-cyan-500',
         accentColor: 'blue',
-        maxImages: 10,
+        maxImages: 14,
         supportsGoogleSearch: false,
         supportsOutputFormat: true,
         aspectRatios: ['auto', '1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'] as const,
@@ -673,6 +673,30 @@ export const IMAGE_MODELS = {
             '4K': 10,
         },
     },
+    // docs/model-api-references/muse-image-2-0.md (read 2026-12-26): Meta's Muse Image 2.0 on
+    // muse/image-2-0, one id for text, an edit and a mix of up to ten pictures, which the prompt
+    // reads as @Image1 … in the order sent (the start rewrites each picture's @name to its place).
+    // One credit a picture at 1K or 2K. `auto` lets the model pick the shape, where `resolution`
+    // "has no effect", so it is offered at 1K alone (getImageResolutionOptions). `image_size` is
+    // not offered.
+    'muse-image-2.0': {
+        id: 'muse-image-2.0' as const,
+        displayName: 'Muse Image 2.0',
+        description: 'Meta’s Muse Image 2.0 from text, or an edit or mix of up to ten pictures, with clean lettering, up to 2K',
+        badge: 'New',
+        badgeColor: 'from-emerald-500 to-teal-500',
+        accentColor: 'blue',
+        maxImages: 10,
+        supportsGoogleSearch: false,
+        supportsOutputFormat: true,
+        aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1'] as const,
+        resolutions: ['1K', '2K'] as const,
+        outputFormats: ['jpg', 'png'] as const,
+        pricing: {
+            '1K': 1,
+            '2K': 1,
+        },
+    },
 } as const;
 
 /**
@@ -750,6 +774,13 @@ export function getGptImage25ResolutionOptions(aspectRatio: string): readonly Im
     return IMAGE_MODELS['gpt-image-2.5-flare'].resolutions;
 }
 
+/**
+ * Muse Image 2.0's sizes at a shape: with `aspect_ratio: auto` "`resolution` has no effect" and the
+ * model picks the size (docs/model-api-references/muse-image-2-0.md), so 2K is offered on a named
+ * shape only and nobody picks a size the picture may not have.
+ */
+const MUSE_IMAGE_AUTO_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
+
 export function getImageResolutionOptions(
     modelId: ImageModelId,
     aspectRatio?: string
@@ -762,6 +793,10 @@ export function getImageResolutionOptions(
 
     if (isGptImage25ModelId(modelId)) {
         return getGptImage25ResolutionOptions(selectedAspectRatio);
+    }
+
+    if (modelId === 'muse-image-2.0' && selectedAspectRatio === 'auto') {
+        return MUSE_IMAGE_AUTO_RESOLUTIONS;
     }
 
     if (modelId !== 'gpt-image-2') {
@@ -1590,6 +1625,8 @@ export const VIDEO_MODELS = {
     // docs/model-api-references/happywan.md: the Prime tier's body is HappyWan's. Its clip seconds
     // bill at a rate of their own (8.16 / 16.8 / 33.6), which the catalog's reference pricing
     // cannot express, so Prime is offered without reference clips and bills output seconds only.
+    // Kie added 4K by 2026-12-26 (102 a second): 10-bit H.265, as Seedance 2.5's 4k. Its HDR (118)
+    // and the UHD and DCI shapes, which only 4K takes, are not offered.
     'happywan-prime': {
         id: 'happywan-prime' as const,
         displayName: 'HappyWan Prime',
@@ -1607,13 +1644,14 @@ export const VIDEO_MODELS = {
             max: 45,
             default: 5,
         } as const,
-        resolutions: ['480P', '720P', '1080P'] as const,
+        resolutions: ['480P', '720P', '1080P', '4K'] as const,
         modeOptions: [] as const,
         /** Credits per second of output. */
         pricing: {
             '480P': 13.6,
             '720P': 28,
             '1080P': 56,
+            '4K': 102,
         },
     },
     // docs/model-api-references/ltx-2-5.md (read 2026-12-12): Lightricks' LTX 2.5 Fast, text on
@@ -1664,12 +1702,14 @@ export const VIDEO_MODELS = {
     },
     // docs/model-api-references/kling-4-5-preview.md (read 2026-12-16): text on
     // kling-4.5-preview/text-to-video, a start frame (and optionally an end frame) on
-    // kling-4.5-preview/image-to-video, which takes the first frame's shape and no aspect_ratio.
+    // kling-4.5-preview/image-to-video, which takes the first frame's shape and no aspect_ratio, or
+    // one to nine reference pictures on kling-4.5-preview/reference-to-video (read 2026-12-26).
     // Audio is always generated, so there is no sound toggle. Kie's `auto` shape and an omitted
     // duration are not offered: neither can be priced before the run. The rates are Kie's
     // standing ones since its limited-time offer ended (11.8 / 44.2, re-read 2026-12-24; 8.8 /
-    // 35.4 while the offer ran). Kie's draft mode (`draft: true`, then
-    // kling-4.5-preview/draft-to-video) is not sent yet.
+    // 35.4 while the offer ran). 'preview' is Kie's draft mode, as Seedance 2.5's: a 480p run sent
+    // `draft: true` at the 480p price, which a later run on kling-4.5-preview/draft-to-video
+    // finishes at 1080p from its task id. Last, so the default stays 480p.
     'kling-4.5-preview': {
         id: 'kling-4.5-preview' as const,
         displayName: 'Kling 4.5 Preview',
@@ -1690,11 +1730,12 @@ export const VIDEO_MODELS = {
             max: 45,
             default: 5,
         } as const,
-        resolutions: ['480p', '1080p'] as const,
+        resolutions: ['480p', '1080p', 'preview'] as const,
         modeOptions: [] as const,
         /** Credits per second of output, text and frames alike. */
         pricing: {
             '480p': 11.8,
+            preview: 11.8,
             '1080p': 44.2,
         },
     },
@@ -2053,6 +2094,12 @@ export function getVideoElementSupport(
     // vidu-q4/reference-to-video: `reference_image_urls`, 1 to 15.
     if (modelId === 'vidu-q4') {
         return { enabled: true, maxElements: 15, maxNamed: 15, reason: null };
+    }
+
+    // kling-4.5-preview/reference-to-video's `image_urls` takes 1 to 9, each one @image_N in the
+    // prompt.
+    if (modelId === 'kling-4.5-preview') {
+        return { enabled: true, maxElements: 9, maxNamed: 9, reason: null };
     }
 
     // pixverse-v7/reference-to-video's `image_references` takes 30, each named by its `ref_name`,

@@ -13,9 +13,9 @@ import type { VideoModelId } from './client-generation-models';
 import { getVideoInputAffordances } from './generation-model-affordances';
 import type { GenerationModelDescriptor } from './generation-model-catalog';
 import { compilePromptWithElements, normalizeElementDisplayName } from './image-elements';
-import { kling4ProviderPrompt } from './kling-4-prompt';
+import { kling45ReferencePrompt, kling4ProviderPrompt } from './kling-4-prompt';
 import type { LayoutHandoffModel } from './layout-handoff';
-import { museVideoProviderPrompt } from './muse-video-prompt';
+import { museProviderPrompt } from './muse-prompt';
 import { pixverseV7ProviderPrompt } from './pixverse-v7-prompt';
 import { getEnhancerPlaybookById } from './prompt-enhancer-playbooks';
 import { VIDEO_RUN_DURATION_CAPS } from './video-run-duration-caps';
@@ -41,7 +41,8 @@ function promptAsSent(modelId: string): LayoutHandoffModel['asSent'] {
   return (prompt, pictures) => {
     const handles = pictures.map(({ handle }) => handle);
     if (modelId === 'kling-4.0' || modelId === 'kling-4.0-flash') return kling4ProviderPrompt(prompt, handles).prompt;
-    if (modelId === 'muse-video-2.0') return museVideoProviderPrompt(prompt, handles);
+    if (modelId === 'kling-4.5-preview' && handles.length > 0) return kling45ReferencePrompt(prompt, handles, { draft: false });
+    if (modelId === 'muse-video-2.0') return museProviderPrompt(prompt, handles);
     const named = compilePromptWithElements(prompt, pictures.map(({ generationId, handle, label }, index) => ({ id: generationId, displayName: normalizeElementDisplayName(label, index + 1), handle })), 'video');
     return modelId === 'pixverse-v7' ? pixverseV7ProviderPrompt(named, handles.map((handle) => handle.slice(1, 31))) : named;
   };

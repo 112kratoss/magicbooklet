@@ -13,6 +13,8 @@ import {
   type GenerationModelOperationalConfig,
 } from '@/lib/generation-model-runtime';
 
+import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
+import { catalogBeforeKling45Draft, operationsBeforeKling45Draft } from './fixtures/kling-4-5-draft-2026-12-26';
 import { KLING_4_5_RATES_BEFORE, KLING_4_5_RATES_NOW } from './fixtures/kling-4-5-reprice-2026-12-24';
 
 /**
@@ -21,7 +23,8 @@ import { KLING_4_5_RATES_BEFORE, KLING_4_5_RATES_NOW } from './fixtures/kling-4-
  * (docs/model-api-references/kling-4-5-preview.md, re-read 2026-12-24), as the owner asked on
  * 2026-12-16 for the day the offer ended. Nothing else moves: the release lists the one model and
  * its entry differs from the one production runs (release kling-4-5-preview-20261216) in the two
- * rates alone. Kie's draft mode, added the same week, is not in this release.
+ * rates alone. Kie's draft mode, added the same week, is not in this release:
+ * kling-4-5-draft-20261226 added it, so today's build is read as it stood before that one.
  */
 
 interface ManifestEntry {
@@ -63,8 +66,8 @@ const base = read('2026-12-21-seedance-2-6-flash.json');
 const added = read('2026-12-16-kling-4-5-preview.json');
 const MODEL = 'kling-4.5-preview';
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const operation = buildCodeGenerationModelOperations().find((candidate) => candidate.modelId === MODEL)!;
+const catalog = catalogBeforeKling45Draft(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
+const operation = operationsBeforeKling45Draft(operationsBeforeKieAdditions(buildCodeGenerationModelOperations())).find((candidate) => candidate.modelId === MODEL)!;
 const entry = manifest.entries.find((candidate) => candidate.modelId === MODEL)!;
 const before = added.entries.find((candidate) => candidate.modelId === MODEL)!;
 

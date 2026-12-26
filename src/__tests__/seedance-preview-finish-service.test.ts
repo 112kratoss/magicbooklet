@@ -36,7 +36,8 @@ import { withGenerationStartIdempotency } from '@/lib/generation-start-idempoten
 /**
  * Seedance 2.5's finish (owner, 2026-12-16): a preview made with Kie's draft mode is rendered again
  * at 1080p or 4k, priced as a direct run of the same recipe and inputs at that resolution
- * (docs/model-api-references/seedance-2-5-draft-2026-12-16.md).
+ * (docs/model-api-references/seedance-2-5-draft-2026-12-16.md). Kling 4.5 Preview's (owner,
+ * 2026-12-26) is the same finish at 1080p alone, for 14 days (kling-4-5-preview.md, "Draft mode").
  */
 
 const NOW = Date.parse('2026-12-16T12:00:00.000Z');
@@ -70,14 +71,26 @@ function withClips(seconds: unknown): SeedancePreviewRow {
   return { ...row, workflow_settings: { ...(row.workflow_settings as object), seedancePreviewClipSeconds: seconds } };
 }
 
-function codeOperation(): GenerationModelOperationalConfig {
-  return buildCodeGenerationModelOperations().find((operation) => operation.modelId === 'seedance-2-5')!;
+/** A Kling 4.5 preview: it takes no clip, so its clip seconds are always empty. */
+function klingPreview(overrides: Partial<SeedancePreviewRow> = {}): SeedancePreviewRow {
+  return preview({
+    model: 'kling-4.5-preview',
+    workflow_settings: { resolution: 'preview', aspectRatio: '16:9', referenceMode: 'frames', seedancePreviewClipSeconds: [] },
+    ...overrides,
+  });
+}
+
+function codeOperation(modelId = 'seedance-2-5'): GenerationModelOperationalConfig {
+  return buildCodeGenerationModelOperations().find((operation) => operation.modelId === modelId)!;
 }
 
 function snapshot(operation: GenerationModelOperationalConfig = codeOperation()): PublishedGenerationModelCatalogSnapshot {
   return {
     catalog: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }),
-    operations: new Map([[operation.modelId, operation]]),
+    operations: new Map([
+      ...['seedance-2-5', 'kling-4.5-preview'].map((modelId) => [modelId, codeOperation(modelId)] as const),
+      [operation.modelId, operation],
+    ]),
     source: 'code',
     releaseId: null,
   } as PublishedGenerationModelCatalogSnapshot;
@@ -133,6 +146,7 @@ describe('which previews can be finished', () => {
   it.each([
     ['a Seedance 2.5 run at 1080p', preview({ workflow_settings: { resolution: '1080p' } }), 'NOT_A_PREVIEW'],
     ['another model', preview({ model: 'seedance-2' }), 'NOT_A_PREVIEW'],
+    ['a regular 480p run of Kling 4.5, which Kie cannot convert', klingPreview({ workflow_settings: { resolution: '480p' } }), 'NOT_A_PREVIEW'],
     ['a preview still rendering', preview({ status: 'processing' }), 'PREVIEW_NOT_READY'],
     ['a preview that failed', preview({ status: 'failed' }), 'PREVIEW_NOT_READY'],
     ['an archived preview', preview({ archived_at: new Date(NOW).toISOString() }), 'PREVIEW_UNAVAILABLE'],
@@ -152,6 +166,12 @@ describe('which previews can be finished', () => {
       NOW + 60 * 1000,
     )?.code).toBe('PREVIEW_EXPIRED');
   });
+
+  it("gives a Kling 4.5 preview Kie's 14 days, less the same 30 minutes", () => {
+    const row = klingPreview({ created_at: new Date(NOW - 14 * DAY + 31 * 60 * 1000).toISOString() });
+    expect(seedancePreviewFinishRefusal(row, NOW)).toBeNull();
+    expect(seedancePreviewFinishRefusal(row, NOW + 60 * 1000)?.code).toBe('PREVIEW_EXPIRED');
+  });
 });
 
 describe("a finish's price", () => {
@@ -164,6 +184,13 @@ describe("a finish's price", () => {
     // 5 s out + 4.2 s of clip = 9.2 s: 95 a second at 1080p, 155 at 4k, rounded up.
     expect(priceSeedancePreviewFinish(codeOperation(), withClips([4.2]), '1080p')).toBe(874);
     expect(priceSeedancePreviewFinish(codeOperation(), withClips([4.2]), '4k')).toBe(1426);
+  });
+
+  it("is Kling 4.5's 1080p rate over the preview's seconds: 44.2 a second, rounded up", () => {
+    const operation = codeOperation('kling-4.5-preview');
+    expect(priceSeedancePreviewFinish(operation, klingPreview(), '1080p')).toBe(221);
+    expect(priceSeedancePreviewFinish(operation, klingPreview({ duration: 3 }), '1080p')).toBe(133);
+    expect(priceSeedancePreviewFinish(operation, klingPreview({ duration: 45 }), '1080p')).toBe(1989);
   });
 
   it('is never worked out for a preview whose clip lengths are unknown', () => {
@@ -197,6 +224,23 @@ describe('the offer', () => {
     // The preview is read as its owner's only.
     expect(asked.find((entry) => entry.table === 'generations'))
       .toEqual({ table: 'generations', filters: [['id', 'preview-1'], ['user_id', ['user-1']]] });
+  });
+
+  it('offers a Kling 4.5 preview 1080p alone, for 14 days', async () => {
+    const offer = await readSeedancePreviewFinishOffer({
+      adminSupabase: fakeSupabase(klingPreview()).client,
+      userId: 'user-1',
+      generationId: 'preview-1',
+      platform: 'mobile',
+      now: NOW,
+      loadCatalog: vi.fn(async () => snapshot()) as never,
+    });
+
+    expect(offer).toMatchObject({
+      state: 'open',
+      closesAt: new Date(NOW - DAY + 14 * DAY - 30 * 60 * 1000).toISOString(),
+      options: [{ resolution: '1080p', label: '1080p', costCredits: 221 }],
+    });
   });
 
   it('finds a preview made as a guest before the account was linked, as the list shows it', async () => {
@@ -255,13 +299,16 @@ describe('the offer', () => {
       .rejects.toMatchObject({ status: 409, code: 'NOT_A_PREVIEW' });
   });
 
-  it('offers no finish under a published entry that names no finish model, rather than send the default one', async () => {
-    const operation = codeOperation();
+  it.each([
+    ['seedance-2-5', preview()],
+    ['kling-4.5-preview', klingPreview()],
+  ])('offers no finish under a published %s entry that names no finish model, rather than send the default one', async (modelId, row) => {
+    const operation = codeOperation(modelId);
     const providerModelMap = Object.fromEntries(
       Object.entries(operation.providerModelMap).filter(([key]) => key !== 'finish'),
     );
     await expect(readSeedancePreviewFinishOffer({
-      adminSupabase: fakeSupabase(preview()).client,
+      adminSupabase: fakeSupabase(row).client,
       userId: 'user-1',
       generationId: 'preview-1',
       platform: 'web',
@@ -316,6 +363,7 @@ describe('starting a finish', () => {
     );
 
     expect(startFinish).toHaveBeenCalledWith(expect.objectContaining({
+      model: 'seedance-2-5',
       providerModelId: 'bytedance/seedance-2-5-draft',
       resolution: '4k',
       cost: 1255,
@@ -339,6 +387,34 @@ describe('starting a finish', () => {
       cost: 1255,
       modelId: 'seedance-2-5',
     });
+  });
+
+  it("sends a Kling 4.5 preview to Kling's own finish model, as a run of that model", async () => {
+    const { payload, startFinish } = await start({ resolution: '1080p', expectedCostCredits: 221 }, klingPreview());
+
+    expect(startFinish).toHaveBeenCalledWith(expect.objectContaining({
+      model: 'kling-4.5-preview',
+      providerModelId: 'kling-4.5-preview/draft-to-video',
+      resolution: '1080p',
+      cost: 221,
+    }));
+    expect(payload).toMatchObject({ success: true, modelId: 'kling-4.5-preview' });
+  });
+
+  it("refuses 4K for a Kling 4.5 preview, which Kie finishes at 1080p alone, with nothing started", async () => {
+    const startFinish = vi.fn();
+    await expect(startSeedancePreviewFinishForRoute({
+      request: startRequest(),
+      body: { resolution: '4k', expectedCostCredits: 9999 },
+      userId: 'user-1',
+      generationId: 'preview-1',
+      adminSupabase: fakeSupabase(klingPreview()).client,
+      platform: 'web',
+      now: NOW,
+      loadCatalog: vi.fn(async () => snapshot()) as never,
+      startFinish: startFinish as never,
+    })).rejects.toMatchObject({ status: 400, code: 'INVALID_REQUEST', message: 'Choose 1080p.' });
+    expect(startFinish).not.toHaveBeenCalled();
   });
 
   it('charges less than the price shown when the price fell, and refuses one that rose, with nothing started', async () => {
@@ -403,7 +479,10 @@ describe('starting a finish', () => {
     )).rejects.toMatchObject({ code: 'PREVIEW_EXPIRED' });
   });
 
-  it('answers a replayed key with the finish it started and the published revision, starting nothing', async () => {
+  it.each([
+    ['seedance-2-5', preview()],
+    ['kling-4.5-preview', klingPreview()],
+  ])('answers a replayed key with the %s finish it started and the published revision, starting nothing', async (modelId, row) => {
     vi.mocked(withGenerationStartIdempotency).mockImplementationOnce(async () => ({
       predictionId: 'kie-finish-task-1',
       generationId: 'finish-1',
@@ -412,7 +491,7 @@ describe('starting a finish', () => {
       idempotentReplay: true,
     }));
 
-    const { payload, startFinish } = await start({ resolution: '4k', expectedCostCredits: 1255 });
+    const { payload, startFinish } = await start({ resolution: '1080p', expectedCostCredits: 1255 }, row);
 
     expect(startFinish).not.toHaveBeenCalled();
     expect(payload).toMatchObject({
@@ -420,6 +499,7 @@ describe('starting a finish', () => {
       predictionId: 'kie-finish-task-1',
       generationId: 'finish-1',
       cost: 1255,
+      modelId,
       catalogRevision: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }).revision,
       idempotentReplay: true,
     });

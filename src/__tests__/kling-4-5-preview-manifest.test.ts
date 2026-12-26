@@ -10,6 +10,8 @@ import {
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 
+import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
+import { catalogBeforeKling45Draft, operationsBeforeKling45Draft } from './fixtures/kling-4-5-draft-2026-12-26';
 import { operationsBeforeKling45Reprice } from './fixtures/kling-4-5-reprice-2026-12-24';
 
 /**
@@ -19,7 +21,8 @@ import { operationsBeforeKling45Reprice } from './fixtures/kling-4-5-reprice-202
  * kling-4.5-preview/image-to-video, 3–45 s at 480p or 1080p, audio always generated. The prices
  * are Kie's limited-time rates, which the owner chose to pin on 2026-12-16 until the offer ends;
  * it ended by 2026-12-24 and release kling-4-5-reprice-20261224 set the standing rates, so this
- * test reads today's operations as they stood before that release.
+ * test reads today's operations as they stood before that release, and before
+ * kling-4-5-draft-20261226 added the Preview option.
  * Stacked on Seedance 2.5 Preview (seedance-preview-20261216, PR 1102), which adds no model. The
  * entry must equal the code build byte for byte, since the shadow verifier diffs projections.
  */
@@ -58,11 +61,11 @@ const manifest = read('2026-12-16-kling-4-5-preview.json');
 const base = read('2026-12-16-seedance-preview.json');
 const MODEL = 'kling-4.5-preview';
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
+const catalog = catalogBeforeKling45Draft(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
+const mobileCatalog = catalogBeforeKling45Draft(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })));
 // Today's build, read as it stood before kling-4-5-reprice-20261224 changed the two rates.
 const operations = new Map(
-  operationsBeforeKling45Reprice(buildCodeGenerationModelOperations()).map((candidate) => [candidate.modelId, candidate]),
+  operationsBeforeKling45Reprice(operationsBeforeKling45Draft(operationsBeforeKieAdditions(buildCodeGenerationModelOperations()))).map((candidate) => [candidate.modelId, candidate]),
 );
 const operation = operations.get(MODEL)!;
 const entry = manifest.entries.find((candidate) => candidate.modelId === MODEL)!;

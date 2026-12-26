@@ -1,5 +1,11 @@
 # Nano Banana 2 API Documentation
 
+> **2026-12-26 re-check** (same page, saved as
+> `UGC copy/archive/kie-additions-2026-12-26/evidence/market__google__nanobanana2.md`, lines 129-139):
+> `image_input` is `maxItems: 14` again ("supports up to 14 images", 30 MB each). The catalog caps
+> references at 14 since release `kie-additions-20261226`. `google_search` is still not a field, and the
+> prices are unchanged.
+
 > **2026-10-20 re-check** (`https://docs.kie.ai/market/google/nanobanana2.md`, lines 124-133 of the
 > saved spec): `image_input` is now `maxItems: 10` ("supports up to 10 images", 30 MB each), where
 > this capture said 14; and `google_search` is gone from the input schema, which lists `prompt`,
@@ -87,7 +93,7 @@ The `callBackUrl` parameter allows you to receive automatic notifications when y
 #### image_input
 - **Type**: `array`
 - **Required**: No
-- **Description**: Please provide the URL of the uploaded file,Input images to transform or use as reference (supports up to 10 images; 14 before the 2026-10-20 re-check)
+- **Description**: Please provide the URL of the uploaded file,Input images to transform or use as reference (supports up to 14 images; 10 from 2026-10-20 to 2026-12-26)
 - **Max Items**: 10
 - **Max File Size**: 30MB
 - **Accepted File Types**: image/jpeg, image/png, image/webp

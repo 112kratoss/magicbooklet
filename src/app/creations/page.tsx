@@ -161,7 +161,7 @@ interface Generation {
     error_message?: string | null;
     /** Moderation took it down: it is archived, and Restore refuses it. */
     moderation_removed_at?: string | null;
-    /** A Seedance 2.5 preview, offered "Make final" (`SeedancePreviewFinishPanel`). */
+    /** A preview (Seedance 2.5's or Kling 4.5's), offered "Make final" (`SeedancePreviewFinishPanel`). */
     seedance_preview?: boolean;
     paywallPrefill?: GenerationPaywallPrefill | null;
     origin?: 'creation' | 'template';
@@ -2447,6 +2447,7 @@ export default function CreationsPage() {
                     <SeedancePreviewFinishPanel
                         key={generation.id}
                         generationId={generation.id}
+                        model={generation.model}
                         status={generation.status}
                         createdAt={generation.created_at}
                         accessToken={session?.access_token ?? null}

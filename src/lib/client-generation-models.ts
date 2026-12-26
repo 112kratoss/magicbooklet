@@ -55,7 +55,7 @@ export const IMAGE_MODELS = {
     badge: 'Recommended',
     badgeColor: 'from-blue-500 to-cyan-500',
     accentColor: 'blue',
-    maxImages: 10,
+    maxImages: 14,
     supportsGoogleSearch: false,
     supportsOutputFormat: true,
     aspectRatios: ['auto', '1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'] as const,
@@ -408,6 +408,20 @@ export const IMAGE_MODELS = {
     resolutions: ['2K', '4K'] as const,
     outputFormats: ['jpg'] as const,
   },
+  'muse-image-2.0': {
+    id: 'muse-image-2.0' as const,
+    displayName: 'Muse Image 2.0',
+    description: 'Meta’s Muse Image 2.0 from text, or an edit or mix of up to ten pictures, with clean lettering, up to 2K',
+    badge: 'New',
+    badgeColor: 'from-emerald-500 to-teal-500',
+    accentColor: 'blue',
+    maxImages: 10,
+    supportsGoogleSearch: false,
+    supportsOutputFormat: true,
+    aspectRatios: ['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1'] as const,
+    resolutions: ['1K', '2K'] as const,
+    outputFormats: ['jpg', 'png'] as const,
+  },
 } as const;
 
 export type ImageModelId = keyof typeof IMAGE_MODELS;
@@ -436,6 +450,9 @@ function getGptImage25ResolutionOptions(aspectRatio: string): readonly ImageReso
   return IMAGE_MODELS['gpt-image-2.5-flare'].resolutions;
 }
 
+// Mirrors @/lib/models: Muse Image 2.0 picks its own size with `auto`, so 2K needs a named shape.
+const MUSE_IMAGE_AUTO_RESOLUTIONS = ['1K'] as const satisfies readonly ImageResolution[];
+
 export function getImageResolutionOptions(
   modelId: ImageModelId,
   aspectRatio?: string
@@ -444,6 +461,7 @@ export function getImageResolutionOptions(
   const selectedAspectRatio = aspectRatio ?? IMAGE_MODELS[modelId].aspectRatios[0];
   if (modelId === 'grok-imagine-image') return IMAGE_MODELS[modelId].resolutions;
   if (GPT_IMAGE_2_5_MODEL_IDS.includes(modelId)) return getGptImage25ResolutionOptions(selectedAspectRatio);
+  if (modelId === 'muse-image-2.0' && selectedAspectRatio === 'auto') return MUSE_IMAGE_AUTO_RESOLUTIONS;
   if (modelId !== 'gpt-image-2') return IMAGE_MODELS[modelId].resolutions;
   if (GPT_IMAGE_2_ONE_K_ONLY_ASPECT_RATIOS.includes(selectedAspectRatio)) return GPT_IMAGE_2_ONE_K_RESOLUTIONS;
   if (GPT_IMAGE_2_NO_2K_ASPECT_RATIOS.includes(selectedAspectRatio)) return GPT_IMAGE_2_NO_2K_RESOLUTIONS;
@@ -810,7 +828,7 @@ export const VIDEO_MODELS = {
     aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
     durations: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] as const,
     singleShotDurationRange: { min: 2, max: 45, default: 5 } as const,
-    resolutions: ['480P', '720P', '1080P'] as const,
+    resolutions: ['480P', '720P', '1080P', '4K'] as const,
     modeOptions: [] as const,
   },
   'ltx-2.5-fast': {
@@ -850,7 +868,8 @@ export const VIDEO_MODELS = {
       25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
     ] as const,
     singleShotDurationRange: { min: 3, max: 45, default: 5 } as const,
-    resolutions: ['480p', '1080p'] as const,
+    // 'preview' is Kie's 480p draft, finished later at 1080p (models.ts).
+    resolutions: ['480p', '1080p', 'preview'] as const,
     modeOptions: [] as const,
   },
   'pixverse-v7': {
@@ -997,6 +1016,8 @@ export function getVideoElementSupport(
   if (modelId === 'happywan' || modelId === 'happywan-prime') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   // Vidu Q4's reference_image_urls takes 1 to 15.
   if (modelId === 'vidu-q4') return { enabled: true, maxElements: 15, maxNamed: 15, reason: null };
+  // Kling 4.5 Preview's reference-to-video takes 1 to 9 image_urls.
+  if (modelId === 'kling-4.5-preview') return { enabled: true, maxElements: 9, maxNamed: 9, reason: null };
   // PixVerse V7's image_references takes 30 and Muse Video 2.0's reference_images 20; the app offers ten of each.
   if (modelId === 'pixverse-v7' || modelId === 'muse-video-2.0') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   if (modelId === 'kling-3.0-video') return { enabled: false, maxElements: 0, maxNamed: 0, reason: 'Reusable image references are not available for Kling yet.' };

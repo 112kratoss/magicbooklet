@@ -1522,6 +1522,7 @@ describe('generation services', () => {
       return providerBody as Record<string, unknown> | null;
     }
     const PROMPT = 'A courier carries a giant ceramic tangerine through a doorway.';
+    const named = (handle: string) => ({ id: handle, displayName: handle.slice(1), handle, storagePath: null, sourceGenerationId: null });
 
     it('sends text to text-to-video with a ratio and a whole-number duration', async () => {
       expect(await providerBodyFor({ model: 'kling-4.5-preview', duration: 45, resolution: '1080p', aspectRatio: '21:9' })).toEqual({
@@ -1561,6 +1562,134 @@ describe('generation services', () => {
       expect(startOnly).toMatchObject({ model: 'kling-4.5-preview/image-to-video' });
       expect((startOnly?.input as Record<string, unknown>)).not.toHaveProperty('last_frame_url');
       expect((startOnly?.input as Record<string, unknown>)).not.toHaveProperty('aspect_ratio');
+    });
+
+    it("sends a preview as Kie's 480p draft on either endpoint, and no draft at any other resolution", async () => {
+      expect(await providerBodyFor({ model: 'kling-4.5-preview', duration: 5, resolution: 'preview', aspectRatio: '9:16' })).toEqual({
+        model: 'kling-4.5-preview/text-to-video',
+        input: { prompt: PROMPT, resolution: '480p', draft: true, duration: 5, aspect_ratio: '9:16' },
+        callBackUrl: expect.any(String),
+      });
+      expect(await providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 5,
+        resolution: 'preview',
+        aspectRatio: '9:16',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      })).toEqual({
+        model: 'kling-4.5-preview/image-to-video',
+        input: { prompt: PROMPT, resolution: '480p', draft: true, duration: 5, first_frame_url: 'https://cdn.example.com/start.jpg' },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('sends one to nine reference pictures to reference-to-video, in order, with a ratio', async () => {
+      expect(await providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 5,
+        resolution: '1080p',
+        aspectRatio: '9:16',
+        prompt: '@courier carries @tangerine through a doorway.',
+        referenceMode: 'elements',
+        elements: [named('@tangerine'), named('@courier')],
+        elementImageUrls: ['https://cdn.example.com/tangerine.png', 'https://cdn.example.com/courier.png'],
+      })).toEqual({
+        model: 'kling-4.5-preview/reference-to-video',
+        input: {
+          prompt: '@image_2 carries @image_1 through a doorway.',
+          resolution: '1080p',
+          duration: 5,
+          image_urls: ['https://cdn.example.com/tangerine.png', 'https://cdn.example.com/courier.png'],
+          aspect_ratio: '9:16',
+        },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('names every picture in a preview, which Kie refuses otherwise, and in no other run', async () => {
+      const run = {
+        model: 'kling-4.5-preview',
+        duration: 5,
+        aspectRatio: '16:9',
+        prompt: '@courier runs through a doorway.',
+        referenceMode: 'elements',
+        elements: [named('@courier'), named('@tangerine')],
+        elementImageUrls: ['https://cdn.example.com/courier.png', 'https://cdn.example.com/tangerine.png'],
+      };
+      expect(await providerBodyFor({ ...run, resolution: 'preview' })).toMatchObject({
+        model: 'kling-4.5-preview/reference-to-video',
+        input: {
+          prompt: '@image_1 runs through a doorway.\n\nReference picture: @image_2.',
+          resolution: '480p',
+          draft: true,
+        },
+      });
+      const full = await providerBodyFor({ ...run, resolution: '480p' });
+      expect(full).toMatchObject({ input: { prompt: '@image_1 runs through a doorway.', resolution: '480p' } });
+      expect(full?.input as Record<string, unknown>).not.toHaveProperty('draft');
+    });
+
+    it('stores a preview under Preview with no clip seconds to price, so its finish can be found and priced', async () => {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'task-kling-4-5' } }),
+      } as Response);
+      const { supabase, rpcCalls } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: PROMPT,
+        model: 'kling-4.5-preview',
+        duration: 5,
+        aspectRatio: '16:9',
+        resolution: 'preview' as never,
+      });
+
+      const start = rpcCalls.find((call) => call.fn === 'start_generation')!;
+      expect(start.args).toMatchObject({ p_model: 'kling-4.5-preview', p_cost: 59 });
+      expect(start.args.p_workflow_settings).toMatchObject({ resolution: 'preview', seedancePreviewClipSeconds: [] });
+    });
+
+    it("finishes a preview with the draft's task id alone, which is all Kie takes, as a 1080p run of the model", async () => {
+      const { startSeedancePreviewFinishGeneration } = await import('@/lib/generation-services');
+      let providerBody: { model?: string; input?: Record<string, unknown> } | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }) } as Response;
+      });
+      const { supabase, rpcCalls } = createSupabaseMock();
+      await startSeedancePreviewFinishGeneration({
+        creditSupabase: supabase,
+        userId: 'user-1',
+        model: 'kling-4.5-preview',
+        preview: {
+          id: 'preview-1',
+          predictionId: 'kie-draft-task-1',
+          prompt: PROMPT,
+          duration: 5,
+          workflowSettings: { model: 'kling-4.5-preview', resolution: 'preview', aspectRatio: '16:9', seedancePreviewClipSeconds: [] },
+          inputs: [],
+        },
+        providerModelId: 'kling-4.5-preview/draft-to-video',
+        resolution: '1080p',
+        cost: 221,
+        catalogRevision: 'catalog-rev-1',
+      });
+
+      // `additionalProperties: false`: a resolution sent beside the id would be refused.
+      expect(providerBody).toMatchObject({ model: 'kling-4.5-preview/draft-to-video' });
+      expect(providerBody!.input).toEqual({ draft_task_id: 'kie-draft-task-1' });
+      const start = rpcCalls.find((call) => call.fn === 'start_generation')!;
+      expect(start.args).toMatchObject({ p_model: 'kling-4.5-preview', p_cost: 221, p_source_generation_id: 'preview-1' });
+      expect(start.args.p_workflow_settings).toEqual({
+        model: 'kling-4.5-preview',
+        catalogRevision: 'catalog-rev-1',
+        resolution: '1080p',
+        aspectRatio: '16:9',
+        seedancePreviewGenerationId: 'preview-1',
+      });
     });
 
     it('refuses a lone end frame before anything is held', async () => {
@@ -2472,6 +2601,73 @@ describe('generation services', () => {
         },
       });
       expect(body.input as Record<string, unknown>).not.toHaveProperty('enable_prompt_expansion');
+    });
+  });
+
+  describe('Muse Image 2.0 (docs/model-api-references/muse-image-2-0.md, 2026-12-26)', () => {
+    async function museImageRun(params: Record<string, unknown>) {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      const providerBodies: Array<Record<string, unknown>> = [];
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBodies.push(JSON.parse(String(init?.body)));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-muse-image-1' } }) } as Response;
+      });
+      const { supabase, rpcCalls } = createSupabaseMock();
+      const run = startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A ceramic mug on a marble counter.',
+        model: 'muse-image-2.0',
+        aspectRatio: '1:1',
+        resolution: '1K',
+        outputFormat: 'jpg',
+        persistInputMedia: false,
+        ...(params as object),
+      } as Parameters<typeof startImageGeneration>[0]);
+      return { run, providerBodies, rpcCalls };
+    }
+
+    it("sends text with Kie's name for a JPEG and no pictures, at one credit", async () => {
+      const { run, providerBodies, rpcCalls } = await museImageRun({ aspectRatio: '21:9', resolution: '2K' });
+      await run;
+      expect(providerBodies).toEqual([{
+        model: 'muse/image-2-0',
+        input: { prompt: 'A ceramic mug on a marble counter.', aspect_ratio: '21:9', resolution: '2K', output_format: 'jpeg' },
+        callBackUrl: expect.any(String),
+      }]);
+      expect(rpcCalls.find((call) => call.fn === 'start_generation')!.args).toMatchObject({ p_model: 'muse-image-2.0', p_cost: 1 });
+    });
+
+    it('sends pictures in order and names each by its place', async () => {
+      const { run, providerBodies } = await museImageRun({
+        prompt: 'Put the bottle from @bottle in the hand of @model.',
+        outputFormat: 'png',
+        elements: ['@model', '@bottle'].map((handle) => ({
+          id: handle, displayName: handle.slice(1), handle, storagePath: null, sourceGenerationId: null,
+        })),
+        imageUrls: ['https://cdn.example.com/model.png', 'https://cdn.example.com/bottle.png'],
+      });
+      await run;
+      expect(providerBodies[0]).toMatchObject({
+        model: 'muse/image-2-0',
+        input: {
+          output_format: 'png',
+          images: ['https://cdn.example.com/model.png', 'https://cdn.example.com/bottle.png'],
+        },
+      });
+      expect(String((providerBodies[0].input as Record<string, unknown>).prompt))
+        .toContain('Put the bottle from @Image2 in the hand of @Image1.');
+    });
+
+    it('refuses a name with no picture behind it before it holds a credit', async () => {
+      const { run, providerBodies, rpcCalls } = await museImageRun({
+        prompt: 'Use the light of @Image3.',
+        imageUrls: ['https://cdn.example.com/a.png', 'https://cdn.example.com/b.png'],
+      });
+      await expect(run).rejects.toThrow('Muse Image 2.0 reads @Image3 as an attached picture, and this run has 2.');
+      expect(providerBodies).toEqual([]);
+      expect(rpcCalls.filter((call) => call.fn === 'start_generation')).toEqual([]);
     });
   });
 
@@ -6492,6 +6688,7 @@ describe('generation services', () => {
       const result = startSeedancePreviewFinishGeneration({
         creditSupabase: created.supabase,
         userId: 'user-1',
+        model: 'seedance-2-5',
         preview,
         providerModelId: 'bytedance/seedance-2-5-draft',
         resolution: '4k',
@@ -6559,6 +6756,7 @@ describe('generation services', () => {
         const result = withGenerationSafetySurface(surface, () => startSeedancePreviewFinishGeneration({
           creditSupabase: created.supabase,
           userId: 'user-1',
+          model: 'seedance-2-5',
           preview: { ...preview, prompt: 'Make it more seductive' },
           providerModelId: 'bytedance/seedance-2-5-draft',
           resolution: '1080p',
@@ -7405,6 +7603,14 @@ describe('generation services', () => {
         settings: { duration: 10, resolution: '720p' },
         request: { model: 'muse/video-2-0', input: { reference_images: [REFERENCE], ratio: '16:9' } },
         promptNames: '@Image1 walks along the harbour at dusk.',
+      },
+      // Added 2026-12-26 (docs/model-api-references/kling-4-5-preview.md): Kling 4.0's names.
+      {
+        label: 'Kling 4.5 Preview',
+        model: 'kling-4.5-preview',
+        settings: { duration: 5, resolution: '480p' },
+        request: { model: 'kling-4.5-preview/reference-to-video', input: { image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+        promptNames: '@image_1 walks along the harbour at dusk.',
       },
     ];
 

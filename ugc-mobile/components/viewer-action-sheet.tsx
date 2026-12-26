@@ -36,7 +36,7 @@ import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
 import { PLATFORM_REMIX_WORDS } from '@/lib/platform-remix/platform-remix';
 import { SHARE_CREATION_LINK_HINT } from '@/lib/post-publish-policy/post-visibility';
-import { SEEDANCE_PREVIEW_WORDS } from '@/lib/seedance-preview/seedance-preview';
+import { previewActionHint } from '@/lib/seedance-preview/seedance-preview';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -272,7 +272,7 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
     case 'open-run':
       return 'Open the template run that made this.';
     case 'make-final':
-      return SEEDANCE_PREVIEW_WORDS.actionHint;
+      return previewActionHint(item.details?.model);
     default:
       return 'Choose this action for the current media.';
   }

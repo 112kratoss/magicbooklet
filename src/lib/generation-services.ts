@@ -66,8 +66,8 @@ import {
   type ReferenceMediaDescriptor,
 } from '@/lib/generation-input-media';
 import { importSharedGenerationInputMedia, resolveRemixResultMedia } from '@/lib/generation-input-media-import';
-import { kling4ProviderPrompt, kling4UndeclaredMentionRefusal } from '@/lib/kling-4-prompt';
-import { museVideoProviderPrompt } from '@/lib/muse-video-prompt';
+import { kling45ReferencePrompt, kling4ProviderPrompt, kling4UndeclaredMentionRefusal } from '@/lib/kling-4-prompt';
+import { museImageMentionRefusal, museImageProviderPrompt, museProviderPrompt } from '@/lib/muse-prompt';
 import { pixverseV7ProviderPrompt } from '@/lib/pixverse-v7-prompt';
 import {
   createRecipeCopyReads,
@@ -199,9 +199,10 @@ import { normalizeVoiceoverDialogueTurns } from '@/lib/voiceover-dialogue-turns'
 import { SOUND_EFFECT_DEFAULT_DURATION_SECONDS, soundEffectStartCost, voiceoverStartCost } from '@/lib/audio-generation-billing';
 import { buildVoiceoverProviderInput } from '@/lib/voiceover-provider-input';
 import {
+  isPreviewRun,
   SEEDANCE_FINISHED_PREVIEW_KEY,
   SEEDANCE_PREVIEW_CLIP_SECONDS_KEY,
-  SEEDANCE_PREVIEW_RESOLUTION,
+  type PreviewModelId,
   type SeedanceFinishResolution,
 } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
@@ -1973,6 +1974,10 @@ export function getKieImageModelId(model: ImageModelId, referenceCount: number):
   // references (docs/model-api-references/kling-4-0-image.md).
   if (model === 'kling-4.0-image') return 'kling-4-0/image';
 
+  // Verified 2026-12-26 against docs.kie.ai/market/muse/image-2-0.md and a zero-cost probe: one id
+  // for text and pictures (docs/model-api-references/muse-image-2-0.md).
+  if (model === 'muse-image-2.0') return 'muse/image-2-0';
+
   // Everything else sends the app id unchanged, which is correct only because
   // those ids are byte-identical to the provider's (nano-banana-2,
   // nano-banana-2-lite, nano-banana-pro, z-image). Adding a model whose
@@ -2597,8 +2602,28 @@ export async function startImageGeneration(params: {
       PROVIDER_INPUT_REFUSED,
     );
   }
-  const compiledPrompt = klingImagePrompt
-    ? klingImagePrompt.prompt
+  // Muse Image 2.0 reads its pictures by place too, `@Image1` …, case-sensitively
+  // (docs/model-api-references/muse-image-2-0.md), so it is sent the typed prompt with each
+  // picture's @handle as the name of its place, as Muse Video 2.0 is. A name past the run's
+  // pictures fails there, so it is refused here, before anything is held.
+  const museImagePrompt = model === 'muse-image-2.0'
+    ? museImageProviderPrompt(
+      trimmedPrompt,
+      normalizedReferences.length > 0
+        ? normalizedReferences.map((reference) => reference.handle ?? null)
+        : resolvedImageUrls.map((_url, index) => normalizedElements[index]?.handle ?? null),
+    )
+    : null;
+  if (museImagePrompt && museImagePrompt.undeclaredMentions.length > 0) {
+    throw new GenerationServiceError(
+      museImageMentionRefusal(museImagePrompt.undeclaredMentions, resolvedImageUrls.length),
+      400,
+      PROVIDER_INPUT_REFUSED,
+    );
+  }
+  const placedPrompt = klingImagePrompt ?? museImagePrompt;
+  const compiledPrompt = placedPrompt
+    ? placedPrompt.prompt
     : normalizedElements.length > 0
       ? compileImagePromptWithElements(trimmedPrompt, normalizedElements)
       : trimmedPrompt;
@@ -2923,6 +2948,19 @@ export async function startImageGeneration(params: {
 
       if (resolvedImageUrls.length > 0) {
         input.image_urls = resolvedImageUrls;
+      }
+    } else if (model === 'muse-image-2.0') {
+      // docs/model-api-references/muse-image-2-0.md: jpeg rather than the webp default, and the
+      // pictures as `images`. The body refuses fields it does not name, so nothing else goes.
+      input = {
+        prompt: compiledPrompt,
+        aspect_ratio: aspectRatio,
+        resolution,
+        output_format: outputFormat === 'jpg' ? 'jpeg' : outputFormat,
+      };
+
+      if (resolvedImageUrls.length > 0) {
+        input.images = resolvedImageUrls;
       }
     } else {
       input = {
@@ -3626,7 +3664,8 @@ export async function startVideoGeneration(params: {
   // are those of the pictures the provider is sent, in order; a run of frames or text sends none
   // and can name nothing.
   const isKling4Family = model === 'kling-4.0' || model === 'kling-4.0-flash';
-  const kling4PictureHandles = isKling4Family && providerReferenceImageUrls.length > 0
+  const isKling45References = model === 'kling-4.5-preview' && providerReferenceImageUrls.length > 0;
+  const kling4PictureHandles = (isKling4Family || isKling45References) && providerReferenceImageUrls.length > 0
     ? normalizedReferences.length > 0
       ? normalizedReferences.map((reference) => reference.handle)
       : resolvedReferenceImageUrls.length > 0
@@ -3643,11 +3682,16 @@ export async function startVideoGeneration(params: {
       PROVIDER_INPUT_REFUSED,
     );
   }
+  // Kling 4.5 Preview names its reference pictures as Kling 4.0 does and refuses no other @, and a
+  // draft of its (Preview) must name every one of them (kling-4-prompt.ts).
+  const kling45Prompt = isKling45References
+    ? kling45ReferencePrompt(trimmedPrompt, kling4PictureHandles, { draft: isPreviewRun({ model, resolution }) })
+    : null;
   // Muse Video 2.0 reads its pictures by place, `@Image1` …, as Kling 4.0 does by its own names,
   // so it too is sent the typed prompt with each picture's @handle as the name of its place
-  // (muse-video-prompt.ts), not the legend the other models are sent.
+  // (muse-prompt.ts), not the legend the other models are sent.
   const musePrompt = model === 'muse-video-2.0'
-    ? museVideoProviderPrompt(
+    ? museProviderPrompt(
       trimmedPrompt,
       providerReferenceImageUrls.length === 0
         ? []
@@ -3680,11 +3724,13 @@ export async function startVideoGeneration(params: {
       ? klingO3Prompt
       : kling4Prompt
         ? kling4Prompt.prompt
-        : musePrompt !== null
-          ? musePrompt
-          : pixverseV7Prompt !== null
-            ? pixverseV7Prompt
-            : (model === 'kling-3.0-video' && isMultiShot ? null : compiledPrompt),
+        : kling45Prompt !== null
+          ? kling45Prompt
+          : musePrompt !== null
+            ? musePrompt
+            : pixverseV7Prompt !== null
+              ? pixverseV7Prompt
+              : (model === 'kling-3.0-video' && isMultiShot ? null : compiledPrompt),
     typedPrompt: trimmedPrompt || undefined,
     shots: isMultiShot ? normalizedMultiPrompts.map((shot) => shot.prompt) : [],
     hasReferenceImages: totalReferenceImageCount > 0,
@@ -3791,6 +3837,7 @@ export async function startVideoGeneration(params: {
     const endpoint = 'https://api.kie.ai/api/v1/jobs/createTask';
     let body: Record<string, unknown>;
     let providerModelId = resolveProviderModelId(runtimeConfig, 'default', selectedModel.apiModelId || mode);
+    const isPreview = isPreviewRun({ model, resolution });
     const requestedMode = mode;
     const providerMode = mode;
 
@@ -3901,20 +3948,26 @@ export async function startVideoGeneration(params: {
       body = { model: providerModelId, input };
     } else if (model === 'kling-4.5-preview') {
       // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text with `aspect_ratio` on
-      // text-to-video, or `first_frame_url` (and optionally `last_frame_url`) on image-to-video,
+      // text-to-video, `first_frame_url` (and optionally `last_frame_url`) on image-to-video,
       // whose output takes the first frame's shape and which refuses any field it does not
-      // declare, so no ratio is sent there. `duration` is an integer and always sent, so the
+      // declare, so no ratio is sent there, or one to nine `image_urls` with `aspect_ratio` on
+      // reference-to-video (2026-12-26). `duration` is an integer and always sent, so the
       // quote is the bill (omitted, Kie bills the prompt's length or 30 s). Audio is always
       // generated, so there is no sound field. The image endpoint's prompt is optional.
-      const usesFrames = frameImageUrls.length > 0;
+      const usesReferences = providerReferenceImageUrls.length > 0;
+      const usesFrames = !usesReferences && frameImageUrls.length > 0;
+      const kling45Variant = usesReferences ? 'reference' : usesFrames ? 'image' : 'text';
       providerModelId = resolveProviderModelId(
         runtimeConfig,
-        usesFrames ? 'image' : 'text',
-        usesFrames ? 'kling-4.5-preview/image-to-video' : 'kling-4.5-preview/text-to-video',
+        kling45Variant,
+        `kling-4.5-preview/${kling45Variant}-to-video`,
       );
+      // A preview is Kie's draft mode, 480p only, on every endpoint; `draft` is left out of any
+      // other run, whose video Kie cannot render again. The row keeps 'preview', which is how a
+      // finish finds it (seedance-preview-finish-service.ts).
       const input: Record<string, unknown> = {
-        ...(compiledPrompt || !usesFrames ? { prompt: compiledPrompt } : {}),
-        resolution,
+        ...(compiledPrompt || !usesFrames ? { prompt: kling45Prompt ?? compiledPrompt } : {}),
+        ...(isPreview ? { resolution: '480p', draft: true } : { resolution }),
         duration,
       };
       if (usesFrames) {
@@ -3922,6 +3975,7 @@ export async function startVideoGeneration(params: {
         if (frameImageUrls[1]) input.last_frame_url = frameImageUrls[1];
       } else {
         input.aspect_ratio = aspectRatio;
+        if (usesReferences) input.image_urls = providerReferenceImageUrls;
       }
       body = { model: providerModelId, input };
     } else if (selectedModel.provider === 'muse') {
@@ -4042,10 +4096,9 @@ export async function startVideoGeneration(params: {
       if (isSeedance2Family) {
         // A Seedance 2.5 preview is Kie's draft mode: 480p, which is all `draft` allows. Its
         // row keeps 'preview', which is how a finish finds it (seedance-preview-finish-service.ts).
-        const isSeedancePreview = model === 'seedance-2-5' && resolution === SEEDANCE_PREVIEW_RESOLUTION;
         const input: Record<string, unknown> = {
           prompt: compiledPrompt,
-          resolution: isSeedancePreview ? '480p' : resolution,
+          resolution: isPreview ? '480p' : resolution,
           // bytedance/seedance-2-5-flash: "First-frame and first-and-last-frame requests only
           // support `adaptive`", so a run that sends a frame follows its picture there.
           aspect_ratio: model === 'seedance-2-5-flash' && effectiveReferenceMode === 'frames' && frameImageUrls.length > 0
@@ -4059,7 +4112,7 @@ export async function startVideoGeneration(params: {
           ...(model === 'seedance-2-5' || model === 'seedance-2-6' || model === 'seedance-2-5-flash' || model === 'seedance-2-6-flash'
             ? { return_last_frame: false }
             : {}),
-          ...(isSeedancePreview ? { draft: true } : {}),
+          ...(isPreview ? { draft: true } : {}),
         };
 
         if (effectiveReferenceMode === 'frames') {
@@ -4528,8 +4581,9 @@ export async function startVideoGeneration(params: {
         referenceMode: recipeReferenceMode,
         // What a finish of this preview is priced on: Kie bills a finish at its resolution's
         // with-clip rate over these clips' seconds and the output, as a direct run
-        // (seedance-preview-finish-service.ts). Empty for a preview sent no clip.
-        ...(model === 'seedance-2-5' && resolution === SEEDANCE_PREVIEW_RESOLUTION
+        // (seedance-preview-finish-service.ts). Empty for a preview sent no clip, so always for
+        // Kling 4.5 Preview's, which takes none.
+        ...(isPreview
           ? {
               [SEEDANCE_PREVIEW_CLIP_SECONDS_KEY]: resolvedReferenceVideoUrls.map(
                 (_url, index) => referenceVideos?.[index]?.durationSeconds ?? null,
@@ -4783,12 +4837,21 @@ export async function startVideoGeneration(params: {
 }
 
 /**
- * Finishes a Seedance 2.5 preview: a creation of its own, rendered by Kie's
- * `bytedance/seedance-2-5-draft` from the preview's task id at 1080p or 4k. The provider takes
- * nothing else: it keeps the preview's prompt, inputs, length, ratio and sound, refusing any of
- * them sent again (docs/model-api-references/seedance-2-5-draft-2026-12-16.md). So this run's
- * recipe is the preview's at the finish's resolution, and its inputs are copies of the
- * preview's, which is what a remix and Made with read.
+ * What each model's draft endpoint takes beside the draft's task id. Seedance's names the
+ * resolution to render; Kling's always renders 1080p and refuses any field but the task id
+ * (docs/model-api-references/seedance-2-5-draft-2026-12-16.md, kling-4-5-preview.md).
+ */
+const PREVIEW_FINISH_INPUTS: Record<PreviewModelId, (resolution: SeedanceFinishResolution) => Record<string, unknown>> = {
+  'seedance-2-5': (resolution) => ({ resolution, return_last_frame: false }),
+  'kling-4.5-preview': () => ({}),
+};
+
+/**
+ * Finishes a preview: a creation of its own, rendered by the model's draft endpoint at Kie from
+ * the preview's task id. The provider keeps the preview's prompt, inputs, length and ratio,
+ * refusing any of them sent again. So this run's recipe is the preview's at the finish's
+ * resolution, and its inputs are copies of the preview's, which is what a remix and Made with
+ * read.
  *
  * The caller has checked the preview (the account's own, succeeded, inside Kie's window) and
  * priced the finish from the published catalog (`seedance-preview-finish-service.ts`). The hold,
@@ -4798,6 +4861,8 @@ export async function startSeedancePreviewFinishGeneration(params: {
   creditSupabase: SupabaseClient;
   userId: string;
   clientRequestKeyHash?: string | null;
+  /** The preview's model, which its finish is recorded under. */
+  model: PreviewModelId;
   preview: {
     id: string;
     /** The preview's Kie task id: what `draft_task_id` names. */
@@ -4808,7 +4873,7 @@ export async function startSeedancePreviewFinishGeneration(params: {
     /** Copies of the preview's kept inputs, for this run's recipe. */
     inputs: PersistGenerationInputCandidate[];
   };
-  /** The published `finish` provider id (`bytedance/seedance-2-5-draft`). */
+  /** The model's published `finish` provider id (`bytedance/seedance-2-5-draft`). */
   providerModelId: string;
   resolution: SeedanceFinishResolution;
   cost: number;
@@ -4819,6 +4884,7 @@ export async function startSeedancePreviewFinishGeneration(params: {
     creditSupabase,
     userId,
     clientRequestKeyHash = null,
+    model,
     preview,
     providerModelId,
     resolution,
@@ -4828,19 +4894,14 @@ export async function startSeedancePreviewFinishGeneration(params: {
   if (!Number.isInteger(cost) || cost < 0) {
     throw new GenerationServiceError('The finish has no valid price.', 500);
   }
-  const model: VideoModelId = 'seedance-2-5';
   const body: Record<string, unknown> = {
     model: providerModelId,
-    input: {
-      draft_task_id: preview.predictionId,
-      resolution,
-      return_last_frame: false,
-    },
+    input: { draft_task_id: preview.predictionId, ...PREVIEW_FINISH_INPUTS[model](resolution) },
   };
   // Kie is sent only the draft's task id, so no gate on the payload reads a prompt: the preview's
   // is held here to this surface's rules, before anything is held. A preview the website made from
   // text alone was asked about minors only; finished from the app, it is asked what an app's start is.
-  await assertSeedanceFinishPromptAllowed(preview.prompt, { userId, hasMediaInputs: preview.inputs.length > 0 });
+  await assertSeedanceFinishPromptAllowed(preview.prompt, { userId, model, hasMediaInputs: preview.inputs.length > 0 });
   // The preview's recipe without the clip lengths its finish was priced from, which belong to it alone.
   const previewRecipe = Object.fromEntries(
     Object.entries(preview.workflowSettings).filter(([key]) => key !== SEEDANCE_PREVIEW_CLIP_SECONDS_KEY),
@@ -4917,11 +4978,10 @@ export async function startSeedancePreviewFinishGeneration(params: {
  */
 async function assertSeedanceFinishPromptAllowed(
   prompt: string | null,
-  context: { userId: string; hasMediaInputs: boolean },
+  context: { userId: string; model: PreviewModelId; hasMediaInputs: boolean },
 ): Promise<void> {
   if (!prompt || !prompt.trim()) return;
-  const model = 'seedance-2-5';
-  assertGenerationPromptsAllowed([prompt], { userId: context.userId, model, hasMediaInputs: context.hasMediaInputs });
+  assertGenerationPromptsAllowed([prompt], context);
   const textOnlyWebStart = currentGenerationSafetySurface() === 'web' && !context.hasMediaInputs;
   const verdict = await moderateGenerationContent({
     prompts: [prompt],
@@ -4932,7 +4992,7 @@ async function assertSeedanceFinishPromptAllowed(
     logBackendWarning('generation_content_moderation_refused', {
       category: verdict.category,
       input: verdict.input,
-      model,
+      model: context.model,
     });
     throw new GenerationServiceError(GENERATION_PROMPT_BLOCKED_MESSAGE, 422, 'prompt_blocked');
   }

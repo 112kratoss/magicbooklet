@@ -180,6 +180,30 @@ test('Seedance 2.5 offers Preview last, priced as 480p, and says what it is', as
   await expect(settingsChip(page)).toHaveAccessibleName('Generation settings: Preview · 9:16 · 5s · Sound off');
 });
 
+// Kling 4.5 Preview's (owner, 2026-12-26) is finished at 1080p alone, for longer, and says so.
+test('Kling 4.5 offers Preview last at the 480p price, in its own words', async ({ page }) => {
+  await signIn(page);
+  await answerQuotes(page, (run) => Math.ceil((run.settings?.resolution === '1080p' ? 44.2 : 11.8) * Number(run.settings?.duration ?? 5)));
+
+  await page.goto('/create-video?model=kling-4.5-preview', COLD_PAGE);
+  await page.getByRole('textbox', { name: 'Prompt' }).fill(PROMPT);
+  // The page's own quote is in, so its script runs and the chip can be pressed.
+  await expect(page.getByRole('button', { name: /^(Top Up Credits|Generate · 59)/ })).toBeEnabled(COLD_PAGE);
+  await settingsChip(page).click();
+  const settings = page.getByRole('dialog', { name: 'Generation settings' });
+  const preview = settings.getByRole('radio', { name: /^Preview, 59 credits/ });
+  await expect(preview).toBeVisible(COLD_PAGE);
+  const resolutions = await settings.getByRole('radio', { name: /^(480p|1080p|Preview), / }).evaluateAll(
+    (radios) => radios.map((radio) => (radio.getAttribute('aria-label') ?? radio.textContent ?? '').split(',')[0]),
+  );
+  expect(resolutions).toEqual(['480p', '1080p', 'Preview']);
+
+  await preview.click();
+  await expect(settings).toContainText('A quick 480p take you can finish in 1080p within 14 days.');
+  await settings.getByRole('button', { name: 'Done' }).click();
+  await expect(settingsChip(page)).toHaveAccessibleName(/^Generation settings: Preview · 16:9 · 5s/);
+});
+
 // A remix keeps no draft, so the pricing page its packs offer is told the remix, and Pricing's way
 // back opens it again on its original (2026-11-02). Pricing's first request compiles it.
 test('a remix\'s packs lead to Pricing and back to the remix', async ({ page }) => {

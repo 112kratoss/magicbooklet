@@ -9,6 +9,7 @@ import {
   type GenerationModelQuoteInput,
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
+import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
 
 /**
  * Release 2026-12-12-kie-models: Nano Banana 3 and Kling Image 4.0 (images), HappyWan, HappyWan
@@ -60,10 +61,10 @@ const VIDEOS = ['happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro'];
 // (ugc-mobile/lib/ai-data-consent.ts names it from consent version 3).
 const WEB_ONLY = ['ltx-2.5-fast', 'ltx-2.5-pro'];
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
+const catalog = catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const mobileCatalog = catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
 const operations = new Map(
-  buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),
+  operationsBeforeKieAdditions(buildCodeGenerationModelOperations()).map((operation) => [operation.modelId, operation]),
 );
 
 function entryFor(modelId: string): ManifestEntry {
