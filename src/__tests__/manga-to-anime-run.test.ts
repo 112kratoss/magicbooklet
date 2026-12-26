@@ -332,7 +332,23 @@ describe('a run of Manga to anime', () => {
       await run.drive();
       expect(characters(run)[0]).toContain('Dark lines cross his forehead');
       await run.drive('video-1', filmed);
-      expect(triesOf(run)).toEqual([{ at: expect.any(String), refused: false, characters: [{ names: ['Ren'], face: true }] }]);
+      expect(triesOf(run)).toEqual([{ at: expect.any(String), refused: false, characters: [{ names: ['Ren'], face: true }, { names: [], face: true }] }]);
+    });
+
+    it('does not blame the one it has a name for when the other has none of their own', async () => {
+      const cast = DUEL.cast.map((member) => (member.screenName === 'THE STRIPED MONK' ? { ...member, sourceNames: ['Storm Harbour'] } : member));
+      const pages = { ...DUEL, cast, sourceWorks: ['Storm Harbour'] };
+      const run = await open({ pictures: [page(1), page(2)] }, pages);
+      await run.drive();
+      await run.drive('video-1', judged);
+      await run.drive('video-2', judged);
+      const third = characters(run)[2];
+      expect(third).toContain('THE STRIPED MONK: A broad man with short black hair. A white robe. Seen only from behind');
+      expect(third).toContain('Her eyes are grey');
+      const next = await open({ pictures: [page(1), page(2)] }, pages, [triesOf(run).slice(0, 1), triesOf(run).slice(0, 1)]);
+      await next.drive();
+      expect(characters(next)[0]).toContain('Dark lines cross his forehead');
+      expect(characters(next)[0]).toContain('Her eyes are grey');
     });
 
     it('teaches nothing by itself, however often its film was refused', async () => {

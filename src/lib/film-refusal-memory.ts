@@ -12,7 +12,7 @@
 export type FilmTry = Readonly<{
   at: string;
   refused: boolean;
-  /** Who was in it, by the names they are known by, and whether their face was to be seen. */
+  /** Who was in it, by the names they are known by (none where no name is their own), and whether their face was to be seen. */
   characters: ReadonlyArray<Readonly<{ names: readonly string[]; face: boolean }>>;
 }>;
 
@@ -37,20 +37,31 @@ function plainName(name: string): string {
   return name.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
 }
 
-/** The words of a full name, in any order ("Aoi Sagi", "Sagi Aoi"); null for a name of one word. */
-function fullName(name: string): string | null {
-  const words = name.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  return words.length > 1 ? words.sort().join(' ') : null;
+/** A word of a name as it sounds, whether its long vowels and doubled letters are written ("Satou", "Sato"). */
+function soundOf(word: string): string {
+  return word.replace(/ou/g, 'o').replace(/([aeiou])h(?![aeiou])/g, '$1').replace(/(.)\1+/gu, '$1');
+}
+
+/** The names of more than one word, each as its words. */
+function fullNames(names: readonly string[]): string[][] {
+  return names.map((name) => name.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(soundOf))
+    .filter((words) => words.length > 1);
+}
+
+/** One full name in two forms: turned round, or with a title or a middle name in one of them. */
+function isSameFullName(one: readonly string[], other: readonly string[]): boolean {
+  const [short, long] = one.length <= other.length ? [one, other] : [other, one];
+  return short.every((word) => long.includes(word));
 }
 
 /**
- * Whether two lists of names are one character's: by a full name in any order, or by any other name both
- * bear. Not by a name that is only part of a different full name on each side: that is a family's.
+ * Whether two lists of names are one character's: by a full name, or by any other name both bear. Not by
+ * a name that is only part of a different full name on each side: that is a family's.
  */
 function sameCharacter(one: readonly string[], other: readonly string[]): boolean {
-  const fullNames = [one, other].map((names) => new Set(names.map(fullName).filter((name) => name !== null)));
-  if ([...fullNames[0]].some((name) => fullNames[1].has(name))) return true;
-  const isOnlyAPart = (name: string) => fullNames.every((full) => [...full].some((whole) => whole.split(' ').includes(name)));
+  const full = [fullNames(one), fullNames(other)] as const;
+  if (full[0].some((name) => full[1].some((own) => isSameFullName(name, own)))) return true;
+  const isOnlyAPart = (name: string) => full.every((names) => names.some((words) => words.includes(soundOf(name))));
   const known = new Set(one.map(plainName).filter(Boolean));
   return other.map(plainName).some((name) => known.has(name) && !isOnlyAPart(name));
 }
@@ -58,13 +69,18 @@ function sameCharacter(one: readonly string[], other: readonly string[]): boolea
 /**
  * A cast with only the names that are a character's own. A reader that does not know who somebody is may
  * list their series as their name (a run of 2026-12-26 did, for both of its two), and by that name
- * everybody in the series would be one person here. The same goes for a name two of the cast bear.
+ * everybody in the series would be one person here. The same goes for a name two of the cast bear, unless
+ * all their names are the same: that is one person, listed once for each form they take.
  */
 export function withOwnNames<Member extends Pick<RememberedCharacter, 'sourceNames'>>(cast: readonly Member[], notPeople: readonly string[]): Member[] {
-  const taken = new Set(notPeople.map(plainName));
-  const names = cast.map(({ sourceNames }) => new Set(sourceNames.map(plainName)));
-  const isOwn = (name: string) => !taken.has(name) && names.filter((borne) => borne.has(name)).length === 1;
-  return cast.map((member) => ({ ...member, sourceNames: member.sourceNames.filter((name) => isOwn(plainName(name))) }));
+  const taken = new Set(['', ...notPeople.map(plainName)]);
+  const people = new Map(cast.map(({ sourceNames }) => {
+    const names = [...new Set(sourceNames.map(plainName))].filter((name) => !taken.has(name)).sort();
+    return [names.join(' '), names] as const;
+  }));
+  const borne = [...people.values()].flat();
+  const own = new Set(borne.filter((name) => borne.indexOf(name) === borne.lastIndexOf(name)));
+  return cast.map((member) => ({ ...member, sourceNames: member.sourceNames.filter((name) => own.has(plainName(name))) }));
 }
 
 type Shown = ReadonlyArray<readonly string[]>;
@@ -80,12 +96,14 @@ const holds = (faces: Shown, names: readonly string[]) => faces.some((other) => 
  * The faces one film may have been refused for. Whoever passed in it with their face shown is cleared,
  * and so is whoever was already hidden when it was refused again: the faces still in it were enough.
  * A film refused with no face in it that we know of was refused for something else, and blames nobody.
+ * Neither does one that showed somebody we have no name for: it may have been them.
  */
 function blameIn(film: RememberedFilm): Shown {
   const cleared = film.filter(({ refused }) => !refused).flatMap(shownIn);
   const refused = film.filter((one) => one.refused).map((one) => shownIn(one).filter((names) => !holds(cleared, names)));
   if (refused.length === 0 || refused.some((faces) => faces.length === 0)) return [];
-  return refused.reduce((least, one) => (one.length < least.length && one.every((names) => holds(least, names)) ? one : least));
+  const fewest = refused.reduce((least, one) => (one.length < least.length && one.every((names) => holds(least, names)) ? one : least));
+  return fewest.some((names) => names.length === 0) ? [] : fewest;
 }
 
 type FaceRecord = Readonly<{ passed: number; refused: number }>;
