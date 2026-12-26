@@ -780,6 +780,7 @@ const extendedOperationCases: Array<{
   { key: 'getOnboardingState', call: (api) => api.getOnboardingState() },
   { key: 'updateOnboardingState', call: (api) => api.updateOnboardingState({ status: 'in_progress' }) },
   { key: 'getWelcomeCredits', call: (api) => api.getWelcomeCredits() },
+  { key: 'getWelcomeOffer', call: (api) => api.getWelcomeOffer() },
   { key: 'claimWelcomeCredits', call: (api) => api.claimWelcomeCredits() },
   {
     key: 'recordOnboardingEvent',

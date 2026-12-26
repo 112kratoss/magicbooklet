@@ -4173,6 +4173,20 @@
         }
       }
     },
+    "getWelcomeOffer": {
+      "method": "GET",
+      "path": "/api/credits/welcome/offer",
+      "auth": "none",
+      "cacheControl": "public, max-age=0, s-maxage=60, stale-while-revalidate=60",
+      "response": {
+        "credits": 60
+      },
+      "responseVariants": {
+        "noOffer": {
+          "credits": null
+        }
+      }
+    },
     "listSourceTools": {
       "method": "GET",
       "path": "/api/source-tools",

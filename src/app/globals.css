@@ -1978,6 +1978,18 @@ html:not([data-welcome-promise='spent']) .welcome-promise-spent-only {
   display: none;
 }
 
+/* How many credits the top bar promises (src/lib/welcome-offer.ts): the root layout puts the
+   amount the server last told this browser on <html> before the page draws, and the figure a
+   browser with no answer opens on is the element's own (AppShellAccountFallback.tsx). While
+   signing up gives none, the promise is hidden. */
+.welcome-offer-figure::before {
+  content: var(--welcome-offer-credits, var(--welcome-offer-opening));
+}
+
+html[data-welcome-offer='off'] .welcome-offer-only {
+  display: none;
+}
+
 /* The top bar's account slot, drawn by the server both ways (DeferredAppShellAccount.tsx): the
    root layout marks a browser that holds a session cookie on <html> before the page draws
    (src/lib/app-shell-account-restore.ts), and only the shape that browser will keep shows. */

@@ -1247,8 +1247,12 @@ describe('the header Sign in link', () => {
     const { container } = render(<AppShellAccountFallback />);
 
     const link = screen.getByRole('link', { name: 'Sign in for 25 free credits' });
-    expect(link).toHaveTextContent(/^Sign in·25 free credits$/);
-    const amount = within(link).getByText(/^25 free/);
+    // The figure is the style sheet's, drawn before "free" (`.welcome-offer-figure`, welcome-offer.test.tsx).
+    expect(link).toHaveTextContent(/^Sign in· free credits$/);
+    const amount = within(link).getByText(/^free/);
+    const figure = amount.querySelector<HTMLElement>('.welcome-offer-figure');
+    expect(amount.firstElementChild).toBe(figure);
+    expect(figure?.style.getPropertyValue('--welcome-offer-opening')).toBe('"25"');
     expect(amount).toHaveClass('text-[var(--ui-primary)]');
     // `.app-shell-sign-in-credits` and `.app-shell-sign-in-crown` give way below 420px and 360px (globals.css).
     expect(within(amount).getByText('credits')).toHaveClass('app-shell-sign-in-credits');
@@ -1256,7 +1260,7 @@ describe('the header Sign in link', () => {
     // No coral fill any more: coral words cannot sit on one.
     expect(link.className).not.toContain('bg-[var(--ui-primary)]');
     // The promise is hidden from the first paint where it was spent (welcome-promise.ts).
-    expect(amount.parentElement).toHaveClass('welcome-promise-only');
+    expect(amount.parentElement).toHaveClass('welcome-promise-only', 'welcome-offer-only');
   });
 
   // Owner, 2026-11-09: signed up, claimed, signed out, and still offered 25 credits (#738's rule).

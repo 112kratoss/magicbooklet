@@ -3,10 +3,10 @@
 import { Crown } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useReducer, useSyncExternalStore } from 'react';
+import { useReducer, useSyncExternalStore, type CSSProperties } from 'react';
 
-import { WELCOME_CREDITS_SHOWN } from '@/lib/onboarding';
-import { useWelcomePromise } from '@/lib/welcome-promise';
+import { useWelcomeOfferCredits } from '@/lib/welcome-offer';
+import { WELCOME_OFFER_OPENING_CREDITS, welcomeSignInLabel } from '../../ugc-mobile/lib/welcome-popup-policy/welcome-offer';
 
 /**
  * Where the header's "Sign in" brings the visitor back to: the page they were
@@ -32,6 +32,9 @@ const readSearch = () => window.location.search;
 // A statically rendered page has no query on the server; the browser fills it in.
 const readServerSearch = () => '';
 
+// The figure `.welcome-offer-figure` draws in a browser that has never had the server's answer.
+const OPENING_FIGURE = { '--welcome-offer-opening': `"${WELCOME_OFFER_OPENING_CREDITS}"` } as CSSProperties;
+
 /**
  * `className` adds to the link's own: the server's mark that hides it where the browser holds a
  * session (`.app-shell-when-signed-out`, DeferredAppShellAccount).
@@ -56,13 +59,16 @@ export default function AppShellAccountFallback({
   // for the link renders it again with the address bar's query. (useSearchParams
   // would need a Suspense boundary around the header on every static page.)
   const [, rereadSearch] = useReducer((count: number) => count + 1, 0);
-  // Just "Sign in" once an account has signed in on this browser (owner, 2026-11-09).
-  const welcomePromise = useWelcomePromise();
+  // The welcome program's own amount (owner, 2026-12-27; `welcome-offer.ts`). Null, and just
+  // "Sign in", once an account has signed in on this browser (owner, 2026-11-09).
+  const welcomeCredits = useWelcomeOfferCredits();
 
   // In place of a balance a visitor does not have: the welcome credits, and the page that gets
   // them, as the app's Home says it (owner, 2026-11-08; `home-dashboard.tsx`). The words are
   // read as one name, "Sign in for 25 free credits", which the dot does not say. The promise is
   // `.welcome-promise-only`: hidden from the first paint where it was spent (`welcome-promise.ts`).
+  // The figure itself is drawn by the style sheet, from the root element: a page drawn ahead of
+  // time then shows the amount this browser was last told, and not another one first.
   return (
     <Link
       href={`/login?returnUrl=${encodeURIComponent(signInReturnPath(pathname, search))}`}
@@ -70,16 +76,16 @@ export default function AppShellAccountFallback({
       onPointerEnter={rereadSearch}
       onPointerDown={rereadSearch}
       onFocus={rereadSearch}
-      aria-label={welcomePromise ? `Sign in for ${WELCOME_CREDITS_SHOWN} free credits` : 'Sign in'}
+      aria-label={welcomeSignInLabel(welcomeCredits)}
       className={`ui-focus-ring inline-flex min-h-12 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--ui-border-default)] bg-[var(--ui-surface-2)] px-4 text-sm font-bold text-[var(--ui-text-primary)] transition hover:bg-[var(--ui-surface-3)] active:scale-[0.985]${className ? ` ${className}` : ''}`}
     >
       <Crown aria-hidden className="app-shell-sign-in-crown h-4 w-4 shrink-0 text-[var(--ui-accent-commerce)]" fill="currentColor" fillOpacity={0.2} />
       <span>Sign in</span>
-      {welcomePromise ? (
-        <span className="welcome-promise-only inline-flex items-center gap-1.5">
+      {welcomeCredits !== null ? (
+        <span className="welcome-promise-only welcome-offer-only inline-flex items-center gap-1.5">
           <span aria-hidden className="text-[var(--ui-text-faint)]">·</span>
           <span className="font-extrabold text-[var(--ui-primary)]">
-            {WELCOME_CREDITS_SHOWN}
+            <span className="welcome-offer-figure" style={OPENING_FIGURE} />
             {/* A narrow phone's bar keeps "25 free" (`.app-shell-sign-in-credits` in globals.css). */}
             {' free'}
             <span className="app-shell-sign-in-credits"> credits</span>
