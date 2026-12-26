@@ -33,6 +33,7 @@ import {
   buildPromptEnhancementArtifacts,
   callPromptEnhancer,
   callPromptEnhancerWithWriter,
+  enhancerVisionUrls,
   getPlannerResponseSchema,
   getPromptEnhancementCost,
   promptEnhancerDeadlineMsForWait,
@@ -142,6 +143,7 @@ const VALID_MEDIUMS: Medium[] = ['image', 'video', 'motion', 'audio'];
 
 const MAX_FRAME_IMAGE_URLS = 3;
 const MAX_FRAME_IMAGE_URL_LENGTH = 2048;
+const MAX_REFERENCE_PICTURES = 9;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -161,6 +163,29 @@ function sanitizeFrameImageUrls(value: unknown): string[] {
     .slice(0, MAX_FRAME_IMAGE_URLS);
 }
 
+/**
+ * The run's named references, each with its picture's address only where the enhancer may be
+ * pointed at it, and at most as many of those as a run takes pictures (nine, on Kling 4.5 Preview).
+ */
+function sanitizeElementReferences(value: unknown): EnhancerContext['elementReferences'] {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  let pictures = 0;
+  return value
+    .filter((reference): reference is Record<string, unknown> & { handle: string } => (
+      isRecord(reference) && typeof reference.handle === 'string' && reference.handle.length > 0
+    ))
+    .map((reference) => {
+      const { handle } = reference;
+      const displayName = typeof reference.displayName === 'string' ? reference.displayName : handle.replace(/^@/, '');
+      const [imageUrl] = pictures < MAX_REFERENCE_PICTURES ? sanitizeFrameImageUrls([reference.imageUrl]) : [];
+      pictures += imageUrl ? 1 : 0;
+      return { handle, displayName, ...(imageUrl ? { imageUrl } : {}) };
+    });
+}
+
 function modelTakesGoogleSearch(modelId: string): boolean {
   return Object.hasOwn(IMAGE_MODELS, modelId)
     && (IMAGE_MODELS as Record<string, { supportsGoogleSearch?: boolean }>)[modelId].supportsGoogleSearch === true;
@@ -178,10 +203,12 @@ function sanitizeEnhancerContext(
   // Grounding reaches the planner only for a model that takes it. Kie dropped
   // `google_search` from both Nano Banana tiers (re-read 2026-10-20), so none does now,
   // and a saved draft or remix still carrying `googleSearch: true` must not say it is on.
-  const { googleSearch, ...rest } = context;
+  const { googleSearch, elementReferences, ...rest } = context;
+  const references = sanitizeElementReferences(elementReferences);
   return {
     ...rest,
     ...(googleSearch === true && modelTakesGoogleSearch(selectedModel) ? { googleSearch: true } : {}),
+    ...(references ? { elementReferences: references } : {}),
     frameImageUrls: frameImageUrls.length > 0 ? frameImageUrls : undefined,
   };
 }
@@ -605,8 +632,9 @@ async function writeEnhancement(
     );
 
     const responseSchema = getPlannerResponseSchema(validated.selectedModel);
+    const imageUrls = enhancerVisionUrls(validated.selectedModel, validated.context);
     const writerOptions = {
-      ...(validated.context?.frameImageUrls?.length ? { imageUrls: validated.context.frameImageUrls } : {}),
+      ...(imageUrls.length > 0 ? { imageUrls } : {}),
       ...(responseSchema ? { responseSchema } : {}),
       deadlineMs: Math.max(0, writeBy - Date.now()),
       ...(background ? { slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } : {}),

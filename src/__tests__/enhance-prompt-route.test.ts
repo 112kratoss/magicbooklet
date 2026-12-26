@@ -326,6 +326,31 @@ describe('/api/enhance-prompt route', () => {
     });
   });
 
+  it('shows the writer a run\'s reference pictures on a model whose Enhance looks at them, and on no other', async () => {
+    const { POST } = await import('@/app/api/enhance-prompt/route');
+    const elementReferences = [
+      { handle: '@mira', displayName: 'Mira', imageUrl: 'https://cdn.example.com/mira.png' },
+      { handle: '@roof', displayName: 'Roof', imageUrl: 'http://localhost/roof.png' },
+      { handle: '@coat', displayName: 'Coat', imageUrl: `https://cdn.example.com/${'a'.repeat(2048)}` },
+    ];
+    const enhance = async (selectedModel: string) => {
+      const response = await POST(new Request('http://localhost/api/enhance-prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token' },
+        body: JSON.stringify({ medium: 'video', selectedModel, prompt: '@mira runs', context: { duration: 5, referenceImageCount: 3, elementReferences } }),
+      }) as never);
+      expect(response.status).toBe(200);
+      return callPromptEnhancerMock.mock.calls.at(-1)?.[2] as { imageUrls?: string[] };
+    };
+
+    // An address the enhancer may not be pointed at is left out, and its name is kept.
+    expect((await enhance('kling-4.5-preview')).imageUrls).toEqual(['https://cdn.example.com/mira.png']);
+    expect(buildEnhancerSystemPromptMock.mock.calls.at(-1)?.[2]).toMatchObject({
+      elementReferences: [{ handle: '@mira', imageUrl: 'https://cdn.example.com/mira.png' }, { handle: '@roof', displayName: 'Roof' }, { handle: '@coat', displayName: 'Coat' }],
+    });
+    expect(await enhance('kling-4.0')).not.toHaveProperty('imageUrls');
+  });
+
   it('replays a completed idempotent enhancement without charging credits or calling the provider again', async () => {
     currentAdminClient = createAdminClient({
       remainingCredits: 83,

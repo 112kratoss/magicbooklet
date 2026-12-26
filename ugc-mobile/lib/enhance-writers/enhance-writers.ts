@@ -48,6 +48,18 @@ export const ENHANCE_WRITER_OPTIONS: readonly EnhanceWriterOption[] = [
   { id: 'claude-opus-5.5', label: 'Claude Opus 5.5', detail: 'Claude’s top model. Up to two minutes.', advanced: true },
 ];
 
+/**
+ * Models whose Enhance looks at the run's reference pictures, as it looks at the frames of a run
+ * that opens on one: both clients then send each picture's address beside its @name. The server
+ * reads it for these models alone (`seesReferencePictures` in its playbooks, held to this list by
+ * `src/__tests__/prompt-enhancer-kling-4-5-preview.test.ts`).
+ */
+const MODELS_WHOSE_ENHANCE_SEES_REFERENCES: readonly string[] = ['kling-4.5-preview'];
+
+export function enhanceSeesReferencePictures(modelId: string): boolean {
+  return MODELS_WHOSE_ENHANCE_SEES_REFERENCES.includes(modelId);
+}
+
 export function isEnhanceWriterId(value: unknown): value is EnhanceWriterId {
   return ENHANCE_WRITER_OPTIONS.some((option) => option.id === value);
 }

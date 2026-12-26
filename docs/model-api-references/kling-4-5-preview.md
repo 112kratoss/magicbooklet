@@ -181,14 +181,80 @@ move from the opening toward the ending. Runware's and Pika's guides (read 2026-
 `UGC copy/archive/kling-4-5-preview-2026-12-16/README.md`) agree, and settings (length, shape,
 resolution) win over the text.
 
-Since 2026-12-17 the enhancer's playbook (`kling-4.5-preview` in
-`src/lib/prompt-enhancer-playbooks.ts`) writes a director's brief, the `sectioned-brief` compiler
-in `src/lib/prompt-enhancer.ts`: the shape of two long prompts the owner judged to have made good
-films on this model (`UGC copy/archive/kling-4-5-director-brief-2026-12-17/README.md`). Headed
-sections, each left out when empty: SCENE, STYLE, LIGHTING, CHARACTERS (one `NAME: look` line each,
-the name every shot uses), LOCATION, GEOGRAPHY, WORLD RULES, CAMERA, FIRST FRAME (not with a start
-frame), SHOTS, PHYSICS, AUDIO and CONSTRAINTS, which closes on the line of what to leave out. Each
-shot runs the seconds the planner gave it ("0-1.5s:", "1.5-4s:"), scaled to the clip and rounded to
-half a second; a plain hard cut is said once under CONSTRAINTS, and any other transition opens its
-shot. Until then it wrote the `timeline` compiler's equal beats, which MiniMax H3's runs from a frame
-still use.
+The enhancer writes a director's brief for this model (`kling-4.5-preview` in
+`src/lib/prompt-enhancer-playbooks.ts`, the craft; `src/lib/sectioned-brief-planner.ts`, what the
+writer is asked and the plan it answers with; `compileSectionedBriefPrompt` in
+`src/lib/prompt-enhancer.ts`, which writes the brief from the plan). Anime Studio writes its scenes
+through the same playbook. The headed sections, each left out when empty: SCENE, REFERENCES, STYLE,
+LIGHTING, CHARACTERS (one `NAME: look` line each, the name every shot uses), LOCATION, GEOGRAPHY,
+WORLD RULES, CAMERA, SHOTS, AUDIO and CONSTRAINTS, which closes on the line of what to leave out.
+The first version (2026-12-17) had the shape of two long prompts the owner judged to have made good
+films on this model.
+
+### What the version of 2026-12-26 rests on
+
+- **Our own 149 runs.** 106 were made and 43 refused by the model's safety check. 62 of the clips
+  were measured cut by cut against the times their prompts asked for: 78 of 81 cuts came within half
+  a second where the clip opened on a picture sheet, 94 of 119 for other shot lists, and 58 of 92
+  where the prompt asked for one unbroken take or a camera that never stops. The sheet clips were
+  also the ones written picture by picture, so the two cannot be told apart. Their prompts had a
+  median of 791 words, half of them in the shots, and 7.9 shots for each 10 seconds; the others had
+  941 words, a fifth of them in the shots, and 4.4 shots.
+- **1,174 public prompts for this model, and the 78 behind 18 films that judges picked**, nine of
+  those films watched as frames. The judged films have a median of 6.7 shots for each 10 seconds
+  where there is a shot list, and every one of them gave the model pictures.
+- **280 public clips made with this model** (Higgsfield's Shots gallery, read 2026-12-27, all it
+  listed), 40 of them with reference pictures; 14 were watched as frames, ten of them beside their
+  reference pictures. Nine of the ten kept their people and place, for up to 45 seconds (the tenth
+  shows another man than its pictures do), and none showed a character sheet. The clearest finding:
+  in the three clips that tied a picture of something happening to the shot it belongs to, it came
+  back as that shot. Against the 112 least liked, the prompts of the 56
+  most liked put something close to the lens (79% to 33%), place people on thirds or a diagonal (68%
+  to 24%), use an ultra-wide lens (68% to 13%) and say what moves on twos (63% to 16%). Many of the
+  liked share one template; without those the gaps are smaller and still there (72%, 47%, 56% and
+  38%). Likes also follow names, so these are habits of liked clips, not proven causes.
+- **What the enhancer wrote until then**, on eight prompts: 3 shots for each 10 seconds of a fight,
+  about a quarter of the words in the shots. Its shared rules asked for that ("Avoid shot-list
+  phrasing", "keep the clip grounded in one scene", nothing the creator did not name), so the brief
+  has an ask of its own. With reference pictures it saw none of them: three drawn anime pictures
+  came back as a live-action film.
+
+No clip has been made from this version's prompts yet, and none of the 149 runs used reference
+pictures: those rules rest on the endpoint's own page, on other makers' clips and on the writers'
+answers.
+
+### What it asks for
+
+- **A shot is a picture:** its size and the camera's place, who is on which third, what is blurred
+  close to the lens, one event, how it ends. The size jumps at every cut. One camera idea a shot. In
+  a fight at most half are locked and in the others the camera takes part, for one move and a stop:
+  asked to lock "about half", the writers locked 8 of 9. The floor-level ultra-wide view is for
+  action only: asked of every film, it filmed the punchline of a talk from the floor.
+- **Shots:** 0.5 to 0.7 a second in action up to 20 seconds, 0.4 to 0.5 up to 30 and 0.35 to 0.4 from
+  there, 0.2 to 0.35 in a drama or a product film (`briefShotCounts`). Each runs the seconds the
+  planner gave it ("0-1.2s:"), scaled to the clip, to a tenth of a second and a fifth at least. An impact drawing is held to 0.4
+  seconds or so, and a shot with a line gets the seconds the line needs unless the creator timed the
+  shots.
+- **One unbroken take** is a run of timed beats of the same move, with no cuts, where it was one
+  untimed shot.
+- **Speech:** the line is written right after its shot's camera, before the action, since the voice
+  comes first in a shot whatever the text says. Japanese names and techniques are in kana.
+- **A start frame that is a sheet** (panels, a turnaround, a storyboard) is held for one second and
+  cut away from, with a line saying what each panel is; the film's shots start at 1 second. A start
+  frame that is one picture is the opening of shot 1.
+- **Reference pictures** each get a line with one job ("her face, hair and red coat; not her pose or
+  the room") under their @name, which the start rewrites to `@image_N`. The writer is shown them
+  (`seesReferencePictures`, `enhancerVisionUrls`): both clients send each picture's address as
+  `imageUrl` beside its @name for the models `enhanceSeesReferencePictures` lists. One it cannot see
+  it is told not to guess about. A picture of something happening is a moment: one shot names it in
+  its `picture` field, and the brief opens that shot on "As in @name." and tells the model to move
+  through it (a field, because two of four writers left it out of every shot when it was only a rule).
+  A picture a character's look is taken from is never one. Where the pictures are not all drawn
+  alike, the main character's decides the medium and the others are redrawn in it.
+- **Not asked for:** a rule that lights or frames every shot alike ("every face lit, never a
+  silhouette"), which 79 of our 149 prompts carried and the judged films do not.
+- **Kept out, because the safety check refuses it:** a character or a world from an existing film,
+  show, game or comic by name, minors in action, gore.
+
+A brief for 30 seconds or more is asked for in 800 words: the first Fast writer took 30 to 57 seconds
+over 45-second duels (2026-12-26), and an Enhance not followed in the background has 53.

@@ -65,6 +65,7 @@ import { isRetryableProviderFailure } from '@/lib/provider-failure-messages';
 import { useCreatorDraftOwner, useCreatorForm, useCreatorSignOut, type CreatorDraftOwner, type CreatorForm } from '@/lib/use-creator-draft-owner';
 import { getAccentClasses, IconButton, SegmentedControl, type SegmentedControlOption } from '@/components/DesignSystem';
 import { videoRunShortSummary, videoSettingsSummary } from '../../../ugc-mobile/lib/creator-settings-summary/creator-settings-summary';
+import { enhanceSeesReferencePictures } from '../../../ugc-mobile/lib/enhance-writers/enhance-writers';
 import { referenceKeepWords } from '../../../ugc-mobile/lib/creator-run-fit/creator-run-fit';
 import {
     fitVideoFormToModel,
@@ -2568,6 +2569,20 @@ function VideoCreator({
     // image-to-video prompts describe real motion instead of imagining the frame.
     const prepareSinglePromptEnhancerContext = async () => {
         const base = buildSinglePromptQualityContext();
+        // The reference pictures too, for a model whose Enhance looks at them.
+        if (activeReferenceMode === 'elements' && enhanceSeesReferencePictures(selectedModel)) {
+            const pictures = new Map(await Promise.all(runElements.map(async (element) => (
+                // One that does not upload is left unseen, and the writer is told so.
+                [element.handle, await resolveEnhancerFrameUrl(element.file, element.providerUrl).catch(() => null)] as const
+            ))));
+            return {
+                ...base,
+                elementReferences: base.elementReferences?.map((reference) => {
+                    const imageUrl = pictures.get(reference.handle);
+                    return imageUrl ? { ...reference, imageUrl } : reference;
+                }),
+            };
+        }
         if (!(activeReferenceMode === 'frames' || combinesFrameWithReferences)) {
             return base;
         }
