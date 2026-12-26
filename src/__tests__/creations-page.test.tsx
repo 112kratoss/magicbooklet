@@ -2369,6 +2369,23 @@ describe('CreationsPage', () => {
     expect(document.body).not.toHaveTextContent('kling-4.5-preview');
   });
 
+  it('names an untitled audio creation’s model, stored under its provider’s id', async () => {
+    const creation = makeGeneration({
+      id: 'gen-voice', category: 'voiceover', model: 'elevenlabs/text-to-dialogue-v3', title: null, output_url: 'https://example.com/voice.mp3', created_at: '2026-12-26T10:00:00.000Z',
+    });
+    stubStudioFetch((url) => (
+      url === GENERATIONS_PAGE_URL || url === generationDetailUrl('gen-voice')
+        ? Promise.resolve(jsonResponse({ generations: [creation] }))
+        : null
+    ));
+
+    render(<CreationsPage />);
+
+    fireEvent.click(within(await screen.findByTestId('creation-card-gen-voice')).getByRole('button', { name: 'Details' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Audio · ElevenLabs Text-to-Dialogue V3 · Dec 26' });
+    expect(within(dialog).getByTitle('Model')).toHaveTextContent('ElevenLabs Text-to-Dialogue V3');
+  });
+
   it('leaves the model out where it has no name, as a template’s result', async () => {
     const creation = makeGeneration({
       id: 'gen-template', category: 'video', model: 'template-workflow', origin: 'template', title: null, output_url: 'https://example.com/result.mp4', created_at: '2026-12-26T10:00:00.000Z',

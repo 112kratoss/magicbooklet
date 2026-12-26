@@ -84,7 +84,7 @@ import type { GenerationInputMediaItem } from '@/lib/generation-input-media';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
 import { buildMediaProxyUrl, getDisplayMediaUrl, getStoredMediaLocation } from '@/lib/media-urls';
 import { isAudioModel, isImageModel, isMotionModel } from '@/lib/client-generation-models';
-import { getPostModelDisplayName } from '@/lib/post-model-labels';
+import { getCreationModelName } from '@/lib/creation-model-name';
 import { pushToast, requestConfirmation } from '@/components/feedback-state';
 import { HOME_WORKSPACE_ACTIVE_STATUSES } from '@/lib/home-dashboard';
 import { reportGeneration } from '@/lib/moderation-client';
@@ -2159,7 +2159,7 @@ export default function CreationsPage() {
             day: 'numeric',
         });
 
-        return [mediaLabel, getPostModelDisplayName(generation.model), shortDate].filter(Boolean).join(' · ');
+        return [mediaLabel, getCreationModelName(generation.model), shortDate].filter(Boolean).join(' · ');
     };
 
     const getPreviewSummary = (generation: Generation): string => {
@@ -2238,8 +2238,8 @@ export default function CreationsPage() {
         // A failed run's end is not a render time.
         const completedLabel = generation.status === 'succeeded' ? getCompletedInLabel(generation) : null;
         const endedRunStatus = getEndedTemplateRunStatus(generation);
-        // Left out where it has no name (a template's result, a provider's old id): an id tells its maker nothing.
-        const modelName = getPostModelDisplayName(generation.model);
+        // Left out where it has no name (a template's result): an id tells its maker nothing.
+        const modelName = getCreationModelName(generation.model);
 
         return [
             { label: 'Type', value: mediaLabel },
