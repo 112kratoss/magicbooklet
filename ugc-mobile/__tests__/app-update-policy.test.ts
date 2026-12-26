@@ -11,6 +11,7 @@ import {
   FOREGROUND_RELOAD_THRESHOLD_MS,
   decideUpdateAction,
   decideUpdateActionNow,
+  isUpdatePromptPlace,
   type UpdateDecisionContext,
 } from '../lib/app-update-policy';
 
@@ -19,8 +20,12 @@ const IDLE: UpdateDecisionContext = {
   isCritical: false,
   hasActiveWork: false,
   backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS,
-  criticalPromptDismissed: false,
+  atCalmPlace: true,
+  dismissed: 'none',
 };
+
+/** Someone browsing: the update landed while they were in the app. */
+const BROWSING: UpdateDecisionContext = { ...IDLE, backgroundedForMs: 0 };
 
 afterEach(() => {
   __resetActivityLocksForTest();
@@ -82,6 +87,19 @@ describe('activity locks', () => {
   });
 });
 
+describe('where a routine update may ask', () => {
+  it.each(['/', '/showcase', '/studio', '/profile'])('asks on %s', (pathname) => {
+    expect(isUpdatePromptPlace(pathname)).toBe(true);
+  });
+
+  it.each([
+    '/creator', '/create/video', '/post/new', '/pricing', '/search', '/onboarding', '/auth', '/join',
+    '/viewer', '/showcase/3f0c', '/support', '/edit-profile', '', null, undefined,
+  ])('holds back on %s', (pathname) => {
+    expect(isUpdatePromptPlace(pathname)).toBe(false);
+  });
+});
+
 describe('decideUpdateAction', () => {
   it('waits when there is nothing to apply', () => {
     expect(decideUpdateAction({ ...IDLE, isUpdatePending: false })).toBe('wait');
@@ -92,13 +110,26 @@ describe('decideUpdateAction', () => {
     expect(decideUpdateAction(IDLE)).toBe('apply-silently');
   });
 
-  it('waits when the app has not been away long enough', () => {
+  // Owner, 2026-12-26: someone using the app is told an update is ready, and chooses.
+  it('asks someone browsing, and never reloads under them', () => {
+    expect(decideUpdateAction(BROWSING)).toBe('prompt');
     expect(
       decideUpdateAction({ ...IDLE, backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS - 1 }),
-    ).toBe('wait');
-    // A foreground event is not the only reason this runs; zero means "no
-    // absence to speak of", which must never be treated as a safe pause.
-    expect(decideUpdateAction({ ...IDLE, backgroundedForMs: 0 })).toBe('wait');
+    ).toBe('prompt');
+  });
+
+  it('holds a routine prompt until the person is somewhere a restart costs nothing', () => {
+    expect(decideUpdateAction({ ...BROWSING, atCalmPlace: false })).toBe('wait');
+    // A critical one does not wait for that.
+    expect(decideUpdateAction({ ...BROWSING, atCalmPlace: false, isCritical: true })).toBe('prompt');
+  });
+
+  it('asks about a routine update once, then leaves it as it always was', () => {
+    const dismissed = { ...BROWSING, dismissed: 'routine' } as const;
+    expect(decideUpdateAction(dismissed)).toBe('wait');
+    expect(decideUpdateAction({ ...dismissed, backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS })).toBe('apply-silently');
+    // "Not now" to a routine update does not answer for a critical one.
+    expect(decideUpdateAction({ ...dismissed, isCritical: true })).toBe('prompt');
   });
 
   it('prompts for a critical update without waiting for the threshold', () => {
@@ -123,7 +154,7 @@ describe('decideUpdateAction', () => {
   });
 
   it('stops prompting once dismissed, but can still land silently later', () => {
-    const dismissed = { ...IDLE, isCritical: true, criticalPromptDismissed: true };
+    const dismissed = { ...IDLE, isCritical: true, dismissed: 'critical' } as const;
 
     // Same session, user still active: no second prompt.
     expect(decideUpdateAction({ ...dismissed, backgroundedForMs: 0 })).toBe('wait');
@@ -136,7 +167,8 @@ describe('decideUpdateAction', () => {
       isUpdatePending: true,
       isCritical: false,
       backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS,
-      criticalPromptDismissed: false,
+      atCalmPlace: true,
+      dismissed: 'none',
     })).toBe('apply-silently');
 
     const release = acquireActivityLock('generation');
@@ -144,7 +176,8 @@ describe('decideUpdateAction', () => {
       isUpdatePending: true,
       isCritical: false,
       backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS,
-      criticalPromptDismissed: false,
+      atCalmPlace: true,
+      dismissed: 'none',
     })).toBe('wait');
 
     release();

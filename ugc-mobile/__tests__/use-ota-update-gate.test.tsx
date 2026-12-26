@@ -32,10 +32,19 @@ vi.mock('expo-updates', () => ({
   useUpdates: () => updates.state,
 }));
 
-const appState = vi.hoisted(() => ({ handlers: new Set<(state: string) => void>() }));
+const appState = vi.hoisted(() => ({ current: 'active', handlers: new Set<(state: string) => void>() }));
+const keyboard = vi.hoisted(() => ({ visible: false, hideHandlers: new Set<() => void>() }));
 
 vi.mock('react-native', () => ({
+  Keyboard: {
+    isVisible: () => keyboard.visible,
+    addListener: (_event: string, handler: () => void) => {
+      keyboard.hideHandlers.add(handler);
+      return { remove: () => keyboard.hideHandlers.delete(handler) };
+    },
+  },
   AppState: {
+    get currentState() { return appState.current; },
     addEventListener: (_event: string, handler: (state: string) => void) => {
       appState.handlers.add(handler);
       return { remove: () => appState.handlers.delete(handler) };
@@ -45,6 +54,7 @@ vi.mock('react-native', () => ({
 
 import { __resetActivityLocksForTest, acquireActivityLock } from '../lib/app-activity';
 import { resetAppReloadClaim } from '../lib/app-reload-claim';
+import { OTA_CHECK_MIN_INTERVAL_MS } from '../lib/ota-update-check';
 import { useOtaUpdateGate, type OtaUpdateGate } from '../lib/use-ota-update-gate';
 import type { MobileCriticalUpdate } from '../lib/types';
 
@@ -85,8 +95,9 @@ function appVersion(criticalUpdate: MobileCriticalUpdate | null) {
 const api = vi.hoisted(() => ({ getAppVersion: vi.fn() }));
 const probe = vi.hoisted(() => ({ gate: null as null | OtaUpdateGate }));
 
-function GateProbe() {
-  probe.gate = useOtaUpdateGate(api as never);
+/** `atCalmPlace` off by default: the critical tests below hold wherever the person is. */
+function GateProbe({ atCalmPlace = false }: { atCalmPlace?: boolean }) {
+  probe.gate = useOtaUpdateGate(api as never, { atCalmPlace });
   return null;
 }
 
@@ -107,9 +118,13 @@ async function mountGate(element: React.ReactElement = <GateProbe />) {
   return trees.at(-1)!;
 }
 
-async function downloadFinishes(update: ReturnType<typeof downloaded>, tree: renderer.ReactTestRenderer) {
+async function downloadFinishes(
+  update: ReturnType<typeof downloaded>,
+  tree: renderer.ReactTestRenderer,
+  element: React.ReactElement = <GateProbe />,
+) {
   updates.state = { isUpdatePending: true, isRestarting: false, downloadedUpdate: update };
-  await act(async () => { tree.update(<GateProbe />); });
+  await act(async () => { tree.update(element); });
   await settle();
 }
 
@@ -127,6 +142,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   updates.state = { isUpdatePending: false, isRestarting: false, downloadedUpdate: undefined };
   probe.gate = null;
+  appState.current = 'active';
+  keyboard.visible = false;
+  // An earlier test's reload keeps the runtime's one reload claim (lib/app-reload-claim.ts).
+  resetAppReloadClaim();
 });
 
 afterEach(() => {
@@ -134,6 +153,7 @@ afterEach(() => {
     for (const tree of trees.splice(0)) tree.unmount();
   });
   appState.handlers.clear();
+  keyboard.hideHandlers.clear();
   __resetActivityLocksForTest();
 });
 
@@ -147,7 +167,7 @@ describe('the OTA gate’s critical decision', () => {
     await downloadFinishes(downloaded(), tree);
 
     expect(api.getAppVersion).toHaveBeenCalledTimes(1);
-    expect(probe.gate?.criticalPromptVisible).toBe(true);
+    expect(probe.gate?.promptVisible).toBe(true);
     // A prompt, never a reload under the person's eyes.
     expect(updates.reloadAsync).not.toHaveBeenCalled();
   });
@@ -159,7 +179,7 @@ describe('the OTA gate’s critical decision', () => {
     await downloadFinishes(downloaded({ createdAt: '2026-10-15T07:39:59.999Z' }), tree);
 
     expect(api.getAppVersion).toHaveBeenCalledTimes(1);
-    expect(probe.gate?.criticalPromptVisible).toBe(false);
+    expect(probe.gate?.promptVisible).toBe(false);
     expect(updates.reloadAsync).not.toHaveBeenCalled();
   });
 
@@ -169,7 +189,7 @@ describe('the OTA gate’s critical decision', () => {
 
     await downloadFinishes(downloaded({ runtimeVersion: 'another-binary' }), tree);
 
-    expect(probe.gate?.criticalPromptVisible).toBe(false);
+    expect(probe.gate?.promptVisible).toBe(false);
   });
 
   it('stays quiet when the server flags nothing, unless the manifest itself says critical', async () => {
@@ -177,10 +197,10 @@ describe('the OTA gate’s critical decision', () => {
     const tree = await mountGate();
 
     await downloadFinishes(downloaded(), tree);
-    expect(probe.gate?.criticalPromptVisible).toBe(false);
+    expect(probe.gate?.promptVisible).toBe(false);
 
     await downloadFinishes(downloaded({ updateId: 'update-2', extra: { critical: true } }), tree);
-    expect(probe.gate?.criticalPromptVisible).toBe(true);
+    expect(probe.gate?.promptVisible).toBe(true);
     // Each update downloaded is asked about once.
     expect(api.getAppVersion).toHaveBeenCalledTimes(2);
   });
@@ -192,12 +212,12 @@ describe('the OTA gate’s critical decision', () => {
     const tree = await mountGate();
 
     await downloadFinishes(downloaded(), tree);
-    expect(probe.gate?.criticalPromptVisible).toBe(false);
+    expect(probe.gate?.promptVisible).toBe(false);
 
     await returnFromBackground();
 
     expect(api.getAppVersion).toHaveBeenCalledTimes(2);
-    expect(probe.gate?.criticalPromptVisible).toBe(true);
+    expect(probe.gate?.promptVisible).toBe(true);
   });
 
   it('never prompts while a generation holds the activity lock, and prompts once it ends', async () => {
@@ -206,10 +226,10 @@ describe('the OTA gate’s critical decision', () => {
     const tree = await mountGate();
 
     await downloadFinishes(downloaded(), tree);
-    expect(probe.gate?.criticalPromptVisible).toBe(false);
+    expect(probe.gate?.promptVisible).toBe(false);
 
     await act(async () => { release(); });
-    expect(probe.gate?.criticalPromptVisible).toBe(true);
+    expect(probe.gate?.promptVisible).toBe(true);
   });
 
   it('does not ask again after Not now, and Restart now reloads', async () => {
@@ -218,13 +238,13 @@ describe('the OTA gate’s critical decision', () => {
     await downloadFinishes(downloaded(), tree);
 
     await act(async () => { probe.gate!.dismissPrompt(); });
-    expect(probe.gate?.criticalPromptVisible).toBe(false);
+    expect(probe.gate?.promptVisible).toBe(false);
     await returnFromBackground();
-    expect(probe.gate?.criticalPromptVisible).toBe(false);
+    expect(probe.gate?.promptVisible).toBe(false);
     // The answer is known; returning does not ask the server again.
     expect(api.getAppVersion).toHaveBeenCalledTimes(1);
 
-    await act(async () => { probe.gate!.applyNow(); });
+    await act(async () => { probe.gate!.updateNow(); });
     expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
   });
 
@@ -234,7 +254,7 @@ describe('the OTA gate’s critical decision', () => {
     updates.state = { isUpdatePending: true, isRestarting: false, downloadedUpdate: downloaded() };
     const inActivity = (mode: 'visible' | 'hidden') => <React.Activity mode={mode}><GateProbe /></React.Activity>;
     const tree = await mountGate(inActivity('visible'));
-    expect(probe.gate?.criticalPromptVisible).toBe(true);
+    expect(probe.gate?.promptVisible).toBe(true);
 
     await act(async () => { tree.update(inActivity('hidden')); });
     // Really hidden, so its AppState listener was removed.
@@ -244,12 +264,11 @@ describe('the OTA gate’s critical decision', () => {
 
     expect(api.getAppVersion).toHaveBeenCalledTimes(1);
     expect(appState.handlers.size).toBe(1);
-    expect(probe.gate?.criticalPromptVisible).toBe(true);
+    expect(probe.gate?.promptVisible).toBe(true);
   });
 });
 
-// Audit 2026-11-27, finding 2: a return after the reload threshold asks the update server and
-// fetches what it has, so the gate can apply it then rather than at the next cold start.
+// Audit 2026-11-27, finding 2: a return asks the update server and fetches what it has.
 describe('the OTA gate’s check on return', () => {
   const THRESHOLD = 30 * 60 * 1000;
 
@@ -270,8 +289,6 @@ describe('the OTA gate’s check on return', () => {
     return clock;
   }
 
-  // An earlier test's reload keeps the runtime's one reload claim (lib/app-reload-claim.ts).
-  beforeEach(() => { resetAppReloadClaim(); });
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('checks and fetches after a long absence, and applies the fetch only at the next long return', async () => {
@@ -297,22 +314,23 @@ describe('the OTA gate’s check on return', () => {
     expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('does not check after a short absence, during a purchase, or twice within the interval', async () => {
+  it('checks on a return once the interval has passed since launch, never during a purchase', async () => {
     const clock = fakeClock();
     await mountGate();
 
-    await returnAfter(THRESHOLD - 1, clock);
+    // expo-updates asked at launch.
+    await returnAfter(OTA_CHECK_MIN_INTERVAL_MS - 1, clock);
     expect(updates.checkForUpdateAsync).not.toHaveBeenCalled();
 
     const release = acquireActivityLock('purchase');
-    await returnAfter(THRESHOLD + 1, clock);
+    await returnAfter(1, clock);
     expect(updates.checkForUpdateAsync).not.toHaveBeenCalled();
     release();
 
-    await returnAfter(THRESHOLD + 1, clock);
+    await returnAfter(1, clock);
     expect(updates.checkForUpdateAsync).toHaveBeenCalledTimes(1);
-    await returnAfter(THRESHOLD + 1, clock);
-    expect(updates.checkForUpdateAsync).toHaveBeenCalledTimes(2);
+    await returnAfter(OTA_CHECK_MIN_INTERVAL_MS - 1, clock);
+    expect(updates.checkForUpdateAsync).toHaveBeenCalledTimes(1);
   });
 
   it('swallows a failed check', async () => {
@@ -337,3 +355,112 @@ describe('the OTA gate’s check on return', () => {
   });
 });
 
+// Owner, 2026-12-26: someone using the app is told an update is ready. Update restarts into it,
+// Not now leaves it to the next cold start or long absence, as every update was left before.
+describe('the OTA gate’s routine prompt', () => {
+  // A new element each time: React skips a render handed the one it already has.
+  const calm = () => <GateProbe atCalmPlace />;
+  const THRESHOLD = 30 * 60 * 1000;
+
+  beforeEach(() => { api.getAppVersion.mockResolvedValue(appVersion(null)); });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('asks as the download lands, and Update restarts the app', async () => {
+    const tree = await mountGate(calm());
+    expect(probe.gate?.promptVisible).toBe(false);
+
+    await downloadFinishes(downloaded(), tree, calm());
+    expect(probe.gate?.promptVisible).toBe(true);
+    expect(probe.gate?.promptCritical).toBe(false);
+    expect(updates.reloadAsync).not.toHaveBeenCalled();
+
+    await act(async () => { probe.gate!.updateNow(); });
+    expect(probe.gate?.promptVisible).toBe(false);
+    expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask again after Not now, and applies at the next long return', async () => {
+    const clock = { now: Date.parse('2026-12-26T10:00:00.000Z') };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const tree = await mountGate(calm());
+    await downloadFinishes(downloaded(), tree, calm());
+
+    await act(async () => { probe.gate!.dismissPrompt(); });
+    await returnFromBackground();
+    await act(async () => { tree.update(<GateProbe />); });
+    await act(async () => { tree.update(calm()); });
+    expect(probe.gate?.promptVisible).toBe(false);
+    expect(updates.reloadAsync).not.toHaveBeenCalled();
+
+    await act(async () => { for (const handler of [...appState.handlers]) handler('background'); });
+    clock.now += THRESHOLD;
+    await act(async () => { for (const handler of [...appState.handlers]) handler('active'); });
+    expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits on a creator or a composer, and asks once the person is back on a tab', async () => {
+    const tree = await mountGate();
+    await downloadFinishes(downloaded(), tree);
+    expect(probe.gate?.promptVisible).toBe(false);
+
+    await act(async () => { tree.update(calm()); });
+    expect(probe.gate?.promptVisible).toBe(true);
+
+    // A notification opened a post under it: off it, and back with the tabs.
+    await act(async () => { tree.update(<GateProbe />); });
+    expect(probe.gate?.promptVisible).toBe(false);
+
+    // They started a render there, and it is still running when they are back.
+    const release = acquireActivityLock('generation');
+    await act(async () => { tree.update(calm()); });
+    expect(probe.gate?.promptVisible).toBe(false);
+    await act(async () => { release(); });
+    expect(probe.gate?.promptVisible).toBe(true);
+  });
+
+  it('waits for the keyboard to go', async () => {
+    keyboard.visible = true;
+    const tree = await mountGate(calm());
+    await downloadFinishes(downloaded(), tree, calm());
+    expect(probe.gate?.promptVisible).toBe(false);
+
+    keyboard.visible = false;
+    await act(async () => { for (const handler of [...keyboard.hideHandlers]) handler(); });
+    expect(probe.gate?.promptVisible).toBe(true);
+  });
+
+  it('asks, never restarts by itself, when work ends after a long return', async () => {
+    const clock = { now: Date.parse('2026-12-26T10:00:00.000Z') };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const release = acquireActivityLock('generation');
+    const tree = await mountGate(calm());
+    await downloadFinishes(downloaded(), tree, calm());
+
+    await act(async () => { for (const handler of [...appState.handlers]) handler('background'); });
+    clock.now += THRESHOLD + 1;
+    await act(async () => { for (const handler of [...appState.handlers]) handler('active'); });
+    expect(updates.reloadAsync).not.toHaveBeenCalled();
+
+    // The render finishes in front of them.
+    await act(async () => { release(); });
+    expect(updates.reloadAsync).not.toHaveBeenCalled();
+    expect(probe.gate?.promptVisible).toBe(true);
+  });
+
+  it('finds an update published while the app is open', async () => {
+    vi.useFakeTimers();
+    await mountGate(calm());
+    expect(updates.checkForUpdateAsync).not.toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(OTA_CHECK_MIN_INTERVAL_MS); });
+    expect(updates.checkForUpdateAsync).toHaveBeenCalledTimes(1);
+
+    // Not while the app is away.
+    appState.current = 'background';
+    await act(async () => { await vi.advanceTimersByTimeAsync(OTA_CHECK_MIN_INTERVAL_MS * 3); });
+    expect(updates.checkForUpdateAsync).toHaveBeenCalledTimes(1);
+  });
+});

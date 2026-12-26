@@ -1,29 +1,31 @@
 /**
- * When an already-downloaded OTA update is allowed to take effect.
+ * When an already-downloaded OTA update is allowed to take effect, and when the
+ * person is asked about it.
  *
  * expo-updates does the fetching on its own: it checks on cold start, downloads
- * in the background, and swaps the new bundle in at the *next* cold start. That
- * default never interrupts anyone, which is why it ships first and alone. This
- * module governs the one thing added on top of it — deciding whether to call
- * `Updates.reloadAsync()` early, so a fix does not have to wait for a user to
- * fully quit the app. Since 2026-11-27 the app also asks the server again when
- * it returns after `FOREGROUND_RELOAD_THRESHOLD_MS` away (`ota-update-check.ts`),
- * so a fix published while it sat in the background is downloaded then. That
- * check only downloads: what it fetched is applied at the next long return or
- * cold start, never under someone already using the app.
+ * in the background, and swaps the new bundle in at the *next* cold start. This
+ * module governs what is added on top of that, so an update does not have to
+ * wait for someone to fully quit the app. The app also asks the server again
+ * while it is open and when it comes back (`ota-update-check.ts`), so an update
+ * published in the middle of a session is found in that session.
  *
  * The policy the product settled on:
  *
- *   - Routine updates are silent. No banner, no prompt, no "what's new". A copy
- *     fix or a sheet animation fix should simply be correct the next time the
- *     app opens. Telling people their app changed invites them to look for the
- *     change, which is worse than the bug for anything this small.
+ *   - Someone using the app is asked (owner, 2026-12-26: "the user gets a pop up
+ *     or bottom sheet ... saying there is an update waiting"). Update restarts
+ *     the app into it; Not now leaves it to the next cold start or long absence,
+ *     as every routine update was until that day. Asked once a session, and only
+ *     where a restart loses nothing (`isUpdatePromptPlace`).
+ *
+ *   - Someone coming back after a long absence is not asked: the update is
+ *     applied as they arrive, which reads as an ordinary launch.
  *
  *   - A build may be marked critical when it fixes something actively hurting
- *     users. Critical earns a visible prompt — but not the right to interrupt.
+ *     users. Critical asks wherever the person is, and says it is important.
  *
- *   - Nothing, critical included, reloads while the app is busy. `hasActiveWork`
- *     is the veto, and it outranks every other signal here. See lib/app-activity.
+ *   - Nothing, critical included, asks or reloads while the app is busy.
+ *     `hasActiveWork` is the veto, and it outranks every other signal here. See
+ *     lib/app-activity.
  *
  * Keeping the decision in a pure function means the policy can be tested
  * exhaustively without a running app, an update server, or a real reload.
@@ -42,11 +44,23 @@ import { hasActiveWork } from './app-activity';
  */
 export const FOREGROUND_RELOAD_THRESHOLD_MS = 30 * 60 * 1000;
 
+/**
+ * The tabs a routine update may ask on, as `usePathname()` names them: Home,
+ * Explore, Alerts (`/studio`) and Profile, where people browse. A restart opens the app on
+ * Home and restores nothing, so a creator, a composer, a search, a purchase or a
+ * sign-in keeps its screen, and the question waits until they are back here.
+ */
+const UPDATE_PROMPT_PLACES: ReadonlySet<string> = new Set(['/', '/showcase', '/studio', '/profile']);
+
+export function isUpdatePromptPlace(pathname: string | null | undefined): boolean {
+  return typeof pathname === 'string' && UPDATE_PROMPT_PLACES.has(pathname);
+}
+
+/** What the person has already answered Not now to in this session. */
+export type DismissedPrompt = 'none' | 'routine' | 'critical';
+
 export type UpdateDecisionContext = {
-  /**
-   * An update has finished downloading and is sitting ready. Always true when
-   * this is called — the caller does not ask unless there is something to apply.
-   */
+  /** An update has finished downloading and is sitting ready. */
   isUpdatePending: boolean;
   /**
    * This update is flagged critical: the server lists it (`criticalUpdate` on
@@ -64,17 +78,16 @@ export type UpdateDecisionContext = {
    * when the decision is being made for a reason other than foregrounding.
    */
   backgroundedForMs: number;
-  /**
-   * The user has already seen the critical prompt for this update and chose to
-   * keep working. Asking again in the same session is nagging.
-   */
-  criticalPromptDismissed: boolean;
+  /** On one of the browsing screens (`isUpdatePromptPlace`), with nothing over it and no keyboard up. */
+  atCalmPlace: boolean;
+  /** Asking again in the same session is nagging. */
+  dismissed: DismissedPrompt;
 };
 
 export type UpdateDecision =
   /** Reload now, with no UI. The user should not be able to tell this happened. */
   | 'apply-silently'
-  /** Show the critical-update sheet and let the user choose when to restart. */
+  /** Show the update sheet and let the user choose when to restart. */
   | 'prompt'
   /** Do nothing. The update stays pending and applies at the next cold start. */
   | 'wait';
@@ -91,23 +104,23 @@ export type UpdateDecision =
  *     for another ten minutes, it is a user watching a render they paid credits
  *     for vanish because the app restarted underneath them. Critical updates
  *     lose this argument on purpose.
- *  3. A critical update prompts as soon as it is safe, without waiting for the
- *     background threshold — that is the whole point of flagging it. Once the
- *     user has dismissed it, it stops asking and falls through to the silent
- *     path, so a dismissed critical update can still land quietly if they go
- *     idle later. It never re-prompts in the same session.
- *  4. Otherwise apply silently, but only after a long enough absence that the
- *     reload is indistinguishable from a normal launch.
- *  5. Anything else waits for the next cold start, which is expo-updates'
+ *  3. A critical update prompts as soon as it is safe, wherever the person is.
+ *     Not now to a routine prompt does not answer for it.
+ *  4. Someone just back from a long absence gets the update without a question:
+ *     the reload is indistinguishable from a normal launch.
+ *  5. Anyone else is asked, once, on a screen where a restart costs nothing.
+ *  6. Anything else waits for the next cold start, which is expo-updates'
  *     own default and always correct.
  */
 export function decideUpdateAction(context: UpdateDecisionContext): UpdateDecision {
   if (!context.isUpdatePending) return 'wait';
   if (context.hasActiveWork) return 'wait';
 
-  if (context.isCritical && !context.criticalPromptDismissed) return 'prompt';
+  if (context.isCritical && context.dismissed !== 'critical') return 'prompt';
 
   if (context.backgroundedForMs >= FOREGROUND_RELOAD_THRESHOLD_MS) return 'apply-silently';
+
+  if (context.dismissed === 'none' && context.atCalmPlace) return 'prompt';
 
   return 'wait';
 }

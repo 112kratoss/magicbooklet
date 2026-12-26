@@ -36,10 +36,11 @@ import { SideInsetsProvider } from '@/lib/side-insets-provider';
 import { WindowControlsSafeArea } from '@/lib/window-controls-provider';
 import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
+import { UpdateReadySheet } from '@/components/update-ready-sheet';
 import { RootSideMenu } from '@/components/workspace-side-menu';
 import { AppErrorBoundary, AppErrorFallback, screenErrorLayout } from '@/components/app-error-boundary';
-import { CriticalUpdateSheet } from '@/components/critical-update-sheet';
 import { useIapLaunchConfiguration } from '@/lib/use-iap-launch-configuration';
+import { isUpdatePromptPlace } from '@/lib/app-update-policy';
 import { useOtaUpdateGate } from '@/lib/use-ota-update-gate';
 import { useRootRemountReload } from '@/lib/root-remount-reload-native';
 import {
@@ -77,7 +78,7 @@ import {
 import { setPlaybackMetricsReporter } from '@/lib/playback-metrics';
 import { hasAppleZoomParam } from '@/lib/apple-zoom';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
-import { markLaunchRouteSettled } from '@/lib/launch-splash';
+import { isLaunchSplashCovering, markLaunchRouteSettled, subscribeLaunchSplash } from '@/lib/launch-splash';
 import { isReelBackdropShown, subscribeToReelBackdrop } from '@/lib/reel-backdrop';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
@@ -344,7 +345,6 @@ function RootLayoutNav() {
           <SessionMergedCoordinator />
           <SessionRejectedCoordinator />
           <AccountDeletingCoordinator />
-          <OtaUpdateCoordinator />
           <IapLaunchCoordinator shellReady={shellReady} />
           <ClientErrorCoordinator />
           <AppOpenCoordinator />
@@ -377,6 +377,7 @@ function RootLayoutNav() {
                 <ActionSheetHost />
                 <DialogHost />
                 <PublicIdentitySheetHost />
+                <OtaUpdateCoordinator />
                 <SignOutOverlay />
                 <SideMenuHostContext.Provider value={sideMenu}>
                 {/* The window's shell: where the tabs have the rail or the sidebar,
@@ -715,19 +716,27 @@ function StartupCoordinator() {
 }
 
 function OtaUpdateCoordinator() {
-  // Applies a downloaded OTA update when the policy allows, and owns the one
-  // case that is allowed to say so out loud. Everything routine happens with no
-  // UI at all — see lib/app-update-policy for why, and lib/app-activity for
-  // what stops a reload landing in the middle of someone's work. The API client
-  // asks the server whether a downloaded update is critical.
+  // Applies a downloaded OTA update when the policy allows, and asks someone
+  // using the app whether to restart into it now — see lib/app-update-policy
+  // for who is asked and where, and lib/app-activity for what stops a reload
+  // landing in the middle of someone's work. The API client asks the server
+  // whether a downloaded update is critical. Inside `OverlayHost`, where the
+  // sheet is drawn.
   const { api } = useAuth();
-  const { applyNow, criticalPromptVisible, dismissPrompt } = useOtaUpdateGate(api);
+  const pathname = usePathname();
+  // The launch splash and an install's first-open intro cover Home.
+  const splashCovering = useSyncExternalStore(subscribeLaunchSplash, isLaunchSplashCovering, isLaunchSplashCovering);
+  const introShowing = useSyncExternalStore(subscribeFirstOpenIntro, isFirstOpenIntroShowing, isFirstOpenIntroShowing);
+  const { dismissPrompt, promptCritical, promptVisible, updateNow } = useOtaUpdateGate(api, {
+    atCalmPlace: isUpdatePromptPlace(pathname) && !splashCovering && !introShowing,
+  });
 
   return (
-    <CriticalUpdateSheet
+    <UpdateReadySheet
+      critical={promptCritical}
       onDismiss={dismissPrompt}
-      onRestart={applyNow}
-      visible={criticalPromptVisible}
+      onUpdate={updateNow}
+      visible={promptVisible}
     />
   );
 }
