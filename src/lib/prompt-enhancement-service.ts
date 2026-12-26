@@ -33,9 +33,11 @@ import {
   buildPromptEnhancementArtifacts,
   callPromptEnhancer,
   callPromptEnhancerWithWriter,
+  contextWithoutReferencePictures,
   enhancerVisionUrls,
   getPlannerResponseSchema,
   getPromptEnhancementCost,
+  isDeclinedRequest,
   promptEnhancerDeadlineMsForWait,
   resolvePromptEnhancerDeadlineMs,
   type EnhancerContext,
@@ -43,7 +45,7 @@ import {
 } from '@/lib/prompt-enhancer';
 import { IMAGE_MODELS } from '@/lib/models';
 import { inspectPromptQuality } from '@/lib/prompt-quality';
-import { logBackendError } from '@/lib/backend-logger';
+import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 
 export type PromptEnhancementClient =
   Parameters<typeof enforceBackendRateLimit>[0]
@@ -624,24 +626,29 @@ async function writeEnhancement(
   const { ledger, surcharge, cost, fastCost } = charge;
   let written: { enhancedPrompt: string; writer: string; fields: Record<string, unknown> };
   try {
-    const systemPrompt = buildEnhancerSystemPrompt(
-      validated.medium,
-      validated.selectedModel,
-      validated.context,
-      validated.prompt
-    );
-
     const responseSchema = getPlannerResponseSchema(validated.selectedModel);
-    const imageUrls = enhancerVisionUrls(validated.selectedModel, validated.context);
-    const writerOptions = {
-      ...(imageUrls.length > 0 ? { imageUrls } : {}),
-      ...(responseSchema ? { responseSchema } : {}),
-      deadlineMs: Math.max(0, writeBy - Date.now()),
-      ...(background ? { slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } : {}),
+    const askWriter = async (context: EnhancerContext | undefined) => {
+      const systemPrompt = buildEnhancerSystemPrompt(validated.medium, validated.selectedModel, context, validated.prompt);
+      const imageUrls = enhancerVisionUrls(validated.selectedModel, context);
+      const writerOptions = {
+        ...(imageUrls.length > 0 ? { imageUrls } : {}),
+        ...(responseSchema ? { responseSchema } : {}),
+        deadlineMs: Math.max(0, writeBy - Date.now()),
+        ...(background ? { slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } : {}),
+      };
+      return isAdvancedEnhanceWriter(validated.writer)
+        ? callPromptEnhancerWithWriter(validated.writer, systemPrompt, validated.prompt, writerOptions)
+        : { ...(await callPromptEnhancer(systemPrompt, validated.prompt, writerOptions)), writer: FAST_ENHANCE_WRITER };
     };
-    const result = isAdvancedEnhanceWriter(validated.writer)
-      ? await callPromptEnhancerWithWriter(validated.writer, systemPrompt, validated.prompt, writerOptions)
-      : { ...(await callPromptEnhancer(systemPrompt, validated.prompt, writerOptions)), writer: FAST_ENHANCE_WRITER };
+    const result = await askWriter(validated.context).catch((error: unknown) => {
+      // The reference pictures are a help to the writer, never a condition of the Enhance: where no
+      // writer takes the request with them, it is written from the creator's words, as it was before
+      // writers were shown them.
+      const unseen = isDeclinedRequest(error) ? contextWithoutReferencePictures(validated.selectedModel, validated.context) : null;
+      if (!unseen) throw error;
+      logBackendWarning('enhanceprompt_written_without_reference_pictures', { selectedModel: validated.selectedModel, error });
+      return askWriter(unseen);
+    });
     const artifacts = buildPromptEnhancementArtifacts(
       validated.medium,
       validated.selectedModel,

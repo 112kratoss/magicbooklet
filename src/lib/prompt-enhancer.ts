@@ -1256,6 +1256,22 @@ export function enhancerVisionUrls(selectedModel: string, context?: EnhancerCont
     : context?.frameImageUrls ?? [];
 }
 
+/**
+ * The run as a writer reads it that is shown none of its reference pictures, and told so; null where
+ * it was shown none. For an Enhance no writer would take with them: a signed link lasts an hour, and
+ * one that had run out made every writer refuse the whole request (2026-12-27).
+ */
+export function contextWithoutReferencePictures(selectedModel: string, context?: EnhancerContext): EnhancerContext | null {
+  if (!getEnhancerPlaybook(selectedModel)?.seesReferencePictures
+    || !context?.elementReferences?.some((reference) => reference.imageUrl)) {
+    return null;
+  }
+  return {
+    ...context,
+    elementReferences: context.elementReferences.map(({ handle, displayName }) => ({ handle, displayName })),
+  };
+}
+
 export function buildEnhancerSystemPrompt(
   medium: Medium,
   selectedModel: string,
@@ -2485,6 +2501,17 @@ const QUOTED_STRETCH = /"[^"]*"|“[^”]*”|‘[^’]*’|(?<![\p{L}\p{N}])'[^
 
 function withoutQuotedStretches(text: string): string {
   return text.replace(QUOTED_STRETCH, ' ');
+}
+
+/** A text rewritten everywhere but in what it quotes, which is written as it was given. */
+function outsideQuotes(text: string, rewrite: (words: string) => string): string {
+  let from = 0;
+  let written = '';
+  for (const quoted of text.matchAll(QUOTED_STRETCH)) {
+    written += rewrite(text.slice(from, quoted.index)) + quoted[0];
+    from = quoted.index + quoted[0].length;
+  }
+  return written + rewrite(text.slice(from));
 }
 
 /** A word that rules out what follows it. */
@@ -4006,13 +4033,15 @@ function writeSpokenLines(
       const marked = markedIn(text, speech.spoken);
       if (marked !== null) {
         text = marked;
+      } else if (part.opening === undefined) {
+        text = joinPromptSentences([text, lineWithLead(speech.lead, speech.line)]);
       } else {
         said.push(lineWithLead(speech.lead, speech.line));
       }
     }
-    return joinPromptSentences(part.opening === undefined
-      ? [text, ...said]
-      : [part.opening, ...said.map(ensureSentence), text]);
+    return part.opening === undefined
+      ? text
+      : joinPromptSentences([part.opening, ...said.map(ensureSentence), text]);
   });
 
   const unspoken: string[] = [];
@@ -4399,6 +4428,8 @@ function briefSeconds(seconds: number): string {
   return Number.isInteger(tenths) ? String(tenths) : tenths.toFixed(1);
 }
 
+const SPOKEN_WORDS = new Intl.Segmenter('en', { granularity: 'word' });
+
 /**
  * The seconds a shot's lines need: about a second before the voice starts, then two to three words
  * a second, or seven kana (a kanji is read as two). The clip's last line ends half a second before
@@ -4412,8 +4443,10 @@ function briefSpeechSeconds(dialogue: string, { closesClip }: { closesClip: bool
   const spoken = lines.join(' ');
   const kana = spoken.match(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]/gu)?.length ?? 0;
   const han = spoken.match(/\p{Script=Han}/gu)?.length ?? 0;
-  const words = spoken.replace(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Han}ー]/gu, ' ')
-    .match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)?.length ?? 0;
+  // Read as words by the language's own rules: a Malayalam word split at each of its vowel signs
+  // counted as three or four, and a Thai line, which has no spaces, as one.
+  const words = [...SPOKEN_WORDS.segment(spoken.replace(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Han}ー]/gu, ' '))]
+    .filter((segment) => segment.isWordLike).length;
   return 0.8 + words / 2.7 + (kana + han * 2) / 7 + (closesClip ? 0.4 : 0);
 }
 
@@ -4423,15 +4456,24 @@ const OPENS_ON_IMPACT_DRAWING = /^(?:an?\s+)?(?:[\p{L}-]+\s+){0,3}(?:impact|ink)
 /** The longest an impact drawing is held: one written at 2.6 seconds is a still, not a hit. */
 const IMPACT_DRAWING_SECONDS = 0.4;
 
+/** A range with no unit that can only be a shot's: in brackets of its own, or a label ("0-3: she runs"). */
+const BARE_SHOT_RANGE = /(?<=[[(]\s*)(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)(?=\s*[\])])|(?<![\d.:])(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)(?=\s*:(?!\d))/g;
+
 /**
- * A creator's prompt that times its own shots: a range in seconds or on a clock, or two lengths. A
- * decade is no length ("a 1980s kitchen", "the '90s").
+ * What a creator's prompt times itself. `all`: its shots, by a range in seconds, on a clock or in
+ * brackets, or by two lengths. `lengths`: the lengths it states, one of which alone times the shot
+ * of the plan that was given it ("hold on her face for 3 seconds"). The clip's own length times no
+ * shot, and a decade is no length ("a 1980s kitchen", "the '90s").
  */
-function creatorTimedShots(prompt: string): boolean {
+function creatorTimings(prompt: string, clipSeconds: number | null): { all: boolean; lengths: number[] } {
   const userPrompt = prompt.replace(/(?:\b\d{3,4}|['’]\d0)s\b/g, ' ');
-  return /\d(?:\.\d+)?\s*s?\s*(?:[-–—]|to)\s*\d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b/i.test(userPrompt)
-    || /\b\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}\b/.test(userPrompt)
-    || (userPrompt.match(/\b\d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b/gi)?.length ?? 0) > 1;
+  const inRanges = /\d(?:\.\d+)?\s*s?\s*(?:[-–—]|to)\s*\d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b/i.test(userPrompt)
+    || /\b\d{1,2}:\d{2}\s*(?:[-–—]|to)\s*\d{1,2}:\d{2}\b/i.test(userPrompt)
+    || [...userPrompt.matchAll(BARE_SHOT_RANGE)].some((range) => Number(range[1] ?? range[3]) < Number(range[2] ?? range[4]));
+  const lengths = [...userPrompt.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)[\s-]*(?:s|secs?|seconds?)\b/gi)]
+    .map((match) => Number(match[1]))
+    .filter((seconds) => seconds !== clipSeconds);
+  return { all: inRanges || lengths.length > 1, lengths };
 }
 
 /**
@@ -4497,8 +4539,20 @@ function briefShotWindows(
  */
 const COPIED_BRIEF_HEADING = /^(?:scene(?:\s+context)?|style|look|visual\s+style|lighting|light|characters?|location(?:\s+map)?|setting|geography|(?:world\s+)?rules?|camera(?:\s+and\s+framing)?|framing|first\s+frame|opening\s+frame|physics|audio|sound|(?:positive\s+)?constraints|pacing|tone)\s*:\s*(?=\S)/i;
 
-/** A cut that every change of shot in a brief already is, which a shot need not name. */
-const PLAIN_HARD_CUT = /^(?:(?:a|an)\s+)?(?:(?:(?:hard|straight)\s+)?cut(?:\s+(?:in)?to)?|(?:hard|straight)\s+cut\s+on\s.+)$/i;
+/** A cut that every change of shot in a brief already is, and what it lands on where it says. */
+const PLAIN_HARD_CUT = /^(?:(?:a|an)\s+)?(?:(?:hard|straight)\s+)?cut(?:\s+(?:in)?to|\s+on\s+(?:(?:the|a|an|her|his|its|their)\s+)?(.+))?$/i;
+
+/**
+ * Whether a shot need not name this cut: a plain hard cut, or one on something the two shots it
+ * joins already tell ("hard cut on the strike", in the shot of the strike). What they do not tell is
+ * kept ("hard cut on the gunshot").
+ */
+function cutGoesUnnamed(cut: string, told: string): boolean {
+  const plain = PLAIN_HARD_CUT.exec(normalizeText(cut).replace(/[\s.]+$/, ''));
+  if (!plain) return false;
+  const words = new Set(comparableWords(told).split(' '));
+  return !plain[1] || comparableWords(plain[1]).split(' ').every((word) => words.has(word));
+}
 
 /**
  * A section of the brief: its heading, where it has one, on a line of its own, then a line for each thing in it,
@@ -4698,17 +4752,30 @@ function compileSectionedBriefPrompt(
   const sheetPanels = startFrameOpensClip(context) && plan.sheetPanels.length > 1 ? plan.sheetPanels : [];
   const beatsOfOneTake = plan.oneTake && shots.length > 1;
   // Timings the creator wrote are theirs, whatever their lines need.
-  const timedByCreator = creatorTimedShots(userPrompt);
-  const planned = shots.map(({ seconds, actionBeat }) => (
-    seconds !== null && !timedByCreator && shots.length > 1 && OPENS_ON_IMPACT_DRAWING.test(actionBeat)
+  const clipSeconds = statedClipSeconds(plan, context);
+  const opensAt = sheetPanels.length > 0 ? BRIEF_SHEET_HOLD_SECONDS : 0;
+  const timings = creatorTimings(userPrompt, clipSeconds);
+  const timedByCreator = timings.all;
+  const isCreatorsLength = (seconds: number | null) => seconds !== null && timings.lengths.includes(seconds);
+  // A sheet's hold comes out of the first shot of a creator's timings, so that every later one starts
+  // when they said: only what the plan's shots run over, since a planner may have left it out itself.
+  const overrun = timedByCreator && clipSeconds !== null
+    ? Math.min(opensAt, Math.max(0, shots.reduce((sum, { seconds }) => sum + (seconds ?? 0), opensAt) - clipSeconds))
+    : 0;
+  const planned = shots.map(({ seconds, actionBeat }, index) => {
+    if (seconds === null) return seconds;
+    if (timedByCreator) return index === 0 ? Math.max(BRIEF_SHORTEST_SHOT, seconds - overrun) : seconds;
+    return shots.length > 1 && !isCreatorsLength(seconds) && OPENS_ON_IMPACT_DRAWING.test(actionBeat)
       ? Math.min(seconds, IMPACT_DRAWING_SECONDS)
-      : seconds
-  ));
-  const windows = briefShotWindows(planned, statedClipSeconds(plan, context), {
-    opensAt: sheetPanels.length > 0 ? BRIEF_SHEET_HOLD_SECONDS : 0,
+      : seconds;
+  });
+  const windows = briefShotWindows(planned, clipSeconds, {
+    opensAt,
     needed: timedByCreator
       ? []
-      : shots.map((shot, index) => briefSpeechSeconds(shot.dialogue, { closesClip: index === last })),
+      : shots.map((shot, index) => (
+        isCreatorsLength(shot.seconds) ? shot.seconds ?? 0 : briefSpeechSeconds(shot.dialogue, { closesClip: index === last })
+      )),
   });
   const cuts = briefCuts(shots);
 
@@ -4719,7 +4786,9 @@ function compileSectionedBriefPrompt(
     .map(({ name }) => normalizeText(name).replace(/[\s:]+$/, ''))
     .filter((name) => /^THE\s+\p{Lu}/u.test(name));
   const named = (text: string) => titles.reduce(
-    (written, name) => written.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'giu'), () => name),
+    (written, name) => outsideQuotes(written, (words) => (
+      words.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'giu'), () => name)
+    )),
     text,
   );
   const shotParts = shots.map((shot, index) => {
@@ -4736,7 +4805,7 @@ function compileSectionedBriefPrompt(
     // ("A match cut on the turning door.", "Dissolve to the harbour at night.").
     const cutIn = beatsOfOneTake ? '' : index === 0 ? cuts.opening : cuts.into[index];
     const cut = cutIn
-      && !PLAIN_HARD_CUT.test(normalizeText(cutIn).replace(/[\s.]+$/, ''))
+      && !cutGoesUnnamed(cutIn, `${index > 0 ? `${shots[index - 1].camera} ${shots[index - 1].actionBeat}` : ''} ${camera} ${beat}`)
       && !OPENS_ON_CUT.test(camera)
       && !OPENS_ON_CUT.test(beat)
       ? cutIn
@@ -5286,7 +5355,7 @@ function buildGeminiRequestBody(
 type ProviderFailureKind = 'endpoint' | 'declined';
 
 /** A refusal or an unreadable answer from Kie, with the status it came with. */
-class PromptEnhancerProviderError extends Error {
+export class PromptEnhancerProviderError extends Error {
   constructor(message: string, readonly status: number | null, readonly kind: ProviderFailureKind | null = null) {
     super(message);
     this.name = 'PromptEnhancerProviderError';
@@ -5329,7 +5398,7 @@ function isWorthAskingAgain(error: unknown): boolean {
  * answer, but the second writer is another company's model with another request, which can take
  * what this one would not: until 2026-12-17 Gemini was asked first and answered these.
  */
-function isDeclinedRequest(error: unknown): boolean {
+export function isDeclinedRequest(error: unknown): boolean {
   if (!(error instanceof PromptEnhancerProviderError)) return false;
   return error.kind === 'declined' || error.status === 400 || error.status === 422;
 }

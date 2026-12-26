@@ -326,6 +326,39 @@ describe('/api/enhance-prompt route', () => {
     });
   });
 
+  it('writes once more without the reference pictures when they are what the writer could not read', async () => {
+    // A signed link lasts an hour: one that had run out made every writer answer 400 (live 2026-12-27).
+    const { PromptEnhancerProviderError } = await import('@/lib/prompt-enhancer');
+    const { POST } = await import('@/app/api/enhance-prompt/route');
+    const dead = () => new PromptEnhancerProviderError('Kie API returned 400: Error while downloading file. Upstream status code: 404.', 400);
+    const enhance = (elementReferences: Array<Record<string, string>>) => POST(new Request('http://localhost/api/enhance-prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token' },
+      body: JSON.stringify({ medium: 'video', selectedModel: 'kling-4.5-preview', prompt: '@mira runs', context: { duration: 5, referenceImageCount: 1, elementReferences } }),
+    }) as never);
+    const seen = [{ handle: '@mira', displayName: 'Mira', imageUrl: 'https://cdn.example.com/mira.png' }];
+
+    callPromptEnhancerMock.mockRejectedValueOnce(dead());
+    expect((await enhance(seen)).status).toBe(200);
+    expect(callPromptEnhancerMock).toHaveBeenCalledTimes(2);
+    expect(callPromptEnhancerMock.mock.calls[0][2]).toHaveProperty('imageUrls');
+    expect(callPromptEnhancerMock.mock.calls[1][2]).not.toHaveProperty('imageUrls');
+    // The second writer is told it cannot see the picture.
+    expect(buildEnhancerSystemPromptMock.mock.calls.at(-1)?.[2]).toMatchObject({ elementReferences: [{ handle: '@mira', displayName: 'Mira' }] });
+    expect(JSON.stringify(buildEnhancerSystemPromptMock.mock.calls.at(-1)?.[2])).not.toContain('mira.png');
+    const refunds = () => currentAdminClient.rpcCalls.filter(({ args }) => args.p_outcome === 'refunded').length;
+    expect(refunds()).toBe(0);
+
+    // Nothing to leave out, or a failure that is not the request's: one ask, and the refund.
+    for (const [references, error] of [[[{ handle: '@mira', displayName: 'Mira' }], dead()], [seen, new Error('socket hang up')]] as const) {
+      callPromptEnhancerMock.mockClear();
+      callPromptEnhancerMock.mockRejectedValueOnce(error);
+      expect((await enhance([...references])).status).toBeGreaterThanOrEqual(400);
+      expect(callPromptEnhancerMock).toHaveBeenCalledTimes(1);
+    }
+    expect(refunds()).toBe(2);
+  });
+
   it('shows the writer a run\'s reference pictures on a model whose Enhance looks at them, and on no other', async () => {
     const { POST } = await import('@/app/api/enhance-prompt/route');
     const elementReferences = [

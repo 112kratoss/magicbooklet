@@ -129,6 +129,44 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(spoken('0-5s: a courier runs. 5-10s: she jumps. 10-11s: "I told you I would be here before the rain did"')).toBeCloseTo(1);
   });
 
+  it('counts the words of a script whose vowel signs are marks, and of one with no spaces', () => {
+    // Split at each vowel sign, seven Malayalam words were counted as more than twenty: a line of
+    // 3.4 seconds took 8.6 of the 10 (review of #1215).
+    const secondsOf = (line: string) => {
+      const shots = shotsWith([1, 4, 5]).slice(0, 3);
+      shots[0] = { ...shots[0], dialogue: `MIRA: "${line}"` };
+      shots[2] = { ...shots[2], dialogue: '' };
+      const [start, end] = windowsOf(compiled(plan({ shots }), { duration: 10 }, 'kling-4.5-preview', 'she speaks'))[0].split('-').map(Number);
+      return end - start;
+    };
+    expect(secondsOf('ഞാൻ ഇന്ന് രാവിലെ നിന്നെ കാണാൻ ഇവിടെ വന്നു')).toBeCloseTo(3.4, 1);
+    expect(secondsOf('मैं आज सुबह तुमसे मिलने यहाँ आया')).toBeCloseTo(3.4, 1);
+    // Thai has no spaces: read as one word, its line would be cut off.
+    const thai = secondsOf('ฉันมาที่นี่เพื่อพบคุณเมื่อเช้านี้');
+    expect(thai).toBeGreaterThan(2);
+    expect(thai).toBeLessThan(6);
+  });
+
+  it('keeps the timings a creator wrote, in each way of writing one', () => {
+    const shots = shotsWith([1, 3, 6]).slice(0, 3);
+    shots[0] = { ...shots[0], actionBeat: 'Impact frame, a white slash on black.' };
+    shots[2] = { ...shots[2], dialogue: '' };
+    const windows = (userPrompt: string) => windowsOf(compiled(plan({ shots }), { duration: 10 }, 'kling-4.5-preview', userPrompt));
+    for (const timed of [
+      '[0-1] impact frame, [1-4] she runs, [4-10] she jumps',
+      '(0–1) impact frame, (1–4) she runs, (4–10) she jumps',
+      '0-1: impact frame\n1-4: she runs\n4-10: she jumps',
+      '0:00 to 0:01 impact frame, 0:01 to 0:04 she runs, then she jumps',
+      'open on an impact frame held for 1 second, then she runs and jumps',
+    ]) {
+      expect(windows(timed), timed).toEqual(['0-1', '1-4', '4-10']);
+    }
+    // The clip's own length, however often, a shape and a decade are no shot's timing.
+    for (const untimed of ['a 10 second 9:16 chase, 10s, with an impact frame', 'a 1980s chase with an impact frame', 'two people (16-9) chase, impact frame']) {
+      expect(windows(untimed)[0], untimed).toBe('0-0.4');
+    }
+  });
+
   it('numbers the shots without seconds where the clip\'s length is unknown and a shot has none', () => {
     const prompt = compiled(plan({ shots: shotsWith([1.5, null, 4.5, 7]) }), {});
     expect(windowsOf(prompt)).toEqual([]);
@@ -145,6 +183,27 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).toMatch(/^3\.5-8s: Match cut on her stride\. Wide locked-off profile\. /m);
     expect(prompt).toContain('Each time stamp starts a new shot, on a hard cut unless the shot names another transition.');
     expect(prompt).not.toMatch(/\bHard cut\./);
+  });
+
+  it('keeps one length the creator gave to the shot that has it, and still gives another shot\'s line its time', () => {
+    const shots = shotsWith([2, 1, 7]).slice(0, 3);
+    shots[1] = { ...shots[1], dialogue: 'MIRA: "I told you I would be here before the rain did"' };
+    shots[2] = { ...shots[2], dialogue: '' };
+    const windows = windowsOf(compiled(plan({ shots }), { duration: 10 }, 'kling-4.5-preview', 'she waits for 2 seconds, then says "I told you I would be here before the rain did"'));
+    const [start, end] = windows[1].split('-').map(Number);
+    expect(windows[0]).toBe('0-2');
+    expect(end - start).toBeGreaterThan(4.5);
+  });
+
+  it('keeps what a hard cut lands on, unless its shots already say it', () => {
+    const cutOn = (transition: string) => {
+      const shots = shotsWith([1.5, 2, 4.5, 7]);
+      shots[1] = { ...shots[1], transition };
+      return compiled(plan({ shots }));
+    };
+    expect(cutOn('hard cut on the gunshot')).toMatch(/^1\.5-3\.5s: Hard cut on the gunshot\. Tracking close-up/m);
+    expect(cutOn('hard cut on the sprint')).toMatch(/^1\.5-3\.5s: Tracking close-up/m);
+    expect(cutOn('straight cut')).toMatch(/^1\.5-3\.5s: Tracking close-up/m);
   });
 
   it('speaks the creator\'s line once, in its shot, and closes on what to leave out', () => {
@@ -181,6 +240,15 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(prompt).toContain('THE RONIN turns; THE RONIN\'s cleaver drags.');
     // A name with no article may be a plain word: "She lands in a roll, rises" is no ROSE.
     expect(compiled(plan({ characters: [{ name: 'ROLL', look: 'A courier.' }] }))).toContain('lands in a roll');
+  });
+
+  it('leaves the words inside quotes as they were written', () => {
+    const shots = shotsWith([1.5, 2, 4.5, 7]);
+    shots[0] = { ...shots[0], actionBeat: 'The courier runs past a sign that reads "The courier is late" and the courier\'s bag swings.' };
+    shots[1] = { ...shots[1], dialogue: 'THE COURIER: "Nobody stops the courier"' };
+    const prompt = compiled(plan({ shots, characters: [{ name: 'THE COURIER', look: 'A wiry adult in a red scarf.' }] }));
+    expect(prompt).toContain('THE COURIER runs past a sign that reads "The courier is late" and THE COURIER\'s bag swings.');
+    expect(prompt).toContain('THE COURIER: "Nobody stops the courier"');
   });
 
   it('writes one take as one continuous shot', () => {
@@ -417,6 +485,29 @@ describe('Kling 4.5 Preview start frames and picture sheets', () => {
     const windows = windowsOf(prompt);
     expect(windows[0].startsWith('1-')).toBe(true);
     expect(windows.at(-1)?.endsWith('-15')).toBe(true);
+  });
+
+  it('takes the sheet\'s second out of the first shot where the creator timed the shots', () => {
+    const windows = (seconds: number[], userPrompt: string) => (
+      windowsOf(compiled(plan({ sheetPanels: PANELS, shots: shotsWith([...seconds, null]).slice(0, seconds.length) }), framed, 'kling-4.5-preview', userPrompt))
+    );
+    const timed = '0-5s she runs, 5-10s she jumps, 10-15s she lands';
+    expect(windows([5, 5, 5], timed)).toEqual(['1-5', '5-10', '10-15']);
+    // A planner that left the second out itself is not charged it twice.
+    expect(windows([4, 5, 5], timed)).toEqual(['1-5', '5-10', '10-15']);
+    expect(windows([5, 5, 5], 'she runs, jumps and lands')).toEqual(['1-5.7', '5.7-10.3', '10.3-15']);
+  });
+
+  it('does not call the one frame it was sent the start frame where the run has two', () => {
+    // A client leaves out a frame that is not uploaded, and says nothing of which.
+    const system = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15, hasStartImage: true, hasEndImage: true, frameImageUrls: ['https://cdn.example/end.png'] }, 'they fight');
+    expect(system).not.toMatch(/1 is the start frame[.;]/);
+    expect(system).toContain('1 is the start frame or the end frame, which of the two is not known');
+    expect(system).toContain('you cannot see it: never guess what it shows');
+    const both = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15, hasStartImage: true, hasEndImage: true, frameImageUrls: ['https://cdn.example/start.png', 'https://cdn.example/end.png'] }, 'they fight');
+    expect(both).toContain('1 is the start frame; 2 is the end frame');
+    const end = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15, hasStartImage: false, hasEndImage: true, frameImageUrls: ['https://cdn.example/end.png'] }, 'they fight');
+    expect(end).toContain('1 is the end frame');
   });
 
   it('writes no sheet for one picture, for a run with no frame, or for a later shot of a run', () => {

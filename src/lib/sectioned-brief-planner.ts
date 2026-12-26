@@ -74,7 +74,7 @@ const START_FRAME = 'the start frame';
 /** One picture the writer is shown, and what it is to the run. */
 export interface BriefPicture {
   url: string;
-  /** "the start frame", "the end frame", or the reference picture's @name. */
+  /** "the start frame", "the end frame", one of the two where nobody can say which, or the reference picture's @name. */
   is: string;
 }
 
@@ -84,9 +84,15 @@ export interface BriefPicture {
  * writer knows which one it is looking at.
  */
 export function briefPictures(context?: EnhancerContext): BriefPicture[] {
-  const frames = (context?.frameImageUrls ?? []).map((url, index) => ({
+  const sent = context?.frameImageUrls ?? [];
+  // A frame that is not uploaded, or whose address may not be read, is left out with no word of
+  // which it was: the one that came is then not called the start frame, whose look opens the film.
+  const eitherFrame = sent.length === 1 && context?.hasStartImage === true && context.hasEndImage === true;
+  const frames = sent.map((url, index) => ({
     url,
-    is: index === 0 && context?.hasStartImage !== false ? START_FRAME : 'the end frame',
+    is: eitherFrame
+      ? `${START_FRAME} or the end frame, which of the two is not known`
+      : index === 0 && context?.hasStartImage !== false ? START_FRAME : 'the end frame',
   }));
   const references = (context?.elementReferences ?? [])
     .filter((element): element is typeof element & { imageUrl: string } => Boolean(element.imageUrl))
