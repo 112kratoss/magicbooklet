@@ -474,28 +474,8 @@
       },
       "webEnabled": true,
       "mobileEnabled": true,
-      "adapterKey": "kie-task-v1",
-      "adapterConfig": {
-        "settings": {
-          "aspectRatio": {
-            "field": "aspect_ratio"
-          },
-          "resolution": {
-            "field": "resolution"
-          },
-          "outputFormat": {
-            "field": "output_format",
-            "transform": "jpg-to-jpeg"
-          }
-        },
-        "slots": {
-          "imageReferences": {
-            "field": "images",
-            "cardinality": "many",
-            "source": "url"
-          }
-        }
-      },
+      "adapterKey": "image-v1",
+      "adapterConfig": {},
       "providerModelMap": {
         "default": "muse/image-2-0"
       },

@@ -170,6 +170,8 @@ describe('kie-additions-20261226 release', () => {
 
   it('offers Muse Image 2.0 on the web and in the apps, outside the recommended few', () => {
     expect(entryFor(ADDED)).toMatchObject({ webEnabled: true, mobileEnabled: true, kind: 'image' });
+    // The start that writes each picture's place into the prompt; the generic adapter's does not.
+    expect(entryFor(ADDED)).toMatchObject({ adapterKey: 'image-v1', adapterConfig: {} });
     expect(published(ADDED)).toMatchObject({ displayName: 'Muse Image 2.0', badge: 'New', recommended: false });
   });
 

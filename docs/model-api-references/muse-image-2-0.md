@@ -48,8 +48,9 @@ Muse Image 2.0 costs 1 credit ($0.005) per image at any resolution (1K or 2K) - 
 
 ## Shipped (2026-12-26, release `kie-additions-20261226`)
 
-- App id `muse-image-2.0`, on the web and in the apps, on the declarative `kie-task-v1` adapter. The
-  legacy branch in `startImageGeneration` sends the same body (`generation-services.test.ts`).
+- App id `muse-image-2.0`, on the web and in the apps, on `image-v1` as Kling Image 4.0 is. The
+  declarative `kie-task-v1` adapter starts a run without `startImageGeneration`, which is what writes
+  each picture's place into the prompt.
 - Every ratio above, 1K and 2K at 1 credit, JPG (sent as `jpeg`) or PNG. `auto` is offered at 1K alone,
   since 2K would do nothing there.
 - Up to ten pictures. The start rewrites each picture's @name to the `@ImageN` of its place

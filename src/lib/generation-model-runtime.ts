@@ -475,8 +475,10 @@ const QWEN_IMAGE_ADAPTER_CONFIG: Record<string, unknown> = {
  * Deliberately NOT migratable with the current transform set: seedream-5-pro/lite
  * (resolution→quality ternary), ideogram-v3/-character (aspect→image_size value
  * map), wan-2.7-image/-pro (per-image bbox_list), grok-imagine-image (fields
- * conditional on reference presence). Video models need per-variant field sets
- * the adapter cannot yet express.
+ * conditional on reference presence). Nor a model that reads its pictures by place,
+ * kling-4.0-image (@image_1 …) and muse-image-2.0 (@Image1 …): a run on this adapter starts
+ * without startImageGeneration, which is what rewrites the names, and carries a legend the model
+ * does not read. Video models need per-variant field sets the adapter cannot yet express.
  */
 const KIE_TASK_IMAGE_ADAPTER_CONFIGS: Partial<Record<ImageModelId, Record<string, unknown>>> = {
   'imagen-4-fast': { settings: { aspectRatio: { field: 'aspect_ratio' } } },
@@ -582,17 +584,6 @@ const KIE_TASK_IMAGE_ADAPTER_CONFIGS: Partial<Record<ImageModelId, Record<string
   // docs/model-api-references/nano-banana-3.md: Nano Banana 2.1's fields under its own id;
   // `background`, `video_url` and `mask_url` are not sent.
   'nano-banana-3': NANO_BANANA_ADAPTER_CONFIG,
-  // docs/model-api-references/muse-image-2-0.md: `output_format` defaults to webp, so the app's jpg
-  // goes as jpeg; the body refuses a field it does not name, so no `nsfw_checker` is sent. Its one
-  // id takes text and pictures alike. The prompt arrives with each picture's @name as @ImageN.
-  'muse-image-2.0': {
-    settings: {
-      aspectRatio: { field: 'aspect_ratio' },
-      resolution: { field: 'resolution' },
-      outputFormat: { field: 'output_format', transform: 'jpg-to-jpeg' },
-    },
-    slots: { imageReferences: { field: 'images', cardinality: 'many', source: 'url' } },
-  },
 };
 
 const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {

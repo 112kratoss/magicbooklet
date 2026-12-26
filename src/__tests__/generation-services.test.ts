@@ -2507,8 +2507,6 @@ describe('generation services', () => {
     ['minimax-h3-image', '4K'],
     // docs/model-api-references/nano-banana-3.md, 2026-12-12.
     ['nano-banana-3', '4K'],
-    // docs/model-api-references/muse-image-2-0.md, 2026-12-26.
-    ['muse-image-2.0', '2K'],
   ] as const)('%s: the hand-written body is the adapter body, with and without references', async (modelId, resolution) => {
     const { startImageGeneration } = await import('@/lib/generation-services');
     const { buildCodeGenerationModelOperations } = await import('@/lib/generation-model-runtime');
