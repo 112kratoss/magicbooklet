@@ -113,6 +113,7 @@ export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'pixverse-v7': { label: 'PixVerse V7', maxChars: 19000 },
   'muse-video-2.0': { label: 'Muse Video 2.0', maxChars: 19000 },
   'ideogram-4.6-dev': { label: 'Ideogram 4.6 Dev', maxChars: 4800 },
+  'muse-image-2.0': { label: 'Muse Image 2.0', maxChars: 19000 },
   'magi-2': { label: 'MAGI-2', maxChars: 14500 },
   'kling-2.6': { label: 'Kling 2.6 Motion Control', maxChars: 2400 },
   'kling-3.0': { label: 'Kling 3.0 Motion Control', maxChars: 2400 },

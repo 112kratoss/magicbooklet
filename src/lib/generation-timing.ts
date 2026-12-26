@@ -90,6 +90,9 @@ const IMAGE_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   // 2026-12-19: Kie's sample Ideogram 4.6 Dev task took 21 s at 2048×2048; the resolution
   // estimate adds the 2K and 4K time on top until real runs give it its own figure.
   'ideogram-4.6-dev': 30_000,
+  // 2026-12-26: Kie's page says "about 30–65 seconds, not counting queue time" at either size; the
+  // resolution estimate adds the 2K time on top until real runs give it its own figure.
+  'muse-image-2.0': 50_000,
 };
 
 const IMAGE_RESOLUTION_ESTIMATE_MS: Record<string, number> = {
@@ -562,7 +565,7 @@ export function estimateGenerationDurationMs(params: {
     // Kling 4.0 (Kie, 2026-12-16). Kling 3.0 Cinematic's 4K mode stores its run as 4k too, so the
     // mode and the resolution count once between them.
     const resolutionMs =
-      params.resolution === '4k' || params.mode === '4K' ? 150_000 :
+      params.resolution === '4k' || params.resolution === '4K' || params.mode === '4K' ? 150_000 :
       params.resolution === '1080p' ? 45_000 :
       params.resolution === '480p' ? -15_000 :
       0;

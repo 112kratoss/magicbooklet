@@ -19,6 +19,7 @@ import {
   catalogRunQuoteInput,
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
 import { descriptorBeforeKling45Draft, operationBeforeKling45Draft } from './fixtures/kling-4-5-draft-2026-12-26';
 
 /**
@@ -71,7 +72,8 @@ const MODEL_ID = 'kling-4.5-preview';
 const released = manifest.entries.find((entry) => entry.modelId === MODEL_ID)!;
 const before = base.entries.find((entry) => entry.modelId === MODEL_ID)!;
 const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
-const codeOperation = buildCodeGenerationModelOperations().find((operation) => operation.modelId === MODEL_ID)!;
+// Today's build, read as it stood before kie-additions-20261226 gave the model reference pictures.
+const codeOperation = operationsBeforeKieAdditions(buildCodeGenerationModelOperations()).find((operation) => operation.modelId === MODEL_ID)!;
 
 // The entry as production's catalog store reads it back, then quotes it.
 const published = projectGenerationModelDescriptor(parsePublishedModelDescriptor(

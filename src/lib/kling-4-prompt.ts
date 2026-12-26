@@ -61,6 +61,30 @@ export function kling4ProviderPrompt(
 }
 
 /**
+ * The prompt Kling 4.5 Preview is sent with reference pictures.
+ *
+ * kling-4.5-preview/reference-to-video names its pictures as Kling 4.0 does, `@image_1` … in the
+ * order of `image_urls`, but reads any other `@` as plain text, so nothing is refused for one
+ * (docs/model-api-references/kling-4-5-preview.md). A draft (the app's Preview) is stricter: "The
+ * prompt must mention every image in `image_urls` …, even if there is only one". So a draft's prompt
+ * that leaves a picture out has the missing ones named in a line at its end, rather than being
+ * refused by Kie after the hold; any other run's prompt keeps the creator's words alone.
+ */
+export function kling45ReferencePrompt(
+  prompt: string,
+  pictureHandles: readonly (string | null | undefined)[],
+  { draft }: { draft: boolean },
+): string {
+  const named = kling4ProviderPrompt(prompt, pictureHandles).prompt;
+  if (!draft) return named;
+  const missing = pictureHandles
+    .map((_handle, index) => `@image_${index + 1}`)
+    .filter((name) => !new RegExp(`${name}(?![A-Za-z0-9_])`).test(named));
+  if (missing.length === 0) return named;
+  return `${named}\n\nReference ${missing.length === 1 ? 'picture' : 'pictures'}: ${missing.join(', ')}.`;
+}
+
+/**
  * The start's words for a prompt Kling 4.0 would refuse for its mentions: a run with reference
  * pictures can name them, and one without has nothing an `@` could name.
  */

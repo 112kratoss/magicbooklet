@@ -7,6 +7,10 @@ the billing tip and example ids differ) and the market page `https://kie.ai/happ
 (`full_happywan_video.md`, `full_happywan_video-prime.md`, `pricing-happywan-2026-12-12.txt`).
 Listed by Kie on 2026-12-07; the page names the maker "Alibaba" ("Alibaba Multimodal Video").
 
+**Re-read on 2026-12-26**: Prime renders 4K, offered since release `kie-additions-20261226` (4K, below).
+The other prices and both pages' fields were as captured. Raw copy of Prime's page:
+`UGC copy/archive/kie-additions-2026-12-26/evidence/market__happywan__video-prime.md`.
+
 ## Provider ids
 
 | App id | `model` enum |
@@ -60,6 +64,21 @@ HappyWan Video Prime is billed per second: generated video 13.6 credits ($0.068)
 
 No discount wording on either block. Each block names its own model, so attribution does not
 depend on page order.
+
+## 4K on Prime (read 2026-12-26)
+
+- `resolution: 4K` on `happywan/video-prime` alone: 3840×2160 at 16:9, "10-bit color depth with
+  H.265/HEVC encoding", `output_format` `mp4` only, which is the default and is not sent (:85-108).
+  Feed copies of H.265 are already made as H.264 (`post-media-rendition.ts`), as for Seedance 2.5's 4k.
+- Price (`pricingDesc`): "102 credits ($0.51)/s at 4K, 118 credits ($0.59)/s at 4K HDR; input
+  reference video … 62 credits ($0.31)/s at 4K and 4K HDR". No discount wording. A 5 s clip is 510
+  credits and a 45 s one 4,590.
+- Offered: 4K at 102 a second, text, frames and references, 2 to 45 s; the model still opens on the
+  size it opened on.
+- Not offered: `dynamic_range: hdr` (HDR may look washed out on a screen without it, as for Kling
+  4.0's), and the 4K-only shapes `UHD`, the same video as 16:9, and `DCI` (17:9).
+- A file over 250 MB cannot be stored (`MAX_REMOTE_MEDIA_BYTES`), and such a run is refunded. How large
+  a long 4K clip is has not been measured.
 
 ## Shipped (2026-12-12)
 

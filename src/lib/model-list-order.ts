@@ -59,7 +59,7 @@ export const MODEL_LISTS: Record<GenerationModelKind, ModelList> = {
       { id: 'muse-video-2.0', line: 'Sound built in, up to 30 s' },
       { id: 'ltx-2.5-pro', line: 'Finer detail, sound and dialogue' },
       { id: 'ltx-2.5-fast', line: 'Sound and dialogue, up to 20 s' },
-      { id: 'happywan-prime', line: 'Higher-quality HappyWan, up to 45 s' },
+      { id: 'happywan-prime', line: 'Higher-quality HappyWan, up to 4K' },
       { id: 'kling-4.0-flash', line: 'Faster, lower-cost Kling 4.0' },
       { id: 'vidu-q4', line: 'Up to 15 reference pictures, up to 4K' },
       { id: 'kling-4.0', line: 'Sound built in, up to 30 s and 4K' },
@@ -95,6 +95,7 @@ export const MODEL_LISTS: Record<GenerationModelKind, ModelList> = {
       { id: 'ideogram-4.6-dev', word: 'New', line: 'Lettering and design' },
     ],
     more: [
+      { id: 'muse-image-2.0', word: 'New', line: 'Low cost, edits up to 10 pictures' },
       { id: 'minimax-h3-image', line: 'Low cost, up to 4K' },
       { id: 'flux-3-klein', line: 'Fast and low cost, up to 4K' },
       { id: 'nano-banana-2.1', line: 'Edits up to 10 pictures, up to 4K' },

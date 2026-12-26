@@ -78,4 +78,5 @@ export const MODEL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'muse-video-2.0': 'Muse Video 2.0',
   'ideogram-4.6-dev': 'Ideogram 4.6 Dev',
   'magi-2': 'MAGI-2',
+  'muse-image-2.0': 'Muse Image 2.0',
 };

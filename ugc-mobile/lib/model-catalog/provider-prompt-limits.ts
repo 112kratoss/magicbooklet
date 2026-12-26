@@ -118,14 +118,17 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   'minimax-h3-image': { maxLength: 5000 }, // minimax-h3/text-to-image:178-189; image-edit:192-205 (read 2026-11-14)
   'ltx-2.5-fast': { maxLength: 5000 }, // ltx/2-5-fast-text-to-video:103-108; 2-5-fast-image-to-video:116-121 (read 2026-12-12)
   'ltx-2.5-pro': { maxLength: 5000 }, // ltx/2-5-pro-text-to-video:102-107; 2-5-pro-image-to-video:110-115 (read 2026-12-12)
-  // kling/v4-5-preview-text-to-video:127-148 and image-to-video:128-144 (read 2026-12-16): 52,000
-  // characters, 22,000 with no English in them; held to the ceiling, which is under both.
-  'kling-4.5-preview': { maxLength: 20480 },
+  // kling/v4-5-preview-text-to-video and -image-to-video (read 2026-12-26): 52,000 characters,
+  // 20,000 with no English in them, and -reference-to-video 20,000 in any script; held to the
+  // figure every one of them takes.
+  'kling-4.5-preview': { maxLength: 20000 },
   // Read 2026-12-19 (docs/model-api-references/*): PixVerse V7 takes 20,000 on all three endpoints
   // (1–20,000 on text and references, up to 20,000 on a start frame, where it is optional).
   'pixverse-v7': { maxLength: 20000 }, // pixverse-v7/text-to-video:119-122; image-to-video:137-139; reference-to-video:151-154
   // muse/video-2-0:142-157: 1–32,000 characters; held to the ceiling, which is under it.
   'muse-video-2.0': { maxLength: 20480 },
+  // muse/image-2-0 (read 2026-12-26): 1–32,000 characters; held to the ceiling, which is under it.
+  'muse-image-2.0': { maxLength: 20480 },
   'ideogram-4.6-dev': { maxLength: 5000 }, // ideogram/v4-6-dev-text-to-image:246-249; v4-6-dev-edit:265-268
   'magi-2': { maxLength: 15000 }, // magi-2/text-to-video:92-93; image-to-video:112,123; reference-to-video:99-100 (read 2026-12-24)
 };

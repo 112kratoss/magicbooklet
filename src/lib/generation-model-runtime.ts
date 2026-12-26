@@ -237,6 +237,8 @@ const VIDEO_REFERENCE_IMAGE_CAPS: Record<string, number> = {
   // `reference_images` takes 20. The app offers ten of each.
   'pixverse-v7': 10,
   'muse-video-2.0': 10,
+  // kling-4.5-preview/reference-to-video: `image_urls` takes 1 to 9.
+  'kling-4.5-preview': 9,
   // bytedance/seedance-2-6-flash and magi-2/reference-to-video: `reference_image_urls` takes 10.
   'seedance-2-6-flash': 10,
   'magi-2': 10,
@@ -334,6 +336,8 @@ const IMAGE_PROVIDER_MODELS: Record<ImageModelId, Record<string, string>> = {
     text: 'ideogram/v4-6-dev-text-to-image',
     reference: 'ideogram/v4-6-dev-edit',
   },
+  // docs/model-api-references/muse-image-2-0.md (2026-12-26): one id for text and pictures.
+  'muse-image-2.0': { default: 'muse/image-2-0' },
   'flux-2-pro': {
     text: 'flux-2/pro-text-to-image',
     reference: 'flux-2/pro-image-to-image',
@@ -578,6 +582,17 @@ const KIE_TASK_IMAGE_ADAPTER_CONFIGS: Partial<Record<ImageModelId, Record<string
   // docs/model-api-references/nano-banana-3.md: Nano Banana 2.1's fields under its own id;
   // `background`, `video_url` and `mask_url` are not sent.
   'nano-banana-3': NANO_BANANA_ADAPTER_CONFIG,
+  // docs/model-api-references/muse-image-2-0.md: `output_format` defaults to webp, so the app's jpg
+  // goes as jpeg; the body refuses a field it does not name, so no `nsfw_checker` is sent. Its one
+  // id takes text and pictures alike. The prompt arrives with each picture's @name as @ImageN.
+  'muse-image-2.0': {
+    settings: {
+      aspectRatio: { field: 'aspect_ratio' },
+      resolution: { field: 'resolution' },
+      outputFormat: { field: 'output_format', transform: 'jpg-to-jpeg' },
+    },
+    slots: { imageReferences: { field: 'images', cardinality: 'many', source: 'url' } },
+  },
 };
 
 const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
@@ -700,13 +715,14 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     text: 'ltx/2-5-pro-text-to-video',
     image: 'ltx/2-5-pro-image-to-video',
   },
-  // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text, or a start frame (and
-  // optionally an end frame) on image-to-video. `finish` renders a preview again at 1080p from its
-  // task id, read strictly as Seedance 2.5's is.
+  // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text, a start frame (and
+  // optionally an end frame) on image-to-video, or reference pictures (2026-12-26). `finish`
+  // renders a preview again at 1080p from its task id, read strictly as Seedance 2.5's is.
   'kling-4.5-preview': {
     default: 'kling-4.5-preview/text-to-video',
     text: 'kling-4.5-preview/text-to-video',
     image: 'kling-4.5-preview/image-to-video',
+    reference: 'kling-4.5-preview/reference-to-video',
     finish: 'kling-4.5-preview/draft-to-video',
   },
   // docs/model-api-references/pixverse-v7.md (2026-12-19): text, one start frame, or named
@@ -970,7 +986,8 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     case 'happywan-prime':
     case 'ltx-2.5-fast':
     case 'ltx-2.5-pro':
-    // kling-4.5-preview: one rate per second of output by resolution, text and frames alike.
+    // kling-4.5-preview: one rate per second of output by resolution, text, frames and reference
+    // pictures alike.
     case 'kling-4.5-preview':
     // pixverse-v7: one rate per second of output by resolution, every shape, generated audio
     // included; no clip is sent, so no reference seconds are billed (pixverse-v7.md).
@@ -1128,8 +1145,9 @@ function validationConfigForModel(
   modelId: string,
 ): Record<string, unknown> {
   const rules: Array<Record<string, unknown>> = [];
-  // GPT Image 2 and 2.5 render some sizes at some shapes only (getImageResolutionOptions).
-  if (kind === 'image' && (modelId === 'gpt-image-2' || isGptImage25ModelId(modelId))) {
+  // GPT Image 2 and 2.5 render some sizes at some shapes only, and Muse Image 2.0 takes its size
+  // from a named shape only (getImageResolutionOptions).
+  if (kind === 'image' && (modelId === 'gpt-image-2' || modelId === 'muse-image-2.0' || isGptImage25ModelId(modelId))) {
     rules.push(...aspectRatioResolutionRules(modelId));
   }
   if (kind === 'image' && modelId === 'ideogram-character') {

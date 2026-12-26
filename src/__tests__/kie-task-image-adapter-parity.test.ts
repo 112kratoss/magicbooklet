@@ -184,6 +184,18 @@ describe('kie-task-v1 image adapter parity with the legacy payload ladder', () =
     });
   });
 
+  it("muse image 2.0 sends Kie's name for a JPEG, a resolution, and its pictures only when it has some", () => {
+    // docs/model-api-references/muse-image-2-0.md, read 2026-12-26.
+    expect(build('muse-image-2.0', { ...BASE_SETTINGS, aspectRatio: 'auto' }).body).toEqual({
+      model: 'muse/image-2-0',
+      input: { prompt: PROMPT, aspect_ratio: 'auto', resolution: '1K', output_format: 'jpeg' },
+    });
+    expect(build('muse-image-2.0', { ...BASE_SETTINGS, resolution: '2K', outputFormat: 'png' }, [REF_URL, REF_URL_2]).body).toEqual({
+      model: 'muse/image-2-0',
+      input: { prompt: PROMPT, aspect_ratio: '1:1', resolution: '2K', output_format: 'png', images: [REF_URL, REF_URL_2] },
+    });
+  });
+
   it('minimax h3 image asks for jpeg, says the prompt rewrite, and edits with references', () => {
     // docs/model-api-references/minimax-h3-image.md, read 2026-11-14.
     expect(build('minimax-h3-image', { ...BASE_SETTINGS, aspectRatio: 'auto', resolution: '4K' }).body).toEqual({

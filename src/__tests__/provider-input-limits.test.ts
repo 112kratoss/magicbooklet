@@ -49,7 +49,10 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   'kling-4.0-flash': 8000,
   'ltx-2.5-fast': 5000,
   'ltx-2.5-pro': 5000,
-  'kling-4.5-preview': 20480,
+  // 2026-12-26: 20,000 on reference-to-video, and on the other two with no English in the prompt.
+  'kling-4.5-preview': 20000,
+  // 2026-12-26: muse-image-2-0.md (32,000, held to the ceiling).
+  'muse-image-2.0': 20480,
   // 2026-12-19: pixverse-v7.md (20,000 on all three endpoints), muse-video-2-0.md (32,000, held to
   // the ceiling), ideogram-4-6-dev.md (5,000 on both).
   'pixverse-v7': 20000,

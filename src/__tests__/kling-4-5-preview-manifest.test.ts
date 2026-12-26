@@ -10,6 +10,7 @@ import {
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 
+import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
 import { catalogBeforeKling45Draft, operationsBeforeKling45Draft } from './fixtures/kling-4-5-draft-2026-12-26';
 import { operationsBeforeKling45Reprice } from './fixtures/kling-4-5-reprice-2026-12-24';
 
@@ -60,11 +61,11 @@ const manifest = read('2026-12-16-kling-4-5-preview.json');
 const base = read('2026-12-16-seedance-preview.json');
 const MODEL = 'kling-4.5-preview';
 
-const catalog = catalogBeforeKling45Draft(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
-const mobileCatalog = catalogBeforeKling45Draft(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
+const catalog = catalogBeforeKling45Draft(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
+const mobileCatalog = catalogBeforeKling45Draft(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })));
 // Today's build, read as it stood before kling-4-5-reprice-20261224 changed the two rates.
 const operations = new Map(
-  operationsBeforeKling45Reprice(operationsBeforeKling45Draft(buildCodeGenerationModelOperations())).map((candidate) => [candidate.modelId, candidate]),
+  operationsBeforeKling45Reprice(operationsBeforeKling45Draft(operationsBeforeKieAdditions(buildCodeGenerationModelOperations()))).map((candidate) => [candidate.modelId, candidate]),
 );
 const operation = operations.get(MODEL)!;
 const entry = manifest.entries.find((candidate) => candidate.modelId === MODEL)!;
