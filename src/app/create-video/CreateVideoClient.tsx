@@ -100,7 +100,7 @@ import {
 } from '@/components/CreatorStudio';
 import StudioModelPicker from '@/components/StudioModelPicker';
 import CatalogAdditionalControls, { catalogChoiceDefault, catalogChoiceLabel, useAdditionalCatalogSettings } from '@/components/CatalogAdditionalControls';
-import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../../ugc-mobile/lib/seedance-preview/seedance-preview';
+import { previewOptionHint, SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../../ugc-mobile/lib/seedance-preview/seedance-preview';
 import {
     LAYOUT_DOCUMENTED_MODEL_IDS,
     LAYOUT_REFERENCE_WORDS,
@@ -6448,7 +6448,7 @@ function VideoCreator({
             {videoModel.resolutions.length > 0 ? (
                 <CreatorSettingChoices
                     label="Resolution"
-                    hint={currentResolution === SEEDANCE_PREVIEW_RESOLUTION ? SEEDANCE_PREVIEW_WORDS.optionHint : undefined}
+                    hint={currentResolution === SEEDANCE_PREVIEW_RESOLUTION ? previewOptionHint(videoModel.id) : undefined}
                     options={videoModel.resolutions as readonly string[]}
                     optionLabel={(value) => catalogChoiceLabel(
                         catalogDescriptor,

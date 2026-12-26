@@ -7,7 +7,7 @@ import { isAmbiguousWebFinishFailure } from '@/lib/generation-model-client';
 import { readJsonResponse } from '@/lib/read-json-response';
 import {
   parseSeedancePreviewFinishOffer,
-  SEEDANCE_PREVIEW_MODEL_ID,
+  previewFinishBody,
   SEEDANCE_PREVIEW_RESOLUTION,
   SEEDANCE_PREVIEW_WORDS,
   seedanceFinishOptionLabel,
@@ -19,19 +19,21 @@ import {
 } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 /**
- * "Make final" on a Seedance 2.5 preview in Studio's details: the finish's two resolutions and
+ * "Make final" on a preview in Studio's details: the resolutions its model can be finished at and
  * what each costs, as the server prices them (`GET /api/generations/:id/finish`), and the start
  * (`POST`). One key per chosen resolution is kept until the server answers for certain, so a
  * retry after an unknown outcome can never start, or charge for, a second finish.
  */
 export default function SeedancePreviewFinishPanel({
   generationId,
+  model,
   status,
   createdAt,
   accessToken,
   onStarted,
 }: {
   generationId: string;
+  model: string;
   status: string;
   createdAt: string;
   accessToken: string | null;
@@ -39,7 +41,7 @@ export default function SeedancePreviewFinishPanel({
 }) {
   const [now] = useState(() => Date.now());
   const localState = seedancePreviewFinishState({
-    model: SEEDANCE_PREVIEW_MODEL_ID,
+    model,
     resolution: SEEDANCE_PREVIEW_RESOLUTION,
     status,
     createdAt,
@@ -135,7 +137,7 @@ export default function SeedancePreviewFinishPanel({
         <p className="mt-2 text-sm text-[var(--ui-text-muted)]">{SEEDANCE_PREVIEW_WORDS.closed}</p>
       ) : (
         <>
-          <p className="mt-2 text-sm text-[var(--ui-text-muted)]">{SEEDANCE_PREVIEW_WORDS.finishBody}</p>
+          <p className="mt-2 text-sm text-[var(--ui-text-muted)]">{previewFinishBody(model)}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {offer ? offer.options.map((option) => (
               <button

@@ -701,11 +701,13 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
     image: 'ltx/2-5-pro-image-to-video',
   },
   // docs/model-api-references/kling-4-5-preview.md (2026-12-16): text, or a start frame (and
-  // optionally an end frame) on image-to-video.
+  // optionally an end frame) on image-to-video. `finish` renders a preview again at 1080p from its
+  // task id, read strictly as Seedance 2.5's is.
   'kling-4.5-preview': {
     default: 'kling-4.5-preview/text-to-video',
     text: 'kling-4.5-preview/text-to-video',
     image: 'kling-4.5-preview/image-to-video',
+    finish: 'kling-4.5-preview/draft-to-video',
   },
   // docs/model-api-references/pixverse-v7.md (2026-12-19): text, one start frame, or named
   // pictures, each on its own id; V7 has no transition endpoint.

@@ -1,4 +1,4 @@
-# Kling 4.5 Preview — verified provider evidence (2026-12-16, re-read 2026-12-24)
+# Kling 4.5 Preview — verified provider evidence (2026-12-16, re-read 2026-12-24 and 2026-12-26)
 
 Captured on 2026-12-16 from `https://docs.kie.ai/market/kling/v4-5-preview-text-to-video.md` and
 `https://docs.kie.ai/market/kling/v4-5-preview-image-to-video.md` (OpenAPI bodies) and the market
@@ -12,13 +12,19 @@ mode, a `draft` field on both endpoints and a third endpoint that renders a draf
 copies: `UGC copy/archive/kling-4-5-reprice-2026-12-24/evidence/`. No other Kling model's ids,
 fields or prices differed from the code that day (the record's README lists each page read).
 
+Re-read on 2026-12-26 for draft mode, which the app sends since release `kling-4-5-draft-20261226`.
+The draft pages' rules and both rates were as on 2026-12-24. Two things had changed: Kie added
+`kling-4.5-preview/reference-to-video` (1 to 9 pictures; it takes `draft` too), which the app does
+not offer, and the prompt's limit for a script other than English went from 22,000 to 20,000
+characters. Raw copies: `UGC copy/archive/kling-4-5-draft-2026-12-26/evidence/`.
+
 ## Provider ids
 
 | Shape | `model` enum | `required` |
 | --- | --- | --- |
 | Text | `kling-4.5-preview/text-to-video` | `prompt` |
 | Start frame, optionally an end frame | `kling-4.5-preview/image-to-video` | `first_frame_url` |
-| A draft rendered again at 1080p (since 2026-12-24, not sent yet) | `kling-4.5-preview/draft-to-video` | `draft_task_id` |
+| A draft rendered again at 1080p (the finish of a Preview) | `kling-4.5-preview/draft-to-video` | `draft_task_id` |
 
 Zero-cost probes on 2026-12-16 (`input: {}`): text-to-video answered 422 "prompt is required",
 image-to-video 422 "first_frame_url is required" (live, no task created), and
@@ -26,8 +32,8 @@ image-to-video 422 "first_frame_url is required" (live, no task created), and
 `kling-4.5-preview/draft-to-video` answered 422 "draft_task_id is required" (live, no task
 created).
 
-There is no reference-picture, clip, element or voice endpoint: the app offers text, a start
-frame, and a start frame with an end frame.
+There is no clip, element or voice endpoint, and the reference-picture one (2026-12-26) is not
+offered: the app offers text, a start frame, and a start frame with an end frame.
 
 ## Inputs
 
@@ -36,8 +42,9 @@ frame, and a start frame with an end frame.
 - `prompt` — `minLength: 1`, `maxLength: 52000` (t2v:127-148). "Up to 52,000 characters if the
   prompt is all English, up to 22,000 characters if it contains no English. For mixed text,
   (English characters ÷ 52,000) + (other characters ÷ 22,000) must be 1 or less." The app holds
-  the prompt to its ceiling, 20,480 characters (`GENERATION_PROMPT_CEILING`), which is under both
-  figures, so no prompt the app accepts is refused for its length.
+  the prompt to its ceiling, 20,480 characters (`GENERATION_PROMPT_CEILING`), which was under both
+  figures on 2026-12-16. Since 2026-12-26 Kie's figure for a prompt with no English is 20,000, so
+  one of 20,001 to 20,480 such characters passes the app and is refused by Kie, with a refund.
 - `resolution` — `480p`, `1080p`, default `1080p` (t2v:149-155).
 - `duration` — integer 3–45, "Optional, no default". "When omitted, the model uses the length
   stated in the prompt … or 30 seconds if the prompt does not state one. When omitted, you are
@@ -97,7 +104,7 @@ offer's figures (release `kling-4-5-preview-20261216`) and reprice the day it en
 changed the page is not recorded: a run between that day and the repricing release was charged
 8.8 / 35.4 and billed by Kie at 11.8 / 44.2.
 
-## Draft mode (added by Kie by 2026-12-24, not sent by the app yet)
+## Draft mode (added by Kie by 2026-12-24; the app's Preview since 2026-12-26)
 
 Both endpoints gained `draft`, and a third endpoint takes a draft's task id:
 
@@ -122,6 +129,15 @@ Both endpoints gained `draft`, and a third endpoint takes a draft's task id:
   billed again." So a 5 s draft and its final cost 59 + 221 = 280 credits, against 221 for a
   5 s run straight at 1080p: the draft pays for seeing the shot before the 1080p charge.
 
+How the app sends it (owner, 2026-12-26: "Build it"), the way Seedance 2.5's draft mode works
+(`ugc-mobile/lib/seedance-preview/`): the resolution `preview`, named Preview, offered after 480p and
+1080p, goes out as `resolution: 480p, draft: true` on either endpoint at the 480p price, and its row
+keeps `preview`. Make final (`/api/generations/:id/finish`) sends the draft's task id, and nothing
+else, to `kling-4.5-preview/draft-to-video` as a creation of its own at the 1080p price. It is
+offered until 30 minutes before 14 days from the run's own start, which is never later than Kie's
+count from the draft's success. A 480p run is still a regular one: whether a draft looks the same is
+not known, so the default was left alone.
+
 Not verified by a run: no draft has been made or converted from this account. What a draft looks
 like beside a regular 480p run, and how close the 1080p final stays to it, need one paid pair
 (the cheapest is 3 s: 36 + 133 = 169 credits).
@@ -130,8 +146,9 @@ like beside a regular 480p run, and how close the 1080p final stays to it, need 
 
 - `auto` aspect ratio: the six fixed shapes cover it, and `auto` reads a ratio from the prompt.
 - An omitted `duration` (the prompt's length, or 30 s): it cannot be priced before the run.
-- Draft mode (above): every run goes without `draft`, so a 1080p run is a fresh generation at
-  the 1080p rate and a 480p run cannot be rendered again at 1080p.
+- Reference pictures (`kling-4.5-preview/reference-to-video`, added by Kie by 2026-12-26).
+- A finish of a 480p run: only a run sent `draft: true` can be converted, so a regular 480p run
+  cannot be rendered again at 1080p.
 
 ## Prompting
 

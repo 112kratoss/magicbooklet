@@ -2618,7 +2618,7 @@ function NodeEditorContent({
               label="Resolution"
               value={videoGenerateNode.resolution}
               onChange={(value) => onUpdateNode(node.id, { ...node.data, resolution: value } as Partial<WorkflowNodeData>)}
-              // Seedance 2.5's Preview is finished from Studio or the app (ugc-mobile/lib/seedance-preview),
+              // A Preview (Seedance 2.5, Kling 4.5) is finished from Studio or the app (ugc-mobile/lib/seedance-preview),
               // which a workflow step's result has no place in, so the builder keeps to final resolutions.
               options={videoModel.resolutions.filter((value) => value !== SEEDANCE_PREVIEW_RESOLUTION)}
             />

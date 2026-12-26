@@ -670,6 +670,8 @@ describe('listOwnerGenerationsForRoute', () => {
           workflow_settings: { resolution: '4k', seedancePreviewGenerationId: 'preview' },
         }),
         libraryRow({ id: 'other-model', model: 'seedance-2', category: 'video', workflow_settings: { resolution: 'preview' } }),
+        libraryRow({ id: 'kling-preview', model: 'kling-4.5-preview', category: 'video', workflow_settings: { resolution: 'preview' } }),
+        libraryRow({ id: 'kling-480p', model: 'kling-4.5-preview', category: 'video', workflow_settings: { resolution: '480p' } }),
       ],
       posts: [],
     }, 'detail=summary');
@@ -678,6 +680,8 @@ describe('listOwnerGenerationsForRoute', () => {
       preview: true,
       final: null,
       'other-model': null,
+      'kling-preview': true,
+      'kling-480p': null,
     });
   });
 
