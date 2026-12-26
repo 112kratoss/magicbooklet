@@ -46,13 +46,18 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * repinning HELD and android-config.test.ts's range to the new versions in
  * the same commit.
  *
- * HELD keeps 0.2.4 on 0.2.3's Expo versions. The 0.2.4 release bump (#1202)
- * took Expo's patches of the day, and @expo/metro-config 58.0.29 among them
- * made Android build 89 crash on every launch (release-bundle-load-order.test.ts
+ * HELD keeps 0.2.4 and 0.2.5 on 0.2.3's Expo versions. The 0.2.4 release bump
+ * (#1202) took Expo's patches of the day, and @expo/metro-config 58.0.29 among
+ * them made Android build 89 crash on every launch (release-bundle-load-order.test.ts
  * has the cause and fails on that version). The builds that replaced it were cut
- * with the versions below, so they share 0.2.3's runtime fingerprints. The next
- * release bump must move past each one: it can, once that test passes on the new
- * versions and a release build has been opened on both phones.
+ * with the versions below. 58.0.29 was still Expo's newest at the 0.2.5 bump
+ * (2026-12-27), so 0.2.5 keeps them too, and all four versions share one runtime
+ * fingerprint per platform. SKIPPED is that second hold's other half: the live
+ * list's gate runs on the bump, so `expo.install.exclude` names the patches
+ * passed over, each as the range Expo recommended that day. The next release
+ * bump must move past each held version and drop those entries: it can, once
+ * that test passes on the new versions and a release build has been opened on
+ * both phones.
  *
  * Earlier holds: 0.1.8's (#180) was taken by the 0.1.9 release bump (#763), and
  * 0.1.10 to 0.2.3 held nothing. Fill it again, with HELD_FOR set to the version in
@@ -60,7 +65,7 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * store build.
  */
 const DURABLE = ['react-native'];
-const HELD_FOR = '0.2.4';
+const HELD_FOR = '0.2.5';
 const HELD: Record<string, string> = {
   expo: '58.1.4',
   '@expo/metro-config': '58.0.28',
@@ -71,6 +76,16 @@ const HELD: Record<string, string> = {
   'expo-splash-screen': '58.0.15',
   'expo-updates': '58.0.24',
 };
+/** The patches HELD_FOR passed over. @expo/metro-config comes with expo, and the live list does not name it. */
+const SKIPPED = [
+  'expo@~58.1.5',
+  '@expo/ui@~58.2.1',
+  'expo-auth-session@~58.0.21',
+  'expo-linking@~58.0.18',
+  'expo-router@~58.1.2',
+  'expo-splash-screen@~58.0.16',
+  'expo-updates@~58.0.25',
+];
 
 /** Whether `version` (x.y.z, any pre-release ignored) comes after `than`. */
 function isLater(version: string | undefined, than: string) {
@@ -87,8 +102,14 @@ describe('expo.install.exclude', () => {
   const lock = JSON.parse(read('package-lock.json'));
   const version: string = JSON.parse(read('app.json')).expo.version;
 
-  it('names only the lasting holds', () => {
-    expect(exclude).toEqual(DURABLE);
+  it(`names only the lasting holds, and the patches ${HELD_FOR} passed over while the app is at it`, () => {
+    expect(exclude).toEqual(version === HELD_FOR ? [...DURABLE, ...SKIPPED] : DURABLE);
+  });
+
+  it('passes over no package that is not held', () => {
+    for (const entry of SKIPPED) {
+      expect(HELD, entry).toHaveProperty([entry.slice(0, entry.lastIndexOf('@'))]);
+    }
   });
 
   it(`holds each Expo package at its ${HELD_FOR} version, and lets go of it at the release bump`, () => {
