@@ -77,6 +77,7 @@ import { buildCommentMenu } from '@/lib/comment-menu';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { useReducedMotion } from '@/lib/motion';
 import { actionSheetFromMenu, hasNativeMenuItems, type NativeMenuModel } from '@/lib/native-menu';
+import { holdUpdatePrompt } from '@/lib/update-prompt-holds';
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
@@ -206,6 +207,13 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
   const [sortChoice, setSortChoice] = useState<{ postId: string; sort: PostCommentSort } | null>(null);
   const sort = sortChoice?.postId === postId ? sortChoice.sort : DEFAULT_POST_COMMENT_SORT;
   const [draft, setDraft] = useState('');
+  // A thread docked beside Home's feed, with words in it a restart would lose:
+  // no app update asks over it. The sheet's own host holds that for the sheet.
+  const dockedDraft = visible && presentation !== 'sheet' && draft.trim() !== '';
+  useEffect(() => {
+    if (!dockedDraft) return;
+    return holdUpdatePrompt();
+  }, [dockedDraft]);
   const [replyTo, setReplyTo] = useState<PostComment | null>(null);
   // The handle a reply to a reply opened its draft with: a change of target
   // replaces it, and it alone is nothing to send.

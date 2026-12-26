@@ -8,6 +8,7 @@ import Svg, { Circle } from 'react-native-svg';
 
 import { CLAIM_CONFETTI_MS, ClaimConfetti, type ClaimOrigin } from '@/components/claim-confetti';
 import { AppText, IconButton, PrimaryButton } from '@/components/ui';
+import { acquireActivityLock } from '@/lib/app-activity';
 import { useAuth } from '@/lib/auth';
 import { haptic } from '@/lib/haptics';
 import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
@@ -161,6 +162,12 @@ function WelcomeCreditsPopupForAccount() {
   }, [refreshProfile]);
 
   const visible = Boolean(offered) && !dismissed;
+  // While it is up no update asks over it, or restarts the app out from under
+  // a claim (lib/app-update-policy.ts).
+  useEffect(() => {
+    if (!visible) return;
+    return acquireActivityLock('welcome-credits');
+  }, [visible]);
   // The figure: what was offered, then what the claim granted.
   const amount = granted ?? offered?.amount ?? 25;
   const landed = phase === 'claimed' && count >= amount;

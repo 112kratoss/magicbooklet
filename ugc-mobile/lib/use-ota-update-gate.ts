@@ -1,10 +1,10 @@
 /**
- * Applies a downloaded OTA update when — and only when — the policy allows.
+ * Applies a downloaded OTA update, or asks about it, when the policy allows.
  *
  * expo-updates already downloads in the background and applies at the next cold
  * start. This hook exists to shorten that wait safely; it decides nothing
- * itself, it gathers the four facts `decideUpdateAction` asks for and carries
- * out the answer. If it were deleted tomorrow the app would still receive every
+ * itself, it gathers the facts `decideUpdateAction` asks for and carries out
+ * the answer. If it were deleted tomorrow the app would still receive every
  * update, just later.
  *
  * Whether an update is critical is the server's to say (`criticalUpdate` on
@@ -13,13 +13,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Keyboard } from 'react-native';
 import * as Updates from 'expo-updates';
 
 import type { MagicbookletApiClient } from './api-client';
 import { hasActiveWork, subscribeToActivity } from './app-activity';
 import { claimAppReload, releaseAppReload } from './app-reload-claim';
-import { decideUpdateActionNow, type UpdateDecision } from './app-update-policy';
+import { decideUpdateActionNow, type DismissedPrompt, type UpdateDecision } from './app-update-policy';
 import {
   IDLE_CLOCK,
   advanceBackgroundClock,
@@ -28,14 +28,17 @@ import {
   type AppLifecycleState,
   type BackgroundClock,
 } from './ota-update-gate';
-import { checkAndFetchUpdate, effectiveBackgroundedForMs, shouldCheckForUpdateOnReturn } from './ota-update-check';
+import { readOtaUpdateAttempt, writeOtaUpdateAttempt } from './ota-update-attempt';
+import { OTA_CHECK_TICK_MS, checkAndFetchUpdate, shouldCheckForUpdate } from './ota-update-check';
 import type { MobileCriticalUpdate } from './types';
 
 export type OtaUpdateGate = {
-  /** True while the critical-update sheet should be on screen. */
-  criticalPromptVisible: boolean;
-  /** Apply the update now, from the sheet's restart button. */
-  applyNow: () => void;
+  /** True while the update sheet should be on screen. */
+  promptVisible: boolean;
+  /** The waiting update is flagged critical, which the sheet says. */
+  promptCritical: boolean;
+  /** Restart into the update now, from the sheet's button. */
+  updateNow: () => void;
   /** Keep working. This update will not prompt again in this session. */
   dismissPrompt: () => void;
 };
@@ -43,26 +46,51 @@ export type OtaUpdateGate = {
 /** What the server said about one downloaded update. */
 type ServerCriticalAnswer = { updateId: string; criticalUpdate: MobileCriticalUpdate | null };
 
-export function useOtaUpdateGate(api: Pick<MagicbookletApiClient, 'getAppVersion'>): OtaUpdateGate {
-  const { isUpdatePending, isRestarting, downloadedUpdate } = Updates.useUpdates();
-  const [criticalPromptVisible, setCriticalPromptVisible] = useState(false);
+export function useOtaUpdateGate(
+  api: Pick<MagicbookletApiClient, 'getAppVersion'>,
+  { atCalmPlace, covered }: {
+    /** The person is on a screen where a routine update may ask (`isUpdatePromptPlace`), with nothing open over it. */
+    atCalmPlace: boolean;
+    /** Something above the sheet would hide it. */
+    covered: boolean;
+  },
+): OtaUpdateGate {
+  const { isUpdatePending: isDownloaded, isRestarting, downloadedUpdate } = Updates.useUpdates();
+  // The update the last restart was for (lib/ota-update-attempt.ts); undefined until it is read.
+  const [attemptedUpdateId, setAttemptedUpdateId] = useState<string | null | undefined>(undefined);
+  const [prompting, setPrompting] = useState(false);
   const [serverAnswer, setServerAnswer] = useState<ServerCriticalAnswer | null>(null);
   const clockRef = useRef<BackgroundClock>(IDLE_CLOCK);
-  const dismissedRef = useRef(false);
+  const dismissedRef = useRef<DismissedPrompt>('none');
   const reloadingRef = useRef(false);
   // The update the server has been asked about, so each is asked about once.
   const askedUpdateIdRef = useRef<string | null>(null);
-  // The check on return (lib/ota-update-check.ts): when the app last came back, whether an update
-  // already waited then, when the server was last asked, and whether it is being asked now.
-  const returnedAtRef = useRef<number | null>(null);
-  const pendingAtReturnRef = useRef(false);
+  // The checks after launch (lib/ota-update-check.ts): when the server was last asked, and whether
+  // it is being asked now. expo-updates runs checks, downloads and restarts one at a time, so a
+  // restart asked for behind a check would wait for the network and land on someone already at
+  // work: the two are kept apart below, and the end of a check is a moment to decide.
   const lastCheckAtRef = useRef<number | null>(null);
   const checkingRef = useRef(false);
+  const [checksEnded, setChecksEnded] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void readOtaUpdateAttempt().then((updateId) => {
+      if (active) setAttemptedUpdateId(updateId);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // A rollback directive has no id, and is never the server's to flag.
-  const pendingUpdateId = isUpdatePending && typeof downloadedUpdate?.updateId === 'string'
+  const pendingUpdateId = isDownloaded && typeof downloadedUpdate?.updateId === 'string'
     ? downloadedUpdate.updateId
     : null;
+  // An update the last restart was for and did not start is not one to ask about, or to restart
+  // into again: expo-updates would only start the old bundle.
+  const failedToStart = pendingUpdateId !== null && pendingUpdateId === attemptedUpdateId;
+  const isUpdatePending = isDownloaded && attemptedUpdateId !== undefined && !failedToStart;
   const isCritical = isCriticalUpdate(
     downloadedUpdate,
     serverAnswer && serverAnswer.updateId === pendingUpdateId ? serverAnswer.criticalUpdate : null,
@@ -93,71 +121,86 @@ export function useOtaUpdateGate(api: Pick<MagicbookletApiClient, 'getAppVersion
     // the next one.
     if (!claimAppReload()) return;
     reloadingRef.current = true;
-    Updates.reloadAsync().catch(() => {
+    const noted = pendingUpdateId === null ? Promise.resolve() : writeOtaUpdateAttempt(pendingUpdateId);
+    noted.then(() => {
+      // A run or a purchase that began while the id was written is not cut through.
+      if (hasActiveWork()) throw new Error('Work began before the restart');
+      return Updates.reloadAsync();
+    }).catch(() => {
       // A failed reload is not worth surfacing. The update stays pending and
       // lands at the next cold start, which is exactly where it would have
       // landed if this hook did not exist.
       reloadingRef.current = false;
       releaseAppReload();
     });
-  }, []);
+  }, [pendingUpdateId]);
 
-  const evaluate = useCallback(() => {
-    if (!Updates.isEnabled || isRestarting || reloadingRef.current) return;
+  // The absence is told only as the app comes back. A decision made later, a render finishing in
+  // front of someone who returned a minute ago, is about a person using the app: they are asked.
+  const evaluate = useCallback((backgroundedForMs = 0): UpdateDecision => {
+    if (!Updates.isEnabled || isRestarting || reloadingRef.current || checkingRef.current) return 'wait';
 
-    const decision: UpdateDecision = decideUpdateActionNow({
+    const decision = decideUpdateActionNow({
       isUpdatePending,
       isCritical,
-      backgroundedForMs: effectiveBackgroundedForMs({
-        backgroundedForMs: clockRef.current.backgroundedForMs,
-        pendingAtReturn: pendingAtReturnRef.current,
-        returnedAtMs: returnedAtRef.current,
-      }),
-      criticalPromptDismissed: dismissedRef.current,
+      backgroundedForMs,
+      atCalmPlace: atCalmPlace && !Keyboard.isVisible(),
+      isCovered: covered,
+      dismissed: dismissedRef.current,
     });
 
     if (decision === 'apply-silently') reload();
-    else if (decision === 'prompt') setCriticalPromptVisible(true);
-  }, [isCritical, isRestarting, isUpdatePending, reload]);
+    else if (decision === 'prompt') setPrompting(true);
+    return decision;
+  }, [atCalmPlace, covered, isCritical, isRestarting, isUpdatePending, reload]);
 
-  // A return after a long absence asks the update server, never during a purchase, a run or an
-  // upload, and at most once per interval. What it fetches makes `isUpdatePending` true, and the
-  // gate decides on that as on any download. Failures leave the cold start's check.
+  // Asks the update server, never during a purchase, a run or an upload, nor under the sheet or
+  // behind a restart, and at most once per interval. The gate decides on what it fetches as on any
+  // download. Failures leave the cold start's check.
   const checkForUpdate = useCallback(() => {
+    if (isRestarting || reloadingRef.current) return;
     const nowMs = Date.now();
-    if (!shouldCheckForUpdateOnReturn({
+    if (!shouldCheckForUpdate({
       enabled: Updates.isEnabled,
-      isUpdatePending,
+      asking: prompting,
       checking: checkingRef.current,
       hasActiveWork: hasActiveWork(),
-      backgroundedForMs: clockRef.current.backgroundedForMs,
       lastCheckAtMs: lastCheckAtRef.current,
       nowMs,
     })) return;
     checkingRef.current = true;
     lastCheckAtRef.current = nowMs;
-    void checkAndFetchUpdate(Updates).finally(() => {
+    void checkAndFetchUpdate(Updates, pendingUpdateId).finally(() => {
       checkingRef.current = false;
+      setChecksEnded((ended) => ended + 1);
     });
-  }, [isUpdatePending]);
+  }, [isRestarting, pendingUpdateId, prompting]);
 
-  // Three signals, not a timer. A timer would fire mid-generation, get vetoed
-  // by the activity lock, and burn battery re-asking; these are the three
-  // moments where the answer can actually have changed.
+  // The decision follows signals, not a timer: a return, a download or its
+  // answer landing, a check ending, a screen or the keyboard leaving, the last
+  // activity lock releasing. These are the moments where the answer can have
+  // changed.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       const previous = clockRef.current;
       clockRef.current = advanceBackgroundClock(previous, next as AppLifecycleState, Date.now());
       if (isReturnFromBackground(previous, next as AppLifecycleState)) {
-        returnedAtRef.current = Date.now();
-        pendingAtReturnRef.current = isUpdatePending;
         askServer();
-        evaluate();
-        checkForUpdate();
+        if (evaluate(clockRef.current.backgroundedForMs) === 'wait') checkForUpdate();
       }
     });
     return () => subscription.remove();
-  }, [askServer, checkForUpdate, evaluate, isUpdatePending]);
+  }, [askServer, checkForUpdate, evaluate]);
+
+  // An update published while the app stays open. The first check is due one
+  // interval after launch, where expo-updates has just made its own.
+  useEffect(() => {
+    lastCheckAtRef.current ??= Date.now();
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') checkForUpdate();
+    }, OTA_CHECK_TICK_MS);
+    return () => clearInterval(timer);
+  }, [checkForUpdate]);
 
   // A download finishing: the server is asked about it, and its answer
   // arriving is another chance to decide.
@@ -167,23 +210,48 @@ export function useOtaUpdateGate(api: Pick<MagicbookletApiClient, 'getAppVersion
 
   useEffect(() => {
     evaluate();
+  }, [checksEnded, evaluate]);
+
+  // A notification can open another screen under a sheet that is up. It steps
+  // aside, and whether to ask is decided afresh once the person is back: they
+  // may have started a render meanwhile.
+  useEffect(() => {
+    if (covered || (!atCalmPlace && !isCritical)) setPrompting(false);
+  }, [atCalmPlace, covered, isCritical]);
+
+  // Nobody is asked over a keyboard they are typing on.
+  useEffect(() => {
+    const subscription = Keyboard.addListener('keyboardDidHide', () => evaluate());
+    return () => subscription.remove();
   }, [evaluate]);
 
   // The last activity lock releasing — a generation that vetoed the update a
-  // minute ago has finished, and the user is now idle on a results screen.
+  // minute ago has finished, and the user is now idle on a results screen. And
+  // one taken under a sheet that is up, as a creator resumes its saved run: the
+  // sheet goes, unanswered, and the release asks again.
   useEffect(() => subscribeToActivity((busy) => {
-    if (!busy) evaluate();
+    if (busy) setPrompting(false);
+    else evaluate();
   }), [evaluate]);
 
-  const applyNow = useCallback(() => {
-    setCriticalPromptVisible(false);
+  const answer = useCallback(() => {
+    dismissedRef.current = isCritical ? 'critical' : 'routine';
+    setPrompting(false);
+  }, [isCritical]);
+
+  // Answered either way: a restart that fails leaves the update pending, and
+  // asking again would only fail again.
+  const updateNow = useCallback(() => {
+    // Work began as the sheet was leaving: nothing restarts through it.
+    if (hasActiveWork()) return;
+    answer();
     reload();
-  }, [reload]);
+  }, [answer, reload]);
 
-  const dismissPrompt = useCallback(() => {
-    dismissedRef.current = true;
-    setCriticalPromptVisible(false);
-  }, []);
-
-  return { criticalPromptVisible, applyNow, dismissPrompt };
+  return {
+    promptVisible: prompting,
+    promptCritical: isCritical,
+    updateNow,
+    dismissPrompt: answer,
+  };
 }

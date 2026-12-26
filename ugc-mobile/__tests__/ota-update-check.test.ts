@@ -1,44 +1,40 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { FOREGROUND_RELOAD_THRESHOLD_MS } from '../lib/app-update-policy';
 import {
   OTA_CHECK_MIN_INTERVAL_MS,
   checkAndFetchUpdate,
-  effectiveBackgroundedForMs,
-  shouldCheckForUpdateOnReturn,
+  shouldCheckForUpdate,
 } from '../lib/ota-update-check';
 
 const NOW = 10 * 60 * 60 * 1000;
 const base = {
   enabled: true,
-  isUpdatePending: false,
+  asking: false,
   checking: false,
   hasActiveWork: false,
-  backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS,
   lastCheckAtMs: null,
   nowMs: NOW,
 };
 
 // Audit 2026-11-27, finding 2: nothing asked the update server after launch, so a fix reached a
-// phone only at its next cold start. A return after the reload threshold now asks.
-describe('whether a return from the background asks the update server', () => {
-  it('asks after the foreground-reload threshold', () => {
-    expect(shouldCheckForUpdateOnReturn(base)).toBe(true);
+// phone only at its next cold start. Since 2026-12-26 a return and the time spent in the app both ask.
+describe('whether the app asks the update server', () => {
+  it('asks when nothing is under way', () => {
+    expect(shouldCheckForUpdate(base)).toBe(true);
   });
 
   it.each([
     ['in Expo Go or the dev client, where expo-updates is inert', { enabled: false }],
-    ['while an update already waits', { isUpdatePending: true }],
+    ['while the person is being asked about one', { asking: true }],
     ['while a check is still running', { checking: true }],
     ['during a purchase, a generation or an upload', { hasActiveWork: true }],
-    ['after a shorter absence', { backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS - 1 }],
     ['within the minimum interval of the last check', { lastCheckAtMs: NOW - OTA_CHECK_MIN_INTERVAL_MS + 1 }],
   ])('does not ask %s', (_name, overrides) => {
-    expect(shouldCheckForUpdateOnReturn({ ...base, ...overrides })).toBe(false);
+    expect(shouldCheckForUpdate({ ...base, ...overrides })).toBe(false);
   });
 
   it('asks again once the minimum interval has passed', () => {
-    expect(shouldCheckForUpdateOnReturn({ ...base, lastCheckAtMs: NOW - OTA_CHECK_MIN_INTERVAL_MS })).toBe(true);
+    expect(shouldCheckForUpdate({ ...base, lastCheckAtMs: NOW - OTA_CHECK_MIN_INTERVAL_MS })).toBe(true);
   });
 });
 
@@ -59,6 +55,20 @@ describe('checking and fetching', () => {
     expect(notCalled).not.toHaveBeenCalled();
   });
 
+  // Review of #1211: checks stopped for good once an update waited, so a critical fix published
+  // after someone's Not now to a routine one was never found in that session.
+  it('fetches a newer update over the one already waiting, and never that one again', async () => {
+    const fetchUpdateAsync = vi.fn(async () => ({ isNew: true }));
+    const offering = (id: string) => ({
+      checkForUpdateAsync: async () => ({ isAvailable: true, manifest: { id } }),
+      fetchUpdateAsync,
+    });
+    await expect(checkAndFetchUpdate(offering('update-1'), 'update-1')).resolves.toBe('none');
+    expect(fetchUpdateAsync).not.toHaveBeenCalled();
+    await expect(checkAndFetchUpdate(offering('update-2'), 'update-1')).resolves.toBe('fetched');
+    expect(fetchUpdateAsync).toHaveBeenCalledTimes(1);
+  });
+
   it('swallows every failure', async () => {
     await expect(checkAndFetchUpdate({
       checkForUpdateAsync: async () => { throw new Error('offline'); },
@@ -72,24 +82,5 @@ describe('checking and fetching', () => {
       checkForUpdateAsync: () => { throw new Error('sync throw'); },
       fetchUpdateAsync: vi.fn(),
     })).resolves.toBe('failed');
-  });
-});
-
-// The check only downloads: an update it fetched never reloads the app in the foreground, where
-// someone may have started typing. The gate applies it at the next long return or cold start.
-describe('how long the gate reads the app as away', () => {
-  const away = FOREGROUND_RELOAD_THRESHOLD_MS + 1;
-
-  it('keeps the absence for an update that waited at the return', () => {
-    expect(effectiveBackgroundedForMs({ backgroundedForMs: away, pendingAtReturn: true, returnedAtMs: NOW - 3_600_000 })).toBe(away);
-  });
-
-  it('reads an update that arrived after the return as not away, however soon it landed', () => {
-    expect(effectiveBackgroundedForMs({ backgroundedForMs: away, pendingAtReturn: false, returnedAtMs: NOW - 1 })).toBe(0);
-    expect(effectiveBackgroundedForMs({ backgroundedForMs: away, pendingAtReturn: false, returnedAtMs: NOW - 60_000 })).toBe(0);
-  });
-
-  it('keeps it before any return (a cold start)', () => {
-    expect(effectiveBackgroundedForMs({ backgroundedForMs: 0, pendingAtReturn: false, returnedAtMs: null })).toBe(0);
   });
 });

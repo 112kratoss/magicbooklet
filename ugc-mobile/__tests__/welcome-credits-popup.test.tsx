@@ -87,6 +87,7 @@ vi.mock('@/lib/use-onboarding-destination', () => ({
 
 import { CLAIM_CONFETTI_MS } from '../components/claim-confetti';
 import { WelcomeCreditsPopup } from '../components/welcome-credits-popup';
+import { __resetActivityLocksForTest, activeWorkReasons } from '../lib/app-activity';
 import { markWelcomeReturn, resetWelcomePopupThisRun, wasWelcomePopupDismissedThisRun, WELCOME_COUNT_UP_MS } from '../lib/welcome-popup';
 
 const trees: renderer.ReactTestRenderer[] = [];
@@ -160,6 +161,35 @@ describe('the welcome-credits popup over Home (owner 11-09)', () => {
     tree = mount();
     await act(async () => { await flush(); await flush(); });
     expect(text(tree)).not.toContain('Invite');
+  });
+
+  // No app update asks over the popup or restarts the app through a claim (lib/app-update-policy.ts).
+  it('holds the app busy while it is up, through a close, a switch of account and an unmount', () => {
+    __resetActivityLocksForTest();
+    const tree = mount();
+    expect(activeWorkReasons()).toEqual(['welcome-credits']);
+
+    // The next account has nothing to claim.
+    harness.user = { id: 'creator-2' };
+    harness.welcome = undefined;
+    act(() => { tree.update(<WelcomeCreditsPopup />); });
+    expect(activeWorkReasons()).toEqual([]);
+
+    harness.user = { id: 'creator-3' };
+    harness.welcome = { status: 'eligible', identityComplete: true, amount: 25 };
+    act(() => { tree.update(<WelcomeCreditsPopup />); });
+    expect(activeWorkReasons()).toEqual(['welcome-credits']);
+    act(() => { close(tree).props.onPress(); });
+    expect(activeWorkReasons()).toEqual([]);
+
+    const other = mount();
+    expect(activeWorkReasons()).toEqual([]);
+    harness.user = { id: 'creator-4' };
+    act(() => { other.update(<WelcomeCreditsPopup />); });
+    expect(activeWorkReasons()).toEqual(['welcome-credits']);
+    act(() => { other.unmount(); });
+    trees.splice(trees.indexOf(other), 1);
+    expect(activeWorkReasons()).toEqual([]);
   });
 
   it('offers the credits with one Claim button and no "later"', () => {
