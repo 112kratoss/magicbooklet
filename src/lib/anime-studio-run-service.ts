@@ -31,7 +31,7 @@ import {
   type AiUsageLedger,
 } from '@/lib/ai-usage-ledger';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
-import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, type FilmTry, type RememberedFilm } from '@/lib/film-refusal-memory';
+import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, withOwnNames, type FilmTry, type RememberedFilm } from '@/lib/film-refusal-memory';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { quotePublishedGenerationModel } from '@/lib/generation-model-catalog-store';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
@@ -564,7 +564,8 @@ function filmedCast({ cast, filmed }: FilmedScene): readonly AnimeStudioScene['c
  * The run's films with the one that has just settled: finished, or refused once it was made. One the
  * provider lost, or turned down unmade, says nothing of who was in it. Who that was is kept only for a
  * template that looks back on it, and only of characters the film model knows from their own series:
- * other people's films are staged by it, so nobody real and nobody a person made up is ever in it.
+ * other people's films are staged by it, so nobody real and nobody a person made up is ever in it. One
+ * with no name of their own is kept as somebody, so that the others are not blamed for them.
  */
 function withSettledFilm(context: PassContext, row: AnimeStudioRunRow, generations: Map<string, GenerationRow>): Partial<AnimeStudioRunRow> {
   const film = row.status === 'filming' ? toMachineState(row, generations).video : null;
@@ -572,7 +573,7 @@ function withSettledFilm(context: PassContext, row: AnimeStudioRunRow, generatio
   const refused = film.status === 'failed';
   if (refused && (sortGenerationFailure(film.errorMessage) !== 'content_filter' || (film.tookMs ?? 0) < FILM_JUDGED_AFTER_MS)) return {};
   const isKept = recipeOf(row).keepsRefusedFacesAway === true && !filmsPhoto(row.scene);
-  const characters = (isKept ? filmedCast(row.scene) : []).filter(({ realPerson, known, sourceNames }) => known === true && !realPerson && sourceNames.length > 0)
+  const characters = (isKept ? withOwnNames(filmedCast(row.scene), row.scene.sourceWorks) : []).filter(({ realPerson, known }) => known === true && !realPerson)
     .map(({ sourceNames, faceAway }) => ({ names: [...sourceNames], face: faceAway !== true }));
   return { film_tries: [...readFilmTries(row.film_tries), { at: new Date(context.deps.now()).toISOString(), refused, characters }] };
 }
