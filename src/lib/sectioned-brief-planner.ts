@@ -87,7 +87,7 @@ export function briefPictures(context?: EnhancerContext): BriefPicture[] {
   const sent = context?.frameImageUrls ?? [];
   // A frame that is not uploaded, or whose address may not be read, is left out with no word of
   // which it was: the one that came is then not called the start frame, whose look opens the film.
-  const eitherFrame = sent.length === 1 && context?.hasStartImage === true && context.hasEndImage === true;
+  const eitherFrame = sent.length === 1 && context?.hasEndImage === true && context.hasStartImage !== false;
   const frames = sent.map((url, index) => ({
     url,
     is: eitherFrame

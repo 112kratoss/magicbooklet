@@ -158,6 +158,12 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
       '0-1: impact frame\n1-4: she runs\n4-10: she jumps',
       '0:00 to 0:01 impact frame, 0:01 to 0:04 she runs, then she jumps',
       'open on an impact frame held for 1 second, then she runs and jumps',
+      '[0:00] impact frame [0:01] she runs [0:04] she jumps',
+      '0:00 impact frame, 0:01 she runs, 0:04 she jumps',
+      '0s: impact frame, 1s: she runs, 4s: she jumps',
+      '0-1 impact frame\n1-4 she runs\n4-10 she jumps',
+      'Shot 1, 0-1, impact frame. Shot 2, 1-4, she runs. Shot 3, 4-10, she jumps',
+      'an impact frame for one second, she runs for three seconds, then she jumps',
     ]) {
       expect(windows(timed), timed).toEqual(['0-1', '1-4', '4-10']);
     }
@@ -195,6 +201,50 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(end - start).toBeGreaterThan(4.5);
   });
 
+  it('reads no timing in words that time no shot of the plan', () => {
+    // Each of these took the time away from the line of the first shot (second review of #1215).
+    const line = 'MIRA: "This serum dries in seconds and leaves nothing on your skin at all"';
+    const first = (userPrompt: string) => {
+      const shots = shotsWith([2, 4, 4]).slice(0, 3).map((shot: Record<string, unknown>, index: number) => ({ ...shot, dialogue: index === 0 ? line : '' }));
+      const [start, end] = windowsOf(compiled(plan({ shots }), { duration: 10 }, 'kling-4.5-preview', userPrompt))[0].split('-').map(Number);
+      return end - start;
+    };
+    for (const untimed of [
+      'a woman holds a serum and says it',
+      'a woman (25-35) holds a serum and says it',
+      'ages 25-30: a woman talks',
+      'Shots 1-3: locked camera, she talks',
+      'she says "it dries in 5 to 10 seconds flat"',
+      'she says "it dries in 2 seconds"',
+      'an 80s/90s look, she talks',
+      'a woman in her 20s talks for a 10 second ad',
+    ]) {
+      expect(first(untimed), untimed).toBeGreaterThan(4.5);
+    }
+    expect(first('0-2s: she talks. 2-6s: the bottle. 6-10s: her smile')).toBe(2);
+  });
+
+  it('gives one stated length to the shot it can be, not to the one whose line needs more', () => {
+    const shots = shotsWith([3, 3, 4]).slice(0, 3).map((shot: Record<string, unknown>, index: number) => (
+      { ...shot, dialogue: index === 1 ? 'MIRA: "I told you I would be here well before the rain did"' : '' }
+    ));
+    const windows = windowsOf(compiled(plan({ shots }), { duration: 10 }, 'kling-4.5-preview', 'hold on her face for 3 seconds, then she says it'));
+    const [start, end] = windows[1].split('-').map(Number);
+    expect(windows[0]).toBe('0-3');
+    expect(end - start).toBeGreaterThan(4.5);
+    // Every shot that long, where the creator says so.
+    expect(windowsOf(compiled(plan({ shots: shots.map((shot: Record<string, unknown>) => ({ ...shot, seconds: 3 })) }), { duration: 9 }, 'kling-4.5-preview', 'three shots, 3 seconds each'))).toEqual(['0-3', '3-6', '6-9']);
+  });
+
+  it('reads a long prompt in one pass', () => {
+    // A digit and 100,000 spaces held the server for over ten seconds.
+    for (const long of [`1${' '.repeat(100_000)}x`, '1'.repeat(40_000), '1 '.repeat(20_000), `(${'\n'.repeat(100_000)}1`, '1-'.repeat(20_000), '0:01 '.repeat(8_000), '3-4 '.repeat(25_000), '3.17s '.repeat(20_000)]) {
+      const started = performance.now();
+      compiled(plan(), { duration: 15 }, 'kling-4.5-preview', long);
+      expect(performance.now() - started, long.slice(0, 6)).toBeLessThan(2000);
+    }
+  });
+
   it('keeps what a hard cut lands on, unless its shots already say it', () => {
     const cutOn = (transition: string) => {
       const shots = shotsWith([1.5, 2, 4.5, 7]);
@@ -204,6 +254,8 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(cutOn('hard cut on the gunshot')).toMatch(/^1\.5-3\.5s: Hard cut on the gunshot\. Tracking close-up/m);
     expect(cutOn('hard cut on the sprint')).toMatch(/^1\.5-3\.5s: Tracking close-up/m);
     expect(cutOn('straight cut')).toMatch(/^1\.5-3\.5s: Tracking close-up/m);
+    // Words of it found apart tell something else: "slap … tar" and "Low wide shot".
+    expect(cutOn('hard cut on the low slap')).toMatch(/^1\.5-3\.5s: Hard cut on the low slap\./m);
   });
 
   it('speaks the creator\'s line once, in its shot, and closes on what to leave out', () => {
@@ -508,6 +560,8 @@ describe('Kling 4.5 Preview start frames and picture sheets', () => {
     expect(both).toContain('1 is the start frame; 2 is the end frame');
     const end = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15, hasStartImage: false, hasEndImage: true, frameImageUrls: ['https://cdn.example/end.png'] }, 'they fight');
     expect(end).toContain('1 is the end frame');
+    const unsaid = buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15, hasEndImage: true, frameImageUrls: ['https://cdn.example/end.png'] }, 'they fight');
+    expect(unsaid).not.toMatch(/1 is the start frame[.;]/);
   });
 
   it('writes no sheet for one picture, for a run with no frame, or for a later shot of a run', () => {

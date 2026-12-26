@@ -4456,30 +4456,93 @@ const OPENS_ON_IMPACT_DRAWING = /^(?:an?\s+)?(?:[\p{L}-]+\s+){0,3}(?:impact|ink)
 /** The longest an impact drawing is held: one written at 2.6 seconds is a still, not a hit. */
 const IMPACT_DRAWING_SECONDS = 0.4;
 
-/** A range with no unit that can only be a shot's: in brackets of its own, or a label ("0-3: she runs"). */
-const BARE_SHOT_RANGE = /(?<=[[(]\s*)(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)(?=\s*[\])])|(?<![\d.:])(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)(?=\s*:(?!\d))/g;
+/** A time a creator writes: "3", "1.5" or, on a clock, "0:03". Its digits are bounded, so a long run of them is read once. */
+const STATED_TIME = String.raw`(?<![\d.:])(?:\d{1,2}:\d{2}(?:\.\d{1,2})?|\d{1,3}(?:\.\d{1,2})?)(?!\d|:\d|\.\d)`;
+const SECONDS_UNIT = String.raw`[ -]?(?:s|secs?|seconds?)\b`;
+/** "0-3s", "0:00 to 0:03", "[0-1]", "4-10": from, its unit, to, its unit, and the mark that makes it a label. */
+const STATED_RANGE = new RegExp(`(${STATED_TIME})(${SECONDS_UNIT})? ?(?:[-–—]|to|until) ?(${STATED_TIME})(${SECONDS_UNIT})?( ?[:\\])])?`, 'gi');
+const STATED_CLOCK = /(?<![\d.:])\d{1,2}:\d{2}(?:\.\d{1,2})?(?!\d|:\d|\.\d)/g;
+const STATED_LENGTH = new RegExp(`(${STATED_TIME})${SECONDS_UNIT}`, 'gi');
+const SECONDS_IN_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+
+function statedSeconds(time: string): number {
+  const [minutes, seconds] = time.split(':');
+  return seconds === undefined ? Number(minutes) : Number(minutes) * 60 + Number(seconds);
+}
+
+const sameSeconds = (one: number, other: number) => Math.abs(one - other) < 0.05;
 
 /**
- * What a creator's prompt times itself. `all`: its shots, by a range in seconds, on a clock or in
- * brackets, or by two lengths. `lengths`: the lengths it states, one of which alone times the shot
- * of the plan that was given it ("hold on her face for 3 seconds"). The clip's own length times no
- * shot, and a decade is no length ("a 1980s kitchen", "the '90s").
+ * The shots of a plan that the creator timed, whose seconds are then theirs. What a prompt says is a
+ * timing only where a shot of the plan has it, since the planner is told to keep a creator's timings:
+ * read from the words alone, an age ("a woman (25-35)") or "shots 1-3" was one (reviews of #1215).
+ *
+ * `placed`: a shot runs just when they said, by a range ("0-3s", "0:00 to 0:03") that starts the clip,
+ * goes on from another or is a label, or by the times shots start at ("[0:00] … [0:03] …"). A length
+ * alone ("hold on her face for 3 seconds") goes to a shot that long, first to one whose own line fits
+ * in it (`needed`), and to no more shots than it is said of. What the prompt quotes times nothing, nor
+ * does the clip's own length.
  */
-function creatorTimings(prompt: string, clipSeconds: number | null): { all: boolean; lengths: number[] } {
-  const userPrompt = prompt.replace(/(?:\b\d{3,4}|['’]\d0)s\b/g, ' ');
-  const inRanges = /\d(?:\.\d+)?\s*s?\s*(?:[-–—]|to)\s*\d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b/i.test(userPrompt)
-    || /\b\d{1,2}:\d{2}\s*(?:[-–—]|to)\s*\d{1,2}:\d{2}\b/i.test(userPrompt)
-    || [...userPrompt.matchAll(BARE_SHOT_RANGE)].some((range) => Number(range[1] ?? range[3]) < Number(range[2] ?? range[4]));
-  const lengths = [...userPrompt.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)[\s-]*(?:s|secs?|seconds?)\b/gi)]
-    .map((match) => Number(match[1]))
-    .filter((seconds) => seconds !== clipSeconds);
-  return { all: inRanges || lengths.length > 1, lengths };
+function creatorTimedShots(
+  asked: string,
+  seconds: Array<number | null>,
+  { clipSeconds, opensAt, needed }: { clipSeconds: number | null; opensAt: number; needed: number[] },
+): { shots: Set<number>; placed: boolean } {
+  const text = normalizeWhitespace(asked).replace(
+    /\b([a-z]+)(?=[ -](?:seconds?|secs?)\b)/gi,
+    (word) => String(SECONDS_IN_WORDS.indexOf(word.toLowerCase()) + 1 || word),
+  );
+  const ranges = [...text.matchAll(STATED_RANGE)]
+    .map(([, from, fromUnit, to, toUnit, label]) => ({
+      from: statedSeconds(from),
+      to: statedSeconds(to),
+      isLabel: Boolean(label && (fromUnit || toUnit || to.includes(':'))),
+    }))
+    .filter(({ from, to }) => from < to);
+  const ends = new Set(ranges.map(({ to }) => to));
+  const windows = ranges.filter(({ from, isLabel }) => from === 0 || isLabel || ends.has(from));
+  const rest = text.replace(STATED_RANGE, ' ');
+  const clock = [...rest.matchAll(STATED_CLOCK)].map(([time]) => statedSeconds(time));
+  const lengths = [...rest.matchAll(STATED_LENGTH)].map(([, time]) => statedSeconds(time))
+    .filter((length) => clipSeconds === null || !sameSeconds(length, clipSeconds));
+
+  let cursor = opensAt;
+  const planned = seconds.map((length, index) => {
+    const start = index === 0 ? 0 : cursor;
+    cursor += length ?? Number.NaN;
+    return { start, end: cursor };
+  });
+  const last = planned.length - 1;
+  const among = (times: number[], time: number) => times.some((stated) => sameSeconds(stated, time));
+  // "0s: …, 3s: …, 7s: …" reads as lengths too, so it is a list of starts only where every shot has its own.
+  const startsInSeconds = last > 1 && planned.slice(1).every(({ start }) => among(lengths, start));
+  const shots = new Set(planned.flatMap(({ start, end }, index) => (
+    startsInSeconds
+      || windows.some(({ from, to }) => sameSeconds(from, start) && sameSeconds(to, end))
+      || (last > 0 && (index === 0 || among(clock, start)) && (index === last || among(clock, end)))
+      ? [index]
+      : []
+  )));
+  const placed = shots.size > 0;
+
+  const ofEachShot = /\b(?:each|apiece|every shot|all shots)\b/i.test(asked);
+  for (const length of new Set(seconds)) {
+    const times = length === null ? 0 : lengths.filter((stated) => sameSeconds(stated, length)).length;
+    if (length === null || times === 0) continue;
+    const thatLong = seconds.flatMap((planSeconds, index) => (planSeconds === length && !shots.has(index) ? [index] : []));
+    const fits = thatLong.filter((index) => needed[index] <= length);
+    for (const index of [...fits, ...thatLong.filter((index) => !fits.includes(index)).slice(0, ofEachShot ? undefined : Math.max(0, times - fits.length))]) {
+      shots.add(index);
+    }
+  }
+  return { shots, placed };
 }
 
 /**
  * Each shot's window in the clip, from the seconds the planner gave its shots: a shot it gave none
  * gets the others' average, the lengths are scaled to the clip, and one that is shorter than its
- * lines need (`needed`) is given that, out of the others' time. `opensAt` is where the first shot
+ * lines need (`needed`) is given that, out of the others' time. A shot whose seconds are the creator's
+ * (`kept`) runs just those, where the clip has room for them. `opensAt` is where the first shot
  * starts, after a picture sheet's hold. A clip whose length nobody stated is as long as its shots
  * where every shot has its seconds; else null, and the shots are numbered without seconds, since a
  * window written as fact on a run of another length is wrong (`statedClipSeconds`).
@@ -4487,7 +4550,7 @@ function creatorTimings(prompt: string, clipSeconds: number | null): { all: bool
 function briefShotWindows(
   planned: Array<number | null>,
   clipSeconds: number | null,
-  { needed = [], opensAt = 0 }: { needed?: number[]; opensAt?: number } = {},
+  { needed = [], opensAt = 0, kept = new Set() }: { needed?: number[]; opensAt?: number; kept?: ReadonlySet<number> } = {},
 ): Array<[number, number]> | null {
   const count = planned.length;
   const given = planned.filter((seconds): seconds is number => seconds !== null);
@@ -4501,11 +4564,19 @@ function briefShotWindows(
 
   const average = given.length > 0 ? sumOf(given) / given.length : total / count;
   const asked = planned.map((seconds) => seconds ?? average);
+  const free = (atFloor: ReadonlySet<number>) => asked.filter((_seconds, index) => !atFloor.has(index));
+  const keptSeconds = sumOf(asked.filter((_seconds, index) => kept.has(index)));
+  const keeps = free(kept).length > 0
+    ? keptSeconds + free(kept).length * BRIEF_SHORTEST_SHOT <= total
+    : Math.abs(keptSeconds - total) < 1e-6;
   // More words than the clip has seconds for: no shot is favoured, and the lengths stay as asked.
-  const least = asked.map((_seconds, index) => Math.max(BRIEF_SHORTEST_SHOT, needed[index] ?? 0));
-  const floors = sumOf(least) <= total ? least : asked.map(() => BRIEF_SHORTEST_SHOT);
-  const atFloor = new Set<number>();
-  let scale = total / sumOf(asked);
+  const least = asked.map((seconds, index) => (keeps && kept.has(index) ? seconds : Math.max(BRIEF_SHORTEST_SHOT, needed[index] ?? 0)));
+  const floors = sumOf(least) <= total + 1e-6
+    ? least
+    : asked.map((seconds, index) => (keeps && kept.has(index) ? seconds : BRIEF_SHORTEST_SHOT));
+  const atFloor = new Set<number>(keeps ? kept : []);
+  const scaleOfFree = () => (total - sumOf(floors.filter((_floor, index) => atFloor.has(index)))) / sumOf(free(atFloor));
+  let scale = free(atFloor).length > 0 ? scaleOfFree() : 1;
   for (let raised = true; raised;) {
     raised = false;
     for (let index = 0; index < count; index += 1) {
@@ -4514,10 +4585,7 @@ function briefShotWindows(
         raised = true;
       }
     }
-    const free = asked.filter((_seconds, index) => !atFloor.has(index));
-    if (raised && free.length > 0) {
-      scale = (total - sumOf(floors.filter((_floor, index) => atFloor.has(index)))) / sumOf(free);
-    }
+    if (raised && free(atFloor).length > 0) scale = scaleOfFree();
   }
 
   const ends: number[] = [];
@@ -4550,8 +4618,7 @@ const PLAIN_HARD_CUT = /^(?:(?:a|an)\s+)?(?:(?:hard|straight)\s+)?cut(?:\s+(?:in
 function cutGoesUnnamed(cut: string, told: string): boolean {
   const plain = PLAIN_HARD_CUT.exec(normalizeText(cut).replace(/[\s.]+$/, ''));
   if (!plain) return false;
-  const words = new Set(comparableWords(told).split(' '));
-  return !plain[1] || comparableWords(plain[1]).split(' ').every((word) => words.has(word));
+  return !plain[1] || ` ${comparableWords(told)} `.includes(` ${comparableWords(plain[1])} `);
 }
 
 /**
@@ -4751,32 +4818,24 @@ function compileSectionedBriefPrompt(
   // One panel is a picture, not a sheet.
   const sheetPanels = startFrameOpensClip(context) && plan.sheetPanels.length > 1 ? plan.sheetPanels : [];
   const beatsOfOneTake = plan.oneTake && shots.length > 1;
-  // Timings the creator wrote are theirs, whatever their lines need.
   const clipSeconds = statedClipSeconds(plan, context);
+  const asked = withoutQuotedStretches(userPrompt);
   const opensAt = sheetPanels.length > 0 ? BRIEF_SHEET_HOLD_SECONDS : 0;
-  const timings = creatorTimings(userPrompt, clipSeconds);
-  const timedByCreator = timings.all;
-  const isCreatorsLength = (seconds: number | null) => seconds !== null && timings.lengths.includes(seconds);
-  // A sheet's hold comes out of the first shot of a creator's timings, so that every later one starts
-  // when they said: only what the plan's shots run over, since a planner may have left it out itself.
-  const overrun = timedByCreator && clipSeconds !== null
-    ? Math.min(opensAt, Math.max(0, shots.reduce((sum, { seconds }) => sum + (seconds ?? 0), opensAt) - clipSeconds))
-    : 0;
+  const needed = shots.map((shot, index) => briefSpeechSeconds(shot.dialogue, { closesClip: index === last }));
+  // A planner may have left the sheet's second out of its shots itself: then its first starts after it.
+  const plannedSum = shots.reduce((sum, { seconds }) => sum + (seconds ?? 0), 0);
+  const overrun = clipSeconds === null ? 0 : Math.min(opensAt, Math.max(0, plannedSum + opensAt - clipSeconds));
+  // Timings the creator wrote are theirs, whatever their lines need.
+  const timed = creatorTimedShots(asked, shots.map(({ seconds }) => seconds), { clipSeconds, opensAt: opensAt - overrun, needed });
   const planned = shots.map(({ seconds, actionBeat }, index) => {
-    if (seconds === null) return seconds;
-    if (timedByCreator) return index === 0 ? Math.max(BRIEF_SHORTEST_SHOT, seconds - overrun) : seconds;
-    return shots.length > 1 && !isCreatorsLength(seconds) && OPENS_ON_IMPACT_DRAWING.test(actionBeat)
+    if (seconds === null) return null;
+    // The sheet's second comes out of the first shot, so that every later one starts when they said.
+    if (index === 0 && timed.placed) return Math.max(BRIEF_SHORTEST_SHOT, seconds - overrun);
+    return shots.length > 1 && !timed.shots.has(index) && OPENS_ON_IMPACT_DRAWING.test(actionBeat)
       ? Math.min(seconds, IMPACT_DRAWING_SECONDS)
       : seconds;
   });
-  const windows = briefShotWindows(planned, clipSeconds, {
-    opensAt,
-    needed: timedByCreator
-      ? []
-      : shots.map((shot, index) => (
-        isCreatorsLength(shot.seconds) ? shot.seconds ?? 0 : briefSpeechSeconds(shot.dialogue, { closesClip: index === last })
-      )),
-  });
+  const windows = briefShotWindows(planned, clipSeconds, { opensAt, needed, kept: timed.shots });
   const cuts = briefCuts(shots);
 
   // A name of the brief's own ("THE RONIN") is written the same in every shot: a shot that calls
@@ -4856,7 +4915,7 @@ function compileSectionedBriefPrompt(
   // Audio is always made: a clip with no sound written gets a quiet bed, never silence. Where the
   // creator asked for music and the plan's sound says nothing, their words for it are written
   // (review of #1107: "a gentle piano score" was lost with the whole AUDIO section).
-  const musicAsked = withoutQuotedStretches(userPrompt)
+  const musicAsked = asked
     .split(/[.;,\n]+/)
     .map((clause) => normalizeText(clause))
     .filter((clause) => NAMES_MUSIC.test(clause.replace(MUSIC_RULED_OUT, ' ')));
@@ -4871,7 +4930,7 @@ function compileSectionedBriefPrompt(
     cue ? ensureSentence(capitalizeFirst(cue)) : soundOn ? quietBed : '',
   ];
 
-  const cutAskedFor = asksForACut(withoutQuotedStretches(writtenShots)) || asksForACut(withoutQuotedStretches(userPrompt));
+  const cutAskedFor = asksForACut(withoutQuotedStretches(writtenShots)) || asksForACut(asked);
   const constraints: string[] = [];
   const said = new Set<string>();
   for (const line of [
