@@ -22,7 +22,7 @@ const catalog = vi.hoisted(() => ({
 }));
 // What the rail hands Profile's revalidation gate (`useProfileMediaRevalidation`).
 type Revalidation = { enabled: boolean; scope: string; hasData: boolean; isFetching: boolean; isStale: boolean; refresh: () => Promise<unknown> };
-const shell = vi.hoisted(() => ({ welcomePromise: true, activeCount: 0, revalidation: null as Revalidation | null }));
+const shell = vi.hoisted(() => ({ welcomeCredits: 25 as number | null, activeCount: 0, revalidation: null as Revalidation | null }));
 
 vi.mock('react-native', () => ({
   ActivityIndicator: (props: MockProps) => React.createElement('activity-indicator', props),
@@ -63,7 +63,7 @@ vi.mock('@/lib/theme-context', async () => {
 });
 vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => true }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => session }));
-vi.mock('@/lib/welcome-promise', () => ({ useWelcomePromise: () => shell.welcomePromise }));
+vi.mock('@/lib/welcome-offer', () => ({ useWelcomeOfferCredits: () => shell.welcomeCredits }));
 vi.mock('@/lib/use-active-generations', () => ({ useActiveGenerationCount: () => shell.activeCount }));
 vi.mock('@/lib/use-profile-media-revalidation', () => ({
   useProfileMediaRevalidation: (args: Revalidation) => {
@@ -162,7 +162,7 @@ beforeEach(() => {
   catalog.retry.mockReset();
   catalog.status = 'ready';
   catalog.summaries = MODELS;
-  shell.welcomePromise = true;
+  shell.welcomeCredits = 25;
   shell.activeCount = 0;
   shell.revalidation = null;
   session.user = null;
@@ -387,8 +387,16 @@ describe("Home's context rail, signed out", () => {
     expect(shell.revalidation).toMatchObject({ enabled: false, hasData: false });
   });
 
-  it('makes no promise once an account has signed in on this phone', async () => {
-    shell.welcomePromise = false;
+  it('promises the amount the server gives (owner, 2026-12-27)', async () => {
+    shell.welcomeCredits = 60;
+    const tree = await renderRail();
+
+    expect(headings(tree)[0]).toBe('Join free and get 60 credits');
+    expect(byType(tree, 'primary-button')[0].props.accessibilityLabel).toBe('Sign in for 60 free credits');
+  });
+
+  it('makes no promise once an account has signed in on this phone, or while the program gives none', async () => {
+    shell.welcomeCredits = null;
     const tree = await renderRail();
 
     expect(headings(tree)[0]).toBe('Sign in to create');

@@ -158,6 +158,7 @@ import type {
   presetStartBody,
 } from './preset-policy/preset-policy';
 import { ANIME_STUDIO_TEMPLATE_ID, studioPath, type AnimeStudioSettings } from './anime-studio-policy/anime-studio-policy';
+import { WELCOME_OFFER_PATH, type WelcomeOffer } from './welcome-popup-policy/welcome-offer';
 
 export class ApiError extends Error {
   constructor(
@@ -1446,6 +1447,9 @@ export function createApiClient({
     updateOnboardingState: (body: { status?: OnboardingStatus; goal?: OnboardingGoal | null }) =>
       request<OnboardingStateResponse>('/api/onboarding/state', { method: 'PATCH', body: JSON.stringify(body) }),
     getWelcomeCredits: () => request<WelcomeCreditResponse>('/api/credits/welcome'),
+    // What signing up gives, the same for everyone: sent without the session
+    // token, so the edge may answer it.
+    getWelcomeOffer: () => request<WelcomeOffer>(WELCOME_OFFER_PATH, {}, { auth: false }),
     claimWelcomeCredits: () => request<WelcomeCreditResponse>('/api/credits/welcome/claim', {
       method: 'POST',
       body: JSON.stringify({ sourceSurface: 'mobile' }),

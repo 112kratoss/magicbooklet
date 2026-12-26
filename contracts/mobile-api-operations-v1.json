@@ -36,6 +36,11 @@
       "path": "/api/credits/welcome",
       "auth": "required"
     },
+    "getWelcomeOffer": {
+      "method": "GET",
+      "path": "/api/credits/welcome/offer",
+      "auth": "none"
+    },
     "claimWelcomeCredits": {
       "method": "POST",
       "path": "/api/credits/welcome/claim",
