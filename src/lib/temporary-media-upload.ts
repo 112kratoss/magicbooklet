@@ -37,6 +37,11 @@ export type TemporaryMediaUploadOptions = {
   onProgress?: (progress: SignedUrlUploadProgress) => void;
   signal?: AbortSignal;
   /**
+   * Goes up without waiting its turn: a support photo, whose time limit runs from the press and which
+   * holds the messages behind it.
+   */
+  atOnce?: boolean;
+  /**
    * The account the file goes up for. Under a session another account has taken since (it signed
    * in from another tab), the file does not go: it would be staged in that account's folder.
    */
@@ -65,11 +70,12 @@ export const TEMPORARY_MEDIA_UPLOAD_LIMITS = {
 };
 
 /**
- * How many files the page sends at once, whoever sends them. A signed upload holds the bucket's largest
- * file, 250 MB, of the account's 1 GB until it is finalized, whatever its own size, so five pictures
- * sent together were refused for want of room. One place is left for another tab or the phone.
+ * How many files a tab sends through here at once, as the post composer and the app do. A signed upload
+ * holds the bucket's largest file, 250 MB, of the account's 1 GB until it is finalized, whatever its own
+ * size, so five pictures sent together were refused for want of room. The other half is for files that
+ * died on their way, whose places the server keeps for a day or two, another tab and the phone.
  */
-export const UPLOADS_AT_ONCE = 3;
+export const UPLOADS_AT_ONCE = 2;
 const inTurn = createUploadTurns(UPLOADS_AT_ONCE);
 
 /**
@@ -150,7 +156,7 @@ export function uploadMediaToTemporaryStorage(
   file: File,
   options: TemporaryMediaUploadOptions = {},
 ): Promise<TemporaryMediaUpload> {
-  return inTurn(() => uploadNow(file, options), options.signal);
+  return options.atOnce ? uploadNow(file, options) : inTurn(() => uploadNow(file, options), options.signal);
 }
 
 /** Who is signed in is read here, once the file's turn has come: it may have waited a while. */

@@ -108,7 +108,7 @@ export function createAccountSupportTransport(
         if (!storagePath) {
           try {
             const signal = timeoutSignal(SUPPORT_PHOTO_REQUEST_TIMEOUT_MS);
-            storagePath = (await uploadMediaToTemporaryStorage(photo, signal ? { signal } : {})).storagePath;
+            storagePath = (await uploadMediaToTemporaryStorage(photo, { atOnce: true, ...(signal ? { signal } : {}) })).storagePath;
           } catch {
             // The picker already held the type and size to the rule: what is
             // left is a lost connection or a fault, the general line's case.

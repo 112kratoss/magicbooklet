@@ -116,6 +116,33 @@ describe('Manga to anime in the app', () => {
     expect(hosts('secondary-button').map((node) => node.props.label)).toEqual(['10 s · 480p']);
   });
 
+  // Each page holds 250 MB of the account's 1 GB until it has landed, whatever its own size.
+  it('sends two pages at a time, and the next press sends only the one that failed', async () => {
+    let going = 0;
+    let most = 0;
+    const land = media.uploadPickedMedia.getMockImplementation()!;
+    let broken = true;
+    media.uploadPickedMedia.mockImplementation(async (uri: string, options: { fileName: string }) => {
+      going += 1;
+      most = Math.max(most, going);
+      await Promise.resolve();
+      going -= 1;
+      if (broken && options.fileName === '2.png') throw new Error('The connection was lost.');
+      return land(uri, options);
+    });
+    await addPages('1.png', '2.png', '3.png', '4.png');
+    await press(() => make().onPress());
+    expect(most).toBe(2);
+    expect(api.startAnimeStudioRun).not.toHaveBeenCalled();
+    expect(JSON.stringify(hosts('status-block').map((node) => node.props))).toContain('The connection was lost.');
+
+    broken = false;
+    await press(() => make().onPress());
+    expect(media.uploadPickedMedia.mock.calls.map(([uri]) => uri)).toEqual(['1.png', '2.png', '3.png', '4.png', '2.png'].map((name) => `file:///${name}`));
+    expect((api.startAnimeStudioRun.mock.calls[0][0] as { pictures: Array<{ storagePath: string }> }).pictures.map(({ storagePath }) => storagePath))
+      .toEqual(['user-1/1.png', 'user-1/2.png', 'user-1/3.png', 'user-1/4.png']);
+  });
+
   it('moves a page from its menu, and takes one out', async () => {
     await addPages('a.png', 'b.png', 'c.png');
     expect((await menuOf('Page 1')).map(({ label }) => label)).toEqual(['Move later', 'Remove']);
