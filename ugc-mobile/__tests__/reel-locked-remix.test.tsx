@@ -64,6 +64,7 @@ vi.mock('@/components/viewer-actions-menu', () => ({
 }));
 
 import { ReelSlideChrome } from '../components/reel-chrome';
+import { runRemixLinkPress } from '../lib/remix-link-state';
 import { getLockedRemixRailLabel } from '../lib/immersive-preview-view-model';
 
 function reelItem(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewItem {
@@ -122,7 +123,7 @@ function reelItem(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePrevi
   } as ImmersivePreviewItem;
 }
 
-function renderRail(item: ImmersivePreviewItem, handlers: { onUnlockRemix?: () => void; onRecreate?: () => void } = {}) {
+function renderRail(item: ImmersivePreviewItem, handlers: { onUnlockRemix?: () => void; onRecreate?: (...args: unknown[]) => void } = {}, pageIndex = 0) {
   let tree!: renderer.ReactTestRenderer;
   renderer.act(() => {
     tree = renderer.create(
@@ -132,7 +133,7 @@ function renderRail(item: ImmersivePreviewItem, handlers: { onUnlockRemix?: () =
         height={844}
         topInset={0}
         bottomInset={0}
-        pageIndex={0}
+        pageIndex={pageIndex}
         follow={null}
         captionExpanded={false}
         onToggleCaption={vi.fn()}
@@ -228,6 +229,21 @@ describe('the reel rail on a post made elsewhere', () => {
     expect(button!.findAll((node) => String(node.type) === 'repeat-icon')).toHaveLength(1);
     renderer.act(() => button!.props.onPress());
     expect(onRecreate).toHaveBeenCalledTimes(1);
+    // With the picture in view, which is the one the link has to be for.
+    expect(onRecreate).toHaveBeenCalledWith(expect.objectContaining({ id: linked().id }), expect.objectContaining({ id: 'one' }));
+  });
+
+  it('turns while a press on this post is out, wherever it was made', async () => {
+    const item = linked();
+    const tree = renderRail(item);
+    const busy = () => tree.root.findAll((node) => String(node.type) === 'pressable' && String(node.props.accessibilityLabel).startsWith('Remix link'))[0].props.accessibilityState?.busy;
+    expect(busy()).not.toBe(true);
+    let answer!: () => void;
+    let out!: Promise<unknown>;
+    await renderer.act(async () => { out = runRemixLinkPress(item.id, () => new Promise<void>((resolve) => { answer = resolve; })); });
+    expect(busy()).toBe(true);
+    await renderer.act(async () => { answer(); await out; });
+    expect(busy()).not.toBe(true);
   });
 
   it('draws the lock and the price behind a paid recipe', () => {
@@ -243,6 +259,6 @@ describe('the reel rail on a post made elsewhere', () => {
     const item = linked({ viewerHasIt: true });
     const label = 'Remix link of Neon portrait, to remix it on another site';
     expect(remixButton(renderRail(item), label)!.props.disabled).toBe(false);
-    expect(remixButton(renderRail({ ...item, mediaItems: [...item.mediaItems].reverse() }), label)!.props.disabled).toBe(true);
+    expect(remixButton(renderRail(item, {}, 1), label)!.props.disabled).toBe(true);
   });
 });

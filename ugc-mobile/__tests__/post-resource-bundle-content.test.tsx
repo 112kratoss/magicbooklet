@@ -338,7 +338,7 @@ describe('PostResourceBundleContent', () => {
     // The page's own button leads to the link: its row says the whole address, and no other row does.
     expect(values).not.toContain('https://example.com/remix');
     const led = renderContent(
-      <PostResourceBundleContent linkRow={{ url: 'https://example.com/remix', ref: { current: null } }} onOpenUrl={onOpenUrl} resources={resources} />
+      <PostResourceBundleContent linkRow={{ url: 'https://example.com/remix', ref: { current: null }, addressRef: { current: null } }} onOpenUrl={onOpenUrl} resources={resources} />
     );
     expect(textValues(led).filter((value) => value.startsWith('https://'))).toEqual(['https://example.com/remix']);
   });

@@ -272,6 +272,22 @@ export function retainedRecipeUnlock(
   };
 }
 
+/**
+ * The listed recipe, once it has been read: whether it is free, and what it costs, as it is now. A
+ * creator can have changed it since the list was read, and the page sold one that had become free,
+ * and claimed as free one that had a price (review of #1209).
+ */
+export function unlockAsRead(
+  unlock: ImmersivePostUnlockDetails,
+  bundle: Pick<MarketplaceResourceDetail, 'accessMode' | 'priceUsdCents'> | null | undefined,
+): ImmersivePostUnlockDetails {
+  if (bundle?.accessMode === 'free' && unlock.accessMode === 'paid') return { ...unlock, accessMode: 'free', priceLabel: 'Free' };
+  if (bundle?.accessMode === 'paid' && unlock.accessMode === 'free') {
+    return { ...unlock, accessMode: 'paid', priceLabel: formatUnlockCreditPrice(bundle.priceUsdCents ?? 0) };
+  }
+  return unlock;
+}
+
 export type ResourceSectionState = 'none' | 'loading' | 'error' | 'locked' | 'unlocked';
 
 /**

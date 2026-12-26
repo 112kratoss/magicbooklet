@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildImmersiveShowcaseItems, type ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { pressPlatformRemix } from '@/lib/platform-remix-press';
+import { PLATFORM_REMIX_WAIT_MS, pressPlatformRemix } from '@/lib/platform-remix-press';
 import {
   getPlatformRemixDetailsLabel,
+  getPlatformRemixDetailsSpoken,
   getPlatformRemixRailButton,
   platformRemixFor,
 } from '@/lib/platform-remix-view-model';
@@ -169,6 +170,22 @@ describe('the Details page\'s button', () => {
     expect(say(recipe({}, [link('https://higgsfield.ai.evil.example/x')]))).toBe('Go to remix link');
   });
 
+  it('speaks the words it draws first, so a voice command that says them finds it', () => {
+    const cases = [
+      [item, recipe()],
+      [item, recipe({}, [link('https://remix.example.com/x')])],
+      [item, recipe({}, [link('https://higgsfield.ai.evil.example/x')])],
+      [item, undefined],
+      [read(madeElsewhere({}, { viewerHasUnlocked: true })), undefined],
+      [read(madeElsewhere({}, { accessMode: 'paid', priceUsdCents: 900 })), undefined],
+      [item, recipe({ accessMode: 'paid', priceUsdCents: 1200, viewerCanAccess: false, resources: null })],
+    ] as const;
+    for (const [from, bundle] of cases) {
+      const remix = platformRemixFor({ item: from, media: null, bundle })!;
+      expect(getPlatformRemixDetailsSpoken(remix, from, bundle).startsWith(say(bundle, from)!)).toBe(true);
+    }
+  });
+
   it('says the price before the recipe is had, the recipe\'s own once it is read', () => {
     expect(say()).toBe('Remix link · Free');
     const paid = read(madeElsewhere({}, { accessMode: 'paid', priceUsdCents: 900 }));
@@ -185,7 +202,7 @@ describe('a press', () => {
       readRecipe: vi.fn(async () => recipe()),
       onRecipeTaken: vi.fn(async () => undefined),
     };
-    const args = { item: read(madeElsewhere()), media: null, takesFreeRecipe: true, ...calls, ...over };
+    const args = { item: read(madeElsewhere()), media: null, ...calls, ...over };
     return { result: pressPlatformRemix(args), calls: args as typeof args & typeof calls };
   };
   const failure = (status?: number) => Object.assign(new Error('Request failed'), status === undefined ? {} : { status });
@@ -207,17 +224,79 @@ describe('a press', () => {
     expect(again.calls.onRecipeTaken).toHaveBeenCalledWith({ justTaken: false });
   });
 
+  const PAID = { accessMode: 'paid', priceUsdCents: 900, viewerCanAccess: false, resources: null } as const;
+  const listedPaid = () => read(madeElsewhere({}, { accessMode: 'paid', priceUsdCents: 900 }));
+
   it('never spends: a paid recipe is answered as locked, whatever the list said', async () => {
-    const paid = press({ item: read(madeElsewhere({}, { accessMode: 'paid', priceUsdCents: 900 })) });
+    const paid = press({ item: listedPaid(), readRecipe: vi.fn(async () => recipe(PAID)) });
     await expect(paid.result).resolves.toEqual({ kind: 'locked' });
     expect(paid.calls.claim).not.toHaveBeenCalled();
-    expect(paid.calls.readRecipe).not.toHaveBeenCalled();
 
     const stale = press({
       item: read(madeElsewhere({}, { viewerHasUnlocked: true })),
-      readRecipe: vi.fn(async () => recipe({ accessMode: 'paid', priceUsdCents: 900, viewerCanAccess: false, resources: null })),
+      readRecipe: vi.fn(async () => recipe(PAID)),
     });
     await expect(stale.result).resolves.toEqual({ kind: 'locked' });
+  });
+
+  // Reviews of #1209: the list a button is drawn from can be a week old.
+  it('sells no recipe whose link its creator has taken out since the list was read', async () => {
+    const { result } = press({ item: listedPaid(), readRecipe: vi.fn(async () => recipe(PAID, [])) });
+    await expect(result).resolves.toEqual({ kind: 'gone' });
+  });
+
+  it('takes a recipe that has become free since the list was read', async () => {
+    const readRecipe = vi.fn()
+      .mockResolvedValueOnce(recipe({ viewerCanAccess: false, resources: null }))
+      .mockResolvedValue(recipe());
+    const { result, calls } = press({ item: listedPaid(), readRecipe });
+    await expect(result).resolves.toMatchObject({ kind: 'open' });
+    expect(calls.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers from the recipe as it is now where the claim is refused: priced since, or withdrawn', async () => {
+    const priced = press({ claim: vi.fn(async () => { throw failure(400); }), readRecipe: vi.fn(async () => recipe(PAID)) });
+    await expect(priced.result).resolves.toEqual({ kind: 'locked' });
+    expect(priced.calls.readRecipe).toHaveBeenCalledWith({ fresh: true });
+    expect(priced.calls.onRecipeTaken).not.toHaveBeenCalled();
+    const withdrawn = press({
+      claim: vi.fn(async () => { throw failure(404); }),
+      readRecipe: vi.fn(async () => { throw failure(404); }),
+    });
+    await expect(withdrawn.result).resolves.toEqual({ kind: 'gone' });
+  });
+
+  it('starts from the recipe the page has read, not from the older list', async () => {
+    // A link added to a free recipe after the list was read: the page draws the button, the list knows of none.
+    const item = read(madeElsewhere({}, { lockedPreview: preview([]), itemCounts: {} }));
+    const { result, calls } = press({ item, bundle: recipe({ viewerCanAccess: false, resources: null }) });
+    await expect(result).resolves.toMatchObject({ kind: 'open' });
+    expect(calls.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it('never offers a recipe again, or calls it failed, once it has been paid for', async () => {
+    const unread = press({ item: listedPaid(), afterUnlock: true, readRecipe: vi.fn(async () => { throw failure(); }) });
+    await expect(unread.result).rejects.toThrow('The recipe is yours, but it could not be opened here. Try again.');
+    const behind = press({ item: listedPaid(), afterUnlock: true, readRecipe: vi.fn(async () => recipe(PAID)) });
+    await expect(behind.result).rejects.toThrow('The recipe is yours, but it could not be opened here. Try again.');
+    expect(behind.calls.claim).not.toHaveBeenCalled();
+  });
+
+  it('waits fifteen seconds for each answer, then settles or says so', async () => {
+    vi.useFakeTimers();
+    try {
+      const silent = () => new Promise<never>(() => undefined);
+      const dead = press({ item: read(madeElsewhere({}, { viewerHasUnlocked: true })), readRecipe: vi.fn(silent) });
+      const said = expect(dead.result).rejects.toThrow('No answer. Check your connection and try again.');
+      await vi.advanceTimersByTimeAsync(PLATFORM_REMIX_WAIT_MS);
+      await said;
+      const slowClaim = press({ claim: vi.fn(silent) });
+      await vi.advanceTimersByTimeAsync(PLATFORM_REMIX_WAIT_MS);
+      await expect(slowClaim.result).resolves.toMatchObject({ kind: 'open' });
+      expect(slowClaim.calls.readRecipe).toHaveBeenNthCalledWith(1, { fresh: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('settles a claim that never answered by reading the recipe, and never calls it failed', async () => {
@@ -225,6 +304,8 @@ describe('a press', () => {
       const landed = press({ claim: vi.fn(async () => { throw failure(status); }) });
       await expect(landed.result).resolves.toMatchObject({ kind: 'open' });
       expect(landed.calls.onRecipeTaken).toHaveBeenCalledWith({ justTaken: true });
+      // Read afresh: an answer kept from before the claim says nothing of whether it landed.
+      expect(landed.calls.readRecipe).toHaveBeenNthCalledWith(1, { fresh: true });
     }
     const unread = press({
       claim: vi.fn(async () => { throw failure(); }),

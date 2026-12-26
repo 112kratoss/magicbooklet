@@ -11,9 +11,11 @@ import { getLockedRemixRailLabel, hasImmersiveDetailsPage, type ImmersivePreview
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
 import { getPlatformRemixRailButton } from '@/lib/platform-remix-view-model';
+import { useRemixLinkRunning } from '@/lib/remix-link-state';
 import { REEL_RAIL_COLUMN_GAP, reelChromeLayoutFor, splitReelRail } from '@/lib/reel-chrome-layout';
 import { buildReelCaption, getRailCountLabel } from '@/lib/reel-overlay-view-model';
 import { useReelStageSides } from '@/lib/reel-stage-sides';
+import type { ShowcaseMediaItem } from '@/lib/types';
 import { REEL_CREATOR_ROW_HEIGHT, REEL_FOLLOW_PILL_HIT_SLOP, reelCaptionBottom } from '@/lib/reel-progress-view-model';
 import { appTheme, mediaColors, type AppTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -130,7 +132,8 @@ export interface ReelSlideChromeProps {
   onShare: (item: ImmersivePreviewItem) => void;
   onOpenDetails: () => void;
   onUnlockRemix: (item: ImmersivePreviewItem) => void;
-  onRecreate: (item: ImmersivePreviewItem) => void;
+  /** `media` is the picture the button was drawn for, which a swipe can be ahead of the reel on. */
+  onRecreate: (item: ImmersivePreviewItem, media: ShowcaseMediaItem | null) => void;
   onOwnerAction?: (action: string) => void;
   onActionsOpen: () => void;
   /**
@@ -182,6 +185,7 @@ export function ReelSlideChrome({
   // Remix starts from (`lib/post-creations.ts`). The details page after the media keeps the last.
   const mediaInView = mediaCount > 0 ? item.mediaItems[Math.min(Math.max(pageIndex, 0), mediaCount - 1)] ?? null : null;
   const creationShown = mediaInView?.creation ?? null;
+  const remixLinkRunning = useRemixLinkRunning(item.id);
   const isTextPost = item.previewKind === 'text';
   const canOpenCreator = Boolean(item.creatorUsername);
   // Where the rail, caption and counter go: a phone's places, or the media's
@@ -290,13 +294,13 @@ export function ReelSlideChrome({
           accessibilityLabel={(locked ?? remixLink)?.accessibilityLabel ?? slot.label}
           icon={<CreateIcon size={26} color="#050505" />}
           label={(locked ?? remixLink)?.label ?? slot.label}
-          loading={slot.action === 'unlock-remix' ? false : remixLoading}
+          loading={remixLink ? remixLinkRunning : slot.action === 'unlock-remix' ? false : remixLoading}
           // A place whose creation was deleted has nothing to start from, as on the Home card:
           // a press there started another creation of the post than the page showed.
           disabled={remixLink?.disabled ?? (slot.action !== 'unlock-remix' && holdsCreations(item.mediaItems) && !creationShown)}
           onPress={slot.action === 'unlock-remix'
             ? () => onUnlockRemix(item)
-            : () => void onRecreate(immersiveItemForCreation(item, mediaInView))}
+            : () => void onRecreate(immersiveItemForCreation(item, mediaInView), mediaInView)}
         />
       );
     }

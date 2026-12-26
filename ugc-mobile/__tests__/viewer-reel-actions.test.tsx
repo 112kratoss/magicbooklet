@@ -44,6 +44,7 @@ const authState = vi.hoisted(() => ({
     deleteGeneration: vi.fn(),
     getCreatorFollowState: vi.fn(async (_creatorId: string) => ({ following: false })),
     getCreatorProfile: vi.fn(),
+    getMarketplaceResourceDetail: vi.fn(),
     listGenerations: vi.fn(),
     listOwnerPosts: vi.fn(async () => ({ success: true, posts: [], pageInfo: { hasMore: false, nextOffset: null } })),
     getProfile: vi.fn(() => new Promise<never>(() => undefined)),
@@ -54,6 +55,7 @@ const authState = vi.hoisted(() => ({
     saveShowcasePost: vi.fn(),
     recordShowcaseFeedEvent: vi.fn((_request: { eventType: string; deliveryId?: string; postId?: string }) => Promise.resolve()),
     shareShowcasePost: vi.fn((_postId: string, _options: { sourceSurface: string }) => Promise.resolve()),
+    unlockFreeBundle: vi.fn(),
     undoFeedFeedback: vi.fn((_request: { feedbackType: string; postId?: string; creatorId?: string }) => (
       Promise.resolve({ ok: true, removed: true })
     )),
@@ -348,6 +350,7 @@ import {
   resetFeedFeedbackRequestsForTests,
 } from '@/lib/showcase-feed-events';
 import { serializeShowcaseFeedLane, showcaseFeedLaneQueryOptions } from '@/lib/showcase-feed-lane';
+import { answerRemixLinkLead, useRemixLinkLead } from '@/lib/remix-link-state';
 import type { CreatorProfileResponse, ShowcaseFeedItem, ShowcaseFeedResponse } from '@/lib/types';
 import { creatorFollowStateQueryKey } from '@/lib/use-creator-follow';
 import { useViewerActionHandlers } from '@/lib/use-viewer-action-handlers';
@@ -987,6 +990,143 @@ describe("the reel's Remix", () => {
     await act(async () => { leave(); });
     await settle();
     expect(unlockSheet().visible).toBe(true);
+    expect(dialogs.error).not.toHaveBeenCalled();
+  });
+});
+
+// The Remix of media made on another platform is its recipe's link out (owner, 2026-12-24).
+describe("the reel's Remix of a post made elsewhere", () => {
+  const PICTURES = ['one', 'two'].map((key, index) => ({
+    id: key, mediaKey: key, url: `https://cdn.example.com/${key}.jpg`, mediaKind: 'image' as const, contentType: null,
+    originalName: null, width: 800, height: 1000, durationSeconds: null, sortOrder: index,
+  }));
+  const linkTo = (url: string, keys: string[] = []) => ({
+    id: 'link', type: 'remix_link', title: 'Remix link', externalUrl: url, sortOrder: 0,
+    scope: keys.length > 0 ? { kind: 'media', mediaKeys: keys } : { kind: 'all' },
+  });
+  const previewOf = (link: ReturnType<typeof linkTo>) => ({
+    itemPreviews: [{ id: link.id, type: link.type, title: link.title, scope: link.scope }], itemCounts: { remix_link: 1 },
+  });
+  const seed = (link: ReturnType<typeof linkTo>, asset: Record<string, unknown> = {}) => seedLane(authState.identityUserId, lanePosts().map((post) => (
+    post.id === 'post-b'
+      ? {
+          ...post,
+          remixCapability: 'unsupported',
+          mediaItems: PICTURES,
+          asset: {
+            id: 'bundle-b', postId: 'post-b', title: 'Recipe', accessMode: 'free', priceUsdCents: 0, previewText: '', allowRemix: false,
+            resourceKinds: ['link'], lockedPreview: previewOf(link), itemCounts: { remix_link: 1 }, ...asset,
+          },
+        } as unknown as ShowcaseFeedItem
+      : post
+  )));
+  const readsAs = (link: ReturnType<typeof linkTo>, over: Record<string, unknown> = {}) => {
+    authState.api.getMarketplaceResourceDetail.mockResolvedValue({
+      bundle: {
+        id: 'bundle-b', status: 'published', title: 'Recipe', accessMode: 'free', priceUsdCents: 0, resourceKinds: ['link'],
+        viewerCanAccess: true, viewerIsOwner: false, viewerHasPurchased: true, purchasedRevision: null,
+        resources: { items: [link], sections: [] }, lockedPreview: previewOf(link), ...over,
+      },
+    });
+  };
+  const pressRow = async () => {
+    await act(async () => { (screenState.callbacksFor!(activeItem()).onRecreate as () => void)(); });
+    await settle();
+  };
+  const unlockSheet = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => node.type === nothing && 'onUnlocked' in node.props).props;
+  /** The asking the post's Details page has to answer, taken back once read. */
+  const ledTo = () => {
+    let at = 0;
+    function Probe() {
+      at = useRemixLinkLead('post-b');
+      return null;
+    }
+    act(() => { trees.push(renderer.create(<Probe />)); });
+    const asked = at;
+    act(() => { answerRemixLinkLead(asked); });
+    return asked > 0;
+  };
+
+  beforeEach(() => {
+    authState.api.getMarketplaceResourceDetail.mockReset();
+    authState.api.unlockFreeBundle.mockReset();
+    dialogs.confirm.mockResolvedValue(false);
+  });
+
+  it('asks before it leaves for the link of a recipe the reader has', async () => {
+    const link = linkTo('https://higgsfield.ai/share/made-up-id');
+    seed(link, { viewerHasUnlocked: true });
+    readsAs(link);
+    await renderReel('post-b');
+    await pressRow();
+    expect(dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Remix on Higgsfield?' }));
+    expect(startShowcaseRemix).not.toHaveBeenCalled();
+    expect(routerState.push).not.toHaveBeenCalled();
+  });
+
+  // Review of #1209: the row knew no picture, and sold the whole recipe on one with no link.
+  it('sells nothing from a picture the link is not for, and says so', async () => {
+    seed(linkTo('https://higgsfield.ai/share/made-up-id', ['two']), { accessMode: 'paid', priceUsdCents: 900 });
+    const tree = await renderReel('post-b');
+    await pressRow();
+    expect(dialogs.message).toHaveBeenCalledWith(expect.objectContaining({ title: 'No remix link here' }));
+    expect(unlockSheet(tree).visible).toBe(false);
+    expect(authState.api.getMarketplaceResourceDetail).not.toHaveBeenCalled();
+  });
+
+  it('offers a paid recipe on its sheet, and claims nothing', async () => {
+    const link = linkTo('https://higgsfield.ai/share/made-up-id');
+    seed(link, { accessMode: 'paid', priceUsdCents: 900 });
+    readsAs(link, { accessMode: 'paid', priceUsdCents: 900, viewerCanAccess: false, viewerHasPurchased: false, resources: null });
+    const tree = await renderReel('post-b');
+    await pressRow();
+    expect(unlockSheet(tree).visible).toBe(true);
+    expect(authState.api.unlockFreeBundle).not.toHaveBeenCalled();
+
+    // Paid for, with a read that is a moment behind: it says so, and is never offered again.
+    await act(async () => { unlockSheet(tree).onClose(); });
+    await act(async () => { await unlockSheet(tree).onUnlocked(activeItem()); });
+    await settle();
+    expect(unlockSheet(tree).visible).toBe(false);
+    expect(dialogs.error).toHaveBeenCalledTimes(1);
+
+    // Then on to the link, by the item in hand, which still says it is for sale.
+    readsAs(link);
+    queryClient.removeQueries({ queryKey: ['post-resource-bundle'] });
+    await act(async () => { await unlockSheet(tree).onUnlocked(activeItem()); });
+    await settle();
+    expect(dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Remix on Higgsfield?' }));
+    expect(authState.api.unlockFreeBundle).not.toHaveBeenCalled();
+  });
+
+  it('asks a signed-out reader to join before a free recipe is taken, and brings them back', async () => {
+    authState.user = null;
+    authState.identityUserId = 'guest-1';
+    seed(linkTo('https://higgsfield.ai/share/made-up-id'));
+    await renderReel('post-b');
+    await pressRow();
+    expect(routerState.push.mock.calls[0][0]).toMatchObject({ pathname: '/join', params: { returnTo: expect.any(String) } });
+    expect(authState.api.unlockFreeBundle).not.toHaveBeenCalled();
+  });
+
+  it('leads to the recipe on the Details page for a link it will not name, and for a price the list did not have', async () => {
+    const strange = linkTo('https://kling.ai-app.example.com/x');
+    seed(strange, { viewerHasUnlocked: true });
+    readsAs(strange);
+    await renderReel('post-b');
+    await pressRow();
+    expect(dialogs.confirm).not.toHaveBeenCalled();
+    expect(ledTo()).toBe(true);
+
+    const priced = linkTo('https://higgsfield.ai/share/made-up-id');
+    queryClient.clear();
+    seed(priced);
+    readsAs(priced, { accessMode: 'paid', priceUsdCents: 900, viewerCanAccess: false, viewerHasPurchased: false, resources: null });
+    authState.api.unlockFreeBundle.mockRejectedValue(Object.assign(new Error('This recipe has a price now.'), { status: 400 }));
+    const tree = await renderReel('post-b');
+    await pressRow();
+    expect(ledTo()).toBe(true);
+    expect(unlockSheet(tree).visible).toBe(false);
     expect(dialogs.error).not.toHaveBeenCalled();
   });
 });

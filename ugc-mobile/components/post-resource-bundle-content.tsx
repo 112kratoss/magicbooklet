@@ -60,9 +60,10 @@ type ResourceFileInput = {
 
 /**
  * A remix link the page leads to: its row, handed back so the page can scroll to it. The row then
- * says the whole address, which is one the page's own button would not name.
+ * says the whole address, which is one the page's own button would not name, and which a screen
+ * reader is taken to (`addressRef`).
  */
-export type RecipeLinkRow = { url: string; ref: RefObject<View | null> };
+export type RecipeLinkRow = { url: string; ref: RefObject<View | null>; addressRef: RefObject<Text | null> };
 
 type PostResourceBundleContentProps = {
   fileLoadingPath?: string | null;
@@ -624,7 +625,7 @@ function ResourceItemRow({
         </Text>
       ) : null}
       {ledTo ? (
-        <Text selectable style={{ color: theme.colors.text, ...appTheme.type.bodySm }}>{ledTo.url}</Text>
+        <Text ref={ledTo.addressRef} selectable style={{ color: theme.colors.text, ...appTheme.type.bodySm }}>{ledTo.url}</Text>
       ) : null}
       {/* A workflow snapshot on its own draws nothing, as on web: neither
           client can open one (web shows a workflow only by its share link),

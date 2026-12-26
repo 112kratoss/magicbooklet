@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { retainedRecipeUnlock, shouldReadRetainedRecipe } from '@/lib/post-details-view-model';
+import { retainedRecipeUnlock, shouldReadRetainedRecipe, unlockAsRead } from '@/lib/post-details-view-model';
 
 const POST_RECIPE_STALE_MS = 1000 * 60;
 
@@ -57,6 +57,6 @@ export function usePostRecipe(item: ImmersivePreviewItem | null, active: boolean
     staleTime: POST_RECIPE_STALE_MS,
   });
   const bundle = query.data?.bundle;
-  const unlock = listingUnlock ?? (retainedPostId ? retainedRecipeUnlock(bundle, retainedPostId) : null);
+  const unlock = listingUnlock ? unlockAsRead(listingUnlock, bundle) : (retainedPostId ? retainedRecipeUnlock(bundle, retainedPostId) : null);
   return { query, bundle, unlock };
 }

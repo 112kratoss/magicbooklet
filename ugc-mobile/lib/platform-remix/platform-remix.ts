@@ -425,6 +425,13 @@ export function platformRemixLabel(remix: PlatformRemix | null, priceLabel?: str
   return priceLabel ? PLATFORM_REMIX_WORDS.withRecipe(priceLabel) : null;
 }
 
+/**
+ * A site's name in a phone's own dialog, which wraps its words where it likes: a line may break
+ * after a hyphen, and "chatgpt.com-" above "share.app" reads as another site's (review of #1209).
+ * A word joiner after each hyphen, which draws nothing, keeps the name in one piece.
+ */
+const unbroken = (site: string) => site.replace(/-/g, '-\u2060');
+
 export const PLATFORM_REMIX_WORDS = {
   /**
    * How the button's words begin once its link is known. What follows is the site, which a page
@@ -465,8 +472,8 @@ export const PLATFORM_REMIX_WORDS = {
   /** What a screen reader hears of the app's button once the recipe is the viewer's. */
   linkSpoken: (title: string) => `Remix link of ${title}, to remix it on another site`,
   /** The app asks before it leaves for a site its button did not name: which one, and that it is outside. */
-  leaveTitle: (target: Pick<RemixLinkTarget, 'site'>) => `Remix on ${target.site}?`,
-  leaveBody: (target: Pick<RemixLinkTarget, 'host'>) => `This opens ${target.host}, outside Magic Booklet.`,
+  leaveTitle: (target: Pick<RemixLinkTarget, 'site'>) => `Remix on ${unbroken(target.site)}?`,
+  leaveBody: (target: Pick<RemixLinkTarget, 'host'>) => `This opens ${unbroken(target.host)}, outside Magic Booklet.`,
   leaveConfirm: 'Open link',
   /** The picture in view has no link: it is another picture's, or its creator has since taken it out. */
   noLinkTitle: 'No remix link here',

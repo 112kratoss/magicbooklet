@@ -89,6 +89,22 @@ export function platformRemixFor({ item, media, bundle }: {
   });
 }
 
+/** What the recipe costs: its own price once it is read, the list's until then. */
+function recipePriceLabel(
+  item: Pick<ImmersivePreviewItem, 'platformRemix'>,
+  bundle: Pick<MarketplaceResourceDetail, 'priceUsdCents'> | null | undefined,
+) {
+  return typeof bundle?.priceUsdCents === 'number'
+    ? formatUnlockCreditPrice(bundle.priceUsdCents)
+    : item.platformRemix?.priceLabel ?? null;
+}
+
+/** Whether two pictures' Remixes come to the same thing: the same link, or the same thing to do first. */
+export function sameRemix(one: PlatformRemix | null, other: PlatformRemix | null) {
+  if (!one || !other) return one === other;
+  return one.kind === other.kind && ('url' in one ? one.url : null) === ('url' in other ? other.url : null);
+}
+
 /**
  * The reel's button. It says it is a link, not "Remix", which starts one here; behind a paid
  * recipe the lock and the price, as every other locked Remix on the rail. On a picture no link is
@@ -114,6 +130,22 @@ export function getPlatformRemixRailButton(
   };
 }
 
+/**
+ * What a screen reader hears of the Details page's button: the words drawn on it first, so a voice
+ * command that says them finds it, then where the press goes.
+ */
+export function getPlatformRemixDetailsSpoken(
+  remix: PlatformRemix,
+  item: Pick<ImmersivePreviewItem, 'title' | 'platformRemix'>,
+  bundle?: Pick<MarketplaceResourceDetail, 'priceUsdCents'> | null,
+): string {
+  if (remix.kind === 'in-recipe') return PLATFORM_REMIX_WORDS.inRecipe;
+  if (remix.kind === 'open' && remix.platform) return PLATFORM_REMIX_WORDS.spoken(remix);
+  if (remix.kind === 'free-recipe') return PLATFORM_REMIX_WORDS.withFreeRecipeSpoken(item.title);
+  const price = remix.kind === 'paid-recipe' ? recipePriceLabel(item, bundle) : null;
+  return price ? PLATFORM_REMIX_WORDS.withPaidRecipeSpoken(item.title, price) : PLATFORM_REMIX_WORDS.linkSpoken(item.title);
+}
+
 /** The Details page's button, which has the width to name a platform or a price. Null where there is no Remix. */
 export function getPlatformRemixDetailsLabel(
   remix: PlatformRemix | null,
@@ -125,8 +157,6 @@ export function getPlatformRemixDetailsLabel(
   if (remix.kind === 'in-recipe') return PLATFORM_REMIX_WORDS.inRecipe;
   if (remix.kind === 'read') return PLATFORM_REMIX_WORDS.link;
   if (remix.kind === 'free-recipe') return PLATFORM_REMIX_WORDS.withRecipe(FREE);
-  const price = typeof bundle?.priceUsdCents === 'number'
-    ? formatUnlockCreditPrice(bundle.priceUsdCents)
-    : item.platformRemix?.priceLabel;
+  const price = recipePriceLabel(item, bundle);
   return price ? PLATFORM_REMIX_WORDS.withRecipe(price) : PLATFORM_REMIX_WORDS.link;
 }

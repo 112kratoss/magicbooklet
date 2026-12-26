@@ -136,6 +136,7 @@ import { prefetchCreatorFollowState, useCreatorFollow } from '@/lib/use-creator-
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { isAppForeground } from '@/lib/app-foreground';
 import { createPostViewLook, isReelSlideOnScreen, viewReportPostId, type PostViewLook } from '@/lib/post-view-look';
+import { leadToRemixLink } from '@/lib/remix-link-state';
 import { usePlatformRemixPress } from '@/lib/use-platform-remix-press';
 import { usePostViewLook } from '@/lib/use-post-view-look';
 import {
@@ -277,7 +278,8 @@ type ImmersiveSlideHandlers = {
   onCreatorOpen: (item: ImmersivePreviewItem) => void;
   onOwnerAction: (action: string, item: ImmersivePreviewItem) => void;
   onPageChange: (itemId: string, pageKey: string) => void;
-  onRecreate: (item: ImmersivePreviewItem) => void;
+  /** `media` is the picture the press was on, where the button knows it. */
+  onRecreate: (item: ImmersivePreviewItem, media?: ShowcaseMediaItem | null) => void;
   onSave: SaveItemHandler;
   onShare: (item: ImmersivePreviewItem) => void;
   onUnlockRemix: (item: ImmersivePreviewItem) => void;
@@ -1515,31 +1517,33 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     }
   };
 
-  const pressRemixLink = usePlatformRemixPress(activeItem?.id ?? null);
-  /** The Remix of media made on another platform: its recipe's link, for the picture in view (owner, 2026-12-24). */
-  const remixElsewhere = (item: ImmersivePreviewItem, { afterUnlock }: { afterUnlock: boolean }) => {
-    const listing = item.platformRemix;
-    if (listing?.accessMode === 'paid' && !listing.viewerHasIt && !afterUnlock) {
-      setUnlockRemixOpenItemId(item.id);
-      return;
-    }
-    if (!user) {
-      openSignUpSheet(router, returnPathFor(item));
-      return;
-    }
-    setRemixingItemId(item.id);
-    void pressRemixLink({ item, media: mediaAtViewerPosition(item, position), afterUnlock })
-      .then((next) => {
-        if (next?.kind === 'locked') setUnlockRemixOpenItemId(item.id);
-        // The link is at an address the app will not name: the Details page leads to it in the recipe.
-        if (next?.kind === 'in-recipe' && !detailsPanel) activeSlideRef.current?.openDetails();
-      })
-      .finally(() => setRemixingItemId(null));
+  const pressRemixLink = usePlatformRemixPress(activeItem && !onEndSlide
+    ? { id: activeItem.id, media: mediaAtViewerPosition(activeItem, position) }
+    : null);
+  /** The Remix of media made on another platform: its recipe's link, for the picture pressed (owner, 2026-12-24). */
+  const remixElsewhere = (item: ImmersivePreviewItem, media: ShowcaseMediaItem | null, afterUnlock: boolean) => {
+    void pressRemixLink({ item, media, afterUnlock }).then((next) => {
+      if (!next) return;
+      if (next.kind === 'sign-in') {
+        openSignUpSheet(router, returnPathFor(item));
+        return;
+      }
+      if (next.kind === 'locked' && item.platformRemix?.accessMode === 'paid') {
+        setUnlockRemixOpenItemId(item.id);
+        return;
+      }
+      // The link is at an address the app will not name, or a recipe the list says is free has a
+      // price by now: the Details page, which reads the recipe, leads to it.
+      leadToRemixLink(item.id);
+      // Beside the panel, its thread makes way for that page.
+      closePanelThread();
+      if (detailsPage) activeSlideRef.current?.openDetails();
+    });
   };
 
-  const recreateItem = async (item: ImmersivePreviewItem, { afterUnlock = false }: { afterUnlock?: boolean } = {}) => {
+  const recreateItem = async (item: ImmersivePreviewItem, { afterUnlock = false, media }: { afterUnlock?: boolean; media?: ShowcaseMediaItem | null } = {}) => {
     if (item.platformRemix) {
-      remixElsewhere(item, { afterUnlock });
+      remixElsewhere(item, media ?? mediaAtViewerPosition(item, position), afterUnlock);
       return;
     }
     // Opened from a creator's remix row: Remix goes back to that creator rather than
@@ -1903,7 +1907,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
       onCreatorOpen: openCreatorProfile,
       onOwnerAction: runOwnerAction,
       onPageChange: changePage,
-      onRecreate: (item) => void recreateItem(item),
+      onRecreate: (item, media) => void recreateItem(item, { media }),
       onSave: saveItem,
       onShare: (item) => void shareItem(item),
       onUnlockRemix: (nextItem) => setUnlockRemixOpenItemId(nextItem.id),
@@ -1915,7 +1919,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     onCreatorOpen: (item) => slideHandlersRef.current?.onCreatorOpen(item),
     onOwnerAction: (action, item) => slideHandlersRef.current?.onOwnerAction(action, item),
     onPageChange: (itemId, pageKey) => slideHandlersRef.current?.onPageChange(itemId, pageKey),
-    onRecreate: (item) => slideHandlersRef.current?.onRecreate(item),
+    onRecreate: (item, media) => slideHandlersRef.current?.onRecreate(item, media),
     onSave: (item, trigger) => slideHandlersRef.current?.onSave(item, trigger),
     onShare: (item) => slideHandlersRef.current?.onShare(item),
     onUnlockRemix: (item) => slideHandlersRef.current?.onUnlockRemix(item),
@@ -2803,7 +2807,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   mediaPageKey?: string;
   onPageChange: (itemId: string, pageKey: string) => void;
   onOwnerAction: ImmersiveSlideHandlers['onOwnerAction'];
-  onRecreate: (item: ImmersivePreviewItem) => void;
+  onRecreate: (item: ImmersivePreviewItem, media?: ShowcaseMediaItem | null) => void;
   onSave: SaveItemHandler;
   onShare: (item: ImmersivePreviewItem) => void;
   onUnlockRemix: (item: ImmersivePreviewItem) => void;

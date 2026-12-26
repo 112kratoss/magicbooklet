@@ -110,10 +110,16 @@ export function ZoomPostChrome({ post, controls = true }: {
     ? { following: Boolean(user) && Boolean(followState?.following), pending: false, onPress: ignore }
     : null;
 
+  // The tile hands the post over read for nobody. Its creator has the recipe by having written it,
+  // and the rail the window lands on says so: no lock and price that go as it lands.
+  const item = post.platformRemix && user && post.creatorId === user.id
+    ? { ...post, platformRemix: { ...post.platformRemix, viewerHasIt: true } }
+    : post;
+
   return (
     <ReelStageSidesContext.Provider value={stageSides}>
       <ReelSlideChrome
-        item={post}
+        item={item}
         width={width}
         height={height}
         fontScale={fontScale}
