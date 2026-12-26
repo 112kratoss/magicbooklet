@@ -4879,6 +4879,25 @@ function VideoCreator({
             : item;
     });
 
+    /**
+     * The uploads of a run, once all of them have ended. Those that landed are kept on their cards
+     * (`keep`) before the run fails for one that did not, so the next press sends only the rest.
+     * A press that was called off keeps nothing: the form is another owner's by then.
+     */
+    const landedUploads = async <T,>(
+        uploads: ReadonlyArray<Promise<T>>,
+        press: TemporaryMediaUploadOptions,
+        keep: (landed: T[]) => void,
+    ): Promise<T[]> => {
+        const results = await Promise.allSettled(uploads);
+        if (press.signal?.aborted) throw new UploadCancelledError();
+        keep(results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])));
+        return results.map((result) => {
+            if (result.status === 'rejected') throw result.reason;
+            return result.value;
+        });
+    };
+
     // One Seedance asset step on a card: `updater` makes it from the card as the step starts
     // (null when the card is no longer the one the step was for), and it lands on the card as
     // it is once the step ends (`landAssetStep`). Null when it did not land.
@@ -5736,8 +5755,11 @@ function VideoCreator({
                     estimatedTotalMs,
                 }));
 
-                const preparedElements = await Promise.all(imageReferenceInputs.map((input) => ensureUploadedElement(input.element, press)));
-                commitElements(withStagedUploads(elementsRef.current, preparedElements));
+                const preparedElements = await landedUploads(
+                    imageReferenceInputs.map((input) => ensureUploadedElement(input.element, press)),
+                    press,
+                    (landed) => commitElements(withStagedUploads(elementsRef.current, landed)),
+                );
                 preparedElements.forEach((preparedElement, index) => {
                     const imageUrl = preparedElement.providerUrl || preparedElement.previewUrl;
                     if (!imageUrl) {
@@ -5762,8 +5784,11 @@ function VideoCreator({
                     startedAtMs,
                     estimatedTotalMs,
                 }));
-                const preparedReferences = await Promise.all(referenceVideoInputs.map((input) => ensureUploadedReference(input.reference, 'Video', press)));
-                commitReferenceVideos(withStagedUploads(referenceVideosRef.current, preparedReferences));
+                const preparedReferences = await landedUploads(
+                    referenceVideoInputs.map((input) => ensureUploadedReference(input.reference, 'Video', press)),
+                    press,
+                    (landed) => commitReferenceVideos(withStagedUploads(referenceVideosRef.current, landed)),
+                );
                 preparedReferences.forEach((preparedReference, index) => {
                     const sourceUrl = preparedReference.providerUrl || preparedReference.previewUrl;
                     if (!sourceUrl) {
@@ -5789,8 +5814,11 @@ function VideoCreator({
                     startedAtMs,
                     estimatedTotalMs,
                 }));
-                const preparedReferences = await Promise.all(referenceAudioInputs.map((input) => ensureUploadedReference(input.reference, 'Audio', press)));
-                commitReferenceAudios(withStagedUploads(referenceAudiosRef.current, preparedReferences));
+                const preparedReferences = await landedUploads(
+                    referenceAudioInputs.map((input) => ensureUploadedReference(input.reference, 'Audio', press)),
+                    press,
+                    (landed) => commitReferenceAudios(withStagedUploads(referenceAudiosRef.current, landed)),
+                );
                 preparedReferences.forEach((preparedReference, index) => {
                     const sourceUrl = preparedReference.providerUrl || preparedReference.previewUrl;
                     if (!sourceUrl) {
@@ -5817,7 +5845,7 @@ function VideoCreator({
                     estimatedTotalMs,
                 }));
 
-                const uploadedKlingElements = await Promise.all(videoElementInputs.map(async ({ element }) => {
+                const uploadedKlingElements = await landedUploads(videoElementInputs.map(async ({ element }) => {
                     const preparedElement = await ensureUploadedKlingVideoElement(element, press);
                     const sourceUrl = preparedElement.providerUrl || preparedElement.previewUrl;
                     if (!sourceUrl) {
@@ -5828,9 +5856,7 @@ function VideoCreator({
                         ...preparedElement,
                         requestUrl: preparedElement.storagePath || sourceUrl,
                     };
-                }));
-
-                commitKlingVideoElements(withStagedUploads(klingVideoElementsRef.current, uploadedKlingElements));
+                }), press, (landed) => commitKlingVideoElements(withStagedUploads(klingVideoElementsRef.current, landed)));
                 uploadedKlingElements.forEach((element, index) => {
                     send(videoElementInputs[index], {
                         url: element.requestUrl,

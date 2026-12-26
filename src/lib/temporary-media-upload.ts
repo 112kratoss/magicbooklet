@@ -12,6 +12,7 @@ import {
 } from '@/lib/storage-upload-mime-policy';
 import { finalizeSignedUpload } from '@/lib/upload-finalize-client';
 import { UploadCancelledError } from '@/lib/upload-queue';
+import { createUploadTurns } from '@/lib/upload-turns';
 
 type TemporaryMediaUploadIntent = {
   success: boolean;
@@ -62,6 +63,14 @@ export const TEMPORARY_MEDIA_UPLOAD_LIMITS = {
     isAllowedStorageMediaMimeType(kind, canonicalStorageMediaMimeType(type))
   ),
 };
+
+/**
+ * How many files the page sends at once, whoever sends them. A signed upload holds the bucket's largest
+ * file, 250 MB, of the account's 1 GB until it is finalized, whatever its own size, so five pictures
+ * sent together were refused for want of room. One place is left for another tab or the phone.
+ */
+export const UPLOADS_AT_ONCE = 3;
+const inTurn = createUploadTurns(UPLOADS_AT_ONCE);
 
 /**
  * A read-url refusal. `status` 404 with `code` MEDIA_OBJECT_NOT_FOUND means the
@@ -137,10 +146,15 @@ export async function refreshTemporaryMediaUrl(
   return requestTemporaryMediaReadUrl(session.access_token, storagePath, signal);
 }
 
-export async function uploadMediaToTemporaryStorage(
+export function uploadMediaToTemporaryStorage(
   file: File,
   options: TemporaryMediaUploadOptions = {},
 ): Promise<TemporaryMediaUpload> {
+  return inTurn(() => uploadNow(file, options), options.signal);
+}
+
+/** Who is signed in is read here, once the file's turn has come: it may have waited a while. */
+async function uploadNow(file: File, options: TemporaryMediaUploadOptions): Promise<TemporaryMediaUpload> {
   if (options.signal?.aborted) throw new UploadCancelledError();
   const { data: { session } } = await supabase.auth.getSession();
   if (options.signal?.aborted) throw new UploadCancelledError();
