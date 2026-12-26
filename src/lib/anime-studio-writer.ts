@@ -26,6 +26,7 @@ import {
   type EnhancerContext,
 } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
+import type { FilmTry } from '@/lib/film-refusal-memory';
 import { StudioPicturesRefusedError, studioAspectRatio, type StudioRecipe } from '@/lib/studio-recipe';
 import {
   ANIME_STUDIO_ASPECT_RATIO,
@@ -45,6 +46,8 @@ export type AnimeStudioCastMember = Readonly<{
   look: string;
   /** A real human named in the idea: filmed as an original character with an original face. */
   realPerson: boolean;
+  /** The film never shows their face, which the film model refuses: their look says nothing of it. */
+  faceAway?: true;
 }>;
 
 /** What keeps a character's names out of the texts, and their look, which tells a name from a word. */
@@ -104,6 +107,8 @@ export type AnimeStudioWriteInput = Readonly<{
   begun?: AnimeStudioScene;
   /** On a rewrite: whether the run's film starts from a frame (the person's or its own). */
   runHasFrame?: boolean;
+  /** What became of the films of the last days, in a template that asks for it (`StudioRecipe.keepsRefusedFacesAway`). */
+  filmTries?: readonly FilmTry[];
   /** Absolute time (ms since epoch) the whole write must answer by. */
   answerBy: number;
 }>;
@@ -190,11 +195,18 @@ export const NO_SEXUAL_CONTENT_RULE = 'Keep every scene free of sexual content: 
  * What every template's writer is told of a refusal, with the refused version at its end.
  * `wordsAlone` is what the template asks for when the film is then made without its pictures.
  */
-export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite']>, wordsAlone: string | null): string[] {
+export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite']>, wordsAlone: string | null, facesAway: readonly string[] = []): string[] {
+  const whose = facesAway.join(' and ');
   return [
     'The video service refused the last version of this scene and did not say why. Write it again so it can be filmed:',
     ...(rewrite.refusal === 'content_filter'
-      ? ['- Keep the same story and place, and the same characters exactly as they look: never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour. People pay for exactly these characters.', '- Name every one of them again, each by the same screenName as in the refused version.']
+      ? [
+          `- Keep the same story and place, and the same characters exactly as they look: never change${facesAway.length ? ' or swap' : ', swap or leave out a face,'} a hairstyle, a marking, a garment or a colour. People pay for exactly these characters.`,
+          ...(facesAway.length
+            ? [`- The camera never sees the face${facesAway.length > 1 ? 's' : ''} of ${whose}, which the service refuses. Tell the same acts with nothing of their eyes, mouth or expression: what they feel is in their hands, shoulders, stance and speed, and a blow to the face is one to the head.${facesAway.length < rewrite.previous.cast.length ? ' Everybody else keeps their face.' : ''}`]
+            : []),
+          '- Name every one of them again, each by the same screenName as in the refused version.',
+        ]
       : ['- Keep the same characters, place and action.']),
     '- Remove every name, title, team name, logo, emblem and signature move name that is still in the scene or the frame prompt.',
     '- Describe graphic violence as impact instead: flashes, shockwaves, debris and torn clothing, never blood or wounds.',

@@ -41,6 +41,7 @@ vi.mock('@/lib/prompt-enhancer', async (original) => ({
 
 import { markAiUsageSucceeded, refundAiUsageLedger } from '@/lib/ai-usage-ledger';
 import { createAnimeStudioRun, driveAnimeStudioRun, quoteAnimeStudioRun, toAnimeStudioRunDto, type AnimeStudioRunRow } from '@/lib/anime-studio-run-service';
+import type { FilmTry } from '@/lib/film-refusal-memory';
 import { quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { describeProviderFailure } from '@/lib/provider-failure-messages';
 import { MANGA_TO_ANIME_RECIPE } from '@/lib/studio-recipe-manga-to-anime';
@@ -72,10 +73,12 @@ const READING = {
 };
 
 /** A run of the template, driven to its next wait each time. */
-async function open(body: StudioRow, reading: Record<string, unknown> = READING) {
+async function open(body: StudioRow, reading: Record<string, unknown> = READING, before: FilmTry[] = []) {
   models.asks = [];
   models.reading = JSON.stringify(reading);
   const db = fakeStudioDatabase();
+  // Another run of the last days, whose films are looked back on.
+  if (before.length) db.tables.anime_studio_runs.push({ id: 'before', user_id: 'other', idempotency_key: 'before', status: 'succeeded', film_tries: before, updated_at: new Date().toISOString() });
   const started = { image: 0, video: 0 };
   let clock = Date.now();
   const deps = {
@@ -93,12 +96,13 @@ async function open(body: StudioRow, reading: Record<string, unknown> = READING)
     client: db.client, userId: USER, surface: 'web', template: 'manga-to-anime',
     body: { idempotencyKey: '11111111-1111-4111-8111-111111111111', settings: { durationSeconds: 10, quality: '480p' }, ...body },
   }, { quote: async () => QUOTE, readBalance: async () => 1000 });
+  const own = () => db.tables.anime_studio_runs.at(-1)!;
   let takenAt = 0;
   const drive = async (id?: string, patch?: StudioRow) => {
     takenAt = clock + 1000;
     if (id) Object.assign(db.tables.generations.find((row) => row.id === id)!, patch);
     return await driveAnimeStudioRun({
-      client: db.client, runId: db.tables.anime_studio_runs[0].id as string, lockedBy: 'pass', passEndsAt: Date.now() + 600_000, force: true,
+      client: db.client, runId: own().id as string, lockedBy: 'pass', passEndsAt: Date.now() + 600_000, force: true,
     }, deps as never) as AnimeStudioRunRow;
   };
   const sent = () => deps.start.mock.calls.map(([{ body: { kind, inputs, prompt, settings } }]) => ({
@@ -107,8 +111,8 @@ async function open(body: StudioRow, reading: Record<string, unknown> = READING)
     shape: (settings as { aspectRatio?: string }).aspectRatio,
     inputs: (inputs as { slot: string; url: string }[]).map(({ slot, url }) => `${slot} ${url}`),
   }));
-  const view = async () => await toAnimeStudioRunDto(db.client, db.tables.anime_studio_runs[0] as AnimeStudioRunRow, { signMedia: deps.signMedia });
-  return { drive, sent, view, row: () => db.tables.anime_studio_runs[0], taken: () => takenAt };
+  const view = async () => await toAnimeStudioRunDto(db.client, own() as unknown as AnimeStudioRunRow, { signMedia: deps.signMedia });
+  return { drive, sent, view, row: own, taken: () => takenAt };
 }
 const drew = { status: 'succeeded', output_url: 'https://x.supabase.co/frame.png' };
 const filmed = { status: 'succeeded', output_url: 'https://x.supabase.co/clip.mp4' };
@@ -236,5 +240,86 @@ describe('a run of Manga to anime', () => {
     expect(second.kind).toBe('video');
     for (const { prompt } of [first, second]) expect(prompt).toContain('THE RAIN SWORDSWOMAN: A tall woman in a straw hat and an indigo coat.');
     expect(await run.view()).toMatchObject({ status: 'succeeded', changeNote: null, frame: null });
+  });
+
+  describe('whose film the model makes and then refuses', () => {
+    // Two characters the film model knows, one of them with lines drawn on his face.
+    const DUEL = {
+      ...READING,
+      cast: [
+        { sourceNames: ['Ren'], screenName: 'THE RAIN SWORDSWOMAN', look: 'A tall woman in a straw hat. Her eyes are grey.', marks: 'straw hat; grey eyes', realPerson: false, known: true },
+        { sourceNames: ['Goro'], screenName: 'THE STRIPED MONK', look: 'A broad man with short black hair. Dark lines cross his forehead and cheeks. A white robe.', marks: 'black facial lines; white robe', realPerson: false, known: true },
+      ],
+      panels: READING.panels.map((panel) => ({ ...panel, moment: 'THE STRIPED MONK grins and swings at THE RAIN SWORDSWOMAN.', lines: [] })),
+    };
+    const at = (minutes: number) => new Date(Date.UTC(2026, 11, 26, 9, minutes)).toISOString();
+    const judged = { ...refused, created_at: at(0), completed_at: at(7) };
+    const characters = (run: { sent: () => Array<{ prompt: string }> }) => run.sent().map(({ prompt }) => /CHARACTERS:\n([\s\S]*?)\n\n/.exec(prompt)![1]);
+    const duel = () => open({ pictures: [page(1), page(2)] }, DUEL);
+
+    it('is sent once more as it is, then without the likeliest face, then without any, and says so', async () => {
+      const run = await duel();
+      await run.drive();
+      await run.drive('video-1', judged);
+      expect((await run.view()).stageLabel).toBe('Filming it again');
+      expect(run.sent()[1]).toEqual(run.sent()[0]);
+      await run.drive('video-2', judged);
+      await run.drive('video-3', judged);
+      const [first, , one, all] = characters(run);
+      expect(first).toContain('Dark lines cross his forehead');
+      expect(one).toContain('THE STRIPED MONK: A broad man with short black hair. A white robe. Seen only from behind');
+      expect(one).toContain('THE RAIN SWORDSWOMAN: A tall woman in a straw hat. Her eyes are grey.');
+      for (const { prompt } of run.sent().slice(2)) {
+        expect(prompt).toMatch(/faces? of THE [A-Z ]+(?: and THE STRIPED MONK)? (?:is|are) never shown/);
+        expect(prompt).not.toMatch(/forehead|facial|grins/);
+      }
+      expect(all).toContain('THE RAIN SWORDSWOMAN: A tall woman in a straw hat. Seen only from behind');
+      await run.drive('video-4', filmed);
+      expect(await run.view()).toMatchObject({ status: 'succeeded', changeNote: 'We filmed the characters without showing their faces, which the film model keeps turning down.' });
+      const seen = (run.row().film_tries as FilmTry[]).map((film) => [film.refused, ...film.characters.map(({ names, face }) => `${names[0]} ${face}`)]);
+      expect(seen).toEqual([[true, 'Ren true', 'Goro true'], [true, 'Ren true', 'Goro true'], [true, 'Ren true', 'Goro false'], [false, 'Ren false', 'Goro false']]);
+      expect(run.row()).toMatchObject({ rewrites_used: 2, resends_used: 0 });
+    });
+
+    it('keeps everybody\'s face when only its words were refused, within seconds', async () => {
+      const run = await duel();
+      await run.drive();
+      await run.drive('video-1', { ...judged, completed_at: new Date(Date.parse(judged.created_at) + 24_000).toISOString() });
+      await run.drive('video-2', filmed);
+      for (const cast of characters(run)) expect(cast).toContain('Dark lines cross his forehead');
+      expect(await run.view()).toMatchObject({ status: 'succeeded', changeNote: null });
+      expect((run.row().film_tries as FilmTry[]).map((film) => film.refused)).toEqual([false]);
+    });
+
+    it('tells a refused scene again once, and directs it in a part of its own that can fail alone', async () => {
+      const run = await duel();
+      await run.drive();
+      await run.drive('video-1', judged);
+      models.directorDown = true;
+      const retold = () => models.asks.filter(({ system }) => system.startsWith('You rewrite')).length;
+      expect(await run.drive('video-2', judged)).toMatchObject({ status: 'writing', write_try: 1, rewrites_used: 0, pending_rewrite: { level: 1, filmJudged: true }, scene: { unfinished: true } });
+      expect(retold()).toBe(1);
+      models.directorDown = false;
+      expect(await run.drive()).toMatchObject({ status: 'filming', write_try: 0, rewrites_used: 1, pending_rewrite: null, video_try: 3 });
+      expect(retold()).toBe(1);
+      expect(characters(run)[2]).toContain('A broad man with short black hair. A white robe. Seen only from behind');
+      // The writer is paid for once, by the first write.
+      expect(markAiUsageSucceeded).toHaveBeenCalledTimes(1);
+    });
+
+    it('teaches the next run, which leaves that face out from its first film', async () => {
+      const at = new Date().toISOString();
+      const film = (wasRefused: boolean, goro: boolean): FilmTry => ({ at, refused: wasRefused, characters: [{ names: ['Ren'], face: true }, { names: ['GORO'], face: goro }] });
+      const run = await open({ pictures: [page(1), page(2)] }, DUEL, [film(true, true), film(true, true), film(false, false)]);
+      await run.drive();
+      const [first] = characters(run);
+      expect(first).toContain('THE STRIPED MONK: A broad man with short black hair. A white robe. Seen only from behind');
+      expect(first).toContain('Her eyes are grey');
+      const director = models.asks.find(({ system }) => system.startsWith('You are the action director'))!;
+      expect(director.system).toContain('THE FACE THAT IS NEVER SEEN');
+      expect(director.user).not.toMatch(/forehead|grins/);
+      await run.drive('video-1', filmed);
+      expect((await run.view()).changeNote).toBe('We filmed one character without showing their face, which the film model keeps turning down.');
+    });
   });
 });

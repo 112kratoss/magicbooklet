@@ -46,6 +46,8 @@ export type StudioRecipe = Readonly<{
   /** After the image model refuses the frame twice, film from words alone rather than draw it a third time. */
   filmsWithoutRefusedFrame?: boolean;
   film: Readonly<{ modelId: string }>;
+  /** Its writer keeps a face the film model refuses out of the film, and is told what was refused lately (`AnimeStudioWriteInput.filmTries`). */
+  keepsRefusedFacesAway?: boolean;
   /** The shapes its clips are made in, the usual one first; a scene may name another (`AnimeStudioScene.aspectRatio`). */
   aspectRatios: readonly [string, ...string[]];
   /**

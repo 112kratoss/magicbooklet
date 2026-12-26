@@ -5596,9 +5596,11 @@ export const PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS = 60_000;
 
 /**
  * Claude's room to answer in. Its thinking is counted against it, and a long video brief's plan is
- * about 2,000 tokens; Kie's own default, 4,096, could cut a plan short behind a long think.
+ * about 2,000 tokens; Kie's own default, 4,096, could cut a plan short behind a long think, and so
+ * could 16,000: of a film's direction asked for seven times, one took all of them, one 14,600, and two
+ * came back unreadable with nothing to say why (2026-12-26). At its speed no ask has the time for these.
  */
-const ADVANCED_MESSAGES_MAX_TOKENS = 16_000;
+const ADVANCED_MESSAGES_MAX_TOKENS = 24_000;
 
 /**
  * Claude's request, in Kie's Anthropic Messages shape. That endpoint documents no system prompt
@@ -5667,6 +5669,13 @@ function advancedRequestBody(
   }
   if (route.shape === 'chat') return buildGeminiRequestBody(systemPrompt, userPrompt, options, includeSchema, 'high');
   return buildMessagesRequestBody(route.model, systemPrompt, userPrompt, options);
+}
+
+/** What an answer took of its room, thinking and all, where it says. */
+function outputTokensOf(data: unknown): number | null {
+  const usage = isRecord(data) && isRecord(data.usage) ? data.usage : {};
+  const tokens = usage.output_tokens ?? usage.completion_tokens;
+  return typeof tokens === 'number' ? tokens : null;
 }
 
 /** The text of an Advanced model's answer, or the reason it is none, read in its endpoint's shape. */
@@ -5744,7 +5753,7 @@ async function askAdvancedWriter(
   if (options.responseSchema) {
     const plan = parseStructuredOutput(answer.text);
     if (!plan || !meetsPlanSchema(plan, options.responseSchema)) {
-      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500) });
+      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500), end: answer.text.slice(-120), outputTokens: outputTokensOf(data) });
       throw new PromptEnhancerProviderError(`Invalid response from Kie API: ${writer} gave no plan`, null, 'declined');
     }
   }

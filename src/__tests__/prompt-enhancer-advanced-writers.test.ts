@@ -159,7 +159,7 @@ describe('an Advanced Enhance', () => {
       .resolves.toEqual({ enhancedPrompt: PLAN, writer: 'claude-opus-5.5' });
     expect(sent.map((request) => request.url)).toEqual([OPUS]);
     const body = sent[0].body as { model: string; max_tokens: number; thinkingFlag: boolean; stream: boolean; messages: Array<{ role: string; content: Array<Record<string, unknown>> }> };
-    expect(body).toMatchObject({ model: 'claude-opus-5-5', max_tokens: 16_000, thinkingFlag: true, stream: false });
+    expect(body).toMatchObject({ model: 'claude-opus-5-5', max_tokens: 24_000, thinkingFlag: true, stream: false });
     expect(body).not.toHaveProperty('system');
     expect(body.messages).toHaveLength(1);
     const [image, text] = body.messages[0].content;

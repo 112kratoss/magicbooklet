@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ANIME_STUDIO_DURATIONS } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
 const endFrameSql = readFileSync('supabase/migrations/20261222061736_anime_studio_end_frame_and_lengths.sql', 'utf8');
+const filmTriesSql = readFileSync('supabase/migrations/20261226114236_studio_run_film_tries.sql', 'utf8');
 const sql = readFileSync('supabase/migrations/20261220211609_anime_studio_runs.sql', 'utf8');
 
 // What the table does is proved against a real database by
@@ -62,5 +63,19 @@ describe('anime studio end frame migration', () => {
     }
     expect(endFrameSql).toContain("SET LOCAL lock_timeout = '5s'");
     expect(endFrameSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+  });
+});
+
+describe('studio run film tries migration', () => {
+  it('adds a list a run may be without, bounded, with the index the look back reads by', () => {
+    expect(filmTriesSql).toMatch(/ADD COLUMN IF NOT EXISTS film_tries jsonb;/);
+    expect(filmTriesSql).toContain('jsonb_array_length(film_tries) BETWEEN 1 AND 20');
+    expect(filmTriesSql).toMatch(/ON public\.anime_studio_runs \(updated_at DESC\)\s+WHERE film_tries IS NOT NULL/);
+  });
+
+  it('can be sent twice, waits briefly for its lock and gives nobody new a way in', () => {
+    expect(filmTriesSql.indexOf('DROP CONSTRAINT IF EXISTS anime_studio_runs_film_tries_check')).toBeLessThan(filmTriesSql.indexOf('ADD CONSTRAINT anime_studio_runs_film_tries_check'));
+    expect(filmTriesSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(filmTriesSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
   });
 });

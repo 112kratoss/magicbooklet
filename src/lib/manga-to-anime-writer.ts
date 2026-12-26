@@ -41,6 +41,8 @@ import 'server-only';
 
 import { callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
+import { cameraKeepingFacesAway, lookWithoutFace, marksWithoutFace, textKeepingFacesAway } from '@/lib/film-face-staging';
+import { facesRefusedLately, faceToTurnAwayFirst, type FilmTry } from '@/lib/film-refusal-memory';
 import {
   AnimeStudioWriterError,
   bannedNameReplacements,
@@ -64,6 +66,7 @@ import {
   buildMangaDirectionPrompt,
   composeMangaBrief,
   castInAction,
+  facesAwayOf,
   hitsOf,
   missedMoments,
   namesIn,
@@ -229,6 +232,8 @@ export type MangaWriteInput = Readonly<{
   rewrite: (AnimeStudioRewrite & { previous: AnimeStudioScene }) | null;
   /** The film is directed in a part of its own, so the reading has all the time there is. */
   readingAlone?: boolean;
+  /** What became of the films of the last days: whose faces the film model refuses. */
+  filmTries?: readonly FilmTry[];
   /** The pages as this writer read them before (`readMangaScene`): only what is left is written. */
   begun?: MangaScene;
   /** Absolute time (ms since epoch) the whole write must answer by. */
@@ -887,7 +892,7 @@ export function composeMangaStory(input: Readonly<{
 
   if (cast.length) {
     lines.push('', 'Cast:', ...cast.map((member) => (
-      `${member.screenName}: ${asSentence(member.look)}${member.voice ? ` Voice: ${asSentence(member.voice)}` : ''}`
+      `${member.screenName}: ${asSentence(member.look)}${member.faceAway ? ' Their face is never seen.' : ''}${member.voice ? ` Voice: ${asSentence(member.voice)}` : ''}`
     )));
   }
   lines.push(
@@ -973,7 +978,7 @@ export function buildMangaRewritePrompt(rewrite: AnimeStudioRewrite & { previous
     NO_SEXUAL_CONTENT_RULE,
     '',
     // A drawn face the film model took for a real one is still that character's: only the telling changes.
-    ...rewriteRules(rewrite.refusal === 'real_person' ? { ...rewrite, refusal: 'content_filter' } : rewrite, WORDS_ALONE),
+    ...rewriteRules(rewrite.refusal === 'real_person' ? { ...rewrite, refusal: 'content_filter' } : rewrite, WORDS_ALONE, facesAwayOf(previous.reading.cast)),
     '',
     'Its moments, in order, as JSON:',
     JSON.stringify({
@@ -1030,6 +1035,83 @@ export function applyMangaRewrite(previous: MangaScene, text: string): { reading
   }
   const underAge = previous.reading.underAge === true || promptsNameMinor(mangaWords(reading, rewritten.moments));
   return { reading: { ...reading, underAge }, moments: rewritten.moments };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The faces a film does not show
+// ---------------------------------------------------------------------------------------------
+
+/** These characters as a film shows them that never shows their face: in the same hair, body and clothes. */
+function withFacesAway(reading: MangaReading, names: readonly string[]): MangaReading {
+  if (names.length === 0) return reading;
+  return {
+    ...reading,
+    cast: reading.cast.map((member) => (member.faceAway || !names.includes(member.screenName) ? member : {
+      ...member,
+      look: lookWithoutFace(member.look),
+      ...(member.marks ? { marks: marksWithoutFace(member.marks) } : {}),
+      faceAway: true as const,
+    })),
+  };
+}
+
+/** The story with nothing in it of a face that is never seen: nor what it does, nor a view of it. */
+function toldWithFacesAway(reading: MangaReading, moments: readonly MangaMoment[]): { reading: MangaReading; moments: MangaMoment[] } {
+  const { cast } = reading;
+  const away = facesAwayOf(cast);
+  if (away.length === 0) return { reading, moments: [...moments] };
+  const told = (text = '') => textKeepingFacesAway(text, away, cast);
+  return {
+    reading: {
+      ...reading,
+      gist: told(reading.gist),
+      outcome: told(reading.outcome),
+      // "Facial markings remain focal points" speaks of a face without a name.
+      light: told(reading.light),
+      colours: told(reading.colours),
+      ...(reading.tvLook ? { tvLook: told(reading.tvLook) } : {}),
+      ...(reading.tvMotion ? { tvMotion: told(reading.tvMotion) } : {}),
+    },
+    moments: moments.map((moment) => {
+      const act = told(moment.moment) || `${namesIn(moment.moment, cast).find(({ faceAway }) => faceAway)?.screenName ?? away[0]}'s hands close into fists.`;
+      return { ...moment, moment: act, camera: moment.camera && cameraKeepingFacesAway(moment.camera, act, away, cast) };
+    }),
+  };
+}
+
+/** Whether a scene is filmed from words: a picture its film starts from shows every face in it. */
+function isFilmedFromWords({ opening, filmWithoutFrame }: Pick<MangaScene, 'opening' | 'filmWithoutFrame'>): boolean {
+  return opening === 'words' || filmWithoutFrame === true;
+}
+
+/**
+ * Whose faces a refused film is made again without. The model never says what it refused. Of all it has
+ * refused, nearly everything was a film it had finished, and what let the same one through was a face
+ * filmed from behind (2026-12-26): first the likeliest alone, then everybody's, so that the last try is
+ * a film without faces and not another refusal. The words alone changed nothing in any of them.
+ */
+function facesAfterRefusal({ level, filmJudged, filmWithoutFrame, previous }: AnimeStudioRewrite & { previous: MangaScene }, tries: readonly FilmTry[]): string[] {
+  if (!filmJudged || !(filmWithoutFrame || isFilmedFromWords(previous))) return [];
+  const { cast } = previous.reading;
+  const filmed = castOnScreen(cast, previous.moments, previous.filmed ?? []);
+  if (level === 2) return filmed.map(({ screenName }) => screenName);
+  const next = faceToTurnAwayFirst(filmed.filter(({ faceAway }) => !faceAway), tries);
+  return next ? [next] : [];
+}
+
+/** The scene told again without these faces, its characters and its story with it. */
+function sceneWithFacesAway(scene: MangaScene, names: readonly string[], durationSeconds: number): MangaScene {
+  if (names.length === 0) return scene;
+  const { reading, moments } = toldWithFacesAway(withFacesAway(scene.reading, names), scene.moments);
+  return { ...scene, reading, moments, cast: reading.cast, scene: composeMangaStory({ reading, moments, opening: scene.opening, durationSeconds, filmed: scene.filmed }) };
+}
+
+/** A scene about to be directed for the first time, without the faces that were refused in the last days. */
+function withoutFacesRefusedLately(scene: MangaScene, tries: readonly FilmTry[], durationSeconds: number): MangaScene {
+  if (scene.direction || tries.length === 0 || !isFilmedFromWords(scene)) return scene;
+  const refused = facesRefusedLately(castOnScreen(scene.reading.cast, scene.moments), tries);
+  if (refused.length) logBackendWarning('manga_film_keeps_faces_away', { faces: refused.length });
+  return sceneWithFacesAway(scene, refused, durationSeconds);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1263,6 +1345,8 @@ async function directFilm(
   deps: MangaWriterDependencies,
 ): Promise<{ directed: Directed; asks: number }> {
   const request = mangaDirectionRequest(story, film.moments);
+  const onScreen = castOnScreen(film.cast, film.moments, film.filmed);
+  const facesAway = facesAwayOf(onScreen);
   let asks = 0;
   const ask = (note: string, reviewMs?: number) => {
     asks += 1;
@@ -1271,7 +1355,13 @@ async function directFilm(
     const deadlineMs = Math.max(MIN_ASK_MS, reviewLater ? left : left - kept);
     return askStrong({
       model: MANGA_DIRECTOR,
-      system: buildMangaDirectionPrompt({ durationSeconds: film.durationSeconds, opensOnPicture: film.givenFrame !== null, spokenSeconds: mangaSpokenSeconds(film.moments) }),
+      system: buildMangaDirectionPrompt({
+        durationSeconds: film.durationSeconds,
+        opensOnPicture: film.givenFrame !== null,
+        spokenSeconds: mangaSpokenSeconds(film.moments),
+        facesAway,
+        everybodyAway: facesAway.length > 0 && facesAway.length === onScreen.length,
+      }),
       user: `${request}${note}`,
       responseSchema: MANGA_DIRECTION_SCHEMA,
       deadlineMs,
@@ -1452,7 +1542,8 @@ export async function readMangaScene(
   const firstBudget = input.readingAlone ? Math.max(MIN_ASK_MS, input.answerBy - now()) : mangaReadingBudgetMs(input.answerBy - now());
   // A scene this writer wrote kept its reading, so its rewrite changes words alone. Any other scene,
   // which only a stored row of another build could hand back, has the pages read again.
-  const kept = rewrite && isMangaScene(rewrite.previous) ? { ...rewrite, previous: rewrite.previous } : null;
+  const refused = rewrite && isMangaScene(rewrite.previous) ? { ...rewrite, previous: rewrite.previous } : null;
+  const kept = refused && { ...refused, previous: sceneWithFacesAway(refused.previous, facesAfterRefusal(refused, input.filmTries ?? []), durationSeconds) };
 
   let told: { reading: MangaReading; moments: MangaMoment[] };
   try {
@@ -1491,7 +1582,9 @@ function sceneOf(
   const formerCast = [...(rewrite?.previous.formerCast ?? []), ...(rewrite && !kept ? rewrite.previous.cast : [])];
   const sourceWorks = [...new Set([...told.reading.sourceWorks, ...told.reading.otherNames, ...(rewrite?.previous.sourceWorks ?? [])])];
   const guard = mangaNameGuard({ cast: [...told.reading.cast, ...formerCast], sourceWorks, otherNames: [] });
-  const { reading, moments } = withoutNames(told.reading, told.moments, guard, { cast: [...told.reading.cast, ...formerCast], sourceWorks });
+  const unnamed = withoutNames(told.reading, told.moments, guard, { cast: [...told.reading.cast, ...formerCast], sourceWorks });
+  // A rewrite's own words are gone over too: they may say again what the film leaves out.
+  const { reading, moments } = toldWithFacesAway(unnamed.reading, unnamed.moments);
   const withoutPicture = rewrite?.filmWithoutFrame === true || rewrite?.previous.filmWithoutFrame === true;
   // Characters the film model knows are filmed from words, as in all of the owner's own anime clips:
   // it drew them right from a full model sheet, and refused both tries that started from a coloured
@@ -1722,13 +1815,18 @@ export async function writeMangaToAnimeScene(
     quality: input.quality,
     opening: MANGA_TO_ANIME_OPENING,
     rewrite: input.rewrite,
+    ...(input.filmTries ? { filmTries: input.filmTries } : {}),
     answerBy: input.answerBy,
   };
   // A first write reads the pages, looks at them closely, settles what was seen, directs the film and
   // checks it, each in a part of its own with time of its own where it needs one. A rewrite reads nothing
-  // again, and is told and directed in one.
+  // again: it is told, then directed. Told and directed in one, the strong director was cut off at its time
+  // in two of two, and the everyday writers' film of six hits was sent (2026-12-26).
   if (begun?.toLookCloser || begun?.toSettle) return lookCloser(begun, pages, dependencies);
-  if (begun && !input.rewrite) return finishMangaScene(begun, pages, dependencies, true);
-  if (begun || input.rewrite) return writeMangaScene(pages, dependencies);
-  return { ...await readMangaScene({ ...pages, readingAlone: true }, dependencies), toLookCloser: true };
+  if (begun) {
+    const scene = input.rewrite ? begun : withoutFacesRefusedLately(begun, input.filmTries ?? [], input.durationSeconds);
+    return finishMangaScene(scene, pages, dependencies, true);
+  }
+  const read = await readMangaScene({ ...pages, readingAlone: true }, dependencies);
+  return input.rewrite ? read : { ...read, toLookCloser: true };
 }

@@ -141,6 +141,27 @@ describe('nextAnimeStudioAction', () => {
       .toEqual({ type: 'fail', reason: 'provider' });
   });
 
+  it('sends a film that was made and then refused once more as it is, and only then writes it again', () => {
+    // Of seven films refused and sent again word for word, four passed (2026-12-26).
+    const judged = { generationId: 'v', status: 'failed' as const, errorMessage: STORED_REFUSAL, tookMs: 390_000 };
+    expect(nextAnimeStudioAction(state({ video: judged }))).toEqual({ type: 'resend', step: 'video', refused: true });
+    expect(nextAnimeStudioAction(state({ video: judged, filmRefusals: 1 })))
+      .toEqual({ type: 'rewrite', rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, filmJudged: true } });
+    expect(nextAnimeStudioAction(state({ video: judged, rewritesUsed: 1 }))).toMatchObject({ type: 'rewrite', rewrite: { level: 2, filmJudged: true } });
+    // Its count is not the glitches' one.
+    expect(nextAnimeStudioAction(state({ video: judged, resendsUsed: ANIME_STUDIO_MAX_RESENDS }))).toMatchObject({ type: 'resend' });
+  });
+
+  it('never sends again what was refused unmade, looks like a real person, or began with a photo of one', () => {
+    const refusedAfter = (tookMs?: number, errorMessage = STORED_REFUSAL) => ({ generationId: 'v', status: 'failed' as const, errorMessage, ...(tookMs === undefined ? {} : { tookMs }) });
+    for (const video of [refusedAfter(24_000), refusedAfter(), refusedAfter(390_000, STORED_REAL_PERSON)]) {
+      const action = nextAnimeStudioAction(state({ video }));
+      expect(action.type).toBe('rewrite');
+      expect(action).not.toHaveProperty('rewrite.filmJudged');
+    }
+    expect(nextAnimeStudioAction(state({ video: refusedAfter(390_000), photographed: true }))).toEqual({ type: 'fail', reason: 'refused' });
+  });
+
   it('stops on a failure it does not know', () => {
     expect(nextAnimeStudioAction(state({ video: { generationId: 'v', status: 'failed', errorMessage: 'Unsupported input' } })))
       .toEqual({ type: 'fail', reason: 'provider' });

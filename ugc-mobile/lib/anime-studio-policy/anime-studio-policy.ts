@@ -94,15 +94,16 @@ export function isAnimeStudioRunActive(status: AnimeStudioStatus): boolean {
   return ANIME_STUDIO_ACTIVE_STATUSES.includes(status);
 }
 
-/** The progress line's words. A refilm after a rewrite says so; the first film does not. */
-export function animeStudioStageLabel(status: AnimeStudioStatus, rewritesUsed: number): string {
+/** The progress line's words. A film made again says so, after a rewrite or as it was; the first one does not. */
+export function animeStudioStageLabel(status: AnimeStudioStatus, rewritesUsed: number, filmedAgain = false): string {
   switch (status) {
     case 'writing':
       return rewritesUsed > 0 ? 'Adjusting the scene' : 'Writing the scene';
     case 'drawing':
       return rewritesUsed > 0 ? 'Drawing the first frame again' : 'Drawing the first frame';
     case 'filming':
-      return rewritesUsed > 0 ? 'Adjusting the scene and filming again' : 'Filming';
+      if (rewritesUsed > 0) return 'Adjusting the scene and filming again';
+      return filmedAgain ? 'Filming it again' : 'Filming';
     case 'succeeded':
       return 'Ready';
     case 'needs_credits':
@@ -127,13 +128,22 @@ export type AnimeStudioChanges = Readonly<{
   frameDropped?: boolean;
   /** It was made without the person's end frame as well: the two go together. */
   endFrameDropped?: boolean;
+  /** Characters whose face the film never shows, because the film model turns it down. */
+  facesAway?: 'one' | 'some' | 'all';
 }>;
+
+/** How a film without them is told of, as it follows "We ". */
+const FACES_AWAY_WORDS = {
+  one: 'filmed one character without showing their face, which the film model keeps turning down',
+  some: 'filmed some of the characters without showing their faces, which the film model keeps turning down',
+  all: 'filmed the characters without showing their faces, which the film model keeps turning down',
+} as const;
 
 /**
  * The result's one-line note on what the agent changed of what the person gave, or null when it
- * changed nothing. A character is never one of those things: a refused try films the same one again,
- * exactly, or the run ends (owner, 2026-12-23: "the people pay for it for the exact person not
- * anyone else"). `frameDropped` is a template's own way to say its film was made without the frame;
+ * changed nothing. A character is never one of those things: a refused try films the same one again
+ * (owner, 2026-12-23: "the people pay for it for the exact person not anyone else"), at most with the
+ * camera kept off a face the model refuses, which is said here. `frameDropped` is a template's own way to say its film was made without the frame;
  * null for a frame the person never gave, whose going changes nothing they would know.
  */
 export function animeStudioChangeNote(changes: AnimeStudioChanges, frameDropped?: string | null): string | null {
@@ -143,6 +153,7 @@ export function animeStudioChangeNote(changes: AnimeStudioChanges, frameDropped?
   if (changes.frameDropped && frameDropped !== null) {
     parts.push(frameDropped ?? `filmed it without the ${changes.endFrameDropped ? 'start and end frames' : 'start frame'}, which the model would not film from`);
   }
+  if (changes.facesAway) parts.push(FACES_AWAY_WORDS[changes.facesAway]);
   if (parts.length === 0) return null;
   const sentence = parts.join('; ');
   return `We ${sentence}.`;

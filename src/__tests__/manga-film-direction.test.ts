@@ -440,6 +440,66 @@ describe('the review', () => {
   });
 });
 
+describe('a film that never shows a face', () => {
+  const [cook, waiter] = FILM.cast;
+  // As the writer hands it over: the look says nothing of the face any more.
+  const HIDDEN: DirectedFilm = { ...FILM, cast: [{ ...cook, look: 'Broad and barrel-chested. Cropped red hair. A white apron over a black shirt.', faceAway: true }, waiter] };
+  const NOBODY: DirectedFilm = { ...FILM, cast: HIDDEN.cast.map((member) => ({ ...member, faceAway: true as const })) };
+  const FACES = [
+    shot(1, 'THE RED HAIRED COOK grins and hurls a pan at THE WAITER.', { camera: "Close on THE RED HAIRED COOK's face." }),
+    shot(1, 'THE WAITER\'s knee snaps up into THE RED HAIRED COOK\'s jaw.', { camera: 'Side view, both whole, circling them.' }),
+    shot(2, 'THE WAITER smiles over the tray.', { camera: "Over THE RED HAIRED COOK's shoulder onto THE WAITER.", says: [1] }),
+    shot(3, 'THE RED HAIRED COOK\'s eyes widen.', { camera: 'Extreme close-up.' }),
+  ];
+
+  it('tells the director before the shots, and asks for the other fighter\'s face instead', () => {
+    const prompt = buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false, facesAway: [cook.screenName] });
+    expect(prompt.indexOf('THE FACE THAT IS NEVER SEEN')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('THE FACE THAT IS NEVER SEEN')).toBeLessThan(prompt.indexOf('SHOTS OF AN ACTION FILM'));
+    expect(prompt).toContain('with the other one facing us');
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false, facesAway: HIDDEN.cast.map(({ screenName }) => screenName), everybodyAway: true })).toContain('Nobody\'s face is in any shot');
+    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).not.toMatch(/NEVER SEEN|never seen/);
+  });
+
+  it('films none of it, whatever the director wrote, and asks for it to be staged again', () => {
+    const directed = plan({ shots: FACES, firstFrame: 'THE RED HAIRED COOK glares from the pass.' }, HIDDEN);
+    expect(directed.shots.map(({ camera, act }) => [camera, act])).toEqual([
+      ['From behind THE RED HAIRED COOK, low, past the shoulder', 'THE RED HAIRED COOK hurls a pan at THE WAITER.'],
+      ['Side view, both whole, circling them, THE RED HAIRED COOK with the back to the lens', 'THE WAITER\'s knee snaps up into THE RED HAIRED COOK\'s head.'],
+      ["Over THE RED HAIRED COOK's shoulder onto THE WAITER.", 'THE WAITER smiles over the tray.'],
+      // Nothing was left of the act but the eyes, so it is of the hands, and as close as it was asked for.
+      ['Extreme close-up, THE RED HAIRED COOK with the back to the lens', 'THE RED HAIRED COOK\'s hands close into fists'],
+    ]);
+    expect(directed.firstFrame).not.toMatch(/glares/);
+    const problems = slownessOf(answer({ shots: FACES }), directed, HIDDEN);
+    expect(problems.join(' ')).toContain('Shot 1, 2, 4 would show the face of THE RED HAIRED COOK');
+    expect(slownessOf(answer({ shots: FACES }), plan({ shots: FACES }), FILM).join(' ')).not.toContain('would show the face');
+  });
+
+  it('holds a repair of the reviewer to it too', () => {
+    const directed = plan({ shots: FACES }, HIDDEN);
+    const { plan: put } = repairMangaPlan(directed, { faults: [{ shot: 1, kind: 'wrong one', fault: 'x', evidence: 'x', hits: [], repairedAct: 'THE RED HAIRED COOK sneers and kicks the tray at THE WAITER.' }] }, HIDDEN);
+    expect(put.shots[0].act).toBe('THE RED HAIRED COOK kicks the tray at THE WAITER.');
+  });
+
+  it('says so in the brief, and asks for clear faces only of those who are seen', () => {
+    const brief = composeMangaBrief(HIDDEN, plan({ shots: FACES }, HIDDEN));
+    expect(brief).toContain('THE RED HAIRED COOK: Broad and barrel-chested. Cropped red hair. A white apron over a black shirt. Seen only from behind, by the hands and feet, from above or far off.');
+    expect(brief).toContain('The face of THE RED HAIRED COOK is never shown.');
+    expect(brief).toContain('Every face that is seen is clearly lit and readable.');
+    expect(brief).not.toContain('never a silhouette');
+    const none = composeMangaBrief(NOBODY, plan({ shots: FACES }, NOBODY));
+    expect(none).toContain('The faces of THE RED HAIRED COOK and THE WAITER are never shown.');
+    expect(none).toContain('THE WAITER (heard, the face unseen, in English): "Mind the step."');
+    expect(none.replace(/The faces of[^.]*never shown/, '').replace('the face unseen', '')).not.toMatch(/\bfaces?\b|intense expressions|detailed eyes/);
+  });
+
+  it('changes nothing in the brief of any other film', () => {
+    expect(composeMangaBrief(FILM, plan())).toContain('Every face is clearly lit and readable, never a silhouette');
+    expect(composeMangaBrief(FILM, plan())).not.toMatch(/never shown|Seen only/);
+  });
+});
+
 describe('the brief', () => {
   it('holds every character word for word, the lines as lettered, and the shots by the clock', () => {
     const brief = composeMangaBrief(FILM, plan());
