@@ -80,6 +80,7 @@ export const LAYOUT_SET_FLOORS: Readonly<Record<string, LayoutSetFloor | null>> 
   'env.stadium': floor(30, 30),
   'env.sky': null,
   'env.houseFull': floor(16, 12),
+  'env.home': { x: [-8, 7], z: [-4, 4] },
 };
 
 /** A floor in words: "x -15 to 15 and z -15 to 15". */

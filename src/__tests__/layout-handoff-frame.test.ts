@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { DRAWN_M, isBeside, isInside, isOn, nearestInFrame, partInFrame } from '@/lib/layout-handoff-frame';
+import { isBeside, isInside, isOn, nearestInFrame, partInFrame } from '@/lib/layout-handoff-frame';
+import { LAYOUT_BUILT_ASSET_ID, layoutEntityBox } from '@/lib/layout-entity-size';
 import { projectorOf } from '@/lib/layout-shot-report';
 import { ASSET_CATALOG } from '@/vendor/blockout/engine/assets';
 import type { Entity } from '@/vendor/blockout/engine/types';
@@ -15,13 +16,13 @@ const lens = (z: number, y = 1, tilt = 0) => projectorOf({ position: { x: 0, y, 
 
 describe('the sizes a picture is told by', () => {
   it('are those the models are drawn at', () => {
-    const drawn = ASSET_CATALOG.filter(({ category }) => category !== 'environment' && category !== 'people');
-    expect(Object.keys(DRAWN_M).sort()).toEqual(drawn.map(({ id }) => id).sort());
+    const drawn = ASSET_CATALOG.filter(({ id, category }) => category !== 'environment' && category !== 'people' && id !== LAYOUT_BUILT_ASSET_ID);
     const off = drawn.flatMap(({ id }) => {
       const { group } = buildAsset(id);
       group.updateMatrixWorld(true);
-      const size = new THREE.Box3().setFromObject(group).getSize(new THREE.Vector3());
-      const [across, along] = DRAWN_M[id]!;
+      const size = new THREE.Box3().setFromObject(group, true).getSize(new THREE.Vector3());
+      const { min, max } = layoutEntityBox(entity(id));
+      const [across, along] = [(max.x - min.x) / 2, (max.z - min.z) / 2];
       return Math.abs(size.x / 2 - across) > 0.02 || Math.abs(size.z / 2 - along) > 0.02 ? [`${id}: ${(size.x / 2).toFixed(2)}, ${(size.z / 2).toFixed(2)}`] : [];
     });
     expect(off).toEqual([]);

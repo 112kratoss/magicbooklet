@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LayoutStudioClient from '@/app/create-layout/LayoutStudioClient';
+import { layoutViewLost } from '@/lib/layout-studio-store';
 
 // The bar's way back to the list asks for the router; nothing here goes anywhere.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -98,6 +99,25 @@ describe('the layout studio without its 3D view', () => {
     expect(canvases()[0]).not.toBe(canvas);
     // The first view is not disposed a second time when its place is taken.
     expect(managers[0].disposed).toBe(1);
+  });
+
+  // Review of the film (S9): only the shot's clock was stopped, so a film went on under the card,
+  // held the editing keys until Escape, and played by itself once the view was back.
+  it('stops a film with the view, and in Deliver keeps the one the clip is of, at rest', () => {
+    const filmView = { id: 'f', time: 2, playing: true };
+    expect(layoutViewLost({ mode: 'shoot', filmView })).toEqual({ playing: false, filmView: null });
+    expect(layoutViewLost({ mode: 'deliver', filmView })).toEqual({ playing: false, filmView: { id: 'f', time: 2, playing: false } });
+
+    render(<LayoutStudioClient open={{ kind: 'new', from: 'sample' }} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Shoot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make a film' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play film' }));
+    expect(screen.getByRole('button', { name: 'Pause film' })).toBeTruthy();
+    act(() => {
+      canvases()[0].dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    });
+    expect(screen.queryByRole('button', { name: 'Pause film' })).toBeNull();
+    expect(screen.getByRole('slider', { name: 'Time in the shot' })).toBeTruthy();
   });
 
   it('disposes a working view once when the studio is left', () => {

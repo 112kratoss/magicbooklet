@@ -26,9 +26,12 @@ import {
   LAYOUT_ACTOR_MARK_ID_PATTERN,
   LAYOUT_ASPECT_IDS,
   LAYOUT_ASSET_IDS,
+  LAYOUT_CAMERA_PATHS,
   LAYOUT_CAMERA_MARK_ID_PATTERN,
   LAYOUT_CAMERA_MOVE_IDS,
   LAYOUT_COLOR_PATTERN,
+  LAYOUT_FILM_TRANSITIONS,
+  LAYOUT_SHAKE_FEELS,
   LAYOUT_GAIT_IDS,
   LAYOUT_ID_PATTERN,
   LAYOUT_KIT_IDS,
@@ -42,6 +45,10 @@ import {
   isLayoutPlainText,
   isLayoutPromptText,
 } from './layout-doc-limits';
+import { LAYOUT_BUILT_ASSET_ID, LAYOUT_SOLID_SHAPES } from './layout-entity-size';
+import { CROWD_ARRANGEMENTS, CROWD_COUNT, CROWD_DOINGS, CROWD_SIDE_M, LAYOUT_CROWD_ASSET_ID } from './layout-crowd';
+import { LAYOUT_BACKDROPS, LAYOUT_CEILING_M, LAYOUT_SURFACES } from './layout-stages';
+import { LAYOUT_RETIRED_ASSETS } from './layout-creatures';
 import { FIGHT_MOVE_IDS, FIGHT_OUTCOMES, FIGHT_REGIONS, type FightMoveId } from './layout-fight-moves';
 import { FIGHT_PACE } from './layout-fight-routine';
 import { LAYOUT_CUES, LAYOUT_CUE_KINDS } from './layout-cues';
@@ -67,6 +74,10 @@ const ease = num(0, 1);
 const hold = num(0, LIMITS.shotDurationMaxS);
 const focal = num(LIMITS.focalMinMm, LIMITS.focalMaxMm);
 const scale = num(LIMITS.scaleMin, LIMITS.scaleMax);
+const across = num(LIMITS.sizeMinM, LIMITS.sizeMaxM);
+const tall = num(LIMITS.sizeMinM, LIMITS.sizeMaxTallM);
+/** A shape's size in metres: across, tall and along. */
+const size = z.strictObject({ x: across.optional(), y: tall.optional(), z: across.optional() });
 const seed = z
   .number()
   .int()
@@ -81,6 +92,16 @@ const plainText = (max: number) =>
 /** Words a prompt is written with: a line of plain text, with something in it. */
 const promptText = (max: number) => plainText(max).refine((value) => isLayoutPromptText(value, max), 'one line of text, not blank');
 const color = z.string().regex(LAYOUT_COLOR_PATTERN, 'a colour is "#rrggbb"');
+/** One solid of a built thing, from the thing's own middle on the ground: x and z its middle, y its lowest point. */
+const part = z.strictObject({
+  shape: z.enum(LAYOUT_SOLID_SHAPES),
+  size: z.strictObject({ x: across, y: tall, z: across }),
+  x: num(-LIMITS.sizeMaxM / 2, LIMITS.sizeMaxM / 2).optional(),
+  y: num(0, LIMITS.sizeMaxTallM).optional(),
+  z: num(-LIMITS.sizeMaxM / 2, LIMITS.sizeMaxM / 2).optional(),
+  turnDeg: z.strictObject({ x: heading.optional(), y: heading.optional(), z: heading.optional() }).optional(),
+  color: color.optional(),
+});
 
 /** The words of the last part of an id, in small letters and without the s of more than one: "prop.officeChair" is office, chair. */
 const wordsOfId = (id: string): string[] =>
@@ -101,7 +122,12 @@ function idsLike(value: unknown, ids: readonly string[], loosely: boolean): stri
 }
 
 const KIT_IDS = [...LAYOUT_KIT_IDS];
-const PLACEABLE_IDS = [...LAYOUT_ASSET_IDS].filter((id) => !LAYOUT_KIT_IDS.has(id));
+/** The two that take more than a place to make. */
+const MADE_WITH: Readonly<Record<string, string>> = {
+  [LAYOUT_BUILT_ASSET_ID]: 'a built thing is made with build_object',
+  [LAYOUT_CROWD_ASSET_ID]: 'a crowd is made with add_crowd',
+};
+const PLACEABLE_IDS = [...LAYOUT_ASSET_IDS].filter((id) => !LAYOUT_KIT_IDS.has(id) && !Object.hasOwn(MADE_WITH, id) && !Object.hasOwn(LAYOUT_RETIRED_ASSETS, id));
 const quoted = (value: unknown): string => JSON.stringify(String(value).slice(0, 60));
 const meant = (ids: readonly string[]): string => `did you mean ${ids.map((id) => `"${id}"`).join(' or ')}?`;
 
@@ -111,6 +137,7 @@ const INSIDES: ReadonlySet<string> = new Set(['interior', 'cabin']);
 /** What an id that cannot be placed is refused with: those it may have been meant for, or where the set of that name goes. */
 function notPlaceable(value: unknown): string {
   if (LAYOUT_KIT_IDS.has(String(value))) return 'environment kits are set with set_environment';
+  if (Object.hasOwn(MADE_WITH, String(value))) return MADE_WITH[String(value)]!;
   for (const loosely of [false, true]) {
     const like = idsLike(value, PLACEABLE_IDS, loosely);
     if (like.length > 0) return `${quoted(value)} is not an asset id; ${meant(like)}`;
@@ -120,11 +147,13 @@ function notPlaceable(value: unknown): string {
       return !INSIDES.has(last) || wordsOfId(String(value)).includes(last);
     });
     if (sets.length > 0) return `${quoted(value)} is not an asset id: ${sets.map((id) => `"${id}"`).join(' and ')} ${sets.length === 1 ? 'is a set' : 'are sets'}, which set_environment takes`;
+    const made = idsLike(value, Object.keys(MADE_WITH), loosely)[0];
+    if (made) return `${quoted(value)} is not an asset id: ${MADE_WITH[made]}`;
   }
   return `${quoted(value)} is not an asset id, and none is like it (use one from the catalogue)`;
 }
 
-const placeableAsset = z.string().refine((value) => LAYOUT_ASSET_IDS.has(value) && !LAYOUT_KIT_IDS.has(value), { error: ({ input }) => notPlaceable(input) });
+const placeableAsset = z.string().refine((value) => LAYOUT_ASSET_IDS.has(value) && !LAYOUT_KIT_IDS.has(value) && !Object.hasOwn(MADE_WITH, value), { error: ({ input }) => notPlaceable(input) });
 const kitAsset = z.string().refine((value) => LAYOUT_KIT_IDS.has(value), {
   error: ({ input }) => {
     const same = idsLike(input, KIT_IDS, false);
@@ -223,6 +252,27 @@ const faceBeat = z.strictObject({
   headTiltDeg: num(-35, 35).optional(),
 });
 
+/** One cut of a film: a window of a shot, in the shot's own seconds. */
+const filmCut = z.strictObject({
+  shotId: id,
+  fromS: time.optional(),
+  toS: time.optional(),
+  in: z
+    .strictObject({ kind: z.enum(LAYOUT_FILM_TRANSITIONS), s: num(LIMITS.transitionMinS, LIMITS.transitionMaxS) })
+    .optional()
+    .describe('Left out: a plain cut.'),
+  speed: z
+    .union([
+      num(LIMITS.speedMin, LIMITS.speedMax),
+      z
+        .array(z.strictObject({ atS: time, rate: num(LIMITS.speedMin, LIMITS.speedMax) }))
+        .min(1)
+        .max(LIMITS.speedPointsPerCut),
+    ])
+    .optional()
+    .describe('1 is life. One number for the whole cut, or the speed at moments of the shot, straight between them.'),
+});
+
 /** True when an update names at least one thing to change. */
 const changesSomething = (op: Record<string, unknown>, fields: readonly string[]) =>
   fields.some((field) => op[field] !== undefined);
@@ -250,7 +300,11 @@ const lamp = z.strictObject({
   on: z.union([id, z.null()]).optional(),
 });
 
-const MOVE_FIELDS = ['x', 'y', 'z', 'headingDeg', 'scale'] as const;
+const MOVE_FIELDS = ['x', 'y', 'z', 'headingDeg', 'scale', 'heightM', 'size'] as const;
+/** The three ways to say how large a thing is; two of them could disagree. */
+const sizedOnce = (op: { scale?: unknown; heightM?: unknown; size?: unknown }) =>
+  [op.scale, op.heightM, op.size].filter((given) => given !== undefined).length <= 1;
+const SIZED_ONCE = { message: 'give one of scale, heightM or size, not two' };
 const MARK_FIELDS = ['time', 'x', 'z', 'y', 'gait', 'holdS', 'faceHeadingDeg', 'easeIn', 'easeOut', 'via'] as const;
 const CAMERA_MARK_FIELDS = [
   'time',
@@ -278,7 +332,7 @@ const effectAt = z.union([z.strictObject({ entityId: id, part: z.enum(EFFECT_PAR
 const EFFECT_FAMILY_IDS = Object.keys(EFFECT_FAMILIES) as [EffectFamily, ...EffectFamily[]];
 const EFFECT_FIELDS = ['kind', 'at', 'to', 'onBlow', 'family', 'startS', 'lengthS', 'sizeM', 'strength', 'seed'] as const;
 const SHOT_FIELDS = ['name', 'durationS', 'fps', 'aspect', 'notes'] as const;
-const CAMERA_OPTION_FIELDS = ['sensor', 'rig', 'rigIntensity', 'mountEntityId'] as const;
+const CAMERA_OPTION_FIELDS = ['sensor', 'rig', 'rigIntensity', 'mountEntityId', 'path'] as const;
 
 /* ---------------------------------------- operations ---------------------------------------- */
 
@@ -298,6 +352,11 @@ export const LAYOUT_OPS = {
     sunAzimuthDeg: num(-360, 360).optional(),
     sunElevationDeg: num(-10, 90).optional(),
     fog: num(0, 1).optional(),
+    widthM: num(1, 4000).optional(),
+    depthM: num(1, 4000).optional(),
+    heightM: num(LAYOUT_CEILING_M.least, LAYOUT_CEILING_M.most).optional(),
+    surface: z.enum(LAYOUT_SURFACES).optional(),
+    backdrop: z.enum(LAYOUT_BACKDROPS).optional(),
   }),
   add_entity: z.strictObject({
     op: z.literal('add_entity'),
@@ -311,6 +370,37 @@ export const LAYOUT_OPS = {
     scale: scale.optional(),
     label: plainText(LIMITS.labelLength).optional(),
     color: color.optional(),
+    heightM: tall.optional(),
+    size: size.optional(),
+  }).refine(sizedOnce, SIZED_ONCE),
+  build_object: z.strictObject({
+    op: z.literal('build_object'),
+    sceneId: id,
+    entityId: id,
+    x: coord,
+    z: coord,
+    y: entityY.optional(),
+    headingDeg: heading.optional(),
+    label: plainText(LIMITS.labelLength).optional(),
+    color: color.optional(),
+    parts: z.array(part).min(1).max(LIMITS.partsPerObject),
+    scale: scale.optional(),
+  }),
+  add_crowd: z.strictObject({
+    op: z.literal('add_crowd'),
+    sceneId: id,
+    entityId: id,
+    x: coord,
+    z: coord,
+    y: entityY.optional(),
+    headingDeg: heading.optional(),
+    label: plainText(LIMITS.labelLength).optional(),
+    color: color.optional(),
+    count: z.number().int().min(CROWD_COUNT.least).max(CROWD_COUNT.most).optional(),
+    arrangement: z.enum(CROWD_ARRANGEMENTS).optional(),
+    widthM: num(CROWD_SIDE_M.least, CROWD_SIDE_M.most).optional(),
+    depthM: num(CROWD_SIDE_M.least, CROWD_SIDE_M.most).optional(),
+    doing: z.enum(CROWD_DOINGS).optional(),
   }),
   move_entity: z
     .strictObject({
@@ -321,8 +411,11 @@ export const LAYOUT_OPS = {
       y: entityY.optional(),
       headingDeg: heading.optional(),
       scale: scale.optional(),
+      heightM: tall.optional(),
+      size: size.optional(),
     })
-    .refine((op) => changesSomething(op, MOVE_FIELDS), NOTHING_TO_CHANGE),
+    .refine((op) => changesSomething(op, MOVE_FIELDS), NOTHING_TO_CHANGE)
+    .refine(sizedOnce, SIZED_ONCE),
   set_label: z.strictObject({
     op: z.literal('set_label'),
     entityId: id,
@@ -478,13 +571,38 @@ export const LAYOUT_OPS = {
       rig: z.enum(LAYOUT_RIG_IDS as [RigId, ...RigId[]]).optional(),
       rigIntensity: num(0, 1).optional(),
       mountEntityId: z.union([id, z.null()]).optional(),
+      path: z.enum(LAYOUT_CAMERA_PATHS).optional(),
     })
     .refine((op) => changesSomething(op, CAMERA_OPTION_FIELDS), NOTHING_TO_CHANGE),
+  set_camera_shakes: z.strictObject({
+    op: z.literal('set_camera_shakes'),
+    shotId: id,
+    shakes: z
+      .array(
+        z.strictObject({
+          atS: num(0, LIMITS.shotDurationMaxS),
+          durationS: num(LIMITS.shakeMinS, LIMITS.shakeMaxS).optional(),
+          strength: num(0, 1).optional(),
+          feel: z.enum(LAYOUT_SHAKE_FEELS).optional(),
+        }),
+      )
+      .max(LIMITS.shakesPerShot)
+      .nullable(),
+  }),
+  set_focus: z.strictObject({
+    op: z.literal('set_focus'),
+    shotId: id,
+    pulls: z
+      .array(z.strictObject({ atS: num(0, LIMITS.shotDurationMaxS), on: id, overS: num(0, LIMITS.focusPullMaxS).optional() }))
+      .max(LIMITS.focusPullsPerShot),
+  }),
   apply_camera_move: z.strictObject({
     op: z.literal('apply_camera_move'),
     shotId: id,
     presetId: z.string().refine((value) => LAYOUT_CAMERA_MOVE_IDS.has(value), 'unknown camera move id'),
     subjectId: id,
+    fromS: time.optional(),
+    toS: time.optional(),
   }),
   aim_lock: z.strictObject({ op: z.literal('aim_lock'), shotId: id, subjectId: z.union([id, z.null()]) }),
   frame_subject: z.strictObject({
@@ -563,6 +681,15 @@ export const LAYOUT_OPS = {
       seed: seed.optional(),
     })
     .refine((op) => changesSomething(op, EFFECT_FIELDS), NOTHING_TO_CHANGE),
+  set_film: z.strictObject({
+    op: z.literal('set_film'),
+    filmId: id,
+    name: plainText(LIMITS.nameLength).optional(),
+    aspect: z.enum(LAYOUT_ASPECT_IDS as [AspectId, ...AspectId[]]).optional(),
+    fps: z.union([z.literal(24), z.literal(25), z.literal(30)]).optional(),
+    cuts: z.array(filmCut).max(LIMITS.cutsPerFilm),
+    fadeOutS: num(LIMITS.transitionMinS, LIMITS.transitionMaxS).optional(),
+  }),
 } as const;
 
 export type LayoutOpName = keyof typeof LAYOUT_OPS;
@@ -574,10 +701,12 @@ export type LayoutCameraMarkInput = z.output<typeof cameraMark>;
 
 /** One line per operation: what it does. The assistant's prompt and an agent's tool list are built from these. */
 export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
-  create_scene: 'new scene with one empty master take and one 8 s shot (24 fps, 16:9)',
+  create_scene: 'new scene with one empty master take and one 8 s shot, in the shape and rate the others have (else 16:9 at 24 fps)',
   reset_scene: 'empty the scene, its cues, light and look too; shots stay, their cameras are cleared',
   set_environment: 'set the environment kit (an env.* asset, or "none"), lighting, sun and fog',
   add_entity: 'place a catalogue asset; label = the name shown in reports (give people names)',
+  build_object: 'make a thing no catalogue asset is like (a spaceship, a throne, a gate) from simple solids; sent again for the same id, it rebuilds it and keeps its marks',
+  add_crowd: '2 to 600 simple people as one thing: an audience, an army; sent again for the same id, it changes that crowd and keeps its marks',
   move_entity: 'move or turn an entity; its marks move with it by the same offset, a ready-made motion turns with it, and a rider moves on what it rides',
   set_label: "set or clear an entity's label",
   remove_entity: 'delete an entity, its marks, lines and lamps, the effects on it and any camera aim on it, or delete an effect by its id; a camera that rode it stays where it was, on sticks',
@@ -609,14 +738,17 @@ export const LAYOUT_OP_DOCS: Record<LayoutOpName, string> = {
   remove_camera_mark: 'delete one camera key by its id',
   set_camera_marks: "replace the shot's camera keys ([] clears)",
   set_camera_options:
-    'sensor, rig (sticks, dolly, steadicam, handheld, crane, drone, carMount), rig shake, and mountEntityId, the vehicle a carMount camera rides (kept only on that rig). Changing the rig or the vehicle leaves the camera where it is. On carMount, the x, y, z of a camera key are offsets from the vehicle',
-  apply_camera_move: 'a camera-move preset built around a subject over the whole shot (replaces camera keys)',
-  aim_lock: 'keep the camera pointed at a subject whatever its keys say; null turns it off',
+    'sensor, rig (sticks, dolly, steadicam, handheld, crane, drone, carMount), rig shake, and mountEntityId, the vehicle a carMount camera rides (kept only on that rig). Changing the rig or the vehicle leaves the camera where it is. On carMount, the x, y, z of a camera key are offsets from the vehicle. path: flow, as new shots have, halts only at a key with holdS; stops halts at every key',
+  set_camera_shakes: 'shake the camera at moments of the shot (replaces its shakes; [] is no shaking at all)',
+  set_focus: 'who is in focus, from when (replaces the list; [] clears it)',
+  apply_camera_move: 'a camera-move preset built around a subject, over the whole shot or from fromS to toS (replaces the keys there)',
+  aim_lock: 'keep the camera pointed at a subject, well framed whatever its keys say; null turns it off',
   frame_subject:
-    'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept only where it is on the one subject framed, the size is MS or EWS and the angle is not top_down, and is let go otherwise',
+    'place the camera to frame subjects at a shot size, angle and height (replace keys, or add a key at atS); an aim lock on the shot is kept where it is on the one subject framed and the angle is not top_down, else let go',
   set_light: 'where the main light comes from, its height and colour, and up to four lamps',
   set_cues: 'what is heard in a shot: lines of dialogue, sounds and music, each at a time of the shot',
   set_look: 'how a subject, or the place, is to look in the finished shot: in words, by one of the creator\'s own pictures, or both',
   set_presence: 'when an entity is there: it appears, fades and is gone at set times ([] = always there)',
   set_effect: 'make an effect, or change the fields sent of the one with that id',
+  set_film: 'cut shots into one film, in order, with slow motion and transitions; cuts [] removes the film',
 };

@@ -8,7 +8,6 @@ import {
   EFFECT_KINDS,
   SCENE_PARTICLES,
   effectBoundsAt,
-  effectJolts,
   effectMoment,
   effectStand,
   fogClarity,
@@ -18,7 +17,8 @@ import {
 } from '@/lib/layout-effects';
 import { effectsOffTheirBlow, landedBlows, sameBlow, type SceneBlow } from '@/lib/layout-effects-blows';
 import { sceneHosts } from '@/lib/layout-effects-hosts';
-import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import { layoutShakesAt, ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import type { Scene } from '@/vendor/blockout/engine/types';
 import { effectMoments } from '@/lib/layout-effects-moments';
 import { bitNoise, bitsWanted, putEffectBits, putSceneEffects } from '@/lib/layout-effects-shape';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -529,12 +529,14 @@ describe('effects that go somewhere, burst, or stay on somebody', () => {
 
   it('jolt the camera where they burst, harder the bigger they are', () => {
     const boom = (size: number): LayoutEffect => ({ id: 'b', kind: 'explosion', at: { x: 0, y: 0, z: 0 }, start: 2, length: 2, size, strength: 0.6, seed: 1 });
-    const [small] = effectJolts([boom(2)]);
-    const [big] = effectJolts([boom(10)]);
-    expect(small).toMatchObject({ atS: 2 });
+    const { scenes: [scene] } = stage();
+    const felt = (...effects: LayoutEffect[]) => layoutShakesAt({ ...scene!, effects } as Scene, scene!.shots[0]!);
+    const [small, big] = felt(boom(2), boom(10));
+    expect(small).toMatchObject({ time: 2, feel: 'hit' });
     expect(big!.strength).toBeGreaterThan(small!.strength);
-    expect(effectJolts([{ id: 'f', kind: 'fire', at: { x: 0, y: 0, z: 0 }, start: 0, size: 2, strength: 1, seed: 1 }])).toEqual([]);
-    expect(effectJolts(undefined)).toEqual([]);
+    expect(big!.reach).toBeGreaterThan(small!.reach!);
+    expect(felt({ id: 'f', kind: 'fire', at: { x: 0, y: 0, z: 0 }, start: 0, size: 2, strength: 1, seed: 1 })).toEqual([]);
+    expect(layoutShakesAt(scene!, scene!.shots[0]!)).toEqual([]);
   });
 });
 
@@ -690,7 +692,7 @@ describe('what effects say in a prompt', () => {
     const [shot] = scene!.shots;
     const evaluator = new ShotEvaluator(scene!, shot!);
     const at = (time: number) => evaluator.evaluate(time);
-    return { scene: { ...scene!, entities: entitiesInShot(scene!, shot!) }, shot: shot!, at, stateOf: (id: string, time: number) => at(time).entities.find((state) => state.entityId === id), nameOf: (id: string) => names[id] ?? id };
+    return { scene: { ...scene!, entities: entitiesInShot(scene!, shot!) }, shot: shot!, from: 0, at, stateOf: (id: string, time: number) => at(time).entities.find((state) => state.entityId === id), seen: () => ({ inFrame: true }), nameOf: (id: string) => names[id] ?? id };
   };
   const CAMERA = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 1.6, z: 9, lookAt: { x: 0, y: 1.2, z: 0 }, focalLengthMm: 24 } };
 

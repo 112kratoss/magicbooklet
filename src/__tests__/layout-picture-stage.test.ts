@@ -170,6 +170,47 @@ describe('a layout’s shot, drawn on the server', () => {
     expect(stageOf(doc).frameAt(0, SIZE).subjects.has('car')).toBe(false);
   });
 
+  it('draws what is made in a layout as itself: a built thing by its parts, a crowd, a shape with sides of its own', () => {
+    const post = { shape: 'box', size: { x: 0.4, y: 4, z: 0.4 } };
+    const doc = layout(
+      { op: 'build_object', sceneId: 'sc1', entityId: 'gate', x: 0, z: 0, parts: [{ ...post, x: -2 }, { ...post, x: 2 }, { shape: 'box', size: { x: 4.4, y: 0.4, z: 0.4 }, y: 4 }] },
+      add('ana', 'person.woman', 0, -3), { op: 'add_crowd', sceneId: 'sc1', entityId: 'fans', count: 60, x: 0, z: -30 }, add('wall', 'prim.wall', 0, -60, { size: { x: 90, y: 20, z: 1 } }),
+      camera(0, 1.6, 9, { x: 0, y: 2, z: 0 }),
+    );
+    const stage = stageOf(doc);
+    expect(stage.boxed).toEqual([]);
+    const { subjects } = stage.frameAt(0, SIZE);
+    // Through the gate, and not a box in front of her.
+    expect(subjects.get('ana')!.hidden).toBe(0);
+    expect(subjects.get('fans')!.covers).toBeGreaterThan(0.01);
+    expect(subjects.get('wall')!.box).toMatchObject({ left: 0, right: 1 });
+  });
+
+  it('boxes a thing it cannot build at the size it was given, not its natural one', () => {
+    const doc = layout(add('tower', 'person.man', 0, 0, { heightM: 40 }), add('slab', 'prim.cube', 60, 0, { size: { x: 30, y: 2, z: 5 } }), camera(20, 20, 90, { x: 20, y: 15, z: 0 }));
+    const seen = (build?: typeof buildAsset) => stageOf(doc, build).frameAt(0, SIZE).subjects;
+    const failing: typeof buildAsset = () => {
+      throw new Error('no such model');
+    };
+    for (const id of ['tower', 'slab']) {
+      const [boxed, real] = [seen(failing).get(id)!.box, seen().get(id)!.box];
+      expect(boxed.top, id).toBeCloseTo(real.top, 1);
+      expect(boxed.bottom, id).toBeCloseTo(real.bottom, 1);
+    }
+    const [boxed, real] = [seen(failing).get('slab')!.box, seen().get('slab')!.box];
+    expect([boxed.left, boxed.right]).toEqual([expect.closeTo(real.left, 1), expect.closeTo(real.right, 1)]);
+  });
+
+  it('sees to the edge of a stage kilometres across, as the studio does, and no farther where nothing is large', () => {
+    const far = add('tower', 'prim.cube', 0, -1800, { size: { x: 60, y: 300, z: 60 } });
+    const stage = stageOf(layout({ op: 'set_environment', sceneId: 'sc1', kit: 'env.openGround', widthM: 4000, depthM: 4000 }, far, camera(0, 1.7, 6, { x: 0, y: 60, z: -1800 })));
+    expect(stage.frameAt(0, SIZE).subjects.get('tower')!.covers).toBeGreaterThan(0.001);
+    expect(stage.camera.far).toBeGreaterThan(2000);
+    const small = stageOf(layout(add('ana', 'person.woman', 0, 0), camera(0, 1.6, 6, { x: 0, y: 1, z: 0 })));
+    small.poseAt(0);
+    expect([small.camera.near, small.camera.far]).toEqual([0.05, 500]);
+  });
+
   it('sees that a man stands in the bush of the open field, which no report of the document can', () => {
     const doc = layout({ op: 'set_environment', sceneId: 'sc1', kit: 'env.field' }, add('soldier', 'person.man', 2, 2, { label: 'Soldier' }), camera(2, 1, 9, { x: 2, y: 0.9, z: 2 }));
     const { hidden, hiddenBy } = stageOf(doc).frameAt(0, SIZE).subjects.get('soldier')!;

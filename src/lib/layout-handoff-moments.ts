@@ -22,7 +22,9 @@ export const LAYOUT_MOMENT_WEIGHT = {
   story: 100,
   /** Someone goes somewhere, sits, falls. */
   move: 60,
-  /** True, and not missed: a guard raised, a car far off. */
+  /** The same of whoever has no name: before anybody else's move, and after the figures. */
+  extra: 40,
+  /** True, and not missed: a guard raised, a smile that nobody can see. */
   detail: 20,
 } as const;
 
@@ -34,6 +36,8 @@ export interface LayoutMoment {
   /** The subject it is of, or null for one of the whole picture (rain starts). */
   who: string | null;
   words: string;
+  /** The same with no figure in it, where `words` has any: told when a prompt has no room for more. What happens is in both. */
+  short?: string;
   /** One of LAYOUT_MOMENT_WEIGHT, or a number between. */
   weight: number;
   /** The words say which hand `who` does it with: "a left jab". Whoever has no such moment is listed as loose. */

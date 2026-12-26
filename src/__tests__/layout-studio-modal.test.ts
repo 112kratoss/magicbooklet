@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createLayoutStudioModal, type LayoutModalView } from '@/lib/layout-studio-modal';
+import { applyLayoutOps } from '@/lib/layout-ops';
+import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 import type { LayoutModalDelta, LayoutModalSample } from '@/lib/layout-view-modal';
 
 import { sampleStudioStore } from './layout-studio-test-support';
@@ -131,6 +133,33 @@ describe("the studio's held transform", () => {
     const { modal, store } = session('camera');
     modal.begin('size');
     expect(store.getState().modal?.kind).toBe('move');
+  });
+
+  it('begins no size of a crowd, says where a crowd is changed, and moves and turns it', () => {
+    const say = vi.fn();
+    const store = sampleStudioStore();
+    const { sceneId } = store.getState();
+    const result = applyLayoutOps(store.getState().doc!, [{ op: 'add_crowd', sceneId, entityId: 'fans', count: 30, x: 0, z: -9 }]);
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    store.setState({ doc: result.doc });
+    const modal = createLayoutStudioModal(store, say);
+    const { view } = fakeView();
+    modal.attachView(view);
+    for (const selection of [{ kind: 'entity' as const, entityId: 'fans' }, { kind: 'entities' as const, entityIds: ['kenji', 'fans'] }]) {
+      store.setState({ selection });
+      expect(modal.begin('size')).toBe(false);
+      expect(say).toHaveBeenLastCalledWith(LAYOUT_STUDIO_WORDS.hold.crowdSize, 'refused');
+      expect(view.beginModal).not.toHaveBeenCalled();
+    }
+    // S in the middle of a move does not turn it into a size either.
+    expect(modal.begin('move')).toBe(true);
+    modal.key(plain('s'));
+    expect(store.getState().modal?.kind).toBe('move');
+    modal.key(plain('r'));
+    expect(store.getState().modal?.kind).toBe('turn');
+    modal.cancel();
+    store.setState({ selection: { kind: 'entity', entityId: 'kenji' } });
+    expect(modal.begin('size')).toBe(true);
   });
 
   it('says when a hold begins and when it is put back, and leaves a kept one to the edit it becomes', () => {

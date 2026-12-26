@@ -46,6 +46,18 @@ describe('an id nobody has', () => {
     for (const kit of LAYOUT_KIT_IDS) for (const [, id] of asset(kit.split('.').at(-1)!).split('did you mean')[1]?.matchAll(/"([^"]+)"/gu) ?? []) expect(LAYOUT_KIT_IDS.has(id!), kit).toBe(false);
   });
 
+  it('is sent to the operation that makes it, for a crowd and a built thing, and never to a stand-in that is offered no more', () => {
+    expect(asset('prop.crowd.people')).toBe('"prop.crowd.people" is not an asset id: a crowd is made with add_crowd');
+    expect(asset('people')).toContain('a crowd is made with add_crowd');
+    expect(asset('object')).toContain('a built thing is made with build_object');
+    expect([asset('crowd.people'), asset('prim.object')]).toEqual(['a crowd is made with add_crowd', 'a built thing is made with build_object']);
+    expect(asset('horse')).toBe('"horse" is not an asset id; did you mean "animal.ridingHorse"?');
+    expect(asset('prop.helicopters')).toBe('"prop.helicopters" is not an asset id; did you mean "vehicle.helicopter"?');
+    expect(set('openground')).not.toContain('prop.');
+    // One in a layout or a script from before is taken as it was.
+    expect(applyLayoutOps(createLayoutDoc(), [{ op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'animal.horse', x: 0, z: 0 }]).ok).toBe(true);
+  });
+
   it('is never one there is', () => {
     for (const id of LAYOUT_KIT_IDS) expect(asset(id)).toBe('environment kits are set with set_environment');
   });

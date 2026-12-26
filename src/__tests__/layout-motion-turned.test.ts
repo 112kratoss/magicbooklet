@@ -131,6 +131,17 @@ describe('somebody turned after they were given a motion', () => {
     expect(Math.hypot(fell.x - x, fell.z - z)).toBeGreaterThan(0.5);
   });
 
+  it.each([['a stage', { x: 10, y: 0.5, z: 8 }, false], ['a kerb', { x: 2, y: 0.15, z: 1 }, false], ['a bench', { x: 2, y: 0.45, z: 1 }, true]] as const)('lies on what was built where it is a seat: %s', (_, size, isSeat) => {
+    const alone = doing('trip-and-fall-flat');
+    const { time, position: { x, z } } = marksOf(alone).at(-1)!;
+    const lies = { op: 'add_mark', shotId: 'sh1', entityId: 'max', mark: { time: time + 2, x, z, gait: 'lie' } } as LayoutOp;
+    const doc = edited(alone, lasting(20), { op: 'build_object', sceneId: 'sc1', entityId: 'thing', x, z, parts: [{ shape: 'box', size }] } as LayoutOp, lies);
+    const turned = marksOf(edited(doc, turn(90)));
+    const fell = turned.filter((mark) => mark.keepFacing).at(-1)!.position;
+    expect(turned.at(-1)!.position).toEqual(isSeat ? marksOf(doc).at(-1)!.position : fell);
+    expect(Math.hypot(fell.x - x, fell.z - z)).toBeGreaterThan(0.5);
+  });
+
   // As it is drawn, turned as it stands, and not only near its middle.
   it.each([['furniture.couch', 'sit', 0.7, 0, 0], ['furniture.couch', 'lie', 0, 0.7, 90], ['prop.bench', 'sit', 0.65, 0, 0], ['furniture.bed', 'lie', 0.5, 0.4, 0]])('stays at the end of a %s, to %s', (assetId, gait, beside, along, headingDeg) => {
     const alone = doing('dive-roll');

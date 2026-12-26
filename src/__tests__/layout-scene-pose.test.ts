@@ -52,6 +52,13 @@ describe('posing the stand-ins of a scene', () => {
     expect(asked.get('ana')!.phase).toBeLessThan(1);
   });
 
+  it('tells a stand-in how high it is and how large, which a dragon and a giant pose by', () => {
+    const { at, asked } = staged([add('dragon', 'animal.dragon', { y: 30 }), add('titan', 'animal.giant', { x: 20, scale: 5 })]);
+    at(1);
+    expect(asked.get('dragon')).toMatchObject({ above: 30, scale: 1 });
+    expect(asked.get('titan')).toMatchObject({ above: 0, scale: 5 });
+  });
+
   it('keeps the height a still thing was given, whatever height the state has it at, and takes the state’s for one that is moved or rides', () => {
     const { at, place, standIns, tracked } = staged([
       add('ball', 'prop.ball', { y: 1.4 }), add('ana', 'person.woman'), WALK, add('car', 'vehicle.sedan', { x: 6 }), add('crate', 'prim.cube', { x: 6, y: 1.5 }),

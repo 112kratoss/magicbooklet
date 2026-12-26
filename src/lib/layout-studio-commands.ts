@@ -5,7 +5,11 @@
 import type { LayoutStudioController } from './layout-studio-controller';
 import type { LayoutStudioCommand } from './layout-studio-keymap';
 import type { LayoutStudioModal } from './layout-studio-modal';
-import { clampToShot, layoutExportIsDrawing, shotDuration, shotFps, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
+import { filmOnScreen, layoutStudioClock, setLayoutStudioClock } from './layout-film-player';
+import { withCutRemoved } from './layout-film-edit';
+import { layoutFilmById, layoutShotById } from './layout-film-frames';
+import { selectionIn } from './layout-studio-controller';
+import { layoutExportIsDrawing, type LayoutStudioState, type LayoutStudioStore } from './layout-studio-store';
 import { snapToFrame, stepFrames } from './layout-studio-timeline-math';
 import { LAYOUT_STUDIO_WORDS } from './layout-studio-words';
 import { CAMERA_LANE_ID, isKitAsset, sceneOf, selectedEntityIds, selectionIsCamera, selectionSubjectIds, shotOf, takeOf, type ViewSelection } from './layout-view-host';
@@ -99,29 +103,85 @@ export function layoutSelectionAfter(state: LayoutStudioState, what: 'all' | 'no
   return selectionOf(all.filter((id) => !held.includes(id)));
 }
 
+/**
+ * Opens a shot of the layout, of this scene or another, at a moment of it. What is selected stays
+ * where the shot still has it: the shots of one scene film the same people. Nothing for a shot the
+ * layout does not have.
+ */
+export function openLayoutShot(store: LayoutStudioStore, shotId: string, at = 0): void {
+  const state = store.getState();
+  const found = state.doc && layoutShotById(state.doc, shotId);
+  if (!found) return;
+  const place = { doc: state.doc, sceneId: found.scene.id, shotId };
+  const elsewhere = state.sceneId !== place.sceneId;
+  store.setState({
+    sceneId: place.sceneId,
+    shotId,
+    playing: false,
+    time: Math.min(Math.max(0, at), found.shot.duration),
+    tool: null,
+    filmView: null,
+    selection: elsewhere ? null : selectionIn({ ...place, selection: state.selection }),
+    // Hidden by the ids of a scene's subjects, which another scene may give to others.
+    ...(elsewhere && state.hidden.length > 0 ? { hidden: [] } : {}),
+  });
+}
+
+/**
+ * Selects a cut of a film: its settings are beside the strip, and Delete is its. What was selected
+ * in the shot is let go, since one press of Delete is about one thing: somebody selected after it is
+ * what the key removes again, with the cut's settings still there.
+ */
+export function selectFilmCut(store: LayoutStudioStore, filmId: string, index: number): void {
+  store.setState({ filmCut: { filmId, index }, selection: null });
+}
+
+/**
+ * Where the focus goes before a cut is taken out: to the cut that will have its place, or to the open
+ * shot's button with none left. The one that had it is about to leave the page and take it along.
+ */
+export function leaveFilmCut(index: number): void {
+  const faces = document.querySelectorAll<HTMLElement>('[data-layout-studio-cut] > button');
+  const next = faces.length > 1 ? faces[Math.min(index, faces.length - 2)] : document.querySelector<HTMLElement>('[data-layout-studio-shot-chip]');
+  next?.focus();
+}
+
+/** Takes a cut out of its film. False where there is no such cut, or the edit was turned down. */
+export function removeFilmCut({ store, controller }: { store: LayoutStudioStore; controller: LayoutStudioController }, filmId: string, index: number): boolean {
+  const film = layoutFilmById(store.getState().doc, filmId);
+  if (!film?.cuts[index] || !controller.commit(LAYOUT_STUDIO_WORDS.film.edits.removed, [withCutRemoved(film, index)])) return false;
+  store.setState({ filmCut: null });
+  return true;
+}
+
+/** Puts a film on screen, from its start or from a cut, with the open shot left as it is. */
+export function showLayoutFilm(store: LayoutStudioStore, filmId: string, playing: boolean, from = 0): void {
+  store.setState({ playing: false, filmView: { id: filmId, time: from, playing } });
+}
+
 /** Runs a transport command against the store. The one place the clock is moved from the page. */
 export function runLayoutStudioCommand(store: LayoutStudioStore, command: LayoutStudioTransportCommand): void {
   const state = store.getState();
-  const duration = shotDuration(state);
-  const fps = shotFps(state);
+  // The film's clock while one is on screen, else the shot's.
+  const { time, playing, duration, fps } = layoutStudioClock(state);
+  const film = filmOnScreen(state);
+  const held = (seconds: number): number => Math.min(Math.max(0, seconds), duration);
   switch (command.kind) {
     case 'togglePlay':
-      // Play from the end starts the shot again.
-      store.setState(
-        state.playing ? { playing: false } : { playing: true, time: state.time >= duration ? 0 : state.time },
-      );
+      // Play from the end starts the shot, or the film, again.
+      setLayoutStudioClock(store, playing ? { playing: false } : { playing: true, time: time >= duration ? 0 : time });
       return;
     case 'stepFrames':
-      store.setState({ playing: false, time: stepFrames(state.time, command.frames, fps, duration) });
+      setLayoutStudioClock(store, { playing: false, time: stepFrames(time, command.frames, fps, duration) });
       return;
     case 'stepSeconds':
-      store.setState({ playing: false, time: snapToFrame(clampToShot(state, state.time + command.seconds), fps, duration) });
+      setLayoutStudioClock(store, { playing: false, time: snapToFrame(held(time + command.seconds), fps, duration) });
       return;
     case 'toStart':
-      store.setState({ playing: false, time: 0 });
+      setLayoutStudioClock(store, { playing: false, time: 0 });
       return;
     case 'toEnd':
-      store.setState({ playing: false, time: duration });
+      setLayoutStudioClock(store, { playing: false, time: duration });
       return;
     case 'toggleCameraView':
       store.setState({ lookThrough: !state.lookThrough });
@@ -129,9 +189,10 @@ export function runLayoutStudioCommand(store: LayoutStudioStore, command: Layout
     case 'jumpKey': {
       // A frame's width of slack: the playhead sits on a frame, and a key a hair off it is this one.
       const slack = 0.5 / fps;
-      const times = layoutKeyTimes(state);
-      const to = command.direction > 0 ? times.find((time) => time > state.time + slack) : [...times].reverse().find((time) => time < state.time - slack);
-      if (to !== undefined) store.setState({ playing: false, time: clampToShot(state, to) });
+      // In a film the places to jump between are its cuts.
+      const times = film ? film.cuts.map((cut) => cut.startS) : layoutKeyTimes(state);
+      const to = command.direction > 0 ? times.find((at) => at > time + slack) : [...times].reverse().find((at) => at < time - slack);
+      if (to !== undefined) setLayoutStudioClock(store, { playing: false, time: held(to) });
       return;
     }
   }
@@ -147,6 +208,11 @@ export function runLayoutStudioEdit(
   // the way to another step stay, except while a clip is being drawn: the controller turns those
   // down then, and says why.
   if (state.mode === 'deliver' && !['undo', 'redo', 'mode'].includes(command.kind)) return;
+  // So is a film on screen: Escape goes back to the shot that is open.
+  if (state.filmView && !['undo', 'redo', 'mode'].includes(command.kind)) {
+    if (command.kind === 'letGo') store.setState({ filmView: null });
+    return;
+  }
   if (layoutExportIsDrawing(state) && !['undo', 'redo', 'mode'].includes(command.kind)) return;
   switch (command.kind) {
     case 'undo':
@@ -215,6 +281,7 @@ export function runLayoutStudioEdit(
     case 'remove':
       // A key pressed with nothing selected is a slip, not a request to be told off for.
       if (state.selection) controller.removeSelected();
+      else if (state.filmCut && state.mode === 'shoot') removeFilmCut({ store, controller }, state.filmCut.filmId, state.filmCut.index);
       return;
     case 'gizmo':
       store.setState({ gizmo: command.gizmo });
@@ -228,7 +295,7 @@ export function runLayoutStudioEdit(
       controller.enterMode(command.mode);
       return;
     case 'letGo':
-      store.setState(state.tool ? { tool: null } : { selection: null });
+      store.setState(state.tool ? { tool: null } : state.selection ? { selection: null } : { filmCut: null });
       return;
     default:
       command satisfies never;

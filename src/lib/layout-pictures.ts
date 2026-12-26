@@ -8,7 +8,9 @@ import sharp from './image-decoder';
 import { layoutKitId } from './layout-doc';
 import type { LayoutDoc, LayoutScene, LayoutShot } from './layout-doc-limits';
 import { pictureEffectWords, planEffectWords } from './layout-effects-picture';
+import { layoutEntityBox } from './layout-entity-size';
 import { isInThePicture, subjectsAShotIsAbout } from './layout-hidden';
+import { layoutFilmById, layoutFilmFrame, planLayoutFilm } from './layout-film-frames';
 import { LETTER_HEIGHT, LETTER_WIDTH, drawLine, fillBox, write, writingWidth, type Canvas, type Tone } from './layout-picture-letters';
 import { PictureOverBudget, drawPicture, type PictureFrame } from './layout-picture-raster';
 import { PictureStage } from './layout-picture-stage';
@@ -72,7 +74,9 @@ export type LayoutPictureRequest =
   /** One shot's plan. */
   | { kind: 'above'; shotId: string; about?: readonly string[] }
   /** The start and the end of each of these shots. */
-  | { kind: 'shots'; shotIds: readonly string[] };
+  | { kind: 'shots'; shotIds: readonly string[] }
+  /** Frames across a film, at these moments of it or evenly from its start to its end, each through the shot that is on screen then. */
+  | { kind: 'film'; filmId: string; at?: readonly number[] };
 
 /** A subject of which much is behind something else at a moment drawn. */
 export interface HiddenSubject {
@@ -91,8 +95,8 @@ export interface LayoutPictures {
   image: McpImageContentBlock;
   width: number;
   height: number;
-  /** The moments drawn, by shot, in the order they stand in the sheet. */
-  drawn: { shot_id: string; at_s: number }[];
+  /** The moments drawn, by shot, in the order they stand in the sheet; of a film, with its own second too. */
+  drawn: { shot_id: string; at_s: number; film_at_s?: number }[];
   /** Shots or moments that were asked for and are not in it. */
   notDrawn: string[];
   hidden: HiddenSubject[];
@@ -226,7 +230,7 @@ function worstOf(hidden: readonly Hiding[]): { told: HiddenSubject[]; more: numb
   };
 }
 
-type Taken = { frame: PictureFrame; shotId: string; time: number };
+type Taken = { frame: PictureFrame; shotId: string; time: number; filmTime?: number };
 
 /** A frame's caption in the room it has: the seconds are kept whole, and an id too long is cut short. */
 function writeCaption(sheet: Canvas, { shotId, time }: Taken, left: number, top: number, room: number): void {
@@ -343,6 +347,7 @@ interface Plan {
 
 /** The scene from straight above as the shot starts, with where everyone goes and what the camera takes in. */
 async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<string>): Promise<Plan> {
+  // The way the camera goes and not how it is shaken on the way: a shake would be a scribble on the page.
   const stage = new PictureStage(scene, shot);
   const kit = layoutKitId(scene.id);
   const actors = stage.subjects.filter(({ id }) => id !== kit);
@@ -374,8 +379,11 @@ async function planOf(scene: LayoutScene, shot: LayoutShot, about: ReadonlySet<s
   const width = aspect >= 1 ? 900 : Math.round(900 * aspect);
   const height = Math.round(width / aspect);
   const metresHigh = metresWide / aspect;
+  // Over everything that stands there, so that nothing tall is cut open.
+  const tops = scene.entities.map((entity) => layoutEntityBox(entity).max.y + entity.transform.position.y);
+  const over = Math.max(200, bounds.max.y + 50, ...tops.map((top) => top + 50));
   const eye = new THREE.OrthographicCamera(-metresWide / 2, metresWide / 2, metresHigh / 2, -metresHigh / 2, 0.1, 5000);
-  eye.position.set(middle.x, Math.max(200, bounds.max.y + 50), middle.z);
+  eye.position.set(middle.x, over, middle.z);
   // Straight down, with -z up the page and +x to the right.
   eye.rotation.set(-Math.PI / 2, 0, 0);
   const canvas = drawPicture({ scene: stage.scene, subjects: stage.subjects, camera: eye, width, height, floor: true, cutAbove: { height: PLAN_CUT_M, ids: new Set([kit]) }, budget: LAYOUT_PICTURE_LIMITS.planWork - path.work - stage.heads * LAYOUT_PICTURE_LIMITS.headWork });
@@ -455,7 +463,23 @@ const boxedWords = (boxed: Iterable<string>): string => {
   return ids.length ? `Drawn as a plain box, since its own model could not be made: ${someOf(ids)}.` : '';
 };
 
-/** Draws what is asked for. Throws where nothing can be drawn: whoever asked says there is no picture. */
+/** The moments of a film a sheet shows: which shot is on screen at each, and the shot's own second. In a dissolve, the one there is more of. */
+function filmMoments(doc: LayoutDoc, filmId: string, asked?: readonly number[]): { aspect: LayoutShot['aspect']; moments: { at: number; shotId: string; time: number }[] } {
+  const film = layoutFilmById(doc, filmId);
+  const plan = film && planLayoutFilm(doc, film);
+  if (!film || !plan) throw new Error(`no film "${filmId}"`);
+  const { shotFrames } = LAYOUT_PICTURE_LIMITS;
+  const times = asked ? [...new Set(asked)] : Array.from({ length: shotFrames }, (_, index) => (index / (shotFrames - 1)) * plan.durationS);
+  return {
+    aspect: plan.aspect,
+    moments: times.map((at) => {
+      const { shotId, time, mix } = layoutFilmFrame(film, plan, Math.floor(at * plan.fps + 1e-6));
+      return mix?.kind === 'shot' && mix.share > 0.5 ? { at, shotId: mix.shotId, time: mix.time } : { at, shotId, time };
+    }),
+  };
+}
+
+/** Draws what is asked for. Throws where nothing can be drawn, a `PictureOverBudget` where there is too much to draw: whoever asked says there is no picture, and why. */
 export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureRequest): Promise<LayoutPictures> {
   if (request.kind === 'above') {
     const { scene, shot } = findShot(doc, request.shotId);
@@ -484,7 +508,8 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
   }
 
   const several = request.kind === 'shots';
-  const shotIds = several ? request.shotIds.slice(0, LAYOUT_PICTURE_LIMITS.shots) : [request.shotId];
+  const film = request.kind === 'film' ? filmMoments(doc, request.filmId, request.at) : null;
+  const shotIds = several ? request.shotIds.slice(0, LAYOUT_PICTURE_LIMITS.shots) : film ? film.moments.map((moment) => moment.shotId) : [(request as { shotId: string }).shotId];
   const notDrawn = several ? request.shotIds.slice(LAYOUT_PICTURE_LIMITS.shots) : [];
   const frames: Taken[] = [];
   const hidden: Hiding[] = [];
@@ -493,55 +518,90 @@ export async function drawLayoutPictures(doc: LayoutDoc, request: LayoutPictureR
   let unnamed = 0;
   let tall = true;
   let left: number = LAYOUT_PICTURE_LIMITS.work;
-  for (const shotId of shotIds) {
-    const { scene, shot } = findShot(doc, shotId);
-    const about = subjectsAShotIsAbout(scene, several ? [] : request.about);
+  /** Moments with more in the frame than one may cost, however coarse: they are the same if asked for again. */
+  const tooFull: string[] = [];
+  /** The moments of a shot after two of those, one after the other: not looked at. */
+  const untried: string[] = [];
+  /** How many of a shot's were too full since one was not. */
+  const refused = new Map<string, number>();
+  // A film goes back and forth between its shots: each is staged once.
+  const stages = new Map<string, PictureStage>();
+  for (const [index, shotId] of shotIds.entries()) {
+    const { scene, shot: stored } = findShot(doc, shotId);
+    // A film has one shape, its first cut's, and every shot of it is seen in that.
+    const shot = film ? { ...stored, aspect: film.aspect } : stored;
+    const about = subjectsAShotIsAbout(scene, request.kind === 'shot' ? request.about : []);
     const times = several
       ? [0, shot.duration]
-      : (request.at ? [...new Set(request.at)] : Array.from({ length: LAYOUT_PICTURE_LIMITS.shotFrames }, (_, index) => (index / (LAYOUT_PICTURE_LIMITS.shotFrames - 1)) * shot.duration));
+      : film
+        ? [film.moments[index]!.time]
+        : (request.kind === 'shot' && request.at ? [...new Set(request.at)] : Array.from({ length: LAYOUT_PICTURE_LIMITS.shotFrames }, (_, index) => (index / (LAYOUT_PICTURE_LIMITS.shotFrames - 1)) * shot.duration));
     const size = sizeOf(shot, several ? 300 : 400);
     tall &&= size.height > size.width;
-    let stage: PictureStage | null = null;
-    for (const time of times) {
+    let stage = stages.get(shotId) ?? null;
+    for (const [step, time] of times.entries()) {
+      const here = `${shotId} at ${seconds(time)} s`;
+      // The camera may look elsewhere at the next moment. After two in a row it is taken not to.
+      if ((refused.get(shotId) ?? 0) >= 2) {
+        untried.push(here);
+        continue;
+      }
       // Other calls this server is answering get their turn between two frames.
       await turn();
       let frame: PictureFrame;
+      let budget = Math.min(left, LAYOUT_PICTURE_LIMITS.frameWork);
       try {
-        if (left <= 0) throw new PictureOverBudget(0);
-        if (!stage) boxed.push(...(stage = new PictureStage(scene, shot)).boxed);
+        if (budget <= 0) throw new PictureOverBudget(0);
+        if (!stage) {
+          stages.set(shotId, (stage = new PictureStage(scene, shot)));
+          boxed.push(...stage.boxed);
+        }
         left -= stage.heads * LAYOUT_PICTURE_LIMITS.headWork;
-        frame = stage.frameAt(time, { ...size, floor: true, budget: Math.min(left, LAYOUT_PICTURE_LIMITS.frameWork) });
+        budget = Math.max(0, Math.min(left, LAYOUT_PICTURE_LIMITS.frameWork));
+        frame = stage.frameAt(time, { ...size, floor: true, budget });
       } catch (error) {
         if (!(error instanceof PictureOverBudget)) throw error;
-        notDrawn.push(`${shotId} at ${seconds(time)} s`);
+        // Finding out that a frame is too full is work too, and is charged as the frame would have been.
+        left -= budget;
+        if (budget < LAYOUT_PICTURE_LIMITS.frameWork) {
+          notDrawn.push(here, ...times.slice(step + 1).map((one) => `${shotId} at ${seconds(one)} s`));
+          break;
+        }
+        tooFull.push(here);
+        refused.set(shotId, (refused.get(shotId) ?? 0) + 1);
         continue;
       }
+      refused.delete(shotId);
       left -= frame.work;
       hidden.push(...hiddenIn(frame, scene, shotId, time, about));
       if (frame.coarse) coarse.push({ shot_id: shotId, at_s: seconds(time) });
       unnamed = Math.max(unnamed, dress(frame, scene, about));
-      frames.push({ frame, shotId, time });
+      frames.push({ frame, shotId, time, ...(film ? { filmTime: film.moments[index]!.at } : {}) });
     }
   }
-  if (frames.length === 0) throw new Error('Every frame of the layout is past what a picture may cost.');
-  const drawn = frames.map(({ shotId, time }) => ({ shot_id: shotId, at_s: seconds(time) }));
+  if (frames.length === 0) throw new PictureOverBudget(LAYOUT_PICTURE_LIMITS.work - left);
+  const drawn = frames.map(({ shotId, time, filmTime }) => ({ shot_id: shotId, at_s: seconds(time), ...(filmTime === undefined ? {} : { film_at_s: seconds(filmTime) }) }));
   const sheet = sheetOf(frames, several ? (shotIds.length === 1 ? 2 : tall ? 6 : 4) : tall ? 6 : 3);
   const worst = worstOf(hidden);
   const which = several
     ? `the start and the end of ${shotIds.length === 1 ? 'shot' : 'shots'} ${list([...new Set(drawn.map((one) => one.shot_id))])}`
-    : `shot ${request.shotId} at ${list(drawn.map((one) => one.at_s))} s`;
+    : request.kind === 'film'
+      ? `film ${request.filmId} at ${list(drawn.map((one) => `${one.film_at_s} s (${one.shot_id} at ${one.at_s} s)`))}, each the shot on screen then, with no dissolve and no fade`
+      : `shot ${request.shotId} at ${list(drawn.map((one) => one.at_s))} s`;
   return {
     image: await encode(sheet),
     width: sheet.width,
     height: sheet.height,
     drawn,
-    notDrawn,
+    notDrawn: [...tooFull, ...untried, ...notDrawn],
     hidden: worst.told,
     coarse,
     words: [
-      `PICTURE: ${which}, through the shot's camera. ${whatItIs('a floor grid (1 m), thirds and entity ids')}`,
+      `PICTURE: ${which}, through ${film ? 'its' : 'the'} shot's camera. ${whatItIs('a floor grid (1 m), thirds and entity ids')}`,
       hiddenWords(worst),
       pictureEffectWords([...new Set(shotIds.map((id) => findShot(doc, id).scene))]),
+      tooFull.length ? `Too full to draw at this moment: ${someOf(tooFull, 12)}. Asking for the same moment again gives the same; the studio shows it.` : '',
+      untried.length ? `Not tried after two of those: ${someOf(untried, 12)}. Ask for one by itself where the camera looks elsewhere by then.` : '',
       notDrawn.length ? `Not in the picture: ${someOf(notDrawn, 12)}. One picture holds ${LAYOUT_PICTURE_LIMITS.shots} shots, and has a limit to how much it draws: ask for these by themselves.` : '',
       coarse.length ? `Drawn coarse, since so much fills them: ${someOf(coarse.map((one) => `${one.shot_id} at ${one.at_s} s`))}.` : '',
       unnamed > 0 ? `Up to ${unnamed} of the subjects in a frame have no name on it, for want of room.` : '',

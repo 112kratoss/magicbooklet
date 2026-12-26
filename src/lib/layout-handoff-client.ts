@@ -1,5 +1,5 @@
 // The video creator's side of Layout Studio's hand-off. The studio opens
-// `/create-video?layout=<export id>&layoutOf=<layout id>`; the creator reads that export from the
+// `/create-video?layout=<export id>&layoutOf=<layout id>`, with `&layoutFilm=1` for a film's; the creator reads that export from the
 // server, fetches its clip, and takes it as a reference video like one the creator had picked from
 // their own files. No engine, no three.js: the creator never loads the studio.
 import { createLayoutSessionFetch, type LayoutSession } from './layout-session-fetch';
@@ -224,6 +224,7 @@ export function addressWithoutLayoutHandOff(address: string): string {
   const url = new URL(address, 'http://local');
   url.searchParams.delete('layout');
   url.searchParams.delete('layoutOf');
+  url.searchParams.delete('layoutFilm');
   const query = url.searchParams.toString();
   return `${url.pathname}${query ? `?${query}` : ''}${url.hash}`;
 }

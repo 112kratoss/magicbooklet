@@ -64,7 +64,7 @@ describe('a fresh layout', () => {
   });
 
   it('has a line of documentation for every operation', () => {
-    expect(LAYOUT_OP_NAMES).toHaveLength(37);
+    expect(LAYOUT_OP_NAMES).toHaveLength(42);
     expect(Object.keys(LAYOUT_OP_DOCS).sort()).toEqual([...LAYOUT_OP_NAMES].sort());
   });
 });
@@ -133,7 +133,7 @@ describe('what the operations refuse', () => {
     expectRejected([{ op: 'update_shot', shotId: 'sh1', durationS: 600 }], /durationS/);
     expectRejected([{ op: 'update_shot', shotId: 'sh1', durationS: 0.2 }], /durationS/);
     expectRejected([{ op: 'update_shot', shotId: 'sh1', fps: 60 }], /fps/);
-    expectRejected([{ ...person('a', 0, 0), scale: 10 }], /scale/);
+    expectRejected([{ ...person('a', 0, 0), scale: 101 }], /scale/);
     expectRejected([{ op: 'move_entity', entityId: 'a' }], /nothing to change/);
   });
 

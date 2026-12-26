@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { LAYOUT_KIT_IDS } from '@/lib/layout-doc-limits';
 import { LAYOUT_SET_FLOORS, type LayoutSetFloor } from '@/lib/layout-set-floors';
+import { isLayoutStage } from '@/lib/layout-stages';
 import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
 // How large a set is and where its road runs is known only to the code that draws it. The server
@@ -60,8 +61,10 @@ function measured(assetId: string): LayoutSetFloor | null {
 
 describe('the floor of every set', () => {
   it('is the one the studio draws, and so is its road', () => {
-    expect(new Set(Object.keys(LAYOUT_SET_FLOORS))).toEqual(LAYOUT_KIT_IDS);
-    for (const id of LAYOUT_KIT_IDS) expect(LAYOUT_SET_FLOORS[id], id).toEqual(measured(id));
+    // A stage is as large as its layout says (layout-stages.test.ts).
+    const fixed = [...LAYOUT_KIT_IDS].filter((id) => !isLayoutStage(id));
+    expect(new Set(Object.keys(LAYOUT_SET_FLOORS))).toEqual(new Set(fixed));
+    for (const id of fixed) expect(LAYOUT_SET_FLOORS[id], id).toEqual(measured(id));
   });
 
   it('is none for the sky alone, whose ground is far below', () => {

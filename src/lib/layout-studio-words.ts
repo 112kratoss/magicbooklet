@@ -184,6 +184,7 @@ export const LAYOUT_STUDIO_WORDS = {
   agentExport: {
     anAgent: 'Your agent',
     title: (who: string, shot: string) => (shot ? `${who} asked for a clip of shot ${shot}` : `${who} asked for a clip of this layout`),
+    filmTitle: (who: string, film: string) => `${who} asked for a clip of the film ${film}`,
     /** The creator is typing, dragging or exporting: nothing is held until they let go. */
     waiting: 'It starts when you finish what you are doing.',
     storing: 'Saving the clip for it',
@@ -218,6 +219,12 @@ export const LAYOUT_STUDIO_WORDS = {
     keysForCamera: 'G move · R turn · I key here · C look through · . fit',
   },
 
+  /** The lines over the framed picture. Drafts of 2026-12-24: not yet read by the owner. */
+  guides: {
+    button: (on: string) => `Guides: ${on}`,
+    kinds: { none: 'off', thirds: 'thirds', safe: 'safe area', phone: 'phone apps' },
+  },
+
   transport: {
     region: 'Timeline',
     play: 'Play',
@@ -228,6 +235,107 @@ export const LAYOUT_STUDIO_WORDS = {
     nextFrame: 'Forward one frame',
     loop: 'Loop',
     scrubber: 'Time in the shot',
+    filmScrubber: 'Time in the film',
+  },
+
+  /** The camera shaken at a moment, in Shoot's camera card. Drafts of 2026-12-24: not yet read by the owner. */
+  shakes: {
+    add: 'Shake the camera here',
+    one: (number: number) => `Shake ${number}`,
+    at: 'Shake at (s)',
+    kind: 'How',
+    kinds: { light: 'A light jolt', hard: 'A hard jolt', violent: 'A violent jolt', rumble: 'A rumble' },
+    remove: 'Remove this shake',
+    note: 'Shakes show when you look through the camera, and in the clip.',
+    added: 'Added a camera shake',
+    changed: 'Changed a camera shake',
+    removed: 'Removed a camera shake',
+    byEffects: (times: readonly number[]) => `Explosions, shockwaves and lightning shake a camera near them by themselves: here at ${times.slice(0, 6).join(', ')} s.`,
+    still: 'Keep this camera still',
+    stillWord: 'Kept the camera still',
+    stilled: 'This camera is kept still: explosions, shockwaves and lightning do not shake it.',
+    let: 'Let them shake it',
+    letWord: 'Let effects shake the camera',
+  },
+
+  /** Who is in focus, in Shoot's camera card. Drafts of 2026-12-24: not yet read by the owner. */
+  focus: {
+    add: (subject: string) => `Focus on ${subject} here`,
+    one: (number: number) => `Focus ${number}`,
+    line: (subject: string, atS: number) => `${subject}, from ${atS} s`,
+    remove: 'Remove this focus',
+    note: 'The grey clip stays sharp all through, so say who is in focus in your prompt.',
+    added: (subject: string) => `Focus on ${subject}`,
+    removed: 'Removed a focus',
+  },
+
+  /** The film strip, under the timeline in Shoot. Drafts of 2026-12-24: not yet read by the owner. */
+  film: {
+    region: 'Shots and film',
+    shots: 'Shots',
+    openShot: (name: string) => `Open shot ${name}`,
+    newShot: 'New shot',
+    newShotHint: 'Another camera on the same action, starting from this shot’s camera',
+    make: 'Make a film',
+    makeHint: 'Cuts your shots together. You can change every cut after.',
+    name: 'Film',
+    which: 'Film on the strip',
+    play: 'Play film',
+    pause: 'Pause film',
+    toShot: 'Back to the shot',
+    viewLabel: 'The film, as it will be exported',
+    cuts: (name: string) => `Cuts of ${name}`,
+    /** One block: "Cut 2, shot 1B, 1.5 s". Its place in the row is what the arrow buttons change. */
+    cut: (number: number, shot: string, seconds: string) => `Cut ${number}, shot ${shot}, ${seconds} s`,
+    seconds: (seconds: string) => `${seconds} s`,
+    addShot: 'Add this shot',
+    addShotHint: 'Puts the open shot into the film, after the selected cut',
+    trimStart: 'Drag to change where the cut starts',
+    trimEnd: 'Drag to change where the cut ends',
+    panelTitle: (number: number, shot: string) => `Cut ${number}: shot ${shot}`,
+    from: 'From (s)',
+    to: 'To (s)',
+    comesIn: 'Comes in with',
+    transitions: { cut: 'A straight cut', dissolve: 'A dissolve', fade: 'A fade from black' },
+    transitionLength: 'Over (s)',
+    speed: 'Speed',
+    speeds: {
+      normal: 'Normal',
+      half: 'Half speed',
+      quarter: 'Quarter speed',
+      double: 'Twice as fast',
+      middle: 'Slows down in the middle',
+      own: 'Set point by point',
+    },
+    earlier: 'Move earlier',
+    later: 'Move later',
+    remove: 'Remove this cut',
+    fadeOut: 'Fade to black at the end (s)',
+    /** The film's shots have different shapes, and a clip has one. */
+    oneShape: (aspect: string) => `Make every shot ${aspect}`,
+    notes: 'Worth a look',
+    /** The shot's own controls while a film is on screen: they are about a shot that is not shown. */
+    onScreen: 'The film is on screen. Go back to the shot to change its camera and its people.',
+    /** No room for a cut more. */
+    full: (seconds: number, cuts: number) => `The film is full: a film holds ${seconds} s and ${cuts} cuts. Make a cut shorter first.`,
+    edits: {
+      newShot: (name: string) => `New shot ${name}`,
+      made: 'Made a film of your shots',
+      /** Said after it where a film could not hold every shot whole. The names left out may be many. */
+      madeInPart: (seconds: number, cuts: number, cutShort: string | null, leftOut: readonly string[]) => {
+        const most = 6;
+        const names = leftOut.slice(0, most).join(', ') + (leftOut.length > most ? ` and ${leftOut.length - most} more` : '');
+        const parts = [cutShort ? `shot ${cutShort} is cut short` : '', names ? `left out: ${names}` : ''].filter(Boolean);
+        return `Made a film of your shots. A film holds ${seconds} s and ${cuts} cuts, so ${parts.join('; ')}`;
+      },
+      added: (name: string) => `Added shot ${name} to the film`,
+      addedInPart: (name: string) => `Added as much of shot ${name} as the film has room for`,
+      changed: (number: number) => `Changed cut ${number}`,
+      moved: (number: number) => `Moved the cut to place ${number}`,
+      removed: 'Removed the cut',
+      fadeOut: 'Changed the end of the film',
+      shape: (aspect: string) => `Every shot of the film is ${aspect}`,
+    },
   },
 
   /** Drafts of 2026-12-20 for the editing pass: not yet read by the owner. */
@@ -243,8 +351,11 @@ export const LAYOUT_STUDIO_WORDS = {
   prompt: {
     title: 'The prompt',
     about: 'Your shot in words, to paste into any video model.',
+    aboutFilm: 'Your film in words, a part for each cut, to paste into any video model.',
     model: 'Write it for',
     goal: 'What happens in this shot',
+    /** One for each shot of a film. */
+    goalOf: (shot: string) => `What happens in “${shot}”`,
     goalHint: 'June hails a taxi and walks to it.',
     text: 'Prompt',
     copy: 'Copy the prompt',
@@ -282,13 +393,28 @@ export const LAYOUT_STUDIO_WORDS = {
     effectWords: 'Effects are drawn in one colour each. Add this to your prompt:',
     fits: (model: string) => `It fits ${model}.`,
     /** Beside an Export that waits: what does not fit, and the press that fixes it, are in the card above. */
-    exportNeedsFit: (model: string) => `Make the shot fit ${model} to export it.`,
+    exportNeedsFit: (model: string, what: 'shot' | 'film' = 'shot') => `Make the ${what} fit ${model} to export it.`,
+    /** What the clip is of, where the layout has a film. */
+    clipOf: 'Make the clip of',
+    thisShot: 'The open shot',
+    wholeFilm: (name: string) => `The film: ${name}`,
+    filmCuts: (cuts: number) => `${cuts === 1 ? 'One cut' : `${cuts} cuts`}, with slow motion, dissolves and fades in the clip.`,
+    filmLength: 'Trim its cuts on the film strip, or make two films of it.',
+    setFilmLength: (seconds: number) => `Make the film ${seconds} s`,
+    /** Under it. */
+    setFilmLengthHow: 'It moves the end of the last cut.',
+    exportFilm: 'Export the film',
+    storyboard: 'Save storyboard',
+    /** Beside it. */
+    storyboardWhat: 'One picture with a frame of every cut, its number, time and lens.',
+    storyboardSaved: 'The storyboard was saved.',
+    storyboardFailed: 'The storyboard could not be drawn. Try again.',
     /** On a clip: the model whose limits it was held to, which the video creator opens on. */
     madeFor: (model: string) => `Made for ${model}.`,
     problems: {
-      notARunLength: (model: string, lengths: string, seconds: number) => `${model} runs ${lengths} with a clip. This shot is ${seconds} s.`,
-      clipTooLong: (model: string, seconds: number, most: number) => `${model} takes a clip of up to ${most} s. This shot is ${seconds} s.`,
-      clipTooShort: (model: string, seconds: number, least: number) => `${model} takes a clip of ${least} s or more. This shot is ${seconds} s.`,
+      notARunLength: (model: string, lengths: string, seconds: number, what: 'shot' | 'film' = 'shot') => `${model} runs ${lengths} with a clip. This ${what} is ${seconds} s.`,
+      clipTooLong: (model: string, seconds: number, most: number, what: 'shot' | 'film' = 'shot') => `${model} takes a clip of up to ${most} s. This ${what} is ${seconds} s.`,
+      clipTooShort: (model: string, seconds: number, least: number, what: 'shot' | 'film' = 'shot') => `${model} takes a clip of ${least} s or more. This ${what} is ${seconds} s.`,
       shape: (model: string, aspect: string) => `${model} has no ${aspect} shape.`,
       shapeNone: (model: string) => `${model} has none of the studio's shapes.`,
     },
@@ -598,6 +724,41 @@ export const LAYOUT_STUDIO_WORDS = {
       close: 'Close',
     },
   },
+  /** The controls of open ground, a room and a corridor. */
+  stage: {
+    title: 'Stage',
+    widthM: 'Wide (m)',
+    depthM: 'Long (m)',
+    heightM: 'Ceiling (m)',
+    surface: 'Surface',
+    backdrop: 'Beyond the edge',
+    surfaces: {
+      grass: 'Grass',
+      sand: 'Sand',
+      snow: 'Snow',
+      ice: 'Ice',
+      water: 'Water',
+      dirt: 'Dirt',
+      rock: 'Rock',
+      asphalt: 'Asphalt',
+      concrete: 'Concrete',
+      wood: 'Wood',
+      white: 'White',
+    },
+    backdrops: { none: 'Nothing', hills: 'Hills', mountains: 'Mountains', city: 'A city', trees: 'Trees' },
+  },
+
+  /** The controls of a crowd. */
+  crowd: {
+    count: 'How many people',
+    arrangement: 'How they stand',
+    widthM: 'Wide (m)',
+    depthM: 'Deep (m)',
+    doing: 'What they do',
+    arrangements: { block: 'Close together', rows: 'In rows', ring: 'In a ring', line: 'In a line', scattered: 'Scattered' },
+    doings: { stand: 'Stand', cheer: 'Cheer', clap: 'Clap', dance: 'Dance', sit: 'Sit', kneel: 'Kneel' },
+  },
+
   inspector: {
     title: 'Selected',
     nothing: 'Select something in the scene to change it.',
@@ -612,6 +773,9 @@ export const LAYOUT_STUDIO_WORDS = {
     facingDegrees: 'Facing (degrees)',
     facingValue: (degrees: number) => `${degrees} degrees`,
     size: 'Size',
+    heightM: 'How tall (m)',
+    widthM: 'How wide (m)',
+    lengthM: 'How long (m)',
     move: 'Move',
     turn: 'Turn',
     gizmo: 'Dragging in the view',
@@ -700,6 +864,9 @@ export const LAYOUT_STUDIO_WORDS = {
     frame: 'Frame',
     frameOf: (name: string) => `Framing ${name}`,
     cameraMove: 'Camera move',
+    cameraMoveInCut: 'Camera move, in this cut',
+    cameraPath: 'Between keys',
+    cameraPaths: { flow: 'Flows through', stops: 'Stops at each key' },
     choose: 'Choose',
     apply: 'Apply',
     cameraHere: 'Put the camera where this view is',
@@ -736,9 +903,11 @@ export const LAYOUT_STUDIO_WORDS = {
     moveHint: 'X, Y, Z for one axis · type a number · Ctrl or ⌘ for whole steps',
     turnHint: 'Type degrees · Ctrl or ⌘ for 5° steps',
     sizeHint: 'Type a factor · Ctrl or ⌘ for steps of 0.1',
+    sizeShapeHint: 'X, Y, Z for one side · type a factor · Ctrl or ⌘ for steps of 0.1',
     /** For the live region, when a hold begins. */
     began: { move: 'Moving. Move the pointer, or type metres.', turn: 'Turning. Move the pointer, or type degrees.', size: 'Sizing. Move the pointer, or type a factor.' },
     cancelled: 'Put back.',
+    crowdSize: 'A crowd has no size to hold. Its panel has how many people it is, how wide and how deep.',
   },
 
   help: {
@@ -758,7 +927,7 @@ export const LAYOUT_STUDIO_WORDS = {
       { keys: 'M', does: 'Place marks by clicking the ground' },
       { keys: '1, 2, 3', does: 'Stage, Shoot or Deliver' },
       { keys: 'G, R, S', does: 'Move, turn or size what is selected with the pointer' },
-      { keys: 'then X, Y, Z', does: 'Hold a move to one axis. Y is up' },
+      { keys: 'then X, Y, Z', does: 'Hold a move to one axis, or size one side of a shape. Y is up' },
       { keys: 'then a number', does: 'Go exactly that far: metres, degrees, or times the size' },
       { keys: 'then Ctrl or ⌘', does: 'Whole steps. With Shift, tenths' },
       { keys: 'Enter or click', does: 'Keep it. Esc or right-click puts it back' },
@@ -832,6 +1001,7 @@ export const LAYOUT_STUDIO_EDITS = {
   effectChanged: (effect: string) => `Changed ${effect}`,
   presenceChanged: (name: string) => `Changed when ${name} is there`,
   alwaysThere: (name: string) => `${name} is there the whole shot`,
+  crowdChanged: (name: string) => `Changed ${name}`,
   markAdded: (name: string) => `Added a mark for ${name}`,
   /** I, or "Add a mark here", at a moment that has one: it is left as it is, with how they get there and how long they wait. */
   markAlreadyHere: (name: string) => `${name} has a mark at this moment already.`,
@@ -849,6 +1019,7 @@ export const LAYOUT_STUDIO_EDITS = {
   cameraKeyAdded: 'Added a camera key',
   cameraKeyChanged: 'Changed a camera key',
   cameraKeyRemoved: 'Removed a camera key',
+  cameraPath: (path: 'flow' | 'stops') => (path === 'flow' ? 'The camera flows through its keys' : 'The camera stops at each key'),
   cameraMoveApplied: (move: string) => `Camera move: ${move}`,
   framed: (size: string, name: string) => `Framed ${name}: ${size}`,
   framedAndLetGo: (size: string, name: string, followed: string) => `Framed ${name}: ${size}. The camera no longer follows ${followed}.`,

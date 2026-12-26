@@ -14,6 +14,7 @@
 import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
 
+import { isSizedThing, layoutEntityBox } from './layout-entity-size';
 import { add, bodyPoints, crownOf, hasMannequinRig, mix, stagedBody, sub, times, toScene, v3, type BodyPoints } from './layout-mannequin';
 import { presenceAt, type LayoutPresenceSpan } from './layout-presence';
 
@@ -208,7 +209,9 @@ const facingOf = (host: EffectHost): V3 => {
 /** How far in front of somebody their hands are, or the end of a car. */
 function frontOf({ entity }: EffectHost, height: number): number {
   const spec = assetSpec(entity.assetId);
-  return spec.category === 'people' ? height * 0.34 : spec.footprint * entity.transform.scale;
+  if (spec.category === 'people') return height * 0.34;
+  // A shape of its own size and a built thing end where they were made to; it is what faces -z.
+  return isSizedThing(entity) ? Math.max(0, -layoutEntityBox(entity).min.z) : spec.footprint * entity.transform.scale;
 }
 
 const cross = (a: V3, b: V3): V3 => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
@@ -505,25 +508,3 @@ export const FOG_HORIZON_M = 60;
 export const fogsTogether = (densities: readonly number[]): number => Math.hypot(...densities);
 /** What a bolt of lightning keeps of its own colour however much fog is before it: it lights the fog it is in, so it is seen where a person is lost. */
 export const BOLT_IN_FOG = 0.6;
-
-/* ---------------------------------------- shaking the camera ---------------------------------------- */
-
-/** A jolt an effect gives whatever films it, for the camera's own shake to weaken by distance. */
-export interface EffectJolt {
-  atS: number;
-  durationS: number;
-  /** 0 to 1, beside it. */
-  strength: number;
-  at: LayoutEffectAnchor;
-  /** Metres it is felt over: beyond it, nothing. */
-  reachM: number;
-}
-
-/** The jolts of a scene's effects, as pure times of the scene: an explosion, a shockwave, lightning that strikes. */
-export function effectJolts(effects: readonly LayoutEffect[] | undefined): EffectJolt[] {
-  return (effects ?? []).flatMap((effect): EffectJolt[] => {
-    if (!effect.at || !['explosion', 'shockwave', 'lightning'].includes(effect.kind)) return [];
-    const size = effect.kind === 'lightning' ? 6 : effect.size!;
-    return [{ atS: effect.start, durationS: Math.min(1.2, 0.35 + size * 0.06), strength: Math.min(1, (0.35 + size * 0.06) * (0.6 + 0.6 * effect.strength)), at: effect.at, reachM: 8 + size * 5 }];
-  });
-}

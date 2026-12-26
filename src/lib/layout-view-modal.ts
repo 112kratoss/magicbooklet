@@ -10,12 +10,16 @@ export type LayoutModalAxis = 'x' | 'y' | 'z';
 
 export interface LayoutModalState {
   kind: LayoutModalKind;
-  /** The one axis a move is held to, or null for the ground. A turn is always about the vertical. */
+  /** The one axis a move is held to, or null for the ground; or the one side of a shape that is sized, or null for the whole. A turn is always about the vertical. */
   axis: LayoutModalAxis | null;
   /** A number being typed, as typed: '', '-', '1.', '-2.5'. It replaces what the pointer says. */
   typed: string;
   /** What is held. The camera is moved and turned, never sized. */
   target: 'subjects' | 'camera';
+  /** Everything held is a shape, which alone can be sized by one side. */
+  shapes?: boolean;
+  /** Something held cannot be sized at all: a crowd. */
+  unsized?: boolean;
 }
 
 /** What the view says of the pointer, at the start of the hold or now. */
@@ -47,6 +51,8 @@ export interface LayoutModalDelta {
   /** Counter-clockwise seen from above, as a heading is. */
   dRotationY: number;
   scale: number;
+  /** Set where `scale` is of one side of a shape and not of the whole. */
+  sizeAxis?: LayoutModalAxis;
 }
 
 export const NO_MODAL_DELTA: LayoutModalDelta = { dx: 0, dy: 0, dz: 0, dRotationY: 0, scale: 1 };
@@ -108,9 +114,10 @@ export function modalDelta(state: LayoutModalState, pointer: LayoutModalPointer)
     while (turned <= -Math.PI) turned += 2 * Math.PI;
     return { ...NO_MODAL_DELTA, dRotationY: toStep(turned, grain) };
   }
-  if (typed !== null) return { ...NO_MODAL_DELTA, scale: typed > 0 ? typed : 1 };
+  const side = state.axis ? { sizeAxis: state.axis } : {};
+  if (typed !== null) return { ...NO_MODAL_DELTA, scale: typed > 0 ? typed : 1, ...side };
   const reach = (at: { x: number; y: number }): number => Math.max(MIN_REACH_PX, Math.hypot(at.x - pointer.pivot.x, at.y - pointer.pivot.y));
-  return { ...NO_MODAL_DELTA, scale: Math.max(grain, toStep(reach(pointer.now.screen) / reach(pointer.start.screen), grain)) };
+  return { ...NO_MODAL_DELTA, scale: Math.max(grain, toStep(reach(pointer.now.screen) / reach(pointer.start.screen), grain)), ...side };
 }
 
 export type LayoutModalKeyResult =
@@ -166,13 +173,13 @@ export function modalKey(state: LayoutModalState, key: LayoutModalKey): LayoutMo
   // A letter held down is one press: its repeats would flip an axis on and off.
   if (key.repeat && /^[a-z]$/.test(letter)) return keep;
   if (letter === 'x' || letter === 'y' || letter === 'z') {
-    // A turn is about the vertical and a size is of the whole thing: only a move has an axis to hold.
-    if (state.kind !== 'move') return keep;
+    // A turn is about the vertical, and only a shape has sides to size one of.
+    if (state.kind === 'turn' || (state.kind === 'size' && !state.shapes)) return keep;
     return next({ axis: state.axis === letter ? null : letter });
   }
   if (letter === 'g') return state.kind === 'move' ? keep : next({ kind: 'move', axis: null, typed: '' });
   if (letter === 'r') return state.kind === 'turn' ? keep : next({ kind: 'turn', axis: null, typed: '' });
-  if (letter === 's') return state.kind === 'size' || state.target === 'camera' ? keep : next({ kind: 'size', axis: null, typed: '' });
+  if (letter === 's') return state.kind === 'size' || state.target === 'camera' || state.unsized ? keep : next({ kind: 'size', axis: null, typed: '' });
   return keep;
 }
 
@@ -186,7 +193,7 @@ function figure(value: number, decimals: number): string {
 /** The figures of a hold, for the view's readout: what it is doing and by how much. */
 export function modalFigures(state: LayoutModalState, delta: LayoutModalDelta): { axis: LayoutModalAxis | null; values: { axis: LayoutModalAxis | null; text: string }[] } {
   if (state.kind === 'turn') return { axis: null, values: [{ axis: null, text: `${figure(delta.dRotationY / DEG, 1)}°` }] };
-  if (state.kind === 'size') return { axis: null, values: [{ axis: null, text: `× ${figure(delta.scale, 2)}` }] };
+  if (state.kind === 'size') return { axis: state.axis, values: [{ axis: state.axis, text: `× ${figure(delta.scale, 2)}` }] };
   const metres = (value: number): string => `${figure(value, 2)} m`;
   if (state.axis) {
     const value = state.axis === 'x' ? delta.dx : state.axis === 'y' ? delta.dy : delta.dz;

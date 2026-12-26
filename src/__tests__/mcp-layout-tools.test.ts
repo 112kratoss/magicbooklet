@@ -19,6 +19,7 @@ import {
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import type { LayoutDoc } from '@/lib/layout-doc-limits';
+import { layoutFilmFrames } from '@/lib/layout-film-frames';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
 import { LAYOUT_REPORT_LINES } from '@/lib/layout-report-lines';
@@ -198,8 +199,8 @@ describe('list_layout_assets', () => {
   it('gives an overview, a search and an operation’s fields', async () => {
     const { call, enforce } = harness();
     const overview = await call('list_layout_assets');
-    expect(overview.data.counts.people).toBe(5);
-    expect(overview.text).toMatch(/5 people/u);
+    expect(overview.data.counts.people).toBe(6);
+    expect(overview.text).toMatch(/6 people/u);
     expect(overview.text).toContain('over_shoulder');
 
     const found = await call('list_layout_assets', { search: 'sedan' });
@@ -283,6 +284,18 @@ describe('a picture in the answer', () => {
     expect(saved.structuredContent).toMatchObject({ doc_version: 5, picture: { about: expect.stringMatching(/could not be drawn/u) } });
     expect(JSON.stringify(saved.content)).toMatch(/Everything else in this answer stands/u);
     expect(logBackendError).toHaveBeenCalledWith('mcp_layout_picture_failed', expect.anything());
+  });
+
+  it('says that a scene is too full to draw, which it is each time, and logs no failure of its own', async () => {
+    vi.mocked(logBackendError).mockClear();
+    const full = harness();
+    full.context.services.drawLayoutPictures = async () => { throw Object.assign(new Error('too much'), { name: 'PictureOverBudget' }); };
+    const answer = await full.raw('get_layout', { layout_id: LAYOUT, pictures: 'shot' });
+    expect(answer.isError).toBeFalsy();
+    const { about } = (answer.structuredContent as { picture: { about: string } }).picture;
+    expect(about).toMatch(/^No picture: there is too much in the scene.*asking for the same moment again gives the same/u);
+    expect(about).not.toMatch(/this time|may give it/u);
+    expect(logBackendError).not.toHaveBeenCalled();
   });
 
   it('has a limit of its own: past it the text is answered, the edit is saved, and the words say when to ask again', async () => {
@@ -418,6 +431,34 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
     { op: 'set_camera', shotId: 'sh1', mark: { x: -0.9, y: 0.74, z: 7.1, lookAt: { x: 1.15, y: 1.08, z: 0 }, focalLengthMm: 35 } },
   );
 
+  /** The same as it was saved then, before a street went on past its 30 m. */
+  const older = (placed = signs) => {
+    const doc = structuredClone(street(placed));
+    delete doc.scenes[0]!.entities.find((entity) => entity.assetId === 'env.cityStreet')!.params;
+    return doc;
+  };
+
+  it('has the cars on the street, now that it goes on, and on the pavement who stands there', async () => {
+    const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
+    expect(read.data.reports[0].warnings.map(({ kind }: { kind: string }) => kind)).toEqual(['hidden']);
+    expect(read.data.scenes[0].set_goes_on_to_z).toEqual([-150, 150]);
+    expect((await harness({ doc: older() }).call('get_layout', { layout_id: LAYOUT })).data.scenes[0]).not.toHaveProperty('set_goes_on_to_z');
+  });
+
+  it('says what stands in a set that is looked up by its name, and in the one an edit chooses', async () => {
+    const { call } = harness();
+    const stage = await call('list_layout_assets', { kind: 'sets', search: 'env.stage' });
+    expect(stage.text).toContain('Raised: 1 m up at x -6 to 6, z -1 to 7.');
+    expect(stage.data.items[0].stands_in_it).toContain('Room for people at (0, 2) 1 m up');
+    // The whole list says where to ask: it is not all of them at once.
+    const every = await call('list_layout_assets', { kind: 'sets', limit: 100 });
+    expect(every.text).toContain('Search a set by its name to read what stands in it, and where.');
+    expect(every.text).not.toContain('Raised:');
+    const chosen = await harness({ doc: staged() }).call('edit_layout', { layout_id: LAYOUT, doc_version: 4, ops: [{ op: 'set_environment', sceneId: 'sc1', kit: 'env.home' }] });
+    expect(chosen.text).toContain('env.home: Ground x -8 to 7, z -4 to 4.');
+    expect(chosen.text).toContain('dining table laid for four: x 3.3 to 5.1, z 0.8 to 1.6, 0.8 m high');
+  });
+
   it('gives the floor and the road of a set before anything is placed, in words and as data', async () => {
     const found = await harness().call('list_layout_assets', { kind: 'sets', search: 'street' });
     expect(found.text).toContain('env.cityStreet: City street (sets), floor x -15 to 15 and z -15 to 15 m, road along z, 8 m wide, centred on x 0');
@@ -425,7 +466,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
   });
 
   it('says which cars stand off the floor, as advice', async () => {
-    const read = await harness({ doc: street() }).call('get_layout', { layout_id: LAYOUT });
+    const read = await harness({ doc: older() }).call('get_layout', { layout_id: LAYOUT });
     expect(read.data.reports[0].problems).toEqual([]);
     expect(read.data.reports[0].warnings).toEqual([
       // The hydrant and a sign stand behind the car nearest the camera, and CAR 1 drives up the lane before CAR 2, which no line said then.
@@ -456,7 +497,7 @@ describe('the first real shot: a street, two rows of cars and eight signs', () =
   it('keeps the advice whole in the text of a crowded shot with many problems: it gives fewer of those', async () => {
     // The same street with its signs in a heap behind the camera, under long labels.
     const heap = Array.from({ length: 8 }, (_, i) => at(`sign${i + 1}`, 'prim.cube', i === 7 ? 6 : i * 0.6, 12, `NEON SIGN NUMBER ${i + 1} OVER THE NOODLE BAR`));
-    const read = await harness({ doc: street(heap) }).call('get_layout', { layout_id: LAYOUT });
+    const read = await harness({ doc: older(heap) }).call('get_layout', { layout_id: LAYOUT });
     const { report, problems, warnings } = read.data.reports[0] as { report: string; problems: { message: string }[]; warnings: { message: string }[] };
     expect(problems).toHaveLength(12);
     expect(report.length).toBeLessThanOrEqual(shotReport.LAYOUT_REPORT_RENDER_LIMIT);
@@ -1147,6 +1188,28 @@ describe('get_layout with for_model', () => {
     expect(got.data.handoff.next).toMatch(/^First make the clip: request_layout_export/u);
   });
 
+  it('hands over a film by its id: a part for each cut, its own clip, and where to part one that is longer than a run', async () => {
+    const shots = staged(place, walk, camera);
+    const film = (to: number, rate: number) => ({ ...shots, films: [{ id: 'fm1', name: 'Film', cuts: [{ shotId: 'sh1', from: 0, to }, { shotId: 'sh1', from: 0, to, speed: [{ at: 0, rate }] }] }] });
+    const ask = { layout_id: LAYOUT, shot_id: 'fm1', for_model: 'happywan' };
+    const got = await withCatalog({ doc: film(3, 0.5) }).call('get_layout', ask);
+    expect(got.failed).toBe(false);
+    expect(got.data.handoff).toMatchObject({ film_id: 'fm1', shot_id: 'fm1', cuts: [{ shot: 1, shot_id: 'sh1', at_s: 0, lasts_s: 3 }, { shot: 2, at_s: 3, lasts_s: 6 }] });
+    expect(got.data.handoff.inputs[0]).toMatchObject({ from: 'request_layout_export', shot_id: 'fm1' });
+    expect(got.data.handoff.next).toMatch(/request_layout_export with this film_id as shot_id/u);
+    expect(got.data.untrusted_fields).toContain('cuts');
+    expect(got.text).toContain('HANDOFF of film fm1 to happywan');
+    // Its cuts' words are in the prompt, and not said again beside it.
+    expect(got.text.split('Shot 2 (3-9 s)')).toHaveLength(2);
+    expect(got.data.handoff.prompt).toContain('Shot 2 (3-9 s)');
+    expect(JSON.stringify(got.data.handoff).split('Shot 2 (3-9 s)')).toHaveLength(2);
+
+    const long = await withCatalog({ doc: film(8, 0.2) }).call('get_layout', ask);
+    expect(long.data.handoff.runs).toHaveLength(2);
+    expect(long.data.handoff.does_not_fit.join(' ')).toMatch(/Part it in 2/u);
+    expect(long.data.handoff.next).toMatch(/do not run it as it is/u);
+  });
+
   it('is answered beside a picture of the shot in one call: the words tell the lamps, and the picture says it draws none', async () => {
     const lit = staged(place, walk, camera, { op: 'set_light', sceneId: 'sc1', lamps: [{ lampId: 'neon', x: 1, y: 2, z: 1, color: '#ff2d95' }] });
     const ask = { layout_id: LAYOUT, for_model: 'muse-video-2.0', pictures: 'shot' };
@@ -1200,5 +1263,113 @@ describe('get_layout with for_model', () => {
     const got = await h.call('get_layout', { layout_id: LAYOUT, for_model: 'happywan' });
     expect(got.failed).toBe(true);
     expect(got.text).toMatch(/leave for_model out/u);
+  });
+});
+
+describe('a film, as an agent is shown it', () => {
+  // Three seconds of the first shot, the middle of them slowed; then the second shot, over the end of it.
+  const film = {
+    op: 'set_film', filmId: 'whole', name: 'Whole',
+    cuts: [
+      { shotId: 'sh1', toS: 4, speed: [{ atS: 0, rate: 1 }, { atS: 2, rate: 0.25 }, { atS: 4, rate: 1 }] },
+      { shotId: 'close', fromS: 4, toS: 6, in: { kind: 'dissolve', s: 0.5 } },
+    ],
+  };
+  const close = [
+    { op: 'create_shot', sceneId: 'sc1', shotId: 'close', durationS: 8, copyCameraFrom: 'sh1' },
+    { op: 'frame_subject', shotId: 'close', subjectIds: ['ana'], size: 'CU' },
+  ];
+  const doc = () => staged(place, walk, camera, ...close, film);
+
+  it('is looked at by its own seconds: a slowed cut shows the moment of the shot that is on screen then', async () => {
+    const { call, raw } = harness({ doc: doc() });
+    const plain = await call('get_layout', { layout_id: LAYOUT });
+    expect(plain.text).toContain('give get_layout its film_id as shot_id');
+    expect(plain.text).not.toContain('x its rate');
+
+    const seen = await call('get_layout', { layout_id: LAYOUT, shot_id: 'whole', pictures: 'shot', pictures_at: [0, 3, 7.4] });
+    expect(seen.failed, seen.text).toBe(false);
+    const drawn = seen.data.picture.drawn as { shot_id: string; at_s: number; film_at_s: number }[];
+    expect(drawn.map((one) => [one.film_at_s, one.shot_id])).toEqual([[0, 'sh1'], [3, 'sh1'], [7.4, 'close']]);
+    // By the frames the clip is made of, not by one rate for the whole cut.
+    const { plan, frames } = layoutFilmFrames(doc(), 'whole')!;
+    for (const one of drawn) expect(one.at_s).toBeCloseTo(frames[Math.min(plan.frameCount - 1, Math.floor(one.film_at_s * plan.fps + 1e-6))]!.time, 1);
+    expect(drawn[1]!.at_s).toBeGreaterThan(1);
+    expect(drawn[1]!.at_s).toBeLessThan(2.5);
+    // What is answered is the film's report, and no shot's.
+    expect(seen.data).toMatchObject({ reports: [], film_reports: [{ film_id: 'whole' }] });
+    expect((await raw('get_layout', { layout_id: LAYOUT, shot_id: 'whole', pictures: 'shot' })).content.filter((block) => block.type === 'image')).toHaveLength(1);
+  });
+
+  it('is counted, and said to be, where the cuts of many films do not fit an answer; asked for by name it is whole', async () => {
+    const long = (filmId: string) => ({
+      op: 'set_film', filmId,
+      cuts: Array.from({ length: 40 }, (_, index) => ({ shotId: 'sh1', fromS: index / 8, toS: (index + 1) / 8, in: { kind: 'fade', s: 0.05 }, speed: Array.from({ length: 4 }, (__, point) => ({ atS: index / 8 + point / 64, rate: point % 2 ? 0.51234 : 0.75123 })) })),
+    });
+    const many = staged(place, walk, camera, ...['one', 'two', 'three', 'four'].map(long));
+    const cutsOf = (data: Record<string, any>) => Object.fromEntries((data.films as { film_id: string; cuts?: unknown[]; cut_count?: number }[]).map((one) => [one.film_id, one.cuts?.length ?? `counted ${one.cut_count}`])); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const all = await harness({ doc: many }).call('get_layout', { layout_id: LAYOUT });
+    expect(cutsOf(all.data)).toEqual({ one: 40, two: 40, three: 'counted 40', four: 'counted 40' });
+    expect(all.data.left_out).toContainEqual(expect.stringContaining('The cuts of three, four are counted (cut_count) and not given'));
+    expect(all.text).toContain('The cuts of three, four are counted');
+    expect(JSON.stringify(all.data.films).length).toBeLessThanOrEqual(24_000);
+    const named = await harness({ doc: many }).call('get_layout', { layout_id: LAYOUT, shot_id: 'four' });
+    expect(cutsOf(named.data)).toMatchObject({ four: 40, three: 'counted 40' });
+  });
+
+  it('says what a film cannot be asked for, and where it ends', async () => {
+    const { call } = harness({ doc: doc() });
+    const refused = async (args: Record<string, unknown>) => (await call('get_layout', { layout_id: LAYOUT, shot_id: 'whole', ...args })).data.error;
+    const { durationS } = layoutFilmFrames(doc(), 'whole')!.plan;
+    expect(await refused({ pictures: 'shot', pictures_at: [durationS + 1] })).toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining(`outside film whole: send seconds from 0 to ${durationS}`) });
+    expect(await refused({ pictures: 'above' })).toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('whole is a film') });
+    expect(await refused({ report_on: ['ana'] })).toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('whole is a film') });
+  });
+
+  it('is there to be found after a conflict: its cuts as they stand, or that there is none', async () => {
+    const conflict = { rpc: { save_layout_project: () => ({ data: { status: 'conflict', doc_version: 5 } }) } };
+    const stands = await harness({ doc: doc(), ...conflict }).call('edit_layout', { layout_id: LAYOUT, doc_version: 3, ops: [{ ...film, cuts: [{ shotId: 'sh1' }] }] });
+    expect(stands.data.error.code).toBe('LAYOUT_VERSION_CONFLICT');
+    expect(stands.text).toContain('FILM whole');
+    expect(stands.text).not.toContain('has no film');
+    const gone = await harness({ doc: staged(place, walk, camera), ...conflict }).call('edit_layout', { layout_id: LAYOUT, doc_version: 3, ops: [{ ...film, cuts: [{ shotId: 'sh1' }] }] });
+    expect(gone.text).toContain('The layout has no film whole now.');
+  });
+
+  it('is asked for and handed over as a film: its cuts by the second, and an opening that says it has them', async () => {
+    const REQUEST = '4d400000-0000-4000-8000-000000000004';
+    const row = (over: Record<string, unknown> = {}) => ({
+      id: REQUEST, project_id: LAYOUT, doc_version: 4, scene_id: 'sc1', shot_id: 'whole', status: 'pending', error_code: null, export_id: null,
+      created_at: '2026-12-22T10:00:00Z', expires_at: '2026-12-22T10:10:00Z', ...over,
+    });
+    const asked = await harness({ doc: doc(), rpc: { request_layout_export: () => ({ data: { status: 'requested', request: row() } }) } }).call('request_layout_export', { layout_id: LAYOUT, shot_id: 'whole' });
+    expect(asked.data).toMatchObject({ film_id: 'whole', shot_id: 'whole' });
+    expect(asked.text).toContain('film whole at doc_version 4');
+
+    const { plan } = layoutFilmFrames(doc(), 'whole')!;
+    const handed = async (layout: LayoutDoc, over: Record<string, unknown> = {}) => {
+      const h = harness({ doc: layout, rpc: { read_layout_export_request: () => ({ data: { status: 'read', request: row({ status: 'done', export_id: REVISION, ...over }) } }) } });
+      const made = { shotId: over.shot_id ?? 'whole', durationS: plan.durationS, fps: 24, aspect: '16:9', width: 1280, height: 720, clipBytes: 900, clipPath: `uploads/${USER}/clip.mp4` };
+      Object.assign(h.context.services, { readRequestedLayoutClip: vi.fn(async () => ({ kind: 'ready', url: 'https://signed.test/clip', expiresInSeconds: 3600, export: made })) });
+      return h.call('get_layout_export', { export_request_id: REQUEST });
+    };
+    const whole = await handed(doc());
+    const second = plan.cuts[1]!;
+    expect(whole.data).toMatchObject({ film_id: 'whole', cuts: [{ shot_id: 'sh1', at_s: 0 }, { shot_id: 'close', in: { kind: 'dissolve', s: 0.5 } }] });
+    expect(whole.data.cuts[1].at_s).toBeCloseTo(second.startS, 2);
+    expect(whole.text).toContain('The clip is made: film whole');
+    expect(whole.text).toContain(`close from ${whole.data.cuts[1].at_s} s (dissolve in, 0.5 s)`);
+    expect(whole.data.prompt_opening.text).toContain('blocking of this film, cut from shot to shot');
+    expect(whole.text).toContain(whole.data.prompt_opening.text);
+
+    // Changed since it was drawn: still a film, and its cuts may not be the clip's.
+    const moved = await handed(doc(), { doc_version: 3 });
+    expect(moved.data).toMatchObject({ film_id: 'whole' });
+    expect(moved.data).not.toHaveProperty('cuts');
+    expect(moved.text).toContain('The layout has changed since the clip was drawn');
+    // A shot's clip is told as it always was.
+    const shot = await handed(doc(), { shot_id: 'sh1' });
+    expect(shot.data).not.toHaveProperty('film_id');
+    expect(shot.data.prompt_opening.text).toContain('blocking of this shot');
   });
 });

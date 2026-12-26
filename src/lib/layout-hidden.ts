@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { assetSpec } from '@/vendor/blockout/engine/assets';
+import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS } from '@/vendor/blockout/engine/camera';
 
 import { logBackendError } from './backend-logger';
@@ -43,9 +43,9 @@ export const LAYOUT_HIDDEN_LIMITS = {
    * that comes to in milliseconds is in the runbook ("A report says who is hidden").
    */
   work: 35_000_000,
-  /** What each part of the models costs beside the drawing, in the same samples: to build, and to put in one frame. As measured. */
-  partWork: { mesh: 1100, vertex: 12 },
-  frameWork: { mesh: 900, vertex: 4 },
+  /** What each part of the models costs beside the drawing, in the same samples: to build, and to put in one frame. As measured. A crowd is a few parts and many copies of each. */
+  partWork: { mesh: 1100, copy: 60, vertex: 12 },
+  frameWork: { mesh: 900, copy: 250, vertex: 4 },
   /** And each mark, and each point of the way to one, whose path is worked out before the first frame. */
   markWork: 700,
   /** Pixels along a frame's longer side. */
@@ -179,7 +179,10 @@ function castOf(scene: LayoutScene, shot: LayoutShot, asked: readonly string[]):
   const kit = layoutKitId(scene.id);
   const byId = new Map(scene.entities.map((entity) => [entity.id, entity]));
   const categoryOf = (id: string): string => (byId.has(id) && id !== kit ? assetSpec(byId.get(id)!.assetId).category : '');
-  const heightOf = (id: string): number => assetSpec(byId.get(id)?.assetId ?? '').height * (byId.get(id)?.transform.scale ?? 1);
+  const heightOf = (id: string): number => {
+    const { assetId, transform, params } = byId.get(id)!;
+    return entityHeight(assetId, transform.scale, params);
+  };
   const isAlive = (id: string): boolean => ['people', 'animals'].includes(categoryOf(id));
   const isActor = (id: string): boolean => isAlive(id) || categoryOf(id) === 'vehicles';
   const ids = scene.entities.map(({ id }) => id).filter((id) => id !== kit);
@@ -233,21 +236,22 @@ function sizeOf({ aspect }: LayoutShot): { width: number; height: number } {
   return ratio >= 1 ? { width: longest, height: Math.round(longest / ratio) } : { width: Math.round(longest * ratio), height: longest };
 }
 
-type Parts = { mesh: number; vertex: number };
+type Parts = { mesh: number; copy: number; vertex: number };
 
 /** What there is to build and to draw of a subject. */
 function partsOf(root: PictureSubject['root']): Parts {
-  const parts = { mesh: 0, vertex: 0 };
+  const parts = { mesh: 0, copy: 0, vertex: 0 };
   root.traverse((object) => {
-    const { geometry, count = 1 } = object as unknown as { geometry?: { getAttribute(name: string): { count: number } | undefined }; count?: number };
+    const { geometry, count = 0 } = object as unknown as { geometry?: { getAttribute(name: string): { count: number } | undefined }; count?: number };
     if (!geometry) return;
-    parts.mesh += count;
-    parts.vertex += (geometry.getAttribute('position')?.count ?? 0) * count;
+    parts.mesh++;
+    parts.copy += count;
+    parts.vertex += geometry.getAttribute('position')?.count ?? 0;
   });
   return parts;
 }
 
-const workOf = (parts: Parts, each: Parts): number => parts.mesh * each.mesh + parts.vertex * each.vertex;
+const workOf = (parts: Parts, each: Parts): number => parts.mesh * each.mesh + parts.copy * each.copy + parts.vertex * each.vertex;
 
 /** What the paths of a shot take to work out, known before anything is built. */
 function pathWorkOf(scene: LayoutScene, shot: LayoutShot): number {

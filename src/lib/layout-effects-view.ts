@@ -40,6 +40,18 @@ const seeThrough = (object: THREE.Object3D): boolean => {
   return Array.isArray(material) ? material.some((one) => one.transparent) : material?.transparent === true;
 };
 
+/** The same shape in the same places, however many times over it is drawn: a crowd is a few meshes, with everybody a copy in each. */
+function depthOf(mesh: THREE.Mesh, material: THREE.Material): THREE.Mesh {
+  const copies = mesh as THREE.InstancedMesh;
+  if (!copies.isInstancedMesh) return new THREE.Mesh(mesh.geometry, material);
+  const depth = new THREE.InstancedMesh(mesh.geometry, material, 0);
+  // The very matrices, not a copy of them: they move with the crowd.
+  depth.instanceMatrix = copies.instanceMatrix;
+  depth.count = copies.count;
+  depth.boundingSphere = copies.boundingSphere;
+  return depth;
+}
+
 /**
  * Fades a subject as one solid shape. A see-through body shows its arms through its chest and its
  * chest through its back, so its depth is drawn first, with no colour: then only the front of it is
@@ -103,7 +115,7 @@ class SubjectFades {
       root,
       lines,
       parts: shapesOf(root).map((mesh) => {
-        const depth = new THREE.Mesh(mesh.geometry, this.depths[1]);
+        const depth = depthOf(mesh, this.depths[1]);
         depth.userData[DEPTH_ONLY_KEY] = true;
         depth.raycast = () => {};
         depth.visible = false;

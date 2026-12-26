@@ -42,7 +42,8 @@ describe('a shot handed to a model that takes no clip', () => {
       "0 to 5.4 s, TAXI drives toward us, up to JUNE, and stops on the left (29% across), about half the frame's height, cut by the left edge. " +
         "6.3 to 8.3 s, JUNE walks to the left and away from us, up to TAXI, and stops in the centre (54% across), head to toe, about half the frame's height.",
     );
-    expect(handoff.parts.camera).toBe('Opens on a wide shot from behind JUNE, 32 mm lens, at hip height (0.9 m). The camera slowly pushes forward, 3 m, over the whole shot.');
+    // From where she stands, on the pavement: it is 0.9 m over the road.
+    expect(handoff.parts.camera).toBe('Opens on a wide shot from behind JUNE, 32 mm lens, at hip height (0.7 m). The camera slowly pushes forward, 3 m, over the whole shot.');
     expect(handoff.parts.light).toBe('Night.');
     expect(words(handoff.prompt)).toBeLessThanOrEqual(MUSE.wordsFor(10).most);
     expect(handoff.prompt.split('\n').map((line) => line.split(':')[0])).toEqual(['GOAL', 'SHOT', 'ACTION', 'CAMERA', 'LIGHT']);
@@ -155,7 +156,7 @@ describe('what the handoff does with a shot that says little, or too much', () =
     const heard = Array.from({ length: 12 }, (_, i) => ({ cueId: `c${i}`, kind: i % 2 ? 'sound' : 'line', atS: i * 0.8, text: `${'one more word '.repeat(5)}here` }));
     const told = buildLayoutHandoff(build([...TAXI, { op: 'update_shot', shotId: 'sh1', notes: 'She has waited an hour. '.repeat(12).trim() }, { op: 'set_cues', shotId: 'sh1', cues: heard }]), 'sh1', MUSE);
     expect(told.parts.action).toMatch(/JUNE walks/u);
-    expect(told.left_out).toEqual([]);
+    expect(told.left_out).toEqual(['How the last frame looks.']);
     expect(told.loose.join(' ')).toMatch(/Length: the prompt is \d+ words/u);
 
     const tight = buildLayoutHandoff(build(TAXI), 'sh1', { ...MUSE, wordsFor: () => ({ fewest: 1, most: 10 }) });

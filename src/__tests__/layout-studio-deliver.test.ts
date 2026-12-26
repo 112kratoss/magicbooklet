@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { planLayoutExport } from '@/lib/layout-export-plan';
 import type { LayoutExportOutcome } from '@/lib/layout-export';
+import { layoutFilmFrames } from '@/lib/layout-film-frames';
+import { planLayoutFilmExport } from '@/lib/layout-film-source';
 import type { LayoutExportAnswer, LayoutExportLookup, LayoutExportReport } from '@/lib/layout-studio-api';
 import { runLayoutStudioEdit } from '@/lib/layout-studio-commands';
 import { createLayoutStudioController } from '@/lib/layout-studio-controller';
@@ -54,7 +56,7 @@ function studio(more: Partial<LayoutStudioState> = {}) {
     upload,
     urls,
   });
-  const frames: LayoutCleanFrameSource = { canvas: {} as HTMLCanvasElement, draw: vi.fn() };
+  const frames: LayoutCleanFrameSource = { canvas: {} as HTMLCanvasElement, draw: vi.fn(), showShot: vi.fn(() => true) };
   deliver.attachFrames(frames);
   /** An export that draws until the test lets it end. It does not look at the signal itself. */
   const drawing = async () => {
@@ -133,6 +135,32 @@ describe('making and handing on a layout clip', () => {
       firstFramePath: 'uploads/user-1/street-crossing-layout-first.png',
       lastFramePath: 'uploads/user-1/street-crossing-layout-last.png',
     });
+  });
+
+  it('makes the clip of a film: its cuts drawn in turn, recorded under its own id, the view given back', async () => {
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ drawImage: vi.fn(), fillRect: vi.fn() }) }) });
+    try {
+      const { store, controller, deliver, exporter, recordExport, frames } = studio();
+      expect(controller.commit('Film', [{ op: 'set_film', filmId: 'film-1', cuts: [{ shotId: 'shot-1', toS: 1 }, { shotId: 'shot-1', fromS: 4, toS: 6 }] }])).toBe(true);
+      const { plan: film } = layoutFilmFrames(store.getState().doc!, 'film-1')!;
+      const filmPlan = planLayoutFilmExport(film);
+      exporter.exportLayoutClip.mockImplementationOnce(async (source) => {
+        expect(source).not.toBe(frames);
+        source.draw(1, 640, 360);
+        return { ...made(), frames: 72 } as LayoutExportOutcome;
+      });
+      await deliver.start(filmPlan, { model: model({ runLengths: [3], minClipSeconds: 3 }), filmId: 'film-1' });
+      expect(frames.draw).toHaveBeenCalledWith(4, 640, 360);
+      expect(vi.mocked(frames.showShot).mock.calls).toEqual([[{ sceneId: 'scene-1', shotId: 'shot-1' }], [null]]);
+      expect(store.getState().deliver.clip).toMatchObject({ filmId: 'film-1', shotId: 'film-1', durationS: 3 });
+      expect(recordExport.mock.calls[0]![1]).toMatchObject({ sceneId: 'scene-1', shotId: 'film-1', durationS: 3, frameCount: 72 });
+      // A film that is gone by the time it is asked for is no clip.
+      exporter.exportLayoutClip.mockClear();
+      await deliver.start(filmPlan, { filmId: 'film-2' });
+      expect(exporter.exportLayoutClip).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('uploads as the account the studio was opened by, and records nothing where another has signed in since', async () => {
@@ -567,11 +595,15 @@ describe('names and addresses of a layout clip', () => {
     expect(layoutHandOffAddress({ exportId: 'export-1', layoutId: 'layout-1', modelId: null, aspect: null })).toBe(
       '/create-video?layout=export-1&layoutOf=layout-1',
     );
+    // A film's clip has cuts in it, which the creator's prompt then says.
+    expect(layoutHandOffAddress({ exportId: 'export-1', layoutId: 'layout-1', modelId: null, aspect: null, film: true })).toBe(
+      '/create-video?layout=export-1&layoutOf=layout-1&layoutFilm=1',
+    );
   });
 
   it('entering Deliver lets the selection and the tool go and stops the shot; the other steps only put the tool down', () => {
-    expect(enterLayoutMode('deliver')).toEqual({ mode: 'deliver', tool: null, selection: null, playing: false });
-    expect(enterLayoutMode('stage')).toEqual({ mode: 'stage', tool: null });
-    expect(enterLayoutMode('shoot')).toEqual({ mode: 'shoot', tool: null });
+    expect(enterLayoutMode('deliver')).toEqual({ mode: 'deliver', tool: null, selection: null, playing: false, filmView: null });
+    expect(enterLayoutMode('stage')).toEqual({ mode: 'stage', tool: null, filmView: null });
+    expect(enterLayoutMode('shoot')).toEqual({ mode: 'shoot', tool: null, filmView: null });
   });
 });

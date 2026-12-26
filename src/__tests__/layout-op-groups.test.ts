@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
+import { describeLayoutOperations } from '@/lib/layout-agent-catalogue';
 import { LAYOUT_ASSISTANT_WITHHELD_OPS } from '@/lib/layout-assistant';
 import { buildLayoutAssistantSystemPrompt, layoutAssistantOpGroups, layoutOpGroupText, layoutOpIndexLines } from '@/lib/layout-assistant-prompt';
 import { createLayoutDoc } from '@/lib/layout-doc';
 import { LAYOUT_FEATURES } from '@/lib/layout-features';
+import { LAYOUT_SIZE_NOTE, LAYOUT_STAGE_NOTE } from '@/lib/layout-make-group';
 import { LAYOUT_OP_GROUPS, LAYOUT_OP_GROUP_LIMITS, chooseLayoutOpGroups, layoutOpGroupOf, type LayoutOpGroup } from '@/lib/layout-op-groups';
 import { LAYOUT_OP_NAMES } from '@/lib/layout-op-schemas';
 import { applyLayoutOps } from '@/lib/layout-ops';
@@ -26,6 +28,13 @@ const chosenFor = (message: string, history: { role: 'user' | 'assistant'; text:
 const sizeWith = (groups: readonly string[]) => bytes(buildLayoutAssistantSystemPrompt()) + groups.reduce((sum, group) => sum + bytes(layoutOpGroupText(group)), 0);
 
 describe('the groups of operations a message may leave out', () => {
+  // Review of the film (nit 13).
+  it('knows another angle however it is asked for, and does not take flour or a tremendous thing for the camera’s', () => {
+    for (const message of ['Duplicate this shot', 'Copy the shot and go closer', 'Agrega otro ángulo', 'Adiciona outro ângulo']) expect(chosenFor(message), message).toContain('film');
+    for (const message of ['Put flour on the table', 'Make the tower tremendous', 'Un éxito tremendo']) expect(chosenFor(message), message).not.toContain('shake_and_focus');
+    for (const message of ['Rends le fond flou', 'A câmera treme no golpe']) expect(chosenFor(message), message).toContain('shake_and_focus');
+  });
+
   it('hold each operation once, none of them unknown or withheld, and only features there are', () => {
     const grouped = Object.values(TABLE).flatMap((group) => Object.keys(group.ops));
     expect(new Set(grouped).size).toBe(grouped.length);
@@ -103,12 +112,28 @@ describe('the notes a message is sent with', () => {
     ['बारिश करो', 'effects'],
     ['Кенджи исчезает в дыму', 'effects'],
     ['雨を降らせて', 'effects'],
+    ['An army of soldiers waits behind her', 'make'],
+    ['Build me a golden throne', 'make'],
+    ['Make him 30 metres tall', 'make'],
+    ['Put them in a snowy desert with mountains', 'make'],
+    ['Pon una multitud detrás de June', 'make'],
+    ['एक विशाल महल बनाओ', 'make'],
+    ['後ろに群衆を置いて', 'make'],
+    ['Add a close-up of June as another shot', 'film'],
+    ['Cut from the wide to her face, then hold in slow motion', 'film'],
+    ['Haz otra toma desde el otro lado', 'film'],
+    ['Mach daraus einen Film mit drei Einstellungen', 'film'],
+    ['把这三个镜头剪辑在一起', 'film'],
+    ['Shake the camera when the door slams', 'shake_and_focus'],
+    ['Rack focus from June to Kenji at 3 seconds', 'shake_and_focus'],
+    ['Enfoca a Kenji cuando June se vaya', 'shake_and_focus'],
+    ['カメラが揺れるようにして', 'shake_and_focus'],
   ])('are there for "%s"', (message, group) => {
     expect(chosenFor(message)).toContain(group);
   });
 
   it('are not sent for a word that only begins or ends alike', () => {
-    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid', 'Do it asap, and closer', 'Explore another angle', 'A better apparel shop', 'Поставь его лучше сюда', 'आगे बढ़ो', '火车在左边', '연기자를 왼쪽으로']) {
+    for (const message of ['Put the train on the bridge.', 'Dos en la mesa', 'Danke, die Kamera tiefer', 'Schwenk nach links', 'La cámara más alta', 'Un grand tableau dans la pièce', 'A woman in a red combine', 'Make her look at Ben', 'Elle sort de son bureau', 'カメラを引いて撮影して', 'A table with a glare on it at noon', 'Two nodes of a grid', 'Do it asap, and closer', 'Explore the back of the room', 'A better apparel shop', 'Поставь его лучше сюда', 'आगे बढ़ो', '火车在左边', '연기자를 왼쪽으로', 'Make the shot ten seconds long.', 'Put the camera on a dolly for this shot.', 'Un trem passa atrás dela', 'Abre la cortina', 'اجعل الغرفة جاهزة', 'Put a hydrant by the scene', 'She never looks back', 'Make the car bigger', 'Move Kenji two metres left', 'Three people at a table']) {
       expect(chosenFor(message), message).toEqual([]);
     }
   });
@@ -129,6 +154,18 @@ describe('the notes a message is sent with', () => {
     const fought = applyLayoutOps(createLayoutDoc(), [{ op: 'stage_routine', shotId: 'sh1', kind: 'fight', performers: 2, idPrefix: 'f', x: 0, z: 0, seed: 1 }]);
     if (!fought.ok) throw new Error('refused');
     expect(layoutAssistantOpGroups(fought.doc, { message: 'Make it slower.', history: [] })).toEqual(['fight']);
+  });
+
+  it('say what a size and a stage take once, where they are needed, and the rest of what the operations take always', () => {
+    const always = buildLayoutAssistantSystemPrompt();
+    for (const note of [LAYOUT_SIZE_NOTE, LAYOUT_STAGE_NOTE]) {
+      expect(always).not.toContain(note);
+      expect(layoutOpGroupText('make').split(note)).toHaveLength(2);
+    }
+    expect(always).toMatch(/^add_entity\(.*heightM\?: .*size\?: \{x\?: /mu);
+    expect(always).toMatch(/^set_environment\(.*surface\?: grass\|/mu);
+    // An agent, who reads one operation at a time, has the note at the operation.
+    expect(describeLayoutOperations(['add_entity', 'set_environment']).map(({ notes }) => notes?.at(-1))).toEqual([LAYOUT_SIZE_NOTE, LAYOUT_STAGE_NOTE]);
   });
 
   it('are taken while they fit, what the message says before what the layout uses, and by a word, not by a part of one', () => {

@@ -8,7 +8,7 @@ import { buildAsset } from '@/vendor/blockout/viewport/builders';
 
 // The skeleton in layout-mannequin.ts says where a hand or a foot is without three.js. What a person
 // sees is what builders.ts draws, so the two are held together here for every person there is.
-const PEOPLE = ASSET_CATALOG.filter((asset) => asset.category === 'people').map((asset) => asset.id);
+const PEOPLE = ASSET_CATALOG.filter((asset) => asset.id.startsWith('person.')).map((asset) => asset.id);
 
 const POSE: Joints = {
   bodyPitch: 0.31,

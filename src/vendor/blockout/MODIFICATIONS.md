@@ -73,13 +73,19 @@ build scripts or its other `src/shared` files.
 
 ## Files changed from the pin
 
-Fifteen of the twenty-two files are byte-identical to the pinned commit. Seven
+Fourteen of the twenty-two files are byte-identical to the pinned commit. Eight
 are changed, and each says so in its first line:
 
 - `engine/assets.ts`: one asset added to the catalogue, `person.actor`, the
-  stand-in with a face ("A stand-in with a face" below). Nothing else in the
-  file differs.
-
+  stand-in with a face ("A stand-in with a face" below); four more shapes, the
+  built thing, a height read from a size by axis, and `giantPace` ("Real sizes"
+  below); and the stand-ins named in "Added stand-ins". Nothing else in the file
+  differs.
+- `engine/camera-moves.ts`: the five moves that set no aim lock (`static-pan-across`,
+  `whip-pan`, `slow-tilt-reveal`, `snap-zoom-punch`, `crash-zoom-out`) aim their keys
+  where the app says, if it does (`CameraMoveContext.composedAt`), in place of 0.8 of
+  the subject's height ("A lock that composes its picture" below). Nothing else in
+  the file differs.
 - `engine/choreography.ts`: the sixteen removed presets (below) are no longer
   named in the dance move lists `DANCE_VOCAB` and `FREEZE_MOVES`, and the dance
   style `robot` is gone from `DanceStyle`, `DANCE_VOCAB`, the style check in
@@ -88,28 +94,41 @@ are changed, and each says so in its first line:
   not know. Nothing else in the file differs.
 - `engine/evaluate.ts`: a leg whose arrival mark says `keepFacing` turns from one
   mark's heading to the next instead of facing the way it travels, stands
-  instead of walking, and is warned of only past a running pace. Whoever stands
+  instead of walking, and is warned of only past a running pace. A giant is held
+  to a giant's pace ("Real sizes" below). Whoever stands
   still after such a leg keeps the facing they came to ("Footwork" below). A
   track's `layers` are added to the pose of whoever has them, last, after the
   marks, the boardings and the riders (`layeredJoints`, in the same file); a head
   goes no further with its layers than a neck does. A track with none is
-  evaluated as before. A track's marks are no longer sorted each time it is
+  evaluated as before. An aim lock that says `trackComposes` aims by how much of
+  its subject the frame holds, and one that does not aims as before ("A lock that
+  composes its picture" below). For it `evaluate` has its first half, everyone's
+  state without the camera, in `entitiesAt`, which can be asked for some of them
+  alone. A track's marks are no longer sorted each time it is
   asked where somebody is: its legs are in order already, and the result is the
   same. An evaluator can take over the paths another one of the same document has
-  built (the third argument of `ShotEvaluator`), and `cameraOver` works a shot's
-  camera out over entities that are worked out already; neither changes a result.
-  Nothing else in the file differs.
+  built (the third argument of `ShotEvaluator`), and of the very same scene the
+  bodies its cameras were aimed at; and `cameraOver` works a shot's camera out over
+  entities that are worked out already. Neither changes a result.
+  A camera may flow through its keys ("A camera that flows" below), be shaken at
+  moments of the shot ("A camera shaken at a moment" below), have a mark put
+  into its way that changes nothing before it ("A mark that is a part of a
+  travel" below) and have a lock that composes ("A lock that composes its
+  picture" below). A shot with none of them is evaluated by upstream's own lines.
 - `engine/motions.ts`: sixteen dance presets removed, whole object literals
   and nothing else. The 178 presets that remain are unchanged and in
   upstream's order.
 - `engine/types.ts`: `ActorMark.keepFacing`, the two whole-body channels named in
-  the note on `joints`, `PoseBeat`, and `layers` on an entity's track. Nothing
-  else in the file differs.
+  the note on `joints`, `PoseBeat`, `layers` on an entity's track, and for the
+  camera `ShotCamera.trackComposes`, `ShotCamera.path`, `ShotCamera.shakes` and
+  `CameraShake`, `CameraMark.partOf`, `CameraTravel` and `CameraTravelEnd`; and an
+  entity may have `parts` ("Real sizes" below). Nothing else in the file differs.
 - `viewport/SceneManager.ts`: the viewport class, rewritten where it met
   upstream's editor. "The viewport" below says what changed and why.
 - `viewport/builders.ts`: its two engine imports name the engine's files by
   relative path (`../engine/types`, `../engine/assets`) where upstream used a
-  build alias (`@engine/*`). In `animatePerson`, the bends upstream drew back to
+  build alias (`@engine/*`), and `buildAsset` asks Magic Booklet's own shapes
+  first ("Real sizes" below). In `animatePerson`, the bends upstream drew back to
   front are turned round, each by the angle it had: a sitter's hips and knees
   (the legs went out through the back of the chair), the elbows of a walk, a jog
   and a run, the raised arm of `gesture`, and the lean of a run and a crouch.
@@ -412,6 +431,156 @@ can carry a performance (2026-12-24).
   to 1), and they reach the drawing code in the pose a joint's angle does.
 - The two hooks in `viewport/builders.ts` are the whole of the change to
   upstream's drawing code, and every other asset is built as before.
+
+## Real sizes
+
+Upstream sizes everything by one scale. In Magic Booklet (2026-12-24) a shape
+has a size by axis, kept in `params` as `sizeX`, `sizeY` and `sizeZ` in metres,
+and anything may be 0.02 to 100 times its natural size:
+
+- `entityHeight` answers `sizeY` where there is one.
+- `buildAsset` first asks `src/lib/layout-models.ts`, which draws all that is
+  Magic Booklet's own: a shape that has a size and the shapes upstream has not
+  (`prim.sphere`, `prim.cone`, `prim.ring`, `prim.capsule`), and what "Added
+  stand-ins" below names. A shape of upstream's with no size of its own is drawn
+  by upstream's code as before.
+- A built thing (`prim.object`, made by `build_object`) is a list of simple
+  solids in `parts`, with their size together in `params`. `buildAsset` takes
+  the parts as a third argument.
+- The plausible speed of a person or an animal grows with it past four times
+  its natural size (`giantPace`), and one that is slow for its gait is not told so.
+- The viewport puts its near and far planes, and the width of the sun's shadows,
+  where the scene needs them (`src/lib/layout-view-range.ts`). A scene with
+  nothing larger or farther than upstream's scale allowed keeps upstream's own
+  numbers. A held size may be of one side of a shape (`sizeAxis`), and a shape's
+  label grows with it. In a larger scene the working grid is drawn a hundredth
+  of the camera's height below the ground, because a line's own pixels lie off it
+  and showed through a thin slab from far away.
+
+`src/__tests__/layout-saved-before-sizes.test.ts` holds a layout stored before
+any of this to how it was read, reported on and drawn.
+
+## Added stand-ins
+
+`engine/assets.ts` lists, in Magic Booklet's own blocks (2026-12-24), a crowd
+(`crowd.people`), seven animals and creatures, four vehicles and three stages of
+any size (`env.openGround`, `env.room`, `env.corridor`). Each is drawn by
+Magic Booklet's code in `src/lib`: `layout-crowd-models.ts`,
+`layout-creature-models.ts`, `layout-vehicle-models.ts` and
+`layout-stage-models.ts`, all asked through `layout-models.ts`. For them
+`AnimInput` has two fields more, `above` (how high the thing is, so that a
+dragon flies and folds its wings when it lands) and `scale` (so that a giant's
+feet are planted). A stage takes the sun's shadows itself, so the viewport's own
+shadow plane goes under it. Upstream's `animal.horse` and `prop.helicopter` are
+drawn as before and are not offered in the Library.
+
+## Sets and what is looked through
+
+From 2026-12-25 `viewport/builders.ts` draws four things otherwise than upstream,
+in every layout: a goal's net is strands from the bar to the ground (it was one
+flat panel that floated behind the goal), a gazebo has a railing on three sides
+(it was a plate across the whole floor), the cemetery's iron fence is bars (it
+was a solid board), and the shop windows of `env.downtown` lie along the shops
+(they stood across the pavement on one side of the street and behind the houses
+on the other). The strands and bars come from `src/lib/layout-strip-models.ts`.
+
+`buildAsset` hands a set to `carrySetOn` (`src/lib/layout-onward-models.ts`),
+which adds the rest of a street, an alley or a hallway where the entity's
+`params` say how far it goes on, and returns it untouched otherwise.
+`engine/assets.ts` lists one set more, `env.home`, drawn by
+`src/lib/layout-home-models.ts`. Upstream's `env.houseInterior` and
+`env.houseFull` are drawn as before and are not offered in the Library.
+
+## A lock that composes its picture
+
+Upstream's aim lock points the camera four fifths of the way up its subject,
+whatever the frame holds: at the chest of somebody it is close to, and from afar
+so high that their feet are cut under an empty sky. A camera that says
+`trackComposes: true` beside its `trackEntityId` aims as the named shot sizes do
+(2026-12-25, `composedAim` in `engine/evaluate.ts`):
+
+- The aim is on the line from the subject's crown to their feet, and under the
+  crown by `min(L / 2, max(f, 0.46 H))`: `H` is how much the frame holds from its
+  top to its bottom at that distance and through that lens, `L` the length of the
+  body and `f` the least it is ever under the crown: a 25th of a height, and on
+  the person who has a face as far as the middle of it. So a body that fits is in
+  the middle, a crown keeps a little headroom, and a face that does not fit is
+  seen by its eyes and its mouth.
+  From a side those are well in front of the middle of the head: the aim goes over
+  to them as the narrower side of the frame gets too small for all of the head.
+  Of a car, or anything else that reaches further than a metre and is longer than it
+  is tall (a giant or a tree is not), `H` is measured
+  halfway to its near end, or it would lose its roof, and `f` is a fifth of its
+  height: the top of a plane is its fin, with the sky under it, so nothing that long
+  is aimed at higher than upstream's lock would.
+- Crown, feet and face are those of the body as it is drawn, in every gait and pose,
+  a step at its highest (`drawnEnds`): the proportions of `viewport/builders.ts`
+  a second time, which `src/__tests__/layout-camera-lock.test.ts` holds to it.
+- The body is read every 0.15 s of the shot, and the aim goes along a smooth curve
+  by those readings; by every fourth of them where the frame has room around the
+  body. It depends on the time asked for and on nothing before it. Before the shot
+  and after its end they go on as they went, so that whoever runs through a cut is
+  not left behind before it. What is driven, and whoever rides it, has no steps to
+  smooth and is followed exactly.
+- Right over its subject or under it, a camera keeps the pan of its own keys, and the
+  picture turns round as it passes. In a frame taller than it is wide they get to 0.9
+  of the way to its side for a few frames then. A turn begun nearer to the middle
+  would keep them from there only by going too fast to be seen as one.
+
+`src/lib/layout-ops.ts` says it of every lock it sets. A lock stored without it
+aims as it did, which `src/__tests__/layout-saved-playback.test.ts` holds.
+
+A key that is written to look at somebody without a lock, by hand (`lookAt`) or by
+one of the five moves that set none, gets the pan and tilt a lock would have at that
+moment of its shot, from that place and through that lens (`composedLook`). A key keeps
+what it was written with, so the keys of a saved layout stay as they are.
+
+## A camera that flows
+
+Upstream eases every leg of the camera by itself, and blends its aim and lens
+with a further smoothstep, so a camera with three keys comes to a stop at the
+second, whatever its easing. With `ShotCamera.path` set to `'flow'`
+(2026-12-24) `ShotEvaluator` reads the camera from `CameraFlow`, at the end of
+`engine/evaluate.ts`: one curve in time through every key, which passes a middle
+key at speed, at its exact time and place, rests at the first and the last key,
+at a key with a hold and on both sides of a jump (two keys less than 0.05 s
+apart), and never goes beyond the keys on either side of it.
+A move of two keys is eased as its keys say, its aim and lens with it. `paths()`
+draws the same curve. Every document stored without the field plays as before
+(`src/__tests__/layout-camera-flow.test.ts`).
+
+## A camera shaken at a moment
+
+Upstream shakes a camera by its rig, evenly and all through the shot.
+`ShotCamera.shakes` (2026-12-24) adds moments: a `hit`, which jumps at once and
+settles, or a `rumble`, which swells and dies away, each with a time, a length
+and a strength, on top of whatever the rig does. The movement is the engine's
+own seeded noise and a pure function of the shot's time, so a clip drawn twice
+is the same and slow motion slows it. `layoutShakesAt`, at the end of
+`engine/evaluate.ts`, is the one list of what shakes a shot's camera; a source
+with a place is felt less from farther off. An explosion, a shockwave and
+lightning among the layout's own effects (`scene.effects`, which the engine
+otherwise knows nothing of) are on it, unless the shot's own list is there and
+empty: then nothing shakes the camera. What shakes it at one moment is scaled
+down together where it would throw it further than one hit of full strength
+right at it. `ShotEvaluator.evaluate(t, false)` is the camera without any of
+them, for whatever keys it, measures it or plans it. Every document stored without the field plays as before (`src/__tests__/layout-camera-shake.test.ts`).
+
+## A mark that is a part of a travel
+
+Each leg between two camera marks is eased, or bent, by itself, so a mark put
+into the middle of one changes how the camera goes before it. `CameraMark.partOf`
+(2026-12-25) holds the travel the mark was put into, both ends of it, and up to
+the mark the camera goes as that travel did, also at the speed it goes through
+the mark before with. `cameraTravels` in `engine/evaluate.ts` reads it only
+while the mark before is still where the travel starts and the mark itself lies
+on it; moved, retimed or eased otherwise, it is a mark like any other. So it is
+where the travel ends at speed on a mark the camera now rests at: held there, or
+with no mark after it.
+`cameraTravelAt` gives the travel for a mark to be put in. The lines that blend
+a stopping camera's aim and lens moved into `stoppingCamera`, unchanged. Every
+document stored without the field plays as before
+(`src/__tests__/layout-camera-window.test.ts`).
 
 ## Removed motion presets
 

@@ -3,6 +3,7 @@
 import { effectMoments } from './layout-effects-moments';
 import type { LayoutMomentProvider } from './layout-handoff-moments';
 import { faceMoments } from './layout-face-moments';
+import { crowdMoments } from './layout-handoff-crowd';
 import { fightMoments } from './layout-handoff-fight';
 import { movementMoments } from './layout-handoff-movement';
 
@@ -11,4 +12,5 @@ export const LAYOUT_MOMENT_PROVIDERS: readonly LayoutMomentProvider[] = [
   fightMoments,
   faceMoments,
   effectMoments,
+  crowdMoments,
 ];

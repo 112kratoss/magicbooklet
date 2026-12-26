@@ -133,6 +133,12 @@ describe("the examples the assistant's empty panel offers", () => {
   // Review of the pull request: in the studio a creator names someone by labelling them, and the
   // assistant's model is sent labels, never an entity's `name`. A name with no label over it is one
   // the model cannot find: a routine's "Dancer 1", or what a cleared label left behind.
+  it('names no crowd: it is many people, and a scene with one alone is spoken to as an empty one', () => {
+    const fans = { op: 'add_crowd', sceneId: 'sc1', entityId: 'fans', count: 40, x: 0, z: -12, label: 'Fans' } as LayoutOp;
+    expect(examples(layout([fans]))).toEqual(examples(createLayoutDoc()));
+    expect(examples(layout([fans, person('mia', 'Mia')]))).toEqual(examples(layout([person('mia', 'Mia')])));
+  });
+
   it('names people by their labels only', () => {
     const doc = layout([person('k'), { op: 'set_label', entityId: 'k', label: 'KENJI' }]);
     expect(doc.scenes[0]!.entities[0]).toMatchObject({ name: 'Man', label: { text: 'KENJI' } });

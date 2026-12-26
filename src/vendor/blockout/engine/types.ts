@@ -80,6 +80,19 @@ export interface Transform {
   scale: number
 }
 
+/** A simple solid a built thing is made of (`Entity.parts`). Magic Booklet's, not upstream's. */
+export type SolidShape = 'box' | 'sphere' | 'cylinder' | 'cone' | 'wedge' | 'ring' | 'capsule'
+export interface EntityPart {
+  shape: SolidShape
+  /** Its middle, from the thing's own origin. */
+  position: V3
+  /** Its size by axis before it is turned. */
+  size: V3
+  /** Radians, about y last. */
+  turn?: V3
+  color?: string
+}
+
 export interface Entity {
   id: string
   /** Catalog asset id, e.g. 'person.man', 'vehicle.suv', or 'custom.<uuid>'. */
@@ -89,6 +102,8 @@ export interface Entity {
   transform: Transform
   /** Per-asset parameters (height/build sliders, color variants). */
   params?: Record<string, number | string>
+  /** What a built thing is made of. Its bounds are in `params`. */
+  parts?: EntityPart[]
   /** For custom imports: path relative to project assets/ dir. */
   sourceFile?: string
   /**
@@ -158,6 +173,32 @@ export interface CameraMark extends MarkBase {
   focalLength: number
   /** Focus distance in meters; undefined = deep focus. */
   focusDistance?: number
+  /**
+   * Magic Booklet: the travel that the way to this mark is a part of, where the
+   * mark was put into it and the camera is to go as it went up to there. Read
+   * only while both ends of the way are still where the travel has them.
+   */
+  partOf?: CameraTravel
+}
+
+/** Magic Booklet: the camera's way from one mark to the next, as it was played. */
+export interface CameraTravel {
+  from: CameraTravelEnd
+  to: CameraTravelEnd
+}
+
+export interface CameraTravelEnd {
+  /** Where the camera sets off, a hold later than it came, or where it arrives. */
+  time: number
+  /** The share of the travel eased out of this end, or into it. */
+  ease: number
+  position: V3
+  pan: number
+  tilt: number
+  roll: number
+  focalLength: number
+  /** How much its x, z, y, pan, tilt, roll and lens change a second here, where it flows through. At both ends or at neither. */
+  rate?: number[]
 }
 
 /**
@@ -205,7 +246,34 @@ export interface ShotCamera {
    * subject when no mark sets a focusDistance.
    */
   trackEntityId?: string
+  /**
+   * Magic Booklet: the lock composes its picture (`composedAim` in evaluate.ts):
+   * it aims by how much of the subject the frame holds, and follows their head.
+   * Without it the aim is upstream's, 0.8 of the way up whatever the frame holds.
+   */
+  trackComposes?: true
+  /**
+   * Magic Booklet: 'flow' takes the camera through its middle keys without
+   * stopping. Absent, it comes to a stop at every key, as upstream's does.
+   */
+  path?: 'flow'
+  /**
+   * Magic Booklet: moments the camera is shaken, over whatever its rig does. Absent, only what is
+   * heavy in the scene shakes it; with an empty list, nothing does.
+   */
+  shakes?: CameraShake[]
   marks: CameraMark[]
+}
+
+/** Magic Booklet: a camera jolted by a blow, or rumbling while something heavy goes by. */
+export interface CameraShake {
+  /** Shot seconds. */
+  time: number
+  duration: number
+  /** 0..1. */
+  strength: number
+  /** 'hit' jumps at once and settles; 'rumble' swells and dies away. */
+  feel: 'hit' | 'rumble'
 }
 
 export interface ReferenceVideo {

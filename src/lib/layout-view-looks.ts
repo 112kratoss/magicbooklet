@@ -122,6 +122,7 @@ export interface FlatLookTarget {
  * - An unlabelled subject is one mid grey.
  * - A part marked as an accent (`FLAT_ACCENT_KEY`: a face's eyes, brows, lips, teeth and inner mouth)
  *   is its subject's colour lightened or darkened, so a face still reads when it is one colour.
+ * - A part of a built thing that was given a colour (`FLAT_OWN_COLOUR_KEY`) keeps it.
  * - Light is even: a flat hemisphere and a weak key, so planes still separate and nothing is dark.
  * - No sky, no fog, no shadow-catching ground.
  * - Effects are left as they are: they have no light on them and their own fixed colours, and the
@@ -144,6 +145,8 @@ const FLAT_ACCENT_TOWARD: Record<FlatAccent, { color: number; share: number }> =
   dark: { color: 0x000000, share: 0.8 },
   shade: { color: 0x000000, share: 0.6 },
 };
+/** A mesh's `userData` key holding the colour its maker gave it, which the flat look keeps. */
+export const FLAT_OWN_COLOUR_KEY = 'layoutOwnColour';
 
 interface FlatPart {
   mesh: THREE.Mesh;
@@ -154,7 +157,15 @@ interface FlatPart {
   /** Has a face, with lines drawn on its skin: as in the editor, the skin lies a hair behind them. */
   faced: boolean;
   accent: FlatAccent | null;
+  /** The colour the part was built in, where it keeps that whatever the subject's is. */
+  own: string | null;
+  /** Looked through, as a window of the set is: the panes of a bus shelter. Water and a cloud are a body. */
+  isPane: boolean;
 }
+
+/** What is no more solid than this is a pane. */
+const PANE = 0.5;
+const isPane = (worn: THREE.Material | THREE.Material[]): boolean => !Array.isArray(worn) && worn.transparent && worn.opacity <= PANE;
 
 /**
  * What a scene's meshes wear in the flat look, one a mesh, kept from one frame to the next while the
@@ -176,9 +187,9 @@ function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readon
   freeFlatLook(scene);
   // One for all of a subject, and one for each kind of accent on it.
   const ofSubject = new Map<string, THREE.MeshLambertMaterial>();
-  const materials = parts.map(({ root, isSet, faced, accent }) => {
+  const materials = parts.map(({ root, isSet, faced, accent, own, isPane: pane }) => {
     if (isSet) return new THREE.MeshLambertMaterial();
-    const key = `${root.uuid} ${accent}`;
+    const key = `${root.uuid} ${accent ?? own}${pane ? ' pane' : ''}`;
     let material = ofSubject.get(key);
     if (!material) {
       material = new THREE.MeshLambertMaterial(
@@ -203,7 +214,7 @@ function flatMaterialsOf(scene: THREE.Scene, parts: readonly FlatPart[]): readon
 }
 
 /** Gives a kept material the look it has in this frame, before anything fades it. */
-function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
+function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, accent, own, isPane: pane }: FlatPart, worn: THREE.Material | THREE.Material[]): void {
   let transparent = false;
   let opacity = 1;
   if (isSet) {
@@ -213,8 +224,9 @@ function paintFlat(material: THREE.MeshLambertMaterial, { labelColor, isSet, acc
     material.color.setHSL(0, 0, Math.min(0.85, hsl.l * 1.05));
     ({ transparent, opacity } = source);
   } else {
-    material.color.set(labelColor ?? FLAT_UNLABELLED_SUBJECT);
+    material.color.set((accent === null ? own : null) ?? labelColor ?? FLAT_UNLABELLED_SUBJECT);
     if (accent !== null) material.color.lerp(new THREE.Color(FLAT_ACCENT_TOWARD[accent].color), FLAT_ACCENT_TOWARD[accent].share);
+    if (pane) ({ transparent, opacity } = worn as THREE.Material);
   }
   if (material.transparent !== transparent) {
     material.transparent = transparent;
@@ -275,7 +287,8 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData[DEPTH_ONLY_KEY]) return;
       const accent = mesh.userData[FLAT_ACCENT_KEY] as FlatAccent | undefined;
-      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null });
+      const own = mesh.userData[FLAT_OWN_COLOUR_KEY] as string | undefined;
+      parts.push({ mesh, root, labelColor, isSet, faced, accent: accent && Object.prototype.hasOwnProperty.call(FLAT_ACCENT_TOWARD, accent) ? accent : null, own: isSet ? null : (own ?? null), isPane: !isSet && isPane(mesh.material) });
     });
   }
   const materials = flatMaterialsOf(scene, parts);
@@ -302,6 +315,23 @@ export function applyFlatLook(target: FlatLookTarget): () => void {
  * behind them.
  */
 const middle = new THREE.Vector3();
+const places = new THREE.Matrix4();
+
+/**
+ * Where the middle of a shape is on its own axes; of a crowd, each of whom is a copy in it, the mean of
+ * where they all are. An effect's bits are copies too, all over the scene, and have no middle to go by.
+ */
+function middleOf(shape: THREE.Object3D): THREE.Vector3 {
+  const { geometry } = shape as { geometry?: THREE.BufferGeometry };
+  if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
+  middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0));
+  const { isInstancedMesh, frustumCulled, count, instanceMatrix } = shape as THREE.InstancedMesh;
+  if (!isInstancedMesh || !frustumCulled || count === 0) return middle;
+  // The mean of the places of all is the place by the mean of all, and there are thousands in a crowd.
+  const mean = places.elements.fill(0);
+  for (let at = 0; at < count * 16; at++) mean[at % 16]! += instanceMatrix.array[at]! / count;
+  return middle.applyMatrix4(places);
+}
 
 /** The shapes somebody is made of, without those that only hide what is behind them. */
 export function shapesOf(root: THREE.Object3D): THREE.Mesh[] {
@@ -319,11 +349,6 @@ export function shapesOf(root: THREE.Object3D): THREE.Mesh[] {
  */
 export function awayFrom(camera: THREE.Camera, shapes: readonly THREE.Object3D[]): number {
   let sum = 0;
-  for (const shape of shapes) {
-    const { geometry } = shape as { geometry?: THREE.BufferGeometry };
-    if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
-    middle.copy(geometry?.boundingSphere?.center ?? middle.set(0, 0, 0)).applyMatrix4(shape.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
-    sum -= middle.z;
-  }
+  for (const shape of shapes) sum -= middleOf(shape).applyMatrix4(shape.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
   return sum / Math.max(1, shapes.length);
 }

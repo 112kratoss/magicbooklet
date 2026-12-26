@@ -9,6 +9,7 @@ import type { Entity, EntityState, V3 } from '@/vendor/blockout/engine/types';
 
 import { hasFace } from './layout-face';
 import { add, bodyPoints, crownOf, fromHead, hasMannequinRig, headOf, lengthOf, mix, stagedBody, sub, times, toScene, v3, type StagedBody } from './layout-mannequin';
+import { nearestSeen } from './layout-view-range';
 
 type Staged = Pick<EntityState, 'position' | 'heading' | 'gait' | 'joints'>;
 
@@ -20,8 +21,6 @@ const LOW_FROM = 0.15;
 const LAID_DOWN = -0.7;
 /** How far in front of the middle of a head its eyes and mouth are, in its radius. */
 const FACE_AHEAD = 0.75;
-/** What a lens this near to cuts open, metres: the drawing's own nearest plane. */
-const CUT_OPEN_M = 0.05;
 
 /** How tall a subject is as it is drawn, which of a plain person is over the catalogue's height: framed by that, they lose their crown. */
 export const drawnHeight = ({ assetId, transform, params }: Entity): number =>
@@ -98,12 +97,14 @@ export function isInsidePerson(entity: Entity, state: Staged, place: V3): boolea
   if (Math.hypot(place.x - position.x, place.y - position.y, place.z - position.z) > 2 * drawnHeight(entity)) return false;
   const body = stagedBody(entity, state);
   const { rig, stand } = body;
+  // What a lens is this near to it cuts open: the drawing's own nearest plane.
+  const cut = nearestSeen(entity);
   const head = headOf(body);
-  if (lengthOf(sub(place, head)) < rig.headR * stand.scale + CUT_OPEN_M) return true;
+  if (lengthOf(sub(place, head)) < rig.headR * stand.scale + cut) return true;
   const { pelvis, shoulder } = bodyPoints(rig, body.joints);
   const from = toScene(stand, pelvis);
   const along = sub(toScene(stand, mix(shoulder.L, shoulder.R, 0.5)), from);
   const to = sub(place, from);
   const share = Math.min(1, Math.max(0, (to.x * along.x + to.y * along.y + to.z * along.z) / Math.max(1e-6, lengthOf(along) ** 2)));
-  return lengthOf(sub(to, times(along, share))) < (rig.bodyW / 2) * stand.scale + CUT_OPEN_M;
+  return lengthOf(sub(to, times(along, share))) < (rig.bodyW / 2) * stand.scale + cut;
 }

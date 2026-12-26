@@ -10,14 +10,15 @@
 
 import { assetSpec } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, frameSubject, verticalFov } from '@/vendor/blockout/engine/camera';
-import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
+import { ShotEvaluator, drawnEnds } from '@/vendor/blockout/engine/evaluate';
 import { headingOf } from '@/vendor/blockout/engine/path';
 import type { Entity, EntityState, Scene, Shot, ShotSizeId, ShotState, V3 } from '@/vendor/blockout/engine/types';
 
 import { LAYOUT_LIMITS as LIMITS } from './layout-doc-limits';
 import { hasFace } from './layout-face';
+import { isSizedThing, layoutEntityReach, timesAsTall, timesOrdinary } from './layout-entity-size';
 import { drawnHeight, drawnPerson, type DrawnPerson } from './layout-drawn-head';
-import { add, sub, times } from './layout-mannequin';
+import { add, hasMannequinRig, sub, times } from './layout-mannequin';
 
 const DEG = Math.PI / 180;
 
@@ -36,8 +37,6 @@ export interface LayoutCameraPose {
   pan: number;
   tilt: number;
   focal: number;
-  /** The subject sits, crouches or lies, and the camera is aimed at where their head is. */
-  headLow?: boolean;
 }
 
 /** A framing that cannot be made, with the field of the request that is at fault. */
@@ -85,6 +84,8 @@ const ANGLE_TURN_DEG: Record<string, number> = {
  */
 const LONG_SUBJECT_REACH_M = 1;
 const CLEAR_OF_SUBJECT_M = 0.3;
+/** Longer than a person stands wide, for its own height where it is a toy. */
+const isLong = ({ reach, timesAsTall: times }: { reach: number; timesAsTall: number }): boolean => reach > LONG_SUBJECT_REACH_M * Math.min(1, times);
 const WHOLE_SUBJECT_SIZES: ReadonlySet<ShotSizeId> = new Set(['EWS', 'WS', 'FS']);
 
 /**
@@ -119,14 +120,31 @@ function heightAmongOthers(entity: Entity, state: EntityState): number {
 }
 
 /**
+ * The middle of a person as they are drawn, and the way from their feet to their crown. Null for
+ * anything else. It is what a lock goes by (`drawnEnds`), which keeps to the foot they stand on:
+ * between both feet, as `drawnPerson` has it, the middle goes up with every kick.
+ */
+function bodyAsDrawn(entity: Entity, state: EntityState): { middle: V3; length: V3 } | null {
+  if (!hasMannequinRig(entity.assetId)) return null;
+  const { crown, feet } = drawnEnds(entity, state);
+  return { middle: add(state.position, times(add(crown, feet), 0.5)), length: sub(crown, feet) };
+}
+
+/**
  * Where the scene's entities and the shot's camera are at a moment. A caller that has already
  * worked the scene's movement out passes its own, so a framing does not work it out again.
  */
 export type LayoutSceneReader = (t: number) => Pick<ShotState, 'entities' | 'camera'>;
 
-/** A camera's height kept to what a camera may have: `cameraYMinM` to `cameraYMaxM`. */
-export function clampCameraHeight(y: number): number {
-  return Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM, y));
+/** The lowest a camera is put, beside things of an ordinary size. */
+const LOWEST_M = 0.1;
+/** The lowest a camera is put in a scene: down with the smallest thing that stands in it. */
+export const lowestCameraY = (scene: Pick<Scene, 'entities'>): number =>
+  Math.max(LIMITS.cameraYMinM, LOWEST_M * Math.min(1, ...scene.entities.map(timesOrdinary)));
+
+/** A camera's height kept to what one may have in its scene. */
+export function clampCameraHeight(scene: Pick<Scene, 'entities'>, y: number): number {
+  return Math.min(LIMITS.cameraYMaxM, Math.max(lowestCameraY(scene), y));
 }
 
 /**
@@ -151,9 +169,13 @@ export function frameSubjectsPose(
       heading: evaluated?.heading ?? entity.transform.rotationY,
       face: hasFace(entity.assetId),
       drawn: (): DrawnPerson | null => (evaluated ? drawnPerson(entity, evaluated) : null),
+      body: () => (evaluated ? bodyAsDrawn(entity, evaluated) : null),
       height: request.subjectIds.length > 1 && evaluated ? heightAmongOthers(entity, evaluated) : drawnHeight(entity),
       // How far the subject reaches from its centre on the ground (a car's half length).
-      reach: assetSpec(entity.assetId).footprint * entity.transform.scale,
+      reach: isSizedThing(entity) ? layoutEntityReach(entity) : assetSpec(entity.assetId).footprint * entity.transform.scale,
+      sized: isSizedThing(entity),
+      times: timesOrdinary(entity),
+      timesAsTall: timesAsTall(entity),
     };
   });
   const focal = request.focalLengthMm ?? focalLengthAt(shot, t);
@@ -162,6 +184,9 @@ export function frameSubjectsPose(
   const size: ShotSizeId = request.size ?? 'MS';
   const angle = request.angle ?? 'front';
   const tallest = Math.max(...subjects.map((subject) => subject.height));
+  // The room left round them is written for people. Round a giant or a toy it is theirs.
+  const tall = subjects.find((subject) => subject.height === tallest)!.timesAsTall;
+  const room = subjects.some((subject) => subject.sized) ? Math.max(tall, Math.min(1, ...subjects.map((subject) => subject.reach))) : 1;
   const mid = {
     x: subjects.reduce((sum, subject) => sum + subject.pos.x, 0) / subjects.length,
     y: Math.min(...subjects.map((subject) => subject.pos.y)),
@@ -184,40 +209,43 @@ export function frameSubjectsPose(
       bx /= length;
       bz /= length;
     }
-    // Upstream's numbers: 0.75 m behind the near subject, 0.45 m aside, at 0.92 of its height.
+    // Upstream's numbers: 0.75 m behind the near subject, 0.45 m aside, at 0.92 of its height. For
+    // one of another size as much of theirs, and behind the whole of something long.
     const side = { x: bz, z: -bx };
+    const behind = Math.max(0.75 * near.times, near.sized ? near.reach * 1.15 : 0);
+    const aside = 0.45 * near.times;
     // High enough that the near one's shoulder is under the line to the face of somebody lower, a child for one.
-    const share = 0.75 / (0.75 + length);
+    const share = behind / (behind + Math.max(length, 1e-6));
     const over = (near.pos.y + near.height * 0.88 - (far.pos.y + far.height * 0.88) * share) / (1 - share);
     const position = {
-      x: near.pos.x + bx * 0.75 + side.x * 0.45,
-      y: clampCameraHeight(Math.max(near.pos.y + near.height * 0.92, Math.min(over, near.pos.y + near.height * 1.4))),
-      z: near.pos.z + bz * 0.75 + side.z * 0.45,
+      x: near.pos.x + bx * behind + side.x * aside,
+      y: clampCameraHeight(scene, Math.max(near.pos.y + near.height * 0.92, Math.min(over, near.pos.y + near.height * 1.4))),
+      z: near.pos.z + bz * behind + side.z * aside,
     };
     const look = { x: far.pos.x, y: far.pos.y + far.height * 0.88, z: far.pos.z };
     return { position, ...aimAngles(position, look), focal };
   }
 
   if (angle === 'top_down') {
-    let span = 3;
+    let span = 3 * room;
     for (const subject of subjects) {
       // A long subject is seen from end to end: its reach is added to where its middle stands.
-      const long = subject.reach > LONG_SUBJECT_REACH_M ? subject.reach : 0;
-      span = Math.max(span, (Math.hypot(subject.pos.x - mid.x, subject.pos.z - mid.z) + long) * 2 + 2);
+      const long = isLong(subject) ? subject.reach : 0;
+      span = Math.max(span, (Math.hypot(subject.pos.x - mid.x, subject.pos.z - mid.z) + long) * 2 + 2 * room);
     }
     // The narrower way of the frame is the one a group has to fit: across it in 9:16, down it in 16:9.
     const halfFov = Math.tan(verticalFov(sensor, focal, aspect) / 2) * Math.min(1, ASPECT_RATIOS[aspect]);
     // And over the tallest of them, not inside it.
-    let height = Math.max(4, span / 2 / halfFov + 1, tallest + 2);
+    let height = Math.max(4 * room, span / 2 / halfFov + room, tallest + 2 * room);
     let lens = focal;
     // A camera has a ceiling. Where the group is too wide to see from under it with this lens, a
     // wider lens is used from the ceiling (the tangent of half the view is in inverse proportion
     // to the focal length); where no lens is wide enough, the framing cannot be made.
-    const room = LIMITS.cameraYMaxM - mid.y;
-    if (height > room) {
-      lens = (focal * (room - 1)) / (height - 1);
-      height = room;
-      if (lens < LIMITS.focalMinMm || room < 4) {
+    const ceiling = LIMITS.cameraYMaxM - mid.y;
+    if (height > ceiling) {
+      lens = (focal * (ceiling - 1)) / (height - 1);
+      height = ceiling;
+      if (lens < LIMITS.focalMinMm || ceiling < 4) {
         throw new LayoutFramingError(
           `these subjects are ${Math.round(span - 2)} m apart, too far to see together from above; frame fewer of them`,
           'subjectIds',
@@ -225,7 +253,7 @@ export function frameSubjectsPose(
       }
     }
     return {
-      position: { x: mid.x, y: mid.y + height, z: mid.z + 0.01 },
+      position: { x: mid.x, y: mid.y + height, z: mid.z + 0.01 * Math.min(1, room) },
       pan: subjects[0]!.heading,
       tilt: -Math.PI / 2 + 0.001,
       focal: lens,
@@ -277,15 +305,15 @@ export function frameSubjectsPose(
     for (const subject of subjects) {
       span = Math.max(span, Math.abs((subject.pos.x - mid.x) * ax + (subject.pos.z - mid.z) * az) * 2);
     }
-    span += 1.6;
+    span += 1.6 * room;
     const halfHorizontal = Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect];
-    distance = Math.max(distance, span / 2 / halfHorizontal, 1.5);
+    distance = Math.max(distance, span / 2 / halfHorizontal, 1.5 * room);
     // And clear of a long subject among them, as for one alone: from the group's middle that is
     // as far as its own middle, and then its corners.
     for (const subject of subjects) {
-      if (subject.reach <= LONG_SUBJECT_REACH_M) continue;
+      if (!isLong(subject)) continue;
       const off = Math.hypot(subject.pos.x - mid.x, subject.pos.z - mid.z);
-      distance = Math.max(distance, (off + subject.reach * Math.SQRT2 + CLEAR_OF_SUBJECT_M) / Math.cos(elevation));
+      distance = Math.max(distance, (off + subject.reach * Math.SQRT2 + CLEAR_OF_SUBJECT_M * Math.min(1, subject.timesAsTall)) / Math.cos(elevation));
     }
   } else {
     // The size is worked out from the subject's height alone, which for a long subject (a car, a
@@ -293,8 +321,8 @@ export function frameSubjectsPose(
     // asked for to see the whole of it, also fits its length across the frame.
     // Clear of its corners (a square thing's are 1.41 of its reach away) along the ground, which
     // is less than the distance itself when the camera looks from below or above.
-    const reach = subjects[0]!.reach;
-    if (reach > LONG_SUBJECT_REACH_M) distance = Math.max(distance, (reach * Math.SQRT2 + CLEAR_OF_SUBJECT_M) / Math.cos(elevation));
+    const { reach, timesAsTall: times } = subjects[0]!;
+    if (isLong(subjects[0]!)) distance = Math.max(distance, (reach * Math.SQRT2 + CLEAR_OF_SUBJECT_M * Math.min(1, times)) / Math.cos(elevation));
     if (WHOLE_SUBJECT_SIZES.has(size)) {
       const halfHorizontal = Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect];
       distance = Math.max(distance, reach / halfHorizontal + reach);
@@ -312,17 +340,43 @@ export function frameSubjectsPose(
   const turned = headingOf({ x: fx, y: 0, z: fz }) + (ANGLE_TURN_DEG[angle] ?? 0) * DEG;
   const direction = { x: -Math.sin(turned), z: -Math.cos(turned) };
   const ofFace = size === 'ECU' && subjects.length === 1 && subjects[0]!.face;
-  const aim = ofFace ? tallest * (1 - FACE_BELOW_CROWN) : framing.targetHeight;
+  const closest = subjects.length === 1 && subjects[0]!.face ? tallest * (1 - FACE_BELOW_CROWN) : frameSubject('ECU', tallest, sensor, focal, aspect).targetHeight;
+  let aim = size === 'ECU' ? closest : framing.targetHeight;
+  const wide = ASPECT_RATIOS[aspect];
   // What a tall picture must not cut at its sides: the eyes of a face that fills it, and else the head.
-  const across = ofFace ? tallest * FACE_ACROSS : drawn && size !== 'ECU' ? 2 * drawn.headRadius * AROUND_A_HEAD : 0;
-  distance = Math.max(distance, across / (2 * Math.tan(verticalFov(sensor, focal, aspect) / 2) * ASPECT_RATIOS[aspect]));
-  const middle = head ? add(head.head, times(head.down, head.standsAt - aim)) : { x: mid.x, y: mid.y + aim, z: mid.z };
-  // From a side, the face is beside the middle of the head.
-  const target = ofFace && drawn?.face ? add(middle, asideFrom({ x: direction.x * Math.cos(elevation), y: Math.sin(elevation), z: direction.z * Math.cos(elevation) }, sub(drawn.face, drawn.head))) : middle;
+  const sides = ofFace ? tallest * FACE_ACROSS : drawn && size !== 'ECU' ? 2 * drawn.headRadius * AROUND_A_HEAD : 0;
+  const forSides = sides / (2 * Math.tan(verticalFov(sensor, focal, aspect) / 2) * wide);
+  if (forSides > distance) {
+    // What a frame that steps back for them holds more of goes under the head: over it there is as little as in the other sizes, and a lock keeps it so.
+    if (size !== 'ECU') aim = tallest - ((tallest - aim) * forSides) / distance;
+    distance = forSides;
+  }
+  let target: V3 = { x: mid.x, y: mid.y + aim, z: mid.z };
+  let level = target.y;
+  // How much of a way goes across the picture, which a tall frame is narrow for, and how much of it toward the camera, where all is seen larger.
+  const across = (way: V3): number => Math.abs(way.x * direction.z - way.z * direction.x);
+  const nearer = (way: V3): number => way.x * direction.x + way.z * direction.z;
+  const body = subjects.length === 1 && WHOLE_SUBJECT_SIZES.has(size) ? subjects[0]!.body() : null;
+  if (body) {
+    // The whole of one person is what is drawn of them, seen from as high as a standing one is.
+    target = body.middle;
+    distance = Math.max(distance, frameSubject(size, across(body.length) / wide, sensor, focal, aspect).distance + Math.abs(nearer(body.length)) / 2);
+  } else if (head) {
+    // Where the side of the frame is nearer along their body than its foot, less is shown under the head, but no less than in the closest size.
+    const under = tallest - aim;
+    const shown = Math.min(1, wide / (across(head.down) + (Math.max(0, -nearer(head.down)) * wide * under) / distance));
+    target = add(head.head, times(head.down, head.standsAt - Math.min(closest, tallest - under * shown)));
+    level = target.y;
+  }
+  if (ofFace && drawn?.face) {
+    // From a side, the face is beside the middle of the head.
+    target = add(target, asideFrom({ x: direction.x * Math.cos(elevation), y: Math.sin(elevation), z: direction.z * Math.cos(elevation) }, sub(drawn.face, drawn.head)));
+    level = target.y;
+  }
   const position = {
     x: target.x + direction.x * distance * Math.cos(elevation),
-    y: Math.min(LIMITS.cameraYMaxM, Math.max(LIMITS.cameraYMinM + 0.1, target.y + distance * Math.sin(elevation))),
+    y: Math.min(LIMITS.cameraYMaxM, Math.max(2 * LOWEST_M * Math.min(1, room), level + distance * Math.sin(elevation))),
     z: target.z + direction.z * distance * Math.cos(elevation),
   };
-  return { position, ...aimAngles(position, target), focal, ...(head?.low ? { headLow: true } : {}) };
+  return { position, ...aimAngles(position, target), focal };
 }

@@ -14,6 +14,9 @@ import type { GaitId } from '../engine/types'
 import { assetSpec } from '../engine/assets'
 import { hasFace } from '../../../lib/layout-face'
 import { buildFaceHead, type FaceHead } from '../../../lib/layout-face-head'
+import { buildLayoutModel, carrySetOn } from '@/lib/layout-models'
+import { goalNet, ironFence, strips } from '@/lib/layout-strip-models'
+import type { EntityPart } from '../engine/types'
 
 export interface AnimInput {
   gait: GaitId
@@ -42,6 +45,9 @@ export interface AnimInput {
   overrides?: Record<string, number>
   /** Magic Booklet: whose body it is, for what differs from one person to the next (when they blink). */
   who?: string
+  /** Magic Booklet: metres its origin is off the ground, and how many times its natural size it is drawn. */
+  above?: number
+  scale?: number
 }
 
 export interface BuiltAsset {
@@ -2989,15 +2995,8 @@ function buildProp(assetId: string): BuiltAsset {
       bar.rotation.z = Math.PI / 2
       bar.position.set(0, H, 0)
       group.add(bar)
-      // Angled net panel (sloping back +Z toward the ground).
-      const net = new THREE.Mesh(
-        new THREE.PlaneGeometry(W, 2.4),
-        new THREE.MeshLambertMaterial({ color: 0xcccccc, transparent: true, opacity: 0.3, side: THREE.DoubleSide })
-      )
-      ;(net.userData as TintUserData).origColor = 0xcccccc
-      net.rotation.x = -Math.PI / 3
-      net.position.set(0, H * 0.5, 0.9)
-      group.add(net)
+      // Magic Booklet: a net of strands, from the bar to the ground behind (+Z). It was one flat panel.
+      group.add(goalNet(W, H, 1.8, 0xcccccc))
       break
     }
     case 'prop.doghouse': {
@@ -3046,11 +3045,13 @@ function buildProp(assetId: string): BuiltAsset {
         post.position.set(Math.sin(a) * R, 1.1, Math.cos(a) * R)
         group.add(post)
       }
-      // Railing ring hint.
-      const rail = cyl(R, R, 0.08, 0x8a7a62, 4)
-      rail.rotation.y = Math.PI / 4
-      rail.position.y = 0.8
-      group.add(rail)
+      // Magic Booklet: a railing on three sides, open in front (-Z). It was a plate across the whole floor.
+      const reach = R * Math.SQRT1_2
+      group.add(strips([0.45, 0.85].flatMap((y) => [
+        { at: [0, y, reach] as const, size: [reach * 2, 0.06, 0.05] as const },
+        { at: [-reach, y, 0] as const, size: [0.05, 0.06, reach * 2] as const },
+        { at: [reach, y, 0] as const, size: [0.05, 0.06, reach * 2] as const }
+      ]), 0x8a7a62))
       // Floor.
       const floor = cyl(R + 0.1, R + 0.1, 0.1, 0x9a8a72, 4)
       floor.rotation.y = Math.PI / 4
@@ -5344,11 +5345,12 @@ function envDowntown(group: THREE.Group): EnvResult {
       store.position.set(side * 11, 1.5, -12 + i * 9)
       group.add(store)
       const glass = new THREE.Mesh(
-        new THREE.BoxGeometry(6, 2.5, 0.1),
+        // Magic Booklet: along the shop's front. It stood across the pavement on one side and behind the houses on the other.
+        new THREE.BoxGeometry(0.1, 2.5, 6),
         new THREE.MeshLambertMaterial({ color: 0xbcc4cc, transparent: true, opacity: 0.4 })
       )
       ;(glass.userData as TintUserData).origColor = 0xbcc4cc
-      glass.position.set(side * (11 - side * 4), 1.5, -12 + i * 9)
+      glass.position.set(side * 7.36, 1.5, -12 + i * 9)
       group.add(glass)
     }
   }
@@ -5754,11 +5756,11 @@ function envCemetery(group: THREE.Group): EnvResult {
       }
     }
   }
-  // Iron-ish fence.
+  // Magic Booklet: an iron fence of bars. It was a solid board.
   for (const side of [-1, 1]) {
-    const rail = box(0.1, 1.2, S, 0x2c2c32)
-    rail.position.set(side * S * 0.5, 0.6, 0)
-    group.add(rail)
+    const fence = ironFence(S, 1.2, 0x2c2c32)
+    fence.position.x = side * S * 0.5
+    group.add(fence)
   }
   // One big tree.
   const trunk = cyl(0.4, 0.55, 3, 0x5a4030, 8)
@@ -6141,7 +6143,10 @@ function buildFallback(assetId: string): BuiltAsset {
 // Public entry point
 // ---------------------------------------------------------------------------
 
-export function buildAsset(assetId: string, params?: Record<string, number | string>): BuiltAsset {
+export function buildAsset(assetId: string, params?: Record<string, number | string>, parts?: EntityPart[], scenePeople?: number): BuiltAsset {
+  // Magic Booklet: whatever it draws itself (sized shapes, built things, creatures, vehicles, crowds).
+  const own = buildLayoutModel(assetId, params, parts, scenePeople)
+  if (own) return own
   if (assetId.startsWith('person.')) return buildPerson(assetId, params)
   if (assetId === 'animal.bird') return buildBird(assetId)
   if (assetId.startsWith('animal.')) return buildQuadruped(assetId)
@@ -6177,7 +6182,8 @@ export function buildAsset(assetId: string, params?: Record<string, number | str
   }
   if (assetId.startsWith('furniture.')) return buildFurniture(assetId)
   if (assetId.startsWith('prop.')) return buildProp(assetId)
-  if (assetId.startsWith('env.')) return buildEnv(assetId)
+  // Magic Booklet: a street or a hall chosen since they go on is carried on past the engine's own part of it.
+  if (assetId.startsWith('env.')) return carrySetOn(buildEnv(assetId), assetId, params)
   if (assetId.startsWith('prim.')) return buildPrimitive(assetId)
   return buildFallback(assetId)
 }

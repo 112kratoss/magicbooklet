@@ -34,11 +34,11 @@ it('tells a shot’s effects among its other moments, and who appears', () => {
       '4 to 6 s, An explosion bursts, throws burning pieces out and leaves smoke. 5 to 6 s, Max slowly fades into view.',
   );
   expect(shown.shot).toMatch(/Max is the green figure that comes in later/u);
-  // One that is not is given the sizes, and nobody in the first frame who is not there yet.
-  const told = buildLayoutHandoff(applied.doc, 'sh1', on('muse-video-2.0')).parts;
+  // One that is not is given the sizes, where there is room for them, and nobody in the first frame who is not there yet.
+  const told = buildLayoutHandoff(applied.doc, 'sh1', { ...on('muse-video-2.0'), wordsFor: () => ({ fewest: 1, most: 400 }) }).parts;
   expect(told.action).toMatch(/An explosion bursts, 5 m wide,/u);
   expect(told.action).not.toMatch(/in the clip/u);
-  expect(told.shot).not.toMatch(/Max/u);
+  expect(told.shot).toMatch(/^First frame: June [^.]*; Ray [^;.]*\. Last frame: .*Max/u);
 });
 
 it('has whatever is not there yet play no part in what the camera shows: not before the lens, and not round it', () => {

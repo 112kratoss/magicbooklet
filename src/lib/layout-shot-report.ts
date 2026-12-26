@@ -18,20 +18,28 @@
  * (layout-set-floors.ts).
  */
 
-import { assetSpec, entityHeight } from '@/vendor/blockout/engine/assets';
+import { assetSpec, entityHeight, giantPace } from '@/vendor/blockout/engine/assets';
 import { ASPECT_RATIOS, SHOT_SIZES } from '@/vendor/blockout/engine/camera';
 import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 import { GAITS } from '@/vendor/blockout/engine/gaits';
 import type { CameraState, Entity, EntityState, Scene, Shot, ShotSizeId, V3 } from '@/vendor/blockout/engine/types';
 
-import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutDoc, type LayoutEntity, type LayoutScene, type LayoutShot } from './layout-doc-limits';
+import { LAYOUT_CAMERA_JUMP_WAY_OUT, layoutCameraJumps, layoutCameraJumpWords } from './layout-camera-jumps';
+import { layoutCameraStops } from './layout-camera-stops';
+import { LAYOUT_LIMITS, layoutMovesByGait, type LayoutCameraPath, type LayoutDoc, type LayoutEntity, type LayoutScene, type LayoutShot } from './layout-doc-limits';
+import { layoutEntityBox, isSizedThing, layoutEntityReach, type LayoutBox } from './layout-entity-size';
+import { crowdChests, crowdOf, crowdRoom, CROWD_COUNT, CROWD_SIDE_M, isLayoutCrowd } from './layout-crowd';
+import { setFloorOf, stageOf } from './layout-stages';
+import { BuiltOverlaps, type OverlapLook } from './layout-built-overlap';
+import { NEAR_M, nearestSeen } from './layout-view-range';
+import { crowdPastFloor, hasKnownSize, hasLength, insideSolids, isAlive, isHuge, isOpenShape, meetsCrowd, metresWords, roughHalves, setShowsScale, sizeWords, sizedView, type StandingBox } from './layout-size-report';
 import { LYING_TRAVEL_M, broughtDown, broughtDownInWords, idleRiseEnds, liesAt, type BroughtDown, type FightHit } from './layout-fight';
 import { RISE_SECONDS, UP_AND_A_STEP_S, fightMove } from './layout-fight-moves';
 import { drawnPerson, isInsidePerson, type DrawnPerson } from './layout-drawn-head';
 import { blowFallsShort } from './layout-fight-reach';
 import { hasMannequinRig, headOf, mix, stagedBody } from './layout-mannequin';
 import { LAYOUT_REPORT_LINES, type LayoutReportLine, type LayoutReportLines } from './layout-report-lines';
-import { isSeat } from './layout-seats';
+import { isSatOn, isSeat } from './layout-seats';
 import { cueAdvice } from './layout-cues';
 import { faceIsInShadow, lightDirectionIsSet } from './layout-light';
 import { bestFace, faceIsRead, facesOfReport, type ViewMeasures } from './layout-face-report';
@@ -39,7 +47,7 @@ import { effectsOffTheirBlow } from './layout-effects-blows';
 import { sceneHosts } from './layout-effects-hosts';
 import { EffectWatch, SHOT_WALK, shotWalk, type HiddenByEffects, type LayoutShotEffect } from './layout-effects-report';
 import { entitiesInShot, isPresentAt, presenceWords } from './layout-presence';
-import { LAYOUT_SET_FLOORS, layoutFloorWords } from './layout-set-floors';
+import { layoutFloorWords } from './layout-set-floors';
 
 /* ------------------------------- projection -------------------------------- */
 
@@ -86,7 +94,7 @@ type Lens = Pick<CameraState, 'position' | 'pan' | 'tilt' | 'roll' | 'vfov'>;
  * A camera's projection for a frame of the given aspect (width / height), with its axes worked
  * out once: a report projects hundreds of points through each sample's camera.
  */
-export function projectorOf(camera: Lens, aspect: number) {
+export function projectorOf(camera: Lens, aspect: number, near: number = NEAR_M) {
   const basis = cameraBasis(camera.pan, camera.tilt, camera.roll);
   const tanV = Math.tan(camera.vfov / 2);
   const tanH = tanV * aspect;
@@ -105,7 +113,7 @@ export function projectorOf(camera: Lens, aspect: number) {
     const ndcY = zc !== 0 ? yc / (zc * tanV) : Infinity;
     return { x: (ndcX + 1) / 2, y: (1 - ndcY) / 2, depth: zc, ndcX, ndcY };
   };
-  return { basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
+  return { near, basis, tanH, tanV, toCamera, toWorld, onScreen, project: (p: V3): Projection => onScreen(toCamera(p)) };
 }
 export type Projector = ReturnType<typeof projectorOf>;
 
@@ -114,7 +122,6 @@ export function projectPoint(camera: Lens, aspect: number, p: V3): Projection {
   return projectorOf(camera, aspect).project(p);
 }
 
-const NEAR = 0.05;
 const inside = (q: { x: number; y: number }) => q.x >= 0 && q.x <= 1 && q.y >= 0 && q.y <= 1;
 
 /* ------------------------------- shot sizes -------------------------------- */
@@ -158,6 +165,10 @@ export interface SubjectSample {
   distance: number;
   /** It is not there at this moment (`set_presence`), and nothing else here means anything. */
   absent?: true;
+  /** For a thing with a size of its own: the share of the picture it covers, 0..1. */
+  covers?: number;
+  /** For a crowd: how many of its people are in the picture. */
+  people?: number;
 }
 
 export interface SubjectReport {
@@ -165,6 +176,10 @@ export interface SubjectReport {
   label: string;
   assetId: string;
   heightM: number;
+  /** Its size in words, for a thing with a size of its own. */
+  size?: string;
+  /** For a crowd: how many people it is. */
+  people?: number;
   samples: SubjectSample[];
   /** When it is there, in words; left out where that is the whole shot. */
   there?: string;
@@ -191,12 +206,19 @@ export type LayoutProblemKind =
   | 'camera_inside_object'
   | 'impossible_speed'
   | 'never_in_frame'
+  /** Nobody who has a name is in this shot's picture, whatever the scene's other shots show. */
+  | 'nobody_in_frame'
   | 'static_camera'
   | 'gait_speed'
   | 'vehicle_speed'
   | 'off_floor'
+  | 'through_ceiling'
   | 'line_crossing'
+  | 'camera_stops'
+  | 'camera_jumps'
+  | 'focus_unseen'
   | 'rider_with_marks'
+  | 'no_scale_reference'
   | 'blow_misses'
   | 'slides_lying'
   /** Somebody who lies is on their feet at the next mark, with no time to get up. */
@@ -216,7 +238,16 @@ export type LayoutProblemKind =
   | 'effect_hides_subject'
   | 'fog_hides_subject'
   | 'effect_colour'
-  | 'effect_off_blow';
+  | 'effect_off_blow'
+  // Of a film (layout-film-report.ts).
+  | 'film_shape'
+  | 'film_long'
+  | 'never_in_film'
+  | 'empty_cut'
+  | 'jump_cut'
+  | 'sides_swap'
+  | 'direction_flips'
+  | 'action_repeats';
 
 /** An error is a problem, to be fixed. A warning is advice: it may be what the shot is meant to be. */
 export interface LayoutProblem {
@@ -242,6 +273,7 @@ export interface LayoutShotReport {
   aspect: string;
   sensor: string;
   rig: string;
+  cameraPath: LayoutCameraPath;
   aimLock: string | null;
   times: number[];
   camera: {
@@ -279,6 +311,8 @@ export interface LayoutReportOptions {
   cameraMoveRequested?: boolean;
   /** Also report unlabelled entities (not the kit) as subjects, named by id. The never-in-frame check stays on labelled ones. */
   includeUnlabelled?: boolean;
+  /** Counts what the overlap check does (layout-built-overlap.ts), for whoever asks what a report cost. */
+  spent?: { tries: number };
   /** The features' own lines (`LAYOUT_REPORT_LINES`). */
   linesOf?: Readonly<Record<string, LayoutReportLines>>;
 }
@@ -293,15 +327,7 @@ const wrap = (a: number) => {
   return d;
 };
 
-interface Box {
-  cx: number;
-  cz: number;
-  heading: number;
-  halfLength: number;
-  halfWidth: number;
-  y0: number;
-  y1: number;
-}
+type Box = StandingBox;
 
 /**
  * How far to either side of a long thing's middle line is still inside it, as a share of its
@@ -321,54 +347,37 @@ function widthShare(assetId: string): number {
   return footprint >= 6 ? 0.2 : 0.4;
 }
 
-/** Longer than it is wide: its footprint is half its length, along the way it faces. */
-function hasLength(assetId: string): boolean {
-  const { motion } = assetSpec(assetId);
-  return motion === 'wheeled' || motion === 'rail' || motion === 'flying' || motion === 'quadruped';
-}
-
-function boxOf(entity: Entity, position: V3, heading: number): Box {
-  const spec = assetSpec(entity.assetId);
-  const fp = spec.footprint * entity.transform.scale;
-  const elongated = hasLength(entity.assetId);
-  const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
-  return {
-    cx: position.x,
-    cz: position.z,
-    heading,
-    halfLength: fp,
-    halfWidth: elongated ? Math.max(0.25, fp * 0.4) : fp,
-    y0: position.y,
-    y1: position.y + h,
-  };
-}
-
-/** 2D oriented-box overlap (separating axes), both boxes shrunk by `shrink`. */
-function boxesOverlap(a: Box, b: Box, shrink: number): boolean {
-  if (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) < 0.1) return false;
-  const axes = (box: Box) => {
-    const f = { x: -Math.sin(box.heading), z: -Math.cos(box.heading) };
-    return [f, { x: -f.z, z: f.x }];
-  };
-  const corners = (box: Box) => {
-    const [f, r] = axes(box) as [{ x: number; z: number }, { x: number; z: number }];
-    const l = box.halfLength * shrink;
-    const w = box.halfWidth * shrink;
-    return [
-      { x: box.cx + f.x * l + r.x * w, z: box.cz + f.z * l + r.z * w },
-      { x: box.cx + f.x * l - r.x * w, z: box.cz + f.z * l - r.z * w },
-      { x: box.cx - f.x * l + r.x * w, z: box.cz - f.z * l + r.z * w },
-      { x: box.cx - f.x * l - r.x * w, z: box.cz - f.z * l - r.z * w },
-    ];
-  };
-  const ca = corners(a);
-  const cb = corners(b);
-  for (const axis of [...axes(a), ...axes(b)]) {
-    const pa = ca.map((c) => c.x * axis.x + c.z * axis.z);
-    const pb = cb.map((c) => c.x * axis.x + c.z * axis.z);
-    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
+/** Its box as it is drawn; a person's or an animal's as rough as the catalogue has it. */
+function boxOf(entity: Entity, position: V3, heading: number, drawn?: LayoutBox): Box {
+  if (isSizedThing(entity) || !isAlive(entity)) {
+    const { min, max } = drawn ?? layoutEntityBox(entity);
+    const [x, z] = [(min.x + max.x) / 2, (min.z + max.z) / 2];
+    return {
+      cx: position.x + x * Math.cos(heading) + z * Math.sin(heading),
+      cz: position.z - x * Math.sin(heading) + z * Math.cos(heading),
+      heading,
+      halfLength: (max.z - min.z) / 2,
+      halfWidth: (max.x - min.x) / 2,
+      y0: position.y + min.y,
+      y1: position.y + max.y,
+    };
   }
-  return true;
+  return roughBoxOf(entity, position, heading);
+}
+
+/** The room the catalogue has for a stand-in, which is wider than what is drawn of most. */
+function roughBoxOf(entity: Entity, position: V3, heading: number): Box {
+  const { x, z } = roughHalves(entity);
+  return { cx: position.x, cz: position.z, heading, halfLength: z, halfWidth: x, y0: position.y, y1: position.y + entityHeight(entity.assetId, entity.transform.scale, entity.params) };
+}
+
+/** The room it is held to take up by an effect on it, and by whoever sits on it: rough, as both were made by. */
+const roomOf = (entity: Entity, position: V3, heading: number): Box => (isSizedThing(entity) ? boxOf(entity, position, heading) : roughBoxOf(entity, position, heading));
+
+/** A place of the scene on a thing's own axes, from its origin. */
+function fromOwnOrigin(p: V3, position: V3, heading: number): V3 {
+  const [dx, dz] = [p.x - position.x, p.z - position.z];
+  return { x: dx * Math.cos(heading) - dz * Math.sin(heading), y: p.y - position.y, z: dx * Math.sin(heading) + dz * Math.cos(heading) };
 }
 
 function pointInBox(p: V3, box: Box): boolean {
@@ -419,15 +428,15 @@ function uprightView(
   let top = to;
   const pb = lens.project(base);
   const pt = lens.project(top);
-  if (pb.depth < NEAR && pt.depth < NEAR) return { ahead: false, n: 0, sx: 0, sy: 0, fill: 0 };
-  if (pb.depth < NEAR || pt.depth < NEAR) {
-    const s = (NEAR - pb.depth) / (pt.depth - pb.depth);
+  if (pb.depth < lens.near && pt.depth < lens.near) return { ahead: false, n: 0, sx: 0, sy: 0, fill: 0 };
+  if (pb.depth < lens.near || pt.depth < lens.near) {
+    const s = (lens.near - pb.depth) / (pt.depth - pb.depth);
     const cut = {
       x: base.x + (top.x - base.x) * s,
       y: base.y + (top.y - base.y) * s,
       z: base.z + (top.z - base.z) * s,
     };
-    if (pb.depth < NEAR) base = cut;
+    if (pb.depth < lens.near) base = cut;
     else top = cut;
   }
   let sx = 0;
@@ -440,7 +449,7 @@ function uprightView(
       y: base.y + (top.y - base.y) * u,
       z: base.z + (top.z - base.z) * u,
     });
-    if (q.depth >= NEAR && inside(q)) {
+    if (q.depth >= lens.near && inside(q)) {
       sx += q.x;
       sy += q.y;
       n++;
@@ -459,7 +468,7 @@ function uprightView(
 export function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
   // Each side of the picture as a test a point passes when it is on the picture's side of it.
   const sides: ((c: V3) => number)[] = [
-    (c) => c.z - NEAR,
+    (c) => c.z - lens.near,
     (c) => c.z * lens.tanH - c.x,
     (c) => c.z * lens.tanH + c.x,
     (c) => c.z * lens.tanV - c.y,
@@ -491,12 +500,12 @@ export function faceInFrame(lens: Projector, corners: readonly V3[]): V3[] {
  * is one. `head` is where the head is on the screen, where the picture has it, and of somebody with a
  * face where that is. A picture that a face fills is of the face, wherever the rest of them goes.
  */
-export function drawnView(camera: Lens, aspect: number, { feet, crown, head, face }: DrawnPerson, heightM: number) {
-  const lens = projectorOf(camera, aspect);
+export function drawnView(camera: Lens, aspect: number, { feet, crown, head, face }: DrawnPerson, heightM: number, near: number = NEAR_M) {
+  const lens = projectorOf(camera, aspect, near);
   const middle = lens.project(head);
   const spot = lens.project(face ?? head);
   const points = [middle, spot, ...Array.from({ length: 13 }, (_, step) => lens.project(mix(feet, crown, step / 12)))];
-  const ahead = points.filter((point) => point.depth >= NEAR);
+  const ahead = points.filter((point) => point.depth >= near);
   const within = ahead.filter(inside);
   const shown = within.length > 0 ? within : ahead;
   const mean = (of: 'x' | 'y' | 'depth') => shown.reduce((sum, point) => sum + point[of], 0) / shown.length;
@@ -520,9 +529,9 @@ const HEAD_FILLS: ReadonlySet<ShotSizeId> = new Set<ShotSizeId>(['MCU', 'CU', 'E
  * been told by; only where a close picture misses it and has their head does the head speak for them,
  * and in a picture that is all face, the face.
  */
-export function seenAsDrawn(camera: Lens, aspect: number, drawn: DrawnPerson, heightM: number, uprightSeen: boolean): ReturnType<typeof drawnView> | null {
+export function seenAsDrawn(camera: Lens, aspect: number, drawn: DrawnPerson, heightM: number, uprightSeen: boolean, near: number = NEAR_M): ReturnType<typeof drawnView> | null {
   if (!drawn.low && uprightSeen && !drawn.face) return null;
-  const view = drawnView(camera, aspect, drawn, heightM);
+  const view = drawnView(camera, aspect, drawn, heightM, near);
   if (drawn.low) return view;
   if (uprightSeen && sizeFromFill(view.fill) !== 'ECU') return null;
   return view.head && HEAD_FILLS.has(sizeFromFill(view.fill)) ? { ...view, screen: view.head } : null;
@@ -533,7 +542,7 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
   const { position, heading } = state;
   const h = entityHeight(entity.assetId, entity.transform.scale, entity.params);
   // The camera's axes once for the subject, not once for each point of it.
-  const lens = projectorOf(camera, aspect);
+  const lens = projectorOf(camera, aspect, nearestSeen(entity));
   const upright = (at: V3, steps: number) => uprightView(lens, at, { x: at.x, y: at.y + h, z: at.z }, steps);
   // Seen from above, height says little: how far its footprint reaches across the frame's
   // vertical, around `at`. Nothing where the camera looks along the ground, or where an end of
@@ -556,7 +565,7 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
     const y = at.y + h / 2;
     const q1 = lens.project({ x: at.x + ux, y, z: at.z + uz });
     const q2 = lens.project({ x: at.x - ux, y, z: at.z - uz });
-    return q1.depth >= NEAR && q2.depth >= NEAR ? Math.abs(q1.y - q2.y) : 0;
+    return q1.depth >= lens.near && q2.depth >= lens.near ? Math.abs(q1.y - q2.y) : 0;
   };
   const middle = upright(position, 12);
   let inFrame = middle.n > 0;
@@ -610,8 +619,25 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
       fill = shown;
     }
   }
+  let covers: number | undefined;
+  let people: number | undefined;
+  if (crowdOf(entity)) {
+    // Counted one by one: the box of a ring is full of nobody.
+    const seen = crowdChests(entity, position, heading).map((chest) => projectPoint(camera, aspect, chest)).filter((q) => q.depth >= lens.near && inside(q));
+    people = seen.length;
+    inFrame = people > 0;
+    screen = inFrame ? { x: seen.reduce((sum, q) => sum + q.x, 0) / people, y: seen.reduce((sum, q) => sum + q.y, 0) / people } : undefined;
+  } else if (isSizedThing(entity)) {
+    // Its whole box counts, not its middle line. Too small for the grid to meet, the line still tells.
+    const seen = sizedView(camera, cameraBasis(camera.pan, camera.tilt, camera.roll), aspect, entity, position, heading);
+    covers = seen?.covers ?? 0;
+    if (seen) {
+      inFrame = true;
+      screen = seen.screen;
+    }
+  }
   const drawn = drawnPerson(entity, state);
-  const asDrawn = drawn && seenAsDrawn(camera, aspect, drawn, h, inFrame);
+  const asDrawn = drawn && seenAsDrawn(camera, aspect, drawn, h, inFrame, lens.near);
   if (asDrawn) ({ inFrame, screen, fill } = asDrawn);
   // The middle of them, and what they are turned to the camera with: their head, where they are low.
   const [centre, turns] = drawn?.low ? [mix(drawn.feet, drawn.crown, 0.5), drawn.head] : [{ ...position, y: position.y + h / 2 }, position];
@@ -630,7 +656,7 @@ export function subjectView(camera: CameraState, aspect: number, entity: Entity,
     centre.y - camera.position.y,
     centre.z - camera.position.z,
   );
-  return { inFrame, screen, fill, facing, facingDeg, distance, height: h };
+  return { inFrame, screen, fill, facing, facingDeg, distance, height: h, covers, people };
 }
 
 /**
@@ -675,8 +701,34 @@ export function layoutShotHits(scene: Pick<LayoutScene, 'blocking'>, shot: Pick<
 
 /** Two in a fight are in each other when they stand nearer than this, metres; two made smaller, nearer by as much. */
 const FIGHTERS_MEET_M = 0.35;
+/** How far from where they sit on a built thing somebody is still sitting down or getting up, metres for a grown person. */
+const BY_THE_SEAT_M = 1;
 /** The longest one leg of a dive or a fall takes, seconds. */
 const GOES_DOWN_S = 0.6;
+
+/** How often a picture is looked at for the one in focus, seconds. */
+const FOCUS_LOOK_S = 0.25;
+/** Moments of each other shot looked at for a subject this one never shows. */
+const ELSEWHERE_SAMPLES = 49;
+
+/** Which of these subjects some other shot of the scene has in frame. One with no camera key was never framed on anybody, and shows nobody. */
+function shownInOtherShots(scene: LayoutScene, shot: Shot, missing: readonly Entity[]): Set<string> {
+  const shown = new Set<string>();
+  for (const other of scene.shots) {
+    if (other.id === shot.id || other.camera.marks.length === 0 || shown.size === missing.length) continue;
+    const evaluator = new ShotEvaluator(scene, other);
+    const aspect = ASPECT_RATIOS[other.aspect];
+    for (let i = 0; i < ELSEWHERE_SAMPLES && shown.size < missing.length; i++) {
+      const { camera, entities } = evaluator.evaluate((other.duration * i) / (ELSEWHERE_SAMPLES - 1), false);
+      for (const entity of missing) {
+        if (shown.has(entity.id)) continue;
+        const state = entities.find((candidate) => candidate.entityId === entity.id);
+        if (state && subjectView(camera, aspect, entity, state).inFrame) shown.add(entity.id);
+      }
+    }
+  }
+  return shown;
+}
 
 export function buildLayoutShotReport(
   doc: LayoutDoc,
@@ -727,7 +779,23 @@ export function buildLayoutShotReport(
   const kit = scene.entities.find(isKit);
   // Every operation leaves the set at the origin, which is where its measures are true.
   const kitAtRest = kit && kit.transform.scale === 1 && !kit.transform.rotationY && !kit.transform.position.x && !kit.transform.position.z;
-  const floor = kitAtRest ? (LAYOUT_SET_FLOORS[kit.assetId] ?? null) : null;
+  const floor = kitAtRest ? setFloorOf(kit) : null;
+  const ceiling = kitAtRest ? stageOf(kit)?.heightM : undefined;
+  const tooTall = new Map<string, { t: number; top: number }>();
+  const pastFloor = new Map<string, { t: number; people: number }>();
+  const built = new BuiltOverlaps(solid, opts.spent);
+  /** The box each is drawn in, which no moment changes. */
+  const drawn = new Map(solid.map((e) => [e.id, layoutEntityBox(e)]));
+  /** Pairs only their boxes are known of, the report having spent its tries. */
+  const roughSeen = new Map<string, number>();
+  // A built thing against another thing waits until everybody has been looked at in the whole shot, so
+  // that the tries are spent first on who walks into something. Then those of the fewest parts first.
+  const lives = (e: Entity): boolean => ['people', 'animals', 'vehicles'].includes(assetSpec(e.assetId).category);
+  const waiting = solid.flatMap((a, i) => (lives(a) || isOpenShape(a) ? [] : solid.slice(i + 1).flatMap((b) => (lives(b) || isOpenShape(b) || !(built.has(a.id) || built.has(b.id)) || riding.has(pairKey(a.id, b.id)) ? [] : [{ k: pairKey(a.id, b.id), a, b }]))));
+  const waits = new Set(waiting.map(({ k }) => k));
+  const moments: (OverlapLook & { states: ReadonlyMap<string, EntityState> })[] = [];
+  // A camera beside a toy is rightly this low; one that dips under its own keys is not.
+  const sunk = shot.camera.mountEntityId ? 0.05 : Math.min(0.05, ...shot.camera.marks.map((mark) => mark.position.y / 2));
   const offFloor = new Map<string, { t: number; by: number; x: number; z: number }>();
   const inFrameCount = new Map<string, number>();
   const thereCount = new Map<string, number>();
@@ -757,8 +825,8 @@ export function buildLayoutShotReport(
         camera: cam.position,
         project: (point) => projectPoint(cam, aspect, point),
         subjects: named.flatMap((e) => {
-          const box = boxes.get(e.id);
           const at = states.get(e.id);
+          const box = at && boxes.has(e.id) ? roomOf(e, at.position, at.heading) : undefined;
           const head = at && hasMannequinRig(e.assetId) ? headOf(stagedBody(e, at)) : undefined;
           return box ? [{ id: e.id, x: box.cx, y: (box.y0 + box.y1) / 2, z: box.cz, halfWidth: box.halfWidth, halfHeight: (box.y1 - box.y0) / 2, ...(head ? { head } : {}) }] : [];
         }),
@@ -766,8 +834,19 @@ export function buildLayoutShotReport(
       only,
     );
 
+  /** Where each of them sits or lies, by their marks. */
+  const sitsAt = new Map(tracks.map((track) => [track.entityId, track.marks.filter((mark) => mark.gait === 'sit' || mark.gait === 'lie').map((mark) => mark.position)]));
+  /** Whether a person is at the place they sit on a built thing: they meet it as they sit down, and as they get up. */
+  const takesSeat = (p: Entity, q: Entity, states: ReadonlyMap<string, EntityState>): boolean => {
+    if (!built.has(q.id) || !p.assetId.startsWith('person.')) return false;
+    const { x, z } = states.get(p.id)!.position;
+    const { scale } = p.transform;
+    return (sitsAt.get(p.id) ?? []).some((seat) => Math.hypot(seat.x - x, seat.z - z) <= BY_THE_SEAT_M * scale && isSatOn(q, states.get(q.id)!, seat, scale));
+  };
+
+  // All of it is read off the camera's own way, as a plan draws it: a jolt takes it nowhere, and nobody out of the picture is in it for one.
   for (const t of fineTimes) {
-    const state = evaluator.evaluate(t);
+    const state = evaluator.evaluate(t, false);
     const cam = state.camera;
     if (prevCam) {
       camTravel += Math.hypot(
@@ -782,7 +861,7 @@ export function buildLayoutShotReport(
     yMax = Math.max(yMax, cam.position.y);
     fMin = Math.min(fMin, cam.focalLength);
     fMax = Math.max(fMax, cam.focalLength);
-    if (cam.position.y < 0.05 && !belowSeen.has('camera')) belowSeen.set('camera', t);
+    if (cam.position.y < sunk - 1e-6 && !belowSeen.has('camera')) belowSeen.set('camera', t);
 
     const states = new Map(state.entities.map((s) => [s.entityId, s]));
     const boxes = new Map<string, Box>();
@@ -793,16 +872,23 @@ export function buildLayoutShotReport(
         lastPos.delete(e.id);
         continue;
       }
-      boxes.set(e.id, boxOf(e, s.position, s.heading));
+      boxes.set(e.id, boxOf(e, s.position, s.heading, drawn.get(e.id)));
       if (s.position.y < -0.02 && !belowSeen.has(e.id)) belowSeen.set(e.id, t);
       const spec = assetSpec(e.assetId);
-      if (floor && !e.attachedTo && spec.motion !== 'flying' && s.position.y < STANDS_BELOW_M) {
+      if (floor && isLayoutCrowd(e)) {
+        const people = crowdPastFloor(e, floor, s);
+        if (people > (pastFloor.get(e.id)?.people ?? 0)) pastFloor.set(e.id, { t: pastFloor.get(e.id)?.t ?? t, people });
+      } else if (floor && !e.attachedTo && spec.motion !== 'flying' && s.position.y < STANDS_BELOW_M) {
         const { x, z } = s.position;
         const by = Math.hypot(Math.max(floor.x[0] - x, x - floor.x[1], 0), Math.max(floor.z[0] - z, z - floor.z[1], 0));
         // Up to its own half length past the edge it still reaches the floor: a car that drives in.
-        const reach = spec.footprint * e.transform.scale;
+        const reach = isSizedThing(e) ? layoutEntityReach(e) : spec.footprint * e.transform.scale;
         const before = offFloor.get(e.id);
         if (by > reach && (!before || by > before.by + 0.01)) offFloor.set(e.id, { t: before?.t ?? t, by, x, z });
+      }
+      if (ceiling !== undefined) {
+        const top = s.position.y + layoutEntityBox(e).max.y;
+        if (top > ceiling + 0.02 && top > (tooTall.get(e.id)?.top ?? 0) + 0.01) tooTall.set(e.id, { t: tooTall.get(e.id)?.t ?? t, top });
       }
       const prev = lastPos.get(e.id);
       // The moment it comes: how it got there was seen by nobody.
@@ -819,7 +905,7 @@ export function buildLayoutShotReport(
       } else if (comes) {
         // Nor is it judged by it.
       } else if (spec.motion === 'biped' || spec.motion === 'quadruped') {
-        const ceiling = GAITS.run.maxSpeed * spec.speedScale * LAYOUT_LIMITS.flagSpeedFactor * reels(e);
+        const ceiling = GAITS.run.maxSpeed * spec.speedScale * Math.max(giantPace(e.transform.scale), reels(e)) * LAYOUT_LIMITS.flagSpeedFactor;
         if (s.speed > ceiling && !speedSeen.has(e.id)) speedSeen.set(e.id, { t, v: s.speed });
       } else if (!layoutMovesByGait(e.assetId)) {
         const top = topDrivingSpeed(e.assetId);
@@ -827,7 +913,12 @@ export function buildLayoutShotReport(
       }
       if (e.id === shot.camera.mountEntityId || insideSeen.has(e.id)) continue;
       // A person's room is wider than they are, and an extreme close-up of a face is rightly in it.
-      if (hasMannequinRig(e.assetId) ? isInsidePerson(e, s, cam.position) : pointInBox(cam.position, boxes.get(e.id)!)) insideSeen.set(e.id, t);
+      if (hasMannequinRig(e.assetId)) {
+        if (isInsidePerson(e, s, cam.position)) insideSeen.set(e.id, t);
+      } else if (pointInBox(cam.position, boxes.get(e.id)!)) {
+        const own = fromOwnOrigin(cam.position, s.position, s.heading);
+        if (built.knows(e.id, e.id) ? built.holds(e.id, own) : !isSizedThing(e) || insideSolids(e, own)) insideSeen.set(e.id, t);
+      }
     }
     for (let i = 0; i < solid.length; i++) {
       for (let j = i + 1; j < solid.length; j++) {
@@ -836,22 +927,27 @@ export function buildLayoutShotReport(
         const k = pairKey(a.id, b.id);
         // A pair already told is not looked at again, but for the seat: the boxes of a person and
         // their seat meet on the way to it, before the gait says they sit.
-        if (riding.has(k) || seatedPairs.has(k)) continue;
+        if (waits.has(k) || riding.has(k) || seatedPairs.has(k) || isOpenShape(a) || isOpenShape(b)) continue;
         const ba = boxes.get(a.id),
           bb = boxes.get(b.id);
         if (!ba || !bb) continue;
         const seated = (p: Entity, q: Entity) => {
-          const g = states.get(p.id)?.gait;
-          return p.assetId.startsWith('person.') && (g === 'sit' || g === 'lie') && isSeat(q);
+          const { gait, position } = states.get(p.id)!;
+          // Of what was built, only where it is like a seat: whoever sits down in a wall or a stage is in it.
+          return p.assetId.startsWith('person.') && (gait === 'sit' || gait === 'lie') && (built.has(q.id) ? isSatOn(q, states.get(q.id)!, position, p.transform.scale) : isSeat(q));
         };
         if (seated(a, b) || seated(b, a)) {
-          if (boxesOverlap(ba, bb, 0.85)) seatedPairs.add(k);
+          // A built thing can be a bench and a wall in one: whoever sits on it is told of the wall.
+          if (!built.has(a.id) && !built.has(b.id) && built.deep(a, b, ba, bb) !== null) seatedPairs.add(k);
           continue;
         }
-        if (overlapSeen.has(k)) continue;
+        if (overlapSeen.has(k) || roughSeen.has(k)) continue;
         // Two in a fight are closer than the boxes of two who pass: an elbow is thrown at half a metre.
-        const meet = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : boxesOverlap(ba, bb, 0.85);
+        const meet: boolean | null = fighting.has(a.id) && fighting.has(b.id) ? Math.hypot(ba.cx - bb.cx, ba.cz - bb.cz) < FIGHTERS_MEET_M * Math.max(Math.min(1, (a.transform.scale + b.transform.scale) / 2), Math.min(a.transform.scale, b.transform.scale)) : built.deep(a, b, ba, bb) !== null
+          && (built.knows(a.id, b.id) ? built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]) : meetsCrowd(a, b, (e) => states.get(e.id)) !== false);
+        if (meet === false || takesSeat(a, b, states) || takesSeat(b, a, states)) continue;
         if (meet) overlapSeen.set(k, t);
+        else roughSeen.set(k, t);
       }
     }
     for (const e of labelled) {
@@ -866,10 +962,67 @@ export function buildLayoutShotReport(
       }
     }
     if (watch) watchEffects(watch, t, cam, states, boxes);
+    moments.push({ t, boxes, states });
+  }
+  const partsOf = ({ a, b }: { a: Entity; b: Entity }): number => (a.parts?.length ?? 1) + (b.parts?.length ?? 1);
+  for (const { k, a, b } of [...waiting].sort((one, other) => partsOf(one) - partsOf(other))) {
+    for (const { t, boxes, states } of moments) {
+      const [ba, bb] = [boxes.get(a.id), boxes.get(b.id)];
+      if (!ba || !bb || built.deep(a, b, ba, bb) === null) continue;
+      const meet = built.meet(k, a, b, [ba, bb], [states.get(a.id)!, states.get(b.id)!]);
+      if (meet === false) continue;
+      (meet ? overlapSeen : roughSeen).set(k, t);
+      break;
+    }
+  }
+  // Who is quick, or in a long shot, may go through a wall between two looks: past what they could not
+  // have gone through unseen, the way from the one look to the next is held against it too.
+  const between = new Map<number, OverlapLook>();
+  const lookAt = (t: number): OverlapLook => {
+    const known = between.get(t);
+    if (known) return known;
+    const states = new Map(evaluator.evaluate(t).entities.map((s) => [s.entityId, s]));
+    const look = { t, states, boxes: new Map(solid.flatMap((e) => (states.has(e.id) && isThere(e, t) ? [[e.id, boxOf(e, states.get(e.id)!.position, states.get(e.id)!.heading, drawn.get(e.id))] as const] : []))) };
+    between.set(t, look);
+    return look;
+  };
+  /** The farthest each goes from one look to the next. */
+  const strides = solid.map(({ id }) => moments.reduce((most, { states }, index) => {
+    const [is, was] = [states.get(id)?.position, moments[index - 1]?.states.get(id)?.position];
+    return is && was ? Math.max(most, Math.hypot(is.x - was.x, is.y - was.y, is.z - was.z)) : most;
+  }, 0));
+  let anyPassed = false;
+  for (const [i, a] of solid.entries()) {
+    for (let j = i + 1; j < solid.length; j++) {
+      const b = solid[j]!;
+      const k = pairKey(a.id, b.id);
+      if (!built.knows(a.id, b.id) || strides[i]! + strides[j]! <= built.thin(a, b)) continue;
+      if (overlapSeen.has(k) || roughSeen.has(k) || seatedPairs.has(k) || riding.has(k) || isOpenShape(a) || isOpenShape(b) || (fighting.has(a.id) && fighting.has(b.id))) continue;
+      for (let index = 1; index < moments.length; index++) {
+        const [from, to] = [moments[index - 1]!, moments[index]!];
+        const passed = built.passed(k, a, b, from, to, lookAt);
+        if (!passed || [from, to].some(({ states }) => takesSeat(a, b, states) || takesSeat(b, a, states))) continue;
+        anyPassed = true;
+        if (passed.known) overlapSeen.set(k, passed.t);
+        else roughSeen.set(k, to.t);
+        break;
+      }
+    }
+  }
+  if (waits.size > 0 || anyPassed) {
+    // Written out as they were met: by the moment, and at one moment in the scene's own order.
+    const nth = new Map(solid.map((e, index) => [e.id, index]));
+    const place = (k: string): number => {
+      const [one, other] = k.split('|').map((id) => nth.get(id)!) as [number, number];
+      return Math.min(one, other) * solid.length + Math.max(one, other);
+    };
+    const inOrder = [...overlapSeen].sort(([a, from], [b, until]) => from - until || place(a) - place(b));
+    overlapSeen.clear();
+    for (const [k, t] of inOrder) overlapSeen.set(k, t);
   }
   // A flash is over between two samples: each that was missed is looked at in its own middle.
   for (const { t, effectId } of watch?.missed() ?? []) {
-    const state = evaluator.evaluate(t);
+    const state = evaluator.evaluate(t, false);
     const states = new Map(state.entities.map((s) => [s.entityId, s]));
     const boxes = new Map(named.flatMap((e) => (states.has(e.id) && isThere(e, t) ? [[e.id, boxOf(e, states.get(e.id)!.position, states.get(e.id)!.heading)] as const] : [])));
     watchEffects(watch!, t, state.camera, states, boxes, effectId);
@@ -886,11 +1039,11 @@ export function buildLayoutShotReport(
     ] as const) {
       const person = byId.get(personId);
       const seat = byId.get(seatId);
-      if (!person || !seat || !person.assetId.startsWith('person.') || !isSeat(seat)) continue;
+      if (!person || !seat || !person.assetId.startsWith('person.') || !isSeat(seat) || built.has(seatId)) continue;
       for (const mark of tracks.find((track) => track.entityId === personId)?.marks ?? []) {
         if (mark.gait !== 'sit' && mark.gait !== 'lie') continue;
         const there = evaluator.evaluate(Math.min(mark.time, shot.duration)).entities.find((state) => state.entityId === seatId);
-        if (there && pointInBox({ ...mark.position, y: there.position.y }, boxOf(seat, there.position, there.heading))) seatedPairs.add(k);
+        if (there && pointInBox({ ...mark.position, y: there.position.y }, roomOf(seat, there.position, there.heading))) seatedPairs.add(k);
       }
     }
   }
@@ -922,6 +1075,24 @@ export function buildLayoutShotReport(
       kind: 'overlap',
       severity: 'error',
       message: `${name(a)} and ${name(b)} overlap at ${round1(t)}s`,
+      entityIds: [a, b],
+      t: round3(t),
+    });
+  }
+  const rough = [...roughSeen].filter(([k]) => !overlapSeen.has(k)).map(([k, from]) => {
+    const [a, b] = k.split('|') as [string, string];
+    // How deep they get by their boxes: where their tries ended, and at every eighth moment after it.
+    const met = moments.filter(({ t }, index) => t === from || (t > from && index % 8 === 0)).map(({ t, boxes }) => ({ t, deep: boxes.has(a) && boxes.has(b) ? (built.deep(byId.get(a)!, byId.get(b)!, boxes.get(a)!, boxes.get(b)!) ?? 0) : 0 }));
+    return { a, b, parts: partsOf({ a: byId.get(a)!, b: byId.get(b)! }), ...met.reduce((deepest, one) => (one.deep > deepest.deep ? one : deepest)) };
+  });
+  if (rough.length > 0) {
+    // Somebody comes first. Then the likeliest to be in each other: the deepest, and of those the one with the fewest parts, since what has many has air between them.
+    const bodies = ({ a, b }: { a: string; b: string }): number => ([a, b].some((id) => isAlive(byId.get(id)!) || isLayoutCrowd(byId.get(id)!)) ? 1 : 0);
+    const { a, b, t } = rough.reduce((best, one) => ((bodies(one) - bodies(best) || one.deep - best.deep || best.parts - one.parts) > 0 ? one : best));
+    problems.push({
+      kind: 'overlap',
+      severity: 'warning',
+      message: `${name(a)} and ${name(b)} may be in each other at ${round1(t)}s${rough.length > 1 ? `, and so may ${rough.length - 1} more ${rough.length > 2 ? 'pairs' : 'pair'}` : ''}: judged roughly, by the room each takes up and not by its parts, since there is too much in and around the built things here to look at every part`,
       entityIds: [a, b],
       t: round3(t),
     });
@@ -1008,8 +1179,12 @@ export function buildLayoutShotReport(
       t: round3(s.t),
     });
   }
-  for (const e of named) {
-    if (!inFrameCount.get(e.id))
+  // Every shot of a scene films the same people, so a close-up of one leaves the others out by
+  // design: a subject is missing only where no shot of the scene ever shows it.
+  const missing = named.filter((e) => !inFrameCount.get(e.id));
+  const elsewhere = missing.length > 0 ? shownInOtherShots(scene, shot, missing) : new Set<string>();
+  for (const e of missing) {
+    if (!elsewhere.has(e.id))
       problems.push({
         kind: 'never_in_frame',
         severity: 'error',
@@ -1020,6 +1195,14 @@ export function buildLayoutShotReport(
             : `${name(e.id)} is never in frame`,
         entityIds: [e.id],
       });
+  }
+  if (named.length > 0 && missing.length === named.length) {
+    problems.push({
+      kind: 'nobody_in_frame',
+      severity: 'warning',
+      message: 'nobody who has a name is in the picture of this shot at any time: turn or move its camera, unless it is meant to be empty',
+      t: 0,
+    });
   }
   const missed = new Map<string, { hit: LayoutShotHit; by: number; more: number }>();
   for (const hit of hits) {
@@ -1059,6 +1242,33 @@ export function buildLayoutShotReport(
       t,
     });
   }
+  const pulls = shot.camera.focus ?? [];
+  pulls.forEach((pull, index) => {
+    const entity = byId.get(pull.entityId);
+    if (!entity) return;
+    // From when the focus is on them to when the next pull takes it, or the shot ends: a pull that
+    // the next one begins under never arrives, and is over there.
+    const ends = Math.min(pulls[index + 1]?.time ?? shot.duration, shot.duration);
+    const there = Math.min(pull.time + pull.duration, ends);
+    const outAt = (t: number): boolean => {
+      const state = evaluator.evaluate(t, false);
+      const subject = state.entities.find((candidate) => candidate.entityId === pull.entityId);
+      return subject !== undefined && (!isThere(entity, t) || !subjectView(state.camera, aspect, entity, subject).inFrame);
+    };
+    let out: number | null = outAt(there) ? there : null;
+    for (let t = there + FOCUS_LOOK_S; out === null && t < ends; t += FOCUS_LOOK_S) if (outAt(t)) out = t;
+    if (out === null) return;
+    problems.push({
+      kind: 'focus_unseen',
+      severity: 'warning',
+      message:
+        out === there
+          ? `the focus is on ${name(pull.entityId)} at ${round1(there)}s, who is out of the picture then`
+          : `the focus stays on ${name(pull.entityId)}, who is out of the picture at ${round1(out)}s`,
+      entityIds: [pull.entityId],
+      t: round3(out),
+    });
+  });
   const moved = camTravel >= 0.25 || camTurn >= 3 || fMax / Math.max(fMin, 1e-6) >= 1.05;
   if (opts.cameraMoveRequested && !moved) {
     problems.push({
@@ -1077,6 +1287,30 @@ export function buildLayoutShotReport(
       kind: 'off_floor',
       severity: 'warning',
       message: `off the floor of ${assetSpec(kit!.assetId).name}, which is ${layoutFloorWords(floor)}: ${places.join(', ')}${more > 0 ? ` and ${more} more` : ''}`,
+      entityIds: all.map(([eid]) => eid),
+      t: round3(all[0]![1].t),
+    });
+  }
+  for (const [eid, { t, people }] of pastFloor) {
+    const crowd = crowdOf(byId.get(eid)!)!;
+    const [widthM, depthM] = [floor!.x[1] - floor!.x[0], floor!.z[1] - floor!.z[0]];
+    const most = Math.min(CROWD_COUNT.most, crowdRoom({ arrangement: crowd.arrangement, widthM: Math.min(widthM, CROWD_SIDE_M.most), depthM: Math.min(depthM, CROWD_SIDE_M.most) }));
+    const indoors = ceiling !== undefined;
+    problems.push({
+      kind: 'off_floor',
+      severity: 'warning',
+      message: `${people} of the ${crowd.count} people of ${name(eid)} stand ${indoors ? 'through the walls' : 'past the edge'} from ${round1(t)}s: ${assetSpec(kit!.assetId).name} is ${metresWords(widthM)} by ${metresWords(depthM)} m and holds at most ${most} of them in this arrangement. Send add_crowd again with fewer or another widthM and depthM${stageOf(kit!) ? ', or make it larger with set_environment' : ''}`,
+      entityIds: [eid],
+      t: round3(t),
+    });
+  }
+  if (tooTall.size > 0) {
+    const all = [...tooTall];
+    const more = all.length - Math.min(all.length, NAMED_PER_LINE);
+    problems.push({
+      kind: 'through_ceiling',
+      severity: 'warning',
+      message: `through the ceiling, which is ${round1(ceiling!)} m up: ${all.slice(0, NAMED_PER_LINE).map(([eid, { t, top }]) => `${name(eid)} from ${round1(t)}s, up to ${round1(top)} m`).join(', ')}${more > 0 ? ` and ${more} more` : ''}. Raise it with set_environment heightM`,
       entityIds: all.map(([eid]) => eid),
       t: round3(all[0]![1].t),
     });
@@ -1148,11 +1382,42 @@ export function buildLayoutShotReport(
   const effects = watch?.report();
   const hiddenByEffects = watch?.hidden();
   if (watch) problems.push(...watch.warnings(named, name));
+  // A huge thing alone in frame reads as any size at all.
+  const huge = setShowsScale(kit) ? [] : solid.filter(isHuge);
+  const alone = new Map<string, number[]>();
+  const known = huge.length > 0 ? solid.filter(hasKnownSize) : [];
+
+  const jumps = layoutCameraJumps(shot);
+  if (jumps.length > 0) {
+    problems.push({
+      kind: 'camera_jumps',
+      severity: 'warning',
+      message: `${layoutCameraJumpWords(jumps, NAMED_PER_LINE)} inside one shot: ${LAYOUT_CAMERA_JUMP_WAY_OUT}`,
+      t: round3(jumps[0]!.t),
+    });
+  }
+  const { halts, turnHalts } = layoutCameraStops(shot);
+  if (halts.length + turnHalts.length > 0) {
+    const at = (times: number[]): string =>
+      `${times.length > 1 ? 'keys' : 'key'} at ${times.slice(0, NAMED_PER_LINE).map((t) => `${round1(t)}s`).join(', ')}${times.length > NAMED_PER_LINE ? ` and ${times.length - NAMED_PER_LINE} more` : ''}`;
+    // The keys of a camera on a vehicle are places on it: it stops there and the vehicle goes on.
+    const rides = shot.camera.rig === 'carMount' ? shot.camera.mountEntityId : undefined;
+    const said = [
+      ...(halts.length > 0 ? [`the camera comes to a stop${rides ? ` on ${name(rides)}, which carries it on,` : ''} at its ${at(halts)}`] : []),
+      ...(turnHalts.length > 0 ? [`the camera's turn or zoom comes to a stop at its ${at(turnHalts)}`] : []),
+    ];
+    problems.push({
+      kind: 'camera_stops',
+      severity: 'warning',
+      message: `${said.join(', and ')}: set_camera_options with path "flow" takes it through without stopping`,
+      t: round3(Math.min(...halts, ...turnHalts)),
+    });
+  }
 
   const camSamples: CameraSample[] = [];
   const subjectSamples = new Map<string, SubjectSample[]>(labelled.map((e) => [e.id, []]));
   for (const t of times) {
-    const state = evaluator.evaluate(t);
+    const state = evaluator.evaluate(t, false);
     const cam = state.camera;
     camSamples.push({
       t,
@@ -1162,6 +1427,12 @@ export function buildLayoutShotReport(
       rollDeg: round1(cam.roll * DEG),
       focalMm: round1(cam.focalLength),
     });
+    const sees = (e: Entity): boolean => {
+      const s = state.entities.find((x) => x.entityId === e.id);
+      return s !== undefined && isThere(e, t) && subjectView(cam, aspect, e, s).inFrame;
+    };
+    const lonely = huge.filter(sees);
+    if (lonely.length > 0 && !known.some(sees)) for (const e of lonely) alone.set(e.id, [...(alone.get(e.id) ?? []), t]);
     for (const e of labelled) {
       const s = state.entities.find((x) => x.entityId === e.id);
       if (!s) continue;
@@ -1178,13 +1449,15 @@ export function buildLayoutShotReport(
         speed: round3(s.speed),
         distance: round3(v.distance),
         ...(isThere(e, t) ? {} : { absent: true as const, inFrame: false }),
+        ...(v.covers !== undefined ? { covers: round3(v.covers) } : {}),
+        ...(v.people !== undefined ? { people: v.people } : {}),
       });
     }
   }
 
   if (lightDirectionIsSet(scene.environment)) {
     for (const e of labelled) {
-      if (assetSpec(e.assetId).category !== 'people') continue;
+      if (assetSpec(e.assetId).category !== 'people' || isLayoutCrowd(e)) continue;
       const dark = subjectSamples.get(e.id)!.find((sample) => {
         if (sample.absent || sample.facing !== 'front' || !sample.size || !['MCU', 'CU', 'ECU'].includes(sample.size)) return false;
         const { entities } = evaluator.evaluate(sample.t);
@@ -1205,7 +1478,7 @@ export function buildLayoutShotReport(
   const cues = shot.cues ?? [];
   const calls = (id: string) => (byId.has(id) ? name(id) : id);
   const advice = cueAdvice(cues, shot.duration, calls, (id, t) => {
-    const state = evaluator.evaluate(t);
+    const state = evaluator.evaluate(t, false);
     const speaker = state.entities.find((one) => one.entityId === id);
     if (!speaker || !isThere(byId.get(id)!, t)) return 'out_of_frame';
     const looks = subjectView(state.camera, aspect, byId.get(id)!, speaker);
@@ -1213,6 +1486,16 @@ export function buildLayoutShotReport(
     return looks.facing === 'back' && ['MCU', 'CU', 'ECU'].includes(sizeFromFill(looks.fill)) ? 'back_turned' : 'seen';
   });
   for (const { kind, message, t, by } of advice) problems.push({ kind, severity: 'warning', message, ...(by ? { entityIds: [by] } : {}), t: round3(t) });
+  for (const [eid, when] of alone) {
+    const e = byId.get(eid)!;
+    problems.push({
+      kind: 'no_scale_reference',
+      severity: 'warning',
+      message: `nothing of known size is in frame with ${name(eid)} (${metresWords(entityHeight(e.assetId, e.transform.scale, e.params))} m tall) ${when.length === times.length ? 'at any time' : `from ${round1(when[0]!)} to ${round1(when.at(-1)!)}s`}, so it may not read as huge: put a person or a vehicle near it`,
+      entityIds: [eid],
+      t: when[0]!,
+    });
+  }
 
   return {
     sceneId: scene.id,
@@ -1223,6 +1506,7 @@ export function buildLayoutShotReport(
     aspect: shot.aspect,
     sensor: shot.camera.sensorId,
     rig: shot.camera.rig,
+    cameraPath: shot.camera.path ?? 'stops',
     aimLock: shot.camera.trackEntityId ?? null,
     times,
     camera: {
@@ -1238,6 +1522,8 @@ export function buildLayoutShotReport(
       label: e.label?.text ?? e.id,
       assetId: e.assetId,
       heightM: round3(entityHeight(e.assetId, e.transform.scale, e.params)),
+      ...(isSizedThing(e) ? { size: sizeWords(e) } : {}),
+      ...(crowdOf(e) ? { people: crowdOf(e)!.count } : {}),
       samples: subjectSamples.get(e.id) ?? [],
       ...(e.presence ? { there: presenceWords(e.presence, shot.duration)! } : {}),
       inFrameShare: round3((inFrameCount.get(e.id) ?? 0) / (e.presence ? Math.max(1, thereCount.get(e.id) ?? 0) : fineN)),
@@ -1274,7 +1560,7 @@ export const LAYOUT_VIEW_MEASURES: ViewMeasures = {
   project: projectPoint,
   sizeOf: (camera, state, heightM) => {
     const away = Math.hypot(camera.position.x - state.position.x, camera.position.y - state.position.y - heightM, camera.position.z - state.position.z);
-    return sizeFromFill(heightM / (2 * Math.max(away, NEAR) * Math.tan(camera.vfov / 2)));
+    return sizeFromFill(heightM / (2 * Math.max(away, Math.min(NEAR_M, heightM / 20)) * Math.tan(camera.vfov / 2)));
   },
 };
 
@@ -1452,7 +1738,7 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
   const c = r.camera;
   const lines: string[] = [];
   lines.push(
-    `SHOT ${r.shotId} "${r.shotName}" ${r.durationS}s ${r.fps}fps ${r.aspect} ${r.sensor} rig:${r.rig}${r.aimLock ? ` aim-lock:${r.aimLock}` : ''} entities:${r.entityCount}`,
+    `SHOT ${r.shotId} "${r.shotName}" ${r.durationS}s ${r.fps}fps ${r.aspect} ${r.sensor} rig:${r.rig}${r.cameraPath === 'flow' ? ' path:flow' : ''}${r.aimLock ? ` aim-lock:${r.aimLock}` : ''} entities:${r.entityCount}`,
   );
   const cs = (s: CameraSample) =>
     `t${f1(s.t)} (${f1(s.position.x)},${f1(s.position.y)},${f1(s.position.z)}) pan${Math.round(s.panDeg)} tilt${Math.round(s.tiltDeg)}${s.rollDeg ? ` roll${Math.round(s.rollDeg)}` : ''} ${Math.round(s.focalMm)}mm`;
@@ -1469,10 +1755,10 @@ function renderShotWith(r: LayoutShotReport, plan: RenderPlan, askWords?: string
       const pos = plan.pos
         ? ` (${f1(x.position.x)},${f1(x.position.z)}${x.position.y > 0.05 ? `,y${f1(x.position.y)}` : ''})`
         : '';
-      const view = x.inFrame ? `${x.size} @${f2(x.screen!.x)},${f2(x.screen!.y)} ${x.facing}` : `off-frame ${x.facing}`;
+      const view = x.inFrame ? `${x.size} @${f2(x.screen!.x)},${f2(x.screen!.y)}${x.covers ? ` covers ${Math.max(1, Math.round(x.covers * 100))}%` : ''}${x.people !== undefined ? ` ${x.people} of ${s.people}` : ''} ${x.facing}` : `off-frame ${x.facing}`;
       return `t${f1(x.t)}${pos} ${view}${x.speed > 0.05 ? ` ${f1(x.speed)}m/s` : ''}`;
     });
-    lines.push(`${s.label} [${s.id} ${s.assetId}]${s.there ? ` ${s.there}` : ''} in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
+    lines.push(`${s.label} [${s.id} ${s.assetId}]${s.size ? ` ${s.size}` : ''}${s.there ? ` ${s.there}` : ''} in-frame ${Math.round(s.inFrameShare * 100)}%: ${parts.join(' | ')}`);
   }
   const left = r.subjects.slice(shown.length).map((s) => s.id);
   if (left.length) lines.push(`(+${left.length} more labelled subjects${plan.leftOutIds ? `: ${someIds(left)}` : ''}${askWords ? `. ${askWords}` : ''})`);

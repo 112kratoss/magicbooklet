@@ -217,4 +217,17 @@ describe("a held transform's readout", () => {
     expect(modalFigures(held({ kind: 'size' }), { ...NO_MODAL_DELTA, scale: 1.5 }).values).toEqual([{ axis: null, text: '× 1.5' }]);
     expect(modalFigures(held({ axis: 'x' }), { ...NO_MODAL_DELTA, dx: -0.001 }).values).toEqual([{ axis: 'x', text: '0 m' }]);
   });
+
+  it('sizes one side of a shape, and only of a shape', () => {
+    const shape = held({ kind: 'size', shapes: true });
+    expect(after(held({ kind: 'size' }), 'x').axis).toBeNull();
+    expect(after(held({ kind: 'turn', shapes: true }), 'x').axis).toBeNull();
+    const tall = after(shape, 'y');
+    expect(tall.axis).toBe('y');
+    expect(after(tall, 'y').axis).toBeNull();
+    expect(modalDelta(after(tall, '3'), pointer({}))).toEqual({ ...NO_MODAL_DELTA, scale: 3, sizeAxis: 'y' });
+    expect(modalDelta(tall, pointer({ screen: { x: 300, y: 100 } }))).toEqual({ ...NO_MODAL_DELTA, scale: 2, sizeAxis: 'y' });
+    expect(modalDelta(shape, pointer({ screen: { x: 300, y: 100 } }))).toEqual({ ...NO_MODAL_DELTA, scale: 2 });
+    expect(modalFigures(tall, { ...NO_MODAL_DELTA, scale: 2 })).toEqual({ axis: 'y', values: [{ axis: 'y', text: '× 2' }] });
+  });
 });

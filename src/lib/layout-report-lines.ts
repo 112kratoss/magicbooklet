@@ -18,6 +18,8 @@ import { faceReportLines, type ViewMeasures } from './layout-face-report';
 import { directionReportLines } from './layout-direction-report';
 import { effectReportLines, type LayoutShotEffect } from './layout-effects-report';
 
+import { cameraMomentLines } from './layout-camera-report-lines';
+
 export interface LayoutReportLine {
   /** Capitals, one word: what the line begins with, and what it is asked for by. */
   name: string;
@@ -40,4 +42,5 @@ export const LAYOUT_REPORT_LINES: Readonly<Record<string, LayoutReportLines>> = 
   direction: directionReportLines,
   face: faceReportLines,
   effects: ({ effects = [] }) => effectReportLines(effects),
+  shake_and_focus: cameraMomentLines,
 };

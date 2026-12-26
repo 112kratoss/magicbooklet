@@ -140,6 +140,20 @@ describe('the flat look of a layout clip', () => {
     expect(wall.g).toBeCloseTo(wall.b, 6);
   });
 
+  it('leaves a pane of a thing to be looked through, and water and a cloud a body', () => {
+    const parts = build();
+    const clear = (opacity: number) => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ color: 0x99aabb, transparent: true, opacity }));
+    const [pane, water] = [clear(0.3), clear(0.8)];
+    parts.subjects[2].root.add(pane, water);
+    const undo = applyFlatLook({ scene: parts.scene, subjects: () => parts.subjects });
+    const look = ({ material }: THREE.Mesh) => [(material as THREE.Material).transparent, (material as THREE.Material).opacity];
+    expect(look(pane)).toEqual([true, 0.3]);
+    expect(look(water)).toEqual([false, 1]);
+    expect(look(parts.unlabelled)).toEqual([false, 1]);
+    undo();
+    expect(look(pane)).toEqual([true, 0.3]);
+  });
+
   it('keeps a part marked as an accent lighter or darker than its subject, labelled or not, and puts it back', () => {
     // A face's eyes, teeth and the inside of its mouth: in one colour a face cannot be read.
     const parts = build();

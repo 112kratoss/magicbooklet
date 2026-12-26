@@ -15,6 +15,7 @@
 
 import type { GaitId, V3 } from '@/vendor/blockout/engine/types';
 import { mulberry32 } from '@/vendor/blockout/engine/random';
+import { giantPace } from '@/vendor/blockout/engine/assets';
 
 import { layoutRunSpeed } from './layout-doc-validator';
 import type { Joints } from './layout-mannequin';
@@ -41,6 +42,8 @@ export interface ChasePerformer {
 export interface FootChase {
   /** The one who runs first, then whoever is after them, nearest first. */
   assetIds: readonly string[];
+  /** How many times their natural size each of them is, in the same order. 1 each when left out. */
+  scales?: readonly number[];
   /** Where the runner is as the shot begins, and which way they run. */
   origin: { x: number; z: number; heading: number };
   durationS: number;
@@ -175,9 +178,37 @@ const moved = (moments: readonly Moment[], by: number): Moment[] => moments.map(
 
 /* ----------------------------------------- the chase ----------------------------------------- */
 
-export function planFootChase({ assetIds, origin, durationS, seed, ending }: FootChase): ChasePerformer[] {
+/** What a speed is to somebody of a size: a giant's steps are longer, a small one's shorter. */
+const forTheirSize = (speed: number, scale: number): number => speed / (scale < 1 ? scale : giantPace(scale));
+/** Metres a second that leave time for everything a chase has in it; every grown person and child has them. */
+const UNHURRIED = 3;
+/** Slower than this, for their size, and somebody who runs for their life is standing about. */
+const SLOWEST = 0.8;
+
+/** What everybody can keep up, m/s: an ordinary pace at the largest one's size, unless one of them cannot. */
+const paceOf = (assetIds: readonly string[], scales: readonly number[]): number =>
+  Math.min(PACE * Math.max(...scales), ...assetIds.map((assetId, i) => layoutRunSpeed(assetId, scales[i]) * WITHIN_REACH));
+
+/** Whether people of these sizes can be in one chase: at what the small ones run the largest must still be on the move. */
+export function canChase(assetIds: readonly string[], scales: readonly number[]): boolean {
+  return forTheirSize(paceOf(assetIds, scales), Math.max(...scales)) >= SLOWEST;
+}
+
+/**
+ * Planned in a world shrunk, or grown, until the largest of them is a person's size, and put back at
+ * the real one: the gaps, the bends and the pace are a person's, and two giants a metre apart are
+ * inside each other.
+ */
+export function planFootChase({ assetIds, scales = assetIds.map(() => 1), origin: from, durationS, seed, ending }: FootChase): ChasePerformer[] {
   const rng = mulberry32(seed);
-  const pace = Math.min(PACE, ...assetIds.map((assetId) => layoutRunSpeed(assetId) * WITHIN_REACH));
+  const unit = Math.max(...scales);
+  const origin = { x: from.x / unit, z: from.z / unit, heading: from.heading };
+  const pace = paceOf(assetIds, scales) / unit;
+  // What a pursuer has to make up in the time there is goes with how fast any of them can go: giants,
+  // who cover fewer of their own lengths a second, begin nearer each other.
+  const slack = Math.min(1, pace / UNHURRIED);
+  /** What room the nth pursuer leaves the runner, against two of the largest one's size. */
+  const room = (nth: number): number => (scales[0]! + scales[nth]!) / 2 / unit;
   const ends = durationS >= SHORTEST_ENDING_S;
   const caught = ending !== 'escape';
   /** The moment the pursuer has them; past the shot's end where nobody is caught. */
@@ -189,7 +220,9 @@ export function planFootChase({ assetIds, origin, durationS, seed, ending }: Foo
   const stretch = Math.min(caughtAt, givesUpAt, durationS);
   const leapAt = stretch >= 3 ? stretch * (0.3 + rng() * 0.08) : null;
   const lookAt = stretch >= 5 ? stretch * (0.64 + rng() * 0.08) : null;
-  const stumbleAt = leapAt === null ? null : leapAt + GAP.first / pace;
+  // Where the leap was, by when they are there; a giant takes a while, and may have them first.
+  const reachedAt = leapAt === null ? Infinity : leapAt + GAP.first / pace;
+  const stumbleAt = reachedAt < stretch - 1 ? reachedAt : null;
 
   /** How fast the runner goes, as a part of the pace. */
   const effort = (t: number): number => {
@@ -210,19 +243,20 @@ export function planFootChase({ assetIds, origin, durationS, seed, ending }: Foo
 
   /** How far behind the runner the nth pursuer is. */
   const gapAt = (nth: number, t: number): number => {
-    const from = GAP.first + GAP.next * (nth - 1);
+    const closest = CLOSEST * room(nth);
+    const from = slack === 1 && closest === CLOSEST ? GAP.first + GAP.next * (nth - 1) : closest + (GAP.first - CLOSEST) * slack + GAP.next * (nth - 1);
     if (caught) {
       if (nth === 1) {
         // Hands on them at arm's length; then the runner goes down ahead, and they lie behind.
-        const reached = from + (CLOSEST - from) * smooth(t / Math.min(caughtAt, durationS));
-        if (t >= caughtAt) return CLOSEST + 0.45 * smooth((t - caughtAt) / 0.5);
-        const stumbles = stumbleAt === null ? 0 : 0.9 * bump(t, stumbleAt + 0.6, 1);
-        return Math.max(CLOSEST, reached + stumbles - (lookAt === null ? 0 : 0.5 * bump(t, lookAt + 0.5, 1)));
+        const reached = from + (closest - from) * smooth(t / Math.min(caughtAt, durationS));
+        if (t >= caughtAt) return closest + 0.45 * smooth((t - caughtAt) / 0.5);
+        const stumbles = stumbleAt === null ? 0 : 0.9 * slack * bump(t, stumbleAt + 0.6, 1);
+        return Math.max(closest, reached + stumbles - (lookAt === null ? 0 : 0.5 * slack * bump(t, lookAt + 0.5, 1)));
       }
       // The others pull up behind the two on the ground, one behind another.
-      return from + (GAP.first + 0.6 + GAP.next * (nth - 2) - from) * smooth(t / durationS);
+      return from - 0.9 * slack * smooth(t / durationS);
     }
-    const away = from * (1 + 0.5 * smooth(t / durationS)) + (nth === 1 && stumbleAt !== null ? 0.9 * bump(t, stumbleAt + 0.6, 1) : 0);
+    const away = from * (1 + 0.5 * smooth(t / durationS)) + (nth === 1 && stumbleAt !== null ? 0.9 * slack * bump(t, stumbleAt + 0.6, 1) : 0);
     if (t <= givesUpAt) return away;
     // Out of breath: what they had run by then and the few steps it takes to stop.
     const stopping = t - givesUpAt;
@@ -235,7 +269,8 @@ export function planFootChase({ assetIds, origin, durationS, seed, ending }: Foo
   const course = layCourse(origin, length, rng() < 0.5 ? 1 : -1, 22 + rng() * 8);
 
   const step = Math.max(STEP_S, durationS / MOST_STEPS);
-  const perform = (assetId: string, distanceAt: (t: number) => number, right: number, acts: readonly Moment[][]): ChasePerformer => {
+  const perform = (nth: number, distanceAt: (t: number) => number, right: number, acts: readonly Moment[][]): ChasePerformer => {
+    const [assetId, scale] = [assetIds[nth]!, scales[nth]!];
     const inShot = acts.map((act) => act.filter((moment) => moment.at >= 0 && moment.at <= durationS + 1e-6)).filter((act) => act.length > 0);
     /** The gait's own marks: not so near a pose's that one crowds the other out. */
     const strides: number[] = [];
@@ -248,7 +283,7 @@ export function planFootChase({ assetIds, origin, durationS, seed, ending }: Foo
     /** What they go at as they come to a moment: a stride for the speed, and on their feet once they have stopped. */
     const gaitAt = (t: number): GaitId => {
       const from = Math.max(0, t - 0.15);
-      const speed = (distanceAt(from + 0.15) - distanceAt(from)) / 0.15;
+      const speed = forTheirSize(((distanceAt(from + 0.15) - distanceAt(from)) / 0.15) * unit, scale);
       return speed > 3.4 ? 'run' : speed > 1.9 ? 'jog' : speed > 0.4 ? 'walk' : 'stand';
     };
     const markAt = (t: number, moment?: Moment): ChaseMark => {
@@ -260,7 +295,7 @@ export function planFootChase({ assetIds, origin, durationS, seed, ending }: Foo
         hold: 0,
         easeIn: 0,
         easeOut: 0,
-        position: { x, y: air, z },
+        position: { x: x * unit, y: air * scale, z: z * unit },
         gait: moment && !moment.running ? 'stand' : gaitAt(t),
         arriveHeading: heading,
         keepFacing: true,
@@ -272,19 +307,19 @@ export function planFootChase({ assetIds, origin, durationS, seed, ending }: Foo
       ...inShot.flat().map((moment) => markAt(Math.min(moment.at, durationS), moment)),
     ].sort((a, b) => a.time - b.time);
     const start = course.at(distanceAt(0), right);
-    return { position: { x: start.x, y: 0, z: start.z }, rotationY: start.heading, marks };
+    return { position: { x: start.x * unit, y: 0, z: start.z * unit }, rotationY: start.heading, marks };
   };
 
-  return assetIds.map((assetId, i) => {
+  return assetIds.map((_, i) => {
     if (i === 0) {
-      return perform(assetId, runnerAt, 0, [
+      return perform(i, runnerAt, 0, [
         ...(leapAt === null ? [] : [moved(LEAP, leapAt)]),
         ...(lookAt === null ? [] : [moved(LOOK_BACK, lookAt)]),
         ...(caughtAt < durationS ? [moved(BROUGHT_DOWN, caughtAt)] : []),
       ]);
     }
     const right = i === 1 ? 0 : i % 2 === 0 ? LANE : -LANE;
-    return perform(assetId, (t) => runnerAt(t) - gapAt(i, t), right, [
+    return perform(i, (t) => runnerAt(t) - gapAt(i, t), right, [
       ...(i === 1 && stumbleAt !== null ? [moved(STUMBLE, stumbleAt)] : []),
       ...(i === 1 && caughtAt < durationS ? [moved(DIVE, caughtAt)] : []),
       ...(givesUpAt < durationS ? [moved(OUT_OF_BREATH, givesUpAt)] : []),

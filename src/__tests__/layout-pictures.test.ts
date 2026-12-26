@@ -13,9 +13,9 @@ import { drawLine, write, writingWidth } from '@/lib/layout-picture-letters';
 import { PictureOverBudget, drawPicture } from '@/lib/layout-picture-raster';
 import { PictureStage } from '@/lib/layout-picture-stage';
 import { LAYOUT_PICTURE_LIMITS, drawLayoutPictures } from '@/lib/layout-pictures';
+import { ShotEvaluator } from '@/vendor/blockout/engine/evaluate';
 
-function made(ops: Record<string, unknown>[]): LayoutDoc {
-  let doc = createLayoutDoc({ docId: 'sheet', name: 'Sheet' });
+function made(ops: Record<string, unknown>[], doc: LayoutDoc = createLayoutDoc({ docId: 'sheet', name: 'Sheet' })): LayoutDoc {
   for (let first = 0; first < ops.length; first += 80) {
     const result = applyLayoutOps(doc, ops.slice(first, first + 80));
     if (!result.ok) throw new Error(JSON.stringify(result.errors));
@@ -95,6 +95,31 @@ describe('the pictures of a layout', () => {
     expect((await seen(0, effect('wet', 'rain', { strength: 1 }))).hidden).toEqual([]);
   });
 
+  it('has the camera flow through its keys and shake as the shot does, and a plan of the way it goes without the shakes', async () => {
+    const keys = [[0, -4, 5], [3, 0, 6], [6, 4, 5]].map(([time, x, z]) => ({ time, x, y: 1.6, z, lookAt: { x: 0, y: 1, z: 0 } }));
+    const doc = (path: string, shakes: Record<string, unknown>[] = []) =>
+      made([add('ana', 'person.woman', 0, 0), { op: 'set_camera_marks', shotId: 'sh1', marks: keys }, { op: 'set_camera_options', shotId: 'sh1', path }, { op: 'set_camera_shakes', shotId: 'sh1', shakes }]);
+    const [flows, stops, shaken] = [doc('flow'), doc('stops'), doc('flow', [{ atS: 2, strength: 1 }])];
+    // What the studio is drawn from is what a picture is drawn from: the shot's own evaluator.
+    for (const layout of [flows, stops, shaken]) {
+      const [scene, shot] = [layout.scenes[0]!, layout.scenes[0]!.shots[0]!];
+      const stage = new PictureStage(scene, shot);
+      const evaluator = new ShotEvaluator(scene, shot);
+      for (const time of [0, 1, 2, 2.05, 3, 5]) {
+        stage.poseAt(time);
+        const { position, pan } = evaluator.evaluate(time).camera;
+        expect(stage.camera.position.toArray()).toEqual([position.x, position.y, position.z]);
+        expect(stage.camera.rotation.y).toBe(pan);
+      }
+    }
+    const at = async (layout: LayoutDoc, time: number) => (await drawLayoutPictures(layout, { kind: 'shot', shotId: 'sh1', at: [time] })).image.data;
+    expect(await at(flows, 1)).not.toBe(await at(stops, 1));
+    expect(await at(shaken, 2.05)).not.toBe(await at(flows, 2.05));
+    expect(await at(shaken, 1)).toBe(await at(flows, 1));
+    const plan = async (layout: LayoutDoc) => (await drawLayoutPictures(layout, { kind: 'above', shotId: 'sh1' })).image.data;
+    expect(await plan(shaken)).toBe(await plan(flows));
+  });
+
   it('shows twelve shots at most and names the rest', async () => {
     const doc = made([add('ana', 'person.woman', 0, 0), camera('sh1', 0, 6), ...shots(11)]);
     const all = doc.scenes[0]!.shots.map((shot) => shot.id);
@@ -111,6 +136,122 @@ describe('the pictures of a layout', () => {
     expect([notDrawn, coarse]).toEqual([[], []]);
     expect(Buffer.from(image.data, 'base64').byteLength).toBeLessThan(512 * 1024);
   }, 60_000);
+
+  it('draws the most people a scene’s crowds may be, forty things of many round parts, and a stage of 4 km', async () => {
+    const crowds = [600, 600, 600, 200].map((count, index) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: `crowd${index}`, count, x: index % 2 ? 14 : -14, z: index < 2 ? -16 : -40, doing: 'cheer' }));
+    const parts = Array.from({ length: 24 }, (_, index) => ({ shape: ['sphere', 'ring', 'capsule'][index % 3], size: { x: 1, y: 1, z: 1 }, x: (index % 5) - 2, y: Math.floor(index / 5) }));
+    const things = Array.from({ length: 40 }, (_, index) => ({ op: 'build_object', sceneId: 'sc1', entityId: `b${index}`, x: ((index % 8) - 3.5) * 6, z: -6 - Math.floor(index / 8) * 6, parts }));
+    const above = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 14, z: 14, lookAt: { x: 0, y: 1, z: -24 }, focalLengthMm: 24 } };
+    const ground = { op: 'set_environment', sceneId: 'sc1', kit: 'env.openGround', widthM: 4000, depthM: 4000, surface: 'water', backdrop: 'mountains' };
+    for (const ops of [[...crowds, above], [...things, above], [ground, add('ana', 'person.woman', 0, 0, { label: 'Ana' }), camera('sh1', 0, 6)]]) {
+      const sheet = await drawLayoutPictures(made(ops), { kind: 'shot', shotId: 'sh1' });
+      expect(sheet.notDrawn).toEqual([]);
+      expect(sheet.drawn).toHaveLength(LAYOUT_PICTURE_LIMITS.shotFrames);
+      expect(sheet.words).not.toContain('plain box');
+      expect((await drawLayoutPictures(made(ops), { kind: 'above', shotId: 'sh1' })).drawn).toHaveLength(1);
+    }
+  }, 60_000);
+
+  it('draws two thousand people however their crowds are cut, with the most dragons beside them too', async () => {
+    const view = { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 9, z: 12, lookAt: { x: 0, y: 1, z: -30 }, focalLengthMm: 24 } };
+    const crowd = (id: string, count: number, x: number, z: number) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: id, count, x, z, headingDeg: 180, doing: 'cheer' });
+    const four = [crowd('a', 600, -17, -20), crowd('b', 600, 17, -20), crowd('c', 600, -17, -46), crowd('d', 200, 14, -46)];
+    const thirteen = Array.from({ length: 13 }, (_, index) => crowd(`c${index}`, 150, ((index % 5) - 2) * 17, -14 - Math.floor(index / 5) * 13));
+    const dragons = Array.from({ length: 36 }, (_, index) => add(`e${index}`, 'animal.dragon', ((index % 6) - 2.5) * 14, -20 - Math.floor(index / 6) * 14));
+    for (const ops of [four, thirteen, [...four, ...dragons]]) {
+      const { drawn, notDrawn } = await drawLayoutPictures(made([...ops, view]), { kind: 'shot', shotId: 'sh1' });
+      expect([drawn.length, notDrawn]).toEqual([LAYOUT_PICTURE_LIMITS.shotFrames, []]);
+    }
+  }, 60_000);
+
+  it('finds a scene too full to draw soon, is charged for it, and never says to ask again', async () => {
+    // The most people there may be, and the most dragons, one in another: nothing coarse enough is under the limit.
+    const full = [
+      ...[600, 600, 600, 200].map((count, index) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: `c${index}`, count, x: (index % 2) * 34 - 17, z: -20 - Math.floor(index / 2) * 26, headingDeg: 180, doing: 'cheer' })),
+      ...Array.from({ length: 36 }, (_, index) => add(`e${index}`, 'animal.dragon', ((index % 6) - 2.5) * 3, -20 - Math.floor(index / 6) * 3)),
+      { op: 'set_camera', shotId: 'sh1', mark: { x: 0, y: 9, z: 12, lookAt: { x: 0, y: 1, z: -30 }, focalLengthMm: 24 } },
+    ];
+    const framed = vi.spyOn(PictureStage.prototype, 'frameAt');
+    try {
+      const doc = made([...full, ...shots(11), ...shots(11).map(({ shotId }) => ({ ...(full.at(-1) as Record<string, unknown>), shotId }))]);
+      await expect(drawLayoutPictures(doc, { kind: 'shots', shotIds: doc.scenes[0]!.shots.map((shot) => shot.id) })).rejects.toThrow(PictureOverBudget);
+      // One frame of a shot tells of its others, and each is charged: not twenty-four of them.
+      expect(framed.mock.calls.length).toBeLessThanOrEqual(Math.ceil(LAYOUT_PICTURE_LIMITS.work / LAYOUT_PICTURE_LIMITS.frameWork));
+      // Beside a shot that can be drawn it is named, with what is so of it.
+      const empty = made([{ op: 'set_camera', shotId: 'more10', mark: { x: 0, y: 1.6, z: 40, panDeg: 180, tiltDeg: 0 } }], doc);
+      const { words, drawn, notDrawn } = await drawLayoutPictures(empty, { kind: 'shots', shotIds: ['sh1', 'more10'] });
+      expect(drawn.map((one) => one.shot_id)).toEqual(['more10', 'more10']);
+      expect(notDrawn).toEqual(['sh1 at 0 s', 'sh1 at 8 s']);
+      expect(words).toContain('Too full to draw at this moment: sh1 at 0 s, sh1 at 8 s. Asking for the same moment again gives the same');
+      expect(words).not.toContain('ask for these by themselves');
+    } finally {
+      framed.mockRestore();
+    }
+  }, 60_000);
+
+  it('goes on past a moment that is too full to one that is not', async () => {
+    const doc = made([
+      ...[600, 600, 600, 200].map((count, index) => ({ op: 'add_crowd', sceneId: 'sc1', entityId: `c${index}`, count, x: (index % 2) * 34 - 17, z: -20 - Math.floor(index / 2) * 26, headingDeg: 180, doing: 'cheer' })),
+      ...Array.from({ length: 35 }, (_, index) => add(`e${index}`, 'animal.dragon', ((index % 6) - 2.5) * 3, -20 - Math.floor(index / 6) * 3)),
+      add('ana', 'person.woman', 0, 20, { label: 'Ana' }),
+      { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 0, x: 0, y: 9, z: 12, panDeg: 0, tiltDeg: -10, focalLengthMm: 24 } },
+      { op: 'add_camera_mark', shotId: 'sh1', mark: { time: 1, x: 0, y: 1.6, z: 12, panDeg: 180, tiltDeg: 0, focalLengthMm: 35 } },
+    ]);
+    const { drawn, notDrawn, words } = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1' });
+    expect(drawn.map((one) => one.at_s)).toEqual([1.6, 3.2, 4.8, 6.4, 8]);
+    expect(notDrawn).toEqual(['sh1 at 0 s']);
+    expect(words).toContain('Too full to draw at this moment: sh1 at 0 s.');
+    expect(words).not.toContain('Not tried');
+    // After two in a row the rest are left, and said to be.
+    const still = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [0, 0.01, 0.02, 0.03] }).catch((error: unknown) => error);
+    expect(still).toBeInstanceOf(PictureOverBudget);
+    const later = await drawLayoutPictures(doc, { kind: 'shot', shotId: 'sh1', at: [5, 0, 0.01, 6] });
+    expect(later.drawn.map((one) => one.at_s)).toEqual([5]);
+    expect(later.words).toContain('Not tried after two of those: sh1 at 6 s.');
+  }, 60_000);
+
+  it('moves no limbs along the paths of a plan, only at the moment it draws', async () => {
+    const posed = vi.spyOn(THREE.InstancedMesh.prototype, 'setMatrixAt');
+    try {
+      const doc = made([{ op: 'update_shot', shotId: 'sh1', durationS: 60 }, { op: 'add_crowd', sceneId: 'sc1', entityId: 'fans', count: 600, x: 0, z: -20, doing: 'dance' }, camera('sh1', 0, 6)]);
+      await drawLayoutPictures(doc, { kind: 'above', shotId: 'sh1' });
+      // Each person is a body, a head and four limbs of two; three hundred moments of them all would be over a million.
+      expect(posed.mock.calls.length).toBeGreaterThan(0);
+      expect(posed.mock.calls.length).toBeLessThan(600 * 12 * 4);
+    } finally {
+      posed.mockRestore();
+    }
+  });
+
+  it('counts the triangles in front of the camera before it makes one of their corners', () => {
+    const scene = new THREE.Scene();
+    const root = new THREE.Group();
+    const many = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), 100);
+    // Ninety in front, ten behind the camera.
+    for (let index = 0; index < 100; index++) many.setMatrixAt(index, new THREE.Matrix4().setPosition((index % 10) - 4.5, 0, index < 90 ? -20 - index : 20));
+    scene.add(root.add(many));
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
+    const corners = vi.spyOn(THREE.Matrix3.prototype, 'getNormalMatrix');
+    const refused = (budget: number): PictureOverBudget => {
+      try {
+        drawPicture({ scene, subjects: [{ id: 'all', root }], camera, width: 40, height: 40, budget });
+      } catch (error) {
+        return error as PictureOverBudget;
+      }
+      throw new Error('it was drawn');
+    };
+    // Twelve triangles each, twelve samples a triangle, and a subject is walked twice.
+    expect(refused(90 * 12 * 12 * 2 - 1).work).toBe(90 * 12 * 12 * 2);
+    expect(corners).not.toHaveBeenCalled();
+    corners.mockRestore();
+    expect(drawPicture({ scene, subjects: [{ id: 'all', root }], camera, width: 40, height: 40 }).work).toBeGreaterThan(90 * 12 * 12 * 2);
+  });
+
+  it('cuts nothing tall open on a plan: what stands under a roof 280 m up is under it', async () => {
+    const doc = made([add('ana', 'person.woman', 0, 0, { label: 'Ana' }), { op: 'build_object', sceneId: 'sc1', entityId: 'roof', x: 0, z: 0, parts: [{ shape: 'box', size: { x: 40, y: 1, z: 40 }, y: 280 }] }, camera('sh1', 0, 6)]);
+    const { hidden } = await drawLayoutPictures(doc, { kind: 'above', shotId: 'sh1' });
+    expect(hidden).toMatchObject([{ entity_id: 'ana', behind: 'roof', hidden_percent: 100 }]);
+  });
 
   it('draws a plan with -z up the page and x to the right, every subject on it', async () => {
     const doc = made([add('north', 'prim.cube', 0, -6, { label: 'N', color: '#ff0000' }), add('east', 'prim.cube', 6, 0, { label: 'E', color: '#0000ff' }), camera('sh1', -6, 6)]);

@@ -95,7 +95,12 @@ describe('the moments of a face', () => {
     const comesTo = staged(turned, { op: 'set_camera_marks', shotId: 'sh1', marks: [camera(0, 9), camera(2, 0)] });
     expect(says(comesTo)).toEqual(['4 smiles warmly, lips closed']);
     const pushed = staged(turned, frame('CU'), { op: 'apply_camera_move', shotId: 'sh1', presetId: 'slow-push-in', subjectId: 'ana' });
-    expect(says(pushed).join(' ')).not.toContain('head');
+    // A lock from before looks under her head at first, and comes to it.
+    const before = structuredClone(pushed);
+    delete before.scenes[0]!.shots[0]!.camera.trackComposes;
+    expect(says(before).join(' ')).not.toContain('head');
+    // One that composes has it from the start, as a still picture has.
+    expect(says(pushed)).toEqual(says(staged(turned, frame('CU'))));
   });
 
   it('join what the head does into one plain sentence', () => {

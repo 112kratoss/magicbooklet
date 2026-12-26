@@ -76,7 +76,7 @@ describe('a layout as an agent reads it', () => {
           {
             shot_id: 'sh1', name: '1A', duration_s: 8, fps: 24, aspect: '16:9',
             camera: {
-              rig: 'sticks', sensor: 'super35', key_count: 1,
+              rig: 'sticks', sensor: 'super35', path: 'flow', key_count: 1,
               keys: [{ mark_id: 'sh1.c1', time: 0, x: 0, y: 1.6, z: 8, pan_deg: 30, tilt_deg: -5, focal_length_mm: 35 }],
             },
           },
@@ -201,7 +201,7 @@ describe('the reports of an edit', () => {
     const [report] = reportShots(both, ['sh1']);
     expect(report!.problems.length).toBeGreaterThan(0);
     expect(report!.problems.every((problem) => problem.severity === 'error')).toBe(true);
-    expect(report!.warnings.map((warning) => [warning.kind, warning.severity])).toEqual([['gait_speed', 'warning']]);
+    expect(report!.warnings.map((warning) => [warning.kind, warning.severity])).toEqual([['nobody_in_frame', 'warning'], ['gait_speed', 'warning']]);
     const line = (start: string) => report!.report.split('\n').find((text) => text.startsWith(start))!;
     expect(line('PROBLEMS')).toBe(`PROBLEMS: ${report!.problems.map((problem) => problem.message).join('; ')}`);
     expect(line('WARNINGS')).toBe(`WARNINGS (advice): ${report!.warnings.map((warning) => warning.message).join('; ')}`);

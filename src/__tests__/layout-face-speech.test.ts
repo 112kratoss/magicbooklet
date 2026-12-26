@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LayoutCue } from '@/lib/layout-cues';
-import { withSpokenMouths, withStillFaces } from '@/lib/layout-face-speech';
+import { withSpokenMouths } from '@/lib/layout-face-speech';
 import type { EntityState } from '@/vendor/blockout/engine/types';
 
 // Whoever says a line of the shot moves their mouth, over the face they wear.
@@ -53,9 +53,5 @@ describe('the mouth of whoever speaks', () => {
       expect([jaw[0], jaw[100], jaw[300], jaw[400]]).toEqual([held, held, held, held]);
       expect(Math.max(...jaw.map((value, index) => Math.abs(value - (jaw[index - 1] ?? value)))), `${held}`).toBeLessThan(0.16);
     }
-  });
-
-  it('is still where only places are asked for, and the rest of the body is not', () => {
-    expect(withStillFaces(state({ faceJaw: 1, faceSmile: 0.4, headY: 0.3, torsoX: 0.1 })).entities[0]!.joints).toEqual({ headY: 0.3, torsoX: 0.1 });
   });
 });

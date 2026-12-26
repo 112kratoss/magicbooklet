@@ -838,7 +838,7 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
 
 | Tool | What it does |
 |---|---|
-| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky) and a street with its `road` (the axis it runs along, its centre line and its width). With nothing asked, an overview and the short lists whole. |
+| `list_layout_assets` | What a layout can hold, searched by kind and words, and with `operations` the fields of up to ten operations. A set comes with its floor (`floor_m`: `x` and `z` ranges in metres, null for the sky; one that takes a size with what it `takes` instead) and a street with its `road` (the axis it runs along, its centre line and its width); searched by its name, with what stands in it (`stands_in_it`, up to four sets an answer). With nothing asked, an overview and the short lists whole. |
 | `list_layouts` | The creator's layouts, the one changed last first. |
 | `create_layout` | A new private layout, empty or with a first batch applied. Each call makes one, unless it carries an `idempotency_key` a layout was already made with, which is then the answer (`idempotent_replay: true`), as it stands now. The key is optional and shown with no example: a model asked for a UUID often sends a well-known one, and would be handed an older layout as if it were new. |
 | `get_layout` | Scenes, subjects and shots with their ids, `doc_version`, and the shot report: what the camera sees, in text. Marks are given whole for a small layout and by `marks_of` for a large one. `report_on` (up to 20 entity ids, or names of lines such as `FIGHT`) makes the report of those alone. `pictures` draws it: `shot` (six frames through its camera, or up to six moments in `pictures_at`), `above` (its plan) or `all` (the start and end of every shot, twelve shots at most). `for_model` (a video model's id) adds `handoff`: the prompt for making the shot on that model, its settings and input slots, what does not fit, what words leave loose and what the layout does not say ("The handoff to a model", below). |
@@ -903,12 +903,24 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   looks out at. ACTION is made of moments, and
   each part of the studio adds its own (`layout-handoff-moments.ts`,
   `layout-handoff-providers.ts`): who goes where, and a fight blow by blow with what comes of each, its
-  steps between the blows left to it; the lightest are left out when the prompt is longer than the model
-  works best with, and `left_out` says which. The size, the side and the height give way before a move
-  or a blow does. That the camera holds still never does, and nothing is left out for it. It invents nothing: `missing` lists the goal, looks
-  and sounds the layout does not hold. Where someone in the shot has a picture, the prompt calls it by
-  an @name (`@june`) and `inputs` gives its slot, `handle`, `label` and `generation_id`, with no
-  address: the agent gets that from `get_generation`. Every `@` of the creator's own words is taken
+  steps between the blows left to it. When the prompt is longer than the model works best with, figures
+  go before anything anybody does (`layout-handoff-shorten.ts`): details and the last frame, then where
+  each move ends, then the camera's metres, degrees and lens, then the per cent and the share of the
+  height in the first frame, and only then a move, the lightest first. `left_out` says what went. That
+  the camera holds still never does, nor the creator's own words, nor the seconds of a film's cuts. The
+  jolts of the camera and its focus have their seconds there, for a model that takes the clip too ("The
+  blast shakes the camera at 4 s"), and a camera that is jolted "stays in its place" and does not "hold
+  still". A jump of the camera is told as one, and so is a whip, with who is in the picture after it; of
+  a camera with more than four moves the smallest go with their neighbours, and one that goes along with
+  somebody is one sentence. It invents nothing: `missing` lists the goal, looks and sounds the layout does not hold. With
+  a film's id as `shot_id` it is one prompt with a part for each cut (`layout-handoff-film.ts`), each
+  with its seconds in the film and a camera of its own, and what the film says once (looks, sound)
+  once; `cuts` lists the parts with their seconds (their words are in the prompt), and `runs` says where
+  to part a film that is longer than the model makes in one run, only into lengths the model has
+  (`run_s`). The studio's Deliver writes the same words. Where someone in the shot has a
+  picture, the prompt calls it by an @name (`@june`) and `inputs` gives its slot, `handle`, `label`
+  and `generation_id`, with no address: the agent gets that from `get_generation`. Every `@` of the
+  creator's own words is taken
   out first ("@JUNE" is JUNE), because a start refuses a prompt that names a picture it was not given.
   What a start of that model would refuse is in `does_not_fit`: a length its reference runs do not
   have, more pictures than it takes beside a clip, a start frame it cannot do without, and a prompt too
@@ -941,7 +953,10 @@ tools, on `/api/mcp` only (`src/lib/mcp-layout-tools.ts`); the posting server ha
   in samples before any is drawn, so the same layout gives the same bytes on a busy server. A plan
   has a limit and a frame has one (`planWork`, `frameWork`), since each holds the server without a
   break: past it the picture is drawn coarse and says so. An answer has one for all its frames
-  (`work`): the ones past it are not drawn, and are named. A plan's paths are paid from `planWork`
+  (`work`): the ones past it are not drawn, and are named. A scene with more in it than a frame may
+  cost even coarse is found out from its triangles, before their corners are made; that is charged
+  like a frame, and the shot's next moment is tried, up to two such in a row; the words say which
+  moment is too full, which asking for it again does not change. A plan's paths are paid from `planWork`
   too, up to `poseWork`: marks that crowd together share a moment, wider apart the more it would
   cost (and then the answer says how many have none of their own), and other calls get a turn every
   50 moments. On the dev Mac a limit's worth is about a
@@ -1050,8 +1065,8 @@ order by created_at desc;
   the shot and the title; with something unsaved the choice between the newer version and a copy
   comes up at once. It waits while the creator drags, has typed something a field has not written
   yet, or a clip is being drawn or stored.
-- **The operations' fields are not in the tool list.** As JSON Schema they are 18 KB, which every
-  connected agent would carry in every conversation. `edit_layout` names the 37 operations and
+- **The operations' fields are not in the tool list.** As JSON Schema they are 31 KB, which every
+  connected agent would carry in every conversation. `edit_layout` names the 42 operations and
   passes their fields through; the server's own parser judges them. The names are written once, in
   `edit_layout`: `create_layout` and `list_layout_assets` say they take the same, and answer a wrong
   one with the whole list. A test keeps the seven tools under 12,000 characters.
@@ -1089,13 +1104,97 @@ order by created_at desc;
   chat assistant before its change and after. `findLayoutHidden` is the one door to it.
   What it may cost is counted for all of an answer's shots together (`LAYOUT_HIDDEN_LIMITS.work`), the
   marks and the points between them with it: an equal share for each shot, then what is left to the one
-  that needs the least. On the dev Mac (M4, 2026-12-25) that came to 5 to 25 ms for a few people,
+  that needs the least. A crowd (`add_crowd`) is one thing that hides and is hidden, and of one nobody
+  asked about only whoever can stand in front of somebody is drawn: 20 ms for 600 people, 33 ms for the
+  2,000 a scene may hold. On the dev Mac (M4, 2026-12-25) the rest came to 5 to 25 ms for a few people,
   0.15 s for a crowd of 40, 0.18 s at the most for 40 of any one model, and 0.26 s for the heaviest
   layout tried: 40 people with 110 marks each and eight points to a mark, four shots of a minute, whose
   reports take 0.38 s without it. A shot the work does not reach, or one that could not be drawn
   (`layout_hidden_failed` in the log), says so (`hidden_unknown`) in place of "PROBLEMS: none", with
   "read this shot alone" only where the work would then reach. Whoever was hidden at each of the looks
   it did have is a warning, "at every moment looked at".
+- **Things have real sizes** (2026-12-24). `add_entity` and `move_entity` take `heightM`, how tall
+  in metres, for anything, and `size` (`x` across, `y` tall, `z` along) for a shape alone; one of
+  `scale`, `heightM` and `size` at a time. A thing may be 0.02 to 100 times its natural size, stand
+  2 km from the middle and 1 km up, and be at most 2 km across and 1 km tall. A layout shows a sized
+  shape as `size` and a giant or a toy as `height_m`, and whoever rides a thing that is made larger
+  goes up with its seat. A camera is put as near and as low as the thing it frames is small, and as
+  far as it is large: beside a toy it may be 2 mm up. A chase is run at the size of those in it, and
+  refused only where the largest could hardly move at the pace of the smallest. The report says how tall a sized thing is, how much of the frame it covers,
+  and warns (`no_scale_reference`) where nothing in the frame shows how large a huge thing is.
+- **`build_object` makes what no stand-in is like**, from 1 to 24 solids (box, sphere, cylinder,
+  cone, wedge, ring, capsule). A part's `y` is its lowest point, so nothing can be put under the
+  ground. Sent again with the same `entityId` it rebuilds the thing where the call says and keeps
+  its marks, its label and its heading unless new ones are given. A layout gives a thing's `parts`
+  as they are kept, with the `scale` beside them where it has one, and `build_object` takes both
+  back; up to 8,000 characters in one answer, past which it says `part_count` alone, and `marks_of`
+  naming the thing gives them. The report judges people by the parts and not by the box round them
+  (a gate can be walked through), and takes what somebody sits or lies on for a seat, near where they
+  do: the Library's seats, and what was built where it is as high under them as a seat and they are
+  near an edge of it, so a stage, a step and a wall are none (`layout-seats.ts`). A thing counts at the size it was built or is drawn, less 5 cm a side at the most (`TOUCH_M`), so
+  what touches it or leans on it is not in it: the Library's stand-ins by the box they are drawn in,
+  and those that are mostly air (a tree, a streetlight, a bus shelter, a plane) by their own solids
+  (`layout-asset-solids.ts`). People and animals count as rough bodies, each of a crowd for itself, but
+  an animal beside a thing is as long as it is drawn, from its nose to its tail, and goes up stairs with
+  its nose over the third step. Two built things are held part against part. What reaches no higher over somebody's feet than 0.32 m at their
+  size is stepped on, an animal steps as high as its legs allow, and wheels go up a built ramp and over
+  a kerb. In a long shot, or for whoever is quick, the way from one look to the next is held against a
+  thing too, and the time between them halved until neither could have gone through the other
+  (`BuiltOverlaps.passed`); a turn on the spot is not. That check has a most of tries a report (`LAYOUT_OVERLAP_TRIES`, `layout-built-overlap.ts`):
+  forty things of 24 rings in one place took 52 seconds before it had one. Two that have not moved
+  against each other are looked at once; past the limit they are judged by their boxes, in one
+  warning that says so, never as a problem. People, animals and vehicles are looked at first, in the
+  whole shot, then things against things, those of the fewest parts first. Each two have 2,000 tries of
+  their own past the limit (`LAYOUT_OVERLAP_OWN_TRIES`), so that a busy corner does not hide who walks
+  through a wall in another, and the warning names a pair with somebody in it first, then the one whose
+  boxes are deepest in each other. A `color` goes
+  with a `label`: sent with none, on a thing that has none, it is refused.
+- **`add_crowd` is 2 to 600 people as one entity** (`layout-crowd.ts`): how they stand (`block`,
+  `rows`, `ring`, `line`, `scattered`), the room they take and what they do (`stand`, `cheer`,
+  `clap`, `dance`, `sit`, `kneel`). A crowd with marks walks or runs together. Sent again with the
+  same `entityId` it changes that crowd; what is not sent stays, but for the room, which is worked
+  out again when the number or the arrangement changes. A crowd has no other size: `heightM`,
+  `scale` and `size` are refused, and the crowds of a scene are at most 2,000 people between them. A
+  layout gives it back as `crowd`, and the report says how many of its people are in the picture
+  ("142 of 200"), and how many stand past the floor of their set, with what it holds. How finely
+  each person is drawn goes with how many the whole scene has, so 2,000 can be drawn however they
+  are divided.
+  The server's clip draws a crowd, what is built, the creatures and the three stages as the studio's
+  does (0.1 to 0.7 of 255 apart, 2026-12-25), and a clip's time is told by drawing five of its frames,
+  so a crowd is in it: 11 s for four seconds of 600 people, 22 s for six seconds of 1,800.
+- **Three sets take a size** (`layout-stages.ts`): `env.openGround` (10 m to 4 km a side),
+  `env.room` and `env.corridor`, with `widthM`, `depthM`, a `surface`, and `heightM` indoors or a
+  `backdrop` outdoors, all sent with `set_environment`. A field left out keeps what the stage has.
+  A layout gives them back as `stage`; the off-the-floor warning reads the chosen size, and
+  `through_ceiling` warns of a thing taller than its room.
+- **A set says what stands in it** (`layoutSetWords` in `layout-set-places.ts`): its ground, its
+  raised floors and their heights, which sides are closed, its blocks with place, size and height,
+  what is past it, and a few places for people and for a camera. It is told when a set is looked up
+  by its name, when an edit chooses it, and in the message the studio's assistant gets. Nobody
+  writes it by hand: `layout-set-measure.ts` measures the drawn meshes, and
+  `layout-set-places.test.ts` holds two tables to that, `layout-set-places.json` and
+  `layout-set-levels.json`. After a change to a set, or a new one, read what it says and write them
+  again with `npx vitest run src/__tests__/layout-set-places.test.ts -u`.
+- **Whoever is given no height stands on what is under them** (`layout-ground.ts`): a raised floor of
+  the set, a platform, stairs or a slope that was built, or the ground. It is worked out when they
+  are added, moved, marked or staged by a routine, and stored as their height, so a stored layout is
+  never raised by itself. A thing is a floor when it is 2 m broad both ways and at most 2.2 m over
+  what is under it, or a strip of 0.8 m no higher than a kerb. A table, a car and a box are none:
+  for those `y` is sent. Shapes and built things, and what flies or rides, stay as they are sent.
+- **Streets, the alley and the school hallway go on** (`layout-set-onward.ts`,
+  `layout-onward-models.ts`) to 150 m either way, the hallway to 60, and are closed there. How far is
+  stored on the set when it is chosen (`params.goesOnM`), so a layout saved before 2026-12-25 has the
+  20 to 36 m it was staged with until its set is chosen again; `get_layout` gives
+  `set_goes_on_to_z` where one goes on. `env.home` is a furnished home whose walls face in, as a
+  room's do. `env.houseInterior` and `env.houseFull` are drawn as ever and offered no more.
+- **What is looked through is drawn so**, in saved layouts too: a goal's net, the panes of a bus
+  shelter, a gazebo's railing, the cemetery's fence, and the shop windows of `env.downtown`, which
+  stood across the pavement. A net gives way: a ball in it is in nothing's way.
+- **Animals and vehicles that move as they should** (`layout-creatures.ts`,
+  `layout-vehicle-models.ts`): a horse, a wolf, a big cat, an elephant, a horned beast, a giant and
+  a dragon walk, run, sit, lie and fall, and there are a jet, a helicopter, a speedboat and a ship.
+  `animal.horse` and `prop.helicopter`, the engine's own, are still drawn where a layout holds one
+  and still taken by an operation, but are offered no more.
 - **A report says PROBLEMS and WARNINGS, and its lists are called the same.** `problems` holds what
   is wrong and is to be fixed, `warnings` what is advice, each with the words the text has (12 of
   each at most, and the text counts the rest). Until 2026-12-23 `problems` held both, beside a text
@@ -1249,6 +1348,63 @@ order by created_at desc;
   fog. Whoever rides in something that is away is away with it. `get_layout_export` adds the colours to the lines a prompt opens with, where
   the layout is still at the version the clip was drawn from. Times are the scene's, which its shots
   share, as marks are.
+- **A camera flows through its keys, or stops at each** (`path` in a shot's camera, set with
+  `set_camera_options`). A shot made anew since this shipped is stored with `flow` (a copy keeps its
+  original's way, and the studio's New shot is a copy): the camera passes its middle keys at speed and
+  stops only at a key with a hold, or where it turns straight back. A shot stored without the field
+  plays as the engine always had it, halting at every key, and its report carries a warning
+  (`camera_stops`) with the times and the operation that takes it through, for the keys it would go
+  through. A page or a server from
+  before knows no `path` and refuses the layout, so the release is rolled forward, never back.
+- **A camera move in a window of the shot** (`apply_camera_move` with `fromS` or `toS`) changes nothing
+  outside it: before it, and from the shot's next key on, every frame is the one it was. A key put into
+  the camera's way to that end carries the whole way it was put into (`partOf` on the key, the
+  `cameraTravel` feature), for as long as the keys at both ends of it are left as they are, and the
+  camera does not come to rest there. `set_camera_marks` with the keys as `get_layout` lists them leaves
+  them so. The move starts from where the camera is. One
+  whose kind starts elsewhere (a flyover) is jumped to, which the operation's line in `applied` names
+  with its second and how far. The shot's report warns of every such jump (`camera_jumps`), whoever wrote
+  the keys: a cut inside one shot, which a shot of its own avoids.
+- **A film is cuts of the layout's shots** (`set_film`: at most 4 films, 40 cuts each, 60 s). A cut is
+  a window of a shot in that shot's own seconds, comes in as a cut, a fade or a dissolve, and may play
+  slower or faster. `get_layout` gives `films` and `film_reports`, and so does an edit that touches a
+  film or a shot in one: `FILM` lists each cut's time and first frame, and the checks say where a cut
+  jumps, two people change sides, somebody turns round in mid-run, nobody is in the picture or action
+  is seen twice. A film's
+  clip is asked for with its id in `shot_id`, and is drawn by an open studio: the server draws a shot's
+  and not yet a film's, and says so. The request and the export are stored as a shot's are,
+  with the film's id and its first cut's scene, so no table changed. `get_layout_export` therefore reads
+  the layout to know a film's clip: it gives `film_id`, the cuts with their seconds while the layout is
+  still the version that was drawn, and an opening line that says the clip has cuts; the studio's
+  hand-off to the video creator says the same by `layoutFilm=1` in the address. A shot a film uses is not
+  deleted, nor made shorter than its cuts. The length is held to in whole frames, as the clip is drawn.
+- **Films past 24,000 characters are counted, not cut short**: `cut_count` in place of `cuts`, named in
+  `left_out`. The assistant in the studio has 8,000 for them, 16,000 where the open shot's own film needs
+  it, and is told which films it was not shown whole; a `set_film` with cuts for one of those is refused
+  (`LAYOUT_ASSISTANT_FILM_NOT_SHOWN_WORDS`), since the list would lose the cuts it did not see.
+- **Shakes are drawn and focus is told.** `set_camera_shakes` jolts the camera at moments, in the clip
+  too. So does an explosion, a shockwave or lightning, by itself, less from farther off: the edit that
+  adds one says so, the `SHAKES` line names it, and `shakes: []`, which is stored, is a camera that nothing
+  shakes, the effects neither (`null` takes only its own shakes away). All that shake it at once throw it no
+  further than one explosion of full strength right at it (`engine/evaluate.ts`). The reports read the
+  camera without them. `set_focus` says who is in focus from when; the clip stays sharp all through, since a blur would hide the positions it is there to show, and the report warns when the one in focus is out of the
+  picture at any time they are (`focus_unseen`). The report has a line for each, `SHAKES` and `FOCUS`,
+  which `report_on` gives whole. A shake that should follow a blow takes the blow's second from the
+  report's `FIGHT` line; it is not tied to the blow, so once the fight is set again the line says which
+  jolt is on no blow, and the edit's own line in `applied` says which it left behind.
+- **The server's pictures show the shot's camera as the clip does**, flowing and shaken; a plan shows the
+  way it goes without its shakes. `get_layout` takes a film's id where a shot's goes: `pictures_at` is then
+  in the film's seconds, each moment drawn through the shot on screen (`film_at_s` beside its `at_s`),
+  and in a dissolve the one there is more of. No picture shows a dissolve or a fade.
+- **A subject missing from one shot is a problem only where no shot of its scene shows them**
+  (`never_in_frame`, since films): a close-up of one person used to be told that the others were never
+  in frame. A shot whose camera was never set shows nobody. A shot in which nobody with a name is ever
+  seen has a warning of its own (`nobody_in_frame`), whatever the others show. The problems of layouts
+  made before are listed anew by this rule.
+- **`films`, `shakes`, `focus` and `path` are new fields**, named in `LAYOUT_FEATURES`: a studio tab
+  from before them asks for a reload. A shot made anew has a `path`, so that is every new layout. A
+  server from before them refuses such a layout, so a release that has them is rolled forward, never
+  back.
 - **A gait is a person's or an animal's.** Their marks need one (`LAYOUT_OPERATIONS_REFUSED`
   without); a vehicle's or a thing's mark takes none and is stored as `walk`, which the engine reads
   as driving. A gait given for one is kept and ignored by the report, which warns of a vehicle only

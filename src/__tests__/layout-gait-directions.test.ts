@@ -10,7 +10,7 @@ import { GAITS } from '@/vendor/blockout/engine/gaits';
 // body can say it is right. A sitter's legs once went out through the back of the chair, a runner
 // and a croucher leaned back, a talker waved behind their own head, and the elbows of everyone who
 // walked bent the wrong way. No report could see it.
-const PEOPLE = ASSET_CATALOG.filter((asset) => asset.category === 'people').map((asset) => asset.id);
+const PEOPLE = ASSET_CATALOG.filter((asset) => asset.id.startsWith('person.')).map((asset) => asset.id);
 const CYCLE = Array.from({ length: 24 }, (_, step) => step / 24);
 const SIDES = ['L', 'R'] as const;
 

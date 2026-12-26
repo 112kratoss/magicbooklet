@@ -263,6 +263,15 @@ test('a clip handed over from Layout Studio arrives as the layout: first, marked
   expect(clipFetches).toHaveLength(1);
 });
 
+test('a film’s clip is said to have cuts in it', async ({ page, context }) => {
+  await signIn(context, []);
+  await answerApi(page, 'there');
+  await page.goto(`${HAND_OFF}&layoutFilm=1`, COLD_PAGE);
+  await expect(clips(page).getByText('Layout', { exact: true })).toHaveCount(1, COLD_PAGE);
+  await expect(promptBox(page)).toHaveValue(/^Video 1 is the layout reference: a plain grey 3D blocking of this film, cut from shot to shot\. Follow its cuts, camera paths, /);
+  await expect(page).toHaveURL(/\/create-video\?model=seedance-2-5&aspectRatio=16%3A9$/);
+});
+
 test('a hand-off whose clip is gone, or that is not the account’s, says so and adds nothing', async ({ page, context }) => {
   await signIn(context, []);
   await answerApi(page, 'gone');

@@ -11,8 +11,11 @@
  * (LAYOUT_CREATOR_WORDS), and who shows them to a model says so.
  */
 
+import { entityHeight } from '@/vendor/blockout/engine/assets';
+
 import { logBackendError } from './backend-logger';
 import { layoutKitId } from './layout-doc';
+import { givenPart, isSizedThing, storedSize } from './layout-entity-size';
 import { layoutFaceBeats, type LayoutDoc, type LayoutEntity, type LayoutScene, type LayoutShot } from './layout-doc-limits';
 import type { LayoutEffect, LayoutEffectAnchor } from './layout-effects';
 import { hiddenByEffectsLines } from './layout-effects-report';
@@ -20,7 +23,11 @@ import { lightDirectionIsSet, sunHeadingDeg } from './layout-light';
 import type { LayoutHiddenFinder } from './layout-hidden';
 import type { LayoutFinishedLook } from './layout-look';
 import { faceBeatInputs, type FaceBeat } from './layout-face';
+import { shotsWrittenByFilms } from './layout-film-view';
 import type { LayoutOp } from './layout-op-schemas';
+import { crowdOf } from './layout-crowd';
+import { goesOn } from './layout-set-onward';
+import { stageOf } from './layout-stages';
 import { layoutEntityPlace } from './layout-ops';
 import { LAYOUT_HITS_PER_REPORT, LAYOUT_PROBLEMS_PER_REPORT, buildLayoutShotReport, layoutProblemSubject, layoutProblemsAndWarnings, layoutReportLineNames, renderLayoutShot, type LayoutProblem, type LayoutShotHit, type LayoutShotReport } from './layout-shot-report';
 
@@ -34,6 +41,8 @@ export const LAYOUT_CREATOR_WORDS = ['title', 'name', 'label', 'notes', 'report'
 export const LAYOUT_VIEW_MARKS_INLINE = 120;
 /** The most characters of marks one view holds, whatever was asked for. */
 export const LAYOUT_VIEW_MARKS_CHARACTERS = 36_000;
+/** And of what built things are made of. One left out has its `part_count` alone. */
+export const LAYOUT_VIEW_PARTS_CHARACTERS = 8_000;
 /** Past this many characters a view with no scene asked for gives the first scene whole and counts the rest. */
 export const LAYOUT_VIEW_CHARACTERS = 60_000;
 /** Shots one answer reports on. */
@@ -71,9 +80,22 @@ const MOUNTED_KEYS_WORDS =
 /** Takes marks into the answer until the budget is spent, and counts what it could not. */
 class MarkBudget {
   private left = LAYOUT_VIEW_MARKS_CHARACTERS;
+  private partsLeft = LAYOUT_VIEW_PARTS_CHARACTERS;
   omitted = 0;
   /** Whether any mark given has a pose, a fight's or its own, or easing of its own. */
   holdMore = false;
+
+  /** What a built thing is made of, as `build_object` takes it, its scale beside it where it has one: all of it, or nothing. */
+  parts(entity: LayoutScene['entities'][number]): View {
+    if (!entity.parts) return {};
+    // As stored: a part of a thing made small is thinner than one may be given.
+    const parts = entity.parts.map((part) => givenPart(part));
+    const { scale } = entity.transform;
+    const size = JSON.stringify(parts).length;
+    if (size > this.partsLeft) return {};
+    this.partsLeft -= size;
+    return { parts, ...(scale !== 1 ? { scale } : {}) };
+  }
 
   take(marks: View[]): View[] {
     const taken: View[] = [];
@@ -143,6 +165,30 @@ function effectView(effect: LayoutEffect): View {
   };
 }
 
+/** A thing's own size in metres, as an operation takes it back: what it is drawn at, its scale included. */
+function sizeOf(entity: LayoutScene['entities'][number]): View {
+  const { scale } = entity.transform;
+  const size = storedSize(entity.params);
+  // Said in metres alone: with a scale beside it, one sent back would be of the other.
+  if (size && !entity.parts) return { size: { x: metres(size.x * scale), y: metres(size.y * scale), z: metres(size.z * scale) } };
+  const crowd = crowdOf(entity);
+  if (crowd) return { crowd };
+  if (isSizedThing(entity)) return { ...(entity.parts ? { part_count: entity.parts.length } : {}), height_m: metres(entityHeight(entity.assetId, scale, entity.params)) };
+  return scale !== 1 ? { scale } : {};
+}
+
+/** How far a street or an alley goes on. One chosen before they did ends with its floor, until its set is chosen again. */
+function onwardView(kit: LayoutScene['entities'][number] | undefined): View {
+  const onward = kit ? goesOn(kit) : null;
+  return onward ? { set_goes_on_to_z: [-onward.goesOnM, onward.goesOnM] } : {};
+}
+
+/** A stage of the creator's own size, in the fields `set_environment` takes. */
+function stageView(kit: LayoutScene['entities'][number] | undefined): View {
+  const stage = kit ? stageOf(kit) : null;
+  return stage ? { stage } : {};
+}
+
 function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budget: MarkBudget): View {
   const kitId = layoutKitId(scene.id);
   const tracks = new Map((scene.blocking[0]?.tracks ?? []).map((track) => [track.entityId, track.marks]));
@@ -155,6 +201,8 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
     name: scene.name,
     set: scene.entities.find((entity) => entity.id === kitId)?.assetId ?? null,
     ...lookView(scene.look),
+    ...stageView(scene.entities.find((entity) => entity.id === kitId)),
+    ...onwardView(scene.entities.find((entity) => entity.id === kitId)),
     lighting: scene.environment.lighting,
     ...lightView(scene.environment),
     entities: scene.entities
@@ -164,7 +212,6 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
         // Where it is placed, which for what rides something is its seat: a layout stored before
         // riders went with their vehicles can hold one whose stored place is somewhere else.
         const { position, rotationY } = layoutEntityPlace(scene, entity);
-        const { scale } = entity.transform;
         const face = faces.get(entity.id) ?? [];
         return {
           entity_id: entity.id,
@@ -175,7 +222,8 @@ function sceneView(scene: LayoutScene, wanted: ReadonlySet<string> | null, budge
           ...(position.y !== 0 ? { y: metres(position.y) } : {}),
           z: metres(position.z),
           heading_deg: degrees(rotationY),
-          ...(scale !== 1 ? { scale } : {}),
+          ...sizeOf(entity),
+          ...(shows(entity.id) ? budget.parts(entity) : {}),
           ...(entity.attachedTo ? { rides: entity.attachedTo } : {}),
           ...presenceView(entity),
           mark_count: marks.length,
@@ -227,6 +275,9 @@ function shotView(shot: LayoutShot, withKeys: boolean, budget: MarkBudget): View
     camera: {
       rig: camera.rig,
       sensor: camera.sensorId,
+      path: camera.path ?? 'stops',
+      ...(camera.shakes ? { shakes: camera.shakes.map((shake) => ({ atS: metres(shake.time), durationS: metres(shake.duration), strength: metres(shake.strength), feel: shake.feel })) } : {}),
+      ...(camera.focus ? { focus: camera.focus.map((pull) => ({ atS: metres(pull.time), on: pull.entityId, overS: metres(pull.duration) })) } : {}),
       ...(camera.mountEntityId ? { mounted_on: camera.mountEntityId } : {}),
       ...(camera.mountEntityId && camera.rig === 'carMount' ? { keys_are: MOUNTED_KEYS_WORDS } : {}),
       ...(camera.trackEntityId ? { aim_locked_on: camera.trackEntityId } : {}),
@@ -313,11 +364,12 @@ export function viewLayout(doc: LayoutDoc, options: { sceneId?: string; marksOf?
 }
 
 /** Every place of a document an id names: what `marksOf` and a report may be asked for. */
-export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<string>; entities: Set<string> } {
+export function layoutIds(doc: LayoutDoc): { scenes: Set<string>; shots: Set<string>; entities: Set<string>; films: Set<string> } {
   return {
     scenes: new Set(doc.scenes.map((scene) => scene.id)),
     shots: new Set(doc.scenes.flatMap((scene) => scene.shots.map((shot) => shot.id))),
     entities: new Set(doc.scenes.flatMap((scene) => scene.entities.map((entity) => entity.id))),
+    films: new Set((doc.films ?? []).map((film) => film.id)),
   };
 }
 
@@ -337,6 +389,7 @@ export function shotsChangedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
       else if (Array.isArray(value)) for (const item of value) if (typeof item === 'string') named.add(item);
     }
   }
+  for (const shotId of shotsWrittenByFilms(ops)) named.add(shotId);
   // What a batch took away is in no scene of the document after it, so its scene cannot be told
   // from that document. The document from before says where it stood, and the batch itself names
   // the scene of what it placed and took away again. A removal neither explains may have been in
@@ -371,9 +424,13 @@ export function shotsChangedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?
   return [...direct, ...beside, ...maybe];
 }
 
-/** The shots to report on after a batch: the ones it changed, or the first shot where it changed none that is still here. */
+/**
+ * The shots to report on after a batch: the ones it changed, or the first shot where it changed none
+ * that is still here. For one that only cut films, none: a film has a report of its own.
+ */
 export function shotsTouchedBy(ops: readonly LayoutOp[], doc: LayoutDoc, before?: LayoutDoc): string[] {
   const changed = shotsChangedBy(ops, doc, before);
+  if (changed.length === 0 && ops.length > 0 && ops.every((op) => op.op === 'set_film')) return [];
   return changed.length > 0 ? changed : doc.scenes[0]!.shots.slice(0, 1).map((shot) => shot.id);
 }
 

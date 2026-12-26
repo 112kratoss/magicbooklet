@@ -40,10 +40,12 @@ function fightDoc(): LayoutDoc {
 
 describe('the features a layout uses', () => {
   it('names a fight told beat by beat, and nothing in a layout from before there was one', () => {
-    expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses']);
+    expect(layoutFeaturesOf(fightDoc())).toEqual(['fight', 'footwork', 'groundedPoses', 'cameraPath']);
     expect(layoutFeaturesOf(savedFight)).toEqual([]);
-    expect(layoutFeaturesOf(buildSampleLayout())).toEqual([]);
-    expect(layoutFeaturesOf(createLayoutDoc())).toEqual([]);
+    // Its street goes on, as every street chosen now does; one that was saved before does not. Its orbit follows
+    // somebody, with a lock that composes its picture. And every shot made now flows, which a page from before
+    // that would play as halting: so it is told.
+    expect([createLayoutDoc(), buildSampleLayout()].map((doc) => layoutFeaturesOf(doc))).toEqual([['cameraPath'], ['onwardSets', 'composedAim', 'cameraPath']]);
   });
 
   it('reads the fields and the values of the document, never the words its creator wrote', () => {
@@ -62,7 +64,39 @@ describe('the features a layout uses', () => {
       { op: 'apply_motion_preset', shotId: 'sh1', entityIds: ['a'], presetId: 'sit-down' },
     ]);
     if (!applied.ok) throw new Error(JSON.stringify(applied));
-    expect(layoutFeaturesOf(applied.doc)).toEqual(['footwork', 'groundedPoses']);
+    expect(layoutFeaturesOf(applied.doc)).toEqual(['footwork', 'groundedPoses', 'cameraPath']);
+  });
+
+  it('names a film, a shake and who is in focus, each where the layout has one', () => {
+    const add = { op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId: 'person.man', x: 0, z: 0 };
+    const with_ = (...ops: Record<string, unknown>[]) => {
+      const applied = applyLayoutOps(createLayoutDoc(), [add, ...ops]);
+      if (!applied.ok) throw new Error(JSON.stringify(applied));
+      return layoutFeaturesOf(applied.doc);
+    };
+    expect(with_({ op: 'set_film', filmId: 'f', cuts: [{ shotId: 'sh1' }] })).toEqual(['cameraPath', 'film']);
+    expect(with_({ op: 'set_camera_shakes', shotId: 'sh1', shakes: [{ atS: 1 }] })).toEqual(['cameraPath', 'cameraShakes']);
+    expect(with_({ op: 'set_focus', shotId: 'sh1', pulls: [{ atS: 0, on: 'a' }] })).toEqual(['cameraPath', 'focus']);
+    expect(with_({ op: 'set_camera_options', shotId: 'sh1', path: 'stops' })).toEqual([]);
+    // Taken away again, a layout asks nothing of a page.
+    expect(with_({ op: 'set_film', filmId: 'f', cuts: [{ shotId: 'sh1' }] }, { op: 'set_film', filmId: 'f', cuts: [] })).toEqual(['cameraPath']);
+  });
+
+  it('names things in metres, stand-ins, stages and crowds, each by itself', () => {
+    const of = (...ops: Record<string, unknown>[]) => {
+      const applied = applyLayoutOps(createLayoutDoc(), ops);
+      if (!applied.ok) throw new Error(JSON.stringify(applied));
+      // Every shot made now flows (above).
+      return layoutFeaturesOf(applied.doc).filter((feature) => feature !== 'cameraPath');
+    };
+    const add = (assetId: string, more: Record<string, unknown> = {}) => ({ op: 'add_entity', sceneId: 'sc1', entityId: 'a', assetId, x: 0, z: 0, ...more });
+    expect(of(add('person.man', { heightM: 2.1 }), { op: 'set_environment', sceneId: 'sc1', kit: 'env.field' })).toEqual([]);
+    expect(of(add('person.man', { heightM: 30 }))).toEqual(['realSizes']);
+    expect(of(add('prim.cube', { size: { x: 4 } }))).toEqual(['realSizes']);
+    expect(of({ op: 'build_object', sceneId: 'sc1', entityId: 'b', x: 0, z: 0, parts: [{ shape: 'box', size: { x: 1, y: 1, z: 1 } }] })).toEqual(['realSizes']);
+    expect(of(add('animal.dragon'))).toEqual(['standIns']);
+    expect(of({ op: 'set_environment', sceneId: 'sc1', kit: 'env.room' })).toContain('stages');
+    expect(of({ op: 'add_crowd', sceneId: 'sc1', entityId: 'c', count: 40, x: 0, z: 0 })).toContain('crowds');
   });
 
   it('names a number beyond what a field could hold before, and none within it', () => {
@@ -76,7 +110,7 @@ describe('the features a layout uses', () => {
     const doc = fightDoc();
     const before = JSON.stringify(doc);
     const body = { layout: { id: 'layout-1', doc }, replayed: true };
-    expect(withLayoutFeatures(body)).toEqual({ layout: { id: 'layout-1', doc, features: ['fight', 'footwork', 'groundedPoses'] }, replayed: true });
+    expect(withLayoutFeatures(body)).toEqual({ layout: { id: 'layout-1', doc, features: ['fight', 'footwork', 'groundedPoses', 'cameraPath'] }, replayed: true });
     expect(JSON.stringify(doc)).toBe(before);
     expect(body.layout).not.toHaveProperty('features');
     for (const other of [{ layouts: [] }, { layout: null }, { layout: { id: 'layout-1', docVersion: 2 } }, { error: 'No.' }]) expect(withLayoutFeatures(other)).toBe(other);
@@ -140,6 +174,8 @@ describe('a field or a value new to the document is a feature with a name', () =
         continue;
       }
       for (const key of optional) {
+        // It holds nothing of its own: whatever object is in it has its line above, and its fields a name.
+        if (key === 'params') continue;
         if (!(known.optional as string[]).includes(key) && !keysNamed.has(key)) problems.push(`${where}: "${key}" is a new field. Name it in LAYOUT_FEATURES`);
       }
     }
@@ -181,7 +217,7 @@ describe('a field or a value new to the document is a feature with a name', () =
   });
 
   it('and no name is given to what every layout may already hold, which would ask old pages to reload for nothing', () => {
-    const old = new Set([...vocabulary.joints, ...vocabulary.objects.filter((object) => !object.required.includes('outcome')).flatMap((object) => [...object.required, ...object.optional])]);
+    const old = new Set([...vocabulary.joints, ...vocabulary.objects.filter((object) => !object.required.some((key) => ['outcome', 'sizeX', 'goesOnM'].includes(key))).flatMap((object) => [...object.required, ...object.optional])]);
     expect([...keysNamed].filter((key) => old.has(key))).toEqual([]);
     for (const [name, feature] of Object.entries(FEATURES)) {
       expect((feature.keys ?? []).length + Object.keys(feature.values ?? {}).length + Object.keys(feature.beyond ?? {}).length, name).toBeGreaterThan(0);

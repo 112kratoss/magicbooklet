@@ -27,13 +27,18 @@ import {
   LAYOUT_RIG_IDS,
   LAYOUT_SENSOR_IDS,
 } from './layout-doc-limits';
+import { LAYOUT_SHAPES } from './layout-entity-size';
 import { FIGHT_MOVE_IDS, FIGHT_REGIONS, fightMove } from './layout-fight-moves';
 import { EFFECT_FAMILIES, EFFECT_KINDS } from './layout-effects';
 import { FACE_ASSET_IDS, FACE_EXPRESSIONS, faceReadout } from './layout-face';
+import { LAYOUT_SIZE_NOTE, LAYOUT_STAGE_NOTE } from './layout-make-group';
 import { afterMotion } from './layout-motion-once';
 import { LAYOUT_OPS, LAYOUT_OP_DOCS, LAYOUT_OP_NAMES, type LayoutOpName } from './layout-op-schemas';
 import { LAYOUT_SET_FLOORS } from './layout-set-floors';
-import { libraryGroupOf } from './layout-studio-library';
+import { LAYOUT_CROWD_ASSET_ID } from './layout-crowd';
+import { LAYOUT_BACKDROPS, LAYOUT_CEILING_M, LAYOUT_STAGES, LAYOUT_SURFACES } from './layout-stages';
+import { LAYOUT_RETIRED_ASSETS } from './layout-creatures';
+import { LAYOUT_ASSET_ALIASES, libraryGroupOf } from './layout-studio-library';
 
 /** The kinds of thing to look up, in the order an agent staging a scene wants them. */
 export const LAYOUT_CATALOGUE_KINDS = [
@@ -61,6 +66,11 @@ let entries: Entry[] | null = null;
 
 /** A set's floor, and a street's road, in metres on the layout's axes; `floor_m` null is a set with no floor. */
 function setMeasures(assetId: string) {
+  const stage = LAYOUT_STAGES[assetId];
+  if (stage) {
+    const { natural, least, most } = stage;
+    return { takes: { widthM: [least, most], depthM: [least, most], ...(natural.heightM ? { heightM: [LAYOUT_CEILING_M.least, LAYOUT_CEILING_M.most] } : {}), surface: LAYOUT_SURFACES, ...(natural.backdrop ? { backdrop: LAYOUT_BACKDROPS } : {}) }, defaults: natural };
+  }
   const floor = LAYOUT_SET_FLOORS[assetId];
   if (!floor) return { floor_m: null };
   const { x, z, road } = floor;
@@ -80,7 +90,7 @@ function catalogue(): Entry[] {
   for (const asset of ASSET_CATALOG) {
     const kind = libraryGroupOf(asset);
     if (kind === 'sets') add({ kind, id: asset.id, name: asset.name, ...setMeasures(asset.id) }, 'set environment');
-    else if (kind) add({ kind, id: asset.id, name: asset.name, height_m: asset.height }, asset.promptNoun);
+    else if (kind) add({ kind, id: asset.id, name: asset.name, height_m: asset.height, ...(asset.id === LAYOUT_CROWD_ASSET_ID ? { made_with: 'add_crowd' } : {}), ...(LAYOUT_SHAPES[asset.id] ? { size_m: LAYOUT_SHAPES[asset.id]!.natural, takes_size: true } : {}) }, asset.promptNoun, LAYOUT_ASSET_ALIASES[asset.id] ?? '');
   }
   for (const effect of EFFECT_KINDS) {
     add(
@@ -116,7 +126,7 @@ function catalogue(): Entry[] {
   }
   for (const preset of ACTION_PRESETS) {
     add(
-      { kind: 'actions', id: preset.id, name: preset.name, category: preset.category, description: preset.description, suggested_assets: preset.suggestedAssets },
+      { kind: 'actions', id: preset.id, name: preset.name, category: preset.category, description: preset.description, suggested_assets: preset.suggestedAssets.map((id) => LAYOUT_RETIRED_ASSETS[id] ?? id) },
       preset.category,
       preset.description,
     );
@@ -202,6 +212,8 @@ export function layoutCatalogueOverview() {
   };
 }
 
+/** For whatever places somebody (layout-ground.ts). */
+const STANDS_NOTE = 'Without y whoever it is stands on what is under them there: the ground, or a stage, a pavement, a platform or stairs, of the set or built. Never on a table, a car or a box: give y for those.';
 const AIM_NOTE = 'Give either lookAt or both panDeg and tiltDeg, not both. lookAt is {entityId} or a point {x, y, z}.';
 /** For the two operations that replace a whole list: what an agent that sends back what it read would lose. */
 const REPLACES_NOTE = 'It replaces the whole list. What you do not send goes back to its default, easing included';
@@ -211,9 +223,19 @@ const USUAL_PLACES = FIGHT_REGIONS.map((region) => `the ${region}: ${FIGHT_MOVE_
 const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
   create_scene: ['You choose sceneId and shotId: lowercase letters, digits, "-" or "_", starting with a letter.'],
   create_shot: ['You choose shotId. Without durationS a shot is 8 s; it must be at least as long as the scene\'s last mark.'],
-  set_environment: ['kit is an id of kind sets, or "none". The set stands at x 0, z 0.'],
-  add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.'],
-  add_mark: ['x and z are where the entity is at that time, not a distance to move.'],
+  set_environment: [
+    'kit is an id of kind sets, or "none". The set stands at x 0, z 0, and the answer says what stands in it and where. Choose it before you place people: whoever is there already is not raised onto its stage.',
+    LAYOUT_STAGE_NOTE,
+  ],
+  add_entity: ['assetId is an id of kind people, animals, vehicles, furniture, props or shapes. You choose entityId.', STANDS_NOTE, LAYOUT_SIZE_NOTE],
+  build_object: [
+    'Metres: x across, y tall, z along; it faces -z. A part\'s x and z are its middle and y its lowest point, from the thing\'s own middle on the ground, 0 when left out. turnDeg turns it about its middle: size is as before the turn, y as after. z above 0 leans its top to -x, x to +z; y is counter-clockwise from above. An axle, 0.4 m up: {shape: "cylinder", size: {x: 0.2, y: 2, z: 0.2}, y: 0.4, turnDeg: {z: 90}}. A wedge is high at -z; a ring stands up and faces the front. A part\'s own colour stays in the clip; the others take the label\'s. Parts as a layout gives them go back with their scale.',
+  ],
+  add_crowd: [
+    'x and z are the crowd\'s middle. count is needed the first time. block is a standing audience, rows an army or seats, ring a circle facing in, line a queue from front to back, scattered each their own way. The room is worked out unless given. doing is what they do where they stand; with marks they walk or run together; gait sit, crouch or gesture has them sit, kneel or cheer. Whoever acts is a stand-in beside it.',
+  ],
+  move_entity: [STANDS_NOTE, LAYOUT_SIZE_NOTE],
+  add_mark: ['x and z are where the entity is at that time, not a distance to move. Without y they stand on what is under them there, as add_entity says.'],
   set_marks: [`${REPLACES_NOTE}, and a pose is lost: no field here carries one. To move marks that exist use update_mark, shift_marks (their times) or move_entity (all of them together).`],
   apply_motion_preset: ['presetId is an id of kind motions, and only people perform one. One whose plays is once is done once, and then they stand there; the others go on until the shot ends.'],
   apply_action_preset: ['presetId is an id of kind actions.'],
@@ -225,7 +247,7 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'A face is read at MS or closer, from the front or the side: the report gives the best view of each while it lasts, and says under PROBLEMS who is hidden behind something.',
     "The mouth moves by itself with the lines they say (set_cues).",
   ],
-  apply_camera_move: ['presetId is an id of kind camera_moves.'],
+  apply_camera_move: ['presetId is an id of kind camera_moves. With fromS or toS the aim lock and the keys outside them stay: the move starts from where the camera is at fromS, or jumps to where its kind starts (a flyover), and after toS the camera goes on to its next key.'],
   stage_routine: ['style, ending and formation come from the overview\'s routines. New entities are named from idPrefix.', FIGHT_NOTE],
   choreograph_entities: ['style and ending come from the overview\'s routines.', FIGHT_NOTE],
   perform_fight: [
@@ -247,17 +269,32 @@ const OP_NOTES: Partial<Record<LayoutOpName, readonly string[]>> = {
     'entityId for a subject, sceneId for the place. null takes words out. Looks reach the model in the prompt; the stand-ins and the clip stay plain.',
     'generationId is the generation_id of one of the creator\'s finished pictures (list_creations), never an address; get_layout with for_model then gives it as a reference picture with an @name.',
   ],
+  set_camera_shakes: [
+    'feel: hit (the jolt of a blow or a landing: 0.4 s, full at once, then settles) or rumble (an engine or a quake: 1.5 s, swells and dies away). strength 0.5 is felt, 1 is violent. Send every shake the shot is to have; a blow lands at its time to the frame.',
+    'An explosion, a shockwave and lightning shake a camera near them by themselves. shakes [] stops all shaking, theirs too; null leaves only theirs.',
+  ],
+  set_focus: [
+    'The first pull is who the shot opens on, sharp at once; each later one is a rack that takes overS (0.4 s unless you say). The focus is told in the report, for the prompt to say, and is not drawn: the clip stays sharp all through.',
+  ],
+  set_camera_options: ['In a flow easing counts only at the first and last key and beside a hold.'],
   update_camera_mark: ['Give lookAt or panDeg/tiltDeg, not both.'],
   set_presence: [
     'Each span is {fromS, toS, fadeInS, fadeOutS}: there from fromS (0 when left out) until toS (the end), coming and going over the fades, which are inside the span. A creature that comes out of the white at 6.7 s: spans [{"fromS": 6.7, "fadeInS": 1.5}].',
     'It is kept apart from marks: a motion, a fight or new marks do not change it.',
   ],
   set_effect: [
-    'at and to are a point, or somebody it follows; part front: held-out hands, a gun, a car\'s nose. A new effect needs kind, at, and sceneId where at names nobody.',
+    'at and to are a point, or somebody it follows; part front: held-out hands, a gun, a car\'s nose. A new one needs kind, at, and sceneId where at names nobody.',
     'beam and projectile need to; a projectile arrives at startS + lengthS. lightning comes from the sky, or from to. aura and trail are on somebody. Weather takes no at or sizeM.',
-    'onBlow, in place of at and startS: that fighter\'s blow nearest atS, kept on it through edits.',
+    'onBlow, in place of at and startS: that fighter\'s blow nearest atS, kept through edits.',
     'From startS 0 it is under way as the shot opens. Fire, smoke, aura, trail and weather run to the end without lengthS.',
-    'The clip draws hot orange, energy cyan, air white, earth brown: say so in the prompt.',
+    'The clip draws hot orange, energy cyan, air white, earth brown: tell the prompt.',
+  ],
+  set_film: [
+    'You choose filmId. It replaces the film\'s whole list of cuts and its fadeOutS; the name stays unless you send one.',
+    'fromS and toS are seconds of the shot and default to all of it. For many views of one action make many shots in one scene, each filming the whole action, and let each cut take its window: a cut that goes on at the second the one before stopped keeps the action whole.',
+    'fade comes up from black, and on a later cut the one before goes down to it. dissolve lays the shot over the end of the one before, so the film is that much shorter.',
+    'Slow motion slows the action, the camera and the shake together. For time that almost stands still while the camera circles, set the camera keys closer together there too.',
+    `aspect and fps are written to every shot the film uses. A film lasts at most ${LAYOUT_LIMITS.filmMaxS} s. A shot a film uses is not deleted, nor cut shorter than its cuts.`,
   ],
 };
 

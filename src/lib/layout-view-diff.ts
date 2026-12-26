@@ -7,6 +7,8 @@
 // thing give the same key, whichever objects hold them. Pure: no three.js, so it is tested in node.
 import type { Entity, Scene, SceneEnvironment, Shot } from '@/vendor/blockout/engine/types';
 
+import { crowdDetail, isLayoutCrowd } from './layout-crowd';
+
 /** A value's text with object keys in one order, so two equal values never differ by key order. */
 function stableText(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined';
@@ -18,9 +20,12 @@ function stableText(value: unknown): string {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${stableText(record[key])}`).join(',')}}`;
 }
 
-/** An entity's built geometry depends on its asset and its parameters, and on nothing else. */
-export function entityVisualKey(entity: Pick<Entity, 'assetId' | 'params'>): string {
-  return `${entity.assetId}|${stableText(entity.params ?? null)}`;
+/**
+ * An entity's built geometry depends on its asset, its parameters and its parts, and a crowd's on how
+ * finely the scene's people are drawn (`scenePeople`, how many its crowds have between them). On nothing else.
+ */
+export function entityVisualKey(entity: Pick<Entity, 'assetId' | 'params' | 'parts'>, scenePeople = 0): string {
+  return `${entity.assetId}|${stableText(entity.params ?? null)}${entity.parts ? `|${stableText(entity.parts)}` : ''}${isLayoutCrowd(entity) ? `|${crowdDetail(scenePeople)}` : ''}`;
 }
 
 /** A label's sprite depends on its words and its colour. No label and an empty label are one key. */

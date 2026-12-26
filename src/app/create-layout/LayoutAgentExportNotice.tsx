@@ -26,7 +26,7 @@ export default function LayoutAgentExportNotice() {
           {/* Said once: the count under it changes many times a second and is not. */}
           <div role="status">
             <Text variant="label" as="p">
-              {words.title(state.askedBy ?? words.anAgent, state.shotName)}
+              {(state.filmId ? words.filmTitle : words.title)(state.askedBy ?? words.anAgent, state.shotName)}
             </Text>
           </div>
           {drawing ? (
