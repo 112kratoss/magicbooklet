@@ -281,6 +281,27 @@ describe('UnlockRemixPrompt', () => {
     expect(routerState.push).toHaveBeenCalledWith('/pricing');
   });
 
+  // Second review of #1209: the list said 1,200, the press had just read 900, and a reader with
+  // 1,000 was told to buy credits.
+  it('sells at the price just read, where the item it was opened from is behind', async () => {
+    authState.credits = 1000;
+    authState.marketplaceSpendableCredits = 1000;
+    const item = lockedRemixItem();
+    const listed = {
+      ...item,
+      resource: { resourceId: 'asset-123', priceUsdCents: 1200 },
+      details: { ...item.details!, unlock: { ...item.details!.unlock!, priceLabel: '1,200 credits' } },
+    } as unknown as ImmersivePreviewItem;
+    const { tree } = renderPrompt({ item: listed, priceNow: 900 });
+    const cta = findPressableByAccessibilityLabel(tree.root, 'Unlock for 900 credits');
+    expect(cta.props.disabled).not.toBe(true);
+    dialogState.showConfirmDialog.mockResolvedValue(true);
+    authState.api.unlockBundleWithCredits.mockResolvedValue({ success: true, credits: 100 });
+    renderer.act(() => { cta.props.onPress(); });
+    await flush();
+    expect(authState.api.unlockBundleWithCredits).toHaveBeenCalledWith('post-123', 900);
+  });
+
   it('says why a total that covers the price cannot buy it', () => {
     // 1,200 credits, every one of them welcome or referral credits.
     authState.credits = 1200;
@@ -407,5 +428,13 @@ describe('UnlockRemixPrompt', () => {
     const texts = tree.root.findAll((node) => String(node.type) === 'text').map((node) => node.props.children);
     expect(texts).toEqual(expect.arrayContaining(['1,200 credits', 'The price changed to 1,200 credits.']));
   });
-});
 
+  it('says a post made elsewhere sells a link out, before it is paid for', () => {
+    const listing = { accessMode: 'paid', priceLabel: '900 credits', viewerHasIt: false, preview: null, remixLinkCount: 1 } as const;
+    const said = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => String(node.type) === 'text').map((node) => node.props.children);
+    const elsewhere = said(renderPrompt({ item: lockedRemixItem({ madeElsewhere: true, platformRemix: listing }) }).tree);
+    expect(elsewhere).toContain('Remix link');
+    expect(elsewhere).toContain('The recipe holds a link to remix this on another site.');
+    expect(said(renderPrompt().tree)).not.toContain('The recipe holds a link to remix this on another site.');
+  });
+});

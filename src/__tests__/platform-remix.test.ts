@@ -574,6 +574,15 @@ describe('PLATFORM_REMIX_WORDS', () => {
     expect(PLATFORM_REMIX_WORDS.opens(higgsfield)).toBe('Opens higgsfield.ai in a new tab');
   });
 
+  // Review of #1209: a phone's line breaker may break after a hyphen, and the question would name
+  // "my-" on one line and "remix.example.com" on the next, a site of its own to a reader.
+  it('keeps an address with a hyphen in one piece in the app\'s question before it leaves', () => {
+    const hyphened = { site: 'my-remix.example.com', host: 'my-remix.example.com' };
+    expect(PLATFORM_REMIX_WORDS.leaveTitle(hyphened)).toBe('Remix on my-\u2060remix.example.com?');
+    expect(PLATFORM_REMIX_WORDS.leaveBody(hyphened)).toBe('This opens my-\u2060remix.example.com, outside Magic Booklet.');
+    expect(PLATFORM_REMIX_WORDS.leaveTitle(higgsfield)).toBe('Remix on Higgsfield?');
+  });
+
   // Review of #1180: "Remix · Free" and "Remix · 900 credits" are a creation's words, where the one
   // press starts a remix here. On a post made elsewhere the press comes to a link out, and nothing
   // said so before the recipe was taken or paid for.

@@ -16,6 +16,7 @@ import {
 import { UNKNOWN_CREATOR_LABEL } from './hide-creator-label';
 import { formatCompactCount } from './home-view-model';
 import { formatReturnedCredits, type PostDetailsSection } from './post-details-view-model';
+import { readPlatformRemixListing, type PlatformRemixListing } from './platform-remix-view-model';
 import { PROJECT_WORDS, projectOfMedia } from './post-project-policy/post-project-policy';
 import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import { getShowcasePostDisplayText, isTextOnlyShowcasePost } from './showcase-display';
@@ -188,6 +189,14 @@ export interface ImmersivePreviewItem {
    * the tap claims the unlock on its way to the editor.
    */
   remixAccess?: ShowcaseRemixAccess | null;
+  /**
+   * The post is media made on another platform whose creator allows remixes, as the server reads
+   * it (`remixCapability: 'unsupported'`): its Remix, where it has one, is its recipe's remix link
+   * (`lib/platform-remix-view-model.ts`).
+   */
+  madeElsewhere?: boolean;
+  /** What the list says of that link; null where the post's recipe holds none, or it has no recipe. */
+  platformRemix?: PlatformRemixListing | null;
   showcasePostId: string | null;
   generationId: string | null;
   ownerPostId: string | null;
@@ -708,6 +717,8 @@ function showcaseToImmersiveItem(
   // before anything is spent. A free one is claimed by the Remix tap itself.
   const canUnlockRemix = !project && remixAccess === 'paid-unlock';
   const canRecreate = !project && (remixAccess === 'open' || remixAccess === 'free-unlock');
+  const madeElsewhere = !project && item.remixCapability === 'unsupported';
+  const platformRemix = madeElsewhere ? readPlatformRemixListing(item, viewerUserId) : null;
   // The server takes comments on public posts only.
   const canComment = item.visibility !== 'unlisted';
   // And saves of public posts only: no Save on a post shared by link. A save made while the post
@@ -755,6 +766,8 @@ function showcaseToImmersiveItem(
     recreateTool: toolForShowcaseItem(item),
     recreatePrompt: item.prompt.trim() || item.body.trim() || item.title.trim(),
     remixAccess,
+    madeElsewhere,
+    platformRemix,
     showcasePostId: item.id,
     generationId: item.generationId,
     ownerPostId: null,
@@ -805,6 +818,7 @@ function showcaseToImmersiveItem(
       'share',
       ...(canRecreate ? ['recreate'] : []),
       ...(canUnlockRemix ? ['unlock-remix'] : []),
+      ...(platformRemix ? ['platform-remix'] : []),
       // The details page, which a project's shots lead.
       project ? 'view-shots' : 'view-details',
     ],

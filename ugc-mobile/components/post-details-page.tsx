@@ -1,6 +1,6 @@
-import { Copy, Crown, FileText, Lock, MessageCircle, MoreVertical, Repeat2 } from 'lucide-react-native';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { Copy, Crown, ExternalLink, FileText, Lock, MessageCircle, MoreVertical, Repeat2 } from 'lucide-react-native';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { router } from 'expo-router';
 
@@ -26,6 +26,10 @@ import { postCreations } from '@/lib/post-creations';
 import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { formatCompactCount } from '@/lib/home-view-model';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
+import { useReducedMotion } from '@/lib/motion';
+import { useIsFocused } from '@/lib/navigation-hooks';
+import { PLATFORM_REMIX_WORDS } from '@/lib/platform-remix/platform-remix';
+import { getPlatformRemixDetailsLabel, getPlatformRemixDetailsSpoken, platformRemixFor, remixLinkRowOf } from '@/lib/platform-remix-view-model';
 import {
   buildGenerationStats,
   buildPostDetailsMeta,
@@ -42,9 +46,11 @@ import {
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { formatLockedBundleFacts, formatPostResourceBundleCountSummary } from '@/lib/post-resource-bundle-view-model';
 import { accentColor, appTheme, type ToolAccent } from '@/lib/theme';
-import type { GenerationShareSourceSurface } from '@/lib/types';
+import type { GenerationShareSourceSurface, ShowcaseMediaItem } from '@/lib/types';
 import { useAppTheme } from '@/lib/theme-context';
 import { useBundleUnlock } from '@/lib/use-bundle-unlock';
+import { answerRemixLinkLead, useRemixLinkLead, useRemixLinkRunning } from '@/lib/remix-link-state';
+import { askToLeaveForRemix, openRemixLink, usePlatformRemixPress } from '@/lib/use-platform-remix-press';
 import { usePostGenerationSetup } from '@/lib/use-post-generation-setup';
 import { usePostRecipe } from '@/lib/use-post-recipe';
 import { verticalHitSlop } from '@/lib/hit-target';
@@ -66,6 +72,10 @@ const DETAILS_TITLE_MAX_LINES = 6;
 /** The page's margin at each side, inside the window's own insets. */
 const PAGE_MARGIN = 22;
 
+/** A recipe drawn afresh is on the screen by then, and the scroll to a row of it is over by then. */
+const RECIPE_DRAWN_MS = 60;
+const SCROLL_MS = 350;
+
 /** Menu rows that open this page: left out of its own. */
 const DETAILS_PAGE_ACTIONS = ['view-details', 'view-shots'];
 
@@ -83,6 +93,7 @@ export function PostDetailsPage({
   hostRendersPostText = false,
   initialSection,
   item,
+  mediaInView = null,
   onActionsOpen,
   onBack,
   onComments,
@@ -120,6 +131,8 @@ export function PostDetailsPage({
    */
   initialSection?: PostDetailsSection;
   item: ImmersivePreviewItem;
+  /** The picture the reader came from: a remix link can be for some of a post's pictures alone. */
+  mediaInView?: ShowcaseMediaItem | null;
   onActionsOpen?: () => void;
   onBack?: () => void;
   onComments?: () => void;
@@ -169,6 +182,7 @@ export function PostDetailsPage({
   // The creations of a post that holds several; none for every other post.
   const creations = project ? [] : postCreations(item.mediaItems);
 
+  const listedPrice = item.resource && item.resource.resourceId === unlock?.resourceId ? item.resource.priceUsdCents ?? null : null;
   const bundleUnlock = useBundleUnlock({
     authReturnTo,
     target: unlock
@@ -176,10 +190,64 @@ export function PostDetailsPage({
         postId: unlock.postId,
         resourceId: unlock.resourceId,
         accessMode: unlock.accessMode,
-        priceUsdCents: typeof bundle?.priceUsdCents === 'number' ? bundle.priceUsdCents : null,
+        // The list's price until the recipe is read. A purchase always names the price that was
+        // asked about: the server then refuses one the creator has changed since, and asks again,
+        // where a purchase with no price is charged whatever it costs now (review of #1209).
+        priceUsdCents: bundle?.priceUsdCents ?? listedPrice,
         priceLabel: unlock.priceLabel,
       }
       : null,
+  });
+
+  // The Remix of media made on another platform: its recipe's link back there (owner, 2026-12-24).
+  // Only beside the recipe's own card: with none on the page there is nowhere for it to lead.
+  const platformRemix = unlock ? platformRemixFor({ item, media: mediaInView, bundle }) : null;
+  const pressRemixLink = usePlatformRemixPress(active ? { id: item.id, media: mediaInView } : null);
+  const remixLinkRunning = useRemixLinkRunning(item.id);
+  const reducedMotion = useReducedMotion();
+  const scrollRef = useRef<ScrollView>(null);
+  const contentRef = useRef<View>(null);
+  const recipeRef = useRef<View>(null);
+  const linkRowRef = useRef<View>(null);
+  const linkAddressRef = useRef<Text>(null);
+  // Where a press led in the recipe: its link, or its card where there is none to read yet. `at`
+  // makes each press a new one, and draws the recipe afresh, with every picture's items shown: the
+  // reader's own filter could be hiding the link they asked for.
+  const [recipeLead, setRecipeLead] = useState<{ at: number; url: string | null }>({ at: 0, url: null });
+  useEffect(() => {
+    if (recipeLead.at === 0) return undefined;
+    // The recipe has been drawn afresh, and its new rows are native views a moment after this runs:
+    // measured or focused at once, they are not there yet.
+    const scrolling = setTimeout(() => {
+      const target = linkRowRef.current ?? recipeRef.current;
+      if (!target || !contentRef.current) return;
+      target.measureLayout(contentRef.current, (_x, y) => {
+        scrollRef.current?.scrollTo({ y: Math.max(0, y - appTheme.spacing.panel), animated: !reducedMotion });
+      });
+    }, RECIPE_DRAWN_MS);
+    // The address, once the page is still: the row around it is no element of a screen reader's.
+    const focusing = setTimeout(() => {
+      if (linkAddressRef.current) AccessibilityInfo.sendAccessibilityEvent(linkAddressRef.current, 'focus');
+    }, RECIPE_DRAWN_MS + (reducedMotion ? 0 : SCROLL_MS));
+    return () => {
+      clearTimeout(scrolling);
+      clearTimeout(focusing);
+    };
+  }, [recipeLead, reducedMotion]);
+
+  const leadToRecipe = (link: { url: string; version: 'current' | 'taken' } | null) => {
+    if (link && unlock) setPurchasedRevisionFor(link.version === 'taken' ? unlock.resourceId : null);
+    setRecipeLead((last) => ({ at: last.at + 1, url: link?.url ?? null }));
+  };
+  // The reel, or this page's own ••• row, asks for the link: led to once the recipe is read and drawn.
+  const leadAsked = useRemixLinkLead(item.id);
+  const isFocused = useIsFocused();
+  const recipeRead = Boolean(unlock) && !resourceQuery.isFetching;
+  useEffect(() => {
+    // By the page in front alone: the same post can be open on a screen under this one.
+    if (!leadAsked || !active || !isFocused || !recipeDrawn || !recipeRead) return;
+    answerRemixLinkLead(leadAsked);
+    leadToRecipe(remixLinkRowOf(platformRemix, bundle));
   });
 
   const resolveResourceFileUrl = useCallback((storagePath: string) => {
@@ -257,6 +325,34 @@ export function PostDetailsPage({
   const includesRemix = postRemixes && Boolean(bundle?.allowRemix ?? unlock?.allowRemix);
   const lockedKinds = includesRemix ? resourceKinds.filter((kind) => kind !== 'remix') : resourceKinds;
   const primaryAction = getDetailsPrimaryAction(item, { canAccess });
+  const platformRemixLabel = getPlatformRemixDetailsLabel(platformRemix, item, bundle);
+  const pressPlatformRemix = () => {
+    if (!platformRemix) return;
+    if (platformRemix.kind === 'open') {
+      // The button names a platform it knows; any other site is named by the question.
+      void (platformRemix.platform ? openRemixLink(platformRemix) : askToLeaveForRemix(platformRemix));
+      return;
+    }
+    if (platformRemix.kind === 'in-recipe') {
+      leadToRecipe(platformRemix);
+      return;
+    }
+    if (platformRemix.kind === 'paid-recipe') {
+      // To its card, which says what it holds and any shortfall, and the question the card's own
+      // button asks: with the card already in view, going to it alone would look like nothing.
+      leadToRecipe(null);
+      // Unread, the card can say neither the price now nor a refusal: it is read again first.
+      if (bundle || !user) bundleUnlock.request();
+      else void resourceQuery.refetch();
+      return;
+    }
+    void pressRemixLink({ item, media: mediaInView, bundle }).then((next) => {
+      if (!next) return;
+      // To sign-in, and back to this page.
+      if (next.kind === 'sign-in') bundleUnlock.request();
+      else leadToRecipe(next.kind === 'in-recipe' ? next : null);
+    });
+  };
   const generationStats = buildGenerationStats(details.generationInfo ?? null);
   // A failed run's reason, as its settlement stored it; the web's failed card prints the same line.
   const failureReason = details.generationInfo?.failureReason?.trim() || null;
@@ -283,7 +379,7 @@ export function PostDetailsPage({
 
   // Most posts carry no unlock. A card announcing that absence is the page
   // telling the reader about something that is not there.
-  const resourcesCard = unlock && sectionState !== 'none' ? (
+  const recipeCard = unlock && sectionState !== 'none' ? (
     sectionState === 'unlocked' ? (
       <View style={{ gap: 12 }}>
         <ResourcesHeading
@@ -309,6 +405,8 @@ export function PostDetailsPage({
           <PostResourceBundleContent
             fileLoadingPath={fileLoadingPath}
             itemsNameOutputs={project !== null}
+            key={recipeLead.at}
+            linkRow={recipeLead.url ? { url: recipeLead.url, ref: linkRowRef, addressRef: linkAddressRef } : null}
             mediaItems={shownRevision?.mediaItems ?? item.mediaItems}
             onCopy={copyText}
             onError={setResourceError}
@@ -383,6 +481,7 @@ export function PostDetailsPage({
       </View>
     )
   ) : null;
+  const resourcesCard = recipeCard ? <View ref={recipeRef} collapsable={false}>{recipeCard}</View> : null;
   // A recipe opened from search leads with the card it was opened for, under
   // the post's name, as the web search lands on the post's `#recipe`; any
   // other way in keeps the card where the page closes.
@@ -400,6 +499,8 @@ export function PostDetailsPage({
         topInset={topInset}
       />
       <ScrollView
+        ref={scrollRef}
+        innerViewRef={contentRef as RefObject<View>}
         keyboardShouldPersistTaps="never"
         contentContainerStyle={{
           paddingTop: 8,
@@ -587,7 +688,21 @@ export function PostDetailsPage({
             orphaned on a row of its own. */}
         {actionsDrawn ? (
         <View style={{ gap: 10 }}>
-          {primaryAction ? (
+          {platformRemix && platformRemixLabel ? (
+            <PrimaryButton
+              label={platformRemixLabel}
+              accessibilityLabel={remixLinkRunning && platformRemix.kind === 'free-recipe'
+                ? PLATFORM_REMIX_WORDS.takingRecipe
+                : getPlatformRemixDetailsSpoken(platformRemix, item, bundle)}
+              icon={Repeat2}
+              trailingIcon={platformRemix.kind === 'open' ? ExternalLink : undefined}
+              // Until the recipe is read the button can say neither where it goes nor what a paid
+              // one costs now; a read that failed is made again by the press.
+              loading={remixLinkRunning || (!bundle && resourceQuery.isFetching && platformRemix.kind !== 'free-recipe')}
+              loadingLabel={remixLinkRunning && platformRemix.kind === 'free-recipe' ? PLATFORM_REMIX_WORDS.takingRecipe : undefined}
+              onPress={pressPlatformRemix}
+            />
+          ) : primaryAction ? (
             <PrimaryButton
               // On a post of several creations, the one Remix starts from is named.
               label={remixCreation && primaryAction.label === 'Remix' ? remixWithModelLabel(remixCreation.modelLabel) : primaryAction.label}

@@ -13,6 +13,7 @@ import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import type { NsfwReveal } from '@/lib/use-nsfw-reveal';
 import { projectQueryKey } from '@/lib/use-project-shots';
 import type { ViewerActionCallbacks } from '@/lib/use-viewer-action-handlers';
+import { answerRemixLinkLead, useRemixLinkLead } from '@/lib/remix-link-state';
 import { getViewerSafetyActions } from '@/lib/viewer-actions';
 
 type MockProps = { children?: React.ReactNode } & Record<string, unknown>;
@@ -856,6 +857,32 @@ describe('a revealed NSFW post with a recipe', () => {
 
     renderer.act(() => { (byType(tree, 'nsfw-post-notice')[0]!.props.onOpenRecipe as () => void)(); });
     expect(detailsPage(tree)?.props).toMatchObject({ active: true, initialSection: 'resources' });
+  });
+
+  // Review of #1209: the row was there and did nothing.
+  it('leads from the Remix link row to the link on Details', async () => {
+    const link = { id: 'l', type: 'remix_link', title: 'Remix link', scope: { kind: 'all' } };
+    const post = revealedPost();
+    const tree = renderScreen();
+    await reveal(tree, {
+      ...post,
+      remixCapability: 'unsupported',
+      asset: { ...(post.asset as unknown as object), resourceKinds: ['link'], itemCounts: { remix_link: 1 }, lockedPreview: { itemPreviews: [link], itemCounts: { remix_link: 1 } } },
+    } as unknown as typeof post);
+    const item = detailsPage(tree)!.props.item as ImmersivePreviewItem;
+    expect(item.platformRemix).toMatchObject({ remixLinkCount: 1 });
+
+    renderer.act(() => { mocks.callbacksFor.current!(item).onRecreate(); });
+    expect(detailsPage(tree)?.props).toMatchObject({ active: true });
+    let asked = 0;
+    function Probe() {
+      const at = useRemixLinkLead('post-1');
+      React.useEffect(() => { asked = Math.max(asked, at); }, [at]);
+      return null;
+    }
+    renderer.act(() => { renderer.create(<Probe />); });
+    expect(asked).toBeGreaterThan(0);
+    renderer.act(() => { answerRemixLinkLead(asked); });
   });
 
   it('takes Details away with the post when it is covered again', async () => {

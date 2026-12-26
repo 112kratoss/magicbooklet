@@ -38,6 +38,7 @@ export const VIEWER_ACTION_SYMBOLS: Readonly<Record<string, string>> = {
   share: 'square.and.arrow.up',
   recreate: 'wand.and.stars',
   'unlock-remix': 'lock',
+  'platform-remix': 'arrow.up.right.square',
   publish: 'doc.badge.plus',
   'share-link': 'link',
   archive: 'archivebox',

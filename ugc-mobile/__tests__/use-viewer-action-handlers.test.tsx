@@ -167,6 +167,15 @@ afterEach(() => {
   act(() => { for (const tree of trees.splice(0)) tree.unmount(); });
 });
 
+describe('Remix link', () => {
+  it('hands the one Remix of a post made elsewhere to the screen, which knows where it goes', () => {
+    const onRecreate = vi.fn();
+    mountHandlers(postItem({ availableActions: ['save', 'platform-remix', 'view-details'] }), { onRecreate }).handleAction('platform-remix');
+    expect(onRecreate).toHaveBeenCalledTimes(1);
+    expect(mocks.router.push).not.toHaveBeenCalled();
+  });
+});
+
 describe('Report content', () => {
   it('offers the two recipe reasons only on a post that has a recipe', () => {
     mountHandlers(postItem()).handleAction('report-content');

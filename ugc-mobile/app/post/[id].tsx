@@ -46,6 +46,7 @@ import { projectOfMedia } from '@/lib/post-project-policy/post-project-policy';
 import { readShotParam } from '@/lib/post-project-policy/project-page';
 import { projectShotHref } from '@/lib/project-shot-viewer';
 import { reelPanelLayout } from '@/lib/reel-panel-layout';
+import { leadToRemixLink } from '@/lib/remix-link-state';
 import { useContentFrame, useScreenSideInsets } from '@/lib/use-content-frame';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { isPostLookOnScreen, viewReportPostId } from '@/lib/post-view-look';
@@ -498,7 +499,13 @@ export default function PostScreen() {
     authReturnTo,
     onComments: openComments,
     onDetails: () => { if (!detailsBeside) goToPage(1); },
-    onRecreate: () => undefined,
+    // The one Remix this page can have is a remix link, on its owner's own mature post once
+    // revealed: its Details page holds the button and the link.
+    onRecreate: () => {
+      if (!resolvedItem.platformRemix && !revealedItem?.platformRemix) return;
+      leadToRemixLink(resolvedItem.id);
+      if (!detailsBeside) goToPage(1);
+    },
     onShare: () => void shareItem(),
     onSourceRefresh: () => void refetchPost(),
     onDeleted: leavePost,

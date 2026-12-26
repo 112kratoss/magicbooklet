@@ -1,12 +1,32 @@
 import { useQuery } from '@tanstack/react-query';
 
+import type { MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { retainedRecipeUnlock, shouldReadRetainedRecipe } from '@/lib/post-details-view-model';
+import { retainedRecipeUnlock, shouldReadRetainedRecipe, unlockAsRead } from '@/lib/post-details-view-model';
+
+const POST_RECIPE_STALE_MS = 1000 * 60;
 
 /** A read answered "not found": a post with no recipe, which no retry changes. */
 function isNotFound(error: unknown) {
   return Boolean(error && typeof error === 'object' && (error as { status?: unknown }).status === 404);
+}
+
+/**
+ * The read of a listed post's recipe, the same one whoever asks for it: the Details page, and a
+ * press on the reel's remix link (`use-platform-remix-press.ts`), which finds it already read where
+ * the page has. The viewer is part of the key: see `usePostRecipe`.
+ */
+export function postRecipeQuery(
+  api: Pick<MagicbookletApiClient, 'getMarketplaceResourceDetail'>,
+  recipe: { postId: string; resourceId: string },
+  viewerUserId: string | null,
+) {
+  return {
+    queryKey: ['post-resource-bundle', recipe.postId, recipe.resourceId, viewerUserId],
+    queryFn: () => api.getMarketplaceResourceDetail(recipe.resourceId, { postId: recipe.postId }),
+    staleTime: POST_RECIPE_STALE_MS,
+  };
 }
 
 /**
@@ -34,9 +54,9 @@ export function usePostRecipe(item: ImmersivePreviewItem | null, active: boolean
       return api.getMarketplaceResourceDetail(null, { postId: retainedPostId });
     },
     retry: (failureCount, error) => failureCount < 1 && !isNotFound(error),
-    staleTime: 1000 * 60,
+    staleTime: POST_RECIPE_STALE_MS,
   });
   const bundle = query.data?.bundle;
-  const unlock = listingUnlock ?? (retainedPostId ? retainedRecipeUnlock(bundle, retainedPostId) : null);
+  const unlock = listingUnlock ? unlockAsRead(listingUnlock, bundle) : (retainedPostId ? retainedRecipeUnlock(bundle, retainedPostId) : null);
   return { query, bundle, unlock };
 }

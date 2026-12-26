@@ -387,15 +387,17 @@ export function platformRemixOf(post: {
   const { recipe } = post;
   if (!post.madeElsewhere || !recipe) return null;
 
-  if (!recipe.viewerHasIt) {
+  // With no items to read (the recipe is not theirs, or this read is a list's summary), what
+  // everyone is told says which pictures a link is for.
+  if (!recipe.viewerHasIt || recipe.items === null) {
     const offered = recipe.preview
       ? previewHoldsRemixLink(recipe.preview, post.mediaKey)
       : recipe.remixLinkCount > 0;
     if (!offered) return null;
+    if (recipe.viewerHasIt) return { kind: 'read' };
     return { kind: recipe.accessMode === 'free' ? 'free-recipe' : 'paid-recipe' };
   }
 
-  if (recipe.items === null) return recipe.remixLinkCount > 0 ? { kind: 'read' } : null;
   const current = remixLinkOfPicture(recipe.items, post.mediaKey);
   const link = current ?? remixLinkOfPicture(recipe.takenItems, post.mediaKey);
   if (link) {
@@ -422,6 +424,13 @@ export function platformRemixLabel(remix: PlatformRemix | null, priceLabel?: str
   if (remix.kind === 'read') return null;
   return priceLabel ? PLATFORM_REMIX_WORDS.withRecipe(priceLabel) : null;
 }
+
+/**
+ * A site's name in a phone's own dialog, which wraps its words where it likes: a line may break
+ * after a hyphen, and "chatgpt.com-" above "share.app" reads as another site's (review of #1209).
+ * A word joiner after each hyphen, which draws nothing, keeps the name in one piece.
+ */
+const unbroken = (site: string) => site.replace(/-/g, '-\u2060');
 
 export const PLATFORM_REMIX_WORDS = {
   /**
@@ -454,6 +463,21 @@ export const PLATFORM_REMIX_WORDS = {
   withRecipeHint: 'The recipe holds a link to remix this on another site',
   /** The button where the recipe is the viewer's and its link is at an address the button will not name: it leads to that link. */
   inRecipe: 'Go to remix link',
+  /**
+   * The app's button on the reel and, on the Details page, for a site not in the list above: a
+   * phone's button has no line sure to hold a whole host at every text size, so the question asked
+   * before leaving (`leaveTitle`) names the site instead.
+   */
+  link: 'Remix link',
+  /** What a screen reader hears of the app's button once the recipe is the viewer's. */
+  linkSpoken: (title: string) => `Remix link of ${title}, to remix it on another site`,
+  /** The app asks before it leaves for a site its button did not name: which one, and that it is outside. */
+  leaveTitle: (target: Pick<RemixLinkTarget, 'site'>) => `Remix on ${unbroken(target.site)}?`,
+  leaveBody: (target: Pick<RemixLinkTarget, 'host'>) => `This opens ${unbroken(target.host)}, outside Magic Booklet.`,
+  leaveConfirm: 'Open link',
+  /** The picture in view has no link: it is another picture's, or its creator has since taken it out. */
+  noLinkTitle: 'No remix link here',
+  noLinkBody: 'The creator has not added one for this picture or video, or has taken it out.',
   /** The button while a page cannot yet say whose the recipe is: drawn, and takes no press. */
   held: 'Remix',
   /** Said while a press is taking the free recipe: a spinner alone tells a screen reader nothing. */

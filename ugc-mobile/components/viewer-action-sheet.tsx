@@ -34,6 +34,7 @@ import { SheetBackdrop, SheetGrabber, SheetPanel, sheetPanelStyle, useSheetDismi
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
+import { PLATFORM_REMIX_WORDS } from '@/lib/platform-remix/platform-remix';
 import { SHARE_CREATION_LINK_HINT } from '@/lib/post-publish-policy/post-visibility';
 import { previewActionHint } from '@/lib/seedance-preview/seedance-preview';
 import { resolvedBottomInset } from '@/lib/safe-area';
@@ -182,6 +183,7 @@ const VIEWER_ACTION_ICONS: Record<string, LucideIcon> = {
   share: ShareGlyph,
   recreate: Wand2,
   'unlock-remix': LockKeyhole,
+  'platform-remix': ExternalLink,
   publish: FilePlus2,
   'share-link': Link2,
   archive: Archive,
@@ -226,6 +228,8 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
         : 'Create another result from the same setup.';
     case 'unlock-remix':
       return 'Unlock the creator’s recipe and make your own version.';
+    case 'platform-remix':
+      return `${PLATFORM_REMIX_WORDS.withRecipeHint}.`;
     case 'publish':
       return 'Turn this creation into a post for your profile.';
     case 'share-link':

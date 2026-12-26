@@ -106,6 +106,13 @@ export async function refreshUnlockedBundleCaches(queryClient: UnlockCacheClient
     { queryKey: ['immersive-preview-source'] },
     (current) => applyBundleUnlockToSourceData(current, unlock.postId)
   );
+  // The post a reel looked up on its own, where the lane or the grid it opened on does not hold it.
+  for (const queryKey of [['showcase-lane-selection'], ['creator-reel-selection']]) {
+    queryClient.setQueriesData<ShowcaseFeedItem | null>(
+      { queryKey },
+      (current) => (current ? applyBundleUnlockToItem(current, unlock.postId) : current)
+    );
+  }
   queryClient.setQueriesData<ShowcasePostResponse | ShowcaseFeedItem>(
     { queryKey: ['showcase-post', unlock.postId] },
     (current) => applyBundleUnlockToPostResponse(current, unlock.postId)

@@ -14,7 +14,7 @@ import {
   TextQuote,
   Workflow,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import { ResourceAction } from '@/components/resource-action';
@@ -58,6 +58,13 @@ type ResourceFileInput = {
   title: string;
 };
 
+/**
+ * A remix link the page leads to: its row, handed back so the page can scroll to it. The row then
+ * says the whole address, which is one the page's own button would not name, and which a screen
+ * reader is taken to (`addressRef`).
+ */
+export type RecipeLinkRow = { url: string; ref: RefObject<View | null>; addressRef: RefObject<Text | null> };
+
 type PostResourceBundleContentProps = {
   fileLoadingPath?: string | null;
   /**
@@ -65,6 +72,7 @@ type PostResourceBundleContentProps = {
    * to fifty of them. They are lines to open, and none says which output it applies to.
    */
   itemsNameOutputs?: boolean;
+  linkRow?: RecipeLinkRow | null;
   lockedPreview?: PostResourceBundleLockedPreview | null;
   mediaItems?: ShowcaseMediaItem[];
   onCopy?: (text: string) => Promise<void> | void;
@@ -98,6 +106,7 @@ const PROMPTS_SHOWN_FIRST = 6;
 export function PostResourceBundleContent({
   fileLoadingPath = null,
   itemsNameOutputs = false,
+  linkRow,
   lockedPreview,
   mediaItems = [],
   onCopy,
@@ -223,6 +232,7 @@ export function PostResourceBundleContent({
           fileLoadingPath={fileLoadingPath}
           itemsNameOutputs={itemsNameOutputs}
           key={card.id}
+          linkRow={linkRow}
           mediaItems={selectableMedia}
           onCopy={onCopy}
           onError={onError}
@@ -409,6 +419,7 @@ function UnlockedResourceGroup({
   card,
   fileLoadingPath,
   itemsNameOutputs,
+  linkRow,
   mediaItems,
   onCopy,
   onError,
@@ -420,6 +431,7 @@ function UnlockedResourceGroup({
   card: ResourceCard;
   fileLoadingPath: string | null;
   itemsNameOutputs: boolean;
+  linkRow?: RecipeLinkRow | null;
   mediaItems: ShowcaseMediaItem[];
   onCopy?: (text: string) => Promise<void> | void;
   onError?: (message: string) => void;
@@ -468,6 +480,7 @@ function UnlockedResourceGroup({
           fileLoadingPath={fileLoadingPath}
           item={item}
           key={resourceItemKey(item)}
+          linkRow={linkRow}
           onCopy={onCopy}
           onOpenFile={onOpenFile}
           onOpenUrl={onOpenUrl}
@@ -552,6 +565,7 @@ function ResourceItemRow({
   divided,
   fileLoadingPath,
   item,
+  linkRow,
   onCopy,
   onOpenFile,
   onOpenUrl,
@@ -560,6 +574,7 @@ function ResourceItemRow({
   divided: boolean;
   fileLoadingPath: string | null;
   item: PostResourceItem;
+  linkRow?: RecipeLinkRow | null;
   onCopy?: (text: string) => Promise<void> | void;
   onOpenFile?: (file: ResourceFileInput) => Promise<void> | void;
   onOpenUrl?: (url: string) => Promise<void> | void;
@@ -575,8 +590,11 @@ function ResourceItemRow({
   const hasHeading = showTitle || Boolean(item.description) || Boolean(meta);
   const hasActions = Boolean((textContent && onCopy) || (externalUrl && onOpenUrl) || (storagePath && onOpenFile));
 
+  const ledTo = linkRow && item.type === 'remix_link' && externalUrl === linkRow.url ? linkRow : null;
+
   return (
     <View
+      ref={ledTo?.ref}
       style={{
         gap: 9,
         paddingTop: divided ? 12 : 0,
@@ -605,6 +623,9 @@ function ResourceItemRow({
         <Text selectable style={{ color: theme.colors.textSecondary, ...appTheme.type.bodySm }}>
           {textContent}
         </Text>
+      ) : null}
+      {ledTo ? (
+        <Text ref={ledTo.addressRef} selectable style={{ color: theme.colors.text, ...appTheme.type.bodySm }}>{ledTo.url}</Text>
       ) : null}
       {/* A workflow snapshot on its own draws nothing, as on web: neither
           client can open one (web shows a workflow only by its share link),

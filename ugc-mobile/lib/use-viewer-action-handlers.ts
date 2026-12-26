@@ -555,7 +555,8 @@ export function useViewerActionHandlers({
       pickPostVisibility(lifecyclePost.visibility, (next) => void updateVisibility(lifecyclePost, next));
       return;
     }
-    if (action === 'recreate') {
+    // A post made elsewhere has one Remix, its recipe's link out, and the screen knows which it is.
+    if (action === 'recreate' || action === 'platform-remix') {
       onRecreate();
       return;
     }
