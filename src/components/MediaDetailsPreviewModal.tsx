@@ -488,7 +488,7 @@ function MediaDetailsPreviewDialog({
           ) : null}
         </div>
 
-        <div className="preview-modal-media flex min-h-[220px] shrink-0 items-center justify-center overflow-hidden rounded-ui-xl border border-white/8 bg-black/70 shadow-inner sm:min-h-[320px] sm:flex-1">
+        <div className="preview-modal-media flex min-h-[220px] shrink-0 items-center justify-center overflow-hidden rounded-ui-xl border border-white/8 bg-black/70 shadow-inner sm:min-h-[320px]">
           {renderMedia()}
         </div>
 
