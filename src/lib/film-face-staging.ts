@@ -159,12 +159,14 @@ const tokensIn = (text: string) => [...text.matchAll(/⟦(\d+)⟧/g)].map(([, in
 const POSSESSIVE = "(?:(?:the\\s+)?⟦\\d+⟧(?:'s|’s|'|’)|his|her|their|the)";
 const FACE_PART = `(?:${PART}|${OWNED_PART})`;
 /** A move of the fight, in whatever form: what holds one is never left out. */
-const STRIKE = word('(?:punch|kick|hit|strik|struck|slam|smash|slap|elbow|knee|hook|jab|stomp|slash|cut|stab|block|parr|catch|caught|grab|seiz|shov|push|pull|throw|thrown|threw|hurl|fling|flung|launch|crash|driv|drove|land|connect|snap|crack|break|broke|ram|chop|sweep|swept|tackl|uppercut|headbutt|clip|graz|glanc|rak|batter|pummel|swing|swung|dodg|duck|lung|charg|spin|roundhous|crush|knock|send|sent|rip|tear|tore|yank|drag|palm|flick|tap|pok|grip|pinch|clutch|bit)(?:e|es|s|ed|ing|ping|ting|ming|bing|y|ies|ied|en|er)?');
+const STRIKE = word('(?:punch|kick|hit|strik|struck|slam|smash|slap|elbow|knee|hook|jab|stomp|slash|cut|stab|block|parr|catch|caught|grab|seiz|shov|push|pull|throw|thrown|threw|hurl|fling|flung|launch|crash|driv|drove|land|connect|snap|crack|break|broke|ram|chop|sweep|swept|tackl|uppercut|headbutt|clip|graz|glanc|rak|batter|pummel|swing|swung|dodg|duck|lung|charg|spin|roundhous|crush|knock|send|sent|rip|tear|tore|yank|drag|palm|flick|tap|pok|grip|pinch|clutch|bit|grind|rub|smear)(?:e|es|s|ed|ing|ping|ting|ming|bing|y|ies|ied|en|er)?');
 /** A face that breaks into a smile breaks nothing. */
 const BREAKS_INTO_A_LOOK = new RegExp(`\\b(?:break|crack|split|burst)\\w*\\s+(?:into\\s+)?(?:an?\\s+)?(?:[\\w-]+,?\\s+){0,2}?${LOOK_ON_IT}`, 'giu');
+/** "Grips his jaw", "grinds his face into the tiles": what is told right after a blow is what it takes hold of. */
+const TAKES_HOLD = new RegExp(`${STRIKE.source}\\s+$`, 'iu');
 /** What only eyes and lips do, in the words of a blow: "his eyes snap open", "her gaze cuts to the door", "his jaw locks shut". */
 const EYES = '(?:eyes?|eyelids?|pupils?|iris(?:es)?|brows?|eyebrows?|gazes?|glares?|stares?|lips?|teeth)';
-const EYES_DO = new RegExp(`\\b(?:${EYES}\\s+(?:[\\w-]+ly\\s+)?[a-z]+|(?:grin|smile|smirk|sneer|scowl|frown|leer|expression|look)\\s+(?:[\\w-]+ly\\s+)?[a-z]+s|(?:jaws?|mouths?|faces?)\\s+(?:[\\w-]+ly\\s+)?[a-z]+\\s+(?:open|shut|closed|wide|slack|tight))\\b`, 'giu');
+const EYES_DO = new RegExp(`\\b(?:${EYES}\\s+(?:[\\w-]+ly\\s+)?[a-z]+|(?<!\\bwith\\s+(?:an?|his|her|their)\\s+(?:[\\w-]+,?\\s+){0,3})(?:grin|smile|smirk|sneer|scowl|frown|leer|expression|look)\\s+(?:[\\w-]+ly\\s+)?[a-z]+s|(?:jaws?|mouths?|faces?)\\s+(?:[\\w-]+ly\\s+)?[a-z]+\\s+(?:open|shut|closed|wide|slack|tight))\\b`, 'giu');
 const isBlow = (part: string) => STRIKE.test(part.replace(BREAKS_INTO_A_LOOK, '').replace(EYES_DO, ''));
 /** A blow or a limb that goes to a face: "into THE COOK's lower jaw", "up under the chin". */
 const TO_A_FACE = new RegExp(`\\b(to|into|at|against|across|past|under|over|on|by|toward|towards|beside|off|in|from)\\s+(${POSSESSIVE})\\s+(?:[\\w-]+\\s+){0,2}?${FACE_PART}(?![\\p{L}\\p{N}])`, 'giu');
@@ -179,6 +181,12 @@ const WITH_A_LOOK = new RegExp(`,?\\s+(?:with|in)\\s+(?:an?\\s+|the\\s+|his\\s+|
 const FACIAL = new RegExp(`,?\\s+(?:with|and|in)\\s+(?:${POSSESSIVE}\\s+|an?\\s+)?(?:[\\w-]+,?\\s+){0,3}?facial\\s+[\\w-]+`, 'giu');
 /** "Side light catches faces": of nobody in particular, and so of the hidden one too. */
 const FACES_IN_A_LIGHT = /(?<=\b(?:catch(?:es|ing)?|lights?|lighting|touch(?:es|ing)?|strik(?:es|ing)|on|over|across|of|all|both)\s)faces\b/gi;
+/** "Rises grinning". */
+const LOOKING_SO = new RegExp(`(?<=\\w)\\s+(?=\\w+ing$)${LOOK_ON_IT}$`, 'iu');
+/** "With a grin slams THE MONK into the floor": the slam is told in the same breath. */
+const WITH_A_LOOK_ACTS = new RegExp(`^with\\s+(?:an?|his|her|their)\\s+(?:[\\w-]+,?\\s+){0,3}?${LOOK_ON_IT}\\s+(?=[a-z]+s\\b)`, 'iu');
+/** A hand laid over a face, by whoever's it is, is one over the head. */
+const HAND_OVER_A_FACE = new RegExp(`(?<=\\b(?:hands?|palms?|arms?|forearms?|fingers?|sleeves?)\\s+(?:over|across|around|on|onto)\\s+(?:his|her|their))\\s+(?:[\\w-]+\\s+)?${FACE_PART}(?![\\p{L}\\p{N}])`, 'giu');
 const LOOKS = new RegExp(`(?<![\\p{L}\\p{N}])${LOOK_ON_IT}(?![\\p{L}\\p{N}])`, 'giu');
 const SUBJECT = '(?:(?:the\\s+)?⟦\\d+⟧(?:,?\\s+and\\s+(?:the\\s+)?⟦\\d+⟧)*|(?:he|she|they|who)\\b)';
 /** A part that is an expression and nothing else: "THE COOK smirks at …", "his eyes widen", "a grin splits …". */
@@ -186,7 +194,7 @@ const ONLY_A_LOOK = [
   new RegExp(`^(?:${SUBJECT}\\s+)?(?:(?:is|are|was|were|keeps?|stays?|stands?|starts?)\\s+(?:still\\s+)?)?(?:[\\w-]+ly\\s+)?${LOOK_ON_IT}(?![\\p{L}\\p{N}])`, 'iu'),
   new RegExp(`^(?:with\\s+|in\\s+)?(?:${POSSESSIVE}\\s+|an?\\s+|both\\s+|one\\s+|two\\s+)?(?:[\\w'’-]+,?\\s+){0,2}?(?:${FACE_PART}|${LOOK_ON_IT}|looks?\\s+on)(?![\\p{L}\\p{N}])`, 'iu'),
   new RegExp(`^(?:${SUBJECT}\\s+)?(?:fix|cast|avert|narrow|open|shut|clos|bar|grit|clench|wip|widen|lower|rais|lift|lick|purs|roll|squeez|furrow|set|open)(?:s|es|e|ing|ting|ed)?\\s+(?:${POSSESSIVE}|one|both|an)\\s+(?:[\\w-]+\\s+){0,2}?(?:${FACE_PART}|${LOOK_ON_IT})(?![\\p{L}\\p{N}])`, 'iu'),
-  new RegExp(`^(?:${SUBJECT}\\s+)?(?:[\\w-]+ly\\s+)?(?:crack|flash|giv|wear|show|forc|manag|break|split|bear|bore|wore|gave)\\w*\\s+(?:into\\s+)?(?:an?\\s+|the\\s+|his\\s+|her\\s+|their\\s+)?(?:[\\w-]+,?\\s+){0,2}?${LOOK_ON_IT}(?![\\p{L}\\p{N}])`, 'iu'),
+  new RegExp(`^(?:${SUBJECT}\\s+)?(?:[\\w-]+ly\\s+)?(?:crack|flash|giv|wear|show|forc|manag|break|split|bear|bore|wore|gave)\\w*\\s+(?:into\\s+)?(?:an?\\s+|the\\s+|his\\s+|her\\s+|their\\s+)?(?:[\\w-]+,?\\s+){0,2}?(?!\\w+(?:ing|ed)\\b)${LOOK_ON_IT}(?![\\p{L}\\p{N}])`, 'iu'),
   // "Dark facial marks", one of the things a picture is made of.
   new RegExp(`^(?:with\\s+)?(?:${POSSESSIVE}\\s+|an?\\s+)?(?:[\\w-]+,?\\s+){0,3}?facial\\s+[\\w-]+`, 'iu'),
   /^(?:an?\s+)?(?:[\w-]+\s+){1,3}?(?:twists?|crosses|splits|spreads|flickers|plays|tugs|curls|creeps|flashes|fills|lights)\b/i,
@@ -253,6 +261,8 @@ function saidOfTheHead(part: string, isShown: (whose: string) => boolean, goesOn
       return at ? `${who} ${turn} to` : `${who} ${tense}`;
     })
     .replace(LED_BY_A_FACE, '')
+    .replace(LOOKING_SO, '')
+    .replace(HAND_OVER_A_FACE, ' head')
     .replace(WITH_A_FACE, (whole, whose = '') => (isShown(whose) || stays ? whole : ''))
     .replace(RUNS_ON_A_FACE, (whole, whose: string, at: number) => {
       if (isShown(whose) || stays) return whole;
@@ -309,6 +319,8 @@ export function textKeepingFacesAway(text: string, away: readonly string[], cast
   };
   /** Whom the clause is about, and whom the sentence is: "THE COOK ducks as THE MONK's fist misses, grins …". */
   let [clauseOf, sentenceOf]: Array<string | null> = [null, null];
+  /** Who was named last: "drives a knee into THE COOK, and his eyes bulge" may be of either. */
+  let namedLast: string | null = null;
   let ended = '.';
   const plain = withoutSayings(withTokens(text, cast), isShown);
   const sentences = plain.split(/(?<=[.;!?])\s+/).flatMap((sentence) => {
@@ -348,11 +360,12 @@ export function textKeepingFacesAway(text: string, away: readonly string[], cast
         : together.length > 1 && together.length === lead.length ? together
           : lead.length ? [isAlongside && part.startsWith('⟦') ? lead[0] : lead.at(-1)!]
             : wearer !== null ? tokensIn(wearer)
-              : at === 0 || goesBack ? [clauseOf, sentenceOf] : [clauseOf];
+              : [clauseOf, ...(at === 0 || goesBack ? [sentenceOf] : []), ...(/^(?:he|she|they|his|her|their)\b/i.test(part) && namedLast !== null ? [namedLast] : [])];
       const isHidden = owners.some((owner) => owner === null || hidden.has(owner));
       // Whom a move or a look is aimed at is not who the clause is about: "drives a knee into THE MONK, grins …".
       const isAimed = !part.startsWith('⟦') && (IS_A_MOVE.test(part) || /^(?:[\w-]+ly\s+)?\w+ing\b/i.test(part) || (face !== null && lead.length === 0 && wearer === null));
       const about = relates ?? (isAimed ? null : tokensIn(part)[0]) ?? null;
+      namedLast = tokensIn(part).at(-1) ?? namedLast;
       if (about !== null) {
         clauseOf = about;
         // "What THE MONK is doing" is still said by whoever says it.
@@ -360,15 +373,18 @@ export function textKeepingFacesAway(text: string, away: readonly string[], cast
         if (relates !== null) isAside = true;
       }
 
-      if (OF_A_FACE.test(part) && !isHidden && isBlow(part)) {
+      if (OF_A_FACE.test(part) && !isHidden && (isBlow(part) || part.search(HAND_OVER_A_FACE) >= 0)) {
         // "His knee drives up under the chin": the chin is not his, and a head serves for anybody's.
-        // Nor is the jaw he grips his own.
-        const struck = part.replace(TO_A_FACE, (whole, how: string, whose: string) => (whose.includes('⟦') ? whole : `${how} ${whose} head`))
-          .replace(SOMEBODYS_FACE, (whole, whose: string) => (whose.includes('⟦') ? whole : `${whose} head`));
+        // Nor is the jaw he grips his own, though the eyes he does it with are.
+        const struck = part
+          .replace(TO_A_FACE, (whole, how: string, whose: string) => (/^the$/i.test(whose) || (/^(?:his|her|their)$/i.test(whose) && /^(?:to|into|at|against|under|towards?)$/i.test(how)) ? `${how} ${whose} head` : whole))
+          .replace(SOMEBODYS_FACE, (whole, whose: string, at: number) => (!whose.includes('⟦') && TAKES_HOLD.test(part.slice(0, at)) ? `${whose} head` : whole))
+          .replace(HAND_OVER_A_FACE, ' head');
         changed ||= struck !== part;
         part = struck;
       } else if (OF_A_FACE.test(part) && isHidden) {
         changed = true;
+        part = part.replace(WITH_A_LOOK_ACTS, '');
         const blow = isBlow(part);
         // "A dazed look on the face" is no blow to it.
         const isOnlyALook = /\blooks?\s+(?:on|across)\b/i.test(part) || ONLY_A_LOOK.some((look) => look.test(part));

@@ -177,6 +177,21 @@ describe('what is done in a film that keeps a face away', () => {
     ]) expect(told(written), written).toBe(kept);
   });
 
+  it('leaves a face that is seen its own, and a blow that comes with a grin', () => {
+    for (const [written, kept] of [
+      ['THE HERON charges with his mouth wide open in a scream.', 'THE HERON charges with his mouth wide open in a scream.'],
+      ['THE HERON dodges the punch with his eyes closed.', 'THE HERON dodges the punch with his eyes closed.'],
+      ["THE HERON's knee drives up under the chin.", "THE HERON's knee drives up under the head."],
+      ['THE STRIPED MONK sidesteps, then with a grin slams THE HERON into the floor.', 'THE STRIPED MONK sidesteps, then slams THE HERON into the floor.'],
+      ['THE STRIPED MONK ducks and with a cold smile drives an elbow into the wall.', 'THE STRIPED MONK ducks and drives an elbow into the wall.'],
+      ['THE HERON pins THE STRIPED MONK and grinds his face into the tiles.', 'THE HERON pins THE STRIPED MONK and grinds his head into the tiles.'],
+      ['THE HERON wraps a hand over his face and drives him into the ground.', 'THE HERON wraps a hand over his head and drives him into the ground.'],
+      ['THE STRIPED MONK wraps a hand over his face and staggers.', 'THE STRIPED MONK wraps a hand over his head and staggers.'],
+      ['THE STRIPED MONK cracks his knuckles grinning and swings.', 'THE STRIPED MONK cracks his knuckles and swings.'],
+      ['THE HERON charges, drives a knee into THE STRIPED MONK, and his eyes bulge.', 'THE HERON charges, drives a knee into THE STRIPED MONK.'],
+    ]) expect(told(written), written).toBe(kept);
+  });
+
   it('snaps no head open, and lets no foot planted in a face go astray', () => {
     for (const [written, kept] of [
       ["THE STRIPED MONK's eyes snap open and he catches the blade.", 'THE STRIPED MONK catches the blade.'],
