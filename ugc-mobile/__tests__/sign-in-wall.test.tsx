@@ -249,10 +249,14 @@ import { MEDIA_WALL_TILES, mediaWallColumn, mediaWallGeometry } from '../compone
 import { signInOpensOnEmailForm } from '../lib/join-navigation';
 import { clearCreatorSetupAnswers, peekCreatorSetupAnswers } from '../lib/creator-setup-answers';
 import { markWelcomeReturn, welcomeReturnPath } from '../lib/welcome-popup';
+import { keepWelcomeOffer, resetWelcomeOfferForTests } from '../lib/welcome-offer';
 import { endWelcomePromise, resetWelcomePromiseForTests } from '../lib/welcome-promise';
 
 // The phone's welcome-credit record is a module singleton: each test starts on a fresh launch.
-afterEach(() => resetWelcomePromiseForTests());
+afterEach(() => {
+  resetWelcomePromiseForTests();
+  resetWelcomeOfferForTests();
+});
 
 async function routerMock() {
   const { router } = await import('expo-router');
@@ -329,6 +333,12 @@ describe('which sign-in the route opens on (owner, 2026-11-08: one full-screen p
     paramsState.params = { returnTo: '/profile' };
     let tree = render(<JoinScreen />);
     expect(JSON.stringify(tree.toJSON())).toContain('Join free and get ');
+    expect(JSON.stringify(tree.toJSON())).toContain('25 credits');
+    // The amount is the server's (owner 12-27).
+    renderer.act(() => {
+      void keepWelcomeOffer({ credits: 60 });
+    });
+    expect(JSON.stringify(tree.toJSON())).toContain('60 credits');
     renderer.act(() => tree.unmount());
 
     renderer.act(() => {
@@ -337,7 +347,7 @@ describe('which sign-in the route opens on (owner, 2026-11-08: one full-screen p
     tree = render(<JoinScreen />);
     const text = JSON.stringify(tree.toJSON());
     expect(text).toContain('Sign in or join free to start creating.');
-    expect(text).not.toContain('25 credits');
+    expect(text).not.toMatch(/\d+ credits/);
     renderer.act(() => tree.unmount());
   });
 

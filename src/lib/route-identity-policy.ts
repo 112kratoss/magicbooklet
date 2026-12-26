@@ -283,6 +283,9 @@ const PUBLIC_ROUTES = [
   '/api/app-version',
   '/api/contact',
   '/api/fx',
+  // How many credits signing up gives, for the texts drawn before anyone has: no identity is read,
+  // and every caller gets the same cacheable answer. An account's own standing is `/api/credits/welcome`.
+  '/api/credits/welcome/offer',
   '/api/generation-models',
   // One-tap templates: the list, one template and the price of a run with the
   // caller's clip. A token only shows a template's testers its staged version

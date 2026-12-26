@@ -41,7 +41,8 @@ import { ThemeScope, useAppTheme } from '@/lib/theme-context';
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { primeWelcomeCredits } from '@/lib/use-onboarding-destination';
 import { markWelcomeReturn } from '@/lib/welcome-popup';
-import { useWelcomePromise } from '@/lib/welcome-promise';
+import { useWelcomeOfferCredits } from '@/lib/welcome-offer';
+import { welcomeCreditsLabel } from '@/lib/welcome-popup-policy/welcome-offer';
 import { listenForRouteRemoval } from '@/lib/route-removal';
 
 const SIDE = 20;
@@ -104,7 +105,7 @@ function SignInWallBody({
   emailNotice = null,
 }: SignInWallProps) {
   const theme = useAppTheme();
-  const welcomePromise = useWelcomePromise();
+  const welcomeCredits = useWelcomeOfferCredits();
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
   const reducedMotion = useReducedMotion();
@@ -426,9 +427,9 @@ function SignInWallBody({
           {/* The welcome credits, unless an account has signed in on this phone
               (owner, 2026-11-09; `lib/welcome-promise.ts`). */}
           <AppText variant="body" style={{ color: mediaColors.onMedia, textAlign: 'center', marginBottom: 14 }}>
-            {welcomePromise ? (
-              <>Join free and get <Text style={{ fontWeight: '700' }}>25 credits</Text> to start</>
-            ) : 'Sign in or join free to start creating.'}
+            {welcomeCredits === null ? 'Sign in or join free to start creating.' : (
+              <>Join free and get <Text style={{ fontWeight: '700' }}>{welcomeCreditsLabel(welcomeCredits)}</Text> to start</>
+            )}
           </AppText>
 
           {notice ? (
