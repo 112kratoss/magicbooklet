@@ -173,6 +173,38 @@ describe('another tab', () => {
   });
 });
 
+describe('another tab, while this one is not listening or is waiting', () => {
+  const keep = (value: unknown) => window.localStorage.setItem(WELCOME_OFFER_STORAGE_KEY, JSON.stringify(value));
+
+  it('answered after this one asked: this one’s late answer does not put the older figure back', async () => {
+    let answer!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const { result } = renderHook(() => useWelcomeOfferCredits());
+    const asking = refreshWelcomeOffer();
+
+    vi.setSystemTime(NOW + 120_000);
+    keep({ credits: 60, at: NOW + 120_000 });
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: WELCOME_OFFER_STORAGE_KEY })); });
+    await act(async () => { answer(Response.json({ credits: 25 })); await asking; });
+
+    expect(result.current).toBe(60);
+    expect(keptOffer()).toEqual({ credits: 60, at: NOW + 120_000 });
+  });
+
+  it('answered while no bar was drawn here: the bar that comes back says it, and does not ask', async () => {
+    const first = render(<AppShellAccountFallback />);
+    await screen.findByRole('link', { name: 'Sign in for 60 free credits' });
+    first.unmount();
+
+    vi.setSystemTime(NOW + WELCOME_OFFER_STALE_MS);
+    keep({ credits: 80, at: NOW + WELCOME_OFFER_STALE_MS });
+    render(<AppShellAccountFallback />);
+    expect(screen.getByRole('link', { name: 'Sign in for 80 free credits' })).toBeInTheDocument();
+    expect(figure()).toBe('"80"');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a page left open', () => {
   const comeBack = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
 

@@ -73,18 +73,20 @@ function keep(next: WelcomeOffer) {
   if (changed) for (const listener of listeners) listener();
 }
 
-/** Asks the server for the amount, unless this browser asked in the last five minutes. */
+/** Asks the server for the amount, unless it answered this browser, or this page asked in vain, in the last five minutes. */
 export function refreshWelcomeOffer(): Promise<void> {
   if (asking) return asking;
   readKept();
   if (Date.now() - askedAt < WELCOME_OFFER_STALE_MS) return Promise.resolve();
-  askedAt = Date.now();
+  const asked = Date.now();
+  askedAt = asked;
   asking = (async () => {
     try {
       const response = await fetch(WELCOME_OFFER_PATH, { priority: 'low' });
       if (!response.ok) return;
       const next = readWelcomeOffer(await readJsonResponse<unknown>(response));
-      if (next) keep(next);
+      // Another tab's answer since then is the newer one.
+      if (next && askedAt === asked) keep(next);
     } catch {
       // Offline, or an answer that is not the route's: the bar keeps its figure.
     } finally {
@@ -124,9 +126,10 @@ function subscribe(listener: () => void) {
   if (listeners.size === 1) {
     window.addEventListener('storage', onStorage);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    // Another tab may have answered since the inline script marked the root: the drawn figure and
-    // the link's name are both the offer React holds (review of #1216).
-    markRoot(readKept());
+    // Another tab may have answered since the inline script marked the root, or while no bar was
+    // here to listen: the drawn figure and the link's name are both the newest (review of #1216).
+    offer = readStored() ?? readKept();
+    markRoot(offer);
   }
   return () => {
     listeners.delete(listener);
