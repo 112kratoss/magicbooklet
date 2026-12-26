@@ -54,12 +54,49 @@ function ShotPictures({ source, from, to, width, isPicture }: { source: VideoEdi
   );
 }
 
-function ShotState({ source, muted }: { source: VideoEditSource; muted: boolean }) {
-  const { state } = useEditSource(source);
-  if (state === 'filming') return <span className="animate-pulse motion-reduce:animate-none" style={ROW_FILMING_STYLE}>{words.filming}</span>;
-  if (state === 'failed') return <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{words.failed}</span>;
-  if (!muted) return null;
-  return <span title={words.muted} style={{ ...ROW_LABEL_STYLE, left: 'auto', right: '6px', padding: '2px 4px' }}><VolumeX className="h-3 w-3" aria-label={words.muted} /></span>;
+interface ShotTileProps {
+  tile: RowTile;
+  chosen: boolean;
+  onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
+  onChoose: () => void;
+}
+
+/** A shot in the row: its pictures, its number and length, and whether it is still being filmed. */
+function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTileProps) {
+  const { shot, index, start, end } = tile.placed;
+  const { state } = useEditSource(shot.source);
+  const silent = shot.muted || shot.volume === 0;
+  const said = state === 'filming' ? words.filming : state === 'failed' ? words.failed : silent ? words.muted : null;
+  return (
+    <button
+      type="button"
+      className="ui-focus-ring w-full"
+      style={{ ...ROW_TILE_STYLE, width: tile.width }}
+      aria-pressed={chosen}
+      aria-label={words.shot(index + 1, end - start, said)}
+      title={words.keys}
+      data-edit-shot={shot.id}
+      data-edit-state={state}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      onClick={(event) => {
+        // A press with the hand is the drag's to end; this one is the keyboard's.
+        if (event.detail === 0) onChoose();
+      }}
+    >
+      <ShotPictures source={shot.source} from={shot.in} to={shot.out} width={tile.width} isPicture={shot.media === 'picture'} />
+      {state === 'filming' ? <span className="animate-pulse motion-reduce:animate-none" style={ROW_FILMING_STYLE}>{words.filming}</span> : null}
+      {state === 'failed' ? <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{words.failed}</span> : null}
+      {silent ? <span style={{ ...ROW_LABEL_STYLE, left: 'auto', right: '6px', padding: '2px 4px' }}><VolumeX className="h-3 w-3" aria-hidden /></span> : null}
+      <span style={chosen ? { ...ROW_LABEL_STYLE, left: '20px' } : ROW_LABEL_STYLE}>
+        {shot.media === 'picture' ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : null}
+        {index + 1} · {VIDEO_EDIT_WORDS.seconds(end - start)}
+        {shot.speed !== 1 ? ` · ${shot.speed}×` : ''}
+      </span>
+      <span style={{ ...ROW_TILE_RING_STYLE, boxShadow: chosen ? 'inset 0 0 0 2.5px var(--ui-primary)' : 'inset 0 0 0 1px var(--ui-border-subtle)' }} aria-hidden />
+    </button>
+  );
 }
 
 /** The shape of a sound along its strip. */
@@ -342,37 +379,21 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
           {lane(over)}
           <div style={{ position: 'relative', height: ROW_HEIGHT }} data-edit-own-keys>
             {row.tiles.map((tile) => {
-              const { shot, index, start, end } = tile.placed;
+              const { shot, start } = tile.placed;
               const chosen = selection?.kind === 'shot' && selection.id === shot.id;
               const moving = drop?.id === shot.id;
-              const long = end - start;
               return (
                 <div key={shot.id} style={{ position: 'absolute', left: ROW_PAD + tile.x, top: 0, width: tile.width, height: ROW_HEIGHT, transform: moving ? `translateX(${drop.dx}px)` : undefined, zIndex: moving ? 5 : 1, opacity: moving ? 0.85 : 1 }}>
-                  <button
-                    type="button"
-                    className="ui-focus-ring w-full"
-                    style={{ ...ROW_TILE_STYLE, width: tile.width }}
-                    aria-pressed={chosen}
-                    aria-label={words.shot(index + 1, long)}
-                    title={words.keys}
-                    data-edit-shot={shot.id}
+                  <ShotTile
+                    tile={tile}
+                    chosen={chosen}
                     onPointerDown={(event) => dragShot(event, tile)}
                     onKeyDown={(event) => shotKeys(event, tile)}
-                    onClick={(event) => {
-                      if (event.detail !== 0) return;
+                    onChoose={() => {
                       studio.select({ kind: 'shot', id: shot.id });
                       player.seek(start);
                     }}
-                  >
-                    <ShotPictures source={shot.source} from={shot.in} to={shot.out} width={tile.width} isPicture={shot.media === 'picture'} />
-                    <ShotState source={shot.source} muted={shot.muted || shot.volume === 0} />
-                    <span style={chosen ? { ...ROW_LABEL_STYLE, left: '20px' } : ROW_LABEL_STYLE}>
-                      {shot.media === 'picture' ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : null}
-                      {index + 1} · {VIDEO_EDIT_WORDS.seconds(long)}
-                      {shot.speed !== 1 ? ` · ${shot.speed}×` : ''}
-                    </span>
-                    <span style={{ ...ROW_TILE_RING_STYLE, boxShadow: chosen ? 'inset 0 0 0 2.5px var(--ui-primary)' : 'inset 0 0 0 1px var(--ui-border-subtle)' }} aria-hidden />
-                  </button>
+                  />
                   {chosen && !moving ? (['in', 'out'] as const).map((edge) => (
                     <div
                       key={edge}

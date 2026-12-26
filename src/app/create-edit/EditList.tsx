@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Film, Plus, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { Film, MonitorSmartphone, Plus, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Button, StatusCallout, Text } from '@/components/DesignSystem';
@@ -143,10 +143,11 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
             </Text>
             <Text variant="bodySm" className="mt-2">{full && load.status === 'ready' ? words.full(load.limit) : words.intro}</Text>
           </div>
-          <Button variant="primary" icon={Plus} iconPosition="start" pending={making} disabled={full} onClick={() => void start(null)}>
-            {words.start}
-          </Button>
+          <div className="max-lg:hidden">
+            <Button variant="primary" icon={Plus} iconPosition="start" pending={making} disabled={full} onClick={() => void start(null)}>{words.start}</Button>
+          </div>
         </header>
+        <StatusCallout icon={MonitorSmartphone} title={VIDEO_EDIT_WORDS.small.title} body={words.small} className="mt-6 lg:hidden" />
 
         {load.status === 'failed' ? (
           <StatusCallout
@@ -164,7 +165,7 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
           </div>
         ) : null}
         {load.status === 'ready' && edits.length === 0 ? (
-          <StatusCallout icon={Film} title={words.empty.title} body={words.empty.body} className="mt-6" />
+          <StatusCallout icon={Film} title={words.empty.title} body={words.empty.body} className="mt-6 max-lg:hidden" />
         ) : null}
         {edits.length > 0 ? (
           <ul style={LIST_GRID_STYLE}>

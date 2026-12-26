@@ -24,7 +24,7 @@ function remembering() {
   return { context: context as unknown as CanvasRenderingContext2D, drawn };
 }
 
-const image = (name: string): EditPicture => ({ image: { name } as unknown as CanvasImageSource, width: 1280, height: 720 });
+const image = (name: string): EditPicture => ({ image: { name } as unknown as EditPicture['image'], width: 1280, height: 720 });
 const looks = { apply: vi.fn(() => null), dispose() {} } as unknown as EditLookMaker;
 
 function paint(doc: VideoEditDoc, time: number, held: string | null = null) {

@@ -193,7 +193,7 @@ export function PostTogetherBar({
       role="region"
       aria-label={PROJECT_WORDS.selected}
       data-testid="post-together-bar"
-      className="ui-enter sticky bottom-[calc(var(--app-shell-bottom-nav-space,0px)+0.75rem)] z-40 mx-auto mt-4 flex w-full max-w-2xl flex-wrap items-center gap-2 rounded-4xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] p-2 shadow-ui-panel sm:flex-nowrap"
+      className="ui-enter sticky bottom-[calc(var(--app-shell-bottom-nav-space,0px)+0.75rem)] z-40 mx-auto mt-4 flex w-full max-w-3xl flex-wrap items-center gap-2 rounded-4xl border border-[var(--ui-border-default)] bg-[var(--ui-surface-raised)] p-2 shadow-ui-panel sm:flex-nowrap"
     >
       {chosen.length > 0 ? (
         // From the first medium width: on a phone each tile already carries its number.

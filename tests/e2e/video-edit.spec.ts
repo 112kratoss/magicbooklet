@@ -1,0 +1,232 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+
+import ffmpegPath from 'ffmpeg-static';
+
+import { expect, test, type Page } from '@playwright/test';
+
+import { VIDEO_EDIT_WORDS } from '../../src/lib/video-edit-words';
+
+import { EDITOR_COLD_PAGE, editorCreationId, signInToEditor, standInForEditor, type EditorStandIn } from './support/video-edit-stand-in';
+
+// The video editor (/create-edit). What only a real browser shows: a film drawn from two clips and
+// played in step with its clock, the pictures a missing shot is filmed from, the words on the film
+// while they are worked on, and an edit kept through a narrow window and a reload. The edits' routes,
+// the library, the files, the prices and the start of a run are answered here (video-edit-stand-in.ts),
+// so nothing is filmed and nothing is charged.
+//
+// Playwright's Chromium cannot play H.264, so the library's clips are WebM. Whether it can write it is
+// the machine's to say (a Mac's can, a runner's may not), so the last test takes either answer.
+
+test.describe.configure({ timeout: 150_000 });
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const clip = (name: string) => ({ from: path.join(__dirname, 'fixtures', name), type: 'video/webm' });
+const FIRST = editorCreationId(1);
+const SECOND = editorCreationId(2);
+const PICTURE = editorCreationId(3);
+
+let server: EditorStandIn;
+
+test.beforeEach(async ({ context, page }) => {
+  await signInToEditor(context);
+  server = await standInForEditor(page, [
+    { id: FIRST, category: 'video', title: 'Rooftop', prompt: 'He runs along the roof.', file: clip('feed-clip-8s.webm') },
+    { id: SECOND, category: 'video', title: 'Street', file: clip('feed-clip-36s.webm') },
+    { id: PICTURE, category: 'image', title: 'Red', file: { from: path.join(__dirname, 'fixtures/red.png'), type: 'image/png' } },
+  ]);
+});
+
+const shots = (page: Page) => page.locator('[data-edit-shot]');
+const stored = () => server.edits[0]!.doc;
+
+/** An edit started from clips chosen in Studio, open and loaded. */
+async function openWith(page: Page, ...ids: string[]) {
+  await page.goto(`/create-edit?clips=${ids.join(',')}`);
+  await expect(shots(page)).toHaveCount(ids.length, EDITOR_COLD_PAGE);
+  await expect(page).toHaveURL(/\/create-edit\?id=/);
+  await expect(page.locator('[data-edit-shot][data-edit-state="ready"]')).toHaveCount(ids.length, EDITOR_COLD_PAGE);
+}
+
+/** What stands on the film at a place, as one number a colour. */
+const seen = (page: Page, across: number, down: number) => page.locator('[data-edit-film]').evaluate((canvas: HTMLCanvasElement, [x, y]) => (
+  [...canvas.getContext('2d')!.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * y), 1, 1).data.slice(0, 3)]
+), [across, down] as const);
+
+const clock = async (page: Page): Promise<number> => {
+  const [minutes, seconds] = (await page.locator('[data-edit-clock]').innerText()).split(':').map(Number);
+  return minutes * 60 + seconds;
+};
+
+test('joins the clips chosen in Studio into one film, plays it in time and keeps what is changed', async ({ page }) => {
+  await openWith(page, FIRST, PICTURE);
+  expect(server.edits).toHaveLength(1);
+  // The film's own picture, not black: the clip was loaded and drawn.
+  await expect.poll(async () => (await seen(page, 0.5, 0.5)).reduce((sum, value) => sum + value, 0)).toBeGreaterThan(30);
+
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.waitForTimeout(1_500);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const at = await clock(page);
+  expect(at).toBeGreaterThan(0.6);
+  expect(at).toBeLessThan(3);
+
+  // The picture, chosen from the row, is what the film shows from there on.
+  await shots(page).nth(1).click();
+  await expect.poll(async () => {
+    const [red, green, blue] = await seen(page, 0.5, 0.5);
+    return red > 180 && green < 90 && blue < 90;
+  }).toBe(true);
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(shots(page)).toHaveCount(1);
+  await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
+  await expect.poll(() => stored().shots.length).toBe(1);
+  await page.reload();
+  await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
+});
+
+test('films the part missing between two shots from the pictures at its edges, at the price shown', async ({ page }) => {
+  await openWith(page, FIRST, SECOND);
+  await page.locator('[data-edit-seam]').first().click();
+  const form = page.locator('[data-edit-film="gap"]');
+  const press = form.getByRole('button', { name: 'Fill the gap · 12 credits' });
+  await expect(press).toBeEnabled(EDITOR_COLD_PAGE);
+  // Nothing is sent without saying what happens.
+  await press.click();
+  await expect(form.getByRole('alert')).toBeVisible();
+  expect(server.runs).toHaveLength(0);
+  await form.getByRole('textbox').fill('He leaps over the gap.');
+  await press.click();
+
+  await expect(shots(page)).toHaveCount(3);
+  expect(server.uploads.map(({ name }) => name).sort()).toEqual(['end.png', 'start.png']);
+  for (const { bytes } of server.uploads) {
+    expect(bytes.subarray(1, 4).toString('latin1')).toBe('PNG');
+    // In the film's shape, whatever the clip's own is.
+    const [width, height] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+    expect(width / height).toBeCloseTo(stored().aspect === '9:16' ? 9 / 16 : stored().aspect === '1:1' ? 1 : stored().aspect === '4:5' ? 4 / 5 : 16 / 9, 1);
+  }
+  expect(server.runs).toHaveLength(1);
+  expect(server.runs[0]!.body).toMatchObject({ prompt: 'He leaps over the gap.', expectedCostCredits: 12, inputs: [{ slot: 'startFrame' }, { slot: 'endFrame' }] });
+  // It is in the stored edit at once, between the two, before it is filmed.
+  await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([FIRST, editorCreationId(901), SECOND]);
+  await expect(shots(page).nth(1)).toHaveAttribute('data-edit-state', 'filming');
+
+  const made = server.creations.find(({ id }) => id === editorCreationId(901))!;
+  made.status = 'succeeded';
+  made.file = clip('feed-clip-8s.webm');
+  await expect(shots(page).nth(1)).toHaveAttribute('data-edit-state', 'ready', { timeout: 30_000 });
+  // The shot says it is there, so the site's own notice, which would cover the row, does not come.
+  await expect(page.getByTestId('generation-notifications')).toHaveCount(0);
+});
+
+test('offers a shot that failed again, with its words, in its own place', async ({ page }) => {
+  await openWith(page, FIRST);
+  await page.locator('[data-edit-continue]').click();
+  const form = page.locator('[data-edit-film="next"]');
+  await form.getByRole('textbox').fill('He lands and rolls.');
+  await form.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect(shots(page)).toHaveCount(2);
+  server.creations.find(({ id }) => id === editorCreationId(901))!.status = 'failed';
+  await expect(shots(page).nth(1)).toHaveAttribute('data-edit-state', 'failed', { timeout: 30_000 });
+  // A shot that is not there has no last picture to go on from.
+  await expect(page.locator('[data-edit-continue]')).toBeDisabled();
+  const failed = stored().shots[1]!.id;
+
+  await page.getByRole('button', { name: /^Film it again/ }).click();
+  await expect(form.getByRole('textbox')).toHaveValue('He lands and rolls.');
+  await form.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect(shots(page).nth(1)).toHaveAttribute('data-edit-state', 'filming');
+  await expect(shots(page)).toHaveCount(2);
+  await expect.poll(() => (stored().shots[1]!.source as { id: string }).id).toBe(editorCreationId(902));
+  expect(stored().shots[1]!.id).toBe(failed);
+});
+
+test('shows words on the film while they are worked on, and moves them by hand', async ({ page }) => {
+  await openWith(page, PICTURE);
+  await page.getByRole('button', { name: 'Words', exact: true }).click();
+  const held = page.locator('[data-edit-held]');
+  await expect(held).toBeVisible();
+  // White letters over the red picture, at the first moment of their own way in.
+  const whitePixels = () => page.locator('[data-edit-film]').evaluate((canvas: HTMLCanvasElement) => {
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+    let white = 0;
+    for (let at = 0; at < data.length; at += 4) if (data[at] > 240 && data[at + 1] > 240 && data[at + 2] > 240) white += 1;
+    return white;
+  });
+  await expect.poll(whitePixels).toBeGreaterThan(500);
+
+  const box = (await held.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 120, box.y + box.height / 2 - 80, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => Number(stored().texts[0]?.x)).toBeLessThan(0.45);
+  expect(Number(stored().texts[0]!.y)).toBeLessThan(0.45);
+  // One drag is one step to undo.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => Number(stored().texts[0]?.x)).toBe(0.5);
+});
+
+test('keeps an open edit, and what can be undone, while its window is narrow', async ({ page }) => {
+  await openWith(page, FIRST);
+  await shots(page).first().click();
+  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(page.getByText('The editor needs a larger screen')).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The same edit, not one read again: what was done can still be undone.
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await expect.poll(() => stored().shots[0]!.muted).toBe(true);
+});
+
+test('on a phone lists the edits and asks for a larger screen to make one', async ({ page }) => {
+  await openWith(page, FIRST);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/create-edit');
+  await expect(page.getByRole('heading', { level: 1, name: 'Your edits' })).toBeVisible(EDITOR_COLD_PAGE);
+  await expect(page.locator('[data-edit-listed]')).toHaveCount(1);
+  await expect(page.getByText('The editor needs a larger screen')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New edit' })).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+});
+
+test('makes the film in the browser, whole and in order, or says that this one cannot', async ({ page }, info) => {
+  await openWith(page, PICTURE, FIRST);
+  // A film starts in the shape of its first clip, and this one is square.
+  await page.getByRole('radio', { name: '16:9' }).click();
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const dialog = page.locator('[data-edit-export]');
+  await dialog.getByRole('radio', { name: '720p' }).click();
+  await dialog.getByRole('radio', { name: '24', exact: true }).click();
+  await expect(dialog.getByText(/^1280 × 720/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+  const film = dialog.getByRole('link', { name: 'Download' });
+  const refused = dialog.getByRole('alert');
+  await expect(film.or(refused)).toBeVisible({ timeout: 100_000 });
+  if (await refused.isVisible()) {
+    await expect(refused).toHaveText(VIDEO_EDIT_WORDS.export.unsupported);
+    info.annotations.push({ type: 'note', description: 'This browser has no H.264 encoder: no film was made.' });
+    return;
+  }
+  const [download] = await Promise.all([page.waitForEvent('download'), film.click()]);
+  expect(download.suggestedFilename()).toBe('Untitled edit.mp4');
+  const saved = info.outputPath('film.mp4');
+  await download.saveAs(saved);
+
+  // Every picture of the film, made very small: how many there are, and what is on them.
+  const [width, height] = [16, 9];
+  const { stdout, stderr } = spawnSync(ffmpegPath as unknown as string, ['-v', 'error', '-i', saved, '-vf', `scale=${width}:${height}`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 50_000_000 });
+  const size = width * height * 3;
+  const pictures = stdout.length / size;
+  const seconds = stored().shots.reduce((sum, shot) => sum + (Number(shot.out) - Number(shot.in)) / Number(shot.speed), 0);
+  expect(pictures, String(stderr)).toBe(Math.round(seconds * 24));
+  const middle = (index: number) => [...stdout.subarray(index * size + 4 * width * 3 + 8 * 3, index * size + 4 * width * 3 + 8 * 3 + 3)];
+  const isRed = ([red, green, blue]: number[]) => red > 180 && green < 90 && blue < 90;
+  const cut = Math.round(Number(stored().shots[0]!.out) * 24);
+  // The picture to its last frame, and the clip from the next one on.
+  expect(isRed(middle(2)), String(middle(2))).toBe(true);
+  expect(isRed(middle(cut - 1)), String(middle(cut - 1))).toBe(true);
+  expect(isRed(middle(cut + 1)), String(middle(cut + 1))).toBe(false);
+  expect(isRed(middle(pictures - 2)), String(middle(pictures - 2))).toBe(false);
+});
