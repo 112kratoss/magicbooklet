@@ -44,7 +44,8 @@ async function sendRun(run: CatalogGenerationRequestPayload, key: string, fetche
   try {
     const started = await requestWebGenerationStart(run, { idempotencyKey: key, fetcher });
     announceGenerationStarted();
-    window.dispatchEvent(new Event('credits_updated'));
+    // What is left is shown at once, in the top bar and in the form.
+    window.dispatchEvent(new CustomEvent('credits_updated', { detail: { credits: started.remainingCredits } }));
     return { ok: true, creationId: started.generationId };
   } catch (error) {
     if (isAmbiguousWebStartFailure(error)) return { ok: false, why: 'unsure', message: '' };

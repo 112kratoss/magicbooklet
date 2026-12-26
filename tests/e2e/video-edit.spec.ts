@@ -96,9 +96,14 @@ test('films the part missing between two shots from the pictures at its edges, a
   await expect(form.getByRole('alert')).toBeVisible();
   expect(server.runs).toHaveLength(0);
   await form.getByRole('textbox').fill('He leaps over the gap.');
+  const left = page.evaluate(() => new Promise((resolve) => {
+    window.addEventListener('credits_updated', (event) => resolve((event as CustomEvent<{ credits: number }>).detail?.credits), { once: true });
+  }));
   await press.click();
 
   await expect(shots(page)).toHaveCount(3);
+  // What is left is told to the page with the start itself.
+  expect(await left).toBe(server.left);
   expect(server.uploads.map(({ name }) => name).sort()).toEqual(['end.png', 'start.png']);
   for (const { bytes } of server.uploads) {
     expect(bytes.subarray(1, 4).toString('latin1')).toBe('PNG');

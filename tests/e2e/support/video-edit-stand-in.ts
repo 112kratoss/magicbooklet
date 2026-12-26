@@ -83,6 +83,8 @@ export interface EditorStandIn {
   saves: number;
   /** What every run costs. The page's own balance is the E2E session's, 25 credits. */
   price: (run: Json) => number;
+  /** The credits a start says are left. */
+  left: number;
 }
 
 export const editorCreationId = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -96,7 +98,7 @@ const summaryOf = (doc: StoredEdit['doc']) => {
 };
 
 export async function standInForEditor(page: Page, creations: StandInCreation[]): Promise<EditorStandIn> {
-  const server: EditorStandIn = { edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12 };
+  const server: EditorStandIn = { edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, left: 13 };
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   const listed = (edit: StoredEdit) => ({ id: edit.id, title: edit.doc.name, docVersion: edit.docVersion, summary: summaryOf(edit.doc), createdAt: edit.createdAt, updatedAt: edit.updatedAt });
 
@@ -145,7 +147,7 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
       if (answer) return json(route, answer.status, answer.body);
       const id = editorCreationId(900 + server.runs.length);
       if (!server.creations.some((creation) => creation.id === id)) server.creations.unshift({ id, category: 'video', title: 'New shot', prompt: String(body.prompt ?? ''), status: 'processing', file: null });
-      return json(route, 200, { success: true, predictionId: `run-${id}`, generationId: id, status: 'processing', remainingCredits: 400, cost: server.price(body), catalogRevision: String(body.catalogRevision), modelId: String(body.modelId) });
+      return json(route, 200, { success: true, predictionId: `run-${id}`, generationId: id, status: 'processing', remainingCredits: server.left, cost: server.price(body), catalogRevision: String(body.catalogRevision), modelId: String(body.modelId) });
     }
     const ids = new URL(request.url()).searchParams.get('ids')?.split(',');
     const rows = server.creations.filter((creation) => !ids || ids.includes(creation.id)).map(rowOf);
