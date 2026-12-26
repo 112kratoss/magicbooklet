@@ -191,6 +191,20 @@ describe('another tab, while this one is not listening or is waiting', () => {
     expect(keptOffer()).toEqual({ credits: 60, at: NOW + 120_000 });
   });
 
+  // Every page load draws the bar twice: the server's, then the one that has read the cookie.
+  it('did nothing: a bar drawn anew while the question is out still takes the answer', async () => {
+    keep({ credits: 25, at: 0 });
+    let answer!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    render(<AppShellAccountFallback />).unmount();
+    render(<AppShellAccountFallback />);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => { answer(Response.json({ credits: 60 })); });
+    expect(await screen.findByRole('link', { name: 'Sign in for 60 free credits' })).toBeInTheDocument();
+    expect(figure()).toBe('"60"');
+  });
+
   it('answered while no bar was drawn here: the bar that comes back says it, and does not ask', async () => {
     const first = render(<AppShellAccountFallback />);
     await screen.findByRole('link', { name: 'Sign in for 60 free credits' });

@@ -57,7 +57,7 @@ test('a visitor reads the amount the server gives, and the next page opens on it
   offer = { credits: null };
   await page.evaluate(() => localStorage.setItem('magicbooklet.welcome-offer.v1', '{"credits":60,"at":0}'));
   await page.reload(COLD_PAGE);
-  await expect(page.getByRole('link', { name: 'Sign in', exact: true }).first()).toBeVisible(COLD_PAGE);
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true })).toBeVisible(COLD_PAGE);
   await expect(pill(page)).toHaveText('Sign in');
   expect(asked).toBe(2);
 });

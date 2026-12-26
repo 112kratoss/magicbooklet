@@ -26,28 +26,33 @@ import {
 const OPENING: WelcomeOffer = { credits: WELCOME_OFFER_OPENING_CREDITS };
 
 let offer: WelcomeOffer | null = null;
-// When the offer was answered, or last asked for in vain on this page: a failure is not kept in the
-// browser, so the next page asks again.
+// When the offer held here was asked for, by this tab or another. Of two answers the later one counts.
+let offeredAt = 0;
+// When this page last asked. A failure is not kept in the browser, so the next page asks again.
 let askedAt = 0;
 let asking: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
-/** The answer kept in this browser, by this tab or another, with the time it was given. */
-function readStored(): WelcomeOffer | null {
+/** Takes the answer kept in this browser, by this tab or another, unless the one held here is newer. */
+function takeStored() {
   try {
     const kept: unknown = JSON.parse(window.localStorage.getItem(WELCOME_OFFER_STORAGE_KEY) ?? 'null');
     const stored = readWelcomeOffer(kept);
-    const at = (kept as { at?: unknown } | null)?.at;
+    if (!stored) return;
+    const { at } = kept as { at?: unknown };
     // A clock set back would otherwise hold an old answer until it caught up.
-    if (stored && typeof at === 'number' && at <= Date.now()) askedAt = at;
-    return stored;
+    const storedAt = typeof at === 'number' && at <= Date.now() ? at : 0;
+    if (storedAt < offeredAt) return;
+    offer = stored;
+    offeredAt = storedAt;
   } catch {
-    return null;
+    // Storage refused, or not an answer: the one held here stands.
   }
 }
 
 function readKept(): WelcomeOffer {
-  offer ??= readStored() ?? OPENING;
+  if (!offer) takeStored();
+  offer ??= OPENING;
   return offer;
 }
 
@@ -61,11 +66,13 @@ function markRoot({ credits }: WelcomeOffer) {
   }
 }
 
-function keep(next: WelcomeOffer) {
+function keep(next: WelcomeOffer, asked: number) {
+  if (asked < offeredAt) return;
   const changed = readKept().credits !== next.credits;
   offer = next;
+  offeredAt = asked;
   try {
-    window.localStorage.setItem(WELCOME_OFFER_STORAGE_KEY, JSON.stringify({ credits: next.credits, at: askedAt }));
+    window.localStorage.setItem(WELCOME_OFFER_STORAGE_KEY, JSON.stringify({ credits: next.credits, at: asked }));
   } catch {
     // Storage refused: this page says the new figure, and the next one asks again.
   }
@@ -77,7 +84,7 @@ function keep(next: WelcomeOffer) {
 export function refreshWelcomeOffer(): Promise<void> {
   if (asking) return asking;
   readKept();
-  if (Date.now() - askedAt < WELCOME_OFFER_STALE_MS) return Promise.resolve();
+  if (Date.now() - Math.max(askedAt, offeredAt) < WELCOME_OFFER_STALE_MS) return Promise.resolve();
   const asked = Date.now();
   askedAt = asked;
   asking = (async () => {
@@ -85,8 +92,7 @@ export function refreshWelcomeOffer(): Promise<void> {
       const response = await fetch(WELCOME_OFFER_PATH, { priority: 'low' });
       if (!response.ok) return;
       const next = readWelcomeOffer(await readJsonResponse<unknown>(response));
-      // Another tab's answer since then is the newer one.
-      if (next && askedAt === asked) keep(next);
+      if (next) keep(next, asked);
     } catch {
       // Offline, or an answer that is not the route's: the bar keeps its figure.
     } finally {
@@ -109,10 +115,8 @@ function mayAsk() {
 // Another tab's answer is this one's too. Storage cleared there withdraws nothing.
 function onStorage(event: StorageEvent) {
   if (event.key !== WELCOME_OFFER_STORAGE_KEY) return;
-  const stored = readStored();
-  if (!stored) return;
-  offer = stored;
-  markRoot(stored);
+  takeStored();
+  markRoot(readKept());
   for (const listener of listeners) listener();
 }
 
@@ -128,8 +132,8 @@ function subscribe(listener: () => void) {
     document.addEventListener('visibilitychange', onVisibilityChange);
     // Another tab may have answered since the inline script marked the root, or while no bar was
     // here to listen: the drawn figure and the link's name are both the newest (review of #1216).
-    offer = readStored() ?? readKept();
-    markRoot(offer);
+    takeStored();
+    markRoot(readKept());
   }
   return () => {
     listeners.delete(listener);
@@ -155,6 +159,7 @@ export function useWelcomeOfferCredits(): number | null {
 /** For tests: a fresh page. */
 export function resetWelcomeOfferForTests() {
   offer = null;
+  offeredAt = 0;
   askedAt = 0;
   asking = null;
   delete document.documentElement.dataset.welcomeOffer;
