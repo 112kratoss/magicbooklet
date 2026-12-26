@@ -312,7 +312,7 @@ describe('a run of Manga to anime', () => {
     it('teaches the next run, which leaves that face out from its first film', async () => {
       const at = new Date().toISOString();
       const film = (wasRefused: boolean, goro: boolean): FilmTry => ({ at, refused: wasRefused, characters: [{ names: ['Ren'], face: true }, { names: ['GORO'], face: goro }] });
-      const run = await open({ pictures: [page(1), page(2)] }, DUEL, [[film(true, true), film(true, true), film(false, false)]]);
+      const run = await open({ pictures: [page(1), page(2)] }, DUEL, [[film(true, true), film(true, true), film(false, false)], [film(true, true)]]);
       await run.drive();
       const [first] = characters(run);
       expect(first).toContain('THE STRIPED MONK: A broad man with short black hair. A white robe. Seen only from behind');
@@ -324,8 +324,8 @@ describe('a run of Manga to anime', () => {
       expect((await run.view()).changeNote).toBe('We filmed one character without showing their face, which the film model keeps turning down.');
     });
 
-    it('teaches nothing by itself while either face may have been the reason', async () => {
-      const film = (wasRefused: boolean, face: boolean): FilmTry => ({ at: new Date().toISOString(), refused: wasRefused, characters: [{ names: ['Ren'], face }, { names: ['Goro'], face }] });
+    it('teaches nothing by itself, however often its film was refused', async () => {
+      const film = (wasRefused: boolean, goro: boolean): FilmTry => ({ at: new Date().toISOString(), refused: wasRefused, characters: [{ names: ['Ren'], face: true }, { names: ['Goro'], face: goro }] });
       const run = await open({ pictures: [page(1), page(2)] }, DUEL, [[film(true, true), film(true, true), film(false, false)]]);
       await run.drive();
       expect(characters(run)[0]).toContain('Dark lines cross his forehead');

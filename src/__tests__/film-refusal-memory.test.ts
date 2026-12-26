@@ -23,16 +23,14 @@ describe('whose face was refused lately', () => {
   it('never judges by one person\'s run alone, however often its film was refused', () => {
     expect(facesRefusedLately(cast, [[both(true), both(true)]])).toEqual([]);
     expect(facesRefusedLately(cast, [[both(true), both(true), withoutMonk(true), withoutFaces(true)]])).toEqual([]);
-  });
-
-  it('but takes one that passed as soon as a single face was gone', () => {
-    expect(facesRefusedLately(cast, [[both(true), both(true), withoutMonk(false)]])).toEqual(['THE STRIPED MONK']);
-    // Both were gone when it passed: it may have been either.
-    expect(facesRefusedLately(cast, [[both(true), both(true), withoutFaces(false)]])).toEqual([]);
+    // Four of seven films passed when they were sent again unchanged, so one that passed without him proves little.
+    expect(facesRefusedLately(cast, [[both(true), both(true), withoutMonk(false)]])).toEqual([]);
+    expect(facesRefusedLately(cast, [[both(true), both(true), withoutMonk(false)], [both(true)]])).toEqual(['THE STRIPED MONK']);
   });
 
   it('clears whoever was hidden when the film was refused again', () => {
-    expect(facesRefusedLately(cast, [[both(true), both(true), withoutMonk(true), withoutFaces(false)]])).toEqual(['THE HERON']);
+    const own = [both(true), both(true), withoutMonk(true), withoutFaces(false)];
+    expect(facesRefusedLately(cast, [own, own])).toEqual(['THE HERON']);
   });
 
   it('blames no face for a film refused without one', () => {

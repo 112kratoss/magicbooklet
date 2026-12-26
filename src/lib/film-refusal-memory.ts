@@ -25,8 +25,8 @@ export type RememberedCharacter = Readonly<{ screenName: string; sourceNames: re
 export const FILM_TRIES_COUNT_FOR_MS = 4 * 24 * 60 * 60_000;
 /**
  * Films refused for a face before it is kept out of others from their start. One film sent twice is one:
- * a single person's run, with whatever else was in it, must not decide for everybody's. A film that was
- * refused with the face and passed without it proves it alone.
+ * a single person's run, with whatever else was in it, must not decide for everybody's. Not even one that
+ * passed as soon as the face was gone: of seven films sent again unchanged, four passed.
  */
 const LEAST_FILMS_REFUSED = 2;
 /** A face that passes more often than this is worth showing. */
@@ -55,28 +55,25 @@ const holds = (faces: Shown, names: readonly string[]) => faces.some((other) => 
  * The faces one film may have been refused for. Whoever passed in it with their face shown is cleared,
  * and so is whoever was already hidden when it was refused again: the faces still in it were enough.
  * A film refused with no face in it that we know of was refused for something else, and blames nobody.
- * `isProven`: one face is left, and the film passed once it was gone.
  */
-function blameIn(film: RememberedFilm): { faces: Shown; isProven: boolean } {
+function blameIn(film: RememberedFilm): Shown {
   const cleared = film.filter(({ refused }) => !refused).flatMap(shownIn);
   const refused = film.filter((one) => one.refused).map((one) => shownIn(one).filter((names) => !holds(cleared, names)));
-  if (refused.length === 0 || refused.some((faces) => faces.length === 0)) return { faces: [], isProven: false };
-  const faces = refused.reduce((least, one) => (one.length < least.length && one.every((names) => holds(least, names)) ? one : least));
-  const isProven = faces.length === 1 && film.some((one) => !one.refused && !holds(shownIn(one), faces[0]));
-  return { faces, isProven };
+  if (refused.length === 0 || refused.some((faces) => faces.length === 0)) return [];
+  return refused.reduce((least, one) => (one.length < least.length && one.every((names) => holds(least, names)) ? one : least));
 }
 
-type FaceRecord = Readonly<{ passed: number; refused: number; isProven: boolean }>;
+type FaceRecord = Readonly<{ passed: number; refused: number }>;
 
 /** What the films say of one character's face: in how many it passed, and how many were refused for it. */
 function recordOf(character: RememberedCharacter, films: readonly RememberedFilm[]): FaceRecord {
   const passes = (names: readonly string[]) => films.filter((film) => film.some((one) => !one.refused && holds(shownIn(one), names))).length;
   const own = passes(character.sourceNames);
-  const blamed = films.map(blameIn).filter(({ faces }) => (
+  const blamed = films.map(blameIn).filter((faces) => (
     // Of two faces in a refused film, the one that has passed more often is not the one it was refused for.
     holds(faces, character.sourceNames) && own <= Math.min(...faces.map(passes))
   ));
-  return { passed: own, refused: blamed.length, isProven: blamed.some(({ isProven }) => isProven) };
+  return { passed: own, refused: blamed.length };
 }
 
 /** The look of a face that is told apart by what is drawn on it: the likeliest to be recognised. */
@@ -102,8 +99,8 @@ function bySuspicion<Member extends RememberedCharacter>(cast: readonly Member[]
  * film with no face in it is the last thing tried, not the first.
  */
 export function facesRefusedLately(cast: readonly RememberedCharacter[], films: readonly RememberedFilm[]): string[] {
-  const refused = bySuspicion(cast, films).filter(({ refused: times, isProven, passed }) => (
-    (times >= LEAST_FILMS_REFUSED || isProven) && passed / (times + passed) <= MOST_PASSES
+  const refused = bySuspicion(cast, films).filter(({ refused: times, passed }) => (
+    times >= LEAST_FILMS_REFUSED && passed / (times + passed) <= MOST_PASSES
   ));
   const names = refused.slice(0, Math.max(0, cast.length - 1)).map(({ screenName }) => screenName);
   return cast.map(({ screenName }) => screenName).filter((name) => names.includes(name));
