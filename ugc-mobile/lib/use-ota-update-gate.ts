@@ -28,6 +28,7 @@ import {
   type AppLifecycleState,
   type BackgroundClock,
 } from './ota-update-gate';
+import { readOtaUpdateAttempt, writeOtaUpdateAttempt } from './ota-update-attempt';
 import { OTA_CHECK_TICK_MS, checkAndFetchUpdate, shouldCheckForUpdate } from './ota-update-check';
 import type { MobileCriticalUpdate } from './types';
 
@@ -47,12 +48,16 @@ type ServerCriticalAnswer = { updateId: string; criticalUpdate: MobileCriticalUp
 
 export function useOtaUpdateGate(
   api: Pick<MagicbookletApiClient, 'getAppVersion'>,
-  { atCalmPlace }: {
-    /** The person is on a screen where a routine update may ask (`isUpdatePromptPlace`), with nothing over it. */
+  { atCalmPlace, covered }: {
+    /** The person is on a screen where a routine update may ask (`isUpdatePromptPlace`), with nothing open over it. */
     atCalmPlace: boolean;
+    /** Something above the sheet would hide it. */
+    covered: boolean;
   },
 ): OtaUpdateGate {
-  const { isUpdatePending, isRestarting, downloadedUpdate } = Updates.useUpdates();
+  const { isUpdatePending: isDownloaded, isRestarting, downloadedUpdate } = Updates.useUpdates();
+  // The update the last restart was for (lib/ota-update-attempt.ts); undefined until it is read.
+  const [attemptedUpdateId, setAttemptedUpdateId] = useState<string | null | undefined>(undefined);
   const [prompting, setPrompting] = useState(false);
   const [serverAnswer, setServerAnswer] = useState<ServerCriticalAnswer | null>(null);
   const clockRef = useRef<BackgroundClock>(IDLE_CLOCK);
@@ -65,10 +70,24 @@ export function useOtaUpdateGate(
   const lastCheckAtRef = useRef<number | null>(null);
   const checkingRef = useRef(false);
 
+  useEffect(() => {
+    let active = true;
+    void readOtaUpdateAttempt().then((updateId) => {
+      if (active) setAttemptedUpdateId(updateId);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // A rollback directive has no id, and is never the server's to flag.
-  const pendingUpdateId = isUpdatePending && typeof downloadedUpdate?.updateId === 'string'
+  const pendingUpdateId = isDownloaded && typeof downloadedUpdate?.updateId === 'string'
     ? downloadedUpdate.updateId
     : null;
+  // An update the last restart was for and did not start is not one to ask about, or to restart
+  // into again: expo-updates would only start the old bundle.
+  const failedToStart = pendingUpdateId !== null && pendingUpdateId === attemptedUpdateId;
+  const isUpdatePending = isDownloaded && attemptedUpdateId !== undefined && !failedToStart;
   const isCritical = isCriticalUpdate(
     downloadedUpdate,
     serverAnswer && serverAnswer.updateId === pendingUpdateId ? serverAnswer.criticalUpdate : null,
@@ -99,14 +118,15 @@ export function useOtaUpdateGate(
     // the next one.
     if (!claimAppReload()) return;
     reloadingRef.current = true;
-    Updates.reloadAsync().catch(() => {
+    const noted = pendingUpdateId === null ? Promise.resolve() : writeOtaUpdateAttempt(pendingUpdateId);
+    noted.then(() => Updates.reloadAsync()).catch(() => {
       // A failed reload is not worth surfacing. The update stays pending and
       // lands at the next cold start, which is exactly where it would have
       // landed if this hook did not exist.
       reloadingRef.current = false;
       releaseAppReload();
     });
-  }, []);
+  }, [pendingUpdateId]);
 
   // The absence is told only as the app comes back. A decision made later, a render finishing in
   // front of someone who returned a minute ago, is about a person using the app: they are asked.
@@ -118,21 +138,22 @@ export function useOtaUpdateGate(
       isCritical,
       backgroundedForMs,
       atCalmPlace: atCalmPlace && !Keyboard.isVisible(),
+      isCovered: covered,
       dismissed: dismissedRef.current,
     });
 
     if (decision === 'apply-silently') reload();
     else if (decision === 'prompt') setPrompting(true);
-  }, [atCalmPlace, isCritical, isRestarting, isUpdatePending, reload]);
+  }, [atCalmPlace, covered, isCritical, isRestarting, isUpdatePending, reload]);
 
-  // Asks the update server, never during a purchase, a run or an upload, and at most once per
-  // interval. What it fetches makes `isUpdatePending` true, and the gate decides on that as on any
-  // download. Failures leave the cold start's check.
+  // Asks the update server, never during a purchase, a run or an upload, nor under the sheet, and at
+  // most once per interval. The gate decides on what it fetches as on any download. Failures leave
+  // the cold start's check.
   const checkForUpdate = useCallback(() => {
     const nowMs = Date.now();
     if (!shouldCheckForUpdate({
       enabled: Updates.isEnabled,
-      isUpdatePending,
+      asking: prompting,
       checking: checkingRef.current,
       hasActiveWork: hasActiveWork(),
       lastCheckAtMs: lastCheckAtRef.current,
@@ -140,10 +161,10 @@ export function useOtaUpdateGate(
     })) return;
     checkingRef.current = true;
     lastCheckAtRef.current = nowMs;
-    void checkAndFetchUpdate(Updates).finally(() => {
+    void checkAndFetchUpdate(Updates, pendingUpdateId).finally(() => {
       checkingRef.current = false;
     });
-  }, [isUpdatePending]);
+  }, [pendingUpdateId, prompting]);
 
   // The decision follows signals, not a timer: a return, a download or its
   // answer landing, a screen or the keyboard leaving, the last activity lock
@@ -181,12 +202,12 @@ export function useOtaUpdateGate(
     evaluate();
   }, [evaluate]);
 
-  // A notification can open another screen under a routine sheet. It steps
+  // A notification can open another screen under a sheet that is up. It steps
   // aside, and whether to ask is decided afresh once the person is back: they
   // may have started a render meanwhile.
   useEffect(() => {
-    if (!atCalmPlace && !isCritical) setPrompting(false);
-  }, [atCalmPlace, isCritical]);
+    if (covered || (!atCalmPlace && !isCritical)) setPrompting(false);
+  }, [atCalmPlace, covered, isCritical]);
 
   // Nobody is asked over a keyboard they are typing on.
   useEffect(() => {
@@ -195,9 +216,12 @@ export function useOtaUpdateGate(
   }, [evaluate]);
 
   // The last activity lock releasing — a generation that vetoed the update a
-  // minute ago has finished, and the user is now idle on a results screen.
+  // minute ago has finished, and the user is now idle on a results screen. And
+  // one taken under a sheet that is up, as a creator resumes its saved run: the
+  // sheet goes, unanswered, and the release asks again.
   useEffect(() => subscribeToActivity((busy) => {
-    if (!busy) evaluate();
+    if (busy) setPrompting(false);
+    else evaluate();
   }), [evaluate]);
 
   const answer = useCallback(() => {
@@ -208,6 +232,8 @@ export function useOtaUpdateGate(
   // Answered either way: a restart that fails leaves the update pending, and
   // asking again would only fail again.
   const updateNow = useCallback(() => {
+    // Work began as the sheet was leaving: nothing restarts through it.
+    if (hasActiveWork()) return;
     answer();
     reload();
   }, [answer, reload]);

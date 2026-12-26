@@ -21,7 +21,8 @@
  *     applied as they arrive, which reads as an ordinary launch.
  *
  *   - A build may be marked critical when it fixes something actively hurting
- *     users. Critical asks wherever the person is, and says it is important.
+ *     users. Critical asks wherever the person is, as long as they can see the
+ *     question, and says it is important.
  *
  *   - Nothing, critical included, asks or reloads while the app is busy.
  *     `hasActiveWork` is the veto, and it outranks every other signal here. See
@@ -56,6 +57,19 @@ export function isUpdatePromptPlace(pathname: string | null | undefined): boolea
   return typeof pathname === 'string' && UPDATE_PROMPT_PLACES.has(pathname);
 }
 
+/**
+ * The screens an iPhone presents above the app's own window (`presentation:
+ * 'fullScreenModal'` and `'modal'` in `app/_layout.tsx`). The update sheet is
+ * drawn in that window, so on these it would open behind the screen, unseen,
+ * and put away the keyboard someone is typing on. Android draws them in the
+ * one window, under the sheet.
+ */
+const IOS_PRESENTED_SCREENS: ReadonlySet<string> = new Set(['/auth', '/join', '/edit-profile']);
+
+export function isAboveHostedSheets(pathname: string | null | undefined, platform: string): boolean {
+  return platform === 'ios' && typeof pathname === 'string' && IOS_PRESENTED_SCREENS.has(pathname);
+}
+
 /** What the person has already answered Not now to in this session. */
 export type DismissedPrompt = 'none' | 'routine' | 'critical';
 
@@ -78,8 +92,10 @@ export type UpdateDecisionContext = {
    * when the decision is being made for a reason other than foregrounding.
    */
   backgroundedForMs: number;
-  /** On one of the browsing screens (`isUpdatePromptPlace`), with nothing over it and no keyboard up. */
+  /** On one of the browsing screens (`isUpdatePromptPlace`), with nothing open over it and no keyboard up. */
   atCalmPlace: boolean;
+  /** Something above the sheet hides it: the splash, the first-open intro, or `isAboveHostedSheets`. */
+  isCovered: boolean;
   /** Asking again in the same session is nagging. */
   dismissed: DismissedPrompt;
 };
@@ -104,8 +120,8 @@ export type UpdateDecision =
  *     for another ten minutes, it is a user watching a render they paid credits
  *     for vanish because the app restarted underneath them. Critical updates
  *     lose this argument on purpose.
- *  3. A critical update prompts as soon as it is safe, wherever the person is.
- *     Not now to a routine prompt does not answer for it.
+ *  3. A critical update prompts as soon as it is safe, wherever the person is
+ *     and can see it. Not now to a routine prompt does not answer for it.
  *  4. Someone just back from a long absence gets the update without a question:
  *     the reload is indistinguishable from a normal launch.
  *  5. Anyone else is asked, once, on a screen where a restart costs nothing.
@@ -116,11 +132,11 @@ export function decideUpdateAction(context: UpdateDecisionContext): UpdateDecisi
   if (!context.isUpdatePending) return 'wait';
   if (context.hasActiveWork) return 'wait';
 
-  if (context.isCritical && context.dismissed !== 'critical') return 'prompt';
+  if (context.isCritical && context.dismissed !== 'critical' && !context.isCovered) return 'prompt';
 
   if (context.backgroundedForMs >= FOREGROUND_RELOAD_THRESHOLD_MS) return 'apply-silently';
 
-  if (context.dismissed === 'none' && context.atCalmPlace) return 'prompt';
+  if (context.dismissed === 'none' && context.atCalmPlace && !context.isCovered) return 'prompt';
 
   return 'wait';
 }

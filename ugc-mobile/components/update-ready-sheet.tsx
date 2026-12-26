@@ -59,7 +59,7 @@ export function UpdateReadySheet({
   }, [visible]);
 
   return (
-    <Overlay visible={presentation.rendered}>
+    <Overlay visible={presentation.rendered} holdsUpdatePrompt={false}>
       {/* Answered once: the buttons are still on screen while the exit plays. */}
       <View pointerEvents={visible ? 'auto' : 'none'} style={{ flex: 1, justifyContent: 'flex-end' }}>
         <SheetBackdrop drag={drag} label="Dismiss the update prompt" onPress={onDismiss} style={motion.backdrop} />

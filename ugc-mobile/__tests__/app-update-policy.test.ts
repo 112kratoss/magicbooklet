@@ -11,6 +11,7 @@ import {
   FOREGROUND_RELOAD_THRESHOLD_MS,
   decideUpdateAction,
   decideUpdateActionNow,
+  isAboveHostedSheets,
   isUpdatePromptPlace,
   type UpdateDecisionContext,
 } from '../lib/app-update-policy';
@@ -21,6 +22,7 @@ const IDLE: UpdateDecisionContext = {
   hasActiveWork: false,
   backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS,
   atCalmPlace: true,
+  isCovered: false,
   dismissed: 'none',
 };
 
@@ -100,6 +102,20 @@ describe('where a routine update may ask', () => {
   });
 });
 
+describe('the screens an iPhone presents above the app’s own window', () => {
+  it.each(['/auth', '/join', '/edit-profile'])('covers a sheet the app draws, on %s', (pathname) => {
+    expect(isAboveHostedSheets(pathname, 'ios')).toBe(true);
+    // Android draws them in the one window, under the sheet.
+    expect(isAboveHostedSheets(pathname, 'android')).toBe(false);
+  });
+
+  it('leaves every other screen', () => {
+    for (const pathname of ['/', '/creator', '/viewer', '/onboarding', null, undefined]) {
+      expect(isAboveHostedSheets(pathname, 'ios')).toBe(false);
+    }
+  });
+});
+
 describe('decideUpdateAction', () => {
   it('waits when there is nothing to apply', () => {
     expect(decideUpdateAction({ ...IDLE, isUpdatePending: false })).toBe('wait');
@@ -122,6 +138,15 @@ describe('decideUpdateAction', () => {
     expect(decideUpdateAction({ ...BROWSING, atCalmPlace: false })).toBe('wait');
     // A critical one does not wait for that.
     expect(decideUpdateAction({ ...BROWSING, atCalmPlace: false, isCritical: true })).toBe('prompt');
+  });
+
+  // Review of #1211: a critical sheet drew itself under the first-open intro, where nobody saw it.
+  it('asks nobody while something covers the app, critical included', () => {
+    expect(decideUpdateAction({ ...BROWSING, isCovered: true })).toBe('wait');
+    expect(decideUpdateAction({ ...BROWSING, isCovered: true, isCritical: true })).toBe('wait');
+    // What covers the app does not hold back an update nobody has to answer.
+    expect(decideUpdateAction({ ...IDLE, isCovered: true })).toBe('apply-silently');
+    expect(decideUpdateAction({ ...IDLE, isCovered: true, isCritical: true })).toBe('apply-silently');
   });
 
   it('asks about a routine update once, then leaves it as it always was', () => {
@@ -168,6 +193,7 @@ describe('decideUpdateAction', () => {
       isCritical: false,
       backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS,
       atCalmPlace: true,
+      isCovered: false,
       dismissed: 'none',
     })).toBe('apply-silently');
 
@@ -177,6 +203,7 @@ describe('decideUpdateAction', () => {
       isCritical: false,
       backgroundedForMs: FOREGROUND_RELOAD_THRESHOLD_MS,
       atCalmPlace: true,
+      isCovered: false,
       dismissed: 'none',
     })).toBe('wait');
 

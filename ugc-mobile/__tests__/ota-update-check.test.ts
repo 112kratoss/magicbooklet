@@ -9,7 +9,7 @@ import {
 const NOW = 10 * 60 * 60 * 1000;
 const base = {
   enabled: true,
-  isUpdatePending: false,
+  asking: false,
   checking: false,
   hasActiveWork: false,
   lastCheckAtMs: null,
@@ -19,13 +19,13 @@ const base = {
 // Audit 2026-11-27, finding 2: nothing asked the update server after launch, so a fix reached a
 // phone only at its next cold start. Since 2026-12-26 a return and the time spent in the app both ask.
 describe('whether the app asks the update server', () => {
-  it('asks when nothing waits and nothing is under way', () => {
+  it('asks when nothing is under way', () => {
     expect(shouldCheckForUpdate(base)).toBe(true);
   });
 
   it.each([
     ['in Expo Go or the dev client, where expo-updates is inert', { enabled: false }],
-    ['while an update already waits', { isUpdatePending: true }],
+    ['while the person is being asked about one', { asking: true }],
     ['while a check is still running', { checking: true }],
     ['during a purchase, a generation or an upload', { hasActiveWork: true }],
     ['within the minimum interval of the last check', { lastCheckAtMs: NOW - OTA_CHECK_MIN_INTERVAL_MS + 1 }],
@@ -53,6 +53,20 @@ describe('checking and fetching', () => {
       fetchUpdateAsync: notCalled,
     })).resolves.toBe('none');
     expect(notCalled).not.toHaveBeenCalled();
+  });
+
+  // Review of #1211: checks stopped for good once an update waited, so a critical fix published
+  // after someone's Not now to a routine one was never found in that session.
+  it('fetches a newer update over the one already waiting, and never that one again', async () => {
+    const fetchUpdateAsync = vi.fn(async () => ({ isNew: true }));
+    const offering = (id: string) => ({
+      checkForUpdateAsync: async () => ({ isAvailable: true, manifest: { id } }),
+      fetchUpdateAsync,
+    });
+    await expect(checkAndFetchUpdate(offering('update-1'), 'update-1')).resolves.toBe('none');
+    expect(fetchUpdateAsync).not.toHaveBeenCalled();
+    await expect(checkAndFetchUpdate(offering('update-2'), 'update-1')).resolves.toBe('fetched');
+    expect(fetchUpdateAsync).toHaveBeenCalledTimes(1);
   });
 
   it('swallows every failure', async () => {

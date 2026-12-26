@@ -20,7 +20,7 @@ const updates = vi.hoisted(() => ({
     downloadedUpdate: undefined as unknown,
   },
   reloadAsync: vi.fn(async () => undefined),
-  checkForUpdateAsync: vi.fn(async () => ({ isAvailable: false })),
+  checkForUpdateAsync: vi.fn(async (): Promise<{ isAvailable: boolean; manifest?: { id: string } }> => ({ isAvailable: false })),
   fetchUpdateAsync: vi.fn(async () => ({ isNew: false })),
 }));
 
@@ -30,6 +30,15 @@ vi.mock('expo-updates', () => ({
   checkForUpdateAsync: updates.checkForUpdateAsync,
   fetchUpdateAsync: updates.fetchUpdateAsync,
   useUpdates: () => updates.state,
+}));
+
+// The phone's storage, in memory: the update last restarted into (lib/ota-update-attempt.ts).
+const stored = vi.hoisted(() => new Map<string, string>());
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: {
+    getItem: async (key: string) => stored.get(key) ?? null,
+    setItem: async (key: string, value: string) => { stored.set(key, value); },
+  },
 }));
 
 const appState = vi.hoisted(() => ({ current: 'active', handlers: new Set<(state: string) => void>() }));
@@ -96,8 +105,8 @@ const api = vi.hoisted(() => ({ getAppVersion: vi.fn() }));
 const probe = vi.hoisted(() => ({ gate: null as null | OtaUpdateGate }));
 
 /** `atCalmPlace` off by default: the critical tests below hold wherever the person is. */
-function GateProbe({ atCalmPlace = false }: { atCalmPlace?: boolean }) {
-  probe.gate = useOtaUpdateGate(api as never, { atCalmPlace });
+function GateProbe({ atCalmPlace = false, covered = false }: { atCalmPlace?: boolean; covered?: boolean }) {
+  probe.gate = useOtaUpdateGate(api as never, { atCalmPlace, covered });
   return null;
 }
 
@@ -144,6 +153,7 @@ beforeEach(() => {
   probe.gate = null;
   appState.current = 'active';
   keyboard.visible = false;
+  stored.clear();
   // An earlier test's reload keeps the runtime's one reload claim (lib/app-reload-claim.ts).
   resetAppReloadClaim();
 });
@@ -462,5 +472,81 @@ describe('the OTA gate’s routine prompt', () => {
     appState.current = 'background';
     await act(async () => { await vi.advanceTimersByTimeAsync(OTA_CHECK_MIN_INTERVAL_MS * 3); });
     expect(updates.checkForUpdateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  // Review of #1211, finding 2.
+  it('finds a critical fix published after Not now to a routine update, and asks about it', async () => {
+    vi.useFakeTimers();
+    const tree = await mountGate(calm());
+    await downloadFinishes(downloaded(), tree, calm());
+    // Nothing is fetched over the sheet: a restart would wait for the download.
+    await act(async () => { await vi.advanceTimersByTimeAsync(OTA_CHECK_MIN_INTERVAL_MS); });
+    expect(updates.checkForUpdateAsync).not.toHaveBeenCalled();
+    await act(async () => { probe.gate!.dismissPrompt(); });
+
+    api.getAppVersion.mockResolvedValue(appVersion(LEVER));
+    updates.checkForUpdateAsync.mockResolvedValue({ isAvailable: true, manifest: { id: 'update-2' } });
+    updates.fetchUpdateAsync.mockImplementationOnce(async () => {
+      updates.state = { isUpdatePending: true, isRestarting: false, downloadedUpdate: downloaded({ updateId: 'update-2' }) };
+      return { isNew: true };
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(OTA_CHECK_MIN_INTERVAL_MS); });
+    expect(updates.fetchUpdateAsync).toHaveBeenCalledTimes(1);
+
+    await act(async () => { tree.update(calm()); });
+    await settle();
+    expect(probe.gate?.promptVisible).toBe(true);
+    expect(probe.gate?.promptCritical).toBe(true);
+  });
+
+  // Finding 3: under the first-open intro the hidden sheet took Android's Back as its Not now.
+  it('holds a critical update while the intro covers the app, and asks as it leaves', async () => {
+    const tree = await mountGate(<GateProbe covered />);
+    await downloadFinishes(downloaded({ extra: { critical: true } }), tree, <GateProbe covered />);
+    expect(probe.gate?.promptVisible).toBe(false);
+
+    await act(async () => { tree.update(<GateProbe />); });
+    expect(probe.gate?.promptVisible).toBe(true);
+  });
+
+  // Finding 4: a creator opens, its saved run resumes, and the sheet was already up.
+  it('steps aside for work that starts under it, and Update never restarts through it', async () => {
+    const tree = await mountGate(calm());
+    await downloadFinishes(downloaded(), tree, calm());
+    const { updateNow } = probe.gate!;
+
+    let release!: () => void;
+    await act(async () => { release = acquireActivityLock('generation'); });
+    expect(probe.gate?.promptVisible).toBe(false);
+    // A press already on its way as the sheet leaves.
+    await act(async () => { updateNow(); });
+    expect(updates.reloadAsync).not.toHaveBeenCalled();
+
+    // Not an answer: they are asked once the work ends.
+    await act(async () => { release(); });
+    expect(probe.gate?.promptVisible).toBe(true);
+  });
+
+  // Finding 6: expo-updates offers an update that crashed at start again at every launch, and
+  // never runs it.
+  it('does not offer an update again that a restart did not start', async () => {
+    let tree = await mountGate(calm());
+    await downloadFinishes(downloaded(), tree, calm());
+    await act(async () => { probe.gate!.updateNow(); });
+    expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
+
+    // It crashed, and the app came back on the old bundle with the same update waiting.
+    act(() => { tree.unmount(); });
+    trees.splice(0);
+    resetAppReloadClaim();
+    tree = await mountGate(calm());
+    expect(probe.gate?.promptVisible).toBe(false);
+    await returnFromBackground();
+    expect(probe.gate?.promptVisible).toBe(false);
+    expect(updates.reloadAsync).toHaveBeenCalledTimes(1);
+
+    // The next update is a new question.
+    await downloadFinishes(downloaded({ updateId: 'update-2' }), tree, calm());
+    expect(probe.gate?.promptVisible).toBe(true);
   });
 });

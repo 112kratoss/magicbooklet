@@ -36,12 +36,10 @@ import { SideInsetsProvider } from '@/lib/side-insets-provider';
 import { WindowControlsSafeArea } from '@/lib/window-controls-provider';
 import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
-import { UpdateReadySheet } from '@/components/update-ready-sheet';
 import { RootSideMenu } from '@/components/workspace-side-menu';
 import { AppErrorBoundary, AppErrorFallback, screenErrorLayout } from '@/components/app-error-boundary';
 import { useIapLaunchConfiguration } from '@/lib/use-iap-launch-configuration';
-import { isUpdatePromptPlace } from '@/lib/app-update-policy';
-import { useOtaUpdateGate } from '@/lib/use-ota-update-gate';
+import { OtaUpdateCoordinator } from '@/components/ota-update-coordinator';
 import { useRootRemountReload } from '@/lib/root-remount-reload-native';
 import {
   setAccountDeletingHandler,
@@ -78,7 +76,7 @@ import {
 import { setPlaybackMetricsReporter } from '@/lib/playback-metrics';
 import { hasAppleZoomParam } from '@/lib/apple-zoom';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
-import { isLaunchSplashCovering, markLaunchRouteSettled, subscribeLaunchSplash } from '@/lib/launch-splash';
+import { markLaunchRouteSettled } from '@/lib/launch-splash';
 import { isReelBackdropShown, subscribeToReelBackdrop } from '@/lib/reel-backdrop';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
@@ -713,32 +711,6 @@ function StartupCoordinator() {
     return <View pointerEvents="none" style={{ position: 'absolute', inset: 0, zIndex: 100, backgroundColor: theme.colors.background }} />;
   }
   return null;
-}
-
-function OtaUpdateCoordinator() {
-  // Applies a downloaded OTA update when the policy allows, and asks someone
-  // using the app whether to restart into it now — see lib/app-update-policy
-  // for who is asked and where, and lib/app-activity for what stops a reload
-  // landing in the middle of someone's work. The API client asks the server
-  // whether a downloaded update is critical. Inside `OverlayHost`, where the
-  // sheet is drawn.
-  const { api } = useAuth();
-  const pathname = usePathname();
-  // The launch splash and an install's first-open intro cover Home.
-  const splashCovering = useSyncExternalStore(subscribeLaunchSplash, isLaunchSplashCovering, isLaunchSplashCovering);
-  const introShowing = useSyncExternalStore(subscribeFirstOpenIntro, isFirstOpenIntroShowing, isFirstOpenIntroShowing);
-  const { dismissPrompt, promptCritical, promptVisible, updateNow } = useOtaUpdateGate(api, {
-    atCalmPlace: isUpdatePromptPlace(pathname) && !splashCovering && !introShowing,
-  });
-
-  return (
-    <UpdateReadySheet
-      critical={promptCritical}
-      onDismiss={dismissPrompt}
-      onUpdate={updateNow}
-      visible={promptVisible}
-    />
-  );
 }
 
 function IapLaunchCoordinator({ shellReady }: { shellReady: boolean }) {
