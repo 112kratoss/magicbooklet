@@ -69,7 +69,7 @@ describe('whose face was refused lately', () => {
     [['Goro Satou', 'Goro'], ['Sato Goro', 'Goro']],
     [['Mira D. Vance', 'Mira', 'Vance'], ['Mira Vance', 'Mira', 'Vance']],
     [['Mira Vance', 'Mira'], ['Captain Mira Vance', 'Mira']],
-    [['Yūji Mori', 'Yūji'], ['Yuuji Mori', 'Yuji', 'Mori']],
+    [['Yūji Mori', 'Yūji', 'Mori'], ['Yuuji Mori', 'Yuuji', 'Mori']],
   ])('knows %j and %j for one character, whose full name is only spelled in two ways', (stored, listed) => {
     const refused = [film(true, [stored, true])];
     expect(facesRefusedLately([{ ...monk, sourceNames: listed }, heron], [refused, refused])).toEqual(['THE STRIPED MONK']);
@@ -78,7 +78,15 @@ describe('whose face was refused lately', () => {
   it.each([
     [['Maki Mori', 'Mori'], ['Mai Mori', 'Mori']],
     [['Rin Mori', 'Mori'], ['Ren Mori', 'Mori']],
-  ])('does not know %j and %j for one character, however alike they sound', (stored, listed) => {
+    [['Kaede Mohri', 'Mohri'], ['Shun Mohri', 'Mohri']],
+    [['Mori Mori'], ['Mori Kaede']],
+    [['Soldier 11'], ['Soldier 1']],
+    [['King Goro II'], ['King Goro III']],
+    [['Goro Sato'], ['Goro Sato Jr.']],
+    [['Kaede Mori', 'Captain Mori'], ['Captain Shun Mori', 'Shun']],
+    [['Goro', 'The King'], ['Ren', 'King of the Sea']],
+    [['Tora Bozu', 'Fire Demon'], ['Aoi Sagi', 'Fire Demon Lord']],
+  ])('does not know %j and %j for one character, however alike they are', (stored, listed) => {
     const refused = [film(true, [stored, true])];
     expect(facesRefusedLately([{ ...monk, sourceNames: listed }, heron], [refused, refused])).toEqual([]);
   });
@@ -94,6 +102,15 @@ describe('whose face was refused lately', () => {
     expect(facesRefusedLately([heron, stranger], [hidden, hidden])).toEqual(['THE HERON']);
     const left = [...seen, beside(false, true)];
     expect(facesRefusedLately([heron, stranger], [left, left])).toEqual([]);
+  });
+
+  it('clears those it has no name for once as many of them passed', () => {
+    const three = (refused: boolean, ...faces: boolean[]) => film(refused, [monk.sourceNames, faces[0]], [[], faces[1]], [[], faces[2]]);
+    const passed = [three(true, true, true, true), three(false, false, true, true)];
+    expect(facesRefusedLately(cast, [passed, passed])).toEqual(['THE STRIPED MONK']);
+    // Of two, one was hidden as well when it passed: it may have been that one.
+    const fewer = [three(true, true, true, true), three(false, false, true, false)];
+    expect(facesRefusedLately(cast, [fewer, fewer])).toEqual([]);
   });
 
   it('lets a face back in once it passes more than now and then', () => {
@@ -129,13 +146,13 @@ describe('the names a character has of their own', () => {
     expect(withOwnNames(named(['Aoi Sagi', 'Aoi'], ['Tora Bozu']), ['Aoi']).map(({ sourceNames }) => sourceNames)).toEqual([['Aoi Sagi'], ['Tora Bozu']]);
   });
 
-  it('stay with one person who is listed in two forms', () => {
-    const forms = [heron, { ...heron, screenName: 'THE HERON AS A BEAST', sourceNames: ['sagi', 'Aoi  Sagi'] }, monk];
-    expect(withOwnNames(forms, []).map(({ sourceNames }) => sourceNames)).toEqual(forms.map(({ sourceNames }) => sourceNames));
-    const refused = [film(true, [heron.sourceNames, true])];
-    expect(facesRefusedLately(withOwnNames(forms, []), [refused, refused])).toEqual(['THE HERON', 'THE HERON AS A BEAST']);
-    // Not with somebody who also goes by another's name: only what is theirs alone.
-    expect(withOwnNames(named(['Tora Bozu', 'Aoi Sagi'], ['Aoi Sagi']), []).map(({ sourceNames }) => sourceNames)).toEqual([['Tora Bozu'], []]);
+  it('are none for two who are listed by the same ones: one person in two forms, or two strangers by their series', () => {
+    // The series may be worded differently where it is listed, so the two cannot be told apart from here.
+    expect(withOwnNames(named(['Storm Harbour'], ['Storm Harbour']), ['Storm Harbour Season 2']).map(({ sourceNames }) => sourceNames)).toEqual([[], []]);
+    expect(withOwnNames([...named(['Aoi Sagi'], ['Aoi  Sagi']), { ...monk }], []).map(({ sourceNames }) => sourceNames)).toEqual([[], [], monk.sourceNames]);
+    // The third is not blamed for them.
+    const refused = [film(true, [[], true], [[], true], [monk.sourceNames, true])];
+    expect(facesRefusedLately(cast, [refused, refused])).toEqual([]);
   });
 
   it('are all that a refusal is remembered by: nobody is hidden for another of their series', () => {

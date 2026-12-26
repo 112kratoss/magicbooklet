@@ -37,50 +37,45 @@ function plainName(name: string): string {
   return name.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
 }
 
-/** A word of a name as it sounds, whether its long vowels and doubled letters are written ("Satou", "Sato"). */
+/** A word of a name as it sounds, whether its long vowels and doubled letters are written ("Satou", "Sato"); a number is as it stands. */
 function soundOf(word: string): string {
+  if (/\p{N}|^[ivx]+$/u.test(word)) return word;
   return word.replace(/ou/g, 'o').replace(/([aeiou])h(?![aeiou])/g, '$1').replace(/(.)\1+/gu, '$1');
 }
 
-/** The names of more than one word, each as its words. */
+/** The names of more than one word, each as its words in one order ("Aoi Sagi", "Sagi Aoi"). */
 function fullNames(names: readonly string[]): string[][] {
-  return names.map((name) => name.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(soundOf))
+  return names.map((name) => name.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(soundOf).sort())
     .filter((words) => words.length > 1);
 }
 
-/** One full name in two forms: turned round, or with a title or a middle name in one of them. */
-function isSameFullName(one: readonly string[], other: readonly string[]): boolean {
-  const [short, long] = one.length <= other.length ? [one, other] : [other, one];
-  return short.every((word) => long.includes(word));
-}
-
 /**
- * Whether two lists of names are one character's: by a full name, or by any other name both bear. Not by
- * a name that is only part of a different full name on each side: that is a family's.
+ * Whether two lists of names are one character's: by a full name, or by any other name both bear. A name
+ * that is only part of a full name on each side is a family's, unless one of those full names is the
+ * other with a title or a middle name to it.
  */
 function sameCharacter(one: readonly string[], other: readonly string[]): boolean {
   const full = [fullNames(one), fullNames(other)] as const;
-  if (full[0].some((name) => full[1].some((own) => isSameFullName(name, own)))) return true;
-  const isOnlyAPart = (name: string) => full.every((names) => names.some((words) => words.includes(soundOf(name))));
+  const someFullNames = (are: (a: string[], b: string[]) => boolean) => full[0].some((a) => full[1].some((b) => are(a, b)));
+  if (someFullNames((a, b) => a.join(' ') === b.join(' '))) return true;
   const known = new Set(one.map(plainName).filter(Boolean));
-  return other.map(plainName).some((name) => known.has(name) && !isOnlyAPart(name));
+  const shared = other.map(plainName).filter((name) => known.has(name));
+  const isOnlyAPart = (name: string) => full.every((names) => names.some((words) => words.includes(soundOf(name))));
+  const isWithin = (a: string[], b: string[]) => a.every((word) => b.includes(word));
+  return shared.some((name) => !isOnlyAPart(name)) || (shared.length > 0 && someFullNames((a, b) => isWithin(a, b) || isWithin(b, a)));
 }
 
 /**
  * A cast with only the names that are a character's own. A reader that does not know who somebody is may
  * list their series as their name (a run of 2026-12-26 did, for both of its two), and by that name
- * everybody in the series would be one person here. The same goes for a name two of the cast bear, unless
- * all their names are the same: that is one person, listed once for each form they take.
+ * everybody in the series would be one person here. The same goes for a name two of the cast bear, even
+ * where it is all either has: one person in two forms and two strangers of one series look alike.
  */
 export function withOwnNames<Member extends Pick<RememberedCharacter, 'sourceNames'>>(cast: readonly Member[], notPeople: readonly string[]): Member[] {
   const taken = new Set(['', ...notPeople.map(plainName)]);
-  const people = new Map(cast.map(({ sourceNames }) => {
-    const names = [...new Set(sourceNames.map(plainName))].filter((name) => !taken.has(name)).sort();
-    return [names.join(' '), names] as const;
-  }));
-  const borne = [...people.values()].flat();
-  const own = new Set(borne.filter((name) => borne.indexOf(name) === borne.lastIndexOf(name)));
-  return cast.map((member) => ({ ...member, sourceNames: member.sourceNames.filter((name) => own.has(plainName(name))) }));
+  const names = cast.map(({ sourceNames }) => new Set(sourceNames.map(plainName)));
+  const isOwn = (name: string) => !taken.has(name) && names.filter((borne) => borne.has(name)).length === 1;
+  return cast.map((member) => ({ ...member, sourceNames: member.sourceNames.filter((name) => isOwn(plainName(name))) }));
 }
 
 type Shown = ReadonlyArray<readonly string[]>;
@@ -91,19 +86,24 @@ function shownIn(film: FilmTry): Shown {
 }
 
 const holds = (faces: Shown, names: readonly string[]) => faces.some((other) => sameCharacter(other, names));
+const namelessIn = (faces: Shown) => faces.filter((names) => names.length === 0).length;
 
 /**
  * The faces one film may have been refused for. Whoever passed in it with their face shown is cleared,
  * and so is whoever was already hidden when it was refused again: the faces still in it were enough.
  * A film refused with no face in it that we know of was refused for something else, and blames nobody.
- * Neither does one that showed somebody we have no name for: it may have been them.
+ * Neither does one that showed somebody we have no name for, unless as many of them passed in it: it may
+ * have been them.
  */
 function blameIn(film: RememberedFilm): Shown {
-  const cleared = film.filter(({ refused }) => !refused).flatMap(shownIn);
-  const refused = film.filter((one) => one.refused).map((one) => shownIn(one).filter((names) => !holds(cleared, names)));
+  const passed = film.filter(({ refused }) => !refused).map(shownIn);
+  const namelessPassed = Math.max(0, ...passed.map(namelessIn));
+  const refused = film.filter((one) => one.refused).map(shownIn).map((faces) => faces.filter((names) => (
+    names.length === 0 ? namelessIn(faces) > namelessPassed : !holds(passed.flat(), names)
+  )));
   if (refused.length === 0 || refused.some((faces) => faces.length === 0)) return [];
   const fewest = refused.reduce((least, one) => (one.length < least.length && one.every((names) => holds(least, names)) ? one : least));
-  return fewest.some((names) => names.length === 0) ? [] : fewest;
+  return namelessIn(fewest) > 0 ? [] : fewest;
 }
 
 type FaceRecord = Readonly<{ passed: number; refused: number }>;
