@@ -12,6 +12,7 @@
  * Nothing in this file calls a model, reads the database or spends a credit.
  */
 
+import { cameraKeepingFacesAway, placeKeepingFacesAway, showsFaceOf, textKeepingFacesAway, viewWithoutCircling } from '@/lib/film-face-staging';
 import { MANGA_LINE_ONSET_SECONDS, mangaSpeechSeconds, type MangaClipShape, type MangaLine, type MangaMoment } from '@/lib/manga-page-reading';
 import { ANIME_STUDIO_VIDEO_MODEL_ID } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import { startPromptMaxLength } from '../../ugc-mobile/lib/model-catalog/provider-prompt-limits';
@@ -23,6 +24,8 @@ export type DirectedCastMember = Readonly<{
   /** What nobody may change about them, in a few words each. */
   marks?: string;
   voice?: string;
+  /** The film never shows their face: their look and marks say nothing of it (`film-face-staging.ts`). */
+  faceAway?: true;
 }>;
 
 /** What the brief says besides the shots, as read off the pages. */
@@ -192,8 +195,29 @@ function paceRules(durationSeconds: number, spokenSeconds: number): string[] {
   ];
 }
 
-export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: number; opensOnPicture: boolean; spokenSeconds?: number }>): string {
-  const { durationSeconds, opensOnPicture, spokenSeconds = 0 } = input;
+/**
+ * How a film is staged that never shows these faces. Said before the shots, and over whatever is said
+ * of them: "both bodies whole, the camera racing round them" is a view of every face there is.
+ */
+function facesAwayRules(away: readonly string[], everybody: boolean): string[] {
+  if (away.length === 0) return [];
+  const who = away.join(' and ');
+  const each = away.length > 1 ? 'either' : who;
+  return [
+    away.length > 1 ? 'THE FACES THAT ARE NEVER SEEN' : 'THE FACE THAT IS NEVER SEEN',
+    `- ${everybody ? 'Nobody\'s face is' : `${away.length > 1 ? 'The faces of' : 'The face of'} ${who} ${away.length > 1 ? 'are' : 'is'}`} in any shot, not for a moment and not small: the film service turns the film down for it. This goes before every other rule here.`,
+    `- The camera of every shot ${each} is in says from where: from behind, low, past the shoulder; a fist, a hand, a foot or a sash at the lens; straight down from above; far off and tiny; a black shape in an ink drawing for an impact. Never from the front or the side, and never a camera that circles all the way round.`,
+    everybody
+      ? '- An exchange is seen from behind one of them, whose back hides the other\'s face, from straight above, or as hands, feet and what they strike.'
+      : `- An exchange seen whole is seen from behind ${who}, with the other one facing us: their face shows what ${who} ${away.length > 1 ? 'do' : 'does'} to them. A half circle behind the back is as far as the camera goes.`,
+    `- Write nothing of the eyes, the mouth, a grin or a look of ${who}. What ${each} feels is in the shoulders, the hands and the speed, and a blow to the face is one to the head. ${away.length > 1 ? 'They are' : `${who} is`} as strong in the film as anybody: a back that fills the frame, a hand that sweeps past the lens.`,
+    `- A line ${each} says is heard over a back, a hand or whoever hears it. Nobody is seen saying it.`,
+    '',
+  ];
+}
+
+export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: number; opensOnPicture: boolean; spokenSeconds?: number; facesAway?: readonly string[]; everybodyAway?: boolean }>): string {
+  const { durationSeconds, opensOnPicture, spokenSeconds = 0, facesAway = [], everybodyAway = false } = input;
   const { least, most } = mangaShotCount(durationSeconds);
   const takes = mangaLongTakes(durationSeconds - spokenSeconds);
   const long = durationSeconds > 15;
@@ -212,6 +236,7 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     '',
     ...paceRules(durationSeconds, spokenSeconds),
     '',
+    ...facesAwayRules(facesAway, everybodyAway),
     'SHOTS OF AN ACTION FILM',
     `- ${least} to ${most} shots for these ${durationSeconds} seconds. ${takes === 0 ? '' : `${takes === 1 ? 'One is a continuous take' : `Up to ${takes} are continuous takes`} of 2.5 to 3.5 seconds holding five to seven hits${takes === 1 ? '' : ' each'}. `}The rest run 0.6 to 1.6 seconds, unless a line needs longer.`,
     '- Full speed. Never write slow motion, slowly, floats, lingers, holds, pauses, poses or faces off. The one still beat allowed is a dead stop of up to 0.4 seconds just before the biggest hit.',
@@ -229,15 +254,15 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     '- atMoment: the moment it films or leads into, from 1. Every moment has at least one shot.',
     `- camera: at most ${long ? 10 : 18} words: how close, from where, how it moves, and how it cuts in from the shot before (on a fist, through a flash, a whip pan). A view from the front is front-on, never full frontal. Never the same view twice running, and never two people side by side seen from the front.`,
     '- How a moment is drawn is a still picture: take its angle and its force, not what stands in front of it. No limb, foot or object covers the face that matters or fills the picture: one drawn towards the reader whips past the lens in a shot of its own, before the face.',
-    '- A shot with a line is close on the speaker\'s face and upper body, seen clearly, and no longer than the line needs. Whatever happens before it has its own shot.',
+    `- A shot with a line is close on the speaker's face and upper body, seen clearly, and no longer than the line needs${facesAway.length ? ', unless their face is never seen' : ''}. Whatever happens before it has its own shot.`,
     '- In an action film nobody stands to speak, and the fight does not wait for a line: the speaker is in the middle of a move that carries their whole body, a charge, a slide back, a turn out of a guard, a rise from the ground, and the camera goes with them. aHits names that move, and act tells it. A raised fist, a stance, a grin or a power that glows is no move.',
-    '- says: the numbers of the lines said in it. Every line is said once, in its own moment, in a shot where the speaker\'s mouth is seen and which is long enough for it: the seconds are given beside each line. Never write the words themselves.',
+    '- says: the numbers of the lines said in it. Every line is said once, in its own moment, in a shot where the speaker\'s mouth is seen, if it ever is, and which is long enough for it: the seconds are given beside each line. Never write the words themselves.',
     `- seconds: its length. All of them add up to ${durationSeconds}.`,
     '- The last shot ends on an act or a change in a face, still moving when the film stops.',
     '',
     'AROUND THE SHOTS',
     'movement: for each character, under their screen name: how they fight or move, in at most 15 words, so that no two move alike.',
-    'cameraLife: at most 35 words: the camera as an operator who is in it: orbits, tracks at ankle height, whip pans that overshoot, crash zooms, a jolt on every impact.',
+    `cameraLife: at most 35 words: the camera as an operator who is in it: ${facesAway.length ? 'half circles behind the back' : 'orbits'}, tracks at ankle height, whip pans that overshoot, crash zooms, a jolt on every impact.`,
     'geography: at most 35 words: who holds which side of the screen, which way the action runs, where it travels to.',
     opensOnPicture
       ? 'firstFrame: "" : the film opens on a picture that is given, and the first shot moves out of it.'
@@ -417,14 +442,28 @@ const CAMERA_PAST_A_LIMB = new RegExp(`\\b(?:past|behind|beneath|under|through|a
 /** A limb brought to the lens: "the sole swings past the lens". One that only strikes something, a screen or a camera among them, is an act. */
 const LIMB_AT_THE_LENS = new RegExp(`\\b${LIMB}\\b[^.;]{0,60}\\b(?:foreshortened|foreground|lens|viewer|(?:fills?|filling|into|in|enters?|entering)\\s+(?:the\\s+)?(?:frame|picture)|(?:past|to|towards?|at|by|before|near|nearest)\\s+(?:the\\s+)?(?:frame|picture|camera|screen))\\b`, 'i');
 
+/** Whose faces a film never shows. */
+export function facesAwayOf(cast: ReadonlyArray<Pick<DirectedCastMember, 'screenName' | 'faceAway'>>): string[] {
+  return cast.filter(({ faceAway }) => faceAway).map(({ screenName }) => screenName);
+}
+
+/** A shot that shows none of those faces, whatever its director or its reviewer wrote. */
+function keepingFacesAway({ act, camera }: Pick<MangaShot, 'act' | 'camera'>, cast: DirectedFilm['cast']): Pick<MangaShot, 'act' | 'camera'> {
+  const away = facesAwayOf(cast);
+  if (away.length === 0) return { act, camera };
+  const named = namesIn(act, cast).map(({ screenName }) => screenName).find((name) => away.includes(name)) ?? away[0];
+  const kept = textKeepingFacesAway(act, away, cast) || `${named}'s hands close into fists`;
+  return { act: kept, camera: cameraKeepingFacesAway(camera, kept, away, cast) };
+}
+
 /**
  * A shot somebody speaks in, with nothing in front of their face. A panel drawn with a sole towards
  * the reader was filmed so for its line's three seconds, sole and all (the paid clip of 2026-12-23),
  * and a director told of it wrote the sole back in.
  */
-function seenSpeaking(act: string, camera: string, says: readonly MangaLine[]): Pick<MangaShot, 'act' | 'camera'> {
+function seenSpeaking(act: string, camera: string, says: readonly MangaLine[], cast: DirectedFilm['cast'] = []): Pick<MangaShot, 'act' | 'camera'> {
   const speaker = says.find((line) => line.kind === 'speech' && line.speaker)?.speaker;
-  if (!speaker) return { act, camera };
+  if (!speaker || facesAwayOf(cast).includes(speaker)) return { act, camera };
   const clear = act.split(/(?<=[.;,])\s+/).filter((part) => !LIMB_AT_THE_LENS.test(part)).join(' ').replace(/[;,\s]+$/, '');
   return {
     act: clear || `${speaker}'s face changes`,
@@ -469,20 +508,22 @@ function shotSeconds(
  */
 export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>): MangaFilmPlan | null {
   const { cast, moments } = film;
-  const told = (value: unknown) => fullScreenNames(textOf(value), cast);
+  const away = facesAwayOf(cast);
+  const told = (value: unknown) => textKeepingFacesAway(fullScreenNames(textOf(value), cast), away, cast);
   const done = (value: unknown) => fullScreenNames(textOf(value), cast, moments);
   const lines = filmLines(moments);
   let reached = 0;
   const shots = records(answer.shots).flatMap((shot) => {
-    const act = done(shot.act);
-    if (!act) return [];
+    const written = done(shot.act);
+    if (!written) return [];
+    const { act, camera } = keepingFacesAway({ act: written, camera: fullScreenNames(textOf(shot.camera), cast) }, cast);
     const at = Math.round(Number(shot.atMoment)) - 1;
     // The story never runs backwards, whatever number a shot was given.
     reached = Number.isFinite(at) ? Math.min(moments.length - 1, Math.max(reached, at)) : reached;
     const seconds = Number(shot.seconds);
     const says = Array.isArray(shot.says) ? shot.says.map((number) => Math.round(Number(number)) - 1) : [];
     const hits = Array.isArray(shot.aHits) ? shot.aHits.filter((hit) => textOf(hit)).length : undefined;
-    return [{ act, camera: told(shot.camera), at: reached, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 1.5, says, hits }];
+    return [{ act, camera, at: reached, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 1.5, says, hits }];
   });
   if (shots.length === 0) return null;
 
@@ -504,13 +545,18 @@ export function readMangaFilmPlan(answer: Readonly<Record<string, unknown>>, fil
     action,
     fight,
     audio: told(answer.audio),
-    cameraLife: told(answer.cameraLife),
-    firstFrame: told(answer.firstFrame),
+    cameraLife: away.length ? viewWithoutCircling(told(answer.cameraLife)) : told(answer.cameraLife),
+    firstFrame: placeKeepingFacesAway(told(answer.firstFrame), away, cast),
     geography: told(answer.geography),
-    movement: new Map(records(answer.movement).map((entry) => [done(entry.screenName).toUpperCase(), done(entry.moves)])),
+    movement: new Map(records(answer.movement).map((entry) => {
+      const name = done(entry.screenName).toUpperCase();
+      // Told of them alone, their own moves name nobody.
+      const moves = done(entry.moves);
+      return [name, away.includes(name) ? textKeepingFacesAway(`${name}: ${moves}`, away, cast).replace(`${name}: `, '') : moves];
+    })),
     physics: told(answer.physics),
     shots: shots.map(({ act, camera, hits }, index) => ({
-      ...seenSpeaking(act, camera, said[index].map((at) => lines[at])), seconds: seconds[index], says: said[index], ...(hits === undefined ? {} : { hits }),
+      ...seenSpeaking(act, camera, said[index].map((at) => lines[at]), cast), seconds: seconds[index], says: said[index], ...(hits === undefined ? {} : { hits }),
     })),
     worldRules: told(answer.worldRules),
   };
@@ -536,9 +582,14 @@ export function missedMoments(answer: Readonly<Record<string, unknown>>, film: P
  * What makes a plan slow, in the words its director is asked again with; empty for a plan to film.
  * Moments that no shot reached are named too: the story is not told without them.
  */
-export function slownessOf(answer: Readonly<Record<string, unknown>>, plan: MangaFilmPlan, film: Pick<DirectedFilm, 'moments' | 'durationSeconds'>): string[] {
+export function slownessOf(answer: Readonly<Record<string, unknown>>, plan: MangaFilmPlan, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>): string[] {
   const missed = missedMoments(answer, film);
   const problems = missed.length ? [`No shot films moment ${missed.join(', ')}.`] : [];
+  // The plan's own shots show none of them by now, but a view its director chose is better than the code's.
+  for (const name of facesAwayOf(film.cast)) {
+    const seen = records(answer.shots).flatMap((shot, index) => (showsFaceOf(name, { camera: fullScreenNames(textOf(shot.camera), film.cast), act: fullScreenNames(textOf(shot.act), film.cast, film.moments) }, film.cast) ? [index + 1] : []));
+    if (seen.length) problems.push(`Shot ${seen.join(', ')} would show the face of ${name}, which is never seen: say in its camera that we are behind ${name}, on a hand or a foot, straight above or far off, a different view from the shots beside it.`);
+  }
   if (!plan.action) return problems;
   const { least } = mangaShotCount(film.durationSeconds);
   // What a speaker does under a line is a move, not one of the fight's hits.
@@ -606,7 +657,7 @@ export const MANGA_REVIEW_PROMPT = [
   'An empty list is the usual answer. Answer with JSON in the given schema.',
 ].join('\n');
 
-export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan, left: readonly string[] = []): string {
+export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan, left: readonly string[] = []): string {
   const still = left.length ? `\n\nStill to put right, with every hit of the shot kept:\n${left.map((fault) => `- ${fault}`).join('\n')}` : '';
   return `The story:\n${story}\n\nThe shots:\n${shotLines(film, plan).map((line, index) => `Shot ${index + 1}. ${line}`).join('\n')}${still}`;
 }
@@ -615,14 +666,15 @@ export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'mome
 export type MangaRepair = Readonly<{ at: number; act: string; hits?: number }>;
 
 /** The plan with these acts in it. A shot that lost hits is timed again: one kick does not last as long as an exchange. */
-export function withRepairs(plan: MangaFilmPlan, repairs: readonly MangaRepair[], film: Pick<DirectedFilm, 'moments' | 'durationSeconds'>): MangaFilmPlan {
+export function withRepairs(plan: MangaFilmPlan, repairs: readonly MangaRepair[], film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds'>): MangaFilmPlan {
   const lines = filmLines(film.moments);
   const repaired = new Map(repairs.map((repair) => [repair.at, repair]));
   const shots = plan.shots.map((shot, index) => {
     const repair = repaired.get(index);
     if (!repair) return shot;
     const hits = shot.hits === undefined || repair.hits === undefined ? {} : { hits: repair.hits };
-    return { ...shot, ...hits, ...seenSpeaking(repair.act, shot.camera, shot.says.map((at) => lines[at])) };
+    const kept = keepingFacesAway({ act: repair.act, camera: shot.camera }, film.cast);
+    return { ...shot, ...hits, ...seenSpeaking(kept.act, kept.camera, shot.says.map((at) => lines[at]), film.cast) };
   });
   const lost = shots.map(({ hits }, index) => (hits ?? 0) < (plan.shots[index].hits ?? 0));
   if (!lost.includes(true)) return { ...plan, shots };
@@ -698,14 +750,14 @@ function clock(seconds: number): string {
   return String(Math.round(seconds * 10) / 10);
 }
 
-function spokenLine(line: MangaLine, language: string): string {
+function spokenLine(line: MangaLine, language: string, away: readonly string[]): string {
   const speaker = line.speaker || (line.kind === 'narration' ? 'A NARRATOR' : 'A VOICE OFF SCREEN');
-  const how = line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker ? 'off screen, ' : '';
+  const how = away.includes(line.speaker) ? 'heard, the face unseen, ' : line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker ? 'off screen, ' : '';
   return `${speaker} (${how}in ${language}): "${line.spoken.replace(/"/g, '\'')}"`;
 }
 
 function characterSheet(member: DirectedCastMember, moves: string | undefined, speaks: boolean, language: string): string {
-  return `${member.screenName}: ${join(member.look, moves, member.voice && `${speaks ? `Speaks ${language}` : 'Heard only straining and shouting without words'}: ${member.voice}`)}`;
+  return `${member.screenName}: ${join(member.look, member.faceAway && 'Seen only from behind, by the hands and feet, from above or far off', moves, member.voice && `${speaks ? `Speaks ${language}` : 'Heard only straining and shouting without words'}: ${member.voice}`)}`;
 }
 
 /** What gives way, in this order, when a brief runs too long, before any shot, line or character does. */
@@ -775,14 +827,15 @@ function actOf({ act, hits = 0, seconds, says }: MangaShot, { action, fight }: P
 }
 
 /** The shots as the film model reads them: by the clock, each with its lines word for word. */
-function shotLines(film: Pick<DirectedFilm, 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan): string[] {
+function shotLines(film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan): string[] {
   const lines = filmLines(film.moments);
+  const away = facesAwayOf(film.cast);
   let from = 0;
   return plan.shots.map((shot, index) => {
     const { camera, seconds, says } = shot;
     const start = from;
     from = index === plan.shots.length - 1 ? film.durationSeconds : from + seconds;
-    return `${clock(start)}-${clock(from)}s: ${[join(camera, actOf(shot, plan)), ...says.map((at) => spokenLine(lines[at], film.language))].join(' ')}`;
+    return `${clock(start)}-${clock(from)}s: ${[join(camera, actOf(shot, plan)), ...says.map((at) => spokenLine(lines[at], film.language, away))].join(' ')}`;
   });
 }
 
@@ -817,12 +870,18 @@ function writeBrief(film: DirectedFilm, plan: MangaFilmPlan, without: readonly s
   const inAction = castInAction(film, plan);
   const names = inAction.map(({ screenName }) => screenName);
   const wide = film.aspectRatio === '16:9' ? 'widescreen ' : '';
+  const away = facesAwayOf(inAction.length ? inAction : film.cast);
+  const nobodySeen = away.length > 0 && away.length === (inAction.length || film.cast.length);
+  /** The fixed wording asks for faces: nobody's is in this film. */
+  const withoutFaces = (text: string) => (nobodySeen
+    ? text.replace(' Sharp detailed faces, intense expressions, and real weight', ' Real weight').replace('detailed eyes and hair', 'detailed hair').replace('on-model faces; stable faces, hair', 'on-model characters; stable hair')
+    : text);
 
   const sections: ReadonlyArray<readonly [string, string]> = [
     ['SCENE', join(`A ${film.durationSeconds}-second ${wide}2D anime ${plan.action ? 'action film, fast and dynamic from the first frame to the last' : 'film'}`, !without.includes('GIST') && film.gist, film.outcome)],
-    ['STYLE', join(FILM_STYLE, plan.action && ACTION_STYLE, film.tvLook, film.tvMotion, 'No text, no subtitles')],
+    ['STYLE', join(withoutFaces(FILM_STYLE), plan.action && ACTION_STYLE, film.tvLook, film.tvMotion, 'No text, no subtitles')],
     ...(plan.action ? [['PACE', ACTION_PACE] as const] : []),
-    ['LIGHTING', join(film.light, film.colours, 'Every face is clearly lit and readable, never a silhouette')],
+    ['LIGHTING', join(film.light, film.colours, away.length === 0 ? 'Every face is clearly lit and readable, never a silhouette' : !nobodySeen && 'Every face that is seen is clearly lit and readable')],
     ['CHARACTERS', film.cast.map((member) => characterSheet(member, plan.movement.get(member.screenName), speakers.has(member.screenName), film.language)).join('\n')],
     ['LOCATION', asSentence(film.place)],
     ['GEOGRAPHY', asSentence(plan.geography)],
@@ -832,9 +891,10 @@ function writeBrief(film: DirectedFilm, plan: MangaFilmPlan, without: readonly s
     ['SHOTS', shotLines(film, plan).join('\n')],
     ['PHYSICS', asSentence(plan.physics)],
     ['AUDIO', join(plan.audio, 'No music', lines.length ? 'Every spoken line is clear and close, and no two overlap' : 'Nobody speaks')],
-    ['QUALITY', FILM_QUALITY],
+    ['QUALITY', withoutFaces(FILM_QUALITY)],
     ['POSITIVE CONSTRAINTS', join(
       ...(inAction.length ? inAction : film.cast).filter(({ marks }) => marks).map(({ screenName, marks }) => `${screenName} looks the same in every shot and never changes clothes: ${marks}`),
+      away.length > 0 && `The ${away.length > 1 ? 'faces' : 'face'} of ${away.join(' and ')} ${away.length > 1 ? 'are' : 'is'} never shown`,
       // Said only while it is true of everybody described: one the film only speaks of may yet be seen.
       names.length > 1 && names.length === film.cast.length && `Only ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are in the action`,
       lines.length > 0 && `Exactly ${lines.length === 1 ? 'one spoken line' : `${lines.length} spoken lines`}, word for word, in ${film.language}`,

@@ -6,6 +6,7 @@ import {
   ANIME_STUDIO_DURATIONS,
   animeStudioChangeNote,
   animeStudioRunToResume,
+  animeStudioStageLabel,
   animeStudioStartBody,
   animeStudioStartFailure,
   keepAnimeStudioRunMedia,
@@ -110,6 +111,23 @@ describe('animeStudioChangeNote', () => {
     expect(animeStudioChangeNote(changes)).toBe('We filmed it without the start frame, which the model would not film from.');
     expect(animeStudioChangeNote({ ...changes, endFrameDropped: true }))
       .toBe('We filmed it without the start and end frames, which the model would not film from.');
+  });
+});
+
+describe('a film the model refused', () => {
+  it('is said to be filmed again, as it was or after a rewrite, and only while it is filmed', () => {
+    expect(animeStudioStageLabel('filming', 0)).toBe('Filming');
+    expect(animeStudioStageLabel('filming', 0, true)).toBe('Filming it again');
+    expect(animeStudioStageLabel('filming', 1, true)).toBe('Adjusting the scene and filming again');
+    expect(animeStudioStageLabel('succeeded', 0, true)).toBe('Ready');
+  });
+
+  it('is told of when it was made without somebody\'s face, beside whatever else was changed', () => {
+    const changes = { realPeopleReplaced: false, madeNonSexual: false };
+    for (const [facesAway, words] of [['one', 'one character without showing their face'], ['some', 'some of the characters without showing their faces'], ['all', 'the characters without showing their faces']] as const) {
+      expect(animeStudioChangeNote({ ...changes, facesAway })).toBe(`We filmed ${words}, which the film model keeps turning down.`);
+    }
+    expect(animeStudioChangeNote({ ...changes, madeNonSexual: true, facesAway: 'one' })).toMatch(/^We .+; filmed one character without showing their face/);
   });
 });
 

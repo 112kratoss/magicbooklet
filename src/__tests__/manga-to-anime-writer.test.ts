@@ -715,6 +715,51 @@ describe('writing it again after a refusal', () => {
   });
 });
 
+describe('a face that is never shown', () => {
+  const known = answer({
+    cast: [
+      { ...PAGE.cast[0], known: true, marks: 'straw hat; grey eyes', look: 'A tall woman in a straw hat. Grey eyes under the brim. An indigo coat.' },
+      { ...PAGE.cast[1], known: true },
+    ],
+    gist: 'THE RAIN SWORDSWOMAN smiles, then cuts the storm open.',
+    colours: 'Slate blue, a pale face, bright eyes and gold.',
+    tvLook: 'Hard cel shadows and thin lines. The eyes stay the brightest thing in frame.',
+  });
+  const rewrite = (previous: MangaScene, change: Record<string, unknown> = {}) => ({
+    rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, filmJudged: true, ...change, previous } as MangaWriteInput['rewrite'],
+  });
+  const RETOLD = JSON.stringify({
+    moments: [{ moment: 'THE RAIN SWORDSWOMAN glares from the bridge and draws.' }],
+    tvLook: 'Hard cel shadows and thin lines. The eyes stay the brightest thing in frame.',
+  });
+
+  it('is in none of what the film is told: its people, its story, its colours or its look', async () => {
+    const { scene: previous } = await write({}, known);
+    const { scene, asks } = await write(rewrite(previous), RETOLD);
+    expect(scene.reading.cast.map(({ faceAway }) => faceAway)).toEqual([true, undefined]);
+    expect(asks[0].system).not.toContain('never change, swap or leave out a face');
+    expect(asks.find(({ system }) => system.startsWith('You are the action director'))!.system).toContain('THE FACE THAT IS NEVER SEEN');
+    expect(scene.brief).toContain('Hard cel shadows and thin lines.');
+    expect(scene.brief).toContain('An indigo coat.');
+    // A shot that names nobody is seen from behind too.
+    expect(scene.brief).toContain('From below, from behind. She kicks off the rail and leaps.');
+    for (const told of [scene.scene, scene.brief]) expect(told).not.toMatch(/smiles|glares|grey eyes|pale face|bright eyes|eyes stay/i);
+  });
+
+  it('stays with the film that starts from a picture, or whose words alone were refused', async () => {
+    const { scene: drawn } = await write();
+    expect((await write(rewrite(drawn), RETOLD)).scene.reading.cast.some(({ faceAway }) => faceAway)).toBe(false);
+    const { scene: fromWords } = await write({}, known);
+    expect((await write(rewrite(fromWords, { filmJudged: undefined }), RETOLD)).scene.reading.cast.some(({ faceAway }) => faceAway)).toBe(false);
+  });
+
+  it('is everybody\'s at the last try', async () => {
+    const { scene: previous } = await write({}, known);
+    const { scene } = await write(rewrite(previous, { level: 2, filmWithoutFrame: true }), RETOLD);
+    expect(scene.reading.cast.every(({ faceAway }) => faceAway)).toBe(true);
+  });
+});
+
 describe('who is filmed', () => {
   const sheet = 'Tall and long-legged. A straw hat over cropped black hair, grey eyes, a thin scar across the left cheek. An indigo coat to the knee, white trousers, straw sandals.';
   const cast = [

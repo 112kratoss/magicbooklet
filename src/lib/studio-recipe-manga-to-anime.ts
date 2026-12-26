@@ -32,6 +32,7 @@ export const MANGA_TO_ANIME_RECIPE: StudioRecipe = {
   // A panel the image model will not colour twice is filmed from the story, rather than not at all.
   filmsWithoutRefusedFrame: true,
   film: { modelId: ANIME_STUDIO_VIDEO_MODEL_ID },
+  keepsRefusedFacesAway: true,
   aspectRatios: MANGA_CLIP_SHAPES,
   // One agent reads the pages, and then two direct the film and check it, each part in time of its own.
   writeBudgetMs: MANGA_WRITE_BUDGET_MS,

@@ -21,6 +21,9 @@ export function fakeStudioDatabase() {
     eq(column: string, value: unknown) { return this.where((row) => row[column] === value); }
     in(column: string, values: unknown[]) { return this.where((row) => values.includes(row[column])); }
     lte(column: string, value: string) { return this.where((row) => String(row[column]) <= value); }
+    gte(column: string, value: string) { return this.where((row) => String(row[column]) >= value); }
+    /** The one `not` the engine writes: a column that holds something. */
+    not(column: string) { return this.where((row) => row[column] !== null && row[column] !== undefined); }
     /** The one `or` the engine writes: a run nobody holds, or whose lease is stale. */
     or(expression: string) {
       const staleBefore = /locked_at\.lt\.(.+)$/.exec(expression)?.[1] ?? '';
