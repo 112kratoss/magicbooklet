@@ -117,6 +117,8 @@ const NO_DOCUMENTED_IMAGE_LIMIT = new Set([
   // Seedance 2.5's finish is sent a draft's task id and a resolution, never a picture
   // (docs/model-api-references/seedance-2-5-draft-2026-12-16.md).
   'bytedance/seedance-2-5-draft',
+  // Kling 4.5 Preview's finish is sent a draft's task id alone (kling-4-5-preview.md, "Draft mode").
+  'kling-4.5-preview/draft-to-video',
   // Read 2026-12-19: Muse Video 2.0's `reference_images` name no file size (muse-video-2-0.md).
   'muse/video-2-0',
 ]);

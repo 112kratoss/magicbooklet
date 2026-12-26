@@ -14,6 +14,7 @@ import { setCachedCreatorProfileBlocked } from '@/lib/creator-profile-view-model
 import { showConfirmDialog, showErrorDialog, showMessageDialog } from '@/lib/dialog';
 import { isAmbiguousGenerationStartFailure } from '@/lib/generation-attempts';
 import {
+  previewFinishBody,
   SEEDANCE_PREVIEW_WORDS,
   seedanceFinishOptionLabel,
   seedancePreviewClosesInLabel,
@@ -347,8 +348,8 @@ export function useViewerActionHandlers({
     sharingLinkRef.current = false;
   };
 
-  // "Make final" on a Seedance 2.5 preview (`lib/seedance-preview/`, owner 2026-12-16): the screen
-  // waits while the offer's prices load, then the person picks 1080p or 4K in the app's action
+  // "Make final" on a preview (`lib/seedance-preview/`, owner 2026-12-16): the screen waits while
+  // the offer's prices load, then the person picks one of its resolutions in the app's action
   // sheet. Each choice keeps its key until the server has answered for certain, so pressing it
   // again after a lost answer replays the same start and cannot charge for a second finish.
   // (No try…finally: React Compiler skips the whole hook for it.)
@@ -411,9 +412,10 @@ export function useViewerActionHandlers({
     }
     const closesAt = offer.closesAt ? Date.parse(offer.closesAt) : Number.NaN;
     const closesIn = Number.isFinite(closesAt) ? seedancePreviewClosesInLabel(closesAt) : null;
+    const body = previewFinishBody(item.details?.model);
     showActionSheet({
       title: SEEDANCE_PREVIEW_WORDS.finishHeading,
-      message: closesIn ? `${SEEDANCE_PREVIEW_WORDS.finishBody} ${closesIn}.` : SEEDANCE_PREVIEW_WORDS.finishBody,
+      message: closesIn ? `${body} ${closesIn}.` : body,
       actions: offer.options.map((option) => ({
         label: seedanceFinishOptionLabel(option),
         onPress: () => void startFinish(option),

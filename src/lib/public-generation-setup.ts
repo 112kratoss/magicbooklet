@@ -385,7 +385,7 @@ function aspectRatioValue(value: unknown): string | null {
   return ratio && ratio.toLowerCase() === 'auto' ? 'Auto' : ratio;
 }
 
-/** "1K", "720P": as the creators' settings chip writes a resolution; a Seedance 2.5 preview's is "Preview". */
+/** "1K", "720P": as the creators' settings chip writes a resolution; a preview's is "Preview". */
 function resolutionValue(value: unknown): string | null {
   const resolution = settingText(value);
   if (resolution === SEEDANCE_PREVIEW_RESOLUTION) return SEEDANCE_PREVIEW_WORDS.optionLabel;

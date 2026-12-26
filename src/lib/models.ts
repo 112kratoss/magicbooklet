@@ -1668,8 +1668,9 @@ export const VIDEO_MODELS = {
     // Audio is always generated, so there is no sound toggle. Kie's `auto` shape and an omitted
     // duration are not offered: neither can be priced before the run. The rates are Kie's
     // standing ones since its limited-time offer ended (11.8 / 44.2, re-read 2026-12-24; 8.8 /
-    // 35.4 while the offer ran). Kie's draft mode (`draft: true`, then
-    // kling-4.5-preview/draft-to-video) is not sent yet.
+    // 35.4 while the offer ran). 'preview' is Kie's draft mode, as Seedance 2.5's: a 480p run sent
+    // `draft: true` at the 480p price, which a later run on kling-4.5-preview/draft-to-video
+    // finishes at 1080p from its task id. Last, so the default stays 480p.
     'kling-4.5-preview': {
         id: 'kling-4.5-preview' as const,
         displayName: 'Kling 4.5 Preview',
@@ -1690,11 +1691,12 @@ export const VIDEO_MODELS = {
             max: 45,
             default: 5,
         } as const,
-        resolutions: ['480p', '1080p'] as const,
+        resolutions: ['480p', '1080p', 'preview'] as const,
         modeOptions: [] as const,
         /** Credits per second of output, text and frames alike. */
         pricing: {
             '480p': 11.8,
+            preview: 11.8,
             '1080p': 44.2,
         },
     },

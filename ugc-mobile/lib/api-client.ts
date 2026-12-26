@@ -1686,8 +1686,7 @@ export function createApiClient({
       request(`/api/generations/${generationId}/archive`, { method: 'POST' }),
     restoreGeneration: (generationId: string) =>
       request(`/api/generations/${generationId}/restore`, { method: 'POST' }),
-    // A Seedance 2.5 preview's finish (`lib/seedance-preview/`): the 1080p and 4K renders on
-    // offer with their prices, then the one the person chose, priced at most as shown.
+    // A preview's finish (`lib/seedance-preview/`): the renders on offer with their prices, then the one the person chose, priced at most as shown.
     getSeedancePreviewFinish: async (generationId: string): Promise<SeedancePreviewFinishOffer> => {
       const body = await request<unknown>(`/api/generations/${encodeURIComponent(generationId)}/finish`);
       const offer = parseSeedancePreviewFinishOffer(body);

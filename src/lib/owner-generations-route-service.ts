@@ -23,7 +23,7 @@ import { buildMediaProxyUrl } from '@/lib/media-urls';
 import { resolveOwnedStoredMediaUrlMap } from '@/lib/owned-media-url-batch';
 import { toUsablePreviewSize } from '@/lib/preview-dimensions';
 import { isTemplateResultGeneration, TEMPLATE_RESULT_MODEL } from '@/lib/template-result';
-import { isSeedancePreviewRun } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
+import { isPreviewRun } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export type OwnerGenerationsRouteClient = SupabaseClient;
 
@@ -966,9 +966,10 @@ export async function listOwnerGenerationsForRoute({
         input_media: inputMedia,
         paywallPrefill,
       }),
-      // A Seedance 2.5 preview, which both clients offer a finish (ugc-mobile/lib/seedance-preview);
-      // its offer and prices are asked of /api/generations/:id/finish. Sent only when true.
-      ...(isSeedancePreviewRun({ model: generation.model, resolution: readStringSetting(workflowSettings, 'resolution') })
+      // A preview (Seedance 2.5's or Kling 4.5's), which both clients offer a finish
+      // (ugc-mobile/lib/seedance-preview); its offer and prices are asked of
+      // /api/generations/:id/finish. Sent only when true, under the name installed apps read.
+      ...(isPreviewRun({ model: generation.model, resolution: readStringSetting(workflowSettings, 'resolution') })
         ? { seedance_preview: true }
         : {}),
       // The composers lock a remix's recipe to the terms it carries (remix plan, phase 2).

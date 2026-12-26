@@ -1563,6 +1563,88 @@ describe('generation services', () => {
       expect((startOnly?.input as Record<string, unknown>)).not.toHaveProperty('aspect_ratio');
     });
 
+    it("sends a preview as Kie's 480p draft on either endpoint, and no draft at any other resolution", async () => {
+      expect(await providerBodyFor({ model: 'kling-4.5-preview', duration: 5, resolution: 'preview', aspectRatio: '9:16' })).toEqual({
+        model: 'kling-4.5-preview/text-to-video',
+        input: { prompt: PROMPT, resolution: '480p', draft: true, duration: 5, aspect_ratio: '9:16' },
+        callBackUrl: expect.any(String),
+      });
+      expect(await providerBodyFor({
+        model: 'kling-4.5-preview',
+        duration: 5,
+        resolution: 'preview',
+        aspectRatio: '9:16',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      })).toEqual({
+        model: 'kling-4.5-preview/image-to-video',
+        input: { prompt: PROMPT, resolution: '480p', draft: true, duration: 5, first_frame_url: 'https://cdn.example.com/start.jpg' },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('stores a preview under Preview with no clip seconds to price, so its finish can be found and priced', async () => {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'task-kling-4-5' } }),
+      } as Response);
+      const { supabase, rpcCalls } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: PROMPT,
+        model: 'kling-4.5-preview',
+        duration: 5,
+        aspectRatio: '16:9',
+        resolution: 'preview' as never,
+      });
+
+      const start = rpcCalls.find((call) => call.fn === 'start_generation')!;
+      expect(start.args).toMatchObject({ p_model: 'kling-4.5-preview', p_cost: 59 });
+      expect(start.args.p_workflow_settings).toMatchObject({ resolution: 'preview', seedancePreviewClipSeconds: [] });
+    });
+
+    it("finishes a preview with the draft's task id alone, which is all Kie takes, as a 1080p run of the model", async () => {
+      const { startSeedancePreviewFinishGeneration } = await import('@/lib/generation-services');
+      let providerBody: { model?: string; input?: Record<string, unknown> } | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'kie-finish-task-1' } }) } as Response;
+      });
+      const { supabase, rpcCalls } = createSupabaseMock();
+      await startSeedancePreviewFinishGeneration({
+        creditSupabase: supabase,
+        userId: 'user-1',
+        model: 'kling-4.5-preview',
+        preview: {
+          id: 'preview-1',
+          predictionId: 'kie-draft-task-1',
+          prompt: PROMPT,
+          duration: 5,
+          workflowSettings: { model: 'kling-4.5-preview', resolution: 'preview', aspectRatio: '16:9', seedancePreviewClipSeconds: [] },
+          inputs: [],
+        },
+        providerModelId: 'kling-4.5-preview/draft-to-video',
+        resolution: '1080p',
+        cost: 221,
+        catalogRevision: 'catalog-rev-1',
+      });
+
+      // `additionalProperties: false`: a resolution sent beside the id would be refused.
+      expect(providerBody).toMatchObject({ model: 'kling-4.5-preview/draft-to-video' });
+      expect(providerBody!.input).toEqual({ draft_task_id: 'kie-draft-task-1' });
+      const start = rpcCalls.find((call) => call.fn === 'start_generation')!;
+      expect(start.args).toMatchObject({ p_model: 'kling-4.5-preview', p_cost: 221, p_source_generation_id: 'preview-1' });
+      expect(start.args.p_workflow_settings).toEqual({
+        model: 'kling-4.5-preview',
+        catalogRevision: 'catalog-rev-1',
+        resolution: '1080p',
+        aspectRatio: '16:9',
+        seedancePreviewGenerationId: 'preview-1',
+      });
+    });
+
     it('refuses a lone end frame before anything is held', async () => {
       await expect(providerBodyFor({
         model: 'kling-4.5-preview',
@@ -6492,6 +6574,7 @@ describe('generation services', () => {
       const result = startSeedancePreviewFinishGeneration({
         creditSupabase: created.supabase,
         userId: 'user-1',
+        model: 'seedance-2-5',
         preview,
         providerModelId: 'bytedance/seedance-2-5-draft',
         resolution: '4k',
@@ -6559,6 +6642,7 @@ describe('generation services', () => {
         const result = withGenerationSafetySurface(surface, () => startSeedancePreviewFinishGeneration({
           creditSupabase: created.supabase,
           userId: 'user-1',
+          model: 'seedance-2-5',
           preview: { ...preview, prompt: 'Make it more seductive' },
           providerModelId: 'bytedance/seedance-2-5-draft',
           resolution: '1080p',

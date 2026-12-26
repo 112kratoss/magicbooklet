@@ -536,7 +536,7 @@
       "path": "/api/generations/:generationId/finish",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "note": "A Seedance 2.5 preview's finish (owner, 2026-12-16: Kie's draft mode, named Preview; ugc-mobile/lib/seedance-preview/, read by both clients with parseSeedancePreviewFinishOffer). Only the creation's owner may ask. A preview that succeeded is offered 1080p and 4K for Kie's 7 days less 30 minutes from its start; each option's price is what a direct run of the preview's recipe at that resolution costs, read from the published catalog. A creation listed with seedance_preview: true (GET /api/generations) is a preview.",
+      "note": "A preview's finish (owner, 2026-12-16 for Seedance 2.5, 2026-12-26 for Kling 4.5 Preview: Kie's draft mode, named Preview; ugc-mobile/lib/seedance-preview/, read by both clients with parseSeedancePreviewFinishOffer). Only the creation's owner may ask. A Seedance 2.5 preview that succeeded is offered 1080p and 4K for Kie's 7 days less 30 minutes from its start, a Kling 4.5 one 1080p alone for 14 days less 30 minutes; each option's price is what a direct run of the preview's recipe at that resolution costs, read from the published catalog. A creation listed with seedance_preview: true (GET /api/generations) is a preview.",
       "response": {
         "generationId": "generation-preview-1",
         "state": "open",
@@ -556,6 +556,19 @@
         ]
       },
       "responseVariants": {
+        "kling": {
+          "generationId": "generation-preview-2",
+          "state": "open",
+          "closesAt": "2027-01-09T09:30:00.000Z",
+          "catalogRevision": "catalog-rev-1",
+          "options": [
+            {
+              "resolution": "1080p",
+              "label": "1080p",
+              "costCredits": 221
+            }
+          ]
+        },
         "closed": {
           "generationId": "generation-preview-1",
           "state": "closed",
@@ -582,7 +595,7 @@
         "notAPreview": {
           "status": 409,
           "response": {
-            "error": "Only a Seedance 2.5 preview can be finished.",
+            "error": "Only a preview can be finished.",
             "code": "NOT_A_PREVIEW"
           }
         }
@@ -613,6 +626,13 @@
           "status": 400,
           "response": {
             "error": "Choose 1080p or 4K.",
+            "code": "INVALID_REQUEST"
+          }
+        },
+        "resolutionNotOffered": {
+          "status": 400,
+          "response": {
+            "error": "Choose 1080p.",
             "code": "INVALID_REQUEST"
           }
         },
