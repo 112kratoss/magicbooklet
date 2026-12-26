@@ -85,6 +85,26 @@ test('joins the clips chosen in Studio into one film, plays it in time and keeps
   await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
 });
 
+test('adds from the library in the order chosen, each creation by its picture or its name', async ({ page }) => {
+  // The first has a picture, though the site's image service cannot read it here; the second's is gone.
+  server.creations.find(({ id }) => id === FIRST)!.poster = { from: path.join(__dirname, 'fixtures/red.png'), type: 'image/png' };
+  server.creations.find(({ id }) => id === SECOND)!.poster = null;
+  await openWith(page, FIRST);
+  await page.getByRole('button', { name: 'Add clips' }).first().click();
+  const window = page.getByRole('dialog');
+  const tile = (id: string) => window.locator(`[data-edit-pick="${id}"]`);
+  await expect.poll(() => tile(FIRST).locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth).catch(() => 0), EDITOR_COLD_PAGE).toBeGreaterThan(0);
+  await expect(tile(SECOND)).toHaveText('Street');
+  await tile(SECOND).click();
+  await tile(FIRST).click();
+  await expect(tile(SECOND)).toContainText('1');
+  await expect(tile(FIRST)).toContainText('2');
+  await window.getByRole('button', { name: 'Add', exact: false }).last().click();
+  await expect(window).toHaveCount(0);
+  await expect(shots(page)).toHaveCount(3);
+  await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([FIRST, SECOND, FIRST]);
+});
+
 test('films the part missing between two shots from the pictures at its edges, at the price shown', async ({ page }) => {
   await openWith(page, FIRST, SECOND);
   await page.locator('[data-edit-seam]').first().click();

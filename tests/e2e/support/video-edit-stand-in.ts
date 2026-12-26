@@ -59,6 +59,8 @@ export interface StandInCreation {
   model?: string;
   status?: string;
   file: StandInFile | null;
+  /** The picture the library shows for it, null where nothing is at its address; a picture shows itself. */
+  poster?: StandInFile | null;
 }
 type Json = Record<string, unknown>;
 export interface StoredEdit {
@@ -134,7 +136,7 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     const url = creation.file ? `${MEDIA_HOST}/${creation.id}${path.extname(creation.file.from)}` : null;
     return {
       id: creation.id, category: creation.category, title: creation.title, prompt: creation.prompt ?? creation.title, model: creation.model ?? 'kling-4.5-preview', status: creation.status ?? 'succeeded',
-      output_url: (creation.status ?? 'succeeded') === 'succeeded' ? url : null, preview_url: creation.category === 'image' ? url : null, created_at: now, cost: 59, is_public: false,
+      output_url: (creation.status ?? 'succeeded') === 'succeeded' ? url : null, preview_url: creation.poster !== undefined ? `${MEDIA_HOST}/posters/${creation.id}.jpg` : creation.category === 'image' ? url : null, created_at: now, cost: 59, is_public: false,
     };
   };
   await page.route(/\/api\/generations(\?.*)?$/, async (route) => {
@@ -154,8 +156,9 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     return json(route, 200, { generations: rows, pagination: { nextCursor: null } });
   });
   await page.route(`${MEDIA_HOST}/**`, async (route) => {
-    const id = path.basename(new URL(route.request().url()).pathname).split('.')[0];
-    const file = server.creations.find((creation) => creation.id === id)?.file;
+    const { pathname } = new URL(route.request().url());
+    const creation = server.creations.find(({ id }) => id === path.basename(pathname).split('.')[0]);
+    const file = pathname.includes('/posters/') ? creation?.poster : creation?.file;
     if (!file) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
     const body = fs.readFileSync(file.from);
     return route.fulfill({ status: 200, body, headers: { 'content-type': file.type, 'content-length': String(body.length), 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-length' } });

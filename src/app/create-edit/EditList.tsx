@@ -8,7 +8,6 @@ import { Film, MonitorSmartphone, Plus, RefreshCw, Trash2, TriangleAlert } from 
 import { useAuth } from '@/components/AuthProvider';
 import { Button, StatusCallout, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
-import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { useConfirmation } from '@/components/useConfirmation';
 import { createLayoutSessionFetch } from '@/lib/layout-session-fetch';
 import { videoEditAddress } from '@/lib/video-edit-address';
@@ -23,6 +22,7 @@ import { readMediaFacts } from '@/lib/video-edit-sources';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import type { VideoEditListItem } from '@/lib/video-edits';
 
+import { EditPoster } from './EditPoster';
 import { EDIT_BETWEEN_STYLE, LIST_COVER_STYLE, LIST_GRID_STYLE, LIST_PAGE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.list;
@@ -177,9 +177,9 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
                 <li key={edit.id} className="min-w-0" data-edit-listed={edit.id}>
                   <Link href={videoEditAddress({ id: edit.id })} prefetch={false} className="ui-focus-ring block rounded-2xl" aria-label={words.open(edit.title)}>
                     <div style={LIST_COVER_STYLE}>
-                      {poster ? <OptimizedPreviewImage previewSrc={poster} alt="" sizes="280px" className="object-cover" /> : (
+                      <EditPoster src={poster} sizes="280px">
                         <div className="flex h-full items-center justify-center text-[var(--ui-text-faint)]"><Film className="h-6 w-6" aria-hidden /></div>
-                      )}
+                      </EditPoster>
                     </div>
                   </Link>
                   <div style={{ ...EDIT_BETWEEN_STYLE, marginTop: '0.5rem' }}>

@@ -5,13 +5,13 @@ import { Loader2, Monitor, Music, Play } from 'lucide-react';
 
 import { Button, SegmentedControl, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
-import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { bringCreation, bringFile, placeBrought, type BringFailure, type BringFor, type Brought } from '@/lib/video-edit-bring';
 import type { EditCreation, EditCreationKind } from '@/lib/video-edit-library';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditRoom, type EditRoom } from '@/lib/use-video-edit';
 
 import EditDialog from './EditDialog';
+import { EditPoster } from './EditPoster';
 import { PICK_CHOSEN_STYLE, PICK_GRID_STYLE, PICK_NAME_STYLE, PICK_NUMBER_STYLE, PICK_SOUND_STYLE, PICK_TILE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.picker;
@@ -52,9 +52,11 @@ function CreationTile({ creation, order, many, onPress }: { creation: EditCreati
           <Music className="h-4 w-4 shrink-0" aria-hidden />
           <span className="min-w-0 truncate">{creation.name || words.unnamed}</span>
         </>
-      ) : creation.poster ? (
-        <OptimizedPreviewImage previewSrc={creation.poster} alt="" sizes="160px" className="object-cover" />
-      ) : <span className="line-clamp-3 px-3 text-xs text-[var(--ui-text-muted)]">{creation.name || words.unnamed}</span>}
+      ) : (
+        <EditPoster src={creation.poster} sizes="160px">
+          <span className="line-clamp-3 px-3 text-xs text-[var(--ui-text-muted)]">{creation.name || words.unnamed}</span>
+        </EditPoster>
+      )}
       {creation.kind === 'clip' ? <span style={PICK_NAME_STYLE} aria-hidden><Play className="h-3 w-3" /></span> : null}
       {chosen ? <span style={PICK_NUMBER_STYLE} aria-hidden>{many ? order : '✓'}</span> : null}
     </button>
