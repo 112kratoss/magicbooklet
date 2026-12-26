@@ -137,6 +137,7 @@ const APP_SOURCE_TOOL: SourceToolOption = sourceTool({
     { slug: 'muse-video-2.0', label: 'Muse Video 2.0' },
     { slug: 'ideogram-4.6-dev', label: 'Ideogram 4.6 Dev' },
     { slug: 'magi-2', label: 'MAGI-2' },
+    { slug: 'muse-image-2.0', label: 'Muse Image 2.0' },
   ],
   supportedMediaKinds: ['image', 'video'],
   catalogTier: 'featured',

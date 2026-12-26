@@ -13,6 +13,7 @@ import {
   type GenerationModelOperationalConfig,
 } from '@/lib/generation-model-runtime';
 
+import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
 import { catalogBeforeKling45Draft, operationsBeforeKling45Draft } from './fixtures/kling-4-5-draft-2026-12-26';
 import { KLING_4_5_RATES_BEFORE, KLING_4_5_RATES_NOW } from './fixtures/kling-4-5-reprice-2026-12-24';
 
@@ -65,8 +66,8 @@ const base = read('2026-12-21-seedance-2-6-flash.json');
 const added = read('2026-12-16-kling-4-5-preview.json');
 const MODEL = 'kling-4.5-preview';
 
-const catalog = catalogBeforeKling45Draft(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
-const operation = operationsBeforeKling45Draft(buildCodeGenerationModelOperations()).find((candidate) => candidate.modelId === MODEL)!;
+const catalog = catalogBeforeKling45Draft(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
+const operation = operationsBeforeKling45Draft(operationsBeforeKieAdditions(buildCodeGenerationModelOperations())).find((candidate) => candidate.modelId === MODEL)!;
 const entry = manifest.entries.find((candidate) => candidate.modelId === MODEL)!;
 const before = added.entries.find((candidate) => candidate.modelId === MODEL)!;
 

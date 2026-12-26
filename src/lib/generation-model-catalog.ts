@@ -464,8 +464,9 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   'ltx-2.5-fast': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
   'ltx-2.5-pro': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
   // kling-4.5-preview/image-to-video (2026-12-16): `first_frame_url`, and `last_frame_url` only
-  // with it; no reference pictures, clips or tracks (docs/model-api-references/kling-4-5-preview.md).
-  'kling-4.5-preview': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: true },
+  // with it. reference-to-video (2026-12-26): 1 to 9 `image_urls`, an endpoint of its own with no
+  // frame field. No clips or tracks (docs/model-api-references/kling-4-5-preview.md).
+  'kling-4.5-preview': { images: 9, videos: 0, audios: 0, startFrame: true, endFrame: true },
   // pixverse-v7 (2026-12-19): image-to-video takes one start frame, reference-to-video up to 30
   // named pictures (the app offers ten); no transition endpoint, so no end frame. Its clips and
   // tracks are not sent yet (docs/model-api-references/pixverse-v7.md).

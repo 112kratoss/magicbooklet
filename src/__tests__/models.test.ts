@@ -422,6 +422,8 @@ describe('Model Pricing', () => {
             expect(getVideoCost('happywan-prime', { resolution: '480P', durationSeconds: 5 })).toBe(68);
             expect(getVideoCost('happywan-prime', { resolution: '720P', durationSeconds: 45 })).toBe(1260);
             expect(getVideoCost('happywan-prime', { resolution: '1080P', durationSeconds: 2 })).toBe(112);
+            // 4K: 102 a second, read 2026-12-26 (happywan.md).
+            expect(getVideoCost('happywan-prime', { resolution: '4K', durationSeconds: 5 })).toBe(510);
             expect(getVideoDurationRange('happywan')).toEqual({ min: 2, max: 45, default: 5 });
             expect(isValidVideoDuration('happywan-prime', 45)).toBe(true);
             expect(isValidVideoDuration('happywan-prime', 46)).toBe(false);

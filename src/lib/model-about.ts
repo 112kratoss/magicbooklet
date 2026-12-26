@@ -8,6 +8,8 @@ import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS } from '@/lib/models';
 const CORRECTED: Readonly<Record<string, string>> = {
   'seedance-2-5': 'ByteDance video with 30-second output and picture, clip and audio references',
   'nano-banana-2.1': 'Nano Banana generation and multi-image edits up to 4K at a lower price',
+  'kling-4.5-preview': 'Kling 4.5 Preview with native audio from text, a start and end frame, or up to nine reference pictures, clips up to 45 seconds',
+  'happywan-prime': 'Higher-quality HappyWan up to 45 seconds and 4K from text, frames, reference pictures or audio, with sound',
   'pixverse-v6-max': 'Higher-quality PixVerse V6 from text or a start frame, up to 1080p, with optional audio',
 };
 

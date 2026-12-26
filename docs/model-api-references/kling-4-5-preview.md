@@ -14,9 +14,10 @@ fields or prices differed from the code that day (the record's README lists each
 
 Re-read on 2026-12-26 for draft mode, which the app sends since release `kling-4-5-draft-20261226`.
 The draft pages' rules and both rates were as on 2026-12-24. Two things had changed: Kie added
-`kling-4.5-preview/reference-to-video` (1 to 9 pictures; it takes `draft` too), which the app does
-not offer, and the prompt's limit for a script other than English went from 22,000 to 20,000
-characters. Raw copies: `UGC copy/archive/kling-4-5-draft-2026-12-26/evidence/`.
+`kling-4.5-preview/reference-to-video` (1 to 9 pictures; it takes `draft` too), offered since release
+`kie-additions-20261226`, and the prompt's limit for a script other than English went from 22,000 to
+20,000 characters. Raw copies: `UGC copy/archive/kling-4-5-draft-2026-12-26/evidence/` and, for the
+reference page, `UGC copy/archive/kie-additions-2026-12-26/evidence/` (cited as `r2v`).
 
 ## Provider ids
 
@@ -24,16 +25,18 @@ characters. Raw copies: `UGC copy/archive/kling-4-5-draft-2026-12-26/evidence/`.
 | --- | --- | --- |
 | Text | `kling-4.5-preview/text-to-video` | `prompt` |
 | Start frame, optionally an end frame | `kling-4.5-preview/image-to-video` | `first_frame_url` |
+| 1 to 9 reference pictures | `kling-4.5-preview/reference-to-video` | `prompt`, `image_urls` |
 | A draft rendered again at 1080p (the finish of a Preview) | `kling-4.5-preview/draft-to-video` | `draft_task_id` |
 
 Zero-cost probes on 2026-12-16 (`input: {}`): text-to-video answered 422 "prompt is required",
 image-to-video 422 "first_frame_url is required" (live, no task created), and
 `kling-4.5-preview/bogus` 422 "The model name you specified is not supported". On 2026-12-24
 `kling-4.5-preview/draft-to-video` answered 422 "draft_task_id is required" (live, no task
-created).
+created), and on 2026-12-26 `kling-4.5-preview/reference-to-video` 422 "prompt is required".
 
-There is no clip, element or voice endpoint, and the reference-picture one (2026-12-26) is not
-offered: the app offers text, a start frame, and a start frame with an end frame.
+There is no clip, element or voice endpoint. The app offers text, a start frame, a start frame with
+an end frame, and reference pictures (never beside a frame: the reference page refuses
+`first_frame_url`, r2v:161-163).
 
 ## Inputs
 
@@ -43,8 +46,8 @@ offered: the app offers text, a start frame, and a start frame with an end frame
   prompt is all English, up to 22,000 characters if it contains no English. For mixed text,
   (English characters ÷ 52,000) + (other characters ÷ 22,000) must be 1 or less." The app holds
   the prompt to its ceiling, 20,480 characters (`GENERATION_PROMPT_CEILING`), which was under both
-  figures on 2026-12-16. Since 2026-12-26 Kie's figure for a prompt with no English is 20,000, so
-  one of 20,001 to 20,480 such characters passes the app and is refused by Kie, with a refund.
+  figures on 2026-12-16. Since 2026-12-26 Kie's figure for a prompt with no English is 20,000, which
+  is also the reference endpoint's limit in any script, so the app holds the model to 20,000.
 - `resolution` — `480p`, `1080p`, default `1080p` (t2v:149-155).
 - `duration` — integer 3–45, "Optional, no default". "When omitted, the model uses the length
   stated in the prompt … or 30 seconds if the prompt does not state one. When omitted, you are
@@ -64,8 +67,25 @@ offered: the app offers text, a start frame, and a start frame with an end frame
 - No `aspect_ratio` field, and `additionalProperties: false`: the output takes the first frame's
   shape, and sending a ratio would be refused. The app sends none.
 
-Audio: "Audio is generated together with the video; there is no switch to turn it off" (both
-pages' descriptions). No sound control, and the enhancer's playbook writes dialogue and sound.
+### `kling-4.5-preview/reference-to-video` (`additionalProperties: false`, read 2026-12-26)
+
+- `prompt` — required, 1 to 20,000 characters. Pictures are named `@image_1` … `@image_9` in array
+  order; "`@image1` and `@image 1` are not recognized as a reference and are treated as plain text"
+  (r2v:256-277). The start rewrites each picture's @name to its place's, as for Kling 4.0.
+- `image_urls` — required, 1 to 9; "PNG or JPEG, up to 30 MB per image, width and height at least
+  300 px, aspect ratio between 0.40 and 2.50" (r2v:278-297), the frames' own limits.
+- `aspect_ratio` — the six fixed shapes, default `16:9`; no `auto` (r2v:302-317).
+- `resolution`, `duration` — as above; an omitted duration is the prompt's length or 10 s
+  (r2v:318-346). The app always sends it.
+- `draft` — as below, with one rule more: "The prompt must mention every image in `image_urls`
+  (`@image_1`, `@image_2` …), even if there is only one" (r2v:347-362). So a Preview whose prompt
+  leaves a picture out is sent with a last line naming it, "Reference picture: @image_2."
+  (`kling45ReferencePrompt`); any other run keeps the creator's words alone.
+- **"The opening may show the reference images"** (r2v:24-33): the clip may open on them for some
+  frames, which vary, and Kie does not trim them. Nor does the app.
+
+Audio: "Audio is generated together with the video; there is no switch to turn it off" (every
+page's description). No sound control, and the enhancer's playbook writes dialogue and sound.
 Kie does not rewrite prompts on its side (no `expand_prompt` or `prompt_extend` field).
 
 ## Price (`pricingDesc`, 2026-12-24), credits per second of output
@@ -78,7 +98,8 @@ length the model applies (the length stated in your prompt, or 30 s).
 High-tier top-ups come with bonus credits that lower the effective price by about 10%.
 ```
 
-One rate per resolution, text and frames alike, audio always included.
+One rate per resolution, for text, frames and reference pictures alike (the reference endpoint's
+`pricingDesc`, 2026-12-26, is the same two rates), audio always included.
 
 **Pinned: 11.8 (480p) and 44.2 (1080p) credits per second**, Kie's standing rates. The page no
 longer carries "Limited-Time Offer" anywhere (the whole page was searched on 2026-12-24), so
@@ -131,7 +152,7 @@ Both endpoints gained `draft`, and a third endpoint takes a draft's task id:
 
 How the app sends it (owner, 2026-12-26: "Build it"), the way Seedance 2.5's draft mode works
 (`ugc-mobile/lib/seedance-preview/`): the resolution `preview`, named Preview, offered after 480p and
-1080p, goes out as `resolution: 480p, draft: true` on either endpoint at the 480p price, and its row
+1080p, goes out as `resolution: 480p, draft: true` on any of the three at the 480p price, and its row
 keeps `preview`. Make final (`/api/generations/:id/finish`) sends the draft's task id, and nothing
 else, to `kling-4.5-preview/draft-to-video` as a creation of its own at the 1080p price. It is
 offered until 30 minutes before 14 days from the run's own start, which is never later than Kie's
@@ -146,7 +167,6 @@ like beside a regular 480p run, and how close the 1080p final stays to it, need 
 
 - `auto` aspect ratio: the six fixed shapes cover it, and `auto` reads a ratio from the prompt.
 - An omitted `duration` (the prompt's length, or 30 s): it cannot be priced before the run.
-- Reference pictures (`kling-4.5-preview/reference-to-video`, added by Kie by 2026-12-26).
 - A finish of a 480p run: only a run sent `draft: true` can be converted, so a regular 480p run
   cannot be rendered again at 1080p.
 

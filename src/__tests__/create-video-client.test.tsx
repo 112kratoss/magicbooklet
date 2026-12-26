@@ -5354,7 +5354,7 @@ describe('CreateVideoClient Kling video elements', () => {
       };
 
       expect(videoModelIds.filter((modelId) => takes(modelId) === '- - -').sort()).toEqual([
-        'hailuo-2.3', 'kling-3.0-turbo', 'kling-3.0-video', 'kling-4.5-preview', 'ltx-2.5-fast', 'ltx-2.5-pro',
+        'hailuo-2.3', 'kling-3.0-turbo', 'kling-3.0-video', 'ltx-2.5-fast', 'ltx-2.5-pro',
         'pixverse-v6-max',
       ]);
       expect(videoModelIds.filter((modelId) => takes(modelId) === 'images - -').length).toBeGreaterThan(2);

@@ -78,6 +78,7 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'minimax-h3-image': 'MiniMax',
   'nano-banana-3': 'Google',
   'kling-4.0-image': 'Kuaishou',
+  'muse-image-2.0': 'Meta',
   // Video
   'kling-3.0-video': 'Kuaishou',
   'kling-3.0-turbo': 'Kuaishou',

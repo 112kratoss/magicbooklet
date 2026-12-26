@@ -271,6 +271,9 @@ describe('kie-task-v1 image adapter parity with the legacy payload ladder', () =
       'wan-2.7-image-pro',
       'ideogram-v3',
       'ideogram-character',
+      // These read their pictures by place, a name only startImageGeneration writes.
+      'kling-4.0-image',
+      'muse-image-2.0',
     ]) {
       expect(operations.get(modelId)?.adapterKey, modelId).toBe('image-v1');
     }
