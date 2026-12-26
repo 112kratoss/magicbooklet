@@ -4461,10 +4461,11 @@ const STATED_TIME = String.raw`(?<![\d.:])(?:\d{1,2}:\d{2}(?:\.\d{1,2})?|\d{1,3}
 const SECONDS_UNIT = String.raw`[ -]?(?:s|secs?|seconds?)\b`;
 /** "0-3s", "0:00 to 0:03", "[0-1]", "4-10": from, its unit, to, its unit, and the mark that makes it a label. */
 const STATED_RANGE = new RegExp(`(${STATED_TIME})(${SECONDS_UNIT})? ?(?:[-–—]|to|until) ?(${STATED_TIME})(${SECONDS_UNIT})?( ?[:\\])])?`, 'gi');
+const STATED_NUMBER = new RegExp(STATED_TIME, 'g');
 const STATED_CLOCK = /(?<![\d.:])\d{1,2}:\d{2}(?:\.\d{1,2})?(?!\d|:\d|\.\d)/g;
 const STATED_LENGTH = new RegExp(`(${STATED_TIME})${SECONDS_UNIT}`, 'gi');
-/** A time a shot starts at, said in seconds: "3s: she runs", "[3s]", "at 3 seconds". */
-const STATED_START = new RegExp(`\\bat (${STATED_TIME})${SECONDS_UNIT}|(${STATED_TIME})${SECONDS_UNIT}(?= ?[:\\])])`, 'gi');
+/** A time a shot starts at, said in seconds: "3s: she runs", "[3s]", "at 3 seconds", "after 3 seconds". */
+const STATED_START = new RegExp(`\\b(?:at|after|from|until) (${STATED_TIME})${SECONDS_UNIT}|(${STATED_TIME})${SECONDS_UNIT}(?= ?[:\\])])`, 'gi');
 const SECONDS_IN_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 
 function statedSeconds(time: string): number {
@@ -4485,7 +4486,8 @@ const sameSeconds = (one: number, other: number) => Math.abs(one - other) < 0.05
  * 3s - …"), or by lengths that fill the clip. It is the cut that is held and not the shot, since a
  * planner may make two shots of one stretch. A length alone
  * ("hold on her face for 3 seconds") goes to a shot that long, first to one whose own line fits in it
- * (`needed`), and to no more shots than it is said of; where every shot has its own, so has every cut.
+ * (`needed`), and to no more shots than it is said of. Where the prompt has every length or every cut of
+ * the plan, however it writes them, every cut is theirs.
  * What the prompt quotes times nothing, nor does the clip's own length.
  */
 function creatorTimings(
@@ -4505,8 +4507,9 @@ function creatorTimings(
     }))
     .filter(({ from, to }) => from < to);
   const rangeEnds = new Set(ranges.map(({ to }) => to));
-  const rest = text.replace(STATED_RANGE, ' ');
-  const lengths = [...rest.matchAll(STATED_LENGTH)].map(([, time]) => statedSeconds(time))
+  const clock = [...text.matchAll(STATED_CLOCK)].map(([time]) => statedSeconds(time));
+  // Read from the whole text, ranges too: "Shot 1 - 4s" looks like one from 1 to 4.
+  const lengths = [...text.matchAll(STATED_LENGTH)].map(([, time]) => statedSeconds(time))
     .filter((length) => clipSeconds === null || !sameSeconds(length, clipSeconds));
 
   // Where each shot of the plan ends; what follows a shot with no seconds has no known time.
@@ -4533,8 +4536,8 @@ function creatorTimings(
     ...ranges
       .filter(({ from, to, isLabel }) => (from === 0 || isLabel || rangeEnds.has(from)) && inPlan(from) && inPlan(to))
       .flatMap(({ from, to }) => [from, to]),
-    ...[...rest.matchAll(STATED_CLOCK)].map(([time]) => statedSeconds(time)),
-    ...[...rest.matchAll(STATED_START)].map(([, at, label]) => statedSeconds(at ?? label)),
+    ...clock,
+    ...[...text.matchAll(STATED_START)].map(([, at, label]) => statedSeconds(at ?? label)),
   ];
 
   const kept = new Set<number>();
@@ -4548,9 +4551,23 @@ function creatorTimings(
       kept.add(index);
     }
   }
-  const everyLengthSaid = kept.size === seconds.length && (clipSeconds === null || sameSeconds(ends[last], clipSeconds));
+  // However the list is written: a prompt that states a time and names each of the plan's cuts, or the
+  // length of each of its shots, in order. A cut held that nobody asked for is what a brief had before
+  // its lines were given time; a creator's cut that moves is not.
+  const numbers = [...text.matchAll(STATED_NUMBER)].map(([time]) => statedSeconds(time));
+  const saidInOrder = (times: Array<number | null>) => {
+    let said = 0;
+    for (const number of numbers) {
+      const next = times[said];
+      if (typeof next === 'number' && sameSeconds(number, next)) said += 1;
+    }
+    return said === times.length;
+  };
+  const saysEveryCut = (lengths.length > 0 || clock.length > 0 || /\bseconds? \d/i.test(text))
+    && ((last > 1 && saidInOrder(ends.slice(0, -1))) || (last > 0 && saidInOrder(seconds)));
+  const everyCutIsTheirs = (kept.size === seconds.length || saysEveryCut) && (clipSeconds === null || sameSeconds(ends[last], clipSeconds));
   const cuts = new Map(ends.flatMap((end, index): Array<[number, number]> => (
-    index < last && (everyLengthSaid || stated.some((time) => sameSeconds(time, end))) ? [[index, end]] : []
+    index < last && (everyCutIsTheirs || stated.some((time) => sameSeconds(time, end))) ? [[index, end]] : []
   )));
   return { cuts, kept };
 }

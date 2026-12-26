@@ -246,12 +246,15 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     expect(cutsOf([5, 5, 5], 1, '5s run, 5s jump, 5s land', sheet)).toEqual([5, 10, 15]);
     expect(cutsOf([3, 7, 5], 0, 'she runs for 3 seconds, jumps for 7 seconds, lands for 5 seconds', sheet)).toEqual([3, 10, 15]);
     expect(cutsOf([6, 9], 0, '0s: she runs. 6s: she lands', sheet)).toEqual([6, 15]);
-    expect(cutsOf([4, 5, 5], 0, '0-5s she runs, 5-10s she jumps, 10-15s she lands', sheet)).toEqual([5, 10, 15]);
+    expect(cutsOf([4, 5, 5], 1, '0-5s she runs, 5-10s she jumps, 10-15s she lands', sheet)).toEqual([5, 10, 15]);
+    expect(cutsOf([5, 5, 5], 1, 'three shots, 5 seconds each', sheet)).toEqual([5, 10, 15]);
     // A list of starts in seconds, whatever stands after each time, with a line and behind a sheet.
     for (const list of ['0s - wide\n4s - she talks\n7s - her smile', '0s wide, 4s she talks, 7s her smile', 'after 4 seconds she talks, 7 seconds in she smiles', '0s - wide\n4s - she talks for 2 seconds\n7s - her smile']) {
       expect(cutsOf([4, 3, 3], 1, list, { duration: 10 }), list).toEqual([4, 7, 10]);
     }
     expect(cutsOf([3, 6, 6], -1, '0s - run\n3s - jump\n9s - land', sheet)).toEqual([3, 9, 15]);
+    const split = cutsOf([1.5, 2.5, 3, 3], 2, '0s - wide\n4s - she talks\n7s - her smile', { duration: 10 });
+    expect([split[1], split[2]]).toEqual([4, 7]);
     // Lengths that fill the clip time its cuts too, where the writer made two shots of one.
     expect(cutsOf([1.5, 1.5, 2, 1, 1.5, 2.5], 3, 'they clash for 5 seconds, then for 5 seconds she wins and says it', { duration: 10 })[2]).toBe(5);
     // Two lengths alike are no list of starts, though the first is also where a cut is: each shot runs its own.
@@ -263,6 +266,33 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     const crowded = cutsOf([1, 4, 10], -1, '0-1s flash, 1-5s she runs, 5-15s she lands', sheet);
     expect(crowded[0]).toBeGreaterThan(1.1);
     expect(crowded.slice(1)).toEqual([5, 15]);
+  });
+
+  it('holds a creator\'s cuts however the list of shots is written', () => {
+    // Three reviews of #1215 each found one more way of writing a list that lost its cuts. A cut held
+    // that nobody asked for is what the brief did before; one lost is a step back.
+    const starts = (a: number, b: number): string[] => [
+      `0s - wide\n${a}s - she talks\n${b}s - her smile`, `0s → wide, ${a}s → she talks, ${b}s → her smile`, `0s | wide | ${a}s | she talks | ${b}s | her smile`,
+      `**0s** wide **${a}s** she talks **${b}s** her smile`, `starts wide, from ${a}s she talks, until ${b}s, then her smile`, `cuts at ${a} and ${b} seconds`,
+      `the ${a} second mark: she talks, the ${b} second mark: her smile`, `wide from second 0 to second ${a}, she talks to second ${b}, her smile to the end`,
+      `T+0 wide, T+${a} she talks, T+${b} her smile, in seconds; hold 1 second of black after`, `after ${a} seconds she talks for 2 seconds, after ${b} seconds she smiles`,
+    ];
+    const lengths = (a: number, b: number, c: number): string[] => [
+      `Shot 1 - ${a}s - wide\nShot 2 - ${b}s - she talks\nShot 3 - ${c}s - her smile`, `Scene 1 — ${a} sec — wide. Scene 2 — ${b} sec — she talks. Scene 3 — ${c} sec — smile`,
+      `1 - ${a}s wide\n2 - ${b}s she talks\n3 - ${c}s her smile`, `1. wide (${a}s)\n2. she talks (${b}s)\n3. her smile (${c}s)`, `Shot 1 (${a}s): wide. Shot 2 (${b}s): she talks. Shot 3 (${c}s): her smile`,
+      `Shot 1 – ${a} seconds, wide; Shot 2 – ${b} seconds, she talks; Shot 3 – ${c} seconds, her smile`, `S1 ${a}s wide / S2 ${b}s she talks / S3 ${c}s smile`,
+      `wide for ${a}, she talks for ${b}, her smile for ${c} seconds`, `shot lengths: ${a}, ${b}, ${c} seconds`, `[Shot 1: ${a}s] wide [Shot 2: ${b}s] she talks [Shot 3: ${c}s] smile`,
+    ];
+    const line = 'MIRA: "I told you I would be here well before the rain did"';
+    const cuts = (seconds: number[], userPrompt: string, context: EnhancerContext) => {
+      const shots = seconds.map((length, index) => ({ index: index + 1, seconds: length, actionBeat: 'She moves.', camera: 'Wide.', transition: '', dialogue: index === 1 && !context.hasStartImage ? line : '' }));
+      return windowsOf(compiled(plan({ shots, sheetPanels: context.hasStartImage ? ['MIRA', 'the roof'] : [] }), context, 'kling-4.5-preview', userPrompt)).map((window) => Number(window.split('-')[1]));
+    };
+    for (const list of [...starts(4, 7), ...lengths(4, 3, 3)]) expect(cuts([4, 3, 3], list, { duration: 10 }), list).toEqual([4, 7, 10]);
+    const sheet = { duration: 15, hasStartImage: true, frameImageUrls: ['https://cdn.example/sheet.png'] };
+    for (const list of [...starts(3, 9), ...lengths(3, 6, 6)]) expect(cuts([3, 6, 6], list, sheet), list).toEqual([3, 9, 15]);
+    // Numbers alone time nothing: the line still gets the time it needs.
+    expect(cuts([4, 3, 3], '4 friends, 3 dogs and 3 cats; she talks', { duration: 10 })[1]).toBeGreaterThan(7.5);
   });
 
   it('reads half a second', () => {
