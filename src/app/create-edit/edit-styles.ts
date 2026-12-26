@@ -72,7 +72,7 @@ export const EDIT_STAGE_NOTE_STYLE: CSSProperties = {
   borderRadius: 'var(--ui-radius-lg)',
   backgroundColor: 'var(--ui-media-backdrop)',
 };
-export const EDIT_BOX_STYLE: CSSProperties = { position: 'absolute', border: '1.5px solid var(--ui-primary)', borderRadius: '4px', cursor: 'move', touchAction: 'none' };
+export const EDIT_BOX_STYLE: CSSProperties = { position: 'absolute', border: '1.5px solid var(--ui-primary)', borderRadius: 'var(--ui-radius-sm)', cursor: 'move', touchAction: 'none' };
 export const EDIT_BOX_CORNER_STYLE: CSSProperties = { position: 'absolute', right: '-10px', bottom: '-10px', width: '20px', height: '20px', borderRadius: '999px', border: '2px solid var(--ui-bg-page)', backgroundColor: 'var(--ui-primary)', cursor: 'nwse-resize', touchAction: 'none' };
 
 export const EDIT_SWITCH_STYLE: CSSProperties = { width: '46px', height: '28px', padding: '4px', borderRadius: '999px', border: '1px solid var(--ui-border-default)', transition: 'background-color var(--ui-duration-fast) var(--ui-ease-standard)' };
@@ -113,14 +113,14 @@ export const ROW_TILE_STYLE: CSSProperties = {
   touchAction: 'none',
   textAlign: 'left',
 };
-export const ROW_TILE_RING_STYLE: CSSProperties = { position: 'absolute', inset: 0, borderRadius: 'inherit', pointerEvents: 'none' };
+export const ROW_TILE_RING_STYLE: CSSProperties = { position: 'absolute', inset: 0, borderRadius: 'var(--ui-radius-md)', pointerEvents: 'none' };
 export const ROW_LABEL_STYLE: CSSProperties = {
   position: 'absolute',
   left: '6px',
   bottom: '6px',
   maxWidth: 'calc(100% - 12px)',
   padding: '1px 6px',
-  borderRadius: '6px',
+  borderRadius: 'var(--ui-radius-sm)',
   backgroundColor: 'rgba(12, 12, 14, 0.72)',
   color: 'var(--ui-text-primary)',
   fontSize: '0.6875rem',
@@ -134,7 +134,7 @@ export const ROW_LABEL_STYLE: CSSProperties = {
 /** A shot that is not there yet: hatched, and saying what it waits for. */
 export const ROW_FILMING_STYLE: CSSProperties = { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ui-primary-strong)', fontSize: '0.75rem', fontWeight: 600, backgroundImage: 'repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0 8px, transparent 8px 16px)', pointerEvents: 'none' };
 export const ROW_HANDLE_STYLE: CSSProperties = { position: 'absolute', top: 0, bottom: 0, width: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-primary)', cursor: 'ew-resize', touchAction: 'none', border: 0, padding: 0 };
-export const ROW_HANDLE_GRIP_STYLE: CSSProperties = { width: '2px', height: '24px', borderRadius: '2px', backgroundColor: 'var(--ui-primary-on)' };
+export const ROW_HANDLE_GRIP_STYLE: CSSProperties = { width: '2px', height: '24px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-primary-on)' };
 export const ROW_SEAM_STYLE: CSSProperties = { position: 'absolute', top: 0, height: `${ROW_HEIGHT}px`, display: 'flex', alignItems: 'center', justifyContent: 'center' };
 export const ROW_SEAM_BUTTON_STYLE: CSSProperties = { width: '32px', height: '32px', borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--ui-border-strong)', backgroundColor: 'var(--ui-surface-raised)', color: 'var(--ui-text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
 export const ROW_END_TILE_STYLE: CSSProperties = {
@@ -161,8 +161,8 @@ export const ROW_END_TILE_STYLE: CSSProperties = {
 /** The tile that films: coral, as everything that films is. */
 export const ROW_FILM_TILE_STYLE: CSSProperties = { ...ROW_END_TILE_STYLE, position: 'static', borderColor: 'var(--ui-primary)', color: 'var(--ui-primary-strong)' };
 export const ROW_PLAYHEAD_STYLE: CSSProperties = { position: 'absolute', top: '4px', bottom: 0, width: '2px', marginLeft: '-1px', backgroundColor: 'var(--ui-text-primary)', pointerEvents: 'none', zIndex: 3 };
-export const ROW_PLAYHEAD_TOP_STYLE: CSSProperties = { position: 'absolute', top: 0, left: '-5px', width: '12px', height: '12px', borderRadius: '4px 4px 8px 8px', backgroundColor: 'var(--ui-text-primary)' };
-export const ROW_DROP_STYLE: CSSProperties = { position: 'absolute', top: '-3px', height: `${ROW_HEIGHT + 6}px`, width: '4px', borderRadius: '4px', backgroundColor: 'var(--ui-primary)', pointerEvents: 'none', zIndex: 4 };
+export const ROW_PLAYHEAD_TOP_STYLE: CSSProperties = { position: 'absolute', top: 0, left: '-5px', width: '12px', height: '12px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-text-primary)' };
+export const ROW_DROP_STYLE: CSSProperties = { position: 'absolute', top: '-3px', height: `${ROW_HEIGHT + 6}px`, width: '4px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-primary)', pointerEvents: 'none', zIndex: 4 };
 export const LANE_BAR_STYLE: CSSProperties = {
   position: 'absolute',
   height: `${LANE_HEIGHT - 4}px`,

@@ -73,6 +73,7 @@ const PUBLIC_ROUTE_DIRECTORIES = new Set([
 const SIGNED_IN_ROUTE_DIRECTORIES = new Set([
   'admin',
   'create',
+  'create-edit',
   'create-image',
   'create-layout',
   'create-motion',

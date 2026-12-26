@@ -39,6 +39,14 @@ const NO_HAND_OVER: Record<string, string> = {
     'Its box is in the search dialog, which opens on a press of Search or ⌘K.',
   'src/app/auth/reset-password/page.tsx':
     'The new-password fields draw once the client has read the recovery session; the server draws the check’s spinner.',
+  'src/app/create-edit/EditBar.tsx':
+    'The video editor loads with `ssr: false` (EditEntry): the server draws its placeholder, which has no field.',
+  'src/app/create-edit/EditFields.tsx':
+    'The video editor loads with `ssr: false` (EditEntry): the server draws its placeholder, which has no field.',
+  'src/app/create-edit/EditFilm.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the form opens on a press.',
+  'src/app/create-edit/EditPanel.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the words are drawn once a text is chosen.',
   'src/app/create-layout/LayoutAssistantPanel.tsx':
     'Layout Studio loads with `ssr: false` (LayoutStudioEntry), and the panel opens on a press of the bar’s Assistant switch.',
   'src/app/create-layout/LayoutList.tsx':

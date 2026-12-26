@@ -118,14 +118,14 @@ function OpenEdit({ edit, session, roomy }: { edit: StoredVideoEdit; session: La
   useEffect(() => held.hold(), [held]);
   const { room } = held;
   useEffect(() => room.requests.hold(session), [room, session]);
-  const { player, saves } = room;
+  const { player, saves, filming } = room;
   useEffect(() => {
     if (!roomy) player.pause();
   }, [roomy, player]);
   useEffect(() => {
     const going = () => void saves.flush(true);
     const ask = (event: BeforeUnloadEvent) => {
-      if (saves.getState() !== 'saved') event.preventDefault();
+      if (saves.getState() !== 'saved' || filming.getState().starting) event.preventDefault();
     };
     window.addEventListener('pagehide', going);
     window.addEventListener('beforeunload', ask);
@@ -133,7 +133,7 @@ function OpenEdit({ edit, session, roomy }: { edit: StoredVideoEdit; session: La
       window.removeEventListener('pagehide', going);
       window.removeEventListener('beforeunload', ask);
     };
-  }, [saves]);
+  }, [saves, filming]);
   return (
     <EditRoomProvider value={room}>
       <EditFilmDesk>
@@ -225,7 +225,7 @@ function ContinueFrom({ shot }: { shot: VideoEditShot }) {
   return (
     <button
       type="button"
-      className="ui-focus-ring disabled:cursor-default disabled:opacity-50"
+      className="ui-focus-ring disabled:opacity-50"
       style={ROW_FILM_TILE_STYLE}
       data-edit-continue
       disabled={!isThere}

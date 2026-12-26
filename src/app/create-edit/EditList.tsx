@@ -143,7 +143,7 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
             </Text>
             <Text variant="bodySm" className="mt-2">{full && load.status === 'ready' ? words.full(load.limit) : words.intro}</Text>
           </div>
-          <div className="max-lg:hidden">
+          <div className="hidden lg:block">
             <Button variant="primary" icon={Plus} iconPosition="start" pending={making} disabled={full} onClick={() => void start(null)}>{words.start}</Button>
           </div>
         </header>
@@ -165,7 +165,9 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
           </div>
         ) : null}
         {load.status === 'ready' && edits.length === 0 ? (
-          <StatusCallout icon={Film} title={words.empty.title} body={words.empty.body} className="mt-6 max-lg:hidden" />
+          <div className="hidden lg:block">
+            <StatusCallout icon={Film} title={words.empty.title} body={words.empty.body} className="mt-6" />
+          </div>
         ) : null}
         {edits.length > 0 ? (
           <ul style={LIST_GRID_STYLE}>

@@ -76,6 +76,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     const state = sources.get(source);
     return state.state === 'ready' ? state : null;
   };
+  let left = false;
   const filming = createEditFilming({
     studio,
     sources,
@@ -92,6 +93,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       }
       // Stored at once: a shot that is paid for is in the edit even if the page goes now.
       void saves.flush();
+      if (left) return;
       const { doc, selection } = studio.getState();
       const placed = editPlanOf(doc).shots.find(({ shot }) => shot.id === selection?.id);
       if (placed && !player.getState().playing) player.seek(placed.start);
@@ -117,13 +119,18 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   return {
     id: edit.id, studio, saves, player, sources, strips, library, files, filming, api, requests, siteFamily, media,
     dispose() {
+      left = true;
       offStudio();
-      offSources();
       player.dispose();
       strips.dispose();
-      sources.dispose();
-      painter.dispose();
-      editLeaves(edit.id, saves.flush(true).finally(() => saves.dispose()));
+      // A shot that is on its way is paid for: what it starts from stays until it is in the edit, and stored.
+      const stored = saves.flush(true).then(() => filming.settled()).then(() => saves.flush(true));
+      editLeaves(edit.id, stored.finally(() => {
+        offSources();
+        saves.dispose();
+        sources.dispose();
+        painter.dispose();
+      }));
     },
   };
 }

@@ -142,6 +142,51 @@ test('offers a shot that failed again, with its words, in its own place', async 
   expect(stored().shots[1]!.id).toBe(failed);
 });
 
+test('offers to trim a shot that holds its first picture, to where it moves', async ({ page }, info) => {
+  // A clip as a model often makes it: the picture it was given for a second, then movement.
+  const from = info.outputPath('holds.webm');
+  const made = spawnSync(ffmpegPath as unknown as string, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=3,tpad=start_mode=clone:start_duration=1', '-c:v', 'libvpx', '-b:v', '1M', '-y', from]);
+  expect(made.status, String(made.stderr)).toBe(0);
+  server.creations.find(({ id }) => id === FIRST)!.file = { from, type: 'video/webm' };
+  await openWith(page, FIRST, PICTURE);
+  await shots(page).nth(1).click();
+  await expect(page.locator('[data-edit-hold]')).toHaveCount(0);
+  await shots(page).first().click();
+  const offer = page.locator('[data-edit-hold="in"]');
+  await expect(offer).toContainText('Almost nothing moves for the first');
+  await offer.getByRole('button', { name: 'Trim it' }).click();
+  await expect(offer).toHaveCount(0);
+  await expect.poll(() => Number(stored().shots[0]!.in)).toBeGreaterThan(0.85);
+  expect(Number(stored().shots[0]!.in)).toBeLessThan(1);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(offer).toBeVisible();
+});
+
+test('puts a shot in its edit although the edit was left while it was being sent', async ({ page }) => {
+  await openWith(page, FIRST);
+  let answer = () => {};
+  server.startWaits = new Promise<void>((resolve) => (answer = resolve));
+  await page.locator('[data-edit-continue]').click();
+  const form = page.locator('[data-edit-film="next"]');
+  await form.getByRole('textbox').fill('He lands and rolls.');
+  await form.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  await page.getByRole('link', { name: 'Back to your edits' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your edits' })).toBeVisible();
+  // Opened again before the answer, it waits for the shot instead of opening without it: that would be
+  // another version, and the next change would be refused as made "in another window".
+  await page.locator('[data-edit-listed] a').first().click();
+  await expect(page).toHaveURL(/\/create-edit\?id=/);
+  await page.waitForTimeout(500);
+  await expect(shots(page)).toHaveCount(0);
+  answer();
+  await expect(shots(page)).toHaveCount(2, EDITOR_COLD_PAGE);
+  await shots(page).first().click();
+  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  await expect.poll(() => stored().shots[0]!.muted).toBe(true);
+  await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
+});
+
 test('shows words on the film while they are worked on, and moves them by hand', async ({ page }) => {
   await openWith(page, PICTURE);
   await page.getByRole('button', { name: 'Words', exact: true }).click();

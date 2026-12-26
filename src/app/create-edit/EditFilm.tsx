@@ -5,6 +5,7 @@ import { ArrowRight, Check, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Button, Text } from '@/components/DesignSystem';
+import { pushToast } from '@/components/feedback-state';
 import { openCreditTopUp } from '@/lib/credit-top-up';
 import type { CatalogGenerationRequestPayload } from '@/lib/generation-model-adapters';
 import type { GenerationModelDescriptor } from '@/lib/generation-model-catalog';
@@ -222,7 +223,8 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const price = useFilmPrice(priced);
   const cost = price.status === 'ready' ? price.quote?.costCredits ?? null : null;
   const short = cost !== null && balance !== null && balance < cost;
-  const here = trouble && sameFilmPlace(trouble.place, place) ? trouble : null;
+  // A start with no answer is settled before anything else is sent, whichever shot is being asked for now.
+  const here = trouble && (trouble.why === 'unsure' || sameFilmPlace(trouble.place, place)) ? trouble : null;
   const busy = starting !== null;
   const mine = sameFilmPlace(starting, place);
   const blocked = fromPicture && !(canStartOn(starts) && canStartOn(ends));
@@ -245,6 +247,14 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     const why = filming.getState().trouble?.why;
     if (why === 'price' && sent) price.costChanged(sent);
     if (why === 'models') desk.retry();
+  };
+
+  const check = async () => {
+    const placed = await filming.again();
+    const left = filming.getState().trouble;
+    if (placed && trouble && sameFilmPlace(trouble.place, place)) desk.setOpen(null);
+    // What came of a shot asked for in another form has no place to stand here.
+    if (!placed && left && left.why !== 'unsure' && !sameFilmPlace(left.place, place)) pushToast({ tone: 'error', message: words.trouble.notStarted });
   };
 
   const title = kind === 'gap' ? words.gapTitle : kind === 'next' ? words.nextTitle : words.takeTitle;
@@ -328,7 +338,7 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
       ) : here?.why === 'unsure' ? (
         <div style={EDIT_STACK_STYLE} role="alert">
           <Text variant="bodySm">{words.trouble.unsure}</Text>
-          <Button variant="secondary" pending={mine} onClick={() => void filming.again().then((placed) => (placed ? desk.setOpen(null) : undefined))}>{words.check}</Button>
+          <Button variant="secondary" pending={busy} onClick={() => void check()}>{words.check}</Button>
         </div>
       ) : (
         <>

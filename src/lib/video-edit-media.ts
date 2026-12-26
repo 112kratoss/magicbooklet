@@ -16,6 +16,7 @@ import { planEditExport, type EditExportSettings } from './video-edit-export-pla
 import { createEditLookMaker } from './video-edit-look';
 import { createEditPainter, type EditPicture } from './video-edit-paint';
 import { limitSound, soundPeaks, stretchSound } from './video-edit-sound';
+import { STILL_LOOK_S, STILL_RATE, stillFor, type StillEnds } from './video-edit-still';
 import { itemsAt, planVideoEdit, screenAt, shotVolumeAt, soundVolumeAt, type VideoEditPlan } from './video-edit-time';
 
 const open = (file: Blob): Input => new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
@@ -81,6 +82,49 @@ async function readSound(file: Blob, from: number, to: number, context: BaseAudi
     return out;
   } catch {
     return await whole().catch(() => null);
+  } finally {
+    input.dispose();
+  }
+}
+
+/** Pictures are compared at this size: movement is left in them, and the grain of the file is not. */
+const SMALL = { width: 96, height: 54 };
+
+/** Whether a clip holds one picture at its start or its end, and for how long (video-edit-still.ts). */
+export async function clipHolds(file: Blob, seconds: number): Promise<StillEnds> {
+  const input = open(file);
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) return { start: null, end: null };
+    const small = document.createElement('canvas');
+    Object.assign(small, SMALL);
+    const context = small.getContext('2d', { willReadFrequently: true });
+    if (!context) return { start: null, end: null };
+    context.imageSmoothingQuality = 'high';
+    const pictures = Math.floor(Math.min(STILL_LOOK_S, seconds) * STILL_RATE);
+    /** How much each picture differs from the one before it, from a moment on. */
+    const movesFrom = async (from: number): Promise<number[]> => {
+      const moves: number[] = [];
+      let before: Uint8ClampedArray | null = null;
+      const times = Array.from({ length: pictures }, (_, index) => from + index / STILL_RATE);
+      for await (const shown of new CanvasSink(track, { width: SMALL.width * 2, height: SMALL.height * 2, fit: 'fill', poolSize: 2 }).canvasesAtTimestamps(times)) {
+        if (!shown) continue;
+        context.drawImage(shown.canvas, 0, 0, SMALL.width, SMALL.height);
+        const { data } = context.getImageData(0, 0, SMALL.width, SMALL.height);
+        if (before) {
+          let away = 0;
+          for (let at = 0; at < data.length; at += 4) away += Math.abs(data[at] - before[at]) + Math.abs(data[at + 1] - before[at + 1]) + Math.abs(data[at + 2] - before[at + 2]);
+          moves.push(away / (SMALL.width * SMALL.height * 3));
+        }
+        before = data;
+      }
+      return moves;
+    };
+    const first = Math.max(0, await track.getFirstTimestamp());
+    const half = 0.5 / STILL_RATE;
+    const start = stillFor(await movesFrom(first + half));
+    const end = stillFor((await movesFrom(Math.max(first, seconds - pictures / STILL_RATE + half))).reverse());
+    return { start: start && { ...start, seconds: first + start.seconds }, end };
   } finally {
     input.dispose();
   }

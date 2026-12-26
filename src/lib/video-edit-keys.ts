@@ -69,8 +69,9 @@ export function watchHand(): () => void {
 
 /** Where a key belongs to what has the focus and not to the editor: a field takes its letters, a button its space bar. */
 export function keyIsTheFields(target: EventTarget | null, key: string, hand = false): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable || target.closest('[role="dialog"]')) return true;
+  // An icon inside a button is an element and not an HTML one.
+  if (!(target instanceof Element)) return false;
+  if ((target as Partial<HTMLElement>).isContentEditable || target.closest('[role="dialog"]')) return true;
   const field = target.closest('input, textarea, select');
   if (field instanceof HTMLInputElement && field.type === 'range') return !hand && /^(Arrow|Home|End|Page)/u.test(key);
   if (field instanceof HTMLInputElement && field.type === 'color') return false;

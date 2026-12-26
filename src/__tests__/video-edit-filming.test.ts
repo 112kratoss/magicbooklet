@@ -170,6 +170,36 @@ describe('filming a shot', () => {
     await expect(filming.again()).resolves.toBe(false);
   });
 
+  it('sends nothing else until a start with no answer is answered, or a paid shot would be forgotten', async () => {
+    const doc = editOf(5, 6);
+    const gap = { kind: 'gap' as const, shotId: doc.shots[0].id, nextId: doc.shots[1].id };
+    const next = { kind: 'next' as const, shotId: doc.shots[1].id, nextId: null };
+    const { studio, filming, send } = room(doc, [{ ok: false, why: 'unsure', message: '' }, yes(56), yes(57)]);
+    await filming.film(gap, ask(), plain);
+    await expect(filming.film(next, ask({ kind: 'next' }), plain)).resolves.toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(filming.getState().trouble).toMatchObject({ why: 'unsure', place: gap });
+    await filming.again();
+    expect(studio.getState().doc.shots.map(({ source }) => source.id)).toEqual([creationId(1), creationId(56), creationId(2)]);
+    await expect(filming.film(next, ask({ kind: 'next' }), plain)).resolves.toBe(true);
+    expect(studio.getState().doc.shots.map(({ source }) => source.id)).toEqual([creationId(1), creationId(56), creationId(2), creationId(57)]);
+  });
+
+  it('says when nothing is on its way any more, for a page that is left meanwhile', async () => {
+    const doc = editOf(5);
+    let answer: (sent: FilmSendAnswer) => void = () => {};
+    const { studio, filming } = room(doc, [], { send: () => new Promise((resolve) => (answer = resolve)) });
+    await expect(filming.settled()).resolves.toBeUndefined();
+    void filming.film({ kind: 'next', shotId: doc.shots[0].id, nextId: null }, ask({ kind: 'next' }), plain);
+    let over = false;
+    const waited = filming.settled().then(() => (over = true));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(over).toBe(false);
+    answer(yes(58));
+    await waited;
+    expect(studio.getState().doc.shots).toHaveLength(2);
+  });
+
   it('films one that failed again in its own place, with what hangs from it and how it comes in', async () => {
     const film = editOf(5, 6);
     let doc = made(addFilmedShot(film, film.shots[0].id, creationId(50), 6, filmSkip('gap')));

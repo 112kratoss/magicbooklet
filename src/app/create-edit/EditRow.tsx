@@ -348,19 +348,21 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
         <Button variant="ghost" className={ROW_TOOL} icon={Layers} iconPosition="start" onClick={onAddOver}>{words.over}</Button>
         <Button variant="ghost" className={ROW_TOOL} icon={Scissors} iconPosition="start" onClick={() => void studio.change((doc) => splitShotAt(doc, player.getState().time))}>{words.split}</Button>
         <div className="min-w-0 flex-1" />
-        <input
-          type="range"
-          min={Math.log(4)}
-          max={Math.log(240)}
-          step={0.01}
-          value={Math.log(scale)}
-          aria-label={words.zoom}
-          title={words.zoom}
-          // On a narrow window the tools need its room; + and - do the same.
-          className="ui-focus-ring max-xl:hidden"
-          style={{ width: '7rem', accentColor: 'var(--ui-text-secondary)' }}
-          onChange={(event) => setCloseness(Math.exp(Number(event.currentTarget.value)))}
-        />
+        {/* On a narrow window the tools need its room; + and - do the same. */}
+        <div className="hidden xl:flex">
+          <input
+            type="range"
+            min={Math.log(4)}
+            max={Math.log(240)}
+            step={0.01}
+            value={Math.log(scale)}
+            aria-label={words.zoom}
+            title={words.zoom}
+            className="ui-focus-ring"
+            style={{ width: '7rem', accentColor: 'var(--ui-text-secondary)' }}
+            onChange={(event) => setCloseness(Math.exp(Number(event.currentTarget.value)))}
+          />
+        </div>
         <EditIconButton icon={ArrowRightToLine} label={words.fit} pressed={closeness === null} onClick={() => setCloseness(null)} />
       </div>
       <div ref={scroller} style={ROW_SCROLL_STYLE} data-edit-scroller>

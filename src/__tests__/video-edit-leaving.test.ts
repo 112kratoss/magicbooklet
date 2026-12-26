@@ -35,14 +35,17 @@ describe('an edit whose page was left', () => {
     await expect(editsAreStored()).resolves.toBeUndefined();
   });
 
-  it('is waited for no longer than four seconds', async () => {
+  it('is waited for no longer than four seconds by the list, and fifteen by that edit opened again', async () => {
     vi.useFakeTimers();
     editLeaves('slow', new Promise(() => {}));
-    let done = false;
-    void editsAreStored('slow').then(() => (done = true));
+    const said: string[] = [];
+    void editsAreStored().then(() => said.push('list'));
+    void editsAreStored('slow').then(() => said.push('edit'));
     await vi.advanceTimersByTimeAsync(3_900);
-    expect(done).toBe(false);
+    expect(said).toEqual([]);
     await vi.advanceTimersByTimeAsync(200);
-    expect(done).toBe(true);
+    expect(said).toEqual(['list']);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(said).toEqual(['list', 'edit']);
   });
 });

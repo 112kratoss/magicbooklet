@@ -1,10 +1,11 @@
 /**
- * What a shot and a sound are drawn with in the row: pictures from along each clip and the shape of
- * each sound, made once for a source and kept while the edit is open. One at a time, so they never
- * hold up the film.
+ * What is read out of a file besides the film itself: the pictures along each clip and the shape of
+ * each sound, which the row is drawn with, and whether a clip holds one picture at an end. Each is
+ * made once for a source and kept while the edit is open. One at a time, so they never hold up the film.
  */
 import type { VideoEditSource } from './video-edit-doc';
 import type { EditSources } from './video-edit-sources';
+import type { StillEnds } from './video-edit-still';
 
 export interface EditStrip {
   /** Pictures side by side, evenly from along the whole source. */
@@ -19,6 +20,8 @@ export interface EditStrips {
   pictures(source: VideoEditSource): EditStrip | null;
   /** The loudest of each even part of the whole source. Null while it is being made. */
   peaks(source: VideoEditSource): { values: readonly number[]; seconds: number } | null;
+  /** Where a clip holds one picture before or after it moves. Null while that is being looked at. */
+  holds(source: VideoEditSource): StillEnds | null;
   subscribe(listener: () => void): () => void;
   /** Changes whenever something was made: what a drawing hangs on. */
   version(): number;
@@ -31,6 +34,7 @@ type Media = typeof import('./video-edit-media');
 export function createEditStrips(sources: EditSources, media: () => Promise<Media>): EditStrips {
   const strips = new Map<string, EditStrip | null>();
   const peaks = new Map<string, { values: readonly number[]; seconds: number } | null>();
+  const holds = new Map<string, StillEnds | null>();
   const listeners = new Set<() => void>();
   let queue: Promise<void> = Promise.resolve();
   let made = 0;
@@ -75,6 +79,18 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       });
       return null;
     },
+    holds(source) {
+      const known = holds.get(source.id);
+      if (known !== undefined) return known;
+      const from = sources.get(source);
+      if (from.state !== 'ready' || from.width === 0 || from.seconds === 0) return null;
+      holds.set(source.id, null);
+      const { file, seconds } = from;
+      later(async () => {
+        holds.set(source.id, await (await media()).clipHolds(file, seconds));
+      });
+      return null;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -85,6 +101,7 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       listeners.clear();
       strips.clear();
       peaks.clear();
+      holds.clear();
     },
   };
 }

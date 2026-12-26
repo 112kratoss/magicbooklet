@@ -14,9 +14,10 @@ import {
   chooseTake, detachSound, dropTake, duplicateItem, duplicateShot, joinForAll, joinShortensFilm, lookForAll, moveHung, removeItems, removeShots, setJoin, setLayer, setShot, setSound, setText, splitShotAt, splitSoundAt, textStyleForAll, trimItem, trimShot,
   VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE, type LayerPatch, type ShotPatch, type SoundPatch, type TextPatch,
 } from '@/lib/video-edit-ops';
+import { stillTrims } from '@/lib/video-edit-still';
 import type { PlacedItem, PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { useEditDoc, useEditFilming, useEditListed, useEditPlan, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
+import { useEditDoc, useEditFilming, useEditListed, useEditPlan, useEditRoom, useEditSource, useEditStripsVersion, useEditStudio } from '@/lib/use-video-edit';
 
 import { filmPlace, FilmForm, FilmRow, FreshTake, TakeRow, useFilmDesk } from './EditFilm';
 import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch } from './EditFields';
@@ -38,6 +39,28 @@ function PanelTitle({ title, about }: { title: string; about?: string }) {
 }
 
 /* ------------------------------------------------- a shot ------------------------------------------------- */
+
+/** A model often holds the picture it was given before anything moves, and the cut to it shows. Said where it is so, with the trim that takes it out. */
+function Holds({ shot }: { shot: VideoEditShot }) {
+  const { strips, studio } = useEditRoom();
+  useEditSource(shot.source);
+  useEditStripsVersion();
+  const holds = strips.holds(shot.source);
+  const trims = holds && stillTrims(holds, shot);
+  return (
+    <>
+      {(['in', 'out'] as const).map((edge) => {
+        const trim = trims?.[edge];
+        return trim ? (
+          <div key={edge} style={EDIT_BETWEEN_STYLE} data-edit-hold={edge}>
+            <Text variant="bodySm">{edge === 'in' ? words.shot.holdsFirst(trim.held) : words.shot.holdsLast(trim.held)}</Text>
+            <Button variant="secondary" className="shrink-0" onClick={() => void studio.change((doc) => trimShot(doc, shot.id, { [edge]: trim.to }))}>{words.shot.holdsTrim}</Button>
+          </div>
+        ) : null;
+      })}
+    </>
+  );
+}
 
 function Take({ shot, id, n }: { shot: VideoEditShot; id: string; n: number }) {
   const { studio, sources, filming } = useEditRoom();
@@ -139,6 +162,7 @@ function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace: (shot
             <EditSeconds label={words.shot.start} value={shot.in} onCommit={(value) => void studio.change((doc) => trimShot(doc, shot.id, { in: value }))} />
             <EditSeconds label={words.shot.end} value={shot.out} onCommit={(value) => void studio.change((doc) => trimShot(doc, shot.id, { out: value }))} />
           </div>
+          <Holds shot={shot} />
         </div>
       ) : (
         <EditSeconds label={words.shot.stays} value={shot.out} onCommit={(value) => void studio.change((doc) => trimShot(doc, shot.id, { out: value }))} />

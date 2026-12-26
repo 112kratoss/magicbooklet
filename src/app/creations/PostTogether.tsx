@@ -225,9 +225,11 @@ export function PostTogetherBar({
       </button>
       {canMake ? (
         <div className="flex w-full gap-2 sm:w-auto">
-          <Link href={editHref} prefetch={false} data-testid="edit-together" className={`${BAR_SECONDARY} max-lg:hidden`}>
-            Edit
-          </Link>
+          <div className="hidden lg:block">
+            <Link href={editHref} prefetch={false} data-testid="edit-together" className={BAR_SECONDARY}>
+              Edit
+            </Link>
+          </div>
           {canPost ? (
             <Link href={togetherHref} prefetch={false} data-testid="post-together-continue" className={BAR_PRIMARY}>
               {MULTI_CREATION_WORDS.postTogether}

@@ -74,6 +74,8 @@ export interface EditorStandIn {
   creations: StandInCreation[];
   /** What was sent to `/api/generations` to be filmed, with its key. */
   runs: Array<{ key: string; body: Json }>;
+  /** Set, a start is answered only when it settles. */
+  startWaits: Promise<void> | null;
   /** What the next start answers; left out, a run that starts. */
   startAnswers: Array<{ status: number; body: Json }>;
   /** The pictures that were uploaded to film from, in the order they arrived. */
@@ -94,7 +96,7 @@ const summaryOf = (doc: StoredEdit['doc']) => {
 };
 
 export async function standInForEditor(page: Page, creations: StandInCreation[]): Promise<EditorStandIn> {
-  const server: EditorStandIn = { edits: [], creations, runs: [], startAnswers: [], uploads: [], saves: 0, price: () => 12 };
+  const server: EditorStandIn = { edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12 };
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   const listed = (edit: StoredEdit) => ({ id: edit.id, title: edit.doc.name, docVersion: edit.docVersion, summary: summaryOf(edit.doc), createdAt: edit.createdAt, updatedAt: edit.updatedAt });
 
@@ -138,6 +140,7 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     if (request.method() === 'POST') {
       const body = request.postDataJSON() as Json;
       server.runs.push({ key: request.headers()['idempotency-key'], body });
+      if (server.startWaits) await server.startWaits;
       const answer = server.startAnswers.shift();
       if (answer) return json(route, answer.status, answer.body);
       const id = editorCreationId(900 + server.runs.length);

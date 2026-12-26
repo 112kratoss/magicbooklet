@@ -4,7 +4,8 @@
  * at once, still being filmed. Outside React: a press goes on whatever is chosen meanwhile.
  *
  * Money rules. One run at a time. Nothing is sent that would not fit in the film. A start whose answer
- * never came is kept and sent again under its own key, which starts nothing twice.
+ * never came is kept and sent again under its own key, which starts nothing twice; until it is
+ * answered nothing else is sent, or a shot that was paid for would be forgotten.
  */
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
 import type { VideoEditDoc, VideoEditSource } from './video-edit-doc';
@@ -54,6 +55,8 @@ export interface EditFilming {
   /** A choice was made between two takes. */
   decided(shotId: string): void;
   forget(): void;
+  /** Resolves once nothing is on its way to be sent: what is left of a start whose page was left. */
+  settled(): Promise<void>;
 }
 
 export type FilmSendAnswer =
@@ -85,6 +88,7 @@ const NOBODY = '00000000-0000-4000-8000-000000000000';
 export function createEditFilming({ studio, sources, picture, upload, send, started, newKey }: FilmingDeps): EditFilming {
   let state: FilmState = { starting: null, trouble: null, fresh: new Map() };
   let kept: Sent | null = null;
+  let going: Promise<void> = Promise.resolve();
   const listeners = new Set<() => void>();
   const show = (next: Partial<FilmState>) => {
     state = { ...state, ...next };
@@ -132,6 +136,33 @@ export function createEditFilming({ studio, sources, picture, upload, send, star
     return image && upload(new File([image], `${edge === 'last' ? 'start' : kind === 'take' ? 'start' : 'end'}.png`, { type: 'image/png' }));
   };
 
+  const film: EditFilming['film'] = async (where, ask, priced) => {
+    show({ starting: where, trouble: null });
+    const { doc } = studio.getState();
+    const seconds = nearestLength(ask.model, ask.seconds);
+    const fits = ask.kind === 'take'
+      ? addTake(doc, where.shotId, NOBODY)
+      : where.insteadOf ? refilmShot(doc, where.insteadOf, NOBODY, seconds, filmSkip(ask.kind)) : addFilmedShot(doc, where.shotId, NOBODY, seconds, filmSkip(ask.kind));
+    if (!fits.ok) return stop(where, { why: 'room', refusal: fits.why });
+    let start: FilmPicture | null = null;
+    let end: FilmPicture | null = null;
+    try {
+      [start, end] = await Promise.all([
+        ask.fromPicture ? take(doc, where.shotId, ask.kind, ask.kind === 'take' ? 'first' : 'last') : null,
+        ask.kind === 'gap' && where.nextId ? take(doc, where.nextId, ask.kind, 'first') : null,
+      ]);
+    } catch {
+      return stop(where, { why: 'picture' });
+    }
+    if ((ask.fromPicture && !start) || (ask.kind === 'gap' && !end)) return stop(where, { why: 'picture' });
+    return deliver({ place: where, run: priced(filmRun(ask, start, end)), key: newKey(), seconds });
+  };
+  /** Remembers what is under way, for whoever has to wait for it. */
+  const follow = (work: Promise<boolean>): Promise<boolean> => {
+    going = work.then(() => {}, () => {});
+    return work;
+  };
+
   return {
     getState: () => state,
     subscribe(listener) {
@@ -139,32 +170,15 @@ export function createEditFilming({ studio, sources, picture, upload, send, star
       return () => listeners.delete(listener);
     },
     async film(where, ask, priced) {
-      if (state.starting) return false;
-      show({ starting: where, trouble: null });
-      const { doc } = studio.getState();
-      const seconds = nearestLength(ask.model, ask.seconds);
-      const fits = ask.kind === 'take'
-        ? addTake(doc, where.shotId, NOBODY)
-        : where.insteadOf ? refilmShot(doc, where.insteadOf, NOBODY, seconds, filmSkip(ask.kind)) : addFilmedShot(doc, where.shotId, NOBODY, seconds, filmSkip(ask.kind));
-      if (!fits.ok) return stop(where, { why: 'room', refusal: fits.why });
-      let start: FilmPicture | null = null;
-      let end: FilmPicture | null = null;
-      try {
-        [start, end] = await Promise.all([
-          ask.fromPicture ? take(doc, where.shotId, ask.kind, ask.kind === 'take' ? 'first' : 'last') : null,
-          ask.kind === 'gap' && where.nextId ? take(doc, where.nextId, ask.kind, 'first') : null,
-        ]);
-      } catch {
-        return stop(where, { why: 'picture' });
-      }
-      if ((ask.fromPicture && !start) || (ask.kind === 'gap' && !end)) return stop(where, { why: 'picture' });
-      return deliver({ place: where, run: priced(filmRun(ask, start, end)), key: newKey(), seconds });
+      if (state.starting || kept) return false;
+      return follow(film(where, ask, priced));
     },
     async again() {
       if (!kept || state.starting) return false;
       show({ starting: kept.place, trouble: null });
-      return deliver(kept);
+      return follow(deliver(kept));
     },
+    settled: () => going,
     decided(shotId) {
       if (!state.fresh.has(shotId)) return;
       const fresh = new Map(state.fresh);
