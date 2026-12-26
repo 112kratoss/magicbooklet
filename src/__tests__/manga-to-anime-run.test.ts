@@ -324,6 +324,17 @@ describe('a run of Manga to anime', () => {
       expect((await run.view()).changeNote).toBe('We filmed one character without showing their face, which the film model keeps turning down.');
     });
 
+    it('is not remembered under the name of the series, which every character of it would share', async () => {
+      const at = new Date().toISOString();
+      const others: FilmTry[] = [{ at, refused: true, characters: [{ names: ['Storm Harbour'], face: true }] }];
+      const cast = DUEL.cast.map((member) => ({ ...member, sourceNames: ['Storm Harbour', ...(member.screenName === 'THE STRIPED MONK' ? ['Black Tide'] : member.sourceNames)] }));
+      const run = await open({ pictures: [page(1), page(2)] }, { ...DUEL, cast, sourceWorks: ['Storm Harbour'], otherNames: ['Black Tide'] }, [others, others]);
+      await run.drive();
+      expect(characters(run)[0]).toContain('Dark lines cross his forehead');
+      await run.drive('video-1', filmed);
+      expect(triesOf(run)).toEqual([{ at: expect.any(String), refused: false, characters: [{ names: ['Ren'], face: true }] }]);
+    });
+
     it('teaches nothing by itself, however often its film was refused', async () => {
       const film = (wasRefused: boolean, goro: boolean): FilmTry => ({ at: new Date().toISOString(), refused: wasRefused, characters: [{ names: ['Ren'], face: true }, { names: ['Goro'], face: goro }] });
       const run = await open({ pictures: [page(1), page(2)] }, DUEL, [[film(true, true), film(true, true), film(false, false)]]);

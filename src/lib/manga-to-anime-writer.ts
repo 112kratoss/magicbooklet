@@ -42,7 +42,7 @@ import 'server-only';
 import { callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import { cameraKeepingFacesAway, lookWithoutFace, marksWithoutFace, textKeepingFacesAway } from '@/lib/film-face-staging';
-import { facesRefusedLately, faceToTurnAwayFirst, type RememberedFilm } from '@/lib/film-refusal-memory';
+import { facesRefusedLately, faceToTurnAwayFirst, withOwnNames, type RememberedFilm } from '@/lib/film-refusal-memory';
 import {
   AnimeStudioWriterError,
   bannedNameReplacements,
@@ -1084,6 +1084,11 @@ function isFilmedFromWords({ opening, filmWithoutFrame }: Pick<MangaScene, 'open
   return opening === 'words' || filmWithoutFrame === true;
 }
 
+/** Those of a reading in its film, by the names they are looked up by: what is lettered of anything else is nobody's. */
+function rememberedCast({ sourceWorks, otherNames }: Pick<MangaReading, 'sourceWorks' | 'otherNames'>, filmed: readonly MangaCastMember[]): MangaCastMember[] {
+  return withOwnNames(filmed, [...sourceWorks, ...otherNames]);
+}
+
 /**
  * Whose faces a refused film is made again without. The model never says what it refused. Of all it has
  * refused, nearly everything was a film it had finished, and what let the same one through was a face
@@ -1095,7 +1100,7 @@ function facesAfterRefusal({ level, filmJudged, filmWithoutFrame, previous }: An
   const { cast } = previous.reading;
   const filmed = castOnScreen(cast, previous.moments, previous.filmed ?? []);
   if (level === 2) return filmed.map(({ screenName }) => screenName);
-  const next = faceToTurnAwayFirst(filmed.filter(({ faceAway }) => !faceAway), tries);
+  const next = faceToTurnAwayFirst(rememberedCast(previous.reading, filmed).filter(({ faceAway }) => !faceAway), tries);
   return next ? [next] : [];
 }
 
@@ -1109,7 +1114,7 @@ function sceneWithFacesAway(scene: MangaScene, names: readonly string[], duratio
 /** A scene about to be directed for the first time, without the faces that were refused in the last days. */
 function withoutFacesRefusedLately(scene: MangaScene, tries: readonly RememberedFilm[], durationSeconds: number): MangaScene {
   if (scene.direction || tries.length === 0 || !isFilmedFromWords(scene)) return scene;
-  const refused = facesRefusedLately(castOnScreen(scene.reading.cast, scene.moments), tries);
+  const refused = facesRefusedLately(rememberedCast(scene.reading, castOnScreen(scene.reading.cast, scene.moments)), tries);
   if (refused.length) logBackendWarning('manga_film_keeps_faces_away', { faces: refused.length });
   return sceneWithFacesAway(scene, refused, durationSeconds);
 }

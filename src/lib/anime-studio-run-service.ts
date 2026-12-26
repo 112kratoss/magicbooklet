@@ -31,7 +31,7 @@ import {
   type AiUsageLedger,
 } from '@/lib/ai-usage-ledger';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
-import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, type FilmTry, type RememberedFilm } from '@/lib/film-refusal-memory';
+import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, withOwnNames, type FilmTry, type RememberedFilm } from '@/lib/film-refusal-memory';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { quotePublishedGenerationModel } from '@/lib/generation-model-catalog-store';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
@@ -572,7 +572,7 @@ function withSettledFilm(context: PassContext, row: AnimeStudioRunRow, generatio
   const refused = film.status === 'failed';
   if (refused && (sortGenerationFailure(film.errorMessage) !== 'content_filter' || (film.tookMs ?? 0) < FILM_JUDGED_AFTER_MS)) return {};
   const isKept = recipeOf(row).keepsRefusedFacesAway === true && !filmsPhoto(row.scene);
-  const characters = (isKept ? filmedCast(row.scene) : []).filter(({ realPerson, known, sourceNames }) => known === true && !realPerson && sourceNames.length > 0)
+  const characters = (isKept ? withOwnNames(filmedCast(row.scene), row.scene.sourceWorks) : []).filter(({ realPerson, known, sourceNames }) => known === true && !realPerson && sourceNames.length > 0)
     .map(({ sourceNames, faceAway }) => ({ names: [...sourceNames], face: faceAway !== true }));
   return { film_tries: [...readFilmTries(row.film_tries), { at: new Date(context.deps.now()).toISOString(), refused, characters }] };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { facesRefusedLately, faceToTurnAwayFirst, readFilmTries, type FilmTry } from '@/lib/film-refusal-memory';
+import { facesRefusedLately, faceToTurnAwayFirst, readFilmTries, withOwnNames, type FilmTry } from '@/lib/film-refusal-memory';
 
 const heron = { screenName: 'THE HERON', sourceNames: ['Aoi Sagi', 'Sagi'], look: 'Tall, with white hair.', marks: 'white hair' };
 const monk = { screenName: 'THE STRIPED MONK', sourceNames: ['Tora Bozu', '虎坊主'], look: 'Broad. Dark lines cross his forehead and cheeks.', marks: 'black facial lines; bare arms' };
@@ -54,6 +54,18 @@ describe('whose face was refused lately', () => {
     expect(facesRefusedLately(cast, [[film(true, [['虎坊主'], true])], [film(true, [['虎坊主'], true])]])).toEqual(['THE STRIPED MONK']);
   });
 
+  it('does not take one of a family for another, in whatever order their names stand', () => {
+    const elder = { screenName: 'THE ELDER', sourceNames: ['Kaede Mori', 'Mori'], look: 'A scar across her cheek.', marks: '' };
+    const younger = { screenName: 'THE YOUNGER', sourceNames: ['Shun Mori', 'Shun', 'Mori'], look: 'Freckles.', marks: '' };
+    const alone = (names: readonly string[]) => [film(true, [names, true])];
+    expect(facesRefusedLately([elder, heron], [alone(younger.sourceNames), alone(younger.sourceNames)])).toEqual([]);
+    expect(facesRefusedLately([younger, heron], [alone(['Mori Shun', 'Mori']), alone(['Mori Shun'])])).toEqual(['THE YOUNGER']);
+    // A film that knew them by that one name alone may be of either.
+    expect(facesRefusedLately([elder, heron], [alone(['Mori']), alone(['Mori'])])).toEqual(['THE ELDER']);
+    // A second spelling of the full name does not make them two.
+    expect(facesRefusedLately([elder, heron], [alone(['Kaede Mohri', 'Mori']), alone(['Kaede Mohri', 'Mori'])])).toEqual(['THE ELDER']);
+  });
+
   it('lets a face back in once it passes more than now and then', () => {
     const alone = (refused: boolean) => [film(refused, [monk.sourceNames, true])];
     expect(facesRefusedLately(cast, [alone(true), alone(true), alone(false)])).toEqual([]);
@@ -74,6 +86,25 @@ describe('whose face is turned away first after a refusal', () => {
     expect(faceToTurnAwayFirst(cast, [])).toBe('THE STRIPED MONK');
     expect(faceToTurnAwayFirst([heron, { ...monk, look: 'Broad.', marks: '' }], [])).toBe('THE HERON');
     expect(faceToTurnAwayFirst([], [])).toBeNull();
+  });
+});
+
+describe('the names a character has of their own', () => {
+  const named = (...lists: string[][]) => lists.map((sourceNames, index) => ({ ...cast[index], sourceNames }));
+
+  it('are not their series\', nor one that two of them bear', () => {
+    expect(withOwnNames(named(['Storm Harbour', 'Aoi Sagi'], ['storm-harbour']), ['Storm Harbour']).map(({ sourceNames }) => sourceNames)).toEqual([['Aoi Sagi'], []]);
+    expect(withOwnNames(named(['Shun Mori', 'Mori'], ['Kaede Mori', 'MORI']), []).map(({ sourceNames }) => sourceNames)).toEqual([['Shun Mori'], ['Kaede Mori']]);
+    // A series named after its hero leaves them the rest of their name.
+    expect(withOwnNames(named(['Aoi Sagi', 'Aoi'], ['Tora Bozu']), ['Aoi']).map(({ sourceNames }) => sourceNames)).toEqual([['Aoi Sagi'], ['Tora Bozu']]);
+  });
+
+  it('are all that a refusal is remembered by: nobody is hidden for another of their series', () => {
+    const strangers = withOwnNames(named(['Storm Harbour'], ['Storm Harbour']), ['Storm Harbour']);
+    const refused = [film(true, [['Storm Harbour'], true])];
+    expect(facesRefusedLately(strangers, [refused, refused])).toEqual([]);
+    // The run's own film still has somebody turn away: the one with the most to recognise.
+    expect(faceToTurnAwayFirst(strangers, [refused, refused])).toBe('THE STRIPED MONK');
   });
 });
 

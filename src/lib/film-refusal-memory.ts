@@ -37,9 +37,34 @@ function plainName(name: string): string {
   return name.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
 }
 
+/** The words of a full name, in any order ("Aoi Sagi", "Sagi Aoi"); null for a name of one word. */
+function fullName(name: string): string | null {
+  const words = name.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return words.length > 1 ? words.sort().join(' ') : null;
+}
+
+/**
+ * Whether two lists of names are one character's: by a full name in any order, or by any other name both
+ * bear. Not by a name that is only part of a different full name on each side: that is a family's.
+ */
 function sameCharacter(one: readonly string[], other: readonly string[]): boolean {
+  const fullNames = [one, other].map((names) => new Set(names.map(fullName).filter((name) => name !== null)));
+  if ([...fullNames[0]].some((name) => fullNames[1].has(name))) return true;
+  const isOnlyAPart = (name: string) => fullNames.every((full) => [...full].some((whole) => whole.split(' ').includes(name)));
   const known = new Set(one.map(plainName).filter(Boolean));
-  return other.some((name) => known.has(plainName(name)));
+  return other.map(plainName).some((name) => known.has(name) && !isOnlyAPart(name));
+}
+
+/**
+ * A cast with only the names that are a character's own. A reader that does not know who somebody is may
+ * list their series as their name (a run of 2026-12-26 did, for both of its two), and by that name
+ * everybody in the series would be one person here. The same goes for a name two of the cast bear.
+ */
+export function withOwnNames<Member extends Pick<RememberedCharacter, 'sourceNames'>>(cast: readonly Member[], notPeople: readonly string[]): Member[] {
+  const taken = new Set(notPeople.map(plainName));
+  const names = cast.map(({ sourceNames }) => new Set(sourceNames.map(plainName)));
+  const isOwn = (name: string) => !taken.has(name) && names.filter((borne) => borne.has(name)).length === 1;
+  return cast.map((member) => ({ ...member, sourceNames: member.sourceNames.filter((name) => isOwn(plainName(name))) }));
 }
 
 type Shown = ReadonlyArray<readonly string[]>;
