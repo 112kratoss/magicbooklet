@@ -1,0 +1,303 @@
+'use client';
+
+import { useCallback, useEffect, useState, useSyncExternalStore, type DragEvent } from 'react';
+import { FilePlus2, MonitorSmartphone, Sparkles, TriangleAlert } from 'lucide-react';
+
+import { useAuth } from '@/components/AuthProvider';
+import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
+import { Button, StatusCallout, Text } from '@/components/DesignSystem';
+import { pushToast } from '@/components/feedback-state';
+import { createLayoutSessionFetch, type LayoutSession } from '@/lib/layout-session-fetch';
+import { videoEditAddress } from '@/lib/video-edit-address';
+import { createEditApi } from '@/lib/video-edit-api';
+import type { BringFor } from '@/lib/video-edit-bring';
+import { editCommandFor, handLed, keyIsTheFields, watchHand, type EditCommand } from '@/lib/video-edit-keys';
+import { addText, duplicateItem, duplicateShot, removeItems, removeShots, setJoin, setLayer, setShot, splitShotAt, splitSoundAt } from '@/lib/video-edit-ops';
+import { openEditRoom, type OpenRoom } from '@/lib/video-edit-room';
+import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
+import type { StoredVideoEdit } from '@/lib/video-edits';
+import { EditRoomProvider, editPlanOf, useEditPlan, useEditRoom, useEditSaveState, type EditRoom } from '@/lib/use-video-edit';
+
+import EditBar from './EditBar';
+import EditDialog from './EditDialog';
+import EditExport from './EditExport';
+import { EditFilmDesk, filmPlace, useFilmDesk } from './EditFilm';
+import EditKeys from './EditKeys';
+import EditPanel from './EditPanel';
+import EditPicker, { bringFilesIn } from './EditPicker';
+import EditPlaceholder from './EditPlaceholder';
+import EditRow from './EditRow';
+import EditStage from './EditStage';
+import { EDIT_DROP_STYLE, EDIT_FRAME_STYLE, EDIT_STACK_STYLE, ROW_FILM_TILE_STYLE } from './edit-styles';
+
+const words = VIDEO_EDIT_WORDS;
+const ROOMY = '(min-width: 1024px)';
+
+function useRoomy(): boolean {
+  return useSyncExternalStore((listener) => {
+    const query = window.matchMedia(ROOMY);
+    query.addEventListener('change', listener);
+    return () => query.removeEventListener('change', listener);
+  }, () => window.matchMedia(ROOMY).matches, () => true);
+}
+
+function Notice({ title, body, action, tone = 'neutral' }: { title: string; body: string; action: React.ReactNode; tone?: 'neutral' | 'danger' }) {
+  return (
+    <div className="flex h-screen items-center justify-center bg-[var(--ui-bg-page)] p-6">
+      <StatusCallout tone={tone} icon={tone === 'danger' ? TriangleAlert : MonitorSmartphone} title={title} body={body} action={action} className="max-w-xl" />
+    </div>
+  );
+}
+
+type Reading = { state: 'reading' } | { state: 'failed' } | { state: 'gone' } | { state: 'read'; edit: StoredVideoEdit };
+
+/** Reads the edit the address names, then opens it. */
+export default function EditEditor({ id }: { id: string }) {
+  const { session } = useAuth();
+  const roomy = useRoomy();
+  const [reading, setReading] = useState<Reading>({ state: 'reading' });
+  const [attempt, setAttempt] = useState(0);
+  const signedIn = Boolean(session);
+  const [requests] = useState(() => createLayoutSessionFetch(session));
+  useEffect(() => requests.hold(session), [requests, session]);
+  useEffect(() => {
+    if (!signedIn) return;
+    let here = true;
+    void createEditApi(requests.fetch).read(id).then((answer) => {
+      if (here) setReading(answer.ok ? { state: 'read', edit: answer.body.edit } : { state: answer.status === 404 ? 'gone' : 'failed' });
+    });
+    return () => {
+      here = false;
+    };
+  }, [requests, id, attempt, signedIn]);
+  const list = videoEditAddress({ list: true });
+  if (reading.state === 'gone') return <Notice title={words.open.gone.title} body={words.open.gone.body} action={<Button variant="secondary" href={list}>{words.open.gone.back}</Button>} />;
+  if (reading.state === 'failed') {
+    return (
+      <Notice
+        tone="danger"
+        title={words.open.failed.title}
+        body={words.open.failed.body}
+        action={<Button variant="secondary" onClick={() => { setReading({ state: 'reading' }); setAttempt(attempt + 1); }}>{words.open.failed.retry}</Button>}
+      />
+    );
+  }
+  if (!roomy) return <Notice title={words.small.title} body={words.small.body} action={<Button variant="secondary" href={list}>{words.small.back}</Button>} />;
+  if (reading.state === 'reading' || !session) return <EditPlaceholder />;
+  return <OpenEdit edit={reading.edit} session={session} />;
+}
+
+function OpenEdit({ edit, session }: { edit: StoredVideoEdit; session: LayoutSession }) {
+  const [held] = useState(() => {
+    const room = openEditRoom({ edit, session, onLost: () => pushToast({ tone: 'info', message: words.ai.lost }) });
+    // Taken down a moment after the page lets go of it, unless it takes it up again: React mounts a component twice in development.
+    let holds = 0;
+    return {
+      room,
+      hold() {
+        holds += 1;
+        return () => {
+          holds -= 1;
+          setTimeout(() => {
+            if (holds === 0) room.dispose();
+          }, 0);
+        };
+      },
+    };
+  });
+  useEffect(() => held.hold(), [held]);
+  const { room } = held;
+  useEffect(() => room.requests.hold(session), [room, session]);
+  return (
+    <EditRoomProvider value={room}>
+      <EditFilmDesk>
+        <EditScreen room={room} />
+      </EditFilmDesk>
+      <CreditTopUpHost />
+    </EditRoomProvider>
+  );
+}
+
+type Dialog = { is: 'picker'; where: BringFor } | { is: 'export' } | { is: 'keys' } | null;
+
+function EditScreen({ room }: { room: OpenRoom }) {
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [dropping, setDropping] = useState(false);
+  const save = useEditSaveState();
+  const { studio, player, saves } = room;
+  const close = useCallback(() => setDialog(null), []);
+  useEditorKeys(room);
+  useEffect(() => watchHand(), []);
+  useEffect(() => {
+    let told = studio.getState().refused?.count ?? 0;
+    return studio.subscribe(() => {
+      const { refused } = studio.getState();
+      if (!refused || refused.count === told) return;
+      told = refused.count;
+      pushToast({ tone: 'error', message: words.refused[refused.why] });
+    });
+  }, [studio]);
+  useEffect(() => {
+    const going = () => void saves.flush(true);
+    const ask = (event: BeforeUnloadEvent) => {
+      if (saves.getState() !== 'saved') event.preventDefault();
+    };
+    window.addEventListener('pagehide', going);
+    window.addEventListener('beforeunload', ask);
+    return () => {
+      window.removeEventListener('pagehide', going);
+      window.removeEventListener('beforeunload', ask);
+    };
+  }, [saves]);
+
+  const choose = useCallback((where: (time: number) => BringFor) => {
+    player.pause();
+    setDialog({ is: 'picker', where: where(player.getState().time) });
+  }, [player]);
+  const add = useCallback((index: number) => choose(() => ({ for: 'row', index })), [choose]);
+  const holdsFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
+  return (
+    <div
+      className="h-screen bg-[var(--ui-bg-page)]"
+      style={EDIT_FRAME_STYLE}
+      data-edit="open"
+      onDragOver={(event) => {
+        if (!holdsFiles(event)) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDrop={(event) => {
+        if (!holdsFiles(event)) return;
+        event.preventDefault();
+        setDropping(false);
+        void bringFilesIn(room, { for: 'row', index: studio.getState().doc.shots.length }, Array.from(event.dataTransfer.files));
+      }}
+    >
+      <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={() => setDialog({ is: 'keys' })} />
+      <EditStage onAdd={() => add(0)} />
+      <EditPanel onAdd={add} onReplace={(shotId) => choose(() => ({ for: 'replace', shotId }))} />
+      <EditRow
+        onAdd={add}
+        onAddOver={() => choose((time) => ({ for: 'over', time }))}
+        onAddSound={() => choose((time) => ({ for: 'sound', time }))}
+        continueTile={<ContinueTile />}
+      />
+      {dropping ? <div style={EDIT_DROP_STYLE} aria-hidden><FilePlus2 className="h-6 w-6" /><Text variant="cardTitle">{words.dropHere}</Text></div> : null}
+      {dialog?.is === 'picker' ? <EditPicker where={dialog.where} onClose={close} /> : null}
+      {dialog?.is === 'export' ? <EditExport onClose={close} /> : null}
+      {dialog?.is === 'keys' ? <EditKeys onClose={close} /> : null}
+      {save === 'conflict' ? <Conflict /> : null}
+    </div>
+  );
+}
+
+/** After the last shot: films what comes next. */
+function ContinueTile() {
+  const desk = useFilmDesk();
+  const { studio } = useEditRoom();
+  const plan = useEditPlan();
+  const last = plan.shots[plan.shots.length - 1];
+  if (!last) return null;
+  return (
+    <button
+      type="button"
+      className="ui-focus-ring"
+      style={ROW_FILM_TILE_STYLE}
+      data-edit-continue
+      onClick={() => {
+        studio.select({ kind: 'shot', id: last.shot.id });
+        desk.setOpen(filmPlace('next', last.shot.id));
+      }}
+    >
+      <Sparkles className="h-4 w-4" aria-hidden />
+      <span>{words.ai.continueIt}</span>
+      {desk.nextCost === null ? null : <span>{words.credits(desk.nextCost)}</span>}
+    </button>
+  );
+}
+
+function Conflict() {
+  const { saves } = useEditRoom();
+  const [busy, setBusy] = useState(false);
+  const keep = async (which: 'theirs' | 'mine') => {
+    setBusy(true);
+    const done = await saves.resolve(which);
+    setBusy(false);
+    if (!done) pushToast({ tone: 'error', message: words.conflict.failed });
+  };
+  return (
+    <EditDialog name="conflict" title={words.conflict.title} about={words.conflict.body} closeLabel="" onClose={null}>
+      <div style={{ ...EDIT_STACK_STYLE, paddingBottom: '0.5rem' }}>
+        <Button variant="primary" pending={busy} onClick={() => void keep('mine')}>{words.conflict.mine}</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => void keep('theirs')}>{words.conflict.theirs}</Button>
+      </div>
+    </EditDialog>
+  );
+}
+
+/** One picture of a film at thirty a second. */
+const PICTURE_S = 1 / 30;
+
+function runCommand({ studio, player }: EditRoom, command: EditCommand): void {
+  const { doc, selection } = studio.getState();
+  const { time, playing } = player.getState();
+  const plan = editPlanOf(doc);
+  const step = (by: number) => {
+    player.pause();
+    player.seek(time + by);
+  };
+  switch (command) {
+    case 'toggle': return playing ? player.pause() : player.play();
+    case 'back': return step(-PICTURE_S);
+    case 'on': return step(PICTURE_S);
+    case 'back-second': return step(-1);
+    case 'on-second': return step(1);
+    case 'start': return player.seek(0);
+    case 'end': return player.seek(plan.length);
+    case 'split': return void studio.change((now) => (selection?.kind === 'sound' ? splitSoundAt(now, selection.id, time) : splitShotAt(now, time)));
+    case 'words': return void studio.change((now) => addText(now, time, words.text.first));
+    case 'mute': {
+      const shot = doc.shots.find(({ id }) => id === selection?.id);
+      const layer = doc.layers.find(({ id }) => id === selection?.id);
+      if (selection?.kind === 'shot' && shot) studio.change((now) => setShot(now, shot.id, { muted: !shot.muted }));
+      if (layer) studio.change((now) => setLayer(now, layer.id, { muted: !layer.muted }));
+      return;
+    }
+    case 'remove': {
+      if (!selection) return;
+      if (selection.kind === 'join') return void studio.change((now) => setJoin(now, selection.id, { kind: 'cut', seconds: 0 }), { select: selection });
+      if (selection.kind !== 'shot') return void studio.change((now) => removeItems(now, [selection.id]), { select: null });
+      const index = doc.shots.findIndex(({ id }) => id === selection.id);
+      const next = doc.shots[index + 1] ?? doc.shots[index - 1];
+      return void studio.change((now) => removeShots(now, [selection.id]), { select: next ? { kind: 'shot', id: next.id } : null });
+    }
+    case 'copy': {
+      if (!selection || selection.kind === 'join') return;
+      return void studio.change((now) => (selection.kind === 'shot' ? duplicateShot(now, selection.id) : duplicateItem(now, selection.id)));
+    }
+    case 'undo': return studio.undo();
+    case 'redo': return studio.redo();
+    case 'closer': return void window.dispatchEvent(new CustomEvent('video-edit:closeness', { detail: 1.4 }));
+    case 'further': return void window.dispatchEvent(new CustomEvent('video-edit:closeness', { detail: 1 / 1.4 }));
+    case 'none': return studio.select(null);
+  }
+}
+
+function useEditorKeys(room: EditRoom): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || keyIsTheFields(event.target, event.key, handLed())) return;
+      const command = editCommandFor(event);
+      if (!command) return;
+      event.preventDefault();
+      // The button pressed a moment ago would take the space bar for itself as it is let go.
+      if (command === 'toggle' && event.target instanceof HTMLElement && event.target !== document.body) event.target.blur();
+      runCommand(room, command);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [room]);
+}

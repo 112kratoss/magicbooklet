@@ -1,0 +1,50 @@
+/** `/api/edits` from the browser, with the page's session. */
+import type { LayoutFetch } from './layout-session-fetch';
+import { readJsonResponse } from './read-json-response';
+import type { VideoEditDoc } from './video-edit-doc';
+import type { StoredVideoEdit, VideoEditListItem } from './video-edits';
+
+export type EditApiAnswer<Body> =
+  | { ok: true; body: Body }
+  /** `status` 0: nothing answered. */
+  | { ok: false; status: number; code: string | null; body: Record<string, unknown> };
+
+export interface EditApi {
+  list(): Promise<EditApiAnswer<{ edits: VideoEditListItem[]; limit: number }>>;
+  read(id: string): Promise<EditApiAnswer<{ edit: StoredVideoEdit }>>;
+  /** `key`: made once for this new edit, and sent again with every retry of it. */
+  create(key: string, doc: VideoEditDoc): Promise<EditApiAnswer<{ edit: StoredVideoEdit }>>;
+  save(id: string, docVersion: number, doc: VideoEditDoc, leaving?: boolean): Promise<EditApiAnswer<{ edit: VideoEditListItem }>>;
+  rename(id: string, docVersion: number, title: string): Promise<EditApiAnswer<{ edit: VideoEditListItem }>>;
+  remove(id: string): Promise<EditApiAnswer<{ deleted: true }>>;
+}
+
+/** What a browser will still send of a request once its page is gone. */
+const KEEPALIVE_BYTES = 60_000;
+
+export function createEditApi(send: LayoutFetch): EditApi {
+  const ask = async <Body>(path: string, init?: RequestInit): Promise<EditApiAnswer<Body>> => {
+    try {
+      const response = await send(`/api/edits${path}`, init);
+      const body = await readJsonResponse<Record<string, unknown>>(response).catch(() => ({}) as Record<string, unknown>);
+      return response.ok ? { ok: true, body: body as Body } : { ok: false, status: response.status, code: typeof body.code === 'string' ? body.code : null, body };
+    } catch {
+      return { ok: false, status: 0, code: null, body: {} };
+    }
+  };
+  const json = (method: string, body: unknown, headers: Record<string, string> = {}): RequestInit => (
+    { method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }
+  );
+  const one = (id: string) => `/${encodeURIComponent(id)}`;
+  return {
+    list: () => ask(''),
+    read: (id) => ask(one(id)),
+    create: (key, doc) => ask('', json('POST', { doc }, { 'Idempotency-Key': key })),
+    save(id, docVersion, doc, leaving = false) {
+      const init = json('PATCH', { docVersion, doc });
+      return ask(one(id), leaving && (init.body as string).length < KEEPALIVE_BYTES ? { ...init, keepalive: true } : init);
+    },
+    rename: (id, docVersion, title) => ask(one(id), json('PATCH', { docVersion, title })),
+    remove: (id) => ask(one(id), { method: 'DELETE' }),
+  };
+}

@@ -1,0 +1,204 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
+import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk } from '@/lib/video-edit-filming';
+import { createEditFilming, type FilmingDeps, type FilmSendAnswer } from '@/lib/video-edit-filming-run';
+import { validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
+import { readEditCreation } from '@/lib/video-edit-library';
+import { addFilmedShot, removeShots, setShot, settleSource, trimShot } from '@/lib/video-edit-ops';
+import type { EditSources, EditSourceState } from '@/lib/video-edit-sources';
+import { createEditStudio } from '@/lib/video-edit-studio';
+import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
+
+import { creationId, editOf, made } from './video-edit-test-support';
+
+const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 3 });
+const ask = (over: Partial<FilmAsk> = {}): FilmAsk => ({
+  kind: 'gap', model: filmModels(catalog.models, 'gap').find(({ id }) => id === FILM_MODEL_FIRST)!, revision: catalog.revision, words: ' They leap. ', seconds: 6, quality: '480p', aspect: '16:9', fromPicture: true, ...over,
+});
+
+describe('the models that can film a missing shot', () => {
+  it('are read from the site’s own list: a start picture for any, an end picture too for a gap', () => {
+    const next = filmModels(catalog.models, 'next');
+    const gap = filmModels(catalog.models, 'gap');
+    expect(next.length).toBeGreaterThan(gap.length);
+    expect(gap.every(({ takesEnd }) => takesEnd)).toBe(true);
+    expect(next.map(({ id }) => id)).toContain('ltx-2.5-fast');
+    expect(gap.map(({ id }) => id)).not.toContain('ltx-2.5-fast');
+    expect(gap.map(({ id }) => id)).toContain(FILM_MODEL_FIRST);
+  });
+
+  it('offer lengths they film and no draft quality', () => {
+    for (const model of filmModels(catalog.models, 'next')) {
+      expect(model.lengths.length, model.id).toBeGreaterThan(0);
+      expect(model.lengths[model.lengths.length - 1]).toBeLessThanOrEqual(60);
+      expect(model.qualities.map(({ value }) => value)).not.toContain('preview');
+      expect(model.lengths).toContain(nearestLength(model, 5));
+    }
+  });
+});
+
+describe('what is asked for', () => {
+  it('starts on one picture and ends on the other', () => {
+    const run = filmRun(ask(), { url: 'https://a/1.png', storagePath: 'uploads/u/1.png' }, { url: 'https://a/2.png', storagePath: 'uploads/u/2.png' });
+    expect(run).toMatchObject({
+      kind: 'video', modelId: FILM_MODEL_FIRST, prompt: 'They leap.', shots: [],
+      settings: { duration: 6, aspectRatio: '16:9', resolution: '480p', referenceMode: 'frames' },
+      inputs: [{ slot: 'startFrame', kind: 'image', url: 'https://a/1.png' }, { slot: 'endFrame', kind: 'image', url: 'https://a/2.png' }],
+    });
+    expect(filmRun(ask({ kind: 'next' }), null, null).inputs).toEqual([{ slot: 'startFrame', kind: 'image', label: 'Start frame' }]);
+  });
+
+  it('goes without a picture only where that was asked, on a model that can', () => {
+    expect(filmRun(ask({ kind: 'take', fromPicture: false }), null, null).inputs).toEqual([]);
+    expect(filmModels(catalog.models, 'take').find(({ id }) => id === FILM_MODEL_FIRST)?.needsNoPicture).toBe(true);
+  });
+
+  it('is priced before its pictures are uploaded at what it costs after, and every model can price it', () => {
+    for (const kind of ['next', 'gap', 'take'] as const) {
+      for (const model of filmModels(catalog.models, kind)) {
+        for (const aspect of ['16:9', '9:16', '1:1', '4:5'] as const) {
+          const given = { url: 'https://a/1.png', storagePath: 'uploads/u/1.png' };
+          const asked = ask({ kind, model, aspect, quality: model.quality });
+          const before = catalogRunQuoteInput({ ...filmRun(asked, null, null), inputs: filmRun(asked, null, null).inputs ?? [] });
+          const after = catalogRunQuoteInput({ ...filmRun(asked, given, given), inputs: filmRun(asked, given, given).inputs ?? [] });
+          expect(before).toEqual(after);
+          const quote = quoteGenerationModel(before as never, catalog as never) as { costCredits: number };
+          expect(quote.costCredits, `${model.id} ${kind} ${aspect}`).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+});
+
+describe('a shot that is being filmed', () => {
+  it('leaves out the pictures it shares with the shots beside it', () => {
+    const film = editOf(5, 6);
+    const doc = made(addFilmedShot(film, film.shots[0].id, creationId(50), 5, filmSkip('gap')));
+    expect(doc.shots[1]).toMatchObject({ in: 0.042, out: 4.958, long: 5 });
+    expect(validateVideoEditDoc(doc)).toEqual([]);
+    expect(settleSource(doc, creationId(50), 5.04).shots[1]).toMatchObject({ in: 0.042, out: 4.958, long: 5.04 });
+  });
+});
+
+describe('the picture a new shot starts from', () => {
+  const film = editOf(5, 6);
+  const id = film.shots[0].id;
+  const styled = made(trimShot(made(setShot(film, id, { frame: { zoom: 2 }, look: { warmth: 40 }, speed: 2 })), id, { in: 1, out: 4 }));
+
+  it('is the film as it is seen, for what comes next', () => {
+    const doc = filmPictureDoc({ ...styled, aspect: '9:16' }, id, 'next', { width: 1280, height: 720 });
+    expect(doc.aspect).toBe('9:16');
+    expect(doc.shots).toHaveLength(1);
+    expect(doc.shots[0]).toMatchObject({ in: 1, out: 4, speed: 2, frame: { zoom: 2 }, look: { warmth: 40 } });
+  });
+
+  it('is the clip’s own, whole and in its own shape, for another take: it goes where the crop and colour are already', () => {
+    const doc = filmPictureDoc({ ...styled, aspect: '9:16' }, id, 'take', { width: 1280, height: 720 });
+    expect(doc.aspect).toBe('16:9');
+    expect(doc.shots[0]).toMatchObject({ in: 0, out: 5, speed: 1, frame: { zoom: 1 }, look: { warmth: 0 } });
+    expect(validateVideoEditDoc(doc)).toEqual([]);
+  });
+});
+
+describe('filming a shot', () => {
+  const ready: EditSourceState = { state: 'ready', file: new Blob(['x']), url: 'blob:x', poster: null, name: '', seconds: 5, width: 1280, height: 720 };
+  const room = (doc: VideoEditDoc, answers: FilmSendAnswer[], over: Partial<FilmingDeps> = {}) => {
+    const studio = createEditStudio(doc);
+    const send = vi.fn(async () => answers.shift()!);
+    const started = vi.fn();
+    let keys = 0;
+    const upload = vi.fn(async (file: File) => ({ url: `https://a/${file.name}`, storagePath: `uploads/${file.name}` }));
+    const picture = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+    const filming = createEditFilming({ studio, sources: { settled: async () => ready } as unknown as EditSources, picture, upload, send, started, newKey: () => `key-${++keys}`, ...over });
+    return { studio, filming, send, started, upload, picture };
+  };
+  const plain = <Run,>(run: Run): Run => run;
+  const yes = (n: number): FilmSendAnswer => ({ ok: true, creationId: creationId(n) });
+
+  it('puts the missing shot between the two, chosen, while it is still being made', async () => {
+    const doc = editOf(5, 6);
+    const { studio, filming, send, started, upload, picture } = room(doc, [yes(50)]);
+    const place = { kind: 'gap' as const, shotId: doc.shots[0].id, nextId: doc.shots[1].id };
+    await expect(filming.film(place, ask(), plain)).resolves.toBe(true);
+    const now = studio.getState();
+    expect(now.doc.shots.map(({ source }) => source.id)).toEqual([creationId(1), creationId(50), creationId(2)]);
+    expect(now.selection).toEqual({ kind: 'shot', id: now.doc.shots[1].id });
+    expect(picture.mock.calls.map((call) => (call as unknown[])[1])).toEqual(['last', 'first']);
+    expect(upload.mock.calls.map(([file]) => file.name)).toEqual(['start.png', 'end.png']);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ inputs: [expect.objectContaining({ slot: 'startFrame', url: 'https://a/start.png' }), expect.objectContaining({ slot: 'endFrame', url: 'https://a/end.png' })] }), 'key-1');
+    expect(started).toHaveBeenCalledWith('placed');
+    expect(filming.getState()).toMatchObject({ starting: null, trouble: null });
+  });
+
+  it('keeps a new take beside the one in use until somebody chooses', async () => {
+    const doc = editOf(5);
+    const { studio, filming } = room(doc, [yes(51)]);
+    await filming.film({ kind: 'take', shotId: doc.shots[0].id, nextId: null }, ask({ kind: 'take', fromPicture: false }), plain);
+    expect(studio.getState().doc.shots[0]).toMatchObject({ source: { id: creationId(1) }, takes: [creationId(1), creationId(51)] });
+    expect(filming.getState().fresh.get(doc.shots[0].id)).toBe(creationId(51));
+    filming.decided(doc.shots[0].id);
+    expect(filming.getState().fresh.size).toBe(0);
+  });
+
+  it('sends nothing that would not fit, or without its picture', async () => {
+    const long = editOf(100, 78);
+    const full = room(long, []);
+    await expect(full.filming.film({ kind: 'next', shotId: long.shots[1].id, nextId: null }, ask({ kind: 'next' }), plain)).resolves.toBe(false);
+    expect(full.filming.getState().trouble).toMatchObject({ why: 'room', refusal: 'too_long' });
+    expect(full.upload).not.toHaveBeenCalled();
+    const doc = editOf(5);
+    for (const over of [{ picture: async () => null }, { upload: async () => { throw new Error('offline'); } }]) {
+      const blind = room(doc, [], over);
+      await expect(blind.filming.film({ kind: 'next', shotId: doc.shots[0].id, nextId: null }, ask({ kind: 'next' }), plain)).resolves.toBe(false);
+      expect(blind.filming.getState().trouble).toMatchObject({ why: 'picture' });
+      expect(blind.send).not.toHaveBeenCalled();
+    }
+  });
+
+  it('sends one at a time, and one with no answer again under its own key', async () => {
+    const doc = editOf(5);
+    const place = { kind: 'next' as const, shotId: doc.shots[0].id, nextId: null };
+    const { studio, filming, send } = room(doc, [{ ok: false, why: 'unsure', message: '' }, yes(52)]);
+    const first = filming.film(place, ask({ kind: 'next' }), plain);
+    await expect(filming.film(place, ask({ kind: 'next' }), plain)).resolves.toBe(false);
+    await expect(first).resolves.toBe(false);
+    expect(filming.getState().trouble).toMatchObject({ why: 'unsure' });
+    await expect(filming.again()).resolves.toBe(true);
+    expect(send.mock.calls.map((call) => (call as unknown[])[1])).toEqual(['key-1', 'key-1']);
+    expect(studio.getState().doc.shots).toHaveLength(2);
+    await expect(filming.again()).resolves.toBe(false);
+  });
+
+  it('says why the site refused, and puts a paid shot at the end where its place is gone', async () => {
+    const doc = editOf(5, 6);
+    const place = { kind: 'next' as const, shotId: doc.shots[0].id, nextId: null };
+    const { studio, filming } = room(doc, [{ ok: false, why: 'credits', message: 'Not enough credits.' }, yes(53)]);
+    await filming.film(place, ask({ kind: 'next' }), plain);
+    expect(filming.getState().trouble).toMatchObject({ why: 'credits', message: 'Not enough credits.', place });
+    const running = filming.film(place, ask({ kind: 'next' }), plain);
+    studio.change((now) => removeShots(now, [doc.shots[0].id]));
+    await expect(running).resolves.toBe(true);
+    expect(studio.getState().doc.shots.map(({ source }) => source.id)).toEqual([creationId(2), creationId(53)]);
+  });
+});
+
+describe('a creation as an edit sees it', () => {
+  const row = (over: Record<string, unknown>) => readEditCreation({ id: creationId(1), category: 'video', status: 'succeeded', output_url: 'https://a/1.mp4', preview_url: 'https://a/1.jpg', title: null, prompt: 'A cat\n runs', model: 'kling-4.5-preview', ...over });
+
+  it('is ready with a file, and is said to be made, failed or gone otherwise', () => {
+    expect(row({})).toEqual({ id: creationId(1), kind: 'clip', name: 'A cat runs', state: 'ready', url: 'https://a/1.mp4', poster: 'https://a/1.jpg', prompt: 'A cat\n runs', model: 'kling-4.5-preview' });
+    expect(row({ status: 'processing', output_url: null })).toMatchObject({ state: 'filming', url: null });
+    expect(row({ status: 'waiting', output_url: null })).toMatchObject({ state: 'filming' });
+    expect(row({ status: 'failed', output_url: null })).toMatchObject({ state: 'failed' });
+    expect(row({ moderation_removed_at: '2026-12-01' })).toMatchObject({ state: 'gone', url: null, poster: null });
+    expect(row({ source_unavailable_at: '2026-12-01' })).toMatchObject({ state: 'gone' });
+  });
+
+  it('knows a picture and a sound, and nothing of another kind', () => {
+    expect(row({ category: 'image', preview_url: null })).toMatchObject({ kind: 'picture', poster: 'https://a/1.mp4' });
+    expect(row({ category: 'audio' })).toMatchObject({ kind: 'sound' });
+    expect(row({ category: null })).toBeNull();
+    expect(readEditCreation({ category: 'video' })).toBeNull();
+  });
+});

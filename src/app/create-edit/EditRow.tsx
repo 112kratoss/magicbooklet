@@ -1,0 +1,451 @@
+'use client';
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { ArrowRightToLine, Captions, Image as ImageIcon, Layers, Music, Plus, Scissors, Type, VolumeX } from 'lucide-react';
+
+import { Button, Text } from '@/components/DesignSystem';
+import type { VideoEditLayer, VideoEditSource, VideoEditSound, VideoEditText } from '@/lib/video-edit-doc';
+import { handLed } from '@/lib/video-edit-keys';
+import { rulerMarks, stackBars, type LaneBar } from '@/lib/video-edit-lanes';
+import { addText, moveHung, moveShot, setSound, splitShotAt, trimItem, trimShot, VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE } from '@/lib/video-edit-ops';
+import { editClock, fitPixelsPerSecond, layOutRow, snapMarks, snapTime, SEAM_WIDTH, type PlacedItem, type RowTile } from '@/lib/video-edit-time';
+import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
+import { useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVersion, useEditStudio } from '@/lib/use-video-edit';
+
+import { followPointer } from './edit-drag';
+import { EditIconButton } from './EditFields';
+import {
+  LANE_BAR_STYLE, LANE_COLOURS, LANE_HEIGHT, ROW_AREA_STYLE, ROW_DROP_STYLE, ROW_END_TILE_STYLE, ROW_HANDLE_GRIP_STYLE, ROW_HANDLE_STYLE, ROW_HEIGHT, ROW_LABEL_STYLE, ROW_MARK_STYLE, ROW_PAD,
+  ROW_PLAYHEAD_STYLE, ROW_PLAYHEAD_TOP_STYLE, ROW_RULER_STYLE, ROW_SCROLL_STYLE, ROW_SEAM_BUTTON_STYLE, ROW_SEAM_STYLE, ROW_TILE_RING_STYLE, ROW_TILE_STYLE, ROW_TOOLS_STYLE,
+} from './edit-styles';
+
+const words = VIDEO_EDIT_WORDS.row;
+const SNAP_PIXELS = 8;
+
+/** The pictures along the part of a clip that is used, drawn at their own shape however wide the shot is. */
+function ShotPictures({ source, from, to, width, isPicture }: { source: VideoEditSource; from: number; to: number; width: number; isPicture: boolean }) {
+  const { strips } = useEditRoom();
+  const state = useEditSource(source);
+  const version = useEditStripsVersion();
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const strip = isPicture ? null : strips.pictures(source);
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    const context = element?.getContext('2d');
+    if (!element || !context || !strip) return;
+    const scale = Math.min(2, window.devicePixelRatio || 1);
+    element.width = Math.round(width * scale);
+    element.height = Math.round(ROW_HEIGHT * scale);
+    const each = (strip.pictureWidth * element.height) / strip.image.height;
+    for (let x = 0; x < element.width; x += each) {
+      const at = from + ((x + each / 2) / element.width) * (to - from);
+      const index = Math.min(strip.count - 1, Math.max(0, Math.floor((at / strip.seconds) * strip.count)));
+      context.drawImage(strip.image, index * strip.pictureWidth, 0, strip.pictureWidth, strip.image.height, x, 0, each + 1, element.height);
+    }
+  }, [strip, from, to, width, version]);
+  const still = isPicture && state.state === 'ready' ? state.url : state.poster;
+  return (
+    <>
+      {still && !strip ? <div aria-hidden style={{ position: 'absolute', inset: 0, backgroundImage: `url("${still}")`, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x', opacity: state.state === 'ready' ? 1 : 0.55 }} /> : null}
+      {strip ? <canvas ref={canvas} aria-hidden style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} /> : null}
+    </>
+  );
+}
+
+function ShotState({ source, muted }: { source: VideoEditSource; muted: boolean }) {
+  const { state } = useEditSource(source);
+  if (state === 'filming') return <span className="animate-pulse motion-reduce:animate-none" style={{ ...ROW_LABEL_STYLE, bottom: 'auto', top: '6px', color: 'var(--ui-primary-strong)' }}>{words.filming}</span>;
+  if (state === 'failed') return <span style={{ ...ROW_LABEL_STYLE, bottom: 'auto', top: '6px', color: 'var(--ui-accent-danger)' }}>{words.failed}</span>;
+  if (!muted) return null;
+  return <span title={words.muted} style={{ ...ROW_LABEL_STYLE, left: 'auto', right: '6px', padding: '2px 4px' }}><VolumeX className="h-3 w-3" aria-label={words.muted} /></span>;
+}
+
+/** The shape of a sound along its strip. */
+function SoundShape({ sound, width }: { sound: VideoEditSound; width: number }) {
+  const { strips } = useEditRoom();
+  useEditSource(sound.source);
+  const version = useEditStripsVersion();
+  const peaks = strips.peaks(sound.source);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const { in: from, out: to, volume } = sound;
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    const context = element?.getContext('2d');
+    if (!element || !context || !peaks || peaks.values.length === 0) return;
+    element.width = Math.round(width);
+    element.height = LANE_HEIGHT - 4;
+    context.fillStyle = 'rgba(103, 214, 167, 0.55)';
+    for (let x = 0; x < element.width; x += 3) {
+      const at = (from + (x / element.width) * (to - from)) / peaks.seconds;
+      const peak = peaks.values[Math.min(peaks.values.length - 1, Math.floor(at * peaks.values.length))] ?? 0;
+      const tall = Math.max(1, Math.min(1, peak * volume) * (element.height - 6));
+      context.fillRect(x, (element.height - tall) / 2, 2, tall);
+    }
+  }, [peaks, from, to, volume, width, version]);
+  return <canvas ref={canvas} aria-hidden style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />;
+}
+
+type Hung = PlacedItem<VideoEditText> | PlacedItem<VideoEditLayer> | PlacedItem<VideoEditSound>;
+
+export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: {
+  onAdd: (index: number) => void;
+  onAddOver: () => void;
+  onAddSound: () => void;
+  /** The tile that films what comes after the last shot, where that is offered. */
+  continueTile: ReactNode;
+}) {
+  const { studio, player } = useEditRoom();
+  const plan = useEditPlan();
+  const selection = useEditStudio((state) => state.selection);
+  const time = useEditPlayer((state) => state.time);
+  const playing = useEditPlayer((state) => state.playing);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState(1000);
+  // Null: as close as shows the whole film.
+  const [closeness, setCloseness] = useState<number | null>(null);
+  const [drop, setDrop] = useState<{ id: string; to: number; dx: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const measure = () => setRoom(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const endTiles = 116 * (continueTile ? 2 : 1) + 8 * (continueTile ? 2 : 1) + 8;
+  const fit = fitPixelsPerSecond(plan, Math.max(240, room - ROW_PAD * 2 - endTiles));
+  const scale = closeness ?? fit;
+  const row = useMemo(() => layOutRow(plan, scale), [plan, scale]);
+  const marks = useMemo(() => rulerMarks(plan.length, scale), [plan.length, scale]);
+  const playhead = ROW_PAD + row.xAt(time);
+  const full = ROW_PAD * 2 + row.width + (plan.shots.length > 0 ? endTiles : 0);
+
+  // The row follows the film while it plays, a screenful at a time.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!playing || !element) return;
+    if (playhead > element.scrollLeft + element.clientWidth - 60 || playhead < element.scrollLeft) element.scrollLeft = Math.max(0, playhead - 80);
+  }, [playing, playhead]);
+  useEffect(() => {
+    const closer = (event: Event) => {
+      const by = (event as CustomEvent<number>).detail;
+      setCloseness((now) => Math.min(240, Math.max(4, (now ?? fit) * by)));
+    };
+    window.addEventListener('video-edit:closeness', closer);
+    return () => window.removeEventListener('video-edit:closeness', closer);
+  }, [fit]);
+
+  const timeAtPointer = (clientX: number): number => {
+    const element = scroller.current;
+    if (!element) return 0;
+    return row.timeAt(clientX - element.getBoundingClientRect().left + element.scrollLeft - ROW_PAD);
+  };
+  const near = SNAP_PIXELS / scale;
+
+  const bars = (items: readonly Hung[]) => stackBars(items.map((placed) => {
+    const x = row.xAt(placed.start);
+    return { item: placed, x, width: Math.max(18, row.xAt(placed.end) - x) };
+  }));
+  const over = bars([...plan.texts, ...plan.layers]);
+  const under = bars(plan.sounds);
+  const seams = row.tiles.slice(0, -1);
+
+  const shotKeys = (event: KeyboardEvent, tile: RowTile) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    // After a press of the hand the arrows step through the film, as everywhere else.
+    if (!event.altKey && handLed()) return;
+    const by = event.key === 'ArrowLeft' ? -1 : 1;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.altKey) {
+      studio.change((doc) => moveShot(doc, tile.placed.shot.id, tile.placed.index + by), { select: { kind: 'shot', id: tile.placed.shot.id } });
+      return;
+    }
+    const next = plan.shots[tile.placed.index + by];
+    if (!next) return;
+    studio.select({ kind: 'shot', id: next.shot.id });
+    player.seek(next.start);
+    requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-edit-shot="${next.shot.id}"]`)?.focus());
+  };
+
+  const dragShot = (event: ReactPointerEvent<HTMLButtonElement>, tile: RowTile) => {
+    const { shot, index } = tile.placed;
+    const at = timeAtPointer(event.clientX);
+    const middle = tile.x + tile.width / 2;
+    let to = index;
+    followPointer(event, {
+      slack: 6,
+      move: (dx) => {
+        const x = middle + dx;
+        to = row.tiles.filter((other) => other.placed.index !== index && other.x + other.width / 2 < x).length;
+        setDrop({ id: shot.id, to, dx });
+      },
+      end: (moved) => {
+        setDrop(null);
+        if (moved) {
+          if (to !== index) studio.change((doc) => moveShot(doc, shot.id, to), { select: { kind: 'shot', id: shot.id } });
+          return;
+        }
+        studio.select({ kind: 'shot', id: shot.id });
+        player.seek(at);
+      },
+    });
+  };
+
+  const trimEdge = (event: ReactPointerEvent, tile: RowTile, edge: 'in' | 'out') => {
+    event.stopPropagation();
+    const { shot } = tile.placed;
+    const perPixel = ((tile.placed.end - tile.placed.start) * shot.speed) / tile.width;
+    player.pause();
+    followPointer(event as ReactPointerEvent<HTMLElement>, {
+      slack: 1,
+      move: (dx) => {
+        studio.change((doc) => trimShot(doc, shot.id, edge === 'in' ? { in: shot.in + dx * perPixel } : { out: shot.out + dx * perPixel }), { gesture: `trim-${shot.id}-${edge}`, select: { kind: 'shot', id: shot.id } });
+        // The picture at the edge that is being moved is what is being chosen.
+        const placed = plan.shots.find((candidate) => candidate.shot.id === shot.id);
+        const now = studio.getState().doc.shots.find((candidate) => candidate.id === shot.id);
+        if (placed && now) player.seek(edge === 'in' ? placed.start : placed.start + (now.out - now.in) / now.speed - 0.02);
+      },
+      end: () => studio.settle(),
+    });
+  };
+
+  const dragItem = (event: ReactPointerEvent<HTMLButtonElement>, bar: LaneBar<Hung>) => {
+    const { item, start, end } = bar.item;
+    const isSound = 'role' in item;
+    const grip = timeAtPointer(event.clientX) - start;
+    const at = timeAtPointer(event.clientX);
+    const stops = [...snapMarks(plan, item.id), player.getState().time];
+    followPointer(event, {
+      move: (_dx, _dy, next) => {
+        const wanted = Math.max(0, timeAtPointer(next.clientX) - grip);
+        const long = end - start;
+        const byStart = snapTime(wanted, stops, near);
+        const byEnd = snapTime(wanted + long, stops, near) - long;
+        const to = byStart !== wanted ? byStart : Math.max(0, byEnd);
+        studio.change((doc) => (isSound ? setSound(doc, item.id, { at: to }) : moveHung(doc, item.id, to)), { gesture: `move-${item.id}` });
+      },
+      end: (moved) => {
+        studio.settle();
+        studio.select({ kind: isSound ? 'sound' : 'words' in item ? 'text' : 'layer', id: item.id });
+        if (!moved) player.seek(Math.min(end - 0.01, Math.max(start, at)));
+      },
+    });
+  };
+
+  const trimBar = (event: ReactPointerEvent, bar: LaneBar<Hung>, edge: 'start' | 'end') => {
+    event.stopPropagation();
+    const { item } = bar.item;
+    const stops = [...snapMarks(plan, item.id), player.getState().time];
+    followPointer(event as ReactPointerEvent<HTMLElement>, {
+      slack: 1,
+      move: (_dx, _dy, next) => {
+        const to = snapTime(timeAtPointer(next.clientX), stops, near);
+        studio.change((doc) => trimItem(doc, item.id, { [edge]: to }), { gesture: `trim-${item.id}-${edge}` });
+      },
+      end: () => studio.settle(),
+    });
+  };
+
+  const lane = (stacked: ReturnType<typeof bars>) => (stacked.lanes === 0 ? null : (
+    <div style={{ position: 'relative', height: stacked.lanes * LANE_HEIGHT, margin: '4px 0' }}>
+      {stacked.bars.map((bar) => {
+        const { item } = bar.item;
+        const kind = 'role' in item ? 'sound' as const : 'words' in item ? 'text' as const : 'layer' as const;
+        const chosen = selection?.id === item.id;
+        const name = 'words' in item ? item.words : 'name' in item ? item.name : words.over;
+        return (
+          <div key={item.id} style={{ position: 'absolute', left: ROW_PAD + bar.x, top: bar.lane * LANE_HEIGHT, width: bar.width }}>
+            <button
+              type="button"
+              className="ui-focus-ring"
+              aria-pressed={chosen}
+              aria-label={`${VIDEO_EDIT_WORDS[kind].title}: ${name}`}
+              title={name}
+              data-edit-bar-item={item.id}
+              style={{ ...LANE_BAR_STYLE, width: '100%', backgroundColor: LANE_COLOURS[kind], outline: chosen ? '2px solid var(--ui-primary)' : undefined }}
+              onPointerDown={(event) => dragItem(event, bar)}
+              onClick={(event) => {
+                // By the keyboard: a press of the hand was already heard.
+                if (event.detail === 0) {
+                  studio.select({ kind, id: item.id });
+                  player.seek(bar.item.start);
+                }
+              }}
+            >
+              {'role' in item ? <SoundShape sound={item} width={bar.width} /> : null}
+              <span style={{ position: 'relative', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</span>
+            </button>
+            {chosen ? (['start', 'end'] as const).map((edge) => (
+              <div
+                key={edge}
+                title={edge === 'start' ? words.trimStart : words.trimEnd}
+                data-edit-trim={edge}
+                style={{ position: 'absolute', top: 0, height: LANE_HEIGHT - 4, width: '10px', [edge === 'start' ? 'left' : 'right']: '-5px', cursor: 'ew-resize', touchAction: 'none' }}
+                onPointerDown={(event) => trimBar(event, bar, edge)}
+              />
+            )) : null}
+          </div>
+        );
+      })}
+    </div>
+  ));
+
+  const addWords = (style: typeof VIDEO_EDIT_TITLE, said: string) => {
+    player.pause();
+    studio.change((doc) => addText(doc, player.getState().time, said, style));
+  };
+
+  return (
+    <section style={ROW_AREA_STYLE} aria-label={words.label} data-edit-row>
+      <div style={ROW_TOOLS_STYLE}>
+        <Button variant="ghost" icon={Plus} iconPosition="start" onClick={() => onAdd(plan.shots.length)}>{words.addClips}</Button>
+        <Button variant="ghost" icon={Type} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_TITLE, VIDEO_EDIT_WORDS.text.first)}>{words.words}</Button>
+        <Button variant="ghost" icon={Captions} iconPosition="start" onClick={() => addWords(VIDEO_EDIT_CAPTION, VIDEO_EDIT_WORDS.text.caption)}>{words.caption}</Button>
+        <Button variant="ghost" icon={Music} iconPosition="start" onClick={onAddSound}>{words.sound}</Button>
+        <Button variant="ghost" icon={Layers} iconPosition="start" onClick={onAddOver}>{words.over}</Button>
+        <Button variant="ghost" icon={Scissors} iconPosition="start" onClick={() => void studio.change((doc) => splitShotAt(doc, player.getState().time))}>{words.split}</Button>
+        <div className="min-w-0 flex-1" />
+        <input
+          type="range"
+          min={Math.log(4)}
+          max={Math.log(240)}
+          step={0.01}
+          value={Math.log(scale)}
+          aria-label={words.zoom}
+          title={words.zoom}
+          className="ui-focus-ring"
+          style={{ width: '7rem', accentColor: 'var(--ui-text-secondary)' }}
+          onChange={(event) => setCloseness(Math.exp(Number(event.currentTarget.value)))}
+        />
+        <EditIconButton icon={ArrowRightToLine} label={words.fit} pressed={closeness === null} onClick={() => setCloseness(null)} />
+      </div>
+      <div ref={scroller} style={ROW_SCROLL_STYLE} data-edit-scroller>
+        <div style={{ position: 'relative', width: Math.max(full, room), minHeight: ROW_HEIGHT + 34 }}>
+          <div
+            style={ROW_RULER_STYLE}
+            data-edit-ruler
+            onPointerDown={(event) => {
+              player.pause();
+              player.seek(timeAtPointer(event.clientX));
+              followPointer(event, { slack: 0, move: (_dx, _dy, next) => player.seek(snapTime(timeAtPointer(next.clientX), snapMarks(plan), near / 2)), end: () => {} });
+            }}
+          >
+            {marks.map((mark) => <span key={mark} style={{ ...ROW_MARK_STYLE, left: ROW_PAD + row.xAt(mark) + 3 }} aria-hidden>{editClock(mark).slice(0, -2)}</span>)}
+          </div>
+          {lane(over)}
+          <div style={{ position: 'relative', height: ROW_HEIGHT }} data-edit-own-keys>
+            {row.tiles.map((tile) => {
+              const { shot, index, start, end } = tile.placed;
+              const chosen = selection?.kind === 'shot' && selection.id === shot.id;
+              const moving = drop?.id === shot.id;
+              const long = end - start;
+              return (
+                <div key={shot.id} style={{ position: 'absolute', left: ROW_PAD + tile.x, top: 0, width: tile.width, height: ROW_HEIGHT, transform: moving ? `translateX(${drop.dx}px)` : undefined, zIndex: moving ? 5 : 1, opacity: moving ? 0.85 : 1 }}>
+                  <button
+                    type="button"
+                    className="ui-focus-ring w-full"
+                    style={{ ...ROW_TILE_STYLE, width: tile.width }}
+                    aria-pressed={chosen}
+                    aria-label={words.shot(index + 1, long)}
+                    title={words.keys}
+                    data-edit-shot={shot.id}
+                    onPointerDown={(event) => dragShot(event, tile)}
+                    onKeyDown={(event) => shotKeys(event, tile)}
+                    onClick={(event) => {
+                      if (event.detail !== 0) return;
+                      studio.select({ kind: 'shot', id: shot.id });
+                      player.seek(start);
+                    }}
+                  >
+                    <ShotPictures source={shot.source} from={shot.in} to={shot.out} width={tile.width} isPicture={shot.media === 'picture'} />
+                    <ShotState source={shot.source} muted={shot.muted || shot.volume === 0} />
+                    <span style={ROW_LABEL_STYLE}>
+                      {shot.media === 'picture' ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : null}
+                      {index + 1} · {VIDEO_EDIT_WORDS.seconds(long)}
+                      {shot.speed !== 1 ? ` · ${shot.speed}×` : ''}
+                    </span>
+                    <span style={{ ...ROW_TILE_RING_STYLE, boxShadow: chosen ? 'inset 0 0 0 2.5px var(--ui-primary)' : 'inset 0 0 0 1px var(--ui-border-subtle)' }} aria-hidden />
+                  </button>
+                  {chosen && !moving ? (['in', 'out'] as const).map((edge) => (
+                    <div
+                      key={edge}
+                      title={edge === 'in' ? words.trimStart : words.trimEnd}
+                      data-edit-trim={edge}
+                      style={{ ...ROW_HANDLE_STYLE, [edge === 'in' ? 'left' : 'right']: 0, borderRadius: edge === 'in' ? 'var(--ui-radius-md) 0 0 var(--ui-radius-md)' : '0 var(--ui-radius-md) var(--ui-radius-md) 0' }}
+                      onPointerDown={(event) => trimEdge(event, tile, edge)}
+                    >
+                      <span style={ROW_HANDLE_GRIP_STYLE} aria-hidden />
+                    </div>
+                  )) : null}
+                </div>
+              );
+            })}
+            {seams.map((tile) => {
+              const next = plan.shots[tile.placed.index + 1];
+              const chosen = selection?.kind === 'join' && selection.id === next.shot.id;
+              const joined = next.shot.join.kind !== 'cut';
+              return (
+                <div key={next.shot.id} style={{ ...ROW_SEAM_STYLE, left: ROW_PAD + tile.x + tile.width, width: SEAM_WIDTH, visibility: drop ? 'hidden' : 'visible' }}>
+                  <button
+                    type="button"
+                    className="ui-focus-ring"
+                    style={{ ...ROW_SEAM_BUTTON_STYLE, ...(chosen ? { borderColor: 'var(--ui-primary)', color: 'var(--ui-primary)' } : joined ? { backgroundColor: 'var(--ui-text-secondary)', color: 'var(--ui-bg-page)' } : {}) }}
+                    aria-pressed={chosen}
+                    aria-label={`${words.seam(tile.placed.index + 1)}${joined ? `, ${VIDEO_EDIT_WORDS.join.kinds[next.shot.join.kind]}` : ''}`}
+                    title={words.seam(tile.placed.index + 1)}
+                    data-edit-seam={next.shot.id}
+                    onClick={() => {
+                      player.pause();
+                      studio.select({ kind: 'join', id: next.shot.id });
+                      player.seek(next.start);
+                    }}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+              );
+            })}
+            {drop ? <div style={{ ...ROW_DROP_STYLE, left: ROW_PAD + dropPlace(row.tiles, drop) }} aria-hidden /> : null}
+            {plan.shots.length > 0 && !drop ? (
+              <>
+                {continueTile ? <div style={{ position: 'absolute', left: ROW_PAD + row.width + 8, top: 0 }}>{continueTile}</div> : null}
+                <button
+                  type="button"
+                  className="ui-focus-ring"
+                  style={{ ...ROW_END_TILE_STYLE, left: ROW_PAD + row.width + 8 + (continueTile ? 124 : 0) }}
+                  onClick={() => onAdd(plan.shots.length)}
+                  data-edit-add
+                >
+                  <Plus className="h-4 w-4" aria-hidden />
+                  {words.addClips}
+                </button>
+              </>
+            ) : null}
+          </div>
+          {lane(under)}
+          {plan.shots.length > 0 ? (
+            <div style={{ ...ROW_PLAYHEAD_STYLE, left: playhead }} aria-hidden data-edit-playhead>
+              <div style={ROW_PLAYHEAD_TOP_STYLE} />
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div style={{ padding: '0 1rem 0.75rem' }}>
+        <Text variant="bodySm" className="text-[var(--ui-text-faint)]">{words.hint}</Text>
+      </div>
+    </section>
+  );
+}
+
+/** Where a shot that is being moved would stand, in the row as it is drawn. */
+function dropPlace(tiles: readonly RowTile[], drop: { id: string; to: number }): number {
+  const rest = tiles.filter((tile) => tile.placed.shot.id !== drop.id);
+  if (rest.length === 0) return 0;
+  const next = rest[drop.to];
+  if (!next) return rest[rest.length - 1].x + rest[rest.length - 1].width + SEAM_WIDTH / 2 - 2;
+  return Math.max(-8, next.x - SEAM_WIDTH / 2 - 2);
+}

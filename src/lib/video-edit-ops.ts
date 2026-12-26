@@ -321,11 +321,35 @@ export function dropTake(doc: VideoEditDoc, id: string, creationId: string): Vid
   return yes({ ...doc, shots: swap(doc.shots, { ...shot, takes: shot.takes.filter((take) => take !== creationId) }) }, id);
 }
 
-/** Puts a shot that is being filmed in its place: after a shot, as long as it was asked to be. */
-export function addFilmedShot(doc: VideoEditDoc, after: string | null, creationId: string, seconds: number): VideoEditChange {
+/** Puts something else in a shot's place: its colour, its place in the frame and how it comes in stay. */
+export function replaceShot(doc: VideoEditDoc, id: string, from: NewVisual): VideoEditChange {
+  const shot = doc.shots.find((candidate) => candidate.id === id);
+  if (!shot) return no('gone');
+  const made = makeShot(from);
+  // A picture stays as long as what it replaces did; a clip starts over, whole.
+  const part = from.media === 'picture' ? { in: 0, out: editTime(clamp(shotSeconds(shot), L.shortestS, L.pictureS)), long: 0 } : { in: made.in, out: made.out, long: made.long };
+  const next: VideoEditShot = { ...shot, media: from.media, source: from.source, takes: made.takes, ...part, ...(from.media === 'picture' ? { speed: 1 } : {}) };
+  return held({ ...doc, shots: swap(doc.shots, patched(next, {})) }, doc, id);
+}
+
+/** Seconds left out at either end of a new shot. */
+export interface FilmSkip {
+  start?: number;
+  end?: number;
+}
+
+/**
+ * Puts a shot that is being filmed in its place: after a shot, as long as it was asked to be. `skip` is
+ * what is left out at either end: the picture it shares with the shot beside it, which would be seen twice.
+ */
+export function addFilmedShot(doc: VideoEditDoc, after: string | null, creationId: string, seconds: number, skip: FilmSkip = {}): VideoEditChange {
   const index = after === null ? doc.shots.length : doc.shots.findIndex((shot) => shot.id === after) + 1;
   if (after !== null && index === 0) return no('gone');
-  return addShots(doc, [{ media: 'clip', source: { kind: 'creation', id: creationId }, seconds }], index);
+  if (doc.shots.length >= L.shots) return no('too_many');
+  const whole = makeShot({ media: 'clip', source: { kind: 'creation', id: creationId }, seconds });
+  const from = Math.min(skip.start ?? 0, whole.long - L.shortestS);
+  const shot: VideoEditShot = { ...whole, in: editTime(Math.max(0, from)), out: editTime(Math.max(from + L.shortestS, whole.long - (skip.end ?? 0))) };
+  return held({ ...doc, shots: tidy([...doc.shots.slice(0, index), shot, ...doc.shots.slice(index)]) }, doc, shot.id);
 }
 
 /**
@@ -388,6 +412,14 @@ export function setText(doc: VideoEditDoc, id: string, patch: TextPatch): VideoE
     width: within(patch.width, 0.05, 1, text.width),
   };
   return yes({ ...doc, texts: swap(doc.texts, next) }, id);
+}
+
+/** Gives every text this one's letters, colours and way in. Each keeps its own words, place and size. */
+export function textStyleForAll(doc: VideoEditDoc, id: string): VideoEditChange {
+  const text = doc.texts.find((candidate) => candidate.id === id);
+  if (!text) return no('gone');
+  const { face, ink, back, backInk, align, arrive } = text;
+  return yes({ ...doc, texts: doc.texts.map((other) => ({ ...other, face, ink, back, backInk, align, arrive })) });
 }
 
 export function addLayer(doc: VideoEditDoc, time: number, from: NewVisual): VideoEditChange {

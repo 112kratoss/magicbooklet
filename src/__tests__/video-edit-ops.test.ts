@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { VIDEO_EDIT_JOINS, VIDEO_EDIT_LIMITS, createVideoEditDoc, validateVideoEditDoc, videoEditSeconds, type VideoEditDoc } from '@/lib/video-edit-doc';
 import {
   addFilmedShot, addLayer, addShots, addSound, addTake, addText, chooseTake, detachSound, dropTake, duplicateItem, duplicateShot, joinForAll, lookForAll, moveHung, moveShot,
-  removeItems, removeShots, renameEdit, setAspect, setJoin, setLayer, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt, trimItem, trimShot,
+  removeItems, removeShots, renameEdit, replaceShot, setAspect, setJoin, setLayer, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt, textStyleForAll, trimItem, trimShot,
   type VideoEditChange,
 } from '@/lib/video-edit-ops';
 import { planVideoEdit } from '@/lib/video-edit-time';
@@ -100,6 +100,21 @@ describe('the row of shots', () => {
     const doc = editOf(5, 6, 4);
     expect(made(lookForAll(doc, { light: 10, contrast: 0, colour: -40, warmth: 5 })).shots.every((shot) => shot.look.colour === -40)).toBe(true);
     expect(made(joinForAll(doc, { kind: 'fade', seconds: 0.5 })).shots.map((shot) => shot.join.kind)).toEqual(['cut', 'fade', 'fade']);
+  });
+});
+
+describe('replacing a shot', () => {
+  it('keeps its colour, its place in the frame and how it comes in, and starts the new clip whole', () => {
+    let doc = editOf(5, 6);
+    const { id } = doc.shots[1];
+    doc = made(setShot(doc, id, { look: { warmth: 30 }, frame: { zoom: 2 }, speed: 2 }));
+    doc = made(setJoin(doc, id, { kind: 'fade', seconds: 0.5 }));
+    const other = made(replaceShot(doc, id, clip(9, 8)));
+    expect(other.shots[1]).toMatchObject({ id, source: { id: creationId(9) }, in: 0, out: 8, long: 8, speed: 2, look: { warmth: 30 }, frame: { zoom: 2 }, join: { kind: 'fade' }, takes: [creationId(9)] });
+    const still = made(replaceShot(doc, id, picture(8)));
+    expect(still.shots[1]).toMatchObject({ media: 'picture', in: 0, out: 3, long: 0, speed: 1 });
+    expect([...validateVideoEditDoc(other), ...validateVideoEditDoc(still)]).toEqual([]);
+    expect(replaceShot(doc, 'snowhere', clip(9, 8))).toEqual({ ok: false, why: 'gone' });
   });
 });
 
@@ -230,6 +245,17 @@ function dice(seed: number): () => number {
     return state / 4294967296;
   };
 }
+
+describe('one style for every text', () => {
+  it('is the letters, colours and way in, and nobody’s words, place or size', () => {
+    let doc = made(addText(editOf(5), 1, 'One'));
+    doc = made(addText(doc, 2, 'Two'));
+    const [one, two] = doc.texts;
+    doc = made(setText(doc, one.id, { face: 'serif', ink: '#ff0000', arrive: 'type', x: 0.2, size: 0.2 }));
+    const styled = made(textStyleForAll(doc, one.id));
+    expect(styled.texts[1]).toEqual({ ...two, face: 'serif', ink: '#ff0000', arrive: 'type' });
+  });
+});
 
 describe('any run of changes', () => {
   it('leaves a document the check accepts, whatever was done and in whatever order', () => {

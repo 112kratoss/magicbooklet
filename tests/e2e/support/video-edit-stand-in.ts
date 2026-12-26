@@ -1,0 +1,127 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+import type { Page, Route } from '@playwright/test';
+
+/**
+ * Stands in for what the video editor reads and writes: the edits' routes, the creator's library, the
+ * files of its creations, prices, uploads and the start of a run. Each answers as the real route does,
+ * so a spec checks what the page draws and what it sends. Nothing is filmed and nothing is charged.
+ */
+export const EDITOR_COOKIE = { name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' };
+export const EDITOR_COLD_PAGE = { timeout: 90_000 };
+
+export interface StandInFile {
+  /** Where the file is on this computer. */
+  from: string;
+  type: string;
+}
+export interface StandInCreation {
+  id: string;
+  category: 'video' | 'image' | 'audio';
+  title: string;
+  prompt?: string;
+  model?: string;
+  status?: string;
+  file: StandInFile | null;
+}
+type Json = Record<string, unknown>;
+export interface StoredEdit {
+  id: string;
+  docVersion: number;
+  updatedAt: string;
+  createdAt: string;
+  doc: { name: string; aspect: string; shots: Json[]; layers: Json[]; texts: Json[]; sounds: Json[] } & Json;
+}
+
+export interface EditorStandIn {
+  edits: StoredEdit[];
+  creations: StandInCreation[];
+  /** What was sent to `/api/generations` to be filmed, with its key. */
+  runs: Array<{ key: string; body: Json }>;
+  /** What the next start answers; left out, a run that starts. */
+  startAnswers: Array<{ status: number; body: Json }>;
+  uploads: string[];
+  saves: number;
+  price: (run: Json) => number;
+}
+
+export const editorCreationId = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const MEDIA_HOST = 'https://example.supabase.co/storage/v1/object/sign/creations';
+const now = '2026-12-27T00:00:00.000Z';
+
+const summaryOf = (doc: StoredEdit['doc']) => {
+  const seconds = doc.shots.reduce((long, shot) => long + (Number(shot.out) - Number(shot.in)) / Number(shot.speed ?? 1), 0);
+  const first = doc.shots[0]?.source as { kind: string; id: string } | undefined;
+  return { shots: doc.shots.length, seconds, aspect: doc.aspect, cover: first?.kind === 'creation' ? first.id : null };
+};
+
+export async function standInForEditor(page: Page, creations: StandInCreation[]): Promise<EditorStandIn> {
+  const server: EditorStandIn = { edits: [], creations, runs: [], startAnswers: [], uploads: [], saves: 0, price: () => 59 };
+  const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const listed = (edit: StoredEdit) => ({ id: edit.id, title: edit.doc.name, docVersion: edit.docVersion, summary: summaryOf(edit.doc), createdAt: edit.createdAt, updatedAt: edit.updatedAt });
+
+  await page.route(/\/api\/edits(\/[^?]*)?(\?.*)?$/, async (route) => {
+    const request = route.request();
+    const id = new URL(request.url()).pathname.split('/')[3] ?? null;
+    const body = request.method() === 'GET' || request.method() === 'DELETE' ? null : (request.postDataJSON() as Json);
+    if (!id && request.method() === 'GET') return json(route, 200, { edits: server.edits.map(listed), limit: 50 });
+    if (!id) {
+      const key = request.headers()['idempotency-key'];
+      let edit = server.edits.find((known) => known.id === key);
+      if (!edit) {
+        edit = { id: key, docVersion: 1, doc: body?.doc as StoredEdit['doc'], createdAt: now, updatedAt: now };
+        server.edits.unshift(edit);
+      }
+      return json(route, 201, { edit: { ...listed(edit), doc: edit.doc } });
+    }
+    const edit = server.edits.find((known) => known.id === id);
+    if (!edit) return json(route, 404, { error: 'This edit was not found.', code: 'EDIT_NOT_FOUND' });
+    if (request.method() === 'GET') return json(route, 200, { edit: { ...listed(edit), doc: edit.doc } });
+    if (request.method() === 'DELETE') {
+      server.edits = server.edits.filter((known) => known !== edit);
+      return json(route, 200, { deleted: true });
+    }
+    if (body?.docVersion !== edit.docVersion) return json(route, 409, { error: 'This edit was changed in another window.', code: 'EDIT_VERSION_CONFLICT', docVersion: edit.docVersion });
+    edit.docVersion += 1;
+    if (body?.doc) edit.doc = body.doc as StoredEdit['doc'];
+    server.saves += 1;
+    return json(route, 200, { edit: listed(edit) });
+  });
+
+  const rowOf = (creation: StandInCreation) => {
+    const url = creation.file ? `${MEDIA_HOST}/${creation.id}${path.extname(creation.file.from)}` : null;
+    return {
+      id: creation.id, category: creation.category, title: creation.title, prompt: creation.prompt ?? creation.title, model: creation.model ?? 'kling-4.5-preview', status: creation.status ?? 'succeeded',
+      output_url: (creation.status ?? 'succeeded') === 'succeeded' ? url : null, preview_url: creation.category === 'image' ? url : null, created_at: now, cost: 59, is_public: false,
+    };
+  };
+  await page.route(/\/api\/generations(\?.*)?$/, async (route) => {
+    const request = route.request();
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as Json;
+      server.runs.push({ key: request.headers()['idempotency-key'], body });
+      const answer = server.startAnswers.shift();
+      if (answer) return json(route, answer.status, answer.body);
+      const id = editorCreationId(900 + server.runs.length);
+      if (!server.creations.some((creation) => creation.id === id)) server.creations.unshift({ id, category: 'video', title: 'New shot', prompt: String(body.prompt ?? ''), status: 'processing', file: null });
+      return json(route, 200, { success: true, predictionId: `run-${id}`, generationId: id, status: 'processing', remainingCredits: 400, cost: server.price(body), catalogRevision: String(body.catalogRevision), modelId: String(body.modelId) });
+    }
+    const ids = new URL(request.url()).searchParams.get('ids')?.split(',');
+    const rows = server.creations.filter((creation) => !ids || ids.includes(creation.id)).map(rowOf);
+    return json(route, 200, { generations: rows, pagination: { nextCursor: null } });
+  });
+  await page.route(`${MEDIA_HOST}/**`, async (route) => {
+    const id = path.basename(new URL(route.request().url()).pathname).split('.')[0];
+    const file = server.creations.find((creation) => creation.id === id)?.file;
+    if (!file) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
+    const body = fs.readFileSync(file.from);
+    return route.fulfill({ status: 200, body, headers: { 'content-type': file.type, 'content-length': String(body.length), 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-length' } });
+  });
+
+  await page.route('**/api/generation-models/quote', (route) => {
+    const run = route.request().postDataJSON() as Json;
+    return json(route, 200, { modelId: run.modelId, catalogRevision: run.catalogRevision, normalizedSettings: run.settings ?? {}, costCredits: server.price(run) });
+  });
+  return server;
+}

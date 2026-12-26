@@ -1,0 +1,97 @@
+/**
+ * Brings things into an edit: creations chosen from the library, and files dropped or chosen from this
+ * computer. What they are is read first, then they are put in as one step that one Undo takes back.
+ */
+import { VIDEO_EDIT_LIMITS, type VideoEditMedia, type VideoEditSource } from './video-edit-doc';
+import { editFileType, type EditFiles } from './video-edit-files';
+import { nearestAspect } from './video-edit-frame';
+import type { EditCreation } from './video-edit-library';
+import { addLayer, addShots, addSound, replaceShot, type NewVisual, type VideoEditChange } from './video-edit-ops';
+import { readMediaFacts } from './video-edit-sources';
+import { selectionOf } from './video-edit-studio';
+import { editPlanOf, type EditRoom } from './use-video-edit';
+
+export type BringFor =
+  /** Into the row, before the shot that is `index`th now. */
+  | { for: 'row'; index: number }
+  | { for: 'replace'; shotId: string }
+  /** On top of the film, or under it as sound, at this moment. */
+  | { for: 'over'; time: number }
+  | { for: 'sound'; time: number };
+
+export interface Brought {
+  media: VideoEditMedia | 'sound';
+  source: VideoEditSource;
+  name: string;
+  /** 0 for a picture. */
+  seconds: number;
+  width: number;
+  height: number;
+}
+
+export async function bringCreation(creation: EditCreation): Promise<Brought | null> {
+  if (!creation.url) return null;
+  const media = creation.kind === 'clip' ? 'clip' : creation.kind;
+  const facts = await readMediaFacts(creation.url, media === 'clip' ? 'video' : media === 'picture' ? 'image' : 'audio').catch(() => null);
+  return facts && { media, source: { kind: 'creation', id: creation.id }, name: creation.name, ...facts };
+}
+
+/** Why a file did not come in: `kind` it is no film, picture or sound; `open` this browser cannot open it; `room` it could not be kept. */
+export type BringFailure = { name: string; why: 'kind' | 'open' | 'room' };
+
+export async function bringFile(file: File, files: EditFiles): Promise<Brought | BringFailure> {
+  const type = editFileType(file);
+  const kind = type?.split('/')[0];
+  if (!type || (kind !== 'video' && kind !== 'image' && kind !== 'audio') || file.size > VIDEO_EDIT_LIMITS.fileBytes) return { name: file.name, why: 'kind' };
+  const url = URL.createObjectURL(file);
+  try {
+    const facts = await readMediaFacts(url, kind).catch(() => null);
+    // A video file of sound alone is a sound.
+    if (!facts || (kind === 'image' && facts.width === 0)) return { name: file.name, why: 'open' };
+    const source = await files.keep(file).catch(() => null);
+    if (!source) return { name: file.name, why: 'room' };
+    return { media: kind === 'image' ? 'picture' : kind === 'audio' || facts.width === 0 ? 'sound' : 'clip', source, name: source.name, ...facts };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const isVisual = (item: Brought): item is Brought & { media: VideoEditMedia } => item.media !== 'sound';
+const visualOf = ({ media, source, seconds }: Brought & { media: VideoEditMedia }): NewVisual => ({ media, source, seconds });
+/** Anything this long is taken for music until somebody says otherwise. */
+const MUSIC_FROM_S = 15;
+
+/** Puts what was brought where it was asked for. False where the edit had no room or no place for it. */
+export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'player'>, where: BringFor, items: readonly Brought[]): boolean {
+  if (items.length === 0) return false;
+  const { time } = player.getState();
+  let first: string | undefined;
+  const placed = studio.change((doc) => {
+    const visuals = items.filter(isVisual);
+    const sounds = where.for === 'sound' ? items.filter(({ seconds }) => seconds > 0) : items.filter((item) => !isVisual(item));
+    let change: VideoEditChange = { ok: true, doc, made: [] };
+    const then = (next: (now: typeof doc) => VideoEditChange) => {
+      if (!change.ok) return;
+      const { made } = change;
+      const after = next(change.doc);
+      change = after.ok ? { ...after, made: [...made, ...after.made] } : after;
+    };
+    if (where.for === 'replace' && visuals[0]) then((now) => replaceShot(now, where.shotId, visualOf(visuals[0])));
+    if (where.for === 'over') for (const item of visuals) then((now) => addLayer(now, where.time, visualOf(item)));
+    if (where.for === 'row' && visuals.length > 0) {
+      // The first clip gives the film its shape.
+      then((now) => addShots(now.shots.length === 0 ? { ...now, aspect: nearestAspect(visuals[0]) } : now, visuals.map(visualOf), where.index));
+    }
+    const at = where.for === 'sound' || where.for === 'over' ? where.time : time;
+    for (const { source, name, seconds } of sounds) then((now) => addSound(now, at, { role: seconds >= MUSIC_FROM_S ? 'music' : 'effect', source, name, seconds }));
+    first = change.ok ? change.made[0] : undefined;
+    return change;
+  });
+  // The first of what came in is what is looked at next.
+  if (placed && first) {
+    studio.select(selectionOf(first));
+    const shot = editPlanOf(studio.getState().doc).shots.find((candidate) => candidate.shot.id === first);
+    if (shot) player.seek(shot.start);
+  }
+  return placed;
+}

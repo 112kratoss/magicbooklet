@@ -1,0 +1,90 @@
+/**
+ * What a shot and a sound are drawn with in the row: pictures from along each clip and the shape of
+ * each sound, made once for a source and kept while the edit is open. One at a time, so they never
+ * hold up the film.
+ */
+import type { VideoEditSource } from './video-edit-doc';
+import type { EditSources } from './video-edit-sources';
+
+export interface EditStrip {
+  /** Pictures side by side, evenly from along the whole source. */
+  image: HTMLCanvasElement;
+  count: number;
+  pictureWidth: number;
+  seconds: number;
+}
+
+export interface EditStrips {
+  /** Null while it is being made, and where it cannot be. */
+  pictures(source: VideoEditSource): EditStrip | null;
+  /** The loudest of each even part of the whole source. Null while it is being made. */
+  peaks(source: VideoEditSource): { values: readonly number[]; seconds: number } | null;
+  subscribe(listener: () => void): () => void;
+  /** Changes whenever something was made: what a drawing hangs on. */
+  version(): number;
+  dispose(): void;
+}
+
+const HEIGHT = 88;
+type Media = typeof import('./video-edit-media');
+
+export function createEditStrips(sources: EditSources, media: () => Promise<Media>): EditStrips {
+  const strips = new Map<string, EditStrip | null>();
+  const peaks = new Map<string, { values: readonly number[]; seconds: number } | null>();
+  const listeners = new Set<() => void>();
+  let queue: Promise<void> = Promise.resolve();
+  let made = 0;
+  let over = false;
+
+  const later = (make: () => Promise<void>) => {
+    queue = queue.then(async () => {
+      if (over) return;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await make().catch(() => {});
+      if (over) return;
+      made += 1;
+      for (const listener of listeners) listener();
+    });
+  };
+
+  return {
+    pictures(source) {
+      const known = strips.get(source.id);
+      if (known !== undefined) return known;
+      const from = sources.get(source);
+      if (from.state !== 'ready' || from.width === 0 || from.seconds === 0) return null;
+      strips.set(source.id, null);
+      const { file, seconds } = from;
+      const count = Math.min(48, Math.max(3, Math.ceil(seconds * 1.6)));
+      later(async () => {
+        const image = await (await media()).clipStrip(file, 0, seconds, count, HEIGHT);
+        if (image) strips.set(source.id, { image, count, pictureWidth: image.width / count, seconds });
+      });
+      return null;
+    },
+    peaks(source) {
+      const known = peaks.get(source.id);
+      if (known !== undefined) return known;
+      const from = sources.get(source);
+      if (from.state !== 'ready' || from.seconds === 0) return null;
+      peaks.set(source.id, null);
+      const { file, seconds } = from;
+      later(async () => {
+        const values = await (await media()).fileSoundPeaks(file, 0, seconds, Math.min(2_000, Math.max(40, Math.round(seconds * 24))));
+        peaks.set(source.id, { values, seconds });
+      });
+      return null;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    version: () => made,
+    dispose() {
+      over = true;
+      listeners.clear();
+      strips.clear();
+      peaks.clear();
+    },
+  };
+}
