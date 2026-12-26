@@ -85,6 +85,8 @@ export interface EditorStandIn {
   saves: number;
   /** What every run costs. The page's own balance is the E2E session's, 25 credits. */
   price: (run: Json) => number;
+  /** What the price of a run is refused with; null, it has a price. */
+  refusePrice: (run: Json) => { status: number; body: Json } | null;
   /** The credits a start says are left. */
   left: number;
 }
@@ -100,7 +102,7 @@ const summaryOf = (doc: StoredEdit['doc']) => {
 };
 
 export async function standInForEditor(page: Page, creations: StandInCreation[]): Promise<EditorStandIn> {
-  const server: EditorStandIn = { edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, left: 13 };
+  const server: EditorStandIn = { edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, refusePrice: () => null, left: 13 };
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   const listed = (edit: StoredEdit) => ({ id: edit.id, title: edit.doc.name, docVersion: edit.docVersion, summary: summaryOf(edit.doc), createdAt: edit.createdAt, updatedAt: edit.updatedAt });
 
@@ -183,6 +185,8 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
   });
   await page.route('**/api/generation-models/quote', (route) => {
     const run = route.request().postDataJSON() as Json;
+    const refused = server.refusePrice(run);
+    if (refused) return json(route, refused.status, refused.body);
     return json(route, 200, { modelId: run.modelId, catalogRevision: run.catalogRevision, normalizedSettings: run.settings ?? {}, costCredits: server.price(run) });
   });
   return server;

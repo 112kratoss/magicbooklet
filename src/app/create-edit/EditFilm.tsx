@@ -67,14 +67,22 @@ const pick = (models: readonly FilmModel[], wanted: string | null): FilmModel | 
 );
 
 /** The price of what is asked, and of nothing while it cannot be asked yet. */
-function useFilmPrice(ask: FilmAsk | null) {
+function useFilmPrice(ask: FilmAsk | null, readModelsAgain: () => void) {
   const { session } = useAuth();
   const request = useMemo(() => {
     if (!ask) return null;
     const run = filmRun(ask, null, null);
     return catalogRunQuoteInput({ ...run, inputs: run.inputs ?? [] });
   }, [ask]);
-  return useCreatorQuote(request, session?.access_token);
+  const price = useCreatorQuote(request, session?.access_token);
+  const { error } = price;
+  useEffect(() => {
+    // A new list of models went live while this page was open: read here, and the price is asked anew.
+    if (error?.code === 'CATALOG_CHANGED' || error?.code === 'MODEL_UNAVAILABLE') readModelsAgain();
+  }, [error, readModelsAgain]);
+  // What a model does not do with these settings, in its own words. Asking again would not change it.
+  const rule = error?.code === 'INVALID_MODEL_SETTINGS' ? Object.values(error.fieldErrors)[0] ?? null : null;
+  return { ...price, rule };
 }
 
 export function EditFilmDesk({ children }: { children: ReactNode }) {
@@ -95,7 +103,7 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     const model = pick(filmModels(models, 'next'), null);
     return model && revision ? { kind: 'next', model, revision, words: '', seconds: NEXT_SECONDS, quality: model.quality, aspect, fromPicture: true } : null;
   }, [models, revision, aspect]);
-  const price = useFilmPrice(first);
+  const price = useFilmPrice(first, catalog.refetch);
   const desk: FilmDesk = {
     models,
     revision,
@@ -142,7 +150,7 @@ export function TakeRow({ shot, onOpen }: { shot: VideoEditShot; onOpen: () => v
     const model = creation === undefined ? null : pick(filmModels(models, 'take'), madeBy);
     return model && revision ? { kind: 'take', model, revision, words: '', seconds: shot.long > 0 ? shot.long : NEXT_SECONDS, quality: model.quality, aspect, fromPicture: true } : null;
   }, [creation, models, madeBy, revision, shot.long, aspect]);
-  const price = useFilmPrice(ask);
+  const price = useFilmPrice(ask, desk.retry);
   return <FilmRow label={words.newTake} about={words.newTakeAbout} cost={price.status === 'ready' ? price.quote?.costCredits ?? null : null} onOpen={onOpen} />;
 }
 
@@ -220,7 +228,7 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   const priced = useMemo<FilmAsk | null>(() => (
     model && revision ? { kind, model, revision, words: '', seconds, quality, aspect, fromPicture } : null
   ), [kind, model, revision, seconds, quality, aspect, fromPicture]);
-  const price = useFilmPrice(priced);
+  const price = useFilmPrice(priced, desk.retry);
   const cost = price.status === 'ready' ? price.quote?.costCredits ?? null : null;
   const short = cost !== null && balance !== null && balance < cost;
   // A start with no answer is settled before anything else is sent, whichever shot is being asked for now.
@@ -330,6 +338,8 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
           <Text variant="bodySm">{words.oldPage}</Text>
           <Button variant="secondary" onClick={() => window.location.reload()}>{words.loadPage}</Button>
         </div>
+      ) : price.rule ? (
+        <EditTrouble>{price.rule}</EditTrouble>
       ) : price.status === 'error' ? (
         <div style={EDIT_BETWEEN_STYLE} role="alert">
           <Text variant="bodySm">{words.noPrice}</Text>

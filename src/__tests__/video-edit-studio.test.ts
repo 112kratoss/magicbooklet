@@ -66,7 +66,7 @@ describe('keeping it stored', () => {
   const refused = (status: number): EditApiAnswer<never> => ({ ok: false, status, code: null, body: {} });
   function open(answers: Array<EditApiAnswer<never> | Promise<EditApiAnswer<never>>>, stored?: { docVersion: number; doc: VideoEditDoc }) {
     const studio = createEditStudio(editOf(5));
-    const save = vi.fn(async (..._: unknown[]) => (await answers.shift()) ?? saved(99));
+    const save = vi.fn<(...given: unknown[]) => Promise<unknown>>(async () => (await answers.shift()) ?? saved(99));
     const read = vi.fn(async () => ({ ok: true, body: { edit: stored } }) as never);
     const saves = createEditSaves({ api: { save, read } as unknown as EditApi, studio, id: 'e1', docVersion: 3 });
     const name = (title: string) => studio.change((doc) => renameEdit(doc, title));

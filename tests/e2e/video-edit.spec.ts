@@ -145,6 +145,33 @@ test('films the part missing between two shots from the pictures at its edges, a
   await expect(page.getByTestId('generation-notifications')).toHaveCount(0);
 });
 
+test('says what a model does not do, and reads the models again when their list changed', async ({ page }) => {
+  // As the price route refuses (video-edit-filming-server.test.ts has the runs it refuses).
+  const rule = 'Hailuo 2.3 supports 1080P output at 6 seconds only.';
+  server.refusePrice = ({ modelId, settings }) => {
+    const { resolution, duration } = settings as Record<string, unknown>;
+    return modelId === 'hailuo-2.3' && resolution === '1080P' && Number(duration) === 10
+      ? { status: 422, body: { error: 'Some model settings are no longer available.', code: 'INVALID_MODEL_SETTINGS', fieldErrors: { duration: rule } } } : null;
+  };
+  await openWith(page, FIRST);
+  await page.locator('[data-edit-continue]').click();
+  const form = page.locator('[data-edit-film="next"]');
+  await form.getByTitle(VIDEO_EDIT_WORDS.ai.settings).click();
+  await expect(form.getByLabel('Filmed by').locator('option[value="hailuo-2.3"]')).toHaveCount(1, EDITOR_COLD_PAGE);
+  await form.getByLabel('Filmed by').selectOption('hailuo-2.3');
+  await form.getByLabel('Quality').selectOption('1080P');
+  await form.getByLabel('Length').selectOption('10');
+  await expect(form.getByRole('alert')).toHaveText(rule);
+  await expect(form.getByRole('button', { name: /credits/ })).toHaveCount(0);
+  await form.getByLabel('Length').selectOption('6');
+  await expect(form.getByRole('button', { name: 'Film it · 12 credits' })).toBeEnabled();
+
+  server.refusePrice = () => ({ status: 409, body: { error: 'Model settings changed.', code: 'CATALOG_CHANGED', fieldErrors: {} } });
+  const readAgain = page.waitForRequest(/\/api\/model-catalog\/v1\/current/);
+  await form.getByLabel('Quality').selectOption('768P');
+  await readAgain;
+});
+
 test('offers a shot that failed again, with its words, in its own place', async ({ page }) => {
   await openWith(page, FIRST);
   await page.locator('[data-edit-continue]').click();
