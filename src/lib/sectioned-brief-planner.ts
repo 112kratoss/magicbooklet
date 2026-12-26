@@ -52,6 +52,7 @@ export const BRIEF_PLAN_JSON_SCHEMA: Record<string, unknown> = closedObject({
   worldRules: STRING_LIST_FIELD,
   cameraMovement: STRING_FIELD,
   oneTake: { type: 'boolean' },
+  timed: { type: 'boolean' },
   shots: {
     type: 'array',
     items: closedObject({
@@ -188,7 +189,7 @@ export function buildBriefPlannerSchemaBlock(
 
   return [
     'Return JSON only, in this schema:',
-    '{"sceneGoal":"","pacing":"","sheetPanels":[],"references":[{"name":"","use":""}],"style":"","lighting":"","characters":[{"name":"","look":""}],"environment":"","geography":"","worldRules":[],"cameraMovement":"","oneTake":false,"shots":[{"index":1,"seconds":0,"picture":"","camera":"","dialogue":"","actionBeat":"","transition":""}],"audioCue":"","constraints":[],"exclusions":[]}',
+    '{"sceneGoal":"","pacing":"","sheetPanels":[],"references":[{"name":"","use":""}],"style":"","lighting":"","characters":[{"name":"","look":""}],"environment":"","geography":"","worldRules":[],"cameraMovement":"","oneTake":false,"timed":false,"shots":[{"index":1,"seconds":0,"picture":"","camera":"","dialogue":"","actionBeat":"","transition":""}],"audioCue":"","constraints":[],"exclusions":[]}',
     'The pictures of this run:',
     ...pictureRules(context, startFrameOpens).map((rule) => `- ${rule}`),
     'The shots, which get at least half of all the words:',
@@ -201,6 +202,7 @@ export function buildBriefPlannerSchemaBlock(
     '- A shot under half a second is an impact drawing, an eye or a hand, in about ten words: it never holds an action to follow. An impact drawing is 0.2 to 0.4 seconds and never longer. A move the eye must follow gets a second or more.',
     '- transition stays empty for a hard cut, which is what every new shot is. It names only another kind ("match cut on the turning door", "his sleeve wipes the lens").',
     `- oneTake is true only when the creator wants one unbroken shot. Then shots are the timed beats of that one camera move, ${duration !== undefined && duration < 8 ? 'two or three' : 'four to seven'} of them, each naming the place the camera has reached and what it passes, with no cuts.`,
+    '- timed is true only when the creator gave the shots their own times or lengths, in any language or format (a timed list, "0-3s", JSON, "the first four seconds"): those are then the shots\' seconds, exactly. It is false when they gave only the length of the whole clip, or no time at all.',
     '- dialogue is the speaker, how they say it and the language where it is not English, then the words in quotes: MIRA (breathless): "special delivery". It is heard first in its shot, before the action, so whatever must happen before the line goes in the shot before. A line is written nowhere else.',
     'The other fields, each once and short, with no headings and no time stamps, which the app writes:',
     `- sceneGoal: the film in one or two sentences a stranger would get: ${unseenFrameOpens ? '' : 'the medium, '}who wants what, and what changes. pacing: one sentence on where it is fast and where it stops.`,

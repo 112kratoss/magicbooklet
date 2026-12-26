@@ -194,6 +194,8 @@ interface VideoScenePlan {
   sheetPanels: string[];
   references: VideoReferenceUse[];
   oneTake: boolean;
+  /** The creator gave the shots their own times, as the planner read their prompt, in any language or format. */
+  timed: boolean;
   shots: VideoShotPlan[];
 }
 
@@ -2786,6 +2788,7 @@ function normalizeVideoScenePlan(
       .filter(isRecord)
       .map((reference) => ({ name: normalizeString(reference.name), use: normalizeString(reference.use) })),
     oneTake: plannerOutput.oneTake === true,
+    timed: plannerOutput.timed === true,
     shots,
   };
 
@@ -4466,6 +4469,8 @@ const STATED_CLOCK = /(?<![\d.:])\d{1,2}:\d{2}(?:\.\d{1,2})?(?!\d|:\d|\.\d)/g;
 const STATED_LENGTH = new RegExp(`(${STATED_TIME})${SECONDS_UNIT}`, 'gi');
 /** A time a shot starts at, said in seconds: "3s: she runs", "[3s]", "at 3 seconds", "after 3 seconds". */
 const STATED_START = new RegExp(`\\b(?:at|after|from|until) (${STATED_TIME})${SECONDS_UNIT}|(${STATED_TIME})${SECONDS_UNIT}(?= ?[:\\])])`, 'gi');
+/** A time in quotes, which no one says: "duration": "4s", "0:00-0:04". */
+const QUOTED_TIME = /["'](\d[\d .:–—-]{0,16}(?:s|secs?|seconds?)?)["']/gi;
 const SECONDS_IN_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 
 function statedSeconds(time: string): number {
@@ -4487,13 +4492,13 @@ const sameSeconds = (one: number, other: number) => Math.abs(one - other) < 0.05
  * planner may make two shots of one stretch. A length alone
  * ("hold on her face for 3 seconds") goes to a shot that long, first to one whose own line fits in it
  * (`needed`), and to no more shots than it is said of. Where the prompt has every length or every cut of
- * the plan, however it writes them, every cut is theirs.
+ * the plan, however it writes them, or the planner says the shots are timed (`timed`), every cut is theirs.
  * What the prompt quotes times nothing, nor does the clip's own length.
  */
 function creatorTimings(
   asked: string,
   seconds: Array<number | null>,
-  { clipSeconds, opensAt, needed }: { clipSeconds: number | null; opensAt: number; needed: number[] },
+  { clipSeconds, opensAt, needed, timed }: { clipSeconds: number | null; opensAt: number; needed: number[]; timed: boolean },
 ): { cuts: Map<number, number>; kept: Set<number> } {
   const text = normalizeWhitespace(asked)
     .replace(/\bfor a second\b/gi, 'for 1 second')
@@ -4565,7 +4570,7 @@ function creatorTimings(
   };
   const saysEveryCut = (lengths.length > 0 || clock.length > 0 || /\bseconds? \d/i.test(text))
     && ((last > 1 && saidInOrder(ends.slice(0, -1))) || (last > 0 && saidInOrder(seconds)));
-  const everyCutIsTheirs = (kept.size === seconds.length || saysEveryCut) && (clipSeconds === null || sameSeconds(ends[last], clipSeconds));
+  const everyCutIsTheirs = (timed || kept.size === seconds.length || saysEveryCut) && (clipSeconds === null || sameSeconds(ends[last], clipSeconds));
   const cuts = new Map(ends.flatMap((end, index): Array<[number, number]> => (
     index < last && (everyCutIsTheirs || stated.some((time) => sameSeconds(time, end))) ? [[index, end]] : []
   )));
@@ -4882,14 +4887,21 @@ function compileSectionedBriefPrompt(
   const clipSeconds = statedClipSeconds(plan, context);
   const asked = withoutQuotedStretches(userPrompt);
   const opensAt = sheetPanels.length > 0 ? BRIEF_SHEET_HOLD_SECONDS : 0;
-  const needed = shots.map((shot, index) => briefSpeechSeconds(shot.dialogue, { closesClip: index === last }));
+  // Timings the creator wrote are theirs, whatever their lines need. The planner says whether they timed
+  // the shots, in whatever language or format; what the prompt itself shows of it is read too, for a
+  // planner that missed it.
+  const needed = shots.map((shot, index) => (plan.timed ? 0 : briefSpeechSeconds(shot.dialogue, { closesClip: index === last })));
   // The planner's shots start the clip, or after the sheet's second where it left that out of them itself.
   const plannedSum = shots.reduce((sum, { seconds }) => sum + (seconds ?? 0), 0);
   const plannedFrom = clipSeconds === null ? opensAt : Math.min(opensAt, Math.max(0, clipSeconds - plannedSum));
-  // Timings the creator wrote are theirs, whatever their lines need.
-  const timings = creatorTimings(asked, shots.map(({ seconds }) => seconds), { clipSeconds, opensAt: plannedFrom, needed });
+  const unquotedTimes = userPrompt.replace(QUOTED_TIME, ' $1 ');
+  const timings = creatorTimings(
+    unquotedTimes === userPrompt ? asked : withoutQuotedStretches(unquotedTimes),
+    shots.map(({ seconds }) => seconds),
+    { clipSeconds, opensAt: plannedFrom, needed, timed: plan.timed },
+  );
   const planned = shots.map(({ seconds, actionBeat }, index) => (
-    seconds !== null && shots.length > 1 && !timings.kept.has(index) && OPENS_ON_IMPACT_DRAWING.test(actionBeat)
+    seconds !== null && shots.length > 1 && !plan.timed && !timings.kept.has(index) && OPENS_ON_IMPACT_DRAWING.test(actionBeat)
       ? Math.min(seconds, IMPACT_DRAWING_SECONDS)
       : seconds
   ));

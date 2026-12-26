@@ -37,6 +37,7 @@ function plan(overrides: Record<string, unknown> = {}) {
     sheetPanels: [],
     references: [],
     oneTake: false,
+    timed: false,
     constraints: ['MIRA keeps her red scarf in every shot.'],
     shots: [
       { index: 1, seconds: 1.5, actionBeat: 'MIRA bursts into a sprint.', camera: 'Low wide shot from behind.', transition: '', dialogue: '' },
@@ -293,6 +294,36 @@ describe('Kling 4.5 Preview enhancer playbook', () => {
     for (const list of [...starts(3, 9), ...lengths(3, 6, 6)]) expect(cuts([3, 6, 6], list, sheet), list).toEqual([3, 9, 15]);
     // Numbers alone time nothing: the line still gets the time it needs.
     expect(cuts([4, 3, 3], '4 friends, 3 dogs and 3 cats; she talks', { duration: 10 })[1]).toBeGreaterThan(7.5);
+  });
+
+  it('leaves the timings alone where the writer says the creator timed the shots, in any language or format', () => {
+    // A list in JSON or in another language lost its cuts to a rule that looked for an English word for
+    // seconds (sixth review of #1215). The writer reads them all, so its plan says so.
+    const shots = shotsWith([1, 3, 6]).slice(0, 3);
+    shots[0] = { ...shots[0], actionBeat: 'Impact frame, a white slash on black.' };
+    shots[1] = { ...shots[1], dialogue: 'MIRA: "I told you I would be here well before the rain did"' };
+    shots[2] = { ...shots[2], dialogue: '' };
+    const windows = (timed: unknown, context: EnhancerContext = { duration: 10 }, extra: Record<string, unknown> = {}) => (
+      windowsOf(compiled(plan({ shots, timed, ...extra }), context, 'kling-4.5-preview', 'Toma uno, cuatro segundos'))
+    );
+    expect(windows(true)).toEqual(['0-1', '1-4', '4-10']);
+    expect(windows(false)[0]).toBe('0-0.3');
+    expect(windows(undefined)[0]).toBe('0-0.3');
+    // Behind a sheet its second comes out of the first shot, and timings that do not fill the clip are scaled as they are.
+    const sheet = { duration: 15, hasStartImage: true, frameImageUrls: ['https://cdn.example/sheet.png'] };
+    expect(windows(true, sheet, { sheetPanels: ['MIRA', 'the roof'], shots: shotsWith([3, 6, 6]).slice(0, 3) })).toEqual(['1-3', '3-9', '9-15']);
+    expect(windows(true, { duration: 20 })).toEqual(['0-2', '2-8', '8-20']);
+    const short = [3, 1, 1].map((seconds, index) => ({ ...shots[index], seconds, actionBeat: 'She moves.' }));
+    expect(windows(true, { duration: 10 }, { shots: short })).toEqual(['0-6', '6-8', '8-10']);
+    expect(windows(false, { duration: 10 }, { shots: short })).not.toEqual(['0-6', '6-8', '8-10']);
+    expect(getPlannerResponseSchema('kling-4.5-preview')).toMatchObject({ required: expect.arrayContaining(['timed']), properties: { timed: { type: 'boolean' } } });
+    expect(buildEnhancerSystemPrompt('video', 'kling-4.5-preview', { duration: 15 }, 'a fight')).toContain('- timed is true only when the creator gave the shots their own times or lengths');
+  });
+
+  it('reads a time in quotes, which is no line', () => {
+    const shots = [4, 3, 3].map((seconds, index) => ({ index: index + 1, seconds, actionBeat: 'She moves.', camera: 'Wide.', transition: '', dialogue: index === 1 ? 'MIRA: "I told you I would be here well before the rain did"' : '' }));
+    const json = '{"shots":[{"duration":"4s","action":"wide of the street"},{"duration":"3 seconds","action":"she talks"},{"duration":"3s","action":"her smile"}]}';
+    expect(windowsOf(compiled(plan({ shots }), { duration: 10 }, 'kling-4.5-preview', json))).toEqual(['0-4', '4-7', '7-10']);
   });
 
   it('reads half a second', () => {
