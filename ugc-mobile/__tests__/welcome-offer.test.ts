@@ -1,4 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +35,7 @@ import {
   useWelcomeOfferCredits,
   WELCOME_OFFER_STORAGE_KEY,
 } from '../lib/welcome-offer';
+import { WELCOME_OFFER_STALE_MS } from '../lib/welcome-popup-policy/welcome-offer';
 import { endWelcomePromise, resetWelcomePromiseForTests } from '../lib/welcome-promise';
 
 // Owner, 2026-12-27: the "25 credits" texts follow the server's amount, so changing it needs no
@@ -116,6 +120,38 @@ describe('the credits a signed-out visitor is promised', () => {
   it('are said even where the phone cannot keep them', async () => {
     storage.throwWrites = true;
     expect((await mount())()).toBe(60);
+  });
+
+  it('are asked for again when the app comes back after five minutes, and not sooner', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const comeBack = () => act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await settle();
+    });
+    try {
+      const credits = await mount();
+      auth.api.getWelcomeOffer.mockResolvedValue({ credits: null });
+
+      vi.setSystemTime(Date.now() + WELCOME_OFFER_STALE_MS - 1_000);
+      await comeBack();
+      expect(auth.api.getWelcomeOffer).toHaveBeenCalledTimes(1);
+      expect(credits()).toBe(60);
+
+      vi.setSystemTime(Date.now() + 2_000);
+      await comeBack();
+      expect(auth.api.getWelcomeOffer).toHaveBeenCalledTimes(2);
+      expect(credits()).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+    }
+  });
+
+  it('are read and asked for by the root layout', () => {
+    const layout = readFileSync(path.join(__dirname, '../app/_layout.tsx'), 'utf8');
+    expect(layout).toMatch(/^void loadWelcomeOffer\(\);$/m);
+    expect(layout).toMatch(/^\s+<WelcomeOfferRefresh \/>$/m);
   });
 
   it.each([

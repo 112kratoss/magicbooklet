@@ -3,7 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 // The top bar's "Sign in · 25 free credits" names the welcome program's own amount (owner,
 // 2026-12-27), asked of /api/credits/welcome/offer and kept in the browser. The figure is drawn by
 // the style sheet from the root element, so a later page opens on the amount last told instead of
-// 25 and then a change. The route's answers are given here; the server stub's program says 25.
+// 25 and then a change. The first test asks the real route, which reads the server stub's program
+// (25); the second gives the route's answers itself.
 
 // In `next dev` a page compiles on its first request.
 const COLD_PAGE = { timeout: 60_000 };
@@ -13,6 +14,13 @@ test.describe.configure({ timeout: 180_000 });
 const pill = (page: Page) => page.locator('header a[aria-label^="Sign in"]').first();
 const drawnFigure = (page: Page) => pill(page).locator('.welcome-offer-figure')
   .evaluate((figure) => getComputedStyle(figure, '::before').content);
+
+test('the route says the program’s amount to anyone, and lets the edge keep it', async ({ request }) => {
+  const response = await request.get('/api/credits/welcome/offer', COLD_PAGE);
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ credits: 25 });
+  expect(response.headers()['cache-control']).toBe('public, max-age=0, s-maxage=60, stale-while-revalidate=60');
+});
 
 test('a visitor reads the amount the server gives, and the next page opens on it', async ({ page }) => {
   let offer: { credits: number | null } = { credits: 60 };

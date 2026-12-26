@@ -88,7 +88,7 @@ export default function AppShellAccountFallback({
             <span className="welcome-offer-figure" style={OPENING_FIGURE} />
             {/* A narrow phone's bar keeps "25 free" (`.app-shell-sign-in-credits` in globals.css). */}
             {' free'}
-            <span className="app-shell-sign-in-credits"> credits</span>
+            <span className="app-shell-sign-in-credits">{welcomeCredits === 1 ? ' credit' : ' credits'}</span>
           </span>
         </span>
       ) : null}

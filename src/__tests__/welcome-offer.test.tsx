@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AppShellAccountFallback from '@/components/AppShellAccountFallback';
 import { refreshWelcomeOffer, resetWelcomeOfferForTests, useWelcomeOfferCredits } from '@/lib/welcome-offer';
 import { WELCOME_OFFER_FIGURE_PROPERTY, WELCOME_OFFER_RESTORE, WELCOME_OFFER_STORAGE_KEY } from '@/lib/welcome-offer-restore';
-import { resetWelcomePromiseForTests, WELCOME_PROMISE_STORAGE_KEY } from '@/lib/welcome-promise';
+import { endWelcomePromise, resetWelcomePromiseForTests, WELCOME_PROMISE_STORAGE_KEY } from '@/lib/welcome-promise';
 import {
   readWelcomeOffer,
   WELCOME_OFFER_OPENING_CREDITS,
@@ -36,6 +36,7 @@ const answers = (body: unknown, init?: ResponseInit) => fetchMock.mockImplementa
 function reset() {
   window.localStorage.clear();
   delete root.dataset.welcomePromise;
+  delete root.dataset.authHint;
   resetWelcomePromiseForTests();
   resetWelcomeOfferForTests();
 }
@@ -109,6 +110,18 @@ describe('the top bar', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('asks where a session cookie turned out to hold no account, whose mark stays on the page', async () => {
+    root.dataset.authHint = 'signed-in';
+    render(<AppShellAccountFallback />);
+    expect(await screen.findByRole('link', { name: 'Sign in for 60 free credits' })).toBeInTheDocument();
+  });
+
+  it('says one credit as one', async () => {
+    answers({ credits: 1 });
+    render(<AppShellAccountFallback />);
+    expect(await screen.findByRole('link', { name: 'Sign in for 1 free credit' })).toHaveTextContent(/ free credit$/);
+  });
+
   it('asks nothing there from a page drawn ahead of time either, whose first render still promises', () => {
     const html = renderToString(<AppShellAccountFallback />);
     window.localStorage.setItem(WELCOME_PROMISE_STORAGE_KEY, '2026-11-09T10:00:00.000Z');
@@ -122,6 +135,70 @@ describe('the top bar', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     view.unmount();
     container.remove();
+  });
+});
+
+// Review of #1216: with two tabs open the bar drew 25 while its link said 60.
+describe('another tab', () => {
+  const keep = (value: unknown) => window.localStorage.setItem(WELCOME_OFFER_STORAGE_KEY, JSON.stringify(value));
+
+  it.each([
+    ['nothing', null],
+    ['no offer', { credits: null, at: 0 }],
+  ])('answered after this page’s inline script read %s: the drawn figure and the name agree', (_before, before) => {
+    if (before) keep(before);
+    restore();
+    keep({ credits: 60, at: NOW });
+
+    render(<AppShellAccountFallback />);
+    expect(screen.getByRole('link', { name: 'Sign in for 60 free credits' })).toBeInTheDocument();
+    expect(figure()).toBe('"60"');
+    expect(root.dataset.welcomeOffer).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('answered while this one is open: this one says it too, and does not ask again', () => {
+    keep({ credits: 40, at: NOW - 60_000 });
+    render(<AppShellAccountFallback />);
+
+    keep({ credits: 60, at: NOW });
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: WELCOME_OFFER_STORAGE_KEY })); });
+    expect(screen.getByRole('link', { name: 'Sign in for 60 free credits' })).toBeInTheDocument();
+    expect(figure()).toBe('"60"');
+
+    window.localStorage.removeItem(WELCOME_OFFER_STORAGE_KEY);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null })); });
+    expect(screen.getByRole('link', { name: 'Sign in for 60 free credits' })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('a page left open', () => {
+  const comeBack = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+  it('asks again when the visitor comes back to it, and not within five minutes', async () => {
+    render(<AppShellAccountFallback />);
+    await screen.findByRole('link', { name: 'Sign in for 60 free credits' });
+
+    answers({ credits: null });
+    vi.setSystemTime(NOW + WELCOME_OFFER_STALE_MS - 1);
+    await comeBack();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(NOW + WELCOME_OFFER_STALE_MS);
+    await comeBack();
+    expect(await screen.findByRole('link', { name: 'Sign in' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks nothing once an account has signed in there', async () => {
+    render(<AppShellAccountFallback />);
+    await screen.findByRole('link', { name: 'Sign in for 60 free credits' });
+    act(() => endWelcomePromise());
+
+    vi.setSystemTime(NOW + WELCOME_OFFER_STALE_MS);
+    await comeBack();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -15,8 +15,8 @@ import { useWelcomePromise } from './welcome-promise';
  * server's (owner, 2026-12-27), so changing it needs no app update.
  *
  * `components/welcome-offer-refresh.tsx` asks for it. The last answer is kept
- * on the phone and read at launch, so only a phone new to the app opens on
- * `WELCOME_OFFER_OPENING_CREDITS`. The web's half is `src/lib/welcome-offer.ts`.
+ * on the phone and its read is started at launch (nothing waits for it), so a
+ * phone new to the app opens on `WELCOME_OFFER_OPENING_CREDITS`. The web's half is `src/lib/welcome-offer.ts`.
  */
 export const WELCOME_OFFER_STORAGE_KEY = 'magicbooklet.welcome-offer.v1';
 
@@ -36,7 +36,7 @@ function publish(next: WelcomeOffer) {
   for (const listener of listeners) listener();
 }
 
-/** Reads the kept answer once. Called at launch from `app/_layout.tsx`, before Home draws its top bar. */
+/** Reads the kept answer once. Started at launch from `app/_layout.tsx`; Home does not wait for it. */
 export function loadWelcomeOffer(): Promise<void> {
   loading ??= (async () => {
     try {
