@@ -982,7 +982,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
     const now = context.deps.now();
     const since = busySinceMs ?? now;
     if (now - since > BUSY_GIVE_UP_MS) return { patch: failPatch(context, 'provider'), continue: false };
-    return { patch: { busy_since: new Date(since).toISOString() }, continue: false, waitMs: BUSY_RETRY_MS };
+    return { patch: { busy_since: new Date(since).toISOString(), unchecked_since: null }, continue: false, waitMs: BUSY_RETRY_MS };
   }
 
   const key = animeStudioStartKey(current.id, step, tryNumber);
@@ -1030,7 +1030,7 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
         if (held) return { patch: { [idField]: held, ...NOT_WAITING }, continue: false, waitMs: WAIT_MS };
         const since = busySinceMs ?? now;
         if (now - since > BUSY_GIVE_UP_MS) return { patch: failPatch(context, 'provider'), continue: false };
-        return { patch: { busy_since: new Date(since).toISOString() }, continue: false, waitMs: BUSY_RETRY_MS };
+        return { patch: { busy_since: new Date(since).toISOString(), unchecked_since: null }, continue: false, waitMs: BUSY_RETRY_MS };
       }
       case 'unchecked': {
         const since = current.unchecked_since ? Date.parse(current.unchecked_since) : now;

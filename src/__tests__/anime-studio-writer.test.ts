@@ -125,6 +125,12 @@ describe('name stripping', () => {
     expect(findBannedNames('ゴンだ！', cast)).toHaveLength(1);
   });
 
+  it('finds a name of two letters where a name can stand, and not in the words it is half of', () => {
+    const two = bannedNameReplacements({ cast: [{ sourceNames: ['いの'], screenName: 'THE FLORIST' }, { sourceNames: ['레이'], screenName: 'THE PILOT' }], sourceWorks: [] });
+    for (const said of ['いのがきた', 'いの、にげて！', 'ねえ、いのちゃん', '레이가 온다', '레이!', '레이에게는 비밀']) expect(findBannedNames(said, two), said).toHaveLength(1);
+    for (const said of ['いのちをかける', 'しあいのあと', '레이저 발사', '플레이 시작']) expect(findBannedNames(said, two), said).toEqual([]);
+  });
+
   it('never matches inside an ordinary word', () => {
     const short = bannedNameReplacements({ cast: [{ sourceNames: ['Ace'], screenName: 'THE FIRE FIST' }], sourceWorks: [] });
     expect(stripBannedNames('Ace drifts through space.', short)).toBe('THE FIRE FIST drifts through space.');

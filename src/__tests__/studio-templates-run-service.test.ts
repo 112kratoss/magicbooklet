@@ -1022,6 +1022,9 @@ describe('a picture our own check could not read', () => {
     tick(20);
     deps.start.mockRejectedValueOnce(unchecked());
     expect(await pass()).toMatchObject({ status: 'filming', failure_reason: null });
+    // The price could not be read for a while, which says nothing of the picture: its time begins over.
+    deps.quote.mockRejectedValueOnce(new Error('catalog away'));
+    expect(await pass()).toMatchObject({ status: 'filming', unchecked_since: null });
     // The provider's own wait goes on beside it, and ends the run in its time.
     tick(11);
     deps.start.mockRejectedValueOnce(new GenerationServiceError('busy', 503, 'provider_busy'));

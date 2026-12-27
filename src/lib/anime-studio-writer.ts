@@ -377,6 +377,21 @@ export function standingApart(words: string, body: string): string {
   return `${before && `(?<!${before})`}${body}${after && `(?!${after})`}`;
 }
 
+const HIRAGANA_NAME = /^\p{Script=Hiragana}{2}$/u;
+const HANGUL_NAME = /^\p{Script=Hangul}{2}$/u;
+/** What follows a name of two letters: いの is somebody in "いのが" and "いのちゃん", and nobody in いのち. */
+const HIRAGANA_PARTICLE = '[がをはにのともへでや]';
+const HANGUL_PARTICLE = '(?:이|가|은|는|을|를|의|와|과|도|에|야|아|님|씨|랑|로|만|에게|한테|부터|까지|처럼)';
+
+/** `standingApart` for a name. One of two letters is half of many words, so it takes what a name takes and no other letter. */
+function nameApart(name: string, body: string): string {
+  if (HANGUL_NAME.test(name)) return `(?<!\\p{Script=Hangul})${body}(?=${HANGUL_PARTICLE}{0,2}(?!\\p{Script=Hangul}))`;
+  if (HIRAGANA_NAME.test(name)) {
+    return `(?<=^|\\P{Script=Hiragana}|${HIRAGANA_PARTICLE})${body}(?=$|\\P{Script=Hiragana}|${HIRAGANA_PARTICLE}|さん|ちゃん|くん|さま|たち)`;
+  }
+  return standingApart(name, body);
+}
+
 /** The least a name is known by: shorter, it would be found in ordinary words. */
 export function isNameLong(name: string): boolean {
   const letters = [...name.trim()];
@@ -529,7 +544,7 @@ export function bannedNamePattern({ name, caseSensitive, exact }: Pick<BannedNam
   const body = caseSensitive
     ? `${article && `${anyOf(spellings(article.toLowerCase()))} `}${anyOf(exact ? [name] : spellings(word))}`
     : escapeRegExp(name);
-  return new RegExp(standingApart(name, `${body}(?:['’][sS])?`), caseSensitive ? flags : `${flags}i`);
+  return new RegExp(nameApart(name, `${body}(?:['’][sS])?`), caseSensitive ? flags : `${flags}i`);
 }
 
 /** Replaces every banned name in a text, then tidies the spaces and punctuation a removal leaves. */
@@ -875,7 +890,10 @@ export async function writeStudioScene(
   // One that read as sexual is not given back the line its editor took out.
   const script = answered && previous?.script ? withKept(answered, previous.script, input.rewrite?.refusal === 'content_filter') : answered;
   // A line that calls somebody by name is left out whole: without the name it may be half a sentence.
-  const lines = (script ? scriptLines(script) : []).filter(({ words }) => findBannedNames(words, replacements).length === 0);
+  // So is one that joins a name to a word ("ルフィパンチ！"), where a name of three letters is no chance.
+  const joined = [...named, ...formerCast].flatMap(({ sourceNames }) => sourceNames).filter((name) => /^[\p{Script=Katakana}ー]{3,}$/u.test(name));
+  const lines = (script ? scriptLines(script) : [])
+    .filter(({ words }) => findBannedNames(words, replacements).length === 0 && !joined.some((name) => words.includes(name)));
   // Whatever a rewrite says of them, a flagged film is made again of the same people exactly (owner,
   // 2026-12-23): only somebody real, or a scene that was sexual, is ever told differently.
   const sameCast = input.rewrite?.refusal === 'content_filter' && leftOut !== true ? withKeptLooks(named, input.rewrite.previous.cast) : null;
@@ -955,7 +973,8 @@ export async function writeStudioScene(
     scene,
     ...(script ? { script, lines } : {}),
     drawsFrame: drawsOwnFrame,
-    framePrompt,
+    // Of a frame that is kept as well: the next rewrite is told what it shows.
+    framePrompt: filmsOwnFrame ? ownFrame : framePrompt,
     brief,
     ...(formerCast.length ? { formerCast } : {}),
     ...(withoutFrame ? { filmWithoutFrame: true } : {}),

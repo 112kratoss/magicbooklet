@@ -376,9 +376,10 @@ function briefOf(script: AnimeStudioScript, film: Film): string {
     palette && `PALETTE: ${palette}`,
     cast.length > 0 && `CHARACTERS:\n${cast.join('\n')}`,
     place && `PLACE: ${place}`,
-    light && `LIGHT: ${light}`,
+    // Not "LIGHT": the names are taken out of the whole brief, and somebody may be called that.
+    light && `LIGHTING: ${light}`,
     script.oneTake || script.shots.length === 1
-      ? 'CAMERA: One continuous shot, no cuts: the times below are beats of the same move.'
+      ? `CAMERA: ${sheet ? 'After the sheet, one' : 'One'} continuous shot, no cuts: the times below are beats of the same move.`
       : 'CAMERA: Hard cuts, each on a movement that carries across the cut. Every shot starts where the last one left both bodies.',
     `SHOTS:\n${shots.join('\n')}`,
     script.sound && `SOUND: ${script.sound}`,

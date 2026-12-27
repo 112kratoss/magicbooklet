@@ -74,6 +74,16 @@ describe('the one writer of Anime Studio', () => {
     expect(scene.lines).toEqual([]);
     expect(scene.brief).toContain('Nobody speaks a word.');
     expect(scene.brief).not.toContain('Take this');
+    // Joined to another word, a name is still one.
+    const joined = { ...SCRIPT, step2Cast: [SCRIPT.step2Cast[0], { ...SCRIPT.step2Cast[1], sourceNames: ['Luffy', 'ルフィ'] }], step4Script: [shot({ line: line({ words: 'ルフィパンチ！' }) }), shot()] };
+    expect((await write({}, joined)).scene.lines).toEqual([]);
+  });
+
+  it('keeps its own headings whoever is in the film', async () => {
+    const light = { ...SCRIPT, step2Cast: [{ ...SCRIPT.step2Cast[0], sourceNames: ['Light Yagami', 'Light'], screenName: 'THE STUDENT' }, SCRIPT.step2Cast[1]] };
+    const { brief } = (await write({}, light)).scene;
+    expect(brief).toContain('LIGHTING: Hard noon sun');
+    expect(brief.match(/^THE STUDENT:/gm)).toHaveLength(1);
   });
 
   it('is asked again for a script with nothing to film, or no first picture', async () => {
@@ -180,6 +190,8 @@ describe('a script as a brief', () => {
     expect(brief).toMatch(/^THE FIRST FRAME IS A REFERENCE SHEET[^]*HARD CUT to shot 1/);
     const times = [...brief.matchAll(/^([\d.]+)-([\d.]+)s:/gm)].map(([, from, to]) => [Number(from), Number(to)]);
     expect([times[0][0], times.at(-1)?.[1]]).toEqual([1, 15]);
+    // Its cut away is no cut in the take.
+    expect((await write({ givenFrameUrl: START }, { ...sheet, step3OneTake: true })).scene.brief).toContain('CAMERA: After the sheet, one continuous shot, no cuts');
     // A frame the run draws is never one, whatever the script says of it.
     expect((await write({}, { ...sheet, step6FramePrompt: SCRIPT.step6FramePrompt })).scene.brief).not.toContain('REFERENCE SHEET');
     expect(animeStudioInstructions({ ...INPUT, givenFrameUrl: START })).toContain('a character sheet, a storyboard');
@@ -219,7 +231,8 @@ describe('a refused film', () => {
     const { scene } = await write({ runHasFrame: true, rewrite: refused(first) }, restyled);
     expect(scene.cast.map(({ look }) => look)).toEqual(first.cast.map(({ look }) => look));
     expect(scene.brief).not.toContain('Somebody else.');
-    expect(scene.drawsFrame).toBe(false);
+    // Its prompt stays with it, for whoever has to be told what the picture shows.
+    expect(scene).toMatchObject({ drawsFrame: false, framePrompt: first.framePrompt });
     // One whose picture was refused draws it again, from the words it had where the edit gives none.
     const again = await write({ rewrite: refused(first, { refusedStep: 'frame', redrawFrame: true }) }, { ...SCRIPT, step6FramePrompt: '' });
     expect(again.scene).toMatchObject({ drawsFrame: true, framePrompt: first.framePrompt });

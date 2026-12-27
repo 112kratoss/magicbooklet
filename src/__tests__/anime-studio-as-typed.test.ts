@@ -174,6 +174,7 @@ describe('a whole prompt the film model turned down', () => {
   it('says what it left out, tidies only there, and leaves every other word as it was typed', async () => {
     expect(await swapped('A duel in the style of Demon Slayer. In .5 seconds  he turns , fast.', { bSourceWorks: ['Demon Slayer'] }))
       .toMatchObject({ brief: 'A duel. In .5 seconds  he turns , fast.', told: ['Demon Slayer>'] });
+    expect((await swapped('A hero from "One Piece" on a roof.', { bSourceWorks: ['One Piece'] })).brief).not.toMatch(/"/);
     expect((await swapped('A bleach x one piece fight (by Toei).', { bSourceWorks: ['Bleach', 'One Piece', 'Toei'] })).brief).toBe('A fight.');
   });
 
@@ -182,6 +183,26 @@ describe('a whole prompt the film model turned down', () => {
     expect(first.brief).toBe('THE SWORDSMAN hits Sasuke.');
     const second = await swapped('Ichigo hits Sasuke.', { aCast: [member(['Ichigo'], 'SOMEBODY ELSE'), member(['Sasuke'], 'THE DARK NINJA')] }, first);
     expect(second).toMatchObject({ brief: 'THE SWORDSMAN hits THE DARK NINJA.', told: ['Ichigo>THE SWORDSMAN', 'Sasuke>THE DARK NINJA'] });
+    // Of somebody it did find, a spelling it missed.
+    const typed = 'Naruto runs. Then naruto jumps.';
+    const once = (await swapped(typed, { aCast: [member(['Naruto'], 'THE BLONDE NINJA')] })).scene!;
+    expect(once.brief).toBe('THE BLONDE NINJA runs. Then naruto jumps.');
+    expect((await swapped(typed, { aCast: [member(['Naruto'], 'ANYBODY', ['naruto'])] }, once)).brief).toBe('THE BLONDE NINJA runs. Then THE BLONDE NINJA jumps.');
+  });
+
+  it('changes an ordinary word where it opens a sentence too, and one with a capital only as it is written', async () => {
+    expect((await swapped('Blood falls. He wipes the blood off.', { cChanges: [{ from: 'blood', to: 'dust' }] })).brief).toBe('Dust falls. He wipes the dust off.');
+    expect((await swapped('The Leaf Village, a leaf on the wind.', { cChanges: [{ from: 'Leaf', to: 'Hidden' }] })).brief).toBe('The Hidden Village, a leaf on the wind.');
+  });
+
+  it('has a name that is an ordinary word changed only where it is the name', async () => {
+    const light = { aCast: [member(['Light Yagami', 'Light'], 'THE STUDENT', ['light yagami'])], cChanges: [{ from: 'light looks up', to: 'THE STUDENT looks up' }] };
+    expect((await swapped('light yagami sits, light falls on the desk. light looks up.', light)).brief)
+      .toBe('THE STUDENT sits, light falls on the desk. THE STUDENT looks up.');
+    const call = answering({ aCast: [], bSourceWorks: [], cChanges: [] });
+    const rewrite = { level: 1 as const, refusal: 'content_filter' as const, refusedStep: 'video' as const, redrawFrame: false, previous: sceneAsTyped(PROMPT, 'x') };
+    await rewordTypedPrompt({ ...base, rewrite }, { call: call as never, now: Date.now });
+    expect(call.mock.calls[0][0]).toContain('never a name in small letters that is an ordinary word too');
   });
 
   it('is left to a writer when its new words no longer fit the film model', async () => {
