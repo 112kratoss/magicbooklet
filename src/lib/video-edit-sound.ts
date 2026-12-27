@@ -108,7 +108,7 @@ export function soundPeaks(channels: readonly Float32Array[], count: number): nu
     const from = Math.floor((index * length) / count);
     const to = Math.max(from + 1, Math.floor(((index + 1) * length) / count));
     let peak = 0;
-    for (const channel of channels) for (let at = from; at < Math.min(length, to); at += 8) peak = Math.max(peak, Math.abs(channel[at]));
+    for (const channel of channels) for (let at = from; at < Math.min(length, to); at++) peak = Math.max(peak, Math.abs(channel[at]));
     return Math.min(1, peak);
   });
 }

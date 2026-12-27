@@ -185,10 +185,7 @@ function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace: (shot
         {isClip ? (
           <EditSection title={words.shot.sound}>
             <EditSlider label={words.shot.speed} value={shot.speed} min={L.speedMin} max={L.speedMax} step={0.05} show={(value) => `${Math.round(value * 100) / 100}×`} onChange={(speed) => set({ speed }, 'speed')} onDone={done} />
-            <EditSlider label={words.shot.volume} value={shot.volume} min={0} max={L.volumeMax} step={0.01} show={percent} disabled={shot.muted} onChange={(volume) => set({ volume }, 'volume')} onDone={done} />
-            <EditSlider label={words.shot.fadeIn} value={shot.fadeIn} min={0} max={5} step={0.1} show={words.seconds} onChange={(fadeIn) => set({ fadeIn }, 'fade-in')} onDone={done} />
-            <EditSlider label={words.shot.fadeOut} value={shot.fadeOut} min={0} max={5} step={0.1} show={words.seconds} onChange={(fadeOut) => set({ fadeOut }, 'fade-out')} onDone={done} />
-            <Button variant="secondary" onClick={() => void studio.change((doc) => detachSound(doc, shot.id, source.name || words.shot.title(index + 1)))}>{words.shot.detach}</Button>
+            <OwnSoundFields placed={placed} />
           </EditSection>
         ) : null}
         <EditSection title={words.shot.picture}>
@@ -215,6 +212,35 @@ function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace: (shot
           ) : null}
         </EditSection>
       </div>
+    </div>
+  );
+}
+
+/** How loud the clip's own sound is, how it comes and goes, and the way to make it a sound of its own. */
+function OwnSoundFields({ placed: { shot, index } }: { placed: PlacedShot }) {
+  const { studio } = useEditRoom();
+  const { name } = useEditSource(shot.source);
+  const set = (patch: ShotPatch, gesture: string) => void studio.change((doc) => setShot(doc, shot.id, patch), { gesture: `${gesture}-${shot.id}` });
+  const done = () => studio.settle();
+  return (
+    <>
+      <EditSlider label={words.shot.volume} value={shot.volume} min={0} max={L.volumeMax} step={0.01} show={percent} disabled={shot.muted} onChange={(volume) => set({ volume }, 'volume')} onDone={done} />
+      <EditSlider label={words.shot.fadeIn} value={shot.fadeIn} min={0} max={5} step={0.1} show={words.seconds} onChange={(fadeIn) => set({ fadeIn }, 'fade-in')} onDone={done} />
+      <EditSlider label={words.shot.fadeOut} value={shot.fadeOut} min={0} max={5} step={0.1} show={words.seconds} onChange={(fadeOut) => set({ fadeOut }, 'fade-out')} onDone={done} />
+      <Button variant="secondary" onClick={() => void studio.change((doc) => detachSound(doc, shot.id, name || words.shot.title(index + 1)))}>{words.shot.detach}</Button>
+    </>
+  );
+}
+
+/** The strip under a shot, chosen by itself. */
+function OwnSoundPanel({ placed }: { placed: PlacedShot }) {
+  const { studio } = useEditRoom();
+  const { shot, index } = placed;
+  return (
+    <div style={EDIT_STACK_STYLE} data-edit-panel="own-sound">
+      <PanelTitle title={words.shot.ownSound(index + 1)} about={words.shot.long(placed.end - placed.start)} />
+      <EditSwitch label={words.shot.mute} value={shot.muted} onChange={(muted) => void studio.change((doc) => setShot(doc, shot.id, { muted }))} />
+      <OwnSoundFields placed={placed} />
     </div>
   );
 }
@@ -411,11 +437,12 @@ export default function EditPanel({ onAdd, onReplace }: { onAdd: (index: number)
     // Another thing chosen is another panel: it starts at its top.
     <aside key={`${selection?.kind ?? 'film'}-${id ?? ''}`} style={EDIT_PANEL_STYLE} data-edit-side>
       {selection?.kind === 'join' && shot && shot.index > 0 ? <JoinPanel placed={shot} before={plan.shots[shot.index - 1]} onAdd={onAdd} />
-        : shot ? <ShotPanel placed={shot} onReplace={onReplace} />
-          : text ? <TextPanel placed={text} />
-            : layer ? <LayerPanel placed={layer} />
-              : sound ? <SoundPanel placed={sound} />
-                : <FilmPanel />}
+        : selection?.kind === 'own-sound' && shot ? <OwnSoundPanel placed={shot} />
+          : shot ? <ShotPanel placed={shot} onReplace={onReplace} />
+            : text ? <TextPanel placed={text} />
+              : layer ? <LayerPanel placed={layer} />
+                : sound ? <SoundPanel placed={sound} />
+                  : <FilmPanel />}
     </aside>
   );
 }

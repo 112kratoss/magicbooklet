@@ -162,7 +162,7 @@ export const ROW_END_TILE_STYLE: CSSProperties = {
 export const ROW_FILM_TILE_STYLE: CSSProperties = { ...ROW_END_TILE_STYLE, position: 'static', borderColor: 'var(--ui-primary)', color: 'var(--ui-primary-strong)' };
 export const ROW_PLAYHEAD_STYLE: CSSProperties = { position: 'absolute', top: '4px', bottom: 0, width: '2px', marginLeft: '-1px', backgroundColor: 'var(--ui-text-primary)', pointerEvents: 'none', zIndex: 3 };
 export const ROW_PLAYHEAD_TOP_STYLE: CSSProperties = { position: 'absolute', top: 0, left: '-5px', width: '12px', height: '12px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-text-primary)' };
-export const ROW_DROP_STYLE: CSSProperties = { position: 'absolute', top: '-3px', height: `${ROW_HEIGHT + 6}px`, width: '4px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-primary)', pointerEvents: 'none', zIndex: 4 };
+export const ROW_DROP_STYLE: CSSProperties = { position: 'absolute', top: '-3px', width: '4px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-primary)', pointerEvents: 'none', zIndex: 4 };
 export const LANE_BAR_STYLE: CSSProperties = {
   position: 'absolute',
   height: `${LANE_HEIGHT - 4}px`,
@@ -180,12 +180,20 @@ export const LANE_BAR_STYLE: CSSProperties = {
   textAlign: 'left',
   color: 'var(--ui-text-primary)',
 };
+/** A clip's own sound: right under its pictures, and no nearer to the next strip. */
+export const OWN_SOUND_STYLE: CSSProperties = { ...LANE_BAR_STYLE, top: `${ROW_HEIGHT + 4}px`, left: 0, padding: '0 6px', fontSize: '0.6875rem' };
+/** What is written on a wave stands on ground of its own. */
+export const OWN_SOUND_LABEL_STYLE: CSSProperties = { position: 'relative', display: 'flex', alignItems: 'center', gap: '4px', height: '100%', padding: '0 6px 0 2px', backgroundColor: 'var(--ui-surface-inset)' };
+/** How tall the shots stand with their sound under them. */
+export const ROW_HEIGHT_WITH_SOUND = ROW_HEIGHT + LANE_HEIGHT;
 /** A strip's colour says what it is, as the site's own accents do. */
 export const LANE_COLOURS = {
   text: 'color-mix(in srgb, var(--ui-accent-commerce) 34%, var(--ui-surface-inset))',
   layer: 'color-mix(in srgb, var(--ui-accent-image) 34%, var(--ui-surface-inset))',
   sound: 'color-mix(in srgb, var(--ui-accent-workflow) 30%, var(--ui-surface-inset))',
 } as const;
+export const LANE_NAME_STYLE: CSSProperties = { position: 'relative', overflow: 'hidden', textOverflow: 'ellipsis' };
+export const LANE_NAME_ON_WAVE_STYLE: CSSProperties = { margin: '0 -4px', padding: '0 4px', lineHeight: `${LANE_HEIGHT - 4}px`, backgroundColor: LANE_COLOURS.sound };
 
 /* ------------------------------------------------ dialogs ------------------------------------------------ */
 

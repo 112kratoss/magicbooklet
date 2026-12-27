@@ -5,7 +5,8 @@
 import type { VideoEditDoc } from './video-edit-doc';
 import type { VideoEditChange, VideoEditRefusal } from './video-edit-ops';
 
-export type EditSelection = { kind: 'shot' | 'join' | 'text' | 'layer' | 'sound'; id: string } | null;
+/** `join` is the place before a shot and `own-sound` what a shot's clip sounds like, both by the shot's id. */
+export type EditSelection = { kind: 'shot' | 'join' | 'own-sound' | 'text' | 'layer' | 'sound'; id: string } | null;
 
 export interface EditStudioState {
   doc: VideoEditDoc;
@@ -46,7 +47,8 @@ export function selectionIn(doc: VideoEditDoc, selection: EditSelection): EditSe
   if (!selection) return null;
   const has = (items: readonly { id: string }[]) => items.some((item) => item.id === selection.id);
   switch (selection.kind) {
-    case 'shot': return has(doc.shots) ? selection : null;
+    case 'shot':
+    case 'own-sound': return has(doc.shots) ? selection : null;
     case 'join': return doc.shots.findIndex((shot) => shot.id === selection.id) > 0 ? selection : null;
     case 'text': return has(doc.texts) ? selection : null;
     case 'layer': return has(doc.layers) ? selection : null;
@@ -91,7 +93,9 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
       future = [];
       gesture = options.gesture ?? null;
       const made = selectionOf(change.made[change.made.length - 1]);
-      show({ doc: change.doc, selection: options.select !== undefined ? options.select : made ?? state.selection });
+      // A change to the shot whose sound is chosen leaves its sound chosen.
+      const next = made && made.id !== state.selection?.id ? made : state.selection;
+      show({ doc: change.doc, selection: options.select !== undefined ? options.select : next });
       return true;
     },
     settle() {

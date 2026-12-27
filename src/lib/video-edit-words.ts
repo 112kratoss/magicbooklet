@@ -82,7 +82,7 @@ export const VIDEO_EDIT_WORDS = {
 
   row: {
     label: 'The row of shots',
-    hint: 'Drag a shot to move it, or its ends to trim it. Press + between two shots to film the part that is missing.',
+    hint: 'Drag a shot to move it, or its ends to trim it. Press its sound to set the volume, or + to film what is missing between two shots.',
     addClips: 'Add clips',
     words: 'Words',
     caption: 'Caption',
@@ -97,7 +97,10 @@ export const VIDEO_EDIT_WORDS = {
     trimEnd: 'Trim the end',
     filming: 'Filming',
     failed: 'Not filmed',
-    muted: 'No sound',
+    muted: 'Muted',
+    noSound: 'No sound',
+    ownSound: (n: number, muted: boolean) => `Sound of shot ${n}${muted ? ', muted' : ''}`,
+    ownSoundAbout: 'The clip’s own sound',
     keys: 'Arrow keys move it, with Alt they change its place',
   },
 
@@ -127,6 +130,7 @@ export const VIDEO_EDIT_WORDS = {
     replace: 'Replace',
     remove: 'Remove',
     sound: 'Speed and sound',
+    ownSound: (n: number) => `Sound of shot ${n}`,
     speed: 'Speed',
     volume: 'Volume',
     fadeIn: 'Fade sound in',

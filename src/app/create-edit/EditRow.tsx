@@ -8,14 +8,15 @@ import type { VideoEditLayer, VideoEditSource, VideoEditSound, VideoEditText } f
 import { handLed } from '@/lib/video-edit-keys';
 import { rulerMarks, stackBars, type LaneBar } from '@/lib/video-edit-lanes';
 import { addText, moveHung, moveShot, setSound, splitShotAt, trimItem, trimShot, VIDEO_EDIT_CAPTION, VIDEO_EDIT_TITLE } from '@/lib/video-edit-ops';
-import { editClock, fitPixelsPerSecond, layOutRow, snapMarks, snapTime, SEAM_WIDTH, type PlacedItem, type RowTile } from '@/lib/video-edit-time';
+import { editClock, fitPixelsPerSecond, layOutRow, shotVolumeAt, snapMarks, snapTime, soundVolumeAt, SEAM_WIDTH, type PlacedItem, type RowTile, type VideoEditRow } from '@/lib/video-edit-time';
+import { isHeard, waveBars } from '@/lib/video-edit-wave';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVersion, useEditStudio } from '@/lib/use-video-edit';
 
 import { followPointer } from './edit-drag';
 import { EditIconButton } from './EditFields';
 import {
-  LANE_BAR_STYLE, LANE_COLOURS, LANE_HEIGHT, ROW_AREA_STYLE, ROW_DROP_STYLE, ROW_END_TILE_STYLE, ROW_FILMING_STYLE, ROW_HANDLE_GRIP_STYLE, ROW_HANDLE_STYLE, ROW_HEIGHT, ROW_LABEL_STYLE, ROW_MARK_STYLE, ROW_PAD,
+  LANE_BAR_STYLE, LANE_COLOURS, LANE_HEIGHT, LANE_NAME_ON_WAVE_STYLE, LANE_NAME_STYLE, OWN_SOUND_LABEL_STYLE, OWN_SOUND_STYLE, ROW_AREA_STYLE, ROW_DROP_STYLE, ROW_END_TILE_STYLE, ROW_FILMING_STYLE, ROW_HANDLE_GRIP_STYLE, ROW_HANDLE_STYLE, ROW_HEIGHT, ROW_HEIGHT_WITH_SOUND, ROW_LABEL_STYLE, ROW_MARK_STYLE, ROW_PAD,
   ROW_PLAYHEAD_STYLE, ROW_PLAYHEAD_TOP_STYLE, ROW_RULER_STYLE, ROW_SCROLL_STYLE, ROW_SEAM_BUTTON_STYLE, ROW_SEAM_STYLE, ROW_TILE_RING_STYLE, ROW_TILE_STYLE, ROW_TOOLS_STYLE,
 } from './edit-styles';
 
@@ -66,8 +67,7 @@ interface ShotTileProps {
 function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTileProps) {
   const { shot, index, start, end } = tile.placed;
   const { state } = useEditSource(shot.source);
-  const silent = shot.muted || shot.volume === 0;
-  const said = state === 'filming' ? words.filming : state === 'failed' ? words.failed : silent ? words.muted : null;
+  const said = state === 'filming' ? words.filming : state === 'failed' ? words.failed : null;
   return (
     <button
       type="button"
@@ -88,7 +88,6 @@ function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTile
       <ShotPictures source={shot.source} from={shot.in} to={shot.out} width={tile.width} isPicture={shot.media === 'picture'} />
       {state === 'filming' ? <span className="animate-pulse motion-reduce:animate-none" style={ROW_FILMING_STYLE}>{words.filming}</span> : null}
       {state === 'failed' ? <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{words.failed}</span> : null}
-      {silent ? <span style={{ ...ROW_LABEL_STYLE, left: 'auto', right: '6px', padding: '2px 4px' }}><VolumeX className="h-3 w-3" aria-hidden /></span> : null}
       <span style={chosen ? { ...ROW_LABEL_STYLE, left: '20px' } : ROW_LABEL_STYLE}>
         {shot.media === 'picture' ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : null}
         {index + 1} · {VIDEO_EDIT_WORDS.seconds(end - start)}
@@ -99,29 +98,87 @@ function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTile
   );
 }
 
-/** The shape of a sound along its strip. */
-function SoundShape({ sound, width }: { sound: VideoEditSound; width: number }) {
-  const { strips } = useEditRoom();
-  useEditSource(sound.source);
-  const version = useEditStripsVersion();
-  const peaks = strips.peaks(sound.source);
+/** Every bar of a sound's shape and the room after it, in pixels. */
+const WAVE_STEP = 3;
+/** Browsers stop drawing on a canvas not much longer than this: a long sound seen very close is stretched. */
+const WAVE_LONGEST = 16_000;
+
+/** A sound's shape along its strip (video-edit-wave.ts). */
+function Wave({ bars, width, ink }: { bars: readonly number[]; width: number; ink: string }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
-  const { in: from, out: to, volume } = sound;
   useLayoutEffect(() => {
     const element = canvas.current;
     const context = element?.getContext('2d');
-    if (!element || !context || !peaks || peaks.values.length === 0) return;
-    element.width = Math.round(width);
-    element.height = LANE_HEIGHT - 4;
-    context.fillStyle = 'rgba(103, 214, 167, 0.55)';
-    for (let x = 0; x < element.width; x += 3) {
-      const at = (from + (x / element.width) * (to - from)) / peaks.seconds;
-      const peak = peaks.values[Math.min(peaks.values.length - 1, Math.floor(at * peaks.values.length))] ?? 0;
-      const tall = Math.max(1, Math.min(1, peak * volume) * (element.height - 6));
-      context.fillRect(x, (element.height - tall) / 2, 2, tall);
-    }
-  }, [peaks, from, to, volume, width, version]);
+    if (!element || !context) return;
+    const height = LANE_HEIGHT - 4;
+    const down = Math.min(2, window.devicePixelRatio || 1);
+    const across = Math.min(down, WAVE_LONGEST / width);
+    element.width = Math.round(width * across);
+    element.height = Math.round(height * down);
+    context.scale(across, down);
+    context.fillStyle = ink;
+    bars.forEach((bar, index) => {
+      const tall = Math.max(1, bar * (height - 4));
+      context.fillRect(index * WAVE_STEP, (height - tall) / 2, WAVE_STEP - 1, tall);
+    });
+  }, [bars, width, ink]);
   return <canvas ref={canvas} aria-hidden style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />;
+}
+
+/** What is heard of a sound of its own, each moment under the playhead when it plays. */
+function SoundShape({ placed, x, width, row }: { placed: PlacedItem<VideoEditSound>; x: number; width: number; row: VideoEditRow }) {
+  const { strips } = useEditRoom();
+  const plan = useEditPlan();
+  useEditSource(placed.item.source);
+  useEditStripsVersion();
+  const peaks = strips.peaks(placed.item.source);
+  const bars = useMemo(() => {
+    if (!peaks) return null;
+    const timeAt = (edge: number) => row.timeAt(x + edge * WAVE_STEP);
+    return waveBars(peaks, Math.floor(width / WAVE_STEP), (edge) => placed.item.in + timeAt(edge) - placed.start, (edge) => soundVolumeAt(plan, placed, timeAt(edge)));
+  }, [peaks, plan, placed, x, width, row]);
+  return bars ? <Wave bars={bars} width={width} ink="rgba(103, 214, 167, 0.55)" /> : null;
+}
+
+/** What a clip itself sounds like, right under its pictures: what the model made with it, or what the file came with. */
+function OwnSound({ tile, chosen, onPointerDown, onChoose }: Omit<ShotTileProps, 'onKeyDown'>) {
+  const { strips } = useEditRoom();
+  const plan = useEditPlan();
+  const { placed, width } = tile;
+  const { shot, index, start, end } = placed;
+  const { state } = useEditSource(shot.source);
+  useEditStripsVersion();
+  const peaks = strips.peaks(shot.source);
+  const off = shot.muted || shot.volume === 0;
+  const bars = useMemo(() => {
+    if (!peaks || !isHeard(peaks)) return null;
+    const count = Math.floor(width / WAVE_STEP);
+    // One that is off is there to be turned on again: drawn as it was made, in grey.
+    return waveBars(peaks, count, (edge) => shot.in + (edge / count) * (shot.out - shot.in), (edge) => (off ? 1 : shotVolumeAt(plan, placed, start + (edge / count) * (end - start))));
+  }, [peaks, plan, placed, shot, start, end, width, off]);
+  if (!bars) {
+    // Not read yet, or not even filmed: its place is kept. A clip that cannot be shown has none.
+    if (!peaks && state !== 'ready' && state !== 'loading' && state !== 'filming') return null;
+    return <div data-edit-own-sound={peaks ? 'none' : 'waits'} style={{ ...OWN_SOUND_STYLE, width, cursor: 'default', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-faint)' }}>{peaks ? words.noSound : null}</div>;
+  }
+  return (
+    <button
+      type="button"
+      className="ui-focus-ring"
+      aria-pressed={chosen}
+      aria-label={words.ownSound(index + 1, off)}
+      title={words.ownSoundAbout}
+      data-edit-own-sound={off ? 'off' : 'on'}
+      style={{ ...OWN_SOUND_STYLE, width, backgroundColor: off ? 'var(--ui-surface-inset)' : LANE_COLOURS.sound, color: off ? 'var(--ui-text-secondary)' : undefined, outline: chosen ? '2px solid var(--ui-primary)' : undefined }}
+      onPointerDown={onPointerDown}
+      onClick={(event) => {
+        if (event.detail === 0) onChoose();
+      }}
+    >
+      <Wave bars={bars} width={width} ink={off ? 'rgba(255, 255, 255, 0.16)' : 'rgba(103, 214, 167, 0.8)'} />
+      {off ? <span style={OWN_SOUND_LABEL_STYLE}><VolumeX className="h-3 w-3 shrink-0" aria-hidden />{words.muted}</span> : null}
+    </button>
+  );
 }
 
 type Hung = PlacedItem<VideoEditText> | PlacedItem<VideoEditLayer> | PlacedItem<VideoEditSound>;
@@ -186,11 +243,13 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
 
   const bars = (items: readonly Hung[]) => stackBars(items.map((placed) => {
     const x = row.xAt(placed.start);
-    return { item: placed, x, width: Math.max(18, row.xAt(placed.end) - x) };
+    return { item: placed, x, width: Math.max(18, row.endAt(placed.end) - x) };
   }));
   const over = bars([...plan.texts, ...plan.layers]);
   const under = bars(plan.sounds);
   const seams = row.tiles.slice(0, -1);
+  // A film of still pictures alone has no sound under it, and no room for one.
+  const shotsHeight = plan.shots.some(({ shot }) => shot.media === 'clip') ? ROW_HEIGHT_WITH_SOUND : ROW_HEIGHT;
 
   const shotKeys = (event: KeyboardEvent, tile: RowTile) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -210,7 +269,8 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
     requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-edit-shot="${next.shot.id}"]`)?.focus());
   };
 
-  const dragShot = (event: ReactPointerEvent<HTMLButtonElement>, tile: RowTile) => {
+  /** A press chooses the part of the shot it is on, its pictures or its sound; a drag moves both. */
+  const dragShot = (event: ReactPointerEvent<HTMLButtonElement>, tile: RowTile, kind: 'shot' | 'own-sound') => {
     const { shot, index } = tile.placed;
     const at = timeAtPointer(event.clientX);
     const middle = tile.x + tile.width / 2;
@@ -228,7 +288,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
           if (to !== index) studio.change((doc) => moveShot(doc, shot.id, to), { select: { kind: 'shot', id: shot.id } });
           return;
         }
-        studio.select({ kind: 'shot', id: shot.id });
+        studio.select({ kind, id: shot.id });
         player.seek(at);
       },
     });
@@ -315,8 +375,8 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                 }
               }}
             >
-              {'role' in item ? <SoundShape sound={item} width={bar.width} /> : null}
-              <span style={{ position: 'relative', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</span>
+              {'role' in item ? <SoundShape placed={bar.item as PlacedItem<VideoEditSound>} x={bar.x} width={bar.width} row={row} /> : null}
+              <span style={kind === 'sound' ? { ...LANE_NAME_STYLE, ...LANE_NAME_ON_WAVE_STYLE } : LANE_NAME_STYLE}>{name}</span>
             </button>
             {chosen ? (['start', 'end'] as const).map((edge) => (
               <div
@@ -379,7 +439,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
             {marks.map((mark) => <span key={mark} style={{ ...ROW_MARK_STYLE, left: ROW_PAD + row.xAt(mark) + 3 }} aria-hidden>{editClock(mark).slice(0, -2)}</span>)}
           </div>
           {lane(over)}
-          <div style={{ position: 'relative', height: ROW_HEIGHT }} data-edit-own-keys>
+          <div style={{ position: 'relative', height: shotsHeight }} data-edit-own-keys>
             {row.tiles.map((tile) => {
               const { shot, start } = tile.placed;
               const chosen = selection?.kind === 'shot' && selection.id === shot.id;
@@ -389,13 +449,24 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                   <ShotTile
                     tile={tile}
                     chosen={chosen}
-                    onPointerDown={(event) => dragShot(event, tile)}
+                    onPointerDown={(event) => dragShot(event, tile, 'shot')}
                     onKeyDown={(event) => shotKeys(event, tile)}
                     onChoose={() => {
                       studio.select({ kind: 'shot', id: shot.id });
                       player.seek(start);
                     }}
                   />
+                  {shot.media === 'clip' ? (
+                    <OwnSound
+                      tile={tile}
+                      chosen={selection?.kind === 'own-sound' && selection.id === shot.id}
+                      onPointerDown={(event) => dragShot(event, tile, 'own-sound')}
+                      onChoose={() => {
+                        studio.select({ kind: 'own-sound', id: shot.id });
+                        player.seek(start);
+                      }}
+                    />
+                  ) : null}
                   {chosen && !moving ? (['in', 'out'] as const).map((edge) => (
                     <div
                       key={edge}
@@ -435,7 +506,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
                 </div>
               );
             })}
-            {drop ? <div style={{ ...ROW_DROP_STYLE, left: ROW_PAD + dropPlace(row.tiles, drop) }} aria-hidden /> : null}
+            {drop ? <div style={{ ...ROW_DROP_STYLE, height: shotsHeight + 6, left: ROW_PAD + dropPlace(row.tiles, drop) }} aria-hidden /> : null}
             {plan.shots.length > 0 && !drop ? (
               <>
                 {continueTile ? <div style={{ position: 'absolute', left: ROW_PAD + row.width + 8, top: 0 }}>{continueTile}</div> : null}

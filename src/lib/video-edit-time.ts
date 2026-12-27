@@ -3,6 +3,7 @@
  * this one file, so what is watched, what is exported and what is drawn under the pointer agree.
  */
 import {
+  EDIT_TIME_GRAIN,
   editTime,
   joinOverlaps,
   joinSeconds,
@@ -192,6 +193,8 @@ export interface VideoEditRow {
   width: number;
   xAt(time: number): number;
   timeAt(x: number): number;
+  /** Where something laid along the film ends. At a cut that is the end of the shot before it, not the start of the next one, past the room between them. */
+  endAt(time: number): number;
 }
 
 export function layOutRow(plan: VideoEditPlan, pixelsPerSecond: number, seam: number = SEAM_WIDTH): VideoEditRow {
@@ -209,15 +212,17 @@ export function layOutRow(plan: VideoEditPlan, pixelsPerSecond: number, seam: nu
   };
   // In a join both shots are on: the first half is drawn in the one going out, the second in the one coming in.
   const middle = (tile: RowTile): number => (tile.placed.overlaps ? tile.placed.start + tile.placed.join / 2 : tile.placed.start);
+  const xAt = (time: number): number => {
+    if (tiles.length === 0) return 0;
+    let tile = tiles[0];
+    for (const candidate of tiles) if (time >= middle(candidate)) tile = candidate;
+    return Math.min(tile.x + tile.width, Math.max(tile.x, inTile(tile, time)));
+  };
   return {
     tiles,
     width,
-    xAt(time) {
-      if (tiles.length === 0) return 0;
-      let tile = tiles[0];
-      for (const candidate of tiles) if (time >= middle(candidate)) tile = candidate;
-      return Math.min(tile.x + tile.width, Math.max(tile.x, inTile(tile, time)));
-    },
+    xAt,
+    endAt: (time) => Math.round(xAt(time - EDIT_TIME_GRAIN)),
     timeAt(at) {
       if (tiles.length === 0) return 0;
       let tile = tiles[0];

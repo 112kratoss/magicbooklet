@@ -60,6 +60,11 @@ describe('the strip of a sound', () => {
     for (const peak of peaks.slice(5)) expect(peak).toBeCloseTo(0.8, 1);
     expect(soundPeaks([], 3)).toEqual([0, 0, 0]);
   });
+
+  it('hears a tone whose waves fall between the samples a quicker look would take', () => {
+    // Eight samples a wave: every eighth one of them is nothing.
+    for (const peak of soundPeaks([tone(RATE / 8, 1, 0.8)], 10)) expect(peak).toBeCloseTo(0.8, 1);
+  });
 });
 
 describe('the file a film becomes', () => {

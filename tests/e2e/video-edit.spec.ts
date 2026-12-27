@@ -214,6 +214,60 @@ test('offers to trim a shot that holds its first picture, to where it moves', as
   await expect(offer).toBeVisible();
 });
 
+test('draws what each clip sounds like under it, and changes it there', async ({ page }, info) => {
+  // Two seconds of a tone, then two of nothing. The second clip has no track of sound at all.
+  const from = info.outputPath('sounds.webm');
+  const made = spawnSync(ffmpegPath as unknown as string, [
+    '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=4', '-f', 'lavfi', '-i', 'aevalsrc=if(lt(t\\,2)\\,0.7*sin(2*PI*440*t)\\,0):s=48000:d=4',
+    '-c:v', 'libvpx', '-b:v', '1M', '-c:a', 'libopus', '-y', from,
+  ]);
+  expect(made.status, String(made.stderr)).toBe(0);
+  server.creations.find(({ id }) => id === FIRST)!.file = { from, type: 'video/webm' };
+  server.creations.find(({ id }) => id === SECOND)!.file = clip('feed-clip-8s.webm');
+  await openWith(page, FIRST, SECOND, PICTURE);
+  const sounds = page.locator('[data-edit-own-sound]');
+  await expect(sounds).toHaveCount(2);
+  const [own, none] = [sounds.first(), sounds.nth(1)];
+  await expect(own).toHaveAttribute('data-edit-own-sound', 'on', EDITOR_COLD_PAGE);
+  await expect(none).toHaveText('No sound', EDITOR_COLD_PAGE);
+
+  /** How much of the strip's height is drawn on, a part of the way along it. */
+  const tall = (along: number) => own.locator('canvas').evaluate((canvas: HTMLCanvasElement, part) => {
+    const { data } = canvas.getContext('2d')!.getImageData(Math.floor(canvas.width * part), 0, 6, canvas.height);
+    const rows = Array.from({ length: canvas.height }, (_, y) => [0, 1, 2, 3, 4, 5].some((x) => data[(y * 6 + x) * 4 + 3] > 0));
+    return rows.filter(Boolean).length / canvas.height;
+  }, along);
+  expect(await tall(0.25)).toBeGreaterThan(0.5);
+  expect(await tall(0.75)).toBeLessThan(0.1);
+
+  await own.click();
+  const panel = page.locator('[data-edit-panel="own-sound"]');
+  await expect(panel.getByRole('heading', { name: 'Sound of shot 1' })).toBeVisible();
+  await expect(own).toHaveAttribute('aria-pressed', 'true');
+  await expect(shots(page).first()).toHaveAttribute('aria-pressed', 'false');
+  const before = await tall(0.25);
+  await panel.getByRole('slider', { name: 'Volume' }).fill('0.1');
+  await expect.poll(() => stored().shots[0]!.volume).toBe(0.1);
+  await expect(panel).toBeVisible();
+  expect(await tall(0.25)).toBeLessThan(before * 0.6);
+
+  // Taken out, it is the sound that goes and not the shot, and it can be had back.
+  await page.keyboard.press('Delete');
+  await expect(own).toHaveText('Muted');
+  await expect(shots(page)).toHaveCount(3);
+  await expect.poll(() => stored().shots[0]!.muted).toBe(true);
+  await panel.getByRole('switch', { name: 'Mute' }).click();
+  await expect(own).toHaveAttribute('data-edit-own-sound', 'on');
+
+  // Held by its sound, a shot is moved as by its pictures.
+  const [start, end] = [(await own.boundingBox())!, (await shots(page).nth(1).boundingBox())!];
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width, start.y + start.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([SECOND, FIRST, PICTURE]);
+});
+
 test('puts a shot in its edit although the edit was left while it was being sent', async ({ page }) => {
   await openWith(page, FIRST);
   let answer = () => {};

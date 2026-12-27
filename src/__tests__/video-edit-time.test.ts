@@ -122,6 +122,15 @@ describe('the row of shots in pixels', () => {
     for (const time of [0, 1.234, 3.5, 4.8, 7, 9.9, 12, 14]) expect(row.timeAt(row.xAt(time))).toBeCloseTo(time, 1);
   });
 
+  it('ends what ends at a cut with the shot before it, not past the room after it', () => {
+    const cuts = layOutRow(planVideoEdit(editOf(5, 6, 4)), 30);
+    expect([cuts.endAt(5), cuts.xAt(5)]).toEqual([150, 194]);
+    expect(cuts.endAt(15)).toBe(cuts.width);
+    // Anywhere else it ends where it is.
+    for (const time of [1, 4.5, 7, 12]) expect(Math.abs(cuts.endAt(time) - cuts.xAt(time))).toBeLessThanOrEqual(0.6);
+    expect(layOutRow(planVideoEdit(editOf()), 30).endAt(3)).toBe(0);
+  });
+
   it('only ever moves forward', () => {
     let last = -1;
     for (let time = 0; time <= plan.length; time += 0.05) {

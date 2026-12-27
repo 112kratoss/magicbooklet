@@ -6,6 +6,7 @@
 import type { VideoEditSource } from './video-edit-doc';
 import type { EditSources } from './video-edit-sources';
 import type { StillEnds } from './video-edit-still';
+import type { EditSoundPeaks } from './video-edit-wave';
 
 export interface EditStrip {
   /** Pictures side by side, evenly from along the whole source. */
@@ -18,8 +19,8 @@ export interface EditStrip {
 export interface EditStrips {
   /** Null while it is being made, and where it cannot be. */
   pictures(source: VideoEditSource): EditStrip | null;
-  /** The loudest of each even part of the whole source. Null while it is being made. */
-  peaks(source: VideoEditSource): { values: readonly number[]; seconds: number } | null;
+  /** How loud a source is all along, whether it is a clip or a sound. Null while that is being read. */
+  peaks(source: VideoEditSource): EditSoundPeaks | null;
   /** Where a clip holds one picture before or after it moves. Null while that is being looked at. */
   holds(source: VideoEditSource): StillEnds | null;
   subscribe(listener: () => void): () => void;
@@ -29,11 +30,14 @@ export interface EditStrips {
 }
 
 const HEIGHT = 88;
+/** As many a second as the row has bars at its closest, and no more than this for a long one. */
+const PEAKS_A_SECOND = 80;
+const MOST_PEAKS = 12_000;
 type Media = typeof import('./video-edit-media');
 
 export function createEditStrips(sources: EditSources, media: () => Promise<Media>): EditStrips {
   const strips = new Map<string, EditStrip | null>();
-  const peaks = new Map<string, { values: readonly number[]; seconds: number } | null>();
+  const peaks = new Map<string, EditSoundPeaks | null>();
   const holds = new Map<string, StillEnds | null>();
   const listeners = new Set<() => void>();
   let queue: Promise<void> = Promise.resolve();
@@ -74,7 +78,7 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       peaks.set(source.id, null);
       const { file, seconds } = from;
       later(async () => {
-        const values = await (await media()).fileSoundPeaks(file, 0, seconds, Math.min(2_000, Math.max(40, Math.round(seconds * 24))));
+        const values = await (await media()).fileSoundPeaks(file, 0, seconds, Math.min(MOST_PEAKS, Math.max(40, Math.round(seconds * PEAKS_A_SECOND))));
         peaks.set(source.id, { values, seconds });
       });
       return null;

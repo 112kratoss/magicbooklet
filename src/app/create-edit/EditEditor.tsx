@@ -285,20 +285,22 @@ function runCommand({ studio, player }: EditRoom, command: EditCommand): void {
     case 'mute': {
       const shot = doc.shots.find(({ id }) => id === selection?.id);
       const layer = doc.layers.find(({ id }) => id === selection?.id);
-      if (selection?.kind === 'shot' && shot) studio.change((now) => setShot(now, shot.id, { muted: !shot.muted }));
+      if ((selection?.kind === 'shot' || selection?.kind === 'own-sound') && shot) studio.change((now) => setShot(now, shot.id, { muted: !shot.muted }));
       if (layer) studio.change((now) => setLayer(now, layer.id, { muted: !layer.muted }));
       return;
     }
     case 'remove': {
       if (!selection) return;
       if (selection.kind === 'join') return void studio.change((now) => setJoin(now, selection.id, { kind: 'cut', seconds: 0 }), { select: selection });
+      // The sound is what is taken out, and the shot stays.
+      if (selection.kind === 'own-sound') return void studio.change((now) => setShot(now, selection.id, { muted: true }));
       if (selection.kind !== 'shot') return void studio.change((now) => removeItems(now, [selection.id]), { select: null });
       const index = doc.shots.findIndex(({ id }) => id === selection.id);
       const next = doc.shots[index + 1] ?? doc.shots[index - 1];
       return void studio.change((now) => removeShots(now, [selection.id]), { select: next ? { kind: 'shot', id: next.id } : null });
     }
     case 'copy': {
-      if (!selection || selection.kind === 'join') return;
+      if (!selection || selection.kind === 'join' || selection.kind === 'own-sound') return;
       return void studio.change((now) => (selection.kind === 'shot' ? duplicateShot(now, selection.id) : duplicateItem(now, selection.id)));
     }
     case 'undo': return studio.undo();

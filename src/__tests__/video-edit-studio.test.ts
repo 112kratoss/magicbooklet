@@ -48,6 +48,20 @@ describe('an open edit', () => {
     expect(studio.getState().refused).toBeNull();
   });
 
+  it('keeps a shot’s sound chosen while it is changed, until the shot is gone', () => {
+    const studio = createEditStudio(editOf(5, 5));
+    const { id } = studio.getState().doc.shots[1];
+    studio.select({ kind: 'own-sound', id });
+    for (const volume of [0.8, 0.4]) studio.change((doc) => setShot(doc, id, { volume }), { gesture: 'volume' });
+    expect(studio.getState().selection).toEqual({ kind: 'own-sound', id });
+    // What another change makes is chosen, as ever.
+    studio.change((doc) => addText(doc, 1, 'Hi'));
+    expect(studio.getState().selection?.kind).toBe('text');
+    studio.select({ kind: 'own-sound', id });
+    studio.change((doc) => removeShots(doc, [id]));
+    expect(studio.getState().selection).toBeNull();
+  });
+
   it('keeps a clip’s real length through undo', () => {
     const studio = createEditStudio(editOf(5, 5));
     studio.change((doc) => setShot(doc, doc.shots[1].id, { volume: 0.5 }));
