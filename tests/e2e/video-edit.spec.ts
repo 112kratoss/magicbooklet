@@ -422,8 +422,10 @@ test('has a line spoken by the voice chosen, puts it on the row at once, and spe
   await expect(sheet).toHaveCount(0);
   await expect.poll(() => stored().sounds.map((sound) => [sound.id, (sound.source as { id: string }).id])).toEqual([[id, editorCreationId(803)]]);
   expect(new Set(server.sounds.map(({ key }) => key)).size).toBe(3);
-  // The next line starts empty, with the voice the last new one had.
-  await page.keyboard.press('Escape');
+  // The next line starts empty, with the voice of the last one, in a page opened anew too.
+  await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
+  await page.reload();
+  await expect(strip).toHaveCount(1, EDITOR_COLD_PAGE);
   await add.click();
   await expect(line).toHaveValue('');
   await expect(sheet.locator('[data-edit-voice="George"]')).toHaveAttribute('aria-pressed', 'true');

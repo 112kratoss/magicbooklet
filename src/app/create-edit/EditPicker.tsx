@@ -69,8 +69,9 @@ function CreationTile({ creation, order, many, onPress }: { creation: EditCreati
 }
 
 /** What is written in the sound sheet: what was typed for this place before, or what the sound that stands there was made from. */
-function useSoundDraft(place: SoundPlace, old: VideoEditSound | undefined) {
+function useSoundDraft(place: SoundPlace, sounds: readonly VideoEditSound[]) {
   const { making } = useEditRoom();
+  const old = sounds.find(({ id }) => id === place.insteadOf);
   const from = useEditListed(old?.source.kind === 'creation' ? old.source.id : null);
   const [draft, setDraft] = useState(() => making.draftOf(place));
   const keep = (next: SoundDraft) => {
@@ -78,8 +79,11 @@ function useSoundDraft(place: SoundPlace, old: VideoEditSound | undefined) {
     making.keepDraft(place, next);
   };
   const madeFrom = (kind: VideoEditSound['role']): string => (old?.role === kind ? from?.prompt ?? '' : '');
-  const speaker = EDIT_VOICES.find(({ name }) => name === (draft.speaker ?? old?.speaker))?.name ?? EDIT_VOICES[0].name;
+  // The next line is spoken by the voice of the last one until somebody says otherwise.
+  const spoke = old?.speaker ?? sounds.findLast((sound) => sound.speaker)?.speaker;
+  const speaker = EDIT_VOICES.find(({ name }) => name === (draft.speaker ?? spoke))?.name ?? EDIT_VOICES[0].name;
   return {
+    old,
     line: draft.voice ?? madeFrom('voice'),
     sound: draft.effect ?? madeFrom('effect'),
     speaker,
@@ -87,8 +91,7 @@ function useSoundDraft(place: SoundPlace, old: VideoEditSound | undefined) {
       keep({ ...draft, ...patch });
       making.forget();
     },
-    // The next line is spoken by the same voice until somebody says otherwise.
-    made: () => keep({ voice: null, effect: null, speaker: place.insteadOf ? null : speaker }),
+    made: () => keep({ voice: null, effect: null, speaker: null }),
   };
 }
 
@@ -99,9 +102,8 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
   const many = where.for === 'row';
   const kinds: PickKind[] = where.for === 'sound' ? ['voice', 'effect', 'sound', 'clip'] : where.for === 'over' || where.for === 'compare' ? ['clip', 'picture'] : ['clip', 'picture', 'card'];
   const place: SoundPlace = where.for === 'sound' ? where : { time: 0 };
-  const old = useEditDoc().sounds.find(({ id }) => id === place.insteadOf);
+  const { old, line, sound, speaker, change, made } = useSoundDraft(place, useEditDoc().sounds);
   const [kind, setKind] = useState<PickKind>(old ? (old.role === 'music' ? 'sound' : old.role) : kinds[0]);
-  const { line, sound, speaker, change, made } = useSoundDraft(place, old);
   const { starting } = useEditMaking();
   const [wordless, setWordless] = useState(false);
   const field = useRef<HTMLTextAreaElement | null>(null);
