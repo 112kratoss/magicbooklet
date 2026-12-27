@@ -691,16 +691,17 @@ export function promptsNameMinor(prompts: Iterable<string | null | undefined>): 
 }
 
 /**
- * Collects every positive `prompt` string in a provider request body, at any
- * depth: `input.prompt`, the legacy Veo body's top-level `prompt`, and each
- * `multi_prompt[]` shot. `negative_prompt` is a different key and is never read.
+ * Collects every positive prompt in a provider request body, at any depth:
+ * `input.prompt`, the legacy Veo body's top-level `prompt`, each
+ * `multi_prompt[]` shot, and the `text` a voice speaks, each turn's of a
+ * dialogue included. `negative_prompt` is a different key and is never read.
  */
 export function collectProviderPrompts(body: unknown, depth = 0): string[] {
   if (depth > 4 || !body || typeof body !== 'object') return [];
   if (Array.isArray(body)) return body.flatMap((entry) => collectProviderPrompts(entry, depth + 1));
   const prompts: string[] = [];
   for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
-    if (key === 'prompt' && typeof value === 'string') {
+    if ((key === 'prompt' || key === 'text') && typeof value === 'string') {
       prompts.push(value);
     } else if (value && typeof value === 'object') {
       prompts.push(...collectProviderPrompts(value, depth + 1));

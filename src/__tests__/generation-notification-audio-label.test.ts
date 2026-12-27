@@ -6,6 +6,7 @@ import {
   withMobileNotificationHistory,
 } from '@/__tests__/fixtures/mobile-notification-history';
 import { processGenerationOutputImportJobs } from '@/lib/generation-output-import-jobs-processor';
+import { isEditSoundModel } from '@/lib/audio-model-ids';
 import { syncGenerationStatusByPredictionId } from '@/lib/generation-status-sync';
 import { notifyGenerationStatus } from '@/lib/mobile-notifications';
 import { SOUND_EFFECT_MODELS, VOICEOVER_MODELS } from '@/lib/models';
@@ -74,6 +75,23 @@ async function titleFor(generation: { category?: string | null; model?: string |
   return (await notificationFor(generation, status)).title;
 }
 
+describe('a voice or a sound made for an edit', () => {
+  it.each(['elevenlabs/text-to-speech-v4', 'ai-music-api/sounds'])('announces nothing, however a %s ends: the edit says it itself', async (model) => {
+    const history = createMobileNotificationHistory();
+    for (const status of ['succeeded', 'failed'] as const) {
+      await expect(notifyGenerationStatus(withMobileNotificationHistory(NO_OTHER_TABLES, history), { id: 'gen-1', user_id: 'user-1', category: 'audio', model }, status)).resolves.toBeNull();
+    }
+    expect(history.sent).toEqual([]);
+    expect(history.started).toEqual([]);
+  });
+
+  it('is what every other sound is not', () => {
+    const stored = [...Object.values(VOICEOVER_MODELS), ...Object.values(SOUND_EFFECT_MODELS)].flatMap(({ id, apiModelId }) => [id, apiModelId]);
+    expect(stored.filter(isEditSoundModel)).toEqual(['text-to-speech-v4', 'elevenlabs/text-to-speech-v4', 'suno-sounds', 'ai-music-api/sounds']);
+    expect([null, undefined, '', 'kling-4.5-preview'].some(isEditSoundModel)).toBe(false);
+  });
+});
+
 describe('what an audio generation is called in its notification', () => {
   it.each(STORED_AUDIO_MODELS)('says a finished %s render is a %s', async (model, name) => {
     expect(await titleFor({ category: 'audio', model }, 'succeeded')).toBe(`Your ${name} is ready`);
@@ -85,13 +103,14 @@ describe('what an audio generation is called in its notification', () => {
 
   it('has a name for every audio model the start services can store', async () => {
     // A model added to either table is named with it, by the id the provider
-    // knows it by and by the id the app does.
-    for (const model of Object.values(VOICEOVER_MODELS)) {
+    // knows it by and by the id the app does. The edits' own are not announced.
+    const announced = <T extends { id: string }>(models: Record<string, T>) => Object.values(models).filter(({ id }) => !isEditSoundModel(id));
+    for (const model of announced(VOICEOVER_MODELS)) {
       for (const id of [model.apiModelId, model.id]) {
         expect(await titleFor({ category: 'audio', model: id }, 'succeeded'), id).toBe('Your voiceover is ready');
       }
     }
-    for (const model of Object.values(SOUND_EFFECT_MODELS)) {
+    for (const model of announced(SOUND_EFFECT_MODELS)) {
       for (const id of [model.apiModelId, model.id]) {
         expect(await titleFor({ category: 'audio', model: id }, 'succeeded'), id).toBe('Your sound effect is ready');
       }

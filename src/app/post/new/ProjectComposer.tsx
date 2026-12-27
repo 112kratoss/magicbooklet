@@ -10,6 +10,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { pushToast } from '@/components/feedback-state';
 import { forgetCreationsWorkspaceCache, isStudioPath } from '@/lib/creations-workspace-cache';
 import type { CreationPostDraftItem } from '@/lib/multi-creation-post-draft';
+import { FILM_DID_NOT_COME, takeHandedFilm } from '@/lib/post-film-handover';
 import { TITLE_MAX_LENGTH } from '@/lib/post-limits';
 import { readPostTogetherCreateOutcome } from '@/lib/post-together-submit';
 import type { PublicIdentityProfile } from '@/lib/public-identity';
@@ -103,6 +104,7 @@ type ServerAnswer = Record<string, unknown> & { success?: boolean; error?: strin
 export default function ProjectComposer({
   initialShots,
   initialLeftOut = [],
+  film: filmName,
   returnTo,
   editing,
   initialPublicIdentity = null,
@@ -110,6 +112,8 @@ export default function ProjectComposer({
   initialShots: ProjectDraftShot[];
   /** The creations chosen in Studio that a project cannot hold. */
   initialLeftOut?: LeftOutCreation[];
+  /** The film the video editor sent here, by the name its address gives it (`handOverFilm`). */
+  film?: string;
   /** Where Back goes, and a saved edit: the place the editor was opened from. */
   returnTo: string;
   editing?: ProjectEditing;
@@ -128,6 +132,23 @@ export default function ProjectComposer({
   // on what its creator was shown.
   const [opened] = useState({ shots: initialShots, words, base: editing?.base ?? [] });
   const finalCut = useFinalCut({ initial: editing?.finalCut ?? null, userId: session?.user?.id });
+  // A film just made in the video editor comes with the page that was opened for it, as if it were chosen here.
+  const { choose: chooseCut, say: sayOfCut } = finalCut;
+  const filmCame = useRef(false);
+  const filmOwnerId = session?.user?.id;
+  useEffect(() => {
+    if (!filmOwnerId) return;
+    const film = takeHandedFilm(filmName, filmOwnerId);
+    if (film === 'lost') {
+      // Asked again after it came, which is no loss.
+      if (!filmCame.current) sayOfCut(FILM_DID_NOT_COME);
+      return;
+    }
+    if (!film) return;
+    filmCame.current = true;
+    setWords((current) => (current.title || !film.title ? current : { ...current, title: film.title.slice(0, TITLE_MAX_LENGTH) }));
+    void chooseCut(film.file);
+  }, [filmName, filmOwnerId, chooseCut, sayOfCut]);
   // The last change to the list that takes back in one press: shots added, one taken out, or the
   // order turned round. Taken back from the list as it is by then, so a title written since stays.
   const [lastChange, setLastChange] = useState<{ said: string; undo: ShotsChange } | null>(null);

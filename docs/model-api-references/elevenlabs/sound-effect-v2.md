@@ -1,5 +1,9 @@
 # Sound Effect V2 API Documentation
 
+> **Gone from Kie.** On 2026-12-27 a zero-cost probe of `elevenlabs/sound-effect-v2` answered "The model name you
+> specified is not supported", as a made-up name does. What makes a sound effect there now is
+> [Suno Sounds](../suno-sounds.md). The page below is what Kie documented while it ran.
+
 > Generate content using the Sound Effect V2 model
 
 ## Overview

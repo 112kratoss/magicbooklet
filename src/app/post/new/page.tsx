@@ -32,7 +32,7 @@ export async function generateMetadata({ searchParams }: NewPostPageProps): Prom
   );
 }
 
-const RETURN_PARAM_KEYS = ['project', 'generationId', 'generationIds', 'publishIntent', 'resourceMode', 'focus', 'from', 'returnTo', 'shareAfterPublish'] as const;
+const RETURN_PARAM_KEYS = ['project', 'generationId', 'generationIds', 'publishIntent', 'resourceMode', 'focus', 'from', 'film', 'returnTo', 'shareAfterPublish'] as const;
 
 function getFirstValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -78,12 +78,23 @@ export default async function NewPostPage({ searchParams }: NewPostPageProps) {
         : userId
           ? await loadCreationPostDraft({ adminSupabase: createServiceClient(), ownerUserId: userId, generationIds, limits })
           : null;
+    const film = getFirstValue(resolvedSearchParams.film);
+    // A film from the video editor whose clips are none of them a shot a project can hold (results of a
+    // template, remixes of another's work): it is posted by itself, as a file its creator brings.
+    if (isProject && film && draft && (!draft.ok || draft.items.length === 0)) {
+      return (
+        <RequireAuth returnTo={returnTo}>
+          <NewPostClient initialPublicIdentity={getServerPublicIdentity(auth)} />
+        </RequireAuth>
+      );
+    }
     return (
       <RequireAuth returnTo={returnTo}>
         {draft?.ok && isProject ? (
           <ProjectComposer
             initialShots={draft.items.map(draftShot)}
             initialLeftOut={draft.leftOut}
+            film={film}
             returnTo={studioPath}
             initialPublicIdentity={getServerPublicIdentity(auth)}
           />

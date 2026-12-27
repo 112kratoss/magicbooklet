@@ -2189,6 +2189,15 @@ export const VOICEOVER_MODELS = {
         pricingPerThousandCharacters: 14,
         supportsDialogue: true,
     },
+    // The video editor's (docs/model-api-references/elevenlabs/text-to-speech-v4.md): billed by the characters sent.
+    'text-to-speech-v4': {
+        id: 'text-to-speech-v4' as const,
+        displayName: 'ElevenLabs v4',
+        description: 'The most natural voices, directed with tags',
+        apiModelId: 'elevenlabs/text-to-speech-v4',
+        pricingPerThousandCharacters: 11.2,
+        supportsDialogue: false,
+    },
 } as const;
 
 export type VoiceoverModelId = keyof typeof VOICEOVER_MODELS;
@@ -2201,6 +2210,15 @@ export const SOUND_EFFECT_MODELS = {
         apiModelId: 'elevenlabs/sound-effect-v2',
         pricingPerMinute: 14,
         outputFormats: ['mp3', 'wav'] as const,
+    },
+    // The video editor's (docs/model-api-references/suno-sounds.md): one price a sound, however long it comes back.
+    'suno-sounds': {
+        id: 'suno-sounds' as const,
+        displayName: 'Suno Sounds',
+        description: 'A sound made from its description',
+        apiModelId: 'ai-music-api/sounds',
+        pricingPerRequest: 2.5,
+        outputFormats: ['mp3'] as const,
     },
 } as const;
 
@@ -2528,7 +2546,7 @@ export function getVoiceoverCost(
  * (workflow-audio-quote-route-adapter-service.ts).
  */
 export function getVoiceoverCostForCharacters(modelId: VoiceoverModelId, characterCount: number): number {
-    return Math.ceil((characterCount * VOICEOVER_MODELS[modelId].pricingPerThousandCharacters) / 1000);
+    return creditsUp((characterCount * VOICEOVER_MODELS[modelId].pricingPerThousandCharacters) / 1000);
 }
 
 /**
@@ -2543,10 +2561,12 @@ export function getVoiceoverCostRange(modelId: VoiceoverModelId, characterCount:
 } {
     const rate = VOICEOVER_MODELS[modelId].pricingPerThousandCharacters;
     const costCredits = getVoiceoverCostForCharacters(modelId, characterCount);
+    // The most characters a whole number of credits pays for, held to a millionth as the price is.
+    const paidFor = (credits: number) => Math.floor(Math.round((credits * 1000 * 1e6) / rate) / 1e6);
     return {
         costCredits,
-        minCharacters: costCredits === 0 ? 0 : Math.floor(((costCredits - 1) * 1000) / rate) + 1,
-        maxCharacters: Math.floor((costCredits * 1000) / rate),
+        minCharacters: costCredits === 0 ? 0 : paidFor(costCredits - 1) + 1,
+        maxCharacters: paidFor(costCredits),
     };
 }
 
@@ -2556,6 +2576,7 @@ export function getSoundEffectCost(
     durationSeconds: number
 ): number {
     const model = SOUND_EFFECT_MODELS[modelId];
+    if ('pricingPerRequest' in model) return creditsUp(model.pricingPerRequest);
     return Math.ceil((durationSeconds * model.pricingPerMinute) / 60);
 }
 

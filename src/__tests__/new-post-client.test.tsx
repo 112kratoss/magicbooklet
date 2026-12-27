@@ -12,6 +12,7 @@ import FeedbackViewport from '@/components/FeedbackViewport';
 import { readFeedbackSnapshot, resetFeedbackState } from '@/components/feedback-state';
 import { forgetStudioReturnedPost, readStudioReturnedPost } from '@/lib/creations-workspace-cache';
 import { RECIPE_TITLE_TOO_SHORT_HINT, RECIPE_TITLE_TOO_SHORT_REFUSAL } from '@/lib/marketplace-trust';
+import { FILM_DID_NOT_COME, handOverFilm } from '@/lib/post-film-handover';
 import { TITLE_MAX_LENGTH } from '@/lib/posts-server';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 
@@ -2976,6 +2977,28 @@ describe('NewPostClient', () => {
     expect(readVideoDurationMock.mock.calls.at(-1)?.[0]).toBe(clip);
     expect(temporaryUploadMock).not.toHaveBeenCalled();
     expect(screen.queryByText(/media added/)).toBeNull();
+  });
+
+  it('comes with the film the video editor sent to it, and with no other', async () => {
+    const film = { file: new File(['film'], 'Rooftop.mp4', { type: 'video/mp4' }), title: 'Rooftop' };
+    const name = handOverFilm(film, 'user-1');
+    // One opened for something else leaves it where it is.
+    const other = render(<NewPostClient />);
+    await act(async () => {});
+    expect(readVideoDurationMock).not.toHaveBeenCalled();
+    other.unmount();
+
+    searchParamsState.value = new URLSearchParams({ project: '1', film: name });
+    render(<NewPostClient />);
+    await waitFor(() => expect(readVideoDurationMock).toHaveBeenCalledWith(film.file));
+    expect(await screen.findByDisplayValue('Rooftop')).toBeInTheDocument();
+    expect(screen.queryByText(FILM_DID_NOT_COME)).toBeNull();
+  });
+
+  it('says so where the film its address names did not come along', async () => {
+    searchParamsState.value = new URLSearchParams({ film: 'gone' });
+    render(<NewPostClient />);
+    expect(await screen.findByText(FILM_DID_NOT_COME)).toBeInTheDocument();
   });
 
   it('prefills generated paid unlocks and focuses the price field', async () => {

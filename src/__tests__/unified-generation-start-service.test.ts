@@ -442,13 +442,20 @@ describe('unified generation start service', () => {
     }));
   });
 
-  it('rate limits before resolving the remix source or looking up attempts', async () => {
+  it('rate limits before resolving the remix source, and still answers a run its key has made', async () => {
     // Grants on generations only allow service-role reads of is_public, so the
     // route must hand resolveSource the admin client — passing the user client
     // is the regression that broke every remix-sourced start in production.
     const userSupabase = { label: 'user-client' };
-    const adminSupabase = { label: 'admin-client' };
-    const rateLimitStop = new Error('stop-before-idempotency');
+    let made: Record<string, unknown> | null = null;
+    const adminSupabase = {
+      rpc: async () => ({ data: 'claimed', error: null }),
+      from: (table: string) => {
+        const read = { select: () => read, eq: () => read, maybeSingle: async () => ({ data: table === 'generations' ? made : { credits: 90 }, error: null }) };
+        return read;
+      },
+    };
+    const rateLimitStop = new Error('too-many-starts');
 
     const snapshot = {
       catalog: {
@@ -479,9 +486,9 @@ describe('unified generation start service', () => {
       return null;
     });
 
-    await expect(startUnifiedGenerationForRoute(
+    const ask = () => startUnifiedGenerationForRoute(
       {
-        request: new Request('http://localhost/api/generations'),
+        request: new Request('http://localhost/api/generations', { headers: { 'Idempotency-Key': 'press-1' } }),
         body: {
           kind: 'video',
           modelId: 'catalog-only-video',
@@ -508,8 +515,12 @@ describe('unified generation start service', () => {
           throw rateLimitStop;
         }) as never,
       },
-    )).rejects.toBe(rateLimitStop);
+    );
 
+    await expect(ask()).rejects.toBe(rateLimitStop);
+    // Its answer was lost, and the client asks again at a bad moment: turned away, it would start, and pay for, a second.
+    made = { id: 'generation-1', prediction_id: 'original-task', status: 'processing', cost: 10 };
+    await expect(ask()).resolves.toMatchObject({ predictionId: 'original-task', idempotentReplay: true });
     expect(resolveSource).not.toHaveBeenCalled();
   });
 });

@@ -115,6 +115,7 @@ import {
   SHARE_CREATION_LINK_MADE,
 } from '../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
+import { videoEditAddress } from '@/lib/video-edit-address';
 import UnavailableMediaNote from '@/components/UnavailableMediaNote';
 import IntentLink from '@/components/IntentLink';
 
@@ -3373,6 +3374,7 @@ export default function CreationsPage() {
                                 })}
                                 togetherHref={withStudioReturn(`/post/new?generationIds=${postTogether.ids.join(',')}&from=creations`)}
                                 projectHref={withStudioReturn(`/post/new?project=1&generationIds=${postTogether.ids.join(',')}&from=creations`)}
+                                editHref={videoEditAddress({ clips: postTogether.ids })}
                                 onCancel={postTogether.cancel}
                             />
                         ) : null}

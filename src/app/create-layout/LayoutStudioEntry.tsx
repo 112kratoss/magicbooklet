@@ -6,12 +6,12 @@ import { useSearchParams } from 'next/navigation';
 import { TriangleAlert } from 'lucide-react';
 
 import { Button, StatusCallout } from '@/components/DesignSystem';
+import { PageCodeBoundary } from '@/components/PageCodeBoundary';
 import { layoutEntryShowsFor, type LayoutStudioInstance, layoutStudioInstanceFor, layoutStudioInstanceStored, type LayoutStudioOpen, readLayoutStudioOpen } from '@/lib/layout-list';
 import { currentLayoutEntryPlace, readLayoutShownFromEntry } from '@/lib/layout-studio-entry-state';
 import { LAYOUT_STUDIO_WORDS } from '@/lib/layout-studio-words';
 
 import LayoutList from './LayoutList';
-import { LayoutStudioLoadBoundary } from './LayoutStudioLoadBoundary';
 import LayoutStudioPlaceholder from './LayoutStudioPlaceholder';
 
 // The one way into the studio's code. Everything the studio is (its panels, the layout engine, the
@@ -92,8 +92,8 @@ export default function LayoutStudioEntry({ agentConnected = false }: { agentCon
   const stored = (id: string) => tell({ stored: id });
   if (!open || !instance) return <LayoutList />;
   return (
-    <LayoutStudioLoadBoundary fallback={<LoadFailed />}>
+    <PageCodeBoundary what="Layout Studio" fallback={<LoadFailed />}>
       <LayoutStudioClient key={instance.key} open={open} agentConnected={agentConnected} onStored={stored} />
-    </LayoutStudioLoadBoundary>
+    </PageCodeBoundary>
   );
 }

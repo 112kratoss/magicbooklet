@@ -2,6 +2,7 @@ import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next";
 import { collectBackendEnvironmentHealth } from "./src/lib/backend-environment";
 import { SHOWCASE_PUBLIC_MEDIA_MINIMUM_CACHE_TTL_SECONDS } from "./src/lib/showcase-media-cache";
+import { EDIT_VOICE_SAMPLES_ORIGIN } from "./src/lib/video-edit-made-sounds";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL)
@@ -103,6 +104,8 @@ const contentSecurityPolicyReportOnly = [
     "data:",
     ...supabaseCspSources,
     ...mediaImportHostCspSources,
+    // A voice's sample, heard in the video editor before a line is made.
+    EDIT_VOICE_SAMPLES_ORIGIN,
   ]),
   buildCspDirective("font-src", ["'self'", "data:"]),
   buildCspDirective("connect-src", [

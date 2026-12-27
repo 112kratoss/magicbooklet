@@ -15,6 +15,7 @@ import { settleGenerationFailed } from '@/lib/generation-settlement';
 import { notifyGenerationStatus } from '@/lib/mobile-notifications';
 import { readProviderFailureReason } from '@/lib/provider-failure-messages';
 import { extractKieWebhookTaskId } from '@/lib/kie-webhook';
+import { readSoundClipUrl } from '@/lib/sound-provider-result';
 import { readVeoJobsResultUrl, readVeoProviderApi } from '@/lib/veo-provider-api';
 import { enqueueGenerationOutputImportJob } from '@/lib/generation-output-import-jobs';
 import { getGenerationKind, normalizeMarketGenerationTiming, toIsoTimestamp } from '@/lib/generation-timing';
@@ -216,6 +217,7 @@ async function syncSingleGenerationStatusFromProviderPayload(
     if (isVeoGeneration(generation)) {
       tempUrl = readVeoJobsResultUrl(taskData, tempUrl);
     }
+    tempUrl = readSoundClipUrl(taskData) ?? tempUrl;
 
     if (tempUrl) {
       if (generation.model === 'grok-imagine-image') {
@@ -356,6 +358,7 @@ async function syncSingleGenerationStatus(
     if (isVeoGeneration(generation)) {
       tempUrl = readVeoJobsResultUrl(data.data, tempUrl);
     }
+    tempUrl = readSoundClipUrl(data.data) ?? tempUrl;
 
     if (tempUrl) {
       if (generation.model === 'grok-imagine-image') {

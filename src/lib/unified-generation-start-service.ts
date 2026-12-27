@@ -985,11 +985,6 @@ export async function startUnifiedGenerationForRoute(
   const quoteModel = dependencies.quoteModel ?? quoteGenerationModel;
   const resolveSource = dependencies.resolveSource ?? resolveSourceGenerationId;
   const applyRateLimit = dependencies.enforceRateLimit ?? enforceBackendRateLimit;
-  await applyRateLimit(adminSupabase, {
-    ...MEDIA_GENERATION_RATE_LIMIT,
-    key: userId,
-  });
-
   const resolveInputSource = dependencies.resolveInputSource ?? resolveGenerationMediaSource;
   const probeInputDuration = dependencies.probeInputDuration
     ?? ((url: string) => probeMediaDurationSeconds(url));
@@ -1000,6 +995,7 @@ export async function startUnifiedGenerationForRoute(
     idempotencyKey: getGenerationStartIdempotencyKey(request, body),
     requestHash: hashGenerationStartRequest(body),
     owner: getGenerationStartLockOwner(request),
+    admit: () => applyRateLimit(adminSupabase, { ...MEDIA_GENERATION_RATE_LIMIT, key: userId }),
     // Accepted attempts replay before mutable catalog/source validation. A
     // later model release or privacy change cannot hide an already-started run.
     start: async (clientRequestKeyHash) => {

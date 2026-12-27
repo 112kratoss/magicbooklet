@@ -43,6 +43,7 @@ import {
   RECIPE_TITLE_TOO_SHORT_HINT,
   RECIPE_TITLE_TOO_SHORT_REFUSAL,
 } from '@/lib/marketplace-trust';
+import { FILM_DID_NOT_COME, takeHandedFilm } from '@/lib/post-film-handover';
 import { TITLE_MAX_LENGTH } from '@/lib/post-limits';
 import {
   followCreationTitleSuggestion,
@@ -117,6 +118,7 @@ import {
   type PostComposerResourceCardDraft,
   type PostComposerResourceCardType,
 } from '@/lib/post-composer-resource-cards';
+import { VIDEO_EDIT_PATH } from '@/lib/video-edit-address';
 // One rule with the server and the app composer: the exact prompt's item, the
 // lock, and which saved inputs a creation's recipe is offered (#677's review).
 import {
@@ -2377,6 +2379,24 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
     if (rejections.length > 0) setError({ section: 'post', message: rejections.join(' ') });
   };
 
+  // A film just made in the video editor comes with the page that was opened for it, as if it were chosen here.
+  const filmTakenRef = useRef(false);
+  const filmOwnerId = session?.user?.id ?? null;
+  useEffect(() => {
+    if (isEditMode || generationId || !filmOwnerId || filmTakenRef.current) return;
+    const film = takeHandedFilm(searchParams.get('film'), filmOwnerId);
+    if (!film) return;
+    filmTakenRef.current = true;
+    if (film === 'lost') {
+      setError({ section: 'post', message: FILM_DID_NOT_COME });
+      return;
+    }
+    if (film.title) setTitle((current) => current || film.title.slice(0, TITLE_MAX_LENGTH));
+    void appendMediaFiles([film.file]);
+    // Once, as the page opens on its creator's account.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filmOwnerId]);
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
@@ -3635,9 +3655,11 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
           ? '/'
           : entrySurface === 'template-run'
             ? '/templates'
-            : isEditMode || entrySurface === 'creations'
-              ? '/creations?view=posts'
-              : '/showcase';
+            : entrySurface === 'edit'
+              ? VIDEO_EDIT_PATH
+              : isEditMode || entrySurface === 'creations'
+                ? '/creations?view=posts'
+                : '/showcase';
   const backHref = getSafeInternalReturnPath(searchParams.get('returnTo'), fallbackBackHref);
   const backLabel = entrySurface === 'profile'
     ? 'Back to profile'
@@ -3649,9 +3671,11 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
           ? 'Back to home'
           : entrySurface === 'template-run'
             ? 'Back to template run'
-            : isEditMode || entrySurface === 'creations'
-              ? 'Back to studio'
-              : 'Back to Explore';
+            : entrySurface === 'edit'
+              ? 'Back to your edit'
+              : isEditMode || entrySurface === 'creations'
+                ? 'Back to studio'
+                : 'Back to Explore';
   const projectHref = `/post/new?${new URLSearchParams({
     project: '1',
     ...Object.fromEntries(['from', 'returnTo'].flatMap((key) => {

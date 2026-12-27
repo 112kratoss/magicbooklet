@@ -933,6 +933,85 @@ describe('generation services', () => {
     for (const field of absent) expect(providerBody.input).not.toHaveProperty(field);
   });
 
+  // docs/model-api-references/elevenlabs/text-to-speech-v4.md and suno-sounds.md: the video editor's two.
+  it('starts a v4 voice and a Suno sound with what their pages take, and stores no length for either', async () => {
+    const { startSoundEffectGeneration, startVoiceoverGeneration } = await import('@/lib/generation-services');
+    const sent: Array<{ model?: string; input?: Record<string, unknown> }> = [];
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: `task-made-${sent.length}` } }) } as Response;
+    });
+    const { supabase, generations } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+
+    await startVoiceoverGeneration({ ...from, model: 'text-to-speech-v4', text: ' [whispers] Run. ', voice: 'EXAVITQu4vr4xnSDxMaL', stability: 0.5, similarityBoost: 0.75 });
+    await startSoundEffectGeneration({ ...from, model: 'suno-sounds', prompt: 'A heavy door slams in a stairwell' });
+
+    expect(sent.map(({ model, input }) => ({ model, input }))).toEqual([
+      { model: 'elevenlabs/text-to-speech-v4', input: { text: '[whispers] Run.', voice: 'EXAVITQu4vr4xnSDxMaL', stability: 0.5, similarity_boost: 0.75 } },
+      { model: 'ai-music-api/sounds', input: { prompt: 'A heavy door slams in a stairwell', model: 'V6_1', sound_loop: false } },
+    ]);
+    expect(generations).toMatchObject([
+      { model: 'elevenlabs/text-to-speech-v4', category: 'audio', cost: 1, prompt: '[whispers] Run.' },
+      { model: 'ai-music-api/sounds', category: 'audio', cost: 3, prompt: 'A heavy door slams in a stairwell', workflow_settings: { model: 'suno-sounds', loop: false } },
+    ]);
+    expect(generations[1].duration).toBeUndefined();
+  });
+
+  it('refuses a line that sexualises a child before anything is held or sent, whatever says it', async () => {
+    const { startSoundEffectGeneration, startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { supabase, generations } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    const words = 'a sexy 12 year old girl';
+
+    for (const start of [
+      () => startVoiceoverGeneration({ ...from, model: 'text-to-speech-v4', text: words }),
+      () => startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', dialogueTurns: [{ text: words, voice: 'Adam' }] }),
+      () => startSoundEffectGeneration({ ...from, model: 'suno-sounds', prompt: words }),
+    ]) await expect(start()).rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+
+    expect(generations).toEqual([]);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    // Counted by account: who it was is written down with it, and never the words.
+    for (const [said] of vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('generation_prompt_blocked'))) {
+      expect(String(said)).toContain('user-1');
+      expect(String(said)).not.toContain('12 year old');
+    }
+    expect(vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('generation_prompt_blocked'))).toHaveLength(3);
+  });
+
+  // The owner, 2026-11-30: the apps' rules are the apps' alone. Voices and sounds are made on the website, from words.
+  it('has any other line spoken, as the website does with words alone, also in a canvas step run by a job', async () => {
+    const { startSoundEffectGeneration, startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.mocked(fetch).mockImplementation(async () => ({ ok: true, json: async () => ({ code: 200, data: { taskId: 'task-said' } }) } as Response));
+    const { supabase, generations } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    const lines = ['Naked wines, delivered to your door.', 'He took off his shirt and dove into the cold lake to save her.', 'Confidence is sexy. Wear it.'];
+    for (const text of lines) await startVoiceoverGeneration({ ...from, model: 'text-to-speech-turbo-2-5', text });
+    await startSoundEffectGeneration({ ...from, model: 'suno-sounds', prompt: 'A zip, and a naked flame.' });
+    expect(generations).toHaveLength(4);
+  });
+
+  it('checks what the voice is sent, and not the turns a canvas step still holds from when it was a dialogue', async () => {
+    const { startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const sent: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(String(init?.body));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-said' } }) } as Response;
+    });
+    const { supabase } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    // Each alone is a line anybody may have spoken. Read as one text they are not.
+    const [text, turn] = ['The little girl waved goodbye to the sea.', 'She stood there completely naked in the moonlight.'];
+    const dialogueTurns = [{ text: turn, voice: 'Adam' }];
+    await startVoiceoverGeneration({ ...from, model: 'text-to-speech-turbo-2-5', text, dialogueTurns });
+    await startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', text, dialogueTurns });
+    expect(sent.map((body) => [body.includes(text), body.includes(turn)])).toEqual([[true, false], [false, true]]);
+    await expect(startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', dialogueTurns: [{ text, voice: 'Lily' }, ...dialogueTurns] })).rejects.toMatchObject({ failureCode: 'prompt_blocked' });
+  });
+
   it('reserves voiceover generations before provider submission and attaches the durable callback', async () => {
     const { startVoiceoverGeneration } = await import('@/lib/generation-services');
     let providerBody: Record<string, unknown> | null = null;
@@ -4418,7 +4497,7 @@ describe('generation services', () => {
       supabase: SupabaseClient,
     ) => Promise<{ predictionId: string; generationId?: string | null }>;
 
-    // Each kind of start has its own path to the provider. All four queue.
+    // Each kind of start has its own path to the provider. All six queue.
     const OTHER_STARTS: Array<[string, string, QueuedStart]> = [
       ['video', 'kling-3.0-video', (services, supabase) => services.startVideoGeneration({
         supabase,
@@ -4460,6 +4539,12 @@ describe('generation services', () => {
         shots: [],
         quotedCostCredits: 40,
       } as never)],
+      ['voice', 'text-to-speech-v4', (services, supabase) => services.startVoiceoverGeneration({
+        supabase, creditSupabase: supabase, userId: 'user-1', model: 'text-to-speech-v4', text: 'Somebody has to go first.', voice: 'Sarah',
+      })],
+      ['sound', 'suno-sounds', (services, supabase) => services.startSoundEffectGeneration({
+        supabase, creditSupabase: supabase, userId: 'user-1', model: 'suno-sounds', prompt: 'Rain on a tin roof',
+      })],
     ];
 
     it.each(OTHER_STARTS)('queues a %s start the same way: held, stored, unsent and not refunded', async (_kind, modelId, start) => {
@@ -8018,6 +8103,48 @@ describe('generation services', () => {
       },
     });
     expect(rpcCalls.some((call) => call.fn === 'refund_generation')).toBe(false);
+  });
+
+  // docs/model-api-references/suno-sounds.md: a callback with no `state`, sent up to three times, and the
+  // clips in `response.data[]` in place of `resultUrls`.
+  describe('a Suno sound, whose answers have a shape of their own', () => {
+    const TASK = 'task-suno-1';
+    const callback = (callbackType: string, code = 200) => ({ code, msg: 'msg', data: { callbackType, task_id: TASK, data: [{ id: 'a', audio_url: '', stream_audio_url: 'https://cdn.example.com/stream' }] } });
+    const clip = (name: string) => ({ id: name, audio_url: `https://cdn.example.com/${name}.mp3`, stream_audio_url: 'https://cdn.example.com/stream', image_url: 'https://cdn.example.com/cover.jpeg', duration: 6.2 });
+
+    async function sync(task: Record<string, unknown>, providerPayload: Record<string, unknown>) {
+      const { syncGenerationStatusByPredictionId } = await import('@/lib/generation-status-sync');
+      vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ code: 200, data: { taskId: TASK, ...task } }) } as Response);
+      const { supabase: generationsClient, generations, rpcCalls } = createSupabaseMock([{
+        id: 'gen-suno-1', user_id: 'user-1', prediction_id: TASK, status: 'processing', output_url: null, model: 'ai-music-api/sounds', category: 'audio',
+        workflow_settings: { model: 'suno-sounds', loop: false }, created_at: '2026-04-15T10:00:00.000Z',
+      }]);
+      const supabase = withMobileNotificationHistory(generationsClient, createMobileNotificationHistory());
+      const result = await syncGenerationStatusByPredictionId({ supabase, creditSupabase: supabase, predictionId: TASK, providerPayload });
+      return { result, generations, imported: rpcCalls.filter(({ fn }) => fn === 'enqueue_generation_output_import_job').map(({ args }) => args.p_output_urls) };
+    }
+
+    it('goes on waiting at a callback sent before it is finished', async () => {
+      const { result, imported } = await sync({ state: 'generating' }, callback('text'));
+      expect(result.status).toBe('processing');
+      expect(imported).toEqual([]);
+    });
+
+    it.each([
+      ['the answer’s own clips', { response: { data: [clip('one'), clip('two')] } }],
+      ['the same as text', { resultJson: JSON.stringify({ data: [clip('one'), clip('two')] }) }],
+      ['the first clip that has a file', { response: { data: [{ ...clip('late'), audio_url: '' }, clip('one')] } }],
+    ])('keeps the first sound of %s', async (_label, answer) => {
+      const { result, imported } = await sync({ state: 'success', ...answer }, callback('complete'));
+      expect(result.status).toBe('succeeded');
+      expect(imported).toEqual([['https://cdn.example.com/one.mp3']]);
+    });
+
+    it('is failed and paid back when the task says it failed', async () => {
+      const { result, generations } = await sync({ state: 'fail', failMsg: 'Internal error' }, callback('complete', 501));
+      expect(result.status).toBe('failed');
+      expect(generations[0].status).toBe('failed');
+    });
   });
 
   it('applies terminal webhook failure payloads without polling provider status', async () => {

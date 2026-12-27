@@ -70,6 +70,11 @@ export const MODEL_ALIASES: Record<string, string> = {
   // docs/model-api-references/seedance-2-6-flash.md: Seedance 2.6's body field for field, at 720p
   // and 1080p with fewer references.
   'seedance-2-6-flash': 'seedance-2-5',
+  // docs/model-api-references/elevenlabs/text-to-speech-v4.md: v3's bracket tags in the words
+  // themselves ([whispers], [laughs]), from the same ElevenLabs model line.
+  'text-to-speech-v4': 'text-to-dialogue-v3',
+  // docs/model-api-references/suno-sounds.md: one sound described in at most 500 characters.
+  'suno-sounds': 'sound-effect-v2',
 };
 
 export function normalizeEnhancerModelId(selectedModel: string): string {

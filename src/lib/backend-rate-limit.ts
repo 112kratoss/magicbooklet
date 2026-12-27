@@ -826,6 +826,20 @@ export const LAYOUT_PROJECT_MUTATION_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/** The video editor, per account: it autosaves as Layout Studio does, and the same count holds. */
+export const VIDEO_EDIT_SAVE_RATE_LIMIT = {
+  scope: 'video-edit:save',
+  limit: 600,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** Creating and deleting an edit, or a version of one. */
+export const VIDEO_EDIT_MUTATION_RATE_LIMIT = {
+  scope: 'video-edit:mutate',
+  limit: 60,
+  windowSeconds: 10 * 60,
+} as const;
+
 /** Recording an exported clip: each is an upload the account has already paid its byte budget for. */
 export const LAYOUT_EXPORT_RATE_LIMIT = {
   scope: 'layout:export',

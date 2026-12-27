@@ -103,8 +103,9 @@ function staticClosure(roots: string[]): { files: Set<string>; packages: Set<str
 const isThree = (specifier: string): boolean => specifier === 'three' || specifier.startsWith('three/');
 const HEAVY_PACKAGE = (specifier: string): boolean => isThree(specifier) || specifier === 'mediabunny';
 const isHeavyFile = (file: string): boolean => relative(file).startsWith('vendor/blockout/');
-/** The one file that imports the encoder and muxer. */
+/** The studio's one file that imports the encoder and muxer. The video editor has one of its own (video-edit-lazy-boundary.test.ts). */
 const EXPORTER = 'lib/layout-export.ts';
+const EDITOR_MEDIA = 'lib/video-edit-media.ts';
 
 const isStudioFile = (file: string): boolean =>
   relative(file).startsWith('app/create-layout/') || /^lib\/(use-)?layout-/.test(relative(file)) || isHeavyFile(file);
@@ -115,6 +116,8 @@ const isStudioFile = (file: string): boolean =>
  */
 function heavyInItself(file: string, read: ImportReader): string | null {
   const name = relative(file);
+  // The video editor's own door to the encoder, which its own test holds.
+  if (name === EDITOR_MEDIA) return null;
   const imports = read(file);
   const heavyPackage = [...imports.runtime, ...imports.dynamic].find(HEAVY_PACKAGE);
   if (heavyPackage) return `${name} -> ${heavyPackage}`;
@@ -258,11 +261,11 @@ describe("the layout studio's lazy boundary", () => {
   });
 
   it('keeps the encoder in a chunk of its own, fetched when a clip is made', () => {
-    // One file imports Mediabunny, and nothing imports that file but through `import()`.
+    // One file of the studio's imports Mediabunny, and nothing imports that file but through `import()`.
     const importers = sourcesUnder(SRC)
       .filter((file) => importsOf(file).runtime.includes('mediabunny'))
       .map(relative);
-    expect(importers).toEqual([EXPORTER]);
+    expect(importers).toEqual([EXPORTER, EDITOR_MEDIA]);
     const staticImporters = sourcesUnder(SRC)
       .filter((file) => importsOf(file).runtime.some((specifier) => resolveLocal(specifier, file) !== null && relative(resolveLocal(specifier, file)!) === EXPORTER))
       .map(relative);

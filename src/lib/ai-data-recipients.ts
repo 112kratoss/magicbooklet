@@ -38,6 +38,7 @@ export type AiModelMaker =
   | 'Meta'
   | 'Sand AI'
   | 'ElevenLabs'
+  | 'Suno'
   | 'Anthropic';
 
 type CatalogModelId = MotionModelId | ImageModelId | VideoModelId | VoiceoverModelId | SoundEffectModelId;
@@ -123,11 +124,14 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'muse-video-2.0': 'Meta',
   // Sand AI makes MAGI (docs/model-api-references/magi-2.md).
   'magi-2': 'Sand AI',
-  // Voice and sound effects, in web workflows only
+  // Voice and sound effects, on the web only: its workflows and its video editor
   'text-to-speech-turbo-2-5': 'ElevenLabs',
   'text-to-speech-multilingual-v2': 'ElevenLabs',
   'text-to-dialogue-v3': 'ElevenLabs',
+  'text-to-speech-v4': 'ElevenLabs',
   'sound-effect-v2': 'ElevenLabs',
+  // Kie's price table names Suno as the maker (docs/model-api-references/suno-sounds.md).
+  'suno-sounds': 'Suno',
 } as const satisfies Record<CatalogModelId, AiModelMaker>;
 
 /**
@@ -171,6 +175,7 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'Lightricks', models: 'LTX' },
   { maker: 'Meta', models: 'Muse Video' },
   { maker: 'Sand AI', models: 'MAGI-2' },
-  { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
+  { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows, and voices in the video editor' },
+  { maker: 'Suno', models: 'sound effects in the video editor' },
   { maker: 'Anthropic', models: 'Claude, for the Anime Studio and Manga to anime templates, and for Enhance prompt when you choose it' },
 ];

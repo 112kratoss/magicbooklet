@@ -7,6 +7,7 @@ import {
   POST_SAVE_PUSH_RATE_LIMIT,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
+import { isEditSoundModel } from '@/lib/audio-model-ids';
 import { getAudioGenerationKind, isAudioModel } from '@/lib/models';
 import { loadProfileHandle } from '@/lib/profile-server';
 import { siteConfig } from '@/lib/seo';
@@ -1952,6 +1953,9 @@ export async function notifyGenerationStatus(
   status: 'succeeded' | 'failed',
   finishedStep?: FinishedTemplateStep,
 ) {
+  // A line or a sound made for an edit says how it stands on the edit's own row, a failed one with its
+  // credits back. A film has dozens of them: none is an alert, or a push to the creator's phone.
+  if (isEditSoundModel(generation.model)) return null;
   const label = generationLabel(generation.category, generation.model);
   const runLookup = generation.template_run_id === undefined
     ? await readTemplateRunId(adminSupabase, generation.id)
