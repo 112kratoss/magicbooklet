@@ -82,5 +82,7 @@ export function keyIsTheFields(target: EventTarget | null, key: string, hand = f
   if (hand) return false;
   // A group of choices is moved through with the arrows (SegmentedControl).
   if (/^(Arrow|Home|End)/u.test(key) && target.closest('[role="radiogroup"], [role="tablist"], [data-edit-own-keys]')) return true;
+  // A clip with controls of its own keeps the keys that work them (EditReference).
+  if (/^(?: |Enter|Arrow|Home|End)/u.test(key) && target.closest('video[controls]')) return true;
   return key === ' ' && target.closest('button, a, summary, [role="button"]') !== null;
 }

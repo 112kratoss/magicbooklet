@@ -22,6 +22,8 @@ interface KeptFile {
 export interface EditFiles {
   /** Keeps a file, and names it for an edit. Rejects where the browser has no room or keeps nothing (a private window). */
   keep(file: File): Promise<EditFileSource>;
+  /** Names a file for as long as the page is open, and keeps nothing: what is only looked at takes no room. */
+  lend(file: File): Promise<EditFileSource>;
   /** Puts a file back under the name an edit already has for it. */
   keepAs(source: EditFileSource, file: File): Promise<void>;
   read(source: EditFileSource): Promise<Blob | null>;
@@ -76,16 +78,28 @@ export function createEditFiles(owner: string, nameLength: number): EditFiles {
     await asked((await store('readwrite')).put(kept));
   };
 
+  const lent = new Map<string, File>();
+  const named = (file: File): EditFileSource => {
+    const type = editFileType(file);
+    if (!type) throw new Error('This kind of file cannot be used.');
+    return { kind: 'file', id: crypto.randomUUID(), name: editFileName(file.name, nameLength), type, bytes: Math.max(1, file.size) };
+  };
+
   return {
     async keep(file) {
-      const type = editFileType(file);
-      if (!type) throw new Error('This kind of file cannot be used.');
-      const source: EditFileSource = { kind: 'file', id: crypto.randomUUID(), name: editFileName(file.name, nameLength), type, bytes: Math.max(1, file.size) };
+      const source = named(file);
       await put(source.id, file);
+      return source;
+    },
+    async lend(file) {
+      const source = named(file);
+      lent.set(source.id, file);
       return source;
     },
     keepAs: (source, file) => put(source.id, file),
     async read(source) {
+      const held = lent.get(source.id);
+      if (held) return held;
       const kept = await asked<KeptFile | undefined>((await store('readonly')).get(`${owner}:${source.id}`));
       return kept?.file ?? null;
     },

@@ -240,7 +240,7 @@ describe('words', () => {
 describe('a shot’s colour', () => {
   it('is nothing at all when nothing is asked', () => {
     expect(lookIsPlain(VIDEO_EDIT_PLAIN_LOOK)).toBe(true);
-    expect(lookNumbers(VIDEO_EDIT_PLAIN_LOOK)).toEqual({ gain: 1, contrast: 1, colour: 1, red: 1, blue: 1, parts: [0, 0, 0], from: [0, 0, 0], to: [0, 0, 0], reach: 0 });
+    expect(lookNumbers(VIDEO_EDIT_PLAIN_LOOK)).toEqual({ gain: 1, contrast: 1, colour: 1, red: 1, blue: 1, parts: [0, 0, 0], from: [0, 0, 0], to: [0, 0, 0], reach: 0, area: [0.5, 0.5, 1, 1], kept: 0 });
   });
 
   it('changes one part of the light, or one colour, by itself', () => {
@@ -249,6 +249,11 @@ describe('a shot’s colour', () => {
     expect(hueOf('#ff0000')).toEqual([0, 1, 1]);
     expect(hueOf('#0000ff')[0]).toBeCloseTo(2 / 3);
     expect(hueOf('#808080')[1]).toBe(0);
+    const area = { x: 0.25, y: 0.5, width: 0.3, height: 0.8 };
+    expect(lookNumbers({ ...VIDEO_EDIT_PLAIN_LOOK, area })).toMatchObject({ area: [0.25, 0.5, 0.15, 0.4], kept: 1 });
+    expect(lookNumbers({ ...VIDEO_EDIT_PLAIN_LOOK, area: { ...area, only: true } })).toMatchObject({ kept: 2 });
+    // With no colour to leave off, there is nothing to draw.
+    expect(lookIsPlain({ ...VIDEO_EDIT_PLAIN_LOOK, area })).toBe(true);
     expect(lookNumbers({ ...VIDEO_EDIT_PLAIN_LOOK, swap: { from: '#0000ff', to: '#ff0000', reach: 36 } })).toMatchObject({ reach: 0.1, to: [0, 1, 1] });
   });
 

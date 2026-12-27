@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { placeBrought, type Brought } from '@/lib/video-edit-bring';
 import { VIDEO_EDIT_LIMITS, cardSource, createVideoEditDoc, stockSource, validateVideoEditDoc } from '@/lib/video-edit-doc';
+import { createEditFiles } from '@/lib/video-edit-files';
 import type { EditPlayer } from '@/lib/video-edit-player';
 import { createEditStudio } from '@/lib/video-edit-studio';
 
@@ -47,6 +48,27 @@ describe('bringing something into an edit', () => {
     const { doc } = studio.getState();
     expect(doc.sounds).toMatchObject([{ role: 'effect', source: { kind: 'stock', id: 'stock-whoosh' }, shotId: doc.shots[1].id, at: 1 }]);
     expect(validateVideoEditDoc(doc)).toEqual([]);
+  });
+
+  it('is shown beside the film where it is only to be compared with, and changes nothing in it', () => {
+    const { studio, player, seek } = roomOf(editOf(5));
+    const show = vi.fn();
+    expect(placeBrought({ studio, player }, { for: 'compare', show }, [whoosh])).toBe(false);
+    expect(placeBrought({ studio, player }, { for: 'compare', show }, [clip(7)])).toBe(true);
+    expect(show.mock.calls).toEqual([[clip(7)]]);
+    expect(studio.getState()).toMatchObject({ canUndo: false, doc: { shots: [{ long: 5 }] } });
+    expect(seek).not.toHaveBeenCalled();
+  });
+
+  it('lends a file that is only looked at, and keeps nothing of it', async () => {
+    // This test's browser has no store, as a private window may have none.
+    const files = createEditFiles('me', 60);
+    const file = new File(['a picture'], 'The look I like.png', { type: 'image/png' });
+    const source = await files.lend(file);
+    expect(source).toMatchObject({ kind: 'file', name: 'The look I like.png', type: 'image/png', bytes: 9 });
+    expect(await files.read(source)).toBe(file);
+    await expect(files.keep(file)).rejects.toThrow();
+    await expect(files.lend(new File(['x'], 'notes.txt', { type: 'text/plain' }))).rejects.toThrow();
   });
 
   it('is one step, or none at all where not everything fits', () => {

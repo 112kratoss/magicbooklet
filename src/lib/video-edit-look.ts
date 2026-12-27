@@ -7,7 +7,7 @@ import type { VideoEditLook } from './video-edit-doc';
 import { lookNumbers, type Size } from './video-edit-frame';
 
 const VERTEX = 'attribute vec2 p; varying vec2 v; void main() { v = vec2(p.x + 1.0, 1.0 - p.y) / 2.0; gl_Position = vec4(p, 0.0, 1.0); }';
-const FRAGMENT = `precision mediump float; varying vec2 v; uniform sampler2D s; uniform vec3 gain; uniform float contrast; uniform float colour; uniform vec3 parts; uniform vec3 from; uniform vec3 to; uniform float reach;
+const FRAGMENT = `precision mediump float; varying vec2 v; uniform sampler2D s; uniform vec3 gain; uniform float contrast; uniform float colour; uniform vec3 parts; uniform vec3 from; uniform vec3 to; uniform float reach; uniform vec4 area; uniform float kept; uniform float much;
 const vec3 EYE = vec3(0.2126, 0.7152, 0.0722);
 vec3 hsv(vec3 c) {
   vec4 p = mix(vec4(c.bg, -1.0, 2.0 / 3.0), vec4(c.gb, 0.0, -1.0 / 3.0), step(c.b, c.g));
@@ -22,6 +22,7 @@ vec3 rgb(vec3 c) {
 void main() {
   vec4 c = texture2D(s, v);
   vec3 a = c.a > 0.0 ? c.rgb / c.a : c.rgb;
+  vec3 filmed = a;
   a = a * gain;
   a = (a - 0.5) * contrast + 0.5;
   a = clamp(mix(vec3(dot(a, EYE)), a, colour), 0.0, 1.0);
@@ -41,6 +42,11 @@ void main() {
     other = clamp(other * (was / is) * brighter, 0.0, 1.0);
     a = mix(a, other, there);
   }
+  if (kept > 0.5) {
+    float there = 1.0 - smoothstep(0.7, 1.0, length((v - area.xy) / area.zw));
+    a = mix(filmed, a, kept > 1.5 ? there : 1.0 - there);
+  }
+  a = mix(filmed, a, much);
   gl_FragColor = vec4(clamp(a, 0.0, 1.0) * c.a, c.a);
 }`;
 
@@ -48,12 +54,12 @@ void main() {
 const LONGEST = 1920;
 
 export interface EditLookMaker {
-  /** The picture with its colour on, good until the next call. Null where this browser can do neither. */
-  apply(image: TexImageSource & CanvasImageSource, size: Size, look: VideoEditLook): HTMLCanvasElement | null;
+  /** The picture with its colour on, or with so `much` of it (0 to 1), good until the next call. Null where this browser can do neither. */
+  apply(image: TexImageSource & CanvasImageSource, size: Size, look: VideoEditLook, much?: number): HTMLCanvasElement | null;
   dispose(): void;
 }
 
-const PLACES = ['gain', 'contrast', 'colour', 'parts', 'from', 'to', 'reach'] as const;
+const PLACES = ['gain', 'contrast', 'colour', 'parts', 'from', 'to', 'reach', 'area', 'kept', 'much'] as const;
 type Program = { gl: WebGLRenderingContext; at: Record<(typeof PLACES)[number], WebGLUniformLocation | null> };
 
 function program(canvas: HTMLCanvasElement): Program | null {
@@ -93,23 +99,38 @@ export function createEditLookMaker(): EditLookMaker {
   let made: Program | null | undefined;
   let plain: CanvasRenderingContext2D | null = null;
 
-  const byFilter = (image: CanvasImageSource, size: Size, look: VideoEditLook): HTMLCanvasElement | null => {
+  const byFilter = (image: CanvasImageSource, size: Size, look: VideoEditLook, much: number): HTMLCanvasElement | null => {
     if (!plain) {
       canvas = document.createElement('canvas');
       plain = canvas.getContext('2d');
     }
-    if (!plain || !canvas || !('filter' in plain)) return null;
+    const context = plain;
+    if (!context || !canvas || !('filter' in context)) return null;
     canvas.width = size.width;
     canvas.height = size.height;
-    const { gain, contrast, colour } = lookNumbers(look);
-    // The parts of the light and a single colour are beyond it.
-    plain.filter = `brightness(${gain}) contrast(${contrast}) saturate(${colour})${look.warmth > 0 ? ` sepia(${(look.warmth / 100) * 0.35})` : ''}`;
-    plain.drawImage(image, 0, 0, size.width, size.height);
+    const { gain, contrast, colour, area: [x, y, across, down], kept } = lookNumbers(look);
+    // The parts of the light and a single colour are beyond it, and an oval's edge is hard.
+    const coloured = `brightness(${gain}) contrast(${contrast}) saturate(${colour})${look.warmth > 0 ? ` sepia(${(look.warmth / 100) * 0.35})` : ''}`;
+    const lay = (filter: string, inOval: boolean, part = 1) => {
+      context.save();
+      if (inOval) {
+        context.beginPath();
+        context.ellipse(x * size.width, y * size.height, across * size.width, down * size.height, 0, 0, 2 * Math.PI);
+        context.clip();
+      }
+      context.filter = filter;
+      context.globalAlpha = part;
+      context.drawImage(image, 0, 0, size.width, size.height);
+      context.restore();
+    };
+    if (kept === 2 || much < 1) lay('none', false);
+    lay(coloured, kept === 2, much);
+    if (kept === 1) lay('none', true);
     return canvas;
   };
 
   return {
-    apply(image, natural, look) {
+    apply(image, natural, look, much = 1) {
       const shrink = Math.min(1, LONGEST / Math.max(natural.width, natural.height));
       const size: Size = { width: Math.max(2, Math.round(natural.width * shrink)), height: Math.max(2, Math.round(natural.height * shrink)) };
       if (made === undefined) {
@@ -121,7 +142,7 @@ export function createEditLookMaker(): EditLookMaker {
         canvas = document.createElement('canvas');
         made = program(canvas);
       }
-      if (!made || !canvas) return byFilter(image, size, look);
+      if (!made || !canvas) return byFilter(image, size, look, much);
       const { gl, at } = made;
       if (canvas.width !== size.width || canvas.height !== size.height) {
         canvas.width = size.width;
@@ -137,6 +158,9 @@ export function createEditLookMaker(): EditLookMaker {
       gl.uniform3f(at.from, ...numbers.from);
       gl.uniform3f(at.to, ...numbers.to);
       gl.uniform1f(at.reach, numbers.reach);
+      gl.uniform4f(at.area, ...numbers.area);
+      gl.uniform1f(at.kept, numbers.kept);
+      gl.uniform1f(at.much, much);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return canvas;
     },

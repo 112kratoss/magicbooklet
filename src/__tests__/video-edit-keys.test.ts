@@ -35,6 +35,9 @@ describe('the editor’s keys', () => {
     expect(keyIsTheFields(inside('<div role="dialog"><button data-here>Go</button></div>'), 'Delete')).toBe(true);
     expect(keyIsTheFields(inside('<div role="radiogroup"><button data-here>Go</button></div>'), 'ArrowLeft')).toBe(true);
     expect(keyIsTheFields(inside('<div data-here></div>'), ' ')).toBe(false);
+    // The clip the film is compared with has the browser's own controls; after the mouse the space bar is the film's again.
+    expect([' ', 'ArrowRight', 's'].map((key) => keyIsTheFields(inside('<video controls data-here></video>'), key))).toEqual([true, true, false]);
+    expect(keyIsTheFields(inside('<video controls data-here></video>'), ' ', true)).toBe(false);
   });
 });
 

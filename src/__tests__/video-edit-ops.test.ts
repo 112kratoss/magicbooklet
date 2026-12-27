@@ -8,7 +8,8 @@ import {
   type VideoEditChange,
 } from '@/lib/video-edit-ops';
 import { addCaptions, cutOnBeats, dropLevel, dropPlace, levelPart, moveLevel, placeAt, putLevel, putPlace, raiseLines, setBeats, splitAtMoments, tapBeat } from '@/lib/video-edit-moments';
-import { framePlaceAt, layerPlaceAt, planVideoEdit, shotVolumeAt, soundTime, sourceTime } from '@/lib/video-edit-time';
+import { lookAt } from '@/lib/video-edit-frame';
+import { framePlaceAt, layerPlaceAt, planVideoEdit, shotAt, shotVolumeAt, soundTime, sourceTime } from '@/lib/video-edit-time';
 
 import { clip, creationId, editOf, made, picture } from './video-edit-test-support';
 
@@ -296,6 +297,67 @@ describe('a picture held in a clip', () => {
     expect(made(runSoundUnder(cut, later.still)).shots[2].in).toBe(6);
     expect(runSoundUnder(doc, doc.shots[0].id)).toEqual({ ok: false, why: 'gone' });
     expect(stopsUnder(made(setShot(doc, doc.shots[0].id, { muted: true })), still)).toBe(false);
+  });
+});
+
+describe('an area the colour of a shot is left off', () => {
+  it('is set, kept within the picture, and taken off, whatever else is done to the colour', () => {
+    let doc = editOf(5, 5);
+    const { id } = doc.shots[0];
+    doc = made(setShot(doc, id, { look: { warmth: 40, area: { x: 1.4, y: -1, width: 9, height: 0.001 } } }));
+    expect(doc.shots[0].look.area).toEqual({ x: 1, y: 0, width: 2, height: 0.05 });
+    doc = made(setShot(doc, id, { look: { light: 10 } }));
+    doc = made(setShot(doc, id, { look: { area: { x: 0.4, y: 0.6, width: 0.3, height: 0.5, only: true } } }));
+    expect(doc.shots[0].look).toMatchObject({ light: 10, warmth: 40, area: { x: 0.4, y: 0.6, width: 0.3, height: 0.5, only: true } });
+    expect(validateVideoEditDoc(doc)).toEqual([]);
+    expect(made(setShot(doc, id, { look: { area: null } })).shots[0].look).not.toHaveProperty('area');
+  });
+
+  it('is each shot’s own: a colour given to every shot leaves it where it was drawn', () => {
+    const doc = editOf(5, 5, 5);
+    const area = { x: 0.2, y: 0.3, width: 0.4, height: 0.5 };
+    const drawn = made(setShot(made(setShot(doc, doc.shots[0].id, { look: { colour: -100, area } })), doc.shots[1].id, { look: { area: { ...area, x: 0.8 } } }));
+    expect(made(lookForAll(drawn, drawn.shots[0].look)).shots.map(({ look }) => [look.colour, look.area?.x ?? null])).toEqual([[-100, 0.2], [-100, 0.8], [-100, null]]);
+  });
+});
+
+describe('a colour that comes in as the shot goes', () => {
+  const grey = { light: 0, contrast: 0, colour: -100, warmth: 0 };
+  /** How much of the colour is there at each of these moments of the film. */
+  const seen = (doc: VideoEditDoc, times: readonly number[]) => times.map((time) => {
+    const placed = shotAt(planVideoEdit(doc), time)!;
+    return Math.round(lookAt(placed.shot.look, time - placed.start) * 100) / 100;
+  });
+
+  it('is there from the start until it is told otherwise, and again when it is taken off', () => {
+    const doc = editOf(5);
+    const { id } = doc.shots[0];
+    const slow = made(setShot(doc, id, { look: { ...grey, comes: { over: 2 } } }));
+    expect(seen(slow, [0, 0.5, 1, 2, 4])).toEqual([0, 0.25, 0.5, 1, 1]);
+    expect(made(setShot(slow, id, { look: { comes: { over: 40 } } })).shots[0].look.comes).toEqual({ over: 10 });
+    const off = made(setShot(slow, id, { look: { comes: null } }));
+    expect(off.shots[0].look).toEqual(grey);
+    expect(seen(off, [0])).toEqual([1]);
+  });
+
+  it('comes on as it did where the shot is cut in two, or a picture is held in it', () => {
+    const doc = editOf(5);
+    const slow = made(setShot(doc, doc.shots[0].id, { look: { ...grey, comes: { over: 2 } } }));
+    const cut = made(splitShotAt(slow, 0.8));
+    expect(cut.shots).toHaveLength(2);
+    expect(seen(cut, [0, 0.4, 0.8, 1.2, 2, 3])).toEqual(seen(slow, [0, 0.4, 0.8, 1.2, 2, 3]));
+    expect(made(splitShotAt(slow, 3)).shots[1].look).not.toHaveProperty('comes');
+    const held = made(holdAt(slow, 0.8, 0.6));
+    expect(held.shots).toHaveLength(3);
+    // The film is longer by the picture that is held, and the colour takes no notice.
+    expect(seen(held, [0.4, 0.8, 1.2, 1.4, 1.8, 2])).toEqual([0.2, 0.4, 0.6, 0.7, 0.9, 1]);
+    for (const each of [cut, held]) expect(validateVideoEditDoc(each)).toEqual([]);
+  });
+
+  it('is each shot’s own where a colour is given to all of them', () => {
+    const doc = editOf(5, 5);
+    const slow = made(setShot(doc, doc.shots[0].id, { look: { ...grey, comes: { over: 2 } } }));
+    expect(made(lookForAll(slow, slow.shots[0].look)).shots.map(({ look }) => [look.colour, look.comes?.over ?? 0])).toEqual([[-100, 2], [-100, 0]]);
   });
 });
 
@@ -744,6 +806,8 @@ describe('any run of changes', () => {
           ['copyItem', () => duplicateItem(doc, item)],
           ['hold', () => holdAt(doc, time, roll() * 2)],
           ['runOn', () => runSoundUnder(doc, shot)],
+          ['area', () => setShot(doc, shot, { look: { area: pick([{ x: roll() * 3 - 1, y: roll(), width: roll() * 4, height: roll() }, { x: 0.5, y: 0.5, width: 0.4, height: 0.4, only: true as const }, null])! } })],
+          ['comes', () => setShot(doc, shot, { look: { colour: roll() * 200 - 100, comes: pick([{ over: roll() * 14 - 2 }, null])! } })],
           ['air', () => setShot(doc, shot, { air: pick([{ kind: 'rush', much: roll() * 200 - 50 }, { kind: 'rain', much: 40 }, null] as const)!, frame: { pace: pick(['soft', 'even', 'launch', 'land'] as const)!, shake: pick(['once', 'through', null] as const)! } })],
           ['ramp', () => setShot(doc, shot, { ramp: pick(['launch', 'land', 'dip', 'rush', null] as const)!, drawn: pick([12, 8, null] as const)!, pitch: Math.floor(roll() * 9 - 4), look: { shadows: roll() * 300 - 150 } })],
           ['round', () => turnShot(doc, shot)],
@@ -777,6 +841,6 @@ describe('any run of changes', () => {
         doc = answer.doc;
       }
     }
-    expect([...tried.keys()].sort()).toHaveLength(41);
+    expect([...tried.keys()].sort()).toHaveLength(43);
   });
 });

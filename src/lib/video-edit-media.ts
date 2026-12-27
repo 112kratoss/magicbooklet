@@ -18,6 +18,7 @@ import { planEditExport, type EditExportSettings } from './video-edit-export-pla
 import { filmPictureDoc } from './video-edit-filming';
 import { createEditLookMaker } from './video-edit-look';
 import { lookBetween, toneOf, type PictureTone } from './video-edit-match';
+import { makeShot, type NewVisual } from './video-edit-ops';
 import { createEditPainter, type EditPicture } from './video-edit-paint';
 import { gainToWeb, limitSound, loudnessOf, playSoundGently, softenEnds, soundPeaks, wavOf } from './video-edit-sound';
 import { STILL_LOOK_S, STILL_RATE, stillFor, type StillEnds } from './video-edit-still';
@@ -724,16 +725,21 @@ async function filmTone(doc: VideoEditDoc, times: readonly number[], fileOf: Edi
   return toneOf(pixels);
 }
 
-/** The colour that makes a shot read as another one does as it is seen: that one's end against this one's start. Null where one of them cannot be drawn. */
-export async function lookLike(doc: VideoEditDoc, shotId: string, otherId: string, fileOf: EditFileOf): Promise<ReturnType<typeof lookBetween>> {
+/**
+ * The colour that makes a shot read as something else does: another shot as it is seen, that one's end
+ * against this one's start, or a moment of a picture or a clip that is not in the film. Null where one
+ * of them cannot be drawn.
+ */
+export async function lookLike(doc: VideoEditDoc, shotId: string, like: string | { visual: NewVisual; at: number }, fileOf: EditFileOf): Promise<ReturnType<typeof lookBetween>> {
   const size = { width: 16, height: 9 };
-  const [here, other] = [filmPictureDoc(doc, shotId, 'next', size), filmPictureDoc(doc, otherId, 'next', size)];
+  const here = filmPictureDoc(doc, shotId, 'next', size);
+  const other = typeof like === 'string' ? filmPictureDoc(doc, like, 'next', size) : { ...here, shots: [makeShot(like.visual)] };
   if (!here.shots[0] || !other.shots[0]) return null;
   // As it was filmed: what is worked out is all the colour it is given.
   here.shots[0] = { ...here.shots[0], look: { ...VIDEO_EDIT_PLAIN_LOOK } };
   const [long, wide] = [planVideoEdit(here).length, planVideoEdit(other).length];
   const from = await filmTone(here, [0.02, Math.min(0.5, long / 3), long / 2], fileOf);
-  const to = await filmTone(other, [wide / 2, Math.max(0, wide - 0.5), Math.max(0, wide - 0.02)], fileOf);
+  const to = await filmTone(other, typeof like === 'string' ? [wide / 2, Math.max(0, wide - 0.5), Math.max(0, wide - 0.02)] : [Math.min(like.at, Math.max(0, wide - 0.02))], fileOf);
   return lookBetween(from, to);
 }
 

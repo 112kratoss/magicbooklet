@@ -17,7 +17,9 @@ export type BringFor =
   | { for: 'replace'; shotId: string }
   /** On top of the film, or under it as sound, at this moment. */
   | { for: 'over'; time: number }
-  | { for: 'sound'; time: number };
+  | { for: 'sound'; time: number }
+  /** Beside the film, to look from one to the other. It is not in the edit. */
+  | { for: 'compare'; show: (item: Brought & { media: VideoEditMedia }) => void };
 
 export interface Brought {
   media: VideoEditMedia | 'sound';
@@ -39,7 +41,8 @@ export async function bringCreation(creation: EditCreation): Promise<Brought | n
 /** Why a file did not come in: `kind` it is no film, picture or sound; `open` this browser cannot open it; `room` it could not be kept. */
 export type BringFailure = { name: string; why: 'kind' | 'open' | 'room' };
 
-export async function bringFile(file: File, files: EditFiles): Promise<Brought | BringFailure> {
+/** A file, opened to see what it is and named for the edit by `take`: kept in this browser, or lent for as long as the page is open. */
+export async function bringFile(file: File, take: EditFiles['keep']): Promise<Brought | BringFailure> {
   const type = editFileType(file);
   const kind = type?.split('/')[0];
   if (!type || (kind !== 'video' && kind !== 'image' && kind !== 'audio') || file.size > VIDEO_EDIT_LIMITS.fileBytes) return { name: file.name, why: 'kind' };
@@ -48,7 +51,7 @@ export async function bringFile(file: File, files: EditFiles): Promise<Brought |
     const facts = await readMediaFacts(url, kind).catch(() => null);
     // A video file of sound alone is a sound.
     if (!facts || (kind === 'image' && facts.width === 0)) return { name: file.name, why: 'open' };
-    const source = await files.keep(file).catch(() => null);
+    const source = await take(file).catch(() => null);
     if (!source) return { name: file.name, why: 'room' };
     return { media: kind === 'image' ? 'picture' : kind === 'audio' || facts.width === 0 ? 'sound' : 'clip', source, name: source.name, ...facts };
   } finally {
@@ -64,6 +67,11 @@ const MUSIC_FROM_S = 15;
 /** Puts what was brought where it was asked for. False where the edit had no room or no place for it. */
 export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'player'>, where: BringFor, items: readonly Brought[]): boolean {
   if (items.length === 0) return false;
+  if (where.for === 'compare') {
+    const [item] = items.filter(isVisual);
+    if (item) where.show(item);
+    return item !== undefined;
+  }
   const { time } = player.getState();
   let first: string | undefined;
   const placed = studio.change((doc) => {

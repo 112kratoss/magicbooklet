@@ -19,10 +19,11 @@ export type VideoEditAspect = keyof typeof VIDEO_EDIT_ASPECTS;
 
 export const VIDEO_EDIT_LIMITS = {
   nameLength: 60,
-  shots: 150,
-  layers: 60,
+  /** A film of ten minutes, cut often: with every one of these in it, it is about 300 KB. */
+  shots: 250,
+  layers: 100,
   texts: 300,
-  sounds: 120,
+  sounds: 300,
   takes: 20,
   /** Volumes along one sound, and places along one thing that moves. */
   points: 60,
@@ -136,6 +137,26 @@ export interface VideoEditSwap {
   reach: number;
 }
 
+/**
+ * An oval in the clip's own picture, by its middle and its size as parts of that picture, soft at its
+ * edge. A shot's colour is left off what is in it, or with `only` is on that alone.
+ */
+export interface VideoEditArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  only?: true;
+}
+
+/** A shot's colour coming in as it goes: a held picture whose colour drains away. */
+export interface VideoEditComing {
+  /** Seconds it takes, from the shot's start. */
+  over: number;
+  /** How much of it is there already, 0 to 1, in a shot that was cut in two on the way. */
+  from?: number;
+}
+
 /** A shot's colour, each -100 to 100 and 0 as it was filmed. */
 export interface VideoEditLook {
   light: number;
@@ -147,6 +168,8 @@ export interface VideoEditLook {
   middle?: number;
   highlights?: number;
   swap?: VideoEditSwap;
+  area?: VideoEditArea;
+  comes?: VideoEditComing;
 }
 
 /** The whole film's look, over every shot: each 0 to 100. */
@@ -541,6 +564,8 @@ const DOC = shape({
     look: shape({
       light: slider, contrast: slider, colour: slider, warmth: slider, shadows: maybe(slider), middle: maybe(slider), highlights: maybe(slider),
       swap: maybe(shape({ from: colour, to: colour, reach: number(5, 90) })),
+      area: maybe(shape({ x: number(0, 1), y: number(0, 1), width: number(0.05, 2), height: number(0.05, 2), only: maybe(oneOf([true])) })),
+      comes: maybe(shape({ over: number(0.01, 10), from: maybe(number(0, 1)) })),
     }),
     air: maybe(shape({ kind: oneOf(VIDEO_EDIT_AIRS), much: amount, ink: maybe(colour) })),
     join: shape({ kind: oneOf(VIDEO_EDIT_JOINS), seconds: number(0, L.joinMaxS) }),

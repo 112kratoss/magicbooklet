@@ -322,6 +322,13 @@ export function wordsComing(text: Pick<VideoEditText, 'arrive'>, since: number, 
 
 /* ------------------------------------------------ colour ------------------------------------------------ */
 
+/** How much of its colour a shot has, so many seconds into it: 0 as it was filmed, 1 all of it. */
+export function lookAt({ comes }: VideoEditLook, since: number): number {
+  if (!comes) return 1;
+  const { over, from = 0 } = comes;
+  return from + (1 - from) * Math.min(1, Math.max(0, since / over));
+}
+
 export const lookIsPlain = (look: VideoEditLook): boolean => (
   look.light === 0 && look.contrast === 0 && look.colour === 0 && look.warmth === 0 && !look.shadows && !look.middle && !look.highlights && !look.swap
 );
@@ -346,8 +353,13 @@ export function lookNumbers(look: VideoEditLook): {
   parts: Three;
   /** One colour made another: from which, to which, and how near one has to be. Reach 0 is none. */
   from: Three; to: Three; reach: number;
+  /** The oval the colour is left off, by its middle and half its size. Kept 0 is none, 1 leaves it as it was, 2 colours it alone. */
+  area: [number, number, number, number]; kept: 0 | 1 | 2;
 } {
+  const { area } = look;
   return {
+    area: area ? [area.x, area.y, area.width / 2, area.height / 2] : [0.5, 0.5, 1, 1],
+    kept: area ? (area.only ? 2 : 1) : 0,
     parts: [look.shadows ?? 0, look.middle ?? 0, look.highlights ?? 0].map((value) => value / 100) as Three,
     from: look.swap ? hueOf(look.swap.from) : [0, 0, 0],
     to: look.swap ? hueOf(look.swap.to) : [0, 0, 0],

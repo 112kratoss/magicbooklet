@@ -29,6 +29,7 @@ import { EditFilmDesk, filmPlace, useFilmDesk } from './EditFilm';
 import EditKeys from './EditKeys';
 import EditPanel from './EditPanel';
 import EditPicker, { bringFilesIn } from './EditPicker';
+import type { EditCompared } from './EditReference';
 import EditPictures from './EditPictures';
 import EditPlaceholder from './EditPlaceholder';
 import EditRow from './EditRow';
@@ -154,6 +155,7 @@ type Dialog = { is: 'picker'; where: BringFor } | { is: 'export' } | { is: 'keys
 function EditScreen({ room }: { room: OpenRoom }) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [dropping, setDropping] = useState(false);
+  const [reference, setReference] = useState<EditCompared | null>(null);
   const save = useEditSaveState();
   const { studio, player } = room;
   const close = useCallback(() => setDialog(null), []);
@@ -197,7 +199,12 @@ function EditScreen({ room }: { room: OpenRoom }) {
       }}
     >
       <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={showKeys} onVersions={() => { player.pause(); setDialog({ is: 'versions' }); }} />
-      <EditStage onAdd={() => add(0)} onPictures={() => { player.pause(); setDialog({ is: 'pictures' }); }} />
+      <EditStage
+        onAdd={() => add(0)}
+        onPictures={() => { player.pause(); setDialog({ is: 'pictures' }); }}
+        reference={reference}
+        onCompare={() => (reference ? setReference(null) : choose(() => ({ for: 'compare', show: setReference })))}
+      />
       <EditPanel onAdd={add} onReplace={(shotId) => choose(() => ({ for: 'replace', shotId }))} />
       <EditRow
         onAdd={add}

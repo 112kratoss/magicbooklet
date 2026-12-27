@@ -7,10 +7,10 @@ import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import {
   VIDEO_EDIT_AIRS, VIDEO_EDIT_DRAWN, VIDEO_EDIT_FITS, VIDEO_EDIT_LIMITS, VIDEO_EDIT_MOVES, VIDEO_EDIT_PACES, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RAMPS, VIDEO_EDIT_SHAKES, VIDEO_EDIT_TURNS,
-  type VideoEditAirKind, type VideoEditDrawn, type VideoEditShake, type VideoEditLook, type VideoEditRamp, type VideoEditShot, type VideoEditTurn,
+  type VideoEditAirKind, type VideoEditArea, type VideoEditDrawn, type VideoEditLook, type VideoEditRamp, type VideoEditShake, type VideoEditShot, type VideoEditTurn,
 } from '@/lib/video-edit-doc';
 import { airInk, airIsLines } from '@/lib/video-edit-air';
-import { VIDEO_EDIT_LOOKS } from '@/lib/video-edit-frame';
+import { VIDEO_EDIT_LOOKS, lookIsPlain } from '@/lib/video-edit-frame';
 import { placeAt, splitAtMoments } from '@/lib/video-edit-moments';
 import {
   chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, removeShots, runSoundUnder, setShot, splitShotAt, stopsUnder, trimShot, turnShot, type ShotPatch,
@@ -346,9 +346,27 @@ function AirFields({ shot }: { shot: VideoEditShot }) {
 /** One colour made another starts on the two that are asked for most. */
 const FIRST_SWAP = { from: '#2f6fe0', to: '#d8452f', reach: 28 };
 
-function ColourFields({ placed: { shot }, before }: { placed: PlacedShot; before: PlacedShot | undefined }) {
+/** Where an oval stands before anybody has moved it. */
+const FIRST_AREA: VideoEditArea = { x: 0.5, y: 0.5, width: 0.45, height: 0.6 };
+
+/** The oval the colour is left off, or put on alone. It is dragged on the film as well (EditStage). */
+function AreaFields({ area, set, done }: { area: VideoEditArea; set: (patch: ShotPatch, gesture?: string) => void; done: () => void }) {
+  const put = (patch: Partial<VideoEditArea>, gesture?: string) => set({ look: { area: { ...area, ...patch } } }, gesture);
+  return (
+    <>
+      <Text variant="bodySm">{words.shot.areaAbout}</Text>
+      <EditSelect label={words.shot.areaHow} value={area.only ? 'only' : 'around'} options={optionsOf(['around', 'only'] as const, words.shot.areaKinds)} onChange={(how) => put({ only: how === 'only' ? true : undefined })} />
+      {(['x', 'y', 'width', 'height'] as const).map((key) => {
+        const [least, most] = key === 'x' || key === 'y' ? [0, 1] : [0.05, 1.5];
+        return <EditSlider key={key} label={words.shot.areaPlace[key]} value={area[key]} min={least} max={most} step={0.01} show={percent} onChange={(value) => put({ [key]: value }, `area-${key}`)} onDone={done} />;
+      })}
+    </>
+  );
+}
+
+function ColourFields({ placed: { shot, start, end }, before }: { placed: PlacedShot; before: PlacedShot | undefined }) {
   const room = useEditRoom();
-  const { studio, sources, media } = room;
+  const { studio, player, sources, media } = room;
   const plan = useEditPlan();
   const { set, done } = useShotChange(shot);
   const { busy, run } = useEditWork<'match'>();
@@ -381,6 +399,22 @@ function ColourFields({ placed: { shot }, before }: { placed: PlacedShot; before
           <EditSlider label={words.shot.swapReach} value={look.swap.reach} min={5} max={90} step={1} show={(value) => `${Math.round(value)}°`} onChange={(reach) => set({ look: { swap: { ...FIRST_SWAP, ...look.swap, reach } } }, 'swap-reach')} onDone={done} />
         </>
       ) : null}
+      {lookIsPlain(look) ? null : (
+        <EditSlider label={words.shot.comes} value={look.comes?.over ?? 0} min={0} max={5} step={0.1} show={(value) => (value > 0 ? words.seconds(value) : words.shot.comesAtOnce)} onChange={(over) => set({ look: { comes: over > 0 ? { over } : null } }, 'comes')} onDone={done} />
+      )}
+      <EditSwitch
+        label={words.shot.area}
+        value={look.area !== undefined}
+        onChange={(on) => {
+          set({ look: { area: on ? FIRST_AREA : null } });
+          if (!on) return;
+          // It is moved by hand on the film, which stands still on this shot for it.
+          const { time } = player.getState();
+          player.pause();
+          if (time < start || time >= end) player.seek(start);
+        }}
+      />
+      {look.area ? <AreaFields area={look.area} set={set} done={done} /> : null}
       {plan.shots.length > 1 ? (
         <Button variant="secondary" onClick={() => { if (studio.change((doc) => lookForAll(doc, look))) pushToast({ tone: 'success', message: words.shot.lookedAll }); }}>{words.shot.forAll}</Button>
       ) : null}

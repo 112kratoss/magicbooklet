@@ -5,7 +5,7 @@
 import { airBlend, airMarks } from './video-edit-air';
 import type { VideoEditAir, VideoEditFinish, VideoEditLayer, VideoEditShot, VideoEditText } from './video-edit-doc';
 import {
-  countedWords, cropped, faceFont, finishNumbers, joinEffect, layOutWords, lookIsPlain, placeLayer, placeSeen, placeShot, runsOf, shakeAt, strikeEffect, withoutStars, wordsComing, type JoinEffect, type Placed, type Size, type WordBlock,
+  countedWords, cropped, faceFont, finishNumbers, joinEffect, layOutWords, lookAt, lookIsPlain, placeLayer, placeSeen, placeShot, runsOf, shakeAt, strikeEffect, withoutStars, wordsComing, type JoinEffect, type Placed, type Size, type WordBlock,
 } from './video-edit-frame';
 import type { EditLookMaker } from './video-edit-look';
 import { framePlaceAt, itemsAt, layerOpacityAt, layerPlaceAt, screenAt, textPlaceAt, type PlacedItem, type ShotOnScreen, type VideoEditPlan } from './video-edit-time';
@@ -219,13 +219,14 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
   const smallCopy = keptCanvas();
   const grain = grainMaker();
 
-  const coloured = (picture: EditPicture, shot: VideoEditShot): CanvasImageSource => (
-    lookIsPlain(shot.look) ? picture.image : looks.apply(picture.image, picture, shot.look) ?? picture.image
-  );
+  const coloured = (picture: EditPicture, { look }: VideoEditShot, since: number): CanvasImageSource => {
+    const much = lookIsPlain(look) ? 0 : lookAt(look, since);
+    return much === 0 ? picture.image : looks.apply(picture.image, picture, look, much) ?? picture.image;
+  };
 
   const drawShot = (context: CanvasRenderingContext2D, on: ShotOnScreen, picture: EditPicture, stage: Size, time: number) => {
     const { shot } = on.placed;
-    const image = coloured(picture, shot);
+    const image = coloured(picture, shot, time - on.placed.start);
     context.fillStyle = '#000000';
     context.fillRect(0, 0, stage.width, stage.height);
     context.save();

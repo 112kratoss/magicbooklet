@@ -416,6 +416,49 @@ test('draws lines over one shot, round its middle, and none over the next', asyn
   await expect.poll(dark).toEqual([0, 0]);
 });
 
+test('leaves one part of a shot its own colour, and shows a picture beside the film', async ({ page }) => {
+  await openWith(page, PICTURE);
+  await shots(page).first().click();
+  const panel = page.locator('[data-edit-panel="shot"]');
+  await panel.getByRole('button', { name: 'Colour', exact: true }).click();
+  await panel.getByLabel('Look', { exact: true }).selectOption('mono');
+  const isRed = ([red, green, blue]: number[]) => red > 180 && green < 90 && blue < 90;
+  await expect.poll(async () => isRed(await seen(page, 0.5, 0.5))).toBe(false);
+  await panel.getByRole('switch', { name: 'Leave one part as it was' }).click();
+  await expect.poll(async () => [isRed(await seen(page, 0.5, 0.5)), isRed(await seen(page, 0.03, 0.05))]).toEqual([true, false]);
+  // Dragged to the left, it is there that the shot keeps its colour.
+  const oval = (await page.locator('[data-edit-area]').boundingBox())!;
+  const film = (await page.locator('[data-edit-film]').boundingBox())!;
+  await page.mouse.move(oval.x + oval.width / 2, oval.y + oval.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(oval.x + oval.width / 2 - film.width * 0.35, oval.y + oval.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => [isRed(await seen(page, 0.15, 0.5)), isRed(await seen(page, 0.6, 0.5))]).toEqual([true, false]);
+  await expect.poll(() => (stored().shots[0]!.look as { area?: { x: number } }).area?.x).toBeLessThan(0.3);
+
+  // And the grey round it comes in over the shot's first seconds.
+  await panel.getByLabel('The colour comes in over').fill('2');
+  await page.locator('[data-edit-stage]').getByRole('button', { name: 'Play', exact: true }).focus();
+  await page.keyboard.press('Home');
+  await expect.poll(async () => [isRed(await seen(page, 0.6, 0.5)), (stored().shots[0]!.look as { comes?: { over: number } }).comes?.over]).toEqual([true, 2]);
+  for (let n = 0; n < 2; n += 1) await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(async () => isRed(await seen(page, 0.6, 0.5))).toBe(false);
+
+  await page.getByRole('button', { name: 'Compare with a picture or a clip' }).click();
+  const dialog = page.locator('[data-edit-dialog="picker"]');
+  await dialog.getByRole('tab', { name: 'Pictures' }).click();
+  await dialog.locator('[data-edit-pick]').first().click();
+  await dialog.getByRole('button', { name: 'Add 1' }).click();
+  const beside = page.locator('[data-edit-reference]');
+  await expect(beside.locator('img')).toBeVisible();
+  // It is beside the film and not in it.
+  await expect(shots(page)).toHaveCount(1);
+  const [seenFilm, seenBeside] = [(await page.locator('[data-edit-film]').boundingBox())!, (await beside.boundingBox())!];
+  expect(seenFilm.x + seenFilm.width).toBeLessThanOrEqual(seenBeside.x);
+  await beside.getByRole('button', { name: 'Stop comparing' }).click();
+  await expect(beside).toHaveCount(0);
+});
+
 test('keeps a version by name, opens it again, and takes that back', async ({ page }) => {
   await openWith(page, FIRST, PICTURE);
   const open = page.getByRole('button', { name: 'Earlier versions' });

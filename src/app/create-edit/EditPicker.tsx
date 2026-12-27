@@ -24,7 +24,7 @@ export async function bringFilesIn(room: EditRoom, where: BringFor, files: reado
   const failed: BringFailure[] = [];
   // One after another: each is written whole to this browser's own store.
   for (const file of files) {
-    const item = await bringFile(file, room.files);
+    const item = await bringFile(file, where.for === 'compare' ? room.files.lend : room.files.keep);
     if ('why' in item) failed.push(item);
     else brought.push(item);
   }
@@ -70,7 +70,7 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
   const room = useEditRoom();
   const { library, sources } = room;
   const many = where.for === 'row';
-  const kinds: PickKind[] = where.for === 'sound' ? ['sound', 'clip', 'stock'] : where.for === 'over' ? ['clip', 'picture'] : ['clip', 'picture', 'card'];
+  const kinds: PickKind[] = where.for === 'sound' ? ['sound', 'clip', 'stock'] : where.for === 'over' || where.for === 'compare' ? ['clip', 'picture'] : ['clip', 'picture', 'card'];
   const [kind, setKind] = useState<PickKind>(kinds[0]);
   const [chosen, setChosen] = useState<EditCreation[]>([]);
   const [adding, setAdding] = useState(false);
@@ -91,7 +91,7 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
   const bring = (item: Brought) => {
     if (placeBrought(room, where, [item])) onClose();
   };
-  const title = where.for === 'row' ? words.clips : where.for === 'over' ? words.over : where.for === 'sound' ? words.sounds : words.replace;
+  const title = where.for === 'row' ? words.clips : where.for === 'over' ? words.over : where.for === 'sound' ? words.sounds : where.for === 'compare' ? words.compare : words.replace;
   return (
     <EditDialog
       name="picker"
