@@ -158,7 +158,7 @@ export const MANGA_PANEL_LOOK_PROMPT = [
   'Answer with JSON in the given schema.',
 ].join('\n');
 
-/** What a sheet says of a part its panels leave out, and nothing more: "Not shown.", "Legs are not shown." */
+/** What a sheet begins with for a part its panels leave out: "Not shown.", "Legs are not shown." */
 const NOT_SHOWN = /^\W*(?:[a-z]+ ){0,3}not (?:shown|visible|seen)\b/i;
 
 /** Who may be in the panel, told apart by their sheets, or by what the reader saw of somebody who has none. */
@@ -166,10 +166,9 @@ export function mangaPanelLookRequest(cast: ReadonlyArray<Pick<LookedAt, 'screen
   return `The characters who may be in it, and how to tell them apart:\n${cast.map((member) => {
     const sheet = sheets.find(({ screenName }) => screenName === member.screenName)?.answer;
     const parts = sheet ? ['dHair', 'hTop', 'aArms', 'lLegs'].map((field) => textOf(sheet[field])).filter(Boolean) : [];
-    const seen = parts.filter((part) => !NOT_SHOWN.test(part));
-    // What the sheet's panels cut off is told as the first reader saw it, who had the whole page.
-    const asRead = seen.length < parts.length && member.look ? `As first read: ${member.look.replace(/\.?$/, '.')}` : '';
-    const drawn = sheet ? [...seen, asRead, `Carries: ${textOf(sheet.oCarries) || 'nothing'}.`].filter(Boolean).join(' ') : '';
+    // What the sheet's panels cut off is told as the first reader saw it too, who had the whole page.
+    const asRead = parts.some((part) => NOT_SHOWN.test(part)) && member.look ? `As first read: ${member.look.replace(/\.?$/, '.')}` : '';
+    const drawn = sheet ? [...parts, asRead, `Carries: ${textOf(sheet.oCarries) || 'nothing'}.`].filter(Boolean).join(' ') : '';
     // The look on file for somebody real is made up, and is not how they are drawn.
     return `${member.screenName}: ${member.realPerson ? 'whoever is none of the others' : drawn || member.marks || member.look}`;
   }).join('\n')}`;

@@ -204,6 +204,12 @@ describe('the moments a clip films', () => {
     // A panel too many never costs the line that is answered.
     const crowded = [...fight, ...fight.slice(0, 2), panel('talk', null, { weight: 1, lines: [line] }), panel('grin', null, { weight: 3, lines: [reply] })];
     expect(heard(crowded)).toEqual([line.spoken, reply.spoken]);
+    // Two lines with no time for both cost no act either: the lightest panel goes, as in any plan.
+    const wordy = [...fight, ...fight.slice(0, 2), panel('talk', null, { weight: 1, lines: [by('THE COURIER', 'One day you are going to pay me for every stone of this bridge.')] }), panel('grin', null, { weight: 3, lines: [by('THE GUARD', 'Then you had better start counting them all now, my friend.')] })];
+    expect(planMangaMoments(wordy, wordy.map((_, index) => ({ panel: index + 1, seconds: 2 })), 15, true)!.map(({ moment }) => moment)).toEqual(['kick', 'throw', 'blast', 'kick', 'throw', 'grin']);
+    // A caption beside them takes the place of neither, and of three things said last, the last two are the ending.
+    expect(heard([...fight, panel('talk', null, { weight: 3, lines: [aside, line, reply] })])).toEqual([line.spoken, reply.spoken]);
+    expect(heard([...fight, panel('talk', null, { weight: 3, lines: [by('THE GUARD', 'Well?'), line, reply] })])).toEqual([line.spoken, reply.spoken]);
   });
 
   it('keeps what else a long fight has time to say beside its ending', () => {

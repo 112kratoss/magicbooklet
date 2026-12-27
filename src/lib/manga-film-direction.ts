@@ -834,13 +834,12 @@ function actOf({ act, hits = 0, seconds, says }: MangaShot, { action, fight }: P
   return `One continuous take${hits <= seconds * MOST_HITS_A_SECOND ? `, ${hits} ${fight ? 'hits' : 'moves'} in ${clock(seconds)} seconds` : ''}: ${told}`;
 }
 
-/** Somebody down, pinned or getting up, who is carried past nothing. */
-const STAYS_IN_PLACE = /\b(?:l(?:ies|ying)|flat on|on (?:his|her|their|its|one) (?:back|knees?|side|stomach)|face[- ]down|kneel(?:s|ing)?|sprawl(?:s|ed|ing)?|slump(?:s|ed|ing)?|collaps(?:es|ed|ing)|pin(?:s|ned|ning)|buried|by the throat|against (?:a|an|the) (?:[a-z]+ )?wall|ris(?:es|ing) from|gets? up|climbs? out|sits|sitting|seated)\b/i;
-
-/** What moves while somebody speaks in a fight, so that the picture never stands still for it. */
-function aliveBehind(speaker: string, act: string): string {
-  const what = STAYS_IN_PLACE.test(act) ? `Everything loose around ${speaker} keeps moving` : `Behind ${speaker} the place sweeps past`;
-  return `${what} from the first word to the last`;
+/**
+ * What moves while somebody speaks in a fight, so that the picture never stands still for it. Said so that it is
+ * true of a runner and of somebody lying down: which of the two an act is, no list of words tells for certain.
+ */
+function aliveBehind(speaker: string): string {
+  return `Something behind ${speaker} is moving from the first word to the last: the place going by, or what is loose and in the air`;
 }
 
 /**
@@ -861,7 +860,7 @@ function shotLines(film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSecond
     return `${clock(start)}-${clock(from)}s: ${[
       join(camera),
       ...says.map((at, place) => spokenLine(lines[at], film.language, away, place === 0)),
-      join(actOf(shot, plan), speaker && aliveBehind(speaker, shot.act)),
+      join(actOf(shot, plan), speaker && aliveBehind(speaker)),
     ].filter(Boolean).join(' ')}`;
   });
 }

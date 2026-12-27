@@ -588,7 +588,10 @@ describe('what the reader understood of the story', () => {
       'Nothing slows, settles or holds; every cut lands on a strike.',
       'Fast cuts, hand-held whip pans and a flash frame while bodies are still moving.',
     ]) expect((await write({}, answer({ isActionStory: true, tvMotion: fast }))).scene.reading.tvMotion).toBe(fast);
-    for (const stops of ['It never slows, then holds on the two faces.', 'Every blow ends in a beat of silence.', 'The camera goes still.']) {
+    for (const stops of ['It never slows, then holds on the two faces.', 'Every blow ends in a beat of silence.', 'The camera goes still.',
+      'The two are left standing still while they talk.', 'Both stand still in the dust.', 'Everybody remains still for the exchange.', 'Use still close-ups for the dialogue.',
+      'Hold the frame on the two speakers.', 'Without pause, slow pushes into the faces carry the talk.',
+    ]) {
       expect((await write({}, answer({ isActionStory: true, tvMotion: stops }))).scene.reading.tvMotion).toBe('');
     }
     // A quiet scene is played as its reader says.
@@ -601,6 +604,8 @@ describe('what the reader understood of the story', () => {
     const prompt = buildMangaReadingPrompt(1);
     expect(prompt).toMatch(/^colours: .*Dust, smoke and rubble have the colour of what broke/m);
     expect(prompt).toMatch(/^- look: .*look for each garment in every panel/m);
+    // Korean is timed by the syllable: a line of eight of its words has no room in a ten second fight.
+    expect(prompt).toContain('fifteen characters of Japanese, Chinese or Korean');
   });
 
   it('refuses the same words in the story as anywhere else', () => {

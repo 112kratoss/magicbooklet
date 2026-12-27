@@ -182,8 +182,9 @@ describe('the asks', () => {
     const withLegs = (lLegs: string) => mangaPanelLookRequest([{ ...DUEL.cast[0], look: 'A lean runner in loose pale trousers.' }], [{ screenName: 'THE COURIER', answer: { ...SHEET, dHair: 'Cropped, white.', lLegs } }]);
     for (const cropped of ['Not shown.', 'Legs are not shown.'].map(withLegs)) {
       expect(cropped).toMatch(/THE COURIER: Cropped, white\..*As first read: A lean runner in loose pale trousers\./);
-      expect(cropped).not.toMatch(/not shown/i);
     }
+    // One arm out of sight takes nothing from the other.
+    expect(withLegs('Right leg not shown; left leg bare with two black bands.')).toContain('left leg bare with two black bands. As first read');
     expect(withLegs('Light loose trousers; hems not shown.')).not.toContain('As first read');
   });
 

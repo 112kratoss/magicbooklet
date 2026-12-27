@@ -487,7 +487,7 @@ export function buildMangaReadingPrompt(
     '- evidence: before you write what happens, how the drawing shows it, in at most fifteen words. Look at the hair, markings and clothes on each face and limb, which way each body leans (away from a blow it takes, into one it gives), where the motion lines run, and what the lettered sound says. When a limb could be either one\'s, follow it from the hand or the foot to the body it grows from. A close-up of an eye, a hand or a foot belongs to whoever has the marks and clothes beside it.',
     '- moment: one to three sentences in the present tense: who does what to whom, with which limb or thing, what it hits or misses and what that does to the other one, the look on the face that matters, and what else is moving. "They clash" is not enough when a knee, a fist or a throw is drawn. Name characters only by screenName. Say what a special move looks like, never what it is called. Say so when the place or the time has changed since the panel before.',
     '- camera: the framing as it is drawn, in a storyboard\'s words: how close, from which side and height, and what fills it, in at most fifteen words. A view from the front is "front-on".',
-    '- lines: every balloon and caption that is said or thought, in reading order. A balloon that holds a sound or an act ("FLICK") is no line: it goes into sounds and into the moment. kind: "speech", "thought", or "narration" for a caption with no speaker. lettering: exactly what it says. speaker: the screenName the balloon\'s tail points at, or "" when the page does not show one. spoken: what an actor says in the film: the line in the language you gave above, in that language\'s own script (translated only when it is lettered in another), in ordinary sentence case, cut to about three seconds of speech (eight words, or fifteen characters of Japanese or Chinese), with every name from sourceNames, sourceWorks and otherNames left out, and still a whole sentence: "Since it is Ren, I can go all out" becomes "I can go all out". "" when nothing is left to say.',
+    '- lines: every balloon and caption that is said or thought, in reading order. A balloon that holds a sound or an act ("FLICK") is no line: it goes into sounds and into the moment. kind: "speech", "thought", or "narration" for a caption with no speaker. lettering: exactly what it says. speaker: the screenName the balloon\'s tail points at, or "" when the page does not show one. spoken: what an actor says in the film: the line in the language you gave above, in that language\'s own script (translated only when it is lettered in another), in ordinary sentence case, cut to about three seconds of speech (eight words, or fifteen characters of Japanese, Chinese or Korean), with every name from sourceNames, sourceWorks and otherNames left out, and still a whole sentence: "Since it is Ren, I can go all out" becomes "I can go all out". "" when nothing is left to say.',
     '- sounds: what is heard, in a few plain words each: every lettered sound effect as the sound it stands for, never the lettering itself.',
     '- A lettered sound counts as much as the drawing for whether a blow landed: ブン (bun) or ヒュ (hyu) is a swing through the air, so one that missed; ドゴ (dogo), バキ (baki) or ガッ (ga) is one that landed; ガシ (gashi) or パシ (pashi) is a catch or a block; ピッ (pi) is a flick; ズズ (zuzu) is a drag or a slide; ゴゴゴ (gogogo) is a rumble with no blow in it.',
     '- weight: how much the story needs this panel, 1 to 5. 5 for the ones it turns on, 1 for one nobody would miss.',
@@ -835,13 +835,13 @@ const MANGA_PLAIN_LOOK = 'Precise line art, cel shading with soft gradient shado
 
 /** How a film is told to go slow. A held impact frame, a hand-held camera, the beats of an exchange and bodies "still moving" are none of it. */
 const GOES_SLOW = `(?:${[
-  'slow(?:s|er|ly|ing|ed)?\\b', 'stillness\\b', '(?:go(?:es)?|stands?|stays?|holds?|perfectly|almost) still\\b', 'still(?=\\s*(?:[,.;:]|$)|\\s+(?:and|shots?|frames?|pictures?|two-shots?)\\b)',
+  'slow(?:s|er|ly|ing|ed)?\\b', 'stillness\\b', 'still\\b(?!\\s+(?:[a-z]+ing|in (?:the air|motion|mid)|mid|airborne)\\b)',
   'settl(?:e|es|ing)\\b', 'linger(?:s|ing)?\\b', 'paus(?:e|es|ing)\\b', 'restrained\\b', 'deliberate\\b', 'unhurried\\b', 'calm(?:ly)?\\b', 'quiet(?:ly)?\\b',
-  '(?<!hand[- ])h[eo]ld(?:s|ing)?\\b(?!\\s+(?:[a-z]+\\s+){0,2}(?:frames?|impact)\\b)', '(?:a|one) (?:[a-z]+ )?beat\\b',
+  '(?<!hand[- ])h[eo]ld(?:s|ing)?\\b(?!\\s+(?:impact|frames?|for\\s+(?:a|one|two|three|\\d+)\\s+(?:impact\\s+)?frames?)\\b)', '(?:a|one) (?:[a-z]+ )?beat\\b',
 ].join('|')})`;
 const TELLS_TO_SLOW = new RegExp(`\\b${GOES_SLOW}`, 'i');
-/** And that it never does, of one thing or a list of them. */
-const NEVER_SLOW = new RegExp(`\\b(?:no|not|never|nothing|without|hardly)\\s+(?:[a-z]+\\s+)?${GOES_SLOW}(?:(?:,\\s*|\\s+)(?:(?:or|nor|and)\\s+)?${GOES_SLOW})*`, 'gi');
+/** And that it never does, of one thing or a list of them that ends in "or": "without pause, slow pushes" is no list. */
+const NEVER_SLOW = new RegExp(`\\b(?:no|not|never|nothing|without|hardly)\\s+(?:[a-z]+\\s+)?${GOES_SLOW}(?:(?:,\\s*${GOES_SLOW})*,?\\s+(?:or|nor|and)\\s+${GOES_SLOW})?`, 'gi');
 
 /**
  * How an action film moves, without the sentences that slow it. Asked how the series moves at its fastest,
