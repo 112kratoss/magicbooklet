@@ -1179,7 +1179,19 @@ describe('the direction', () => {
         expect(waits).toEqual([150_000]);
       });
 
-      it('gives the review all the time that is left, and one that hangs is asked beside itself', async () => {
+      it('films without a review that hangs twice, and does not wait the call out for it', async () => {
+        const { read } = studio([100]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { deadlineMs: number }) => (system === MANGA_REVIEW_PROMPT
+          ? new Promise((_, reject) => { setTimeout(() => reject(new Error('timed out')), asked.deadlineMs); })
+          : read(model, system)));
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        let done: MangaScene | undefined;
+        void made.then((scene) => { done = scene; });
+        await vi.advanceTimersByTimeAsync(222_000);
+        expect(done?.brief).toContain('sprints over the bridge');
+      });
+
+      it('asks for a review that hangs again beside itself', async () => {
         const given: number[] = [];
         let reviewed = 0;
         const { read } = studio([100]);
@@ -1192,8 +1204,8 @@ describe('the direction', () => {
         const made = call10(await settled(), { read: heard, call: vi.fn() });
         await vi.advanceTimersByTimeAsync(170_000);
         expect((await made).brief).toContain('sprints over the bridge');
-        expect(given[0]).toBeGreaterThan(400_000);
-        expect(given).toHaveLength(2);
+        // Reviews took up to 45 s.
+        expect(given).toEqual([120_000, 60_000]);
       });
     });
 

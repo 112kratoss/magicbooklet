@@ -303,9 +303,14 @@ const DIRECTION_ROOM_MS = 155_000;
 const OPUS_ROOM_MS = 300_000;
 /** When it is given up all the same: nothing more has come for this long. The longest wait for a first piece was 81 s. */
 const OPUS_SILENT_FOR_MS = 150_000;
-/** The same for a round of panels, which GPT-6.3 Astra looks at in 12 to 56 s, and for the review. */
+/**
+ * The same for what GPT-6.3 Astra is asked, and also the longest it is waited for. It cannot be streamed, so nothing
+ * tells an ask that hangs from one still thinking: it is asked again beside itself, and both are given up well past
+ * the longest it ever took (a panel, a sheet or the story 56 s, a review 45 s, the pages 127 s).
+ */
 const PANELS_ROOM_MS = 150_000;
 const REVIEW_ROOM_MS = 120_000;
+const READING_ROOM_MS = 300_000;
 /** A strong writer that failed is asked once more with this much time left; with less, the everyday writers are. */
 const ONCE_MORE_ROOM_MS = 90_000;
 /** A second look at a repair that lost an exchange is taken with this much time left. */
@@ -375,6 +380,11 @@ function roomIn(partMs: number, most: number, least = 0): number {
 /** How an ask of this model is waited for: one that can be streamed for as long as it keeps coming. */
 function patienceWith(model: AdvancedEnhanceWriterId): { silentForMs?: number } {
   return ADVANCED_WRITERS_STREAMED.has(model) ? { silentForMs: OPUS_SILENT_FOR_MS } : {};
+}
+
+/** How much of the time left an ask of this model may take: all of it for one that is heard as it writes, `most` for one that is not. */
+function waitedFor(model: AdvancedEnhanceWriterId, timeLeftMs: number, most: number): number {
+  return ADVANCED_WRITERS_STREAMED.has(model) ? timeLeftMs : Math.min(timeLeftMs, most);
 }
 
 /**
@@ -1330,10 +1340,11 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
 /** The pages read, by the strong reader or the everyday writers beside it. */
 function readPages(
   input: MangaWriteInput,
-  deadlineMs: number,
+  timeLeftMs: number,
   deps: MangaWriterDependencies,
   parse: (answer: string) => MangaReading,
 ): Promise<MangaReading> {
+  const deadlineMs = waitedFor(MANGA_READER, timeLeftMs, READING_ROOM_MS);
   return askStrong({
     model: MANGA_READER,
     system: buildMangaReadingPrompt(input.pageUrls.length, input),
@@ -1485,10 +1496,11 @@ async function reviewFilm(
   // A second look only at a shot that had more than one thing wrong with it, or whose repair lost its hits.
   for (let look = 0; look < 2 && answerBy - now() >= MIN_REVIEW_MS; look += 1) {
     const answered = new AbortController();
+    const reviewBy = now() + waitedFor(MANGA_REVIEWER, answerBy - now(), REVIEW_ROOM_MS);
     try {
       const request = mangaReviewRequest(story, film, checked, left);
       const { enhancedPrompt } = await orAgain(() => read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, request, {
-        responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.max(MIN_REVIEW_MS, answerBy - now()), cancelSignal: answered.signal,
+        responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.max(MIN_REVIEW_MS, reviewBy - now()), cancelSignal: answered.signal,
       }), REVIEW_AGAIN_AFTER_MS);
       const review = answerWithoutNames(enhancedPrompt, 'review', guard);
       if (replacesTheCast(review, film, checked.shots.map(({ act }) => act).join(' . '))) throw new AnimeStudioWriterError('The review puts others in the place of the cast.');
@@ -1786,9 +1798,10 @@ async function closeLooks(reading: MangaReading, input: MangaWriteInput, deps: M
   const look = async (model: AdvancedEnhanceWriterId, system: string, user: string, responseSchema: Record<string, unknown>, imageUrls: string[], said: string) => {
     if (imageUrls.length === 0 || input.answerBy - deps.now() < MIN_ASK_MS) return null;
     const answered = new AbortController();
+    const lookBy = deps.now() + waitedFor(model, input.answerBy - deps.now(), PANELS_ROOM_MS);
     const ask = async () => {
       const { enhancedPrompt } = await deps.read(model, system, user, {
-        responseSchema, imageUrls, ...patienceWith(model), deadlineMs: Math.max(MIN_ASK_MS, input.answerBy - deps.now()), cancelSignal: answered.signal,
+        responseSchema, imageUrls, ...patienceWith(model), deadlineMs: Math.max(MIN_ASK_MS, lookBy - deps.now()), cancelSignal: answered.signal,
       });
       const answer = readAnswer(enhancedPrompt, 'close look');
       if (!stringOf(answer[said])) throw new AnimeStudioWriterError('The close look said nothing.');
@@ -1825,7 +1838,7 @@ async function closeLooks(reading: MangaReading, input: MangaWriteInput, deps: M
 /** The story and the characters settled from the looks, each by an ask of its own with no picture; null for one nobody answered. */
 async function settleLooks(reading: MangaReading, looks: CloseLooks, input: MangaWriteInput, deps: MangaWriterDependencies): Promise<CloseLooks> {
   const settle = async (model: AdvancedEnhanceWriterId, system: string, user: string, responseSchema: Record<string, unknown>, holds: string) => {
-    const deadlineMs = Math.max(MIN_ASK_MS, input.answerBy - deps.now());
+    const deadlineMs = Math.max(MIN_ASK_MS, waitedFor(model, input.answerBy - deps.now(), PANELS_ROOM_MS));
     try {
       return await askStrong({
         model, system, user, responseSchema, deadlineMs,

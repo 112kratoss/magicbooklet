@@ -469,6 +469,38 @@ describe('looking closer, as a part of the write of its own', () => {
       expect(failed.reading.underAge).toBe(true);
     });
 
+    it('gives up an ask of GPT-6.3 Astra that hangs twice, which nothing tells from one still thinking, long before the call is over', async () => {
+      // Without a stream there is no silence to hear: two hung asks about one panel held a write up for the rest of its call.
+      const hangingAt = (made: ReturnType<typeof studio>, hangs: (system: string, user: string) => boolean) => {
+        const answers = made.deps.read as unknown as (...ask: unknown[]) => Promise<Reply>;
+        return ((...ask: unknown[]) => (ask[0] === 'gpt-6.3-astra' && hangs(String(ask[1]), String(ask[2]))
+          ? new Promise<Reply>((_, reject) => { setTimeout(() => reject(new Error('timed out')), (ask[3] as { deadlineMs: number }).deadlineMs); })
+          : answers(...ask))) as never;
+      };
+      for (const hangs of [(system: string) => system === MANGA_PANEL_LOOK_PROMPT, (system: string) => system === MANGA_SHEET_PROMPT, (system: string) => system.startsWith('You are the story editor')]) {
+        const made = studio();
+        const begun = await made.read();
+        let looked: MangaScene | undefined;
+        void lookCloser(begun, { ...pages, answerBy: Date.now() + CALL }, { ...made.deps, read: hangingAt(made, hangs) }).then((scene) => { looked = scene; });
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(looked).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(55_000);
+        expect(looked).toBeDefined();
+      }
+
+      // The reader too: pages took it up to 127 s, and it is asked again beside itself after 80.
+      const made = studio();
+      let read: MangaScene | undefined;
+      const readingIn = (deps: typeof made.deps) => writeMangaToAnimeScene({
+        idea: '', durationSeconds: 15, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], ideaRefused: false, rewrite: null, answerBy: Date.now() + CALL,
+      }, deps).then((scene) => { read = scene; });
+      void readingIn({ ...made.deps, read: hangingAt(made, (system) => system.startsWith('You read comic pages')) });
+      await vi.advanceTimersByTimeAsync(210_000);
+      expect(read).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(91_000);
+      expect(read).toBeDefined();
+    });
+
     it('asks Opus once more for a sheet that came back empty, and does without it only after that', async () => {
       for (const [failures, drawn] of [[1, 4], [2, 3]] as const) {
         const { deps, read } = studio();
