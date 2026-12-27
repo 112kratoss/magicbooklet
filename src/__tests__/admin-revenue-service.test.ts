@@ -107,6 +107,7 @@ describe('admin revenue report', () => {
     // are indistinguishable from real sales without this filter.
     expect(filterLog.transactions).toContain('eq:is_test=false');
     // App Review / TestFlight settlements grant credits but are not money.
+    expect(filterLog.mobile_store_transactions).toContain('eq:is_test=false');
     expect(filterLog.mobile_store_transactions).toContain('neq:provider=sandbox');
     expect(web?.totalsByCurrency).toEqual([]);
     expect(mobile?.totalsByCurrency).toEqual([
@@ -235,8 +236,9 @@ describe('admin revenue report', () => {
 
     expect(app).toMatchObject({ label: 'Bought in the app', succeededCount: 3, failedCount: 1, listPriceCount: 0, creditsIssued: 1500 });
     expect(app?.totalsByCurrency).toEqual([
-      { currency: 'JPY', grossSubunits: 80000, succeededCount: 1 },
+      // By how many orders came in it: 800 yen is not more than 9.98 dollars.
       { currency: 'USD', grossSubunits: 998, succeededCount: 2 },
+      { currency: 'JPY', grossSubunits: 80000, succeededCount: 1 },
     ]);
     expect(report.recentOrders.map(({ id, amountSubunits, currency, country, atListPrice }) => (
       { id, amountSubunits, currency, country, atListPrice }

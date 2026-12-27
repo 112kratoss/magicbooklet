@@ -201,10 +201,10 @@ function summarizeRail(
     creditCount,
     pendingCount,
     failedCount,
-    // Sorted largest-first so the dominant currency leads the card.
-    totalsByCurrency: [...byCurrency.values()].sort(
-      (left, right) => right.grossSubunits - left.grossSubunits,
-    ),
+    // The currency most orders came in leads the card: amounts in two currencies do not compare.
+    totalsByCurrency: [...byCurrency.values()].sort((left, right) => (
+      right.succeededCount - left.succeededCount || right.grossSubunits - left.grossSubunits
+    )),
     listPriceCount,
     creditsIssued: sawCredits ? creditsIssued : null,
   };
@@ -252,9 +252,11 @@ export async function collectAdminRevenueReport(
     readBoundedAdminRows((from, to) => client
       .from('mobile_store_transactions')
       .select(`id, user_id, status, credits, created_at, product_id, ${ADMIN_STORE_CHARGE_COLUMNS}`, { count: 'exact' })
-      // Store-sandbox settlements (App Review, TestFlight, Play internal
-      // testing) grant credits but are not money. See `settledPurchaseProvider`
-      // in mobile-commerce.ts for why they reach this table at all.
+      // Test purchases grant credits but are not money. Those made in the stores'
+      // own test environments (App Review, TestFlight, Play internal testing)
+      // settle under the store and are marked; `settledPurchaseProvider` in
+      // mobile-commerce.ts says why. `sandbox` is a staging server's own kind.
+      .eq('is_test', false)
       .neq('provider', 'sandbox')
       .gte('created_at', since)
       .order('created_at', { ascending: false })

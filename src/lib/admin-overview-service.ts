@@ -312,8 +312,10 @@ export async function collectAdminOverview(
       .from('mobile_store_transactions')
       .select('id', HEAD)
       .eq('status', 'active')
-      // The stores' own test purchases grant credits but are not money.
+      // Neither a test purchase nor one the store charged nothing for is money.
+      .eq('is_test', false)
       .neq('provider', 'sandbox')
+      .or('store_reported_price.is.null,store_reported_price.neq.0')
       .gte('created_at', daysAgo(30))),
     collectPaymentCaptureAnomalies(client, now),
     collectGenerationOutputImportFailures(client, now),
@@ -402,7 +404,7 @@ export async function collectAdminOverview(
       paidOrders30d: creditPacks + assets + bundles,
       appOrders30d,
     },
-    credits: judgeCreditCover(held, kieBalance),
+    credits: judgeCreditCover(held, kieBalance, now),
     dashboard,
     dashboardError,
   };

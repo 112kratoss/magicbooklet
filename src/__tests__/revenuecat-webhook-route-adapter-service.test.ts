@@ -233,7 +233,8 @@ describe('RevenueCat webhook route adapter service', () => {
   });
 
   describe('what the store charged', () => {
-    const settling = (alreadyProcessed: boolean, rpc: ReturnType<typeof vi.fn>, logError = vi.fn()) => (
+    const completeMobilePurchase = vi.fn();
+    const settling = (alreadyProcessed: boolean, rpc: ReturnType<typeof vi.fn>, logError = vi.fn(), raw = {}) => (
       postRevenueCatWebhookRouteResponse({
         request: webhookRequest({ ...purchasePayload, event: { ...purchasePayload.event, country_code: 'IN' } }),
         dependencies: {
@@ -243,7 +244,7 @@ describe('RevenueCat webhook route adapter service', () => {
           verifyMobilePurchase: vi.fn(async () => ({
             provider: 'play_store' as const,
             transactionId: 'GPA.9876-5432-1098-76543',
-            raw: {},
+            raw,
           })),
           resolveMobilePurchaseAuthority: vi.fn(async () => ({
             entitlementType: 'credits' as const,
@@ -254,15 +255,21 @@ describe('RevenueCat webhook route adapter service', () => {
             currency: 'INR',
             credits: 250,
           })),
-          completeMobilePurchase: vi.fn(async () => ({
+          completeMobilePurchase: completeMobilePurchase.mockResolvedValue({
             success: true as const,
             entitlement: 'credits' as const,
             credits: 250,
             alreadyProcessed,
-          })),
+          }),
         },
       })
     );
+
+    it('tells the settlement when the purchase was made in the store\'s test environment', async () => {
+      await settling(false, vi.fn(async () => ({ data: true, error: null })), vi.fn(), { is_sandbox: true });
+
+      expect(completeMobilePurchase).toHaveBeenLastCalledWith(expect.objectContaining({ isTestPurchase: true }));
+    });
 
     // When the app's own sync settled a purchase first, the price only the
     // webhook knew used to be dropped.
@@ -282,6 +289,7 @@ describe('RevenueCat webhook route adapter service', () => {
         p_price: 1999,
         p_currency: 'INR',
         p_country_code: 'IN',
+        p_is_test: false,
       });
     });
 

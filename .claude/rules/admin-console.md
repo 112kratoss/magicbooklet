@@ -224,6 +224,14 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   says "our list price". The RevenueCat webhook writes all three through
   `record_mobile_store_charge` after every settlement, whoever settled it, and
   only where they are missing.
+- A purchase made in Apple's or Google's own test environment (App Review,
+  TestFlight, Play internal testing) settles as `app_store` or `play_store` and
+  is marked `mobile_store_transactions.is_test` from RevenueCat's `is_sandbox`,
+  wherever it settles (the app's sync, a restore, the webhook). Revenue, the
+  Overview's paid orders and `admin_money_orders` (Insights, "paid" on Users)
+  leave out those and what the store charged nothing for; a person's page still
+  lists them and says which are tests. Rows from before 2026-12-27 are unmarked
+  until they are filled in.
 - **Credits people hold against the balance at Kie** (Overview, "Credits";
   owner, 2026-12-27: "so that i would know shold i recharge or no"): the total
   is `profiles.credits` of everyone, guests included, from
@@ -233,5 +241,6 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   than people active in the last 30 days do (active as the Users list's "last
   active" counts it), or when the low-balance alert is open
   (`admin-credit-cover.ts`): many credits sit with people who are gone, so
-  holding Kie to all of them would always say to recharge. No reading is said,
-  never shown as 0.
+  holding Kie to all of them would always say to recharge. Our own accounts
+  count, since their runs are paid from the same balance. No reading is said,
+  never shown as 0, and one older than 2.5 hours never says there is enough.

@@ -216,7 +216,7 @@ async function MoneyTab({ client, detail }: { client: Client; detail: AdminUserD
             {detail.purchases.map((purchase) => (
               <tr key={`${purchase.kind}-${purchase.id}`}>
                 <Td>{formatTimestamp(purchase.createdAt)}</Td>
-                <Td>{purchase.kind === 'razorpay' ? 'Razorpay (web)' : 'Mobile IAP'}</Td>
+                <Td>{purchase.kind === 'razorpay' ? 'Razorpay (web)' : purchase.isTest ? 'Mobile IAP, a store test' : 'Mobile IAP'}</Td>
                 <Td><StatusBadge status={paymentStatusLabel(purchase.status)} tone={statusTone(purchase.status)} /></Td>
                 <Td><OrderAmount order={purchase} /></Td>
                 <Td>{countryName(purchase.country)}</Td>

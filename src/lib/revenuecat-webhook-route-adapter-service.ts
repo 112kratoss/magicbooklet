@@ -149,6 +149,7 @@ async function handleRevenueCatWebhookPOST(
         transactionId: verified.transactionId,
         storeReportedPrice: event.storeReportedPrice,
         storeReportedCurrency: event.storeReportedCurrency,
+        isTestPurchase: verified.raw?.is_sandbox,
       });
 
       // The buyer has their credits by now, so a figure only the admin console

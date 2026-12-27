@@ -40,15 +40,31 @@ select is(pg_temp.charge('mobile_play_store_charge_3'),'- - CA','and is not kept
 select is(public.record_mobile_store_charge('mobile_play_store_charge_3','e85e0003-0000-4000-8000-000000000001','magicbooklet.credits.starter',6.99,'CAD'),true,'the price can follow later');
 select is(pg_temp.charge('mobile_play_store_charge_3'),'6.9900 CAD CA','beside the country already there');
 
+-- A test purchase, and one a promo code paid for, are no orders for money.
+create function pg_temp.money() returns bigint language sql as $$
+  select count(*) from public.admin_money_orders() where user_id='e85e0003-0000-4000-8000-000000000001' and on_app and outcome='paid'
+$$;
+select is(pg_temp.money(),3::bigint,'the three above are, with a store price or without one');
+select is(public.complete_mobile_purchase('e85e0003-0000-4000-8000-000000000001',null,'magicbooklet.credits.starter','app_store','charge_4','mobile_app_store_charge_4','mobile_app_store_charge_4')->>'status','completed','a test purchase settles like any other');
+select is(pg_temp.money(),4::bigint,'and passes for a sale until it is marked');
+select is(public.record_mobile_store_charge('mobile_app_store_charge_4','e85e0003-0000-4000-8000-000000000001','magicbooklet.credits.starter',p_is_test=>true),true,'it is marked');
+select is(pg_temp.money(),3::bigint,'and is no sale');
+select is(public.record_mobile_store_charge('mobile_app_store_charge_4','e85e0003-0000-4000-8000-000000000001','magicbooklet.credits.starter',p_is_test=>true),false,'marking it again changes nothing');
+select is(public.record_mobile_store_charge('mobile_app_store_charge_4','e85e0003-0000-4000-8000-000000000001','magicbooklet.credits.starter',4.99,'USD','US'),true,'its price can follow');
+select ok((select is_test from public.mobile_store_transactions where external_order_id='mobile_app_store_charge_4'),'and it stays a test');
+select is(public.complete_mobile_purchase('e85e0003-0000-4000-8000-000000000001',null,'magicbooklet.credits.starter','app_store','charge_5','mobile_app_store_charge_5','mobile_app_store_charge_5',0,'USD')->>'status','completed','a promo code settles');
+select is(pg_temp.money(),3::bigint,'and is no sale either');
+select is((select count(*) from public.mobile_store_transactions where user_id='e85e0003-0000-4000-8000-000000000001' and is_test),1::bigint,'nothing else was marked');
+
 -- Evidence only: the settlement keeps the catalog's price, and no credits move.
 select is((select string_agg(amount_subunits||' '||currency,', ' order by external_order_id) from public.mobile_store_transactions where user_id='e85e0003-0000-4000-8000-000000000001'),
   (select string_agg(i.amount_subunits||' '||i.currency,', ' order by t.external_order_id) from public.mobile_store_transactions t join public.mobile_purchase_intents i on i.id=t.purchase_intent_id where t.user_id='e85e0003-0000-4000-8000-000000000001'),'the settled amounts are unchanged');
 select is((select credits from public.profiles where id='e85e0003-0000-4000-8000-000000000001'),
   (select sum(credits)::integer from public.mobile_store_transactions where user_id='e85e0003-0000-4000-8000-000000000001'),'only the settlements granted credits');
 
-select ok(not has_function_privilege('anon','public.record_mobile_store_charge(text,uuid,text,numeric,text,text)','EXECUTE'),'anonymous cannot record a charge');
-select ok(not has_function_privilege('authenticated','public.record_mobile_store_charge(text,uuid,text,numeric,text,text)','EXECUTE'),'a signed-in client cannot record a charge');
-select ok(has_function_privilege('service_role','public.record_mobile_store_charge(text,uuid,text,numeric,text,text)','EXECUTE'),'the webhook can');
+select ok(not has_function_privilege('anon','public.record_mobile_store_charge(text,uuid,text,numeric,text,text,boolean)','EXECUTE'),'anonymous cannot record a charge');
+select ok(not has_function_privilege('authenticated','public.record_mobile_store_charge(text,uuid,text,numeric,text,text,boolean)','EXECUTE'),'a signed-in client cannot record a charge');
+select ok(has_function_privilege('service_role','public.record_mobile_store_charge(text,uuid,text,numeric,text,text,boolean)','EXECUTE'),'the webhook can');
 
 select * from finish();
 rollback;

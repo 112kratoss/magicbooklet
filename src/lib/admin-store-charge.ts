@@ -11,7 +11,7 @@
 
 /** The columns `readAdminStoreCharge` reads. */
 export const ADMIN_STORE_CHARGE_COLUMNS =
-  'amount_subunits, currency, store_reported_price, store_reported_currency, store_country_code';
+  'amount_subunits, currency, store_reported_price, store_reported_currency, store_country_code, is_test';
 
 export type AdminStoreCharge = {
   /** Hundredths of `currency`, as `formatSubunits` takes them, also where the currency has no cents. */

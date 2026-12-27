@@ -188,6 +188,7 @@ describe('admin user purchase history', () => {
       mobile_store_transactions: [
         { ...purchase, id: 'known', created_at: '2026-12-26T00:00:00.000Z', store_reported_price: 4.99, store_reported_currency: 'USD', store_country_code: 'US' },
         { ...purchase, id: 'unknown', created_at: '2026-12-21T00:00:00.000Z', store_reported_price: null, store_reported_currency: null, store_country_code: null },
+        { ...purchase, id: 'store-test', created_at: '2026-12-20T00:00:00.000Z', is_test: true },
       ],
       credit_grants: [],
       creator_resource_wallets: null,
@@ -198,8 +199,9 @@ describe('admin user purchase history', () => {
     const detail = await getAdminUserDetail(client, USER_ID);
 
     expect(detail?.purchases).toEqual([
-      expect.objectContaining({ id: 'known', amountSubunits: 499, currency: 'USD', country: 'US', atListPrice: false }),
+      expect.objectContaining({ id: 'known', amountSubunits: 499, currency: 'USD', country: 'US', atListPrice: false, isTest: false }),
       expect.objectContaining({ id: 'unknown', amountSubunits: 41500, currency: 'INR', country: null, atListPrice: true }),
+      expect.objectContaining({ id: 'store-test', isTest: true }),
     ]);
   });
 

@@ -140,6 +140,7 @@ interface RestorableMobileCreditPurchase {
   productId: string;
   provider: MobilePurchaseProvider;
   transactionId: string;
+  isTestPurchase?: boolean | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -380,6 +381,7 @@ function listRestorableMobileCreditPurchases(response: RevenueCatResponse): Rest
         productId,
         provider: revenueCatStoreProvider(purchase),
         transactionId,
+        isTestPurchase: purchase.is_sandbox,
       });
     }
   }
@@ -737,6 +739,7 @@ export async function completeMobilePurchase({
   transactionId,
   storeReportedPrice = null,
   storeReportedCurrency = null,
+  isTestPurchase,
   invalidateMarketplaceResourceListCache = defaultInvalidateMarketplaceResourceListCache,
   recordPurchaseFeedEvent = recordPostResourceBundlePurchaseFeedEvent,
   runAfterResponse,
@@ -749,6 +752,8 @@ export async function completeMobilePurchase({
   /** Store-charged price evidence from a RevenueCat webhook event, if any. */
   storeReportedPrice?: number | null;
   storeReportedCurrency?: string | null;
+  /** RevenueCat's `is_sandbox`: made in the store's test environment, so it is no sale. */
+  isTestPurchase?: boolean | null;
   invalidateMarketplaceResourceListCache?: () => void;
   recordPurchaseFeedEvent?: typeof recordPostResourceBundlePurchaseFeedEvent;
   /**
@@ -794,6 +799,13 @@ export async function completeMobilePurchase({
     || settledCurrency !== authority.currency
   ) {
     throw new MobileCommerceError('Mobile purchase settlement identity mismatch.', 409);
+  }
+
+  if (isTestPurchase) {
+    // App Review waits on this answer like any buyer, so it goes out behind it.
+    await sendPurchaseNotification(runAfterResponse, () => markStoreTestPurchase(adminSupabase, {
+      userId, productId: authority.productId, provider, transactionId,
+    }));
   }
 
   const alreadyProcessed = status === 'already_processed';
@@ -881,6 +893,20 @@ export async function completeMobilePurchase({
   };
 }
 
+/** Never rejects: whether a settled purchase is a test is for the admin console alone. */
+async function markStoreTestPurchase(
+  adminSupabase: SupabaseClient,
+  purchase: { userId: string; productId: string; provider: MobilePurchaseProvider; transactionId: string },
+): Promise<void> {
+  try {
+    await recordMobileStoreCharge(adminSupabase, {
+      ...purchase, price: null, currency: null, countryCode: null, isTest: true,
+    });
+  } catch (error) {
+    logBackendError('mobile_store_test_purchase_not_marked', { error });
+  }
+}
+
 /**
  * Keeps what the store charged for a settled purchase, and the buyer's country,
  * beside the catalog's price. Called after the settlement whoever settled it:
@@ -898,9 +924,10 @@ export async function recordMobileStoreCharge(
     price: number | null;
     currency: string | null;
     countryCode: string | null;
+    isTest?: boolean;
   },
 ): Promise<void> {
-  if (input.price === null && input.countryCode === null) return;
+  if (input.price === null && input.countryCode === null && !input.isTest) return;
 
   const { error } = await adminSupabase.rpc('record_mobile_store_charge', {
     p_external_order_id: buildMobileExternalOrderId(input.provider, input.transactionId),
@@ -909,6 +936,7 @@ export async function recordMobileStoreCharge(
     p_price: input.price,
     p_currency: input.currency,
     p_country_code: input.countryCode,
+    p_is_test: input.isTest ?? false,
   });
   if (error) throw new Error(error.message || 'Recording the store charge failed');
 }
@@ -1001,6 +1029,7 @@ export async function completeMobileCreditPurchase({
   productId,
   provider,
   transactionId,
+  isTestPurchase,
   runAfterResponse,
 }: {
   adminSupabase: SupabaseClient;
@@ -1008,6 +1037,7 @@ export async function completeMobileCreditPurchase({
   productId: string;
   provider: MobilePurchaseProvider;
   transactionId: string;
+  isTestPurchase?: boolean | null;
   runAfterResponse?: RunAfterResponse;
 }): Promise<MobileCommerceSyncResult> {
   const plan = resolveMobileCreditProduct(productId);
@@ -1028,6 +1058,7 @@ export async function completeMobileCreditPurchase({
       currency: 'INR',
       credits: plan.credits,
     },
+    isTestPurchase,
     runAfterResponse,
   });
 }
@@ -1336,6 +1367,7 @@ export async function restoreMobileEntitlements(
         productId: purchase.productId,
         provider: purchase.provider,
         transactionId: purchase.transactionId,
+        isTestPurchase: purchase.isTestPurchase,
         runAfterResponse,
       });
     } catch (error) {

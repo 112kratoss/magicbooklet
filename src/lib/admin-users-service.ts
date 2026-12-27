@@ -92,6 +92,8 @@ export type AdminUserDetail = {
     country?: string | null;
     /** An app purchase shown at our list price, the store's own not being on file. */
     atListPrice?: boolean;
+    /** Made in the store's test environment: it granted credits and nobody paid. */
+    isTest?: boolean;
     credits: number | null;
     createdAt: string;
     reference: string | null;
@@ -413,6 +415,7 @@ export async function getAdminUserDetail(
       kind: 'mobile-iap' as const,
       status: String(row.status ?? ''),
       ...readAdminStoreCharge(row),
+      isTest: row.is_test === true,
       credits: typeof row.credits === 'number' ? row.credits : null,
       createdAt: String(row.created_at ?? ''),
       reference: (row.product_id as string | null) ?? null,

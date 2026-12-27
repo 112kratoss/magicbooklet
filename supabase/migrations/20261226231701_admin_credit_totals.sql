@@ -8,7 +8,8 @@
 -- `held_active` is the part with people last active since `p_active_since`, by the
 -- Users list's own rule (admin_list_users.last_active_at): they joined, signed in,
 -- opened the app, made or posted something. A guest linked to an account is that
--- account's person.
+-- account's person. The team's own accounts count: what they make is paid from the
+-- same balance.
 CREATE FUNCTION public.admin_credit_totals(p_active_since timestamp with time zone)
 RETURNS jsonb
 LANGUAGE sql
