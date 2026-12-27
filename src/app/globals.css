@@ -131,6 +131,7 @@
 @source "../components/app-shell-nav.ts";
 @source "../components/feedback-state.ts";
 @source "../components/navigation-progress-state.ts";
+@source "../components/razorpay-checkout-element.ts";
 @source "../components/saver-notice.ts";
 @source "../components/templates/AnimeStudioClient.tsx";
 @source "../components/templates/CreateTemplateRunClient.tsx";

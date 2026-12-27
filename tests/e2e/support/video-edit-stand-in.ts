@@ -136,10 +136,13 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     if (version) return json(route, 200, { version: { ...versionOf(version), doc: version.doc } });
     if (method === 'GET') return json(route, 200, { versions: edit.versions.map(versionOf), limit: 20 });
     const title = typeof body?.title === 'string' ? body.title : null;
-    const newest = edit.versions[0];
-    if (newest && JSON.stringify(newest.doc) === JSON.stringify(edit.doc)) newest.title = title ?? newest.title;
-    else edit.versions.unshift({ id: editorCreationId(700 + ++versionsMade), title, asOf: new Date().toISOString(), doc: edit.doc });
-    return json(route, 201, { version: versionOf(edit.versions[0]!) });
+    let kept = edit.versions.find(({ doc }) => JSON.stringify(doc) === JSON.stringify(edit.doc));
+    if (kept) kept.title = title ?? kept.title;
+    else {
+      kept = { id: editorCreationId(700 + ++versionsMade), title, asOf: new Date().toISOString(), doc: edit.doc };
+      edit.versions.unshift(kept);
+    }
+    return json(route, 201, { version: versionOf(kept) });
   };
   /** What sounds cost, and one made: a press sent again under its key is answered with the sound it started. */
   const answerSounds = async (route: Route) => {

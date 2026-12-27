@@ -120,10 +120,11 @@ export function Levels({ id, disabled = false }: { id: string; disabled?: boolea
 }
 
 /** Higher or lower, and what it sounds like: the same for a clip's own sound and for one by itself. */
-export function VoiceFields({ pitch = 0, effect, onPitch, onEffect, onDone }: { pitch?: number; effect?: VideoEditSoundEffect; onPitch: (pitch: number) => void; onEffect: (effect: VideoEditSoundEffect | null) => void; onDone: () => void }) {
+export function VoiceFields({ long, pitch = 0, effect, onPitch, onEffect, onDone }: { long: number; pitch?: number; effect?: VideoEditSoundEffect; onPitch: (pitch: number) => void; onEffect: (effect: VideoEditSoundEffect | null) => void; onDone: () => void }) {
   return (
     <>
-      <EditSlider label={words.shot.pitch} value={pitch} min={-L.pitchMax} max={L.pitchMax} step={1} show={words.shot.halfTones} onChange={onPitch} onDone={onDone} />
+      <EditSlider label={words.shot.pitch} value={pitch} min={-L.pitchMax} max={L.pitchMax} step={1} show={words.shot.halfTones} disabled={long > L.copiedS && pitch === 0} onChange={onPitch} onDone={onDone} />
+      {long > L.copiedS ? <Text variant="bodySm">{words.shot.pitchTooLong}</Text> : null}
       <EditSelect<VideoEditSoundEffect | 'none'>
         label={words.shot.effect}
         value={effect ?? 'none'}

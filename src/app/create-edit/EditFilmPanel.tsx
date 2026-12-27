@@ -106,14 +106,23 @@ function HeardLines() {
   const [listened, setListened] = useState<{ doc: VideoEditDoc; covered: CoveredLine[] } | null>(null);
   const failed = () => pushToast({ tone: 'error', message: words.linesFailed });
   const listen = () => run('lines', async () => {
+    const { shots, sounds } = studio.getState().doc;
+    await Promise.all([...shots, ...sounds].map(({ source }) => sources.settled(source)));
+    // Read again: the edit learns how long a sound is from the sound itself.
     const heard = studio.getState().doc;
-    await Promise.all([...heard.shots, ...heard.sounds].map(({ source }) => sources.settled(source)));
-    const { lines, covered } = await (await media()).coveredLines(heard, fileOfRoom(room));
+    const { lines, unheard, covered } = await (await media()).coveredLines(heard, fileOfRoom(room));
     setListened({ doc: heard, covered });
-    if (covered.length === 0) pushToast({ tone: lines > 0 ? 'success' : 'info', message: lines > 0 ? words.linesHeard : words.noLines });
+    if (covered.length > 0) return;
+    if (unheard > 0) pushToast({ tone: 'info', message: lines > 0 ? words.linesHeardBut(unheard) : words.linesFailed });
+    else pushToast({ tone: lines > 0 ? 'success' : 'info', message: lines > 0 ? words.linesHeard : words.noLines });
   }, failed);
   // What was heard is said for as long as the film is the one that was listened to.
   const covered = listened?.doc === doc ? listened.covered : [];
+  const raise = () => {
+    const { doc: now, selection } = studio.getState();
+    const { change, left } = raiseLines(now, covered);
+    if (studio.change(() => change, { select: selection })) pushToast({ tone: left > 0 ? 'info' : 'success', message: left > 0 ? words.raisedBut(left) : words.raised });
+  };
   return (
     <>
       <Button variant="secondary" pending={busy !== null} onClick={listen}>{busy ? words.listening : words.lines}</Button>
@@ -126,7 +135,7 @@ function HeardLines() {
               <span className="truncate">{line.words}</span>
             </button>
           ))}
-          <Button variant="secondary" onClick={() => { if (studio.change((now) => raiseLines(now, covered), { select: studio.getState().selection })) pushToast({ tone: 'success', message: words.raised }); }}>{words.raise}</Button>
+          <Button variant="secondary" onClick={raise}>{words.raise}</Button>
         </div>
       ) : null}
     </>

@@ -15,15 +15,16 @@ import { placeAt, splitAtMoments } from '@/lib/video-edit-moments';
 import {
   chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, removeShots, runSoundUnder, setShot, splitShotAt, stopsUnder, trimShot, turnShot, type ShotPatch,
 } from '@/lib/video-edit-ops';
+import { asSeen } from '@/lib/video-edit-sources';
 import { stillTrims } from '@/lib/video-edit-still';
 import { framePlaceAt, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { fileOfRoom, useEditDoc, useEditFilming, useEditListed, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVersion } from '@/lib/use-video-edit';
 
 import { Levels, Moves, VoiceFields } from './EditAlong';
-import { filmPlace, FilmForm, FilmRow, FreshTake, TakeRow, useFilmDesk } from './EditFilm';
+import { filmFormOf, filmPlace, FilmForm, FilmRow, FreshTake, TakeRow, useFilmDesk } from './EditFilm';
 import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, signed, times, useEditWork } from './EditFields';
-import { EDIT_BETWEEN_STYLE, EDIT_FIELD_PAIR_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TIGHT_STACK_STYLE, EDIT_TRIO_STYLE, FILM_CARD_STYLE, TAKE_DROP_STYLE, TAKE_TILE_STYLE } from './edit-styles';
+import { EDIT_BETWEEN_STYLE, EDIT_FIELD_PAIR_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TIGHT_STACK_STYLE, EDIT_TRIO_STYLE, FILM_CARD_STYLE, TAKE_DROP_MARK_STYLE, TAKE_DROP_STYLE, TAKE_TILE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS;
 const L = VIDEO_EDIT_LIMITS;
@@ -57,13 +58,15 @@ function Take({ shot, id, n }: { shot: VideoEditShot; id: string; n: number }) {
   const creation = useEditListed(id);
   const [choosing, setChoosing] = useState(false);
   const inUse = shot.source.id === id;
-  const failed = creation === null || creation?.state === 'failed' || creation?.state === 'gone';
+  const failed = creation?.state === 'failed';
+  const gone = creation === null || creation?.state === 'gone';
   const making = creation?.state === 'filming';
   const use = async () => {
     setChoosing(true);
-    const ready = await sources.settled({ kind: 'creation', id });
+    const ready = asSeen(await sources.settled({ kind: 'creation', id }));
     setChoosing(false);
-    if (ready.state === 'ready' && studio.change((doc) => chooseTake(doc, shot.id, id, ready.seconds))) filming.decided(shot.id);
+    if (ready.state !== 'ready') pushToast({ tone: 'error', message: words.stage.states[ready.state] });
+    else if (studio.change((doc) => chooseTake(doc, shot.id, id, ready.seconds))) filming.decided(shot.id);
   };
   return (
     <div style={EDIT_TIGHT_STACK_STYLE}>
@@ -74,9 +77,9 @@ function Take({ shot, id, n }: { shot: VideoEditShot; id: string; n: number }) {
           aria-pressed={inUse}
           aria-label={words.shot.take(n)}
           title={inUse ? words.shot.take(n) : words.shot.useTake(n)}
-          disabled={inUse || failed || making || choosing}
+          disabled={inUse || failed || gone || making || choosing}
           data-edit-take={id}
-          style={{ ...TAKE_TILE_STYLE, outline: inUse ? '2.5px solid var(--ui-primary)' : undefined, opacity: choosing || making || failed ? 0.55 : 1 }}
+          style={{ ...TAKE_TILE_STYLE, outline: inUse ? '2.5px solid var(--ui-primary)' : undefined, opacity: choosing || making || failed || gone ? 0.55 : 1 }}
           onClick={() => void use()}
         >
           {/* eslint-disable-next-line @next/next/no-img-element -- a signed address that lasts an hour, already small */}
@@ -84,11 +87,11 @@ function Take({ shot, id, n }: { shot: VideoEditShot; id: string; n: number }) {
         </button>
         {inUse || making ? null : (
           <button type="button" className="ui-focus-ring" style={TAKE_DROP_STYLE} aria-label={words.shot.dropTake(n)} title={words.shot.dropTake(n)} onClick={() => void studio.change((doc) => dropTake(doc, shot.id, id))}>
-            <X className="h-3 w-3" aria-hidden />
+            <span style={TAKE_DROP_MARK_STYLE}><X className="h-3 w-3" aria-hidden /></span>
           </button>
         )}
       </div>
-      <Text as="span" variant="bodySm" className="text-center">{failed ? words.row.failed : making ? words.row.filming : words.shot.take(n)}</Text>
+      <Text as="span" variant="bodySm" className="text-center">{failed ? words.row.failed : gone ? words.row.notHere : making ? words.row.filming : words.shot.take(n)}</Text>
     </div>
   );
 }
@@ -101,11 +104,10 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
   const { shot, index } = placed;
   const source = useEditSource(shot.source);
   const isClip = shot.media === 'clip';
-  const open = desk.open?.insteadOf === shot.id || (desk.open && desk.open.kind !== 'gap' && !desk.open.insteadOf && desk.open.shotId === shot.id) ? desk.open : null;
   const next = plan.shots[index + 1];
   const earlier = plan.shots[index - 1];
-  if (open?.insteadOf && earlier) return <FilmForm key={`${open.kind}-${shot.id}`} place={open} shot={earlier.shot} next={open.kind === 'gap' ? next?.shot ?? null : null} instead={shot} />;
-  if (open && !open.insteadOf) return <FilmForm key={`${open.kind}-${shot.id}`} place={open} shot={shot} next={null} />;
+  const form = filmFormOf(desk.open, placed, plan);
+  if (form) return <FilmForm key={form.instead ? `again-${shot.id}` : `${form.place.kind}-${shot.id}`} place={form.place} shot={form.from} next={form.next} instead={form.instead} />;
   // A plain colour has nothing in it to go on from.
   const canFilm = shot.source.kind !== 'card' && (source.state === 'ready' || source.state === 'loading');
   // One that stops short of its clip's end was filmed to meet the shot after it.
@@ -220,7 +222,8 @@ function OwnCuts({ shot }: { shot: VideoEditShot }) {
       return;
     }
     const before = studio.getState().doc.shots.length;
-    if (studio.change((doc) => splitAtMoments(doc, shot.id, cuts), { select: { kind: 'shot', id: shot.id } })) pushToast({ tone: 'success', message: words.shot.cutIn(studio.getState().doc.shots.length - before + 1) });
+    // Whatever is chosen by now stays chosen: this was asked for a while ago.
+    if (studio.change((doc) => splitAtMoments(doc, shot.id, cuts), { select: studio.getState().selection })) pushToast({ tone: 'success', message: words.shot.cutIn(studio.getState().doc.shots.length - before + 1) });
   }, () => pushToast({ tone: 'info', message: words.shot.noCuts }));
   return <Button variant="secondary" pending={busy !== null} disabled={state !== 'ready'} onClick={split}>{busy ? words.shot.cutting : words.shot.cuts}</Button>;
 }
@@ -270,7 +273,7 @@ function OwnSoundFields({ placed }: { placed: PlacedShot }) {
         <EditSeconds label={words.shot.lead} value={start - from} onCommit={(value) => reach({ from: start - value })} />
         <EditSeconds label={words.shot.tail} value={to - end} onCommit={(value) => reach({ to: end + value })} />
       </div>
-      <VoiceFields pitch={shot.pitch} effect={shot.effect} onPitch={(pitch) => set({ pitch }, 'pitch')} onEffect={(effect) => set({ effect })} onDone={done} />
+      <VoiceFields long={shot.long} pitch={shot.pitch} effect={shot.effect} onPitch={(pitch) => set({ pitch }, 'pitch')} onEffect={(effect) => set({ effect })} onDone={done} />
       <Button variant="secondary" onClick={() => void studio.change((doc) => detachSound(doc, shot.id, name || words.shot.title(index + 1)))}>{words.shot.detach}</Button>
     </>
   );

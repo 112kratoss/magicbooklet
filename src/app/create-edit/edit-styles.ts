@@ -74,7 +74,7 @@ export const EDIT_TRANSPORT_SIDE_STYLE: CSSProperties = { flex: '0 1 11rem', min
 /** Beside a panel on a small laptop there is no room for more than the buttons themselves. */
 export const EDIT_TRANSPORT_TIGHT_SIDE_STYLE: CSSProperties = { ...EDIT_TRANSPORT_SIDE_STYLE, flex: '0 0 auto' };
 export const EDIT_SMALL_ICON_STYLE: CSSProperties = { width: '2.5rem', height: '2.5rem', minWidth: 0, minHeight: 0 };
-export const EDIT_CLOCK_STYLE: CSSProperties = { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', height: '2.75rem', padding: '0 0.25rem', borderRadius: 'var(--ui-radius-sm)' };
+export const EDIT_CLOCK_STYLE: CSSProperties = { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', height: '3rem', padding: '0 0.25rem', borderRadius: 'var(--ui-radius-sm)' };
 export const EDIT_STAGE_NOTE_STYLE: CSSProperties = {
   position: 'absolute',
   left: '50%',
@@ -95,9 +95,9 @@ export const EDIT_BOX_CORNER_STYLE: CSSProperties = { position: 'absolute', righ
 
 /** The moments something goes through, as chips side by side. */
 export const ALONG_CHIPS_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: '0.375rem' };
-export const ALONG_CHIP_STYLE: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: '2px', height: '2rem', padding: '0 4px 0 10px', borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', backgroundColor: 'var(--ui-surface-inset)', fontSize: '0.8125rem', fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-primary)' };
-export const ALONG_DROP_STYLE: CSSProperties = { width: '24px', height: '24px', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ui-text-muted)' };
-export const ALONG_LEVEL_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: '3.25rem minmax(0, 1fr) 2.75rem 24px', alignItems: 'center', gap: '0.375rem', minHeight: '2rem' };
+export const ALONG_CHIP_STYLE: CSSProperties = { display: 'inline-flex', alignItems: 'center', height: '2.25rem', padding: '0 0 0 10px', borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', backgroundColor: 'var(--ui-surface-inset)', fontSize: '0.8125rem', fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-primary)' };
+export const ALONG_DROP_STYLE: CSSProperties = { width: '36px', height: '100%', minHeight: '34px', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ui-text-muted)' };
+export const ALONG_LEVEL_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: '3.25rem minmax(0, 1fr) 2.5rem 36px', alignItems: 'center', gap: '0.25rem', minHeight: '2.25rem' };
 
 export const EDIT_SWITCH_STYLE: CSSProperties = { width: '46px', height: '28px', padding: '4px', borderRadius: '999px', border: '1px solid var(--ui-border-default)', transition: 'background-color var(--ui-duration-fast) var(--ui-ease-standard)' };
 export const EDIT_SWITCH_KNOB_STYLE: CSSProperties = { display: 'block', width: '18px', height: '18px', borderRadius: '999px', backgroundColor: '#ffffff', transition: 'transform var(--ui-duration-fast) var(--ui-ease-standard)' };
@@ -113,7 +113,9 @@ export const FILM_NEW_STYLE: CSSProperties = { ...FILM_EDGE_STYLE, border: '1.5p
 /** What it costs and the press for it stay in sight however long the form is. */
 export const FILM_PRESS_STYLE: CSSProperties = { position: 'sticky', bottom: '-1rem', zIndex: 2, display: 'flex', flexDirection: 'column', gap: '0.5rem', margin: '0 -1rem', padding: '0.75rem 1rem 1rem', backgroundColor: 'var(--ui-surface-1)' };
 export const TAKE_TILE_STYLE: CSSProperties = { position: 'relative', width: '100%', aspectRatio: '1', borderRadius: 'var(--ui-radius-md)', overflow: 'hidden', backgroundColor: 'var(--ui-surface-inset)', border: 0, padding: 0 };
-export const TAKE_DROP_STYLE: CSSProperties = { position: 'absolute', top: '4px', right: '4px', width: '24px', height: '24px', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(12, 12, 14, 0.72)', color: 'var(--ui-text-primary)' };
+/** Small to look at, and a finger's width to press. */
+export const TAKE_DROP_STYLE: CSSProperties = { position: 'absolute', top: 0, right: 0, width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--ui-radius-md)', color: 'var(--ui-text-primary)' };
+export const TAKE_DROP_MARK_STYLE: CSSProperties = { width: '24px', height: '24px', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(12, 12, 14, 0.72)' };
 
 /* ------------------------------------------------ the row ------------------------------------------------ */
 
@@ -160,7 +162,7 @@ export const ROW_FILMING_STYLE: CSSProperties = { position: 'absolute', inset: 0
 export const ROW_HANDLE_STYLE: CSSProperties = { position: 'absolute', top: 0, bottom: 0, width: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-primary)', cursor: 'ew-resize', touchAction: 'none', border: 0, padding: 0 };
 export const ROW_HANDLE_GRIP_STYLE: CSSProperties = { width: '2px', height: '24px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-primary-on)' };
 export const ROW_SEAM_STYLE: CSSProperties = { position: 'absolute', top: 0, height: `${ROW_HEIGHT}px`, display: 'flex', alignItems: 'center', justifyContent: 'center' };
-export const ROW_SEAM_BUTTON_STYLE: CSSProperties = { width: '32px', height: '32px', borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--ui-border-strong)', backgroundColor: 'var(--ui-surface-raised)', color: 'var(--ui-text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
+export const ROW_SEAM_BUTTON_STYLE: CSSProperties = { width: '36px', height: '36px', borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--ui-border-strong)', backgroundColor: 'var(--ui-surface-raised)', color: 'var(--ui-text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' };
 export const ROW_END_TILE_STYLE: CSSProperties = {
   position: 'absolute',
   top: 0,
@@ -240,7 +242,7 @@ export const PICK_SOUND_STYLE: CSSProperties = { position: 'relative', width: '1
 export const PICK_CARDS_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: '0.5rem' };
 export const PICK_CARD_STYLE: CSSProperties = { display: 'block', width: '100%', aspectRatio: '16 / 9', borderRadius: 'var(--ui-radius-md)', border: '1px solid var(--ui-border-strong)' };
 export const PICK_STOCK_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.5rem' };
-export const PICK_LISTEN_STYLE: CSSProperties = { width: '2.75rem', height: '2.75rem', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-primary)', flexShrink: 0 };
+export const PICK_LISTEN_STYLE: CSSProperties = { width: '3rem', height: '3rem', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-primary)', flexShrink: 0 };
 export const FILM_PICTURES_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(168px, 1fr))', gap: '0.5rem' };
 export const FILM_PICTURE_STYLE: CSSProperties = { position: 'relative', width: '100%', borderRadius: 'var(--ui-radius-sm)', overflow: 'hidden', backgroundColor: 'var(--ui-surface-inset)' };
 export const FILM_PICTURE_TIME_STYLE: CSSProperties = { position: 'absolute', left: '4px', bottom: '4px', padding: '0 6px', borderRadius: 'var(--ui-radius-sm)', backgroundColor: 'rgba(12, 12, 14, 0.72)', color: 'var(--ui-text-primary)', fontSize: '0.6875rem', lineHeight: '16px', fontVariantNumeric: 'tabular-nums' };

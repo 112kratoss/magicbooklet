@@ -11,6 +11,7 @@ import { placeLayer, placeSeen, placeShot } from '@/lib/video-edit-frame';
 import { placeAt } from '@/lib/video-edit-moments';
 import { setShot, setText } from '@/lib/video-edit-ops';
 import { placeWords } from '@/lib/video-edit-paint';
+import { asSeen } from '@/lib/video-edit-sources';
 import type { EditSelection } from '@/lib/video-edit-studio';
 import { editClock, filmPicture, framePlaceAt, layerPlaceAt, moveTime, partOf, shotAt, textPlaceAt, type PlacedItem, type PlacedShot, type VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
@@ -58,7 +59,7 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
   const time = useEditPlayer((state) => state.time);
   const { item, start, end } = placed;
   const isText = 'words' in item;
-  const source = useEditSource('source' in item ? item.source : { kind: 'file', id: item.id, name: '', type: 'image/png', bytes: 1 });
+  const source = asSeen(useEditSource('source' in item ? item.source : { kind: 'file', id: item.id, name: '', type: 'image/png', bytes: 1 }));
   let box: { x: number; y: number; width: number; height: number; turn: number };
   // What is dragged is the whole of it, though its sides may be cut and the box stand round what is left.
   let whole: { x: number; y: number };
@@ -120,7 +121,7 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
 /** What is wrong with the clip under the playhead, said over the film. */
 function ClipNote({ shotId }: { shotId: string }) {
   const shot = useEditStudio((state) => state.doc.shots.find((candidate) => candidate.id === shotId) ?? null);
-  return shot ? <EditSourceNote source={shot.source} said={words.states} style={EDIT_STAGE_NOTE_STYLE} /> : null;
+  return shot ? <EditSourceNote source={shot.source} said={words.states} style={EDIT_STAGE_NOTE_STYLE} seen /> : null;
 }
 
 /** What is played over and over: what is chosen, a join with a little on either side of it, or the whole film. */
@@ -148,7 +149,7 @@ function Clock({ time, length, rate, tight }: { time: number; length: number; ra
 function AreaBox({ here, area, width, height }: { here: PlacedShot; area: VideoEditArea; width: number; height: number }) {
   const { studio } = useEditRoom();
   const time = useEditPlayer((state) => state.time);
-  const source = useEditSource(here.shot.source);
+  const source = asSeen(useEditSource(here.shot.source));
   if (source.state !== 'ready') return null;
   const at = placeShot({ ...here.shot.frame, ...framePlaceAt(here, time) }, source, { width, height }, partOf(here, moveTime(here, time)));
   const put = (patch: Partial<VideoEditArea>) => studio.change((doc) => setShot(doc, here.shot.id, { look: { area: { ...area, ...patch } } }), { gesture: 'area-box' });

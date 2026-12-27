@@ -1,20 +1,23 @@
 'use client';
 
-import { useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
+import { isRazorpayCheckout } from '@/components/razorpay-checkout-element';
 import { useInertPageBeneath } from '@/components/useInertPageBeneath';
 import { useModalQuestion } from '@/components/useModalQuestion';
 import { getFocusableElements } from '@/lib/focusable-elements';
 
 /** The editor's dialogs: a title, what is in it, and what can be done, over the page. */
-export default function EditDialog({ title, about, closeLabel, onClose, tall = false, footer, children, name }: {
+export default function EditDialog({ title, about, closeLabel, onClose, stays = false, tall = false, footer, children, name }: {
   title: string;
   about?: string;
   closeLabel: string;
   /** Null while it may not be put away: something is under way that would be lost. */
   onClose: (() => void) | null;
+  /** Put away by its own button and nothing else: what is in it would be gone with it. */
+  stays?: boolean;
   /** One height from loading to loaded, so nothing under the hand moves. */
   tall?: boolean;
   footer?: ReactNode;
@@ -24,21 +27,31 @@ export default function EditDialog({ title, about, closeLabel, onClose, tall = f
   const titleId = useId();
   const overlay = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
-  useInertPageBeneath(overlay);
+  /** Whether the press that is ending began beside the dialog: words chosen in it by a hand that lets go outside are no press on the page. */
+  const beside = useRef(false);
+  useEffect(() => {
+    // Over a film in full screen nothing else is drawn, and the page would only seem to have stopped.
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }, []);
+  // Credits can be bought from a dialog of the editor, and a checkout from before would be put out with the page.
+  useInertPageBeneath(overlay, { spare: isRazorpayCheckout });
   useModalQuestion({
     questionId: 1,
     dialogRef: panel,
     // What a hand goes to first, where the dialog has such a thing.
     initialFocus: () => panel.current?.querySelector<HTMLElement>('[data-edit-first]') ?? panel.current,
     focusables: () => getFocusableElements(panel.current),
-    onCancel: () => onClose?.(),
+    onCancel: () => (stays ? undefined : onClose?.()),
   });
   return createPortal(
     <div
       ref={overlay}
       className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 sm:items-center sm:p-6"
+      onPointerDown={(event) => {
+        beside.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose?.();
+        if (event.target === event.currentTarget && beside.current && !stays) onClose?.();
       }}
     >
       <div

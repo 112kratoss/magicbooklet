@@ -1,4 +1,6 @@
 /** Every word the video editor says. One file, so a sentence is changed once and reads the same everywhere. */
+import type { ConfirmationRequest } from '@/components/feedback-state';
+
 import { VIDEO_EDIT_LIMITS } from './video-edit-doc';
 import type {
   VideoEditAirKind, VideoEditAlign, VideoEditAspect, VideoEditArrival, VideoEditBack, VideoEditBlend, VideoEditDrawn, VideoEditFace, VideoEditFit, VideoEditJoinKind, VideoEditMove, VideoEditPace, VideoEditRamp, VideoEditShake, VideoEditSoundEffect, VideoEditSoundRole, VideoEditStock,
@@ -62,10 +64,14 @@ export const VIDEO_EDIT_WORDS = {
     film: 'The whole film',
     keys: 'Keyboard shortcuts',
     save: {
-      saved: 'Saved', unsaved: 'Saving…', saving: 'Saving…', retrying: 'Not saved yet, trying again', conflict: 'Changed in another window', signed_out: 'Not saved: sign in again', refused: 'Not saved: too large', gone: 'Deleted in another window',
+      saved: 'Saved', unsaved: 'Saving…', saving: 'Saving…', retrying: 'Not saved yet, trying again', conflict: 'Changed in another window', signed_out: 'Not saved: sign in again', too_large: 'Not saved: too large', refused: 'Not saved: the last change cannot be kept', gone: 'Deleted in another window',
     } satisfies Record<EditSaveState, string>,
   },
   dropHere: 'Drop your files to add them',
+  leave: {
+    unsaved: { title: 'Leave without saving?', message: 'Your last changes are not saved yet. If you leave now, they are lost.', confirmLabel: 'Leave', cancelLabel: 'Stay', tone: 'danger' },
+    film: { title: 'Leave without your film?', message: 'The film is only on this page until you download or post it. If you leave now, you have to export it again.', confirmLabel: 'Leave', cancelLabel: 'Stay', tone: 'danger' },
+  } satisfies Record<string, ConfirmationRequest>,
   conflict: {
     title: 'This edit was changed in another window',
     body: 'Keep one of the two. The other one’s changes are lost.',
@@ -139,6 +145,7 @@ export const VIDEO_EDIT_WORDS = {
     notRemoved: 'The version was not deleted. Try again.',
     full: (most: number) => `One is kept by itself every half hour you work. There is room for ${most}: the oldest without a name goes first.`,
     allNamed: (most: number) => `All ${most} have a name. Delete one to keep another.`,
+    removeAsk: (name: string): ConfirmationRequest => ({ title: 'Delete this version?', message: `“${name}” is deleted for good. The edit you have open stays as it is.`, confirmLabel: 'Delete', cancelLabel: 'Keep it', tone: 'danger' }),
   },
 
   row: {
@@ -247,6 +254,7 @@ export const VIDEO_EDIT_WORDS = {
     tail: 'Goes on after it',
     pitch: 'Higher or lower',
     halfTones: (value: number) => (value === 0 ? 'As it is' : `${value > 0 ? '+' : '−'}${Math.abs(value)}`),
+    pitchTooLong: `Only for files of up to ${VIDEO_EDIT_LIMITS.copiedS / 60} minutes.`,
     effect: 'Sounds like',
     effects: { echo: 'An echo', hall: 'In a hall', stadium: 'In a stadium', phone: 'On a phone', muffled: 'Through a wall' } satisfies Record<VideoEditSoundEffect, string>,
     noEffect: 'Itself',
@@ -304,6 +312,7 @@ export const VIDEO_EDIT_WORDS = {
     face: 'Letters',
     faces: { plain: 'Plain', heavy: 'Heavy', display: 'Poster', serif: 'Book', hand: 'Handwritten', mono: 'Typewriter' } satisfies Record<VideoEditFace, string>,
     size: 'Size',
+    wide: 'How wide a line may be',
     ink: 'Colour of the letters',
     back: 'Behind them',
     backs: { none: 'Nothing', shadow: 'Shadow', edge: 'Outline', box: 'Box' } satisfies Record<VideoEditBack, string>,
@@ -415,11 +424,13 @@ export const VIDEO_EDIT_WORDS = {
     lines: 'Can every line be heard?',
     listening: 'Listening to the lines…',
     linesHeard: 'Every line can be heard.',
+    linesHeardBut: (count: number) => (count === 1 ? 'Every line that was listened to can be heard. One could not be: something in it is not here.' : `Every line that was listened to can be heard. ${count} could not be: something in them is not here.`),
     noLines: 'There is no voice and no caption in the film yet.',
     linesFailed: 'The lines were not listened to. Wait until the clips have loaded, then try again.',
     linesCovered: (count: number) => (count === 1 ? 'One line is hard to hear over the rest:' : `${count} lines are hard to hear over the rest:`),
     raise: 'Make them louder',
     raised: 'They are louder now.',
+    raisedBut: (count: number) => (count === 1 ? 'They are louder now, but for one line: its clip holds no more volume points.' : `They are louder now, but for ${count} lines: their clip holds no more volume points.`),
     rateTitle: 'Frame rate',
     rate: 'Pictures a second',
     rateAbout: 'What the arrow keys step by and what is exported. It is taken from your first clip.',
@@ -495,7 +506,18 @@ export const VIDEO_EDIT_WORDS = {
     keep: (n: number) => `Keep take ${n}`,
     use: (n: number) => `Use take ${n}`,
     failedTake: 'The new take was not filmed. Its credits are back.',
+    takeStates: {
+      loading: 'The new take is loading…', gone: 'The new take is no longer in your library.', broken: 'This browser cannot play the new take. You can download it from your library.', offline: 'The new take did not load.',
+    },
     understood: 'OK',
+  },
+
+  /** What was paid for, or may have been. */
+  starts: {
+    notStarted: 'It did not start, and nothing was charged.',
+    ended: 'It did not start, and its credits are back. Press again to send it once more.',
+    leave: 'Stop asking',
+    left: 'If it did start, you will find it in your library.',
   },
 
   /** A voice or a sound the edit has made. */
@@ -504,6 +526,7 @@ export const VIDEO_EDIT_WORDS = {
     voiceExample: 'Somebody has to go first.',
     how: 'How it is said',
     howAbout: 'Put before the words it is for. You can write your own in square brackets, like [angry].',
+    noRoomForWay: 'There is no room for that: the line is as long as it may be.',
     ways: { whispers: 'Whispered', laughs: 'Laughing', sighs: 'Sighing', excitedly: 'Excited' },
     who: 'Who says it?',
     voices: {
@@ -558,6 +581,8 @@ export const VIDEO_EDIT_WORDS = {
     notUsable: (name: string) => `“${name}” cannot be used. Choose a video, a picture or a sound.`,
     notKept: 'This browser has no room to keep the file.',
     notOpened: (name: string) => `“${name}” did not open.`,
+    notShown: (name: string) => `This browser cannot show “${name}”. Save it as an MP4 with H.264, then add it again.`,
+    longer: (name: string) => `“${name}” is longer than a film may be. As much of its beginning as fits is in the row: trim it to the part you want.`,
   },
 
   export: {
@@ -584,22 +609,27 @@ export const VIDEO_EDIT_WORDS = {
     unsupported: 'This browser cannot make a film. Use a current Chrome, Edge or Safari.',
     failed: 'The film was not made. Try again.',
     silent: 'This browser cannot write sound into a film, so this one has none. Use Chrome or Safari for the sound.',
+    opus: 'This browser wrote the sound in a way that some players and sites cannot play. Export it in Chrome on a Mac or Windows, or in Safari, for one that sounds everywhere.',
+    tooLarge: 'A post takes films up to 250 MB, and this one is larger. Download it, or export it smaller to post it.',
+    cannotShow: (count: number) => `This browser cannot show ${count} ${count === 1 ? 'shot' : 'shots'}, and ${count === 1 ? 'it' : 'they'} would be black. Take ${count === 1 ? 'it' : 'them'} out, or export in another browser.`,
     notAll: (count: number) => `${count} ${count === 1 ? 'shot is' : 'shots are'} not ready, and would be black. Wait for ${count === 1 ? 'it' : 'them'}, or take ${count === 1 ? 'it' : 'them'} out.`,
     notBeside: (count: number) => `${count} ${count === 1 ? 'thing' : 'things'} over the film or in its sound ${count === 1 ? 'is' : 'are'} not here, and would be missing. Put ${count === 1 ? 'it' : 'them'} back, or take ${count === 1 ? 'it' : 'them'} out.`,
     stillMade: (count: number) => `${count} ${count === 1 ? 'sound is' : 'sounds are'} still being made, and would be missing. Wait for ${count === 1 ? 'it' : 'them'}, or take ${count === 1 ? 'it' : 'them'} out.`,
+    unseen: 'A clip could not be shown while the film was made, and would be black. Load the page again, or export in another browser.',
     empty: 'Add a clip first.',
-    notPosted: 'The film did not reach the post page. Download it, then post it from there.',
   },
 
   refused: {
     too_many: 'There is no room for another one.',
     too_long: `A film may be ${MINUTES} minutes long, and this would pass it.`,
     too_short: 'That is too close to the end to cut.',
+    joined: 'The transition needs that part of the shot. Cut further from it, or set it to Cut first.',
     gone: 'That is not there any more.',
     no_shots: 'Add a clip first.',
     not_words: 'Write something first.',
     sped: 'This shot’s speed changes on the way. Set that to Even first.',
     no_beats: 'Find the beats of the music first.',
+    long_file: `That works with files of up to ${VIDEO_EDIT_LIMITS.copiedS / 60} minutes. This one is longer.`,
   } satisfies Record<VideoEditRefusal, string>,
 
   keys: {

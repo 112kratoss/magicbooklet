@@ -16,12 +16,13 @@ import {
 } from '@/lib/video-edit-ops';
 import { layerPlaceAt, textPlaceAt, type PlacedItem, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditStudio } from '@/lib/use-video-edit';
+import { useEditDoc, useEditFilming, useEditPlan, useEditPlayer, useEditRoom, useEditStudio } from '@/lib/use-video-edit';
 
 import { Levels, Moves, VoiceFields } from './EditAlong';
-import { filmPlace, FilmForm } from './EditFilm';
+import { filmFormOf, filmPlace, FilmForm, Unanswered, useFilmDesk } from './EditFilm';
 import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, times, useEditWork } from './EditFields';
 import EditFilmPanel from './EditFilmPanel';
+import { UnansweredSound } from './EditMake';
 import { OwnSoundPanel, ShotPanel } from './EditShotPanel';
 import EditSourceNote from './EditSourceNote';
 import { EDIT_PAIR_STYLE, EDIT_PANEL_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CARD_STYLE } from './edit-styles';
@@ -94,8 +95,9 @@ function TextPanel({ placed }: { placed: PlacedItem<VideoEditText> }) {
   // Emptied while it is being written anew: the film keeps the last words there were.
   const [typed, setTyped] = useState<string | null>(null);
   const time = useTimeIn(placed, item.places !== undefined);
-  const { size } = textPlaceAt(placed, time);
+  const { size, x, y } = textPlaceAt(placed, time);
   const set = (patch: TextPatch, gesture?: string) => studio.change((doc) => setText(doc, item.id, patch), gesture ? { gesture: `${gesture}-${item.id}` } : {});
+  const place = (patch: { size?: number; x?: number; y?: number }, gesture: string) => void studio.change((doc) => placeAt(doc, item.id, player.getState().time, { text: patch }), { gesture: `${gesture}-${item.id}` });
   const done = () => studio.settle();
   // A title and a caption stand where theirs do: words that were moving stop.
   const preset = (style: TextPatch) => void studio.change((doc) => {
@@ -133,7 +135,10 @@ function TextPanel({ placed }: { placed: PlacedItem<VideoEditText> }) {
         <Button variant="secondary" onClick={() => preset(VIDEO_EDIT_CAPTION)}>{words.text.presets.caption}</Button>
       </div>
       <EditSelect label={words.text.face} value={item.face} options={optionsOf(VIDEO_EDIT_FACES, words.text.faces)} onChange={(face) => void set({ face })} />
-      <EditSlider label={words.text.size} value={size} min={0.02} max={0.4} step={0.005} show={percent} onChange={(next) => void studio.change((doc) => placeAt(doc, item.id, player.getState().time, { text: { size: next } }), { gesture: `size-${item.id}` })} onDone={done} />
+      <EditSlider label={words.text.size} value={size} min={0.02} max={0.4} step={0.005} show={percent} onChange={(next) => place({ size: next }, 'size')} onDone={done} />
+      <EditSlider label={words.layer.across} value={x} min={0} max={1} step={0.005} show={percent} onChange={(next) => place({ x: next }, 'x')} onDone={done} />
+      <EditSlider label={words.layer.down} value={y} min={0} max={1} step={0.005} show={percent} onChange={(next) => place({ y: next }, 'y')} onDone={done} />
+      <EditSlider label={words.text.wide} value={item.width} min={0.05} max={1} step={0.01} show={percent} onChange={(width) => void set({ width }, 'width')} onDone={done} />
       <EditColour label={words.text.ink} value={item.ink} onChange={(ink) => void set({ ink }, 'ink')} onDone={done} />
       <EditSwitch label={words.text.accent} about={words.text.accentAbout} value={item.accent !== undefined} onChange={(on) => void set({ accent: on ? '#ff6a4d' : null })} />
       {item.accent ? <EditColour label={words.text.accent} value={item.accent} onChange={(accent) => void set({ accent }, 'accent')} onDone={done} /> : null}
@@ -168,7 +173,7 @@ function LayerPanel({ placed }: { placed: PlacedItem<VideoEditLayer> }) {
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="layer">
       <PanelTitle title={words.layer.title} about={words.seconds(item.out - item.in)} />
-      <EditSourceNote source={item.source} said={words.stage.states} style={FILM_CARD_STYLE} />
+      <EditSourceNote source={item.source} said={words.stage.states} style={FILM_CARD_STYLE} seen />
       <EditSlider label={words.layer.width} value={stands.width} min={0.05} max={1.5} step={0.01} show={percent} onChange={(width) => place({ width }, 'width')} onDone={done} />
       <EditSlider label={words.layer.across} value={stands.x} min={0} max={1} step={0.005} show={percent} onChange={(x) => place({ x }, 'x')} onDone={done} />
       <EditSlider label={words.layer.down} value={stands.y} min={0} max={1} step={0.005} show={percent} onChange={(y) => place({ y }, 'y')} onDone={done} />
@@ -260,7 +265,7 @@ function SoundPanel({ placed, onReplace }: { placed: PlacedItem<VideoEditSound>;
       {item.role === 'music' ? <Beats item={item} /> : null}
       <EditSection title={words.sound.change}>
         <EditSlider label={words.shot.speed} value={item.speed ?? 1} min={L.speedMin} max={L.speedMax} step={0.05} show={times} onChange={(speed) => set({ speed }, 'speed')} onDone={done} />
-        <VoiceFields pitch={item.pitch} effect={item.effect} onPitch={(pitch) => set({ pitch }, 'pitch')} onEffect={(effect) => set({ effect })} onDone={done} />
+        <VoiceFields long={item.long} pitch={item.pitch} effect={item.effect} onPitch={(pitch) => set({ pitch }, 'pitch')} onEffect={(effect) => set({ effect })} onDone={done} />
         <EditSwitch label={words.shot.back} value={item.source.back === true} onChange={() => void studio.change((doc) => turnSound(doc, item.id))} />
       </EditSection>
       <div style={EDIT_PAIR_STYLE}>
@@ -281,10 +286,17 @@ export default function EditPanel({ onAdd, onReplace, onReplaceSound }: { onAdd:
   const text = plan.texts.find((placed) => placed.item.id === id);
   const layer = plan.layers.find((placed) => placed.item.id === id);
   const sound = plan.sounds.find((placed) => placed.item.id === id);
+  const isJoin = selection?.kind === 'join' && shot !== undefined && shot.index > 0;
+  const { open } = useFilmDesk();
+  const { trouble } = useEditFilming();
+  // The form for a shot says it itself, where its button is.
+  const inForm = isJoin || (selection?.kind === 'shot' && shot !== undefined && filmFormOf(open, shot, plan) !== null);
   return (
     // Another thing chosen is another panel: it starts at its top.
     <aside key={`${selection?.kind ?? 'film'}-${id ?? ''}`} style={EDIT_PANEL_STYLE} data-edit-side>
-      {selection?.kind === 'join' && shot && shot.index > 0 ? <JoinPanel placed={shot} before={plan.shots[shot.index - 1]} onAdd={onAdd} />
+      {trouble?.why === 'unsure' && !inForm ? <div style={{ ...FILM_CARD_STYLE, marginBottom: '0.75rem' }}><Unanswered /></div> : null}
+      <UnansweredSound />
+      {isJoin ? <JoinPanel placed={shot} before={plan.shots[shot.index - 1]} onAdd={onAdd} />
         : selection?.kind === 'own-sound' && shot ? <OwnSoundPanel placed={shot} />
           : shot ? <ShotPanel placed={shot} onReplace={onReplace} />
             : text ? <TextPanel placed={text} />

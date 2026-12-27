@@ -190,6 +190,78 @@ test('films the part missing between two shots from the pictures at its edges, a
   await expect(page.getByTestId('generation-notifications')).toHaveCount(0);
 });
 
+test('takes a clip from this computer, films on from it, and finds it again', async ({ page }) => {
+  await openWith(page, FIRST);
+  await page.getByRole('button', { name: 'Add clips' }).first().click();
+  await page.locator('[data-edit-files]').setInputFiles(clip('feed-clip-36s.webm').from);
+  await expect(page.locator('[data-edit-dialog]')).toHaveCount(0, EDITOR_COLD_PAGE);
+  const here = page.locator('[data-edit-shot][data-edit-state="ready"]');
+  await expect(here).toHaveCount(2);
+  // The form between the two looks both up in the library, which knows nothing of a file. It is as it was.
+  await page.locator('[data-edit-seam]').first().click();
+  const form = page.locator('[data-edit-film="gap"]');
+  const press = form.getByRole('button', { name: 'Fill the gap · 12 credits' });
+  await expect(press).toBeEnabled(EDITOR_COLD_PAGE);
+  await page.waitForTimeout(500);
+  await expect(here).toHaveCount(2);
+  await form.getByRole('textbox').fill('He leaps over the gap.');
+  await press.click();
+  await expect(shots(page)).toHaveCount(3);
+  // The pictures at its edges went up to be filmed from, and nothing else of it did.
+  expect(server.uploads.map(({ name }) => name).sort()).toEqual(['end.png', 'start.png']);
+
+  await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
+  const files = stored().shots.map(({ source }) => source as { kind: string; name?: string }).filter(({ kind }) => kind === 'file');
+  expect(files.map(({ name }) => name)).toEqual(['feed-clip-36s.webm']);
+  await page.reload();
+  await expect(here).toHaveCount(2, EDITOR_COLD_PAGE);
+});
+
+test('goes on with what is being written while a shot is on its way', async ({ page }) => {
+  await openWith(page, FIRST);
+  let answer = () => {};
+  server.startWaits = new Promise<void>((resolve) => (answer = resolve));
+  await page.locator('[data-edit-continue]').click();
+  const form = page.locator('[data-edit-film="next"]');
+  await form.getByRole('textbox').fill('He lands and rolls.');
+  await form.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect.poll(() => server.runs.length).toBe(1);
+  await page.getByRole('button', { name: 'Words', exact: true }).click();
+  const said = page.locator('[data-edit-panel="text"]').getByRole('textbox', { name: 'What it says' });
+  await said.fill('Seven ');
+  answer();
+  await expect(shots(page)).toHaveCount(2);
+  // The shot is in the row, and the hand still in the field: S and M are letters there, and no Split and no Mute.
+  await page.keyboard.type('storms');
+  await expect(said).toBeFocused();
+  await expect(said).toHaveValue('Seven storms');
+  await expect(shots(page)).toHaveCount(2);
+  await expect.poll(() => stored().texts.map(({ words }) => words)).toEqual(['Seven storms']);
+});
+
+test('asks before work is left that could not be stored, and stores it once it can', async ({ page }) => {
+  await openWith(page, FIRST, PICTURE);
+  let isCut = true;
+  await page.route(/\/api\/edits\/[^/?]+$/, (route) => (isCut && route.request().method() === 'PATCH' ? route.abort() : route.fallback()));
+  await shots(page).nth(1).click();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('[data-edit-save="retrying"]')).toBeVisible();
+  const back = page.getByRole('link', { name: 'Back to your edits' });
+  await back.click();
+  const question = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+  await question.getByRole('button', { name: 'Stay' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(page).toHaveURL(/\/create-edit\?id=/);
+  await expect(shots(page)).toHaveCount(1);
+  expect(stored().shots).toHaveLength(2);
+
+  isCut = false;
+  await expect(page.locator('[data-edit-save="saved"]')).toBeVisible({ timeout: 40_000 });
+  expect(stored().shots).toHaveLength(1);
+  await back.click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your edits' })).toBeVisible();
+});
+
 test('says what a model does not do, and reads the models again when their list changed', async ({ page }) => {
   // As the price route refuses (video-edit-filming-server.test.ts has the runs it refuses).
   const rule = 'Hailuo 2.3 supports 1080P output at 6 seconds only.';
@@ -438,7 +510,7 @@ test('has a sound made from its description, and pays for it once whatever answe
   await sheet.getByRole('tab', { name: 'Effects' }).click();
   const what = sheet.getByRole('textbox', { name: 'Describe a sound' });
   await what.fill('Rain on a tin roof.');
-  server.soundAnswers.push({ status: 402, body: { error: 'You need 3 credits for this.', code: 'insufficient_credits' } }, { status: 409, body: { error: 'The price changed.', code: 'cost_changed' } }, 'none');
+  server.soundAnswers.push({ status: 402, body: { error: 'You need 3 credits for this.', code: 'insufficient_credits' } }, { status: 409, body: { error: 'The price changed.', code: 'cost_changed' } }, 'none', 'none');
   await sheet.getByRole('button', { name: 'Make it · 3 credits' }).click();
   await expect(sheet.getByRole('alert')).toHaveText('You need 3 credits for this.');
   await expect(sheet.getByRole('button', { name: 'Get credits' })).toBeVisible();
@@ -451,11 +523,23 @@ test('has a sound made from its description, and pays for it once whatever answe
   await expect(sheet.getByRole('button', { name: /^Make it/ })).toHaveCount(0);
   await expect(what).toHaveValue('Rain on a tin roof.');
   await sheet.getByRole('button', { name: 'Check again' }).click();
-  await expect(sheet).toHaveCount(0);
-  expect(server.sounds.map(({ body }) => body.expectedCostCredits)).toEqual([3, 3, 4, 4]);
-  const [first, second, third, again] = server.sounds.map(({ key }) => key);
+  await expect(sheet.getByRole('button', { name: 'Stop asking' })).toBeVisible();
+  // The page asks before it is loaded again, and knows of it afterwards all the same.
+  const asked: string[] = [];
+  page.on('dialog', (question) => {
+    asked.push(question.type());
+    void question.accept();
+  });
+  await page.reload();
+  const unanswered = page.locator('[data-edit-unanswered="sound"]');
+  await expect(unanswered).toContainText('it may have started', EDITOR_COLD_PAGE);
+  expect(asked).toEqual(['beforeunload']);
+  await unanswered.getByRole('button', { name: 'Check again' }).click();
+  await expect(unanswered).toHaveCount(0);
+  expect(server.sounds.map(({ body }) => body.expectedCostCredits)).toEqual([3, 3, 4, 4, 4]);
+  const [first, second, third, ...again] = server.sounds.map(({ key }) => key);
   expect(new Set([first, second, third]).size).toBe(3);
-  expect(again).toBe(third);
+  expect(again).toEqual([third, third]);
   await expect.poll(() => stored().sounds.map(({ role, name }) => ({ role, name }))).toEqual([{ role: 'effect', name: 'Rain on a tin roof.' }]);
 
   // A film is not made without it by accident.
@@ -591,6 +675,17 @@ test('keeps a version by name, opens it again, and takes that back', async ({ pa
   await expect.poll(() => stored().shots.length).toBe(2);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(shots(page)).toHaveCount(1);
+
+  // One is gone for good once it is deleted, so that is asked.
+  await open.click();
+  const question = page.getByRole('alertdialog', { name: 'Delete this version?' });
+  for (const [answer, left] of [['Keep it', 2], ['Delete', 1]] as const) {
+    await dialog.getByRole('button', { name: 'Delete With the picture' }).click();
+    await question.getByRole('button', { name: answer, exact: true }).click();
+    await expect(question).toHaveCount(0);
+    await expect(page.locator(`[data-edit-versions="${left}"]`)).toBeVisible();
+  }
+  expect(server.edits[0]!.versions.map(({ title }) => title)).toEqual([null]);
 });
 
 test('brings captions from a file, writes them to one, and lays a look over the whole film', async ({ page }) => {
@@ -686,6 +781,11 @@ test('on a phone lists the edits and asks for a larger screen to make one', asyn
 
 test('makes the film in the browser, whole and in order, or says that this one cannot', async ({ page }, info) => {
   await openWith(page, PICTURE, FIRST);
+  // A cut a hair past a whole picture, as every third one is: the clip must be there in that very picture.
+  await shots(page).first().click();
+  await page.getByLabel('Stays for').fill('0.667');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => stored().shots[0]!.out).toBe(0.667);
   // A film starts in the shape of its first clip, and this one is square.
   await page.getByLabel('Shape of the film').selectOption('16:9');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
@@ -719,7 +819,9 @@ test('makes the film in the browser, whole and in order, or says that this one c
   const cut = Math.round(Number(stored().shots[0]!.out) * 24);
   // The picture to its last frame, and the clip from the next one on.
   expect(isRed(middle(2)), String(middle(2))).toBe(true);
+  expect(cut).toBe(16);
   expect(isRed(middle(cut - 1)), String(middle(cut - 1))).toBe(true);
+  expect(isRed(middle(cut)), String(middle(cut))).toBe(false);
   expect(isRed(middle(cut + 1)), String(middle(cut + 1))).toBe(false);
   expect(isRed(middle(pictures - 2)), String(middle(pictures - 2))).toBe(false);
 });

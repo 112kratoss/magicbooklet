@@ -108,12 +108,13 @@ export function EditTrouble({ children }: { children: ReactNode }) {
 export function EditSwitch({ label, about, value, onChange }: { label: string; about?: string; value: boolean; onChange: (value: boolean) => void }) {
   const id = useId();
   return (
-    <div style={EDIT_BETWEEN_STYLE}>
-      <div className="min-w-0">
+    <div style={{ ...EDIT_BETWEEN_STYLE, minHeight: '2.25rem' }}>
+      {/* All that is written beside it turns it as well: the switch alone is a small thing to hit. */}
+      <label htmlFor={`${id}-switch`} className="min-w-0 flex-1 cursor-pointer">
         <span id={id}><Text as="span" variant="bodySm" className="text-[var(--ui-text-primary)]">{label}</Text></span>
-        {about ? <Text as="p" variant="bodySm">{about}</Text> : null}
-      </div>
-      <button type="button" role="switch" aria-checked={value} aria-labelledby={id} className="ui-focus-ring shrink-0" style={{ ...EDIT_SWITCH_STYLE, backgroundColor: value ? 'var(--ui-primary)' : 'var(--ui-surface-inset)' }} onClick={() => onChange(!value)}>
+        {about ? <Text as="span" variant="bodySm" className="block">{about}</Text> : null}
+      </label>
+      <button id={`${id}-switch`} type="button" role="switch" aria-checked={value} aria-labelledby={id} className="ui-focus-ring shrink-0" style={{ ...EDIT_SWITCH_STYLE, backgroundColor: value ? 'var(--ui-primary)' : 'var(--ui-surface-inset)' }} onClick={() => onChange(!value)}>
         <span aria-hidden style={{ ...EDIT_SWITCH_KNOB_STYLE, transform: value ? 'translateX(18px)' : undefined }} />
       </button>
     </div>

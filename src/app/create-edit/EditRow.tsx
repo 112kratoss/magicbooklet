@@ -12,6 +12,7 @@ import { addText, holdAt, moveHung, moveShot, reachSound, setSound, splitShotAt,
 import {
   beatsOf, editClock, fitPixelsPerSecond, layOutRow, onPicture, shotVolumeAt, snapMarks, snapTime, soundSourceTime, soundTime, soundVolumeAt, sourceTime, SEAM_WIDTH, type PlacedItem, type PlacedShot, type RowTile, type VideoEditRow,
 } from '@/lib/video-edit-time';
+import { asSeen } from '@/lib/video-edit-sources';
 import { isHeard, waveBars } from '@/lib/video-edit-wave';
 import { withoutStars } from '@/lib/video-edit-frame';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
@@ -28,6 +29,8 @@ import {
 const ROW_TOOL = 'shrink-0 whitespace-nowrap';
 const words = VIDEO_EDIT_WORDS.row;
 const SNAP_PIXELS = 8;
+/** Browsers stop drawing on a canvas not much longer than this: what is longer, seen very close, is stretched. */
+const LONGEST_CANVAS = 16_000;
 
 /** The pictures along the part of a clip that is used, drawn at their own shape however wide the shot is. A picture held from a clip is that one all along. */
 function ShotPictures({ placed, width }: { placed: PlacedShot; width: number }) {
@@ -37,18 +40,19 @@ function ShotPictures({ placed, width }: { placed: PlacedShot; width: number }) 
   const version = useEditStripsVersion();
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const isPicture = shot.media === 'picture' && shot.of === undefined;
-  const strip = isPicture ? null : strips.pictures(shot.source);
+  const strip = isPicture ? null : strips.pictures(shot.source, shot.of ?? shot.in, shot.of ?? shot.out);
   useLayoutEffect(() => {
     const element = canvas.current;
     const context = element?.getContext('2d');
     if (!element || !context || !strip) return;
-    const scale = Math.min(2, window.devicePixelRatio || 1);
-    element.width = Math.round(width * scale);
-    element.height = Math.round(ROW_HEIGHT * scale);
-    const each = (strip.pictureWidth * element.height) / strip.image.height;
+    const down = Math.min(2, window.devicePixelRatio || 1);
+    const across = Math.min(down, LONGEST_CANVAS / width);
+    element.width = Math.round(width * across);
+    element.height = Math.round(ROW_HEIGHT * down);
+    const each = (strip.pictureWidth * ROW_HEIGHT * across) / strip.image.height;
     for (let x = 0; x < element.width; x += each) {
       const at = sourceTime(placed, start + Math.min(1, (x + each / 2) / element.width) * (end - start));
-      const index = Math.min(strip.count - 1, Math.max(0, Math.floor((at / strip.seconds) * strip.count)));
+      const index = Math.min(strip.count - 1, Math.max(0, Math.floor(((at - strip.from) / strip.seconds) * strip.count)));
       context.drawImage(strip.image, index * strip.pictureWidth, 0, strip.pictureWidth, strip.image.height, x, 0, each + 1, element.height);
     }
   }, [strip, placed, start, end, width, version]);
@@ -72,8 +76,9 @@ interface ShotTileProps {
 /** A shot in the row: its pictures, its number and length, and whether it is still being filmed. */
 function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTileProps) {
   const { shot, index, start, end } = tile.placed;
-  const { state } = useEditSource(shot.source);
-  const said = state === 'filming' ? words.filming : state === 'failed' ? words.failed : null;
+  const { state } = asSeen(useEditSource(shot.source));
+  const wrong = state === 'failed' ? words.failed : state === 'ready' || state === 'loading' || state === 'filming' ? null : words.notHere;
+  const said = state === 'filming' ? words.filming : wrong;
   return (
     <button
       type="button"
@@ -93,7 +98,7 @@ function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTile
     >
       <ShotPictures placed={tile.placed} width={tile.width} />
       {state === 'filming' ? <span className="animate-pulse motion-reduce:animate-none" style={ROW_FILMING_STYLE}>{words.filming}</span> : null}
-      {state === 'failed' ? <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{words.failed}</span> : null}
+      {wrong ? <span style={{ ...ROW_FILMING_STYLE, color: 'var(--ui-accent-danger)' }}>{wrong}</span> : null}
       <span style={chosen ? { ...ROW_LABEL_STYLE, left: '20px' } : ROW_LABEL_STYLE}>
         {shot.media === 'picture' ? shot.of === undefined ? <ImageIcon className="mr-1 inline h-3 w-3" aria-hidden /> : <Snowflake className="mr-1 inline h-3 w-3" aria-label={words.held} /> : null}
         {shot.source.back ? <Rewind className="mr-1 inline h-3 w-3" aria-label={words.back} /> : null}
@@ -107,9 +112,6 @@ function ShotTile({ tile, chosen, onPointerDown, onKeyDown, onChoose }: ShotTile
 
 /** Every bar of a sound's shape and the room after it, in pixels. */
 const WAVE_STEP = 3;
-/** Browsers stop drawing on a canvas not much longer than this: a long sound seen very close is stretched. */
-const WAVE_LONGEST = 16_000;
-
 /** Beats nearer to each other than this are drawn as fewer. */
 const TICK_LEAST = 5;
 
@@ -122,7 +124,7 @@ function Wave({ bars, width, ink, ticks }: { bars: readonly number[]; width: num
     if (!element || !context) return;
     const height = LANE_HEIGHT - 4;
     const down = Math.min(2, window.devicePixelRatio || 1);
-    const across = Math.min(down, WAVE_LONGEST / width);
+    const across = Math.min(down, LONGEST_CANVAS / width);
     element.width = Math.round(width * across);
     element.height = Math.round(height * down);
     context.scale(across, down);
@@ -461,6 +463,14 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
     });
   };
 
+  /** The same by the keyboard: a picture at a time, or a second with Shift. */
+  const trimByKeys = (event: KeyboardEvent, bar: LaneBar<Hung>, edge: 'start' | 'end') => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const by = (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 1 : 1 / rate);
+    studio.change((doc) => trimItem(doc, bar.item.item.id, { [edge]: onPicture(bar.item[edge] + by, rate) }), { gesture: `trim-${bar.item.item.id}-${edge}` });
+  };
   const trimBar = (event: ReactPointerEvent, bar: LaneBar<Hung>, edge: 'start' | 'end') => {
     event.stopPropagation();
     const { item } = bar.item;
@@ -513,8 +523,18 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
             {chosen ? (['start', 'end'] as const).map((edge) => (
               <div
                 key={edge}
+                role="slider"
+                tabIndex={0}
+                aria-label={edge === 'start' ? words.trimStart : words.trimEnd}
+                aria-valuemin={0}
+                aria-valuemax={plan.length}
+                aria-valuenow={bar.item[edge]}
+                aria-valuetext={editClock(bar.item[edge])}
+                className="ui-focus-ring"
                 title={edge === 'start' ? words.trimStart : words.trimEnd}
                 data-edit-trim={edge}
+                onKeyDown={(event) => trimByKeys(event, bar, edge)}
+                onKeyUp={() => studio.settle()}
                 style={{ position: 'absolute', top: 0, height: LANE_HEIGHT - 4, width: '10px', [edge === 'start' ? 'left' : 'right']: '-5px', cursor: 'ew-resize', touchAction: 'none' }}
                 onPointerDown={(event) => trimBar(event, bar, edge)}
               />
@@ -563,7 +583,10 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
           style={{ position: 'relative', width: Math.max(full, room), minHeight: ROW_HEIGHT + 34 }}
           onPointerDown={(event) => {
             // The room between things chooses none of them, and the panel then speaks of the whole film.
-            if (!(event.target as Element).closest('button, [data-edit-ruler], [data-edit-trim], [data-edit-level], [data-edit-reach-handle]')) studio.select(null);
+            if ((event.target as Element).closest('button, [data-edit-ruler], [data-edit-trim], [data-edit-level], [data-edit-reach-handle]')) return;
+            // What was typed in the panel is taken before the panel goes.
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+            studio.select(null);
           }}
         >
           <div
