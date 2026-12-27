@@ -955,6 +955,26 @@ describe('media creation view model', () => {
     expect(buildPromptEnhancementRequest(elementsDraft).context?.frameImageUrls).toBeUndefined();
   });
 
+  it('sends a reference picture’s address only for a model whose Enhance looks at it', () => {
+    const draft = {
+      ...createDefaultCreationDraft('video'),
+      prompt: '@hero runs across the roof',
+      references: [
+        imageReference({ url: 'https://cdn.example.com/hero.png', handle: '@hero', displayName: 'Hero' }),
+        // Not uploaded yet: named, and the server tells the writer it cannot see it.
+        imageReference({ url: 'file:///roof.png', handle: '@roof', displayName: 'Roof' }),
+      ],
+    };
+    expect(buildPromptEnhancementRequest({ ...draft, model: 'kling-4.5-preview' as const }).context?.elementReferences).toEqual([
+      { handle: '@hero', displayName: 'Hero', imageUrl: 'https://cdn.example.com/hero.png' },
+      { handle: '@roof', displayName: 'Roof' },
+    ]);
+    expect(buildPromptEnhancementRequest({ ...draft, model: 'seedance-2' as const }).context?.elementReferences).toEqual([
+      { handle: '@hero', displayName: 'Hero' },
+      { handle: '@roof', displayName: 'Roof' },
+    ]);
+  });
+
   // Product decision 19: a multi-shot run's Enhance works on one shot, as each shot's on the web.
   describe('a shot’s enhancement', () => {
     const story = () => ({

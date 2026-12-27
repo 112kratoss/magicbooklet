@@ -9534,6 +9534,30 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(promptEnhance()?.context?.referenceImageCount).toBe(1);
     });
 
+    it('sends the reference pictures up for an Enhance on a model that looks at them, and none on another', async () => {
+      const enhanceContext = async (model: string) => {
+        stubRemix(slotRemix(model, '@product spins on a turntable.', [
+          { id: 'slot-1', kind: 'image', role: 'reference_image', handle: '@product', name: 'Reference image 1' },
+        ], { referenceMode: 'elements' }));
+        const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+        await screen.findByRole('button', { name: 'Add your image for @product' });
+        fillBox(view.container, 'slot-1', [photo('mine')]);
+        await screen.findByRole('button', { name: 'Insert @product' });
+        const enhance = enhanceButtonPropsMock.mock.calls.at(-1)?.[0] as { prepareContext?: () => Promise<{ elementReferences?: unknown }> };
+        let context: { elementReferences?: unknown } | undefined;
+        await act(async () => { context = await enhance.prepareContext?.(); });
+        view.unmount();
+        return context?.elementReferences;
+      };
+
+      expect(await enhanceContext('kling-4.5-preview')).toEqual([
+        { handle: '@product', displayName: 'product', imageUrl: expect.stringMatching(/^https:\/\//) },
+      ]);
+      temporaryUploadMock.mockClear();
+      expect(await enhanceContext('wan-2.7')).toEqual([{ handle: '@product', displayName: 'product' }]);
+      expect(temporaryUploadMock).not.toHaveBeenCalled();
+    });
+
     it('has a shot’s Enhance keep the handle of a subject’s empty box', async () => {
       stubRemix(slotRemix('kling-o3', '', [
         { id: 'slot-1', kind: 'image', role: 'subject', handle: '@maya', name: 'Subject 1' },

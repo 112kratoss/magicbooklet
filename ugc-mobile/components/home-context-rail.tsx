@@ -41,7 +41,8 @@ import { useAppTheme } from '@/lib/theme-context';
 import type { GenerationListItem } from '@/lib/types';
 import { useActiveGenerationCount } from '@/lib/use-active-generations';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
-import { useWelcomePromise } from '@/lib/welcome-promise';
+import { useWelcomeOfferCredits } from '@/lib/welcome-offer';
+import { welcomeCreditsLabel, welcomeSignInLabel } from '@/lib/welcome-popup-policy/welcome-offer';
 
 /**
  * Home's context rail (W2 of the foldables and tablets plan): beside Home's
@@ -101,7 +102,7 @@ export function HomeContextRail({
   onListsRunsChange: (listsRuns: boolean) => void;
 }) {
   const { user, isGuest, identityUserId, api, credits } = useAuth();
-  const welcomePromise = useWelcomePromise();
+  const welcomeCredits = useWelcomeOfferCredits();
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
   // Profile's library owner (`profile-dashboard.tsx`): the account's, or a
@@ -167,7 +168,7 @@ export function HomeContextRail({
       blocks={blocks}
       workspace={workspace}
       models={models}
-      promiseWelcomeCredits={welcomePromise}
+      welcomeCredits={welcomeCredits}
       // Times on the running rows are as of the page they came from, as on
       // Profile's strip: a clock read in render would be kept by the compiler.
       asOf={library.dataUpdatedAt}
@@ -183,7 +184,7 @@ export function HomeContextRailView({
   blocks,
   workspace,
   models,
-  promiseWelcomeCredits,
+  welcomeCredits,
   asOf,
   topInset,
   bottomPadding,
@@ -193,7 +194,8 @@ export function HomeContextRailView({
   blocks: HomeRailBlock[];
   workspace: HomeRailWorkspace;
   models: HomeRailModels;
-  promiseWelcomeCredits: boolean;
+  /** The credits signing up is promised to give, or null for no promise. */
+  welcomeCredits: number | null;
   asOf: number;
   topInset: number;
   bottomPadding: number;
@@ -226,7 +228,7 @@ export function HomeContextRailView({
     >
       {blocks.map((block, index) => {
         const first = index === 0;
-        if (block === 'sign-up') return <SignUpCard key={block} first={first} promiseWelcomeCredits={promiseWelcomeCredits} />;
+        if (block === 'sign-up') return <SignUpCard key={block} first={first} welcomeCredits={welcomeCredits} />;
         if (block === 'workspace') return <WorkspaceCard key={block} first={first} workspace={workspace} asOf={asOf} onRetry={onRetryWorkspace} />;
         return <ModelsCard key={block} first={first} models={models} onRetry={onRetryModels} />;
       })}
@@ -246,10 +248,10 @@ function spokenTitle(title: string, first: boolean) {
 /**
  * The ask Home's top bar makes of a visitor with nothing to spend, moved here
  * beside the feed: the same rule (`signUpNeededToCreate`), the same promise
- * (`lib/welcome-promise.ts`) and the same sheet.
+ * (`lib/welcome-offer.ts`) and the same sheet.
  */
-function SignUpCard({ first, promiseWelcomeCredits }: { first: boolean; promiseWelcomeCredits: boolean }) {
-  const title = promiseWelcomeCredits ? 'Join free and get 25 credits' : 'Sign in to create';
+function SignUpCard({ first, welcomeCredits }: { first: boolean; welcomeCredits: number | null }) {
+  const title = welcomeCredits === null ? 'Sign in to create' : `Join free and get ${welcomeCreditsLabel(welcomeCredits)}`;
   return (
     <Card>
       <AppText heading variant="cardTitle" accessibilityLabel={spokenTitle(title, first)}>
@@ -260,7 +262,7 @@ function SignUpCard({ first, promiseWelcomeCredits }: { first: boolean; promiseW
       </AppText>
       <PrimaryButton
         label="Sign in"
-        accessibilityLabel={promiseWelcomeCredits ? 'Sign in for 25 free credits' : 'Sign in'}
+        accessibilityLabel={welcomeSignInLabel(welcomeCredits)}
         onPress={() => openSignUpSheet(router, '/(tabs)')}
       />
     </Card>

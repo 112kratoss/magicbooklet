@@ -442,10 +442,10 @@ export function remixSlotMentionsMessage(
  * handle. Each handle once, the run's first.
  */
 export function withRemixSlotEnhancerReferences(
-  references: readonly { handle: string; displayName: string }[],
+  references: readonly { handle: string; displayName: string; imageUrl?: string }[],
   slots: readonly Pick<RemixInputSlot, 'handle' | 'name'>[],
   prompt: string | null | undefined,
-): Array<{ handle: string; displayName: string }> {
+): Array<{ handle: string; displayName: string; imageUrl?: string }> {
   const mentioned = promptHandles(prompt);
   const kept = new Set(references.map((reference) => reference.handle));
   const boxes = slots.flatMap((slot) => {

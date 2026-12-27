@@ -83,6 +83,8 @@ import { getShowcasePostResolveRouteResponse } from '@/lib/showcase-post-resolve
 import { postSaverNoticeRouteResponse } from '@/lib/saver-notice-route-adapter-service';
 import type { SourceToolOption } from '@/lib/source-tools';
 import { getSourceToolsRouteResponse } from '@/lib/source-tools-route-adapter-service';
+import { getWelcomeOfferRouteResponse } from '@/lib/welcome-offer-route-adapter-service';
+import { readWelcomeOffer } from '../../ugc-mobile/lib/welcome-popup-policy/welcome-offer';
 import { postShowcaseSaveRouteResponse } from '@/lib/showcase-save-route-adapter-service';
 import type { ShowcaseSaveResponseBody } from '@/lib/showcase-save-service';
 import {
@@ -280,6 +282,7 @@ const expectedEndpointKeys = [
   'reportClientError',
   'createPost',
   'getPostCreationDraft',
+  'getWelcomeOffer',
   'listSourceTools',
   'listGenerationModels',
   'quoteGenerationModel',
@@ -1354,6 +1357,27 @@ describe('shared mobile API v1 contract fixture', () => {
     // The app asks without its token: every caller gets this same answer.
     expect(endpoint.auth).toBe('none');
     expect(mobileApiOperationsV1.operations.resolveShowcasePost.auth).toBe('none');
+  });
+
+  // What signing up gives, for the texts both clients draw before anyone has: the same for
+  // everyone, so the app asks without its token and the edge may keep it.
+  it('answers the welcome offer with the cache policy the fixture pins, and as no offer while the program is off', async () => {
+    const endpoint = mobileApiContract.endpoints.getWelcomeOffer as unknown as {
+      path: string; auth: string; cacheControl: string;
+      response: { credits: number }; responseVariants: { noOffer: { credits: null } };
+    };
+    for (const expected of [endpoint.response, endpoint.responseVariants.noOffer]) {
+      const response = await getWelcomeOfferRouteResponse({
+        request: new Request(`http://localhost${endpoint.path}`),
+        dependencies: { loadWelcomeCreditAmount: async () => expected.credits },
+      });
+      expect(response.headers.get('Cache-Control')).toBe(endpoint.cacheControl);
+      const body: unknown = await response.json();
+      expect(body).toEqual(expected);
+      expect(readWelcomeOffer(body)).toEqual(expected);
+    }
+    expect(endpoint.auth).toBe('none');
+    expect(mobileApiOperationsV1.operations.getWelcomeOffer.auth).toBe('none');
   });
 
   // The Made With picker's catalog is the same for everyone: the app asks for
