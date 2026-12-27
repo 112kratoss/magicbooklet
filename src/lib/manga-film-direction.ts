@@ -660,7 +660,7 @@ export const MANGA_REVIEW_PROMPT = [
 
 export function mangaReviewRequest(story: string, film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan, left: readonly string[] = []): string {
   const still = left.length ? `\n\nStill to put right, with every hit of the shot kept:\n${left.map((fault) => `- ${fault}`).join('\n')}` : '';
-  return `The story:\n${story}\n\nThe shots:\n${shotLines(film, plan).map((line, index) => `Shot ${index + 1}. ${line}`).join('\n')}${still}`;
+  return `The story:\n${story}\n\nThe shots:\n${shotLines(film, plan, true).map((line, index) => `Shot ${index + 1}. ${line}`).join('\n')}${still}`;
 }
 
 /** An act written again by the reviewer, for the shot at this place (from 0). */
@@ -834,12 +834,22 @@ function actOf({ act, hits = 0, seconds, says }: MangaShot, { action, fight }: P
   return `One continuous take${hits <= seconds * MOST_HITS_A_SECOND ? `, ${hits} ${fight ? 'hits' : 'moves'} in ${clock(seconds)} seconds` : ''}: ${told}`;
 }
 
+/** Somebody down, pinned or getting up, who is carried past nothing. */
+const STAYS_IN_PLACE = /\b(?:l(?:ies|ying)|flat on|on (?:his|her|their|its|one) (?:back|knees?|side|stomach)|face[- ]down|kneel(?:s|ing)?|sprawl(?:s|ed|ing)?|slump(?:s|ed|ing)?|collaps(?:es|ed|ing)|pin(?:s|ned|ning)|buried|by the throat|against (?:a|an|the) (?:[a-z]+ )?wall|ris(?:es|ing) from|gets? up|climbs? out|sits|sitting|seated)\b/i;
+
+/** What moves while somebody speaks in a fight, so that the picture never stands still for it. */
+function aliveBehind(speaker: string, act: string): string {
+  const what = STAYS_IN_PLACE.test(act) ? `Everything loose around ${speaker} keeps moving` : `Behind ${speaker} the place sweeps past`;
+  return `${what} from the first word to the last`;
+}
+
 /**
  * The shots as the film model reads them: by the clock, each with its lines word for word, and those before
  * its act. Told after it, a line of 1.6 s began 2.4 s into its shot, whose speaker slid back with the camera
- * over plain dust: four seconds of a still face (2026-12-27).
+ * over plain dust: four seconds of a still face (2026-12-27). A reviewer is not shown what is added for that:
+ * it is no part of the act they may write again.
  */
-function shotLines(film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan): string[] {
+function shotLines(film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan, toReview = false): string[] {
   const lines = filmLines(film.moments);
   const away = facesAwayOf(film.cast);
   let from = 0;
@@ -847,11 +857,11 @@ function shotLines(film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSecond
     const { camera, seconds, says } = shot;
     const start = from;
     from = index === plan.shots.length - 1 ? film.durationSeconds : from + seconds;
-    const speaker = plan.action ? says.map((at) => lines[at]).find((line) => isSeenSaid(line, away))?.speaker : undefined;
+    const speaker = plan.action && !toReview ? says.map((at) => lines[at]).find((line) => isSeenSaid(line, away))?.speaker : undefined;
     return `${clock(start)}-${clock(from)}s: ${[
       join(camera),
       ...says.map((at, place) => spokenLine(lines[at], film.language, away, place === 0)),
-      join(actOf(shot, plan), speaker && `Behind ${speaker} the place sweeps past from the first word to the last`),
+      join(actOf(shot, plan), speaker && aliveBehind(speaker, shot.act)),
     ].filter(Boolean).join(' ')}`;
   });
 }

@@ -581,6 +581,16 @@ describe('what the reader understood of the story', () => {
     expect(scene.reading.tvMotion).toBe(kept);
     for (const text of [scene.scene, scene.brief]) expect(text).not.toMatch(/two-shot|deliberate|restrained|settles/);
     expect((await write({}, answer({ isActionStory: true, tvMotion: slow[0] }))).scene.reading.tvMotion).toBe('');
+    // How a hit is shown is not slowness, and neither is a list of what never happens.
+    for (const fast of [
+      'Hits land on held impact frames, white on black, with the camera shaking.',
+      'Action is cut on every beat of the exchange, two or three strikes to a shot.',
+      'Nothing slows, settles or holds; every cut lands on a strike.',
+      'Fast cuts, hand-held whip pans and a flash frame while bodies are still moving.',
+    ]) expect((await write({}, answer({ isActionStory: true, tvMotion: fast }))).scene.reading.tvMotion).toBe(fast);
+    for (const stops of ['It never slows, then holds on the two faces.', 'Every blow ends in a beat of silence.', 'The camera goes still.']) {
+      expect((await write({}, answer({ isActionStory: true, tvMotion: stops }))).scene.reading.tvMotion).toBe('');
+    }
     // A quiet scene is played as its reader says.
     expect((await write({}, answer({ isActionStory: false, tvMotion: slow[2] }))).scene.reading.tvMotion).toBe(slow[2]);
     expect(buildMangaReadingPrompt(1)).toMatch(/^tvMotion: .*in any of its fights.*nothing of these pages/m);
@@ -668,6 +678,8 @@ describe('writing it again after a refusal', () => {
       expect(scene.scene).not.toMatch(/bloody|bleeds/);
     }
     expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('The storm bleeds out.');
+    // Told how "this film" is timed, a writer who also reads its moments slows down for the talk in them.
+    expect(buildMangaRewritePrompt({ ...refusal, previous })).toMatch(/tvMotion: .*nothing of these moments.*Nothing that slows/);
   });
 
   it('films the same people exactly, whatever a rewrite says of them', async () => {

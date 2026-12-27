@@ -193,6 +193,38 @@ describe('the moments a clip films', () => {
     // What there is room for as it is stays: nobody loses a word to it.
     const short = [panel('cry', null, { weight: 5, lines: [by('THE GUARD', 'Oh!')] }), ...fight, panel('grin', null, { lines: [by('THE COURIER', 'Again?'), by('THE GUARD', 'Again.')] })];
     expect(heard(short)).toEqual(['Oh!', 'Again?', 'Again.']);
+
+    // Two lines of the eight words a reader is told to write fit the default length.
+    const [long, answer] = [by('THE COURIER', 'You are going to pay for this bridge.'), by('THE GUARD', 'Then come and take it from me, courier.')];
+    for (const [first, second] of [[2, 5], [4, 3], [3, 3]]) {
+      expect(heard([...fight, panel('talk', null, { weight: first, lines: [long] }), panel('grin', null, { weight: second, lines: [answer] })])).toEqual([long.spoken, answer.spoken]);
+    }
+    // The last panel's own line and answer are the ending, whoever speaks in the one before it.
+    expect(heard([...fight, panel('taunt', null, { weight: 5, lines: [by('THE COURIER', 'Is that all you have left?')] }), panel('talk', null, { weight: 3, lines: [line, reply] })])).toEqual([line.spoken, reply.spoken]);
+    // A panel too many never costs the line that is answered.
+    const crowded = [...fight, ...fight.slice(0, 2), panel('talk', null, { weight: 1, lines: [line] }), panel('grin', null, { weight: 3, lines: [reply] })];
+    expect(heard(crowded)).toEqual([line.spoken, reply.spoken]);
+  });
+
+  it('keeps what else a long fight has time to say beside its ending', () => {
+    const by = (speaker: string, spoken: string) => ({ kind: 'speech' as const, speaker, words: spoken, spoken });
+    const early = ['You came back to this bridge alone.', 'Nobody walks out of here twice, courier.', 'Then I will only need the once.'];
+    const story = [
+      ...early.map((spoken, index) => panel(`early ${index}`, null, { weight: 5 - index, lines: [by('THE GUARD', spoken)] })),
+      panel('kick', null), panel('throw', null), panel('blast', null), panel('fall', null),
+      panel('talk', null, { weight: 2, lines: [by('THE COURIER', 'You\'re going to pay for this bridge.')] }),
+      panel('grin', null, { weight: 2, lines: [by('THE GUARD', 'Who asked you to cross it?')] }),
+    ];
+    const heard = planMangaMoments(story, story.map((_, index) => ({ panel: index + 1, seconds: 5 })), 45, true)!.flatMap(({ lines }) => lines.map(({ spoken }) => spoken));
+    expect(heard).toEqual([early[0], early[1], 'You\'re going to pay for this bridge.', 'Who asked you to cross it?']);
+    expect(mangaAnsweringLineRules(15).join('\n')).toContain('nobody else speaks in the film');
+    expect(mangaAnsweringLineRules(45).join('\n')).not.toContain('nobody else speaks');
+  });
+
+  it('gives a line in another script the time it takes to say', () => {
+    // Twenty-two syllables in eight words: timed by the word, its shot would end before it does.
+    expect(mangaSpeechSeconds('네가 여기까지 살아서 돌아올 줄은 정말 꿈에도 몰랐다')).toBeCloseTo(22 / 6.5 + 0.3);
+    expect(mangaSpeechSeconds('Ты вернулся сюда совсем один')).toBeGreaterThan(mangaSpeechSeconds('You came back here alone'));
   });
 
   it('asks whoever plans a fight for that last exchange, where a clip has the time', () => {

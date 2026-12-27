@@ -178,6 +178,13 @@ describe('the asks', () => {
     const told = mangaPanelLookRequest(DUEL.cast, [{ screenName: 'THE COURIER', answer: { ...SHEET, dHair: 'Cropped, white.', hTop: 'A sleeveless wrap.', lLegs: 'Black trousers.' } }]);
     expect(told).toContain('THE COURIER: Cropped, white. A sleeveless wrap. The cloth ends at the shoulder. Bare skin with two black bands. Black trousers. Carries: none.');
     expect(told).toContain('THE GUARD: shaved head; blue coat');
+    // Whose kick it is in a panel with no face hangs on the trousers: what the sheet could not see is told as first read.
+    const withLegs = (lLegs: string) => mangaPanelLookRequest([{ ...DUEL.cast[0], look: 'A lean runner in loose pale trousers.' }], [{ screenName: 'THE COURIER', answer: { ...SHEET, dHair: 'Cropped, white.', lLegs } }]);
+    for (const cropped of ['Not shown.', 'Legs are not shown.'].map(withLegs)) {
+      expect(cropped).toMatch(/THE COURIER: Cropped, white\..*As first read: A lean runner in loose pale trousers\./);
+      expect(cropped).not.toMatch(/not shown/i);
+    }
+    expect(withLegs('Light loose trousers; hems not shown.')).not.toContain('As first read');
   });
 
   it('send who settles them every account, each under its panel or its character', () => {

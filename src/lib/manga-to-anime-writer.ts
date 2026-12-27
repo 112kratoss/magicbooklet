@@ -833,9 +833,15 @@ const MANGA_FILM_CRAFT = 'A prestige TV anime in full colour, hand-drawn in 2D. 
 /** The look of a film whose reading gave none. */
 const MANGA_PLAIN_LOOK = 'Precise line art, cel shading with soft gradient shadows, strong rim light, detailed eyes and hair, painted backgrounds, rich saturated colour with deep clean blacks.';
 
-const GOES_SLOW = 'slow(?:s|er|ly|ing|ed)?|slow[- ]motion|still(?:ness)?|settl(?:e|es|ing)|linger(?:s|ing)?|paus(?:e|es|ing)|restrained|deliberate|unhurried|calm(?:ly)?|quiet(?:ly)?|h[eo]ld(?:s|ing)?|beats?';
-/** Something told to go slow, and not that it never does. */
-const TELLS_TO_SLOW = new RegExp(`(?<!\\b(?:no|not|never|nothing|without|hardly)\\s+(?:[a-z]+\\s+)?)\\b(?:${GOES_SLOW})\\b`, 'i');
+/** How a film is told to go slow. A held impact frame, a hand-held camera, the beats of an exchange and bodies "still moving" are none of it. */
+const GOES_SLOW = `(?:${[
+  'slow(?:s|er|ly|ing|ed)?\\b', 'stillness\\b', '(?:go(?:es)?|stands?|stays?|holds?|perfectly|almost) still\\b', 'still(?=\\s*(?:[,.;:]|$)|\\s+(?:and|shots?|frames?|pictures?|two-shots?)\\b)',
+  'settl(?:e|es|ing)\\b', 'linger(?:s|ing)?\\b', 'paus(?:e|es|ing)\\b', 'restrained\\b', 'deliberate\\b', 'unhurried\\b', 'calm(?:ly)?\\b', 'quiet(?:ly)?\\b',
+  '(?<!hand[- ])h[eo]ld(?:s|ing)?\\b(?!\\s+(?:[a-z]+\\s+){0,2}(?:frames?|impact)\\b)', '(?:a|one) (?:[a-z]+ )?beat\\b',
+].join('|')})`;
+const TELLS_TO_SLOW = new RegExp(`\\b${GOES_SLOW}`, 'i');
+/** And that it never does, of one thing or a list of them. */
+const NEVER_SLOW = new RegExp(`\\b(?:no|not|never|nothing|without|hardly)\\s+(?:[a-z]+\\s+)?${GOES_SLOW}(?:(?:,\\s*|\\s+)(?:(?:or|nor|and)\\s+)?${GOES_SLOW})*`, 'gi');
 
 /**
  * How an action film moves, without the sentences that slow it. Asked how the series moves at its fastest,
@@ -843,7 +849,7 @@ const TELLS_TO_SLOW = new RegExp(`(?<!\\b(?:no|not|never|nothing|without|hardly)
  * dialogue", which the film model did (2026-12-27).
  */
 function fastMotion(tvMotion = ''): string {
-  return tvMotion.split(/(?<=[.!?])\s+/).filter((sentence) => !TELLS_TO_SLOW.test(sentence)).join(' ');
+  return tvMotion.split(/(?<=[.!?])\s+/).filter((sentence) => !TELLS_TO_SLOW.test(sentence.replace(NEVER_SLOW, ' '))).join(' ');
 }
 
 /** The film's look: the one its series has as anime, on the craft every film is made with. */
@@ -986,7 +992,7 @@ export function buildMangaRewritePrompt(rewrite: AnimeStudioRewrite & { previous
     'The characters are not yours to change, and are not asked for: they are filmed exactly as they look now. Name them only by the screenNames they have, spelled exactly so, and say nothing of their hair, face or clothes.',
     '',
     'gist: the story of the moments as you now write them, in two to five sentences. outcome: what must be understood at the end, in one.',
-    'tvLook: how the film is drawn, in two sentences. tvMotion: how its action is shot, cut and timed, and how a hit is shown, in one or two. No names in either.',
+    'tvLook: how the film is drawn, in two sentences. tvMotion: how any scene of this kind is shot and cut in that style, at its fastest, and how a hit is shown, in one or two, with nothing of these moments in it. Nothing that slows, settles, holds or goes still. No names in either.',
     '',
     NO_SEXUAL_CONTENT_RULE,
     '',
