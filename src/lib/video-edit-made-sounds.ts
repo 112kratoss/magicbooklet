@@ -74,10 +74,13 @@ export function editSoundName({ words }: Pick<EditSoundAsk, 'words'>): string {
 
 /** Characters a voice speaks in a second, at an easy pace. */
 const SPOKEN_A_SECOND = 15;
+/** Letters that are a whole syllable, or two: a third as many are spoken in a second. */
+const LONG_LETTERS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const spokenLength = (words: string): number => words.length + 2 * (words.match(LONG_LETTERS)?.length ?? 0);
 /** What a sound is given room for until it says how long it is. */
 const EFFECT_ROOM_S = 4;
 
 /** Seconds a sound stands at until it is here and says its own length. */
 export const editSoundRoom = (ask: Pick<EditSoundAsk, 'kind' | 'words'>): number => (
-  ask.kind === 'voice' ? Math.max(1, Math.round((editSoundName(ask).length / SPOKEN_A_SECOND) * 10) / 10) : EFFECT_ROOM_S
+  ask.kind === 'voice' ? Math.max(1, Math.round((spokenLength(editSoundName(ask)) / SPOKEN_A_SECOND) * 10) / 10) : EFFECT_ROOM_S
 );

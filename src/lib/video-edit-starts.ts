@@ -66,12 +66,14 @@ export interface EditStarts<Place, Run, Trouble> {
   letGo(): void;
 }
 
+export type StartOutcome = 'placed' | 'lost' | 'unsent';
+
 export interface EditStartsDeps<Place, Run> {
   send: (run: Run, key: string) => Promise<StartAnswer>;
   /** Puts what was started where it was asked for. False where the edit would not take it. */
   put: (place: Place, run: Run, creationId: string) => boolean;
-  /** It was put in the edit, or could not be: `lost` is in the library but not in the film. */
-  started: (outcome: 'placed' | 'lost') => void;
+  /** It was put in the edit, or could not be: `lost` is in the library but not in the film. `unsent`: its page was left while it was made ready, so nothing was started. */
+  started: (outcome: StartOutcome) => void;
   newKey: () => string;
   keeper?: StartKeeper<Place, Run>;
 }
@@ -128,7 +130,10 @@ export function createEditStarts<Place, Run, Trouble extends { why: string } = S
       show({ starting: place, trouble: null });
       return follow(prepare().then((made) => {
         // Nothing was sent yet, and nobody here would see it come: nothing is.
-        if (over) return false;
+        if (over) {
+          started('unsent');
+          return false;
+        }
         return 'trouble' in made ? stop(place, made.trouble) : deliver({ place, run: made.run, key: newKey() });
       }, (error: unknown) => {
         // Nothing was sent, and the next press must not find this one still on its way.

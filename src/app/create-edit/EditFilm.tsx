@@ -51,8 +51,13 @@ interface FilmDesk {
   /** The form that is open, and where its shot would go. */
   open: FilmPlace | null;
   setOpen(place: FilmPlace | null): void;
-  /** Puts the form for this place away, and no other that was opened since. What was asked for in it is on its way. */
-  done(place: FilmPlace): void;
+  /** Remembers what the form for this place says as it is sent. */
+  sending(place: FilmPlace): void;
+  /**
+   * Puts the form for this place away, and no other that was opened since: what was asked for in it is on
+   * its way. Where somebody wrote on in it, or has their hand in it, it stays with their words, and false is answered.
+   */
+  done(place: FilmPlace, isHandIn?: boolean): boolean;
   draftOf(place: FilmPlace): Draft;
   keepDraft(place: FilmPlace, draft: Draft): void;
   /** What a shot after the last one costs as it is first offered. Null until it is known. */
@@ -103,6 +108,7 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
   }, [all, listed, ensureDetails]);
   const [open, setOpen] = useState<FilmPlace | null>(null);
   const [drafts] = useState(() => new Map<string, Draft>());
+  const [sent] = useState(() => new Map<string, Draft | undefined>());
   const { aspect } = useEditDoc();
   const models = useMemo(() => catalog.catalog?.models ?? [], [catalog.catalog]);
   const revision = catalog.catalog?.revision ?? null;
@@ -120,9 +126,16 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     retry: catalog.refetch,
     open,
     setOpen,
-    done(place) {
-      drafts.delete(draftKey(place));
+    sending: (place) => void sent.set(draftKey(place), drafts.get(draftKey(place))),
+    done(place, isHandIn = false) {
+      const key = draftKey(place);
+      if (isHandIn || drafts.get(key) !== sent.get(key)) {
+        pushToast({ tone: 'success', message: words.goesOn });
+        return false;
+      }
+      drafts.delete(key);
       setOpen((now) => (sameFilmPlace(now, place) ? null : now));
+      return true;
     },
     draftOf: (place) => drafts.get(draftKey(place)) ?? EMPTY_DRAFT,
     keepDraft: (place, draft) => void drafts.set(draftKey(place), draft),
@@ -257,11 +270,11 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
       return;
     }
     let sent: CatalogGenerationRequestPayload | null = null;
+    desk.sending(place);
     const placed = await filming.film(place, ask, (run) => (sent = webCatalogStartRequest(run, price)));
     if (placed) {
-      desk.done(place);
       // A form that stays, between two shots, is empty for the next one.
-      setDraft(EMPTY_DRAFT);
+      if (desk.done(place, field.current !== null && field.current === document.activeElement)) setDraft(EMPTY_DRAFT);
       return;
     }
     const why = filming.getState().trouble?.why;

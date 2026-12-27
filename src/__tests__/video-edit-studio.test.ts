@@ -149,6 +149,44 @@ describe('keeping it stored', () => {
     expect(saves.getState()).toBe('saved');
   });
 
+  it('says that it is not saved yet where a save stays out, and goes on saying so until it is: the page asks before it is left', async () => {
+    const lands: Array<(answer: EditApiAnswer<never>) => void> = [];
+    const hangs = () => new Promise<EditApiAnswer<never>>((resolve) => void lands.push(resolve));
+    const { name, sent, saves } = open([hangs(), hangs(), hangs()]);
+    const said: string[] = [];
+    saves.subscribe(() => said.push(saves.getState()));
+    name('A');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(saves.getState()).toBe('saving');
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect(editIsHeldBack(saves.getState())).toBe(true);
+    // Given up on, sent again, and out again: at no moment does it look as if it were as good as saved.
+    lands[0](refused(0));
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(sent()).toHaveLength(2);
+    name('B');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(said).toEqual(['unsaved', 'saving', 'retrying']);
+    lands[1](saved(4));
+    await vi.advanceTimersByTimeAsync(1_300);
+    // What was changed meanwhile goes like any other change.
+    expect(sent().at(-1)).toEqual([4, 'B']);
+    lands[2](saved(5));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(said).toEqual(['unsaved', 'saving', 'retrying', 'unsaved', 'saving', 'saved']);
+  });
+
+  it('says so of a change at once where there is no connection', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { name, saves } = open([refused(0), saved(4)]);
+    name('A');
+    expect(saves.getState()).toBe('retrying');
+    online.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(saves.getState()).toBe('saved');
+    online.mockRestore();
+  });
+
   /** A server that keeps an edit as the real one does: a save names the version it was made from, and the last one said again is answered as stored. */
   function server(lost: number[] = []) {
     const studio = createEditStudio(editOf(5));

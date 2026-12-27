@@ -154,6 +154,11 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
             field.current?.focus();
           }}
           onMade={() => {
+            // Whoever went on writing while it was on its way writes the next one: nothing is closed under that hand.
+            if (room.making.wroteOn(place) || (field.current !== null && field.current === document.activeElement)) {
+              pushToast({ tone: 'success', message: VIDEO_EDIT_WORDS.make.goesOn });
+              return;
+            }
             made();
             onClose();
           }}

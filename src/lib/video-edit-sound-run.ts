@@ -5,7 +5,7 @@
 import { editSoundName, editSoundRoom, type EditSoundAsk, type EditSoundPrices, type EditVoiceName } from './video-edit-made-sounds';
 import { addSound, replaceSound, type NewSound, type VideoEditChange } from './video-edit-ops';
 import type { VideoEditDoc } from './video-edit-doc';
-import { NOBODY, createEditStarts, type EditStarts, type StartAnswer, type StartKeeper, type StartState, type StartTrouble } from './video-edit-starts';
+import { NOBODY, createEditStarts, type EditStarts, type StartAnswer, type StartKeeper, type StartOutcome, type StartState, type StartTrouble } from './video-edit-starts';
 import { sameSelection, type EditSelection, type EditStudio } from './video-edit-studio';
 
 /** Where a sound goes: at a moment of the film, or in the place of one that is there. */
@@ -34,6 +34,8 @@ export interface EditMaking extends Pick<EditStarts<SoundPlace, unknown, StartTr
   /** What was typed and chosen for a place, kept while the edit is open: a dialog put away loses nothing. */
   draftOf(place: SoundPlace): SoundDraft;
   keepDraft(place: SoundPlace, draft: SoundDraft): void;
+  /** Whether anything was written for a place since what stood there was sent: that is for the next one. */
+  wroteOn(place: SoundPlace): boolean;
 }
 
 /** Null where nothing was typed or chosen yet. */
@@ -49,7 +51,7 @@ export interface MakingDeps {
   studio: EditStudio;
   prices: () => Promise<EditSoundPrices | null>;
   send: (ask: EditSoundAsk, shownCredits: number, key: string) => Promise<StartAnswer>;
-  started: (outcome: 'placed' | 'lost') => void;
+  started: (outcome: StartOutcome) => void;
   newKey: () => string;
   /** Whether somebody is writing in a field of the page behind the dialog: nothing is chosen from under them. */
   isWriting?: () => boolean;
@@ -82,6 +84,7 @@ export function createEditMaking({ studio, prices: read, send, started, newKey, 
   let state: MakingState = { ...starts.getState(), prices: null };
   let reading = false;
   const drafts = new Map<string, SoundDraft>();
+  const sent = new Map<string, SoundDraft | undefined>();
   const listeners = new Set<() => void>();
   const show = (prices: MakingState['prices']) => {
     state = { ...starts.getState(), prices };
@@ -97,6 +100,7 @@ export function createEditMaking({ studio, prices: read, send, started, newKey, 
     },
     make(place, ask, shownCredits) {
       if (!starts.getState().starting) stood = studio.getState().selection;
+      sent.set(draftKey(place), drafts.get(draftKey(place)));
       return starts.start(place, async () => {
         const fits = placeSound(studio.getState().doc, place, soundOf(ask, NOBODY));
         return fits.ok ? { run: { ask, shownCredits } } : { trouble: { why: 'room', refusal: fits.why } };
@@ -121,5 +125,6 @@ export function createEditMaking({ studio, prices: read, send, started, newKey, 
     },
     draftOf: (place) => drafts.get(draftKey(place)) ?? EMPTY_DRAFT,
     keepDraft: (place, draft) => void drafts.set(draftKey(place), draft),
+    wroteOn: (place) => drafts.get(draftKey(place)) !== sent.get(draftKey(place)),
   };
 }

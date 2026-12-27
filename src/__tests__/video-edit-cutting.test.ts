@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { VIDEO_EDIT_LIMITS, createVideoEditDoc, validateVideoEditDoc, videoEditSeconds, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { addCaptions, putPlace, splitAtMoments } from '@/lib/video-edit-moments';
 import {
-  addFilmedShot, addLayer, addShots, addSound, addTake, addText, chooseTake, detachSound, duplicateItem, holdAt, reachSound, removeShots, renameEdit, replaceShot, setJoin, setLayer, setShot, setSound, setText, splitShotAt, splitSoundAt,
+  addFilmedShot, addLayer, addShots, addSound, addTake, addText, chooseTake, detachSound, duplicateItem, holdAt, reachSound, removeShots, renameEdit, replaceShot, setJoin, setLayer, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt,
   trimItem, trimShot, turnShot, turnSound,
 } from '@/lib/video-edit-ops';
 import { layerPlaceAt, planVideoEdit, shotVolumeAt, soundSourceTime, soundVolumeAt } from '@/lib/video-edit-time';
@@ -31,6 +31,21 @@ describe('a sound that is put in', () => {
     // One that is longer than the film, and one so short that it fits in what is left.
     expect(soundsOf(made(addSound(editOf(1), 1, sound())))[0]).toMatchObject({ start: 0, end: 1 });
     expect(soundsOf(made(addSound(film, 10.8, sound({ seconds: 0.2 }))))[0]).toMatchObject({ start: 10.8, end: 11 });
+  });
+
+  it('and ends with the film still ends with it once its true length is known, or its last words would not be heard', () => {
+    const film = editOf(5, 6);
+    // A line of so many letters was thought to take 1.7 seconds, and takes 4.2.
+    const line = made(addSound(film, 11, sound({ seconds: 1.7 })));
+    const settled = (doc: VideoEditDoc, seconds: number) => soundsOf(settleSource(doc, doc.sounds[0].source.id, seconds))[0];
+    expect(soundsOf(line)[0]).toMatchObject({ start: 9.3, end: 11 });
+    expect(settled(line, 4.2)).toMatchObject({ start: 6.8, end: 11 });
+    expect(settled(line, 30)).toMatchObject({ start: 0, end: 11 });
+    expect(settled(line, 1.2)).toMatchObject({ start: 9.3, end: 10.5 });
+    // One that was put where it begins stays there, however long it is.
+    const begun = made(addSound(film, 7, sound({ seconds: 1.7 })));
+    expect(settled(begun, 2.5)).toMatchObject({ start: 7, end: 9.5 });
+    expect(settled(begun, 6)).toMatchObject({ start: 7, end: 11 });
   });
 
   it('needs a film to be heard in, and says so', () => {
@@ -124,6 +139,18 @@ describe('a cut', () => {
       else expect(['joined', 'too_short'], `at ${time}`).toContain(change.why);
     }
     expect(splitShotAt(doc, 2.5)).toEqual({ ok: false, why: 'joined' });
+  });
+
+  it.each([['black', 4.8], ['white', 4.8], ['flash', 5.2], ['impact', 5.2]] as const)('beside a %s, which takes nothing from the film, leaves that as long as it was, or is not made', (kind, inside) => {
+    let doc = editOf(5, 6);
+    doc = made(setJoin(doc, doc.shots[1].id, { kind, seconds: 1 }));
+    const joined = (edit: VideoEditDoc) => planVideoEdit(edit).shots.reduce((sum, { join }) => sum + join, 0);
+    for (const time of moments(0.1, 11, 0.17)) {
+      const change = splitShotAt(doc, time);
+      if (change.ok) expect(joined(change.doc), `at ${time}`).toBeCloseTo(joined(doc), 2);
+      else expect(['joined', 'too_short'], `at ${time}`).toContain(change.why);
+    }
+    expect(splitShotAt(doc, inside)).toEqual({ ok: false, why: 'joined' });
   });
 
   it('at a clip’s own cuts is made in that clip, also where the next one lies over it', () => {

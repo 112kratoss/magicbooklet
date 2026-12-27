@@ -237,6 +237,46 @@ test('goes on with what is being written while a shot is on its way', async ({ p
   await expect(said).toHaveValue('Seven storms');
   await expect(shots(page)).toHaveCount(2);
   await expect.poll(() => stored().texts.map(({ words }) => words)).toEqual(['Seven storms']);
+
+  // The same in the form itself: it stays, with what was written since, and K and S are letters in it.
+  server.startWaits = new Promise<void>((resolve) => (answer = resolve));
+  await shots(page).first().click();
+  await page.locator('[data-edit-panel="shot"]').getByRole('button', { name: /^Continue Films what comes next/u }).click();
+  const what = form.getByRole('textbox');
+  await what.fill('He looks up.');
+  await form.getByRole('button', { name: 'Film it · 12 credits' }).click();
+  await expect.poll(() => server.runs.length).toBe(2);
+  await what.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Then he');
+  answer();
+  await expect(shots(page)).toHaveCount(3);
+  await expect(page.getByText('Your shot is on its way. What you are writing now is for the next one.')).toBeVisible();
+  await page.keyboard.type(' asks');
+  await expect(what).toHaveValue('He looks up. Then he asks');
+  await expect(shots(page)).toHaveCount(3);
+
+  // And in the sheet a line is written in, which would close over the row.
+  server.startWaits = new Promise<void>((resolve) => (answer = resolve));
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Sound', exact: true }).click();
+  const sheet = page.locator('[data-edit-dialog="picker"]');
+  const line = sheet.getByRole('textbox', { name: 'What is said?' });
+  await line.fill('First.');
+  await sheet.getByRole('button', { name: 'Speak it · 1 credit' }).click();
+  await expect.poll(() => server.sounds.length).toBe(1);
+  await line.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Sec');
+  answer();
+  await expect(page.getByText('Your sound is on its way. What you are writing now is for the next one.')).toBeVisible();
+  await page.keyboard.type('ond.');
+  await expect(line).toHaveValue('First. Second.');
+  await expect.poll(() => stored().sounds.map(({ name }) => name)).toEqual(['First.']);
+  // Pressed again with nothing written since, it closes as it always did.
+  server.startWaits = null;
+  await sheet.getByRole('button', { name: 'Speak it · 1 credit' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(() => stored().sounds.map(({ name }) => name)).toEqual(['First.', 'First. Second.']);
 });
 
 test('asks before work is left that could not be stored, and stores it once it can', async ({ page }) => {
@@ -260,6 +300,40 @@ test('asks before work is left that could not be stored, and stores it once it c
   expect(stored().shots).toHaveLength(1);
   await back.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Your edits' })).toBeVisible();
+});
+
+test('asks before work is left whose save never comes back, and says it where the last one failed after all', async ({ page }) => {
+  await openWith(page, FIRST, PICTURE);
+  // The line is dead without an error: nothing answers, and nothing fails.
+  let line: 'dead' | 'cut' | 'up' = 'dead';
+  await page.route(/\/api\/edits\/[^/?]+$/, (route) => {
+    if (line === 'up' || route.request().method() !== 'PATCH') return route.fallback();
+    return line === 'cut' ? route.abort() : undefined;
+  });
+  await shots(page).nth(1).click();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('[data-edit-save="saving"]')).toBeVisible();
+  await expect(page.locator('[data-edit-save="retrying"]')).toBeVisible({ timeout: 10_000 });
+  await page.goBack();
+  const question = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+  await question.getByRole('button', { name: 'Stay' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(page).toHaveURL(/\/create-edit\?id=/);
+  await expect(shots(page)).toHaveCount(1);
+  expect(stored().shots).toHaveLength(2);
+
+  // Opened anew, changed, and left in the same moment: nobody could be asked yet, so it is said once it is known.
+  line = 'up';
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(shots(page).first()).toBeVisible(EDITOR_COLD_PAGE);
+  await expect(page.locator('[data-edit-save="saved"]')).toBeVisible({ timeout: 40_000 });
+  line = 'cut';
+  await page.getByRole('textbox', { name: 'Name of the edit' }).fill('Night run');
+  await page.keyboard.press('Enter');
+  await page.getByRole('link', { name: 'Back to your edits' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your edits' })).toBeVisible(EDITOR_COLD_PAGE);
+  await expect(page.getByText('Your last changes to “Night run” could not be saved.')).toBeVisible({ timeout: 20_000 });
 });
 
 test('says what a model does not do, and reads the models again when their list changed', async ({ page }) => {

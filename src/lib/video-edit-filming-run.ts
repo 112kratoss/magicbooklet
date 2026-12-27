@@ -11,7 +11,7 @@ import { forwards, type VideoEditDoc, type VideoEditSource } from './video-edit-
 import { filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk, type FilmKind, type FilmPicture } from './video-edit-filming';
 import { addFilmedShot, addTake, refilmShot } from './video-edit-ops';
 import { asSeen, type EditSources } from './video-edit-sources';
-import { NOBODY, createEditStarts, type EditStarts, type StartAnswer, type StartKeeper, type StartState, type StartTrouble } from './video-edit-starts';
+import { NOBODY, createEditStarts, type EditStarts, type StartAnswer, type StartKeeper, type StartOutcome, type StartState, type StartTrouble } from './video-edit-starts';
 import { sameSelection, type EditSelection, type EditStudio } from './video-edit-studio';
 
 /** Where a new shot goes: for a gap, `shotId` is the shot before it and `nextId` the one after. */
@@ -58,7 +58,7 @@ export interface FilmingDeps {
   upload: (picture: File) => Promise<FilmPicture>;
   send: (run: CatalogGenerationRequestPayload, key: string) => Promise<StartAnswer>;
   /** `shotId`: the shot that was put in, where it is now the one that is chosen. */
-  started: (outcome: 'placed' | 'lost', shotId: string | null) => void;
+  started: (outcome: StartOutcome, shotId: string | null) => void;
   newKey: () => string;
   /** Whether somebody is writing in a field: whatever they stand on, nothing is chosen from under them. */
   isWriting?: () => boolean;

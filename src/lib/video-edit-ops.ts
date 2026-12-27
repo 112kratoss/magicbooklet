@@ -14,6 +14,7 @@ import {
   editTime,
   isVideoEditText,
   joinOverlaps,
+  joinSeconds,
   newVideoEditItemId,
   plainVideoEditName,
   plainVideoEditText,
@@ -48,7 +49,7 @@ import {
   type VideoEditText,
 } from './video-edit-doc';
 import { comingAt } from './video-edit-frame';
-import { filmTimeOf, framePlaceAt, layerPlaceAt, levelAt, partOf, pictureTime, placeAlone, planVideoEdit, rampPlace, shotAt, soundTime, textPlaceAt, type PlacedItem, type PlacedShot } from './video-edit-time';
+import { filmTimeOf, framePlaceAt, layerPlaceAt, levelAt, partOf, pictureTime, placeAlone, planVideoEdit, rampPlace, shotAt, soundTime, textPlaceAt, type PlacedItem, type PlacedShot, type VideoEditPlan } from './video-edit-time';
 
 export type { VideoEditChange, VideoEditRefusal } from './video-edit-change';
 
@@ -290,9 +291,12 @@ export function splitShotIn(doc: VideoEditDoc, id: string, moment: number): Vide
   const placed = planVideoEdit(doc).shots.find(({ shot }) => shot.id === id);
   if (!placed) return no('gone');
   const change = cutShot(doc, placed, moment);
-  // A transition takes no more than half of either shot: with less of one left it would be shorter, and the film longer, by a cut that is meant to change nothing.
-  return change.ok && videoEditSeconds(change.doc) - videoEditSeconds(doc) > EDIT_TIME_GRAIN * 2 ? no('joined') : change;
+  // A transition or a dip takes no more than half of either shot, and a strike no more than the shot it is in: with less of one left it would be shorter, by a cut that is meant to change nothing.
+  return change.ok && joinedSeconds(doc) - joinedSeconds(change.doc) > EDIT_TIME_GRAIN * 2 ? no('joined') : change;
 }
+
+/** How much of an edit lies in the joins of its shots. */
+const joinedSeconds = ({ shots }: VideoEditDoc): number => shots.reduce((sum, shot, index) => sum + joinSeconds(shot, shots[index - 1]), 0);
 
 /** Splits the shot that is on at a moment of the film. */
 export function splitShotAt(doc: VideoEditDoc, time: number): VideoEditChange {
@@ -700,7 +704,25 @@ export function settleSources(doc: VideoEditDoc, secondsOf: (key: string) => num
   const shots = all(doc.shots);
   // Clips that would take the film past its limit stay as long as they were thought to be.
   const next = { shots: videoEditSeconds({ shots }) <= L.lengthS + EDIT_TIME_GRAIN ? shots : doc.shots, layers: all(doc.layers), sounds: all(doc.sounds) };
-  return next.shots === doc.shots && next.layers === doc.layers && next.sounds === doc.sounds ? doc : { ...doc, ...next };
+  return next.shots === doc.shots && next.layers === doc.layers && next.sounds === doc.sounds ? doc : stillEndingWithFilm(doc, { ...doc, ...next });
+}
+
+/** A sound that ended with the film ends with it still where it is longer than was thought: what is said last would lie past the end, and not be heard. */
+function stillEndingWithFilm(was: VideoEditDoc, now: VideoEditDoc): VideoEditDoc {
+  const grew = now.sounds.map((sound, index) => soundSeconds(sound) - soundSeconds(was.sounds[index]) > EDIT_TIME_GRAIN);
+  if (!grew.includes(true)) return now;
+  const [before, after] = [planVideoEdit(was), planVideoEdit(now)];
+  const beginsIn = ({ sounds }: VideoEditPlan, id: string): number | null => {
+    const placed = sounds.find(({ item }) => item.id === id);
+    return placed ? placed.start - (placed.unheard ?? 0) : null;
+  };
+  const sounds = now.sounds.map((sound, index) => {
+    const [from, begins] = [beginsIn(before, sound.id), beginsIn(after, sound.id)];
+    if (!grew[index] || from === null || begins === null || Math.abs(from + soundSeconds(was.sounds[index]) - before.length) > EDIT_TIME_GRAIN * 2) return sound;
+    const past = Math.min(begins, begins + soundSeconds(sound) - after.length);
+    return past > 0 ? { ...sound, at: editTime(sound.at - past) } : sound;
+  });
+  return { ...now, sounds };
 }
 
 /** The same for one source. */

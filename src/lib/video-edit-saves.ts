@@ -37,6 +37,8 @@ export interface EditSaves {
 }
 
 const SETTLE_MS = 1_200;
+/** A save that is out for longer than this may never come. Until it has, the edit is not saved yet, and the page says so. */
+const SLOW_MS = 4_000;
 const RETRY_MS = [2_000, 5_000, 15_000, 30_000];
 /** How many saves with no answer are remembered. The first is the likeliest to have landed, and stays. */
 const UNANSWERED_KEPT = 6;
@@ -49,6 +51,7 @@ type Failure = Extract<Answer, { ok: false }>;
 /** Nobody can say whether it was stored. A refusal, or a sign-in that ended, says it was not. */
 const isUnanswered = ({ status }: Failure): boolean => status === 0 || status === 408 || status >= 500;
 const isTurnedDown = ({ status }: Failure): boolean => status === 400 || status === 413 || status === 422;
+const isOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
 
 export function createEditSaves({ api, studio, id, docVersion }: { api: Pick<EditApi, 'save' | 'read'>; studio: EditStudio; id: string; docVersion: number }): EditSaves {
   let version = docVersion;
@@ -157,11 +160,16 @@ export function createEditSaves({ api, studio, id, docVersion }: { api: Pick<Edi
       return;
     }
     if (isStored() || stopped()) return;
-    show('saving');
+    // One that is tried again is not saved until it is: whoever leaves meanwhile is asked.
+    if (!editIsHeldBack(state)) show('saving');
+    const slow = setTimeout(() => {
+      if (state === 'saving') show('retrying');
+    }, SLOW_MS);
     running = run(leaving);
     try {
       await running;
     } finally {
+      clearTimeout(slow);
       running = null;
     }
   };
@@ -175,7 +183,7 @@ export function createEditSaves({ api, studio, id, docVersion }: { api: Pick<Edi
       show('saved');
       return;
     }
-    if (state !== 'retrying' && state !== 'signed_out') show('unsaved');
+    if (state !== 'retrying' && state !== 'signed_out') show(isOffline() ? 'retrying' : 'unsaved');
     schedule(state === 'unsaved' ? SETTLE_MS : RETRY_MS[0]);
   });
 

@@ -137,6 +137,8 @@ describe('an edit that is opened anew while a start of its old page is still on 
     ready();
     await expect(sent).resolves.toBe(false);
     expect(old.send).not.toHaveBeenCalled();
+    // Whoever pressed is told: nothing was started, and nothing charged.
+    expect(old.started).toHaveBeenCalledExactlyOnceWith('unsent');
   });
 });
 

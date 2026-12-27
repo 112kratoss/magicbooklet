@@ -68,6 +68,21 @@ describe('having a sound made', () => {
     expect(empty.send).not.toHaveBeenCalled();
   });
 
+  it('knows what was written after the press from what was sent: that is for the next one', async () => {
+    const { making } = room(editOf(9), [yes(74), yes(75)]);
+    const place = { time: 1 };
+    const write = (voice: string) => making.keepDraft(place, { voice, effect: null, speaker: null });
+    write('First.');
+    const sent = making.make(place, LINE, 1);
+    write('First. Second.');
+    await sent;
+    expect(making.wroteOn(place)).toBe(true);
+    await making.make(place, LINE, 1);
+    expect(making.wroteOn(place)).toBe(false);
+    // A page that was loaded again knows of nothing that was sent, and nothing was written in it.
+    expect(room(editOf(9), []).making.wroteOn(place)).toBe(false);
+  });
+
   it('leaves alone whoever went on meanwhile', async () => {
     const doc = editOf(5, 6);
     const { studio, making } = room(doc, [yes(79)]);

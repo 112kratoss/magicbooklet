@@ -209,6 +209,8 @@ describe('the voices offered', () => {
     expect(editSoundRoom({ kind: 'voice', words: 'a'.repeat(150) })).toBe(10);
     expect(editSoundRoom({ kind: 'voice', words: 'Go.' })).toBe(1);
     expect(editSoundRoom({ kind: 'effect', words: 'Rain' })).toBe(4);
+    // One letter is a whole syllable there, or two.
+    for (const letter of ['か', 'カ', '漢', '한']) expect(editSoundRoom({ kind: 'voice', words: letter.repeat(30) }), letter).toBe(6);
     // How a line is said takes no time, and is no part of what it is called.
     expect(editSoundRoom({ kind: 'voice', words: `[whispers] ${'a'.repeat(30)}` })).toBe(2);
     expect(editSoundName({ words: ' [whispers]  Somebody has\nto go. [sighs]' })).toBe('Somebody has to go.');

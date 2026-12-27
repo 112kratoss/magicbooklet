@@ -50,6 +50,7 @@ export const VIDEO_EDIT_WORDS = {
   open: {
     failed: { title: 'This edit did not load', body: 'Check your connection, then try again.', retry: 'Try again' },
     gone: { title: 'This edit is not here', body: 'It was deleted, or it belongs to another account.', back: 'Your edits' },
+    notStored: (title: string) => `Your last changes to “${title}” could not be saved.`,
   },
 
   bar: {
@@ -491,12 +492,13 @@ export const VIDEO_EDIT_WORDS = {
     topUp: 'Get credits',
     trouble: {
       picture: 'The picture to start from could not be taken. Nothing was charged. Try again.',
-      unsure: 'No answer came for the last shot you asked for, so it may have started. Checking again does not start a second one.',
+      unsure: 'No answer came for the last shot you asked for, so it may have started. Checking again starts it only if it did not, at the price you saw, and never twice.',
       notStarted: 'That shot did not start, and nothing was charged.',
       priced: 'The price changed. Look at the new one, then press again.',
       models: 'The list of models changed. Look at the settings, then press again.',
     },
     check: 'Check again',
+    goesOn: 'Your shot is on its way. What you are writing now is for the next one.',
     lost: 'The new clip is being made and will be in your library, but it could not be put in this edit.',
     noModels: 'The list of models did not load.',
     cancel: 'Close',
@@ -515,9 +517,10 @@ export const VIDEO_EDIT_WORDS = {
   /** What was paid for, or may have been. */
   starts: {
     notStarted: 'It did not start, and nothing was charged.',
-    ended: 'It did not start, and its credits are back. Press again to send it once more.',
+    ended: 'That one is over. If it is not in your library, its credits are back and you can press again.',
     leave: 'Stop asking',
     left: 'If it did start, you will find it in your library.',
+    unsent: 'What you asked for before you left did not start, and nothing was charged.',
   },
 
   /** A voice or a sound the edit has made. */
@@ -543,10 +546,11 @@ export const VIDEO_EDIT_WORDS = {
     needsSound: 'Say what the sound is first.',
     free: 'Or take one of these. They cost nothing.',
     trouble: {
-      unsure: 'No answer came for the last sound you asked for, so it may have started. Checking again does not start a second one.',
+      unsure: 'No answer came for the last sound you asked for, so it may have started. Checking again starts it only if it did not, at the price you saw, and never twice.',
       notStarted: 'That sound did not start, and nothing was charged.',
     },
     lost: 'The new sound is being made and will be in your library, but it could not be put in this edit.',
+    goesOn: 'Your sound is on its way. What you are writing now is for the next one.',
   },
 
   picker: {

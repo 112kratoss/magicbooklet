@@ -13,7 +13,7 @@ import { createEditLookMaker } from './video-edit-look';
 import { settleSources } from './video-edit-ops';
 import { createEditPainter } from './video-edit-paint';
 import { createEditPlayer } from './video-edit-player';
-import { createEditSaves } from './video-edit-saves';
+import { createEditSaves, editIsHeldBack } from './video-edit-saves';
 import { sendShot, sendSound } from './video-edit-send';
 import { createEditMaking } from './video-edit-sound-run';
 import { createEditSources } from './video-edit-sources';
@@ -50,7 +50,10 @@ function sayFilming(id: string, state: 'following' | 'ready' | 'failed' | 'left'
   if (state === 'failed') window.dispatchEvent(new Event('credits_updated'));
 }
 
-export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit; session: LayoutSession; onLost: (what: 'shot' | 'sound') => void }): OpenRoom {
+/** What a page that was left has to tell: a start that could not be put in the edit or was never sent, and changes that could not be stored. */
+export type LostFromEdit = 'shot' | 'sound' | 'unsent' | 'changes';
+
+export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit; session: LayoutSession; onLost: (what: LostFromEdit) => void }): OpenRoom {
   const userId = session.user.id;
   const requests = createLayoutSessionFetch(session);
   const api = createEditApi(requests.fetch);
@@ -64,6 +67,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   const strips = createEditStrips(sources, media);
   const saves = createEditSaves({ api, studio, id: edit.id, docVersion: edit.docVersion });
   let left = false;
+  let isLetGo = false;
   const filming = createEditFilming({
     studio,
     sources,
@@ -76,8 +80,8 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     keeper: createStartKeeper('shot', edit.id, userId),
     isWriting,
     started: (outcome, shotId) => {
-      if (outcome === 'lost') {
-        onLost('shot');
+      if (outcome !== 'placed') {
+        onLost(outcome === 'lost' ? 'shot' : 'unsent');
         return;
       }
       // Stored at once: a shot that is paid for is in the edit even if the page goes now.
@@ -97,7 +101,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     send: (ask, shownCredits, key) => sendSound(api, ask, shownCredits, key),
     keeper: createStartKeeper('sound', edit.id, userId),
     isWriting,
-    started: (outcome) => (outcome === 'lost' ? onLost('sound') : void saves.flush()),
+    started: (outcome) => (outcome === 'placed' ? void saves.flush() : onLost(outcome === 'lost' ? 'sound' : 'unsent')),
     newKey: () => createGenerationIdempotencyKey('sound'),
   });
 
@@ -158,11 +162,14 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       offs[0]?.();
       player.dispose();
       strips.dispose();
+      // Whoever was asked before leaving knows what is lost with it.
+      const wasAsked = editIsHeldBack(saves.getState());
       try {
         // What is on its way is paid for: what a shot starts from stays until it is in the edit, and stored.
         await saves.flush(true);
         await Promise.all([filming.settled(), making.settled()]);
-        await saves.flush(true);
+        const isStored = await saves.flush(true);
+        if (!isStored && !wasAsked && !isLetGo && saves.getState() !== 'gone') onLost('changes');
       } finally {
         offs[1]?.();
         saves.dispose();
@@ -171,6 +178,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       }
     },
     letGo() {
+      isLetGo = true;
       filming.letGo();
       making.letGo();
       saves.dispose();

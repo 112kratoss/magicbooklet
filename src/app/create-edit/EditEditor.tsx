@@ -118,7 +118,13 @@ function TooSmall() {
 
 function OpenEdit({ edit, session, isHere, roomy }: { edit: StoredVideoEdit; session: LayoutSession; isHere: boolean; roomy: boolean }) {
   const [held] = useState(() => {
-    const room = openEditRoom({ edit, session, onLost: (what) => pushToast({ tone: 'info', message: what === 'shot' ? words.ai.lost : words.make.lost }) });
+    const room: OpenRoom = openEditRoom({
+      edit,
+      session,
+      onLost: (what) => pushToast(what === 'changes'
+        ? { tone: 'error', message: words.open.notStored(room.studio.getState().doc.name) }
+        : { tone: 'info', message: { shot: words.ai.lost, sound: words.make.lost, unsent: words.starts.unsent }[what] }),
+    });
     // Taken down a moment after the page lets go of it, unless it takes it up again: React mounts a component twice in development.
     let holds = 0;
     return {
