@@ -37,6 +37,7 @@ export function AnimeStudioScreen() {
     template: ANIME_STUDIO_TEMPLATE_ID,
     name: ANIME_STUDIO_NAME,
     quote: { hasStartFrame: frames.start !== null },
+    words: idea,
     ready: normalizeAnimeStudioIdea(idea).length > 0,
     pictures: frames.start ? [frames.start, ...(frames.end ? [frames.end] : [])] : [],
     given: ([startFrame, endFrame]) => ({ idea, startFrame, endFrame }),

@@ -12,6 +12,7 @@ import {
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
 const sql = readFileSync('supabase/migrations/20261222163232_studio_run_templates.sql', 'utf8');
+const longerIdeas = readFileSync('supabase/migrations/20261226234651_studio_longer_ideas.sql', 'utf8');
 
 /** A regular expression as a check in the file writes it. */
 function pattern(column: string): RegExp {
@@ -40,7 +41,7 @@ describe('studio run templates migration', () => {
   });
 
   it('takes the longest idea, and none at all only beside pictures', () => {
-    expect(sql).toContain(`CHECK (char_length(idea) <= ${ANIME_STUDIO_IDEA_MAX_CHARS} AND (idea <> '' OR given_pictures IS NOT NULL))`);
+    expect(longerIdeas).toContain(`CHECK (char_length(idea) <= ${ANIME_STUDIO_IDEA_MAX_CHARS} AND (idea <> '' OR given_pictures IS NOT NULL))`);
   });
 
   it('takes every reason a run can end by', () => {
@@ -59,7 +60,11 @@ describe('studio run templates migration', () => {
       expect(sql.indexOf(`DROP CONSTRAINT IF EXISTS ${constraint}`), constraint).toBeGreaterThan(-1);
       expect(sql.indexOf(`DROP CONSTRAINT IF EXISTS ${constraint}`)).toBeLessThan(sql.indexOf(`ADD CONSTRAINT ${constraint}`));
     }
-    expect(sql).toContain("SET LOCAL lock_timeout = '5s'");
-    expect(sql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+    expect(longerIdeas.indexOf('DROP CONSTRAINT IF EXISTS anime_studio_runs_idea_check')).toBeGreaterThan(-1);
+    expect(longerIdeas.indexOf('DROP CONSTRAINT IF EXISTS anime_studio_runs_idea_check')).toBeLessThan(longerIdeas.indexOf('ADD CONSTRAINT anime_studio_runs_idea_check'));
+    for (const file of [sql, longerIdeas]) {
+      expect(file).toContain("SET LOCAL lock_timeout = '5s'");
+      expect(file).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+    }
   });
 });

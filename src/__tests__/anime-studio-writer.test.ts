@@ -8,12 +8,23 @@ import {
   type AnimeStudioScene,
   AnimeStudioWriterError,
   bannedNameReplacements,
-  buildCastingSystemPrompt,
   findBannedNames,
   parseCastingAnswer,
   stripBannedNames,
-  writeAnimeStudioScene,
+  writeStudioScene,
 } from '@/lib/anime-studio-writer';
+
+/** A template's write in two asks, as `writeStudioScene` makes one where no script is asked for. */
+const writeInTwoAsks = (
+  input: Parameters<typeof writeStudioScene>[0],
+  dependencies: Parameters<typeof writeStudioScene>[2],
+) => writeStudioScene(input, {
+  castingPrompt: input.rewrite?.filmWithoutFrame ? 'Cast it, from words alone.' : 'Cast it.',
+  request: `Idea: ${input.idea}`,
+  pictures: input.givenFrameUrl ? [input.givenFrameUrl, input.givenEndFrameUrl].filter((url) => typeof url === 'string') : [],
+  aspectRatios: ['16:9'],
+  fallbackTitle: 'A scene',
+}, dependencies);
 
 // Same-shape stand-ins: the matchup the owner used as the template's example.
 const CASTING = {
@@ -37,6 +48,17 @@ describe('parseCastingAnswer', () => {
 
   it('films without a frame when the frame prompt is empty', () => {
     expect(parseCastingAnswer(JSON.stringify({ ...CASTING, framePrompt: '' })).drawsFrame).toBe(false);
+  });
+
+  it('reads an answer with a sentence around it', () => {
+    const { title } = parseCastingAnswer(JSON.stringify(CASTING));
+    expect(parseCastingAnswer(`Here is the scene.\n${JSON.stringify(CASTING)}\nEnjoy it.`).title).toBe(title);
+  });
+
+  it('cuts a long title between characters, never inside one', () => {
+    const { title } = parseCastingAnswer(JSON.stringify({ ...CASTING, title: `${'x'.repeat(59)}⚔️🗡️` }));
+    expect(title.isWellFormed()).toBe(true);
+    expect([...title].length).toBeLessThanOrEqual(60);
   });
 
   it('refuses an answer with no scene or no JSON', () => {
@@ -84,63 +106,40 @@ describe('name stripping', () => {
     expect(stripBannedNames('Luffy grins at luffy.', typed)).toBe('THE RUBBER PIRATE grins at THE RUBBER PIRATE.');
   });
 
+  it('leaves what somebody wears in their look, though they are called by it too (a pirate filmed strapped behind his own neck)', () => {
+    const cast = [{ sourceNames: ['luffy', 'Straw Hat', 'Straw Hat Luffy'], screenName: 'THE RUBBER PIRATE', look: 'A lean young pirate with a red vest, sandals and a straw hat strapped behind his neck.' }];
+    const hat = bannedNameReplacements({ cast, sourceWorks: [] });
+    expect(stripBannedNames(cast[0].look, hat)).toBe(cast[0].look);
+    expect(stripBannedNames('Straw Hat Luffy swings. Straw Hat grins.', hat)).toBe('THE RUBBER PIRATE swings. THE RUBBER PIRATE grins.');
+  });
+
+  it('takes a show\'s name out of a look too, however it is typed', () => {
+    const show = bannedNameReplacements({ cast: [{ sourceNames: ['Tanjiro'], screenName: 'THE WATER SWORDSMAN' }], sourceWorks: ['Demon Slayer'] });
+    expect(stripBannedNames('A dark demon slayer uniform, a green checked coat.', show)).toBe('A dark uniform, a green checked coat.');
+  });
+
+  it('touches nothing of the text but the names', () => {
+    const cast = bannedNameReplacements({ cast: [{ sourceNames: ['Gon', 'ゴン'], screenName: 'THE BOY' }], sourceWorks: [] });
+    expect(stripBannedNames('In .5 seconds Gon turns.', cast)).toBe('In .5 seconds THE BOY turns.');
+    expect(findBannedNames('ドラゴンだ！', cast)).toEqual([]);
+    expect(findBannedNames('ゴンだ！', cast)).toHaveLength(1);
+  });
+
+  it('finds a name of two letters where a name can stand, and not in the words it is half of', () => {
+    const two = bannedNameReplacements({ cast: [{ sourceNames: ['いの'], screenName: 'THE FLORIST' }, { sourceNames: ['레이'], screenName: 'THE PILOT' }], sourceWorks: [] });
+    for (const said of ['いのがきた', 'いの、にげて！', 'ねえ、いのちゃん', '레이가 온다', '레이!', '레이에게는 비밀']) expect(findBannedNames(said, two), said).toHaveLength(1);
+    for (const said of ['いのちをかける', 'しあいのあと', '레이저 발사', '플레이 시작']) expect(findBannedNames(said, two), said).toEqual([]);
+  });
+
   it('never matches inside an ordinary word', () => {
     const short = bannedNameReplacements({ cast: [{ sourceNames: ['Ace'], screenName: 'THE FIRE FIST' }], sourceWorks: [] });
     expect(stripBannedNames('Ace drifts through space.', short)).toBe('THE FIRE FIST drifts through space.');
   });
 });
 
-describe('buildCastingSystemPrompt', () => {
-  it('asks for a non-sexual version when the prompt check refused the idea', () => {
-    expect(buildCastingSystemPrompt({ durationSeconds: 10, givenFrameUrl: null, ideaRefused: true, rewrite: null }))
-      .toContain('without any');
-  });
-
-  it('never asks a refused scene for other people, on either rewrite', () => {
-    // Owner, 2026-12-23: "the people pay for it for the exact person not anyone else".
-    const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'brief' } as AnimeStudioScene;
-    for (const level of [1, 2] as const) {
-      const prompt = buildCastingSystemPrompt({
-        durationSeconds: 10, givenFrameUrl: null, ideaRefused: false,
-        rewrite: { level, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous },
-      });
-      expect(prompt).toContain('never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour');
-      expect(prompt).not.toMatch(/costume detail|original face, hair and outfit\.$/m);
-    }
-  });
-
-  it('asks a second rewrite for another staging, and a real-person refusal for original faces', () => {
-    const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'brief' } as AnimeStudioScene;
-    const prompt = buildCastingSystemPrompt({
-      durationSeconds: 10,
-      givenFrameUrl: null,
-      ideaRefused: false,
-      rewrite: { level: 2, refusedStep: 'video', refusal: 'real_person', redrawFrame: true, previous },
-    });
-    expect(prompt).toContain('second rewrite');
-    expect(prompt).toContain('original face');
-    // The refused version is sent by screen name and look, without the names it was written from.
-    const refusedVersion = prompt.slice(prompt.indexOf('The refused version, as JSON:'));
-    expect(refusedVersion).not.toContain('sourceNames');
-    expect(refusedVersion).not.toContain('One-Punch Man');
-  });
-});
-
 describe('a scene between the person\'s two pictures', () => {
   const START = 'https://example.supabase.co/storage/v1/object/sign/start.png?token=t';
   const END = 'https://example.supabase.co/storage/v1/object/sign/end.png?token=t';
-  const ask = { durationSeconds: 10, ideaRefused: false, rewrite: null } as const;
-
-  it('tells the casting which picture opens the scene and which one closes it', () => {
-    const both = buildCastingSystemPrompt({ ...ask, givenFrameUrl: START, givenEndFrameUrl: END });
-    expect(both).toContain('The first is the start frame');
-    expect(both).toContain('The second is the end frame');
-    expect(both).toContain('drawsFrame to false');
-    expect(buildCastingSystemPrompt({ ...ask, givenFrameUrl: START })).not.toContain('end frame');
-    // The model takes no end frame alone, so without a start frame there is no picture to speak of.
-    expect(buildCastingSystemPrompt({ ...ask, givenFrameUrl: null, givenEndFrameUrl: END })).toBe(buildCastingSystemPrompt({ ...ask, givenFrameUrl: null }));
-  });
-
   it('writes the brief between the two, the start first', () => {
     const settings = { durationSeconds: 10, quality: '480p' } as const;
     expect(animeStudioEnhancerContext({ ...settings, givenFrameUrl: START, givenEndFrameUrl: END }, true))
@@ -149,13 +148,13 @@ describe('a scene between the person\'s two pictures', () => {
   });
 
   /** One write, answering what each ask was sent: its instructions and its pictures. */
-  async function write(input: Partial<Parameters<typeof writeAnimeStudioScene>[0]>) {
+  async function write(input: Partial<Parameters<typeof writeStudioScene>[0]>) {
     const asks: Array<{ system: string; imageUrls?: string[] }> = [];
     const call = vi.fn(async (system: string, _user: string, options: { imageUrls?: string[] }) => {
       asks.push({ system, imageUrls: options.imageUrls });
       return { enhancedPrompt: asks.length === 1 ? JSON.stringify(CASTING) : 'The heroes clash and land as in the last frame.' };
     });
-    const scene = await writeAnimeStudioScene({
+    const scene = await writeInTwoAsks({
       idea: 'one punch man vs luffy', durationSeconds: 10, quality: '480p', givenFrameUrl: START, givenEndFrameUrl: END,
       ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000, ...input,
     }, { call: call as never });
@@ -174,7 +173,7 @@ describe('a scene between the person\'s two pictures', () => {
     expect(asks.map(({ imageUrls }) => imageUrls)).toEqual([undefined, undefined]);
   });
 
-  it('puts what the pictures show into words when the film is made without them', async () => {
+  it('leaves the pictures out of a film that is made without them', async () => {
     const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'brief' } as AnimeStudioScene;
     const { scene, asks } = await write({
       runHasFrame: true,
@@ -182,28 +181,13 @@ describe('a scene between the person\'s two pictures', () => {
     });
     // The casting still sees them, to describe them; the brief is for a film that will not.
     expect(asks[0].imageUrls).toEqual([START, END]);
-    expect(asks[0].system).toContain('made from words alone');
-    expect(asks[0].system).toContain('the ending the second one shows');
     expect(asks[1].imageUrls).toBeUndefined();
     expect(asks[1].system).not.toMatch(/frame is attached|frame or reference image is attached|actual frames for this generation/);
     expect(scene.filmWithoutFrame).toBe(true);
   });
 });
 
-describe('the scene\'s length', () => {
-  it('asks for more of a longer clip, so 45 seconds are not filled by one exchange', () => {
-    const prompts = [5, 10, 15, 30, 45].map((durationSeconds) => (
-      buildCastingSystemPrompt({ durationSeconds, givenFrameUrl: null, ideaRefused: false, rewrite: null })
-    ));
-    expect(prompts.map((prompt) => /scene: ([a-z ]+) sentences/.exec(prompt)?.[1])).toEqual([
-      'four to seven', 'four to seven', 'four to seven', 'eight to twelve', 'twelve to sixteen',
-    ]);
-    // And for a story to carry them, which a short clip has no room for.
-    expect(prompts.map((prompt) => prompt.includes('tells a small story'))).toEqual([false, false, false, true, true]);
-  });
-});
-
-describe('writeAnimeStudioScene', () => {
+describe('writeStudioScene', () => {
   it('sends no banned name to the brief writer, and strips any the brief brings back', async () => {
     const sent: string[] = [];
     const call = vi.fn(async (system: string, user: string) => {
@@ -212,7 +196,7 @@ describe('writeAnimeStudioScene', () => {
       // A brief writer that slips a name back in.
       return { enhancedPrompt: 'Luffy and Saitama clash on the rooftop.' };
     });
-    const scene = await writeAnimeStudioScene({
+    const scene = await writeInTwoAsks({
       idea: 'one punch man vs luffy, rooftop at sunset',
       durationSeconds: 10,
       quality: '480p',
@@ -238,16 +222,16 @@ describe('writeAnimeStudioScene', () => {
       .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(thinner) })
       .mockResolvedValueOnce({ enhancedPrompt: brief });
     const base = { idea: 'one punch man vs luffy', durationSeconds: 10, quality: '480p' as const, givenFrameUrl: null, ideaRefused: false, answerBy: Date.now() + 90_000 };
-    const first = await writeAnimeStudioScene({ ...base, rewrite: null }, {
+    const first = await writeInTwoAsks({ ...base, rewrite: null }, {
       call: vi.fn(async (_system: string, _user: string) => ({ enhancedPrompt: '' }))
         .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(CASTING) })
         .mockResolvedValueOnce({ enhancedPrompt: 'The heroes clash.' }) as never,
     });
-    const second = await writeAnimeStudioScene({
+    const second = await writeInTwoAsks({
       ...base,
       rewrite: { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous: first },
     }, { call: rewriteCall('Luffy swings at Saitama.') as never });
-    const third = await writeAnimeStudioScene({
+    const third = await writeInTwoAsks({
       ...base,
       rewrite: { level: 2, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous: second },
     }, { call: rewriteCall('Luffy swings at Saitama.') as never });
@@ -261,14 +245,14 @@ describe('writeAnimeStudioScene', () => {
       .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(casting) })
       .mockResolvedValueOnce({ enhancedPrompt: 'The heroes clash.' }) as never;
     const base = { idea: 'one punch man vs luffy', durationSeconds: 10, quality: '480p' as const, givenFrameUrl: null, ideaRefused: false, answerBy: Date.now() + 90_000 };
-    const previous = await writeAnimeStudioScene({ ...base, rewrite: null }, { call: answers(CASTING) });
+    const previous = await writeInTwoAsks({ ...base, rewrite: null }, { call: answers(CASTING) });
     const restyled = { ...CASTING, cast: CASTING.cast.map((member) => ({ ...member, look: 'Somebody else in a rust shirt.' })) };
-    const again = (refusal: 'content_filter' | 'real_person') => writeAnimeStudioScene(
+    const again = (refusal: 'content_filter' | 'real_person') => writeInTwoAsks(
       { ...base, rewrite: { level: 2, refusedStep: 'video', refusal, redrawFrame: false, previous } }, { call: answers(restyled) },
     );
     expect((await again('content_filter')).cast.map(({ look }) => look)).toEqual(previous.cast.map(({ look }) => look));
     // Renamed by the rewrite, they are the same people: known by the names they were written from.
-    const renamed = (cast: unknown[]) => writeAnimeStudioScene(
+    const renamed = (cast: unknown[]) => writeInTwoAsks(
       { ...base, rewrite: { level: 1, refusedStep: 'frame', refusal: 'content_filter', redrawFrame: true, previous } }, { call: answers({ ...restyled, cast }) },
     );
     const looks = previous.cast.map(({ look }) => look);
@@ -286,7 +270,7 @@ describe('writeAnimeStudioScene', () => {
     expect(joined.cast.map(({ look }) => look)).toEqual(['A grey beard.', ...looks]);
     // A name two of them share tells neither from the other.
     const family = { ...previous, cast: previous.cast.map((member, index) => ({ ...member, sourceNames: ['Kurosawa', index ? 'Ren' : 'Aki'] })) };
-    const siblings = await writeAnimeStudioScene(
+    const siblings = await writeInTwoAsks(
       { ...base, rewrite: { level: 1, refusedStep: 'frame', refusal: 'content_filter', redrawFrame: true, previous: family } },
       { call: answers({ ...restyled, cast: [{ ...restyled.cast[1], sourceNames: ['Kurosawa', 'Ren'], screenName: 'THE YOUNGER ONE' }, { ...restyled.cast[0], sourceNames: ['Kurosawa', 'Aki'], screenName: 'THE ELDER ONE' }] }) },
     );
@@ -298,9 +282,47 @@ describe('writeAnimeStudioScene', () => {
     expect((await again('real_person')).cast[0].look).toBe('Somebody else in a rust shirt.');
   });
 
+  it('tells the brief\'s writer what a frame the run draws shows, and nothing of one it was given', async () => {
+    const asked = async (givenFrameUrl: string | null) => {
+      const sent: string[] = [];
+      await writeInTwoAsks({
+        idea: 'one punch man vs luffy', durationSeconds: 15, quality: '480p', givenFrameUrl, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
+      }, {
+        call: vi.fn(async (_system: string, user: string) => {
+          sent.push(user);
+          return { enhancedPrompt: sent.length === 1 ? JSON.stringify(CASTING) : 'The heroes clash.' };
+        }) as never,
+      });
+      return sent[1];
+    };
+    expect(await asked(null)).toContain(`not a sheet of several, and the first shot goes on from it at once. It shows: ${CASTING.framePrompt.slice(0, 20)}`);
+    expect(await asked('https://example.supabase.co/f.png')).not.toContain('It shows:');
+    // It is a picture of the template's own look, drawn or not.
+    expect(await asked(null)).not.toMatch(/drawn anime/);
+  });
+
+  it('takes no map of panels for a frame it draws itself: the film would hold it still and never show it again', async () => {
+    const plan = {
+      sheetPanels: ['the porch', 'the cup', 'the garden'], scene: 'A quiet porch.',
+    };
+    const filmed = async (givenFrameUrl: string | null, rewrite: Parameters<typeof writeStudioScene>[0]['rewrite'] = null) => {
+      const call = vi.fn(async (_system: string, _user: string) => ({ enhancedPrompt: '' }))
+        .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(CASTING) })
+        .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(plan) });
+      return (await writeInTwoAsks({
+        idea: 'tea', durationSeconds: 10, quality: '480p', givenFrameUrl, ideaRefused: false, rewrite, runHasFrame: true, answerBy: Date.now() + 90_000,
+      }, { call: call as never })).brief;
+    };
+    expect(await filmed('https://example.supabase.co/f.png')).toMatch(/REFERENCE SHEET/);
+    expect(await filmed(null)).not.toMatch(/REFERENCE SHEET|SHEET MAP|the porch/);
+    // Nor for the one it drew before a rewrite, which is still the run's own.
+    const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'x' };
+    expect(await filmed(null, { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous })).not.toMatch(/REFERENCE SHEET|SHEET MAP|the porch/);
+  });
+
   it('never draws a frame when the person gave one', async () => {
     const call = vi.fn(async (_system: string, _user: string) => ({ enhancedPrompt: JSON.stringify(CASTING) }));
-    const scene = await writeAnimeStudioScene({
+    const scene = await writeInTwoAsks({
       idea: 'one punch man vs luffy',
       durationSeconds: 5,
       quality: '1080p',

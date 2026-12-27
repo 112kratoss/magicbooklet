@@ -5099,6 +5099,10 @@
             "quotedCredits": 100,
             "frame": null,
             "video": null,
+            "updates": [
+              { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+              { "at": "2026-12-21T06:30:04.000Z", "text": "Waiting for credits. Everything made so far is kept." }
+            ],
             "createdAt": "2026-12-21T06:30:00.000Z",
             "finishedAt": null
           },
@@ -5137,6 +5141,7 @@
               "generationId": "66666666-6666-4666-8666-666666666666",
               "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed"
             },
+            "updates": [],
             "createdAt": "2026-12-21T06:30:00.000Z",
             "finishedAt": "2026-12-21T06:34:10.000Z"
           }
@@ -5160,7 +5165,7 @@
       "headers": {
         "Idempotency-Key": "a UUID made once per scene and sent, with the body's idempotencyKey, on every retry of it"
       },
-      "note": "A repeat of the same key answers the scene already started (idempotentReplay: true) and never changes it, whatever the body says. expectedCostCredits is the price shown, never exceeded: a higher price is cost_changed with the new costCredits and nothing charged. An endFrame is taken only beside a startFrame, and changes no price. The refusals IDEMPOTENCY_KEY_REQUIRED, IDEA_REQUIRED, START_FRAME_REQUIRED, cost_changed and INSUFFICIENT_CREDITS start nothing and end the key, and so do another template's (templateErrors). A template that takes pictures is sent them as pictures, in order, each as startFrame is and each a file of the person's own. No answer, or a 5xx other than paused, may have started the scene, so the key is kept for the retry; paused and every other 4xx are answered before the key is read and say nothing of an earlier start, so it is kept through them too.",
+      "note": "A repeat of the same key answers the scene already started (idempotentReplay: true) and never changes it, whatever the body says. expectedCostCredits is the price shown, never exceeded: a higher price is cost_changed with the new costCredits and nothing charged. An endFrame is taken only beside a startFrame, and changes no price. editIfRefused is the tick box above the button: true, or left out, edits a refused scene and sends it again; false ends the run at its first refusal with nothing edited. An idea is at most 20000 characters, line breaks kept, and a longer one is refused, never cut. The refusals IDEMPOTENCY_KEY_REQUIRED, IDEA_REQUIRED, IDEA_TOO_LONG, START_FRAME_REQUIRED, cost_changed and INSUFFICIENT_CREDITS start nothing and end the key, and so do another template's (templateErrors). A template that takes pictures is sent them as pictures, in order, each as startFrame is and each a file of the person's own. No answer, or a 5xx other than paused, may have started the scene, so the key is kept for the retry; paused and every other 4xx are answered before the key is read and say nothing of an earlier start, so it is kept through them too.",
       "request": {
         "idempotencyKey": "11111111-1111-4111-8111-111111111111",
         "idea": "one punch man vs luffy, rooftop at sunset",
@@ -5168,6 +5173,7 @@
           "durationSeconds": 10,
           "quality": "480p"
         },
+        "editIfRefused": true,
         "startFrame": {
           "url": "https://project.supabase.co/storage/v1/object/sign/uploads/user-1/frame.jpg?token=signed",
           "storagePath": "user-1/frame.jpg"
@@ -5185,7 +5191,7 @@
           "aspectRatio": "16:9",
           "pictures": [],
           "status": "writing",
-          "stageLabel": "Writing the scene",
+          "stageLabel": "Writing your story",
           "idea": "one punch man vs luffy, rooftop at sunset",
           "settings": {
             "durationSeconds": 10,
@@ -5201,6 +5207,9 @@
           "quotedCredits": 100,
           "frame": null,
           "video": null,
+          "updates": [
+            { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." }
+          ],
           "createdAt": "2026-12-21T06:30:00.000Z",
           "finishedAt": null
         }
@@ -5242,6 +5251,10 @@
               "generationId": "66666666-6666-4666-8666-666666666666",
               "url": null
             },
+            "updates": [
+              { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+              { "at": "2026-12-21T06:31:20.000Z", "text": "Filming all 10 seconds. This usually takes a few minutes." }
+            ],
             "createdAt": "2026-12-21T06:30:00.000Z",
             "finishedAt": null
           },
@@ -5275,6 +5288,13 @@
           "body": {
             "code": "IDEA_REQUIRED",
             "error": "Type an idea for the scene."
+          }
+        },
+        "ideaTooLong": {
+          "status": 400,
+          "body": {
+            "code": "IDEA_TOO_LONG",
+            "error": "Your text is 1 character too long."
           }
         },
         "startFrameRequired": {
@@ -5338,7 +5358,7 @@
       "path": "/api/anime-studio/runs/:runId",
       "auth": "required",
       "cacheControl": "private, no-store",
-      "note": "Open while Anime Studio is paused, and a read that finds its scene due moves it on, so none is left holding credits. A scene is read, and resumed, under the template it was made with: asked for as another's, it is not found. Read every 4 s while the scene is being made. Every read signs the frame, the clip and the person's own pictures afresh: a client keeps the address already on screen for the same generationId, and for a picture in the same place (keepAnimeStudioRunMedia).",
+      "note": "Open while Anime Studio is paused, and a read that finds its scene due moves it on, so none is left holding credits. A scene is read, and resumed, under the template it was made with: asked for as another's, it is not found. Read every 4 s while the scene is being made. Every read signs the frame, the clip and the person's own pictures afresh: a client keeps the address already on screen for the same generationId, and for a picture in the same place (keepAnimeStudioRunMedia). A clip filmed at 480p is its model's Preview: video.preview, sent on such a clip alone, names the model and when it was filmed, and the clip can be made final in 1080p through getSeedancePreviewFinish and startSeedancePreviewFinish under its generationId.",
       "response": {
         "run": {
           "id": "44444444-4444-4444-8444-444444444444",
@@ -5373,8 +5393,45 @@
           },
           "video": {
             "generationId": "66666666-6666-4666-8666-666666666666",
-            "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed"
+            "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed",
+            "preview": {
+              "model": "kling-4.5-preview",
+              "createdAt": "2026-12-21T06:31:20.000Z"
+            }
           },
+          "updates": [
+            { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+            {
+              "at": "2026-12-21T06:30:40.000Z",
+              "text": "The script is ready: “Rooftop Duel”.",
+              "credits": 2,
+              "details": [
+                { "label": "The story", "text": "Two fighters settle it at sunset." },
+                { "label": "What they say", "text": "THE BALD HERO: まじなぐり (Serious punch)" }
+              ]
+            },
+            {
+              "at": "2026-12-21T06:31:20.000Z",
+              "text": "The first frame is ready.",
+              "credits": 10,
+              "media": {
+                "kind": "image",
+                "generationId": "55555555-5555-4555-8555-555555555555",
+                "url": "https://project.supabase.co/storage/v1/object/sign/generated_images/user-1/frame.png?token=signed"
+              }
+            },
+            {
+              "at": "2026-12-21T06:34:10.000Z",
+              "text": "Your clip is ready.",
+              "credits": 88,
+              "details": [{ "label": "Made with", "text": "Kling 4.5 Preview" }, { "label": "Took", "text": "2:50" }],
+              "media": {
+                "kind": "video",
+                "generationId": "66666666-6666-4666-8666-666666666666",
+                "url": "https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/clip.mp4?token=signed"
+              }
+            }
+          ],
           "createdAt": "2026-12-21T06:30:00.000Z",
           "finishedAt": "2026-12-21T06:34:10.000Z"
         }
@@ -5438,6 +5495,10 @@
             "generationId": "66666666-6666-4666-8666-666666666666",
             "url": null
           },
+          "updates": [
+            { "at": "2026-12-21T06:30:00.000Z", "text": "Got your idea." },
+            { "at": "2026-12-21T06:35:00.000Z", "text": "Carrying on from where it stopped." }
+          ],
           "createdAt": "2026-12-21T06:30:00.000Z",
           "finishedAt": null
         }

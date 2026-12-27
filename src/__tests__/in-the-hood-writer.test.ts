@@ -90,10 +90,10 @@ describe('In the Hood\'s writer', () => {
     const { scene, call } = await write();
     expect(scene.framePrompt).toBe(`${CASTING.framePrompt} ${grownUp}`);
     expect(call.mock.calls[1][1]).toContain(grownUp);
-    // Said once when the frame is drawn again, and never of a frame that is not.
+    // Said once when the frame is drawn again, and once in the prompt of a frame that is kept.
     const redrawn = await write({ framePrompt: scene.framePrompt }, rewriteOf(scene, { refusedStep: 'frame', redrawFrame: true }));
     expect(redrawn.scene.framePrompt).toBe(scene.framePrompt);
-    expect((await write({}, rewriteOf(scene, {}))).scene.framePrompt).toBe('');
+    expect((await write({}, rewriteOf(scene, {}))).scene.framePrompt).toBe(scene.framePrompt);
   });
 
   it('turns down words that ask for something sexual, without asking a model', async () => {

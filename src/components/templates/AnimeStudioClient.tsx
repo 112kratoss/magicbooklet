@@ -40,6 +40,7 @@ function AnimeStudioPage() {
     template: ANIME_STUDIO_TEMPLATE_ID,
     returnUrl: '/templates/anime-studio',
     quote: { hasStartFrame: startPicture !== null },
+    words: idea,
     ready: normalizeAnimeStudioIdea(idea).length > 0,
     pictures: startPicture ? [startPicture.file, ...(endPicture ? [endPicture.file] : [])] : [],
     given: ([startFrame, endFrame]) => ({ idea, startFrame, endFrame }),

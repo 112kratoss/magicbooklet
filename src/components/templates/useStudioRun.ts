@@ -22,6 +22,7 @@ import {
   ANIME_STUDIO_POLL_MS,
   animeStudioStartBody,
   animeStudioStartFailure,
+  isAnimeStudioIdeaTooLong,
   isAnimeStudioRunActive,
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
@@ -51,6 +52,8 @@ export type StudioRunInput = Readonly<{
   returnUrl: string;
   /** What the price depends on beside the length and quality: the rest of the quote's body. */
   quote: Readonly<{ hasStartFrame?: boolean; pictureCount?: number }>;
+  /** What is typed: nothing is made of more than the server takes. */
+  words: string;
   /** Whether the box holds enough to make a scene from. */
   ready: boolean;
   /** The person's pictures, uploaded when the scene is made and handed to `given` in this order. */
@@ -62,12 +65,13 @@ export type StudioRunInput = Readonly<{
 
 export type StudioRun = ReturnType<typeof useStudioRun>;
 
-export function useStudioRun({ template, returnUrl, quote, ready, pictures, given, onStarted }: StudioRunInput) {
+export function useStudioRun({ template, returnUrl, quote, words, ready, pictures, given, onStarted }: StudioRunInput) {
   const router = useRouter();
   const { session, credits } = useAuth();
   const signedIn = Boolean(session?.user);
 
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
+  const [editIfRefused, setEditIfRefused] = useState(true);
   const [price, setPrice] = useState<number | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
@@ -163,7 +167,7 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
   const busy = starting || runActive;
   // The first press may have been charged already, so sending it again is never sold credits first.
   const short = !pending && price !== null && credits !== null && credits < price;
-  const canMake = ready && price !== null && !busy;
+  const canMake = ready && !isAnimeStudioIdeaTooLong(words) && price !== null && !busy;
 
   const make = async () => {
     if (!signedIn || !session?.user) {
@@ -204,7 +208,7 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
       response = await fetch(studioPath('/api/anime-studio/runs', template), {
         method: 'POST',
         headers: await authHeaders({ 'Idempotency-Key': idempotencyKey }),
-        body: JSON.stringify(animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, expectedCostCredits: price })),
+        body: JSON.stringify(animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, editIfRefused, expectedCostCredits: price })),
       });
     } catch {
       setPending(true);
@@ -264,6 +268,8 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
     signedIn,
     settings,
     changeSettings,
+    editIfRefused,
+    setEditIfRefused,
     price,
     /** Why there is no price, which keeps Make it from being pressed; null while one is on its way. */
     quoteError,

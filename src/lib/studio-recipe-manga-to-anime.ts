@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { MANGA_CLIP_SHAPES } from '@/lib/manga-page-reading';
-import { MANGA_DIRECTION_BUDGET_MS, MANGA_WRITE_BUDGET_MS, writeMangaToAnimeScene } from '@/lib/manga-to-anime-writer';
+import { MANGA_DIRECTION_BUDGET_MS, MANGA_WRITE_BUDGET_MS, mangaTold, writeMangaToAnimeScene } from '@/lib/manga-to-anime-writer';
 import type { StudioRecipe } from '@/lib/studio-recipe';
 import {
   ANIME_STUDIO_FRAME_MODEL_ID,
@@ -40,8 +40,10 @@ export const MANGA_TO_ANIME_RECIPE: StudioRecipe = {
   writesInCallsOfItsOwn: true,
   // Read when called, so a test's stand-in for the writer is the one that runs.
   write: (input) => writeMangaToAnimeScene(input),
+  tells: mangaTold,
   words: {
     nothingGiven: MANGA_NOTHING_GIVEN,
+    writing: null,
     stages: MANGA_STAGES,
     // The coloured panel is ours, not something the person gave: whether a film starts from it is not said.
     frameDropped: null,

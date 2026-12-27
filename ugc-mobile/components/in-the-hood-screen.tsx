@@ -29,6 +29,7 @@ export function InTheHoodScreen() {
     template: IN_THE_HOOD_TEMPLATE_ID,
     name: IN_THE_HOOD_NAME,
     quote: { pictureCount: picture ? 1 : 0 },
+    words: character,
     ready: picture !== null || normalizeAnimeStudioIdea(character).length > 0,
     pictures: picture ? [picture] : [],
     given: (pictures) => ({ idea: character, pictures }),

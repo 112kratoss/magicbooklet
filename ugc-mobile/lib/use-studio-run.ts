@@ -13,6 +13,7 @@ import {
   animeStudioRunToResume,
   animeStudioStartBody,
   animeStudioStartFailure,
+  isAnimeStudioIdeaTooLong,
   isAnimeStudioRunActive,
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
@@ -69,6 +70,8 @@ export type StudioRunInput = Readonly<{
   name: string;
   /** What the price depends on beside the length and quality: the rest of the quote's body. */
   quote: Readonly<{ hasStartFrame?: boolean; pictureCount?: number }>;
+  /** What is typed: nothing is made of more than the server takes. */
+  words: string;
   /** Whether the box holds enough to make a scene from. */
   ready: boolean;
   /** The person's pictures, uploaded when the scene is made and handed to `given` in this order. */
@@ -88,7 +91,7 @@ export type StudioRun = ReturnType<typeof useStudioRun>;
  * its own box holds and is asked for it when the scene is priced and made. The web's is
  * `src/components/templates/useStudioRun.ts`.
  */
-export function useStudioRun({ template, name, quote, ready, pictures, given, clearBox }: StudioRunInput) {
+export function useStudioRun({ template, name, quote, words, ready, pictures, given, clearBox }: StudioRunInput) {
   const { api, user, identityUserId, credits, refreshProfile, updateCredits } = useAuth();
   const queryClient = useQueryClient();
   const signedIn = Boolean(user);
@@ -96,6 +99,7 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
   const pausedWords = `${name} is paused for now.`;
 
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
+  const [editIfRefused, setEditIfRefused] = useState(true);
   const [price, setPrice] = useState<number | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
@@ -194,7 +198,7 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
 
   const starting = start.phase === 'uploading' || start.phase === 'starting';
   const busy = starting || runActive;
-  const canMake = ready && price !== null && !busy;
+  const canMake = ready && !isAnimeStudioIdeaTooLong(words) && price !== null && !busy;
 
   const make = async () => {
     if (!canMake || price === null) return;
@@ -239,7 +243,7 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
     let answer: { run?: unknown };
     try {
       answer = await api.startAnimeStudioRun(
-        animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, expectedCostCredits: price }),
+        animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, editIfRefused, expectedCostCredits: price }),
         idempotencyKey,
         ...naming(template),
       );
@@ -341,6 +345,8 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
     credits,
     settings,
     changeSettings,
+    editIfRefused,
+    setEditIfRefused,
     price,
     quoteError,
     askPriceAgain: () => setQuoteAttempt((count) => count + 1),

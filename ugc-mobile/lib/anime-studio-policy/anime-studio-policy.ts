@@ -21,8 +21,14 @@ export const ANIME_STUDIO_TEMPLATE_ID = 'anime-studio';
 export const ANIME_STUDIO_NAME = 'Anime Studio';
 export const ANIME_STUDIO_TAGLINE = 'Type a matchup or a moment. We write it, draw it and film it.';
 export const ANIME_STUDIO_IDEA_PLACEHOLDER = 'one punch man vs luffy, rooftop at sunset';
-/** Room for a matchup, a place and a beat or two; the writer does the rest. */
-export const ANIME_STUDIO_IDEA_MAX_CHARS = 400;
+/**
+ * As much as the film's model takes in a prompt, and as its own creator lets a person type (owner,
+ * 2026-12-27): people paste a whole brief, and at 400 characters the first was cut in the middle of
+ * its fight rules with nothing said. The runs table holds the same number.
+ */
+export const ANIME_STUDIO_IDEA_MAX_CHARS = 20_000;
+/** The count is shown once this few characters are left, so a short idea is typed without one. */
+const IDEA_COUNT_FROM_LEFT = 300;
 
 /** The film's model and the frame's (owner's decisions, 2026-12-21). */
 export const ANIME_STUDIO_VIDEO_MODEL_ID = 'kling-4.5-preview';
@@ -39,7 +45,11 @@ export const ANIME_STUDIO_DURATIONS = [5, 10, 15, 30, 45] as const;
 export type AnimeStudioDuration = (typeof ANIME_STUDIO_DURATIONS)[number];
 export const ANIME_STUDIO_DEFAULT_DURATION: AnimeStudioDuration = 10;
 
-/** Quality chips; 480p is the default, so a first try stays cheap (owner, 2026-12-21). */
+/**
+ * Quality chips; 480p is the default, so a first try stays cheap (owner, 2026-12-21). It is filmed as
+ * the model's Preview, at the same price, so a clip that came out well can be made final in 1080p
+ * (`lib/seedance-preview/`) instead of filmed again as another one.
+ */
 export const ANIME_STUDIO_QUALITIES = ['480p', '1080p'] as const;
 export type AnimeStudioQuality = (typeof ANIME_STUDIO_QUALITIES)[number];
 export const ANIME_STUDIO_DEFAULT_QUALITY: AnimeStudioQuality = '480p';
@@ -74,10 +84,32 @@ export function readAnimeStudioSettings(value: unknown): AnimeStudioSettings {
   };
 }
 
-/** The idea as the server takes it: trimmed, inner whitespace folded, at most the cap. */
+/**
+ * The idea as the server takes it: trimmed, its spaces folded and its lines kept, since a pasted
+ * brief says one thing a line. Never cut: one over the limit is said to be (`animeStudioIdeaCount`).
+ */
 export function normalizeAnimeStudioIdea(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/\s+/g, ' ').trim().slice(0, ANIME_STUDIO_IDEA_MAX_CHARS);
+  return value.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim();
+}
+
+export function isAnimeStudioIdeaTooLong(value: unknown): boolean {
+  return normalizeAnimeStudioIdea(value).length > ANIME_STUDIO_IDEA_MAX_CHARS;
+}
+
+/** What is said under the box of its words' length: nothing until they near the limit. */
+export function animeStudioIdeaCount(value: unknown): Readonly<{ tooLong: boolean; label: string }> | null {
+  const { length } = normalizeAnimeStudioIdea(value);
+  if (ANIME_STUDIO_IDEA_MAX_CHARS - length > IDEA_COUNT_FROM_LEFT) return null;
+  return length > ANIME_STUDIO_IDEA_MAX_CHARS
+    ? { tooLong: true, label: animeStudioIdeaTooLongWords(length) }
+    : { tooLong: false, label: `${length.toLocaleString('en-US')} of ${ANIME_STUDIO_IDEA_MAX_CHARS.toLocaleString('en-US')} characters` };
+}
+
+/** What both clients and the server say of an idea over the limit. */
+export function animeStudioIdeaTooLongWords(length: number): string {
+  const over = length - ANIME_STUDIO_IDEA_MAX_CHARS;
+  return `Your text is ${over.toLocaleString('en-US')} ${over === 1 ? 'character' : 'characters'} too long.`;
 }
 
 export type AnimeStudioStatus =
@@ -130,6 +162,10 @@ export type AnimeStudioChanges = Readonly<{
   endFrameDropped?: boolean;
   /** Characters whose face the film never shows, because the film model turns it down. */
   facesAway?: 'one' | 'some' | 'all';
+  /** Words of a prompt that was sent as it was typed were changed, because the film model turned them down. */
+  reworded?: boolean;
+  /** Such a prompt was written again as a scene of ours, so none of it is filmed as it was typed. */
+  retold?: boolean;
 }>;
 
 /** How a film without them is told of, as it follows "We ". */
@@ -154,6 +190,8 @@ export function animeStudioChangeNote(changes: AnimeStudioChanges, frameDropped?
     parts.push(frameDropped ?? `filmed it without the ${changes.endFrameDropped ? 'start and end frames' : 'start frame'}, which the model would not film from`);
   }
   if (changes.facesAway) parts.push(FACES_AWAY_WORDS[changes.facesAway]);
+  if (changes.reworded) parts.push('changed only the words of your prompt that the video model turned down');
+  if (changes.retold) parts.push('wrote the scene again, since your prompt could not be filmed as you typed it');
   if (parts.length === 0) return null;
   const sentence = parts.join('; ');
   return `We ${sentence}.`;
@@ -168,8 +206,35 @@ export const ANIME_STUDIO_FAILURE_WORDS = {
 } as const;
 export type AnimeStudioFailureReason = keyof typeof ANIME_STUDIO_FAILURE_WORDS;
 
+/** The tick box above the button, on unless the person takes it off (owner, 2026-12-27). */
+export const EDIT_IF_REFUSED_LABEL = 'If refused, edit it automatically and try again';
+/** What a run refused with that box off says, in every template: nothing of it was changed. */
+export const REFUSED_UNEDITED_WORDS = `This scene was refused as it is. Change it and make it again, or tick “${EDIT_IF_REFUSED_LABEL}”. You were charged only for what was made.`;
+
 /** How often a client asks after a run that is still going. */
 export const ANIME_STUDIO_POLL_MS = 4000;
+
+/** The clip a scene became. */
+export type AnimeStudioClip = Readonly<{
+  generationId: string;
+  url: string | null;
+  /** Set on a clip filmed as its model's Preview, with what says how long it can be made final. */
+  preview?: Readonly<{ model: string; createdAt: string }>;
+}>;
+
+/** What a step made, shown with it: a run may make several, each with its own. */
+export type StudioStepMedia = Readonly<{ kind: 'image' | 'video'; generationId: string; url: string | null }>;
+
+/** One message of a run to the person who started it: what was done, and when. */
+export type StudioUpdate = Readonly<{
+  at: string;
+  text: string;
+  /** What the step charged, in credits. Not said of one that charged nothing. */
+  credits?: number;
+  /** What there is to read about it, for whoever opens it: the server's words, label and text. */
+  details?: ReadonlyArray<Readonly<{ label: string; text: string }>>;
+  media?: StudioStepMedia;
+}>;
 
 /** A run as its owner's clients see it (GET /api/anime-studio/runs/:id): never the brief. */
 export type AnimeStudioRunView = Readonly<{
@@ -193,7 +258,9 @@ export type AnimeStudioRunView = Readonly<{
   failureMessage: string | null;
   quotedCredits: number;
   frame: { generationId: string; url: string | null } | null;
-  video: { generationId: string; url: string | null } | null;
+  video: AnimeStudioClip | null;
+  /** What it has told the person so far, oldest first; none from a server or a run of before there were any. */
+  updates: readonly StudioUpdate[];
   createdAt: string;
   finishedAt: string | null;
 }>;
@@ -205,6 +272,61 @@ function readStep(value: unknown): { generationId: string; url: string | null } 
   const record = value as Record<string, unknown>;
   if (typeof record.generationId !== 'string') return null;
   return { generationId: record.generationId, url: typeof record.url === 'string' ? record.url : null };
+}
+
+function readClip(value: unknown): AnimeStudioClip | null {
+  const step = readStep(value);
+  const preview = (value as { preview?: Record<string, unknown> | null } | null)?.preview;
+  return step && typeof preview?.model === 'string' && typeof preview.createdAt === 'string'
+    ? { ...step, preview: { model: preview.model, createdAt: preview.createdAt } }
+    : step;
+}
+
+/** Reads a run's messages, from an answer or from its row, leaving out what is not one. */
+export function readStudioUpdates(value: unknown): StudioUpdate[] {
+  return Array.isArray(value)
+    ? value.flatMap((update) => (update && typeof update === 'object' && typeof update.text === 'string' && typeof update.at === 'string' && !Number.isNaN(Date.parse(update.at))
+      ? [{ at: update.at as string, text: update.text as string, ...readStepExtras(update as Record<string, unknown>) }]
+      : []))
+    : [];
+}
+
+function readStepExtras({ credits, details, media }: Record<string, unknown>): Pick<StudioUpdate, 'credits' | 'details' | 'media'> {
+  const read = Array.isArray(details)
+    ? details.flatMap((detail) => (typeof detail?.label === 'string' && typeof detail?.text === 'string' ? [{ label: detail.label as string, text: detail.text as string }] : []))
+    : [];
+  const made = readStep(media);
+  const kind = (media as { kind?: unknown } | null | undefined)?.kind;
+  return {
+    ...(typeof credits === 'number' && credits > 0 ? { credits } : {}),
+    ...(read.length ? { details: read } : {}),
+    ...(made && (kind === 'image' || kind === 'video') ? { media: { kind, ...made } } : {}),
+  };
+}
+
+/** A step's charge in words: "1,992 credits". */
+export function studioStepPrice(credits: number): string {
+  return `${credits.toLocaleString('en-US')} ${credits === 1 ? 'credit' : 'credits'}`;
+}
+
+/** What a run has charged so far, as its steps say it; null where none does. */
+export function studioCreditsLine(run: Pick<AnimeStudioRunView, 'updates' | 'quotedCredits' | 'status'>): string | null {
+  const used = run.updates.reduce((sum, { credits = 0 }) => sum + credits, 0);
+  if (!used) return null;
+  const going = (isAnimeStudioRunActive(run.status) || run.status === 'needs_credits') && run.quotedCredits > used;
+  return going
+    ? `${used.toLocaleString('en-US')} of ${run.quotedCredits.toLocaleString('en-US')} credits used so far`
+    : `${studioStepPrice(used)} used`;
+}
+
+/**
+ * How far into a run something was, as "4:02", or "24:05:11" of one that waited a day for credits: the phone's clock
+ * may be behind the server's, and is never shown to be.
+ */
+export function studioRunClock(startedAt: string, at: string | number): string {
+  const seconds = Math.max(0, Math.floor((new Date(at).getTime() - Date.parse(startedAt)) / 1000)) || 0;
+  const [hours, minutes, rest] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, String(seconds % 60).padStart(2, '0')];
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
 /** Reads one run from an answer, or null for anything that is not one. */
@@ -240,7 +362,8 @@ export function readAnimeStudioRunView(value: unknown): AnimeStudioRunView | nul
     failureMessage: typeof record.failureMessage === 'string' ? record.failureMessage : null,
     quotedCredits: typeof record.quotedCredits === 'number' ? record.quotedCredits : 0,
     frame: readStep(record.frame),
-    video: readStep(record.video),
+    video: readClip(record.video),
+    updates: readStudioUpdates(record.updates),
     createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',
     finishedAt: typeof record.finishedAt === 'string' ? record.finishedAt : null,
   };
@@ -291,12 +414,15 @@ export type StudioGiven = Readonly<{
 export function animeStudioStartBody(input: StudioGiven & Readonly<{
   idempotencyKey: string;
   settings: AnimeStudioSettings;
+  /** The tick box: a refused scene is edited and sent again, or the run ends there. */
+  editIfRefused: boolean;
   expectedCostCredits: number | null;
 }>): Record<string, unknown> {
   return {
     idempotencyKey: input.idempotencyKey,
     idea: normalizeAnimeStudioIdea(input.idea),
     settings: { durationSeconds: input.settings.durationSeconds, quality: input.settings.quality },
+    editIfRefused: input.editIfRefused,
     ...(input.startFrame ? { startFrame: frameBody(input.startFrame) } : {}),
     ...(input.startFrame && input.endFrame ? { endFrame: frameBody(input.endFrame) } : {}),
     ...(input.pictures?.length ? { pictures: input.pictures.map(frameBody) } : {}),
@@ -311,6 +437,7 @@ export const ANIME_STUDIO_PAUSED_CODE = 'ANIME_STUDIO_DISABLED';
 const START_REFUSED_CODES: ReadonlySet<string> = new Set([
   'IDEMPOTENCY_KEY_REQUIRED',
   'IDEA_REQUIRED',
+  'IDEA_TOO_LONG',
   'START_FRAME_REQUIRED',
   'PICTURE_REQUIRED',
   'TOO_MANY_PICTURES',
@@ -343,16 +470,19 @@ export function animeStudioStartFailure(status: number, code: string | null): 'r
  */
 export function keepAnimeStudioRunMedia(previous: AnimeStudioRunView | null, next: AnimeStudioRunView): AnimeStudioRunView {
   if (!previous || previous.id !== next.id) return next;
-  const keep = (
-    before: AnimeStudioRunView['frame'],
-    after: AnimeStudioRunView['frame'],
-  ): AnimeStudioRunView['frame'] => (
+  const keep = <Step extends AnimeStudioClip>(before: Step | null, after: Step | null): Step | null => (
     before?.url && after && after.generationId === before.generationId ? { ...after, url: before.url } : after
   );
   const frame = keep(previous.frame, next.frame);
   const video = keep(previous.video, next.video);
-  if (!next.pictures.length) return frame === next.frame && video === next.video ? next : { ...next, frame, video };
-  return { ...next, frame, video, pictures: next.pictures.map((picture, index) => ({ url: previous.pictures[index]?.url ?? picture.url })) };
+  const shown = new Map(previous.updates.flatMap(({ media }) => (media?.url ? [[media.generationId, media.url] as const] : [])));
+  const updates = next.updates.some(({ media }) => media && shown.has(media.generationId))
+    ? next.updates.map((update) => (update.media && shown.has(update.media.generationId)
+      ? { ...update, media: { ...update.media, url: shown.get(update.media.generationId)! } }
+      : update))
+    : next.updates;
+  if (!next.pictures.length) return frame === next.frame && video === next.video && updates === next.updates ? next : { ...next, frame, video, updates };
+  return { ...next, frame, video, updates, pictures: next.pictures.map((picture, index) => ({ url: previous.pictures[index]?.url ?? picture.url })) };
 }
 
 /** The run a screen picks up as it opens: one still being made or waiting on credits, never a finished one. */

@@ -63,6 +63,7 @@ vi.mock('@/components/media-preview', () => ({ MediaPreview: (props: MockProps) 
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   Card: ({ children, ...props }: MockProps) => React.createElement('card', props, children),
+  CheckRow: (props: MockProps) => React.createElement('check-row', props),
   Pill: (props: MockProps) => React.createElement('pill', props),
   PrimaryButton: (props: MockProps) => React.createElement('primary-button', props),
   SecondaryButton: (props: MockProps) => React.createElement('secondary-button', props),
@@ -80,7 +81,7 @@ vi.mock('@/lib/api-client', () => ({
   },
 }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => auth.state }));
-vi.mock('@/lib/haptics', () => ({ haptic: { light: vi.fn(), success: vi.fn() } }));
+vi.mock('@/lib/haptics', () => ({ haptic: { light: vi.fn(), select: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/media', () => media);
 vi.mock('@/lib/post-create-key', () => ({ createPostCreateKey: () => `key-${++keys.made}` }));
 vi.mock('@/lib/pricing', () => ({ formatCreditAmount: (value: number) => value.toLocaleString('en-US') }));
@@ -95,10 +96,10 @@ import {
   ANIME_STUDIO_NAME,
   ANIME_STUDIO_POLL_MS,
   ANIME_STUDIO_TAGLINE,
+  EDIT_IF_REFUSED_LABEL,
 } from '../lib/anime-studio-policy/anime-studio-policy';
 import { ApiError } from '../lib/api-client';
 
-const ONE_PRICE = 'One price. If a try is refused, we film it again free.';
 const NO_ANSWER = 'No answer came back. Press Try again: the same scene is never started twice.';
 const PAUSED = 'Anime Studio is paused for now.';
 
@@ -176,9 +177,10 @@ describe('Anime Studio', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('is one box, one button and one line, and leaves its name to the header (owner, 2026-12-22)', async () => {
+  it('is one box, one tick box and one button, and leaves its name to the header (owner, 2026-12-22)', async () => {
     const tree = await open();
-    expect(words(tree)).toEqual([ANIME_STUDIO_TAGLINE, ONE_PRICE]);
+    expect(words(tree)).toEqual([ANIME_STUDIO_TAGLINE]);
+    expect(hosts(tree, 'check-row').map((node) => node.props.label)).toEqual([EDIT_IF_REFUSED_LABEL]);
     expect(words(tree)).not.toContain(ANIME_STUDIO_NAME);
     expect(field(tree).props).toMatchObject({ accessibilityLabel: 'Your idea', placeholder: ANIME_STUDIO_IDEA_PLACEHOLDER });
     expect(hosts(tree, 'secondary-button').map((node) => node.props.label)).toEqual(['Start frame', '10 s · 480p']);
@@ -349,7 +351,6 @@ describe('Anime Studio', () => {
     await type(tree, 'a ronin vs a mecha');
     expect(button(tree).label).toBe('Get credits');
     expect(words(tree)).toContain('This scene costs 100 credits, and your balance is 40.');
-    expect(words(tree)).not.toContain(ONE_PRICE);
     await press(button(tree).onPress);
     expect(routes.push).toHaveBeenCalledWith('/(tabs)/pricing');
   });
@@ -369,7 +370,7 @@ describe('Anime Studio', () => {
     auth.state.credits = 500;
     await redraw(tree);
     expect(button(tree)).toMatchObject({ label: 'Make it · 100 credits', disabled: false });
-    expect(words(tree)).toContain(ONE_PRICE);
+    expect(words(tree)).toEqual([ANIME_STUDIO_TAGLINE]);
   });
 
   it('says why, and reads the balance again, when a refusal for credits carries no count', async () => {
@@ -390,7 +391,21 @@ describe('Anime Studio', () => {
     expect(words(tree)).toContain('The price could not be worked out.');
     await press(button(tree).onPress);
     expect(button(tree)).toMatchObject({ label: 'Make it · 100 credits', disabled: false });
-    expect(words(tree)).toContain(ONE_PRICE);
+    expect(words(tree)).not.toContain('The price could not be worked out.');
+  });
+
+  it('edits a refused scene unless the person takes the tick off (owner, 2026-12-27)', async () => {
+    const tree = await open();
+    const box = () => hosts(tree, 'check-row')[0].props;
+    expect(box()).toMatchObject({ label: EDIT_IF_REFUSED_LABEL, checked: true, disabled: false });
+    // Nothing on the screen says a second try is free, which read as costing no credits at all.
+    expect(words(tree).join(' ')).not.toMatch(/free|one price/i);
+
+    await press(() => box().onChange(false));
+    expect(box().checked).toBe(false);
+    await type(tree, 'a ronin vs a mecha');
+    await press(button(tree).onPress);
+    expect(api.startAnimeStudioRun.mock.calls[0][0]).toMatchObject({ editIfRefused: false });
   });
 
   it('says it is paused', async () => {
@@ -409,7 +424,6 @@ describe('Anime Studio', () => {
     await type(tree, 'a ronin vs a mecha');
     await press(button(tree).onPress);
     expect(errors(tree)).toEqual([NO_ANSWER]);
-    expect(words(tree)).not.toContain(ONE_PRICE);
     expect(field(tree).props.editable).toBe(false);
     expect(hosts(tree, 'secondary-button').map((node) => node.props.disabled)).toEqual([true, true]);
     expect(button(tree)).toMatchObject({ label: 'Try again · 100 credits', disabled: false });
@@ -664,7 +678,6 @@ describe('Anime Studio', () => {
     const tree = await open();
     expect(api.quoteAnimeStudio).not.toHaveBeenCalled();
     expect(button(tree).label).toBe('Sign in to make it');
-    expect(words(tree)).toContain(ONE_PRICE);
     await press(button(tree).onPress);
     expect(routes.push).toHaveBeenCalledWith({ pathname: '/auth', params: { returnTo: '/templates/anime-studio' } });
   });

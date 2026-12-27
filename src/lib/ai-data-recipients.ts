@@ -177,5 +177,5 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'Sand AI', models: 'MAGI-2' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows, and voices in the video editor' },
   { maker: 'Suno', models: 'sound effects in the video editor' },
-  { maker: 'Anthropic', models: 'Claude, for Enhance prompt when you choose it' },
+  { maker: 'Anthropic', models: 'Claude, for the Anime Studio and Manga to anime templates, and for Enhance prompt when you choose it' },
 ];

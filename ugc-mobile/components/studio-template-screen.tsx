@@ -7,9 +7,11 @@ import { Image } from 'expo-image';
 import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { MediaPreview } from '@/components/media-preview';
 import { NativeMenu } from '@/components/native-menu';
+import { StudioRunSteps } from '@/components/studio-run-steps';
 import {
   AppText,
   Card,
+  CheckRow,
   Pill,
   PrimaryButton,
   SecondaryButton,
@@ -23,25 +25,31 @@ import {
   buildAnimeStudioSettingsMenu,
 } from '@/lib/anime-studio-settings-menu';
 import {
-  ANIME_STUDIO_IDEA_MAX_CHARS,
+  EDIT_IF_REFUSED_LABEL,
+  animeStudioIdeaCount,
   isAnimeStudioRunActive,
   studioFailureText,
+  studioRunClock,
   studioSceneShape,
+  type AnimeStudioClip,
   type AnimeStudioRunView,
 } from '@/lib/anime-studio-policy/anime-studio-policy';
 import { withCreditCost } from '@/lib/generation-action-label';
 import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import { actionSheetFromMenu } from '@/lib/native-menu';
 import { formatCreditAmount } from '@/lib/pricing';
+import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS, seedancePreviewFinishState } from '@/lib/seedance-preview/seedance-preview';
 import { appTheme, fieldTypeStyle, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { usePreviewFinish, type PreviewFinishWait } from '@/lib/use-preview-finish';
 import { useScreenSidePadding } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import type { StudioRun } from '@/lib/use-studio-run';
 
-const ONE_PRICE_WORDS = 'One price. If a try is refused, we film it again free.';
 /** Room for three lines before the box grows with the words. */
 const WORDS_MIN_HEIGHT = 96;
+/** Where a pasted brief stops growing the box and scrolls inside it, so Make it stays in reach. */
+const WORDS_MAX_HEIGHT = 260;
 /**
  * A picture in the box: as tall as the button it takes the place of, so the box keeps its height, and
  * narrow enough for two and the settings chip to share a line on a phone 360 points wide.
@@ -68,12 +76,12 @@ export function StudioTemplateScreen({ name, tagline, returnTo, studio, children
   const column = useReadableColumn();
   const sidePadding = useScreenSidePadding(appTheme.spacing.screen + column.inset);
   const { signedIn, credits, price, quoteError, start, pending, short, run } = studio;
-  // Under the button: why it is not Make it, else what the price covers, which gives way to an error.
+  // Under the button: why it is not Make it.
   const line = signedIn && quoteError
     ? quoteError
     : short && price !== null && credits !== null
       ? `This scene costs ${formatCreditAmount(price)} credits, and your balance is ${formatCreditAmount(credits)}.`
-      : start.phase === 'error' ? null : ONE_PRICE_WORDS;
+      : null;
 
   return (
     <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
@@ -90,6 +98,8 @@ export function StudioTemplateScreen({ name, tagline, returnTo, studio, children
         <View style={{ gap: appTheme.spacing.card }}>
           <AppText variant="body" color="muted">{tagline}</AppText>
           {children}
+          {/* What becomes of a refused scene is the person's to say: edited and sent again, or left as they made it. */}
+          <CheckRow label={EDIT_IF_REFUSED_LABEL} checked={studio.editIfRefused} onChange={studio.setEditIfRefused} disabled={studio.locked} />
           {!signedIn ? (
             <PrimaryButton
               label="Sign in to make it"
@@ -140,6 +150,8 @@ export function StudioBox({ label, placeholder, words, onChangeWords, studio, ch
   const { settings, changeSettings, locked } = studio;
   const menu = buildAnimeStudioSettingsMenu(settings, changeSettings);
   const settingsSpoken = `Length and quality, ${animeStudioSettingsSpoken(settings)}`;
+  // No `maxLength` on the field: the phone would cut a pasted brief at it and say nothing.
+  const count = animeStudioIdeaCount(words);
   return (
     <View
       style={{
@@ -159,7 +171,6 @@ export function StudioBox({ label, placeholder, words, onChangeWords, studio, ch
         placeholder={placeholder}
         placeholderTextColor={theme.colors.faint}
         selectionColor={theme.colors.primary}
-        maxLength={ANIME_STUDIO_IDEA_MAX_CHARS}
         maxFontSizeMultiplier={appTheme.typeScale.control}
         multiline
         textAlignVertical="top"
@@ -168,6 +179,7 @@ export function StudioBox({ label, placeholder, words, onChangeWords, studio, ch
         onBlur={() => setFocused(false)}
         style={{
           minHeight: WORDS_MIN_HEIGHT,
+          maxHeight: WORDS_MAX_HEIGHT,
           color: locked ? theme.colors.muted : theme.colors.text,
           ...fieldTypeStyle('body', true),
           paddingHorizontal: appTheme.spacing.card,
@@ -175,6 +187,16 @@ export function StudioBox({ label, placeholder, words, onChangeWords, studio, ch
           paddingBottom: appTheme.spacing.gap,
         }}
       />
+      {count ? (
+        <AppText
+          variant="caption"
+          color={count.tooLong ? 'danger' : 'muted'}
+          accessibilityLiveRegion={count.tooLong ? 'polite' : 'none'}
+          style={{ paddingHorizontal: appTheme.spacing.card, paddingTop: 6, paddingBottom: appTheme.spacing.gap }}
+        >
+          {count.label}
+        </AppText>
+      ) : null}
       <View
         style={{
           flexDirection: 'row',
@@ -239,6 +261,38 @@ export function StudioPicture({ uri, removeLabel, locked, onRemove }: { uri: str
   );
 }
 
+/** A 480p clip's way to 1080p: the same clip, at the price the sheet names, as a creation of its own. */
+function MakeFinal({ generationId, preview }: { generationId: string; preview: NonNullable<AnimeStudioClip['preview']> }) {
+  const [now] = useState(() => Date.now());
+  const [waitingFor, setWaitingFor] = useState<PreviewFinishWait | null>(null);
+  const offerFinish = usePreviewFinish({ onPending: setWaitingFor });
+  const run = { ...preview, resolution: SEEDANCE_PREVIEW_RESOLUTION, status: 'succeeded' };
+  if (seedancePreviewFinishState(run, now) !== 'open') return null;
+  return (
+    <SecondaryButton
+      label={`${SEEDANCE_PREVIEW_WORDS.finishHeading} in 1080p`}
+      loadingLabel={waitingFor === 'start' ? 'Starting…' : 'Getting the price…'}
+      loading={waitingFor !== null}
+      icon={Sparkles}
+      onPress={() => void offerFinish(generationId, preview.model)}
+    />
+  );
+}
+
+/** How long the scene has been in the making, counting while it is: what says it is alive when a step takes minutes. */
+function RunClock({ startedAt }: { startedAt: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <AppText variant="bodySm" color="muted" accessibilityElementsHidden importantForAccessibility="no" style={{ fontVariant: ['tabular-nums'] }}>
+      {studioRunClock(startedAt, now)}
+    </AppText>
+  );
+}
+
 /** How tall a scene is drawn: a wide one as a strip, a tall one high enough to be watched where it is. */
 const WIDE_SCENE_HEIGHT = 200;
 const TALL_SCENE_HEIGHT = 420;
@@ -254,13 +308,17 @@ function RunCard({ run, name, onResume, resuming, resumeError }: {
   const active = isAnimeStudioRunActive(run.status);
   const { tall } = studioSceneShape(run.aspectRatio);
   const sceneHeight = tall ? TALL_SCENE_HEIGHT : WIDE_SCENE_HEIGHT;
-  // Android reads the stage line's live region; VoiceOver is told each new stage here.
-  const announcedRef = useRef(run.stageLabel);
+  // Its steps show what each of them made. A run from before they did has its frame on the card.
+  const { updates } = run;
+  // Android reads the live region of the latest message; VoiceOver is told each new one here.
+  // A scene that ends adds no message: how it ended is on its stage.
+  const latest = (active ? updates.at(-1)?.text : undefined) ?? run.stageLabel;
+  const announcedRef = useRef(latest);
   useEffect(() => {
-    if (Platform.OS !== 'ios' || announcedRef.current === run.stageLabel) return;
-    announcedRef.current = run.stageLabel;
-    AccessibilityInfo.announceForAccessibility(run.stageLabel);
-  }, [run.stageLabel]);
+    if (Platform.OS !== 'ios' || announcedRef.current === latest) return;
+    announcedRef.current = latest;
+    AccessibilityInfo.announceForAccessibility(latest);
+  }, [latest]);
   return (
     <Card padding="md" style={{ gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -268,19 +326,26 @@ function RunCard({ run, name, onResume, resuming, resumeError }: {
         <View style={{ flex: 1, gap: 2 }}>
           {/* Until its writer has titled it, a scene goes by what was typed, or by its template's name. */}
           <AppText variant="cardTitle" heading numberOfLines={2}>{run.title ?? (run.idea || name)}</AppText>
-          <AppText variant="bodySm" color="muted" accessibilityLiveRegion="polite">{run.stageLabel}</AppText>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 }}>
+            <AppText variant="bodySm" color="muted" accessibilityLiveRegion={updates.length && active ? 'none' : 'polite'}>{run.stageLabel}</AppText>
+            {active && updates.length ? <RunClock startedAt={run.createdAt} /> : null}
+          </View>
         </View>
         <Pill label={animeStudioSettingsLabel(run.settings)} />
       </View>
       {run.video?.url ? (
         <MediaPreview url={run.video.url} kind="video" height={sceneHeight} />
-      ) : run.frame?.url ? (
+      ) : run.frame?.url && !updates.some(({ media }) => media?.generationId === run.frame?.generationId) ? (
         // A tall frame cut to fill the card would lose its head and feet: it is drawn whole, as its clip is.
         <MediaPreview url={run.frame.url} kind="image" height={sceneHeight} nativeControls={false} letterbox={tall} />
       ) : null}
+      <StudioRunSteps key={run.id} run={run} sceneHeight={sceneHeight} tall={tall} />
       {run.changeNote ? <StatusBlock tone="info" title={run.changeNote} /> : null}
       {run.status === 'succeeded' ? (
-        <SecondaryButton label="Open Studio" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/studio')} />
+        <View style={{ gap: 10 }}>
+          {run.video?.preview ? <MakeFinal key={run.video.generationId} generationId={run.video.generationId} preview={run.video.preview} /> : null}
+          <SecondaryButton label="Open Studio" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/studio')} />
+        </View>
       ) : null}
       {run.status === 'failed' ? (
         <StatusBlock tone="danger" {...studioFailureText(run.failureMessage)} />

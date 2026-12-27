@@ -65,3 +65,24 @@ test('an end frame is offered beside the start frame, in a place its picture fit
   await expect(end).toHaveCount(0);
   await expect(page.getByText('Add a picture', { exact: true })).toBeVisible();
 });
+
+test('a long idea is kept whole and counted, in a box that stops growing', async ({ page }) => {
+  await openStudio(page);
+  const field = page.getByLabel('Your idea');
+  const rule = 'The sky turns black and he throws a bolt of lightning that splits the island.\n';
+  const near = rule.repeat(254);
+  const over = rule.repeat(262);
+  // The page's script runs once the count is there; words filled in before it would not be counted.
+  await expect(async () => {
+    await field.fill('');
+    await field.fill(near);
+    await expect(page.getByText(/^19,\d\d\d of 20,000 characters$/)).toBeVisible({ timeout: 500 });
+  }).toPass(COLD_PAGE);
+  await field.fill(over);
+  await expect(field).toHaveValue(over);
+  await expect(page.getByText(/^Your text is \d+ characters too long\.$/)).toBeVisible();
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect((await field.boundingBox())!.height, `at ${width} px`).toBeLessThanOrEqual(288);
+  }
+});

@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 const models = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('@/lib/prompt-enhancer', async (original) => ({
-  ...await original<typeof import('@/lib/prompt-enhancer')>(), callPromptEnhancer: models.call,
+  ...await original<typeof import('@/lib/prompt-enhancer')>(),
+  callPromptEnhancer: models.call,
+  callAdvancedPromptEnhancer: (_writer: string, ...ask: unknown[]) => models.call(...ask),
 }));
 
 import {
