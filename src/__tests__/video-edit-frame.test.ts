@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { VIDEO_EDIT_JOINS, VIDEO_EDIT_PLAIN_FRAME, VIDEO_EDIT_PLAIN_LOOK, validateVideoEditDoc, type VideoEditFrame } from '@/lib/video-edit-doc';
 import {
-  MOVE_ZOOM, VIDEO_EDIT_FINISHES, VIDEO_EDIT_LOOKS, countedWords, cropped, faceFont, finishNumbers, hueOf, joinEffect, layOutWords, lookIsPlain, lookNumbers, placeLayer, placeSeen, placeShot, runsOf, strikeEffect, wordsComing,
+  MOVE_ZOOM, VIDEO_EDIT_FINISHES, VIDEO_EDIT_LOOKS, countedWords, cropped, faceFont, finishNumbers, hueOf, joinEffect, layOutWords, lookIsPlain, lookNumbers, paced, placeLayer, placeSeen, placeShot, runsOf, shakeAt, strikeEffect, wordsComing,
 } from '@/lib/video-edit-frame';
 
 import { editOf } from './video-edit-test-support';
@@ -59,6 +59,22 @@ describe('where a shot stands', () => {
     expect(edges(placeShot(frame({ move: 'right' }), wide, wide, 1)).right).toBeCloseTo(1920);
   });
 
+  it('moves evenly unless it is told to start or to end slowly, and always goes the whole way', () => {
+    const wideAt = (pace: VideoEditFrame['pace'], part: number) => (placeShot(frame({ move: 'in', pace }), wide, wide, part).width / 1920 - 1) / (MOVE_ZOOM - 1);
+    expect([0, 0.25, 0.5, 1].map((part) => wideAt(undefined, part))).toEqual([0, 0.25, 0.5, 1].map((part) => expect.closeTo(part, 6)));
+    for (const pace of ['soft', 'even', 'launch', 'land'] as const) {
+      expect([paced(pace, 0), paced(pace, 1)]).toEqual([0, 1]);
+      const steps = Array.from({ length: 21 }, (_, index) => paced(pace, index / 20));
+      expect(steps.every((step, index) => index === 0 || step > steps[index - 1])).toBe(true);
+    }
+    expect(wideAt('launch', 0.5)).toBeCloseTo(0.125);
+    expect(wideAt('land', 0.5)).toBeCloseTo(0.875);
+    // A shot cut in two goes on where the first half left off, whatever its pace.
+    const whole = placeShot(frame({ move: 'in', pace: 'launch' }), wide, wide, 0.6);
+    const second = placeShot(frame({ move: 'in', pace: 'launch', moveFrom: 0.4 }), wide, wide, 1 / 3);
+    expect(second.width).toBeCloseTo(whole.width, 6);
+  });
+
   it('stands a thing on top by its middle and its share of the width', () => {
     expect(placeLayer({ x: 0.5, y: 0.25, width: 0.5, turn: 0 }, { width: 400, height: 200 }, wide)).toMatchObject({ x: 960, y: 270, width: 960, height: 480 });
   });
@@ -104,6 +120,26 @@ describe('a join', () => {
       expect(Math.abs(y)).toBeLessThanOrEqual((scale - 1) / 2 + 1e-9);
     }
     expect(strikeEffect('fade', 0, 1)).toEqual({ scale: 1, x: 0, y: 0, white: 0, ink: null });
+  });
+});
+
+describe('a shot whose camera shakes', () => {
+  it('shakes once and settles, or goes on, and never shows what is beside the picture', () => {
+    expect(shakeAt(undefined, 0.1)).toBeNull();
+    expect(shakeAt('once', 0.51)).toBeNull();
+    const [soon, late, on] = [shakeAt('once', 0.04)!, shakeAt('once', 0.42)!, shakeAt('through', 40)!];
+    expect(soon.scale).toBeGreaterThan(late.scale);
+    expect(on.scale).toBeGreaterThan(1.01);
+    // In the narrowest shape and the widest, the picture reaches past every edge it is moved from.
+    for (const { width, height } of [wide, tall]) {
+      for (let picture = 0; picture < 60; picture++) {
+        for (const shake of [shakeAt('once', picture / 60), shakeAt('through', picture / 24)]) {
+          if (!shake) continue;
+          expect(Math.abs(shake.x) * height).toBeLessThanOrEqual(((shake.scale - 1) * width) / 2 + 1e-9);
+          expect(Math.abs(shake.y) * height).toBeLessThanOrEqual(((shake.scale - 1) * height) / 2 + 1e-9);
+        }
+      }
+    }
   });
 });
 

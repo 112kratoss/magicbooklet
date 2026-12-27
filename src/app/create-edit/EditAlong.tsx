@@ -57,7 +57,7 @@ export function Moves({ id, about = true }: { id: string; about?: boolean }) {
           })}
         </div>
       ) : null}
-      <div style={EDIT_PAIR_STYLE}>
+      <div style={places.length > 0 ? EDIT_PAIR_STYLE : EDIT_TIGHT_STACK_STYLE}>
         <Button variant="secondary" icon={Crosshair} iconPosition="start" onClick={put}>{places.length > 0 ? words.along.another : words.along.start}</Button>
         {places.length > 0 ? <Button variant="secondary" onClick={() => void studio.change((now) => dropPlace(now, id, player.getState().time))}>{words.along.stop}</Button> : null}
       </div>

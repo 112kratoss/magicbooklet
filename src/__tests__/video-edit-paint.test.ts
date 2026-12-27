@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { VideoEditDoc } from '@/lib/video-edit-doc';
-import { addLayer, addText, setFinish, setJoin, setLayer, setText } from '@/lib/video-edit-ops';
+import { addLayer, addText, setFinish, setJoin, setLayer, setShot, setText } from '@/lib/video-edit-ops';
 import type { EditLookMaker } from '@/lib/video-edit-look';
 import { createEditPainter, type EditPicture } from '@/lib/video-edit-paint';
 import { planVideoEdit } from '@/lib/video-edit-time';
@@ -16,6 +16,8 @@ function remembering() {
   const parts: number[][] = [];
   const laid: string[] = [];
   const kept: Array<{ alpha: number; how: string }> = [];
+  /** Shapes, by their colour and how they were laid over what was there. */
+  const marks: Array<[string, string]> = [];
   const context = {
     globalAlpha: 1,
     globalCompositeOperation: 'source-over',
@@ -36,9 +38,10 @@ function remembering() {
       if (context.globalCompositeOperation !== 'source-over') laid.push(context.globalCompositeOperation);
     },
     fillRect: () => void laid.push(context.globalCompositeOperation),
-    translate() {}, rotate() {}, scale() {}, beginPath() {}, rect() {}, roundRect() {}, clip() {}, fill() {}, strokeText() {},
+    fill: () => void marks.push([context.fillStyle, context.globalCompositeOperation]),
+    translate() {}, rotate() {}, scale() {}, beginPath() {}, rect() {}, roundRect() {}, clip() {}, strokeText() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {},
   };
-  return { context: context as unknown as CanvasRenderingContext2D, drawn, inks, parts, laid };
+  return { context: context as unknown as CanvasRenderingContext2D, drawn, inks, parts, laid, marks };
 }
 
 const image = (name: string): EditPicture => ({ image: { name } as unknown as EditPicture['image'], width: 1280, height: 720 });
@@ -103,6 +106,19 @@ describe('a thing on top', () => {
     expect(seen.parts).toEqual([[320, 0, 640, 360]]);
     expect(seen.laid).toContain('screen');
     expect(paint(doc, 1).parts).toEqual([]);
+  });
+});
+
+describe('what is drawn over a shot', () => {
+  it('is drawn over its own shot alone, and changes nothing that is drawn after it', () => {
+    const doc = editOf(5, 5);
+    const lined = made(setShot(doc, doc.shots[0].id, { air: { kind: 'rush', much: 50, ink: '#000000' } }));
+    const { marks, drawn } = paint(made(addText(lined, 1, 'Hey')), 1.5);
+    expect(marks.length).toBeGreaterThan(40);
+    expect(new Set(marks.map(([ink]) => ink))).toEqual(new Set(['#000000']));
+    expect(drawn.at(-1)).toEqual({ what: 'Hey', alpha: 1 });
+    expect(paint(lined, 6).marks).toEqual([]);
+    expect(new Set(paint(made(setShot(doc, doc.shots[0].id, { air: { kind: 'embers', much: 50 } })), 1).marks.map(([, how]) => how))).toEqual(new Set(['lighter']));
   });
 });
 

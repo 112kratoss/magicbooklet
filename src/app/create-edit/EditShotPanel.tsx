@@ -6,18 +6,19 @@ import { Copy, Replace, Scissors, Snowflake, Trash2, Volume2, VolumeX, X } from 
 import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import {
-  VIDEO_EDIT_DRAWN, VIDEO_EDIT_FITS, VIDEO_EDIT_LIMITS, VIDEO_EDIT_MOVES, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RAMPS, VIDEO_EDIT_TURNS,
-  type VideoEditDrawn, type VideoEditLook, type VideoEditRamp, type VideoEditShot, type VideoEditTurn,
+  VIDEO_EDIT_AIRS, VIDEO_EDIT_DRAWN, VIDEO_EDIT_FITS, VIDEO_EDIT_LIMITS, VIDEO_EDIT_MOVES, VIDEO_EDIT_PACES, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RAMPS, VIDEO_EDIT_SHAKES, VIDEO_EDIT_TURNS,
+  type VideoEditAirKind, type VideoEditDrawn, type VideoEditShake, type VideoEditLook, type VideoEditRamp, type VideoEditShot, type VideoEditTurn,
 } from '@/lib/video-edit-doc';
+import { airInk, airIsLines } from '@/lib/video-edit-air';
 import { VIDEO_EDIT_LOOKS } from '@/lib/video-edit-frame';
 import { placeAt, splitAtMoments } from '@/lib/video-edit-moments';
 import {
-  chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, removeShots, setShot, splitShotAt, trimShot, turnShot, type ShotPatch,
+  chooseTake, detachSound, drawnForAll, dropTake, duplicateShot, fitForAll, holdAt, lookForAll, reachSound, removeShots, runSoundUnder, setShot, splitShotAt, stopsUnder, trimShot, turnShot, type ShotPatch,
 } from '@/lib/video-edit-ops';
 import { stillTrims } from '@/lib/video-edit-still';
 import { framePlaceAt, type PlacedShot } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { fileOfRoom, useEditFilming, useEditListed, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVersion } from '@/lib/use-video-edit';
+import { fileOfRoom, useEditDoc, useEditFilming, useEditListed, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStripsVersion } from '@/lib/use-video-edit';
 
 import { Levels, Moves, VoiceFields } from './EditAlong';
 import { filmPlace, FilmForm, FilmRow, FreshTake, TakeRow, useFilmDesk } from './EditFilm';
@@ -153,7 +154,10 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
           <OwnCuts shot={shot} />
         </div>
       ) : (
-        <EditSeconds label={words.shot.stays} value={shot.out} onCommit={(value) => void studio.change((doc) => trimShot(doc, shot.id, { out: value }))} />
+        <>
+          <EditSeconds label={words.shot.stays} value={shot.out} onCommit={(value) => void studio.change((doc) => trimShot(doc, shot.id, { out: value }))} />
+          <RunOn shot={shot} />
+        </>
       )}
       <div style={EDIT_PAIR_STYLE}>
         <Button variant="secondary" icon={Scissors} iconPosition="start" onClick={() => void studio.change((doc) => splitShotAt(doc, player.getState().time))}>{words.shot.split}</Button>
@@ -175,9 +179,22 @@ export function ShotPanel({ placed, onReplace }: { placed: PlacedShot; onReplace
         {isClip ? <EditSection title={words.shot.sound}><OwnSoundFields placed={placed} /></EditSection> : null}
         <EditSection title={words.shot.picture}><PictureFields placed={placed} /></EditSection>
         <EditSection title={words.shot.colour}><ColourFields placed={placed} before={earlier} /></EditSection>
+        <EditSection title={words.shot.air} open={shot.air !== undefined}><AirFields shot={shot} /></EditSection>
       </div>
     </div>
   );
+}
+
+/** A picture held in a clip stops its sound as well, which gives it away. Offered until the sound runs on for as long as the picture stays. */
+function RunOn({ shot }: { shot: VideoEditShot }) {
+  const { studio } = useEditRoom();
+  const stops = stopsUnder(useEditDoc(), shot.id);
+  return stops ? (
+    <div style={EDIT_TIGHT_STACK_STYLE} data-edit-run-on>
+      <Button variant="secondary" onClick={() => void studio.change((doc) => runSoundUnder(doc, shot.id))}>{words.shot.runOn}</Button>
+      <Text variant="bodySm">{words.shot.runOnAbout}</Text>
+    </div>
+  ) : null;
 }
 
 /** Changes a shot, and says so while a slider is on its way. */
@@ -293,8 +310,35 @@ function PictureFields({ placed }: { placed: PlacedShot }) {
       <EditSlider label={words.shot.down} value={stands.y} min={-1} max={1} step={0.01} show={(value) => signed(value * 100)} onChange={(y) => place({ y }, 'y')} onDone={done} />
       <Moves id={shot.id} />
       <EditSelect label={words.shot.move} value={shot.frame.move} options={optionsOf(VIDEO_EDIT_MOVES, words.shot.moves)} onChange={(move) => set({ frame: { move } })} />
+      {moves || shot.frame.move !== 'none' ? (
+        <EditSelect label={words.shot.movePace} value={shot.frame.pace ?? (moves ? 'soft' : 'even')} options={optionsOf(VIDEO_EDIT_PACES, words.shot.paces)} onChange={(pace) => set({ frame: { pace } })} />
+      ) : null}
+      <EditSelect<VideoEditShake | 'none'>
+        label={words.shot.shake}
+        value={shot.frame.shake ?? 'none'}
+        options={[{ value: 'none', label: words.shot.noShake }, ...optionsOf(VIDEO_EDIT_SHAKES, words.shot.shakes)]}
+        onChange={(shake) => set({ frame: { shake: shake === 'none' ? null : shake } })}
+      />
       <EditChoice label={words.shot.turn} value={String(shot.frame.turn)} options={VIDEO_EDIT_TURNS.map((turn) => ({ value: String(turn), label: `${turn}°` }))} onChange={(turn) => set({ frame: { turn: Number(turn) as VideoEditTurn } })} />
       <EditSwitch label={words.shot.flip} value={shot.frame.flip} onChange={(flip) => set({ frame: { flip } })} />
+    </>
+  );
+}
+
+/** The lines an anime draws for speed, and what hangs or falls in the air. */
+function AirFields({ shot }: { shot: VideoEditShot }) {
+  const { set, done } = useShotChange(shot);
+  const { air } = shot;
+  return (
+    <>
+      <EditSelect<VideoEditAirKind | 'none'>
+        label={words.shot.airKind}
+        value={air?.kind ?? 'none'}
+        options={[{ value: 'none', label: words.shot.noAir }, ...optionsOf(VIDEO_EDIT_AIRS, words.shot.airs)]}
+        onChange={(kind) => set({ air: kind === 'none' ? null : { ...air, kind, much: air?.much ?? 50 } })}
+      />
+      {air ? <EditSlider label={words.shot.airMuch} value={air.much} min={0} max={100} step={1} show={(value) => String(Math.round(value))} onChange={(much) => set({ air: { ...air, much } }, 'air')} onDone={done} /> : null}
+      {air && airIsLines(air.kind) ? <EditColour label={words.shot.airInk} value={airInk(air)} onChange={(ink) => set({ air: { ...air, ink } }, 'air-ink')} onDone={done} /> : null}
     </>
   );
 }

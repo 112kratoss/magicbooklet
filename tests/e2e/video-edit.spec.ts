@@ -349,6 +349,71 @@ test('holds a picture of a clip, and shapes a sound with points on its own strip
   for (let picture = 0; picture < 12; picture++) await page.keyboard.press('ArrowRight');
   const held = await seenStill(page, 0.5, 0.5);
   expect(Math.max(...held.map((value, index) => Math.abs(value - there[index]))), `${there} and ${held}`).toBeLessThan(12);
+
+  // The picture pushed the rest along and the clip stopped under it. Laid over the rest instead, the clip is heard whole.
+  const whole = page.locator('[data-edit-clock]').locator('../..');
+  await expect(whole).toContainText('/ 0:05');
+  await page.getByRole('button', { name: 'Let the sound run on' }).click();
+  await expect.poll(() => stored().shots.map(({ in: from, out, tail }) => [from, out, tail].map((at) => (at === undefined ? null : Math.round(Number(at)))))).toEqual([[0, 1, 1], [0, 1, null], [2, 4, null]]);
+  await expect(whole).toContainText('/ 0:04');
+  await expect(page.locator('[data-edit-run-on]')).toHaveCount(0);
+});
+
+test('says which lines are hard to hear over the music, and makes those louder', async ({ page }, info) => {
+  firstClipSounds(info);
+  const from = info.outputPath('theme.ogg');
+  const made = spawnSync(ffmpegPath as unknown as string, ['-v', 'error', '-f', 'lavfi', '-i', 'aevalsrc=0.95*sin(2*PI*500*t):s=48000:d=4', '-c:a', 'libopus', '-y', from]);
+  expect(made.status, String(made.stderr)).toBe(0);
+  server.creations.push({ id: editorCreationId(4), category: 'audio', title: 'Theme', file: { from, type: 'audio/ogg' } });
+  await openWith(page, FIRST);
+  // The second line stands where the clip has nothing to hear, so nothing is said there to be covered.
+  await page.locator('[data-edit-captions]').setInputFiles({
+    name: 'lines.srt', mimeType: 'application/x-subrip', buffer: Buffer.from('1\n00:00:00,200 --> 00:00:01,800\nStand proud.\n\n2\n00:00:02,300 --> 00:00:03,700\nNothing is said.\n'),
+  });
+  await page.keyboard.press('Home');
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Sound', exact: true }).click();
+  await page.locator('[data-edit-dialog]').getByRole('button', { name: /Theme/ }).first().click();
+  const add = page.locator('[data-edit-dialog]').getByRole('button', { name: /^Add/ }).last();
+  if (await add.isVisible()) await add.click();
+  await expect.poll(() => stored().sounds.map(({ name }) => name)).toEqual(['Theme']);
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  const listen = page.getByRole('button', { name: 'Can every line be heard?' });
+  await listen.click();
+  const covered = page.locator('[data-edit-covered]');
+  await expect(covered).toHaveAttribute('data-edit-covered', '1', { timeout: 20_000 });
+  await expect(covered).toContainText('Stand proud.');
+  await covered.getByRole('button', { name: 'Make them louder' }).click();
+  await expect(covered).toHaveCount(0);
+  await expect.poll(() => Math.max(...((stored().shots[0]!.levels as Array<{ volume: number }> | undefined) ?? []).map(({ volume }) => volume))).toBeGreaterThan(1.3);
+  await listen.click();
+  await expect(page.getByText('Every line can be heard.')).toBeVisible({ timeout: 20_000 });
+  await expect(covered).toHaveCount(0);
+});
+
+test('draws lines over one shot, round its middle, and none over the next', async ({ page }) => {
+  await openWith(page, PICTURE);
+  await shots(page).first().click();
+  await page.keyboard.press('ControlOrMeta+d');
+  await expect(shots(page)).toHaveCount(2);
+  await shots(page).first().click();
+  const panel = page.locator('[data-edit-panel="shot"]');
+  await panel.getByRole('button', { name: 'Drawn over it' }).click();
+  await panel.getByLabel('What', { exact: true }).selectOption('rush');
+  await panel.getByRole('slider', { name: 'How much' }).fill('100');
+  await panel.getByLabel('Colour of the lines').fill('#000000');
+  await expect.poll(() => stored().shots.map(({ air }) => air ?? null)).toEqual([{ kind: 'rush', much: 100, ink: '#000000' }, null]);
+  /** How much of the film's left edge, and of its middle, is dark: the picture is plain red. */
+  const dark = () => page.locator('[data-edit-film]').evaluate((canvas: HTMLCanvasElement) => [0.01, 0.5].map((across) => {
+    const { data } = canvas.getContext('2d')!.getImageData(Math.floor(canvas.width * across), Math.floor(canvas.height * 0.3), 1, Math.floor(canvas.height * 0.4));
+    return Array.from({ length: data.length / 4 }, (_, at) => data[at * 4]).filter((red) => red < 120).length / (data.length / 4);
+  }));
+  await page.keyboard.press('Home');
+  await expect.poll(async () => (await dark())[0]).toBeGreaterThan(0.12);
+  expect((await dark())[1]).toBe(0);
+  await page.keyboard.press('End');
+  await expect.poll(dark).toEqual([0, 0]);
 });
 
 test('keeps a version by name, opens it again, and takes that back', async ({ page }) => {

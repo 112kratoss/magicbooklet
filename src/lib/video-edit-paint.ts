@@ -2,9 +2,10 @@
  * Draws one moment of an edit on a canvas. The player and the export both draw through here, at their
  * own sizes, so the film that is watched is the film that is saved.
  */
-import type { VideoEditFinish, VideoEditLayer, VideoEditShot, VideoEditText } from './video-edit-doc';
+import { airBlend, airMarks } from './video-edit-air';
+import type { VideoEditAir, VideoEditFinish, VideoEditLayer, VideoEditShot, VideoEditText } from './video-edit-doc';
 import {
-  countedWords, cropped, faceFont, finishNumbers, joinEffect, layOutWords, lookIsPlain, placeLayer, placeSeen, placeShot, runsOf, strikeEffect, withoutStars, wordsComing, type JoinEffect, type Placed, type Size, type WordBlock,
+  countedWords, cropped, faceFont, finishNumbers, joinEffect, layOutWords, lookIsPlain, placeLayer, placeSeen, placeShot, runsOf, shakeAt, strikeEffect, withoutStars, wordsComing, type JoinEffect, type Placed, type Size, type WordBlock,
 } from './video-edit-frame';
 import type { EditLookMaker } from './video-edit-look';
 import { framePlaceAt, itemsAt, layerOpacityAt, layerPlaceAt, screenAt, textPlaceAt, type PlacedItem, type ShotOnScreen, type VideoEditPlan } from './video-edit-time';
@@ -45,6 +46,13 @@ function drawPlaced(context: CanvasRenderingContext2D, image: CanvasImageSource,
   if (seen) context.drawImage(image, seen.x, seen.y, seen.width, seen.height, x, y, width, height);
   else context.drawImage(image, x, y, width, height);
   context.restore();
+}
+
+/** Everything drawn after this is closer, about the middle, and off it by parts of the stage's height. */
+function moveStage(context: CanvasRenderingContext2D, { scale, x, y }: { scale: number; x: number; y: number }, stage: Size): void {
+  context.translate(stage.width / 2 + x * stage.height, stage.height / 2 + y * stage.height);
+  context.scale(scale, scale);
+  context.translate(-stage.width / 2, -stage.height / 2);
 }
 
 /** A text as it stands on the stage, for drawing it and for the box around it while it is held. */
@@ -167,6 +175,28 @@ function grainMaker(): (context: CanvasRenderingContext2D, time: number, stage: 
   };
 }
 
+/** Speed lines, dust, rain: over the shot's own picture and under everything else. By the film's own time, so it goes on evenly where a shot is cut in two or held. */
+function drawAir(context: CanvasRenderingContext2D, air: VideoEditAir, time: number, stage: Size): void {
+  context.globalCompositeOperation = airBlend(air.kind);
+  for (const { x, y, to, wide, alpha, ink } of airMarks(air, time, stage)) {
+    if (alpha <= 0) continue;
+    context.globalAlpha = Math.min(1, alpha);
+    context.fillStyle = ink;
+    context.beginPath();
+    if (to) {
+      const long = Math.hypot(to.x - x, to.y - y) || 1;
+      const [across, down] = [((y - to.y) / long) * (wide / 2), ((to.x - x) / long) * (wide / 2)];
+      context.moveTo(x + across, y + down);
+      context.lineTo(to.x, to.y);
+      context.lineTo(x - across, y - down);
+      context.closePath();
+    } else context.arc(x, y, wide / 2, 0, 2 * Math.PI);
+    context.fill();
+  }
+  context.globalAlpha = 1;
+  context.globalCompositeOperation = 'source-over';
+}
+
 /** The picture in black and white alone, or that turned about: what a blow is drawn as. */
 function drawInk(context: CanvasRenderingContext2D, ink: 'turned' | 'stark', stage: Size): void {
   const lay = (how: GlobalCompositeOperation, colour: string) => {
@@ -216,7 +246,12 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
         context.fillRect(0, 0, stage.width, stage.height);
       }
     }
+    const shake = shakeAt(shot.frame.shake, time - on.placed.start);
+    context.save();
+    if (shake) moveStage(context, shake, stage);
     drawPlaced(context, image, placeShot({ ...shot.frame, ...framePlaceAt(on.placed, time) }, picture, stage, on.part));
+    context.restore();
+    if (shot.air) drawAir(context, shot.air, time, stage);
     context.restore();
   };
 
@@ -281,11 +316,7 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
         }
         if (!joining) {
           context.save();
-          if (strike && strike.scale !== 1) {
-            context.translate(stage.width / 2 + strike.x * stage.height, stage.height / 2 + strike.y * stage.height);
-            context.scale(strike.scale, strike.scale);
-            context.translate(-stage.width / 2, -stage.height / 2);
-          }
+          if (strike && strike.scale !== 1) moveStage(context, strike, stage);
           drawShot(context, on, picture, stage, time);
           context.restore();
           return;

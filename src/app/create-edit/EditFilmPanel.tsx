@@ -1,23 +1,25 @@
 'use client';
 
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Captions, Download } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import { captionsOf, readCaptions, writeCaptions } from '@/lib/video-edit-captions';
-import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_PLAIN_FINISH, VIDEO_EDIT_RATES, type VideoEditFinish, type VideoEditRate } from '@/lib/video-edit-doc';
+import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_PLAIN_FINISH, VIDEO_EDIT_RATES, type VideoEditDoc, type VideoEditFinish, type VideoEditRate } from '@/lib/video-edit-doc';
 import { VIDEO_EDIT_FINISHES } from '@/lib/video-edit-frame';
 import { editFileNameOf } from '@/lib/video-edit-export-plan';
-import { addCaptions, setVolumes } from '@/lib/video-edit-moments';
+import type { CoveredLine } from '@/lib/video-edit-media';
+import { addCaptions, raiseLines, setVolumes } from '@/lib/video-edit-moments';
 import { setFinish, setRate } from '@/lib/video-edit-ops';
 import { evenVolumes } from '@/lib/video-edit-sound';
+import { editClock } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { useEditDoc, useEditPlan, useEditRoom } from '@/lib/use-video-edit';
+import { fileOfRoom, useEditDoc, useEditPlan, useEditRoom } from '@/lib/use-video-edit';
 
 import { EditChoice, EditSection, EditSelect, EditSlider, EditSwitch, PanelTitle, useEditWork } from './EditFields';
 import { saveFile } from './edit-save-file';
-import { EDIT_BETWEEN_STYLE, EDIT_STACK_STYLE, EDIT_TIGHT_STACK_STYLE } from './edit-styles';
+import { EDIT_BETWEEN_STYLE, EDIT_STACK_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CHIP_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.film;
 const L = VIDEO_EDIT_LIMITS;
@@ -41,12 +43,15 @@ export default function EditFilmPanel() {
       {plan.shots.length > 0 ? (
         <div>
           <EditSection title={words.look} open><LookFields /></EditSection>
-          <EditSection title={words.sound} open><EvenSound /></EditSection>
+          <EditSection title={words.sound} open>
+            <EvenSound />
+            <HeardLines />
+          </EditSection>
           <EditSection title={words.captions} open><CaptionFiles /></EditSection>
           <EditSection title={words.rateTitle}><Rate /></EditSection>
         </div>
       ) : null}
-      <Text variant="bodySm">{words.most(L.lengthS)}</Text>
+      <Text variant="bodySm">{words.most}</Text>
     </div>
   );
 }
@@ -90,6 +95,42 @@ function EvenSound() {
     else if (studio.change((doc) => setVolumes(doc, volumes), { select: studio.getState().selection })) pushToast({ tone: 'success', message: words.evened });
   }, failed);
   return <Button variant="secondary" pending={busy !== null} onClick={even}>{busy ? words.evening : words.evenSound}</Button>;
+}
+
+/** Whether what is said can be understood over the music and the noise, line by line, and the way to make it so. */
+function HeardLines() {
+  const room = useEditRoom();
+  const { studio, player, media, sources } = room;
+  const doc = useEditDoc();
+  const { busy, run } = useEditWork<'lines'>();
+  const [listened, setListened] = useState<{ doc: VideoEditDoc; covered: CoveredLine[] } | null>(null);
+  const failed = () => pushToast({ tone: 'error', message: words.linesFailed });
+  const listen = () => run('lines', async () => {
+    const heard = studio.getState().doc;
+    await Promise.all([...heard.shots, ...heard.sounds].map(({ source }) => sources.settled(source)));
+    const { lines, covered } = await (await media()).coveredLines(heard, fileOfRoom(room));
+    setListened({ doc: heard, covered });
+    if (covered.length === 0) pushToast({ tone: lines > 0 ? 'success' : 'info', message: lines > 0 ? words.linesHeard : words.noLines });
+  }, failed);
+  // What was heard is said for as long as the film is the one that was listened to.
+  const covered = listened?.doc === doc ? listened.covered : [];
+  return (
+    <>
+      <Button variant="secondary" pending={busy !== null} onClick={listen}>{busy ? words.listening : words.lines}</Button>
+      {covered.length > 0 ? (
+        <div style={EDIT_TIGHT_STACK_STYLE} role="status" data-edit-covered={covered.length}>
+          <Text variant="bodySm">{words.linesCovered(covered.length)}</Text>
+          {covered.map((line) => (
+            <button key={line.id} type="button" className="ui-focus-ring" style={FILM_CHIP_STYLE} onClick={() => player.seek(line.start)}>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{editClock(line.start)}</span>
+              <span className="truncate">{line.words}</span>
+            </button>
+          ))}
+          <Button variant="secondary" onClick={() => { if (studio.change((now) => raiseLines(now, covered), { select: studio.getState().selection })) pushToast({ tone: 'success', message: words.raised }); }}>{words.raise}</Button>
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 function CaptionFiles() {

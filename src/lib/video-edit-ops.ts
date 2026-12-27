@@ -19,6 +19,7 @@ import {
   soundSeconds,
   sourceKey,
   videoEditSeconds,
+  type VideoEditAir,
   type VideoEditAspect,
   type VideoEditBlend,
   type VideoEditCrop,
@@ -32,6 +33,7 @@ import {
   type VideoEditMedia,
   type VideoEditRamp,
   type VideoEditRate,
+  type VideoEditShake,
   type VideoEditShot,
   type VideoEditSound,
   type VideoEditSoundEffect,
@@ -40,7 +42,7 @@ import {
   type VideoEditSwap,
   type VideoEditText,
 } from './video-edit-doc';
-import { filmTimeOf, framePlaceAt, layerPlaceAt, partOf, pictureTime, placeAlone, planVideoEdit, rampPlace, shotAt, soundTime, textPlaceAt } from './video-edit-time';
+import { filmTimeOf, framePlaceAt, layerPlaceAt, partOf, pictureTime, placeAlone, planVideoEdit, rampPlace, shotAt, soundTime, textPlaceAt, type PlacedShot } from './video-edit-time';
 
 export type { VideoEditChange, VideoEditRefusal } from './video-edit-change';
 
@@ -197,6 +199,8 @@ function halves(shot: VideoEditShot, cut: number, part: number): [Partial<VideoE
     first.frame = { ...frame, moveFrom, moveTo: middle };
     second.frame = { ...frame, moveFrom: middle, moveTo };
   }
+  // A blow lands once.
+  if (frame.shake === 'once') second.frame = lean({ ...(second.frame ?? frame), shake: undefined });
   // A picture's places are counted from its own start, a clip's by what it shows.
   if (places && shot.media === 'picture') second.places = placesFrom(places, cut, (at) => framePlaceAt(placeAlone(shot), at));
   return [first, second];
@@ -242,13 +246,58 @@ export function holdAt(doc: VideoEditDoc, time: number, seconds: number = HOLD_S
     of: editTime(pictureTime(placed, time)),
     takes: [...shot.takes],
     look: structuredClone(shot.look),
-    frame: { ...shot.frame, ...framePlaceAt(placed, time), ...(move === 'none' ? {} : { moveFrom: through, moveTo: through }) },
+    frame: lean({ ...shot.frame, ...framePlaceAt(placed, time), ...(move === 'none' ? {} : { moveFrom: through, moveTo: through }), shake: shot.frame.shake === 'once' ? undefined : shot.frame.shake }),
   });
   const cut = splitShotAt(doc, time);
   if (cut.ok) return held({ ...cut.doc, shots: [...cut.doc.shots.slice(0, index + 1), still, ...cut.doc.shots.slice(index + 1)] }, doc, still.id);
   // Too near one of its ends to be cut: the picture stands before the shot, or after it.
   if (part < 0.5) return held({ ...doc, shots: [...doc.shots.slice(0, index), { ...still, join: shot.join }, { ...shot, join: { ...VIDEO_EDIT_CUT } }, ...doc.shots.slice(index + 1)] }, doc, still.id);
   return held({ ...doc, shots: [...doc.shots.slice(0, index + 1), still, ...doc.shots.slice(index + 1)] }, doc, still.id);
+}
+
+/** A picture held in a clip, with the part of the clip before it and what is left of it after. Null for any other shot. */
+function heldIn(doc: VideoEditDoc, id: string): { still: PlacedShot; before: PlacedShot; after: VideoEditShot | null; under: number } | null {
+  const { shots } = planVideoEdit(doc);
+  const index = shots.findIndex(({ shot }) => shot.id === id);
+  const [before, still, next] = [shots[index - 1], shots[index], shots[index + 1]];
+  if (still?.shot.of === undefined || !before || before.shot.media === 'picture' || sourceKey(before.shot.source) !== sourceKey(still.shot.source)) return null;
+  const { out, long, speed, tail = 0 } = before.shot;
+  // What comes next is the rest of the clip where it goes on from the picture, or from where its sound has run on to.
+  const goesOn = next && next.shot.media !== 'picture' && sourceKey(next.shot.source) === sourceKey(still.shot.source)
+    && [out, out + tail * speed].some((from) => Math.abs(next.shot.in - from) <= EDIT_TIME_GRAIN * 2);
+  // Under it there is as much sound as there is clip, from the clip's last picture to the next shot's first.
+  const under = clamp((next ? next.start : still.end) - before.end, 0, Math.min(L.pictureS, (long - out) / speed));
+  return { still, before, after: goesOn ? next.shot : null, under: editTime(under) };
+}
+
+/** Whether a clip falls silent under a picture held in it, though its sound could go on. */
+export function stopsUnder(doc: VideoEditDoc, id: string): boolean {
+  const parts = heldIn(doc, id);
+  return parts !== null && !parts.before.shot.muted && parts.under > 0.01 && Math.abs((parts.before.shot.tail ?? 0) - parts.under) > 0.01;
+}
+
+/**
+ * Lays a held picture over what comes after it, in place of pushing it along: the clip's sound runs on
+ * under it and the film is as long as it was. It hides a few bad pictures without anybody hearing it.
+ */
+export function runSoundUnder(doc: VideoEditDoc, id: string): VideoEditChange {
+  const parts = heldIn(doc, id);
+  if (!parts) return no('gone');
+  const { still, before, after, under } = parts;
+  const { shot } = before;
+  const next: VideoEditDoc = { ...doc, shots: swap(doc.shots, lean({ ...shot, tail: under > 0 ? under : undefined })) };
+  if (!after) return held(next, doc, id);
+  const from = editTime(shot.out + under * shot.speed);
+  // What lies on the part that is covered is heard, or seen, where that part's sound now is: under the picture.
+  const was = placeAlone(after);
+  const covered = onShot(next, after.id, (item) => {
+    const moment = soundTime(was, item.at);
+    return byItsCut(item) || moment >= from - EDIT_TIME_GRAIN ? item : { ...item, shotId: still.shot.id, at: editTime(Math.max(0, before.end - still.start + (moment - shot.out) / shot.speed)) };
+  });
+  const laid: VideoEditDoc = { ...next, ...covered };
+  // The picture may cover all that is left of the clip.
+  const change = after.out - from < L.shortestS * after.speed ? removeShots(laid, [after.id]) : trimShot(laid, after.id, { in: from });
+  return change.ok ? held(change.doc, doc, id) : change;
 }
 
 /** A part of a source, kept inside it and never shorter than the shortest. */
@@ -276,7 +325,7 @@ export function reachSound(doc: VideoEditDoc, id: string, edge: { from?: number;
   const placed = planVideoEdit(doc).shots.find((candidate) => candidate.shot.id === id);
   if (!placed || placed.shot.media === 'picture') return no('gone');
   const { shot, start, end } = placed;
-  const [first, last] = [Math.max(0, start - Math.min(L.fadeMaxS, shot.in / shot.speed)), end + Math.min(L.fadeMaxS, (shot.long - shot.out) / shot.speed)];
+  const [first, last] = [Math.max(0, start - Math.min(L.pictureS, shot.in / shot.speed)), end + Math.min(L.pictureS, (shot.long - shot.out) / shot.speed)];
   // The end that is held stops short of the other one, which stays where it is.
   const from = edge.from === undefined ? clamp(placed.from, first, last) : clamp(edge.from, first, Math.max(first, placed.to - L.shortestS));
   const to = edge.to === undefined ? clamp(placed.to, first, last) : clamp(edge.to, Math.min(last, placed.from + L.shortestS), last);
@@ -288,7 +337,7 @@ export function reachSound(doc: VideoEditDoc, id: string, edge: { from?: number;
 type Off<Value> = Value | null;
 const setting = <Value>(value: Off<Value> | undefined, now: Value | undefined): Value | undefined => (value === undefined ? now : value ?? undefined);
 
-export type FramePatch = Partial<Omit<VideoEditFrame, 'moveFrom' | 'moveTo'>>;
+export type FramePatch = Partial<Omit<VideoEditFrame, 'moveFrom' | 'moveTo' | 'shake'>> & { shake?: Off<VideoEditShake> };
 
 export interface ShotPatch {
   speed?: number;
@@ -302,6 +351,7 @@ export interface ShotPatch {
   effect?: Off<VideoEditSoundEffect>;
   frame?: FramePatch;
   look?: Partial<Omit<VideoEditLook, 'swap'>> & { swap?: Off<VideoEditSwap> };
+  air?: Off<VideoEditAir>;
 }
 
 /** Half tones, and nothing where there are none. */
@@ -352,8 +402,11 @@ function patched(shot: VideoEditShot, patch: ShotPatch): VideoEditShot {
       move: patch.frame?.move ?? frame.move,
       moveFrom: moved ? undefined : frame.moveFrom,
       moveTo: moved ? undefined : frame.moveTo,
+      pace: setting(patch.frame?.pace, frame.pace),
+      shake: setting(patch.frame?.shake, frame.shake),
     }),
     look: lookOf(shot.look, patch.look),
+    air: patch.air === undefined ? shot.air : patch.air === null ? undefined : lean({ kind: patch.air.kind, much: Math.round(clamp(patch.air.much, 0, 100)), ink: patch.air.ink }),
   });
 }
 

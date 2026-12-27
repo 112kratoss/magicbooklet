@@ -1,12 +1,21 @@
 /** Every word the video editor says. One file, so a sentence is changed once and reads the same everywhere. */
+import { VIDEO_EDIT_LIMITS } from './video-edit-doc';
 import type {
-  VideoEditAlign, VideoEditAspect, VideoEditArrival, VideoEditBack, VideoEditBlend, VideoEditDrawn, VideoEditFace, VideoEditFit, VideoEditJoinKind, VideoEditMove, VideoEditRamp, VideoEditSoundEffect, VideoEditSoundRole, VideoEditStock,
+  VideoEditAirKind, VideoEditAlign, VideoEditAspect, VideoEditArrival, VideoEditBack, VideoEditBlend, VideoEditDrawn, VideoEditFace, VideoEditFit, VideoEditJoinKind, VideoEditMove, VideoEditPace, VideoEditRamp, VideoEditShake, VideoEditSoundEffect, VideoEditSoundRole, VideoEditStock,
 } from './video-edit-doc';
 import type { VideoEditRefusal } from './video-edit-ops';
 import type { EditSaveState } from './video-edit-saves';
 
+/** How long a film may be, as it is said. */
+const MINUTES = Math.round(VIDEO_EDIT_LIMITS.lengthS / 60);
 const credits = (cost: number) => `${cost} ${cost === 1 ? 'credit' : 'credits'}`;
-const seconds = (value: number) => `${Math.round(value * 10) / 10} s`;
+/** "14 s", and "9:58.9" from a minute on. */
+const seconds = (value: number): string => {
+  const tenths = Math.round(value * 10);
+  if (tenths < 600) return `${tenths / 10} s`;
+  const rest = tenths % 600;
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(rest / 10)).padStart(2, '0')}${rest % 10 === 0 ? '' : `.${rest % 10}`}`;
+};
 
 export const VIDEO_EDIT_WORDS = {
   pageTitle: 'Edit',
@@ -197,6 +206,19 @@ export const VIDEO_EDIT_WORDS = {
     drawn: 'Pictures a second',
     drawns: { 12: '12, as anime is drawn', 8: '8, rougher still' } satisfies Record<VideoEditDrawn, string>,
     asFilmed: 'As filmed',
+    runOn: 'Let the sound run on',
+    runOnAbout: 'The picture then covers what comes next, and the film keeps its length.',
+    movePace: 'How it moves',
+    paces: { soft: 'Softly', even: 'Evenly', launch: 'Slow at first', land: 'Slow at the end' } satisfies Record<VideoEditPace, string>,
+    shake: 'Shake',
+    noShake: 'None',
+    shakes: { once: 'Once, as the shot begins', through: 'All through the shot' } satisfies Record<VideoEditShake, string>,
+    air: 'Drawn over it',
+    airKind: 'What',
+    airs: { rush: 'Speed lines to the middle', streaks: 'Speed lines across', dust: 'Dust', embers: 'Embers', rain: 'Rain', snow: 'Snow' } satisfies Record<VideoEditAirKind, string>,
+    noAir: 'Nothing',
+    airMuch: 'How much',
+    airInk: 'Colour of the lines',
     forAll: 'Use on every shot',
     drawnAll: 'Every clip is drawn that often now.',
     fittedAll: 'Every shot stands in the shape like this now.',
@@ -348,11 +370,11 @@ export const VIDEO_EDIT_WORDS = {
     title: 'The film',
     length: 'Length',
     shots: 'Shots',
-    most: (most: number) => `A film may be ${most / 60} minutes long.`,
+    most: `A film may be ${MINUTES} minutes long.`,
     nothing: 'Choose a shot, a text or a sound to change it.',
     look: 'Look of the whole film',
     lookName: 'Look',
-    sound: 'Sound of every shot',
+    sound: 'Sound',
     looks: { none: 'None', film: 'Film', cinema: 'Cinema', old: 'Old film' } as Record<string, string>,
     ownLook: 'Your own',
     grain: 'Grain',
@@ -363,6 +385,14 @@ export const VIDEO_EDIT_WORDS = {
     evening: 'Listening to each shot…',
     evened: 'Every shot is as loud as the others now.',
     notEvened: 'There is no sound in the shots yet.',
+    lines: 'Can every line be heard?',
+    listening: 'Listening to the lines…',
+    linesHeard: 'Every line can be heard.',
+    noLines: 'There is no voice and no caption in the film yet.',
+    linesFailed: 'The lines were not listened to. Wait until the clips have loaded, then try again.',
+    linesCovered: (count: number) => (count === 1 ? 'One line is hard to hear over the rest:' : `${count} lines are hard to hear over the rest:`),
+    raise: 'Make them louder',
+    raised: 'They are louder now.',
     rateTitle: 'Frame rate',
     rate: 'Pictures a second',
     rateAbout: 'What the arrow keys step by and what is exported. It is taken from your first clip.',
@@ -504,7 +534,7 @@ export const VIDEO_EDIT_WORDS = {
 
   refused: {
     too_many: 'There is no room for another one.',
-    too_long: 'A film may be 3 minutes long, and this would pass it.',
+    too_long: `A film may be ${MINUTES} minutes long, and this would pass it.`,
     too_short: 'That is too close to the end to cut.',
     gone: 'That is not there any more.',
     no_shots: 'Add a clip first.',

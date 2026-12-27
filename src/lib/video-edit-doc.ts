@@ -27,13 +27,17 @@ export const VIDEO_EDIT_LIMITS = {
   /** Volumes along one sound, and places along one thing that moves. */
   points: 60,
   /** Beats in one piece of music. */
-  beats: 900,
-  /** The film, in seconds: three minutes at the export's rate is 180 MB, under the 250 MB an upload may be. */
-  lengthS: 180,
+  beats: 2000,
+  /**
+   * The film, in seconds: the ten minutes a posted video may be (post-video-limits.ts), less one, since a
+   * file's sound may run a moment past its pictures. One of up to four minutes is exported at its best;
+   * a longer one is packed tighter, to stay under the 250 MB an upload may be (video-edit-export-plan.ts).
+   */
+  lengthS: 599,
   /** The shortest anything on the timeline may be: one picture of a film at thirty a second. */
   shortestS: 0.03,
   /** A still picture's longest stay: a logo may stand over the whole film. */
-  pictureS: 180,
+  pictureS: 599,
   /** The longest source: a creation, or a file from the creator's computer. */
   sourceS: 7200,
   speedMin: 0.1,
@@ -95,6 +99,12 @@ export const VIDEO_EDIT_FITS = ['fill', 'fit', 'blur'] as const;
 export type VideoEditFit = (typeof VIDEO_EDIT_FITS)[number];
 export const VIDEO_EDIT_MOVES = ['none', 'in', 'out', 'left', 'right', 'up', 'down'] as const;
 export type VideoEditMove = (typeof VIDEO_EDIT_MOVES)[number];
+/** How a camera gets from one place to the next: gently at both ends, evenly, slow at first, or slow at the end. */
+export const VIDEO_EDIT_PACES = ['soft', 'even', 'launch', 'land'] as const;
+export type VideoEditPace = (typeof VIDEO_EDIT_PACES)[number];
+/** A camera that shakes: once, as a blow lands on the shot's first picture, or for as long as the shot lasts. */
+export const VIDEO_EDIT_SHAKES = ['once', 'through'] as const;
+export type VideoEditShake = (typeof VIDEO_EDIT_SHAKES)[number];
 export const VIDEO_EDIT_TURNS = [0, 90, 180, 270] as const;
 export type VideoEditTurn = (typeof VIDEO_EDIT_TURNS)[number];
 
@@ -113,6 +123,9 @@ export interface VideoEditFrame {
   /** The part of its move it goes through, where a moving shot was cut in two or held still. */
   moveFrom?: number;
   moveTo?: number;
+  /** Without one a slow move is even, and one from place to place is soft. */
+  pace?: VideoEditPace;
+  shake?: VideoEditShake;
 }
 
 /** One colour made another, wherever it is in the picture: the blue of a floor, and not the skin on it. */
@@ -145,6 +158,17 @@ export interface VideoEditFinish {
   faded: number;
   /** Black above and below, as a cinema film has on a television. */
   bars: boolean;
+}
+
+/** What is drawn over a shot's own picture: lines to its middle, lines across, or what hangs and falls in the air (video-edit-air.ts). */
+export const VIDEO_EDIT_AIRS = ['rush', 'streaks', 'dust', 'embers', 'rain', 'snow'] as const;
+export type VideoEditAirKind = (typeof VIDEO_EDIT_AIRS)[number];
+export interface VideoEditAir {
+  kind: VideoEditAirKind;
+  /** 0 to 100. */
+  much: number;
+  /** The colour of lines. White without one. */
+  ink?: string;
 }
 
 /** How a shot comes in from the one before it. `cut` has no length. */
@@ -216,6 +240,7 @@ export interface VideoEditShot extends Voiced {
   /** Where it is held on the way, in place of `frame`'s zoom and place. */
   places?: VideoEditFramePlace[];
   look: VideoEditLook;
+  air?: VideoEditAir;
   join: VideoEditJoin;
   /** Every take of this shot, by creation, in the order they were made. The one in use is `source`. Empty for a file. */
   takes: string[];
@@ -505,18 +530,19 @@ const DOC = shape({
     muted: flag,
     fadeIn: number(0, L.fadeMaxS),
     fadeOut: number(0, L.fadeMaxS),
-    lead: maybe(number(-L.lengthS, L.fadeMaxS)),
-    tail: maybe(number(-L.lengthS, L.fadeMaxS)),
+    lead: maybe(number(-L.lengthS, L.pictureS)),
+    tail: maybe(number(-L.lengthS, L.pictureS)),
     ramp: maybe(oneOf(VIDEO_EDIT_RAMPS)),
     rampFrom: maybe(number(0, 1)),
     rampTo: maybe(number(0, 1)),
     drawn: maybe(oneOf(VIDEO_EDIT_DRAWN)),
     places: maybe(list(shape({ at: moment, zoom: number(1, L.zoomMax), x: number(-1, 1), y: number(-1, 1) }), L.points)),
-    frame: shape({ fit: oneOf(VIDEO_EDIT_FITS), zoom: number(1, L.zoomMax), x: number(-1, 1), y: number(-1, 1), turn: oneOf(VIDEO_EDIT_TURNS), flip: flag, move: oneOf(VIDEO_EDIT_MOVES), moveFrom: maybe(number(0, 1)), moveTo: maybe(number(0, 1)) }),
+    frame: shape({ fit: oneOf(VIDEO_EDIT_FITS), zoom: number(1, L.zoomMax), x: number(-1, 1), y: number(-1, 1), turn: oneOf(VIDEO_EDIT_TURNS), flip: flag, move: oneOf(VIDEO_EDIT_MOVES), moveFrom: maybe(number(0, 1)), moveTo: maybe(number(0, 1)), pace: maybe(oneOf(VIDEO_EDIT_PACES)), shake: maybe(oneOf(VIDEO_EDIT_SHAKES)) }),
     look: shape({
       light: slider, contrast: slider, colour: slider, warmth: slider, shadows: maybe(slider), middle: maybe(slider), highlights: maybe(slider),
       swap: maybe(shape({ from: colour, to: colour, reach: number(5, 90) })),
     }),
+    air: maybe(shape({ kind: oneOf(VIDEO_EDIT_AIRS), much: amount, ink: maybe(colour) })),
     join: shape({ kind: oneOf(VIDEO_EDIT_JOINS), seconds: number(0, L.joinMaxS) }),
     takes: list(creationId, L.takes),
   }), L.shots),

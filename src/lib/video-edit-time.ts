@@ -24,6 +24,7 @@ import {
   type VideoEditText,
   type VideoEditTextPlace,
 } from './video-edit-doc';
+import { paced } from './video-edit-frame';
 
 export interface PlacedShot {
   shot: VideoEditShot;
@@ -262,8 +263,6 @@ export function levelAt(levels: readonly VideoEditLevel[] | undefined, moment: n
   return before.volume + (after.volume - before.volume) * part;
 }
 
-/** Things in motion start and stop gently. */
-const eased = (part: number): number => part * part * (3 - 2 * part);
 const mix = (from: number, to: number, part: number): number => from + (to - from) * part;
 
 /** Where a shot is held in the shape at a moment. */
@@ -271,7 +270,7 @@ export function framePlaceAt(placed: PlacedShot, time: number): Pick<VideoEditFr
   const { places, frame } = placed.shot;
   if (!places?.length) return { zoom: frame.zoom, x: frame.x, y: frame.y };
   const { before, after, part } = between(places, soundTime(placed, time));
-  const to = eased(part);
+  const to = paced(frame.pace ?? 'soft', part);
   return { zoom: mix(before.zoom, after.zoom, to), x: mix(before.x, after.x, to), y: mix(before.y, after.y, to) };
 }
 
@@ -279,7 +278,7 @@ export function framePlaceAt(placed: PlacedShot, time: number): Pick<VideoEditFr
 export function layerPlaceAt({ item, start }: PlacedItem<VideoEditLayer>, time: number): Omit<VideoEditLayerPlace, 'at'> {
   if (!item.places?.length) return { x: item.x, y: item.y, width: item.width, turn: item.turn, opacity: item.opacity };
   const { before, after, part } = between(item.places, time - start);
-  const to = eased(part);
+  const to = paced('soft', part);
   return {
     x: mix(before.x, after.x, to), y: mix(before.y, after.y, to), width: mix(before.width, after.width, to),
     turn: mix(before.turn, after.turn, to), opacity: mix(before.opacity, after.opacity, to),
@@ -290,7 +289,7 @@ export function layerPlaceAt({ item, start }: PlacedItem<VideoEditLayer>, time: 
 export function textPlaceAt({ item, start }: PlacedItem<VideoEditText>, time: number): Omit<VideoEditTextPlace, 'at'> {
   if (!item.places?.length) return { x: item.x, y: item.y, size: item.size };
   const { before, after, part } = between(item.places, time - start);
-  const to = eased(part);
+  const to = paced('soft', part);
   return { x: mix(before.x, after.x, to), y: mix(before.y, after.y, to), size: mix(before.size, after.size, to) };
 }
 

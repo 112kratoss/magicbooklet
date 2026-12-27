@@ -7,6 +7,7 @@
  */
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
 import type { GenerationModelDescriptor } from './generation-model-catalog';
+import { lean } from './video-edit-change';
 import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_CUT, forwards, type VideoEditAspect, type VideoEditDoc } from './video-edit-doc';
 import { nearestAspect } from './video-edit-frame';
 import { makeShot, type FilmSkip } from './video-edit-ops';
@@ -140,13 +141,14 @@ export const filmSkip = (kind: FilmKind): FilmSkip => ({ start: FILM_REPEAT_S, .
  * seen, cropped and coloured, so the new shot goes on from that. A take goes into the same shot, where
  * all that was done to it is done again: it starts on the clip's own first picture, in the clip's own
  * shape, the way round it was filmed. The look of the whole film is over the new shot too, so it is in
- * neither: grain and bars would be there twice.
+ * neither: grain and bars would be there twice. Nor are the lines or the dust drawn over it, which
+ * would be in what is filmed for good, or a shake, which would begin it off its place.
  */
 export function filmPictureDoc(doc: VideoEditDoc, shotId: string, kind: FilmKind, own: { width: number; height: number }): VideoEditDoc {
   const film = { ...doc };
   delete film.finish;
   const shots = doc.shots.filter((shot) => shot.id === shotId).map((shot) => (kind === 'take'
     ? { ...makeShot({ media: shot.media, source: forwards(shot.source), seconds: shot.media === 'picture' ? shot.out : shot.long }), id: shot.id, takes: shot.takes }
-    : { ...shot, join: { ...VIDEO_EDIT_CUT } }));
+    : lean({ ...shot, air: undefined, frame: lean({ ...shot.frame, shake: undefined }), join: { ...VIDEO_EDIT_CUT } })));
   return { ...film, aspect: kind === 'take' ? nearestAspect(own) : doc.aspect, shots, layers: [], texts: [], sounds: [] };
 }

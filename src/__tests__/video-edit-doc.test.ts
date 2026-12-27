@@ -72,7 +72,7 @@ describe('an edit document', () => {
   it('refuses a number that is not one, and a film over its length', () => {
     const doc = full();
     expect(pathsOf({ ...doc, shots: [{ ...doc.shots[0], speed: Number.NaN }, ...doc.shots.slice(1)] })).toContain('shots[0].speed');
-    const long = editOf(100);
+    const long = editOf(VIDEO_EDIT_LIMITS.lengthS / 2 + 10);
     const other = { ...long.shots[0], id: 'sother', source: { kind: 'creation' as const, id: creationId(2) }, takes: [creationId(2)] };
     expect(pathsOf({ ...long, shots: [long.shots[0], other] })).toContain('shots');
   });

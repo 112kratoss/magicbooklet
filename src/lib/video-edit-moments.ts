@@ -120,6 +120,27 @@ export function levelPart(doc: VideoEditDoc, id: string, from: number, to: numbe
   return levels.length > L.points ? no('too_many') : yes(heard.save(levels), id);
 }
 
+/** Makes lines louder, each by its own decibels: a voice by itself, and what a caption writes down by the shots it is said in. */
+export function raiseLines(doc: VideoEditDoc, lines: ReadonlyArray<{ id: string; start: number; end: number; short: number }>): VideoEditChange {
+  const plan = planVideoEdit(doc);
+  let next = doc;
+  for (const { id, start, end, short } of lines) {
+    const louder = (volume: number) => Math.round(within(volume * 10 ** (short / 20), 0, L.volumeMax, volume) * 1000) / 1000;
+    const voice = next.sounds.find((sound) => sound.id === id);
+    if (voice) {
+      next = { ...next, sounds: swap(next.sounds, { ...voice, volume: louder(voice.volume) }) };
+      continue;
+    }
+    for (const placed of plan.shots) {
+      const [from, to] = [Math.max(start, placed.from), Math.min(end, placed.to)];
+      if (placed.shot.media === 'picture' || placed.shot.muted || to - from < 0.1) continue;
+      const change = levelPart(next, placed.shot.id, from, to, louder(levelAt(placed.shot.levels, soundTime(placed, (from + to) / 2))));
+      if (change.ok) next = change.doc;
+    }
+  }
+  return next === doc ? no('gone') : yes(next);
+}
+
 /* ------------------------------------------------ places ------------------------------------------------ */
 
 const near = (time: number, from: number, to: number): number => clamp(time, from, Math.max(from, to));

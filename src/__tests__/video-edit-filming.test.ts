@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk } from '@/lib/video-edit-filming';
 import { createEditFilming, type FilmingDeps, type FilmSendAnswer } from '@/lib/video-edit-filming-run';
-import { validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
+import { VIDEO_EDIT_LIMITS, validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { readEditCreation } from '@/lib/video-edit-library';
 import { addFilmedShot, addText, removeShots, setJoin, setShot, settleSource, trimShot, turnShot } from '@/lib/video-edit-ops';
 import type { EditSources, EditSourceState } from '@/lib/video-edit-sources';
@@ -106,6 +106,15 @@ describe('the picture a new shot starts from', () => {
     expect(validateVideoEditDoc(doc)).toEqual([]);
   });
 
+  it('has no lines or dust drawn on it, which would be in what is filmed for good, and stands still', () => {
+    const drawn = made(setShot(styled, id, { air: { kind: 'rush', much: 60 }, frame: { shake: 'through' } }));
+    for (const kind of ['next', 'take'] as const) {
+      const [shot] = filmPictureDoc(drawn, id, kind, { width: 1280, height: 720 }).shots;
+      expect(shot).not.toHaveProperty('air');
+      expect(shot.frame).not.toHaveProperty('shake');
+    }
+  });
+
   it('is the clip’s real beginning for another take of one that is played backwards', () => {
     const turned = made(turnShot(styled, id));
     expect(turned.shots[0].source.back).toBe(true);
@@ -157,7 +166,7 @@ describe('filming a shot', () => {
   });
 
   it('sends nothing that would not fit, or without its picture', async () => {
-    const long = editOf(100, 78);
+    const long = editOf(VIDEO_EDIT_LIMITS.lengthS - 80, 78);
     const full = room(long, []);
     await expect(full.filming.film({ kind: 'next', shotId: long.shots[1].id, nextId: null }, ask({ kind: 'next' }), plain)).resolves.toBe(false);
     expect(full.filming.getState().trouble).toMatchObject({ why: 'room', refusal: 'too_long' });

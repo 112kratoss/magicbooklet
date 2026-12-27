@@ -309,6 +309,8 @@ export async function canExportEdit(doc: VideoEditDoc, settings: EditExportSetti
 
 /** One sound as it goes into the film. */
 interface Laid {
+  /** What it is: a shot's own, a thing's on top, a voice by its id, or any other. */
+  of: string;
   source: VideoEditSource;
   start: number;
   end: number;
@@ -330,28 +332,30 @@ const goesOn = (one: PlacedShot | undefined, next: PlacedShot | undefined): bool
 );
 
 function soundsOf(plan: VideoEditPlan): Laid[] {
+  // A picture held in a clip has no sound of its own: the clip may go on under it without a break.
+  const clips = plan.shots.filter(({ shot }) => shot.media !== 'picture');
   return [
-    ...plan.shots.flatMap((placed, index): Laid[] => (placed.shot.media === 'picture' ? [] : [{
-      source: placed.shot.source, start: placed.from, end: placed.to, from: Math.max(0, soundTime(placed, placed.from)), to: Math.min(placed.shot.long, soundTime(placed, placed.to)),
+    ...clips.map((placed, index): Laid => ({
+      of: 'shot', source: placed.shot.source, start: placed.from, end: placed.to, from: Math.max(0, soundTime(placed, placed.from)), to: Math.min(placed.shot.long, soundTime(placed, placed.to)),
       momentAt: (time) => soundTime(placed, time), volumeAt: (time) => shotVolumeAt(plan, placed, time), pitch: placed.shot.pitch, effect: placed.shot.effect,
-      joined: { start: goesOn(plan.shots[index - 1], placed), end: goesOn(placed, plan.shots[index + 1]) },
-    }])),
+      joined: { start: goesOn(clips[index - 1], placed), end: goesOn(placed, clips[index + 1]) },
+    })),
     ...plan.layers.flatMap(({ item, start, end }): Laid[] => (item.media === 'picture' || item.muted ? [] : [{
-      source: item.source, start, end, from: item.in, to: item.in + end - start, momentAt: (time) => item.in + time - start, volumeAt: () => item.volume,
+      of: 'layer', source: item.source, start, end, from: item.in, to: item.in + end - start, momentAt: (time) => item.in + time - start, volumeAt: () => item.volume,
     }])),
     ...plan.sounds.map((placed): Laid => ({
-      source: placed.item.source, start: placed.start, end: placed.end, from: placed.item.in, to: soundSourceTime(placed, placed.end),
+      of: placed.item.role === 'voice' ? placed.item.id : 'sound', source: placed.item.source, start: placed.start, end: placed.end, from: placed.item.in, to: soundSourceTime(placed, placed.end),
       momentAt: (time) => soundSourceTime(placed, time), volumeAt: (time) => soundVolumeAt(plan, placed, time), pitch: placed.item.pitch, effect: placed.item.effect,
     })),
   ];
 }
 
-/** The film's whole sound, mixed as the player mixes it. Null for a film with none. */
-async function mixSound(plan: VideoEditPlan, fileOf: EditFileOf, signal: AbortSignal | undefined, forTheWeb: boolean): Promise<AudioBuffer | null> {
-  const context = new OfflineAudioContext(2, Math.max(1, Math.ceil(plan.length * SOUND_RATE)), SOUND_RATE);
+/** Sounds laid into one mix, each as loud, as fast and as changed as the film has it, and what comes of it. Null where nothing is heard. */
+async function mixOf(sounds: readonly Laid[], seconds: number, fileOf: EditFileOf, signal: AbortSignal | undefined): Promise<AudioBuffer | null> {
+  const context = new OfflineAudioContext(2, Math.max(1, Math.ceil(seconds * SOUND_RATE)), SOUND_RATE);
   const rest = restFor(signal);
   let heard = false;
-  for (const { source, start, end, from, to, momentAt, volumeAt, pitch, effect, joined } of soundsOf(plan)) {
+  for (const { source, start, end, from, to, momentAt, volumeAt, pitch, effect, joined } of sounds) {
     if (signal?.aborted) return null;
     const steps = Math.max(2, Math.ceil((end - start) / VOLUME_STEP_S) + 1);
     const volumes = Float32Array.from({ length: steps }, (_, index) => volumeAt(Math.min(end - 1e-6, start + ((end - start) * index) / (steps - 1))));
@@ -379,15 +383,78 @@ async function mixSound(plan: VideoEditPlan, fileOf: EditFileOf, signal: AbortSi
     node.start(start, 0, end - start);
     heard = true;
   }
-  if (!heard || signal?.aborted) return null;
-  const mixed = await context.startRendering();
-  const sides = [mixed.getChannelData(0), mixed.getChannelData(1)];
+  return heard && !signal?.aborted ? context.startRendering() : null;
+}
+
+const sidesOf = (mixed: AudioBuffer): Float32Array[] => [mixed.getChannelData(0), mixed.getChannelData(1)];
+
+/** The film's whole sound, mixed as the player mixes it. Null for a film with none. */
+async function mixSound(plan: VideoEditPlan, fileOf: EditFileOf, signal: AbortSignal | undefined, forTheWeb: boolean): Promise<AudioBuffer | null> {
+  const mixed = await mixOf(soundsOf(plan), plan.length, fileOf, signal);
+  if (!mixed || signal?.aborted) return null;
+  const sides = sidesOf(mixed);
   if (forTheWeb) {
     const louder = gainToWeb(loudnessOf(sides, SOUND_RATE));
     if (Math.abs(louder - 1) > 0.02) for (const side of sides) for (let index = 0; index < side.length; index++) side[index] *= louder;
   }
   limitSound(sides, SOUND_RATE);
   return mixed;
+}
+
+/** What some sounds are between two moments of the film, as a film of its own. */
+const partOfSounds = (sounds: readonly Laid[], from: number, to: number): Laid[] => sounds.flatMap((sound) => {
+  const [start, end] = [Math.max(sound.start, from), Math.min(sound.end, to)];
+  if (end - start < 0.02) return [];
+  return [{
+    ...sound, start: start - from, end: end - from, from: Math.max(0, sound.momentAt(start)), to: sound.momentAt(end),
+    momentAt: (time: number) => sound.momentAt(time + from), volumeAt: (time: number) => sound.volumeAt(time + from),
+  }];
+});
+
+/** A line somebody says that the rest of the film covers. */
+export interface CoveredLine {
+  /** The voice, or the caption that writes it down. */
+  id: string;
+  /** Moments of the film. */
+  start: number;
+  end: number;
+  words: string;
+  /** How much louder it has to be, in decibels. */
+  short: number;
+}
+
+/** A line is understood when it is this many decibels louder than all else, and one that is not is brought to the second. */
+const CLEAR_DB = 4;
+const RAISED_DB = 7;
+
+/**
+ * Listens to every line of a film against the music and the noise there is while it is said: a voice
+ * by itself, and what a caption writes down by the shots under it. `lines` is how many there were.
+ */
+export async function coveredLines(doc: VideoEditDoc, fileOf: EditFileOf, signal?: AbortSignal): Promise<{ lines: number; covered: CoveredLine[] }> {
+  const plan = planVideoEdit(doc);
+  const sounds = soundsOf(plan);
+  const voices = plan.sounds.filter(({ item }) => item.role === 'voice').map(({ item, start, end }) => ({ id: item.id, start, end, words: item.name, by: item.id }));
+  const said = plan.texts
+    .filter(({ item, start, end }) => item.caption && !voices.some((voice) => Math.min(voice.end, end) - Math.max(voice.start, start) > 0.1))
+    .map(({ item, start, end }) => ({ id: item.id, start, end, words: item.words, by: 'shot' }));
+  const covered: CoveredLine[] = [];
+  let lines = 0;
+  for (const { by, ...line } of [...voices, ...said].sort((one, other) => one.start - other.start)) {
+    const heard = partOfSounds(sounds, line.start, line.end);
+    const loudness = async (part: Laid[]) => {
+      const mixed = part.length > 0 ? await mixOf(part, line.end - line.start, fileOf, signal) : null;
+      return mixed ? loudnessOf(sidesOf(mixed), SOUND_RATE) : Number.NEGATIVE_INFINITY;
+    };
+    const voice = await loudness(heard.filter(({ of }) => of === by));
+    // A caption over a shot that is silent writes down nothing that is said.
+    if (!Number.isFinite(voice)) continue;
+    lines += 1;
+    const over = voice - (await loudness(heard.filter(({ of }) => of !== by)));
+    if (over < CLEAR_DB) covered.push({ ...line, short: RAISED_DB - over });
+    if (signal?.aborted) break;
+  }
+  return { lines, covered };
 }
 
 interface Frames {

@@ -4,7 +4,7 @@
  * canvas and the export's full one are the same picture at two sizes.
  */
 import {
-  VIDEO_EDIT_ASPECTS, type VideoEditAspect, type VideoEditCrop, type VideoEditFace, type VideoEditFinish, type VideoEditFrame, type VideoEditJoinKind, type VideoEditLayer, type VideoEditLook, type VideoEditText,
+  VIDEO_EDIT_ASPECTS, type VideoEditAspect, type VideoEditCrop, type VideoEditFace, type VideoEditFinish, type VideoEditFrame, type VideoEditJoinKind, type VideoEditLayer, type VideoEditLook, type VideoEditPace, type VideoEditShake, type VideoEditText,
 } from './video-edit-doc';
 
 export interface Size {
@@ -20,6 +20,16 @@ export interface Placed extends Size {
   flip: boolean;
 }
 
+/** How far a movement has come, 0 to 1, when this part of its time is gone. */
+export function paced(pace: VideoEditPace, part: number): number {
+  switch (pace) {
+    case 'even': return part;
+    case 'launch': return part ** 3;
+    case 'land': return 1 - (1 - part) ** 3;
+    case 'soft': return part * part * (3 - 2 * part);
+  }
+}
+
 /** How much closer a slow camera move stands, which is the room it moves in. */
 export const MOVE_ZOOM = 1.14;
 
@@ -30,7 +40,7 @@ export function placeShot(frame: VideoEditFrame, natural: Size, stage: Size, par
   const scales = [stage.width / Math.max(1, seen.width), stage.height / Math.max(1, seen.height)];
   const scale = cover ? Math.max(...scales) : Math.min(...scales);
   const { moveFrom = 0, moveTo = 1 } = frame;
-  const through = moveFrom + (moveTo - moveFrom) * Math.min(1, Math.max(0, part));
+  const through = paced(frame.pace ?? 'even', moveFrom + (moveTo - moveFrom) * Math.min(1, Math.max(0, part)));
   const closer = frame.move === 'none' ? 1 : frame.move === 'in' ? 1 + (MOVE_ZOOM - 1) * through : frame.move === 'out' ? MOVE_ZOOM - (MOVE_ZOOM - 1) * through : MOVE_ZOOM;
   const size: Size = { width: natural.width * scale * frame.zoom * closer, height: natural.height * scale * frame.zoom * closer };
   const drawn: Size = across ? { width: size.height, height: size.width } : size;
@@ -132,9 +142,22 @@ export function strikeEffect(kind: VideoEditJoinKind, since: number, seconds: nu
   const none: StrikeEffect = { scale: 1, x: 0, y: 0, white: 0, ink: null };
   if (kind === 'flash') return { ...none, white: left ** 1.6 };
   if (kind === 'impact') return { ...none, ink: left > 0.5 ? 'turned' : left > 0 ? 'stark' : null };
-  if (kind !== 'shake') return none;
-  const force = left * left;
-  return { ...none, scale: 1 + 0.075 * force, x: 0.02 * force * Math.sin(since * 2 * Math.PI * 17), y: 0.016 * force * Math.cos(since * 2 * Math.PI * 13 + 1) };
+  return kind === 'shake' ? { ...none, ...shaken(left * left, since) } : none;
+}
+
+/** A camera shaken with a force: closer by the room it needs, and never where it was a picture ago. Its places are parts of the stage's height. */
+const shaken = (force: number, since: number): Pick<StrikeEffect, 'scale' | 'x' | 'y'> => ({
+  scale: 1 + 0.075 * force, x: 0.02 * force * Math.sin(since * 2 * Math.PI * 17), y: 0.016 * force * Math.cos(since * 2 * Math.PI * 13 + 1),
+});
+
+/** How long a shake that comes once takes to settle. */
+const SHAKE_S = 0.5;
+
+/** How a shot's own shake moves it, so many seconds after it began. Null where it stands still. */
+export function shakeAt(shake: VideoEditShake | undefined, since: number): Pick<StrikeEffect, 'scale' | 'x' | 'y'> | null {
+  if (shake === 'through') return shaken(0.34, since);
+  const left = shake === 'once' ? Math.max(0, 1 - Math.max(0, since) / SHAKE_S) : 0;
+  return left > 0 ? shaken(left * left, since) : null;
 }
 
 /** The whole film's look in the numbers it is drawn with, for a stage of any size. */
