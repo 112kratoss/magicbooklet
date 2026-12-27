@@ -8,7 +8,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(77);
+select plan(85);
 
 select ok((select relrowsecurity from pg_class where oid = 'public.video_edits'::regclass), 'video_edits has row-level security enabled');
 select is(
@@ -180,6 +180,16 @@ select is(public.keep_video_edit_version('7e100000-0000-4000-8000-000000000001',
 select pg_temp.age('40 minutes');
 select is(pg_temp.save(7, 'six'), 'saved', 'a save goes on where there is no room for a version');
 select is(array_length(pg_temp.kept(), 1), 3, 'and none is lost by it');
+-- Looking through the versions: each is put in the edit and saved, and what is on the screen is put by before the next.
+update public.video_edit_versions set title = null where title = 'Named';
+select is(public.keep_video_edit_version('7e100000-0000-4000-8000-000000000001', current_setting('edit_test.id')::uuid, null, 3) ->> 'status', 'kept', 'what is on the screen is put by before the first is opened');
+select is(pg_temp.kept(), array['Best:two', '-:four', '-:six'], 'in the place of the oldest without a name');
+select is(pg_temp.save(8, 'four'), 'saved', 'an earlier version is put back');
+select is(public.keep_video_edit_version('7e100000-0000-4000-8000-000000000001', current_setting('edit_test.id')::uuid, null, 3) ->> 'status', 'kept', 'and put by before another');
+select is(pg_temp.save(9, 'two'), 'saved', 'the one with a name as well');
+select is(public.keep_video_edit_version('7e100000-0000-4000-8000-000000000001', current_setting('edit_test.id')::uuid, null, 3) ->> 'title', 'Best', 'which is the one there is, and keeps its name');
+select is(pg_temp.kept(), array['Best:two', '-:four', '-:six'], 'no copy is made of either, and none is pushed out');
+select is(public.keep_video_edit_version('7e100000-0000-4000-8000-000000000001', current_setting('edit_test.id')::uuid, null, 1) ->> 'status', 'kept', 'also where there is no room for one more');
 select is(
   public.keep_video_edit_version('7e200000-0000-4000-8000-000000000002', current_setting('edit_test.id')::uuid, 'Mine now', 3),
   '{"status":"not_found"}'::jsonb, 'another account''s edit is not found'

@@ -45,6 +45,15 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
   const heading = useRef<HTMLHeadingElement | null>(null);
   // Made once for a new edit and sent again with every retry, so a lost answer makes no second one.
   const key = useRef<string | null>(null);
+  /** The clips an edit was asked for with, until it is made: the page's own button starts it with them where the first try failed. */
+  const [owed, setOwed] = useState(clips);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -66,9 +75,15 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
   const start = async (from: readonly string[] | null) => {
     setMaking(true);
     key.current ??= crypto.randomUUID();
+    const notMade = (message: string) => {
+      setMaking(false);
+      if (here.current) pushToast({ tone: 'error', message });
+    };
     let doc = createVideoEditDoc(words.untitled);
     if (from) {
-      const found = await library.find(from).catch(() => new Map<string, EditCreation | null>());
+      const found = await library.find(from).catch(() => null);
+      // A library that does not answer has not said that the clips are gone: an edit without them is not what was asked for.
+      if (!found) return notMade(words.notMade);
       const visuals = await Promise.all(from.map(async (id) => {
         const creation = found.get(id);
         if (!creation?.url || creation.kind === 'sound') return null;
@@ -76,22 +91,29 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
         return facts && { media: creation.kind === 'clip' ? 'clip' as const : 'picture' as const, source: { kind: 'creation' as const, id }, seconds: facts.seconds, facts };
       }));
       const usable = visuals.filter((visual) => visual !== null);
+      if (usable.length === 0) {
+        // The library has answered, and none of them can be used: the next press is for an edit without them.
+        setOwed(null);
+        return notMade(words.notAdded(from.length));
+      }
       const added = addShots({ ...doc, aspect: usable[0] ? nearestAspect(usable[0].facts) : doc.aspect }, usable.map(({ media, source, seconds }) => ({ media, source, seconds })));
       if (added.ok) doc = added.doc;
       const lost = from.length - (added.ok ? usable.length : 0);
-      if (lost > 0) pushToast({ tone: 'info', message: words.notAdded(lost) });
+      if (lost > 0 && here.current) pushToast({ tone: 'info', message: words.notAdded(lost) });
     }
     const answer = await api.create(key.current, doc);
+    // Somebody who went elsewhere meanwhile is not pulled back. What was made is in the list.
+    if (!here.current) return;
     if (answer.ok) {
+      setOwed(null);
       const address = videoEditAddress({ id: answer.body.edit.id });
       // An edit started from clips takes the place of the address that asked for it: Back leads to where they were chosen.
       if (from) router.replace(address);
       else router.push(address);
       return;
     }
-    setMaking(false);
     if (answer.code === 'EDIT_LIMIT_REACHED') key.current = null;
-    pushToast({ tone: 'error', message: answer.code === 'EDIT_LIMIT_REACHED' ? words.full(Number(answer.body.limit) || 50) : words.notMade });
+    notMade(answer.code === 'EDIT_LIMIT_REACHED' ? words.full(Number(answer.body.limit) || 50) : words.notMade);
   };
 
   const began = useRef(false);
@@ -144,7 +166,7 @@ export default function EditList({ clips }: { clips: readonly string[] | null })
             <Text variant="bodySm" className="mt-2">{full && load.status === 'ready' ? words.full(load.limit) : words.intro}</Text>
           </div>
           <div className="hidden lg:block">
-            <Button variant="primary" icon={Plus} iconPosition="start" pending={making} disabled={full} onClick={() => void start(null)}>{words.start}</Button>
+            <Button variant="primary" icon={Plus} iconPosition="start" pending={making} disabled={full} onClick={() => void start(owed)}>{words.start}</Button>
           </div>
         </header>
         <StatusCallout icon={MonitorSmartphone} title={VIDEO_EDIT_WORDS.small.title} body={words.small} className="mt-6 lg:hidden" />

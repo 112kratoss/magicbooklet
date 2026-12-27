@@ -241,6 +241,18 @@ describe('creator auth return paths', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('A project holds 1 to 50 different creations.');
   });
 
+  // A film from the video editor (`?film=`), whose clips may none of them be a shot a project can hold.
+  it('posts a film by itself where a project would have no shots, and keeps its name through sign-in', async () => {
+    render(await NewPostPage({ searchParams: Promise.resolve({ project: '1', film: 'mabc12' }) }));
+    expect(screen.getByTestId('auth-boundary')).toHaveTextContent('Post composer');
+    expect(screen.getByTestId('auth-boundary')).toHaveAttribute('data-return-to', '/post/new?project=1&film=mabc12');
+    cleanup();
+
+    // The same where the project itself was refused: the film is there to be posted all the same.
+    render(await NewPostPage({ searchParams: Promise.resolve({ project: '1', generationIds: 'not-an-id', film: 'mabc12' }) }));
+    expect(screen.getByTestId('auth-boundary')).toHaveTextContent('Post composer');
+  });
+
   // A template run's Publish & share: the run to go back to, and the share once published.
   it('keeps the way back and the share through sign-in', async () => {
     render(await NewPostPage({

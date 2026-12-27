@@ -48,4 +48,22 @@ describe('an edit whose page was left', () => {
     await vi.advanceTimersByTimeAsync(11_000);
     expect(said).toEqual(['list', 'edit']);
   });
+
+  it('is left to the page that opens it after all that waiting, and to no other', async () => {
+    vi.useFakeTimers();
+    const [late, stored, listed] = [vi.fn(), vi.fn(), vi.fn()];
+    const one = held();
+    editLeaves('late', new Promise(() => {}), late);
+    editLeaves('stored', one.stored, stored);
+    editLeaves('listed', new Promise(() => {}), listed);
+    one.end();
+    const opened = Promise.all([editsAreStored('late'), editsAreStored('stored'), editsAreStored()]);
+    await vi.advanceTimersByTimeAsync(15_100);
+    await opened;
+    // The list is only looked at: whatever is still coming may come. One that was stored has nothing more to come.
+    expect([late, stored, listed].map((letGo) => letGo.mock.calls.length)).toEqual([1, 0, 0]);
+    // Let go once, and waited for by nobody else.
+    await editsAreStored('late');
+    expect(late).toHaveBeenCalledTimes(1);
+  });
 });

@@ -5,7 +5,8 @@ import { Loader2, Trash2 } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
-import { VIDEO_EDIT_LIMITS } from '@/lib/video-edit-doc';
+import { useConfirmation } from '@/components/useConfirmation';
+import { VIDEO_EDIT_LIMITS, plainVideoEditName } from '@/lib/video-edit-doc';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import type { VideoEditVersion } from '@/lib/video-edits';
 import { useEditDoc, useEditRoom } from '@/lib/use-video-edit';
@@ -20,6 +21,7 @@ const when = (iso: string): string => new Intl.DateTimeFormat(undefined, { weekd
 /** The edit as it once was: each version kept is opened with one press, and one Undo takes that back. */
 export default function EditVersions({ onClose }: { onClose: () => void }) {
   const { id, api, saves, studio, known } = useEditRoom();
+  const askToConfirm = useConfirmation();
   const empty = useEditDoc().shots.length === 0;
   const [listed, setListed] = useState<VideoEditVersion[] | 'loading' | 'failed'>('loading');
   const [most, setMost] = useState<number>(VIDEO_EDIT_LIMITS.versions);
@@ -36,25 +38,20 @@ export default function EditVersions({ onClose }: { onClose: () => void }) {
     void Promise.resolve().then(read);
   }, [read]);
 
-  /** What is on the screen, stored: a version is made of what is stored. */
-  const stored = async (): Promise<boolean> => {
-    await saves.flush();
-    return saves.getState() === 'saved';
-  };
   const during = async (what: string, work: () => Promise<void>) => {
     setBusy(what);
     await work().catch(() => {});
     setBusy(null);
   };
-  /** Puts by what there is now. What went wrong is said, and nothing further is done. */
+  /** Puts by what there is now, which is stored first: a version is made of what is stored. What went wrong is said, and nothing further is done. */
   const putBy = async (title: string | null, failed: string): Promise<boolean> => {
-    const answer = (await stored()) ? await api.keepVersion(id, title) : null;
+    const answer = (await saves.flush()) ? await api.keepVersion(id, title) : null;
     if (!answer?.ok) pushToast({ tone: 'error', message: answer?.code === 'EDIT_VERSION_LIMIT_REACHED' ? words.allNamed(most) : failed });
     return Boolean(answer?.ok);
   };
 
   const keep = () => during('new', async () => {
-    if (!(await putBy(name.trim() || null, words.notKept))) return;
+    if (!(await putBy(plainVideoEditName(name, VIDEO_EDIT_LIMITS.nameLength) || null, words.notKept))) return;
     setName('');
     pushToast({ tone: 'success', message: words.kept });
     await read();
@@ -71,7 +68,8 @@ export default function EditVersions({ onClose }: { onClose: () => void }) {
     pushToast({ tone: 'success', message: words.opened });
     onClose();
   });
-  const remove = (version: VideoEditVersion) => during(version.id, async () => {
+  const remove = (version: VideoEditVersion, called: string) => during(version.id, async () => {
+    if (!(await askToConfirm(words.removeAsk(called)))) return;
     const answer = await api.removeVersion(id, version.id);
     if (answer.ok || answer.status === 404) setListed((now) => (Array.isArray(now) ? now.filter((other) => other.id !== version.id) : now));
     else pushToast({ tone: 'error', message: words.notRemoved });
@@ -110,7 +108,7 @@ export default function EditVersions({ onClose }: { onClose: () => void }) {
                     <Text as="p" variant="bodySm">{[version.title ? time : null, VIDEO_EDIT_WORDS.list.about(version.summary.shots, version.summary.seconds)].filter(Boolean).join(' · ')}</Text>
                   </div>
                   <Button variant="secondary" ariaLabel={words.openNamed(called)} pending={busy === version.id} disabled={busy !== null} onClick={() => void open(version)}>{words.open}</Button>
-                  <EditIconButton icon={Trash2} label={words.removeNamed(called)} disabled={busy !== null} onClick={() => void remove(version)} />
+                  <EditIconButton icon={Trash2} label={words.removeNamed(called)} disabled={busy !== null} onClick={() => void remove(version, called)} />
                 </li>
               );
             })}

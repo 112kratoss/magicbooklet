@@ -8,6 +8,7 @@ import { Button, Text } from '@/components/DesignSystem';
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_LIMITS, type VideoEditAspect } from '@/lib/video-edit-doc';
 import { renameEdit, setAspect } from '@/lib/video-edit-ops';
+import { editIsHeldBack } from '@/lib/video-edit-saves';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditRoom, useEditSaveState, useEditStudio } from '@/lib/use-video-edit';
 
@@ -25,7 +26,7 @@ export default function EditBar({ onExport, onKeys, onVersions }: { onExport: ()
   const nothing = useEditStudio((state) => state.selection === null);
   const save = useEditSaveState();
   const [typed, setTyped] = useState<string | null>(null);
-  const troubled = save === 'conflict' || save === 'signed_out' || save === 'refused' || save === 'gone' || save === 'retrying';
+  const troubled = editIsHeldBack(save) || save === 'gone';
   const commit = () => {
     if (typed !== null && typed.trim() !== doc.name) studio.change((now) => renameEdit(now, typed));
     setTyped(null);

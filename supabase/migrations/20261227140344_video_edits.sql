@@ -197,7 +197,9 @@ end;
 $$;
 
 -- Puts the stored edit by as a version. The row is locked, so two at once cannot both take the last
--- place. The same document is not kept twice: a name given to it again is put on the one there is.
+-- place. The same document is not kept twice, however long ago it was: whoever looks through the
+-- versions puts by what is on the screen before each one, and copies of those that were just looked at
+-- would push the oldest out. A name given to one again is put on the one there is.
 create function public.keep_video_edit_version(
   p_user_id uuid,
   p_edit_id uuid,
@@ -229,11 +231,11 @@ begin
 
   select * into v_version
   from public.video_edit_versions
-  where edit_id = p_edit_id
+  where edit_id = p_edit_id and doc = v_edit.doc
   order by as_of desc, created_at desc
   limit 1;
 
-  if found and v_version.doc = v_edit.doc then
+  if found then
     if p_title is not null then
       update public.video_edit_versions
       set title = p_title

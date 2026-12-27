@@ -1,25 +1,23 @@
 /** Puts an open edit together: its document, player, files, saves and what is made for it, and takes it all down again. */
 import { createGenerationIdempotencyKey } from './generation-idempotency-client';
-import { isAmbiguousWebStartFailure, requestWebGenerationStart, WebCatalogRequestError } from './generation-model-client';
-import { announceGenerationFollowedOnPage, announceGenerationLeftOnPage, announceGenerationSettledOnPage, announceGenerationStarted } from './generation-status-client';
+import { announceGenerationFollowedOnPage, announceGenerationLeftOnPage, announceGenerationSettledOnPage } from './generation-status-client';
 import { createLayoutSessionFetch, type LayoutSession } from './layout-session-fetch';
 import { uploadMediaToTemporaryStorage } from './temporary-media-upload';
 import { editPlanOf, fileOfRoom, type EditRoom } from './use-video-edit';
-import { createEditApi, type EditApi } from './video-edit-api';
-import { VIDEO_EDIT_LIMITS, sourceKey } from './video-edit-doc';
+import { createEditApi } from './video-edit-api';
+import { VIDEO_EDIT_LIMITS, sourceKey, type VideoEditDoc } from './video-edit-doc';
 import { createEditFiles } from './video-edit-files';
 import { createEditFilming } from './video-edit-filming-run';
-import { editLeaves } from './video-edit-leaving';
 import { createEditLibrary } from './video-edit-library';
 import { createEditLookMaker } from './video-edit-look';
-import type { EditSoundAsk } from './video-edit-made-sounds';
-import { settleSource } from './video-edit-ops';
+import { settleSources } from './video-edit-ops';
 import { createEditPainter } from './video-edit-paint';
 import { createEditPlayer } from './video-edit-player';
 import { createEditSaves } from './video-edit-saves';
+import { sendShot, sendSound } from './video-edit-send';
 import { createEditMaking } from './video-edit-sound-run';
 import { createEditSources } from './video-edit-sources';
-import type { StartAnswer } from './video-edit-starts';
+import { createStartKeeper } from './video-edit-start-keeper';
 import { createEditStrips } from './video-edit-strips';
 import { createEditStudio } from './video-edit-studio';
 import type { StoredVideoEdit } from './video-edits';
@@ -27,7 +25,16 @@ import type { StoredVideoEdit } from './video-edits';
 export interface OpenRoom extends EditRoom {
   /** Reads the edit's clips and follows its changes. Until then nothing happens in it: React may make a room and never show it. */
   begin(): void;
-  dispose(): void;
+  /** Takes it down. Resolves once what was left of it to do is done: its last save, and a start that was on its way. */
+  dispose(): Promise<void>;
+  /** The edit is open anew: whatever is still to come of this room keeps its hands off it. */
+  letGo(): void;
+}
+
+/** Somebody is writing: in a field of the page, or in one of a dialog over it. */
+function isWriting(): boolean {
+  const at = document.activeElement;
+  return at instanceof HTMLElement && (at.isContentEditable || at.matches('textarea, input:not([type]), input[type="text"], input[type="search"]'));
 }
 
 const media = () => import('./video-edit-media');
@@ -41,37 +48,6 @@ function sayFilming(id: string, state: 'following' | 'ready' | 'failed' | 'left'
   else if (state === 'left') announceGenerationLeftOnPage(id);
   else announceGenerationSettledOnPage({ id, status: state === 'ready' ? 'succeeded' : 'failed' });
   if (state === 'failed') window.dispatchEvent(new Event('credits_updated'));
-}
-
-/** Sends what is paid for, and says what came of it in the few ways the editor acts on. */
-async function sendStart(start: () => Promise<{ generationId: string | null; remainingCredits: number }>): Promise<StartAnswer> {
-  try {
-    const started = await start();
-    announceGenerationStarted();
-    // What is left is shown at once, in the top bar and in the form.
-    window.dispatchEvent(new CustomEvent('credits_updated', { detail: { credits: started.remainingCredits } }));
-    return { ok: true, creationId: started.generationId };
-  } catch (error) {
-    if (isAmbiguousWebStartFailure(error)) return { ok: false, why: 'unsure', message: '' };
-    const code = error instanceof WebCatalogRequestError ? error.code : undefined;
-    const message = error instanceof Error && error.message ? error.message : 'It did not start, and nothing was charged.';
-    if (code === 'insufficient_credits') window.dispatchEvent(new Event('credits_updated'));
-    return {
-      ok: false,
-      why: code === 'insufficient_credits' ? 'credits' : code === 'cost_changed' ? 'price' : code === 'CATALOG_CHANGED' || code === 'MODEL_UNAVAILABLE' ? 'models' : 'refused',
-      message,
-    };
-  }
-}
-
-/** A sound's start, refused in the words the site's own starts are: an answer that says neither yes nor no may have begun. */
-async function startSound(api: EditApi, ask: EditSoundAsk, shownCredits: number, key: string) {
-  const answer = await api.startSound(ask, shownCredits, key);
-  if (answer.ok && typeof answer.body.generationId === 'string') return answer.body;
-  if (answer.ok) throw new WebCatalogRequestError('', 502);
-  const { error, fieldErrors } = answer.body as { error?: unknown; fieldErrors?: Record<string, unknown> };
-  const [said] = [...Object.values(fieldErrors ?? {}), error].filter((message) => typeof message === 'string');
-  throw new WebCatalogRequestError(said ?? '', answer.status, answer.code ?? undefined);
 }
 
 export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit; session: LayoutSession; onLost: (what: 'shot' | 'sound') => void }): OpenRoom {
@@ -96,18 +72,19 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       const { signedUrl, storagePath } = await uploadMediaToTemporaryStorage(picture, { userId });
       return { url: signedUrl, storagePath };
     },
-    send: (run, key) => sendStart(() => requestWebGenerationStart(run, { idempotencyKey: key, fetcher: requests.fetch as typeof fetch })),
-    started: (outcome) => {
+    send: (run, key) => sendShot(requests.fetch, run, key),
+    keeper: createStartKeeper('shot', edit.id, userId),
+    isWriting,
+    started: (outcome, shotId) => {
       if (outcome === 'lost') {
         onLost('shot');
         return;
       }
       // Stored at once: a shot that is paid for is in the edit even if the page goes now.
       void saves.flush();
-      if (left) return;
-      const { doc, selection } = studio.getState();
-      const placed = editPlanOf(doc).shots.find(({ shot }) => shot.id === selection?.id);
-      if (placed && !player.getState().playing) player.seek(placed.start);
+      if (left || !shotId || player.getState().playing) return;
+      const placed = editPlanOf(studio.getState().doc).shots.find(({ shot }) => shot.id === shotId);
+      if (placed) player.seek(placed.start);
     },
     newKey: () => createGenerationIdempotencyKey('video'),
   });
@@ -117,10 +94,24 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       const answer = await api.soundPrices();
       return answer.ok ? answer.body.prices ?? null : null;
     },
-    send: (ask, shownCredits, key) => sendStart(() => startSound(api, ask, shownCredits, key)),
+    send: (ask, shownCredits, key) => sendSound(api, ask, shownCredits, key),
+    keeper: createStartKeeper('sound', edit.id, userId),
+    isWriting,
     started: (outcome) => (outcome === 'lost' ? onLost('sound') : void saves.flush()),
     newKey: () => createGenerationIdempotencyKey('sound'),
   });
+
+  /** How long each clip and sound of a document really is, where its file is here. */
+  const settled = (doc: VideoEditDoc): VideoEditDoc => {
+    const seconds = new Map<string, number>();
+    for (const { source } of [...doc.shots, ...doc.layers, ...doc.sounds]) {
+      const state = sources.get(source);
+      if (state.state === 'ready' && state.seconds > 0) seconds.set(sourceKey(source), state.seconds);
+    }
+    return settleSources(doc, (key) => seconds.get(key) ?? null);
+  };
+  /** Tells the edit what its files say of themselves: also of what came back by Undo or Redo, after its file had come. */
+  const settle = () => saves.learn(() => studio.correct(settled));
 
   let shown = edit.doc;
   const follow = () => {
@@ -129,6 +120,8 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     if (doc === shown) return;
     shown = doc;
     player.setDoc(doc);
+    // This is heard again if anything was learned of it, and then there is nothing left to learn.
+    settle();
   };
   /** A film is cut by as many pictures a second as its first clip was filmed at, until somebody says otherwise. */
   let rating = false;
@@ -143,7 +136,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     const source = [...shown.shots, ...shown.layers, ...shown.sounds].find((item) => sourceKey(item.source) === key)?.source;
     const state = source && sources.get(source);
     if (state?.state !== 'ready' || state.seconds <= 0) return;
-    saves.learn(() => studio.correct((doc) => settleSource(doc, key, state.seconds)));
+    settle();
     const first = shown.shots.find(({ media: kind }) => kind === 'clip');
     if (first && sourceKey(first.source) === key) void rateBy(state.file);
   };
@@ -152,10 +145,7 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   return {
     id: edit.id, studio, saves, player, sources, strips, library, files, filming, making, api, requests, siteFamily, media,
     known(doc) {
-      const told = [...doc.shots, ...doc.layers, ...doc.sounds].reduce((now, { source }) => {
-        const state = sources.get(source);
-        return state.state === 'ready' && state.seconds > 0 ? settleSource(now, sourceKey(source), state.seconds) : now;
-      }, doc);
+      const told = settled(doc);
       return told.rate || !shown.rate ? told : { ...told, rate: shown.rate };
     },
     begin() {
@@ -163,19 +153,27 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       offs = [studio.subscribe(follow), sources.subscribe(read)];
       player.setDoc(shown);
     },
-    dispose() {
+    async dispose() {
       left = true;
       offs[0]?.();
       player.dispose();
       strips.dispose();
-      // What is on its way is paid for: what a shot starts from stays until it is in the edit, and stored.
-      const stored = saves.flush(true).then(() => Promise.all([filming.settled(), making.settled()])).then(() => saves.flush(true));
-      editLeaves(edit.id, stored.finally(() => {
+      try {
+        // What is on its way is paid for: what a shot starts from stays until it is in the edit, and stored.
+        await saves.flush(true);
+        await Promise.all([filming.settled(), making.settled()]);
+        await saves.flush(true);
+      } finally {
         offs[1]?.();
         saves.dispose();
         sources.dispose();
         painter.dispose();
-      }));
+      }
+    },
+    letGo() {
+      filming.letGo();
+      making.letGo();
+      saves.dispose();
     },
   };
 }
