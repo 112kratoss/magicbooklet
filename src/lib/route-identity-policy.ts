@@ -387,6 +387,8 @@ const SERVICE_ROUTES = [
   // A manual trigger, no scheduled job: the moderation CLI refreshes the feed's cached pages.
   '/api/cron/showcase-feed-invalidate',
   '/api/cron/showcase-media-revocations',
+  // Makes one part of a studio write; only the server's own wakes call it (studio-write-wake.ts).
+  '/api/cron/studio-write',
   '/api/cron/workflow-run-steps',
   '/api/ops/backend-alerts',
   '/api/ops/backend-costs',

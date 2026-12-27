@@ -39,7 +39,7 @@ import 'server-only';
  * another's screen name would say "THE RAIN SWORDSWOMAN" aloud.
  */
 
-import { callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
+import { ADVANCED_WRITERS_STREAMED, callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import { cameraKeepingFacesAway, lookWithoutFace, marksWithoutFace, textKeepingFacesAway } from '@/lib/film-face-staging';
 import { facesRefusedLately, faceToTurnAwayFirst, withPeoplesNames, type RememberedFilm } from '@/lib/film-refusal-memory';
@@ -198,8 +198,8 @@ export type MangaScene = AnimeStudioScene & Readonly<{
   aspectRatio: MangaClipShape;
   /** Everybody filmed so far, by screen name: a rewrite that calls one "his rival" still films them. */
   filmed?: readonly string[];
-  /** The pages are read, and its panels and characters are still to be looked at one by one (`lookCloser`). */
-  toLookCloser?: true;
+  /** The pages are read, and its panels and characters are still to be looked at one by one (`lookCloser`): from the start, or from what a part of the write saw before its time was up. */
+  toLookCloser?: true | LooksSoFar;
   /** They were looked at, and what was seen is still to be settled: kept, so no look is paid for twice. */
   toSettle?: CloseLooks;
   /** The film's direction so far, as its director wrote it: still to be bettered, or only to be checked. */
@@ -214,6 +214,11 @@ type CloseLooks = Readonly<{
   cast: Readonly<Record<string, unknown>> | null;
   tries: number;
 }>;
+
+/** What was seen before a part of the write ended: the sheets, and the panels once they were looked at. */
+type LooksSoFar = Readonly<{ sheets: readonly SheetLook[]; panels: readonly PanelLook[] | null }>;
+
+const isLookedThrough = (looks: CloseLooks | LooksSoFar): looks is CloseLooks => 'tries' in looks;
 
 export type MangaWriteInput = Readonly<{
   /** Signed links to the person's pages, in story order. */
@@ -260,8 +265,9 @@ const DEFAULT_DEPENDENCIES: MangaWriterDependencies = {
 export const MANGA_READER: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
 
 /**
- * How long one write of this template may take (its recipe's `writeBudgetMs`): the most the cron's
- * pass has room for.
+ * The least one write of this template is begun with (its recipe's `writeBudgetMs`): the most the cron's
+ * pass has room for. Each of its parts is given a server call of its own where one can be started, and is
+ * waited for as long as that lasts.
  */
 export const MANGA_WRITE_BUDGET_MS = 180_000;
 /** Kept for the direction by a write that does both, whose writers took up to 47 s over a brief (2026-12-23). */
@@ -290,11 +296,23 @@ const DIRECTOR_MS = 125_000;
 const MOST_DIRECTION_TRIES = 2;
 /** What the director needs to better one: with less of a part left than this, it is bettered in the next. */
 const DIRECTION_ROOM_MS = 155_000;
+/**
+ * What an ask of Claude Opus 5.5 is begun with where a part has that much: with no limit of ours, eight asks that
+ * had been cut off at 50 to 165 s were all answered, in 40 to 271 s (2026-12-27). Its time went on thinking.
+ */
+const OPUS_ROOM_MS = 300_000;
+/** When it is given up all the same: nothing more has come for this long. The longest wait for a first piece was 81 s. */
+const OPUS_SILENT_FOR_MS = 150_000;
+/** The same for a round of panels, which GPT-6.3 Astra looks at in 12 to 56 s, and for the review. */
+const PANELS_ROOM_MS = 150_000;
+const REVIEW_ROOM_MS = 120_000;
+/** A strong writer that failed is asked once more with this much time left; with less, the everyday writers are. */
+const ONCE_MORE_ROOM_MS = 90_000;
 /** A second look at a repair that lost an exchange is taken with this much time left. */
 const LOOK_AGAIN_MS = 25_000;
 const MIN_REVIEW_MS = 8_000;
-/** A film of twenty hits and more took it 21 to 45 s to check (2026-12-24); the clock of the write still ends it. */
-const MOST_REVIEW_MS = 50_000;
+/** A film of twenty hits and more took it 21 to 45 s to check (2026-12-24). One that has not answered by now is asked beside itself. */
+const REVIEW_AGAIN_AFTER_MS = 60_000;
 /** The everyday writers direct too once this little is left without the director's answer: they took up to 45 s. */
 const SECOND_DIRECTOR_BEFORE_MS = 45_000;
 /** A direction with a hole in its story is asked for again only with this much time left; one that is slow alone, when the review keeps its own time beside it. */
@@ -304,6 +322,8 @@ const SECOND_DIRECTION_MS = 50_000;
  * 70 to 106 s over four dense pages, and they took 46 to 50 s and once more than 50.
  */
 const SECOND_READER_AFTER_MS = 55_000;
+/** With more time than that reading needs, they are set to it only this long before its time is up. */
+const SECOND_READER_BEFORE_MS = 120_000;
 /**
  * How long before its time is up a strong reader is no longer waited for, when the everyday
  * writers have read the pages: a hung one would leave the brief no more than its reserve.
@@ -329,25 +349,32 @@ export const MANGA_BLOW_LOOKER: AdvancedEnhanceWriterId = 'claude-opus-5.5';
 export const MANGA_SHEET_DRAWERS: readonly AdvancedEnhanceWriterId[] = ['claude-opus-5.5', 'gpt-6.3-astra'];
 export const MANGA_DESIGNER: AdvancedEnhanceWriterId = 'claude-opus-5.5';
 export const MANGA_STORY_EDITOR: AdvancedEnhanceWriterId = 'gpt-6.3-astra';
-/**
- * How long each step of the close look may take: a sheet took 12 to 45 s, a panel 12 to 56, a blow 15 to 59
- * and twice more than 50. A blow has the most: it is what the story turns on, and what is left of the part
- * after it is not needed, since settling has one of its own.
- */
+/** The cutting is the server's own work, and quick. What is asked about the cuts is waited for (`closeLooks`). */
 const CUT_MS = 10_000;
-const SHEETS_MS = 50_000;
-const PANELS_MS = 60_000;
-const BLOWS_MS = 90_000;
 /** A panel nobody has answered for in this time is asked about again: one ask in twelve hung (2026-12-26). */
 const LOOK_AGAIN_AFTER_MS = 33_000;
-/** Settling took 28 to 57 s, and once never came. With less time than this left it is a part of the write of its own. */
+/** The story editor took 23 to 32 s, and once never answered: it is asked again beside itself. */
 const SETTLE_AGAIN_AFTER_MS = 58_000;
+/** With less time than this left, what was seen is settled in a part of the write of its own. */
 const SETTLE_ROOM_MS = 115_000;
 const MOST_SETTLE_TRIES = 2;
 
 /** The time the first ask is given out of what a write has left; the rest is the brief's. */
 export function mangaReadingBudgetMs(timeLeftMs: number): number {
   return Math.max(MIN_ASK_MS, timeLeftMs - BRIEF_RESERVE_MS);
+}
+
+/**
+ * What a step must have left of a part to begin in it, and not in the next: `most` where the part was that long, and
+ * never more than nearly all of a shorter one, which a part just begun always has.
+ */
+function roomIn(partMs: number, most: number, least = 0): number {
+  return Math.max(least, Math.min(most, partMs * 0.8));
+}
+
+/** How an ask of this model is waited for: one that can be streamed for as long as it keeps coming. */
+function patienceWith(model: AdvancedEnhanceWriterId): { silentForMs?: number } {
+  return ADVANCED_WRITERS_STREAMED.has(model) ? { silentForMs: OPUS_SILENT_FOR_MS } : {};
 }
 
 /**
@@ -1205,8 +1232,8 @@ type StrongAsk<T> = Readonly<{
   imageUrls?: readonly string[];
   deadlineMs: number;
   /**
-   * When the strong model is asked once more beside itself. It answers in about a minute or hangs: twice
-   * in five films it was still open after 75 and 110 s, and the same ask sent again took 51 (2026-12-26).
+   * When a strong model that cannot be streamed is asked once more beside itself: it answers in about a minute
+   * or hangs, and nothing tells one from the other. One that can be streamed is waited for instead.
    */
   againAfterMs?: number;
   /** When the everyday writers are asked beside a strong one that has not answered. */
@@ -1219,15 +1246,16 @@ type StrongAsk<T> = Readonly<{
 }>;
 
 /**
- * An answer of the strong model. The everyday writers are asked too once it has failed, or has gone
- * `secondAfterMs` without answering, and theirs is used only if it does not answer by
- * `settleAfterMs`. Pages it turns down are turned down: a second opinion is not asked of what is
- * never filmed. Whichever is still open is let go: the everyday ask as one that lost, which is not
- * recorded, and the strong one as the hang it was.
+ * An answer of the strong model. One that is waited for as it writes is asked once more when it fails. The
+ * everyday writers are asked too once it has failed for good, or has gone `secondAfterMs` without answering, and
+ * theirs is used only if it does not answer by `settleAfterMs`. Pages it turns down are turned down: a second
+ * opinion is not asked of what is never filmed. Whichever is still open is let go: the everyday ask as one that
+ * lost, which is not recorded, and the strong one as the hang it was.
  */
 async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDependencies): Promise<T> {
   const { model, system, user, deadlineMs, event, parse } = ask;
   const options = { responseSchema: ask.responseSchema, ...(ask.imageUrls ? { imageUrls: [...ask.imageUrls] } : {}) };
+  const patience = patienceWith(model);
   const startedAt = Date.now();
   const letGo = new AbortController();
   const letStrongGo = new AbortController();
@@ -1244,7 +1272,7 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
     second.catch(() => undefined);
     return second;
   };
-  const askStrongly = () => read(model, system, user, { ...options, deadlineMs: Math.max(MIN_ASK_MS, deadlineMs - (Date.now() - startedAt)), cancelSignal: letStrongGo.signal })
+  const askStrongly = () => read(model, system, user, { ...options, ...patience, deadlineMs: Math.max(MIN_ASK_MS, deadlineMs - (Date.now() - startedAt)), cancelSignal: letStrongGo.signal })
     .then(({ enhancedPrompt }) => parse(enhancedPrompt));
   let again: Promise<T> | undefined;
   let askAgain: ReturnType<typeof setTimeout> | undefined;
@@ -1269,7 +1297,12 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
   });
   try {
     const strong = askStrongly().catch((error) => {
-      if (error instanceof StudioPicturesRefusedError || !again) throw error;
+      if (error instanceof StudioPicturesRefusedError) throw error;
+      if (!again && patience.silentForMs !== undefined && deadlineMs - (Date.now() - startedAt) >= ONCE_MORE_ROOM_MS) {
+        logBackendWarning('manga_strong_writer_asked_once_more', { model, error, afterMs: Date.now() - startedAt });
+        again = askStrongly();
+      }
+      if (!again) throw error;
       return again;
     });
     return await Promise.race([strong, answeredAgain, settledFor]);
@@ -1309,7 +1342,7 @@ function readPages(
     imageUrls: input.pageUrls,
     deadlineMs,
     ...(deadlineMs >= READ_AGAIN_AFTER_MS + READ_AGAIN_MS ? { againAfterMs: READ_AGAIN_AFTER_MS } : {}),
-    secondAfterMs: SECOND_READER_AFTER_MS,
+    secondAfterMs: Math.max(SECOND_READER_AFTER_MS, deadlineMs - SECOND_READER_BEFORE_MS),
     settleAfterMs: deadlineMs - SETTLE_FOR_SECOND_BEFORE_MS,
     event: 'manga_pages_read_by_second_reader',
     parse,
@@ -1368,6 +1401,7 @@ async function directFilm(
   { before, reviewLater }: Readonly<{ before: Directed | null; reviewLater: boolean }>,
   deps: MangaWriterDependencies,
 ): Promise<{ directed: Directed; asks: number }> {
+  const partMs = answerBy - deps.now();
   const request = mangaDirectionRequest(story, film.moments);
   const onScreen = castOnScreen(film.cast, film.moments, film.filmed);
   const facesAway = facesAwayOf(onScreen);
@@ -1406,7 +1440,7 @@ async function directFilm(
   }
   // A film that is slow alone is worth another ask, but not at the price of its review.
   const slowAlone = best !== null && best.missed === 0;
-  const room = reviewLater ? DIRECTION_ROOM_MS : SECOND_DIRECTION_MS + (slowAlone ? REVIEW_MS : 0);
+  const room = reviewLater ? roomIn(partMs, OPUS_ROOM_MS, DIRECTION_ROOM_MS) : SECOND_DIRECTION_MS + (slowAlone ? REVIEW_MS : 0);
   if (!best || (best.problems.length > 0 && answerBy - deps.now() >= room)) {
     try {
       const again = await ask(best
@@ -1450,10 +1484,12 @@ async function reviewFilm(
   let owed: MangaRepair[] = [];
   // A second look only at a shot that had more than one thing wrong with it, or whose repair lost its hits.
   for (let look = 0; look < 2 && answerBy - now() >= MIN_REVIEW_MS; look += 1) {
+    const answered = new AbortController();
     try {
-      const { enhancedPrompt } = await read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, mangaReviewRequest(story, film, checked, left), {
-        responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.min(answerBy - now(), MOST_REVIEW_MS),
-      });
+      const request = mangaReviewRequest(story, film, checked, left);
+      const { enhancedPrompt } = await orAgain(() => read(MANGA_REVIEWER, MANGA_REVIEW_PROMPT, request, {
+        responseSchema: MANGA_REVIEW_SCHEMA, deadlineMs: Math.max(MIN_REVIEW_MS, answerBy - now()), cancelSignal: answered.signal,
+      }), REVIEW_AGAIN_AFTER_MS);
       const review = answerWithoutNames(enhancedPrompt, 'review', guard);
       if (replacesTheCast(review, film, checked.shots.map(({ act }) => act).join(' . '))) throw new AnimeStudioWriterError('The review puts others in the place of the cast.');
       const reviewed = repairMangaPlan(checked, review, film, { last: look === 1 || answerBy - now() < LOOK_AGAIN_MS });
@@ -1473,6 +1509,8 @@ async function reviewFilm(
     } catch (error) {
       logBackendWarning('manga_film_not_reviewed', { error });
       break;
+    } finally {
+      answered.abort(new AnsweredElsewhere());
     }
   }
   if (owed.length) {
@@ -1510,6 +1548,7 @@ async function finishMangaScene(
   inParts: boolean,
 ): Promise<MangaScene> {
   const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+  const partMs = answerBy - deps.now();
   const rest = { ...scene };
   delete (rest as { unfinished?: true }).unfinished;
   delete (rest as { direction?: MangaScene['direction'] }).direction;
@@ -1533,7 +1572,7 @@ async function finishMangaScene(
       return { ...scene, direction: { text: directed.text, tries } };
     }
     if (directed.problems.length) logBackendWarning('manga_film_directed_with_problems', { problems: directed.problems });
-    if (inParts && answerBy - deps.now() < REVIEW_MS) return { ...scene, direction: { text: directed.text, tries, toReview: true } };
+    if (inParts && answerBy - deps.now() < Math.max(REVIEW_MS, Math.min(REVIEW_ROOM_MS, partMs / 4))) return { ...scene, direction: { text: directed.text, tries, toReview: true } };
   }
   const plan = await reviewFilm(film, scene.scene, directed.plan, guard, answerBy, deps);
   return { ...rest, filmed: castInAction(film, plan).map(({ screenName }) => screenName), brief: filmedBrief(film, plan) };
@@ -1675,18 +1714,23 @@ export async function lookCloser(
   dependencies: Partial<MangaWriterDependencies> = {},
 ): Promise<MangaScene> {
   const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+  const partMs = input.answerBy - deps.now();
   const asRead = { ...begun };
-  delete (asRead as { toLookCloser?: true }).toLookCloser;
+  delete (asRead as { toLookCloser?: MangaScene['toLookCloser'] }).toLookCloser;
   delete (asRead as { toSettle?: CloseLooks }).toSettle;
   let looks: CloseLooks;
+  let soFar: LooksSoFar | null = null;
   try {
-    looks = begun.toSettle ?? await closeLooks(begun.reading, input, deps);
+    const seen = begun.toSettle ?? await closeLooks(begun.reading, input, deps, typeof begun.toLookCloser === 'object' ? begun.toLookCloser : null);
+    if (!isLookedThrough(seen)) soFar = seen;
+    looks = isLookedThrough(seen) ? seen : { sheets: seen.sheets, panels: seen.panels ?? [], story: null, cast: null, tries: 0 };
   } catch (error) {
     logBackendWarning('manga_pages_not_looked_at_closely', { error });
     return asRead;
   }
+  if (soFar) return { ...heldToAge(asRead, looks), toLookCloser: soFar };
   if (looks.panels.length + looks.sheets.length === 0) return asRead;
-  if (!begun.toSettle && input.answerBy - deps.now() < SETTLE_ROOM_MS) return { ...heldToAge(asRead, looks), toSettle: looks };
+  if (!begun.toSettle && input.answerBy - deps.now() < roomIn(partMs, OPUS_ROOM_MS, SETTLE_ROOM_MS)) return { ...heldToAge(asRead, looks), toSettle: looks };
   const settled = await settleLooks(begun.reading, looks, input, deps);
   const held = heldToAge(asRead, settled);
   const isWhole = (settled.story || !looks.panels.length) && (settled.cast || !mangaCastRequest(begun.reading, looks.sheets));
@@ -1710,13 +1754,13 @@ function heldToAge(scene: MangaScene, looks: CloseLooks): MangaScene {
   return { ...scene, reading };
 }
 
-/** An ask made again when it fails, or beside itself when it has not answered in this time; the first answer counts. */
-async function orAgain<T>(ask: () => Promise<T>, againAfterMs: number): Promise<T> {
+/** An ask made again when it fails, or beside itself when it has not answered in this time (null: it is waited for); the first answer counts. */
+async function orAgain<T>(ask: () => Promise<T>, againAfterMs: number | null): Promise<T> {
   const first = ask();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const outcome = await Promise.race([
     first.then((answer) => ({ answer }), () => 'failed' as const),
-    new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), againAfterMs); }),
+    new Promise<'late'>((resolve) => { if (againAfterMs !== null) timer = setTimeout(() => resolve('late'), againAfterMs); }),
   ]);
   clearTimeout(timer);
   if (typeof outcome === 'object') return outcome.answer;
@@ -1724,27 +1768,34 @@ async function orAgain<T>(ask: () => Promise<T>, againAfterMs: number): Promise<
   return outcome === 'failed' ? second : Promise.any([first, second]);
 }
 
-/** Each character's sheets, and then each panel that matters, by somebody told from those sheets who is who. */
-async function closeLooks(reading: MangaReading, input: MangaWriteInput, deps: MangaWriterDependencies): Promise<CloseLooks> {
+/**
+ * Each character's sheets, and then each panel that matters, by somebody told from those sheets who is who, and then
+ * the blows among them again. Every answer is waited for: with too little of the part left for the next of these,
+ * what was seen so far is answered instead, and the next part goes on from it (`before`).
+ */
+async function closeLooks(reading: MangaReading, input: MangaWriteInput, deps: MangaWriterDependencies, before: LooksSoFar | null): Promise<CloseLooks | LooksSoFar> {
   const { panels, cast, sourceWorks } = reading;
+  const partMs = input.answerBy - deps.now();
+  const hasRoomFor = (most: number) => input.answerBy - deps.now() >= roomIn(partMs, most);
   const looked = panelsToLookAt(reading, input.durationSeconds);
   const sheets = sheetsToDraw(reading);
   const wanted = [...new Set([...looked, ...sheets.flatMap((sheet) => sheet.panels)])];
   const cuts = wanted.length ? await deps.cut(input.pageUrls, wanted.map((index) => ({ page: panels[index].page, box: panels[index].box! })), CUT_MS) : [];
   const cutsOf = (indexes: readonly number[]) => indexes.flatMap((index) => cuts[wanted.indexOf(index)] ?? []);
-  /** One narrow ask about a few cuts. A look that fails, or has no time, is done without. */
-  const look = async (model: AdvancedEnhanceWriterId, system: string, user: string, responseSchema: Record<string, unknown>, imageUrls: string[], mostMs: number, said: string) => {
-    const endsAt = Math.min(deps.now() + mostMs, input.answerBy);
-    if (imageUrls.length === 0 || endsAt - deps.now() < MIN_ASK_MS) return null;
+  /** One narrow ask about a few cuts, made once more when it fails. A look that fails twice, or has no time, is done without. */
+  const look = async (model: AdvancedEnhanceWriterId, system: string, user: string, responseSchema: Record<string, unknown>, imageUrls: string[], said: string) => {
+    if (imageUrls.length === 0 || input.answerBy - deps.now() < MIN_ASK_MS) return null;
     const answered = new AbortController();
     const ask = async () => {
-      const { enhancedPrompt } = await deps.read(model, system, user, { responseSchema, imageUrls, deadlineMs: Math.max(MIN_ASK_MS, endsAt - deps.now()), cancelSignal: answered.signal });
+      const { enhancedPrompt } = await deps.read(model, system, user, {
+        responseSchema, imageUrls, ...patienceWith(model), deadlineMs: Math.max(MIN_ASK_MS, input.answerBy - deps.now()), cancelSignal: answered.signal,
+      });
       const answer = readAnswer(enhancedPrompt, 'close look');
       if (!stringOf(answer[said])) throw new AnimeStudioWriterError('The close look said nothing.');
       return answer;
     };
     try {
-      return await (model === MANGA_PANEL_LOOKER ? orAgain(ask, LOOK_AGAIN_AFTER_MS) : ask());
+      return await orAgain(ask, patienceWith(model).silentForMs === undefined ? LOOK_AGAIN_AFTER_MS : null);
     } catch (error) {
       logBackendWarning('manga_close_look_failed', { model, error });
       return null;
@@ -1753,18 +1804,21 @@ async function closeLooks(reading: MangaReading, input: MangaWriteInput, deps: M
     }
   };
 
-  const drawn = (await Promise.all(sheets.flatMap(({ member, panels: own }) => MANGA_SHEET_DRAWERS.map(async (by): Promise<SheetLook[]> => {
+  const drawn = before?.sheets ?? (await Promise.all(sheets.flatMap(({ member, panels: own }) => MANGA_SHEET_DRAWERS.map(async (by): Promise<SheetLook[]> => {
     const pictures = cutsOf(own);
-    const answer = await look(by, MANGA_SHEET_PROMPT, mangaSheetRequest(member, sourceWorks, pictures.length), MANGA_SHEET_SCHEMA, pictures, SHEETS_MS, 'aArms');
+    const answer = await look(by, MANGA_SHEET_PROMPT, mangaSheetRequest(member, sourceWorks, pictures.length), MANGA_SHEET_SCHEMA, pictures, 'aArms');
     return answer ? [{ screenName: member.screenName, answer }] : [];
   })))).flat();
   const whoIsWho = mangaPanelLookRequest(cast, drawn);
-  const lookAt = async (indexes: readonly number[], by: AdvancedEnhanceWriterId, mostMs: number) => (await Promise.all(indexes.map(async (panel): Promise<PanelLook[]> => {
-    const answer = await look(by, MANGA_PANEL_LOOK_PROMPT, whoIsWho, MANGA_PANEL_LOOK_SCHEMA, cutsOf([panel]), mostMs, 'fMoment');
+  const lookAt = async (indexes: readonly number[], by: AdvancedEnhanceWriterId) => (await Promise.all(indexes.map(async (panel): Promise<PanelLook[]> => {
+    const answer = await look(by, MANGA_PANEL_LOOK_PROMPT, whoIsWho, MANGA_PANEL_LOOK_SCHEMA, cutsOf([panel]), 'fMoment');
     return answer ? [{ panel, answer }] : [];
   }))).flat();
-  const once = await lookAt(looked, MANGA_PANEL_LOOKER, PANELS_MS);
-  const again = await lookAt(blowsToLookAtAgain(reading, once), MANGA_BLOW_LOOKER, BLOWS_MS);
+  if (!before?.panels && !hasRoomFor(PANELS_ROOM_MS)) return { sheets: drawn, panels: null };
+  const once = before?.panels ?? await lookAt(looked, MANGA_PANEL_LOOKER);
+  const blows = blowsToLookAtAgain(reading, once);
+  if (blows.length && !hasRoomFor(OPUS_ROOM_MS)) return { sheets: drawn, panels: once };
+  const again = await lookAt(blows, MANGA_BLOW_LOOKER);
   return { panels: [...once, ...again], sheets: drawn, story: null, cast: null, tries: 0 };
 }
 
@@ -1775,7 +1829,7 @@ async function settleLooks(reading: MangaReading, looks: CloseLooks, input: Mang
     try {
       return await askStrong({
         model, system, user, responseSchema, deadlineMs,
-        ...(deadlineMs >= SETTLE_ROOM_MS - MIN_ASK_MS ? { againAfterMs: SETTLE_AGAIN_AFTER_MS } : {}),
+        ...(patienceWith(model).silentForMs === undefined && deadlineMs >= SETTLE_ROOM_MS - MIN_ASK_MS ? { againAfterMs: SETTLE_AGAIN_AFTER_MS } : {}),
         secondAfterMs: Math.max(0, deadlineMs - SECOND_DIRECTOR_BEFORE_MS),
         settleAfterMs: deadlineMs - SETTLE_FOR_SECOND_DIRECTOR_BEFORE_MS,
         event: 'manga_close_look_settled_by_second_writer',

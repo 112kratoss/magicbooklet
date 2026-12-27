@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -986,7 +986,8 @@ describe('the direction', () => {
         return { enhancedPrompt: JSON.stringify({ faults: second }) };
       };
       const { brief } = await writeMangaScene({ ...input, answerBy: Date.now() + 160_000 }, { call: (async () => { throw new Error('not asked'); }) as never, read: read as never });
-      expect(looks).toBe(2);
+      // One that fails is asked once more before it is done without.
+      expect(looks).toBe(second instanceof Error ? 3 : 2);
       expect(brief).toContain('THE STORM DRAGON dives.');
     }
   });
@@ -1131,6 +1132,69 @@ describe('the direction', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    describe('with a server call of its own', () => {
+      const call10 = (begun: MangaScene, deps: Record<string, unknown>) => writeMangaToAnimeScene({
+        idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: input.pageUrls.slice(), rewrite: null,
+        begun, answerBy: Date.now() + 565_000,
+      }, deps as never);
+      beforeEach(() => { vi.useFakeTimers(); });
+      afterEach(() => { vi.useRealTimers(); });
+
+      it('waits for the director\'s own film, however long it takes, and never for a stand-in\'s', async () => {
+        const { read, reviews, directed } = studio([271]);
+        const everyday = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = call10(await settled(), { read, call: everyday });
+        await vi.advanceTimersByTimeAsync(272_000);
+        expect((await made).brief).toContain('sprints over the bridge');
+        expect(everyday).not.toHaveBeenCalled();
+        expect([directed(), reviews.mock.calls.length]).toEqual([1, 1]);
+      });
+
+      it('asks the director once more when the answer came back empty, and the everyday writers only after that', async () => {
+        for (const [failures, standIns] of [[1, 0], [2, 1]] as const) {
+          const { read } = studio([0]);
+          let asked = 0;
+          const flaky = vi.fn((model: string, system: string) => {
+            if (system !== MANGA_REVIEW_PROMPT && (asked += 1) <= failures) return Promise.reject(new Error('no answer from claude-opus-5.5'));
+            return read(model, system);
+          });
+          const everyday = vi.fn(async () => ({ enhancedPrompt: DIRECTION }));
+          const made = call10(await settled(), { read: flaky, call: everyday });
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect((await made).brief).toContain('sprints over the bridge');
+          expect(everyday).toHaveBeenCalledTimes(standIns);
+        }
+      });
+
+      it('streams what it asks of Opus, given up only when nothing more comes', async () => {
+        const waits: Array<number | undefined> = [];
+        const { read } = studio([0]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { silentForMs?: number }) => { if (system !== MANGA_REVIEW_PROMPT) waits.push(asked.silentForMs); return read(model, system); });
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await made;
+        // Twice the longest silence before a first piece, 81 s.
+        expect(waits).toEqual([150_000]);
+      });
+
+      it('gives the review all the time that is left, and one that hangs is asked beside itself', async () => {
+        const given: number[] = [];
+        let reviewed = 0;
+        const { read } = studio([100]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { deadlineMs: number }) => {
+          if (system !== MANGA_REVIEW_PROMPT) return read(model, system);
+          given.push(asked.deadlineMs);
+          reviewed += 1;
+          return reviewed === 1 ? new Promise(() => undefined) : read(model, system);
+        });
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        await vi.advanceTimersByTimeAsync(170_000);
+        expect((await made).brief).toContain('sprints over the bridge');
+        expect(given[0]).toBeGreaterThan(400_000);
+        expect(given).toHaveLength(2);
+      });
     });
 
     it('directs afresh when the direction it kept no longer reads, as after a deploy between two parts', async () => {

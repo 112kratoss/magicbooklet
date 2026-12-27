@@ -26,6 +26,7 @@ import {
   PROMPT_ENHANCER_PROVIDER_SERVICE,
 } from '@/lib/provider-dependency-rules';
 import {
+  ExternalServiceTimeoutError,
   fetchWithProviderTimeout,
   isExternalServiceTimeoutError,
 } from '@/lib/provider-fetch';
@@ -5428,6 +5429,12 @@ export interface PromptEnhancerCallOptions {
   slowSecondAskAfterMs?: number;
   /** Lets every open ask go and rejects, both with the signal's reason, for a caller that got its answer elsewhere. */
   cancelSignal?: AbortSignal;
+  /**
+   * For a caller that waits for a slow answer (`callAdvancedPromptEnhancer`): a model that can be streamed
+   * (`ADVANCED_WRITERS_STREAMED`) is, and is given up once nothing more has come for this long, in ms, however much
+   * of the deadline is left. Any other is asked as it is without this.
+   */
+  silentForMs?: number;
 }
 
 type EnhancerContentBlock =
@@ -5928,9 +5935,15 @@ export const PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS = 60_000;
  * Claude's room to answer in. Its thinking is counted against it, and a long video brief's plan is
  * about 2,000 tokens; Kie's own default, 4,096, could cut a plan short behind a long think, and so
  * could 16,000: of a film's direction asked for seven times, one took all of them, one 14,600, and two
- * came back unreadable with nothing to say why (2026-12-26). At its speed no ask has the time for these.
+ * came back unreadable with nothing to say why (2026-12-26). Two of eight asks thought all of these away and
+ * answered nothing, after 270 s (2026-12-27): an empty answer, which is asked for again.
  */
 const ADVANCED_MESSAGES_MAX_TOKENS = 24_000;
+
+/** The Advanced models whose answer can be had as it is written: those on Kie's Messages endpoint, checked 2026-12-27. */
+export const ADVANCED_WRITERS_STREAMED: ReadonlySet<AdvancedEnhanceWriterId> = new Set(
+  (Object.keys(ADVANCED_WRITER_ROUTES) as AdvancedEnhanceWriterId[]).filter((writer) => ADVANCED_WRITER_ROUTES[writer].shape === 'messages'),
+);
 
 /**
  * Claude's request, in Kie's Anthropic Messages shape. That endpoint documents no system prompt
@@ -5943,6 +5956,7 @@ function buildMessagesRequestBody(
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions,
+  stream: boolean,
 ): string {
   const instructions = [systemPrompt];
   if (options.responseSchema) {
@@ -5962,7 +5976,7 @@ function buildMessagesRequestBody(
     messages: [{ role: 'user', content }],
     max_tokens: ADVANCED_MESSAGES_MAX_TOKENS,
     thinkingFlag: true,
-    stream: false,
+    stream,
   });
 }
 
@@ -5993,12 +6007,55 @@ function advancedRequestBody(
   userPrompt: string,
   options: PromptEnhancerCallOptions,
   includeSchema: boolean,
+  stream: boolean,
 ): string {
   if (route.shape === 'responses') {
     return buildResponsesRequestBody(route.model, 'medium', systemPrompt, userPrompt, options, includeSchema);
   }
   if (route.shape === 'chat') return buildGeminiRequestBody(systemPrompt, userPrompt, options, includeSchema, 'high');
-  return buildMessagesRequestBody(route.model, systemPrompt, userPrompt, options);
+  return buildMessagesRequestBody(route.model, systemPrompt, userPrompt, options, stream);
+}
+
+/**
+ * A streamed Messages answer put back together as the endpoint gives it whole, for `judgeMessagesAnswer`. `heard`
+ * is called for every piece that comes, thinking and all. One that breaks off before its last event is a failure,
+ * and so is an answer that is no stream: Kie gives some failures as JSON in an HTTP 200.
+ */
+async function readStreamedMessage(response: Response, heard: () => void): Promise<unknown> {
+  if (!response.body || !(response.headers.get('content-type') ?? '').includes('text/event-stream')) return await response.json();
+  let text = '';
+  let whole: Record<string, unknown> = {};
+  let ended = false;
+  const take = (line: string) => {
+    if (!line.startsWith('data:')) return;
+    let event: unknown;
+    try {
+      event = JSON.parse(line.slice('data:'.length));
+    } catch {
+      return;
+    }
+    if (!isRecord(event)) return;
+    if (event.type === 'error' || isRecord(event.error)) whole = { ...whole, error: isRecord(event.error) ? event.error : event };
+    if (event.type === 'message_stop') ended = true;
+    const { delta, content_block: block } = event;
+    if (event.type === 'content_block_start' && isRecord(block) && typeof block.text === 'string') text += block.text;
+    if (!isRecord(delta)) return;
+    if (delta.type === 'text_delta' && typeof delta.text === 'string') text += delta.text;
+    if (event.type === 'message_delta') whole = { ...whole, stop_reason: delta.stop_reason, usage: event.usage, credits_consumed: event.credits_consumed };
+  };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let rest = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    heard();
+    const lines = (rest + decoder.decode(value, { stream: true })).split('\n');
+    rest = lines.pop() ?? '';
+    lines.forEach(take);
+  }
+  take(rest);
+  return { ...whole, content: [{ type: 'text', text }], ...(ended || whole.error ? {} : { error: { message: 'The stream broke off.' } }) };
 }
 
 /** What an answer took of its room, thinking and all, where it says. */
@@ -6034,6 +6091,38 @@ async function askAdvancedWriter(
   timeoutMs: number,
   cancelSignal: AbortSignal,
 ): Promise<KieEnhancementResponse> {
+  const { silentForMs } = options;
+  if (silentForMs === undefined || !ADVANCED_WRITERS_STREAMED.has(writer)) {
+    return await askAdvancedWriterOnce(apiKey, writer, systemPrompt, userPrompt, options, timeoutMs, cancelSignal);
+  }
+  const silence = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => silence.abort(), silentForMs);
+  };
+  heard();
+  try {
+    return await askAdvancedWriterOnce(apiKey, writer, systemPrompt, userPrompt, options, timeoutMs, AbortSignal.any([cancelSignal, silence.signal]), heard);
+  } catch (error) {
+    if (silence.signal.aborted && !cancelSignal.aborted) throw new ExternalServiceTimeoutError(PROMPT_ENHANCER_ADVANCED_PROVIDER_SERVICE, silentForMs);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The ask itself; streamed where `heard` is given, which is then called for every piece of the answer. */
+async function askAdvancedWriterOnce(
+  apiKey: string,
+  writer: AdvancedEnhanceWriterId,
+  systemPrompt: string,
+  userPrompt: string,
+  options: PromptEnhancerCallOptions,
+  timeoutMs: number,
+  cancelSignal: AbortSignal,
+  heard?: () => void,
+): Promise<KieEnhancementResponse> {
   const route = ADVANCED_WRITER_ROUTES[writer];
   const startedAtMs = Date.now();
   const remainingMs = () => Math.max(0, timeoutMs - (Date.now() - startedAtMs));
@@ -6045,7 +6134,7 @@ async function askAdvancedWriter(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: advancedRequestBody(route, systemPrompt, userPrompt, options, includeSchema),
+      body: advancedRequestBody(route, systemPrompt, userPrompt, options, includeSchema, heard !== undefined),
     },
     remainingMs(),
     fetch,
@@ -6074,7 +6163,7 @@ async function askAdvancedWriter(
     throw new PromptEnhancerProviderError(`Kie API returned ${response.status}: ${errorBody}`, response.status);
   }
 
-  const data: unknown = await response.json();
+  const data: unknown = heard ? await readStreamedMessage(response, heard) : await response.json();
   const answer = readAdvancedAnswer(route, data);
   if (answer.failure) {
     logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data).slice(0, 2000), writer });

@@ -13,6 +13,12 @@ Last updated: 2026-08-10
   lightweight registry, plus dedicated ten-minute
   `/api/cron/generation-completions` and `/api/cron/media-preview-repair`
   invocations so network/FFmpeg work cannot kill the shared scheduler.
+- Manga to anime's writing: each part of a run's write is made in a call of its own to
+  `/api/cron/studio-write?run=<id>` (600 s), which is no cron. The server wakes it itself
+  with `CRON_SECRET` at `NEXT_PUBLIC_SITE_URL` (`src/lib/studio-write-wake.ts`), and each
+  part wakes the next. With either of the two missing, or when the wake fails
+  (`anime_studio_writer_call_not_started` in the logs), the pass that found the write due
+  makes it in its own time, as before.
 
 `.github/workflows/production-release.yml` owns normal production releases. It runs
 only after every `Quality` job succeeds for the current `main` SHA, applies
