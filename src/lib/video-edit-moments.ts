@@ -310,6 +310,7 @@ export function splitAtMoments(doc: VideoEditDoc, id: string, moments: readonly 
   let next = doc;
   const made: string[] = [];
   let part = id;
+  let refused = no('too_short');
   for (const moment of [...moments].sort((a, b) => a - b)) {
     const placed = planVideoEdit(next).shots.find((candidate) => candidate.shot.id === part);
     if (!placed) break;
@@ -317,13 +318,15 @@ export function splitAtMoments(doc: VideoEditDoc, id: string, moments: readonly 
     const change = splitShotIn(next, part, moment);
     if (!change.ok) {
       if (change.why === 'too_many') return made.length > 0 ? yes(next, ...made) : change;
+      // Passed over. Where none can be made, a transition in the way is said before an end too near: something can be done about it.
+      if (change.why === 'joined') refused = change;
       continue;
     }
     next = change.doc;
     [part] = change.made;
     made.push(part);
   }
-  return made.length > 0 ? yes(next, ...made) : no('too_short');
+  return made.length > 0 ? yes(next, ...made) : refused;
 }
 
 /** Sets the volume of many shots at once. */

@@ -140,6 +140,15 @@ describe('a cut', () => {
     expect(videoEditSeconds(near)).toBeCloseTo(videoEditSeconds(doc), 2);
   });
 
+  it('at a clip’s own cuts says why where none can be made, the transition before an end that is near', () => {
+    const doc = editOf(5, 5);
+    const [first, second] = doc.shots;
+    const faded = made(setJoin(doc, second.id, { kind: 'fade', seconds: 1 }));
+    expect(splitAtMoments(faded, first.id, [4.4])).toEqual({ ok: false, why: 'joined' });
+    expect(splitAtMoments(faded, first.id, [0.01, 4.4, 4.99])).toEqual({ ok: false, why: 'joined' });
+    expect(splitAtMoments(faded, first.id, [0.01])).toEqual({ ok: false, why: 'too_short' });
+  });
+
   it('of a held picture leaves the clip’s sound where it was', () => {
     let doc = editOf(10);
     const [{ id }] = doc.shots;
