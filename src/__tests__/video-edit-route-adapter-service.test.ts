@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { POST as startSound } from '@/app/api/edits/sounds/route';
 import { requireRegisteredUser } from '@/lib/account-identity';
 import { BackendRateLimitError, VIDEO_EDIT_MUTATION_RATE_LIMIT, VIDEO_EDIT_SAVE_RATE_LIMIT } from '@/lib/backend-rate-limit';
 import { routeIdentityPolicy } from '@/lib/route-identity-policy';
@@ -12,7 +13,7 @@ import { editSoundPrices, postEditSoundForRoute } from '@/lib/video-edit-sound-s
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn() }));
 // A sound is started as the creators' runs are; that has tests of its own (generation-route-adapter-service.test.ts).
-const paid = vi.hoisted(() => ({ post: vi.fn(async (_given: unknown) => new Response('started')) }));
+const paid = vi.hoisted(() => ({ post: vi.fn<(given: unknown) => Promise<Response>>(async () => new Response('started')) }));
 vi.mock('@/lib/generation-route-adapter-service', () => ({ postGenerationRouteResponse: paid.post }));
 
 // HTTP for /api/edits: who is asking and how often, what the body is, and every answer private.
@@ -44,7 +45,7 @@ function setup(overrides: Record<string, unknown> = {}) {
   return {
     dependencies, all: createVideoEditCollectionRouteHandlers(given), one: createVideoEditRouteHandlers(given),
     versions: createVideoEditVersionCollectionRouteHandlers(given), version: createVideoEditVersionRouteHandlers(given),
-    sounds: createVideoEditSoundRouteHandlers({ ...given, kieApiKey: 'kie' }),
+    sounds: createVideoEditSoundRouteHandlers(given),
   };
 }
 const request = (method: string, body?: unknown, headers: Record<string, string> = {}) => new Request('https://magicbooklet.test/api/edits', {
@@ -130,13 +131,15 @@ describe('/api/edits', () => {
     const visitor = setup({ authenticateRequest: vi.fn(async () => new Response('no', { status: 401 })) });
     expect((await visitor.sounds.GET(request('GET'))).status).toBe(401);
 
+    vi.stubEnv('KIE_AI_API_KEY', 'kie');
     const press = request('POST', { kind: 'effect' });
-    await sounds.POST(press);
+    await startSound(press);
+    vi.unstubAllEnvs();
     expect(paid.post).toHaveBeenCalledExactlyOnceWith({ kieApiKey: 'kie', postGenerationForRoute: postEditSoundForRoute, request: press });
   });
 
   it('is shells over the adapter', () => {
-    expect(readFileSync('src/app/api/edits/sounds/route.ts', 'utf8')).toContain('export const { GET, POST } = createVideoEditSoundRouteHandlers();');
+    expect(readFileSync('src/app/api/edits/sounds/route.ts', 'utf8')).toContain('export const { GET } = createVideoEditSoundRouteHandlers();');
     expect(readFileSync('src/app/api/edits/route.ts', 'utf8')).toContain('export const { GET, POST } = createVideoEditCollectionRouteHandlers();');
     expect(readFileSync('src/app/api/edits/[id]/route.ts', 'utf8')).toContain('export const { DELETE, GET, PATCH } = createVideoEditRouteHandlers();');
     expect(readFileSync('src/app/api/edits/[id]/versions/route.ts', 'utf8')).toContain('export const { GET, POST } = createVideoEditVersionCollectionRouteHandlers();');

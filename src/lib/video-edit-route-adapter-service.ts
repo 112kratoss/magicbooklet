@@ -12,10 +12,9 @@ import {
   createBackendRateLimitResponse,
   enforceBackendRateLimit,
 } from '@/lib/backend-rate-limit';
-import { postGenerationRouteResponse } from '@/lib/generation-route-adapter-service';
 import { authenticateRequest, createServiceClient, type AuthResult } from '@/lib/server-helpers';
 import { VIDEO_EDIT_LIMITS, videoEditTextBytes } from '@/lib/video-edit-doc';
-import { editSoundPrices, postEditSoundForRoute } from '@/lib/video-edit-sound-start-service';
+import { editSoundPrices } from '@/lib/video-edit-sound-start-service';
 import {
   createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit, type VideoEditServiceResult,
 } from '@/lib/video-edit-service';
@@ -185,14 +184,11 @@ export function createVideoEditVersionRouteHandlers({ dependencies }: Options = 
   };
 }
 
-/** `/api/edits/sounds`: what voices and sounds cost, and one made. The one route of an edit that spends credits. */
-export function createVideoEditSoundRouteHandlers({ dependencies, kieApiKey = process.env.KIE_AI_API_KEY }: Options & { kieApiKey?: string } = {}) {
+/** `/api/edits/sounds`: what voices and sounds cost. One is started as the creators' runs are, in the route itself. */
+export function createVideoEditSoundRouteHandlers({ dependencies }: Options = {}) {
   return {
     GET(request: Request) {
       return handle(request, dependencies, null, async () => NextResponse.json({ prices: editSoundPrices() }));
-    },
-    POST(request: Request) {
-      return postGenerationRouteResponse({ kieApiKey, postGenerationForRoute: postEditSoundForRoute, request });
     },
   };
 }

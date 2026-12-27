@@ -1,5 +1,4 @@
 /** Puts an open edit together: its document, player, files, saves and what is made for it, and takes it all down again. */
-import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
 import { createGenerationIdempotencyKey } from './generation-idempotency-client';
 import { isAmbiguousWebStartFailure, requestWebGenerationStart, WebCatalogRequestError } from './generation-model-client';
 import { announceGenerationFollowedOnPage, announceGenerationLeftOnPage, announceGenerationSettledOnPage, announceGenerationStarted } from './generation-status-client';

@@ -19,7 +19,7 @@ const yes = (n: number): StartAnswer => ({ ok: true, creationId: creationId(n) }
 
 function room(doc: VideoEditDoc, answers: StartAnswer[], over: Partial<MakingDeps> = {}) {
   const studio = createEditStudio(doc);
-  const send = vi.fn(async (_ask: EditSoundAsk, _shown: number, _key: string) => answers.shift()!);
+  const send = vi.fn<MakingDeps['send']>(async () => answers.shift()!);
   const started = vi.fn();
   let keys = 0;
   const making = createEditMaking({ studio, prices: async () => PRICES, send, started, newKey: () => `key-${++keys}`, ...over });
