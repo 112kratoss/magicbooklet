@@ -362,7 +362,10 @@ describe('what makes a direction slow', () => {
     const problems = (given: Record<string, unknown>) => slownessOf(given, readMangaFilmPlan(given, FILM)!, FILM).join(' ');
     expect(problems(speech([]))).toMatch(/^Shot 5: the speaker stands still\./);
     expect(problems(speech(['skids backwards']))).toBe('');
-    expect(buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false })).toContain('In an action film nobody stands to speak');
+    const prompt = buildMangaDirectionPrompt({ durationSeconds: 15, opensOnPicture: false });
+    expect(prompt).toContain('In an action film nobody stands to speak');
+    // A camera sliding back as fast as the speaker filmed a man standing still for four seconds (2026-12-27).
+    expect(prompt).toMatch(/A line is said as its shot opens[\s\S]*A camera that rides along at their speed/);
   });
 
   it('is counted in moves, and fewer of them, where nobody strikes', () => {
@@ -496,7 +499,7 @@ describe('a film that never shows a face', () => {
     expect(brief).not.toContain('never a silhouette');
     const none = composeMangaBrief(NOBODY, plan({ shots: FACES }, NOBODY));
     expect(none).toContain('The faces of THE RED HAIRED COOK and THE WAITER are never shown.');
-    expect(none).toContain('THE WAITER (heard, the face unseen, in English): "Mind the step."');
+    expect(none).toContain('THE WAITER (already heard as the shot opens, the face unseen, in English): "Mind the step."');
     expect(none.replace(/The faces of[^.]*never shown/, '').replace('the face unseen', '')).not.toMatch(/\bfaces?\b|intense expressions|detailed eyes/);
   });
 
@@ -518,6 +521,21 @@ describe('the brief', () => {
     expect(brief).toMatch(/-15s: .*Plates burst/);
     expect(brief).toContain('No slow motion');
     expect(brief).toContain('FIRST FRAME:\nA pan fills the air.');
+  });
+
+  it('has a line said as its shot opens, before what is done, with the place moving behind whoever says it', () => {
+    // Told after the act, seven words that take 1.6 seconds began 2.4 seconds into their shot, over a face in still dust (2026-12-27).
+    const spoken = (film = FILM, change: Record<string, unknown> = {}) => composeMangaBrief(film, plan(change, film)).split('\n').find((line) => line.includes('Mind the step'))!;
+    expect(spoken()).toMatch(/Close on the face\. THE WAITER \(already speaking as the shot opens, in English\): "Mind the step\." He grins\. The background behind THE WAITER keeps moving from the first word to the last: the place going by, or what is loose and in the air\.$/);
+    // The reviewer writes acts, and would write it into one.
+    expect(mangaReviewRequest('The story.', FILM, plan())).not.toContain('The background behind');
+    // Acted, not fought: the place stays where it is.
+    expect(spoken(FILM, { actionFilm: false })).toMatch(/"Mind the step\." He grins\.$/);
+    // Only the first line of a shot opens it, and nobody is seen saying a caption.
+    const two = { ...FILM, moments: [FILM.moments[0], moment('THE WAITER trips him.', [said('THE WAITER', 'Mind the step.'), said('THE RED HAIRED COOK', 'Again?')]), FILM.moments[2]] };
+    expect(spoken(two, { shots: SHOTS.map((entry, index) => (index === 4 ? { ...entry, says: [1, 2] } : entry)) })).toMatch(/THE RED HAIRED COOK \(in English\): "Again\?" He grins\./);
+    const caption = { ...FILM, moments: [FILM.moments[0], moment('THE WAITER trips him.', [said('', 'Mind the step.', 'narration')]), FILM.moments[2]] };
+    expect(spoken(caption)).toMatch(/A NARRATOR \(already heard as the shot opens, off screen, in English\): "Mind the step\." He grins\.$/);
   });
 
   it('says how many hits a long take holds and in what time, by the clock it is filmed to', () => {

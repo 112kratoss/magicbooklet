@@ -568,6 +568,46 @@ describe('what the reader understood of the story', () => {
     expect((await write()).scene.scene).toContain('Precise line art, cel shading');
   });
 
+  it('tells an action film nothing that slows it, which the reader wrote of these pages and not of the series', async () => {
+    // From the reading of a paid clip whose talk stood still for four seconds, and two more of its pages (2026-12-27).
+    const slow = [
+      'Cut rapidly through the office wreckage into a broad, high view of the blast, then slow for the two-shot in the dust and the exchange of dialogue.',
+      'Cut from the wide impact to still, deliberate character shots.',
+      'Let the two short exchanges play with restrained movement and sharp facial cuts.',
+      'Let debris and smoke keep moving as the scene settles.',
+    ];
+    const kept = 'Smears carry each blow across the frame. It never slows between hits, and no pause follows one.';
+    const { scene } = await write({}, answer({ isActionStory: true, tvMotion: `${slow.join(' ')} ${kept}` }));
+    expect(scene.reading.tvMotion).toBe(kept);
+    for (const text of [scene.scene, scene.brief]) expect(text).not.toMatch(/two-shot|deliberate|restrained|settles/);
+    expect((await write({}, answer({ isActionStory: true, tvMotion: slow[0] }))).scene.reading.tvMotion).toBe('');
+    // How a hit is shown is not slowness, and neither is a list of what never happens.
+    for (const fast of [
+      'Hits land on held impact frames, white on black, with the camera shaking.',
+      'Action is cut on every beat of the exchange, two or three strikes to a shot.',
+      'Nothing slows, settles or holds; every cut lands on a strike.',
+      'Fast cuts, hand-held whip pans and a flash frame while bodies are still moving.',
+    ]) expect((await write({}, answer({ isActionStory: true, tvMotion: fast }))).scene.reading.tvMotion).toBe(fast);
+    for (const stops of ['It never slows, then holds on the two faces.', 'Every blow ends in a beat of silence.', 'The camera goes still.',
+      'The two are left standing still while they talk.', 'Both stand still in the dust.', 'Everybody remains still for the exchange.', 'Use still close-ups for the dialogue.',
+      'Hold the frame on the two speakers.', 'Without pause, slow pushes into the faces carry the talk.',
+    ]) {
+      expect((await write({}, answer({ isActionStory: true, tvMotion: stops }))).scene.reading.tvMotion).toBe('');
+    }
+    // A quiet scene is played as its reader says.
+    expect((await write({}, answer({ isActionStory: false, tvMotion: slow[2] }))).scene.reading.tvMotion).toBe(slow[2]);
+    expect(buildMangaReadingPrompt(1)).toMatch(/^tvMotion: .*in any of its fights.*nothing of these pages/m);
+  });
+
+  it('asks for dust in the colour of what broke, and for clothes as they are seen', () => {
+    // White concrete dust and white trousers were read as "warm tan dust" and "black trousers" (2026-12-27).
+    const prompt = buildMangaReadingPrompt(1);
+    expect(prompt).toMatch(/^colours: .*Dust, smoke and rubble have the colour of what broke/m);
+    expect(prompt).toMatch(/^- look: .*look for each garment in every panel/m);
+    // Korean is timed by the syllable: a line of eight of its words has no room in a ten second fight.
+    expect(prompt).toContain('fifteen characters of Japanese, Chinese or Korean');
+  });
+
   it('refuses the same words in the story as anywhere else', () => {
     for (const change of [{ gist: NAKED }, { outcome: NAKED }]) {
       expect(() => parseMangaReading(answer(change), 1)).toThrow(StudioPicturesRefusedError);
@@ -643,6 +683,8 @@ describe('writing it again after a refusal', () => {
       expect(scene.scene).not.toMatch(/bloody|bleeds/);
     }
     expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('The storm bleeds out.');
+    // Told how "this film" is timed, a writer who also reads its moments slows down for the talk in them.
+    expect(buildMangaRewritePrompt({ ...refusal, previous })).toMatch(/tvMotion: .*nothing of these moments.*Nothing that slows/);
   });
 
   it('films the same people exactly, whatever a rewrite says of them', async () => {
@@ -831,7 +873,7 @@ describe('everybody a film shows', () => {
   it('says their own line, however the reader spelled who speaks', async () => {
     for (const speaker of ['the thin-waiter', 'Rich', 'Thin Waiter', 'THE THIN WAITER (off screen)', 'Yu', 'Yu-san']) {
       const { scene, asks } = await film(kitchen({ panels: [panel('THE RED COOK charges.', [line(speaker, 'Mind the step.')])] }), shots('THE RED COOK charges.'));
-      expect(scene.brief).toContain('THE THIN WAITER (in English): "Mind the step."');
+      expect(scene.brief).toContain('THE THIN WAITER (already speaking as the shot opens, in English): "Mind the step."');
       expect(sheet(scene.brief)).toContain('Speaks English: dry and light.');
       for (const ask of asks.slice(1)) expect(ask).not.toMatch(/\bRich\b|\bYu\b|\bYU\b|thin-waiter/);
     }
