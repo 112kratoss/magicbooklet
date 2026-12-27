@@ -64,6 +64,12 @@ export type StudioRecipe = Readonly<{
   writeBudgetMs?: number;
   /** The same for the second part of a write that takes two (`AnimeStudioScene.unfinished`). */
   finishBudgetMs?: number;
+  /**
+   * Its writers are waited for (owner, 2026-12-27): each part of a write is made in a server call of its own
+   * (`studio-write-wake.ts`) and may take all of that call, and the part saved starts the next one. The budgets
+   * above are then only the least a part is begun with, where no such call can be started.
+   */
+  writesInCallsOfItsOwn?: true;
   words: Readonly<{
     /** Said to a start with too little to write from. */
     nothingGiven: string;

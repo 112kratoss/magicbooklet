@@ -91,6 +91,8 @@ async function open(body: StudioRow, reading: Record<string, unknown> = READING,
     }),
     signMedia: vi.fn(async (_client: unknown, url: string) => `${url}?signed`),
     quote: vi.fn(async () => QUOTE),
+    // Every part in the pass it is driven in, as where no call can be started (studio-templates-run-service.test.ts has the calls).
+    canWakeWriter: () => false,
   };
   await createAnimeStudioRun({
     client: db.client, userId: USER, surface: 'web', template: 'manga-to-anime',
