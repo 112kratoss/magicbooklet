@@ -973,6 +973,43 @@ describe('generation services', () => {
 
     expect(generations).toEqual([]);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    // Counted by account: who it was is written down with it, and never the words.
+    for (const [said] of vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('generation_prompt_blocked'))) {
+      expect(String(said)).toContain('user-1');
+      expect(String(said)).not.toContain('12 year old');
+    }
+    expect(vi.mocked(console.warn).mock.calls.filter(([line]) => String(line).includes('generation_prompt_blocked'))).toHaveLength(3);
+  });
+
+  // The owner, 2026-11-30: the apps' rules are the apps' alone. Voices and sounds are made on the website, from words.
+  it('has any other line spoken, as the website does with words alone, also in a canvas step run by a job', async () => {
+    const { startSoundEffectGeneration, startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.mocked(fetch).mockImplementation(async () => ({ ok: true, json: async () => ({ code: 200, data: { taskId: 'task-said' } }) } as Response));
+    const { supabase, generations } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    const lines = ['Naked wines, delivered to your door.', 'He took off his shirt and dove into the cold lake to save her.', 'Confidence is sexy. Wear it.'];
+    for (const text of lines) await startVoiceoverGeneration({ ...from, model: 'text-to-speech-turbo-2-5', text });
+    await startSoundEffectGeneration({ ...from, model: 'suno-sounds', prompt: 'A zip, and a naked flame.' });
+    expect(generations).toHaveLength(4);
+  });
+
+  it('checks what the voice is sent, and not the turns a canvas step still holds from when it was a dialogue', async () => {
+    const { startVoiceoverGeneration } = await import('@/lib/generation-services');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const sent: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(String(init?.body));
+      return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-said' } }) } as Response;
+    });
+    const { supabase } = createSupabaseMock();
+    const from = { supabase, creditSupabase: supabase, userId: 'user-1' };
+    // Each alone is a line anybody may have spoken. Read as one text they are not.
+    const [text, turn] = ['The little girl waved goodbye to the sea.', 'She stood there completely naked in the moonlight.'];
+    const dialogueTurns = [{ text: turn, voice: 'Adam' }];
+    await startVoiceoverGeneration({ ...from, model: 'text-to-speech-turbo-2-5', text, dialogueTurns });
+    await startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', text, dialogueTurns });
+    expect(sent.map((body) => [body.includes(text), body.includes(turn)])).toEqual([[true, false], [false, true]]);
+    await expect(startVoiceoverGeneration({ ...from, model: 'text-to-dialogue-v3', dialogueTurns: [{ text, voice: 'Lily' }, ...dialogueTurns] })).rejects.toMatchObject({ failureCode: 'prompt_blocked' });
   });
 
   it('reserves voiceover generations before provider submission and attaches the durable callback', async () => {

@@ -23,7 +23,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * An app request carries `x-magicbooklet-client: mobile` (`ugc-mobile/lib/api-client.ts`
  * sets it on every call). The website's own calls carry none. A start this scope
  * does not cover — an agent's (MCP) start, a workflow step run later by a job —
- * reads as `app`, so anything unidentified gets the stricter rules.
+ * reads as `app`, so anything unidentified gets the stricter rules. A voice and a
+ * sound are the exception (`withSoundSafetySurface`): only the website makes them,
+ * and only from words.
  */
 export type GenerationSafetySurface = 'app' | 'web';
 
@@ -42,6 +44,15 @@ export function generationSafetySurfaceForRequest(request: Request): GenerationS
 /** Runs a start with its surface known to the safety checks below it. */
 export function withGenerationSafetySurface<T>(surface: GenerationSafetySurface, run: () => T): T {
   return scope.run(surface, run);
+}
+
+/**
+ * Runs the start of a voice or a sound. The workflow canvas and the video editor have them made, which
+ * are the website's alone, so one with no request around it (a canvas step, run by a job) is the
+ * website's too. Never looser than a surface that is set: an agent's stays an app's.
+ */
+export function withSoundSafetySurface<T>(run: () => T): T {
+  return scope.run(scope.getStore() ?? 'web', run);
 }
 
 /** The surface of the start in progress; `app` when none was set. */

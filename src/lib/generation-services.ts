@@ -107,7 +107,7 @@ import {
   moderateGenerationContent,
   providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
-import { currentGenerationSafetySurface } from '@/lib/generation-safety-surface';
+import { currentGenerationSafetySurface, withSoundSafetySurface } from '@/lib/generation-safety-surface';
 import { currentGenerationPresetVersionId, withoutPromptSettings } from '@/lib/generation-preset-scope';
 export { getPublicGenerationStartFailure };
 export type { GenerationStartFailureCode, PublicGenerationStartFailure };
@@ -5478,7 +5478,7 @@ export async function startCatalogGeneration(params: {
   }
 }
 
-export async function startVoiceoverGeneration(params: {
+interface VoiceoverStart {
   supabase: SupabaseClient;
   creditSupabase: SupabaseClient;
   userId: string;
@@ -5493,7 +5493,13 @@ export async function startVoiceoverGeneration(params: {
   speed?: number;
   timestamps?: boolean;
   dialogueTurns?: DialogueTurnInput[];
-}): Promise<GenerationStartResult> {
+}
+
+export const startVoiceoverGeneration = (params: VoiceoverStart): Promise<GenerationStartResult> => (
+  withSoundSafetySurface(() => beginVoiceover(params))
+);
+
+async function beginVoiceover(params: VoiceoverStart): Promise<GenerationStartResult> {
   requireKieGenerationConfiguration();
   const {
     creditSupabase,
@@ -5525,9 +5531,11 @@ export async function startVoiceoverGeneration(params: {
   } else if (!trimmedText) {
     throw new Error('Voiceover generation requires a prompt input.');
   }
+  // What this model is sent, and nothing else the step may still hold: a canvas step that once was a
+  // dialogue keeps its turns, and they are not spoken.
   assertGenerationPromptsAllowed(
-    [trimmedText, ...normalizedDialogueTurns.map((turn) => turn.text)],
-    { model, hasMediaInputs: false },
+    model === 'text-to-dialogue-v3' ? normalizedDialogueTurns.map((turn) => turn.text) : [trimmedText],
+    { userId, model, hasMediaInputs: false },
   );
 
   // One billing rule with the workflow canvas's audio quote (audio-generation-billing.ts).
@@ -5608,7 +5616,7 @@ export async function startVoiceoverGeneration(params: {
 /** The version of Suno a sound is made with: the newest, which follows a longer description closest by its page. */
 const SUNO_SOUNDS_VERSION = 'V6_1';
 
-export async function startSoundEffectGeneration(params: {
+interface SoundEffectStart {
   supabase: SupabaseClient;
   creditSupabase: SupabaseClient;
   userId: string;
@@ -5619,7 +5627,13 @@ export async function startSoundEffectGeneration(params: {
   loop?: boolean;
   promptInfluence?: number;
   outputFormat?: 'mp3' | 'wav';
-}): Promise<GenerationStartResult> {
+}
+
+export const startSoundEffectGeneration = (params: SoundEffectStart): Promise<GenerationStartResult> => (
+  withSoundSafetySurface(() => beginSoundEffect(params))
+);
+
+async function beginSoundEffect(params: SoundEffectStart): Promise<GenerationStartResult> {
   requireKieGenerationConfiguration();
   const {
     creditSupabase,
@@ -5639,7 +5653,7 @@ export async function startSoundEffectGeneration(params: {
     throw new Error(`Unsupported sound-effect model: ${model}`);
   }
 
-  assertGenerationPromptsAllowed([trimmedPrompt], { model, hasMediaInputs: false });
+  assertGenerationPromptsAllowed([trimmedPrompt], { userId, model, hasMediaInputs: false });
 
   const cost = soundEffectStartCost(model, duration);
   // Suno is told what to make and says itself how long it is (docs/model-api-references/suno-sounds.md).
