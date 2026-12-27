@@ -12,6 +12,7 @@ import {
 } from '@/lib/storage-upload-mime-policy';
 import { finalizeSignedUpload } from '@/lib/upload-finalize-client';
 import { UploadCancelledError } from '@/lib/upload-queue';
+import { createUploadTurns } from '@/lib/upload-turns';
 
 type TemporaryMediaUploadIntent = {
   success: boolean;
@@ -35,6 +36,11 @@ type TemporaryMediaReadUrlResponse = {
 export type TemporaryMediaUploadOptions = {
   onProgress?: (progress: SignedUrlUploadProgress) => void;
   signal?: AbortSignal;
+  /**
+   * Goes up without waiting its turn: a support photo, whose time limit runs from the press and which
+   * holds the messages behind it.
+   */
+  atOnce?: boolean;
   /**
    * The account the file goes up for. Under a session another account has taken since (it signed
    * in from another tab), the file does not go: it would be staged in that account's folder.
@@ -62,6 +68,15 @@ export const TEMPORARY_MEDIA_UPLOAD_LIMITS = {
     isAllowedStorageMediaMimeType(kind, canonicalStorageMediaMimeType(type))
   ),
 };
+
+/**
+ * How many files a tab sends through here at once, as the post composer and the app do. A signed upload
+ * holds the bucket's largest file, 250 MB, of the account's 1 GB until it is finalized, whatever its own
+ * size, so five pictures sent together were refused for want of room. The other half is for files that
+ * died on their way, whose places the server keeps for a day or two, another tab and the phone.
+ */
+export const UPLOADS_AT_ONCE = 2;
+const inTurn = createUploadTurns(UPLOADS_AT_ONCE);
 
 /**
  * A read-url refusal. `status` 404 with `code` MEDIA_OBJECT_NOT_FOUND means the
@@ -137,10 +152,15 @@ export async function refreshTemporaryMediaUrl(
   return requestTemporaryMediaReadUrl(session.access_token, storagePath, signal);
 }
 
-export async function uploadMediaToTemporaryStorage(
+export function uploadMediaToTemporaryStorage(
   file: File,
   options: TemporaryMediaUploadOptions = {},
 ): Promise<TemporaryMediaUpload> {
+  return options.atOnce ? uploadNow(file, options) : inTurn(() => uploadNow(file, options), options.signal);
+}
+
+/** Who is signed in is read here, once the file's turn has come: it may have waited a while. */
+async function uploadNow(file: File, options: TemporaryMediaUploadOptions): Promise<TemporaryMediaUpload> {
   if (options.signal?.aborted) throw new UploadCancelledError();
   const { data: { session } } = await supabase.auth.getSession();
   if (options.signal?.aborted) throw new UploadCancelledError();

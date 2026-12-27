@@ -7864,6 +7864,37 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(clipOf(1)).toMatchObject({ url: 'https://signed.example.com/refreshed/uploads/user-1/walk.mp4', storagePath: 'uploads/user-1/walk.mp4' });
     });
 
+    it('keeps the references that went up when another failed, and sends only that one on the next press', async () => {
+      getPersistedImageElementRecordsMock.mockResolvedValue(['hero', 'villain'].map((name) => (
+        { id: `${name}-1`, displayName: name, file: new File(['image'], `${name}.png`, { type: 'image/png' }) }
+      )));
+      const upload = temporaryUploadMock.getMockImplementation()!;
+      let refused = false;
+      temporaryUploadMock.mockImplementation(async (file: File, ...rest: unknown[]) => {
+        if (file.name === 'villain.png' && !refused) {
+          refused = true;
+          throw new Error('Too many upload bytes are already reserved.');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return upload(file, ...rest);
+      });
+      render(<CreateVideoClient prefill={{ model: 'minimax-h3' }} />);
+      await chooseInputs('References');
+      fireEvent.change(promptBox(), { target: { value: '@hero meets @villain on the harbour wall at dusk, slow push in.' } });
+      await waitFor(() => expect(generateButton()).toBeEnabled());
+
+      fireEvent.click(generateButton());
+      expect(await screen.findByText(/Too many upload bytes/)).toBeInTheDocument();
+      expect(postedStarts()).toHaveLength(0);
+      fireEvent.click(generateButton());
+      await waitFor(() => expect(postedStarts()).toHaveLength(1));
+
+      expect(temporaryUploadMock.mock.calls.map(([file]) => (file as File).name).sort()).toEqual(['hero.png', 'villain.png', 'villain.png']);
+      expect(refreshTemporaryMediaUrlMock).toHaveBeenCalledWith('uploads/user-1/hero.png', pressedForUser1);
+      expect(postedStarts()[0].body.inputs.filter((input) => input.slot === 'imageReferences').map((input) => input.storagePath))
+        .toEqual(['uploads/user-1/hero.png', 'uploads/user-1/villain.png']);
+    });
+
     it('uploads a frame once for two presses', async () => {
       const view = render(<CreateVideoClient prefill={{}} />);
       fireEvent.change(view.container.querySelector<HTMLInputElement>('#video-start-frame-input')!, {

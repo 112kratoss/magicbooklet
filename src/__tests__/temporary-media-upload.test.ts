@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STORAGE_MEDIA_MIME_TYPES, type StorageMediaKind } from '@/lib/storage-upload-mime-policy';
 import { MEDIA_OBJECT_NOT_FOUND_CODE } from '@/lib/temporary-media-read-url';
-import { MAX_UPLOAD_BYTES_BY_KIND, createTemporaryMediaUploadIntent } from '@/lib/temporary-media-upload-sign';
+import { MAX_TEMPORARY_UPLOAD_SURFACE_BYTES, MAX_UPLOAD_BYTES_BY_KIND, createTemporaryMediaUploadIntent } from '@/lib/temporary-media-upload-sign';
+import { UPLOAD_BYTE_ADMISSION_POLICY } from '@/lib/upload-byte-admission';
 
 /** Whether the sign step itself takes this kind and type: it judges the type before any database work. */
 async function signStepTakes(kind: StorageMediaKind, mimeType: string): Promise<boolean> {
@@ -275,6 +276,138 @@ describe('uploadMediaToTemporaryStorage', () => {
     }));
     expect(sent).toHaveLength(1);
     expect(sent[0]?.headers['content-type']).toBe('audio/mp4');
+  });
+
+  describe('of several files at once', () => {
+    /** The server's side of it: every signed upload holds the bucket's largest file until it is finalized. */
+    function stubReservingServer(leftOpen = 0) {
+      const open = new Set(Array.from({ length: leftOpen }, (_, index) => `left-${index}`));
+      const signed: string[] = [];
+      let most = 0;
+      let nextId = 0;
+      const answer = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        const url = String(input);
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        if (url === '/api/uploads/media/sign') {
+          if ((open.size + 1) * MAX_TEMPORARY_UPLOAD_SURFACE_BYTES > UPLOAD_BYTE_ADMISSION_POLICY.perUserBytes) {
+            return answer({ error: 'Too many upload bytes are already reserved. Finish or retry these uploads later.', code: 'UPLOAD_BYTES_LIMIT' }, 429);
+          }
+          const uploadId = `upload-${nextId += 1}`;
+          open.add(uploadId);
+          most = Math.max(most, open.size);
+          signed.push(body.fileName);
+          return answer({ ...SIGNED_INTENT, uploadId, path: `user-1/${uploadId}`, storagePath: `uploads/user-1/${uploadId}` });
+        }
+        if (url === '/api/uploads/finalize') {
+          open.delete(body.uploadId);
+          return answer({ success: true, bucket: 'uploads', path: `user-1/${body.uploadId}`, storagePath: `uploads/user-1/${body.uploadId}`, contentType: 'image/png', sizeBytes: 11 });
+        }
+        return answer({ success: true, signedUrl: `https://signed.example.com/${body.storagePath}`, expiresInSeconds: 3600 });
+      }));
+      return { signed, most: () => most };
+    }
+    const pictures = (count: number) => Array.from({ length: count }, (_, index) => new File(['picture'], `${index + 1}.png`, { type: 'image/png' }));
+
+    it('sends as many as a model takes without asking for more room than an account has', async () => {
+      stubXhr();
+      const server = stubReservingServer();
+      const { uploadMediaToTemporaryStorage, UPLOADS_AT_ONCE } = await import('@/lib/temporary-media-upload');
+
+      const landed = await Promise.all(pictures(14).map((file) => uploadMediaToTemporaryStorage(file)));
+      expect(new Set(landed.map(({ storagePath }) => storagePath)).size).toBe(14);
+      expect(server.signed).toEqual(pictures(14).map(({ name }) => name));
+      expect(server.most()).toBe(UPLOADS_AT_ONCE);
+    });
+
+    it('has room on the next press when the files of the last one died on their way, their places still held', async () => {
+      stubXhr();
+      const { uploadMediaToTemporaryStorage, UPLOADS_AT_ONCE } = await import('@/lib/temporary-media-upload');
+      stubReservingServer(UPLOADS_AT_ONCE);
+
+      expect(await Promise.all(pictures(9).map((file) => uploadMediaToTemporaryStorage(file)))).toHaveLength(9);
+    });
+
+    it('sends a support photo at once, however many of a run\'s files are on their way', async () => {
+      stubXhr();
+      const server = stubReservingServer();
+      let arrive = () => {};
+      const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+      const answer = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        // Only the run's own files hang; the photo lands.
+        if (String(input) === '/api/uploads/finalize' && !String(init?.body).includes(`upload-${UPLOADS_AT_ONCE + 1}`)) await arrived;
+        if (String(input) === '/api/support/conversation') return new Response('{}', { status: 500 });
+        return answer(input, init);
+      });
+      const { uploadMediaToTemporaryStorage, UPLOADS_AT_ONCE } = await import('@/lib/temporary-media-upload');
+      const { createAccountSupportTransport } = await import('@/components/support-chat/support-chat-transports');
+      const run = pictures(UPLOADS_AT_ONCE + 1).map((file) => uploadMediaToTemporaryStorage(file));
+      await vi.waitFor(() => expect(server.signed).toHaveLength(UPLOADS_AT_ONCE));
+
+      void createAccountSupportTransport(async () => ({})).send({
+        body: 'It looks like this.', clientMessageId: 'message-1', replyToMessageId: null, photo: new File(['photo'], 'support.png', { type: 'image/png' }),
+      });
+      await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input) === '/api/support/conversation')).toBe(true));
+      expect(server.signed.at(-1)).toBe('support.png');
+      arrive();
+      await Promise.all(run);
+    });
+
+    it('gives a failed file\'s turn to the next', async () => {
+      stubXhr();
+      const server = stubReservingServer();
+      const answer = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (String(init?.body).includes('"fileName":"2.png"')) throw new Error('offline');
+        return answer(input, init);
+      });
+      const { uploadMediaToTemporaryStorage } = await import('@/lib/temporary-media-upload');
+
+      const results = await Promise.allSettled(pictures(8).map((file) => uploadMediaToTemporaryStorage(file)));
+      expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'rejected', ...Array(6).fill('fulfilled')]);
+      expect(server.signed).toHaveLength(7);
+    });
+
+    it('lets go at once of a file that is called off while it waits, and never asks for its place', async () => {
+      stubXhr();
+      const server = stubReservingServer();
+      const { uploadMediaToTemporaryStorage, UPLOADS_AT_ONCE } = await import('@/lib/temporary-media-upload');
+      const controller = new AbortController();
+      const files = pictures(UPLOADS_AT_ONCE + 2);
+      const ahead = files.slice(0, UPLOADS_AT_ONCE).map((file) => uploadMediaToTemporaryStorage(file));
+      const waiting = uploadMediaToTemporaryStorage(files[UPLOADS_AT_ONCE], { signal: controller.signal });
+      const behind = uploadMediaToTemporaryStorage(files[UPLOADS_AT_ONCE + 1]);
+
+      controller.abort();
+      await expect(waiting).rejects.toMatchObject({ name: 'UploadCancelledError' });
+      expect(server.signed).toEqual([]);
+      await Promise.all([...ahead, behind]);
+      expect(server.signed).not.toContain(files[UPLOADS_AT_ONCE].name);
+    });
+
+    it('goes up only under the session of its own account, however long it waited', async () => {
+      stubXhr();
+      const server = stubReservingServer();
+      // The first files stay on their way until the other account has signed in.
+      let arrive = () => {};
+      const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+      const answer = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (String(input) === '/api/uploads/finalize') await arrived;
+        return answer(input, init);
+      });
+      const { uploadMediaToTemporaryStorage, UPLOADS_AT_ONCE } = await import('@/lib/temporary-media-upload');
+      const uploads = pictures(UPLOADS_AT_ONCE + 1).map((file) => uploadMediaToTemporaryStorage(file, { userId: 'user-1' }));
+      const settled = Promise.allSettled(uploads);
+      await vi.waitFor(() => expect(server.signed).toHaveLength(UPLOADS_AT_ONCE));
+      supabaseMocks.getSession.mockResolvedValue({ data: { session: { access_token: 'other-token', user: { id: 'user-2' } } }, error: null });
+      arrive();
+
+      expect((await settled).map(({ status }) => status)).toEqual([...Array(UPLOADS_AT_ONCE).fill('fulfilled'), 'rejected']);
+      expect(server.signed).toHaveLength(UPLOADS_AT_ONCE);
+    });
   });
 
   it('takes its options second, with no owner id it never read', async () => {
