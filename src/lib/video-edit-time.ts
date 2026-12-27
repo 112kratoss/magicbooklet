@@ -45,6 +45,8 @@ export interface PlacedItem<Item> {
   item: Item;
   start: number;
   end: number;
+  /** Of a sound that belongs to a shot and begins before the film does: the seconds of it that nobody hears. */
+  unheard?: number;
 }
 
 export interface VideoEditPlan {
@@ -96,11 +98,30 @@ export function planVideoEdit(doc: VideoEditDoc): VideoEditPlan {
     layers: hung(doc.layers, (layer) => layer.out - layer.in),
     texts: hung(doc.texts, (item) => item.seconds),
     sounds: doc.sounds.flatMap((sound) => {
-      const start = editTime(Math.max(0, (sound.shotId === undefined ? 0 : starts.get(sound.shotId) ?? 0) + sound.at));
-      const end = editTime(Math.min(length, start + soundSeconds(sound)));
-      return end > start ? [{ item: sound, start, end }] : [];
+      const begins = editTime((sound.shotId === undefined ? 0 : starts.get(sound.shotId) ?? 0) + sound.at);
+      const start = Math.max(0, begins);
+      const end = editTime(Math.min(length, begins + soundSeconds(sound)));
+      return end > start ? [{ item: sound, start, end, ...(begins < 0 ? { unheard: -begins } : {}) }] : [];
     }),
     ...(doc.finish ? { finish: doc.finish } : {}),
+  };
+}
+
+/**
+ * The same film with all that is seen in it on whole pictures, `rate` of them a second, as its file has it.
+ * A plan's moments are kept to a thousandth: asked for picture by picture, a cut at 0.667 s would come one
+ * picture late, and show once more what was cut away. Sound is not made of pictures and keeps its own times.
+ */
+export function planOnPictures(plan: VideoEditPlan, rate: number): VideoEditPlan {
+  const on = (time: number): number => Math.round(time * rate) / rate;
+  const put = <Placed extends { start: number; end: number }>(placed: Placed): Placed => ({ ...placed, start: on(placed.start), end: on(placed.end) });
+  return {
+    ...plan,
+    length: on(plan.length),
+    // Where one lies over the other they do so for a whole number of pictures too.
+    shots: plan.shots.map((placed, index) => ({ ...put(placed), join: placed.overlaps ? on(plan.shots[index - 1].end) - on(placed.start) : placed.join })),
+    layers: plan.layers.map(put),
+    texts: plan.texts.map(put),
   };
 }
 
@@ -158,10 +179,13 @@ export function soundTime(placed: PlacedShot, time: number): number {
   return shot.in + (shot.out - shot.in) * rampPlace(shot, partOf(placed, time));
 }
 
+/** A clip's part ends before the moment it ends at: what is there is the first picture that was cut away. */
+const BEFORE_END_S = 0.004;
+
 /** The place in its source that a shot shows at a moment of the film, kept inside the part that is used. */
 export function sourceTime(placed: PlacedShot, time: number): number {
   const { shot } = placed;
-  return shot.of ?? Math.min(shot.out, Math.max(shot.in, soundTime(placed, time)));
+  return shot.of ?? Math.max(shot.in, Math.min(shot.out - BEFORE_END_S, soundTime(placed, time)));
 }
 
 /** The picture that is drawn at a moment: the one there, or, of a shot drawn fewer times a second, the last one that was drawn. */
@@ -200,9 +224,9 @@ export function filmTimeOf(placed: PlacedShot, moment: number): number {
   return (from + to) / 2;
 }
 /** The same of a sound of its own. */
-export const soundFilmTimeOf = ({ item, start }: PlacedItem<VideoEditSound>, moment: number): number => start + (moment - item.in) / (item.speed ?? 1);
+export const soundFilmTimeOf = ({ item, start, unheard = 0 }: PlacedItem<VideoEditSound>, moment: number): number => start - unheard + (moment - item.in) / (item.speed ?? 1);
 /** The moment of its source that is heard of a sound of its own at a moment of the film. */
-export const soundSourceTime = ({ item, start }: PlacedItem<VideoEditSound>, time: number): number => item.in + (time - start) * (item.speed ?? 1);
+export const soundSourceTime = ({ item, start, unheard = 0 }: PlacedItem<VideoEditSound>, time: number): number => item.in + (time - start + unheard) * (item.speed ?? 1);
 
 /** One shot on screen at a moment. */
 export interface ShotOnScreen {

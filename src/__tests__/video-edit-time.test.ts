@@ -12,6 +12,7 @@ import {
   layOutRow,
   layerOpacityAt,
   pictureStep,
+  planOnPictures,
   planVideoEdit,
   screenAt,
   shotAt,
@@ -29,6 +30,43 @@ const joined = (kind: 'fade' | 'black', seconds = 1): VideoEditDoc => {
   return made(setJoin(doc, doc.shots[1].id, { kind, seconds }));
 };
 const music = { role: 'music' as const, source: { kind: 'creation' as const, id: creationId(30) }, name: 'Theme', seconds: 60 };
+
+describe('a film on whole pictures', () => {
+  /** The shot each picture of the film shows, as the file has it. */
+  const shown = (doc: VideoEditDoc, rate: number) => {
+    const plan = planOnPictures(planVideoEdit(doc), rate);
+    return Array.from({ length: Math.round(plan.length * rate) }, (_, picture) => screenAt(plan, picture / rate));
+  };
+
+  it.each([24, 30, 60])('changes shots on the picture the cut is on, at %i a second, however many cuts there are', (rate) => {
+    // Cuts at every kind of place between two pictures.
+    const pictures = [16, 25, 7, 31, 50, 13, 2, 40, 29, 11, 23, 5];
+    const doc = editOf(...pictures.map((count) => count / rate));
+    const each = shown(doc, rate).map(({ shots }) => shots[0].placed.index);
+    expect(pictures.map((_, index) => each.filter((shot) => shot === index).length)).toEqual(pictures);
+  });
+
+  it('shows the first picture of a shot on its cut and never one that was cut away', () => {
+    const rate = 30;
+    const doc = editOf(1 / 3, 2 / 3, 1 / 3, 1);
+    const plan = planOnPictures(planVideoEdit(doc), rate);
+    plan.shots.forEach((placed) => {
+      expect(sourceTime(placed, placed.start)).toBe(0);
+      expect(sourceTime(placed, placed.end - 1 / rate) * rate).toBeCloseTo(Math.round((placed.end - placed.start) * rate) - 1, 1);
+    });
+  });
+
+  it('keeps a transition as long as it is, and lets go of the shot before when it is over', () => {
+    let doc = editOf(5, 6);
+    doc = made(setJoin(doc, doc.shots[1].id, { kind: 'fade', seconds: 0.5 }));
+    const both = shown(doc, 24).filter(({ shots }) => shots.length === 2);
+    expect(both).toHaveLength(12);
+    expect(both[0].shots[1].come).toBe(0);
+    // Its sound keeps the times it had: it is not made of pictures.
+    const plan = planVideoEdit(made(addSound(doc, 1.237, { role: 'voice', source: { kind: 'creation', id: creationId(3) }, name: 'Line', seconds: 1 })));
+    expect(planOnPictures(plan, 24).sounds).toEqual(plan.sounds);
+  });
+});
 
 describe('where an edit stands in time', () => {
   it('lays shots one after the other, and a join over both', () => {
@@ -54,7 +92,8 @@ describe('where an edit stands in time', () => {
     const second = shotAt(plan, 6)!;
     expect(second.index).toBe(1);
     expect(sourceTime(second, 6)).toBe(4);
-    expect(sourceTime(second, 99)).toBe(6);
+    // The last picture that is used, and not the first that was cut away.
+    expect(sourceTime(second, 99)).toBe(5.996);
     expect(shotAt(plan, 5)!.index).toBe(1);
     expect(shotAt(plan, 4.999)!.index).toBe(0);
     expect(shotAt(planVideoEdit(editOf()), 0)).toBeNull();

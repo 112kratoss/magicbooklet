@@ -39,9 +39,26 @@ describe('bringing one shot’s colour to another’s', () => {
     }
   });
 
+  it.each([
+    ['dark one to another dark one that has more in it', 0.2, 0.03, 0.2, 0.07],
+    ['dark one to a lighter one', 0.2, 0.05, 0.3, 0.1],
+    ['light one to a darker one', 0.6, 0.12, 0.35, 0.08],
+    ['flat one to a harder one', 0.5, 0.05, 0.45, 0.075],
+  ])('brings a %s, and never further from its light than it was', (_, light, spread, wantedLight, wantedSpread) => {
+    /** Greys about a middle, so far apart. */
+    const greys = (middle: number, apart: number) => Array.from({ length: 200 }, (__, index) => [0, 1, 2].map(() => (middle + (index % 2 === 0 ? apart : -apart)) * 255).concat(255)).flat();
+    const [shot, other] = [toneOf(greys(light, spread)), toneOf(greys(wantedLight, wantedSpread))];
+    const after = toneOf(drawn(greys(light, spread), lookBetween(shot, other)!));
+    expect(Math.abs(after.light - other.light)).toBeLessThan(0.02);
+    expect(Math.abs(after.spread - other.spread)).toBeLessThan(Math.abs(shot.spread - other.spread) * 0.6);
+  });
+
   it('changes nothing between two that are alike, and says nothing of one that is black', () => {
     const tone = toneOf(scene());
-    expect(lookBetween(tone, tone)).toEqual({ light: 0, contrast: 0, colour: 0, warmth: 0 });
+    const same = lookBetween(tone, tone);
+    expect(same).toEqual({ light: 0, contrast: 0, colour: 0, warmth: 0 });
+    // Not a nothing with a minus before it, which is stored and read as another edit.
+    for (const value of Object.values(same!)) expect(Object.is(value, -0)).toBe(false);
     expect(lookBetween(tone, toneOf([0, 0, 0, 255]))).toBeNull();
   });
 

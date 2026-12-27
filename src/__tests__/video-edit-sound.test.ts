@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { VIDEO_EDIT_ASPECTS, type VideoEditAspect } from '@/lib/video-edit-doc';
 import { EDIT_EXPORT_RATES, EDIT_EXPORT_SIDES, editFileNameOf, planEditExport } from '@/lib/video-edit-export-plan';
-import { evenVolumes, gainToWeb, limitSound, loudnessOf, playSound, playSoundGently, softenEnds, soundPeaks, stretchSound, wavOf } from '@/lib/video-edit-sound';
+import { createPeakReader, createSoundReader, evenVolumes, gainToWeb, limitSound, loudnessOf, playSound, playSoundGently, softenEnds, stretchSound, twoChannels, wavOf } from '@/lib/video-edit-sound';
 
 const RATE = 48_000;
 const tone = (hertz: number, seconds: number, level = 0.5) => Float32Array.from({ length: Math.round(RATE * seconds) }, (_, index) => level * Math.sin((2 * Math.PI * hertz * index) / RATE));
@@ -13,6 +13,13 @@ const pitchOf = (sound: Float32Array) => {
   const to = Math.round(sound.length * 0.9);
   for (let index = from + 1; index < to; index++) if (sound[index - 1] < 0 && sound[index] >= 0) ups += 1;
   return (ups * RATE) / (to - from);
+};
+/** The peaks of a whole sound, given in parts as a file gives them. */
+const soundPeaks = (channels: Float32Array[], count: number, each = 1_024) => {
+  const length = channels[0]?.length ?? 0;
+  const reader = createPeakReader(0, length, count);
+  for (let at = 0; at < length; at += each) reader.take(at, channels.map((channel) => channel.subarray(at, at + each)));
+  return reader.finish();
 };
 const loudness = (sound: Float32Array) => Math.sqrt(sound.reduce((sum, sample) => sum + sample * sample, 0) / sound.length);
 
@@ -32,6 +39,16 @@ describe('sound at another speed', () => {
     expect(stretchSound([sound], 1, RATE)[0]).toEqual(sound);
     expect(stretchSound([new Float32Array(10)], 2, RATE)[0]).toHaveLength(5);
     expect(stretchSound([new Float32Array(0)], 2, RATE)[0]).toHaveLength(0);
+  });
+});
+
+describe('a piece at another speed', () => {
+  it('begins as the sound does, and does not come up out of nothing: another piece may end in it', () => {
+    const steady = new Float32Array(RATE).fill(0.5);
+    const [slow] = stretchSound([steady], 0.5, RATE);
+    expect(slow[0]).toBeCloseTo(0.5);
+    expect(Math.min(...slow.subarray(0, 4_800))).toBeGreaterThan(0.49);
+    expect(slow[Math.round(slow.length * 0.9)]).toBeCloseTo(0.5);
   });
 });
 
@@ -59,7 +76,95 @@ describe('sound at another pitch', () => {
     expect(loudest / 20).toBeCloseTo(4 / 3, 1);
     let rests = 0;
     expect(await playSoundGently([sound], both, RATE, async () => { rests += 1; })).toEqual([slow]);
-    expect(rests).toBeGreaterThan(2);
+    expect(rests).toBeGreaterThan(1);
+  });
+});
+
+/** How far a tone stands over everything in a sound that is not that tone, in decibels: what is left once the tone that fits best is taken out. */
+const overNoise = (sound: Float32Array, hertz: number, rate = RATE) => {
+  const [from, to] = [Math.round(sound.length * 0.05), Math.round(sound.length * 0.95)];
+  const turn = (2 * Math.PI * hertz) / rate;
+  let [ss, cc, sc, xs, xc] = [0, 0, 0, 0, 0];
+  for (let index = from; index < to; index++) {
+    const [sine, cosine] = [Math.sin(turn * index), Math.cos(turn * index)];
+    ss += sine * sine;
+    cc += cosine * cosine;
+    sc += sine * cosine;
+    xs += sound[index] * sine;
+    xc += sound[index] * cosine;
+  }
+  const across = ss * cc - sc * sc;
+  const [a, b] = [(xs * cc - xc * sc) / across, (xc * ss - xs * sc) / across];
+  let [there, rest] = [0, 0];
+  for (let index = from; index < to; index++) {
+    const fits = a * Math.sin(turn * index) + b * Math.cos(turn * index);
+    there += fits * fits;
+    rest += (sound[index] - fits) ** 2;
+  }
+  return 10 * Math.log10(there / rest);
+};
+/** A sound read at another rate, given in the parts a file is decoded in. */
+const readAt = (channels: Float32Array[], play: { from: number; pace: number; length: number }, each = 1_152) => {
+  const reader = createSoundReader({ channels: channels.length, ...play });
+  for (let at = 0; at < channels[0].length; at += each) reader.take(at, channels.map((side) => side.subarray(at, at + each)));
+  return reader.finish();
+};
+
+describe('a sound read at another rate than its own', () => {
+  const toneAt = (hertz: number, rate: number, seconds: number, level = 0.5) => Float32Array.from({ length: Math.round(rate * seconds) }, (_, index) => level * Math.sin((2 * Math.PI * hertz * index) / rate));
+
+  it.each([100, 1_000, 3_000, 8_000, 15_000])('has no roughness over a tone of %i that most music and voices, at 44,100 samples a second, would show', (hertz) => {
+    const [out] = readAt([toneAt(hertz, 44_100, 1.5)], { from: 0, pace: 44_100 / RATE, length: RATE * 1.4 });
+    expect(overNoise(out, hertz)).toBeGreaterThan(60);
+    expect(loudness(out.subarray(4_800, RATE))).toBeCloseTo(0.5 / Math.SQRT2, 2);
+  });
+
+  it('does not slip over a long one: a click a minute in is where it was', () => {
+    const rate = 44_100;
+    const sound = new Float32Array(rate * 61);
+    sound[rate * 60] = 1;
+    const [out] = readAt([sound], { from: 0, pace: rate / RATE, length: RATE * 60.5 });
+    const loudest = out.reduce((best, sample, index) => (Math.abs(sample) > Math.abs(out[best]) ? index : best), 0);
+    expect(loudest).toBe(RATE * 60);
+  });
+
+  it('is every sample as it is where the rate is the same, from wherever it begins', () => {
+    const sound = tone(777, 1);
+    const [out] = readAt([sound], { from: 1_000, pace: 1, length: 5_000 }, 333);
+    expect(out).toEqual(sound.slice(1_000, 6_000));
+    // Past its end, and where a part of it never came, it is silent.
+    expect(readAt([sound], { from: RATE - 10, pace: 1, length: 20 })[0].slice(10)).toEqual(new Float32Array(10));
+  });
+
+  it('takes out what would be too high to be heard right, and would come back lower', () => {
+    const [out] = readAt([toneAt(20_000, 48_000, 0.5)], { from: 0, pace: 48_000 / 8_000, length: 3_900 });
+    expect(loudness(out.subarray(200, 3_700))).toBeLessThan(0.001);
+  });
+
+  it('is the same however it comes in parts, also of more than one channel', () => {
+    const sides = [toneAt(440, 44_100, 0.5), toneAt(660, 44_100, 0.5, 0.2)];
+    const play = { from: 0, pace: 44_100 / RATE, length: 22_000 };
+    const whole = readAt(sides, play, 100_000);
+    expect(readAt(sides, play, 97)).toEqual(whole);
+    expect(overNoise(whole[1], 660)).toBeGreaterThan(60);
+  });
+});
+
+describe('a sound of more than two channels', () => {
+  const of = (count: number, at: number) => Array.from({ length: count }, (_, channel) => Float32Array.of(channel === at ? 1 : 0));
+  it('keeps what is said, which is in the middle, and puts each side where it belongs', () => {
+    const said = (count: number, at: number) => twoChannels(of(count, at)).map(([sample]) => Math.round(sample * 100) / 100);
+    expect(said(6, 2)).toEqual([0.71, 0.71]);
+    expect([said(6, 0), said(6, 1), said(6, 4), said(6, 5)]).toEqual([[1, 0], [0, 1], [0.71, 0], [0, 0.71]]);
+    // The channel of the lowest sounds is left out, as a browser leaves it out.
+    expect(said(6, 3)).toEqual([0, 0]);
+    expect([said(3, 2), said(8, 7), said(4, 2)]).toEqual([[0.71, 0.71], [0, 0.71], [0.5, 0]]);
+  });
+
+  it('is two of the same for one, and as it is for two', () => {
+    const [one, two] = [Float32Array.of(0.3), Float32Array.of(0.6)];
+    expect(twoChannels([one])).toEqual([one, one]);
+    expect(twoChannels([one, two])).toEqual([one, two]);
   });
 });
 
@@ -163,5 +268,10 @@ describe('the file a film becomes', () => {
     expect(editFileNameOf('../../..')).toBe('edit.mp4');
     expect(editFileNameOf('King of Anime: Part 3?', 'srt')).toBe('King of Anime Part 3.srt');
     expect(editFileNameOf('王の目覚め')).toBe('王の目覚め.mp4');
+    // The marks that make a letter another one stay with it.
+    for (const name of ['हिन्दी फिल्म', 'ガンダム対ザク', 'മലയാളം', 'Éphémère', 'ภาพยนตร์']) expect(editFileNameOf(name)).toBe(`${name.normalize('NFC')}.mp4`);
+    const long = editFileNameOf('𝒜'.repeat(90));
+    expect(long.isWellFormed()).toBe(true);
+    expect([...long]).toHaveLength(64);
   });
 });

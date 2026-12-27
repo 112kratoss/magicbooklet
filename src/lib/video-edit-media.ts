@@ -13,24 +13,43 @@ import {
 
 import { findBeats } from './video-edit-beats';
 import { findCuts, type SmallPicture } from './video-edit-cuts';
-import { VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RATES, type VideoEditDoc, type VideoEditRate, type VideoEditSoundEffect, type VideoEditSource } from './video-edit-doc';
+import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_PLAIN_LOOK, VIDEO_EDIT_RATES, type VideoEditDoc, type VideoEditRate, type VideoEditSoundEffect, type VideoEditSource } from './video-edit-doc';
 import { planEditExport, type EditExportSettings } from './video-edit-export-plan';
 import { filmPictureDoc } from './video-edit-filming';
 import { createEditLookMaker } from './video-edit-look';
 import { lookBetween, toneOf, type PictureTone } from './video-edit-match';
 import { makeShot, type NewVisual } from './video-edit-ops';
 import { createEditPainter, type EditPicture } from './video-edit-paint';
-import { gainToWeb, limitSound, loudnessOf, playSoundGently, softenEnds, soundPeaks, wavOf } from './video-edit-sound';
+import { createPeakReader, createSoundReader, gainToWeb, LAID_AROUND_S, limitSound, loudnessOf, playSoundGently, softenEnds, twoChannels, wavOf, type SoundReader } from './video-edit-sound';
 import { STILL_LOOK_S, STILL_RATE, stillFor, type StillEnds } from './video-edit-still';
-import { itemsAt, planVideoEdit, screenAt, shotVolumeAt, soundSourceTime, soundTime, soundVolumeAt, type PlacedShot, type VideoEditPlan } from './video-edit-time';
+import { itemsAt, planOnPictures, planVideoEdit, screenAt, shotVolumeAt, soundSourceTime, soundTime, soundVolumeAt, type PlacedShot, type VideoEditPlan } from './video-edit-time';
 import { effectNodes } from './video-edit-voice';
 
 const SOUND_RATE = 48_000;
 const SOUND_BITS = 192_000;
 /** How finely a fade is followed. */
 const VOLUME_STEP_S = 0.01;
+/** Read before and after what is wanted of a sound, so that its ends are heard with what is around them. */
+const SOUND_AROUND_S = 0.05;
+/** A moment in a file can be rounded, to a thousandth in some: a part this near the end of the one before goes on from it. */
+const ROUNDED_S = 0.005;
+/** A browser that has not opened a clip or found a place in it by now is not going to. */
+const OPENED_MOST_MS = 30_000;
+const FOUND_MOST_MS = 10_000;
 
 const open = (file: Blob): Input => new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+
+/** Whether there are pictures in a file at all, whether this browser can read them or not. */
+export async function hasPictures(file: Blob): Promise<boolean> {
+  const input = open(file);
+  try {
+    return (await input.getPrimaryVideoTrack()) !== null;
+  } catch {
+    return false;
+  } finally {
+    input.dispose();
+  }
+}
 
 /** Pictures from along a clip, side by side in one: what a shot is drawn with in the row. */
 export async function clipStrip(file: Blob, from: number, to: number, count: number, height: number): Promise<HTMLCanvasElement | null> {
@@ -57,45 +76,59 @@ export async function clipStrip(file: Blob, from: number, to: number, count: num
   }
 }
 
-/** A part of a file's sound as plain samples at the film's rate, or null where it has none that can be read. */
-async function readSound(file: Blob, from: number, to: number, context: BaseAudioContext): Promise<Float32Array[] | null> {
-  const frames = Math.max(1, Math.round((to - from) * context.sampleRate));
-  const whole = async (): Promise<Float32Array[] | null> => {
-    const all = await context.decodeAudioData(await file.arrayBuffer()).catch(() => null);
-    if (!all) return null;
-    const at = Math.round(from * all.sampleRate);
-    return [0, 1].map((side) => {
-      const out = new Float32Array(frames);
-      out.set(all.getChannelData(Math.min(side, all.numberOfChannels - 1)).subarray(at, at + frames));
-      return out;
-    });
-  };
+/** What hears a sound as it is decoded: two channels, from the sample `at` of the file on, at the file's own rate. */
+interface Ear<Heard> {
+  take(at: number, sides: readonly Float32Array[], rate: number): void;
+  done(): Heard;
+}
+
+const channelsOf = (buffer: AudioBuffer): Float32Array[] => Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
+
+/** Reads the sound of a file from one of its moments to another, and a little around. Null where it has none that can be read. */
+async function hearSound<Heard>(file: Blob, from: number, to: number, ear: () => Ear<Heard>): Promise<Heard | null> {
   const input = open(file);
   try {
     const track = await input.getPrimaryAudioTrack().catch(() => null);
     if (!track) return null;
-    if (!(await track.canDecode())) return await whole();
-    const out = [new Float32Array(frames), new Float32Array(frames)];
-    for await (const { buffer, timestamp } of new AudioBufferSink(track).buffers(Math.max(0, from - 0.05), to)) {
-      const rate = buffer.sampleRate / context.sampleRate;
-      const start = Math.round((timestamp - from) * context.sampleRate);
-      const length = Math.round(buffer.length / rate);
-      for (let side = 0; side < 2; side++) {
-        const heard = buffer.getChannelData(Math.min(side, buffer.numberOfChannels - 1));
-        for (let index = Math.max(0, -start); index < length && start + index < frames; index++) {
-          const place = index * rate;
-          const left = Math.floor(place);
-          const near = heard[Math.min(heard.length - 1, left)];
-          out[side][start + index] = rate === 1 ? near : near + (heard[Math.min(heard.length - 1, left + 1)] - near) * (place - left);
-        }
+    if (await track.canDecode()) {
+      const one = ear();
+      let end: number | null = null;
+      for await (const { buffer, timestamp } of new AudioBufferSink(track).buffers(Math.max(0, from - SOUND_AROUND_S), to + SOUND_AROUND_S)) {
+        const rate = buffer.sampleRate;
+        const said: number = Math.round(timestamp * rate);
+        const at: number = end !== null && Math.abs(said - end) < rate * ROUNDED_S ? end : said;
+        one.take(at, twoChannels(channelsOf(buffer)), rate);
+        end = at + buffer.length;
       }
+      return one.done();
     }
-    return out;
   } catch {
-    return await whole().catch(() => null);
+    // What broke off is read once more, below, from the start.
   } finally {
     input.dispose();
   }
+  // The browser's own reader knows files its decoder does not. It takes them whole.
+  const whole = await new OfflineAudioContext(1, 1, SOUND_RATE).decodeAudioData(await file.arrayBuffer()).catch(() => null);
+  if (!whole) return null;
+  const one = ear();
+  one.take(0, twoChannels(channelsOf(whole)), whole.sampleRate);
+  return one.done();
+}
+
+/** A part of a file's sound as plain samples, a left and a right channel. Null where it has none that can be read. */
+function readSound(file: Blob, from: number, to: number, rate: number = SOUND_RATE, half?: number): Promise<Float32Array[] | null> {
+  return hearSound(file, from, to, () => {
+    const length = Math.max(1, Math.round((to - from) * rate));
+    let reader: SoundReader | null = null;
+    return {
+      take(at, sides, own) {
+        // At the same rate every sample is one of the file's: a piece that goes on from another then does so to the sample.
+        reader ??= createSoundReader({ channels: 2, from: own === rate ? Math.round(from * own) : from * own, pace: own / rate, length, half });
+        reader.take(at, sides);
+      },
+      done: () => reader?.finish() ?? [new Float32Array(length), new Float32Array(length)],
+    };
+  });
 }
 
 /** Pictures are compared at this size: movement is left in them, and the grain of the file is not. */
@@ -143,8 +176,16 @@ export async function clipHolds(file: Blob, seconds: number): Promise<StillEnds>
 
 /** The shape of a part of a sound, for its strip. Empty where it has none. */
 export async function fileSoundPeaks(file: Blob, from: number, to: number, count: number): Promise<number[]> {
-  const sound = await readSound(file, from, to, new OfflineAudioContext(1, 1, 8_000));
-  return sound ? soundPeaks(sound, count) : [];
+  return (await hearSound(file, from, to, () => {
+    let reader: ReturnType<typeof createPeakReader> | null = null;
+    return {
+      take(at, sides, rate) {
+        reader ??= createPeakReader(from * rate, to * rate, count);
+        reader.take(at, sides);
+      },
+      done: () => reader?.finish() ?? new Array<number>(count).fill(0),
+    };
+  })) ?? [];
 }
 
 /** Lets the page breathe between the parts of something long, and stops it when it is not wanted any more. */
@@ -195,7 +236,8 @@ export async function clipCuts(file: Blob, from: number, to: number, signal?: Ab
 /** Where the beats of a piece of music are, in its own seconds. */
 export async function fileBeats(file: Blob, from: number, to: number): Promise<number[]> {
   const RATE = 8_000;
-  const sound = await readSound(file, from, to, new OfflineAudioContext(1, 1, RATE));
+  // Where a beat falls is not heard any truer with more.
+  const sound = await readSound(file, from, to, RATE, 4);
   if (!sound) return [];
   const mono = sound[0].map((sample, index) => (sample + sound[1][index]) / 2);
   return findBeats(mono, RATE).map((beat) => from + beat);
@@ -203,13 +245,14 @@ export async function fileBeats(file: Blob, from: number, to: number): Promise<n
 
 /** How loud a part of a file's sound is, in LUFS. */
 export async function fileLoudness(file: Blob, from: number, to: number): Promise<number> {
-  const sound = await readSound(file, from, to, new OfflineAudioContext(1, 1, SOUND_RATE));
+  const sound = await readSound(file, from, to);
   return sound ? loudnessOf(sound, SOUND_RATE) : Number.NEGATIVE_INFINITY;
 }
 
-/** A file's whole sound at another pitch, as a file of its own. Null where it has none. */
+/** A file's whole sound at another pitch, as a file of its own. Null where it has none, and where it is too long for a page to hold. */
 export async function pitchedFile(file: Blob, seconds: number, pitch: number, signal?: AbortSignal): Promise<Blob | null> {
-  const sound = await readSound(file, 0, seconds, new OfflineAudioContext(1, 1, SOUND_RATE));
+  if (seconds > VIDEO_EDIT_LIMITS.copiedS) return null;
+  const sound = await readSound(file, 0, seconds);
   if (!sound || signal?.aborted) return null;
   const higher = await playSoundGently(sound, { length: sound[0].length, place: (at) => at, pitch }, SOUND_RATE, restFor(signal));
   return new Blob([wavOf(higher, SOUND_RATE)], { type: 'audio/wav' });
@@ -220,8 +263,9 @@ const TURNED_AT_ONCE_BYTES = 170_000_000;
 
 /** A clip, or a sound, played from its end to its start, as a file of its own. */
 export async function turnedFile(file: Blob, seconds: number, kind: 'clip' | 'sound', onPart: (part: number) => void, signal?: AbortSignal): Promise<Blob> {
+  if (seconds > VIDEO_EDIT_LIMITS.copiedS) throw new Error('This is too long to turn round.');
   const rest = restFor(signal);
-  const sound = await readSound(file, 0, seconds, new OfflineAudioContext(1, 1, SOUND_RATE));
+  const sound = await readSound(file, 0, seconds);
   for (const side of sound ?? []) side.reverse();
   if (kind === 'sound') {
     if (!sound) throw new Error('There is no sound in it.');
@@ -287,9 +331,10 @@ export async function turnedFile(file: Blob, seconds: number, kind: 'clip' | 'so
 export type EditFileOf = (source: VideoEditSource) => { file: Blob; url: string; width: number; height: number } | null;
 
 export type EditExportOutcome =
-  /** `silent`: this browser can write no sound into a film, and there was some to write. */
-  | { ok: true; film: Blob; width: number; height: number; seconds: number; silent: boolean }
-  | { ok: false; reason: 'unsupported' | 'cancelled' | 'failed'; message: string };
+  /** `sound`: whole; `opus` where this browser wrote it in a way that not every player reads; `none` where it can write none, and there was some to write. */
+  | { ok: true; film: Blob; width: number; height: number; seconds: number; sound: 'whole' | 'opus' | 'none' }
+  /** `unseen`: something in the film could not be shown, and would have been black. */
+  | { ok: false; reason: 'unsupported' | 'cancelled' | 'unseen' | 'failed'; message: string };
 
 /** The film as it is to be written: without its captions where they go beside it as a file of their own. */
 const filmToWrite = (doc: VideoEditDoc, captions: boolean): VideoEditDoc => (captions ? doc : { ...doc, texts: doc.texts.filter((text) => !text.caption) });
@@ -315,9 +360,7 @@ interface Laid {
   source: VideoEditSource;
   start: number;
   end: number;
-  /** The part of its source that is heard, and the moment of it that is heard at each moment of the film. */
-  from: number;
-  to: number;
+  /** The moment of its source that is heard at each moment of the film. */
   momentAt(time: number): number;
   volumeAt(time: number): number;
   pitch?: number;
@@ -326,26 +369,29 @@ interface Laid {
   joined?: { start: boolean; end: boolean };
 }
 
-/** Whether one shot's sound is the other's, going on: a clip that was cut in two and left so. */
-const goesOn = (one: PlacedShot | undefined, next: PlacedShot | undefined): boolean => (
-  one !== undefined && next !== undefined && one.shot.source.id === next.shot.source.id && one.shot.source.back === next.shot.source.back
-  && Math.abs(one.to - next.from) < 0.002 && Math.abs(soundTime(one, one.to) - soundTime(next, next.from)) < 0.004 && one.shot.speed === next.shot.speed && one.shot.pitch === next.shot.pitch
-);
+/** Whether one shot's sound is the other's, going on as it was: a clip that was cut in two and left so. One that is louder than the other, or changed another way, is a sound of its own and comes in out of nothing. */
+const goesOn = (plan: VideoEditPlan, one: PlacedShot | undefined, next: PlacedShot | undefined): boolean => {
+  if (!one || !next || one.shot.source.id !== next.shot.source.id || one.shot.source.back !== next.shot.source.back) return false;
+  const [now, then] = [one.shot, next.shot];
+  return Math.abs(one.to - next.from) < 0.002 && Math.abs(soundTime(one, one.to) - soundTime(next, next.from)) < 0.004
+    && !now.ramp && !then.ramp && now.speed === then.speed && now.pitch === then.pitch && now.effect === then.effect
+    && Math.abs(shotVolumeAt(plan, one, one.to - 1e-6) - shotVolumeAt(plan, next, next.from)) < 0.02;
+};
 
 function soundsOf(plan: VideoEditPlan): Laid[] {
   // A picture held in a clip has no sound of its own: the clip may go on under it without a break.
   const clips = plan.shots.filter(({ shot }) => shot.media !== 'picture');
   return [
     ...clips.map((placed, index): Laid => ({
-      of: 'shot', source: placed.shot.source, start: placed.from, end: placed.to, from: Math.max(0, soundTime(placed, placed.from)), to: Math.min(placed.shot.long, soundTime(placed, placed.to)),
+      of: 'shot', source: placed.shot.source, start: placed.from, end: placed.to,
       momentAt: (time) => soundTime(placed, time), volumeAt: (time) => shotVolumeAt(plan, placed, time), pitch: placed.shot.pitch, effect: placed.shot.effect,
-      joined: { start: goesOn(clips[index - 1], placed), end: goesOn(placed, clips[index + 1]) },
+      joined: { start: goesOn(plan, clips[index - 1], placed), end: goesOn(plan, placed, clips[index + 1]) },
     })),
     ...plan.layers.flatMap(({ item, start, end }): Laid[] => (item.media === 'picture' || item.muted ? [] : [{
-      of: 'layer', source: item.source, start, end, from: item.in, to: item.in + end - start, momentAt: (time) => item.in + time - start, volumeAt: () => item.volume,
+      of: 'layer', source: item.source, start, end, momentAt: (time) => item.in + time - start, volumeAt: () => item.volume,
     }])),
     ...plan.sounds.map((placed): Laid => ({
-      of: placed.item.role === 'voice' ? placed.item.id : 'sound', source: placed.item.source, start: placed.start, end: placed.end, from: placed.item.in, to: soundSourceTime(placed, placed.end),
+      of: placed.item.role === 'voice' ? placed.item.id : 'sound', source: placed.item.source, start: placed.start, end: placed.end,
       momentAt: (time) => soundSourceTime(placed, time), volumeAt: (time) => soundVolumeAt(plan, placed, time), pitch: placed.item.pitch, effect: placed.item.effect,
     })),
   ];
@@ -356,32 +402,40 @@ async function mixOf(sounds: readonly Laid[], seconds: number, fileOf: EditFileO
   const context = new OfflineAudioContext(2, Math.max(1, Math.ceil(seconds * SOUND_RATE)), SOUND_RATE);
   const rest = restFor(signal);
   let heard = false;
-  for (const { source, start, end, from, to, momentAt, volumeAt, pitch, effect, joined } of sounds) {
+  for (const { source, start, end, momentAt, volumeAt, pitch, effect, joined } of sounds) {
     if (signal?.aborted) return null;
-    const steps = Math.max(2, Math.ceil((end - start) / VOLUME_STEP_S) + 1);
-    const volumes = Float32Array.from({ length: steps }, (_, index) => volumeAt(Math.min(end - 1e-6, start + ((end - start) * index) / (steps - 1))));
+    // On the mix's own samples from end to end, so a clip that was cut in two goes on to the sample.
+    const first = Math.round(start * SOUND_RATE);
+    const length = Math.round(end * SOUND_RATE) - first;
+    if (length < 1) continue;
+    const [begins, long] = [first / SOUND_RATE, length / SOUND_RATE];
+    const steps = Math.max(2, Math.ceil(long / VOLUME_STEP_S) + 1);
+    const volumes = Float32Array.from({ length: steps }, (_, index) => volumeAt(Math.min(end - 1e-6, Math.max(start, begins + (long * index) / (steps - 1)))));
     if (volumes.every((volume) => volume <= 0)) continue;
     const file = fileOf(source);
-    const sound = file ? await readSound(file.file, from, to, context) : null;
+    if (!file) continue;
+    const from = Math.max(0, momentAt(begins));
+    const place = (at: number) => (momentAt(begins + at / SOUND_RATE) - from) * SOUND_RATE;
+    // Looked at all along: a shot that slows in the middle is back in step by its half and its end.
+    const asItIs = !pitch && Array.from({ length: 17 }, (_, part) => (length * part) / 16).every((at) => Math.abs(place(at) - at) < 48);
+    const sound = await readSound(file.file, from, from + place(length) / SOUND_RATE + (asItIs ? 0 : LAID_AROUND_S));
     if (!sound || sound.every((side) => side.every((sample) => sample === 0))) continue;
-    const length = Math.max(1, Math.round((end - start) * SOUND_RATE));
-    const place = (at: number) => (momentAt(start + at / SOUND_RATE) - from) * SOUND_RATE;
-    const asItIs = !pitch && Math.abs(place(length) - length) < 48 && Math.abs(place(length / 2) - length / 2) < 48;
     const played = asItIs ? sound : await playSoundGently(sound, { length, place, pitch }, SOUND_RATE, rest);
-    softenEnds(played, SOUND_RATE, { start: !joined?.start, end: !joined?.end });
+    // Laid out of pieces, it does not end where another laid out of its own begins.
+    softenEnds(played, SOUND_RATE, { start: !(asItIs && joined?.start), end: !(asItIs && joined?.end) });
     const buffer = context.createBuffer(2, played[0].length, SOUND_RATE);
     played.forEach((side, index) => buffer.copyToChannel(side as Float32Array<ArrayBuffer>, index));
     const node = context.createBufferSource();
     const gain = context.createGain();
     node.buffer = buffer;
-    gain.gain.setValueCurveAtTime(volumes, start, Math.max(0.001, end - start));
+    gain.gain.setValueCurveAtTime(volumes, begins, Math.max(0.001, long));
     node.connect(gain);
     if (effect) {
       const { in: into, out } = effectNodes(context, effect);
       gain.connect(into);
       out.connect(context.destination);
     } else gain.connect(context.destination);
-    node.start(start, 0, end - start);
+    node.start(begins, 0, long);
     heard = true;
   }
   return heard && !signal?.aborted ? context.startRendering() : null;
@@ -407,7 +461,7 @@ const partOfSounds = (sounds: readonly Laid[], from: number, to: number): Laid[]
   const [start, end] = [Math.max(sound.start, from), Math.min(sound.end, to)];
   if (end - start < 0.02) return [];
   return [{
-    ...sound, start: start - from, end: end - from, from: Math.max(0, sound.momentAt(start)), to: sound.momentAt(end),
+    ...sound, start: start - from, end: end - from, joined: undefined,
     momentAt: (time: number) => sound.momentAt(time + from), volumeAt: (time: number) => sound.volumeAt(time + from),
   }];
 });
@@ -430,9 +484,10 @@ const RAISED_DB = 7;
 
 /**
  * Listens to every line of a film against the music and the noise there is while it is said: a voice
- * by itself, and what a caption writes down by the shots under it. `lines` is how many there were.
+ * by itself, and what a caption writes down by the shots under it. `lines` is how many were listened to,
+ * `unheard` how many could not be: what says them, or something over them, is not here.
  */
-export async function coveredLines(doc: VideoEditDoc, fileOf: EditFileOf, signal?: AbortSignal): Promise<{ lines: number; covered: CoveredLine[] }> {
+export async function coveredLines(doc: VideoEditDoc, fileOf: EditFileOf, signal?: AbortSignal): Promise<{ lines: number; unheard: number; covered: CoveredLine[] }> {
   const plan = planVideoEdit(doc);
   const sounds = soundsOf(plan);
   const voices = plan.sounds.filter(({ item }) => item.role === 'voice').map(({ item, start, end }) => ({ id: item.id, start, end, words: item.name, by: item.id }));
@@ -440,13 +495,17 @@ export async function coveredLines(doc: VideoEditDoc, fileOf: EditFileOf, signal
     .filter(({ item, start, end }) => item.caption && !voices.some((voice) => Math.min(voice.end, end) - Math.max(voice.start, start) > 0.1))
     .map(({ item, start, end }) => ({ id: item.id, start, end, words: item.words, by: 'shot' }));
   const covered: CoveredLine[] = [];
-  let lines = 0;
+  let [lines, unheard] = [0, 0];
   for (const { by, ...line } of [...voices, ...said].sort((one, other) => one.start - other.start)) {
     const heard = partOfSounds(sounds, line.start, line.end);
     const loudness = async (part: Laid[]) => {
       const mixed = part.length > 0 ? await mixOf(part, line.end - line.start, fileOf, signal) : null;
       return mixed ? loudnessOf(sidesOf(mixed), SOUND_RATE) : Number.NEGATIVE_INFINITY;
     };
+    if (heard.some((sound) => !fileOf(sound.source))) {
+      unheard += 1;
+      continue;
+    }
     const voice = await loudness(heard.filter(({ of }) => of === by));
     // A caption over a shot that is silent writes down nothing that is said.
     if (!Number.isFinite(voice)) continue;
@@ -455,7 +514,7 @@ export async function coveredLines(doc: VideoEditDoc, fileOf: EditFileOf, signal
     if (over < CLEAR_DB) covered.push({ ...line, short: RAISED_DB - over });
     if (signal?.aborted) break;
   }
-  return { lines, covered };
+  return { lines, unheard, covered };
 }
 
 interface Frames {
@@ -463,6 +522,16 @@ interface Frames {
   next(): Promise<EditPicture | null>;
   close(): void;
 }
+
+/** Waits for something a browser says of a clip, and not for ever: one that never says it would hold up the film without a word. */
+const told = (most: number, wait: (yes: () => void, no: (error: Error) => void) => void): Promise<void> => new Promise((resolve, reject) => {
+  const late = setTimeout(() => reject(new Error('A clip did not answer.')), most);
+  const settle = <Value extends unknown[]>(then: (...value: Value) => void) => (...value: Value) => {
+    clearTimeout(late);
+    then(...value);
+  };
+  wait(settle(resolve), settle(reject));
+});
 
 /** A clip's frames at these moments, by the browser's decoder, or by its player where it has no decoder for the file. */
 async function framesOf(file: { file: Blob; url: string }, times: number[]): Promise<Frames> {
@@ -489,10 +558,10 @@ async function framesOf(file: { file: Blob; url: string }, times: number[]): Pro
   const player = document.createElement('video');
   player.muted = true;
   player.preload = 'auto';
-  player.src = file.url;
-  await new Promise<void>((resolve, reject) => {
-    player.onloadeddata = () => resolve();
-    player.onerror = () => reject(new Error('A clip did not open.'));
+  await told(OPENED_MOST_MS, (yes, no) => {
+    player.onloadeddata = () => yes();
+    player.onerror = () => no(new Error('A clip did not open.'));
+    player.src = file.url;
   });
   let index = 0;
   return {
@@ -500,8 +569,8 @@ async function framesOf(file: { file: Blob; url: string }, times: number[]): Pro
       const time = times[index++];
       if (time === undefined) return null;
       if (Math.abs(player.currentTime - time) > 0.001) {
-        await new Promise<void>((resolve) => {
-          player.onseeked = () => resolve();
+        await told(FOUND_MOST_MS, (yes) => {
+          player.onseeked = () => yes();
           player.currentTime = time;
         });
       }
@@ -535,8 +604,9 @@ export async function exportEdit(doc: VideoEditDoc, settings: EditExportSettings
   const { signal } = options;
   // Music makes way for a caption whether it is seen or not.
   const heard = planVideoEdit(doc);
-  const plan = planVideoEdit(filmToWrite(doc, settings.captions !== false));
-  const size = planEditExport(doc.aspect, plan.length, settings);
+  const size = planEditExport(doc.aspect, heard.length, settings);
+  // What is seen comes and goes with a picture, never between two of them.
+  const plan = planOnPictures(planVideoEdit(filmToWrite(doc, settings.captions !== false)), size.fps);
   if (plan.length <= 0 || !(await canExportEdit(doc, settings))) return { ok: false, reason: 'unsupported', message: '' };
   const CANCELLED = { ok: false, reason: 'cancelled', message: '' } as const;
 
@@ -629,20 +699,24 @@ export async function exportEdit(doc: VideoEditDoc, settings: EditExportSettings
         frames.close();
         playing.delete(id);
       }
-      painter.paint(context, plan, time, size, { shot: ({ placed }) => shown.get(placed.shot.id) ?? null, layer: ({ item }) => shown.get(item.id) ?? null });
+      const { missing } = painter.paint(context, plan, time, size, { shot: ({ placed }) => shown.get(placed.shot.id) ?? null, layer: ({ item }) => shown.get(item.id) ?? null });
+      if (missing > 0) {
+        await output.cancel().catch(() => {});
+        return { ok: false, reason: 'unseen', message: '' };
+      }
       await video.add(time, 1 / size.fps);
       if (frame % 3 === 0) {
         options.onProgress?.(0.05 + (0.93 * (frame + 1)) / size.frames);
         await breathe();
       }
     }
-    await layMoreSound(plan.length + 1);
+    await layMoreSound(heard.length + 1);
     if (signal?.aborted) return await stop();
     await output.finalize();
     if (signal?.aborted) return CANCELLED;
     if (!target.buffer) return { ok: false, reason: 'failed', message: 'The encoder returned no file.' };
     options.onProgress?.(1);
-    return { ok: true, film: new Blob([target.buffer], { type: 'video/mp4' }), width: size.width, height: size.height, seconds: plan.length, silent: sound !== null && soundCodec === null };
+    return { ok: true, film: new Blob([target.buffer], { type: 'video/mp4' }), width: size.width, height: size.height, seconds: heard.length, sound: sound === null || soundCodec === 'aac' ? 'whole' : soundCodec ?? 'none' };
   } catch (error) {
     if (started) await output.cancel().catch(() => {});
     return signal?.aborted ? CANCELLED : { ok: false, reason: 'failed', message: error instanceof Error ? error.message : String(error) };

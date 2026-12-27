@@ -219,14 +219,15 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
   const smallCopy = keptCanvas();
   const grain = grainMaker();
 
-  const coloured = (picture: EditPicture, { shot: { look }, start, end }: PlacedShot, time: number): CanvasImageSource => {
+  const coloured = (picture: EditPicture, { shot: { look }, start, end }: PlacedShot, time: number, across: number): CanvasImageSource => {
     const much = lookIsPlain(look) ? 0 : lookAt(look, time - start, end - time);
-    return much === 0 ? picture.image : looks.apply(picture.image, picture, look, much) ?? picture.image;
+    return much === 0 ? picture.image : looks.apply(picture.image, picture, look, much, across) ?? picture.image;
   };
 
   const drawShot = (context: CanvasRenderingContext2D, on: ShotOnScreen, picture: EditPicture, stage: Size, time: number) => {
     const { shot } = on.placed;
-    const image = coloured(picture, on.placed, time);
+    const lies = placeShot({ ...shot.frame, ...framePlaceAt(on.placed, time) }, picture, stage, on.part);
+    const image = coloured(picture, on.placed, time, Math.max(lies.width, lies.height));
     context.fillStyle = '#000000';
     context.fillRect(0, 0, stage.width, stage.height);
     context.save();
@@ -238,6 +239,8 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
       const small: Size = { width: across, height: Math.max(2, Math.round((across * stage.height) / stage.width)) };
       const tiny = smallCopy(small);
       if (tiny) {
+        // Of a picture with see-through parts the shot before would show through them.
+        tiny.clearRect(0, 0, small.width, small.height);
         tiny.imageSmoothingQuality = 'high';
         drawPlaced(tiny, image, placeShot({ ...shot.frame, zoom: 1.12, x: 0, y: 0, move: 'none' }, picture, small, 0, true));
         context.imageSmoothingEnabled = true;
@@ -250,7 +253,7 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
     const shake = shakeAt(shot.frame.shake, moveTime(on.placed, time) - on.placed.start);
     context.save();
     if (shake) moveStage(context, shake, stage);
-    drawPlaced(context, image, placeShot({ ...shot.frame, ...framePlaceAt(on.placed, time) }, picture, stage, on.part));
+    drawPlaced(context, image, lies);
     context.restore();
     if (shot.air) drawAir(context, shot.air, time, stage);
     context.restore();

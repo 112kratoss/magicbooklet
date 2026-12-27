@@ -50,6 +50,7 @@ export function planEditExport(aspect: VideoEditAspect, seconds: number, setting
 
 /** A file's name from the edit's: what a computer takes, and never empty. */
 export function editFileNameOf(name: string, ending = 'mp4'): string {
-  const plain = name.normalize('NFKD').replace(/[^\p{L}\p{N} _-]+/gu, '').replace(/\s+/gu, ' ').trim().slice(0, 60);
-  return `${plain || 'edit'}.${ending}`;
+  // Marks belong to the letter before them: without them a word in Hindi or Japanese is another word.
+  const plain = name.normalize('NFC').replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '').replace(/\s+/gu, ' ').trim();
+  return `${[...plain].slice(0, 60).join('').trim() || 'edit'}.${ending}`;
 }

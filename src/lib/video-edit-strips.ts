@@ -9,16 +9,17 @@ import type { StillEnds } from './video-edit-still';
 import type { EditSoundPeaks } from './video-edit-wave';
 
 export interface EditStrip {
-  /** Pictures side by side, evenly from along the whole source. */
+  /** Pictures side by side, evenly from along so many `seconds` of the source from one of its moments on. */
   image: HTMLCanvasElement;
   count: number;
   pictureWidth: number;
+  from: number;
   seconds: number;
 }
 
 export interface EditStrips {
-  /** Null while it is being made, and where it cannot be. */
-  pictures(source: VideoEditSource): EditStrip | null;
+  /** Pictures from the part of a clip that is used, and around it. Null while there are none yet, and where there can be none. */
+  pictures(source: VideoEditSource, start: number, end: number): EditStrip | null;
   /** How loud a clip or a sound is from one of its moments to another, and a little around. Null until some of it is read. */
   peaks(source: VideoEditSource, start: number, end: number): EditSoundPeaks | null;
   /** Where a clip holds one picture before or after it moves. Null while that is being looked at. */
@@ -30,6 +31,8 @@ export interface EditStrips {
 }
 
 const HEIGHT = 88;
+/** Pictures are taken from this much of a clip at a time: a long one has more in it than a strip can hold. */
+const STRIP_S = 30;
 /** As many as the row has bars for a second at its closest. */
 const PEAKS_A_SECOND = 80;
 /** A sound is read a minute at a time, and only the minutes that are used: a file from the computer may be two hours long. */
@@ -38,6 +41,8 @@ type Media = typeof import('./video-edit-media');
 
 export function createEditStrips(sources: EditSources, media: () => Promise<Media>): EditStrips {
   const strips = new Map<string, EditStrip | null>();
+  /** The last strip made of each clip: shown while one of another part of it is on its way. */
+  const latest = new Map<string, EditStrip>();
   /** The minutes of each source that were asked for: null while one is being read. */
   const minutes = new Map<string, Map<number, readonly number[] | null>>();
   /** Those minutes put together as they were asked for, so that the same question has the same answer. */
@@ -60,19 +65,27 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
   };
 
   return {
-    pictures(source) {
-      const known = strips.get(sourceKey(source));
-      if (known !== undefined) return known;
+    pictures(source, start, end) {
       const from = sources.get(source);
       if (from.state !== 'ready' || from.width === 0 || from.seconds === 0) return null;
-      strips.set(sourceKey(source), null);
       const { file, seconds } = from;
-      const count = Math.min(48, Math.max(3, Math.ceil(seconds * 1.6)));
-      later(async () => {
-        const image = await (await media()).clipStrip(file, 0, seconds, count, HEIGHT);
-        if (image) strips.set(sourceKey(source), { image, count, pictureWidth: image.width / count, seconds });
-      });
-      return null;
+      const begins = seconds <= STRIP_S ? 0 : Math.min(Math.floor(start / STRIP_S), Math.ceil(seconds / STRIP_S) - 1) * STRIP_S;
+      const ends = seconds <= STRIP_S ? seconds : Math.min(seconds, Math.max(begins + STRIP_S, Math.ceil(end / STRIP_S) * STRIP_S));
+      const whole = sourceKey(source);
+      const key = `${whole}:${begins}-${ends}`;
+      const known = strips.get(key);
+      if (known === undefined) {
+        strips.set(key, null);
+        const count = Math.min(48, Math.max(3, Math.ceil((ends - begins) * 1.6)));
+        later(async () => {
+          const image = await (await media()).clipStrip(file, begins, ends, count, HEIGHT);
+          if (!image) return;
+          const strip = { image, count, pictureWidth: image.width / count, from: begins, seconds: ends - begins };
+          strips.set(key, strip);
+          latest.set(whole, strip);
+        });
+      }
+      return known ?? latest.get(whole) ?? null;
     },
     peaks(source, start, end) {
       const from = sources.get(source);
@@ -128,6 +141,7 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       over = true;
       listeners.clear();
       strips.clear();
+      latest.clear();
       minutes.clear();
       peaks.clear();
       holds.clear();

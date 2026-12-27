@@ -11,15 +11,52 @@ const clip: VideoEditSource = { kind: 'creation', id: creationId(1) };
 /** The strips of one clip this long, with a note of every part of its sound that is read. */
 function stripsOf(seconds: number, loud = 0.5) {
   const read: Array<[number, number]> = [];
+  const seen: Array<[number, number, number]> = [];
   const sources = { get: () => ({ state: 'ready', file: new Blob(['x']), url: 'blob:x', width: 320, height: 180, seconds, poster: null, name: null }) } as unknown as EditSources;
   const media = async () => ({
     fileSoundPeaks: async (_file: Blob, from: number, to: number, count: number) => {
       read.push([from, to]);
       return new Array<number>(count).fill(loud);
     },
+    clipStrip: async (_file: Blob, from: number, to: number, count: number) => {
+      seen.push([from, to, count]);
+      return { width: count * 156, height: 88 };
+    },
   }) as unknown as typeof import('@/lib/video-edit-media');
-  return { strips: createEditStrips(sources, media), read };
+  return { strips: createEditStrips(sources, media), read, seen };
 }
+
+describe('the pictures of a clip, taken for its strip', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('are of the whole of one as long as a model makes, taken once however it is trimmed', async () => {
+    const { strips, seen } = stripsOf(10);
+    expect(strips.pictures(clip, 2, 3)).toBeNull();
+    await vi.runAllTimersAsync();
+    const strip = strips.pictures(clip, 2, 3);
+    expect(strip).toMatchObject({ from: 0, seconds: 10, count: 16, pictureWidth: 156 });
+    expect(strips.pictures(clip, 0, 10)).toBe(strip);
+    await vi.runAllTimersAsync();
+    expect(seen).toEqual([[0, 10, 16]]);
+  });
+
+  it('are of the part of a long one that is used, and the last ones stand until those of another part are there', async () => {
+    const { strips, seen } = stripsOf(3_600);
+    strips.pictures(clip, 1_000, 1_008);
+    await vi.runAllTimersAsync();
+    const strip = strips.pictures(clip, 1_000, 1_008);
+    // Thirty seconds of an hour, not forty-eight pictures of all of it.
+    expect(strip).toMatchObject({ from: 990, seconds: 30, count: 48 });
+    expect(strips.pictures(clip, 2_000, 2_050)).toBe(strip);
+    await vi.runAllTimersAsync();
+    expect(strips.pictures(clip, 2_000, 2_050)).toMatchObject({ from: 1_980, seconds: 90 });
+    // The very end of it, and a part that reaches past where a thirty begins.
+    strips.pictures(clip, 3_599, 3_600);
+    await vi.runAllTimersAsync();
+    expect(seen.map(([from, to]) => [from, to])).toEqual([[990, 1_020], [1_980, 2_070], [3_570, 3_600]]);
+  });
+});
 
 describe('the sound of a clip, read for its strip', () => {
   beforeEach(() => void vi.useFakeTimers());

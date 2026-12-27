@@ -30,7 +30,7 @@ void main() {
   float dark = 1.0 - smoothstep(0.0, 0.5, l);
   float light = smoothstep(0.5, 1.0, l);
   float lift = (dark * parts.x + (1.0 - dark - light) * parts.y + light * parts.z) * 0.6;
-  a = lift > 0.0 ? a + lift * (1.0 - a) * (dark > 0.5 ? 0.55 : 0.8) : a * (1.0 + lift);
+  a = lift > 0.0 ? a + lift * (1.0 - a) * mix(0.8, 0.55, dark) : a * (1.0 + lift);
   if (reach > 0.0) {
     vec3 h = hsv(a);
     float away = abs(fract(h.x - from.x + 0.5) - 0.5);
@@ -50,12 +50,14 @@ void main() {
   gl_FragColor = vec4(clamp(a, 0.0, 1.0) * c.a, c.a);
 }`;
 
-/** Nothing larger is worth it: a 1080p film shows no more of a picture than this. */
+/** Nothing larger is worth it where a picture is shown whole: a 1080p film shows no more of it than this. */
 const LONGEST = 1920;
+/** One that is seen closer is coloured at its own size, up to this. */
+const LONGEST_CLOSE = 4096;
 
 export interface EditLookMaker {
-  /** The picture with its colour on, or with so `much` of it (0 to 1), good until the next call. Null where this browser can do neither. */
-  apply(image: TexImageSource & CanvasImageSource, size: Size, look: VideoEditLook, much?: number): HTMLCanvasElement | null;
+  /** The picture with its colour on, or with so `much` of it (0 to 1), good until the next call. `across` is how long its longer side is drawn. Null where this browser can do neither. */
+  apply(image: TexImageSource & CanvasImageSource, size: Size, look: VideoEditLook, much?: number, across?: number): HTMLCanvasElement | null;
   dispose(): void;
 }
 
@@ -130,8 +132,8 @@ export function createEditLookMaker(): EditLookMaker {
   };
 
   return {
-    apply(image, natural, look, much = 1) {
-      const shrink = Math.min(1, LONGEST / Math.max(natural.width, natural.height));
+    apply(image, natural, look, much = 1, across = 0) {
+      const shrink = Math.min(1, (across > LONGEST ? LONGEST_CLOSE : LONGEST) / Math.max(natural.width, natural.height));
       const size: Size = { width: Math.max(2, Math.round(natural.width * shrink)), height: Math.max(2, Math.round(natural.height * shrink)) };
       if (made === undefined) {
         canvas = document.createElement('canvas');
