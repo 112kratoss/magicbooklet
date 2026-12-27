@@ -82,7 +82,7 @@ describe('asking for a template', () => {
 
   it('sends pictures in order, and nothing of them when there are none', () => {
     const body = (pictures?: Parameters<typeof animeStudioStartBody>[0]['pictures']) => animeStudioStartBody({
-      idempotencyKey: 'k', idea: ' a hero ', settings: ANIME_STUDIO_DEFAULT_SETTINGS, startFrame: null, endFrame: null, expectedCostCredits: 100, pictures,
+      idempotencyKey: 'k', idea: ' a hero ', settings: ANIME_STUDIO_DEFAULT_SETTINGS, editIfRefused: true, startFrame: null, endFrame: null, expectedCostCredits: 100, pictures,
     });
     expect(body([{ url: 'https://x/1.png', storagePath: 'u/1.png' }, { url: 'https://x/2.png', storagePath: null }]).pictures)
       .toEqual([{ url: 'https://x/1.png', storagePath: 'u/1.png' }, { url: 'https://x/2.png' }]);

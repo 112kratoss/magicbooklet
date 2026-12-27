@@ -345,6 +345,16 @@ describe('an answer waited for as long as it keeps coming', () => {
     expect(bodies[0]).toMatchObject({ stream: true, thinkingFlag: true });
   });
 
+  it('is heard as it is written, all there is of it so far, and never its thinking', async () => {
+    const onText = vi.fn();
+    Object.assign(options, { onText });
+    const { said } = ask(streamed([[0, thinks], [1, words(PLAN.slice(0, 9))], [1, words(PLAN.slice(9)) + ends('end_turn')]]));
+    delete (options as { onText?: unknown }).onText;
+    await vi.advanceTimersByTimeAsync(3_000);
+    await said;
+    expect(onText.mock.calls).toEqual([[PLAN.slice(0, 9)], [PLAN]]);
+  });
+
   it('is kept when it takes four and a half minutes, as the slowest of eight did, and is not cut off on the way', async () => {
     // Asked of Kie with no limit on 2026-12-27: 40 to 271 s, and up to 81 s before the first piece.
     const { said } = ask(streamed([[81, thinks], [100, thinks], [90, words(PLAN) + ends('end_turn')]]));
@@ -424,5 +434,21 @@ describe('a Fast ask its caller lets go', () => {
 
     await expect(callPromptEnhancer('system prompt', 'user prompt', { deadlineMs: 45_000, cancelSignal: letGo.signal })).rejects.toMatchObject({ name: 'AbortError' });
     expect(signals).toHaveLength(1);
+  });
+});
+
+describe('a film\'s whole script', () => {
+  beforeEach(() => {
+    vi.stubEnv('KIE_AI_API_KEY', 'test-key');
+    for (const method of ['warn', 'error', 'info', 'log'] as const) vi.spyOn(console, method).mockImplementation(() => undefined);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('has the room its caller names, and any other answer what it had', async () => {
+    const sent = stubFetch(() => messagesAnswer(PLAN));
+    for (const answerTokens of [40_000, undefined]) {
+      await callAdvancedPromptEnhancer('claude-opus-5.5', 'system', 'user', { responseSchema: SCHEMA, deadlineMs: 500_000, answerTokens });
+    }
+    expect(sent.map(({ body }) => body.max_tokens)).toEqual([40_000, 24_000]);
   });
 });

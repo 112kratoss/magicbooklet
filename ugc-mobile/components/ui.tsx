@@ -18,7 +18,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Sparkles, X } from 'lucide-react-native';
+import { Sparkles, Square, SquareCheck, X } from 'lucide-react-native';
 
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import type { NativeMenuTrigger } from '@/components/native-menu-types';
@@ -1469,6 +1469,39 @@ export function AppTextInput({
         </AppText>
       ) : null}
     </View>
+  );
+}
+
+/** A box to tick with its words beside it, the whole row the touch target. */
+export function CheckRow({ label, checked, onChange, disabled = false }: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  const theme = useAppTheme();
+  const Box = checked ? SquareCheck : Square;
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked, disabled }}
+      disabled={disabled}
+      onPress={() => {
+        haptic.select();
+        onChange(!checked);
+      }}
+      style={({ pressed }) => ({
+        minHeight: MIN_HIT_TARGET_PT,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: appTheme.spacing.gap,
+        opacity: disabled ? appTheme.opacity.disabled : pressed ? appTheme.opacity.pressed : 1,
+      })}
+    >
+      <Box color={checked ? theme.colors.primary : theme.colors.textSecondary} size={appTheme.icon.default} />
+      <AppText selectable={false} variant="bodySm" style={{ flex: 1 }}>{label}</AppText>
+    </Pressable>
   );
 }
 

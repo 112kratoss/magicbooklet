@@ -38,6 +38,7 @@ function InTheHoodPage() {
     template: IN_THE_HOOD_TEMPLATE_ID,
     returnUrl: '/templates/in-the-hood',
     quote: { pictureCount: picture ? 1 : 0 },
+    words: character,
     ready: picture !== null || normalizeAnimeStudioIdea(character).length > 0,
     pictures: picture ? [picture.file] : [],
     given: (pictures) => ({ idea: character, pictures }),

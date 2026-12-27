@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(17);
+select plan(18);
 
 insert into auth.users (id, email, created_at)
 values ('00000000-0000-4000-8000-00000000a601', 'studio-templates@example.test', now());
@@ -52,7 +52,8 @@ select lives_ok(
   'pictures alone make a run'
 );
 select throws_ok($$select pg_temp.make_run('some-other-template', '', null)$$, '23514', null, 'nothing at all does not');
-select throws_ok($$select pg_temp.make_run('some-other-template', repeat('a', 401), null)$$, '23514', null, 'an idea keeps its longest length');
+select lives_ok($$select pg_temp.make_run('some-other-template', repeat('a', 20000), null)$$, 'an idea may be a whole brief');
+select throws_ok($$select pg_temp.make_run('some-other-template', repeat('a', 20001), null)$$, '23514', null, 'and keeps its longest length');
 select throws_ok($$select pg_temp.make_run('some-other-template', 'x', '[]')$$, '23514', null, 'an empty list is not pictures');
 select throws_ok($$select pg_temp.make_run('some-other-template', 'x', '{"url":"https://example.test/1.png"}')$$, '23514', null, 'nor is one picture on its own');
 select throws_ok($$select pg_temp.make_run('some-other-template', 'x', 'null')$$, '23514', null, 'nor is a JSON null');

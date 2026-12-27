@@ -12,7 +12,9 @@ import { extractPromptHandles } from '@/lib/image-elements';
 import {
   BRIEF_PLAN_JSON_SCHEMA,
   BRIEF_PLANNER_SYSTEM_PROMPT,
+  BRIEF_SHEET_HOLD,
   BRIEF_SHEET_HOLD_SECONDS,
+  BRIEF_SHEET_USE,
   briefPictures,
   buildBriefPlannerSchemaBlock,
 } from '@/lib/sectioned-brief-planner';
@@ -4793,14 +4795,14 @@ function briefSheetParts(panels: string[]): BriefPart[] {
   return [
     {
       heading: '',
-      lines: [`THE FIRST FRAME IS A REFERENCE SHEET, NOT A SHOT OF THE FILM. Hold it completely still for ${BRIEF_SHEET_HOLD_SECONDS} second, nothing in it moves, then HARD CUT to shot 1, full screen. The sheet, its numbers and its gaps never appear again.`],
+      lines: [BRIEF_SHEET_HOLD],
       gives: 0,
     },
     {
       heading: 'SHEET MAP',
       lines: [
         ensureSentence(map.join('; ')),
-        'Take faces, clothes, place and drawing style from the sheet. Do not redesign anything.',
+        BRIEF_SHEET_USE,
       ],
       gives: 0,
     },
@@ -5435,6 +5437,10 @@ export interface PromptEnhancerCallOptions {
    * of the deadline is left. Any other is asked as it is without this.
    */
   silentForMs?: number;
+  /** Claude's room for this answer, thinking and all, where a film's whole script needs more than an Enhance does. */
+  answerTokens?: number;
+  /** Called with all of the answer there is so far, each time more of it comes, where it is streamed. */
+  onText?: (soFar: string) => void;
 }
 
 type EnhancerContentBlock =
@@ -5974,7 +5980,7 @@ function buildMessagesRequestBody(
   return JSON.stringify({
     model,
     messages: [{ role: 'user', content }],
-    max_tokens: ADVANCED_MESSAGES_MAX_TOKENS,
+    max_tokens: options.answerTokens ?? ADVANCED_MESSAGES_MAX_TOKENS,
     thinkingFlag: true,
     stream,
   });
@@ -6021,7 +6027,7 @@ function advancedRequestBody(
  * is called for every piece that comes, thinking and all. One that breaks off before its last event is a failure,
  * and so is an answer that is no stream: Kie gives some failures as JSON in an HTTP 200.
  */
-async function readStreamedMessage(response: Response, heard: () => void): Promise<unknown> {
+async function readStreamedMessage(response: Response, heard: () => void, onText?: (soFar: string) => void): Promise<unknown> {
   if (!response.body || !(response.headers.get('content-type') ?? '').includes('text/event-stream')) return await response.json();
   let text = '';
   let whole: Record<string, unknown> = {};
@@ -6040,7 +6046,10 @@ async function readStreamedMessage(response: Response, heard: () => void): Promi
     const { delta, content_block: block } = event;
     if (event.type === 'content_block_start' && isRecord(block) && typeof block.text === 'string') text += block.text;
     if (!isRecord(delta)) return;
-    if (delta.type === 'text_delta' && typeof delta.text === 'string') text += delta.text;
+    if (delta.type === 'text_delta' && typeof delta.text === 'string') {
+      text += delta.text;
+      onText?.(text);
+    }
     if (event.type === 'message_delta') whole = { ...whole, stop_reason: delta.stop_reason, usage: event.usage, credits_consumed: event.credits_consumed };
   };
   const reader = response.body.getReader();
@@ -6163,7 +6172,7 @@ async function askAdvancedWriterOnce(
     throw new PromptEnhancerProviderError(`Kie API returned ${response.status}: ${errorBody}`, response.status);
   }
 
-  const data: unknown = heard ? await readStreamedMessage(response, heard) : await response.json();
+  const data: unknown = heard ? await readStreamedMessage(response, heard, options.onText) : await response.json();
   const answer = readAdvancedAnswer(route, data);
   if (answer.failure) {
     logBackendError('promptenhancer_unexpected_response_shape', { error: JSON.stringify(data).slice(0, 2000), writer });

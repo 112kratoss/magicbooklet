@@ -92,6 +92,7 @@ function MangaToAnimePage() {
     template: MANGA_TO_ANIME_TEMPLATE_ID,
     returnUrl: '/templates/manga-to-anime',
     quote: { pictureCount: pages.length },
+    words: note,
     ready: pages.length > 0,
     pictures: pages.map(({ page }) => page.file),
     given: (pictures) => ({ idea: note, pictures }),

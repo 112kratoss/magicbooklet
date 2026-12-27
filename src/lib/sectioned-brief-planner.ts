@@ -17,6 +17,8 @@ import type { EnhancerContext } from '@/lib/prompt-enhancer';
 
 /** The hold a picture sheet is given before the film cuts away from it, in seconds. */
 export const BRIEF_SHEET_HOLD_SECONDS = 1;
+export const BRIEF_SHEET_HOLD = `THE FIRST FRAME IS A REFERENCE SHEET, NOT A SHOT OF THE FILM. Hold it completely still for ${BRIEF_SHEET_HOLD_SECONDS} second, nothing in it moves, then HARD CUT to shot 1, full screen. The sheet, its numbers and its gaps never appear again.`;
+export const BRIEF_SHEET_USE = 'Take faces, clothes, place and drawing style from the sheet. Do not redesign anything.';
 
 /** At this length a brief is given a hard word budget, read last. */
 const LONG_BRIEF_SECONDS = 30;
