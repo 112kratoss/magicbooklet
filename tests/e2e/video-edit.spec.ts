@@ -13,8 +13,8 @@ import { EDITOR_COLD_PAGE, editorCreationId, signInToEditor, standInForEditor, t
 // The video editor (/create-edit). What only a real browser shows: a film drawn from two clips and
 // played in step with its clock, the pictures a missing shot is filmed from, the words on the film
 // while they are worked on, and an edit kept through a narrow window and a reload. The edits' routes,
-// the library, the files, the prices and the start of a run are answered here (video-edit-stand-in.ts),
-// so nothing is filmed and nothing is charged.
+// the library, the files, the prices and the start of a run or of a sound are answered here
+// (video-edit-stand-in.ts), so nothing is filmed, spoken or charged.
 //
 // Playwright's Chromium cannot play H.264, so the library's clips are WebM. Whether it can write it is
 // the machine's to say (a Mac's can, a runner's may not), so the last test takes either answer.
@@ -359,12 +359,113 @@ test('holds a picture of a clip, and shapes a sound with points on its own strip
   await expect(page.locator('[data-edit-run-on]')).toHaveCount(0);
 });
 
+/** A sound of the library's: one tone, as long as it is asked to be. */
+function tone(info: TestInfo, name: string, seconds: number) {
+  const from = info.outputPath(`${name}.ogg`);
+  const made = spawnSync(ffmpegPath as unknown as string, ['-v', 'error', '-f', 'lavfi', '-i', `aevalsrc=0.95*sin(2*PI*500*t):s=48000:d=${seconds}`, '-c:a', 'libopus', '-y', from]);
+  expect(made.status, String(made.stderr)).toBe(0);
+  return { from, type: 'audio/ogg' };
+}
+
+test('has a line spoken by the voice chosen, puts it on the row at once, and speaks it anew where it stands', async ({ page }, info) => {
+  await openWith(page, FIRST);
+  const add = page.locator('[data-edit-row]').getByRole('button', { name: 'Sound', exact: true });
+  await add.click();
+  const sheet = page.locator('[data-edit-dialog="picker"]');
+  const line = sheet.getByRole('textbox', { name: 'What is said?' });
+  const press = sheet.getByRole('button', { name: 'Speak it · 1 credit' });
+  await expect(line).toBeFocused();
+  // Nothing is sent without words, and the hand is put where they go.
+  await press.click();
+  await expect(sheet.getByRole('alert')).toHaveText('Write what is said first.');
+  await expect(line).toBeFocused();
+  expect(server.sounds).toHaveLength(0);
+  // How it is said goes where the hand was, and the hand after it.
+  await line.fill('First. You go.');
+  await line.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(6, 6));
+  await sheet.getByRole('button', { name: 'Whispered' }).click();
+  await expect(line).toHaveValue('First. [whispers] You go.');
+  await expect(line).toBeFocused();
+  await page.keyboard.type('Now. ');
+  await expect(line).toHaveValue('First. [whispers] Now. You go.');
+  await line.fill('[whispers] You go first.');
+  await sheet.locator('[data-edit-voice="George"]').click();
+  await press.click();
+  await expect(sheet).toHaveCount(0);
+  expect(server.sounds.map(({ body }) => body)).toEqual([{ kind: 'voice', words: '[whispers] You go first.', voice: 'George', expectedCostCredits: 1 }]);
+  const strip = page.locator('[data-edit-bar-item]');
+  await expect(page.getByRole('button', { name: 'Sound: Being made · You go first.' })).toBeVisible();
+  await expect.poll(() => stored().sounds.map(({ role, name, speaker }) => ({ role, name, speaker }))).toEqual([{ role: 'voice', name: 'You go first.', speaker: 'George' }]);
+  const { id } = stored().sounds[0]!;
+
+  // It takes the room it really needs once it is there.
+  const spoken = server.creations.find((creation) => creation.id === editorCreationId(801))!;
+  spoken.file = tone(info, 'spoken', 2.5);
+  spoken.status = 'succeeded';
+  await expect(strip.locator('[data-edit-state="ready"]')).toHaveCount(1, { timeout: 30_000 });
+  const panel = page.locator('[data-edit-panel="sound"]');
+  await expect(panel.getByText('2.5 s', { exact: true })).toBeVisible();
+
+  // Its words and its voice are there to be changed, and what is made of them takes its place. That one fails.
+  await panel.getByRole('button', { name: 'Change what it says' }).click();
+  await expect(line).toHaveValue('[whispers] You go first.');
+  await expect(sheet.locator('[data-edit-voice="George"]')).toHaveAttribute('aria-pressed', 'true');
+  await line.fill('Then I will.');
+  await press.click();
+  await expect(sheet).toHaveCount(0);
+  server.creations.find((creation) => creation.id === editorCreationId(802))!.status = 'failed';
+  await expect(page.getByRole('button', { name: 'Sound: Not made · Then I will.' })).toBeVisible({ timeout: 30_000 });
+  await expect(panel.getByText('This sound was not made. Its credits are back.')).toBeVisible();
+  await panel.getByRole('button', { name: 'Change what it says' }).click();
+  await expect(line).toHaveValue('Then I will.');
+  await press.click();
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(() => stored().sounds.map((sound) => [sound.id, (sound.source as { id: string }).id])).toEqual([[id, editorCreationId(803)]]);
+  expect(new Set(server.sounds.map(({ key }) => key)).size).toBe(3);
+  // The next line starts empty, with the voice the last new one had.
+  await page.keyboard.press('Escape');
+  await add.click();
+  await expect(line).toHaveValue('');
+  await expect(sheet.locator('[data-edit-voice="George"]')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('has a sound made from its description, and pays for it once whatever answer comes', async ({ page }) => {
+  await openWith(page, FIRST);
+  await page.locator('[data-edit-row]').getByRole('button', { name: 'Sound', exact: true }).click();
+  const sheet = page.locator('[data-edit-dialog="picker"]');
+  await sheet.getByRole('tab', { name: 'Effects' }).click();
+  const what = sheet.getByRole('textbox', { name: 'Describe a sound' });
+  await what.fill('Rain on a tin roof.');
+  server.soundAnswers.push({ status: 402, body: { error: 'You need 3 credits for this.', code: 'insufficient_credits' } }, { status: 409, body: { error: 'The price changed.', code: 'cost_changed' } }, 'none');
+  await sheet.getByRole('button', { name: 'Make it · 3 credits' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText('You need 3 credits for this.');
+  await expect(sheet.getByRole('button', { name: 'Get credits' })).toBeVisible();
+  server.effectPrice = 4;
+  await sheet.getByRole('button', { name: 'Make it · 3 credits' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText(VIDEO_EDIT_WORDS.ai.trouble.priced);
+  await sheet.getByRole('button', { name: 'Make it · 4 credits' }).click();
+  // The last one may have been taken: until that is known nothing else is sent, and asking again starts nothing new.
+  await expect(sheet.getByRole('button', { name: 'Check again' })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /^Make it/ })).toHaveCount(0);
+  await expect(what).toHaveValue('Rain on a tin roof.');
+  await sheet.getByRole('button', { name: 'Check again' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(server.sounds.map(({ body }) => body.expectedCostCredits)).toEqual([3, 3, 4, 4]);
+  const [first, second, third, again] = server.sounds.map(({ key }) => key);
+  expect(new Set([first, second, third]).size).toBe(3);
+  expect(again).toBe(third);
+  await expect.poll(() => stored().sounds.map(({ role, name }) => ({ role, name }))).toEqual([{ role: 'effect', name: 'Rain on a tin roof.' }]);
+
+  // A film is not made without it by accident.
+  await page.getByRole('button', { name: 'Export', exact: true }).first().click();
+  const box = page.locator('[data-edit-dialog="export"]');
+  await box.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(box.getByRole('alert')).toHaveText(/^1 sound is still being made/);
+});
+
 test('says which lines are hard to hear over the music, and makes those louder', async ({ page }, info) => {
   firstClipSounds(info);
-  const from = info.outputPath('theme.ogg');
-  const made = spawnSync(ffmpegPath as unknown as string, ['-v', 'error', '-f', 'lavfi', '-i', 'aevalsrc=0.95*sin(2*PI*500*t):s=48000:d=4', '-c:a', 'libopus', '-y', from]);
-  expect(made.status, String(made.stderr)).toBe(0);
-  server.creations.push({ id: editorCreationId(4), category: 'audio', title: 'Theme', file: { from, type: 'audio/ogg' } });
+  server.creations.push({ id: editorCreationId(4), category: 'audio', title: 'Theme', file: tone(info, 'theme', 4) });
   await openWith(page, FIRST);
   // The second line stands where the clip has nothing to hear, so nothing is said there to be covered.
   await page.locator('[data-edit-captions]').setInputFiles({
@@ -372,6 +473,7 @@ test('says which lines are hard to hear over the music, and makes those louder',
   });
   await page.keyboard.press('Home');
   await page.locator('[data-edit-row]').getByRole('button', { name: 'Sound', exact: true }).click();
+  await page.locator('[data-edit-dialog]').getByRole('tab', { name: 'Sounds' }).click();
   await page.locator('[data-edit-dialog]').getByRole('button', { name: /Theme/ }).first().click();
   const add = page.locator('[data-edit-dialog]').getByRole('button', { name: /^Add/ }).last();
   if (await add.isVisible()) await add.click();

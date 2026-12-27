@@ -22,6 +22,15 @@ const AUDIO_PROVIDER_MODEL_IDS = [
   'ai-music-api/sounds',
 ] as const;
 
+/** What the video editor makes its voices and sounds with, and nothing else does (video-edit-sound-start-service.ts). */
+const EDIT_SOUND_MODEL_IDS = ['text-to-speech-v4', 'elevenlabs/text-to-speech-v4', 'suno-sounds', 'ai-music-api/sounds'] as const satisfies ReadonlyArray<
+  (typeof AUDIO_MODEL_IDS)[number] | (typeof AUDIO_PROVIDER_MODEL_IDS)[number]
+>;
+
+export function isEditSoundModel(modelId: string | null | undefined): boolean {
+  return (EDIT_SOUND_MODEL_IDS as readonly unknown[]).includes(modelId);
+}
+
 export function isAudioModel(modelId: string): boolean {
   return (AUDIO_MODEL_IDS as readonly string[]).includes(modelId)
     || (AUDIO_PROVIDER_MODEL_IDS as readonly string[]).includes(modelId);

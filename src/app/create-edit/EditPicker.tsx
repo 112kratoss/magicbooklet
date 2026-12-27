@@ -104,6 +104,7 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
   const { line, sound, speaker, change, made } = useSoundDraft(place, old);
   const { starting } = useEditMaking();
   const [wordless, setWordless] = useState(false);
+  const field = useRef<HTMLTextAreaElement | null>(null);
   const say = (patch: Partial<SoundDraft>) => {
     setWordless(false);
     change(patch);
@@ -143,7 +144,10 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
           key={kind}
           ask={kind === 'voice' ? { kind, words: line, voice: speaker } : { kind, words: sound }}
           place={place}
-          onWordless={() => setWordless(true)}
+          onWordless={() => {
+            setWordless(true);
+            field.current?.focus();
+          }}
           onMade={() => {
             made();
             onClose();
@@ -194,10 +198,10 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
         />
       </div>
       {kind === 'voice' ? (
-        <VoiceForm said={line} wordless={wordless} onSay={(voice) => say({ voice })} speaker={speaker} onSpeaker={(name) => say({ speaker: name })} />
+        <VoiceForm said={line} wordless={wordless} onSay={(voice) => say({ voice })} field={field} speaker={speaker} onSpeaker={(name) => say({ speaker: name })} />
       ) : kind === 'effect' ? (
         <div style={EDIT_STACK_STYLE}>
-          <EffectForm said={sound} wordless={wordless} onSay={(effect) => say({ effect })} />
+          <EffectForm said={sound} wordless={wordless} onSay={(effect) => say({ effect })} field={field} />
           <Text variant="label">{VIDEO_EDIT_WORDS.make.free}</Text>
           <StockSounds onBring={bring} />
         </div>

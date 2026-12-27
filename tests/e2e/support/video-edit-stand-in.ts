@@ -97,6 +97,14 @@ export interface EditorStandIn {
   refusePrice: (run: Json) => { status: number; body: Json } | null;
   /** The credits a start says are left. */
   left: number;
+  /** What was sent to `/api/edits/sounds` to be made, with its key. */
+  sounds: Array<{ key: string; body: Json }>;
+  /** What the next of them answers; left out, a sound that is being made. */
+  soundAnswers: Array<{ status: number; body: Json } | 'none'>;
+  /** What an effect costs. A voice costs 11.2 credits for a thousand characters. */
+  effectPrice: number;
+  /** A voice's sample: a file of the spec's, `outside` where the real one may be fetched, or nothing. */
+  samples: StandInFile | 'outside' | null;
 }
 
 export const editorCreationId = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -110,7 +118,9 @@ const summaryOf = (doc: StoredEdit['doc']) => {
 };
 
 export async function standInForEditor(page: Page, creations: StandInCreation[]): Promise<EditorStandIn> {
-  const server: EditorStandIn = { edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, refusePrice: () => null, left: 13 };
+  const server: EditorStandIn = {
+    edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, refusePrice: () => null, left: 13, sounds: [], soundAnswers: [], effectPrice: 3, samples: null,
+  };
   let versionsMade = 0;
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   const versionOf = ({ id, title, asOf, doc }: StoredVersion) => ({ id, title, asOf, summary: summaryOf(doc) });
@@ -131,11 +141,31 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     else edit.versions.unshift({ id: editorCreationId(700 + ++versionsMade), title, asOf: new Date().toISOString(), doc: edit.doc });
     return json(route, 201, { version: versionOf(edit.versions[0]!) });
   };
+  /** What sounds cost, and one made: a press sent again under its key is answered with the sound it started. */
+  const answerSounds = async (route: Route) => {
+    const request = route.request();
+    const voice = Array.from({ length: 56 }, (_, at) => ({ characters: Math.min(5000, Math.floor(((at + 1) * 1000) / 11.2)), costCredits: at + 1 }));
+    if (request.method() === 'GET') return json(route, 200, { prices: { voice, effect: server.effectPrice } });
+    const key = request.headers()['idempotency-key'];
+    const body = request.postDataJSON() as Json;
+    const before = server.sounds.findIndex((sound) => sound.key === key);
+    server.sounds.push({ key, body });
+    if (server.startWaits) await server.startWaits;
+    const answer = server.soundAnswers.shift();
+    if (answer === 'none') return route.abort();
+    if (answer) return json(route, answer.status, answer.body);
+    const id = editorCreationId(800 + (before === -1 ? server.sounds.length : before + 1));
+    const words = String(body.words);
+    if (!server.creations.some((creation) => creation.id === id)) server.creations.unshift({ id, category: 'audio', title: '', prompt: words, model: body.kind === 'voice' ? 'elevenlabs/text-to-speech-v4' : 'ai-music-api/sounds', status: 'processing', file: null });
+    const cost = body.kind === 'voice' ? voice.find(({ characters }) => words.length <= characters)?.costCredits ?? 0 : server.effectPrice;
+    return json(route, 200, { success: true, predictionId: `run-${id}`, generationId: id, status: 'processing', remainingCredits: server.left, cost });
+  };
   const listed = (edit: StoredEdit) => ({ id: edit.id, title: edit.doc.name, docVersion: edit.docVersion, summary: summaryOf(edit.doc), createdAt: edit.createdAt, updatedAt: edit.updatedAt });
 
   await page.route(/\/api\/edits(\/[^?]*)?(\?.*)?$/, async (route) => {
     const request = route.request();
     const [id = null, part, versionId] = new URL(request.url()).pathname.split('/').slice(3);
+    if (id === 'sounds') return answerSounds(route);
     const body = request.method() === 'GET' || request.method() === 'DELETE' ? null : (request.postDataJSON() as Json);
     if (!id && request.method() === 'GET') return json(route, 200, { edits: server.edits.map(listed), limit: 50 });
     if (!id) {
@@ -194,6 +224,10 @@ export async function standInForEditor(page: Page, creations: StandInCreation[])
     return route.fulfill({ status: 200, body, headers: { 'content-type': file.type, 'content-length': String(body.length), 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-length' } });
   });
 
+  await page.route('https://static.aiquickdraw.com/**', (route) => {
+    if (server.samples === 'outside') return route.continue();
+    return server.samples ? route.fulfill({ status: 200, body: fs.readFileSync(server.samples.from), contentType: server.samples.type }) : route.abort();
+  });
   await page.route('**/api/uploads/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const body = route.request().postDataJSON() as Json;

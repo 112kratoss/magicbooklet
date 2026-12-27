@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Check, Play, Square } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
@@ -68,10 +68,11 @@ interface WordsProps {
   /** Pressed with nothing written: said until something is. */
   wordless: boolean;
   onSay: (said: string) => void;
+  field: RefObject<HTMLTextAreaElement | null>;
 }
 
 /** What is asked for, in words. The first thing a hand goes to when the dialog opens. */
-function Words({ kind, said, wordless, onSay, field }: WordsProps & { kind: EditSoundAsk['kind']; field?: React.RefObject<HTMLTextAreaElement | null> }) {
+function Words({ kind, said, wordless, onSay, field }: WordsProps & { kind: EditSoundAsk['kind'] }) {
   const isVoice = kind === 'voice';
   return (
     <label style={EDIT_TIGHT_STACK_STYLE}>
@@ -100,18 +101,17 @@ const sampleOf = async (name: EditVoiceName): Promise<string | null> => {
 };
 
 /** A line, how it is said, and who says it. */
-export function VoiceForm({ said, wordless, onSay, speaker, onSpeaker }: WordsProps & { speaker: EditVoiceName; onSpeaker: (name: EditVoiceName) => void }) {
-  const field = useRef<HTMLTextAreaElement | null>(null);
+export function VoiceForm({ said, wordless, onSay, field, speaker, onSpeaker }: WordsProps & { speaker: EditVoiceName; onSpeaker: (name: EditVoiceName) => void }) {
   const { playing, listen } = useListen<EditVoiceName>(sampleOf);
   /** Writes how the next words are said, where the hand was. */
   const say = (way: string) => {
     const at = Math.min(field.current?.selectionStart ?? said.length, said.length);
-    const before = said.slice(0, at);
-    const tag = `${before === '' || /\s$/u.test(before) ? '' : ' '}[${way}] `;
-    onSay(`${before}${tag}${said.slice(at)}`.slice(0, editSoundWordsLimit('voice')));
+    const [before, after] = [said.slice(0, at), said.slice(at).replace(/^\s/u, '')];
+    const tagged = `${before}${before === '' || /\s$/u.test(before) ? '' : ' '}[${way}] `;
+    onSay(`${tagged}${after}`.slice(0, editSoundWordsLimit('voice')));
     requestAnimationFrame(() => {
       field.current?.focus();
-      field.current?.setSelectionRange(at + tag.length, at + tag.length);
+      field.current?.setSelectionRange(tagged.length, tagged.length);
     });
   };
   return (
@@ -222,7 +222,7 @@ export function MakeFoot({ ask, place, onWordless, onMade }: { ask: EditSoundAsk
       </div>
       {topUp ? <Button variant={short ? 'primary' : 'secondary'} onClick={() => openCreditTopUp(cost !== null && balance !== null ? { cost, balance } : null)}>{paid.topUp}</Button> : null}
       {short ? null : (
-        <Button variant="primary" pending={busy} disabled={cost === null} data-edit-make-press onClick={() => void start()}>
+        <Button variant="primary" pending={busy} disabled={cost === null} onClick={() => void start()}>
           {busy ? paid.sending : cost === null ? paid.asking : ask.kind === 'voice' ? words.speak(cost) : words.make(cost)}
         </Button>
       )}

@@ -488,7 +488,6 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
               type="button"
               className="ui-focus-ring"
               aria-pressed={chosen}
-              aria-label={`${VIDEO_EDIT_WORDS[kind].title}: ${name}`}
               title={name}
               data-edit-bar-item={item.id}
               style={{ ...LANE_BAR_STYLE, width: '100%', backgroundColor: LANE_COLOURS[kind], outline: chosen ? '2px solid var(--ui-primary)' : undefined }}
@@ -507,6 +506,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
               }}
             >
               {'role' in item ? <SoundShape placed={bar.item as PlacedItem<VideoEditSound>} x={bar.x} width={bar.width} row={row} /> : null}
+              <span className="sr-only">{`${VIDEO_EDIT_WORDS[kind].title}: `}</span>
               {'source' in item ? <SourcedName item={item} name={name} /> : <span style={LANE_NAME_STYLE}>{name}</span>}
             </button>
             {chosen && kind === 'sound' ? <LevelDots id={item.id} x={bar.x} width={bar.width} row={row} /> : null}
