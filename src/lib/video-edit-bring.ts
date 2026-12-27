@@ -38,19 +38,25 @@ export async function bringCreation(creation: EditCreation): Promise<Brought | n
   return facts && { media, source: { kind: 'creation', id: creation.id }, name: creation.name, ...facts };
 }
 
-/** Why a file did not come in: `kind` it is no film, picture or sound; `open` this browser cannot open it; `room` it could not be kept. */
-export type BringFailure = { name: string; why: 'kind' | 'open' | 'room' };
+/** Why a file did not come in: `kind` it is no film, picture or sound; `open` this browser cannot open it; `shown` it hears it and cannot show it; `room` it could not be kept. */
+export type BringFailure = { name: string; why: 'kind' | 'open' | 'shown' | 'room' };
 
-/** A file, opened to see what it is and named for the edit by `take`: kept in this browser, or lent for as long as the page is open. */
-export async function bringFile(file: File, take: EditFiles['keep']): Promise<Brought | BringFailure> {
+const picturesIn = async (file: Blob): Promise<boolean> => (await import('./video-edit-media')).hasPictures(file);
+
+/**
+ * A file, opened to see what it is and named for the edit by `take`: kept in this browser, or lent for as
+ * long as the page is open. `forSound` where only its sound is wanted, whatever else is in it.
+ */
+export async function bringFile(file: File, take: EditFiles['keep'], { forSound = false, hasPictures = picturesIn }: { forSound?: boolean; hasPictures?: (file: Blob) => Promise<boolean> } = {}): Promise<Brought | BringFailure> {
   const type = editFileType(file);
   const kind = type?.split('/')[0];
   if (!type || (kind !== 'video' && kind !== 'image' && kind !== 'audio') || file.size > VIDEO_EDIT_LIMITS.fileBytes) return { name: file.name, why: 'kind' };
   const url = URL.createObjectURL(file);
   try {
     const facts = await readMediaFacts(url, kind).catch(() => null);
-    // A video file of sound alone is a sound.
     if (!facts || (kind === 'image' && facts.width === 0)) return { name: file.name, why: 'open' };
+    // A video file of sound alone is a sound. One whose pictures this browser cannot read would be black, and is no sound for it.
+    if (kind === 'video' && facts.width === 0 && !forSound && (await hasPictures(file).catch(() => false))) return { name: file.name, why: 'shown' };
     const source = await take(file).catch(() => null);
     if (!source) return { name: file.name, why: 'room' };
     return { media: kind === 'image' ? 'picture' : kind === 'audio' || facts.width === 0 ? 'sound' : 'clip', source, name: source.name, ...facts };

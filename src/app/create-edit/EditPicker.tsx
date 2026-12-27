@@ -6,7 +6,7 @@ import { Loader2, Monitor, Music, Play, Plus } from 'lucide-react';
 import { Button, SegmentedControl, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import { bringCreation, bringFile, placeBrought, type BringFailure, type BringFor, type Brought } from '@/lib/video-edit-bring';
-import { VIDEO_EDIT_STOCK, cardSource, stockSource, type VideoEditSound, type VideoEditStock } from '@/lib/video-edit-doc';
+import { VIDEO_EDIT_LIMITS, VIDEO_EDIT_STOCK, cardSource, stockSource, type VideoEditSound, type VideoEditStock } from '@/lib/video-edit-doc';
 import type { EditCreation, EditCreationKind } from '@/lib/video-edit-library';
 import { EDIT_VOICES } from '@/lib/video-edit-made-sounds';
 import type { SoundDraft, SoundPlace } from '@/lib/video-edit-sound-run';
@@ -27,15 +27,18 @@ export async function bringFilesIn(room: EditRoom, where: BringFor, files: reado
   const failed: BringFailure[] = [];
   // One after another: each is written whole to this browser's own store.
   for (const file of files) {
-    const item = await bringFile(file, where.for === 'compare' ? room.files.lend : room.files.keep);
+    const item = await bringFile(file, where.for === 'compare' ? room.files.lend : room.files.keep, { forSound: where.for === 'sound' });
     if ('why' in item) failed.push(item);
     else brought.push(item);
   }
   if (failed.length > 0) {
     const [{ name, why }] = failed;
-    pushToast({ tone: 'error', message: why === 'room' ? words.notKept : why === 'kind' ? words.notUsable(name) : words.notOpened(name) });
+    pushToast({ tone: 'error', message: why === 'room' ? words.notKept : why === 'kind' ? words.notUsable(name) : why === 'shown' ? words.notShown(name) : words.notOpened(name) });
   }
-  return placeBrought(room, where, brought);
+  const placed = placeBrought(room, where, brought);
+  const long = brought.find(({ media, seconds }) => media === 'clip' && seconds > VIDEO_EDIT_LIMITS.lengthS);
+  if (placed && long && where.for === 'row') pushToast({ tone: 'info', message: words.longer(long.name) });
+  return placed;
 }
 
 function CreationTile({ creation, order, many, onPress }: { creation: EditCreation; order: number; many: boolean; onPress: () => void }) {

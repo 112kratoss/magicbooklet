@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { placeBrought, type Brought } from '@/lib/video-edit-bring';
+import { bringFile, placeBrought, type Brought } from '@/lib/video-edit-bring';
 import { VIDEO_EDIT_LIMITS, cardSource, createVideoEditDoc, stockSource, validateVideoEditDoc } from '@/lib/video-edit-doc';
 import { createEditFiles } from '@/lib/video-edit-files';
 import { setSound } from '@/lib/video-edit-ops';
 import type { EditPlayer } from '@/lib/video-edit-player';
+import * as sources from '@/lib/video-edit-sources';
 import { createEditStudio } from '@/lib/video-edit-studio';
 
 import { creationId, editOf } from './video-edit-test-support';
@@ -93,5 +94,42 @@ describe('bringing something into an edit', () => {
     placeBrought({ studio, player }, { for: 'row', index: 1 }, [clip(2)]);
     studio.undo();
     expect(studio.getState().doc.shots).toHaveLength(1);
+  });
+});
+
+describe('a file from the creator’s computer', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const film = new File(['film'], 'Holiday.mov', { type: 'video/quicktime' });
+  /** Opened in a browser that finds this in it. */
+  const bring = (facts: { seconds: number; width: number; height: number } | null, over: Parameters<typeof bringFile>[2] = {}, file = film) => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:1', revokeObjectURL: () => {} }));
+    vi.spyOn(sources, 'readMediaFacts').mockImplementation(async () => {
+      if (!facts) throw new Error('not opened');
+      return facts;
+    });
+    return bringFile(file, async (kept) => ({ kind: 'file', id: creationId(5), name: kept.name, type: 'video/mp4', bytes: kept.size }), { hasPictures: async () => true, ...over });
+  };
+
+  it('comes in as the clip it is', async () => {
+    await expect(bring({ seconds: 6, width: 1920, height: 1080 })).resolves.toMatchObject({ media: 'clip', seconds: 6, width: 1920 });
+  });
+
+  it('is refused in its own words where this browser hears it and cannot show it: it would be black, or taken for a sound', async () => {
+    await expect(bring({ seconds: 6, width: 0, height: 0 })).resolves.toEqual({ name: 'Holiday.mov', why: 'shown' });
+  });
+
+  it('is a sound where only its sound is wanted, and where it has no pictures at all', async () => {
+    await expect(bring({ seconds: 6, width: 0, height: 0 }, { forSound: true })).resolves.toMatchObject({ media: 'sound', seconds: 6 });
+    await expect(bring({ seconds: 6, width: 0, height: 0 }, { hasPictures: async () => false })).resolves.toMatchObject({ media: 'sound' });
+    // Whatever cannot even be looked into is no reason to turn away what is heard.
+    await expect(bring({ seconds: 6, width: 0, height: 0 }, { hasPictures: async () => { throw new Error('unreadable'); } })).resolves.toMatchObject({ media: 'sound' });
+  });
+
+  it('is not opened, or is nothing an edit has a use for', async () => {
+    await expect(bring(null)).resolves.toEqual({ name: 'Holiday.mov', why: 'open' });
+    await expect(bring(null, {}, new File(['x'], 'notes.txt', { type: 'text/plain' }))).resolves.toEqual({ name: 'notes.txt', why: 'kind' });
   });
 });

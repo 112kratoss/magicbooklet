@@ -5,6 +5,7 @@
  */
 import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
+import { plainVideoEditText } from './video-edit-doc';
 
 export type EditCreationKind = 'clip' | 'picture' | 'sound';
 
@@ -16,6 +17,8 @@ export interface EditCreation {
   /** `ready` has a file; `filming` is still being made; `failed` gave its credits back; `gone` has no file any more. */
   state: 'ready' | 'filming' | 'failed' | 'gone';
   url: string | null;
+  /** Of a clip, a smaller copy that every browser plays, where there is one: some models film in a way that not every computer can show. */
+  copy: string | null;
   /** A picture that stands for it. */
   poster: string | null;
   /** What it was asked for with, and the model that made it. Empty where the library does not say. */
@@ -33,6 +36,12 @@ export interface EditLibrary {
   page(kind: EditCreationKind, cursor: string | null): Promise<EditCreationPage>;
   /** Each of these: what it is now, or null where the creator has none by that id. */
   find(ids: readonly string[]): Promise<Map<string, EditCreation | null>>;
+  /**
+   * Has the site ask how a clip that is still being filmed is doing. The library says only what the site was
+   * told, and where that message was lost, this is what finds out, as it is for the video creator. What is
+   * learned is in the library the next time it is read.
+   */
+  chase(id: string): Promise<void>;
 }
 
 const PAGE_SIZE = 48;
@@ -52,13 +61,15 @@ export function readEditCreation(row: Record<string, unknown>): EditCreation | n
   const url = address(row.output_url);
   const status = text(row.status);
   const lost = Boolean(row.moderation_removed_at) || Boolean(row.source_unavailable_at);
+  const media = typeof row.media === 'object' && row.media !== null ? (row.media as Record<string, unknown>) : {};
   const state = lost ? 'gone' : status === 'succeeded' ? (url ? 'ready' : 'filming') : status === 'failed' || status === 'canceled' ? 'failed' : 'filming';
   return {
     id: row.id,
     kind,
-    name: (text(row.title) || text(row.prompt)).slice(0, NAME_LENGTH),
+    name: plainVideoEditText(text(row.title) || text(row.prompt), NAME_LENGTH),
     state,
     url: state === 'ready' ? url : null,
+    copy: state === 'ready' && kind === 'clip' ? address(media.renditionUrl) : null,
     poster: state === 'gone' ? null : address(row.preview_url) ?? (kind === 'picture' ? url : null),
     prompt: typeof row.prompt === 'string' ? row.prompt.trim() : '',
     model: text(row.model),
@@ -101,6 +112,9 @@ export function createEditLibrary(send: LayoutFetch): EditLibrary {
         }
       }
       return found;
+    },
+    async chase(id) {
+      await send(`/api/generate-video?id=${encodeURIComponent(id)}`).catch(() => undefined);
     },
   };
 }

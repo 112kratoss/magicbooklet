@@ -3,7 +3,7 @@
  * memory with its real length and size. A clip is downloaded whole and played from there, so moving
  * through the film is immediate and the export reads what was already fetched.
  */
-import { cardInk, forwards, sourceKey, type VideoEditSource, type VideoEditStock } from './video-edit-doc';
+import { cardInk, forwards, isVideoEditRowId, sourceKey, type VideoEditSource, type VideoEditStock } from './video-edit-doc';
 import type { EditFiles } from './video-edit-files';
 import type { EditCreation, EditLibrary } from './video-edit-library';
 
@@ -16,6 +16,7 @@ export interface EditSourceReady {
   name: string;
   /** 0 for a picture. */
   seconds: number;
+  /** 0 where there is nothing to see: a sound, or a film whose pictures this browser cannot read. */
   width: number;
   height: number;
 }
@@ -26,6 +27,11 @@ export type EditSourceState =
   | { state: 'filming'; poster: string | null; name: string }
   /** `failed`: it was never made. `gone`: it is no longer in the library. `elsewhere`: a file of another computer. `broken`: this browser cannot play it. `offline`: it did not load. */
   | { state: 'failed' | 'gone' | 'elsewhere' | 'broken' | 'offline'; poster: string | null; name: string };
+
+/** What is known of a source for something that is seen with it: a film with nothing to see would be black, and is as good as one that cannot be played. */
+export const asSeen = (state: EditSourceState): EditSourceState => (
+  state.state === 'ready' && state.width === 0 ? { state: 'broken', poster: state.poster, name: state.name } : state
+);
 
 export interface EditSources {
   /** What is known of a source now. Asked for the first time, it is fetched. */
@@ -49,6 +55,10 @@ const AT_ONCE = 3;
 /** A clip being made is asked after this often, and less often the longer it takes. */
 const FILMING_ASK_MS = 5_000;
 const FILMING_ASK_MOST_MS = 20_000;
+/** A clip still being filmed after this long is asked about where it is made, and again as often: the message that it is done can be lost. */
+const FILMING_CHASE_MS = 45_000;
+/** No file takes longer than this to say what it is. */
+const FACTS_MOST_MS = 30_000;
 /** The library's addresses last about an hour: one read longer ago than this is read again before it is used. */
 const ADDRESS_GOOD_MS = 20 * 60_000;
 const NOTHING = { poster: null, name: '' } as const;
@@ -66,6 +76,7 @@ export function readMediaFacts(url: string, type: 'video' | 'audio' | 'image'): 
   return new Promise((resolve, reject) => {
     const media = document.createElement(type);
     const done = (run: () => void) => {
+      clearTimeout(waited);
       media.onloadedmetadata = media.ondurationchange = media.onerror = null;
       run();
       media.removeAttribute('src');
@@ -85,12 +96,15 @@ export function readMediaFacts(url: string, type: 'video' | 'audio' | 'image'): 
     media.onloadedmetadata = read;
     media.ondurationchange = read;
     media.onerror = () => done(() => reject(new Error('The file did not open.')));
+    // One of no length at all never says one.
+    const waited = setTimeout(() => done(() => reject(new Error('The file did not say how long it is.'))), FACTS_MOST_MS);
     media.src = url;
   });
 }
 
 async function download(url: string, onPart: (part: number) => void, signal: AbortSignal): Promise<Blob> {
-  const response = await fetch(url, { signal, credentials: 'omit' });
+  // A copy is served by the site itself, to its creator alone.
+  const response = await fetch(url, { signal, credentials: url.startsWith('/') ? 'same-origin' : 'omit' });
   if (!response.ok) throw new Error(`The file was not read (${response.status}).`);
   const type = response.headers.get('content-type') ?? '';
   const total = Number(response.headers.get('content-length'));
@@ -144,7 +158,13 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
   const known = new Map<string, { creation: EditCreation | null; at: number }>();
   /** Only looked at: nobody asked for their files yet. */
   const looked = new Set<string>();
+  /** Those whose state waits for what the library says of them. No other is changed by it: a clip that is here stays here. */
+  const awaited = new Set<string>();
   const followed = new Set<string>();
+  /** When each clip that is being filmed was first seen here, or asked about last where it is made. */
+  const chased = new Map<string, number>();
+  /** The copies that follow what they are a copy of. */
+  const turning = new Map<string, (changed: string) => void>();
   const waiting: Array<() => Promise<void>> = [];
   const stop = new AbortController();
   let running = 0;
@@ -175,19 +195,21 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
     }
   };
 
-  const open = async (id: string, file: Blob, type: 'video' | 'audio' | 'image', poster: string | null, name: string) => {
+  type Opened = Pick<EditSourceReady, 'file' | 'url' | 'seconds' | 'width' | 'height'>;
+  /** Opens a file to see how long and how large it is. Null where this browser cannot, and where the page was left meanwhile. */
+  const look = async (file: Blob, type: 'video' | 'audio' | 'image'): Promise<Opened | null> => {
     const url = URL.createObjectURL(file);
-    try {
-      const facts = await readMediaFacts(url, type);
-      set(id, { state: 'ready', file, url, poster, name, ...facts });
-    } catch {
-      URL.revokeObjectURL(url);
-      set(id, { state: 'broken', poster, name });
-    }
+    const facts = await readMediaFacts(url, type).catch(() => null);
+    if (facts && !stop.signal.aborted) return { file, url, ...facts };
+    URL.revokeObjectURL(url);
+    return null;
   };
+  const show = (id: string, opened: Opened | null, poster: string | null, name: string) => set(id, opened ? { state: 'ready', ...opened, poster, name } : { state: 'broken', poster, name });
+  const open = async (id: string, file: Blob, type: 'video' | 'audio' | 'image', poster: string | null, name: string) => show(id, await look(file, type), poster, name);
 
   const fetchCreation = (creation: EditCreation) => {
-    const { id, poster, name, url, kind } = creation;
+    const { id, poster, name, url, copy, kind } = creation;
+    awaited.delete(id);
     if (creation.state !== 'ready' || !url) {
       set(id, { state: creation.state === 'ready' ? 'gone' : creation.state, poster, name });
       return;
@@ -195,13 +217,25 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
     set(id, { state: 'loading', poster, name, part: 0 });
     waiting.push(async () => {
       let shown = 0;
+      const onPart = (part: number) => {
+        if (part - shown < 0.05) return;
+        shown = part;
+        set(id, { state: 'loading', poster, name, part });
+      };
+      const type = kind === 'clip' ? 'video' : kind === 'picture' ? 'image' : 'audio';
       try {
-        const file = await download(url, (part) => {
-          if (part - shown < 0.05) return;
-          shown = part;
-          set(id, { state: 'loading', poster, name, part });
-        }, stop.signal);
-        await open(id, file, kind === 'clip' ? 'video' : kind === 'picture' ? 'image' : 'audio', poster, name);
+        const opened = await look(await download(url, onPart, stop.signal), type);
+        // Filmed in a way this browser cannot show, as H.265 is on some computers: the copy the site plays can be shown by every one.
+        if (copy && !opened?.width) {
+          const playable = await download(copy, () => {}, stop.signal).then((file) => look(file, type), () => null);
+          if (playable?.width) {
+            if (opened) URL.revokeObjectURL(opened.url);
+            show(id, playable, poster, name);
+            return;
+          }
+          if (playable) URL.revokeObjectURL(playable.url);
+        }
+        show(id, opened, poster, name);
       } catch {
         set(id, { state: 'offline', poster, name });
       }
@@ -220,6 +254,8 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
     queueMicrotask(() => {
       asking = null;
       library.find([...ids]).then((found) => {
+        // The page was left meanwhile, and the site told so.
+        if (stop.signal.aborted) return;
         for (const [asked, creation] of found) {
           const before = known.get(asked)?.creation;
           known.set(asked, { creation, at: Date.now() });
@@ -229,33 +265,44 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
           } else if (followed.delete(asked)) {
             onFilming(asked, creation?.state === 'ready' ? 'ready' : 'failed');
           }
-          const now = states.get(asked);
-          if (!now) {
+          const filming = states.get(asked)?.state === 'filming';
+          if (!awaited.has(asked) && !filming) {
             if (before?.state !== creation?.state || !before) tell(asked);
             continue;
           }
           // Still being filmed: nothing about it changed.
-          if (now.state === 'filming' && creation?.state === 'filming') continue;
+          if (filming && creation?.state === 'filming') continue;
           if (creation) fetchCreation(creation);
-          else set(asked, { state: 'gone', ...NOTHING });
+          else {
+            awaited.delete(asked);
+            set(asked, { state: 'gone', ...NOTHING });
+          }
         }
         watchFilming();
       }, () => {
         for (const asked of ids) {
           const now = states.get(asked);
-          // Looked at only: asked again the next time somebody looks.
-          if (!now) looked.delete(asked);
-          else if (now.state !== 'filming') set(asked, { state: 'offline', poster: now.poster, name: now.name });
+          // Asked again the next time somebody looks.
+          if (!known.has(asked)) looked.delete(asked);
+          if (awaited.delete(asked) && now) set(asked, { state: 'offline', poster: now.poster, name: now.name });
         }
         watchFilming();
       });
     });
   };
 
+  /** Creations, by their ids: a copy that plays backwards stands as what it is a copy of does, and is nothing the library knows. */
   const beingFilmed = (): string[] => [
-    ...[...states].flatMap(([id, state]) => (state.state === 'filming' ? [id] : [])),
+    ...[...states].flatMap(([id, state]) => (state.state === 'filming' && isVideoEditRowId(id) ? [id] : [])),
     ...[...looked].filter((id) => !states.has(id) && creationOf(id)?.state === 'filming'),
   ];
+
+  const chase = (id: string) => {
+    const last = chased.get(id);
+    if (creationOf(id)?.kind !== 'clip' || (last !== undefined && Date.now() - last < FILMING_CHASE_MS)) return;
+    chased.set(id, Date.now());
+    if (last !== undefined) void library.chase(id);
+  };
 
   const watchFilming = () => {
     if (filmingTimer || stop.signal.aborted) return;
@@ -270,21 +317,30 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
         document.addEventListener('visibilitychange', watchFilming, { once: true });
         return;
       }
-      for (const id of beingFilmed()) ask(id);
+      for (const id of beingFilmed()) {
+        chase(id);
+        ask(id);
+      }
     }, filmingAsk);
     filmingAsk = Math.min(FILMING_ASK_MOST_MS, filmingAsk * 1.3);
   };
 
-  /** A copy that plays backwards is made once what it is a copy of is here. */
+  /** A copy that plays backwards is made once what it is a copy of is here. Until then it stands as that does, and goes on listening: a clip that did not load may be tried again. */
   const beginTurned = (source: VideoEditSource) => {
     const key = sourceKey(source);
     const filmed = forwards(source);
-    const look = (): boolean => {
+    const stopListening = () => {
+      const listener = turning.get(key);
+      if (listener) listeners.delete(listener);
+      turning.delete(key);
+    };
+    stopListening();
+    /** Whether it is on its own way now. */
+    const begun = (): boolean => {
       const from = get(filmed);
       if (from.state !== 'ready') {
-        // What it is a copy of says how it stands: on its way, or gone.
         set(key, from.state === 'loading' ? { ...from, part: from.part / 2 } : from);
-        return from.state === 'loading' || from.state === 'filming';
+        return false;
       }
       const { file, seconds, width, poster, name } = from;
       set(key, { state: 'loading', poster, name, part: 0.5 });
@@ -297,12 +353,13 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
         }
       });
       run();
-      return false;
+      return true;
     };
-    if (!look()) return;
+    if (begun()) return;
     const listener = (changed: string) => {
-      if (changed === source.id && !look()) listeners.delete(listener);
+      if (changed === source.id && begun()) stopListening();
     };
+    turning.set(key, listener);
     listeners.add(listener);
   };
 
@@ -331,7 +388,10 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
     set(source.id, { state: 'loading', poster: creation?.poster ?? null, name: creation?.name ?? '', part: 0 });
     // One that was just listed has a fresh address; anything else is read.
     if (creation?.state === 'ready' && Date.now() - (heard?.at ?? 0) < ADDRESS_GOOD_MS) fetchCreation(creation);
-    else ask(source.id);
+    else {
+      awaited.add(source.id);
+      ask(source.id);
+    }
   };
 
   function get(source: VideoEditSource): EditSourceState {
@@ -400,10 +460,16 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
       return () => listeners.delete(listener);
     },
     retry(source) {
-      const now = states.get(sourceKey(source));
-      if (now?.state === 'ready' || now?.state === 'loading') return;
-      known.delete(source.id);
-      begin(source);
+      const again = (one: VideoEditSource) => {
+        const now = states.get(sourceKey(one));
+        if (now?.state === 'ready' || now?.state === 'loading') return;
+        // Its address may be what was wrong: the library is asked for a new one.
+        if (!one.back) known.delete(one.id);
+        begin(one);
+      };
+      // A copy cannot come before what it is a copy of.
+      if (source.back) again(forwards(source));
+      again(source);
     },
     know(creations) {
       for (const creation of creations) known.set(creation.id, { creation, at: Date.now() });
@@ -432,6 +498,7 @@ export function createEditSources({ library, files, media, onFilming = () => {} 
       for (const url of voices.values()) if (url) URL.revokeObjectURL(url);
       voices.clear();
       states.clear();
+      turning.clear();
       listeners.clear();
       waiting.length = 0;
     },

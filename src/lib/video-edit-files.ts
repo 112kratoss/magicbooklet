@@ -3,7 +3,7 @@
  * this browser (IndexedDB) and never sent anywhere; the edit holds only what a file is called. Opened
  * on another computer the edit says which file it misses, and takes it again.
  */
-import type { VideoEditSource } from './video-edit-doc';
+import { plainVideoEditName, plainVideoEditText, type VideoEditSource } from './video-edit-doc';
 
 export type EditFileSource = Extract<VideoEditSource, { kind: 'file' }>;
 
@@ -46,13 +46,20 @@ export function editFileType(file: Pick<File, 'name' | 'type'>): string | null {
 
 /** A file's name as a document may hold it: plain, and no longer than it allows. */
 export function editFileName(name: string, most: number): string {
-  const plain = name.replace(/[\u0000-\u001f\u007f\u2028\u2029]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  return (plain.length > most ? `${plain.slice(0, most - 1)}…` : plain) || 'File';
+  const plain = plainVideoEditName(name.replace(/\s+/gu, ' '), name.length);
+  return (plain.length > most ? `${plainVideoEditText(plain, most - 1)}…` : plain) || 'File';
 }
 
 const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
-  request.onerror = () => reject(request.error ?? new Error('The file was not kept.'));
+  request.onerror = () => reject(request.error ?? new Error('The file was not read.'));
+});
+/** What was written is kept once the browser has written all of it: a disk that is full says so only then. */
+const written = (transaction: IDBTransaction): Promise<void> => new Promise((resolve, reject) => {
+  const failed = () => reject(transaction.error ?? new Error('The file was not kept.'));
+  transaction.oncomplete = () => resolve();
+  transaction.onerror = failed;
+  transaction.onabort = failed;
 });
 
 export function createEditFiles(owner: string, nameLength: number): EditFiles {
@@ -72,10 +79,15 @@ export function createEditFiles(owner: string, nameLength: number): EditFiles {
     opened.catch(() => { opened = null; });
     return opened;
   };
-  const store = async (mode: IDBTransactionMode) => (await open()).transaction(STORE, mode).objectStore(STORE);
-  const put = async (id: string, file: Blob) => {
+  const change = async (make: (store: IDBObjectStore) => void) => {
+    const transaction = (await open()).transaction(STORE, 'readwrite');
+    const done = written(transaction);
+    make(transaction.objectStore(STORE));
+    await done;
+  };
+  const put = (id: string, file: Blob) => {
     const kept: KeptFile = { key: `${owner}:${id}`, owner, id, file, keptAt: Date.now() };
-    await asked((await store('readwrite')).put(kept));
+    return change((store) => void store.put(kept));
   };
 
   const lent = new Map<string, File>();
@@ -100,12 +112,11 @@ export function createEditFiles(owner: string, nameLength: number): EditFiles {
     async read(source) {
       const held = lent.get(source.id);
       if (held) return held;
-      const kept = await asked<KeptFile | undefined>((await store('readonly')).get(`${owner}:${source.id}`));
+      const kept = await asked<KeptFile | undefined>((await open()).transaction(STORE, 'readonly').objectStore(STORE).get(`${owner}:${source.id}`));
       return kept?.file ?? null;
     },
-    async drop(ids) {
-      const files = await store('readwrite');
-      await Promise.all(ids.map((id) => asked(files.delete(`${owner}:${id}`))));
-    },
+    drop: (ids) => change((store) => {
+      for (const id of ids) store.delete(`${owner}:${id}`);
+    }),
   };
 }
