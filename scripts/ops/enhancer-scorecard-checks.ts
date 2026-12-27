@@ -141,9 +141,9 @@ function grammarFault(
       if (!/^SHOTS:$/m.test(prompt)) return 'no SHOTS: section';
       {
         // Numbered without seconds where the clip's length is unknown, or where it is too short for
-        // half a second a shot (`briefShotWindows`).
+        // a fifth of a second a shot (`briefShotWindows`).
         const numbered = [...prompt.matchAll(/^Shot (\d+): /gm)].map((match) => Number(match[1]));
-        if (numbered.length > 0 && (context.duration === undefined || numbered.length * 0.5 > context.duration)) {
+        if (numbered.length > 0 && (context.duration === undefined || numbered.length * 0.2 > context.duration)) {
           return numbered.every((shot, index) => shot === index + 1) ? null : 'shots out of order';
         }
       }

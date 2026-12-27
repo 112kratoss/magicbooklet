@@ -1,4 +1,4 @@
-import { isAdvancedEnhanceWriter, type EnhanceWriterId } from './enhance-writers/enhance-writers';
+import { enhanceSeesReferencePictures, isAdvancedEnhanceWriter, type EnhanceWriterId } from './enhance-writers/enhance-writers';
 import type {
   CreatorToolId,
   GenerationElementDescriptor,
@@ -2327,7 +2327,8 @@ export interface VideoRunEnhancementInputs {
   endFrame: { url: string | null } | null;
   referenceImageCount: number;
   hasReferenceVideo: boolean;
-  elementReferences: Array<{ handle: string; displayName: string }>;
+  /** `imageUrl`: the picture a reference is, where it is one and is uploaded. */
+  elementReferences: Array<{ handle: string; displayName: string; imageUrl?: string }>;
 }
 
 export interface PromptEnhancementRequestOptions {
@@ -2356,6 +2357,7 @@ function attachedVideoRunInputs(draft: VideoCreationDraft): VideoRunEnhancementI
     elementReferences: references.map((reference) => ({
       handle: reference.handle ?? '',
       displayName: reference.displayName,
+      ...(reference.url ? { imageUrl: reference.url } : {}),
     })),
   };
 }
@@ -2369,7 +2371,7 @@ function attachedVideoRunInputs(draft: VideoCreationDraft): VideoRunEnhancementI
  */
 function enhancerReferences(
   draft: CreationDraft,
-  sent: Array<{ handle: string; displayName: string }>,
+  sent: VideoRunEnhancementInputs['elementReferences'],
   remixSlots: RemixSlotPlaceOptions = {},
 ) {
   return withRemixSlotEnhancerReferences(sent, unfilledRemixInputSlots(draft, remixSlots), draft.prompt);
@@ -2410,6 +2412,13 @@ function toolPromptEnhancementRequest(
     // Uploaded https frames the enhancer may be pointed at as vision input.
     const frameImageUrls = [run.startFrame?.url, run.endFrame?.url]
       .filter((url): url is string => typeof url === 'string' && url.startsWith('https://'));
+    // The reference pictures too, for a model whose Enhance looks at them.
+    const seesReferences = enhanceSeesReferencePictures(draft.model);
+    const seenReferences = run.elementReferences.map(({ handle, displayName, imageUrl }) => ({
+      handle,
+      displayName,
+      ...(seesReferences && imageUrl?.startsWith('https://') ? { imageUrl } : {}),
+    }));
     return {
       medium: 'video',
       selectedModel: draft.model,
@@ -2423,7 +2432,7 @@ function toolPromptEnhancementRequest(
         referenceImageCount: run.referenceImageCount,
         isMultiShot: draft.isMultiShot,
         shotCount: draft.multiPrompts.length,
-        elementReferences: enhancerReferences(draft, run.elementReferences, options.remixSlots),
+        elementReferences: enhancerReferences(draft, seenReferences, options.remixSlots),
         ...(frameImageUrls.length > 0 ? { frameImageUrls } : {}),
         ...(level ? { enhancementLevel: level } : {}),
       },

@@ -35,9 +35,10 @@ export type VideoCompilerProfile =
   // Timed beats ("0-5s: …") under a summary line, then an Audio line: MiniMax H3's runs from a
   // frame.
   | 'timeline'
-  // A brief in headed sections (scene, style, lighting, characters, location and its rules,
-  // camera, first frame, timed shots of their own lengths, physics, audio, constraints), in the
-  // shape of the long prompts that made good films on Kling 4.5 Preview.
+  // A brief in headed sections (scene, reference pictures, style, lighting, characters, location
+  // and its rules, camera, timed shots of their own lengths, audio, constraints), in the shape of
+  // the long prompts that made good films on Kling 4.5 Preview. Its planner has an ask and a
+  // schema of its own (sectioned-brief-planner.ts).
   | 'sectioned-brief'
   | 'bracket-camera'
   // LTX 2.5's one paragraph in Lightricks' order: the scene and its light, the action, the camera,
@@ -114,6 +115,12 @@ export interface EnhancerPlaybook {
    * the text (Kling O3, Seedance 1.5 Pro, LTX 2.5).
    */
   ownsShotLabels?: boolean;
+  /**
+   * The writer is shown the run's named reference pictures, not only its frames, and told which is
+   * which (`briefPictures`). Unseen, three drawn anime pictures came back as a live-action film
+   * (Kling 4.5 Preview, 2026-12-26).
+   */
+  seesReferencePictures?: boolean;
   /**
    * The planner's rules ask it to name each cut, and the compiler writes the cut where it lands.
    * The timeline compiler opens each later beat on the cut named for it ("A hard cut to a medium
@@ -1672,75 +1679,67 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       ],
     },
   },
-  // docs/model-api-references/kling-4-5-preview.md: text, or a start frame with an optional end
-  // frame, 3 to 45 seconds, audio always generated, Kie's prompt cap 52,000 characters (22,000
-  // when none of it is English). Kling's page for the model (kling.ai/feature/kling-4-5-preview,
-  // read 2026-12-17) takes a prompt of up to 16,000 tokens that sets the shot order, the framing,
-  // changes of view, each character's actions, the lines and the pacing, a multi-shot sequence
-  // written in order with where it cuts, and each speaker's language and accent; it still
-  // publishes no prompt guide. Runware's and Pika's guides (read 2026-12-16) agree. The layout is
-  // the sectioned brief of the two long prompts the owner judged to have made good films (shared
-  // 2026-12-17; their shape and our summary in archive/kling-4-5-director-brief-2026-12-17/README.md):
-  // the film, its look, its characters by name, the place and its rules, the camera's character,
-  // then the shots, each with its own seconds, the sound and the rules every frame keeps.
-  // The craft rules (a story with a turn, hits that land and are felt, quiet beats, close-ups and
-  // views from above among the moving shots, fighters who move differently, techniques called in
-  // the language asked for, an aftermath) come from two AI anime fight reels the owner pointed at
-  // and the briefs that made the owner’s best films on this model (2026-12-17, frame by frame; our summary
-  // in archive/kling-4-5-action-craft-2026-12-17/README.md). Named franchise characters: Kling's
-  // safety check refused one brief three times while it named them and passed it once they were
-  // descriptive names with the same looks (2026-12-17).
+  // docs/model-api-references/kling-4-5-preview.md: text, a start frame with an optional end frame,
+  // or one to nine reference pictures, 3 to 45 seconds, audio always generated. Kling publishes no
+  // prompt guide for it; its page takes a prompt of up to 16,000 tokens that sets the shot order,
+  // the framing, the actions, the lines and the pacing (read 2026-12-17).
+  // These are the rules of 2026-12-26, which replace those of 2026-12-17. They come from our own 149
+  // runs on this model (62 of the clips measured cut by cut against their prompts), 1,174 public
+  // prompts for it and the 78 behind 18 films that judges picked, nine of those watched as frames;
+  // the figures are in that document's "Prompting". What changed: a picture in every shot in place
+  // of a camera line and a list of moves; about twice the shots in action; locked cameras and one
+  // move a shot, where a camera that never stops made our fights slow and heavy; a picture sheet
+  // and reference pictures read and given one job each; and no rule that lights or frames every
+  // shot alike, which 79 of our 149 prompts carried and the judged films do not.
+  // The headings stay those of the two long prompts the owner judged to have made good films
+  // (2026-12-17). Named franchise characters: every run that named them was refused, and the same
+  // brief passed under descriptive names.
   'kling-4.5-preview': {
     modelId: 'kling-4.5-preview',
     label: 'Kling 4.5 Preview',
     medium: 'video',
     plannerMode: 'structured-video',
     compilerProfile: 'sectioned-brief',
-    // Under the 20,000 Kie takes from a prompt with no English in it. The two briefs ran about 630
-    // words for 15 seconds and 1,350 for 35; a 5-second shot needs a few sections.
+    seesReferencePictures: true,
+    // Under the 20,000 Kie takes from a prompt with no English in it. The clips we made that kept
+    // to their shots had about 790 words for 14 seconds, half of them shots. A long brief stops at
+    // 1,000: the first writer needs about 30 s for that, and an Enhance not followed in the
+    // background has 53 s.
     budget: {
       targetWords: [150, 900],
       maxChars: 19000,
-      // The model's showcase fights run 555 to 1,130 words for 15 to 45 seconds, and the second
-      // writer needs about 30 s for 1,000 words (2026-12-17): a long brief stops at 1,000.
-      wordsBySeconds: [[5, 80, 220], [10, 150, 400], [15, 250, 650], [25, 400, 950], [45, 600, 1000]],
+      wordsBySeconds: [[5, 120, 320], [10, 240, 520], [15, 350, 750], [25, 450, 900], [45, 650, 1000]],
     },
     audioBehavior: 'always',
     inlineExclusions: true,
     ownsShotLabels: true,
     strategyRules: [
-      'Write Kling 4.5 Preview a director’s brief: what the film is, its look and light, its characters, the place and the rules of its world, how the film is shot, the first frame, then the shots in order, each with its own seconds, how things move and weigh, the sound, and the rules every frame keeps. The app writes the section headings and the time stamps: fill the fields.',
-      'Length, shape and resolution are the app’s settings and win over the text: never write them into a field.',
-      'Name each character once in capitals with a full look: size and build, face, hair, clothes and their colours, props, how they move, and any power or change of form with what it looks like, led by five or six features anyone would know them by at a glance, shape and colour first. Use exactly that name in every shot, and say what must not change between shots (outfits, wounds and dirt that stay once they appear, which side of the screen each one holds). A character from an existing film, show, game or comic gets a descriptive name instead of theirs (THE SWORDSMAN, THE LIGHTNING FIGHTER) with their look in full: the model refuses briefs that name them.',
-      'A clip of ten seconds or more with action or a story in it tells a small story with a turn: set it up, build, turn it (the upper hand changes, a plan fails, something breaks or is lost), peak, and land on an ending picture. A change in the weather or the light can mark the turn (rain starts, the sun goes down). A shorter clip still shows a clear before and after. A product shot, a turntable or a mood piece needs no turn: let it build to its best view.',
-      'Cut as the story needs and give every shot its own seconds: a fast shot runs 1.5 to 2 seconds, an establishing shot or a held reaction 4 to 7, and the seconds add up to the clip. Action cuts often, about one shot every 3 to 4 seconds, with fast shots among them and its densest exchanges written as continuous takes of 5 to 7 seconds that carry several moves each. For one long take, write a single shot and let the camera carry every change of place.',
-      'Open each shot on its camera: framing, height, lens or angle, and the move ("A low wide-angle camera arcs around the table"). Then the action in order, every strike, catch or throw readable and landing where it is aimed, and how the shot ends so the next starts from there. For handheld, describe the operator: a slight overshoot when the subject stops, focus pulled by hand, natural inertia.',
-      'Change the view from shot to shot: extreme close-ups of eyes, hands and what they hold; a view from straight above; a low tracking shot skimming the ground; a tilted angle that rolls with a falling body; things passing right in front of the lens; slow motion on the biggest impact; a high wide shot that shows the place and the distance between people. Hide cuts inside flashes, dust, smoke or splashes.',
-      'Say where the camera holds still (an impact, a reaction) and where silence falls, by shot; a quiet moment gets its seconds as surely as a fast one. Break bursts of action with short still beats, a face reacting in close-up or a wide shot where only the weather moves, so each burst lands harder.',
-      'In a fight every hit reads in order: the wind-up, the strike, a flash or sparks on contact, the reaction (a stagger, a roll, a skid, a crash into something) and the recovery. Give each fighter a way of moving of their own (heavy and sweeping, fast and straight, acrobatic) so the two never blur; let both attack and both get hit; carry the fight through the place (the ground, walls, roofs, water); keep the damage where it lands; and escalate from blades to signature techniques to the strongest last. A big hit can cut to an impact frame of its own, a single black-and-white or coloured-silhouette frame, the one moment the camera holds still. In drawn animation give the two a timing of their own as well (one barely moving, drawn on twos; the other wild, on ones). Draw blood as glossy ink-black liquid and signs and screens as plain colour blocks, as the model’s showcase fights do.',
-      'When fighters use named techniques, or the creator asks for called attacks or spoken lines without giving the words, write the words: each line in the shot it is said in, in the language asked for and in its own script (Japanese in kana and kanji, never in romaji), with the speaker and how they say it.',
-      'Action and story clips end on an aftermath: a beat of stillness after the last clash or event, then a final picture that shows who won or what changed, or a punchline that pays off a detail planted early.',
-      'Compose a wide frame off-centre, as the model’s showcase briefs do: the subject on a third, the action on a diagonal, something blurred in the foreground for depth. In an ultrawide frame keep the subject small and let the width carry the place; in a vertical one keep the subject centred and close. When no one else appears, say how many characters there are ("Exactly two characters: MIRA and THE COURIER.").',
-      'Audio is always generated and cannot be switched off: write the music or that there is none, the ambience, the effects tied to what makes them, and where silence falls. A spoken line gives the speaker, how they say it and its language, and the words in quotes, in the shot it is said in.',
-      'Constraints are rules every frame keeps, written as what to do ("every character looks as described in every shot"); what the creator ruled out goes in exclusions, never in constraints.',
-      'With a start frame the picture is given: leave the first frame and the place to it, name the characters without describing what the frame shows, and write what moves, where the camera goes and how the clip ends; with an end frame too, write the path between them and end "as in the last frame".',
-      'With reference pictures, tie each character, prop or place to its picture at its first mention ("MIRA, from @mira, the same face and red coat") and say what to keep; describe only what the pictures do not show, and give the action, the camera and the light in words. Keep every @name exactly as the user wrote it and never add one: the app turns each into the place of its picture.',
+      'Kling 4.5 Preview films what it is told, shot for shot: timed shots come back in that order, each within about half a second. A flat brief comes back as a flat film. So write every shot as a picture someone could draw, and keep the words around the shots few and exact.',
+      'Find the one idea first: who wants what, what changes, what the last picture is. Action or story of ten seconds or more has a turn (a plan fails, the upper hand changes, something breaks), and something seen in the first two seconds pays off in the last two. A product shot or a mood piece needs no turn: it builds to its best view.',
+      'A shot is a picture: how big things are, where the camera stands, who is on which side, what is near the lens, the one thing that happens, how it ends. "He attacks fast" is not one. "Ground-level fisheye behind his boots: her staff comes down huge into the lens and splits the plank beside his hand" is. One event to a shot: a second event is a second shot.',
+      'Jump the scale at every cut: an eye, then two tiny figures in a huge empty place, then straight down from above, then a shoe at floor level. Never two shots of the same size and height in a row. An action film of five shots or more has an extreme close-up, a very wide picture, a view from straight above, and one from the floor through an ultra-wide lens, where whatever is nearest is huge and the rest small. A drama, a talk or a product film takes its jumps from a face or a hand filling the frame to the whole room: its camera stays at the height of the people, and a line is spoken with the speaker\'s face in view. Say sizes as a share of the frame or against a body ("fills the right third", "its fist is as big as her whole body"), never in metres and never only "small".',
+      'Give the picture depth and a slant: in most wide and medium shots something stands blurred close to the lens at one edge (a railing, a boot, a wet branch), the subject is on one third of the frame, and the action runs on a diagonal. Nobody stands in the middle unless the stillness is the point.',
+      'One camera idea to a shot. A still beat, a joke, a drawing of an impact is locked, and a fast thing crossing a locked frame looks fast. In a fight or a chase no more than half of the shots are locked: in the others the camera is in it with one move and a stop. It races beside a runner at knee height, drops with a thrown body, whips from one face to the other, snap-zooms onto a reaction, jolts when a blow lands. A drama or a product film is mostly locked, or has one slow push. A camera that never stops makes everything slow and heavy.',
+      'Fast is contrast, not adverbs: a held pose, then the whole frame crossed in half a second. Start a shot in mid-movement and cut before it settles. Mix lengths of 0.3, 0.8, 1.5 and one of 3 seconds; three equal shots in a row feel like a slideshow. In a still shot name the one thing that keeps moving (a scarf, steam, rain on a sleeve). In drawn animation poses snap from one to the next and hold on twos, strikes move on ones, and a fast limb is one long brush smear.',
+      'In a fight both bodies move at once: while one strikes, the other is already slipping, blocking or falling. Every blow is answered: a wind-up with a gap, the contact seen close or from an extreme angle, what it does to the body and the ground right there, then the counter. Write each move as bodies do it ("his shin sweeps both her ankles"), never as a trick\'s name. A blow that misses breaks something, and what breaks gets bigger. Each exchange is a new idea, not the last one harder. Make the two opposites: one barely moves, one explodes. Damage stays where it landed. A beat of stillness and silence comes before the biggest hit.',
+      'In hand-drawn action the one or two biggest hits cut to an impact drawing, a shot of its own of 0.2 to 0.4 seconds told by its colours ("Black screen. White scratch lines of a fist sinking into cloth."), and the next shot shows what the hit did to the world.',
+      'End on a composed picture that shows what changed, with an expression, a distance or an object in it, and not on one more close-up of the eyes the clip opened on.',
+      'Light has a job: it sweeps a face, moves with a blade, turns red at the hit. Black shapes against a bright sky, one lit eye in the dark and a dark empty frame are pictures too, so never ask for every face to be lit or clear in every shot. Put a dark figure on lighter ground, so that its shape reads.',
+      'A character from an existing film, show, game or comic gets a descriptive name (THE SWORDSMAN, THE LIGHTNING FIGHTER) and their look in words, with no word that belongs to that world (its races, techniques, schools or places) anywhere: the model refuses a brief that names them. Everyone in action is an adult, fully dressed for it in trousers, armour or a long coat, with no school uniform, no skirt and no gore: the model refuses that too, and the creator gets nothing.',
+      'A line needs room: the voice starts about a second into its shot and says two or three words a second, and the last line ends half a second before the clip does. Give its shot those seconds. When fighters call their techniques, or lines are asked for without the words, write the words, in the language asked for and its own script; in Japanese write names, techniques and chants in hiragana or katakana, since the model misreads their kanji.',
+      'Sound is always made: the music and where it cuts out, or that there is none, named noises tied to what makes them, and one timed silence.',
+      'In a vertical frame keep people centred and close and stack things in depth; in a wide or ultrawide one put the subject on a third and let the width carry the place. Length, shape and resolution are the app\'s settings: never write them into a field.',
     ],
     workflowRules: [
-      'If primaryModel is kling-4.5-preview, fill the sectioned brief: the scene, style, lighting, characters, location and its rules, the camera, the first frame, the shots with their seconds, physics, audio and constraints.',
+      'If primaryModel is kling-4.5-preview, fill the brief: the idea, the style as a drawing recipe, the characters by one name each, the place, then timed shots that are each one composed picture with one event, and the sound.',
     ],
     plannerNotes: [
-      'Three to forty-five seconds: a short clip fills a few fields and one or two shots; a long one fills the brief, with a shot for every change of view.',
-      'When the creator’s prompt is already a brief with sections or timed shots, carry every detail into its field, keep their names and their timings as the shots’ seconds, and add only what is missing.',
-      'A prompt with only a story in plain sentences is valid: the model fills in what is left open. Every choice the creator made goes into the brief so the model does not choose it again.',
-      'Up to nine reference pictures, or a start frame with an optional end frame, never both.',
+      'Before you answer, read the shots alone in order. Can each be drawn from its words? Is it a different size and height from the one before? Does the last one show what changed? Rewrite the ones that fail.',
     ],
     agent: {
       id: 'kling-45-director',
       label: 'Kling 4.5 Preview director',
-      strategyRules: [
-        'Keep each shot to the moves its seconds can hold; a long clip is a progression of shots, never a pile of simultaneous verbs.',
-      ],
+      strategyRules: [],
       defaultSafeguards: [
         { code: 'duration_aware_motion', message: 'Keep Kling 4.5 Preview beats matched to the selected duration.' },
       ],

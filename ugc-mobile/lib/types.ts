@@ -947,7 +947,8 @@ export interface PromptEnhancementRequest {
     referenceImageCount?: number;
     isMultiShot?: boolean;
     shotCount?: number;
-    elementReferences?: Array<{ handle: string; displayName: string }>;
+    /** `imageUrl`: the reference's uploaded picture, for a model whose Enhance looks at it. */
+    elementReferences?: Array<{ handle: string; displayName: string; imageUrl?: string }>;
     /** Uploaded frame URLs so the enhancer LLM can see the actual start/end frames. */
     frameImageUrls?: string[];
     /** 'faithful' = light-touch slot filling; 'cinematic' (default) = full rewrite. */
