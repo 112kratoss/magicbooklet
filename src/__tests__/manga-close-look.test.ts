@@ -25,7 +25,7 @@ import {
   settledReading,
   sheetsToDraw,
 } from '@/lib/manga-close-look';
-import { MANGA_ANSWERING_LINE_RULE } from '@/lib/manga-page-reading';
+import { mangaAnsweringLineRules } from '@/lib/manga-page-reading';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import { cutMangaPanels, mangaCutArea, mangaPageSize } from '@/lib/manga-panel-cuts';
 import {
@@ -156,7 +156,15 @@ describe('the asks', () => {
     expect(buildMangaStoryPrompt(15)).toMatch(/dSpeakers: .*saw the whole page.*outside the panel/);
     for (const field of MANGA_STORY_SCHEMA.required as string[]) expect(buildMangaStoryPrompt(15)).toContain(field);
     // Both who plan the film, or the one that stands in when the other fails drops the comic's last word.
-    for (const prompt of [buildMangaStoryPrompt(15), buildMangaReadingPrompt(2, { durationSeconds: 15 })]) expect(prompt).toContain(MANGA_ANSWERING_LINE_RULE);
+    for (const prompt of [buildMangaStoryPrompt(15), buildMangaReadingPrompt(2, { durationSeconds: 15 })]) for (const rule of mangaAnsweringLineRules(15)) expect(prompt).toContain(rule);
+  });
+
+  it('take no colour for a garment nobody saw: a guess beat the reader who had the page', () => {
+    // Read as "loose pale trousers", and filmed black: both sheets were drawn from panels that cut them off,
+    // and said "mostly cropped" and "mostly out of frame" beside the dark they gave them (2026-12-27).
+    expect(MANGA_SHEET_PROMPT).toMatch(/lLegs: .*light where they are paper with lines on it whatever is worn above.*"not shown", with no colour, where every picture cuts them off/);
+    expect(MANGA_CAST_PROMPT).toMatch(/not shown, cropped, cut off.*mostly out of frame did not see it: the colour it gives is a guess and counts for nothing, also when both sheets guess the same/);
+    expect(MANGA_CAST_PROMPT).toMatch(/or none is left, and you know the character, it is what they wear in the part of their story/);
   });
 
   it('name a character only to somebody who knows them, and never repeat the clothes being checked', () => {
@@ -192,6 +200,15 @@ describe('the reading once it is settled', () => {
   const settle = (change: Partial<Settled> = {}, looked = { panels: [1, 2, 4], sheets: ['THE COURIER', 'THE GUARD'] }) => (
     settledReading<(typeof DUEL.cast)[number], typeof reading & { action?: boolean }>(reading, { story: STORY, cast: DESIGN, ...change }, looked)
   );
+
+  it('stays the fight its first reader saw, whatever an editor without the pictures calls it', () => {
+    // A fight and a blast that end on two lines were called a talk, and directed as one (2026-12-27).
+    const called = (cActionStory: boolean, action?: boolean) => settledReading({ ...reading, ...(action === undefined ? {} : { action }) }, { story: { ...STORY, cActionStory }, cast: DESIGN }, { panels: [1], sheets: [] }).action;
+    expect(called(false, true)).toBe(true);
+    expect(called(true, false)).toBe(true);
+    expect(called(false, false)).toBe(false);
+    for (const prompt of [buildMangaStoryPrompt(15), buildMangaReadingPrompt(2, { durationSeconds: 15 })]) expect(prompt).toMatch(/Room for them is made of other talk and of looks, never of an act/);
+  });
 
   it('tells each act as it was seen close up, and says plainly when a blow does not land', () => {
     const { panels, gist, outcome, plan, action } = settle();

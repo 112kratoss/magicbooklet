@@ -568,6 +568,31 @@ describe('what the reader understood of the story', () => {
     expect((await write()).scene.scene).toContain('Precise line art, cel shading');
   });
 
+  it('tells an action film nothing that slows it, which the reader wrote of these pages and not of the series', async () => {
+    // From the reading of a paid clip whose talk stood still for four seconds, and two more of its pages (2026-12-27).
+    const slow = [
+      'Cut rapidly through the office wreckage into a broad, high view of the blast, then slow for the two-shot in the dust and the exchange of dialogue.',
+      'Cut from the wide impact to still, deliberate character shots.',
+      'Let the two short exchanges play with restrained movement and sharp facial cuts.',
+      'Let debris and smoke keep moving as the scene settles.',
+    ];
+    const kept = 'Smears carry each blow across the frame. It never slows between hits, and no pause follows one.';
+    const { scene } = await write({}, answer({ isActionStory: true, tvMotion: `${slow.join(' ')} ${kept}` }));
+    expect(scene.reading.tvMotion).toBe(kept);
+    for (const text of [scene.scene, scene.brief]) expect(text).not.toMatch(/two-shot|deliberate|restrained|settles/);
+    expect((await write({}, answer({ isActionStory: true, tvMotion: slow[0] }))).scene.reading.tvMotion).toBe('');
+    // A quiet scene is played as its reader says.
+    expect((await write({}, answer({ isActionStory: false, tvMotion: slow[2] }))).scene.reading.tvMotion).toBe(slow[2]);
+    expect(buildMangaReadingPrompt(1)).toMatch(/^tvMotion: .*in any of its fights.*nothing of these pages/m);
+  });
+
+  it('asks for dust in the colour of what broke, and for clothes as they are seen', () => {
+    // White concrete dust and white trousers were read as "warm tan dust" and "black trousers" (2026-12-27).
+    const prompt = buildMangaReadingPrompt(1);
+    expect(prompt).toMatch(/^colours: .*Dust, smoke and rubble have the colour of what broke/m);
+    expect(prompt).toMatch(/^- look: .*look for each garment in every panel/m);
+  });
+
   it('refuses the same words in the story as anywhere else', () => {
     for (const change of [{ gist: NAKED }, { outcome: NAKED }]) {
       expect(() => parseMangaReading(answer(change), 1)).toThrow(StudioPicturesRefusedError);
@@ -831,7 +856,7 @@ describe('everybody a film shows', () => {
   it('says their own line, however the reader spelled who speaks', async () => {
     for (const speaker of ['the thin-waiter', 'Rich', 'Thin Waiter', 'THE THIN WAITER (off screen)', 'Yu', 'Yu-san']) {
       const { scene, asks } = await film(kitchen({ panels: [panel('THE RED COOK charges.', [line(speaker, 'Mind the step.')])] }), shots('THE RED COOK charges.'));
-      expect(scene.brief).toContain('THE THIN WAITER (in English): "Mind the step."');
+      expect(scene.brief).toContain('THE THIN WAITER (already speaking as the shot opens, in English): "Mind the step."');
       expect(sheet(scene.brief)).toContain('Speaks English: dry and light.');
       for (const ask of asks.slice(1)) expect(ask).not.toMatch(/\bRich\b|\bYu\b|\bYU\b|thin-waiter/);
     }

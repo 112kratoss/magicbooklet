@@ -255,7 +255,8 @@ export function buildMangaDirectionPrompt(input: Readonly<{ durationSeconds: num
     `- camera: at most ${long ? 10 : 18} words: how close, from where, how it moves, and how it cuts in from the shot before (on a fist, through a flash, a whip pan). A view from the front is front-on, never full frontal. Never the same view twice running, and never two people side by side seen from the front.`,
     '- How a moment is drawn is a still picture: take its angle and its force, not what stands in front of it. No limb, foot or object covers the face that matters or fills the picture: one drawn towards the reader whips past the lens in a shot of its own, before the face.',
     `- A shot with a line is close on the speaker's face and upper body, seen clearly, and no longer than the line needs${facesAway.length ? ', unless their face is never seen' : ''}. Whatever happens before it has its own shot.`,
-    '- In an action film nobody stands to speak, and the fight does not wait for a line: the speaker is in the middle of a move that carries their whole body, a charge, a slide back, a turn out of a guard, a rise from the ground, and the camera goes with them. aHits names that move, and act tells it. A raised fist, a stance, a grin or a power that glows is no move.',
+    '- A line is said as its shot opens: act tells what the speaker does while they say it and until the cut, never something they do first.',
+    '- In an action film nobody stands to speak, and the fight does not wait for a line: the speaker is in the middle of a move that carries their whole body, a charge, a slide back, a turn out of a guard, a rise from the ground. aHits names that move, and act tells it. A raised fist, a stance, a grin or a power that glows is no move. The move is seen: they come at the lens, cross the frame or are swept past, with the ground, walls or wreckage streaking by behind them. A camera that rides along at their speed, on a face before dust or sky, films somebody standing still.',
     '- says: the numbers of the lines said in it. Every line is said once, in its own moment, in a shot where the speaker\'s mouth is seen, if it ever is, and which is long enough for it: the seconds are given beside each line. Never write the words themselves.',
     `- seconds: its length. All of them add up to ${durationSeconds}.`,
     '- The last shot ends on an act or a change in a face, still moving when the film stops.',
@@ -750,10 +751,17 @@ function clock(seconds: number): string {
   return String(Math.round(seconds * 10) / 10);
 }
 
-function spokenLine(line: MangaLine, language: string, away: readonly string[]): string {
+/** Whether somebody is seen saying a line. */
+function isSeenSaid({ kind, speaker }: MangaLine, away: readonly string[]): boolean {
+  return kind === 'speech' && speaker !== '' && !away.includes(speaker);
+}
+
+/** A line as the film model reads it; one that `opens` its shot says so, or the model has its speaker act first and wait. */
+function spokenLine(line: MangaLine, language: string, away: readonly string[], opens = false): string {
   const speaker = line.speaker || (line.kind === 'narration' ? 'A NARRATOR' : 'A VOICE OFF SCREEN');
-  const how = away.includes(line.speaker) ? 'heard, the face unseen, ' : line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker ? 'off screen, ' : '';
-  return `${speaker} (${how}in ${language}): "${line.spoken.replace(/"/g, '\'')}"`;
+  const at = opens ? `already ${isSeenSaid(line, away) ? 'speaking' : 'heard'} as the shot opens, ` : '';
+  const how = away.includes(line.speaker) ? `${opens ? '' : 'heard, '}the face unseen, ` : line.kind === 'thought' ? 'inner voice, lips closed, ' : line.kind === 'narration' || !line.speaker ? 'off screen, ' : '';
+  return `${speaker} (${at}${how}in ${language}): "${line.spoken.replace(/"/g, '\'')}"`;
 }
 
 function characterSheet(member: DirectedCastMember, moves: string | undefined, speaks: boolean, language: string): string {
@@ -826,7 +834,11 @@ function actOf({ act, hits = 0, seconds, says }: MangaShot, { action, fight }: P
   return `One continuous take${hits <= seconds * MOST_HITS_A_SECOND ? `, ${hits} ${fight ? 'hits' : 'moves'} in ${clock(seconds)} seconds` : ''}: ${told}`;
 }
 
-/** The shots as the film model reads them: by the clock, each with its lines word for word. */
+/**
+ * The shots as the film model reads them: by the clock, each with its lines word for word, and those before
+ * its act. Told after it, a line of 1.6 s began 2.4 s into its shot, whose speaker slid back with the camera
+ * over plain dust: four seconds of a still face (2026-12-27).
+ */
 function shotLines(film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSeconds' | 'language'>, plan: MangaFilmPlan): string[] {
   const lines = filmLines(film.moments);
   const away = facesAwayOf(film.cast);
@@ -835,7 +847,12 @@ function shotLines(film: Pick<DirectedFilm, 'cast' | 'moments' | 'durationSecond
     const { camera, seconds, says } = shot;
     const start = from;
     from = index === plan.shots.length - 1 ? film.durationSeconds : from + seconds;
-    return `${clock(start)}-${clock(from)}s: ${[join(camera, actOf(shot, plan)), ...says.map((at) => spokenLine(lines[at], film.language, away))].join(' ')}`;
+    const speaker = plan.action ? says.map((at) => lines[at]).find((line) => isSeenSaid(line, away))?.speaker : undefined;
+    return `${clock(start)}-${clock(from)}s: ${[
+      join(camera),
+      ...says.map((at, place) => spokenLine(lines[at], film.language, away, place === 0)),
+      join(actOf(shot, plan), speaker && `Behind ${speaker} the place sweeps past from the first word to the last`),
+    ].filter(Boolean).join(' ')}`;
   });
 }
 

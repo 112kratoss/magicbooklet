@@ -110,7 +110,7 @@ import { cutMangaPanels } from '@/lib/manga-panel-cuts';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import {
-  MANGA_ANSWERING_LINE_RULE,
+  mangaAnsweringLineRules,
   chooseMangaMoments,
   MANGA_CLIP_SHAPES,
   mangaMostMoments,
@@ -383,7 +383,7 @@ const CAST_MEMBER = { age: oneOf(...AGES), known: { type: 'boolean' }, look: TEX
 const MANGA_LOOK_RULES: readonly string[] = [
   '- age: how old they are in this story: "child" up to twelve, "teenager" up to seventeen, "adult" from eighteen, "not a person" for a creature or a machine. When the pages leave it open between two, the younger one. It is said nowhere else.',
   '- known: true when you know this character from their own anime, film or game well enough to describe them from memory in its colours. False for anybody else, however much they look like somebody.',
-  '- look: their model sheet, 60 to 100 words. It is all the animators are given of them, in every shot, and a fan must know them at once from it. In this order: build and posture; hair, with its shape, length and colour; face, with the colour and shape of the eyes, and every scar, marking or tattoo and exactly where it sits; then each garment from the neck down with its cut, sleeves and colour; what is on the arms, hands and feet; what they carry. They wear what these pages draw, not what they wear elsewhere, and a short wrapped top over wide trousers is not a robe. Pages are often black and white: a known character has the colours of their anime, and anybody else natural ones that keep what is dark on the page dark and what is light, light. Only what the eye sees: no age in years, no word like teenage or schoolgirl, nothing of who they are or whose body it is, no comparison.',
+  '- look: their model sheet, 60 to 100 words. It is all the animators are given of them, in every shot, and a fan must know them at once from it. In this order: build and posture; hair, with its shape, length and colour; face, with the colour and shape of the eyes, and every scar, marking or tattoo and exactly where it sits; then each garment from the neck down with its cut, sleeves and colour; what is on the arms, hands and feet; what they carry. They wear what these pages draw, not what they wear elsewhere, and a short wrapped top over wide trousers is not a robe. Before you call a garment dark or light, look for each garment in every panel they are in: trousers in the ones that show legs, not from the colour of the shirt. Pages are often black and white: a known character has the colours of their anime, and anybody else natural ones that keep what is dark on the page dark and what is light, light. Only what the eye sees: no age in years, no word like teenage or schoolgirl, nothing of who they are or whose body it is, no comparison.',
   '- marks: the four to six things by which a fan knows them and that must never change, each in a few words with its colour: the hair, the eyes, the markings, each main garment.',
 ];
 
@@ -497,16 +497,16 @@ export function buildMangaReadingPrompt(
     '- Choose the ones that tell the gist, not the best drawings: whoever wins is seen turning it, and an act is followed by what it does. Leave out what repeats another.',
     '- When the note asks for a moment or an ending that is drawn, it is in the plan.',
     `- An action story is filmed for its action: it opens on the first act, or with one single panel before it. A panel in which somebody only stands, poses or talks is left out, unless the story cannot be followed without it, and its lines take at most about ${Math.round(mangaMostSpeechSeconds(durationSeconds, true))} seconds together.`,
-    MANGA_ANSWERING_LINE_RULE,
+    ...mangaAnsweringLineRules(durationSeconds),
     '- atPanel: the panel\'s number in your list, from 1. because: what the story loses without it, in a few words.',
     `- seconds: about how long it is on screen, ${durationSeconds} in all. 2 to 2.5 for a blow, 2.5 to 4 for a line that is said or an act in two beats, and never more than 2 for somebody who only looks. The film ends on an act or a change in a face, not on a held picture.`,
     '',
     'place: where the story happens and what stands there, with its colours, in one or two sentences.',
     'light: one sentence on where the light comes from, its colour and its shadows. When the pages do not show it, choose one that suits the mood: low and from one side, never flat.',
-    'colours: the palette of the finished film in one sentence, with a colour for everything that matters. Pages in black ink are filmed in full colour: never say that they are black and white.',
+    'colours: the palette of the finished film in one sentence, with a colour for everything that matters. Dust, smoke and rubble have the colour of what broke, in the light given above: pale grey to white from concrete, plaster and glass, and brown or tan only where bare earth, sand or wood is drawn. Pages in black ink are filmed in full colour: never say that they are black and white.',
     'title: a short title for the clip, at most 60 characters, with no sourceName, sourceWork or otherName in it.',
     'tvLook: how this series looks as television anime, for the people who draw one still frame of it, in two sentences. When it has an anime you know, that anime as it is really drawn, not the ink of these pages: the weight of its line, how its shadows are cut, its colours and contrast, how its backgrounds are painted, and how its light and special effects are drawn. When it has none, or you do not know it, the look that suits these drawings in full colour. Only what the eye sees: no name of a series, studio, director or artist.',
-    'tvMotion: how that same anime moves at its fastest, for the people who film it, in one or two sentences: how its action is shot, cut and timed, and how a hit is shown. No names here either.',
+    'tvMotion: how that same anime moves in any of its fights, at its fastest, for the people who film it, in one or two sentences: how its action is shot and cut, and how a hit is shown. It would be the same for any other pages of the series, so there is nothing of these pages in it: not what happens, who talks or in what order. Nothing that slows, settles, holds or goes still. No names here either.',
     '',
     NO_SEXUAL_CONTENT_RULE,
   ];
@@ -832,6 +832,19 @@ export function mangaNameGuard(reading: Pick<MangaReading, 'sourceWorks' | 'othe
 const MANGA_FILM_CRAFT = 'A prestige TV anime in full colour, hand-drawn in 2D. The same faces, clothes and proportions in every shot. Animated on twos with bursts on ones, real weight in every move, smears and impact frames on the hardest hits. No 3D look.';
 /** The look of a film whose reading gave none. */
 const MANGA_PLAIN_LOOK = 'Precise line art, cel shading with soft gradient shadows, strong rim light, detailed eyes and hair, painted backgrounds, rich saturated colour with deep clean blacks.';
+
+const GOES_SLOW = 'slow(?:s|er|ly|ing|ed)?|slow[- ]motion|still(?:ness)?|settl(?:e|es|ing)|linger(?:s|ing)?|paus(?:e|es|ing)|restrained|deliberate|unhurried|calm(?:ly)?|quiet(?:ly)?|h[eo]ld(?:s|ing)?|beats?';
+/** Something told to go slow, and not that it never does. */
+const TELLS_TO_SLOW = new RegExp(`(?<!\\b(?:no|not|never|nothing|without|hardly)\\s+(?:[a-z]+\\s+)?)\\b(?:${GOES_SLOW})\\b`, 'i');
+
+/**
+ * How an action film moves, without the sentences that slow it. Asked how the series moves at its fastest,
+ * readers told how to film these very pages: "then slow for the two-shot in the dust and the exchange of
+ * dialogue", which the film model did (2026-12-27).
+ */
+function fastMotion(tvMotion = ''): string {
+  return tvMotion.split(/(?<=[.!?])\s+/).filter((sentence) => !TELLS_TO_SLOW.test(sentence)).join(' ');
+}
 
 /** The film's look: the one its series has as anime, on the craft every film is made with. */
 export function mangaFilmLook({ tvLook, tvMotion }: Pick<MangaReading, 'tvLook' | 'tvMotion'>): string {
@@ -1589,7 +1602,9 @@ function sceneOf(
   const guard = mangaNameGuard({ cast: [...told.reading.cast, ...formerCast], sourceWorks, otherNames: [] });
   const unnamed = withoutNames(told.reading, told.moments, guard, { cast: [...told.reading.cast, ...formerCast], sourceWorks });
   // A rewrite's own words are gone over too: they may say again what the film leaves out.
-  const { reading, moments } = toldWithFacesAway(unnamed.reading, unnamed.moments);
+  const seen = toldWithFacesAway(unnamed.reading, unnamed.moments);
+  const { moments } = seen;
+  const reading = seen.reading.action ? { ...seen.reading, tvMotion: fastMotion(seen.reading.tvMotion) } : seen.reading;
   const withoutPicture = rewrite?.filmWithoutFrame === true || rewrite?.previous.filmWithoutFrame === true;
   // Characters the film model knows are filmed from words, as in all of the owner's own anime clips:
   // it drew them right from a full model sheet, and refused both tries that started from a coloured

@@ -19,7 +19,7 @@
  */
 
 import { namesIn, spellScreenNames } from '@/lib/manga-film-direction';
-import { MANGA_ANSWERING_LINE_RULE, mangaMostMoments, mangaMostSpeechSeconds, type MangaPanel, type MangaPlannedPanel } from '@/lib/manga-page-reading';
+import { mangaAnsweringLineRules, mangaMostMoments, mangaMostSpeechSeconds, type MangaPanel, type MangaPlannedPanel } from '@/lib/manga-page-reading';
 
 const TEXT = { type: 'string' } as const;
 const NUMBER = { type: 'number' } as const;
@@ -196,7 +196,7 @@ export const MANGA_SHEET_PROMPT = [
   'Clothes, marks and what is bare are what these pictures draw. Colours are those of the character\'s own anime when you know it, above all the eyes, the hair and the marks; otherwise natural ones that keep what is dark on the page dark and what is light, light. Others may be in the pictures: never give this character their things.',
   'aArms: write this first. Go down each arm in the picture that shows it best, from the neck to the fingertips: where the cloth of the garment ends (at the shoulder, above the elbow, at the wrist); whether what comes after it is bare skin or cloth; every band, ring, circle or line on it, and whether it is painted on the skin or worn. A circle or a band on a bare shoulder or arm is a tattoo, not a sleeve.',
   'bFace: the same for the face in the picture that shows it closest: every line and where it sits, and how many eyes there are.',
-  'Then each field in five to twenty words, with its colour: cBuild; dHair: length, shape, colour; eEyes: colour, shape, and any second pair and where; fFaceMarks: each mark and exactly where, or "none"; gBodyMarks: the same for shoulders, arms, wrists and chest, or "none"; hTop: the garment on the upper body, its cut and neck; iSleeves: where they end and what is bare below; jUnderTop: what shows beneath it, or "nothing"; kWaist; lLegs; mHands; nFeet; oCarries: what they hold, never a power, or "nothing".',
+  'Then each field in five to twenty words, with its colour: cBuild; dHair: length, shape, colour; eEyes: colour, shape, and any second pair and where; fFaceMarks: each mark and exactly where, or "none"; gBodyMarks: the same for shoulders, arms, wrists and chest, or "none"; hTop: the garment on the upper body, its cut and neck; iSleeves: where they end and what is bare below; jUnderTop: what shows beneath it, or "nothing"; kWaist; lLegs: as the picture that shows most of them draws them, light where they are paper with lines on it whatever is worn above, dark only where they are filled with ink, and "not shown", with no colour, where every picture cuts them off; mHands; nFeet; oCarries: what they hold, never a power, or "nothing".',
   'pKnownBy: the four to six things a fan knows them by and that must never change, each in a few words with its colour, separated by semicolons.',
   'Only what the eye sees: no names, no age, nothing of who they are or whose body it is, no comparison.',
   'Answer with JSON in the given schema.',
@@ -226,9 +226,11 @@ export const MANGA_CAST_SCHEMA: Record<string, unknown> = record({
 export const MANGA_CAST_PROMPT = [
   'You are the character designer of an animation studio that films comic pages. A first reader described each character from whole pages. Then others drew up a model sheet of one character at a time, from panels cut out large, two of them for most characters, without knowing of each other. You have no picture. Settle one description of each character from them. Answer with JSON in the given schema. Characters only by their screen names, spelled exactly so.',
   'aDisputes: first, every point on which two accounts of a character differ, each settled in one sentence.',
-  '- A sheet drawn up from the large panels is right against the first reader.',
+  '- A sheet drawn up from the large panels is right against the first reader, for what it saw.',
+  '- A sheet that says of a garment that it is not shown, cropped, cut off, continues below or is mostly out of frame did not see it: the colour it gives is a guess and counts for nothing, also when both sheets guess the same. Take the garment from an account that has none of those words for it, and the first reader, who had the whole pages, is one.',
+  '- When the accounts that count still differ on whether a garment is light or dark, or none is left, and you know the character, it is what they wear in the part of their story that the rest of these clothes are from.',
   '- Bare skin with marks on it is right against a sleeve with bands on it, and so is a mark on the skin against an emblem on the cloth.',
-  '- When you know the character, what you know of their own anime settles whether a mark is there, on which part of them it is and how many there are, and it gives the colours, above all of the eyes: never a colour that somebody guessed from black ink. Their clothes are those of the sheets.',
+  '- When you know the character, what you know of their own anime settles whether a mark is there, on which part of them it is and how many there are, and it gives the colours, above all of the eyes: never a colour that somebody guessed from black ink. Their clothes are those that were seen here.',
   '- A thing that only one account has, and that nobody in a fight with bare hands would carry, is not there.',
   'bCast: every character whose sheet was drawn up.',
   '- bLook: their model sheet in 70 to 120 words. It is all the animators are given of them. In this order: build; hair; eyes; every mark on the face and where; every mark on shoulders, arms and wrists and where, on bare skin when it is; each garment from the neck down with its cut, where its sleeves end and what is bare; hands and feet; what they carry, unless it is nothing. Keep every mark and every colour. Only what the eye sees: no names, no age, no word like teenage or schoolgirl, nothing of who they are, no comparison.',
@@ -286,7 +288,7 @@ export function buildMangaStoryPrompt(durationSeconds: number): string {
     `fPlan: the panels a film of ${durationSeconds} seconds is made of, in order, at most ${mangaMostMoments(durationSeconds)} of them. Any panel of the first reading may be in it.`,
     '- Choose the ones that tell the gist: whoever wins is seen turning it, and an act is followed by what it does.',
     `- An action story is filmed for its action. It opens on the first act, or with one single panel before it. A panel in which somebody only stands, poses or talks is left out, unless the story cannot be followed without it. Its lines take at most about ${Math.round(mangaMostSpeechSeconds(durationSeconds, true))} seconds together, so film one or two that matter, and rather the last word than the first boast.`,
-    MANGA_ANSWERING_LINE_RULE,
+    ...mangaAnsweringLineRules(durationSeconds),
     '- When the person\'s note asks for a moment or an ending that is drawn, it is in the plan.',
     '- atPanel: the panel\'s number. because: what the story loses without it, in a few words.',
     `- seconds: about how long it is on screen, ${durationSeconds} in all: 2 to 2.5 for a blow, 2.5 to 4 for a line that is said or an act in two beats, at most 2 for somebody who only looks.`,
@@ -383,7 +385,9 @@ export function settledReading<Member extends LookedAt, Reading extends LookedRe
   });
   return {
     ...reading,
-    ...(typeof story?.cActionStory === 'boolean' ? { action: story.cActionStory } : {}),
+    // The first reader saw the drawings and the editor did not: two pages of a fight and a blast were called
+    // a talk for the one that follows them, and played as a quiet scene (2026-12-27).
+    ...(story?.cActionStory === true ? { action: true } : {}),
     gist: told(story?.dGist) || reading.gist,
     outcome: told(story?.eOutcome) || reading.outcome,
     plan: plan.length ? plan : reading.plan,
