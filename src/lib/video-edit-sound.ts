@@ -195,6 +195,9 @@ function* laid(channels: readonly Float32Array[], target: number, place: (at: nu
     if (turn % 40 === 0) yield;
     let from = Math.round(place(at));
     if (at > 0) {
+      // A piece is at its fullest a step after it begins. In slow motion that is further on in the sound than it is in
+      // the picture, so it begins that much sooner: a blow would be heard before it is seen.
+      from = Math.max(0, Math.round(place(at) - Math.max(0, step - (place(at) - place(at - step)))));
       // What would have come next had nothing been moved: the piece most like it is the one to lay down.
       const low = from - reach;
       for (let index = 0; index < near.length; index++) near[index] = heard(low + index);

@@ -34,6 +34,28 @@ describe('sound at another speed', () => {
     expect(loudness(right) / loudness(left)).toBeCloseTo(0.5, 1);
   });
 
+  it.each([0.15, 0.25, 0.5, 0.75])('is heard where it is seen at %s times: a blow does not come before its picture', (speed) => {
+    // Blows a hundredth of a second long in a quiet hiss, half a second apart.
+    let seed = 7;
+    const hiss = () => (((seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647) - 0.5) * 0.02;
+    const sound = Float32Array.from({ length: RATE * 4 }, hiss);
+    const blows = [0.5, 1, 1.5, 2, 2.5, 3, 3.5];
+    for (const at of blows) for (let index = 0; index < 480; index++) sound[at * RATE + index] += 0.8 * Math.exp(-index / 90) * Math.sin(index * 0.35);
+    const [slow] = stretchSound([sound], speed, RATE);
+    const off = blows.map((at) => {
+      const place = Math.round((at / speed) * RATE);
+      const around = Math.round((0.24 / speed) * RATE);
+      let [sum, all] = [0, 0];
+      for (let index = place - around; index < place + around; index++) {
+        const power = slow[index] ** 2 > 0.001 ? slow[index] ** 2 : 0;
+        sum += power * (index - place);
+        all += power;
+      }
+      return sum / all / RATE;
+    });
+    expect(Math.abs(off.reduce((sum, one) => sum + one, 0) / off.length)).toBeLessThan(0.03);
+  });
+
   it('is left alone at its own speed, and holds up on almost nothing', () => {
     const sound = tone(300, 0.5);
     expect(stretchSound([sound], 1, RATE)[0]).toEqual(sound);
