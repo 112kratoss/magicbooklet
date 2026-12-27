@@ -3,8 +3,10 @@
  * it stands for, after the volume there. So what is seen is what is heard. Pure.
  */
 export interface EditSoundPeaks {
-  /** The loudest of each even part of the whole source, 0 to 1. None where it has no sound. */
+  /** The loudest of each even part of a stretch of the source, 0 to 1. None where it has no sound. */
   values: readonly number[];
+  /** Where in the source the stretch begins, and how long it is. */
+  from: number;
   seconds: number;
 }
 
@@ -20,8 +22,8 @@ export const waveHeight = (loud: number): number => Math.sqrt(Math.min(1, Math.m
  * 0 and 1), and `volumeAt` how loud it is there. Between two shots the row has room where no time goes by,
  * and what lies over it has no bar there.
  */
-export function waveBars({ values, seconds }: EditSoundPeaks, count: number, momentAt: (edge: number) => number, volumeAt: (edge: number) => number): number[] {
-  const placeOf = (moment: number) => Math.max(0, Math.floor((moment / seconds) * values.length));
+export function waveBars({ values, from: begins, seconds }: EditSoundPeaks, count: number, momentAt: (edge: number) => number, volumeAt: (edge: number) => number): number[] {
+  const placeOf = (moment: number) => Math.max(0, Math.floor(((moment - begins) / seconds) * values.length));
   return Array.from({ length: Math.max(0, count) }, (_, index) => {
     const from = momentAt(index);
     const to = momentAt(index + 1);

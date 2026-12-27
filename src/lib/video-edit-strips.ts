@@ -1,7 +1,7 @@
 /**
  * What is read out of a file besides the film itself: the pictures along each clip and the shape of
  * each sound, which the row is drawn with, and whether a clip holds one picture at an end. Each is
- * made once for a source and kept while the edit is open. One at a time, so they never hold up the film.
+ * made once and kept while the edit is open. One at a time, so they never hold up the film.
  */
 import type { VideoEditSource } from './video-edit-doc';
 import type { EditSources } from './video-edit-sources';
@@ -19,8 +19,8 @@ export interface EditStrip {
 export interface EditStrips {
   /** Null while it is being made, and where it cannot be. */
   pictures(source: VideoEditSource): EditStrip | null;
-  /** How loud a source is all along, whether it is a clip or a sound. Null while that is being read. */
-  peaks(source: VideoEditSource): EditSoundPeaks | null;
+  /** How loud a clip or a sound is from one of its moments to another, and a little around. Null until some of it is read. */
+  peaks(source: VideoEditSource, start: number, end: number): EditSoundPeaks | null;
   /** Where a clip holds one picture before or after it moves. Null while that is being looked at. */
   holds(source: VideoEditSource): StillEnds | null;
   subscribe(listener: () => void): () => void;
@@ -30,14 +30,18 @@ export interface EditStrips {
 }
 
 const HEIGHT = 88;
-/** As many a second as the row has bars at its closest, and no more than this for a long one. */
+/** As many as the row has bars for a second at its closest. */
 const PEAKS_A_SECOND = 80;
-const MOST_PEAKS = 12_000;
+/** A sound is read a minute at a time, and only the minutes that are used: a file from the computer may be two hours long. */
+const MINUTE = 60;
 type Media = typeof import('./video-edit-media');
 
 export function createEditStrips(sources: EditSources, media: () => Promise<Media>): EditStrips {
   const strips = new Map<string, EditStrip | null>();
-  const peaks = new Map<string, EditSoundPeaks | null>();
+  /** The minutes of each source that were asked for: null while one is being read. */
+  const minutes = new Map<string, Map<number, readonly number[] | null>>();
+  /** Those minutes put together as they were asked for, so that the same question has the same answer. */
+  const peaks = new Map<string, EditSoundPeaks>();
   const holds = new Map<string, StillEnds | null>();
   const listeners = new Set<() => void>();
   let queue: Promise<void> = Promise.resolve();
@@ -70,18 +74,37 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       });
       return null;
     },
-    peaks(source) {
-      const known = peaks.get(source.id);
-      if (known !== undefined) return known;
+    peaks(source, start, end) {
       const from = sources.get(source);
       if (from.state !== 'ready' || from.seconds === 0) return null;
-      peaks.set(source.id, null);
       const { file, seconds } = from;
-      later(async () => {
-        const values = await (await media()).fileSoundPeaks(file, 0, seconds, Math.min(MOST_PEAKS, Math.max(40, Math.round(seconds * PEAKS_A_SECOND))));
-        peaks.set(source.id, { values, seconds });
+      const last = Math.ceil(seconds / MINUTE);
+      const first = Math.min(last - 1, Math.max(0, Math.floor(start / MINUTE)));
+      const after = Math.min(last, Math.max(first + 1, Math.ceil(end / MINUTE)));
+      const key = `${source.id}/${first}-${after}`;
+      const known = peaks.get(key);
+      if (known) return known;
+      const read = minutes.get(source.id) ?? new Map<number, readonly number[] | null>();
+      minutes.set(source.id, read);
+      const spans = Array.from({ length: after - first }, (_, index) => {
+        const minute = first + index;
+        const [begins, ends] = [minute * MINUTE, Math.min(seconds, (minute + 1) * MINUTE)];
+        return { minute, begins, ends, count: Math.max(1, Math.round((ends - begins) * PEAKS_A_SECOND)) };
       });
-      return null;
+      for (const { minute, begins, ends, count } of spans) {
+        if (read.has(minute)) continue;
+        read.set(minute, null);
+        later(async () => {
+          read.set(minute, await (await media()).fileSoundPeaks(file, begins, ends, count));
+          for (const made of peaks.keys()) if (made.startsWith(`${source.id}/`)) peaks.delete(made);
+        });
+      }
+      if (!spans.some(({ minute }) => read.get(minute))) return null;
+      // One that is still being read is drawn as nothing until it is there.
+      const values = spans.flatMap(({ minute, count }) => read.get(minute) ?? new Array<number>(count).fill(0));
+      const made = { values, from: spans[0].begins, seconds: spans[spans.length - 1].ends - spans[0].begins };
+      peaks.set(key, made);
+      return made;
     },
     holds(source) {
       const known = holds.get(source.id);
@@ -104,6 +127,7 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       over = true;
       listeners.clear();
       strips.clear();
+      minutes.clear();
       peaks.clear();
       holds.clear();
     },

@@ -129,14 +129,15 @@ function Wave({ bars, width, ink }: { bars: readonly number[]; width: number; in
 function SoundShape({ placed, x, width, row }: { placed: PlacedItem<VideoEditSound>; x: number; width: number; row: VideoEditRow }) {
   const { strips } = useEditRoom();
   const plan = useEditPlan();
-  useEditSource(placed.item.source);
+  const { item } = placed;
+  useEditSource(item.source);
   useEditStripsVersion();
-  const peaks = strips.peaks(placed.item.source);
+  const peaks = strips.peaks(item.source, item.in, item.out);
   const bars = useMemo(() => {
     if (!peaks) return null;
     const timeAt = (edge: number) => row.timeAt(x + edge * WAVE_STEP);
-    return waveBars(peaks, Math.floor(width / WAVE_STEP), (edge) => placed.item.in + timeAt(edge) - placed.start, (edge) => soundVolumeAt(plan, placed, timeAt(edge)));
-  }, [peaks, plan, placed, x, width, row]);
+    return waveBars(peaks, Math.floor(width / WAVE_STEP), (edge) => item.in + timeAt(edge) - placed.start, (edge) => soundVolumeAt(plan, placed, timeAt(edge)));
+  }, [peaks, plan, placed, item, x, width, row]);
   return bars ? <Wave bars={bars} width={width} ink="rgba(103, 214, 167, 0.55)" /> : null;
 }
 
@@ -148,7 +149,7 @@ function OwnSound({ tile, chosen, onPointerDown, onChoose }: Omit<ShotTileProps,
   const { shot, index, start, end } = placed;
   const { state } = useEditSource(shot.source);
   useEditStripsVersion();
-  const peaks = strips.peaks(shot.source);
+  const peaks = strips.peaks(shot.source, shot.in, shot.out);
   const off = shot.muted || shot.volume === 0;
   const bars = useMemo(() => {
     if (!peaks || !isHeard(peaks)) return null;
