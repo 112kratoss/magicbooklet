@@ -837,9 +837,10 @@ function actOf({ act, hits = 0, seconds, says }: MangaShot, { action, fight }: P
 /**
  * What moves while somebody speaks in a fight, so that the picture never stands still for it. Said so that it is
  * true of a runner and of somebody lying down: which of the two an act is, no list of words tells for certain.
+ * It names the background, or "something" behind them may be drawn as somebody.
  */
 function aliveBehind(speaker: string): string {
-  return `Something behind ${speaker} is moving from the first word to the last: the place going by, or what is loose and in the air`;
+  return `The background behind ${speaker} keeps moving from the first word to the last: the place going by, or what is loose and in the air`;
 }
 
 /**

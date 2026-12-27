@@ -374,7 +374,8 @@ function talkSecondsOf(lines: MangaPanel['lines']): number {
 function lastExchange(chosen: readonly MangaPanel[], durationSeconds: number): MangaPanel['lines'] {
   const spoken = (panel?: MangaPanel) => (panel?.lines ?? []).filter(({ kind, speaker, spoken: said }) => kind === 'speech' && speaker && mangaSpeechSeconds(said) > 0);
   const own = spoken(chosen.at(-1));
-  const pairs = [own.slice(-2), [...spoken(chosen.at(-2)).slice(-1), ...own.slice(0, 1)]];
+  // Every two lines that follow each other, the last panel's own from its end: an answer may be lettered in two balloons.
+  const pairs = [...own.slice(1).map((answer, index) => [own[index], answer]).reverse(), [...spoken(chosen.at(-2)).slice(-1), ...own.slice(0, 1)]];
   const ending = pairs.find(([line, answer]) => line && answer && line.speaker !== answer.speaker) ?? [];
   return talkSecondsOf(ending) <= mostSpeechWithLastExchange(durationSeconds) ? ending : [];
 }

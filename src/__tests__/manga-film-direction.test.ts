@@ -526,9 +526,9 @@ describe('the brief', () => {
   it('has a line said as its shot opens, before what is done, with the place moving behind whoever says it', () => {
     // Told after the act, seven words that take 1.6 seconds began 2.4 seconds into their shot, over a face in still dust (2026-12-27).
     const spoken = (film = FILM, change: Record<string, unknown> = {}) => composeMangaBrief(film, plan(change, film)).split('\n').find((line) => line.includes('Mind the step'))!;
-    expect(spoken()).toMatch(/Close on the face\. THE WAITER \(already speaking as the shot opens, in English\): "Mind the step\." He grins\. Something behind THE WAITER is moving from the first word to the last: the place going by, or what is loose and in the air\.$/);
+    expect(spoken()).toMatch(/Close on the face\. THE WAITER \(already speaking as the shot opens, in English\): "Mind the step\." He grins\. The background behind THE WAITER keeps moving from the first word to the last: the place going by, or what is loose and in the air\.$/);
     // The reviewer writes acts, and would write it into one.
-    expect(mangaReviewRequest('The story.', FILM, plan())).not.toContain('Something behind');
+    expect(mangaReviewRequest('The story.', FILM, plan())).not.toContain('The background behind');
     // Acted, not fought: the place stays where it is.
     expect(spoken(FILM, { actionFilm: false })).toMatch(/"Mind the step\." He grins\.$/);
     // Only the first line of a shot opens it, and nobody is seen saying a caption.
