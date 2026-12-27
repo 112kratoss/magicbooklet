@@ -446,6 +446,27 @@ export function formatSubunits(subunits: number | null | undefined, currency = '
   }).format(subunits / 100);
 }
 
+/**
+ * What an order brought in. An app purchase whose store price is not on file
+ * says that it shows ours, which is in rupees whatever the buyer paid in.
+ */
+export function OrderAmount({ order }: {
+  order: { amountSubunits: number | null; currency: string; atListPrice?: boolean };
+}) {
+  return (
+    <>
+      {formatSubunits(order.amountSubunits, order.currency)}
+      {order.atListPrice ? <Text as="span" variant="caption" className="block">our list price</Text> : null}
+    </>
+  );
+}
+
+const COUNTRY_NAMES = new Intl.DisplayNames('en', { type: 'region' });
+
+export function countryName(code: string | null | undefined): string {
+  return code ? COUNTRY_NAMES.of(code) ?? code : '—';
+}
+
 export function shortId(value: string | null | undefined): string {
   if (!value) return '—';
   return value.length <= 12 ? value : `${value.slice(0, 8)}…`;

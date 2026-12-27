@@ -217,6 +217,75 @@ describe('admin revenue report', () => {
     expect(bundles?.failedCount).toBe(1);
   });
 
+  it('counts an app purchase at what the store charged, in the buyer\'s currency', async () => {
+    // Counted at our rupee list price, a dollar sale never matched RevenueCat's own figure.
+    const starter = { status: 'active', amount_subunits: 41500, currency: 'INR', credits: 500, product_id: 'magicbooklet.credits.starter' };
+    const client = createClient({
+      mobile_store_transactions: [
+        { ...starter, id: 'us', created_at: '2026-07-22T00:00:00.000Z', store_reported_price: 4.99, store_reported_currency: 'USD', store_country_code: 'US' },
+        // PostgREST sends a number, a direct SQL client a string.
+        { ...starter, id: 'us-too', created_at: '2026-07-21T00:00:00.000Z', store_reported_price: '4.9900', store_reported_currency: 'USD', store_country_code: null },
+        { ...starter, id: 'japan', created_at: '2026-07-20T00:00:00.000Z', store_reported_price: 800, store_reported_currency: 'JPY', store_country_code: 'JP' },
+        { ...starter, id: 'refunded', status: 'revoked', created_at: '2026-07-19T00:00:00.000Z', store_reported_price: 4.99, store_reported_currency: 'USD', store_country_code: 'US' },
+      ],
+    });
+
+    const report = await collectAdminRevenueReport(client, { now: NOW });
+    const app = report.rails.find((rail) => rail.key === 'mobile-iap');
+
+    expect(app).toMatchObject({ label: 'Bought in the app', succeededCount: 3, failedCount: 1, listPriceCount: 0, creditsIssued: 1500 });
+    expect(app?.totalsByCurrency).toEqual([
+      { currency: 'JPY', grossSubunits: 80000, succeededCount: 1 },
+      { currency: 'USD', grossSubunits: 998, succeededCount: 2 },
+    ]);
+    expect(report.recentOrders.map(({ id, amountSubunits, currency, country, atListPrice }) => (
+      { id, amountSubunits, currency, country, atListPrice }
+    ))).toEqual([
+      { id: 'us', amountSubunits: 499, currency: 'USD', country: 'US', atListPrice: false },
+      { id: 'us-too', amountSubunits: 499, currency: 'USD', country: null, atListPrice: false },
+      { id: 'japan', amountSubunits: 80000, currency: 'JPY', country: 'JP', atListPrice: false },
+      { id: 'refunded', amountSubunits: 499, currency: 'USD', country: 'US', atListPrice: false },
+    ]);
+  });
+
+  it('falls back to the list price, and counts it, when the store price is not on file', async () => {
+    const paid = { status: 'active', amount_subunits: 166000, currency: 'INR', credits: 2000, created_at: '2026-07-20T00:00:00.000Z' };
+    const client = createClient({
+      mobile_store_transactions: [
+        { ...paid, id: 'known', store_reported_price: 19.99, store_reported_currency: 'USD' },
+        { ...paid, id: 'unknown', store_reported_price: null, store_reported_currency: null, store_country_code: 'US' },
+        // Not paid in the end, so it is not in the total the count explains.
+        { ...paid, id: 'unknown-refunded', status: 'revoked' },
+      ],
+    });
+
+    const report = await collectAdminRevenueReport(client, { now: NOW });
+    const app = report.rails.find((rail) => rail.key === 'mobile-iap');
+
+    expect(app?.listPriceCount).toBe(1);
+    expect(app?.totalsByCurrency).toEqual([
+      { currency: 'INR', grossSubunits: 166000, succeededCount: 1 },
+      { currency: 'USD', grossSubunits: 1999, succeededCount: 1 },
+    ]);
+    expect(report.recentOrders.find((order) => order.id === 'unknown')).toMatchObject({
+      amountSubunits: 166000, currency: 'INR', country: 'US', atListPrice: true,
+    });
+  });
+
+  it('keeps a purchase the store gave away out of the money, as a free unlock is', async () => {
+    const free = {
+      id: 'promo-code', status: 'active', amount_subunits: 41500, currency: 'INR', credits: 500,
+      store_reported_price: 0, store_reported_currency: 'USD', created_at: '2026-07-20T00:00:00.000Z',
+    };
+
+    const report = await collectAdminRevenueReport(createClient({ mobile_store_transactions: [free] }), { now: NOW });
+
+    expect(report.rails.find((rail) => rail.key === 'mobile-iap')).toMatchObject({
+      succeededCount: 0, freeCount: 1, listPriceCount: 0, totalsByCurrency: [],
+    });
+    expect(report.orderTotal).toBe(0);
+  });
+
   it('falls back to INR only when a row carries no currency', async () => {
     const client = createClient({
       transactions: [],
@@ -257,23 +326,6 @@ describe('admin revenue report', () => {
       { currency: 'USD', grossSubunits: 999, succeededCount: 1 },
     ]);
     expect(report.recentOrders.map((order) => order.currency).sort()).toEqual(['INR', 'USD']);
-  });
-
-  it('says that app purchases are counted at list price', async () => {
-    // Mobile amounts are the catalog's INR list price, not what the store
-    // charged; the label keeps the operator from reading them as money received.
-    const client = createClient({
-      transactions: [],
-      mobile_store_transactions: [],
-      marketplace_orders: [],
-      post_resource_bundle_orders: [],
-      creator_resource_wallets: [],
-    });
-
-    const report = await collectAdminRevenueReport(client, { now: NOW });
-
-    expect(report.rails.find((rail) => rail.key === 'mobile-iap')?.label)
-      .toBe('Bought in the app (at list price)');
   });
 
   it('leaves creditsIssued null on rails that do not issue credits', async () => {

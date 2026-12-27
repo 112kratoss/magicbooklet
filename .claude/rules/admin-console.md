@@ -216,3 +216,22 @@ to Posts; the contact queue left System for Support the same day, and its old ad
   a mobile IAP writes **both** a `transactions` row and a
   `mobile_store_transactions` row (linked by `source_record_id`), so counting
   `transactions` wholesale double-counts every mobile purchase.
+- An app purchase shows what the store charged, in the buyer's currency
+  (`store_reported_price`, `store_reported_currency`), with the buyer's country
+  (`store_country_code`), read by `readAdminStoreCharge` in `admin-store-charge.ts`
+  on Revenue and on a person's page (owner, 2026-12-27). `amount_subunits` there
+  is the catalog's INR list price, never what was paid: it is the fallback, and
+  says "our list price". The RevenueCat webhook writes all three through
+  `record_mobile_store_charge` after every settlement, whoever settled it, and
+  only where they are missing.
+- **Credits people hold against the balance at Kie** (Overview, "Credits";
+  owner, 2026-12-27: "so that i would know shold i recharge or no"): the total
+  is `profiles.credits` of everyone, guests included, from
+  `admin_credit_totals`; the Kie side is the `kie-account-balance` job's last
+  hourly reading, never a live read. A model's price here is Kie's own, so the
+  two compare one for one. The badge says "Recharge Kie" when Kie holds less
+  than people active in the last 30 days do (active as the Users list's "last
+  active" counts it), or when the low-balance alert is open
+  (`admin-credit-cover.ts`): many credits sit with people who are gone, so
+  holding Kie to all of them would always say to recharge. No reading is said,
+  never shown as 0.

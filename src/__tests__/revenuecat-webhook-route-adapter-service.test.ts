@@ -232,6 +232,74 @@ describe('RevenueCat webhook route adapter service', () => {
     }));
   });
 
+  describe('what the store charged', () => {
+    const settling = (alreadyProcessed: boolean, rpc: ReturnType<typeof vi.fn>, logError = vi.fn()) => (
+      postRevenueCatWebhookRouteResponse({
+        request: webhookRequest({ ...purchasePayload, event: { ...purchasePayload.event, country_code: 'IN' } }),
+        dependencies: {
+          createServiceClient: () => ({ rpc }) as never,
+          getExpectedAuthorization: () => 'Bearer revenuecat-webhook-secret',
+          logError,
+          verifyMobilePurchase: vi.fn(async () => ({
+            provider: 'play_store' as const,
+            transactionId: 'GPA.9876-5432-1098-76543',
+            raw: {},
+          })),
+          resolveMobilePurchaseAuthority: vi.fn(async () => ({
+            entitlementType: 'credits' as const,
+            productId: 'magicbooklet.credits.creator',
+            purchaseIntentId: null,
+            resourceId: null,
+            amountSubunits: 1_999_00,
+            currency: 'INR',
+            credits: 250,
+          })),
+          completeMobilePurchase: vi.fn(async () => ({
+            success: true as const,
+            entitlement: 'credits' as const,
+            credits: 250,
+            alreadyProcessed,
+          })),
+        },
+      })
+    );
+
+    // When the app's own sync settled a purchase first, the price only the
+    // webhook knew used to be dropped.
+    it.each([
+      ['the webhook settles the purchase', false, 'completed'],
+      ['the app\'s own sync settled it first', true, 'already_processed'],
+    ])('is recorded when %s', async (_when, alreadyProcessed, result) => {
+      const rpc = vi.fn(async () => ({ data: true, error: null }));
+
+      const response = await settling(alreadyProcessed, rpc);
+
+      await expect(response.json()).resolves.toEqual({ received: true, result });
+      expect(rpc).toHaveBeenCalledExactlyOnceWith('record_mobile_store_charge', {
+        p_external_order_id: 'mobile_play_store_GPA.9876-5432-1098-76543',
+        p_user_id: '6a0bf06c-2829-45c7-93c1-06f5fe4bc15d',
+        p_product_id: 'magicbooklet.credits.creator',
+        p_price: 1999,
+        p_currency: 'INR',
+        p_country_code: 'IN',
+      });
+    });
+
+    it('never fails a purchase that is already settled', async () => {
+      const logError = vi.fn();
+      const rpc = vi.fn(async () => ({ data: null, error: { message: 'connection reset' } }));
+
+      const response = await settling(false, rpc, logError);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ received: true, result: 'completed' });
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        'RevenueCat store charge was not recorded:',
+        expect.objectContaining({ message: 'connection reset' }),
+      );
+    });
+  });
+
   // The purchase sync answers the app before its notifications go out. The
   // webhook deliberately does not: nobody is waiting on it, and its answer is
   // what RevenueCat's redelivery hangs on (anything but a 200, or 60 s of

@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { CREDIT_COVER_ACTIVE_DAYS, judgeCreditCover, type AdminCreditCover } from '@/lib/admin-credit-cover';
 import { CREDIT_UNLOCK_ORDER_PREFIXES } from '@/lib/admin-revenue-service';
 import { collectBackendModerationHealth, type BackendModerationHealth } from '@/lib/backend-moderation-health';
 import { collectBackendOpsDashboard, type BackendOpsDashboard } from '@/lib/backend-ops-dashboard';
@@ -70,6 +71,7 @@ export type AdminOverview = {
   /** Only what is waiting, most urgent first. */
   needs: AdminOverviewNeed[];
   counters: AdminOverviewCounters;
+  credits: AdminCreditCover;
   dashboard: BackendOpsDashboard | null;
   dashboardError: string | null;
 };
@@ -236,6 +238,12 @@ export async function collectAdminOverview(
     if (error) throw error;
     return (data ?? {}) as Record<string, number | undefined>;
   };
+  const heldCredits = async () => {
+    const { data, error } = await client.rpc('admin_credit_totals', { p_active_since: daysAgo(CREDIT_COVER_ACTIVE_DAYS) });
+    if (error) throw error;
+    const totals = (data ?? {}) as Record<string, number | undefined>;
+    return { held: Number(totals.held ?? 0), heldActive: Number(totals.held_active ?? 0) };
+  };
   const posts = () => client.from('posts').select('id', HEAD);
   const generations = () => client.from('generations').select('id', HEAD);
   const failed = () => generations().eq('status', 'failed');
@@ -249,6 +257,7 @@ export async function collectAdminOverview(
     { dashboard, dashboardError },
     week,
     fortnight,
+    held,
     totalPosts,
     newPosts7d,
     newPostsPrevious7d,
@@ -279,6 +288,7 @@ export async function collectAdminOverview(
     ),
     population(daysAgo(7)),
     population(daysAgo(14)),
+    heldCredits(),
     countOf(posts()),
     countOf(posts().gte('created_at', daysAgo(7))),
     countOf(posts().gte('created_at', daysAgo(14)).lt('created_at', daysAgo(7))),
@@ -334,9 +344,11 @@ export async function collectAdminOverview(
       .eq('reward_state_source', 'system')),
   ]);
 
+  const kieBalance = dashboard?.kieBalance ?? await collectKieBalanceStatus(client);
+
   const needs: Array<AdminOverviewNeed | null> = [
     paymentsNeed(payments),
-    kieNeed(dashboard?.kieBalance ?? await collectKieBalanceStatus(client)),
+    kieNeed(kieBalance),
     importsNeed(imports),
     reportsNeed(moderation),
     queueNeed(support, {
@@ -390,6 +402,7 @@ export async function collectAdminOverview(
       paidOrders30d: creditPacks + assets + bundles,
       appOrders30d,
     },
+    credits: judgeCreditCover(held, kieBalance),
     dashboard,
     dashboardError,
   };

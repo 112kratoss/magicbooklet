@@ -881,6 +881,38 @@ export async function completeMobilePurchase({
   };
 }
 
+/**
+ * Keeps what the store charged for a settled purchase, and the buyer's country,
+ * beside the catalog's price. Called after the settlement whoever settled it:
+ * when the app's own sync got there first, the webhook's event is the only
+ * thing that knows either. Fills what is missing and never changes what is
+ * there, so a redelivered event is harmless.
+ */
+export async function recordMobileStoreCharge(
+  adminSupabase: SupabaseClient,
+  input: {
+    userId: string;
+    productId: string;
+    provider: MobilePurchaseProvider;
+    transactionId: string;
+    price: number | null;
+    currency: string | null;
+    countryCode: string | null;
+  },
+): Promise<void> {
+  if (input.price === null && input.countryCode === null) return;
+
+  const { error } = await adminSupabase.rpc('record_mobile_store_charge', {
+    p_external_order_id: buildMobileExternalOrderId(input.provider, input.transactionId),
+    p_user_id: input.userId,
+    p_product_id: input.productId,
+    p_price: input.price,
+    p_currency: input.currency,
+    p_country_code: input.countryCode,
+  });
+  if (error) throw new Error(error.message || 'Recording the store charge failed');
+}
+
 function parseMobileAdjustmentRewards(
   value: unknown,
   action: 'refund' | 'restore',
