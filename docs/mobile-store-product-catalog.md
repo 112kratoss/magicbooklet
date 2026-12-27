@@ -49,7 +49,7 @@ Pending intents keep their immutable product snapshot, and refund/revoke handlin
 
 ## Account deletion and audit retention
 
-Account deletion anonymizes `mobile_purchase_intents.user_id` and `mobile_store_transactions.user_id` through `ON DELETE SET NULL`. It deliberately retains the immutable intent snapshot, provider transaction identity, price, currency, entitlement, source-record reference, and settlement state needed for financial reconciliation and duplicate-transaction defense. The existing immutability triggers permit only the one-way non-null-to-null identity transition; they continue to reject reassignment to another account or restoration of a deleted identity.
+Account deletion anonymizes `mobile_purchase_intents.user_id` and `mobile_store_transactions.user_id` through `ON DELETE SET NULL`. It deliberately retains the immutable intent snapshot, provider transaction identity, price, currency, the price, currency and country the store reported, entitlement, source-record reference, and settlement state needed for financial reconciliation and duplicate-transaction defense. The existing immutability triggers permit only the one-way non-null-to-null identity transition; they continue to reject reassignment to another account or restoration of a deleted identity.
 
 Operational cleanup must not delete settled ledger rows. Once a user link has been anonymized, purchase replay and adjustment RPCs fail their null-safe identity check instead of applying credits or entitlement changes to a deleted account. The associated `updated_at` value records when the foreign-key anonymization occurred.
 

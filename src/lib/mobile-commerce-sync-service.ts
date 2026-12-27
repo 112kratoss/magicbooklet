@@ -133,6 +133,7 @@ export async function syncMobileCommerceForRoute(
         authority,
         provider: verified.provider,
         transactionId: verified.transactionId,
+        isTestPurchase: verified.raw?.is_sandbox,
         // The app is waiting on this answer with the store's charge already
         // taken, so the pushes go out behind it rather than in front.
         runAfterResponse: input.runAfterResponse,

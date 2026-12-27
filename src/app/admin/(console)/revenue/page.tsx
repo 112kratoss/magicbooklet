@@ -17,12 +17,14 @@ import {
   ChoiceLinks,
   DataTable,
   EmptyState,
+  OrderAmount,
   PageHeader,
   Pagination,
   PersonLink,
   StatCard,
   StatusBadge,
   Td,
+  countryName,
   formatSubunits,
   formatTimestamp,
   parseOffset,
@@ -172,6 +174,11 @@ export default async function AdminRevenuePage({
               <Text variant="caption" className="mt-1">
                 Paid by buyers, before fees{rail.totalsByCurrency.length > 1 ? ', by currency' : null}
               </Text>
+              {rail.listPriceCount > 0 ? (
+                <Text variant="caption" className="mt-1">
+                  {rail.listPriceCount.toLocaleString()} counted at our list price in rupees: what the store charged is not on file
+                </Text>
+              ) : null}
 
               <dl className="mt-3 flex flex-col gap-1">
                 <div className="flex items-baseline justify-between gap-2">
@@ -220,6 +227,9 @@ export default async function AdminRevenuePage({
           </Link>
           {' (all time)'}
         </Text>
+        <Text variant="bodySm" className="mb-3">
+          An app purchase shows what the App Store or Google Play charged, in the buyer’s currency, and the country RevenueCat saw them in.
+        </Text>
         <FilterBar
           action="/admin/revenue"
           selects={[whoseSelect(whose), {
@@ -242,13 +252,14 @@ export default async function AdminRevenuePage({
         {report.recentOrders.length === 0 ? (
           <EmptyState message={`No orders like this in the last ${windowDays} days.`} />
         ) : (
-          <DataTable columns={['Date', 'Kind', 'Status', 'Amount', 'User', 'Reference']}>
+          <DataTable columns={['Date', 'Kind', 'Status', 'Amount', 'Country', 'User', 'Reference']}>
             {report.recentOrders.map((order) => (
               <tr key={`${order.rail}-${order.id}`}>
                 <Td>{formatTimestamp(order.createdAt)}</Td>
                 <Td>{RAIL_LABELS[order.rail] ?? order.rail}</Td>
                 <Td><StatusBadge status={paymentStatusLabel(order.status)} tone={statusTone(order.status)} /></Td>
-                <Td>{formatSubunits(order.amountSubunits, order.currency)}</Td>
+                <Td><OrderAmount order={order} /></Td>
+                <Td>{countryName(order.country)}</Td>
                 <Td>
                   <PersonLink userId={order.userId} person={order.userId ? people.get(order.userId) : null} />
                 </Td>

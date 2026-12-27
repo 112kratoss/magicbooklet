@@ -114,6 +114,7 @@ function rail(overrides: Record<string, unknown>) {
     pendingCount: 0,
     failedCount: 0,
     totalsByCurrency: [],
+    listPriceCount: 0,
     creditsIssued: null,
     ...overrides,
   };
@@ -125,7 +126,7 @@ function revenueReport(overrides: Record<string, unknown> = {}) {
     since: '2026-10-15T00:00:00.000Z',
     rails: [
       rail({ key: 'razorpay-credits', label: 'Credits bought on the web', pendingCount: 3 }),
-      rail({ key: 'mobile-iap', label: 'Bought in the app (at list price)' }),
+      rail({ key: 'mobile-iap', label: 'Bought in the app' }),
       rail({ key: 'marketplace', label: 'Marketplace' }),
       rail({
         key: 'resource-bundles',
@@ -233,6 +234,39 @@ describe('admin revenue page', () => {
     const html = await htmlOf(AdminRevenuePage);
     expect(html).toContain('>Refunded<');
     expect(html).not.toMatch(/>revoked</i);
+  });
+
+  it('shows an app purchase in the currency it was paid in, with the buyer\'s country', async () => {
+    const [web] = revenueReport().recentOrders;
+    const app = { ...web, rail: 'mobile-iap', status: 'active' };
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport({
+      rails: [rail({
+        key: 'mobile-iap', label: 'Bought in the app', succeededCount: 3, listPriceCount: 1,
+        totalsByCurrency: [{ currency: 'INR', grossSubunits: 166000, succeededCount: 1 }, { currency: 'USD', grossSubunits: 2498, succeededCount: 2 }],
+      })],
+      recentOrders: [
+        { ...app, id: 'known', amountSubunits: 1999, currency: 'USD', country: 'US', atListPrice: false },
+        { ...app, id: 'unknown', amountSubunits: 166000, currency: 'INR', country: null, atListPrice: true },
+      ],
+    }));
+
+    const html = await htmlOf(AdminRevenuePage);
+
+    expect(html).toContain('$24.98');
+    expect(html).toContain('>1 counted at our list price in rupees: what the store charged is not on file<');
+    const [known, unknown] = [...html.matchAll(/<tr.*?<\/tr>/g)].map(([row]) => row).slice(-2);
+    expect(known).toContain('$19.99');
+    expect(known).toContain('>United States<');
+    expect(known).not.toContain('our list price');
+    // Rupees nobody paid must not read as rupees somebody did.
+    expect(unknown).toContain('₹1,660.00');
+    expect(unknown).toContain('>our list price<');
+  });
+
+  it('says nothing about list prices when every store price is on file', async () => {
+    collectAdminRevenueReportMock.mockResolvedValue(revenueReport());
+
+    expect(await htmlOf(AdminRevenuePage)).not.toContain('list price');
   });
 
   it('leads to the people who never paid, by a filter the Users page knows', async () => {

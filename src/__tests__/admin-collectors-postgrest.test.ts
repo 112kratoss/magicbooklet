@@ -164,6 +164,11 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
     expect(result.error).not.toBeNull();
   });
 
+  it('denies the credit totals to an anonymous API client', async () => {
+    const result = await anon.rpc('admin_credit_totals', { p_active_since: now.toISOString() });
+    expect(result.error).not.toBeNull();
+  });
+
   it('reports all 1001 web orders within its 2000-row rail budget despite the API row cap', async () => {
     const before = await collectAdminRevenueReport(admin, { now });
     await insertBulkOrders(1001);
@@ -616,6 +621,7 @@ describe.skipIf(!configPath || !connectionString)('admin collectors through real
 
   it.each([
     { label: 'overview population', pathname: '/rest/v1/rpc/admin_user_population_counts', collect: collectAdminOverview },
+    { label: 'overview credit totals', pathname: '/rest/v1/rpc/admin_credit_totals', collect: collectAdminOverview },
     { label: 'revenue rail', pathname: '/rest/v1/mobile_store_transactions', collect: collectAdminRevenueReport },
     { label: 'post list', pathname: '/rest/v1/posts', collect: listAdminPosts },
     { label: 'generation list', pathname: '/rest/v1/generations', collect: listAdminGenerations },

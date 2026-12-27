@@ -45,6 +45,11 @@ function readTable(rows: Row[], refusal: { error: unknown } | undefined) {
     gte: (column: string, value: string | number) => keep((row) => at(row, column) >= value),
     lt: (column: string, value: string | number) => keep((row) => at(row, column) < value),
     is: (column: string, value: null) => keep((row) => (row[column] ?? null) === value),
+    // Only `column.is.null,column.neq.number`: what is not on file, or is not that.
+    or: (filters: string) => {
+      const [, column, value] = /^(\w+)\.is\.null,\1\.neq\.(\d+)$/.exec(filters)!;
+      return keep((row) => (row[column] ?? null) === null || Number(row[column]) !== Number(value));
+    },
     in: (column: string, values: unknown[]) => keep((row) => values.includes(row[column])),
     not: (column: string, operator: 'is' | 'like', value: string | null) => keep((row) => (
       operator === 'like' ? !matches(row[column], String(value)) : (row[column] ?? null) !== value
@@ -70,11 +75,12 @@ function makeClient(options: {
   refused?: Record<string, { error: unknown }>;
   population?: (since: string) => Population | null;
   populationError?: { message: string };
+  creditTotals?: Record<string, number>;
+  creditTotalsError?: { message: string };
 } = {}) {
-  const rpc = vi.fn(async (_name: string, { p_since: since }: { p_since: string }) => ({
-    data: options.population?.(since) ?? null,
-    error: options.populationError ?? null,
-  }));
+  const rpc = vi.fn(async (name: string, args: Record<string, string>) => (name === 'admin_credit_totals'
+    ? { data: options.creditTotals ?? null, error: options.creditTotalsError ?? null }
+    : { data: options.population?.(args.p_since) ?? null, error: options.populationError ?? null }));
   const from = vi.fn((table: string) => readTable(options.tables?.[table] ?? [], options.refused?.[table]));
   return { rpc, from } as unknown as SupabaseClient & { rpc: typeof rpc; from: typeof from };
 }
@@ -172,7 +178,7 @@ describe('the Overview’s figures', () => {
   it('counts what was paid for with money, on the web and in the app apart', async () => {
     const paid = { created_at: ago(DAY), status: 'paid', amount_subunits: 49900, razorpay_order_id: 'order_a' };
     const pack = { created_at: ago(DAY), status: 'success', mobile_product_id: null, is_test: false };
-    const inApp = { created_at: ago(DAY), status: 'active', provider: 'play_store' };
+    const inApp = { created_at: ago(DAY), status: 'active', provider: 'play_store', is_test: false };
     const { counters } = await collect(makeClient({
       tables: {
         transactions: [
@@ -192,7 +198,10 @@ describe('the Overview’s figures', () => {
         ],
         mobile_store_transactions: [
           inApp,
-          { ...inApp, provider: 'app_store' },
+          { ...inApp, provider: 'app_store', store_reported_price: '4.9900' },
+          // Bought in the store's test environment, and with a promo code: nobody paid.
+          { ...inApp, provider: 'app_store', is_test: true },
+          { ...inApp, provider: 'app_store', store_reported_price: '0.0000' },
           { ...inApp, provider: 'sandbox' },
           { ...inApp, status: 'revoked' },
           { ...inApp, created_at: ago(31 * DAY) },
@@ -241,6 +250,48 @@ describe('the Overview’s figures', () => {
     expect(overview.dashboard).toBeNull();
     expect(overview.dashboardError).toBe('collector down');
     expect(overview.counters.totalUsers).toBe(28);
+  });
+});
+
+describe('the credits people hold against the balance at Kie', () => {
+  it('reads both, the held ones over the last 30 days', async () => {
+    const client = makeClient({ creditTotals: { held: 50000, held_active: 12000 } });
+
+    const { credits } = await collect(client);
+
+    expect(client.rpc).toHaveBeenCalledWith('admin_credit_totals', { p_active_since: ago(30 * DAY) });
+    expect(credits).toMatchObject({ held: 50000, heldActive: 12000, kie: 9000, kieReadAt: ago(HOUR), recharge: true });
+  });
+
+  it('fails loudly when the held credits cannot be read, rather than showing none', async () => {
+    await expect(collect(makeClient({ creditTotalsError: { message: 'permission denied' } })))
+      .rejects.toMatchObject({ message: 'permission denied' });
+  });
+
+  it('does not say there is enough when the checks have been failing', async () => {
+    collectBackendOpsDashboard.mockResolvedValue({
+      panels: [], kieBalance: kieBalance({ observedAt: ago(4 * DAY), consecutiveFailures: 96, lastCheckError: 'timeout' }),
+    });
+
+    const { credits } = await collect(makeClient({ creditTotals: { held: 100, held_active: 50 } }));
+
+    expect(credits).toMatchObject({ kie: 9000, recharge: null });
+  });
+
+  it('still has the Kie balance when the dashboard that carries it fails', async () => {
+    collectBackendOpsDashboard.mockRejectedValue(new Error('collector down'));
+    const summary = {
+      kind: 'kie-account-balance', version: 1, checkedAt: ago(HOUR), episodeLevel: 'ok', notifiedLevel: 'ok',
+      thresholdCredits: 2000, recoveryCredits: 2200, read: { ok: true, credits: 7000 },
+      lastObservation: { credits: 7000, observedAt: ago(HOUR) }, consecutiveFailures: 0,
+    };
+
+    const { credits } = await collect(makeClient({
+      creditTotals: { held: 100, held_active: 50 },
+      tables: { backend_job_runs: [{ job_name: 'kie-account-balance', summary, started_at: ago(HOUR) }] },
+    }));
+
+    expect(credits).toMatchObject({ kie: 7000, recharge: false });
   });
 });
 

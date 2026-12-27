@@ -29,6 +29,12 @@ export interface RevenueCatPurchaseEvent {
    */
   storeReportedPrice: number | null;
   storeReportedCurrency: string | null;
+  /**
+   * Where RevenueCat last saw the buyer (`country_code`, ISO 3166-1 alpha-2):
+   * their location, not the storefront they bought from. Evidence for revenue
+   * reporting only; null when the event omits or malforms it.
+   */
+  storeCountryCode: string | null;
 }
 
 type ParseResult =
@@ -74,6 +80,11 @@ function storeReportedPricePair(event: Record<string, unknown>): {
   }
 
   return { storeReportedPrice: price, storeReportedCurrency: currency };
+}
+
+function storeCountryCode(event: Record<string, unknown>) {
+  const country = nonEmptyString(event.country_code);
+  return country && /^[A-Z]{2}$/.test(country) ? country : null;
 }
 
 export function webhookAuthorizationMatches(actual: string | null, expected: string) {
@@ -130,6 +141,7 @@ export function parseRevenueCatRefundEvent(payload: unknown): ParseResult {
         transactionId,
         userId,
         ...storeReportedPricePair(event),
+        storeCountryCode: storeCountryCode(event),
       },
     };
   }

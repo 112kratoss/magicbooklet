@@ -3,6 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { readBoundedAdminRows } from '@/lib/admin-bounded-query';
 import { loadAdminOwnUserIds } from '@/lib/admin-own-account-service';
+import { ADMIN_STORE_CHARGE_COLUMNS, readAdminStoreCharge } from '@/lib/admin-store-charge';
 
 /**
  * Read models for the admin Revenue area.
@@ -56,6 +57,8 @@ export type AdminRevenueRail = {
    * number that means nothing.
    */
   totalsByCurrency: AdminRevenueCurrencyTotal[];
+  /** Paid app purchases in the totals at our INR list price, the store's own not being on file. */
+  listPriceCount: number;
   creditsIssued: number | null;
 };
 
@@ -77,6 +80,10 @@ export type AdminRevenueOrder = {
   status: string;
   amountSubunits: number | null;
   currency: string;
+  /** The buyer's, as RevenueCat reports it. Only an app purchase carries one. */
+  country?: string | null;
+  /** An app purchase shown at our list price, the store's own not being on file. */
+  atListPrice?: boolean;
   userId: string | null;
   createdAt: string;
   reference: string | null;
@@ -143,6 +150,7 @@ function summarizeRail(
     currency: string;
     credits?: number | null;
     paidWithCredits?: boolean;
+    atListPrice?: boolean;
   }>,
 ): AdminRevenueRail {
   let succeededCount = 0;
@@ -150,6 +158,7 @@ function summarizeRail(
   let creditCount = 0;
   let pendingCount = 0;
   let failedCount = 0;
+  let listPriceCount = 0;
   let creditsIssued = 0;
   let sawCredits = false;
   const byCurrency = new Map<string, AdminRevenueCurrencyTotal>();
@@ -162,6 +171,7 @@ function summarizeRail(
       creditCount += 1;
     } else if (outcome === 'succeeded') {
       succeededCount += 1;
+      if (row.atListPrice) listPriceCount += 1;
 
       // Only settled money counts toward gross; pending intents routinely never
       // complete and would inflate the figure.
@@ -191,10 +201,11 @@ function summarizeRail(
     creditCount,
     pendingCount,
     failedCount,
-    // Sorted largest-first so the dominant currency leads the card.
-    totalsByCurrency: [...byCurrency.values()].sort(
-      (left, right) => right.grossSubunits - left.grossSubunits,
-    ),
+    // The currency most orders came in leads the card: amounts in two currencies do not compare.
+    totalsByCurrency: [...byCurrency.values()].sort((left, right) => (
+      right.succeededCount - left.succeededCount || right.grossSubunits - left.grossSubunits
+    )),
+    listPriceCount,
     creditsIssued: sawCredits ? creditsIssued : null,
   };
 }
@@ -240,10 +251,12 @@ export async function collectAdminRevenueReport(
       .range(from, to), RAIL_FETCH_LIMIT),
     readBoundedAdminRows((from, to) => client
       .from('mobile_store_transactions')
-      .select('id, user_id, status, amount_subunits, currency, credits, created_at, product_id', { count: 'exact' })
-      // Store-sandbox settlements (App Review, TestFlight, Play internal
-      // testing) grant credits but are not money. See `settledPurchaseProvider`
-      // in mobile-commerce.ts for why they reach this table at all.
+      .select(`id, user_id, status, credits, created_at, product_id, ${ADMIN_STORE_CHARGE_COLUMNS}`, { count: 'exact' })
+      // Test purchases grant credits but are not money. Those made in the stores'
+      // own test environments (App Review, TestFlight, Play internal testing)
+      // settle under the store and are marked; `settledPurchaseProvider` in
+      // mobile-commerce.ts says why. `sandbox` is a staging server's own kind.
+      .eq('is_test', false)
       .neq('provider', 'sandbox')
       .gte('created_at', since)
       .order('created_at', { ascending: false })
@@ -286,13 +299,9 @@ export async function collectAdminRevenueReport(
       currency: String(row.currency ?? 'INR'),
       credits: typeof row.credits === 'number' ? row.credits : null,
     }))),
-    // "List price" because mobile amounts are the catalog's INR price, not what
-    // the store charged the buyer; the store-reported price captured from
-    // RevenueCat webhooks lives on `mobile_store_transactions`.
-    summarizeRail('mobile-iap', 'Bought in the app (at list price)', mobileRows.map((row) => ({
+    summarizeRail('mobile-iap', 'Bought in the app', mobileRows.map((row) => ({
       status: String(row.status ?? ''),
-      amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
-      currency: String(row.currency ?? 'INR'),
+      ...readAdminStoreCharge(row),
       credits: typeof row.credits === 'number' ? row.credits : null,
     }))),
     summarizeRail('marketplace', 'Marketplace', marketplaceRows.map((row) => ({
@@ -321,17 +330,20 @@ export async function collectAdminRevenueReport(
       createdAt: String(row.created_at ?? ''),
       reference: (row.razorpay_payment_id as string | null) ?? null,
     })),
-    ...mobileRows.map((row) => ({
-      id: String(row.id),
-      isUnlock: false,
-      rail: 'mobile-iap' as const,
-      status: String(row.status ?? ''),
-      amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
-      currency: String(row.currency ?? 'USD'),
-      userId: (row.user_id as string | null) ?? null,
-      createdAt: String(row.created_at ?? ''),
-      reference: (row.product_id as string | null) ?? null,
-    })),
+    ...mobileRows.map((row) => {
+      const charge = readAdminStoreCharge(row);
+      return {
+        id: String(row.id),
+        // A store's promo code: credits given, nothing charged.
+        isUnlock: charge.amountSubunits === 0,
+        rail: 'mobile-iap' as const,
+        status: String(row.status ?? ''),
+        ...charge,
+        userId: (row.user_id as string | null) ?? null,
+        createdAt: String(row.created_at ?? ''),
+        reference: (row.product_id as string | null) ?? null,
+      };
+    }),
     ...marketplaceRows.map((row) => ({
       id: String(row.id),
       isUnlock: row.amount_subunits === 0 || isCreditUnlockOrder(row.razorpay_order_id),
