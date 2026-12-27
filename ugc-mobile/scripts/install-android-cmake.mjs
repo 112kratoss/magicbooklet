@@ -14,11 +14,18 @@
  * Runs only on EAS Android builders; everywhere else it is a no-op so `npm
  * install` on a laptop never touches the SDK. The version is read from the
  * installed react-native so an upgrade cannot leave a stale pin behind.
+ *
+ * Run as the hook, it also writes the builder's JitPack rule
+ * (`route-jitpack-libraries.mjs`). It is called from here, not from a second
+ * command in package.json, because package.json's hooks are read by the runtime
+ * fingerprint.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { routeJitpackLibraries } from './route-jitpack-libraries.mjs';
 
 export const FALLBACK_CMAKE_VERSION = '3.30.5';
 
@@ -107,6 +114,7 @@ function startedAsProgram() {
 
 if (startedAsProgram()) {
   try {
+    routeJitpackLibraries();
     installAndroidCmake();
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
