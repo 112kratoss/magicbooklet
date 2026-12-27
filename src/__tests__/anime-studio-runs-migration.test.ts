@@ -8,6 +8,7 @@ const endFrameSql = readFileSync('supabase/migrations/20261222061736_anime_studi
 const filmTriesSql = readFileSync('supabase/migrations/20261226114236_studio_run_film_tries.sql', 'utf8');
 const updatesSql = readFileSync('supabase/migrations/20261227094904_studio_run_updates.sql', 'utf8');
 const editSql = readFileSync('supabase/migrations/20261227104937_studio_run_edit_if_refused.sql', 'utf8');
+const uncheckedSql = readFileSync('supabase/migrations/20261227123038_studio_run_unchecked_since.sql', 'utf8');
 const sql = readFileSync('supabase/migrations/20261220211609_anime_studio_runs.sql', 'utf8');
 
 // What the table does is proved against a real database by
@@ -88,6 +89,14 @@ describe('studio run edit-if-refused migration', () => {
     expect(editSql).toMatch(/ADD COLUMN IF NOT EXISTS edit_if_refused boolean NOT NULL DEFAULT true;/);
     expect(editSql).toContain("SET LOCAL lock_timeout = '5s'");
     expect(editSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
+  });
+});
+
+describe('studio run unchecked-since migration', () => {
+  it('gives an unread picture a clock of its own, empty for every run there is, and can be sent twice', () => {
+    expect(uncheckedSql).toMatch(/ADD COLUMN IF NOT EXISTS unchecked_since timestamptz;/);
+    expect(uncheckedSql).toContain("SET LOCAL lock_timeout = '5s'");
+    expect(uncheckedSql).not.toMatch(/^\s*(GRANT|CREATE POLICY)\b/im);
   });
 });
 

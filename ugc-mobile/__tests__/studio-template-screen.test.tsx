@@ -34,7 +34,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo-image', () => ({ Image: (props: MockProps) => React.createElement('image', props) }));
 vi.mock('expo-router', () => ({ router: routes }));
 vi.mock('lucide-react-native', () => Object.fromEntries(
-  ['ArrowRight', 'ChevronDown', 'ChevronUp', 'Clapperboard', 'RefreshCw', 'Sparkles', 'Square', 'SquareCheck', 'X'].map((name) => [name, () => null]),
+  ['ArrowRight', 'ChevronDown', 'ChevronUp', 'Clapperboard', 'RefreshCw', 'Sparkles', 'X'].map((name) => [name, () => null]),
 ));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
 vi.mock('@/components/keyboard-aware', () => ({
@@ -45,6 +45,7 @@ vi.mock('@/components/media-preview', () => ({ MediaPreview: (props: MockProps) 
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   Card: ({ children, ...props }: MockProps) => React.createElement('card', props, children),
+  CheckRow: (props: MockProps) => React.createElement('check-row', props),
   Pill: (props: MockProps) => React.createElement('pill', props),
   PrimaryButton: (props: MockProps) => React.createElement('primary-button', props),
   SecondaryButton: (props: MockProps) => React.createElement('secondary-button', props),
@@ -61,6 +62,8 @@ vi.mock('@/lib/post-create-key', () => ({ createPostCreateKey: () => 'key-1' }))
 vi.mock('@/lib/pricing', () => ({ formatCreditAmount: (value: number) => String(value) }));
 vi.mock('@/lib/use-content-frame', () => ({ useScreenSidePadding: (base: number) => ({ paddingHorizontal: base }) }));
 vi.mock('@/lib/use-readable-column', () => ({ useReadableColumn: () => ({ width: 640, inset: 0 }) }));
+
+import { AccessibilityInfo } from 'react-native';
 
 import { StudioBox, StudioPicture, StudioTemplateScreen } from '../components/studio-template-screen';
 import { showActionSheet } from '../lib/action-sheet';
@@ -80,6 +83,7 @@ function PortraitsScreen() {
     template: 'portraits',
     name: 'Portraits',
     quote: { pictureCount: picture ? 1 : 0 },
+    words,
     ready: picture !== null || words.trim().length > 0,
     pictures: picture ? [picture] : [],
     given: (pictures) => ({ idea: words, pictures }),
@@ -186,6 +190,21 @@ describe('a template on the studio screen', () => {
     await press(() => field().props.onChangeText('x'.repeat(20_500)));
     expect(field().props.value).toHaveLength(20_500);
     expect(said()).toContain('Your text is 500 characters too long.');
+    // Said, and held to: it cannot be made until it fits.
+    expect(hosts(tree, 'primary-button')[0].props.disabled).toBe(true);
+    await press(() => field().props.onChangeText('x'.repeat(20_000)));
+    expect(hosts(tree, 'primary-button')[0].props.disabled).toBe(false);
+  });
+
+  it('tells VoiceOver how a scene ended, which adds no message of its own', async () => {
+    const at = new Date().toISOString();
+    const making = { ...RUN, createdAt: at, stageLabel: 'Filming', updates: [{ at, text: 'Filming it.' }] };
+    answers['GET /api/anime-studio/runs'] = { body: { runs: [making] } };
+    const tree = await open();
+    answers['GET /api/anime-studio/runs/run-1'] = { body: { run: { ...making, status: 'failed', stageLabel: 'It could not be made', failureMessage: 'It stopped. Try again.' } } };
+    await renderer.act(async () => { await vi.advanceTimersByTimeAsync(ANIME_STUDIO_POLL_MS); });
+    expect(vi.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.map(([words]) => words)).toEqual(['It could not be made']);
+    expect(hosts(tree, 'text').find((node) => node.props.children === 'It could not be made')!.props.accessibilityLiveRegion).toBe('polite');
   });
 
   it('makes a 480p clip final from the card it was made on, at the price the sheet names', async () => {
@@ -207,7 +226,12 @@ describe('a template on the studio screen', () => {
     } };
     answers['POST /api/generations/g/finish'] = { body: { success: true, generationId: 'final', remainingCredits: 58 } };
     const { button } = await finished(new Date().toISOString());
-    await press(button()!.props.onPress);
+    // What it waits for is on it.
+    let waiting = {};
+    await renderer.act(async () => { void button()!.props.onPress(); });
+    renderer.act(() => { waiting = { ...button()!.props }; });
+    expect(waiting).toMatchObject({ loadingLabel: expect.stringMatching(/^(Getting the price|Starting)…$/) });
+    await settle();
     const { actions } = vi.mocked(showActionSheet).mock.calls[0][0];
     expect(actions.map(({ label }) => label)).toEqual([expect.stringContaining('442')]);
     await press(actions[0].onPress as () => unknown);

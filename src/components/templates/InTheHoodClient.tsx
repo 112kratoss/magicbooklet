@@ -18,7 +18,7 @@ import {
   useStudioPageKey,
 } from '@/components/templates/StudioTemplatePage';
 import { useStudioRun } from '@/components/templates/useStudioRun';
-import { isAnimeStudioIdeaTooLong, normalizeAnimeStudioIdea } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { normalizeAnimeStudioIdea } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import {
   IN_THE_HOOD_NAME,
   IN_THE_HOOD_PLACEHOLDER,
@@ -38,7 +38,8 @@ function InTheHoodPage() {
     template: IN_THE_HOOD_TEMPLATE_ID,
     returnUrl: '/templates/in-the-hood',
     quote: { pictureCount: picture ? 1 : 0 },
-    ready: (picture !== null || normalizeAnimeStudioIdea(character).length > 0) && !isAnimeStudioIdeaTooLong(character),
+    words: character,
+    ready: picture !== null || normalizeAnimeStudioIdea(character).length > 0,
     pictures: picture ? [picture.file] : [],
     given: (pictures) => ({ idea: character, pictures }),
     onStarted: () => {

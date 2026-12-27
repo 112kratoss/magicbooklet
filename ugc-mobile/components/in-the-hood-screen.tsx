@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 
 import { StudioBox, StudioPicture, StudioTemplateScreen } from '@/components/studio-template-screen';
 import { AppText, SecondaryButton } from '@/components/ui';
-import { isAnimeStudioIdeaTooLong, normalizeAnimeStudioIdea } from '@/lib/anime-studio-policy/anime-studio-policy';
+import { normalizeAnimeStudioIdea } from '@/lib/anime-studio-policy/anime-studio-policy';
 import {
   IN_THE_HOOD_NAME,
   IN_THE_HOOD_PLACEHOLDER,
@@ -29,7 +29,8 @@ export function InTheHoodScreen() {
     template: IN_THE_HOOD_TEMPLATE_ID,
     name: IN_THE_HOOD_NAME,
     quote: { pictureCount: picture ? 1 : 0 },
-    ready: (picture !== null || normalizeAnimeStudioIdea(character).length > 0) && !isAnimeStudioIdeaTooLong(character),
+    words: character,
+    ready: picture !== null || normalizeAnimeStudioIdea(character).length > 0,
     pictures: picture ? [picture] : [],
     given: (pictures) => ({ idea: character, pictures }),
     clearBox,

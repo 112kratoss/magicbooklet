@@ -50,6 +50,17 @@ describe('parseCastingAnswer', () => {
     expect(parseCastingAnswer(JSON.stringify({ ...CASTING, framePrompt: '' })).drawsFrame).toBe(false);
   });
 
+  it('reads an answer with a sentence around it', () => {
+    const { title } = parseCastingAnswer(JSON.stringify(CASTING));
+    expect(parseCastingAnswer(`Here is the scene.\n${JSON.stringify(CASTING)}\nEnjoy it.`).title).toBe(title);
+  });
+
+  it('cuts a long title between characters, never inside one', () => {
+    const { title } = parseCastingAnswer(JSON.stringify({ ...CASTING, title: `${'x'.repeat(59)}⚔️🗡️` }));
+    expect(title.isWellFormed()).toBe(true);
+    expect([...title].length).toBeLessThanOrEqual(60);
+  });
+
   it('refuses an answer with no scene or no JSON', () => {
     expect(() => parseCastingAnswer('not json')).toThrow();
     expect(() => parseCastingAnswer(JSON.stringify({ ...CASTING, scene: '' }))).toThrow();
@@ -100,6 +111,18 @@ describe('name stripping', () => {
     const hat = bannedNameReplacements({ cast, sourceWorks: [] });
     expect(stripBannedNames(cast[0].look, hat)).toBe(cast[0].look);
     expect(stripBannedNames('Straw Hat Luffy swings. Straw Hat grins.', hat)).toBe('THE RUBBER PIRATE swings. THE RUBBER PIRATE grins.');
+  });
+
+  it('takes a show\'s name out of a look too, however it is typed', () => {
+    const show = bannedNameReplacements({ cast: [{ sourceNames: ['Tanjiro'], screenName: 'THE WATER SWORDSMAN' }], sourceWorks: ['Demon Slayer'] });
+    expect(stripBannedNames('A dark demon slayer uniform, a green checked coat.', show)).toBe('A dark uniform, a green checked coat.');
+  });
+
+  it('touches nothing of the text but the names', () => {
+    const cast = bannedNameReplacements({ cast: [{ sourceNames: ['Gon', 'ゴン'], screenName: 'THE BOY' }], sourceWorks: [] });
+    expect(stripBannedNames('In .5 seconds Gon turns.', cast)).toBe('In .5 seconds THE BOY turns.');
+    expect(findBannedNames('ドラゴンだ！', cast)).toEqual([]);
+    expect(findBannedNames('ゴンだ！', cast)).toHaveLength(1);
   });
 
   it('never matches inside an ordinary word', () => {
@@ -268,19 +291,27 @@ describe('writeStudioScene', () => {
     };
     expect(await asked(null)).toContain(`not a sheet of several, and the first shot goes on from it at once. It shows: ${CASTING.framePrompt.slice(0, 20)}`);
     expect(await asked('https://example.supabase.co/f.png')).not.toContain('It shows:');
+    // It is a picture of the template's own look, drawn or not.
+    expect(await asked(null)).not.toMatch(/drawn anime/);
   });
 
   it('takes no map of panels for a frame it draws itself: the film would hold it still and never show it again', async () => {
-    const plan = { sheetPanels: [{ number: 1, shows: 'the porch' }], scene: 'A quiet porch.' };
-    const filmed = async (givenFrameUrl: string | null) => {
+    const plan = {
+      sheetPanels: ['the porch', 'the cup', 'the garden'], scene: 'A quiet porch.',
+    };
+    const filmed = async (givenFrameUrl: string | null, rewrite: Parameters<typeof writeStudioScene>[0]['rewrite'] = null) => {
       const call = vi.fn(async (_system: string, _user: string) => ({ enhancedPrompt: '' }))
         .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(CASTING) })
         .mockResolvedValueOnce({ enhancedPrompt: JSON.stringify(plan) });
       return (await writeInTwoAsks({
-        idea: 'tea', durationSeconds: 10, quality: '480p', givenFrameUrl, ideaRefused: false, rewrite: null, answerBy: Date.now() + 90_000,
+        idea: 'tea', durationSeconds: 10, quality: '480p', givenFrameUrl, ideaRefused: false, rewrite, runHasFrame: true, answerBy: Date.now() + 90_000,
       }, { call: call as never })).brief;
     };
+    expect(await filmed('https://example.supabase.co/f.png')).toMatch(/REFERENCE SHEET/);
     expect(await filmed(null)).not.toMatch(/REFERENCE SHEET|SHEET MAP|the porch/);
+    // Nor for the one it drew before a rewrite, which is still the run's own.
+    const previous = { ...parseCastingAnswer(JSON.stringify(CASTING)), brief: 'x' };
+    expect(await filmed(null, { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false, previous })).not.toMatch(/REFERENCE SHEET|SHEET MAP|the porch/);
   });
 
   it('never draws a frame when the person gave one', async () => {

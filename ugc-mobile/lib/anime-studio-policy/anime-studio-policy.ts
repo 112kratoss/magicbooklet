@@ -164,6 +164,8 @@ export type AnimeStudioChanges = Readonly<{
   facesAway?: 'one' | 'some' | 'all';
   /** Words of a prompt that was sent as it was typed were changed, because the film model turned them down. */
   reworded?: boolean;
+  /** Such a prompt was written again as a scene of ours, so none of it is filmed as it was typed. */
+  retold?: boolean;
 }>;
 
 /** How a film without them is told of, as it follows "We ". */
@@ -189,6 +191,7 @@ export function animeStudioChangeNote(changes: AnimeStudioChanges, frameDropped?
   }
   if (changes.facesAway) parts.push(FACES_AWAY_WORDS[changes.facesAway]);
   if (changes.reworded) parts.push('changed only the words of your prompt that the video model turned down');
+  if (changes.retold) parts.push('wrote the scene again, since your prompt could not be filmed as you typed it');
   if (parts.length === 0) return null;
   const sentence = parts.join('; ');
   return `We ${sentence}.`;
@@ -316,10 +319,14 @@ export function studioCreditsLine(run: Pick<AnimeStudioRunView, 'updates' | 'quo
     : `${studioStepPrice(used)} used`;
 }
 
-/** How far into a run something was, as "4:02": the phone's clock may be behind the server's, and is never shown to be. */
+/**
+ * How far into a run something was, as "4:02", or "24:05:11" of one that waited a day for credits: the phone's clock
+ * may be behind the server's, and is never shown to be.
+ */
 export function studioRunClock(startedAt: string, at: string | number): string {
   const seconds = Math.max(0, Math.floor((new Date(at).getTime() - Date.parse(startedAt)) / 1000)) || 0;
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const [hours, minutes, rest] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, String(seconds % 60).padStart(2, '0')];
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
 /** Reads one run from an answer, or null for anything that is not one. */

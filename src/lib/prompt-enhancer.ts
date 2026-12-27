@@ -12,7 +12,9 @@ import { extractPromptHandles } from '@/lib/image-elements';
 import {
   BRIEF_PLAN_JSON_SCHEMA,
   BRIEF_PLANNER_SYSTEM_PROMPT,
+  BRIEF_SHEET_HOLD,
   BRIEF_SHEET_HOLD_SECONDS,
+  BRIEF_SHEET_USE,
   briefPictures,
   buildBriefPlannerSchemaBlock,
 } from '@/lib/sectioned-brief-planner';
@@ -4793,14 +4795,14 @@ function briefSheetParts(panels: string[]): BriefPart[] {
   return [
     {
       heading: '',
-      lines: [`THE FIRST FRAME IS A REFERENCE SHEET, NOT A SHOT OF THE FILM. Hold it completely still for ${BRIEF_SHEET_HOLD_SECONDS} second, nothing in it moves, then HARD CUT to shot 1, full screen. The sheet, its numbers and its gaps never appear again.`],
+      lines: [BRIEF_SHEET_HOLD],
       gives: 0,
     },
     {
       heading: 'SHEET MAP',
       lines: [
         ensureSentence(map.join('; ')),
-        'Take faces, clothes, place and drawing style from the sheet. Do not redesign anything.',
+        BRIEF_SHEET_USE,
       ],
       gives: 0,
     },

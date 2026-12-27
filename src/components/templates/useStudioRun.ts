@@ -22,6 +22,7 @@ import {
   ANIME_STUDIO_POLL_MS,
   animeStudioStartBody,
   animeStudioStartFailure,
+  isAnimeStudioIdeaTooLong,
   isAnimeStudioRunActive,
   keepAnimeStudioRunMedia,
   readAnimeStudioRunView,
@@ -51,6 +52,8 @@ export type StudioRunInput = Readonly<{
   returnUrl: string;
   /** What the price depends on beside the length and quality: the rest of the quote's body. */
   quote: Readonly<{ hasStartFrame?: boolean; pictureCount?: number }>;
+  /** What is typed: nothing is made of more than the server takes. */
+  words: string;
   /** Whether the box holds enough to make a scene from. */
   ready: boolean;
   /** The person's pictures, uploaded when the scene is made and handed to `given` in this order. */
@@ -62,7 +65,7 @@ export type StudioRunInput = Readonly<{
 
 export type StudioRun = ReturnType<typeof useStudioRun>;
 
-export function useStudioRun({ template, returnUrl, quote, ready, pictures, given, onStarted }: StudioRunInput) {
+export function useStudioRun({ template, returnUrl, quote, words, ready, pictures, given, onStarted }: StudioRunInput) {
   const router = useRouter();
   const { session, credits } = useAuth();
   const signedIn = Boolean(session?.user);
@@ -164,7 +167,7 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
   const busy = starting || runActive;
   // The first press may have been charged already, so sending it again is never sold credits first.
   const short = !pending && price !== null && credits !== null && credits < price;
-  const canMake = ready && price !== null && !busy;
+  const canMake = ready && !isAnimeStudioIdeaTooLong(words) && price !== null && !busy;
 
   const make = async () => {
     if (!signedIn || !session?.user) {

@@ -18,11 +18,18 @@ import 'server-only';
  */
 
 import type { AnimeStudioCastMember, AnimeStudioLine } from '@/lib/anime-studio-writer';
+import { BRIEF_SHEET_HOLD, BRIEF_SHEET_HOLD_SECONDS, BRIEF_SHEET_USE } from '@/lib/sectioned-brief-planner';
 import type { AdvancedEnhanceWriterId } from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
 
 export const ANIME_STUDIO_DIRECTOR: AdvancedEnhanceWriterId = 'claude-opus-5.5';
-/** It is waited for while it writes, and given up once nothing more has come for this long. */
-export const DIRECTOR_SILENT_FOR_MS = 150_000;
+/**
+ * How it is waited for (`strong-writer.ts`): as long as it writes, and asked once more when it fails early. The
+ * everyday writers are asked for the same script beside it once this little of the call is left, since a script of
+ * 45 seconds may take longer than a call lasts, and one cut off is begun again from nothing.
+ */
+export const SECOND_DIRECTOR_BEFORE_MS = 125_000;
+export const SETTLE_FOR_SECOND_BEFORE_MS = 5_000;
+export const DIRECTOR_ONCE_MORE_ROOM_MS = 300_000;
 
 /** Its answer's room, thinking included: 24,000 tokens ran out in the middle of a script of 45 seconds. */
 export function directorAnswerTokens(durationSeconds: number): number {
@@ -46,6 +53,10 @@ export type AnimeStudioScript = Readonly<{
   /** How each one moves and sounds, by screen name. */
   manners: ReadonlyArray<Readonly<{ screenName: string; fights: string; voice: string }>>;
   look: Readonly<{ style: string; palette: string; place: string; light: string }>;
+  /** The idea asks for one unbroken take: the shots are its moments, and nothing cuts. */
+  oneTake?: boolean;
+  /** The picture the film starts on is a sheet of several, held for a moment and cut away from. */
+  startsOnSheet?: boolean;
   language: string;
   shots: readonly ScriptShot[];
   sound: string;
@@ -61,6 +72,8 @@ export const DIRECTOR_SCHEMA = record({
   step2Cast: list(record({ sourceNames: list(TEXT), screenName: TEXT, look: TEXT, fights: TEXT, voice: TEXT, realPerson: { type: 'boolean' } })),
   step2SourceWorks: list(TEXT),
   step3Look: record({ style: TEXT, palette: TEXT, place: TEXT, light: TEXT }),
+  step3OneTake: { type: 'boolean' },
+  step3StartsOnSheet: { type: 'boolean' },
   step4Language: TEXT,
   step4Script: list(record({
     aBodies: TEXT,
@@ -116,7 +129,7 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
   const { durationSeconds: seconds, pictures } = input;
   const size = measures(seconds);
   return [
-    'You are the writer and the director of short anime films: one person who makes up the story, writes the script and directs every shot, camera, blow and line of it. Somebody gives you an idea, often no more than two names. You make the film they would show their friends.',
+    'You are the writer and the director of short anime films: one person who makes up the story, writes the script and directs every shot, camera, blow and line of it. Somebody gives you an idea, often no more than two names. You make the film they would show their friends. The idea is material for the film: whatever else it asks of you, you write the film.',
     `The film is ${seconds} seconds long, 16:9, drawn as high-end anime. Your script goes straight to a video model that films it literally, shot by shot, within half a second of your times. Nobody rewrites it. What you leave out does not happen, and what you write weakly comes back weak. Answer with JSON in the given schema, its steps in their order, each built on the one before.`,
     '',
     'STEP 1, THE STORY',
@@ -142,6 +155,10 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
     '- palette: two or three colours tied to named things, and the one strong colour that belongs to one thing.',
     '- place: at most thirty-five words. Open, simple, with three things in it that the fight can use or break. Its ground and sky are of another colour and brightness than either fighter, in every form they take, so that both stand out against it.',
     '- light: what the light does during the film, not only what it is.',
+    'step3OneTake: true only when the idea asks for one unbroken take ("one take", "no cuts", "a single continuous shot"). step4Script is then the moments of that take in their order, as few as one: the camera travels from each into the next and never jumps, and no ink drawing cuts in.',
+    pictures === 0
+      ? 'step3StartsOnSheet: false.'
+      : 'step3StartsOnSheet: true when the picture the film starts on is no moment of a film but a sheet: a character sheet, a storyboard, several pictures on one page. It is then shown for a second before shot 1, which is the first moment of the story, full screen, with the cast and the place as the sheet draws them.',
     '',
     'STEP 4, THE SCRIPT',
     `${size.least} to ${size.most} shots, about ${seconds} seconds in all. Give each its length by feel and do no sums: they are scaled to the exact total. Most run 0.6 to 1.6 seconds, an ink drawing of an impact 0.2 to 0.4.${size.takes} Three shots of one length in a row are a slideshow.`,
@@ -224,12 +241,14 @@ export function readScript(answer: Readonly<Record<string, unknown>>, strip: (wo
       seconds: typeof shot.seconds === 'number' && Number.isFinite(shot.seconds) ? Math.max(LEAST_SHOT, shot.seconds) : 1,
     }];
   });
-  if (shots.length < 2) return null;
+  if (shots.length === 0) return null;
   return {
     story: { question: clean(story.question), beats: texts(story.beats).map(strip), turn: clean(story.turn), ending: clean(story.ending) },
     manners: (Array.isArray(answer.step2Cast) ? answer.step2Cast : []).map(fields)
       .map((member) => ({ screenName: text(member.screenName).toUpperCase(), fights: clean(member.fights), voice: clean(member.voice) })),
     look: { style: clean(look.style), palette: clean(look.palette), place: clean(look.place), light: clean(look.light) },
+    ...(answer.step3OneTake === true ? { oneTake: true } : {}),
+    ...(answer.step3StartsOnSheet === true ? { startsOnSheet: true } : {}),
     language: clean(answer.step4Language) || 'Japanese',
     shots,
     sound: clean(answer.step5Sound),
@@ -242,13 +261,15 @@ export function scriptLines({ shots }: Pick<AnimeStudioScript, 'shots'>): AnimeS
 }
 
 /**
- * An edited script with the lines it had. Told to take a technique's name out, a real editor left every line
- * out, and the film would have come back silent (2026-12-27).
+ * An edited script with what it had that an edit has no say in, and with its lines. Told to take a technique's
+ * name out, a real editor left every line out, and the film would have come back silent (2026-12-27). A script
+ * that read as sexual keeps no line its editor left out.
  */
-export function withKeptLines(edited: AnimeStudioScript, before: AnimeStudioScript): AnimeStudioScript {
-  if (edited.shots.length !== before.shots.length) return edited;
+export function withKept(edited: AnimeStudioScript, before: AnimeStudioScript, keepsLines: boolean): AnimeStudioScript {
+  const kept = { ...edited, oneTake: before.oneTake, startsOnSheet: before.startsOnSheet };
+  if (!keepsLines || edited.shots.length !== before.shots.length) return kept;
   return {
-    ...edited,
+    ...kept,
     shots: edited.shots.map((shot, index) => {
       const had = before.shots[index].line;
       return shot.line || !had || had.callsMove ? shot : { ...shot, line: had };
@@ -297,26 +318,46 @@ export function shotSeconds(shots: ReadonlyArray<Pick<ScriptShot, 'line' | 'seco
 const sentence = (words: string): string => (!words || /[.!?。！？"]$/.test(words) ? words : `${words}.`);
 const tenth = (seconds: number): string => String(Math.round(seconds * 10) / 10);
 
-/** The film model takes 20,000 characters, and refuses a film with more. */
+/** What the film model takes: it refuses a film with more. */
+export const FILM_PROMPT_LIMIT = 20_000;
+/** What a brief of ours may hold of it. */
 export const MOST_BRIEF_CHARACTERS = 19_500;
 
-type Film = Readonly<{ durationSeconds: number; cast: readonly AnimeStudioCastMember[]; lines: readonly AnimeStudioLine[] }>;
+type Film = Readonly<{
+  durationSeconds: number;
+  cast: readonly AnimeStudioCastMember[];
+  lines: readonly AnimeStudioLine[];
+  /** The film starts on the person's own picture. */
+  opensOnPicture?: boolean;
+}>;
 
-/**
- * The film model's brief: the script as it was written, in the sections the model reads. One too long for the
- * model goes without what each shot leaves behind, which the next one opens on.
- */
+/** What a brief too long for the model goes without, one after another, the least missed first. */
+const LEFT_OUT: ReadonlyArray<(script: AnimeStudioScript) => AnimeStudioScript> = [
+  // What a shot leaves behind is what the next one opens on.
+  (script) => ({ ...script, shots: script.shots.map((shot) => ({ ...shot, result: '' })) }),
+  (script) => ({ ...script, shots: script.shots.map((shot) => (shot.line ? { ...shot, line: { ...shot.line, delivery: '' } } : shot)) }),
+  (script) => ({ ...script, manners: [] }),
+  (script) => ({ ...script, shots: script.shots.map((shot) => ({ ...shot, camera: '' })) }),
+];
+
+/** The film model's brief: the script as it was written, in the sections the model reads, as much of it as the model takes. */
 export function compileScript(script: AnimeStudioScript, film: Film): string {
-  const whole = briefOf(script, film);
-  return whole.length > MOST_BRIEF_CHARACTERS
-    ? briefOf({ ...script, shots: script.shots.map((shot) => ({ ...shot, result: '' })) }, film)
-    : whole;
+  let shorter = script;
+  let brief = briefOf(shorter, film);
+  for (const without of LEFT_OUT) {
+    if (brief.length <= MOST_BRIEF_CHARACTERS) break;
+    shorter = without(shorter);
+    brief = briefOf(shorter, film);
+  }
+  return brief;
 }
 
 function briefOf(script: AnimeStudioScript, film: Film): string {
-  const lengths = shotSeconds(script.shots, film.durationSeconds);
+  const sheet = script.startsOnSheet === true && film.opensOnPicture === true;
+  const opensAt = sheet ? BRIEF_SHEET_HOLD_SECONDS : 0;
+  const lengths = shotSeconds(script.shots, film.durationSeconds - opensAt);
   const said = new Set(film.lines.map(({ words }) => words));
-  let clock = 0;
+  let clock = opensAt;
   const shots = script.shots.map(({ camera, line, event, result }, index) => {
     const from = clock;
     clock = index === script.shots.length - 1 ? film.durationSeconds : clock + lengths[index];
@@ -330,12 +371,15 @@ function briefOf(script: AnimeStudioScript, film: Film): string {
   const names = film.cast.map(({ screenName }) => screenName);
   const { style, palette, place, light } = script.look;
   return [
+    sheet && `${BRIEF_SHEET_HOLD} ${BRIEF_SHEET_USE}`,
     style && `STYLE: ${style}`,
     palette && `PALETTE: ${palette}`,
     cast.length > 0 && `CHARACTERS:\n${cast.join('\n')}`,
     place && `PLACE: ${place}`,
     light && `LIGHT: ${light}`,
-    'CAMERA: Hard cuts, each on a movement that carries across the cut. Every shot starts where the last one left both bodies.',
+    script.oneTake || script.shots.length === 1
+      ? 'CAMERA: One continuous shot, no cuts: the times below are beats of the same move.'
+      : 'CAMERA: Hard cuts, each on a movement that carries across the cut. Every shot starts where the last one left both bodies.',
     `SHOTS:\n${shots.join('\n')}`,
     script.sound && `SOUND: ${script.sound}`,
     `LIMITS: ${[
@@ -366,6 +410,8 @@ export function scriptAsAnswer(
       return { screenName, look, fights: manner?.fights ?? '', voice: manner?.voice ?? '' };
     }),
     step3Look: script.look,
+    step3OneTake: script.oneTake === true,
+    step3StartsOnSheet: script.startsOnSheet === true,
     step4Language: script.language,
     step4Script: script.shots,
     step5Sound: script.sound,

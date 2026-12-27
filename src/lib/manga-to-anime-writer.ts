@@ -39,7 +39,7 @@ import 'server-only';
  * another's screen name would say "THE RAIN SWORDSWOMAN" aloud.
  */
 
-import { ADVANCED_WRITERS_STREAMED, callAdvancedPromptEnhancer, callPromptEnhancer, PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } from '@/lib/prompt-enhancer';
+import { ADVANCED_WRITERS_STREAMED, callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import { cameraKeepingFacesAway, lookWithoutFace, marksWithoutFace, textKeepingFacesAway } from '@/lib/film-face-staging';
 import { facesRefusedLately, faceToTurnAwayFirst, withPeoplesNames, type RememberedFilm } from '@/lib/film-refusal-memory';
@@ -108,6 +108,7 @@ import {
 } from '@/lib/manga-close-look';
 import { cutMangaPanels } from '@/lib/manga-panel-cuts';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
+import { askStrong, everydayRoom, MIN_ASK_MS, patienceWith } from '@/lib/strong-writer';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import type { StudioScriptTold } from '@/lib/studio-run-updates';
 import {
@@ -304,8 +305,6 @@ const DIRECTION_ROOM_MS = 155_000;
  * had been cut off at 50 to 165 s were all answered, in 40 to 271 s (2026-12-27). Its time went on thinking.
  */
 const OPUS_ROOM_MS = 300_000;
-/** When it is given up all the same: nothing more has come for this long. The longest wait for a first piece was 81 s. */
-const OPUS_SILENT_FOR_MS = 150_000;
 /**
  * The same for what GPT-6.3 Astra is asked, and also the longest it is waited for. It cannot be streamed, so nothing
  * tells an ask that hangs from one still thinking: it is asked again beside itself, and both are given up well past
@@ -314,10 +313,6 @@ const OPUS_SILENT_FOR_MS = 150_000;
 const PANELS_ROOM_MS = 150_000;
 const REVIEW_ROOM_MS = 120_000;
 const READING_ROOM_MS = 300_000;
-/** And of the everyday writers, all their asks together, who took up to about 50 s. */
-const EVERYDAY_ROOM_MS = 120_000;
-/** A strong writer that failed is asked once more with this much time left; with less, the everyday writers are. */
-const ONCE_MORE_ROOM_MS = 90_000;
 /** A second look at a repair that lost an exchange is taken with this much time left. */
 const LOOK_AGAIN_MS = 25_000;
 const MIN_REVIEW_MS = 8_000;
@@ -344,7 +339,6 @@ const READ_AGAIN_AFTER_MS = 80_000;
 const READ_AGAIN_MS = 75_000;
 /** How long before a direction's time is up the everyday writers' is settled for. */
 const SETTLE_FOR_SECOND_DIRECTOR_BEFORE_MS = 5_000;
-const MIN_ASK_MS = 15_000;
 
 /**
  * Who looks at one panel, who looks again at a blow, who draws up a character's sheet, who settles the
@@ -382,19 +376,9 @@ function roomIn(partMs: number, most: number, least = 0): number {
   return Math.max(least, Math.min(most, partMs * 0.8));
 }
 
-/** How an ask of this model is waited for: one that can be streamed for as long as it keeps coming. */
-function patienceWith(model: AdvancedEnhanceWriterId): { silentForMs?: number } {
-  return ADVANCED_WRITERS_STREAMED.has(model) ? { silentForMs: OPUS_SILENT_FOR_MS } : {};
-}
-
 /** How much of the time left an ask of this model may take: all of it for one that is heard as it writes, `most` for one that is not. */
 function waitedFor(model: AdvancedEnhanceWriterId, timeLeftMs: number, most: number): number {
   return ADVANCED_WRITERS_STREAMED.has(model) ? timeLeftMs : Math.min(timeLeftMs, most);
-}
-
-/** How long the everyday writers are given, and when the first of them is asked again after one that hangs. */
-function everydayRoom(timeLeftMs: number): { deadlineMs: number; slowSecondAskAfterMs: number } {
-  return { deadlineMs: Math.max(MIN_ASK_MS, Math.min(timeLeftMs, EVERYDAY_ROOM_MS)), slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS };
 }
 
 /**
@@ -1251,109 +1235,6 @@ function withoutNames(
       sounds: moment.sounds.map((sound) => told(sound)).filter(Boolean),
     })),
   };
-}
-
-type StrongAsk<T> = Readonly<{
-  model: AdvancedEnhanceWriterId;
-  system: string;
-  user: string;
-  responseSchema: Record<string, unknown>;
-  imageUrls?: readonly string[];
-  deadlineMs: number;
-  /**
-   * When a strong model that cannot be streamed is asked once more beside itself: it answers in about a minute
-   * or hangs, and nothing tells one from the other. One that can be streamed is waited for instead.
-   */
-  againAfterMs?: number;
-  /** When the everyday writers are asked beside a strong one that has not answered. */
-  secondAfterMs: number;
-  /** When theirs is settled for, if they have answered and the strong one has not. */
-  settleAfterMs: number;
-  /** What is logged when theirs is the answer used. */
-  event: string;
-  parse: (answer: string) => T;
-}>;
-
-/**
- * An answer of the strong model. One that is waited for as it writes is asked once more when it fails. The
- * everyday writers are asked too once it has failed for good, or has gone `secondAfterMs` without answering, and
- * theirs is used only if it does not answer by `settleAfterMs`. Pages it turns down are turned down: a second
- * opinion is not asked of what is never filmed. Whichever is still open is let go: the everyday ask as one that
- * lost, which is not recorded, and the strong one as the hang it was.
- */
-async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDependencies): Promise<T> {
-  const { model, system, user, deadlineMs, event, parse } = ask;
-  const options = { responseSchema: ask.responseSchema, ...(ask.imageUrls ? { imageUrls: [...ask.imageUrls] } : {}) };
-  const patience = patienceWith(model);
-  const startedAt = Date.now();
-  const letGo = new AbortController();
-  const letStrongGo = new AbortController();
-
-  let second: Promise<T> | undefined;
-  const askSecond = () => {
-    second ??= call(system, user, {
-      ...options,
-      ...everydayRoom(deadlineMs - (Date.now() - startedAt)),
-      cancelSignal: letGo.signal,
-    })
-      .then(({ enhancedPrompt }) => parse(enhancedPrompt));
-    // Its failure is only news if the strong model fails as well, and is then met below.
-    second.catch(() => undefined);
-    return second;
-  };
-  const askStrongly = () => read(model, system, user, { ...options, ...patience, deadlineMs: Math.max(MIN_ASK_MS, deadlineMs - (Date.now() - startedAt)), cancelSignal: letStrongGo.signal })
-    .then(({ enhancedPrompt }) => parse(enhancedPrompt));
-  let again: Promise<T> | undefined;
-  let askAgain: ReturnType<typeof setTimeout> | undefined;
-  const answeredAgain = new Promise<T>((resolve, reject) => {
-    if (ask.againAfterMs === undefined) return;
-    askAgain = setTimeout(() => {
-      again = askStrongly();
-      // Pages it turns down are turned down, whichever of its two asks says so.
-      again.then(resolve, (error) => { if (error instanceof StudioPicturesRefusedError) reject(error); });
-    }, ask.againAfterMs);
-  });
-  const beside = setTimeout(askSecond, ask.secondAfterMs);
-  let settle: ReturnType<typeof setTimeout> | undefined;
-  const settledFor = new Promise<T>((resolve) => {
-    settle = setTimeout(() => {
-      askSecond().then((answer) => {
-        if (letGo.signal.aborted) return;
-        logBackendWarning(event, { reason: 'slow', afterMs: Date.now() - startedAt });
-        resolve(answer);
-      }, () => undefined);
-    }, Math.max(ask.secondAfterMs, ask.settleAfterMs));
-  });
-  try {
-    const strong = askStrongly().catch((error) => {
-      if (error instanceof StudioPicturesRefusedError) throw error;
-      if (!again && patience.silentForMs !== undefined && deadlineMs - (Date.now() - startedAt) >= ONCE_MORE_ROOM_MS) {
-        logBackendWarning('manga_strong_writer_asked_once_more', { model, error, afterMs: Date.now() - startedAt });
-        again = askStrongly();
-      }
-      if (!again) throw error;
-      return again;
-    });
-    return await Promise.race([strong, answeredAgain, settledFor]);
-  } catch (error) {
-    if (error instanceof StudioPicturesRefusedError) throw error;
-    clearTimeout(settle);
-    logBackendWarning(event, { reason: 'failed', error, afterMs: Date.now() - startedAt });
-    // The strong model may still be asked again while the everyday writers answer: it is heard as well.
-    return await Promise.race([
-      askSecond().catch((failed) => {
-        if (failed instanceof StudioPicturesRefusedError || !again) throw failed;
-        return again;
-      }),
-      answeredAgain,
-    ]);
-  } finally {
-    clearTimeout(beside);
-    clearTimeout(askAgain);
-    clearTimeout(settle);
-    letGo.abort(new AnsweredElsewhere());
-    letStrongGo.abort();
-  }
 }
 
 /** The pages read, by the strong reader or the everyday writers beside it. */

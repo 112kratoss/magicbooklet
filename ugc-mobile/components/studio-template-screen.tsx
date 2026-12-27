@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { ArrowRight, ChevronDown, Clapperboard, RefreshCw, Sparkles, Square, SquareCheck, X } from 'lucide-react-native';
+import { ArrowRight, ChevronDown, Clapperboard, RefreshCw, Sparkles, X } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
@@ -11,6 +11,7 @@ import { StudioRunSteps } from '@/components/studio-run-steps';
 import {
   AppText,
   Card,
+  CheckRow,
   Pill,
   PrimaryButton,
   SecondaryButton,
@@ -34,14 +35,13 @@ import {
   type AnimeStudioRunView,
 } from '@/lib/anime-studio-policy/anime-studio-policy';
 import { withCreditCost } from '@/lib/generation-action-label';
-import { haptic } from '@/lib/haptics';
 import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import { actionSheetFromMenu } from '@/lib/native-menu';
 import { formatCreditAmount } from '@/lib/pricing';
 import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS, seedancePreviewFinishState } from '@/lib/seedance-preview/seedance-preview';
 import { appTheme, fieldTypeStyle, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
-import { usePreviewFinish } from '@/lib/use-preview-finish';
+import { usePreviewFinish, type PreviewFinishWait } from '@/lib/use-preview-finish';
 import { useScreenSidePadding } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import type { StudioRun } from '@/lib/use-studio-run';
@@ -98,7 +98,8 @@ export function StudioTemplateScreen({ name, tagline, returnTo, studio, children
         <View style={{ gap: appTheme.spacing.card }}>
           <AppText variant="body" color="muted">{tagline}</AppText>
           {children}
-          <EditIfRefusedBox checked={studio.editIfRefused} onChange={studio.setEditIfRefused} disabled={studio.locked} />
+          {/* What becomes of a refused scene is the person's to say: edited and sent again, or left as they made it. */}
+          <CheckRow label={EDIT_IF_REFUSED_LABEL} checked={studio.editIfRefused} onChange={studio.setEditIfRefused} disabled={studio.locked} />
           {!signedIn ? (
             <PrimaryButton
               label="Sign in to make it"
@@ -127,34 +128,6 @@ export function StudioTemplateScreen({ name, tagline, returnTo, studio, children
       ) : null}
     </KeyboardInsetScrollView>
     </KeyboardAvoidingArea>
-  );
-}
-
-/** What becomes of a refused scene, the person's to say: edited and sent again, or left as they made it. */
-function EditIfRefusedBox({ checked, onChange, disabled }: { checked: boolean; onChange: (checked: boolean) => void; disabled: boolean }) {
-  const theme = useAppTheme();
-  const Box = checked ? SquareCheck : Square;
-  return (
-    <Pressable
-      accessibilityRole="checkbox"
-      accessibilityLabel={EDIT_IF_REFUSED_LABEL}
-      accessibilityState={{ checked, disabled }}
-      disabled={disabled}
-      onPress={() => {
-        haptic.select();
-        onChange(!checked);
-      }}
-      style={({ pressed }) => ({
-        minHeight: MIN_HIT_TARGET_PT,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: appTheme.spacing.gap,
-        opacity: disabled ? appTheme.opacity.disabled : pressed ? appTheme.opacity.pressed : 1,
-      })}
-    >
-      <Box color={checked ? theme.colors.primary : theme.colors.textSecondary} size={appTheme.icon.default} />
-      <AppText selectable={false} variant="bodySm" style={{ flex: 1 }}>{EDIT_IF_REFUSED_LABEL}</AppText>
-    </Pressable>
   );
 }
 
@@ -291,15 +264,15 @@ export function StudioPicture({ uri, removeLabel, locked, onRemove }: { uri: str
 /** A 480p clip's way to 1080p: the same clip, at the price the sheet names, as a creation of its own. */
 function MakeFinal({ generationId, preview }: { generationId: string; preview: NonNullable<AnimeStudioClip['preview']> }) {
   const [now] = useState(() => Date.now());
-  const [waiting, setWaiting] = useState(false);
-  const offerFinish = usePreviewFinish({ onPending: setWaiting });
+  const [waitingFor, setWaitingFor] = useState<PreviewFinishWait | null>(null);
+  const offerFinish = usePreviewFinish({ onPending: setWaitingFor });
   const run = { ...preview, resolution: SEEDANCE_PREVIEW_RESOLUTION, status: 'succeeded' };
   if (seedancePreviewFinishState(run, now) !== 'open') return null;
   return (
     <SecondaryButton
       label={`${SEEDANCE_PREVIEW_WORDS.finishHeading} in 1080p`}
-      loadingLabel="One moment…"
-      loading={waiting}
+      loadingLabel={waitingFor === 'start' ? 'Starting…' : 'Getting the price…'}
+      loading={waitingFor !== null}
       icon={Sparkles}
       onPress={() => void offerFinish(generationId, preview.model)}
     />
@@ -337,9 +310,9 @@ function RunCard({ run, name, onResume, resuming, resumeError }: {
   const sceneHeight = tall ? TALL_SCENE_HEIGHT : WIDE_SCENE_HEIGHT;
   // Its steps show what each of them made. A run from before they did has its frame on the card.
   const { updates } = run;
-  const finished = run.status === 'succeeded';
   // Android reads the live region of the latest message; VoiceOver is told each new one here.
-  const latest = (finished ? undefined : updates.at(-1)?.text) ?? run.stageLabel;
+  // A scene that ends adds no message: how it ended is on its stage.
+  const latest = (active ? updates.at(-1)?.text : undefined) ?? run.stageLabel;
   const announcedRef = useRef(latest);
   useEffect(() => {
     if (Platform.OS !== 'ios' || announcedRef.current === latest) return;
@@ -354,7 +327,7 @@ function RunCard({ run, name, onResume, resuming, resumeError }: {
           {/* Until its writer has titled it, a scene goes by what was typed, or by its template's name. */}
           <AppText variant="cardTitle" heading numberOfLines={2}>{run.title ?? (run.idea || name)}</AppText>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 }}>
-            <AppText variant="bodySm" color="muted" accessibilityLiveRegion={updates.length && !finished ? 'none' : 'polite'}>{run.stageLabel}</AppText>
+            <AppText variant="bodySm" color="muted" accessibilityLiveRegion={updates.length && active ? 'none' : 'polite'}>{run.stageLabel}</AppText>
             {active && updates.length ? <RunClock startedAt={run.createdAt} /> : null}
           </View>
         </View>

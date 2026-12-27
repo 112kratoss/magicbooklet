@@ -102,7 +102,10 @@ export type StudioPicturesRefusal = `input:${string}`;
 export const STUDIO_FRAME_DELETED = 'input:frame-deleted' satisfies StudioPicturesRefusal;
 export type StudioRunFailureReason = AnimeStudioFailureReason | StudioPicturesRefusal;
 
-/** What the person reads when a run ends without a clip: the recipe's words, or the studio's. */
+/**
+ * What the person reads when a run ends without a clip: the recipe's words, or the studio's. `editIfRefused` is
+ * false only where the tick box is off and would have changed how it ended.
+ */
 export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: StudioRunFailureReason, editIfRefused = true): string {
   if (reason === 'refused' && !editIfRefused) return REFUSED_UNEDITED_WORDS;
   if (reason === STUDIO_FRAME_DELETED) {

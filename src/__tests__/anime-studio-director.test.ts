@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -77,8 +77,43 @@ describe('the one writer of Anime Studio', () => {
   });
 
   it('is asked again for a script with nothing to film, or no first picture', async () => {
-    await expect(write({}, { ...SCRIPT, step4Script: [shot()] })).rejects.toThrow('no shots');
+    await expect(write({}, { ...SCRIPT, step4Script: [] })).rejects.toThrow('no shots');
     await expect(write({}, { ...SCRIPT, step6FramePrompt: '' })).rejects.toThrow('no first frame');
+    const direct = vi.fn().mockResolvedValueOnce({ enhancedPrompt: 'Sorry.' }).mockResolvedValue({ enhancedPrompt: JSON.stringify(SCRIPT) });
+    const call = vi.fn();
+    expect((await writeAnimeStudioScene(INPUT, { direct, call })).title).toBe('THE BALD HERO vs THE RUBBER PIRATE');
+    expect(direct).toHaveBeenCalledTimes(2);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('has the everyday writers write the script when it fails for good', async () => {
+    const direct = vi.fn().mockRejectedValue(new Error('down'));
+    const call = vi.fn().mockResolvedValue({ enhancedPrompt: JSON.stringify(SCRIPT) });
+    const scene = await writeAnimeStudioScene(INPUT, { direct, call });
+    expect(scene.brief).toContain('THE RUBBER PIRATE swings at THE BALD HERO.');
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls[0].slice(0, 2)).toEqual(direct.mock.calls[0].slice(1, 3));
+  });
+
+  describe('still writing when its time is nearly up', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('is waited for to the end, and what the everyday writers wrote meanwhile is filmed only then', async () => {
+      vi.useFakeTimers();
+      const direct = vi.fn(() => new Promise<never>(() => undefined));
+      const call = vi.fn().mockResolvedValue({ enhancedPrompt: JSON.stringify(SCRIPT) });
+      const settled = vi.fn();
+      const writing = writeAnimeStudioScene({ ...INPUT, answerBy: Date.now() + 700_000 }, { direct: direct as never, call }).then(settled);
+      await vi.advanceTimersByTimeAsync(570_000);
+      expect(call).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(9_000);
+      await writing;
+      expect(settled.mock.calls[0][0].brief).toContain('THE RUBBER PIRATE swings');
+      expect(direct).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('starts and ends the film on the pictures the person gave, and draws none', async () => {
@@ -129,6 +164,30 @@ describe('a script as a brief', () => {
     expect(times[0][0]).toBe(0);
     expect(times.at(-1)?.[1]).toBe(15);
     times.slice(1).forEach(([from], index) => expect(from).toBe(times[index][1]));
+  });
+
+  it('is one continuous take when the idea asks for one, however many moments it has', async () => {
+    const take = { ...SCRIPT, step3OneTake: true };
+    expect((await write({}, take)).scene.brief).toContain('CAMERA: One continuous shot, no cuts');
+    expect((await write({}, { ...take, step4Script: [shot()] })).scene.brief).toMatch(/One continuous shot[^]*0-15s:/);
+    expect((await write()).scene.brief).toContain('CAMERA: Hard cuts');
+    expect(animeStudioInstructions(INPUT)).toContain('one unbroken take');
+  });
+
+  it('holds a sheet the person starts on for a second, and films its shots after it', async () => {
+    const sheet = { ...SCRIPT, step3StartsOnSheet: true, step6FramePrompt: '' };
+    const { brief } = (await write({ givenFrameUrl: START }, sheet)).scene;
+    expect(brief).toMatch(/^THE FIRST FRAME IS A REFERENCE SHEET[^]*HARD CUT to shot 1/);
+    const times = [...brief.matchAll(/^([\d.]+)-([\d.]+)s:/gm)].map(([, from, to]) => [Number(from), Number(to)]);
+    expect([times[0][0], times.at(-1)?.[1]]).toEqual([1, 15]);
+    // A frame the run draws is never one, whatever the script says of it.
+    expect((await write({}, { ...sheet, step6FramePrompt: SCRIPT.step6FramePrompt })).scene.brief).not.toContain('REFERENCE SHEET');
+    expect(animeStudioInstructions({ ...INPUT, givenFrameUrl: START })).toContain('a character sheet, a storyboard');
+  });
+
+  it('is refused here when nothing more can be left out of it, before anything is drawn or charged', async () => {
+    const words = Array.from({ length: 38 }, () => shot({ event: `${'x'.repeat(599)}.` }));
+    await expect(write({ durationSeconds: 45 }, { ...SCRIPT, step4Script: words })).rejects.toThrow('longer than the film model takes');
   });
 
   it('never outgrows what the film model takes', () => {
@@ -182,7 +241,21 @@ describe('a refused film', () => {
     const first = (await write({ givenFrameUrl: START })).scene;
     const told = animeStudioInstructions({ ...INPUT, givenFrameUrl: START, rewrite: refused(first, { level: 2, filmWithoutFrame: true }) });
     expect(told).toContain('made from words alone');
-    expect(told).toContain('second rewrite');
+    // A script is edited, never staged anew.
+    expect(told).toContain('one step further in the words alone');
+    expect(told).not.toContain('stage the same action another way');
+  });
+
+  it('gives no line back to a film that read as sexual, and says its frame is one whole picture', async () => {
+    const speaking = { ...SCRIPT, step3OneTake: true, step6FramePrompt: 'Both on the sand, a banner that says "SALE".', step4Script: [shot({ line: line({ words: 'かかってこい！', callsMove: false }) }), shot()] };
+    const first = (await write({}, speaking)).scene;
+    const edited = { ...speaking, step3OneTake: false, step4Script: [shot(), shot()], step6FramePrompt: '' };
+    const lines = async (refusal: 'prompt_gate' | 'content_filter') => (await write({ runHasFrame: true, rewrite: refused(first, { refusal }) }, edited)).scene;
+    expect((await lines('content_filter')).lines).toHaveLength(1);
+    const film = await lines('prompt_gate');
+    expect(film.lines).toEqual([]);
+    // How the film is cut is not the editor's to change.
+    expect(film.brief).toContain('One continuous shot');
   });
 
   it('is still written again for a run whose scene has no script', async () => {

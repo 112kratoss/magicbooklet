@@ -20,7 +20,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo-image', () => ({ Image: (props: MockProps) => React.createElement('image', props) }));
 vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
 vi.mock('lucide-react-native', () => Object.fromEntries(
-  ['ArrowRight', 'ChevronDown', 'ChevronUp', 'Clapperboard', 'ImagePlus', 'RefreshCw', 'Sparkles', 'Square', 'SquareCheck', 'X'].map((name) => [name, () => null]),
+  ['ArrowRight', 'ChevronDown', 'ChevronUp', 'Clapperboard', 'ImagePlus', 'RefreshCw', 'Sparkles', 'X'].map((name) => [name, () => null]),
 ));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
 vi.mock('@/components/keyboard-aware', () => ({
@@ -31,6 +31,7 @@ vi.mock('@/components/media-preview', () => ({ MediaPreview: () => null }));
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   Card: ({ children, ...props }: MockProps) => React.createElement('card', props, children),
+  CheckRow: (props: MockProps) => React.createElement('check-row', props),
   Pill: () => null,
   PrimaryButton: (props: MockProps) => React.createElement('primary-button', props),
   SecondaryButton: (props: MockProps) => React.createElement('secondary-button', props),

@@ -85,7 +85,7 @@ describe('a run\'s messages', () => {
     const started = '2026-12-27T10:00:00.000Z';
     expect(studioRunClock(started, '2026-12-27T10:04:02.900Z')).toBe('4:02');
     expect(studioRunClock(started, Date.parse(started) - 3000)).toBe('0:00');
-    expect(studioRunClock(started, Date.parse(started) + 3_725_000)).toBe('62:05');
+    expect(studioRunClock(started, Date.parse(started) + 3_725_000)).toBe('1:02:05');
     expect(studioRunClock('', Date.now())).toBe('0:00');
   });
 });

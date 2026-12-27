@@ -172,5 +172,5 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'Meta', models: 'Muse Video' },
   { maker: 'Sand AI', models: 'MAGI-2' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
-  { maker: 'Anthropic', models: 'Claude, for Enhance prompt when you choose it' },
+  { maker: 'Anthropic', models: 'Claude, for the Anime Studio and Manga to anime templates, and for Enhance prompt when you choose it' },
 ];

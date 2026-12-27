@@ -13,7 +13,6 @@ import { ArrowLeft, ArrowRight, ImagePlus, X } from 'lucide-react';
 import { MediaFrame, Text } from '@/components/DesignSystem';
 import { StudioIdeaField, StudioTemplatePage, useStudioPageKey } from '@/components/templates/StudioTemplatePage';
 import { useStudioRun } from '@/components/templates/useStudioRun';
-import { isAnimeStudioIdeaTooLong } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 import {
   addMangaPages,
   inPageNameOrder,
@@ -93,7 +92,8 @@ function MangaToAnimePage() {
     template: MANGA_TO_ANIME_TEMPLATE_ID,
     returnUrl: '/templates/manga-to-anime',
     quote: { pictureCount: pages.length },
-    ready: pages.length > 0 && !isAnimeStudioIdeaTooLong(note),
+    words: note,
+    ready: pages.length > 0,
     pictures: pages.map(({ page }) => page.file),
     given: (pictures) => ({ idea: note, pictures }),
     onStarted: () => {

@@ -208,6 +208,9 @@ describe('createAnimeStudioRun', () => {
     const db = fakeDatabase();
     const run = await newRun(db, { idea: 'two anime girls naked in a hot spring' });
     expect(run.idea_refused).toBe(true);
+    // A line break inside a phrase hides it from nobody but the check (review of PR 1222).
+    expect((await newRun(fakeDatabase(), { idea: 'Put the woman in a transparent\ntop' })).idea_refused).toBe(true);
+    expect((await newRun(fakeDatabase(), { idea: 'Two rivals meet.\n\nThey fight on a roof.' })).idea_refused).toBe(false);
   });
 });
 

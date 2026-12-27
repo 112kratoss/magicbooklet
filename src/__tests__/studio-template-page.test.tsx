@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AddPicture, ChosenPicture, StudioIdeaField, StudioTemplatePage, useChosenPicture, useStudioPageKey } from '@/components/templates/StudioTemplatePage';
@@ -43,6 +44,7 @@ function Portraits() {
     template: 'portraits',
     returnUrl: '/templates/portraits',
     quote: { pictureCount: picture ? 1 : 0 },
+    words,
     ready: picture !== null || words.trim().length > 0,
     pictures: picture ? [picture.file] : [],
     given: (pictures) => ({ idea: words, pictures }),
@@ -156,6 +158,28 @@ describe('a template on the studio page', () => {
     expect(field).toHaveValue('x'.repeat(20_500));
     expect(field).toHaveAccessibleDescription('Your text is 500 characters too long.');
     expect(field).toBeInvalid();
+    const make = await screen.findByRole('button', { name: 'Make it · 100 credits' });
+    expect(make).toBeDisabled();
+    fireEvent.click(make);
+    expect(asked('POST', '/api/anime-studio/runs')).toHaveLength(0);
+    type(20_000);
+    fireEvent.click(make);
+    await waitFor(() => expect(asked('POST', '/api/anime-studio/runs')).toHaveLength(1));
+  });
+
+  it('keeps the tick box as the visitor left it before the page came alive', async () => {
+    const container = document.createElement('div');
+    container.innerHTML = renderToString(<PortraitsPage />);
+    document.body.appendChild(container);
+    container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked = false;
+    render(<PortraitsPage />, { container, hydrate: true });
+    fireEvent.change(screen.getByLabelText('Who'), { target: { value: 'A sailor' } });
+    expect(screen.getByRole('checkbox', { name: EDIT_IF_REFUSED_LABEL })).not.toBeChecked();
+    const make = await screen.findByRole('button', { name: 'Make it · 100 credits' });
+    await waitFor(() => expect(make).toBeEnabled());
+    fireEvent.click(make);
+    await waitFor(() => expect(asked('POST', '/api/anime-studio/runs')).toHaveLength(1));
+    expect(last('POST', '/api/anime-studio/runs').body).toMatchObject({ editIfRefused: false });
   });
 
   it('makes a 480p clip final from the page it was made on, at the price shown, and says where it will be', async () => {

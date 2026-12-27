@@ -51,8 +51,6 @@ vi.mock('lucide-react-native', () => {
     Plus: icon('plus'),
     RefreshCw: icon('refresh-cw'),
     Sparkles: icon('sparkles'),
-    Square: icon('square'),
-    SquareCheck: icon('square-check'),
     X: icon('x'),
   };
 });
@@ -65,6 +63,7 @@ vi.mock('@/components/media-preview', () => ({ MediaPreview: (props: MockProps) 
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   Card: ({ children, ...props }: MockProps) => React.createElement('card', props, children),
+  CheckRow: (props: MockProps) => React.createElement('check-row', props),
   Pill: (props: MockProps) => React.createElement('pill', props),
   PrimaryButton: (props: MockProps) => React.createElement('primary-button', props),
   SecondaryButton: (props: MockProps) => React.createElement('secondary-button', props),
@@ -180,7 +179,8 @@ describe('Anime Studio', () => {
 
   it('is one box, one tick box and one button, and leaves its name to the header (owner, 2026-12-22)', async () => {
     const tree = await open();
-    expect(words(tree)).toEqual([ANIME_STUDIO_TAGLINE, EDIT_IF_REFUSED_LABEL]);
+    expect(words(tree)).toEqual([ANIME_STUDIO_TAGLINE]);
+    expect(hosts(tree, 'check-row').map((node) => node.props.label)).toEqual([EDIT_IF_REFUSED_LABEL]);
     expect(words(tree)).not.toContain(ANIME_STUDIO_NAME);
     expect(field(tree).props).toMatchObject({ accessibilityLabel: 'Your idea', placeholder: ANIME_STUDIO_IDEA_PLACEHOLDER });
     expect(hosts(tree, 'secondary-button').map((node) => node.props.label)).toEqual(['Start frame', '10 s · 480p']);
@@ -370,7 +370,7 @@ describe('Anime Studio', () => {
     auth.state.credits = 500;
     await redraw(tree);
     expect(button(tree)).toMatchObject({ label: 'Make it · 100 credits', disabled: false });
-    expect(words(tree)).toEqual([ANIME_STUDIO_TAGLINE, EDIT_IF_REFUSED_LABEL]);
+    expect(words(tree)).toEqual([ANIME_STUDIO_TAGLINE]);
   });
 
   it('says why, and reads the balance again, when a refusal for credits carries no count', async () => {
@@ -396,15 +396,13 @@ describe('Anime Studio', () => {
 
   it('edits a refused scene unless the person takes the tick off (owner, 2026-12-27)', async () => {
     const tree = await open();
-    const box = () => hosts(tree, 'pressable').find((node) => node.props.accessibilityRole === 'checkbox')!;
-    expect(box().props).toMatchObject({ accessibilityLabel: EDIT_IF_REFUSED_LABEL, accessibilityState: { checked: true, disabled: false } });
-    expect(hosts(tree, 'square-check')).toHaveLength(1);
+    const box = () => hosts(tree, 'check-row')[0].props;
+    expect(box()).toMatchObject({ label: EDIT_IF_REFUSED_LABEL, checked: true, disabled: false });
     // Nothing on the screen says a second try is free, which read as costing no credits at all.
     expect(words(tree).join(' ')).not.toMatch(/free|one price/i);
 
-    await press(box().props.onPress);
-    expect(box().props.accessibilityState.checked).toBe(false);
-    expect(hosts(tree, 'square')).toHaveLength(1);
+    await press(() => box().onChange(false));
+    expect(box().checked).toBe(false);
     await type(tree, 'a ronin vs a mecha');
     await press(button(tree).onPress);
     expect(api.startAnimeStudioRun.mock.calls[0][0]).toMatchObject({ editIfRefused: false });

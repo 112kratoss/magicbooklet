@@ -6,7 +6,7 @@
  * its own fields for the box (`AnimeStudioClient.tsx`); the rest is the same for all.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import clsx from 'clsx';
 import { Clapperboard, ImagePlus, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
@@ -63,6 +63,15 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
     [],
   );
   const qualityOptions = useMemo(() => ANIME_STUDIO_QUALITIES.map((value) => ({ value, label: value })), []);
+  // The server draws the box ticked. One unticked before the page's script ran is heard by nobody, and the box's
+  // next render ticks it again (`useFieldValueBeforeHydration`, for a box): what it shows as the page mounts counts.
+  const editBoxRef = useRef<HTMLInputElement>(null);
+  const editBoxReadRef = useRef(false);
+  useLayoutEffect(() => {
+    if (editBoxReadRef.current) return;
+    editBoxReadRef.current = true;
+    if (editBoxRef.current?.checked === false) setEditIfRefused(false);
+  }, [setEditIfRefused]);
 
   return (
     <TemplatePageShell>
@@ -99,6 +108,7 @@ export function StudioTemplatePage({ name, tagline, studio, children }: {
             </div>
             <label className="flex min-h-11 items-center gap-3 text-sm text-[var(--ui-text-secondary)]">
               <input
+                ref={editBoxRef}
                 type="checkbox"
                 checked={editIfRefused}
                 onChange={(event) => setEditIfRefused(event.target.checked)}
@@ -195,7 +205,7 @@ export function StudioIdeaField({ id, label, placeholder, value, onChange }: {
         style={{ fieldSizing: 'content' }}
       />
       {count ? (
-        <p id={`${id}-count`} className={clsx('mt-1 text-xs', count.tooLong ? 'text-red-300' : 'text-[var(--ui-text-muted)]')}>{count.label}</p>
+        <Text variant="caption" id={`${id}-count`} className={clsx('mt-1', count.tooLong && 'text-red-300')}>{count.label}</Text>
       ) : null}
     </div>
   );

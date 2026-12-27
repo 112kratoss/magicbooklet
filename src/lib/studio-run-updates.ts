@@ -36,7 +36,8 @@ export type StudioScriptTold = Readonly<{
 /** A picture or a clip a run made, and what it took. */
 export type StudioMade = Readonly<{ generationId: string; credits: number; model: string | null; took: string | null }>;
 
-type StepRow = Pick<AnimeStudioRunRow, 'status' | 'write_try' | 'busy_since' | 'pending_rewrite' | 'duration_seconds'> & Partial<Pick<AnimeStudioRunRow, 'frame_try' | 'video_try'>>;
+type StepRow = Pick<AnimeStudioRunRow, 'status' | 'write_try' | 'busy_since' | 'pending_rewrite' | 'duration_seconds'>
+  & Partial<Pick<AnimeStudioRunRow, 'frame_try' | 'video_try' | 'unchecked_since'>>;
 
 /** What a step says as it is saved, in order: nothing of one that changes nothing the person would know. */
 export function studioSteps(
@@ -52,8 +53,9 @@ export function studioSteps(
     default:
   }
   if (patch.pending_rewrite) {
-    const model = patch.pending_rewrite.refusedStep === 'frame' ? 'image' : 'video';
-    return [{ text: `The ${model} model turned this one down. We are changing the words and trying again.` }];
+    const { refusal, refusedStep } = patch.pending_rewrite;
+    const who = refusal === 'prompt_gate' ? 'Our own check' : `The ${refusedStep === 'frame' ? 'image' : 'video'} model`;
+    return [{ text: `${who} turned this one down. We are changing the words and trying again.` }];
   }
   const said: StudioStep[] = [];
   if (patch.scene?.asTyped) {
@@ -81,9 +83,10 @@ export function studioSteps(
   }
   if (patch.write_try !== undefined && patch.write_try > row.write_try) said.push({ text: 'The writer did not finish. We are asking again.' });
   if (row.status === 'drawing' && patch.status === 'filming') said.push(withMade('The first frame is ready.', 'image', made.frame));
-  if (patch.frame_generation_id) said.push({ text: (row.frame_try ?? 0) > 1 ? 'Drawing the first frame again.' : 'Drawing the first frame.' });
-  if (patch.video_generation_id) said.push({ text: (row.video_try ?? 0) > 1 ? 'Filming it again.' : `Filming all ${row.duration_seconds} seconds. This usually takes a few minutes.` });
+  if (patch.frame_generation_id) said.push({ text: (row.frame_try ?? 0) > 1 ? 'Asking for the first frame again.' : 'Drawing the first frame.' });
+  if (patch.video_generation_id) said.push({ text: (row.video_try ?? 0) > 1 ? 'Asking for the film again.' : `Filming all ${row.duration_seconds} seconds. This usually takes a few minutes.` });
   if (patch.busy_since && !row.busy_since) said.push({ text: 'The studio is busy. We are waiting for our turn.' });
+  if (patch.unchecked_since && !row.unchecked_since) said.push({ text: 'Our check of the picture did not go through. We are trying it again.' });
   return said;
 }
 

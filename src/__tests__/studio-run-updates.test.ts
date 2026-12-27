@@ -26,14 +26,19 @@ describe('a run\'s messages', () => {
     const said = (patch: object) => studioSteps(row, patch as never).map(({ text }) => text);
     expect(said({ pending_rewrite: { ...rewrite, refusedStep: 'video' }, status: 'writing' })).toEqual(['The video model turned this one down. We are changing the words and trying again.']);
     expect(said({ pending_rewrite: { ...rewrite, refusedStep: 'frame' }, status: 'writing' })[0]).toContain('The image model');
+    // Refused by us, it was sent to nobody.
+    expect(said({ pending_rewrite: { ...rewrite, refusal: 'prompt_gate', refusedStep: 'video' }, status: 'writing' })[0]).toMatch(/^Our own check turned this one down\./);
     expect(said({ video_generation_id: null, video_try: 2 })).toEqual(['The video model turned this one down. We are sending it again as it is.']);
     expect(said({ video_generation_id: null, video_try: 2, resends_used: 1 })).toEqual(['The video service lost this one. We are sending it again.']);
     expect(said({ frame_generation_id: null, frame_try: 2, resends_used: 1 })).toEqual(['The image service lost this one. We are sending it again.']);
     expect(said({ busy_since: '2026-12-27T10:00:00Z' })).toEqual(['The studio is busy. We are waiting for our turn.']);
     expect(studioSteps({ ...row, busy_since: '2026-12-27T10:00:00Z' }, { busy_since: '2026-12-27T10:00:00Z' })).toEqual([]);
-    expect(studioSteps({ ...row, video_try: 2 }, { video_generation_id: 'b' })).toEqual([{ text: 'Filming it again.' }]);
+    expect(studioSteps({ ...row, video_try: 2 }, { video_generation_id: 'b' })).toEqual([{ text: 'Asking for the film again.' }]);
     expect(studioSteps({ ...row, video_try: 1 }, { video_generation_id: 'a' })).toEqual([{ text: 'Filming all 15 seconds. This usually takes a few minutes.' }]);
-    expect(studioSteps({ ...row, frame_try: 2 }, { frame_generation_id: 'b' })).toEqual([{ text: 'Drawing the first frame again.' }]);
+    expect(studioSteps({ ...row, frame_try: 2 }, { frame_generation_id: 'b' })).toEqual([{ text: 'Asking for the first frame again.' }]);
+    const unchecked = { unchecked_since: '2026-12-27T10:00:00Z' };
+    expect(said(unchecked)).toEqual(['Our check of the picture did not go through. We are trying it again.']);
+    expect(studioSteps({ ...row, ...unchecked }, unchecked)).toEqual([]);
     // Bookkeeping says nothing, and why a run ended is said by its failure.
     for (const quiet of [{ frame_try: 1 }, { write_try: 0 }, { writer_charge: null }, { status: 'failed' }]) expect(said(quiet)).toEqual([]);
   });

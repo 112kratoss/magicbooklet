@@ -15,6 +15,9 @@ import {
   type SeedancePreviewFinishOption,
 } from '@/lib/seedance-preview/seedance-preview';
 
+/** The offer's prices, or the start of the one they picked. */
+export type PreviewFinishWait = 'price' | 'start';
+
 /**
  * "Make final" on a preview (`lib/seedance-preview/`), from a creation's menu and from a template's
  * scene: the offer's prices load, then the person picks one of its resolutions in the app's action
@@ -23,8 +26,8 @@ import {
  * (No try…finally: React Compiler skips the whole hook for it.)
  */
 export function usePreviewFinish({ onPending, onStarted }: {
-  /** The person is waiting on the server, and then no longer. */
-  onPending?: (waiting: boolean) => void;
+  /** What the person is waiting on the server for, and null once it has answered. */
+  onPending?: (waitingFor: PreviewFinishWait | null) => void;
   /** A finish has started, after the person was told so. */
   onStarted?: () => Promise<void> | void;
 }) {
@@ -40,7 +43,7 @@ export function usePreviewFinish({ onPending, onStarted }: {
     const key = keysRef.current.get(keyName)
       ?? `finish:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;
     keysRef.current.set(keyName, key);
-    onPending?.(true);
+    onPending?.('start');
     const failure = await api.startSeedancePreviewFinish(
       generationId,
       { resolution: option.resolution, expectedCostCredits: option.costCredits },
@@ -51,7 +54,7 @@ export function usePreviewFinish({ onPending, onStarted }: {
       invalidateActiveGenerations(queryClient, identityUserId);
       return null;
     }, (error: unknown) => ({ error }));
-    onPending?.(false);
+    onPending?.(null);
     finishingRef.current = false;
     if (!failure) {
       keysRef.current.delete(keyName);
@@ -72,13 +75,13 @@ export function usePreviewFinish({ onPending, onStarted }: {
 
   return async (generationId: string, model: string | null | undefined) => {
     if (finishingRef.current) return;
-    onPending?.(true);
+    onPending?.('price');
     const offer = await api.getSeedancePreviewFinish(generationId).catch((error: unknown) => {
       haptic.error();
       showErrorDialog(SEEDANCE_PREVIEW_WORDS.loadFailed, error);
       return null;
     });
-    onPending?.(false);
+    onPending?.(null);
     if (!offer) return;
     if (offer.state !== 'open' || offer.options.length === 0) {
       showMessageDialog({

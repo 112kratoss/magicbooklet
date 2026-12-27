@@ -27,7 +27,7 @@ export function StudioRunSteps({ run, renderMedia }: { run: AnimeStudioRunView; 
       {run.updates.map((update, index) => (
         <li key={`${update.at}-${index}`} className="flex flex-col gap-2">
           <div className="flex gap-3">
-            <Text as="span" variant="bodySm" className="w-10 shrink-0 tabular-nums">{studioRunClock(run.createdAt, update.at)}</Text>
+            <Text as="span" variant="bodySm" className="min-w-10 shrink-0 tabular-nums">{studioRunClock(run.createdAt, update.at)}</Text>
             <div className="min-w-0 flex-1"><Step update={update} latest={!finished && index === run.updates.length - 1} /></div>
           </div>
           {/* The finished clip is already on the panel, above its steps. */}
@@ -85,7 +85,7 @@ function Fold({ summary, children }: { summary: ReactNode; children: ReactNode }
   const Chevron = open ? ChevronUp : ChevronDown;
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="ui-focus-ring flex cursor-pointer list-none items-start justify-between gap-3 rounded-ui-md [&::-webkit-details-marker]:hidden">
+      <summary className="ui-focus-ring flex min-h-11 cursor-pointer list-none items-start justify-between gap-3 rounded-ui-md [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">{summary}</span>
         <Chevron className="mt-1 h-4 w-4 shrink-0 text-[var(--ui-text-muted)]" aria-hidden />
       </summary>
