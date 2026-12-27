@@ -7,6 +7,7 @@ import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import type { Brought } from '@/lib/video-edit-bring';
 import { setShot } from '@/lib/video-edit-ops';
+import { asSeen } from '@/lib/video-edit-sources';
 import { shotAt } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { fileOfRoom, useEditPlan, useEditPlayer, useEditRoom, useEditSource } from '@/lib/use-video-edit';
@@ -23,7 +24,7 @@ export type EditCompared = Brought & { media: 'clip' | 'picture' };
 export default function EditReference({ reference, onClose }: { reference: EditCompared; onClose: () => void }) {
   const room = useEditRoom();
   const { studio, sources, media } = room;
-  const state = useEditSource(reference.source);
+  const state = asSeen(useEditSource(reference.source));
   const plan = useEditPlan();
   const here = useEditPlayer(({ time }) => shotAt(plan, time)?.index ?? -1);
   const clip = useRef<HTMLVideoElement | null>(null);
