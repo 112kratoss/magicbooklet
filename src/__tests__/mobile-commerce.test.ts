@@ -1297,6 +1297,44 @@ describe('mobile commerce helpers', () => {
     // The sandbox receipt settles under the reporting store, so an id already on
     // file keeps the same external order id and stays idempotent on restore.
     expect(orderIds).toContain(buildMobileExternalOrderId('app_store', '2000000123456700'));
+    // Nobody paid for it, so it alone is marked for the admin console.
+    expect(fakeSupabase.rpcCalls.filter((call) => call.name === 'record_mobile_store_charge').map((call) => call.args))
+      .toEqual([{
+        p_external_order_id: buildMobileExternalOrderId('app_store', '2000000123456700'),
+        p_user_id: userId,
+        p_product_id: 'magicbooklet.credits.starter',
+        p_price: null,
+        p_currency: null,
+        p_country_code: null,
+        p_is_test: true,
+      }]);
+  });
+
+  it('marks a test purchase behind the answer, and never fails it for the mark', async () => {
+    const fakeSupabase = createCreditSupabase({ credits: 100 });
+    const { rpc } = fakeSupabase.client;
+    vi.spyOn(fakeSupabase.client, 'rpc').mockImplementation(((name: string, args: Record<string, unknown>) => (
+      name === 'record_mobile_store_charge'
+        ? Promise.reject(new Error('connection reset'))
+        : rpc.call(fakeSupabase.client, name, args)
+    )) as never);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const behind: Array<() => Promise<unknown>> = [];
+
+    await expect(completeMobileCreditPurchase({
+      adminSupabase: fakeSupabase.client,
+      userId,
+      productId: 'magicbooklet.credits.starter',
+      provider: 'app_store',
+      transactionId: '2000000123456700',
+      isTestPurchase: true,
+      runAfterResponse: (task) => { behind.push(task); },
+    })).resolves.toMatchObject({ success: true, credits: 600 });
+
+    expect(fakeSupabase.client.rpc).not.toHaveBeenCalledWith('record_mobile_store_charge', expect.anything());
+    await expect(behind[0]()).resolves.toBeUndefined();
+    expect(fakeSupabase.client.rpc).toHaveBeenCalledWith('record_mobile_store_charge', expect.objectContaining({ p_is_test: true }));
+    expect(errors).toHaveBeenCalled();
   });
 
   // Regression: sandbox receipts were settled under `app_store` long before the

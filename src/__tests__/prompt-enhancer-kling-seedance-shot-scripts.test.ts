@@ -85,6 +85,19 @@ const ONE_BEAT_PLAN = {
   })],
 };
 
+describe('a shot whose lines and sentences come in turn', () => {
+  it('writes them in the order the planner gave them', () => {
+    // Every line went behind the last sentence for a while: the sign stood before the words that
+    // come before it (review of #1215).
+    const shots = [shot({ index: 1, dialogue: 'MIRA: "I am here now"\nThe sign on the door reads "OPEN TODAY"' }), shot({ index: 2 })];
+    for (const model of ['kling-4.0', 'seedance-2-5']) {
+      const prompt = enhanced(model, { ...PLAN, dialogue: '', shots }, { duration: 10 }, 'a baker opens her shop');
+      expect(prompt, model).toContain('I am here now');
+      expect(prompt.indexOf('I am here now'), model).toBeLessThan(prompt.indexOf('OPEN TODAY'));
+    }
+  });
+});
+
 describe('a Kling 4.0 clip of more than one beat', () => {
   const prompt = enhanced('kling-4.0', PLAN, { duration: 10 }, REQUEST);
   const lines = prompt.split('\n');

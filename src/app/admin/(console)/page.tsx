@@ -5,15 +5,18 @@ import {
   ChartColumn,
   ChevronRight,
   CircleDot,
+  Coins,
   FileImage,
   Sparkles,
   UserRound,
   Users,
+  Wallet,
 } from 'lucide-react';
 
 import { Surface, Text } from '@/components/DesignSystem';
 import { adminAlertWords, type AdminAlertWords } from '@/lib/admin-alert-words';
 import { requireAdminIdentity } from '@/lib/admin-auth';
+import { CREDIT_COVER_ACTIVE_DAYS } from '@/lib/admin-credit-cover';
 import { collectAdminOverview, type AdminOverviewNeed } from '@/lib/admin-overview-service';
 import { hasConfiguredBackendAlertDelivery } from '@/lib/backend-alert-transport';
 import type { BackendAlert } from '@/lib/backend-alerts';
@@ -59,6 +62,12 @@ const WHO_LABELS: Record<AdminAlertWords['who'], string> = {
   nobody: 'Nothing to do',
 };
 const WHO_ORDER = Object.keys(WHO_LABELS);
+
+/** Whether to put credits on the Kie account, said beside the figures it is judged by. */
+function rechargeBadge(recharge: boolean | null): { status: string; tone: AdminStatusTone } {
+  if (recharge === null) return { status: 'unknown', tone: 'neutral' };
+  return recharge ? { status: 'Recharge Kie', tone: 'warning' } : { status: 'Enough in Kie', tone: 'ok' };
+}
 
 function capitalized(words: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -167,7 +176,7 @@ function AlertItem({ row: { words, alerts, failing } }: { row: AlertRow }) {
 
 export default async function AdminOverviewPage() {
   await requireAdminIdentity();
-  const { needs, counters, dashboard, dashboardError } = await collectAdminOverview(createServiceClient());
+  const { needs, counters, credits, dashboard, dashboardError } = await collectAdminOverview(createServiceClient());
   const alerts = alertRows(dashboard?.alerts ?? []);
 
   return (
@@ -192,6 +201,30 @@ export default async function AdminOverviewPage() {
             {needs.map((need) => <NeedRow key={need.key} need={need} />)}
           </ul>
         )}
+      </section>
+
+      <section className="mt-8">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <Text as="h2" variant="cardTitle">Credits</Text>
+          <StatusBadge {...rechargeBadge(credits.recharge)} />
+        </div>
+        <Text variant="bodySm" className="mb-3">{credits.verdict}</Text>
+        <div className="grid grid-cols-2 gap-3">
+          <StatCard
+            label="Total user credits"
+            value={credits.held}
+            hint={`${credits.heldActive.toLocaleString()} with people active in the last ${CREDIT_COVER_ACTIVE_DAYS} days`}
+            icon={Coins}
+            href="/admin/users?kind=all&sort=credits"
+          />
+          <StatCard
+            label="Credits in Kie"
+            value={credits.kie ?? '—'}
+            hint={credits.kieReadAt ? `Read ${formatTimestamp(credits.kieReadAt)}, once an hour` : 'No reading yet'}
+            icon={Wallet}
+            tone={credits.recharge ? 'danger' : 'neutral'}
+          />
+        </div>
       </section>
 
       <section className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-3">

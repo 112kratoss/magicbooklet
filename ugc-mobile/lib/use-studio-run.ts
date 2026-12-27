@@ -26,6 +26,7 @@ import { useAuth } from '@/lib/auth';
 import { haptic } from '@/lib/haptics';
 import { pickMedia, uploadPickedMedia } from '@/lib/media';
 import { createPostCreateKey } from '@/lib/post-create-key';
+import { runWeightedUploadQueue, UploadCancelledError } from '@/lib/upload-file';
 
 /** One of the person's own pictures, on the phone until its scene is made. */
 export type PickedPicture = { uri: string; mimeType: string | null; fileName: string | null; sizeBytes: number | null };
@@ -205,6 +206,8 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
     const account = accountRef.current;
     const accountLeft = () => accountRef.current !== account;
     const upload = async (picked: PickedPicture): Promise<AnimeStudioFrame> => {
+      // A page whose turn comes after that is not sent: it would go into the next account's folder.
+      if (accountLeft()) throw new UploadCancelledError();
       const kept = uploads.get(picked.uri);
       if (kept) return kept;
       setStart({ phase: 'uploading' });
@@ -221,13 +224,16 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
     };
     let uploaded: AnimeStudioFrame[] = [];
     if (pictures.length) {
-      try {
-        uploaded = await Promise.all(pictures.map(upload));
-      } catch (error) {
-        if (!accountLeft()) setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your picture could not be uploaded.' });
+      // Two at a time: each holds a quarter of the account's room for uploads until it lands, so four
+      // sent together were refused. Those that land are kept for the next press.
+      const { successes, failures } = await runWeightedUploadQueue(pictures.map((item) => ({ item, kind: 'image' as const })), upload);
+      if (accountLeft()) return;
+      if (failures.length) {
+        const { error } = failures[0];
+        setStart({ phase: 'error', message: error instanceof Error ? error.message : 'Your picture could not be uploaded.' });
         return;
       }
-      if (accountLeft()) return;
+      uploaded = successes.map(({ result }) => result);
     }
     setStart({ phase: 'starting' });
     let answer: { run?: unknown };

@@ -57,6 +57,24 @@ describe('parseRevenueCatRefundEvent store-reported price capture', () => {
     }
   });
 
+  it('captures the country the buyer was seen in, apart from the price', () => {
+    expect(parseRevenueCatRefundEvent(purchaseEvent({ country_code: 'US' }))).toMatchObject({
+      kind: 'purchase',
+      event: { storeCountryCode: 'US', storeReportedPrice: null },
+    });
+
+    for (const country_code of [undefined, null, '', 'usa', 'us', 1]) {
+      expect(parseRevenueCatRefundEvent(purchaseEvent({
+        country_code,
+        price_in_purchased_currency: 4.99,
+        currency: 'USD',
+      }))).toMatchObject({
+        kind: 'purchase',
+        event: { storeCountryCode: null, storeReportedPrice: 4.99 },
+      });
+    }
+  });
+
   it('accepts a zero price for genuinely free store transactions', () => {
     const parsed = parseRevenueCatRefundEvent(purchaseEvent({
       price_in_purchased_currency: 0,

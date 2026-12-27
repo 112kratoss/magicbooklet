@@ -587,10 +587,14 @@ export function catalogRunEnhancementInputs(
     const [asset] = sent((slot) => slot.role === role);
     return asset ? { url: asset.url ?? null } : null;
   };
-  const elementReferences = new Map<string, string>();
+  const elementReferences = new Map<string, { displayName: string; imageUrl?: string }>();
+  const pictures = new Set(sent((slot) => slot.role === 'reference' && slot.kind === 'image'));
   for (const asset of sent(namesReferences)) {
     if (asset.handle && !elementReferences.has(asset.handle)) {
-      elementReferences.set(asset.handle, asset.displayName ?? asset.handle.slice(1));
+      elementReferences.set(asset.handle, {
+        displayName: asset.displayName ?? asset.handle.slice(1),
+        ...(pictures.has(asset) && asset.url ? { imageUrl: asset.url } : {}),
+      });
     }
   }
   return {
@@ -598,7 +602,7 @@ export function catalogRunEnhancementInputs(
     endFrame: frame('endFrame'),
     referenceImageCount: sent((slot) => slot.role === 'reference' && slot.kind === 'image' && slot.key !== SUBJECT_IMAGES_SLOT_KEY).length,
     hasReferenceVideo: sent((slot) => slot.role === 'reference' && slot.kind === 'video').length > 0,
-    elementReferences: [...elementReferences].map(([handle, displayName]) => ({ handle, displayName })),
+    elementReferences: [...elementReferences].map(([handle, reference]) => ({ handle, ...reference })),
   };
 }
 

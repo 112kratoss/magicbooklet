@@ -141,6 +141,22 @@ describe('the tabs of a person’s page', () => {
     expect(mocks.generations).not.toHaveBeenCalled();
   });
 
+  it('says which purchases were tests in the store, and what the others were charged', async () => {
+    const bought = { kind: 'mobile-iap', status: 'active', credits: 500, createdAt: '2026-12-21T00:00:00.000Z', reference: 'starter' };
+    mocks.detail.mockResolvedValue({ ...DETAIL, purchases: [
+      { ...bought, id: 'sale', amountSubunits: 499, currency: 'USD', country: 'US', atListPrice: false, isTest: false },
+      { ...bought, id: 'store-test', amountSubunits: 41500, currency: 'INR', country: null, atListPrice: true, isTest: true },
+    ] });
+
+    const [sale, test] = [...(await draw({ tab: 'money' })).matchAll(/<tr.*?<\/tr>/g)].map(([row]) => row).slice(-2);
+
+    expect(sale).toContain('>Mobile IAP<');
+    expect(sale).toContain('$4.99');
+    expect(sale).toContain('>United States<');
+    expect(test).toContain('>Mobile IAP, a store test<');
+    expect(test).toContain('our list price');
+  });
+
   it('keeps every form that changes the account under Actions', async () => {
     const html = await draw({ tab: 'actions' });
     for (const form of FORMS) expect(html).toContain(form);

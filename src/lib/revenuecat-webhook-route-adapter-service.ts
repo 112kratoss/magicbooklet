@@ -7,6 +7,7 @@ import { applyPrivateNoStoreApiResponseHeaders } from '@/lib/api-cache';
 import {
   completeMobilePurchase,
   reconcileMobilePurchaseAdjustment,
+  recordMobileStoreCharge,
   resolveMobileCreditProduct,
   resolveMobilePurchaseAuthority,
   verifyMobilePurchase,
@@ -31,6 +32,7 @@ type RevenueCatWebhookRouteDependencies = {
   logError?: typeof logBackendRouteError;
   parseRevenueCatRefundEvent?: typeof parseRevenueCatRefundEvent;
   readBoundedWebhookBody?: typeof readBoundedWebhookBody;
+  recordMobileStoreCharge?: typeof recordMobileStoreCharge;
   recordPaymentWebhookProcessingFailure?: typeof recordPaymentWebhookProcessingFailure;
   resolveMobileCreditProduct?: typeof resolveMobileCreditProduct;
   resolveMobilePurchaseAuthority?: typeof resolveMobilePurchaseAuthority;
@@ -53,6 +55,8 @@ function resolveDependencies(dependencies: RevenueCatWebhookRouteDependencies | 
       dependencies?.parseRevenueCatRefundEvent ?? parseRevenueCatRefundEvent,
     readBoundedWebhookBody:
       dependencies?.readBoundedWebhookBody ?? readBoundedWebhookBody,
+    recordMobileStoreCharge:
+      dependencies?.recordMobileStoreCharge ?? recordMobileStoreCharge,
     recordPaymentWebhookProcessingFailure:
       dependencies?.recordPaymentWebhookProcessingFailure
       ?? recordPaymentWebhookProcessingFailure,
@@ -145,7 +149,24 @@ async function handleRevenueCatWebhookPOST(
         transactionId: verified.transactionId,
         storeReportedPrice: event.storeReportedPrice,
         storeReportedCurrency: event.storeReportedCurrency,
+        isTestPurchase: verified.raw?.is_sandbox,
       });
+
+      // The buyer has their credits by now, so a figure only the admin console
+      // reads must not turn this answer into a redelivery.
+      try {
+        await dependencies.recordMobileStoreCharge(adminSupabase, {
+          userId: event.userId,
+          productId: event.productId,
+          provider: verified.provider,
+          transactionId: verified.transactionId,
+          price: event.storeReportedPrice,
+          currency: event.storeReportedCurrency,
+          countryCode: event.storeCountryCode,
+        });
+      } catch (error) {
+        dependencies.logError('RevenueCat store charge was not recorded:', error);
+      }
 
       return NextResponse.json({
         received: true,

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { crc32 } from 'node:zlib';
 
 import sharp from 'sharp';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -25,7 +25,7 @@ import {
   settledReading,
   sheetsToDraw,
 } from '@/lib/manga-close-look';
-import { MANGA_ANSWERING_LINE_RULE } from '@/lib/manga-page-reading';
+import { mangaAnsweringLineRules } from '@/lib/manga-page-reading';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
 import { cutMangaPanels, mangaCutArea, mangaPageSize } from '@/lib/manga-panel-cuts';
 import {
@@ -156,7 +156,15 @@ describe('the asks', () => {
     expect(buildMangaStoryPrompt(15)).toMatch(/dSpeakers: .*saw the whole page.*outside the panel/);
     for (const field of MANGA_STORY_SCHEMA.required as string[]) expect(buildMangaStoryPrompt(15)).toContain(field);
     // Both who plan the film, or the one that stands in when the other fails drops the comic's last word.
-    for (const prompt of [buildMangaStoryPrompt(15), buildMangaReadingPrompt(2, { durationSeconds: 15 })]) expect(prompt).toContain(MANGA_ANSWERING_LINE_RULE);
+    for (const prompt of [buildMangaStoryPrompt(15), buildMangaReadingPrompt(2, { durationSeconds: 15 })]) for (const rule of mangaAnsweringLineRules(15)) expect(prompt).toContain(rule);
+  });
+
+  it('take no colour for a garment nobody saw: a guess beat the reader who had the page', () => {
+    // Read as "loose pale trousers", and filmed black: both sheets were drawn from panels that cut them off,
+    // and said "mostly cropped" and "mostly out of frame" beside the dark they gave them (2026-12-27).
+    expect(MANGA_SHEET_PROMPT).toMatch(/lLegs: .*light where they are paper with lines on it whatever is worn above.*"not shown", with no colour, where every picture cuts them off/);
+    expect(MANGA_CAST_PROMPT).toMatch(/not shown, cropped, cut off.*mostly out of frame did not see it: the colour it gives is a guess and counts for nothing, also when both sheets guess the same/);
+    expect(MANGA_CAST_PROMPT).toMatch(/or none is left, and you know the character, it is what they wear in the part of their story/);
   });
 
   it('name a character only to somebody who knows them, and never repeat the clothes being checked', () => {
@@ -170,6 +178,14 @@ describe('the asks', () => {
     const told = mangaPanelLookRequest(DUEL.cast, [{ screenName: 'THE COURIER', answer: { ...SHEET, dHair: 'Cropped, white.', hTop: 'A sleeveless wrap.', lLegs: 'Black trousers.' } }]);
     expect(told).toContain('THE COURIER: Cropped, white. A sleeveless wrap. The cloth ends at the shoulder. Bare skin with two black bands. Black trousers. Carries: none.');
     expect(told).toContain('THE GUARD: shaved head; blue coat');
+    // Whose kick it is in a panel with no face hangs on the trousers: what the sheet could not see is told as first read.
+    const withLegs = (lLegs: string) => mangaPanelLookRequest([{ ...DUEL.cast[0], look: 'A lean runner in loose pale trousers.' }], [{ screenName: 'THE COURIER', answer: { ...SHEET, dHair: 'Cropped, white.', lLegs } }]);
+    for (const cropped of ['Not shown.', 'Legs are not shown.'].map(withLegs)) {
+      expect(cropped).toMatch(/THE COURIER: Cropped, white\..*As first read: A lean runner in loose pale trousers\./);
+    }
+    // One arm out of sight takes nothing from the other.
+    expect(withLegs('Right leg not shown; left leg bare with two black bands.')).toContain('left leg bare with two black bands. As first read');
+    expect(withLegs('Light loose trousers; hems not shown.')).not.toContain('As first read');
   });
 
   it('send who settles them every account, each under its panel or its character', () => {
@@ -192,6 +208,15 @@ describe('the reading once it is settled', () => {
   const settle = (change: Partial<Settled> = {}, looked = { panels: [1, 2, 4], sheets: ['THE COURIER', 'THE GUARD'] }) => (
     settledReading<(typeof DUEL.cast)[number], typeof reading & { action?: boolean }>(reading, { story: STORY, cast: DESIGN, ...change }, looked)
   );
+
+  it('stays the fight its first reader saw, whatever an editor without the pictures calls it', () => {
+    // A fight and a blast that end on two lines were called a talk, and directed as one (2026-12-27).
+    const called = (cActionStory: boolean, action?: boolean) => settledReading({ ...reading, ...(action === undefined ? {} : { action }) }, { story: { ...STORY, cActionStory }, cast: DESIGN }, { panels: [1], sheets: [] }).action;
+    expect(called(false, true)).toBe(true);
+    expect(called(true, false)).toBe(true);
+    expect(called(false, false)).toBe(false);
+    for (const prompt of [buildMangaStoryPrompt(15), buildMangaReadingPrompt(2, { durationSeconds: 15 })]) expect(prompt).toMatch(/Room for them is made of other talk and of looks, never of an act/);
+  });
 
   it('tells each act as it was seen close up, and says plainly when a blow does not land', () => {
     const { panels, gist, outcome, plan, action } = settle();
@@ -381,6 +406,122 @@ describe('looking closer, as a part of the write of its own', () => {
     expect(settled.scene).toContain('stops it on his raised forearm');
     expect(settled.reading.cast[0].look).toBe(LOOK);
     expect(settled.toSettle).toBeUndefined();
+  });
+
+  describe('with a server call of its own', () => {
+    const CALL = 565_000;
+    const pages = { pageUrls: ['https://s/1.png'], durationSeconds: 15, quality: '480p', opening: 'panel', rewrite: null } as const;
+    type Reply = { enhancedPrompt: string };
+    /** The studio, with each ask of Opus answered after so many seconds, in the order they are made; the last for all that follow. */
+    const slowOpus = (change: Parameters<typeof studio>[0], seconds: number[]) => {
+      const made = studio(change);
+      const answers = made.deps.read as unknown as (...ask: unknown[]) => Promise<Reply>;
+      let asked = 0;
+      const read = ((...ask: unknown[]) => {
+        if (ask[0] !== 'claude-opus-5.5') return answers(...ask);
+        const after = seconds[Math.min(asked, seconds.length - 1)];
+        asked += 1;
+        return new Promise<Reply>((resolve, reject) => { setTimeout(() => answers(...ask).then(resolve, reject), after * 1_000); });
+      }) as never;
+      return { ...made, deps: { ...made.deps, read } };
+    };
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('waits for the sheets and for the settling of them, which took up to 271 s, and asks nobody twice', async () => {
+      const { deps, read, asks } = slowOpus({}, [100, 100, 271]);
+      const begun = await read();
+      const looked = lookCloser(begun, { ...pages, answerBy: Date.now() + CALL }, deps);
+      await vi.advanceTimersByTimeAsync(375_000);
+      const settled = await looked;
+      expect(settled.reading.cast[0].look).toBe(LOOK);
+      expect(settled.toSettle).toBeUndefined();
+      expect(asks.filter(({ by }) => by === 'claude-opus-5.5')).toHaveLength(3);
+      expect(asks.filter(({ by }) => by === 'everyday')).toHaveLength(0);
+    });
+
+    it('goes on in a call of its own once the sheets took most of this one, and draws none of them again', async () => {
+      const { deps, read, asks } = slowOpus({ panel: { ...PANEL_LOOK, eResult: 'lands' }, blow: PANEL_LOOK }, [400, 400, 60]);
+      const looked = lookCloser(await read(), { ...pages, answerBy: Date.now() + CALL }, deps);
+      await vi.advanceTimersByTimeAsync(460_000);
+      const waiting = await looked;
+      expect(waiting.toLookCloser).toMatchObject({ sheets: [{}, {}, {}, {}], panels: [{}, {}, {}, {}, {}] });
+      expect(waiting).toMatchObject({ unfinished: true });
+      const seen = asks.length;
+      const again = lookCloser(waiting, { ...pages, answerBy: Date.now() + CALL }, deps);
+      await vi.advanceTimersByTimeAsync(200_000);
+      const done = await again;
+      expect(done.toLookCloser).toBeUndefined();
+      expect(done.scene).toContain('stops it on his raised forearm');
+      const later = asks.slice(seen).map(({ system }) => system);
+      expect(later.some((system) => system === MANGA_SHEET_PROMPT)).toBe(false);
+      expect(later.filter((system) => system === MANGA_PANEL_LOOK_PROMPT)).toHaveLength(3);
+    });
+
+    it('holds the film to the age a sheet wrote down, whatever becomes of the next call', async () => {
+      const { deps, read } = slowOpus({ sheet: { ...SHEET, aArms: 'The bare arms of a schoolboy.' } }, [440]);
+      const looked = lookCloser(await read(), { ...pages, answerBy: Date.now() + CALL }, deps);
+      await vi.advanceTimersByTimeAsync(441_000);
+      const waiting = await looked;
+      expect(waiting.toLookCloser).toMatchObject({ sheets: [{}, {}, {}, {}], panels: null });
+      expect(waiting.reading.underAge).toBe(true);
+      const failed = await lookCloser(waiting, { ...pages, answerBy: Date.now() + CALL }, { ...deps, cut: (async () => { throw new Error('no page'); }) as never });
+      expect(failed.reading.underAge).toBe(true);
+    });
+
+    it('gives up an ask of GPT-6.3 Astra that hangs twice, which nothing tells from one still thinking, long before the call is over', async () => {
+      // Without a stream there is no silence to hear: two hung asks about one panel held a write up for the rest of its call.
+      const hangingAt = (made: ReturnType<typeof studio>, hangs: (system: string, user: string) => boolean) => {
+        const answers = made.deps.read as unknown as (...ask: unknown[]) => Promise<Reply>;
+        return ((...ask: unknown[]) => (ask[0] === 'gpt-6.3-astra' && hangs(String(ask[1]), String(ask[2]))
+          ? new Promise<Reply>((_, reject) => { setTimeout(() => reject(new Error('timed out')), (ask[3] as { deadlineMs: number }).deadlineMs); })
+          : answers(...ask))) as never;
+      };
+      for (const hangs of [(system: string) => system === MANGA_PANEL_LOOK_PROMPT, (system: string) => system === MANGA_SHEET_PROMPT, (system: string) => system.startsWith('You are the story editor')]) {
+        const made = studio();
+        const begun = await made.read();
+        let looked: MangaScene | undefined;
+        void lookCloser(begun, { ...pages, answerBy: Date.now() + CALL }, { ...made.deps, read: hangingAt(made, hangs) }).then((scene) => { looked = scene; });
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect(looked).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(55_000);
+        expect(looked).toBeDefined();
+      }
+
+      // The reader too: pages took it up to 127 s, and it is asked again beside itself after 80.
+      const made = studio();
+      let read: MangaScene | undefined;
+      const readingIn = (deps: typeof made.deps) => writeMangaToAnimeScene({
+        idea: '', durationSeconds: 15, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], ideaRefused: false, rewrite: null, answerBy: Date.now() + CALL,
+      }, deps).then((scene) => { read = scene; });
+      void readingIn({ ...made.deps, read: hangingAt(made, (system) => system.startsWith('You read comic pages')) });
+      await vi.advanceTimersByTimeAsync(210_000);
+      expect(read).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(91_000);
+      expect(read).toBeDefined();
+    });
+
+    it('asks Opus once more for a sheet that came back empty, and does without it only after that', async () => {
+      for (const [failures, drawn] of [[1, 4], [2, 3]] as const) {
+        const { deps, read } = studio();
+        const answers = deps.read as unknown as (...ask: unknown[]) => Promise<Reply>;
+        let failed = 0;
+        let whose: unknown;
+        const flaky = (async (...ask: unknown[]) => {
+          if (ask[0] === 'claude-opus-5.5' && ask[1] === MANGA_SHEET_PROMPT && (whose ??= ask[2]) === ask[2] && (failed += 1) <= failures) throw new Error('no answer from claude-opus-5.5');
+          return answers(...ask);
+        }) as never;
+        const designer: string[] = [];
+        const heard = (async (...ask: unknown[]) => {
+          if (ask[1] === MANGA_CAST_PROMPT) designer.push(String(ask[2]));
+          return (flaky as unknown as typeof answers)(...ask);
+        }) as never;
+        const looked = lookCloser(await read(), { ...pages, answerBy: Date.now() + CALL }, { ...deps, read: heard });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await looked;
+        expect(designer[0].match(/ Sheet \d: /g)).toHaveLength(drawn);
+      }
+    });
   });
 
   it('leaves the settling to the next part when the looks took the time of this one', async () => {

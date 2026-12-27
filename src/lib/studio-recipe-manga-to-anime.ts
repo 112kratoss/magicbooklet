@@ -37,6 +37,7 @@ export const MANGA_TO_ANIME_RECIPE: StudioRecipe = {
   // One agent reads the pages, and then two direct the film and check it, each part in time of its own.
   writeBudgetMs: MANGA_WRITE_BUDGET_MS,
   finishBudgetMs: MANGA_DIRECTION_BUDGET_MS,
+  writesInCallsOfItsOwn: true,
   // Read when called, so a test's stand-in for the writer is the one that runs.
   write: (input) => writeMangaToAnimeScene(input),
   words: {

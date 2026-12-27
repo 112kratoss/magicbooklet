@@ -290,6 +290,9 @@ const PUBLIC_ROUTES = [
   '/api/app-version',
   '/api/contact',
   '/api/fx',
+  // How many credits signing up gives, for the texts drawn before anyone has: no identity is read,
+  // and every caller gets the same cacheable answer. An account's own standing is `/api/credits/welcome`.
+  '/api/credits/welcome/offer',
   '/api/generation-models',
   // One-tap templates: the list, one template and the price of a run with the
   // caller's clip. A token only shows a template's testers its staged version
@@ -391,6 +394,8 @@ const SERVICE_ROUTES = [
   // A manual trigger, no scheduled job: the moderation CLI refreshes the feed's cached pages.
   '/api/cron/showcase-feed-invalidate',
   '/api/cron/showcase-media-revocations',
+  // Makes one part of a studio write; only the server's own wakes call it (studio-write-wake.ts).
+  '/api/cron/studio-write',
   '/api/cron/workflow-run-steps',
   '/api/ops/backend-alerts',
   '/api/ops/backend-costs',

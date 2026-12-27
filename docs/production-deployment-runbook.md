@@ -13,6 +13,12 @@ Last updated: 2026-08-10
   lightweight registry, plus dedicated ten-minute
   `/api/cron/generation-completions` and `/api/cron/media-preview-repair`
   invocations so network/FFmpeg work cannot kill the shared scheduler.
+- Manga to anime's writing: each part of a run's write is made in a call of its own to
+  `/api/cron/studio-write?run=<id>` (600 s), which is no cron. The server wakes it itself
+  with `CRON_SECRET` at `NEXT_PUBLIC_SITE_URL` (`src/lib/studio-write-wake.ts`), and each
+  part wakes the next. With either of the two missing, or when the wake fails
+  (`anime_studio_writer_call_not_started` in the logs), the pass that found the write due
+  makes it in its own time, as before.
 
 `.github/workflows/production-release.yml` owns normal production releases. It runs
 only after every `Quality` job succeeds for the current `main` SHA, applies
@@ -915,6 +921,12 @@ A run takes due rows 50 at a time until none is left or two minutes have passed,
 Existing posts are copied only by the backfill, on the owner's word: `npm run backfill:post-media-public-copies` lists every post that would get copies and how many objects each (read only, nothing queued); `-- --execute --project-ref=<ref>` makes and records them through the same path publish takes. Re-running is safe. Their pages name the copies at their next revalidation (post pages 300 s), and the `/api/media` URLs cached pages hold until then keep working.
 
 A queued copy still present a day after it was queued fails the job's run, which surfaces as `JOB_LATEST_RUN_FAILED` for `showcase-media-revocations`. Read the row's `last_error` with the service role before intervening; setting `next_attempt_at` to now makes the next hourly run pick the row up again.
+
+## Welcome Credit Amount
+
+What a new account is given is one row, `credit_grant_programs` where `program_key = 'welcome_credits_v1'`: `amount`, `promotional_amount` (never above `amount`, so change the two together) and `enabled`. A change needs no deploy and no app update. It applies to every claim made after it, an account that signed up before the change and has not claimed included, and never to credits already claimed.
+
+The texts follow it (2026-12-27). `GET /api/credits/welcome/offer` answers the amount to anyone, `{"credits": null}` while the program is off, and the edge keeps it a minute. The web's top bar and the app's Home and sign-in page ask it when they open and when they are come back to, not within five minutes of an answer, only where no account is known to have signed in, and keep the last answer on the device. A failed answer changes nothing they say, and the next page load, or the app's next return, asks again. Until a device has had one, it says `WELCOME_OFFER_OPENING_CREDITS` (`ugc-mobile/lib/welcome-popup-policy/welcome-offer.ts`), so after a lasting change set that figure too and let it ride with the next release. App versions from before this shipped say 25 whatever the row says.
 
 ## Search Dictionary
 

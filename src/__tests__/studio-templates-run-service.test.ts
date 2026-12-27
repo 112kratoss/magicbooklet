@@ -667,6 +667,140 @@ describe('a template that needs longer to write', () => {
   });
 });
 
+describe('a template whose writers are waited for', () => {
+  const LONG = 170_000;
+  const CALL = 570_000;
+  const at = Date.now();
+  const PART: AnimeStudioScene = { ...SCENE, brief: '', unfinished: true };
+  type Pass = Partial<Parameters<typeof driveAnimeStudioRun>[0]>;
+  /** A run of it, a clock that moves only when a test says so, and the calls it was handed on to. */
+  const begin = async (wake: (runId: string) => Promise<unknown> = async () => 'answered') => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-drawn', { pictures: [PICTURE] });
+    const [run] = db.tables.anime_studio_runs;
+    let clock = at;
+    const woken: string[] = [];
+    const deps = {
+      ...passDeps(db),
+      now: () => clock,
+      canWakeWriter: () => true,
+      wakeWriter: vi.fn(async (runId: string) => {
+        // Nobody holds the run by then, or the call it wakes could not take it.
+        expect(run.locked_at).toBeNull();
+        woken.push(runId);
+        return wake(runId);
+      }),
+    };
+    const pass = (change: Pass = {}) => driveAnimeStudioRun(
+      { client: db.client, runId: run.id as string, lockedBy: 'a-pass', passEndsAt: clock + CALL, force: true, ...change }, deps as never,
+    );
+    return { db, run, deps, woken, pass, tick: (ms: number) => { clock += ms; }, dueIn: () => Date.parse(run.next_attempt_at as string) - clock };
+  };
+  const write = () => vi.mocked(recipes.drawn.write);
+  beforeEach(() => { Object.assign(recipes.drawn, { writeBudgetMs: LONG, writesInCallsOfItsOwn: true }); });
+  afterEach(() => { Object.assign(recipes.drawn, { writeBudgetMs: undefined, writesInCallsOfItsOwn: undefined }); vi.useRealTimers(); });
+
+  it('hands each write on to a server call of its own, whoever finds the run due', async () => {
+    // A person's own pass, the cron's with 200 s, and the webhook's, which never writes.
+    for (const change of [{}, { passEndsAt: at + 200_000 }, { passEndsAt: at + 60_000 }, { noWrites: true }]) {
+      const { run, woken, pass, dueIn } = await begin();
+      await pass(change);
+      expect(write()).not.toHaveBeenCalled();
+      expect(woken).toEqual([run.id]);
+      expect(run).toMatchObject({ status: 'writing', locked_at: null });
+      // Left alone while that call starts; a call that never came is made up for by the next pass.
+      expect(dueIn()).toBe(20_000);
+    }
+  });
+
+  it('gives a part all the time its call has, and starts the next call as soon as the part is saved', async () => {
+    const { run, deps, woken, pass } = await begin();
+    write().mockResolvedValueOnce(PART).mockResolvedValueOnce(SCENE);
+    await pass({ writerCall: true });
+    expect(write().mock.calls.map(([{ answerBy }]) => answerBy - at)).toEqual([CALL - 5_000]);
+    expect(run).toMatchObject({ status: 'writing', scene: { unfinished: true }, locked_at: null });
+    expect(woken).toEqual([run.id]);
+    expect(deps.start).not.toHaveBeenCalled();
+    // The last part's call goes straight on to the frame.
+    await pass({ writerCall: true });
+    expect(write().mock.calls[1][0].begun).toMatchObject({ unfinished: true });
+    expect(run).toMatchObject({ status: 'drawing', frame_generation_id: 'frame-1' });
+    expect(woken).toHaveLength(1);
+  });
+
+  it('has the frame started by a call of its own when the last part took all the time of this one', async () => {
+    const { run, deps, woken, pass, tick } = await begin();
+    write().mockImplementationOnce(async () => { tick(CALL - 30_000); return SCENE; });
+    await pass({ writerCall: true });
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(woken).toEqual([run.id]);
+    await pass({ writerCall: true });
+    expect(run.status).toBe('drawing');
+  });
+
+  it('writes here when no call could be started, so a run is never handed round for ever', async () => {
+    const { run, woken, pass } = await begin(async () => { throw new Error('The studio write route answered the wake with 500.'); });
+    write().mockResolvedValueOnce(PART);
+    await pass();
+    expect(woken).toHaveLength(1);
+    expect(write()).toHaveBeenCalledTimes(2);
+    expect(run.status).toBe('drawing');
+    // The webhook has no time for it: the run waits for the next pass.
+    const webhook = await begin(async () => { throw new Error('refused'); });
+    write().mockClear();
+    await webhook.pass({ noWrites: true });
+    expect(write()).not.toHaveBeenCalled();
+    expect(webhook.run).toMatchObject({ status: 'writing', locked_at: null });
+  });
+
+  it('writes in the pass it is in where no call can be started, as in local development', async () => {
+    const { run, deps, woken, pass } = await begin();
+    Object.assign(deps, { canWakeWriter: () => false });
+    write().mockResolvedValueOnce(PART);
+    await pass();
+    expect(woken).toEqual([]);
+    expect(write()).toHaveBeenCalledTimes(2);
+    expect(run.status).toBe('drawing');
+  });
+
+  it('keeps its run for as long as an answer takes: nobody takes one that is still being written', async () => {
+    vi.useFakeTimers({ now: at });
+    const { db, run, pass, deps } = await begin();
+    Object.assign(deps, { now: () => Date.now() });
+    let answer: (scene: AnimeStudioScene) => void = () => undefined;
+    write().mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const writing = pass({ writerCall: true });
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(await hasDueAnimeStudioRuns(db.client, Date.now())).toBe(false);
+    expect(await driveAnimeStudioRun({ client: db.client, runId: run.id as string, lockedBy: 'another', passEndsAt: Date.now() + CALL, force: true, writerCall: true }, deps as never)).toBeNull();
+    answer(PART);
+    await writing;
+    expect(run).toMatchObject({ scene: { unfinished: true }, locked_at: null });
+    // A call that died holds nothing for long: it renews no more.
+    Object.assign(run, { locked_at: new Date(Date.now()).toISOString(), locked_by: 'dead' });
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(await hasDueAnimeStudioRuns(db.client, Date.now())).toBe(true);
+  });
+
+  it('is started by the cron however little time that has, for a person who closed the page', async () => {
+    const { db, run, deps, woken } = await begin();
+    Object.assign(run, { next_attempt_at: '2026-01-01T00:00:00.000Z' });
+    expect(await processAnimeStudioRuns({ client: db.client, lockedBy: 'cron', passEndsAt: at + LONG - 1 }, deps as never)).toEqual({ driven: 1 });
+    expect(woken).toEqual([run.id]);
+    expect(write()).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing for a template that does not ask for it', async () => {
+    Object.assign(recipes.drawn, { writesInCallsOfItsOwn: undefined });
+    const { run, woken, pass } = await begin();
+    write().mockResolvedValueOnce(PART);
+    await pass();
+    expect(woken).toEqual([]);
+    expect(write().mock.calls.map(([{ answerBy }]) => answerBy - at)).toEqual([LONG - 5_000, LONG - 5_000]);
+    expect(run.status).toBe('drawing');
+  });
+});
+
 describe('a template this build does not make', () => {
   it('is never driven, by its id or as due work, and can still be read by its owner', async () => {
     const db = fakeStudioDatabase();

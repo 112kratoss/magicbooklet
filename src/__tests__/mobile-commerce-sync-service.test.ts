@@ -183,6 +183,20 @@ describe('mobile commerce sync service', () => {
     });
   });
 
+  it('says a purchase made in the store\'s test environment is one', async () => {
+    mocks.verifyMobilePurchase.mockResolvedValueOnce({
+      provider: 'app_store', transactionId: '2000000123456789', raw: { store: 'app_store', is_sandbox: true },
+    });
+    const { syncMobileCommerceForRoute } = await import('@/lib/mobile-commerce-sync-service');
+    await syncMobileCommerceForRoute({
+      getAdminSupabase, requestBody: { productId: 'credits-1' }, userSupabase: createUserSupabaseMock(),
+    });
+
+    expect(mocks.completeMobilePurchase).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'app_store', transactionId: '2000000123456789', isTestPurchase: true,
+    }));
+  });
+
   it('hands the purchase the route\'s way of running work after the response', async () => {
     // The app waits on this answer with the store's charge already taken, so
     // the notifications are queued behind it rather than sent in front.

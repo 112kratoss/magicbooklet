@@ -25,14 +25,15 @@ import { createServiceClient } from '@/lib/server-helpers';
 import {
   DataTable,
   EmptyState,
+  OrderAmount,
   PageHeader,
   Pagination,
   PersonLink,
   StatCard,
   StatusBadge,
   Td,
+  countryName,
   formatRelative,
-  formatSubunits,
   formatTimestamp,
   mailtoHref,
   parseOffset,
@@ -211,13 +212,14 @@ async function MoneyTab({ client, detail }: { client: Client; detail: AdminUserD
         {detail.purchases.length === 0 ? (
           <EmptyState message="No purchases on record." />
         ) : (
-          <DataTable columns={['Date', 'Rail', 'Status', 'Amount', 'Credits', 'Reference']}>
+          <DataTable columns={['Date', 'Rail', 'Status', 'Amount', 'Country', 'Credits', 'Reference']}>
             {detail.purchases.map((purchase) => (
               <tr key={`${purchase.kind}-${purchase.id}`}>
                 <Td>{formatTimestamp(purchase.createdAt)}</Td>
-                <Td>{purchase.kind === 'razorpay' ? 'Razorpay (web)' : 'Mobile IAP'}</Td>
+                <Td>{purchase.kind === 'razorpay' ? 'Razorpay (web)' : purchase.isTest ? 'Mobile IAP, a store test' : 'Mobile IAP'}</Td>
                 <Td><StatusBadge status={paymentStatusLabel(purchase.status)} tone={statusTone(purchase.status)} /></Td>
-                <Td>{formatSubunits(purchase.amountSubunits, purchase.currency)}</Td>
+                <Td><OrderAmount order={purchase} /></Td>
+                <Td>{countryName(purchase.country)}</Td>
                 <Td>{purchase.credits?.toLocaleString() ?? '—'}</Td>
                 <Td mono>{purchase.reference ?? '—'}</Td>
               </tr>

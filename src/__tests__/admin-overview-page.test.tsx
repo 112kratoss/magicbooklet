@@ -34,6 +34,15 @@ const COUNTERS: AdminOverview['counters'] = {
   appOrders30d: 5,
 };
 
+const CREDITS: AdminOverview['credits'] = {
+  held: 50000,
+  heldActive: 12000,
+  kie: 9000,
+  kieReadAt: '2026-12-25T04:10:00.000Z',
+  recharge: true,
+  verdict: 'Kie is 3,000 credits short of what active people hold.',
+};
+
 function dashboard(overrides: Partial<BackendOpsDashboard> = {}, storageBytes: number | null = 0): BackendOpsDashboard {
   const panel = { status: 'ok' as const, href: '/api/ops/backend-dashboard', issueCount: 0, summary: 'No active issues.' };
   return {
@@ -64,7 +73,7 @@ function dashboard(overrides: Partial<BackendOpsDashboard> = {}, storageBytes: n
 
 async function open(overview: Partial<AdminOverview> = {}) {
   collectAdminOverview.mockResolvedValue({
-    needs: [], counters: COUNTERS, dashboard: dashboard(), dashboardError: null, ...overview,
+    needs: [], counters: COUNTERS, credits: CREDITS, dashboard: dashboard(), dashboardError: null, ...overview,
   });
   render(await AdminOverviewPage());
 }
@@ -112,7 +121,8 @@ describe('the figures', () => {
   it('say what they were before, and open the list they count', async () => {
     await open();
 
-    const cards = screen.getAllByRole('link').filter((link) => link.querySelector('p'));
+    const cards = screen.getAllByRole('link')
+      .filter((link) => link.querySelector('p') && !link.closest('section')!.querySelector('h2'));
     expect(cards.map((card) => [
       card.getAttribute('href'),
       ...[...card.querySelectorAll('span, p')].map((part) => part.textContent),
@@ -124,6 +134,36 @@ describe('the figures', () => {
       ['/admin/generations?status=failed&when=24h', 'Failed 24h', '4', '2 the day before · Opens the reasons'],
       ['/admin/revenue?show=paid#orders', 'Paid orders 30d', '8', '3 web, 5 app'],
     ]);
+  });
+});
+
+describe('the credits people hold beside the ones at Kie', () => {
+  const credits = () => section('Credits');
+
+  it('are both shown, with whether to recharge', async () => {
+    await open();
+
+    expect(credits().getByText('Recharge Kie')).toBeInTheDocument();
+    expect(credits().getByText(CREDITS.verdict)).toBeInTheDocument();
+    const held = credits().getByRole('link');
+    expect(held).toHaveAttribute('href', '/admin/users?kind=all&sort=credits');
+    expect(held).toHaveTextContent('Total user credits50,00012,000 with people active in the last 30 days');
+    expect(credits().getByText('Credits in Kie').closest('div')!.parentElement).toHaveTextContent(/9,000Read .+, once an hour$/);
+  });
+
+  it('say so when Kie has enough', async () => {
+    await open({ credits: { ...CREDITS, kie: 60000, recharge: false, verdict: 'Kie covers everything people hold.' } });
+
+    expect(credits().getByText('Enough in Kie')).toBeInTheDocument();
+    expect(credits().queryByText('Recharge Kie')).toBeNull();
+  });
+
+  it('do not pass a balance that was never read for an empty account', async () => {
+    await open({ credits: { ...CREDITS, kie: null, kieReadAt: null, recharge: null, verdict: 'The Kie balance could not be read.' } });
+
+    expect(credits().getByText('Unknown')).toBeInTheDocument();
+    expect(credits().getByText('—')).toBeInTheDocument();
+    expect(credits().getByText('No reading yet')).toBeInTheDocument();
   });
 });
 

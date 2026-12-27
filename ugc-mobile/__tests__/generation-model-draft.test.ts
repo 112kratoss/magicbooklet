@@ -1524,6 +1524,17 @@ describe('what the creator reads off the run it would send', () => {
       });
     });
 
+    it('gives a reference’s picture with its name, and none for a clip', () => {
+      const pictured = videoDraft(wan, { prompt: 'The product from @look turns', references: [upload('look.png', 'image')] });
+      expect(catalogRunEnhancementInputs(pictured, wan).elementReferences)
+        .toEqual([{ handle: '@look', displayName: 'look', imageUrl: 'https://cdn.example.com/look.png' }]);
+      const clipped = videoDraft(kling30, {
+        prompt: 'Open on the door, then @turn',
+        referenceVideos: [named(upload('turn.mp4', 'video', { durationSeconds: 3 }), '@turn')],
+      });
+      expect(catalogRunEnhancementInputs(clipped, kling30).elementReferences).toEqual([{ handle: '@turn', displayName: 'turn' }]);
+    });
+
     it('a Seedance 1.5 Pro frames run: clips kept from another model are not sent, so not described', () => {
       const draft = videoDraft(seedance15ProModel, {
         prompt: 'A walk at dusk',

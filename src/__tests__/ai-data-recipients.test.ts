@@ -125,6 +125,8 @@ describe('who receives a person’s prompts and media', () => {
     expect(page).toContain('id="ai-processing"');
     expect(page).toContain('Kie.ai');
     expect(page).toContain('AI_MODEL_MAKERS.map');
+    // Enhance is shown a run's pictures, not its words alone.
+    expect(page).toMatch(/For Enhance prompt, the text of your prompt, and the frames or reference pictures/);
     expect(readFileSync('ugc-mobile/app/ai-data-sharing.tsx', 'utf8')).toContain('/privacy#ai-processing');
   });
 });

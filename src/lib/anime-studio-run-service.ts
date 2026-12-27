@@ -9,7 +9,9 @@ import 'server-only';
  * `nextAnimeStudioAction` what to do, does it, stores what it did, and goes on until the run has
  * to wait for a generation, a writer or a later try. It is driven from the start request's
  * `after()`, from the Kie webhook's drain once a generation settles (a trigger makes the run due),
- * from the backend-jobs cron, and from a status read that finds it due.
+ * from the backend-jobs cron, and from a status read that finds it due. A template whose writers are
+ * waited for has each part of its write made in a server call of its own, which the pass that finds
+ * the write due starts, and which starts the next one (`studio-write-wake.ts`).
  *
  * The frame and the film are started through `startUnifiedGenerationForRoute`, the start the
  * creators and MCP's `create_media` use, so they are ordinary creations: charged on their own
@@ -31,7 +33,7 @@ import {
   type AiUsageLedger,
 } from '@/lib/ai-usage-ledger';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
-import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, type FilmTry, type RememberedFilm } from '@/lib/film-refusal-memory';
+import { FILM_TRIES_COUNT_FOR_MS, readFilmTries, withOwnNames, type FilmTry, type RememberedFilm } from '@/lib/film-refusal-memory';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
 import { quotePublishedGenerationModel } from '@/lib/generation-model-catalog-store';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
@@ -71,6 +73,7 @@ import {
 } from '@/lib/studio-recipe';
 import { findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
 import { ANIME_STUDIO_RECIPE } from '@/lib/studio-recipe-anime-studio';
+import { canWakeStudioWriter, wakeStudioWriter } from '@/lib/studio-write-wake';
 import {
   ANIME_STUDIO_TEMPLATE_ID,
   animeStudioChangeNote,
@@ -88,6 +91,10 @@ const TABLE = 'anime_studio_runs';
 const ACTIVE_STATUSES = ['writing', 'drawing', 'filming'] as const;
 /** A lease older than this is taken over: a pass that died leaves its run to the next one. */
 export const ANIME_STUDIO_LOCK_TTL_MS = 5 * 60_000;
+/** How often a pass that waits for a writer renews its lease: one answer may take longer than a dead pass's is waited for. */
+const LEASE_RENEWED_EVERY_MS = 60_000;
+/** How long a run handed on to a call of its own is left to it: past that, whoever finds the run due hands it on again. */
+const WRITER_CALL_HEAD_START_MS = 20_000;
 /** The writer's room in a pass where its recipe names none; a pass with less left hands the write to the next. */
 const WRITE_BUDGET_MS = 110_000;
 const MAX_WRITE_TRIES = 3;
@@ -474,6 +481,9 @@ export type AnimeStudioPassDependencies = {
   signMedia: typeof resolveOwnedStoredMediaUrl;
   /** The parts' prices at the catalog's current release, read again before every start. */
   quote: (input: Parameters<typeof quoteAnimeStudioRun>[0]) => Promise<AnimeStudioQuote>;
+  /** Starts the call a part of a write is made in, where one can be started. */
+  canWakeWriter: () => boolean;
+  wakeWriter: (runId: string) => Promise<unknown>;
 };
 
 // Read when called, not when this module loads: routes and jobs that only import the processor
@@ -483,6 +493,8 @@ const DEFAULT_PASS_DEPENDENCIES: AnimeStudioPassDependencies = {
   start: (...args) => startUnifiedGenerationForRoute(...args),
   signMedia: (...args) => resolveOwnedStoredMediaUrl(...args),
   quote: (input) => quoteAnimeStudioRun(input),
+  canWakeWriter: () => canWakeStudioWriter(),
+  wakeWriter: (runId) => wakeStudioWriter(runId),
 };
 
 type Outcome = {
@@ -512,6 +524,23 @@ async function savePatch(context: PassContext, row: AnimeStudioRunRow, patch: Pa
   if (error) throw error;
   if (!data) throw new Error('anime studio run lease lost');
   return data as AnimeStudioRunRow;
+}
+
+/** Holds the run for as long as `work` takes: a lease is renewed while its pass lives, and no longer. */
+async function holding<T>({ client, deps, lockedBy }: PassContext, runId: string, work: () => Promise<T>): Promise<T> {
+  const renewal = setInterval(() => {
+    // One that fails is made up for by the next: the lease outlasts four of them.
+    void client.from(TABLE)
+      .update({ locked_at: new Date(deps.now()).toISOString() })
+      .eq('id', runId)
+      .eq('locked_by', lockedBy)
+      .then(({ error }) => { if (error) logBackendWarning('anime_studio_lease_not_renewed', { runId, error }); }, () => undefined);
+  }, LEASE_RENEWED_EVERY_MS);
+  try {
+    return await work();
+  } finally {
+    clearInterval(renewal);
+  }
 }
 
 function failPatch(context: PassContext, reason: StudioRunFailureReason): Partial<AnimeStudioRunRow> {
@@ -564,7 +593,8 @@ function filmedCast({ cast, filmed }: FilmedScene): readonly AnimeStudioScene['c
  * The run's films with the one that has just settled: finished, or refused once it was made. One the
  * provider lost, or turned down unmade, says nothing of who was in it. Who that was is kept only for a
  * template that looks back on it, and only of characters the film model knows from their own series:
- * other people's films are staged by it, so nobody real and nobody a person made up is ever in it.
+ * other people's films are staged by it, so nobody real and nobody a person made up is ever in it. One
+ * with no name of their own is kept as somebody, so that the others are not blamed for them.
  */
 function withSettledFilm(context: PassContext, row: AnimeStudioRunRow, generations: Map<string, GenerationRow>): Partial<AnimeStudioRunRow> {
   const film = row.status === 'filming' ? toMachineState(row, generations).video : null;
@@ -572,7 +602,7 @@ function withSettledFilm(context: PassContext, row: AnimeStudioRunRow, generatio
   const refused = film.status === 'failed';
   if (refused && (sortGenerationFailure(film.errorMessage) !== 'content_filter' || (film.tookMs ?? 0) < FILM_JUDGED_AFTER_MS)) return {};
   const isKept = recipeOf(row).keepsRefusedFacesAway === true && !filmsPhoto(row.scene);
-  const characters = (isKept ? filmedCast(row.scene) : []).filter(({ realPerson, known, sourceNames }) => known === true && !realPerson && sourceNames.length > 0)
+  const characters = (isKept ? withOwnNames(filmedCast(row.scene), row.scene.sourceWorks) : []).filter(({ realPerson, known }) => known === true && !realPerson)
     .map(({ sourceNames, faceAway }) => ({ names: [...sourceNames], face: faceAway !== true }));
   return { film_tries: [...readFilmTries(row.film_tries), { at: new Date(context.deps.now()).toISOString(), refused, characters }] };
 }
@@ -669,7 +699,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     const [givenFrameUrl, givenEndFrameUrl, ...pictureUrls] = await Promise.all(
       [current.given_frame, current.given_end_frame, ...(current.given_pictures ?? [])].map(signPicture),
     );
-    scene = await (context.deps.write ?? recipe.write)({
+    scene = await holding(context, current.id, () => (context.deps.write ?? recipe.write)({
       idea: current.idea,
       durationSeconds: settings.durationSeconds,
       quality: settings.quality,
@@ -683,8 +713,9 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       ...(filmTries.length ? { filmTries } : {}),
       // On a rewrite the film's frame is the run's, not the new casting's (PR 1135's re-check).
       ...(rewrite ? { runHasFrame: Boolean(current.given_frame) || current.draws_frame === true } : {}),
-      answerBy: now + budgetMs - 5_000,
-    });
+      // Writers that are waited for have all there is of the pass, and not only the least it began with.
+      answerBy: (recipe.writesInCallsOfItsOwn ? context.passEndsAt : now + budgetMs) - 5_000,
+    }));
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError) {
       // The writer read the pictures and will not work from them: asking again changes nothing.
@@ -1011,6 +1042,10 @@ export async function driveAnimeStudioRun(input: {
   statuses?: readonly AnimeStudioStatus[];
   /** Stop before a write, leaving it to the cron or the person's next read (the webhook drain). */
   noWrites?: boolean;
+  /** This is the call a part of a write was handed on to: it makes one, and hands the next on. */
+  writerCall?: boolean;
+  /** Hand nothing on: the call that was to write could not be started, so this pass does. */
+  writesHere?: boolean;
 }, dependencies: Partial<AnimeStudioPassDependencies> = {}): Promise<AnimeStudioRunRow | null> {
   const deps = { ...DEFAULT_PASS_DEPENDENCIES, ...dependencies };
   const context: PassContext = { client: input.client, lockedBy: input.lockedBy, deps, passEndsAt: input.passEndsAt };
@@ -1018,6 +1053,8 @@ export async function driveAnimeStudioRun(input: {
   if (!row) return null;
 
   let waitMs = WAIT_MS;
+  const handsOn = !input.writesHere && writesInCalls(recipeOf(row), deps);
+  let handOn = false;
   try {
     let lastAction: AnimeStudioAction | null = null;
     for (let step = 0; step < MAX_ACTIONS_PER_PASS; step += 1) {
@@ -1028,6 +1065,12 @@ export async function driveAnimeStudioRun(input: {
       // the next pass instead (PR 1135's review).
       if (action.type === 'start' && input.passEndsAt - deps.now() < START_BUDGET_MS) {
         waitMs = 0;
+        handOn = handsOn;
+        break;
+      }
+      // One part to a call: its first write is this call's own, and any other pass has none.
+      if (action.type === 'write' && handsOn && (!input.writerCall || lastAction?.type === 'write')) {
+        handOn = true;
         break;
       }
       if (action.type === 'write' && input.noWrites) {
@@ -1051,8 +1094,9 @@ export async function driveAnimeStudioRun(input: {
   } catch (error) {
     logBackendError('anime_studio_pass_failed', { runId: input.runId, error });
     waitMs = WRITER_RETRY_MS;
+    handOn = false;
   } finally {
-    const nextAttemptAt = new Date(deps.now() + waitMs).toISOString();
+    const nextAttemptAt = new Date(deps.now() + (handOn ? WRITER_CALL_HEAD_START_MS : waitMs)).toISOString();
     const { data } = await input.client.from(TABLE)
       .update({ locked_at: null, locked_by: null, next_attempt_at: nextAttemptAt, updated_at: new Date(deps.now()).toISOString() })
       .eq('id', input.runId)
@@ -1061,7 +1105,21 @@ export async function driveAnimeStudioRun(input: {
       .maybeSingle();
     if (data) row = data as AnimeStudioRunRow;
   }
-  return row;
+  if (!handOn) return row;
+  // Once nobody holds the run: the call this starts takes it.
+  try {
+    await deps.wakeWriter(row.id);
+    return row;
+  } catch (error) {
+    logBackendError('anime_studio_writer_call_not_started', { runId: row.id, error });
+  }
+  // Left to the next pass it would only be handed on again.
+  return input.noWrites ? row : await driveAnimeStudioRun({ ...input, force: true, writesHere: true }, dependencies) ?? row;
+}
+
+/** Whether a write of this template is made in calls of its own here (`StudioRecipe.writesInCallsOfItsOwn`). */
+function writesInCalls(recipe: StudioRecipe, deps: Pick<AnimeStudioPassDependencies, 'canWakeWriter'>): boolean {
+  return recipe.writesInCallsOfItsOwn === true && deps.canWakeWriter();
 }
 
 /** Drives the runs that are due, oldest first: the cron's and the webhook drain's work. */
@@ -1076,6 +1134,7 @@ export async function processAnimeStudioRuns(input: {
   noWrites?: boolean;
 }, dependencies: Partial<AnimeStudioPassDependencies> = {}): Promise<{ driven: number }> {
   const now = (dependencies.now ?? Date.now)();
+  const canWakeWriter = dependencies.canWakeWriter ?? DEFAULT_PASS_DEPENDENCIES.canWakeWriter;
   const limit = input.limit ?? ANIME_STUDIO_BATCH_LIMIT;
   const staleBefore = new Date(now - ANIME_STUDIO_LOCK_TTL_MS).toISOString();
   const { data, error } = await input.client.from(TABLE)
@@ -1093,8 +1152,10 @@ export async function processAnimeStudioRuns(input: {
     const leftMs = input.passEndsAt - (dependencies.now ?? Date.now)();
     if (leftMs < WRITE_BUDGET_MS || driven >= limit) break;
     // Taken now, a longer write than this pass has left would be handed back behind every run due
-    // since. Left alone it keeps its place, and is the next pass's first.
-    if (status === 'writing' && leftMs < writeBudgetOf(recipeOf({ template }))) continue;
+    // since. Left alone it keeps its place, and is the next pass's first. One that is made in calls of its
+    // own needs no time of this pass.
+    const recipe = recipeOf({ template });
+    if (status === 'writing' && leftMs < writeBudgetOf(recipe) && !writesInCalls(recipe, { canWakeWriter })) continue;
     const result = await driveAnimeStudioRun({
       client: input.client,
       lockedBy: input.lockedBy,

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -568,6 +568,46 @@ describe('what the reader understood of the story', () => {
     expect((await write()).scene.scene).toContain('Precise line art, cel shading');
   });
 
+  it('tells an action film nothing that slows it, which the reader wrote of these pages and not of the series', async () => {
+    // From the reading of a paid clip whose talk stood still for four seconds, and two more of its pages (2026-12-27).
+    const slow = [
+      'Cut rapidly through the office wreckage into a broad, high view of the blast, then slow for the two-shot in the dust and the exchange of dialogue.',
+      'Cut from the wide impact to still, deliberate character shots.',
+      'Let the two short exchanges play with restrained movement and sharp facial cuts.',
+      'Let debris and smoke keep moving as the scene settles.',
+    ];
+    const kept = 'Smears carry each blow across the frame. It never slows between hits, and no pause follows one.';
+    const { scene } = await write({}, answer({ isActionStory: true, tvMotion: `${slow.join(' ')} ${kept}` }));
+    expect(scene.reading.tvMotion).toBe(kept);
+    for (const text of [scene.scene, scene.brief]) expect(text).not.toMatch(/two-shot|deliberate|restrained|settles/);
+    expect((await write({}, answer({ isActionStory: true, tvMotion: slow[0] }))).scene.reading.tvMotion).toBe('');
+    // How a hit is shown is not slowness, and neither is a list of what never happens.
+    for (const fast of [
+      'Hits land on held impact frames, white on black, with the camera shaking.',
+      'Action is cut on every beat of the exchange, two or three strikes to a shot.',
+      'Nothing slows, settles or holds; every cut lands on a strike.',
+      'Fast cuts, hand-held whip pans and a flash frame while bodies are still moving.',
+    ]) expect((await write({}, answer({ isActionStory: true, tvMotion: fast }))).scene.reading.tvMotion).toBe(fast);
+    for (const stops of ['It never slows, then holds on the two faces.', 'Every blow ends in a beat of silence.', 'The camera goes still.',
+      'The two are left standing still while they talk.', 'Both stand still in the dust.', 'Everybody remains still for the exchange.', 'Use still close-ups for the dialogue.',
+      'Hold the frame on the two speakers.', 'Without pause, slow pushes into the faces carry the talk.',
+    ]) {
+      expect((await write({}, answer({ isActionStory: true, tvMotion: stops }))).scene.reading.tvMotion).toBe('');
+    }
+    // A quiet scene is played as its reader says.
+    expect((await write({}, answer({ isActionStory: false, tvMotion: slow[2] }))).scene.reading.tvMotion).toBe(slow[2]);
+    expect(buildMangaReadingPrompt(1)).toMatch(/^tvMotion: .*in any of its fights.*nothing of these pages/m);
+  });
+
+  it('asks for dust in the colour of what broke, and for clothes as they are seen', () => {
+    // White concrete dust and white trousers were read as "warm tan dust" and "black trousers" (2026-12-27).
+    const prompt = buildMangaReadingPrompt(1);
+    expect(prompt).toMatch(/^colours: .*Dust, smoke and rubble have the colour of what broke/m);
+    expect(prompt).toMatch(/^- look: .*look for each garment in every panel/m);
+    // Korean is timed by the syllable: a line of eight of its words has no room in a ten second fight.
+    expect(prompt).toContain('fifteen characters of Japanese, Chinese or Korean');
+  });
+
   it('refuses the same words in the story as anywhere else', () => {
     for (const change of [{ gist: NAKED }, { outcome: NAKED }]) {
       expect(() => parseMangaReading(answer(change), 1)).toThrow(StudioPicturesRefusedError);
@@ -619,6 +659,14 @@ describe('writing it again after a refusal', () => {
   const refusal = { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } as const;
   const again = async (previous: MangaScene, change: Record<string, unknown> = {}) => write({ rewrite: { ...refusal, ...change, previous } as MangaWriteInput['rewrite'] }, REWRITE);
 
+  it('gives up everyday writers who hang long before a call of its own is over', async () => {
+    const { scene: previous } = await write();
+    const call = vi.fn<(...asked: unknown[]) => Promise<{ enhancedPrompt: string }>>(async () => ({ enhancedPrompt: REWRITE }));
+    const pages = { idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], rewrite: { ...refusal, previous } } as const;
+    await writeMangaToAnimeScene({ ...pages, answerBy: Date.now() + 565_000 } as never, { call, read: vi.fn() } as never);
+    expect(call.mock.calls[0][2]).toMatchObject({ deadlineMs: 120_000, slowSecondAskAfterMs: 48_000 });
+  });
+
   it('changes the words and never reads the pages again', async () => {
     const { scene: previous } = await write();
     const { scene, asks } = await again(previous);
@@ -643,6 +691,8 @@ describe('writing it again after a refusal', () => {
       expect(scene.scene).not.toMatch(/bloody|bleeds/);
     }
     expect(buildMangaRewritePrompt({ ...refusal, previous })).toContain('The storm bleeds out.');
+    // Told how "this film" is timed, a writer who also reads its moments slows down for the talk in them.
+    expect(buildMangaRewritePrompt({ ...refusal, previous })).toMatch(/tvMotion: .*nothing of these moments.*Nothing that slows/);
   });
 
   it('films the same people exactly, whatever a rewrite says of them', async () => {
@@ -831,7 +881,7 @@ describe('everybody a film shows', () => {
   it('says their own line, however the reader spelled who speaks', async () => {
     for (const speaker of ['the thin-waiter', 'Rich', 'Thin Waiter', 'THE THIN WAITER (off screen)', 'Yu', 'Yu-san']) {
       const { scene, asks } = await film(kitchen({ panels: [panel('THE RED COOK charges.', [line(speaker, 'Mind the step.')])] }), shots('THE RED COOK charges.'));
-      expect(scene.brief).toContain('THE THIN WAITER (in English): "Mind the step."');
+      expect(scene.brief).toContain('THE THIN WAITER (already speaking as the shot opens, in English): "Mind the step."');
       expect(sheet(scene.brief)).toContain('Speaks English: dry and light.');
       for (const ask of asks.slice(1)) expect(ask).not.toMatch(/\bRich\b|\bYu\b|\bYU\b|thin-waiter/);
     }
@@ -944,7 +994,8 @@ describe('the direction', () => {
         return { enhancedPrompt: JSON.stringify({ faults: second }) };
       };
       const { brief } = await writeMangaScene({ ...input, answerBy: Date.now() + 160_000 }, { call: (async () => { throw new Error('not asked'); }) as never, read: read as never });
-      expect(looks).toBe(2);
+      // One that fails is asked once more before it is done without.
+      expect(looks).toBe(second instanceof Error ? 3 : 2);
       expect(brief).toContain('THE STORM DRAGON dives.');
     }
   });
@@ -1089,6 +1140,83 @@ describe('the direction', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    describe('with a server call of its own', () => {
+      const call10 = (begun: MangaScene, deps: Record<string, unknown>) => writeMangaToAnimeScene({
+        idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: input.pageUrls.slice(), rewrite: null,
+        begun, answerBy: Date.now() + 565_000,
+      }, deps as never);
+      beforeEach(() => { vi.useFakeTimers(); });
+      afterEach(() => { vi.useRealTimers(); });
+
+      it('waits for the director\'s own film, however long it takes, and never for a stand-in\'s', async () => {
+        const { read, reviews, directed } = studio([271]);
+        const everyday = vi.fn(async () => ({ enhancedPrompt: slow }));
+        const made = call10(await settled(), { read, call: everyday });
+        await vi.advanceTimersByTimeAsync(272_000);
+        expect((await made).brief).toContain('sprints over the bridge');
+        expect(everyday).not.toHaveBeenCalled();
+        expect([directed(), reviews.mock.calls.length]).toEqual([1, 1]);
+      });
+
+      it('asks the director once more when the answer came back empty, and the everyday writers only after that', async () => {
+        for (const [failures, standIns] of [[1, 0], [2, 1]] as const) {
+          const { read } = studio([0]);
+          let asked = 0;
+          const flaky = vi.fn((model: string, system: string) => {
+            if (system !== MANGA_REVIEW_PROMPT && (asked += 1) <= failures) return Promise.reject(new Error('no answer from claude-opus-5.5'));
+            return read(model, system);
+          });
+          const everyday = vi.fn<(...asked: unknown[]) => Promise<{ enhancedPrompt: string }>>(async () => ({ enhancedPrompt: DIRECTION }));
+          const made = call10(await settled(), { read: flaky, call: everyday });
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect((await made).brief).toContain('sprints over the bridge');
+          expect(everyday).toHaveBeenCalledTimes(standIns);
+          // They cannot be heard as they write either: two that hang ended the call nine minutes on, asked again only at its end.
+          if (standIns) expect(everyday.mock.calls[0][2]).toMatchObject({ deadlineMs: 120_000, slowSecondAskAfterMs: 48_000 });
+        }
+      });
+
+      it('streams what it asks of Opus, given up only when nothing more comes', async () => {
+        const waits: Array<number | undefined> = [];
+        const { read } = studio([0]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { silentForMs?: number }) => { if (system !== MANGA_REVIEW_PROMPT) waits.push(asked.silentForMs); return read(model, system); });
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await made;
+        // Twice the longest silence before a first piece, 81 s.
+        expect(waits).toEqual([150_000]);
+      });
+
+      it('films without a review that hangs twice, and does not wait the call out for it', async () => {
+        const { read } = studio([100]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { deadlineMs: number }) => (system === MANGA_REVIEW_PROMPT
+          ? new Promise((_, reject) => { setTimeout(() => reject(new Error('timed out')), asked.deadlineMs); })
+          : read(model, system)));
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        let done: MangaScene | undefined;
+        void made.then((scene) => { done = scene; });
+        await vi.advanceTimersByTimeAsync(222_000);
+        expect(done?.brief).toContain('sprints over the bridge');
+      });
+
+      it('asks for a review that hangs again beside itself', async () => {
+        const given: number[] = [];
+        let reviewed = 0;
+        const { read } = studio([100]);
+        const heard = vi.fn((model: string, system: string, _user: string, asked: { deadlineMs: number }) => {
+          if (system !== MANGA_REVIEW_PROMPT) return read(model, system);
+          given.push(asked.deadlineMs);
+          reviewed += 1;
+          return reviewed === 1 ? new Promise(() => undefined) : read(model, system);
+        });
+        const made = call10(await settled(), { read: heard, call: vi.fn() });
+        await vi.advanceTimersByTimeAsync(170_000);
+        expect((await made).brief).toContain('sprints over the bridge');
+        // Reviews took up to 45 s.
+        expect(given).toEqual([120_000, 60_000]);
+      });
     });
 
     it('directs afresh when the direction it kept no longer reads, as after a deploy between two parts', async () => {

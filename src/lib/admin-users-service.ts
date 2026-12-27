@@ -3,6 +3,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { readLinkedAccountIds } from '@/lib/account-identity';
+import { ADMIN_STORE_CHARGE_COLUMNS, readAdminStoreCharge } from '@/lib/admin-store-charge';
 import {
   CREDIT_HISTORY_MAX_LIMIT,
   decodeCreditHistoryCursor,
@@ -83,11 +84,16 @@ export type AdminUserDetail = {
     status: string;
     amountSubunits: number | null;
     /**
-     * Carried per row rather than assumed. Mobile store transactions record
-     * their own currency, so rendering every amount as INR misstates any
-     * non-INR purchase.
+     * Carried per row rather than assumed: an app purchase is in the buyer's
+     * own currency, as the store charged it.
      */
     currency: string;
+    /** The buyer's, as RevenueCat reports it. Only an app purchase carries one. */
+    country?: string | null;
+    /** An app purchase shown at our list price, the store's own not being on file. */
+    atListPrice?: boolean;
+    /** Made in the store's test environment: it granted credits and nobody paid. */
+    isTest?: boolean;
     credits: number | null;
     createdAt: string;
     reference: string | null;
@@ -367,7 +373,7 @@ export async function getAdminUserDetail(
       .limit(25),
     client
       .from('mobile_store_transactions')
-      .select('id, status, amount_subunits, currency, credits, created_at, product_id, provider')
+      .select(`id, status, credits, created_at, product_id, provider, ${ADMIN_STORE_CHARGE_COLUMNS}`)
       .in('user_id', memberIds)
       .order('created_at', { ascending: false })
       .limit(25),
@@ -408,8 +414,8 @@ export async function getAdminUserDetail(
       id: String(row.id),
       kind: 'mobile-iap' as const,
       status: String(row.status ?? ''),
-      amountSubunits: typeof row.amount_subunits === 'number' ? row.amount_subunits : null,
-      currency: typeof row.currency === 'string' && row.currency ? row.currency : 'INR',
+      ...readAdminStoreCharge(row),
+      isTest: row.is_test === true,
       credits: typeof row.credits === 'number' ? row.credits : null,
       createdAt: String(row.created_at ?? ''),
       reference: (row.product_id as string | null) ?? null,

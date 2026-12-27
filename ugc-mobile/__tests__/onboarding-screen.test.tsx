@@ -272,6 +272,20 @@ describe('authenticated onboarding entry', () => {
     act(() => tree?.unmount());
   });
 
+  it('names the credits the account is waiting for by the server’s amount (owner, 2026-12-27)', async () => {
+    harness.api.getProfile.mockResolvedValueOnce(profile);
+    harness.api.getWelcomeCredits.mockResolvedValueOnce({ ...welcome, amount: 60 });
+
+    let tree: renderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      tree = renderScreen(new QueryClient());
+      await settle();
+    });
+    expect(JSON.stringify(tree?.toJSON())).toContain('Your 60 free credits are added once you choose a name.');
+
+    act(() => tree?.unmount());
+  });
+
   // Owner's video, 2026-11-28: after Google's page, "Preparing your creator setup" flashed on
   // the way to the name step. The sign-in page reads the answers now and hands them over.
   it('opens on the creator name from its first frame when the sign-in page handed the answers over', async () => {
