@@ -3,12 +3,12 @@
  * own sizes, so the film that is watched is the film that is saved.
  */
 import { airBlend, airMarks } from './video-edit-air';
-import type { VideoEditAir, VideoEditFinish, VideoEditLayer, VideoEditShot, VideoEditText } from './video-edit-doc';
+import type { VideoEditAir, VideoEditFinish, VideoEditLayer, VideoEditText } from './video-edit-doc';
 import {
   countedWords, cropped, faceFont, finishNumbers, joinEffect, layOutWords, lookAt, lookIsPlain, placeLayer, placeSeen, placeShot, runsOf, shakeAt, strikeEffect, withoutStars, wordsComing, type JoinEffect, type Placed, type Size, type WordBlock,
 } from './video-edit-frame';
 import type { EditLookMaker } from './video-edit-look';
-import { framePlaceAt, itemsAt, layerOpacityAt, layerPlaceAt, screenAt, textPlaceAt, type PlacedItem, type ShotOnScreen, type VideoEditPlan } from './video-edit-time';
+import { framePlaceAt, itemsAt, layerOpacityAt, layerPlaceAt, moveTime, screenAt, textPlaceAt, type PlacedItem, type PlacedShot, type ShotOnScreen, type VideoEditPlan } from './video-edit-time';
 
 export interface EditPicture extends Size {
   image: TexImageSource & CanvasImageSource;
@@ -219,14 +219,14 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
   const smallCopy = keptCanvas();
   const grain = grainMaker();
 
-  const coloured = (picture: EditPicture, { look }: VideoEditShot, since: number): CanvasImageSource => {
-    const much = lookIsPlain(look) ? 0 : lookAt(look, since);
+  const coloured = (picture: EditPicture, { shot: { look }, start, end }: PlacedShot, time: number): CanvasImageSource => {
+    const much = lookIsPlain(look) ? 0 : lookAt(look, time - start, end - time);
     return much === 0 ? picture.image : looks.apply(picture.image, picture, look, much) ?? picture.image;
   };
 
   const drawShot = (context: CanvasRenderingContext2D, on: ShotOnScreen, picture: EditPicture, stage: Size, time: number) => {
     const { shot } = on.placed;
-    const image = coloured(picture, shot, time - on.placed.start);
+    const image = coloured(picture, on.placed, time);
     context.fillStyle = '#000000';
     context.fillRect(0, 0, stage.width, stage.height);
     context.save();
@@ -247,7 +247,7 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
         context.fillRect(0, 0, stage.width, stage.height);
       }
     }
-    const shake = shakeAt(shot.frame.shake, time - on.placed.start);
+    const shake = shakeAt(shot.frame.shake, moveTime(on.placed, time) - on.placed.start);
     context.save();
     if (shake) moveStage(context, shake, stage);
     drawPlaced(context, image, placeShot({ ...shot.frame, ...framePlaceAt(on.placed, time) }, picture, stage, on.part));

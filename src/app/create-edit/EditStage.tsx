@@ -12,7 +12,7 @@ import { placeAt } from '@/lib/video-edit-moments';
 import { setShot, setText } from '@/lib/video-edit-ops';
 import { placeWords } from '@/lib/video-edit-paint';
 import type { EditSelection } from '@/lib/video-edit-studio';
-import { editClock, filmPicture, framePlaceAt, layerPlaceAt, partOf, shotAt, textPlaceAt, type PlacedItem, type PlacedShot, type VideoEditPlan } from '@/lib/video-edit-time';
+import { editClock, filmPicture, framePlaceAt, layerPlaceAt, moveTime, partOf, shotAt, textPlaceAt, type PlacedItem, type PlacedShot, type VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { fileOfRoom, useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
 
@@ -187,7 +187,7 @@ function AreaBox({ here, area, width, height }: { here: PlacedShot; area: VideoE
   const time = useEditPlayer((state) => state.time);
   const source = useEditSource(here.shot.source);
   if (source.state !== 'ready') return null;
-  const at = placeShot({ ...here.shot.frame, ...framePlaceAt(here, time) }, source, { width, height }, partOf(here, time));
+  const at = placeShot({ ...here.shot.frame, ...framePlaceAt(here, time) }, source, { width, height }, partOf(here, moveTime(here, time)));
   const put = (patch: Partial<VideoEditArea>) => studio.change((doc) => setShot(doc, here.shot.id, { look: { area: { ...area, ...patch } } }), { gesture: 'area-box' });
   // A hand's way over the film, as a way across the clip's own picture.
   const follow = (event: ReactPointerEvent<HTMLElement>, move: (across: number, down: number) => void) => {

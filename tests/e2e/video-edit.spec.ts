@@ -443,6 +443,12 @@ test('leaves one part of a shot its own colour, and shows a picture beside the f
   await expect.poll(async () => [isRed(await seen(page, 0.6, 0.5)), (stored().shots[0]!.look as { comes?: { over: number } }).comes?.over]).toEqual([true, 2]);
   for (let n = 0; n < 2; n += 1) await page.keyboard.press('Shift+ArrowRight');
   await expect.poll(async () => isRed(await seen(page, 0.6, 0.5))).toBe(false);
+  // It can go again before the end, where the red is back.
+  await panel.getByLabel('And goes again over').fill('1');
+  await page.locator('[data-edit-stage]').getByRole('button', { name: 'Play', exact: true }).focus();
+  await expect.poll(async () => isRed(await seen(page, 0.6, 0.5))).toBe(false);
+  await page.keyboard.press('End');
+  await expect.poll(async () => isRed(await seen(page, 0.6, 0.5))).toBe(true);
 
   await page.getByRole('button', { name: 'Compare with a picture or a clip' }).click();
   const dialog = page.locator('[data-edit-dialog="picker"]');

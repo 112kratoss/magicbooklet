@@ -44,7 +44,7 @@ import {
   type VideoEditSwap,
   type VideoEditText,
 } from './video-edit-doc';
-import { lookAt } from './video-edit-frame';
+import { comingAt } from './video-edit-frame';
 import { filmTimeOf, framePlaceAt, layerPlaceAt, partOf, pictureTime, placeAlone, planVideoEdit, rampPlace, shotAt, soundTime, textPlaceAt, type PlacedShot } from './video-edit-time';
 
 export type { VideoEditChange, VideoEditRefusal } from './video-edit-change';
@@ -202,7 +202,9 @@ function halves(shot: VideoEditShot, cut: number, part: number): [Partial<VideoE
     first.frame = { ...frame, moveFrom, moveTo: middle };
     second.frame = { ...frame, moveFrom: middle, moveTo };
   }
-  if (shot.look.comes) second.look = lookFrom(shot.look, part * shotSeconds(shot));
+  const { look } = shot;
+  if (look.goes) first.look = lean({ ...look, goes: comingAfter(look.goes, (1 - part) * shotSeconds(shot)) });
+  if (look.comes) second.look = lean({ ...look, comes: comingAfter(look.comes, part * shotSeconds(shot)) });
   // A blow lands once.
   if (frame.shake === 'once') second.frame = lean({ ...(second.frame ?? frame), shake: undefined });
   // A picture's places are counted from its own start, a clip's by what it shows.
@@ -249,11 +251,11 @@ export function holdAt(doc: VideoEditDoc, time: number, seconds: number = HOLD_S
     ...makeShot({ media: 'picture', source: shot.source, seconds }),
     of: editTime(pictureTime(placed, time)),
     takes: [...shot.takes],
-    look: lookFrom(shot.look, time - placed.start),
+    look: lookOfHeld(placed, time),
     frame: lean({ ...shot.frame, ...framePlaceAt(placed, time), ...(move === 'none' ? {} : { moveFrom: through, moveTo: through }), shake: shot.frame.shake === 'once' ? undefined : shot.frame.shake }),
   });
   // The colour goes on coming while the picture is held, so the rest of the clip is that much further.
-  const later = (rest: VideoEditShot): VideoEditShot => (rest.look.comes ? { ...rest, look: lookFrom(rest.look, seconds) } : rest);
+  const later = (rest: VideoEditShot): VideoEditShot => (rest.look.comes ? { ...rest, look: lean({ ...rest.look, comes: comingAfter(rest.look.comes, seconds) }) } : rest);
   const cut = splitShotAt(doc, time);
   if (cut.ok) return held({ ...cut.doc, shots: [...cut.doc.shots.slice(0, index + 1), still, later(cut.doc.shots[index + 1]), ...cut.doc.shots.slice(index + 2)] }, doc, still.id);
   // Too near one of its ends to be cut: the picture stands before the shot, or after it.
@@ -356,7 +358,7 @@ export interface ShotPatch {
   pitch?: number;
   effect?: Off<VideoEditSoundEffect>;
   frame?: FramePatch;
-  look?: Partial<Omit<VideoEditLook, 'swap' | 'area' | 'comes'>> & { swap?: Off<VideoEditSwap>; area?: Off<VideoEditArea>; comes?: Off<VideoEditComing> };
+  look?: Partial<Omit<VideoEditLook, 'swap' | 'area' | 'comes' | 'goes'>> & { swap?: Off<VideoEditSwap>; area?: Off<VideoEditArea>; comes?: Off<VideoEditComing>; goes?: Off<VideoEditComing> };
   air?: Off<VideoEditAir>;
 }
 
@@ -375,15 +377,25 @@ function lookOf(look: VideoEditLook, patch: ShotPatch['look'] = {}): VideoEditLo
     highlights: part(patch.highlights, look.highlights),
     swap: setting(patch.swap, look.swap),
     area: patch.area ? areaOf(patch.area) : setting(patch.area, look.area),
-    comes: patch.comes ? { over: editTime(within(patch.comes.over, 0.01, 10, 1)) } : setting(patch.comes, look.comes),
+    comes: patch.comes ? comingOf(patch.comes) : setting(patch.comes, look.comes),
+    goes: patch.goes ? comingOf(patch.goes) : setting(patch.goes, look.goes),
   });
 }
 
-/** A shot's colour as it goes on from a later moment of it: what was still coming comes on from there. */
-function lookFrom(look: VideoEditLook, since: number): VideoEditLook {
-  const kept = structuredClone(look);
-  const left = kept.comes && editTime(kept.comes.over - since);
-  return lean({ ...kept, comes: left && left >= 0.01 ? { over: left, from: Math.round(lookAt(look, since) * 1e6) / 1e6 } : undefined });
+const comingOf = ({ over }: VideoEditComing): VideoEditComing => ({ over: editTime(within(over, 0.01, 10, 1)) });
+
+/** What is left of a colour's coming, or going, in a shot that has lost so many seconds at that end. */
+function comingAfter(coming: VideoEditComing | undefined, seconds: number): VideoEditComing | undefined {
+  const over = coming ? editTime(coming.over - seconds) : 0;
+  return coming && over >= 0.01 ? { over, from: Math.round(comingAt(coming, seconds) * 1e6) / 1e6 } : undefined;
+}
+
+/** The colour of a picture held at a moment of a shot. What was still coming goes on; what had begun to go waits where it was. */
+function lookOfHeld({ shot: { look }, start, end }: PlacedShot, time: number): VideoEditLook {
+  const { comes, goes, ...kept } = structuredClone(look);
+  const left = comingAt(goes, end - time);
+  if (left === 1) return lean({ ...kept, comes: comingAfter(comes, time - start) });
+  return Object.fromEntries(Object.entries(kept).map(([key, value]) => [key, typeof value === 'number' ? Math.round(value * left) : value])) as unknown as VideoEditLook;
 }
 
 const areaOf = ({ x, y, width, height, only }: VideoEditArea): VideoEditArea => {
@@ -405,7 +417,7 @@ function patched(shot: VideoEditShot, patch: ShotPatch): VideoEditShot {
     ramp,
     rampFrom: ramp === shot.ramp ? shot.rampFrom : undefined,
     rampTo: ramp === shot.ramp ? shot.rampTo : undefined,
-    drawn: shot.media === 'picture' ? undefined : setting(patch.drawn, shot.drawn),
+    drawn: setting(patch.drawn, shot.drawn),
     pitch: pitched(patch.pitch, shot.pitch),
     effect: setting(patch.effect, shot.effect),
     volume: within(patch.volume, 0, L.volumeMax, shot.volume),
@@ -439,9 +451,9 @@ export function setShot(doc: VideoEditDoc, id: string, patch: ShotPatch): VideoE
   return held({ ...doc, shots: swap(doc.shots, next), ...(samePace ? {} : withItsPicture(doc, shot, next)) }, doc, id);
 }
 
-/** Gives every shot this one's colour. Where in a picture it is, and how slowly it comes, is each shot's own. */
+/** Gives every shot this one's colour. Where in a picture it is, and how slowly it comes and goes, is each shot's own. */
 export function lookForAll(doc: VideoEditDoc, look: VideoEditLook): VideoEditChange {
-  return yes({ ...doc, shots: doc.shots.map((shot) => ({ ...shot, look: lean({ ...structuredClone(look), area: shot.look.area, comes: shot.look.comes }) })) });
+  return yes({ ...doc, shots: doc.shots.map((shot) => ({ ...shot, look: lean({ ...structuredClone(look), area: shot.look.area, comes: shot.look.comes, goes: shot.look.goes }) })) });
 }
 
 /** Has every shot fill the shape, or stand in it, as this one does. Where each is held in it stays its own. */
@@ -551,7 +563,7 @@ export function replaceShot(doc: VideoEditDoc, id: string, from: NewVisual): Vid
   // What was set along the old clip says nothing of this one.
   const next: VideoEditShot = {
     ...shot, media: from.media, source: from.source, takes: made.takes, ...part, ...(from.media === 'picture' ? { speed: 1 } : {}),
-    of: undefined, levels: undefined, places: undefined, lead: undefined, tail: undefined, pitch: undefined, effect: undefined,
+    of: undefined, drawn: from.media === shot.media ? shot.drawn : undefined, levels: undefined, places: undefined, lead: undefined, tail: undefined, pitch: undefined, effect: undefined,
   };
   return held({ ...doc, shots: swap(doc.shots, patched(next, {})) }, doc, id);
 }

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { VIDEO_EDIT_RATES, editTime, type VideoEditDoc } from '@/lib/video-edit-doc';
-import { addLayer, addSound, addText, setJoin, setShot, setSound, setText, trimShot } from '@/lib/video-edit-ops';
+import { addLayer, addShots, addSound, addText, setJoin, setShot, setSound, setText, trimShot } from '@/lib/video-edit-ops';
+import { putPlace } from '@/lib/video-edit-moments';
 import {
   DUCKED_VOLUME,
   editClock,
   filmPicture,
   fitPixelsPerSecond,
+  framePlaceAt,
   layOutRow,
   layerOpacityAt,
   pictureStep,
@@ -185,5 +187,21 @@ describe('the pictures of a film', () => {
     const [, placed] = planVideoEdit(made(setShot(doc, doc.shots[1].id, { drawn: 12 }))).shots;
     expect(Array.from({ length: 8 }, (_, index) => pictureStep(placed, (73 + index) / 24))).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
     expect(Array.from({ length: 8 }, (_, index) => pictureStep(placed, editTime((73 + index) / 24)))).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+  });
+
+  it('move in steps over a still picture that is told to, and only there', () => {
+    const doc = made(addShots(editOf(5), [picture(8)]));
+    const [film, still] = doc.shots.map(({ id }) => id);
+    const moving = (id: string) => made(setShot(doc, id, { drawn: 12, frame: { move: 'in', pace: 'even' } }));
+    const parts = (each: VideoEditDoc, from: number) => Array.from({ length: 6 }, (_, index) => Math.round(screenAt(planVideoEdit(each), from + index / 24).shots[0].part * 1000) / 1000);
+    // Four seconds of it: each step is a twelfth of a second, held for two pictures.
+    expect(parts(moving(still), 5)).toEqual([0, 0, 0.021, 0.021, 0.042, 0.042]);
+    // A clip's own drawings go by steps, and the camera over it as smoothly as ever.
+    expect(new Set(parts(moving(film), 0)).size).toBe(6);
+    const placed = made(putPlace(made(putPlace(moving(still), still, 5)), still, 7, { zoom: 2 }));
+    const zooms = Array.from({ length: 4 }, (_, index) => framePlaceAt(planVideoEdit(placed).shots[1], 6 + index / 24).zoom);
+    expect(zooms[0]).toBe(zooms[1]);
+    expect(zooms[2]).toBe(zooms[3]);
+    expect(zooms[2]).toBeGreaterThan(zooms[0]);
   });
 });

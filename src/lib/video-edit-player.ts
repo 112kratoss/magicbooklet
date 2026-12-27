@@ -202,7 +202,7 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
       shot: ({ placed }) => {
         const { shot } = placed;
         const seen = visual(shot.id, shot.source, shot.media === 'picture' && shot.of === undefined);
-        return shot.drawn && state.playing && seen ? drawnBy(placed, time, seen) : seen;
+        return shot.drawn && shot.media === 'clip' && state.playing && seen ? drawnBy(placed, time, seen) : seen;
       },
       layer: ({ item }) => visual(item.id, item.source, item.media === 'picture'),
       held: state.playing ? null : held,

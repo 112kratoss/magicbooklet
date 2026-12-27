@@ -53,6 +53,19 @@ function paint(doc: VideoEditDoc, time: number, held: string | null = null) {
   return { ...seen, missing };
 }
 
+describe('a shot’s colour', () => {
+  it('is asked for by as much of it as is there, and not at all where there is none', () => {
+    const doc = editOf(5);
+    const slow = made(setShot(doc, doc.shots[0].id, { look: { colour: -100, comes: { over: 2 }, goes: { over: 1 } } }));
+    const asked = [0, 0.5, 3, 4.75].map((time) => {
+      vi.mocked(looks.apply).mockClear();
+      paint(slow, time);
+      return vi.mocked(looks.apply).mock.calls.map(([, , , much]) => much);
+    });
+    expect(asked).toEqual([[], [0.25], [1], [0.25]]);
+  });
+});
+
 describe('what is being worked on, drawn while the film stands still', () => {
   let doc = made(addText(editOf(5), 1, 'The king wakes'));
   const text = doc.texts[0].id;

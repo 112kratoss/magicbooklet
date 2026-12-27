@@ -173,6 +173,14 @@ export function pictureTime(placed: PlacedShot, time: number): number {
 /** Which drawing of a shot that is drawn fewer times a second is on at a moment. */
 export const pictureStep = (placed: PlacedShot, time: number): number => Math.floor((Math.max(0, time - placed.start) + 0.001) * (placed.shot.drawn ?? 1));
 
+/**
+ * The moment a shot's own move is seen as it was at. A still picture has nothing else to draw fewer times
+ * a second, so there it is the move that goes in steps.
+ */
+export const moveTime = (placed: PlacedShot, time: number): number => (
+  placed.shot.media === 'picture' && placed.shot.drawn ? placed.start + pictureStep(placed, time) / placed.shot.drawn : time
+);
+
 /** How fast its clip goes by at a moment. */
 export const speedAt = (placed: PlacedShot, time: number): number => (
   placed.shot.speed * (placed.shot.ramp && time > placed.start && time < placed.end ? rampSpeed(placed.shot, partOf(placed, time)) : 1)
@@ -220,7 +228,7 @@ export interface ScreenAt {
 export function screenAt(plan: VideoEditPlan, time: number): ScreenAt {
   const here = shotAt(plan, time);
   if (!here) return { shots: [], dip: null, strike: null };
-  const one = (placed: PlacedShot, come: number): ShotOnScreen => ({ placed, at: pictureTime(placed, time), part: partOf(placed, time), come });
+  const one = (placed: PlacedShot, come: number): ShotOnScreen => ({ placed, at: pictureTime(placed, time), part: partOf(placed, moveTime(placed, time)), come });
   const before = plan.shots[here.index - 1];
   if (here.overlaps && before && time < here.start + here.join) {
     return { shots: [one(before, 1), one(here, Math.min(1, Math.max(0, (time - here.start) / here.join)))], dip: null, strike: null };
@@ -269,7 +277,7 @@ const mix = (from: number, to: number, part: number): number => from + (to - fro
 export function framePlaceAt(placed: PlacedShot, time: number): Pick<VideoEditFramePlace, 'zoom' | 'x' | 'y'> {
   const { places, frame } = placed.shot;
   if (!places?.length) return { zoom: frame.zoom, x: frame.x, y: frame.y };
-  const { before, after, part } = between(places, soundTime(placed, time));
+  const { before, after, part } = between(places, soundTime(placed, moveTime(placed, time)));
   const to = paced(frame.pace ?? 'soft', part);
   return { zoom: mix(before.zoom, after.zoom, to), x: mix(before.x, after.x, to), y: mix(before.y, after.y, to) };
 }

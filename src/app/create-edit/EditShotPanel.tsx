@@ -313,6 +313,14 @@ function PictureFields({ placed }: { placed: PlacedShot }) {
       {moves || shot.frame.move !== 'none' ? (
         <EditSelect label={words.shot.movePace} value={shot.frame.pace ?? (moves ? 'soft' : 'even')} options={optionsOf(VIDEO_EDIT_PACES, words.shot.paces)} onChange={(pace) => set({ frame: { pace } })} />
       ) : null}
+      {shot.media === 'picture' && (moves || shot.frame.move !== 'none' || shot.frame.shake) ? (
+        <EditSelect
+          label={words.shot.steps}
+          value={String(shot.drawn ?? 'all')}
+          options={[{ value: 'all', label: words.shot.stepsAll }, ...VIDEO_EDIT_DRAWN.map((drawn) => ({ value: String(drawn), label: words.shot.stepsEach[drawn] }))]}
+          onChange={(drawn) => set({ drawn: drawn === 'all' ? null : (Number(drawn) as VideoEditDrawn) })}
+        />
+      ) : null}
       <EditSelect<VideoEditShake | 'none'>
         label={words.shot.shake}
         value={shot.frame.shake ?? 'none'}
@@ -399,9 +407,9 @@ function ColourFields({ placed: { shot, start, end }, before }: { placed: Placed
           <EditSlider label={words.shot.swapReach} value={look.swap.reach} min={5} max={90} step={1} show={(value) => `${Math.round(value)}°`} onChange={(reach) => set({ look: { swap: { ...FIRST_SWAP, ...look.swap, reach } } }, 'swap-reach')} onDone={done} />
         </>
       ) : null}
-      {lookIsPlain(look) ? null : (
-        <EditSlider label={words.shot.comes} value={look.comes?.over ?? 0} min={0} max={5} step={0.1} show={(value) => (value > 0 ? words.seconds(value) : words.shot.comesAtOnce)} onChange={(over) => set({ look: { comes: over > 0 ? { over } : null } }, 'comes')} onDone={done} />
-      )}
+      {lookIsPlain(look) ? null : (['comes', 'goes'] as const).map((end) => (
+        <EditSlider key={end} label={words.shot[end]} value={look[end]?.over ?? 0} min={0} max={5} step={0.1} show={(value) => (value > 0 ? words.seconds(value) : words.shot.comesNone[end])} onChange={(over) => set({ look: { [end]: over > 0 ? { over } : null } }, end)} onDone={done} />
+      ))}
       <EditSwitch
         label={words.shot.area}
         value={look.area !== undefined}

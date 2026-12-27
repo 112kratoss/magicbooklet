@@ -4,7 +4,7 @@
  * canvas and the export's full one are the same picture at two sizes.
  */
 import {
-  VIDEO_EDIT_ASPECTS, type VideoEditAspect, type VideoEditCrop, type VideoEditFace, type VideoEditFinish, type VideoEditFrame, type VideoEditJoinKind, type VideoEditLayer, type VideoEditLook, type VideoEditPace, type VideoEditShake, type VideoEditText,
+  VIDEO_EDIT_ASPECTS, type VideoEditAspect, type VideoEditComing, type VideoEditCrop, type VideoEditFace, type VideoEditFinish, type VideoEditFrame, type VideoEditJoinKind, type VideoEditLayer, type VideoEditLook, type VideoEditPace, type VideoEditShake, type VideoEditText,
 } from './video-edit-doc';
 
 export interface Size {
@@ -322,12 +322,15 @@ export function wordsComing(text: Pick<VideoEditText, 'arrive'>, since: number, 
 
 /* ------------------------------------------------ colour ------------------------------------------------ */
 
-/** How much of its colour a shot has, so many seconds into it: 0 as it was filmed, 1 all of it. */
-export function lookAt({ comes }: VideoEditLook, since: number): number {
-  if (!comes) return 1;
-  const { over, from = 0 } = comes;
-  return from + (1 - from) * Math.min(1, Math.max(0, since / over));
+/** How far a colour has come, so many seconds after the shot's start, or before its end where it goes. */
+export function comingAt(coming: VideoEditComing | undefined, seconds: number): number {
+  if (!coming) return 1;
+  const { over, from = 0 } = coming;
+  return from + (1 - from) * Math.min(1, Math.max(0, seconds / over));
 }
+
+/** How much of its colour a shot has, so many seconds into it and before its end: 0 as it was filmed, 1 all of it. */
+export const lookAt = ({ comes, goes }: VideoEditLook, since: number, left: number): number => comingAt(comes, since) * comingAt(goes, left);
 
 export const lookIsPlain = (look: VideoEditLook): boolean => (
   look.light === 0 && look.contrast === 0 && look.colour === 0 && look.warmth === 0 && !look.shadows && !look.middle && !look.highlights && !look.swap

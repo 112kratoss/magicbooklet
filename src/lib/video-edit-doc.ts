@@ -149,11 +149,11 @@ export interface VideoEditArea {
   only?: true;
 }
 
-/** A shot's colour coming in as it goes: a held picture whose colour drains away. */
+/** A shot's colour coming in from its start, or going again before its end: a held picture whose colour drains away and comes back. */
 export interface VideoEditComing {
-  /** Seconds it takes, from the shot's start. */
+  /** Seconds it takes. */
   over: number;
-  /** How much of it is there already, 0 to 1, in a shot that was cut in two on the way. */
+  /** How much of it there is at the very start, or the very end, 0 to 1, in a shot that was cut in two on the way. */
   from?: number;
 }
 
@@ -170,6 +170,7 @@ export interface VideoEditLook {
   swap?: VideoEditSwap;
   area?: VideoEditArea;
   comes?: VideoEditComing;
+  goes?: VideoEditComing;
 }
 
 /** The whole film's look, over every shot: each 0 to 100. */
@@ -537,6 +538,8 @@ const voiced = {
 const slider = number(-100, 100);
 const amount = number(0, 100);
 
+const COMING = shape({ over: number(0.01, 10), from: maybe(number(0, 1)) });
+
 const DOC = shape({
   v: oneOf([VIDEO_EDIT_VERSION]),
   name: text(L.nameLength),
@@ -565,7 +568,8 @@ const DOC = shape({
       light: slider, contrast: slider, colour: slider, warmth: slider, shadows: maybe(slider), middle: maybe(slider), highlights: maybe(slider),
       swap: maybe(shape({ from: colour, to: colour, reach: number(5, 90) })),
       area: maybe(shape({ x: number(0, 1), y: number(0, 1), width: number(0.05, 2), height: number(0.05, 2), only: maybe(oneOf([true])) })),
-      comes: maybe(shape({ over: number(0.01, 10), from: maybe(number(0, 1)) })),
+      comes: maybe(COMING),
+      goes: maybe(COMING),
     }),
     air: maybe(shape({ kind: oneOf(VIDEO_EDIT_AIRS), much: amount, ink: maybe(colour) })),
     join: shape({ kind: oneOf(VIDEO_EDIT_JOINS), seconds: number(0, L.joinMaxS) }),
