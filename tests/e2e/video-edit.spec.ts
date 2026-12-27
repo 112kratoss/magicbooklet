@@ -197,18 +197,18 @@ test('takes a clip from this computer, films on from it, and finds it again', as
   await expect(page.locator('[data-edit-dialog]')).toHaveCount(0, EDITOR_COLD_PAGE);
   const here = page.locator('[data-edit-shot][data-edit-state="ready"]');
   await expect(here).toHaveCount(2);
-  // The form between the two looks both up in the library, which knows nothing of a file. It is as it was.
-  await page.locator('[data-edit-seam]').first().click();
-  const form = page.locator('[data-edit-film="gap"]');
-  const press = form.getByRole('button', { name: 'Fill the gap · 12 credits' });
+  // The library knows nothing of a file, whatever a form asks it. The clip stays as it was.
+  await page.locator('[data-edit-continue]').click();
+  const form = page.locator('[data-edit-film="next"]');
+  const press = form.getByRole('button', { name: 'Film it · 12 credits' });
   await expect(press).toBeEnabled(EDITOR_COLD_PAGE);
   await page.waitForTimeout(500);
   await expect(here).toHaveCount(2);
   await form.getByRole('textbox').fill('He leaps over the gap.');
   await press.click();
   await expect(shots(page)).toHaveCount(3);
-  // The pictures at its edges went up to be filmed from, and nothing else of it did.
-  expect(server.uploads.map(({ name }) => name).sort()).toEqual(['end.png', 'start.png']);
+  // Its last picture went up to be filmed from, and nothing else of it did.
+  expect(server.uploads.map(({ name }) => name)).toEqual(['start.png']);
 
   await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
   const files = stored().shots.map(({ source }) => source as { kind: string; name?: string }).filter(({ kind }) => kind === 'file');
