@@ -152,8 +152,46 @@ describe('filming a shot', () => {
     expect(picture.mock.calls.map((call) => (call as unknown[])[1])).toEqual(['last', 'first']);
     expect(upload.mock.calls.map(([file]) => file.name)).toEqual(['start.png', 'end.png']);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ inputs: [expect.objectContaining({ slot: 'startFrame', url: 'https://a/start.png' }), expect.objectContaining({ slot: 'endFrame', url: 'https://a/end.png' })] }), 'key-1');
-    expect(started).toHaveBeenCalledWith('placed');
+    // Told which shot it is, so the film can stand on it.
+    expect(started).toHaveBeenCalledExactlyOnceWith('placed', now.doc.shots[1].id);
     expect(filming.getState()).toMatchObject({ starting: null, trouble: null });
+  });
+
+  it('leaves alone whoever went on meanwhile: another thing chosen, or a field being written in', async () => {
+    const doc = made(addText(editOf(5, 6), 1, 'Here'));
+    const place = { kind: 'next' as const, shotId: doc.shots[1].id, nextId: null };
+    const elsewhere = room(doc, [yes(60)]);
+    const sent = elsewhere.filming.film(place, ask({ kind: 'next' }), plain);
+    elsewhere.studio.select({ kind: 'text', id: doc.texts[0].id });
+    await expect(sent).resolves.toBe(true);
+    expect(elsewhere.studio.getState().doc.shots).toHaveLength(3);
+    expect(elsewhere.studio.getState().selection).toEqual({ kind: 'text', id: doc.texts[0].id });
+    expect(elsewhere.started).toHaveBeenCalledExactlyOnceWith('placed', null);
+
+    const writing = room(doc, [yes(61)], { isWriting: () => true });
+    writing.studio.select({ kind: 'shot', id: doc.shots[1].id });
+    await writing.filming.film(place, ask({ kind: 'next' }), plain);
+    expect(writing.studio.getState().selection).toEqual({ kind: 'shot', id: doc.shots[1].id });
+    expect(writing.started).toHaveBeenCalledExactlyOnceWith('placed', null);
+  });
+
+  it('starts from the picture of the clip as it is known by then: one that has only just come may be shorter', async () => {
+    const doc = editOf(5);
+    let here: (state: EditSourceState) => void = () => {};
+    const { studio, filming, picture } = room(doc, [yes(62)], { sources: { settled: () => new Promise((resolve) => (here = resolve)) } as unknown as EditSources });
+    const sent = filming.film({ kind: 'next', shotId: doc.shots[0].id, nextId: null }, ask({ kind: 'next' }), plain);
+    studio.correct((now) => settleSource(now, creationId(1), 4.2));
+    here(ready);
+    await sent;
+    expect((picture.mock.calls[0] as unknown as [VideoEditDoc])[0].shots[0].out).toBe(4.2);
+  });
+
+  it('starts from no clip that this browser cannot show: its picture would be black', async () => {
+    const doc = editOf(5);
+    const { filming, send } = room(doc, [yes(63)], { sources: { settled: async () => ({ ...ready, width: 0, height: 0 }) } as unknown as EditSources });
+    await expect(filming.film({ kind: 'next', shotId: doc.shots[0].id, nextId: null }, ask({ kind: 'next' }), plain)).resolves.toBe(false);
+    expect(filming.getState().trouble).toMatchObject({ why: 'picture' });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('keeps a new take beside the one in use until somebody chooses', async () => {
@@ -273,12 +311,25 @@ describe('a creation as an edit sees it', () => {
   const row = (over: Record<string, unknown>) => readEditCreation({ id: creationId(1), category: 'video', status: 'succeeded', output_url: 'https://a/1.mp4', preview_url: 'https://a/1.jpg', title: null, prompt: 'A cat\n runs', model: 'kling-4.5-preview', ...over });
 
   it('is ready with a file, and is said to be made, failed or gone otherwise', () => {
-    expect(row({})).toEqual({ id: creationId(1), kind: 'clip', name: 'A cat runs', state: 'ready', url: 'https://a/1.mp4', poster: 'https://a/1.jpg', prompt: 'A cat\n runs', model: 'kling-4.5-preview' });
+    expect(row({})).toEqual({ id: creationId(1), kind: 'clip', name: 'A cat runs', state: 'ready', url: 'https://a/1.mp4', copy: null, poster: 'https://a/1.jpg', prompt: 'A cat\n runs', model: 'kling-4.5-preview' });
     expect(row({ status: 'processing', output_url: null })).toMatchObject({ state: 'filming', url: null });
     expect(row({ status: 'waiting', output_url: null })).toMatchObject({ state: 'filming' });
     expect(row({ status: 'failed', output_url: null })).toMatchObject({ state: 'failed' });
     expect(row({ moderation_removed_at: '2026-12-01' })).toMatchObject({ state: 'gone', url: null, poster: null });
     expect(row({ source_unavailable_at: '2026-12-01' })).toMatchObject({ state: 'gone' });
+  });
+
+  it('has the smaller copy of a clip that every browser plays, where the library names one', () => {
+    const media = { renditionUrl: '/api/media?copy=1' };
+    expect(row({ media })).toMatchObject({ copy: '/api/media?copy=1' });
+    expect(row({ media, status: 'processing', output_url: null })).toMatchObject({ copy: null });
+    expect(row({ media, category: 'audio' })).toMatchObject({ copy: null });
+  });
+
+  it('is named without cutting a character in two', () => {
+    const name = row({ title: `${'a'.repeat(79)}🎬 and more` })?.name ?? '';
+    expect(name).toBe('a'.repeat(79));
+    expect(name.isWellFormed()).toBe(true);
   });
 
   it('knows a picture and a sound, and nothing of another kind', () => {

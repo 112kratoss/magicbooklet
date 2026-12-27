@@ -175,6 +175,44 @@ describe('generation start idempotency', () => {
     expect(rpc).not.toHaveBeenCalledWith('try_acquire_backend_job_lock', expect.anything());
   });
 
+  describe('past the account’s limit', () => {
+    const limited = new Error('Too many requests');
+    const ask = (client: unknown, over: Record<string, unknown> = {}) => withGenerationStartIdempotency({
+      client: client as never, userId: 'user-1', idempotencyKey: 'start-1', requestHash: hashGenerationStartRequest({ prompt: 'first' }), owner: 'request-1',
+      admit: vi.fn(async () => { throw limited; }), start: vi.fn(), ...over,
+    });
+    const row = (over: Partial<GenerationRow> = {}): GenerationRow => ({
+      id: 'gen-1', user_id: 'user-1', prediction_id: 'task-1', status: 'processing', cost: 8, client_request_key_hash: hashGenerationStartIdempotencyKey('user-1', 'start-1'), ...over,
+    });
+
+    it('answers a key with what it has started: turned away, its client would take the run for never started', async () => {
+      const start = vi.fn();
+      await expect(ask(createClient({ generations: [row()] }).client, { start })).resolves.toMatchObject({ generationId: 'gen-1', idempotentReplay: true });
+      expect(start).not.toHaveBeenCalled();
+      // One that is still on its way to the provider is said to be, which keeps the key as well.
+      await expect(ask(createClient({ generations: [row({ prediction_id: null, status: 'pending' })] }).client)).rejects.toMatchObject({ code: 'GENERATION_START_IN_PROGRESS' });
+    });
+
+    it('turns away everything else, and leaves no claim behind for it', async () => {
+      const { client, rpc } = createClient({ generations: [row({ user_id: 'user-2' })] });
+      await expect(ask(client)).rejects.toBe(limited);
+      expect(rpc).not.toHaveBeenCalled();
+      // The same key with another request is still refused as that.
+      await expect(ask(createClient({ generations: [row()], claimResult: 'payload_mismatch' }).client)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
+    it('is counted before a start is looked at, and once', async () => {
+      const order: string[] = [];
+      const { client, rpc } = createClient({});
+      rpc.mockImplementation(async (fn: string) => {
+        order.push(fn);
+        return { data: fn === 'claim_generation_start_request' ? 'claimed' : true, error: null };
+      });
+      await ask(client, { admit: async () => void order.push('counted'), start: async () => { order.push('started'); return { predictionId: 't', remainingCredits: 1, cost: 1 }; } });
+      expect(order).toEqual(['counted', 'claim_generation_start_request', 'try_acquire_backend_job_lock', 'started', 'release_backend_job_lock']);
+    });
+  });
+
   it('returns a conflict when the same key is already starting', async () => {
     const { client } = createClient({ lockAcquired: false });
 

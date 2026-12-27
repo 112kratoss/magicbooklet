@@ -48,14 +48,34 @@ describe('having a sound made', () => {
     expect(studio.getState().doc.sounds).toEqual([]);
   });
 
-  it('puts an effect in as one, with nobody to speak it, and in a film that has no clip yet', async () => {
-    const { studio, making } = room(editOf(), [yes(71), yes(72)]);
+  it('puts an effect in as one, with nobody to speak it', async () => {
+    const { studio, making } = room(editOf(9), [yes(71)]);
     await making.make({ time: 3 }, DOOR, 3);
-    await making.make({ time: 0 }, LINE, 1);
     const { sounds } = studio.getState().doc;
-    expect(sounds).toMatchObject([{ role: 'effect', name: 'A heavy door slams', at: 3, out: 4 }, { role: 'voice', at: 0 }]);
+    expect(sounds).toMatchObject([{ role: 'effect', name: 'A heavy door slams', at: 3, out: 4 }]);
     expect(sounds[0]).not.toHaveProperty('speaker');
     expect(validateVideoEditDoc(studio.getState().doc)).toEqual([]);
+  });
+
+  it('is heard wherever it was asked for: at the end of the film it ends with it, and without a film nothing is sent', async () => {
+    const { studio, making } = room(editOf(5, 6), [yes(72)]);
+    await expect(making.make({ time: 11 }, LINE, 1)).resolves.toBe(true);
+    const [placed] = planVideoEdit(studio.getState().doc).sounds;
+    expect([placed.start, placed.end]).toEqual([9.3, 11]);
+    const empty = room(editOf(), []);
+    await expect(empty.making.make({ time: 0 }, LINE, 1)).resolves.toBe(false);
+    expect(empty.making.getState().trouble).toMatchObject({ why: 'room', refusal: 'no_shots' });
+    expect(empty.send).not.toHaveBeenCalled();
+  });
+
+  it('leaves alone whoever went on meanwhile', async () => {
+    const doc = editOf(5, 6);
+    const { studio, making } = room(doc, [yes(79)]);
+    const sent = making.make({ time: 1 }, LINE, 1);
+    studio.select({ kind: 'shot', id: doc.shots[1].id });
+    await sent;
+    expect(studio.getState().doc.sounds).toHaveLength(1);
+    expect(studio.getState().selection).toEqual({ kind: 'shot', id: doc.shots[1].id });
   });
 
   it('sends nothing the edit has no room for', async () => {

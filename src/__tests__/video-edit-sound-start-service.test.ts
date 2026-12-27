@@ -157,6 +157,18 @@ describe('a sound started', () => {
     await expect(press(EFFECT)).rejects.toBeInstanceOf(BackendRateLimitError);
     expect(startEffect).not.toHaveBeenCalled();
   });
+
+  it('still answers a press that was sent before the account had made too many: it is paid for already', async () => {
+    const { press, rpc, startEffect } = setup();
+    await press(EFFECT);
+    const tooMany = { data: { allowed: false, limit: 30, remaining: 0, retryAfterSeconds: 60, resetAt: '2026-12-27T00:00:00.000Z' }, error: null } as never;
+    rpc.mockResolvedValueOnce(tooMany);
+    await expect(press(EFFECT)).resolves.toMatchObject({ generationId: 'gen-1', idempotentReplay: true });
+    // Another press is a new sound, and is turned away.
+    rpc.mockResolvedValueOnce(tooMany);
+    await expect(press(EFFECT, { key: 'press-2' })).rejects.toBeInstanceOf(BackendRateLimitError);
+    expect(startEffect).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the route', () => {

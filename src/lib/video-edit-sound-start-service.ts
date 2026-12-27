@@ -93,7 +93,6 @@ export async function startEditSoundForRoute({
   // Said here as well as at the proxy (route-identity-policy.ts), as every route of an edit does.
   if (callerIsGuest) throw new UnifiedGenerationRequestError('Create an account to use this feature.', 403);
   const { ask, expectedCostCredits } = readEditSoundStart(body);
-  await enforceBackendRateLimit(adminSupabase, { ...MEDIA_GENERATION_RATE_LIMIT, key: userId });
 
   const result = await withGenerationStartIdempotency({
     client: adminSupabase,
@@ -103,6 +102,7 @@ export async function startEditSoundForRoute({
     // answered with the sound it may have started, never with a second one.
     requestHash: hashGenerationStartRequest({ editSound: ask }),
     owner: getGenerationStartLockOwner(request),
+    admit: () => enforceBackendRateLimit(adminSupabase, { ...MEDIA_GENERATION_RATE_LIMIT, key: userId }),
     start: (clientRequestKeyHash) => {
       // Never charged above the price shown: a higher one sends the person to look again.
       if (costOf(ask) > expectedCostCredits) throw generationCostChangedError();

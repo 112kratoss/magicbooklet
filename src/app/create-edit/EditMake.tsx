@@ -8,12 +8,13 @@ import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import { openCreditTopUp } from '@/lib/credit-top-up';
 import { EDIT_VOICES, editSoundCost, editSoundWordsLimit, editVoiceSample, type EditSoundAsk, type EditVoiceName } from '@/lib/video-edit-made-sounds';
-import type { SoundPlace } from '@/lib/video-edit-sound-run';
+import type { EditMaking, SoundPlace } from '@/lib/video-edit-sound-run';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditMaking, useEditRoom } from '@/lib/use-video-edit';
 
 import { EditTrouble } from './EditFields';
-import { EDIT_ROW_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CHIP_STYLE, PICK_LISTEN_STYLE, PICK_SOUND_STYLE, PICK_STOCK_STYLE } from './edit-styles';
+import { AskAgain } from './EditFilm';
+import { EDIT_ROW_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CARD_STYLE, FILM_CHIP_STYLE, PICK_LISTEN_STYLE, PICK_SOUND_STYLE, PICK_STOCK_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.make;
 const paid = VIDEO_EDIT_WORDS.ai;
@@ -108,7 +109,12 @@ export function VoiceForm({ said, wordless, onSay, field, speaker, onSpeaker }: 
     const at = Math.min(field.current?.selectionStart ?? said.length, said.length);
     const [before, after] = [said.slice(0, at), said.slice(at).replace(/^\s/u, '')];
     const tagged = `${before}${before === '' || /\s$/u.test(before) ? '' : ' '}[${way}] `;
-    onSay(`${tagged}${after}`.slice(0, editSoundWordsLimit('voice')));
+    // Where there is no room for it, the end of the line would go for it.
+    if (tagged.length + after.length > editSoundWordsLimit('voice')) {
+      pushToast({ tone: 'info', message: words.noRoomForWay });
+      return;
+    }
+    onSay(`${tagged}${after}`);
     requestAnimationFrame(() => {
       field.current?.focus();
       field.current?.setSelectionRange(tagged.length, tagged.length);
@@ -164,11 +170,35 @@ export function EffectForm(props: WordsProps) {
   );
 }
 
+/** Asks again about a sound that nobody answered. What came of one asked for in another place than `place` is said, since it has none to stand in. */
+async function checkSound(making: EditMaking, place: SoundPlace | null): Promise<boolean> {
+  const placed = await making.again();
+  const left = making.getState().trouble;
+  if (!placed && left && left.why !== 'unsure' && !(place && left.place.insteadOf === place.insteadOf)) {
+    pushToast({ tone: 'error', message: 'message' in left && left.message ? left.message : words.trouble.notStarted });
+    making.forget();
+  }
+  return placed;
+}
+
+/** A sound that may be on its way already, said on the page itself: after the page was loaded again no dialog is open to say it. */
+export function UnansweredSound() {
+  const { making } = useEditRoom();
+  const state = useEditMaking();
+  return state.trouble?.why === 'unsure' ? (
+    <div style={FILM_CARD_STYLE} role="alert" data-edit-unanswered="sound">
+      <Text variant="bodySm">{words.trouble.unsure}</Text>
+      <AskAgain state={state} onCheck={() => void checkSound(making, null)} onLeave={making.leave} />
+    </div>
+  ) : null;
+}
+
 /** What it costs, the press for it, and what stands in its way: always in sight under the form. */
 export function MakeFoot({ ask, place, onWordless, onMade }: { ask: EditSoundAsk; place: SoundPlace; onWordless: () => void; onMade: () => void }) {
   const { making } = useEditRoom();
   const { credits: balance } = useAuth();
-  const { starting, trouble, prices } = useEditMaking();
+  const state = useEditMaking();
+  const { starting, trouble, prices } = state;
   useEffect(() => {
     making.readPrices();
     making.forget();
@@ -188,19 +218,16 @@ export function MakeFoot({ ask, place, onWordless, onMade }: { ask: EditSoundAsk
     else if (making.getState().trouble?.why === 'price') making.readPrices(true);
   };
   const check = async () => {
-    const asked = trouble?.place;
-    const placed = await making.again();
-    const isHere = asked?.insteadOf === place.insteadOf;
-    if (placed && isHere) onMade();
-    // What came of a sound asked for in another place has no place to stand here.
-    if (!placed && !isHere && making.getState().trouble?.why !== 'unsure') pushToast({ tone: 'error', message: words.trouble.notStarted });
+    const asked = making.getState().trouble?.place;
+    const placed = await checkSound(making, place);
+    if (placed && asked?.insteadOf === place.insteadOf) onMade();
   };
 
   if (here?.why === 'unsure') {
     return (
       <>
-        <div className="min-w-0 flex-1" role="alert"><Text variant="bodySm">{words.trouble.unsure}</Text></div>
-        <Button variant="secondary" pending={busy} onClick={() => void check()}>{paid.check}</Button>
+        <div className="min-w-0 flex-1" role="alert" data-edit-unanswered="sound"><Text variant="bodySm">{words.trouble.unsure}</Text></div>
+        <AskAgain state={state} onCheck={() => void check()} onLeave={making.leave} />
       </>
     );
   }

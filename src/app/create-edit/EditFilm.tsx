@@ -16,6 +16,8 @@ import { FILM_MODEL_FIRST, filmModels, filmRun, nearestLength, type FilmAsk, typ
 import { sameFilmPlace, type FilmPlace } from '@/lib/video-edit-filming-run';
 import { nearestAspect } from '@/lib/video-edit-frame';
 import { chooseTake, dropTake } from '@/lib/video-edit-ops';
+import type { StartState, StartTrouble } from '@/lib/video-edit-starts';
+import type { PlacedShot, VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditListed, useEditRoom, useEditSource } from '@/lib/use-video-edit';
 import { catalogRunQuoteInput } from '../../../ugc-mobile/lib/model-catalog/protocol';
@@ -49,11 +51,16 @@ interface FilmDesk {
   /** The form that is open, and where its shot would go. */
   open: FilmPlace | null;
   setOpen(place: FilmPlace | null): void;
-  draftOf(key: string): Draft;
-  keepDraft(key: string, draft: Draft): void;
+  /** Puts the form for this place away, and no other that was opened since. What was asked for in it is on its way. */
+  done(place: FilmPlace): void;
+  draftOf(place: FilmPlace): Draft;
+  keepDraft(place: FilmPlace, draft: Draft): void;
   /** What a shot after the last one costs as it is first offered. Null until it is known. */
   nextCost: number | null;
 }
+
+/** One that is filmed in place of another keeps its words, whatever stands beside it by now. */
+const draftKey = ({ kind, shotId, insteadOf }: FilmPlace): string => insteadOf ?? `${kind}-${shotId}`;
 
 const DeskContext = createContext<FilmDesk | null>(null);
 export function useFilmDesk(): FilmDesk {
@@ -113,8 +120,12 @@ export function EditFilmDesk({ children }: { children: ReactNode }) {
     retry: catalog.refetch,
     open,
     setOpen,
-    draftOf: (key) => drafts.get(key) ?? EMPTY_DRAFT,
-    keepDraft: (key, draft) => void drafts.set(key, draft),
+    done(place) {
+      drafts.delete(draftKey(place));
+      setOpen((now) => (sameFilmPlace(now, place) ? null : now));
+    },
+    draftOf: (place) => drafts.get(draftKey(place)) ?? EMPTY_DRAFT,
+    keepDraft: (place, draft) => void drafts.set(draftKey(place), draft),
     nextCost: price.status === 'ready' ? price.quote?.costCredits ?? null : null,
   };
   return <DeskContext.Provider value={desk}>{children}</DeskContext.Provider>;
@@ -191,17 +202,16 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   // What was asked for before: of this shot, or of the one that was never made.
   const before = kind === 'take' ? shot : instead;
   const creation = useEditListedOf(before ?? shot);
-  const key = `${kind}-${(instead ?? shot).id}`;
   const starts = useEditSource(shot.source);
   const ends = useEditSource((next ?? shot).source);
-  const [draft, setDraft] = useState(() => desk.draftOf(key));
+  const [draft, setDraft] = useState(() => desk.draftOf(place));
   const [showSettings, setShowSettings] = useState(false);
   const [asked, setAsked] = useState(false);
   const field = useRef<HTMLTextAreaElement | null>(null);
   const change = (patch: Partial<Draft>) => {
     const now = { ...draft, ...patch };
     setDraft(now);
-    desk.keepDraft(key, now);
+    desk.keepDraft(place, now);
     if (trouble) filming.forget();
   };
   useEffect(() => {
@@ -249,21 +259,14 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
     let sent: CatalogGenerationRequestPayload | null = null;
     const placed = await filming.film(place, ask, (run) => (sent = webCatalogStartRequest(run, price)));
     if (placed) {
-      desk.keepDraft(key, EMPTY_DRAFT);
-      desk.setOpen(null);
+      desk.done(place);
+      // A form that stays, between two shots, is empty for the next one.
+      setDraft(EMPTY_DRAFT);
       return;
     }
     const why = filming.getState().trouble?.why;
     if (why === 'price' && sent) price.costChanged(sent);
     if (why === 'models') desk.retry();
-  };
-
-  const check = async () => {
-    const placed = await filming.again();
-    const left = filming.getState().trouble;
-    if (placed && trouble && sameFilmPlace(trouble.place, place)) desk.setOpen(null);
-    // What came of a shot asked for in another form has no place to stand here.
-    if (!placed && left && left.why !== 'unsure' && !sameFilmPlace(left.place, place)) pushToast({ tone: 'error', message: words.trouble.notStarted });
   };
 
   const title = kind === 'gap' ? words.gapTitle : kind === 'next' ? words.nextTitle : words.takeTitle;
@@ -329,7 +332,10 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
       ) : null}
 
       <div style={FILM_PRESS_STYLE}>
-      {!model && desk.failed ? (
+      {here?.why === 'unsure' ? (
+        // Before everything else: it may be paid for, whether or not a price can be had for another.
+        <Unanswered place={place} />
+      ) : !model && desk.failed ? (
         <div style={EDIT_BETWEEN_STYLE} role="alert">
           <Text variant="bodySm">{words.noModels}</Text>
           <Button variant="secondary" onClick={desk.retry}>{words.askAgain}</Button>
@@ -345,11 +351,6 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
         <div style={EDIT_BETWEEN_STYLE} role="alert">
           <Text variant="bodySm">{words.noPrice}</Text>
           <Button variant="secondary" icon={RefreshCw} iconPosition="start" onClick={price.retry}>{words.askAgain}</Button>
-        </div>
-      ) : here?.why === 'unsure' ? (
-        <div style={EDIT_STACK_STYLE} role="alert">
-          <Text variant="bodySm">{words.trouble.unsure}</Text>
-          <Button variant="secondary" pending={busy} onClick={() => void check()}>{words.check}</Button>
         </div>
       ) : (
         <>
@@ -376,16 +377,56 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
   );
 }
 
-/** The creation a shot is made of, or undefined for a file of the person's own. */
-function useEditListedOf(shot: VideoEditShot) {
-  // A file's id is in no library: it is looked for once and not found.
-  const listed = useEditListed(shot.source.id);
-  return shot.source.kind === 'creation' ? listed : undefined;
+/** Asks again about a start that nobody answered, or stops asking once that was tried and there still is no answer. */
+export function AskAgain({ state: { starting, trouble }, onCheck, onLeave }: { state: StartState<unknown, StartTrouble | { why: 'picture' }>; onCheck: () => void; onLeave: () => void }) {
+  return (
+    <>
+      <Button variant="secondary" pending={starting !== null} onClick={onCheck}>{words.check}</Button>
+      {trouble?.why === 'unsure' && trouble.asked && !starting ? (
+        <Button
+          variant="ghost"
+          onClick={() => {
+            onLeave();
+            pushToast({ tone: 'info', message: VIDEO_EDIT_WORDS.starts.left });
+          }}
+        >
+          {VIDEO_EDIT_WORDS.starts.leave}
+        </Button>
+      ) : null}
+    </>
+  );
 }
+
+/** A shot that may be on its way already: until that is known no other is sent. `place`: the form this stands in, where it stands in one. */
+export function Unanswered({ place = null }: { place?: FilmPlace | null }) {
+  const { filming } = useEditRoom();
+  const desk = useFilmDesk();
+  const state = useEditFilming();
+  const check = async () => {
+    const asked = filming.getState().trouble?.place;
+    const placed = await filming.again();
+    const left = filming.getState().trouble;
+    if (placed && asked) desk.done(asked);
+    // What came of a shot asked for in another form has no place to stand here.
+    if (!placed && left && left.why !== 'unsure' && !(place && sameFilmPlace(left.place, place))) {
+      pushToast({ tone: 'error', message: 'message' in left && left.message ? left.message : words.trouble.notStarted });
+      filming.forget();
+    }
+  };
+  return (
+    <div style={EDIT_STACK_STYLE} role="alert" data-edit-unanswered="shot">
+      <Text variant="bodySm">{words.trouble.unsure}</Text>
+      <AskAgain state={state} onCheck={() => void check()} onLeave={filming.leave} />
+    </div>
+  );
+}
+
+/** The creation a shot is made of, or undefined for a file of the person's own: the library knows nothing of one. */
+const useEditListedOf = ({ source }: VideoEditShot) => useEditListed(source.kind === 'creation' ? source.id : null);
 
 /** A take nobody has chosen for or against yet: said while it is filmed, and both side by side once it is there. */
 export function FreshTake({ shot }: { shot: VideoEditShot }) {
-  const { filming, studio } = useEditRoom();
+  const { filming, studio, sources } = useEditRoom();
   const { fresh } = useEditFilming();
   const takeId = fresh.get(shot.id);
   if (!takeId || !shot.takes.includes(takeId) || shot.source.id === takeId) return null;
@@ -395,6 +436,7 @@ export function FreshTake({ shot }: { shot: VideoEditShot }) {
       shot={shot}
       takeId={takeId}
       onKeep={() => filming.decided(shot.id)}
+      onRetry={() => sources.retry({ kind: 'creation', id: takeId })}
       onUse={(seconds) => {
         if (studio.change((doc) => chooseTake(doc, shot.id, takeId, seconds))) filming.decided(shot.id);
       }}
@@ -409,15 +451,25 @@ export function FreshTake({ shot }: { shot: VideoEditShot }) {
   );
 }
 
-function FreshTakeCard({ shot, takeId, onKeep, onUse, onDrop }: { shot: VideoEditShot; takeId: string; onKeep: () => void; onUse: (seconds: number) => void; onDrop: () => void }) {
+function FreshTakeCard({ shot, takeId, onKeep, onRetry, onUse, onDrop }: { shot: VideoEditShot; takeId: string; onKeep: () => void; onRetry: () => void; onUse: (seconds: number) => void; onDrop: () => void }) {
   const now = useEditSource(shot.source);
   const taken = useEditSource({ kind: 'creation', id: takeId });
   const [old, made] = [shot.takes.indexOf(shot.source.id) + 1, shot.takes.indexOf(takeId) + 1];
-  if (taken.state === 'failed' || taken.state === 'gone' || taken.state === 'broken') {
+  if (taken.state === 'failed') {
     return (
       <div style={FILM_CARD_STYLE} role="status" data-edit-fresh="failed">
         <Text variant="bodySm">{words.failedTake}</Text>
         <Button variant="secondary" onClick={onDrop}>{words.understood}</Button>
+      </div>
+    );
+  }
+  if (taken.state === 'gone' || taken.state === 'broken' || taken.state === 'offline' || taken.state === 'loading') {
+    // It was filmed, and paid for: it stays among the takes, whatever stops it from being seen here.
+    return (
+      <div style={FILM_CARD_STYLE} role="status" data-edit-fresh={taken.state}>
+        <Text variant="bodySm">{words.takeStates[taken.state]}</Text>
+        {taken.state === 'offline' ? <Button variant="secondary" icon={RefreshCw} iconPosition="start" onClick={onRetry}>{words.askAgain}</Button> : null}
+        {taken.state === 'gone' || taken.state === 'broken' ? <Button variant="secondary" onClick={onKeep}>{words.understood}</Button> : null}
       </div>
     );
   }
@@ -447,3 +499,14 @@ function FreshTakeCard({ shot, takeId, onKeep, onUse, onDrop }: { shot: VideoEdi
 }
 
 export const filmPlace = (kind: FilmKind, shotId: string, nextId: string | null = null, insteadOf?: string): FilmPlace => ({ kind, shotId, nextId, ...(insteadOf ? { insteadOf } : {}) });
+
+/** The form that is open for a shot, with what stands beside the shot now: a shot filmed again starts from the one that is before it today, and what is shown is what is sent. */
+export function filmFormOf(open: FilmPlace | null, { shot, index }: PlacedShot, { shots }: Pick<VideoEditPlan, 'shots'>): { place: FilmPlace; from: VideoEditShot; next: VideoEditShot | null; instead: VideoEditShot | null } | null {
+  if (!open) return null;
+  if (open.insteadOf === undefined) return open.kind !== 'gap' && open.shotId === shot.id ? { place: open, from: shot, next: null, instead: null } : null;
+  const earlier = shots[index - 1]?.shot;
+  if (open.insteadOf !== shot.id || !earlier) return null;
+  // Asked for to meet the shot after it, where there still is one.
+  const next = open.kind === 'gap' ? shots[index + 1]?.shot ?? null : null;
+  return { place: filmPlace(next ? 'gap' : 'next', earlier.id, next?.id ?? null, shot.id), from: earlier, next, instead: shot };
+}

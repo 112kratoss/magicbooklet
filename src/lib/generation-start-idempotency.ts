@@ -226,9 +226,23 @@ export async function withGenerationStartIdempotency(params: {
   idempotencyKey: string;
   requestHash: string;
   owner: string;
+  /**
+   * Counts this start against the account's limit, and throws where it is reached. A key that has
+   * started something already is answered all the same: a client whose answer was lost asks again under
+   * it, and one that is turned away then may take the run for never started, and pay for a second.
+   */
+  admit?: () => Promise<unknown>;
   start: (keyHash: string) => Promise<GenerationStartResult>;
 }): Promise<GenerationStartResult> {
   const keyHash = hashGenerationStartIdempotencyKey(params.userId, params.idempotencyKey);
+  try {
+    await params.admit?.();
+  } catch (refusal) {
+    const started = await loadExistingGeneration(params.client, params.userId, keyHash);
+    if (!started) throw refusal;
+    await claimGenerationStartRequest(params.client, params.userId, keyHash, params.requestHash);
+    return started;
+  }
   await claimGenerationStartRequest(params.client, params.userId, keyHash, params.requestHash);
   const existing = await loadExistingGeneration(params.client, params.userId, keyHash);
   if (existing) return existing;
