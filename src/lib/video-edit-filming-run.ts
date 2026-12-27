@@ -8,7 +8,7 @@
  * answered nothing else is sent, or a shot that was paid for would be forgotten.
  */
 import type { CatalogGenerationRequestPayload } from './generation-model-adapters';
-import type { VideoEditDoc, VideoEditSource } from './video-edit-doc';
+import { forwards, type VideoEditDoc, type VideoEditSource } from './video-edit-doc';
 import { filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk, type FilmKind, type FilmPicture } from './video-edit-filming';
 import { addFilmedShot, addTake, refilmShot, type VideoEditRefusal } from './video-edit-ops';
 import type { EditSources } from './video-edit-sources';
@@ -130,7 +130,7 @@ export function createEditFilming({ studio, sources, picture, upload, send, star
   const take = async (doc: VideoEditDoc, shotId: string, kind: FilmKind, edge: 'first' | 'last'): Promise<FilmPicture | null> => {
     const source: VideoEditSource | undefined = doc.shots.find((shot) => shot.id === shotId)?.source;
     if (!source) return null;
-    const ready = await sources.settled(source);
+    const ready = await sources.settled(kind === 'take' ? forwards(source) : source);
     if (ready.state !== 'ready') return null;
     const image = await picture(filmPictureDoc(doc, shotId, kind, ready), edge);
     return image && upload(new File([image], `${edge === 'last' ? 'start' : kind === 'take' ? 'start' : 'end'}.png`, { type: 'image/png' }));

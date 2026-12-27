@@ -3,10 +3,12 @@
  * else touched. A change that cannot be made answers why, in a word the page has a sentence for. None
  * of them can leave a document the check would refuse (video-edit-ops.test.ts runs it after each).
  */
+import { clamp, held, lean, no, swap, within, yes, type VideoEditChange } from './video-edit-change';
 import {
   EDIT_TIME_GRAIN,
   VIDEO_EDIT_CUT,
   VIDEO_EDIT_LIMITS,
+  VIDEO_EDIT_PLAIN_FINISH,
   VIDEO_EDIT_PLAIN_FRAME,
   VIDEO_EDIT_PLAIN_LOOK,
   editTime,
@@ -14,37 +16,35 @@ import {
   joinOverlaps,
   newVideoEditItemId,
   shotSeconds,
+  soundSeconds,
+  sourceKey,
   videoEditSeconds,
   type VideoEditAspect,
+  type VideoEditBlend,
+  type VideoEditCrop,
   type VideoEditDoc,
+  type VideoEditDrawn,
+  type VideoEditFinish,
   type VideoEditFrame,
   type VideoEditJoin,
   type VideoEditLayer,
   type VideoEditLook,
   type VideoEditMedia,
+  type VideoEditRamp,
+  type VideoEditRate,
   type VideoEditShot,
   type VideoEditSound,
+  type VideoEditSoundEffect,
   type VideoEditSoundRole,
   type VideoEditSource,
+  type VideoEditSwap,
   type VideoEditText,
 } from './video-edit-doc';
-import { planVideoEdit, shotAt, sourceTime } from './video-edit-time';
+import { filmTimeOf, framePlaceAt, layerPlaceAt, partOf, pictureTime, placeAlone, planVideoEdit, rampPlace, shotAt, soundTime, textPlaceAt } from './video-edit-time';
 
-export type VideoEditRefusal = 'too_many' | 'too_long' | 'too_short' | 'gone' | 'no_shots' | 'not_words' | 'sped';
-export type VideoEditChange = { ok: true; doc: VideoEditDoc; made: string[] } | { ok: false; why: VideoEditRefusal };
+export type { VideoEditChange, VideoEditRefusal } from './video-edit-change';
 
 const L = VIDEO_EDIT_LIMITS;
-const no = (why: VideoEditRefusal): VideoEditChange => ({ ok: false, why });
-const yes = (doc: VideoEditDoc, ...made: string[]): VideoEditChange => ({ ok: true, doc, made });
-const clamp = (value: number, least: number, most: number): number => Math.min(most, Math.max(least, value));
-const swap = <Item extends { id: string }>(items: readonly Item[], next: Item): Item[] => items.map((item) => (item.id === next.id ? next : item));
-
-/** A film past its limit is refused as a whole: nothing is cut to fit behind the person's back. */
-const held = (doc: VideoEditDoc, before: VideoEditDoc, ...made: string[]): VideoEditChange => {
-  const most = L.lengthS + EDIT_TIME_GRAIN;
-  // One already over (a limit that came down) may still be made shorter.
-  return videoEditSeconds(doc) > most && videoEditSeconds(doc) > videoEditSeconds(before) ? no('too_long') : yes(doc, ...made);
-};
 
 /** Something to put in an edit: a creation or a file, and how long it is. */
 export interface NewVisual {
@@ -56,7 +56,7 @@ export interface NewVisual {
 
 const PICTURE_SECONDS = 4;
 
-const partOf = (from: NewVisual): Pick<VideoEditShot, 'in' | 'out' | 'long'> => {
+const wholeOf = (from: NewVisual): Pick<VideoEditShot, 'in' | 'out' | 'long'> => {
   if (from.media === 'picture') return { in: 0, out: editTime(clamp(from.seconds || PICTURE_SECONDS, L.shortestS, L.pictureS)), long: 0 };
   const long = editTime(clamp(from.seconds, L.shortestS, L.sourceS));
   return { in: 0, out: long, long };
@@ -67,7 +67,7 @@ export function makeShot(from: NewVisual): VideoEditShot {
     id: newVideoEditItemId('s'),
     media: from.media,
     source: from.source,
-    ...partOf(from),
+    ...wholeOf(from),
     speed: 1,
     volume: 1,
     muted: false,
@@ -125,7 +125,30 @@ export function removeShots(doc: VideoEditDoc, ids: readonly string[]): VideoEdi
     if (!heir || past < L.shortestS) return [];
     return [{ ...text, shotId: heir.id, at: editTime(Math.max(0, text.at - skipped)), seconds: editTime(Math.min(text.seconds, past)) }];
   });
-  return yes({ ...doc, shots: tidy(doc.shots.filter((shot) => !gone.has(shot.id))), layers, texts });
+  // A sound is not cut into: one that reaches past stays whole, or half a word would be left of a line.
+  const sounds = doc.sounds.flatMap((sound) => {
+    if (sound.shotId === undefined || !gone.has(sound.shotId)) return [sound];
+    const { heir, skipped } = heirOf(sound.shotId);
+    if (!heir || sound.at + soundSeconds(sound) - skipped < L.shortestS) return [];
+    return [{ ...sound, shotId: heir.id, at: editTime(Math.max(0, sound.at - skipped)) }];
+  });
+  return yes({ ...doc, shots: tidy(doc.shots.filter((shot) => !gone.has(shot.id))), layers, texts, sounds });
+}
+
+/** Something that lies on a shot: with a shot before it, or a sound of a cut, it goes by the cut and not by the picture. */
+type OnShot = { shotId?: string; at: number; role?: VideoEditSoundRole };
+const byItsCut = (item: OnShot): boolean => item.at < 0 || (item.role === 'effect' && item.at <= EDIT_TIME_GRAIN);
+
+/** What lies on a shot, moved by a rule. */
+function onShot(doc: VideoEditDoc, id: string, move: <Item extends OnShot>(item: Item) => Item): Pick<VideoEditDoc, 'layers' | 'texts' | 'sounds'> {
+  const each = <Item extends OnShot>(items: readonly Item[]): Item[] => items.map((item) => (item.shotId === id ? move(item) : item));
+  return { layers: each(doc.layers), texts: each(doc.texts), sounds: each(doc.sounds) };
+}
+
+/** What lies on a shot stays on the same picture when the shot shows another part of its clip, or shows it at another pace. */
+function withItsPicture(doc: VideoEditDoc, shot: VideoEditShot, next: VideoEditShot): Pick<VideoEditDoc, 'layers' | 'texts' | 'sounds'> {
+  const [was, is] = [placeAlone(shot), placeAlone(next)];
+  return onShot(doc, shot.id, (item) => (byItsCut(item) ? item : { ...item, at: editTime(clamp(filmTimeOf(is, soundTime(was, item.at)), 0, L.lengthS)) }));
 }
 
 /** Moves a shot to a place in the row, counted as the row reads without it. */
@@ -147,34 +170,85 @@ export function duplicateShot(doc: VideoEditDoc, id: string): VideoEditChange {
   return held({ ...doc, shots: [...doc.shots.slice(0, index + 1), copy, ...doc.shots.slice(index + 1)] }, doc, copy.id);
 }
 
-/** Cuts the shot at a moment in two. What hangs from it goes with the half it begins in. */
+/** What goes along a picture, counted from a later moment: what stood there then is where it now begins. */
+export function placesFrom<Place extends { at: number }>(places: readonly Place[] | undefined, by: number, there: (at: number) => Omit<Place, 'at'>): Place[] | undefined {
+  if (!places || by === 0) return places ? [...places] : undefined;
+  const left = places.map((place) => ({ ...place, at: editTime(place.at - by) }));
+  const after = left.filter((place) => place.at > 0);
+  return after.length === left.length ? left : [{ ...there(by), at: 0 } as Place, ...after];
+}
+
+/** A shot's settings in the two halves of it that a cut `part` of the way through makes: each plays as it did in the whole. */
+function halves(shot: VideoEditShot, cut: number, part: number): [Partial<VideoEditShot>, Partial<VideoEditShot>] {
+  const { ramp, rampFrom = 0, rampTo = 1, frame, places } = shot;
+  const first: Partial<VideoEditShot> = { out: cut, fadeOut: 0, tail: undefined };
+  const second: Partial<VideoEditShot> = { ...(shot.media === 'picture' ? { in: 0, out: editTime(shot.out - cut) } : { in: cut }), fadeIn: 0, lead: undefined };
+  if (ramp) {
+    // Each half goes at the pace the whole had there, which is not the whole's own.
+    const place = rampPlace(shot, part);
+    const pace = (share: number, time: number) => Math.round(clamp((shot.speed * share) / Math.max(1e-6, time), L.speedMin, L.speedMax) * 1e6) / 1e6;
+    const middle = rampFrom + (rampTo - rampFrom) * part;
+    Object.assign(first, { speed: pace(place, part), rampFrom: shot.rampFrom, rampTo: middle });
+    Object.assign(second, { speed: pace(1 - place, 1 - part), rampFrom: middle, rampTo: shot.rampTo });
+  }
+  if (frame.move !== 'none') {
+    const { moveFrom = 0, moveTo = 1 } = frame;
+    const middle = moveFrom + (moveTo - moveFrom) * part;
+    first.frame = { ...frame, moveFrom, moveTo: middle };
+    second.frame = { ...frame, moveFrom: middle, moveTo };
+  }
+  // A picture's places are counted from its own start, a clip's by what it shows.
+  if (places && shot.media === 'picture') second.places = placesFrom(places, cut, (at) => framePlaceAt(placeAlone(shot), at));
+  return [first, second];
+}
+
+/** Cuts the shot at a moment in two. What lies on it goes with the half it begins in. */
 export function splitShotAt(doc: VideoEditDoc, time: number): VideoEditChange {
-  const plan = planVideoEdit(doc);
-  const placed = shotAt(plan, time);
+  const placed = shotAt(planVideoEdit(doc), time);
   if (!placed) return no('no_shots');
   if (doc.shots.length >= L.shots) return no('too_many');
   const { shot, index } = placed;
-  const cut = editTime(sourceTime(placed, time));
+  const cut = editTime(clamp(soundTime(placed, time), shot.in, shot.out));
   const least = L.shortestS * Math.max(1, shot.speed);
   if (cut - shot.in < least - EDIT_TIME_GRAIN || shot.out - cut < least - EDIT_TIME_GRAIN) return no('too_short');
-  const into = editTime((cut - shot.in) / shot.speed);
-  const first: VideoEditShot = { ...shot, out: cut, fadeOut: 0 };
-  const second: VideoEditShot = {
-    ...structuredClone(shot),
-    id: newVideoEditItemId('s'),
-    ...(shot.media === 'picture' ? { in: 0, out: editTime(shot.out - cut) } : { in: cut }),
-    fadeIn: 0,
-    join: { ...VIDEO_EDIT_CUT },
-  };
-  const follow = <Item extends { shotId: string; at: number }>(items: readonly Item[]): Item[] => items.map((item) => (
-    item.shotId === shot.id && item.at >= into - EDIT_TIME_GRAIN ? { ...item, shotId: second.id, at: editTime(Math.max(0, item.at - into)) } : item
-  ));
+  const into = editTime(filmTimeOf(placeAlone(shot), cut));
+  const [one, two] = halves(shot, cut, clamp(into / shotSeconds(shot), 0, 1));
+  const second: VideoEditShot = lean({ ...structuredClone(shot), ...two, id: newVideoEditItemId('s'), join: { ...VIDEO_EDIT_CUT } });
   return yes({
     ...doc,
-    shots: [...doc.shots.slice(0, index), first, second, ...doc.shots.slice(index + 1)],
-    layers: follow(doc.layers),
-    texts: follow(doc.texts),
+    shots: [...doc.shots.slice(0, index), lean({ ...shot, ...one }), second, ...doc.shots.slice(index + 1)],
+    ...onShot(doc, shot.id, (item) => (item.at >= into - EDIT_TIME_GRAIN ? { ...item, shotId: second.id, at: editTime(Math.max(0, item.at - into)) } : item)),
   }, second.id);
+}
+
+/** How long a held picture stays unless told. */
+const HOLD_SECONDS = 1;
+
+/**
+ * Holds the picture at a moment: the film stops on it, and all that comes after moves along. A still
+ * picture, which holds already, stays longer. The clip goes on afterwards from where it stopped.
+ */
+export function holdAt(doc: VideoEditDoc, time: number, seconds: number = HOLD_SECONDS): VideoEditChange {
+  const placed = shotAt(planVideoEdit(doc), time);
+  if (!placed) return no('no_shots');
+  const { shot, index } = placed;
+  if (shot.media === 'picture') return trimShot(doc, shot.id, { out: shot.out + seconds });
+  if (doc.shots.length + 2 > L.shots) return no('too_many');
+  const part = partOf(placed, time);
+  const { moveFrom = 0, moveTo = 1, move } = shot.frame;
+  const through = moveFrom + (moveTo - moveFrom) * part;
+  const still: VideoEditShot = lean({
+    ...makeShot({ media: 'picture', source: shot.source, seconds }),
+    of: editTime(pictureTime(placed, time)),
+    takes: [...shot.takes],
+    look: structuredClone(shot.look),
+    frame: { ...shot.frame, ...framePlaceAt(placed, time), ...(move === 'none' ? {} : { moveFrom: through, moveTo: through }) },
+  });
+  const cut = splitShotAt(doc, time);
+  if (cut.ok) return held({ ...cut.doc, shots: [...cut.doc.shots.slice(0, index + 1), still, ...cut.doc.shots.slice(index + 1)] }, doc, still.id);
+  // Too near one of its ends to be cut: the picture stands before the shot, or after it.
+  if (part < 0.5) return held({ ...doc, shots: [...doc.shots.slice(0, index), { ...still, join: shot.join }, { ...shot, join: { ...VIDEO_EDIT_CUT } }, ...doc.shots.slice(index + 1)] }, doc, still.id);
+  return held({ ...doc, shots: [...doc.shots.slice(0, index + 1), still, ...doc.shots.slice(index + 1)] }, doc, still.id);
 }
 
 /** A part of a source, kept inside it and never shorter than the shortest. */
@@ -194,40 +268,81 @@ export function trimShot(doc: VideoEditDoc, id: string, edge: { in?: number; out
   if (!shot) return no('gone');
   const next: VideoEditShot = { ...shot, ...partWithin(shot, edge, L.shortestS * Math.max(1, shot.speed)) };
   if (next.in === shot.in && next.out === shot.out) return yes(doc);
-  const cut = (next.in - shot.in) / shot.speed;
-  const follow = <Item extends { shotId: string; at: number }>(items: readonly Item[]): Item[] => (
-    cut === 0 ? [...items] : items.map((item) => (item.shotId === id ? { ...item, at: editTime(Math.max(0, item.at - cut)) } : item))
-  );
-  return held({ ...doc, shots: swap(doc.shots, next), layers: follow(doc.layers), texts: follow(doc.texts) }, doc, id);
+  return held({ ...doc, shots: swap(doc.shots, next), ...(next.in === shot.in && !shot.ramp ? {} : withItsPicture(doc, shot, next)) }, doc, id);
 }
+
+/** Lets a clip's own sound begin before its picture or after it, and stop so: both given as moments of the film. */
+export function reachSound(doc: VideoEditDoc, id: string, edge: { from?: number; to?: number }): VideoEditChange {
+  const placed = planVideoEdit(doc).shots.find((candidate) => candidate.shot.id === id);
+  if (!placed || placed.shot.media === 'picture') return no('gone');
+  const { shot, start, end } = placed;
+  const [first, last] = [Math.max(0, start - Math.min(L.fadeMaxS, shot.in / shot.speed)), end + Math.min(L.fadeMaxS, (shot.long - shot.out) / shot.speed)];
+  // The end that is held stops short of the other one, which stays where it is.
+  const from = edge.from === undefined ? clamp(placed.from, first, last) : clamp(edge.from, first, Math.max(first, placed.to - L.shortestS));
+  const to = edge.to === undefined ? clamp(placed.to, first, last) : clamp(edge.to, Math.min(last, placed.from + L.shortestS), last);
+  const plain = (seconds: number) => (Math.abs(seconds) < EDIT_TIME_GRAIN * 2 ? undefined : editTime(seconds));
+  return yes({ ...doc, shots: swap(doc.shots, lean({ ...shot, lead: plain(start - from), tail: plain(to - end) })) }, id);
+}
+
+/** A setting that may be taken off again: null is without it. */
+type Off<Value> = Value | null;
+const setting = <Value>(value: Off<Value> | undefined, now: Value | undefined): Value | undefined => (value === undefined ? now : value ?? undefined);
+
+export type FramePatch = Partial<Omit<VideoEditFrame, 'moveFrom' | 'moveTo'>>;
 
 export interface ShotPatch {
   speed?: number;
+  ramp?: Off<VideoEditRamp>;
+  drawn?: Off<VideoEditDrawn>;
   volume?: number;
   muted?: boolean;
   fadeIn?: number;
   fadeOut?: number;
-  frame?: Partial<VideoEditFrame>;
-  look?: Partial<VideoEditLook>;
+  pitch?: number;
+  effect?: Off<VideoEditSoundEffect>;
+  frame?: FramePatch;
+  look?: Partial<Omit<VideoEditLook, 'swap'>> & { swap?: Off<VideoEditSwap> };
 }
 
-const within = (value: number | undefined, least: number, most: number, now: number): number => (
-  value === undefined || !Number.isFinite(value) ? now : Math.round(clamp(value, least, most) * 1000) / 1000
-);
+/** Half tones, and nothing where there are none. */
+const pitched = (pitch: number | undefined, now: number | undefined): number | undefined => Math.round(within(pitch, -L.pitchMax, L.pitchMax, now ?? 0)) || undefined;
+
+function lookOf(look: VideoEditLook, patch: ShotPatch['look'] = {}): VideoEditLook {
+  const part = (value: number | undefined, now: number | undefined) => within(value, -100, 100, now ?? 0) || undefined;
+  return lean({
+    light: within(patch.light, -100, 100, look.light),
+    contrast: within(patch.contrast, -100, 100, look.contrast),
+    colour: within(patch.colour, -100, 100, look.colour),
+    warmth: within(patch.warmth, -100, 100, look.warmth),
+    shadows: part(patch.shadows, look.shadows),
+    middle: part(patch.middle, look.middle),
+    highlights: part(patch.highlights, look.highlights),
+    swap: setting(patch.swap, look.swap),
+  });
+}
 
 function patched(shot: VideoEditShot, patch: ShotPatch): VideoEditShot {
   // A shot sped up must still last the shortest there is.
   const fastest = Math.min(L.speedMax, (shot.out - shot.in) / L.shortestS);
   const speed = shot.media === 'picture' ? 1 : within(patch.speed, L.speedMin, Math.max(L.speedMin, fastest), shot.speed);
-  const { frame, look } = shot;
-  return {
+  const { frame } = shot;
+  const ramp = shot.media === 'picture' ? undefined : setting(patch.ramp, shot.ramp);
+  // A new move goes all the way through, whatever part of the old one was left.
+  const moved = patch.frame?.move !== undefined && patch.frame.move !== frame.move;
+  return lean({
     ...shot,
     speed,
+    ramp,
+    rampFrom: ramp === shot.ramp ? shot.rampFrom : undefined,
+    rampTo: ramp === shot.ramp ? shot.rampTo : undefined,
+    drawn: shot.media === 'picture' ? undefined : setting(patch.drawn, shot.drawn),
+    pitch: pitched(patch.pitch, shot.pitch),
+    effect: setting(patch.effect, shot.effect),
     volume: within(patch.volume, 0, L.volumeMax, shot.volume),
     muted: patch.muted ?? shot.muted,
     fadeIn: within(patch.fadeIn, 0, L.fadeMaxS, shot.fadeIn),
     fadeOut: within(patch.fadeOut, 0, L.fadeMaxS, shot.fadeOut),
-    frame: {
+    frame: lean({
       fit: patch.frame?.fit ?? frame.fit,
       zoom: within(patch.frame?.zoom, 1, L.zoomMax, frame.zoom),
       x: within(patch.frame?.x, -1, 1, frame.x),
@@ -235,14 +350,11 @@ function patched(shot: VideoEditShot, patch: ShotPatch): VideoEditShot {
       turn: patch.frame?.turn ?? frame.turn,
       flip: patch.frame?.flip ?? frame.flip,
       move: patch.frame?.move ?? frame.move,
-    },
-    look: {
-      light: within(patch.look?.light, -100, 100, look.light),
-      contrast: within(patch.look?.contrast, -100, 100, look.contrast),
-      colour: within(patch.look?.colour, -100, 100, look.colour),
-      warmth: within(patch.look?.warmth, -100, 100, look.warmth),
-    },
-  };
+      moveFrom: moved ? undefined : frame.moveFrom,
+      moveTo: moved ? undefined : frame.moveTo,
+    }),
+    look: lookOf(shot.look, patch.look),
+  });
 }
 
 /** Changes a shot's own settings. A new speed keeps what hangs from it on the same picture. */
@@ -250,16 +362,51 @@ export function setShot(doc: VideoEditDoc, id: string, patch: ShotPatch): VideoE
   const shot = doc.shots.find((candidate) => candidate.id === id);
   if (!shot) return no('gone');
   const next = patched(shot, patch);
-  const rate = shot.speed / next.speed;
-  const follow = <Item extends { shotId: string; at: number }>(items: readonly Item[]): Item[] => (
-    rate === 1 ? [...items] : items.map((item) => (item.shotId === id ? { ...item, at: editTime(clamp(item.at * rate, 0, L.lengthS)) } : item))
-  );
-  return held({ ...doc, shots: swap(doc.shots, next), layers: follow(doc.layers), texts: follow(doc.texts) }, doc, id);
+  const samePace = next.speed === shot.speed && next.ramp === shot.ramp;
+  return held({ ...doc, shots: swap(doc.shots, next), ...(samePace ? {} : withItsPicture(doc, shot, next)) }, doc, id);
 }
 
 /** Gives every shot this one's colour. */
 export function lookForAll(doc: VideoEditDoc, look: VideoEditLook): VideoEditChange {
-  return yes({ ...doc, shots: doc.shots.map((shot) => ({ ...shot, look: { ...look } })) });
+  return yes({ ...doc, shots: doc.shots.map((shot) => ({ ...shot, look: structuredClone(look) })) });
+}
+
+/** Has every shot fill the shape, or stand in it, as this one does. Where each is held in it stays its own. */
+export function fitForAll(doc: VideoEditDoc, fit: VideoEditFrame['fit']): VideoEditChange {
+  return yes({ ...doc, shots: doc.shots.map((shot) => ({ ...shot, frame: { ...shot.frame, fit } })) });
+}
+
+/** Draws every clip this many times a second, or as often as it was filmed. */
+export function drawnForAll(doc: VideoEditDoc, drawn: VideoEditDrawn | null): VideoEditChange {
+  return yes({ ...doc, shots: doc.shots.map((shot) => (shot.media === 'picture' ? shot : lean({ ...shot, drawn: drawn ?? undefined }))) });
+}
+
+/** What was set along something, in the same places once it is turned round. What lay past its end (a longer take was there) is let go. */
+function roundOf<Item extends { at: number }>(items: readonly Item[] | undefined, long: number): Item[] | undefined {
+  const left = items?.filter((item) => item.at <= long).map((item) => ({ ...item, at: editTime(long - item.at) })).reverse();
+  return left?.length ? left : undefined;
+}
+
+type Turnable = Pick<VideoEditSound, 'in' | 'out' | 'long' | 'levels' | 'beats'> & { places?: Array<{ at: number }> };
+
+/** The part of a clip or a sound that is used, and what was set along it, counted from its other end. */
+function fromItsEnd<Item extends Turnable>(item: Item): Item {
+  const { long } = item;
+  return lean({
+    ...item, in: editTime(Math.max(0, long - item.out)), out: editTime(long - item.in),
+    levels: roundOf(item.levels, long), places: roundOf(item.places, long), beats: roundOf(item.beats?.map((at) => ({ at })), long)?.map(({ at }) => at),
+  });
+}
+
+/** Turns a clip round, so it plays from its end to its start. What was set along it goes with its picture. */
+export function turnShot(doc: VideoEditDoc, id: string): VideoEditChange {
+  const shot = doc.shots.find((candidate) => candidate.id === id);
+  if (!shot || shot.media === 'picture' || shot.source.kind === 'card') return no('gone');
+  const { back, ...source } = shot.source;
+  return yes({
+    ...doc,
+    shots: swap(doc.shots, lean({ ...fromItsEnd(shot), source: back ? source : { ...source, back: true as const }, lead: shot.tail, tail: shot.lead })),
+  }, id);
 }
 
 const cleanJoin = (join: VideoEditJoin): VideoEditJoin => (
@@ -310,7 +457,7 @@ export function chooseTake(doc: VideoEditDoc, id: string, creationId: string, se
       ? { in: 0, out: long }
       : { in: shot.in, out: editTime(Math.min(shot.out, long)) };
   if (part.out - part.in < L.shortestS) part.in = 0;
-  return held({ ...doc, shots: swap(doc.shots, { ...shot, source: { kind: 'creation', id: creationId }, long, ...part }) }, doc, id);
+  return held({ ...doc, shots: swap(doc.shots, { ...shot, source: { kind: 'creation', id: creationId, ...(shot.source.kind === 'creation' && shot.source.back ? { back: true as const } : {}) }, long, ...part }) }, doc, id);
 }
 
 /** Drops a take that is not the one in use. */
@@ -328,7 +475,11 @@ export function replaceShot(doc: VideoEditDoc, id: string, from: NewVisual): Vid
   const made = makeShot(from);
   // A picture stays as long as what it replaces did; a clip starts over, whole.
   const part = from.media === 'picture' ? { in: 0, out: editTime(clamp(shotSeconds(shot), L.shortestS, L.pictureS)), long: 0 } : { in: made.in, out: made.out, long: made.long };
-  const next: VideoEditShot = { ...shot, media: from.media, source: from.source, takes: made.takes, ...part, ...(from.media === 'picture' ? { speed: 1 } : {}) };
+  // What was set along the old clip says nothing of this one.
+  const next: VideoEditShot = {
+    ...shot, media: from.media, source: from.source, takes: made.takes, ...part, ...(from.media === 'picture' ? { speed: 1 } : {}),
+    of: undefined, levels: undefined, places: undefined, lead: undefined, tail: undefined, pitch: undefined, effect: undefined,
+  };
   return held({ ...doc, shots: swap(doc.shots, patched(next, {})) }, doc, id);
 }
 
@@ -359,23 +510,27 @@ export function refilmShot(doc: VideoEditDoc, id: string, creationId: string, se
   const shot = doc.shots.find((candidate) => candidate.id === id);
   if (!shot) return no('gone');
   const { media, source, takes, long, ...made } = filmedShot(creationId, seconds, skip);
-  return held({ ...doc, shots: swap(doc.shots, { ...shot, media, source, takes, long, in: made.in, out: made.out }) }, doc, id);
+  return held({ ...doc, shots: swap(doc.shots, lean({ ...shot, media, source, takes, long, in: made.in, out: made.out, of: undefined })) }, doc, id);
 }
 
 /**
- * Settles what is known of a source once its file has loaded: a clip asked for at five seconds comes
- * back at 5.04. What was used whole is used whole still; nothing reaches past the real end.
+ * Settles what is known of a source (by its sourceKey) once its file has loaded: a clip asked for at
+ * five seconds comes back at 5.04. What was used whole is used whole still; nothing reaches past the
+ * real end.
  */
-export function settleSource(doc: VideoEditDoc, sourceId: string, seconds: number): VideoEditDoc {
+export function settleSource(doc: VideoEditDoc, key: string, seconds: number): VideoEditDoc {
   const long = editTime(clamp(seconds, L.shortestS, L.sourceS));
   let changed = false;
-  const settle = <Item extends { source: VideoEditSource; in: number; out: number; long: number; media?: VideoEditMedia; speed?: number }>(item: Item): Item => {
-    if (item.source.id !== sourceId || item.media === 'picture' || Math.abs(item.long - long) < 0.02) return item;
+  const settle = <Item extends Turnable & { source: VideoEditSource; media?: VideoEditMedia; speed?: number }>(item: Item): Item => {
+    if (sourceKey(item.source) !== key || item.media === 'picture' || Math.abs(item.long - long) < 0.02) return item;
     changed = true;
-    const wasWhole = Math.abs(item.out - item.long) < 0.02;
-    const out = wasWhole ? long : Math.min(item.out, long);
-    const from = item.in > out - L.shortestS * Math.max(1, item.speed ?? 1) ? 0 : item.in;
-    return { ...item, long, in: from, out: editTime(out) };
+    // The real end of what is turned round is where it begins, so it is settled as it was filmed: the part that is used stays the same pictures.
+    const filmed = item.source.back ? fromItsEnd(item) : item;
+    const wasWhole = Math.abs(filmed.out - filmed.long) < 0.02;
+    const out = wasWhole ? long : Math.min(filmed.out, long);
+    const from = filmed.in > out - L.shortestS * Math.max(1, item.speed ?? 1) ? 0 : filmed.in;
+    const settled = { ...filmed, long, in: from, out: editTime(out) };
+    return item.source.back ? fromItsEnd(settled) : settled;
   };
   const next: VideoEditDoc = { ...doc, shots: doc.shots.map(settle), layers: doc.layers.map(settle), sounds: doc.sounds.map(settle) };
   return changed && videoEditSeconds(next) <= L.lengthS + EDIT_TIME_GRAIN ? next : changed ? { ...next, shots: doc.shots } : doc;
@@ -390,11 +545,24 @@ function hangAt(doc: VideoEditDoc, time: number): { shotId: string; at: number }
   return placed ? { shotId: placed.shot.id, at: editTime(clamp(time, 0, plan.length) < placed.start ? 0 : clamp(time - placed.start, 0, Math.max(0, placed.end - placed.start - L.shortestS))) } : null;
 }
 
+/** A sound that begins this near before a cut leads into the shot after it. */
+const LEADS_IN_S = 0.4;
+
+/** What a sound belongs to where it begins at a moment: the shot that is there, or the one it leads into. */
+function hangSoundAt(doc: VideoEditDoc, time: number): { shotId: string; at: number } | null {
+  const plan = planVideoEdit(doc);
+  const here = shotAt(plan, time);
+  if (!here) return null;
+  const next = plan.shots[here.index + 1];
+  const placed = next && next.start - time <= LEADS_IN_S && time - here.start > LEADS_IN_S ? next : here;
+  return { shotId: placed.shot.id, at: editTime(time - placed.start) };
+}
+
 export const VIDEO_EDIT_TITLE: Omit<VideoEditText, 'id' | 'shotId' | 'at' | 'words'> = {
   seconds: 3, face: 'heavy', size: 0.11, ink: '#ffffff', back: 'shadow', backInk: '#000000', align: 'center', x: 0.5, y: 0.5, width: 0.86, arrive: 'fade',
 };
 export const VIDEO_EDIT_CAPTION: Omit<VideoEditText, 'id' | 'shotId' | 'at' | 'words'> = {
-  seconds: 2.5, face: 'heavy', size: 0.06, ink: '#ffffff', back: 'edge', backInk: '#000000', align: 'center', x: 0.5, y: 0.84, width: 0.86, arrive: 'none',
+  seconds: 2.5, face: 'heavy', size: 0.06, ink: '#ffffff', back: 'edge', backInk: '#000000', align: 'center', x: 0.5, y: 0.84, width: 0.86, arrive: 'none', caption: true,
 };
 
 export function addText(doc: VideoEditDoc, time: number, words: string, style: Omit<VideoEditText, 'id' | 'shotId' | 'at' | 'words'> = VIDEO_EDIT_TITLE): VideoEditChange {
@@ -406,21 +574,23 @@ export function addText(doc: VideoEditDoc, time: number, words: string, style: O
   return yes({ ...doc, texts: [...doc.texts, text] }, text.id);
 }
 
-export type TextPatch = Partial<Omit<VideoEditText, 'id' | 'shotId' | 'at'>>;
+export type TextPatch = Partial<Omit<VideoEditText, 'id' | 'shotId' | 'at' | 'accent' | 'caption' | 'places'>> & { accent?: Off<string>; caption?: boolean };
 
 export function setText(doc: VideoEditDoc, id: string, patch: TextPatch): VideoEditChange {
   const text = doc.texts.find((candidate) => candidate.id === id);
   if (!text) return no('gone');
   if (patch.words !== undefined && !isVideoEditText(patch.words, L.wordsLength, true)) return no('not_words');
-  const next: VideoEditText = {
+  const next: VideoEditText = lean({
     ...text,
     ...patch,
+    accent: setting(patch.accent, text.accent),
+    caption: (patch.caption ?? text.caption) ? true as const : undefined,
     seconds: editTime(within(patch.seconds, L.shortestS, L.lengthS, text.seconds)),
     size: within(patch.size, 0.01, 0.5, text.size),
     x: within(patch.x, -0.5, 1.5, text.x),
     y: within(patch.y, -0.5, 1.5, text.y),
     width: within(patch.width, 0.05, 1, text.width),
-  };
+  });
   return yes({ ...doc, texts: swap(doc.texts, next) }, id);
 }
 
@@ -428,8 +598,8 @@ export function setText(doc: VideoEditDoc, id: string, patch: TextPatch): VideoE
 export function textStyleForAll(doc: VideoEditDoc, id: string): VideoEditChange {
   const text = doc.texts.find((candidate) => candidate.id === id);
   if (!text) return no('gone');
-  const { face, ink, back, backInk, align, arrive } = text;
-  return yes({ ...doc, texts: doc.texts.map((other) => ({ ...other, face, ink, back, backInk, align, arrive })) });
+  const { face, ink, back, backInk, align, arrive, accent } = text;
+  return yes({ ...doc, texts: doc.texts.map((other) => lean({ ...other, face, ink, back, backInk, align, arrive, accent })) });
 }
 
 export function addLayer(doc: VideoEditDoc, time: number, from: NewVisual): VideoEditChange {
@@ -437,20 +607,37 @@ export function addLayer(doc: VideoEditDoc, time: number, from: NewVisual): Vide
   const hung = hangAt(doc, time);
   if (!hung) return no('no_shots');
   const layer: VideoEditLayer = {
-    id: newVideoEditItemId('l'), ...hung, media: from.media, source: from.source, ...partOf(from),
+    id: newVideoEditItemId('l'), ...hung, media: from.media, source: from.source, ...wholeOf(from),
     volume: 1, muted: false, x: 0.78, y: 0.24, width: 0.32, turn: 0, opacity: 1, round: 0.12, fade: 0,
   };
   return yes({ ...doc, layers: [...doc.layers, layer] }, layer.id);
 }
 
-export type LayerPatch = Partial<Pick<VideoEditLayer, 'volume' | 'muted' | 'x' | 'y' | 'width' | 'turn' | 'opacity' | 'round' | 'fade'>>;
+export type LayerPatch = Partial<Pick<VideoEditLayer, 'volume' | 'muted' | 'x' | 'y' | 'width' | 'turn' | 'opacity' | 'round' | 'fade'>> & {
+  fadeOut?: Off<number>;
+  crop?: Partial<VideoEditCrop>;
+  blend?: Off<VideoEditBlend>;
+};
+
+/** What is left of a picture whose sides are cut: always some of it. */
+function cropOf(crop: VideoEditCrop | undefined, patch: Partial<VideoEditCrop> | undefined): VideoEditCrop | undefined {
+  if (!patch) return crop;
+  const MOST = 0.95;
+  const now = { left: 0, top: 0, right: 0, bottom: 0, ...crop };
+  // The side that is being moved stops where the other one stands.
+  const side = (one: keyof VideoEditCrop, other: keyof VideoEditCrop) => within(patch[one], 0, patch[other] === undefined ? MOST - now[other] : MOST, now[one]);
+  const next = { left: side('left', 'right'), top: side('top', 'bottom'), right: side('right', 'left'), bottom: side('bottom', 'top') };
+  if (next.left + next.right > MOST) next.right = Math.max(0, Math.round((MOST - next.left) * 1000) / 1000);
+  if (next.top + next.bottom > MOST) next.bottom = Math.max(0, Math.round((MOST - next.top) * 1000) / 1000);
+  return next.left + next.top + next.right + next.bottom === 0 ? undefined : next;
+}
 
 export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): VideoEditChange {
   const layer = doc.layers.find((candidate) => candidate.id === id);
   if (!layer) return no('gone');
   return yes({
     ...doc,
-    layers: swap(doc.layers, {
+    layers: swap(doc.layers, lean({
       ...layer,
       volume: within(patch.volume, 0, L.volumeMax, layer.volume),
       muted: patch.muted ?? layer.muted,
@@ -461,7 +648,10 @@ export function setLayer(doc: VideoEditDoc, id: string, patch: LayerPatch): Vide
       opacity: within(patch.opacity, 0, 1, layer.opacity),
       round: within(patch.round, 0, 1, layer.round),
       fade: within(patch.fade, 0, L.fadeMaxS, layer.fade),
-    }),
+      fadeOut: patch.fadeOut === null ? undefined : patch.fadeOut === undefined ? layer.fadeOut : within(patch.fadeOut, 0, L.fadeMaxS, 0),
+      crop: cropOf(layer.crop, patch.crop),
+      blend: setting(patch.blend, layer.blend),
+    })),
   }, id);
 }
 
@@ -485,7 +675,9 @@ export function trimItem(doc: VideoEditDoc, id: string, edge: { start?: number; 
     if (edge.end !== undefined) return setText(doc, id, { seconds: Math.max(L.shortestS, edge.end - text.start) });
     const start = clamp(edge.start ?? text.start, 0, end - L.shortestS);
     const moved = moveHung(doc, id, start);
-    return moved.ok ? setText(moved.doc, id, { seconds: end - start }) : moved;
+    if (!moved.ok) return moved;
+    const places = placesFrom(text.item.places, editTime(start - text.start), (at) => textPlaceAt({ ...text, start: 0 }, at));
+    return setText({ ...moved.doc, texts: moved.doc.texts.map((item) => (item.id === id ? lean({ ...item, places }) : item)) }, id, { seconds: end - start });
   }
   const layer = plan.layers.find((placed) => placed.item.id === id);
   if (layer) {
@@ -497,13 +689,24 @@ export function trimItem(doc: VideoEditDoc, id: string, edge: { start?: number; 
     const moved = moveHung(doc, id, layer.start + by);
     if (!moved.ok) return moved;
     const now = moved.doc.layers.find((candidate) => candidate.id === id);
-    return now ? yes({ ...moved.doc, layers: swap(moved.doc.layers, { ...now, ...part }) }, id) : no('gone');
+    const places = placesFrom(item.places, editTime(by), (at) => layerPlaceAt({ ...layer, start: 0 }, at));
+    return now ? yes({ ...moved.doc, layers: swap(moved.doc.layers, lean({ ...now, ...part, places })) }, id) : no('gone');
   }
   const sound = doc.sounds.find((candidate) => candidate.id === id);
   if (!sound) return no('gone');
-  if (edge.end !== undefined) return yes({ ...doc, sounds: swap(doc.sounds, { ...sound, ...partWithin(sound, { out: sound.in + (edge.end - sound.at) }, L.shortestS) }) }, id);
-  const by = clamp((edge.start ?? sound.at) - sound.at, Math.max(-sound.in, -sound.at), sound.out - sound.in - L.shortestS);
-  return yes({ ...doc, sounds: swap(doc.sounds, { ...sound, at: editTime(sound.at + by), in: editTime(sound.in + by) }) }, id);
+  const speed = sound.speed ?? 1;
+  const start = soundStart(doc, sound);
+  if (edge.end !== undefined) return yes({ ...doc, sounds: swap(doc.sounds, { ...sound, ...partWithin(sound, { out: sound.in + (edge.end - start) * speed }, L.shortestS * Math.max(1, speed)) }) }, id);
+  // What is left is long enough in the film, and in the sound as well.
+  const most = soundSeconds(sound) - L.shortestS * Math.max(1, 1 / speed);
+  const by = Math.min(most, Math.max((edge.start ?? start) - start, -sound.in / speed, -start));
+  return yes({ ...doc, sounds: swap(doc.sounds, { ...sound, at: editTime(clamp(sound.at + by, sound.shotId === undefined ? 0 : -L.fadeMaxS, L.lengthS)), in: editTime(sound.in + by * speed) }) }, id);
+}
+
+/** When a sound begins in the film, whatever it belongs to. */
+function soundStart(doc: VideoEditDoc, sound: VideoEditSound): number {
+  const shot = sound.shotId === undefined ? undefined : planVideoEdit(doc).shots.find((placed) => placed.shot.id === sound.shotId);
+  return editTime(Math.max(0, (shot?.start ?? 0) + sound.at));
 }
 
 /** Takes words, things on top and sounds out. */
@@ -518,19 +721,19 @@ export function duplicateItem(doc: VideoEditDoc, id: string): VideoEditChange {
   const text = doc.texts.find((candidate) => candidate.id === id);
   if (text) {
     if (doc.texts.length >= L.texts) return no('too_many');
-    const copy = { ...text, id: newVideoEditItemId('t'), y: within(text.y + 0.08, -0.5, 1.5, text.y) };
+    const copy = { ...structuredClone(text), id: newVideoEditItemId('t'), y: within(text.y + 0.08, -0.5, 1.5, text.y) };
     return yes({ ...doc, texts: [...doc.texts, copy] }, copy.id);
   }
   const layer = doc.layers.find((candidate) => candidate.id === id);
   if (layer) {
     if (doc.layers.length >= L.layers) return no('too_many');
-    const copy = { ...layer, id: newVideoEditItemId('l'), y: within(layer.y + 0.08, -0.5, 1.5, layer.y) };
+    const copy = { ...structuredClone(layer), id: newVideoEditItemId('l'), y: within(layer.y + 0.08, -0.5, 1.5, layer.y) };
     return yes({ ...doc, layers: [...doc.layers, copy] }, copy.id);
   }
   const sound = doc.sounds.find((candidate) => candidate.id === id);
   if (!sound) return no('gone');
   if (doc.sounds.length >= L.sounds) return no('too_many');
-  const copy = { ...sound, id: newVideoEditItemId('m'), at: editTime(clamp(sound.at + sound.out - sound.in, 0, L.lengthS)) };
+  const copy = { ...structuredClone(sound), id: newVideoEditItemId('m'), at: editTime(clamp(sound.at + soundSeconds(sound), -L.fadeMaxS, L.lengthS)) };
   return yes({ ...doc, sounds: [...doc.sounds, copy] }, copy.id);
 }
 
@@ -550,42 +753,70 @@ export function addSound(doc: VideoEditDoc, time: number, from: NewSound): Video
   // Music stops with the film; the rest of it is still there to be pulled out.
   const left = Math.max(L.shortestS, videoEditSeconds(doc) - at);
   const out = from.role === 'music' && doc.shots.length > 0 ? Math.min(long, left) : Math.min(long, L.lengthS - at);
+  // Music goes by the film; a voice or a noise belongs to what is seen, and moves with it.
+  const hung = from.role === 'music' ? null : hangSoundAt(doc, at);
   const sound: VideoEditSound = {
     id: newVideoEditItemId('m'), role: from.role, source: from.source, name: from.name.trim().slice(0, L.fileNameLength) || 'Sound', long,
-    at, in: 0, out: editTime(Math.max(L.shortestS, out)), volume: from.role === 'music' ? 0.6 : 1, fadeIn: 0, fadeOut: from.role === 'music' ? 1.5 : 0, duck: from.role === 'music',
+    ...(hung ?? { at }), in: 0, out: editTime(Math.max(L.shortestS, out)), volume: from.role === 'music' ? 0.6 : 1, fadeIn: 0, fadeOut: from.role === 'music' ? 1.5 : 0, duck: from.role === 'music',
   };
   return yes({ ...doc, sounds: [...doc.sounds, sound] }, sound.id);
 }
 
-export type SoundPatch = Partial<Pick<VideoEditSound, 'role' | 'at' | 'volume' | 'fadeIn' | 'fadeOut' | 'duck' | 'name'>>;
+export type SoundPatch = Partial<Pick<VideoEditSound, 'role' | 'volume' | 'fadeIn' | 'fadeOut' | 'duck' | 'name' | 'speed' | 'pitch'>> & {
+  /** When it begins, as a moment of the film. */
+  at?: number;
+  /** Whether it belongs to the shot it begins in and moves with it, or stands at its own time in the film. */
+  follows?: boolean;
+  effect?: Off<VideoEditSoundEffect>;
+};
 
 export function setSound(doc: VideoEditDoc, id: string, patch: SoundPatch): VideoEditChange {
   const sound = doc.sounds.find((candidate) => candidate.id === id);
   if (!sound) return no('gone');
   if (patch.name !== undefined && !isVideoEditText(patch.name, L.fileNameLength)) return no('not_words');
+  const now = soundStart(doc, sound);
+  const start = editTime(within(patch.at, 0, L.lengthS - L.shortestS, now));
+  const follows = patch.follows ?? sound.shotId !== undefined;
+  // One that is not moved keeps what it belongs to.
+  const place = follows === (sound.shotId !== undefined) && start === now ? { shotId: sound.shotId, at: sound.at } : { shotId: undefined, at: Math.min(L.lengthS, start), ...(follows ? hangSoundAt(doc, start) : null) };
+  const fastest = Math.max(L.speedMin, Math.min(L.speedMax, (sound.out - sound.in) / L.shortestS));
+  const speed = within(patch.speed, L.speedMin, fastest, sound.speed ?? 1);
   return yes({
     ...doc,
-    sounds: swap(doc.sounds, {
+    sounds: swap(doc.sounds, lean({
       ...sound,
       role: patch.role ?? sound.role,
       name: patch.name ?? sound.name,
       duck: patch.duck ?? sound.duck,
-      at: editTime(within(patch.at, 0, L.lengthS - L.shortestS, sound.at)),
+      ...place,
+      speed: speed === 1 ? undefined : speed,
+      pitch: pitched(patch.pitch, sound.pitch),
+      effect: setting(patch.effect, sound.effect),
       volume: within(patch.volume, 0, L.volumeMax, sound.volume),
       fadeIn: within(patch.fadeIn, 0, L.fadeMaxS, sound.fadeIn),
       fadeOut: within(patch.fadeOut, 0, L.fadeMaxS, sound.fadeOut),
-    }),
+    })),
   }, id);
+}
+
+/** Turns a sound round, so it plays from its end to its start: what a riser is made of. */
+export function turnSound(doc: VideoEditDoc, id: string): VideoEditChange {
+  const sound = doc.sounds.find((candidate) => candidate.id === id);
+  if (!sound || sound.source.kind === 'card') return no('gone');
+  const { back, ...source } = sound.source;
+  return yes({ ...doc, sounds: swap(doc.sounds, { ...fromItsEnd(sound), source: back ? source : { ...source, back: true as const } }) }, id);
 }
 
 export function splitSoundAt(doc: VideoEditDoc, id: string, time: number): VideoEditChange {
   const sound = doc.sounds.find((candidate) => candidate.id === id);
   if (!sound) return no('gone');
   if (doc.sounds.length >= L.sounds) return no('too_many');
-  const into = editTime(time - sound.at);
-  if (into < L.shortestS || sound.out - sound.in - into < L.shortestS) return no('too_short');
-  const second: VideoEditSound = { ...sound, id: newVideoEditItemId('m'), at: editTime(sound.at + into), in: editTime(sound.in + into), fadeIn: 0 };
-  return yes({ ...doc, sounds: [...swap(doc.sounds, { ...sound, out: editTime(sound.in + into), fadeOut: 0 }), second] }, second.id);
+  const into = editTime(time - soundStart(doc, sound));
+  const least = L.shortestS * Math.max(1, 1 / (sound.speed ?? 1));
+  if (into < least || soundSeconds(sound) - into < least) return no('too_short');
+  const cut = editTime(sound.in + into * (sound.speed ?? 1));
+  const second: VideoEditSound = { ...structuredClone(sound), id: newVideoEditItemId('m'), at: editTime(Math.min(L.lengthS, sound.at + into)), in: cut, fadeIn: 0 };
+  return yes({ ...doc, sounds: [...swap(doc.sounds, { ...sound, out: cut, fadeOut: 0 }), second] }, second.id);
 }
 
 /** Takes a clip's own sound out of its shot and lays it under the film, where it can be moved by itself. */
@@ -594,19 +825,38 @@ export function detachSound(doc: VideoEditDoc, id: string, name: string): VideoE
   if (!placed || placed.shot.media === 'picture') return no('gone');
   if (doc.sounds.length >= L.sounds) return no('too_many');
   const { shot } = placed;
-  // A sound of its own plays at its own pace, so a clip sped up would come apart from it.
-  if (shot.speed !== 1) return no('sped');
-  const sound: VideoEditSound = {
-    id: newVideoEditItemId('m'), role: 'effect', source: shot.source, name: name.trim().slice(0, L.fileNameLength) || 'Sound', long: shot.long,
-    at: placed.start, in: shot.in, out: shot.out, volume: shot.volume, fadeIn: shot.fadeIn, fadeOut: shot.fadeOut, duck: false,
-  };
-  return yes({ ...doc, shots: swap(doc.shots, { ...shot, muted: true }), sounds: [...doc.sounds, sound] }, sound.id);
+  // A sound of its own goes at one pace all through, so a clip that changes its own would come apart from it.
+  if (shot.ramp) return no('sped');
+  const sound: VideoEditSound = lean({
+    id: newVideoEditItemId('m'), role: 'effect' as const, source: shot.source, name: name.trim().slice(0, L.fileNameLength) || 'Sound', long: shot.long,
+    shotId: shot.id, at: editTime(placed.from - placed.start),
+    in: editTime(clamp(soundTime(placed, placed.from), 0, shot.long)), out: editTime(clamp(soundTime(placed, placed.to), 0, shot.long)),
+    volume: shot.volume, fadeIn: shot.fadeIn, fadeOut: shot.fadeOut, duck: false,
+    speed: shot.speed === 1 ? undefined : shot.speed, pitch: shot.pitch, effect: shot.effect, levels: shot.levels,
+  });
+  if (sound.out - sound.in < L.shortestS) return no('too_short');
+  const quiet = lean({ ...shot, muted: true, lead: undefined, tail: undefined, pitch: undefined, effect: undefined, levels: undefined });
+  return yes({ ...doc, shots: swap(doc.shots, quiet), sounds: [...doc.sounds, sound] }, sound.id);
 }
 
 /* ------------------------------------------------- the film ------------------------------------------------- */
 
 export function setAspect(doc: VideoEditDoc, aspect: VideoEditAspect): VideoEditChange {
   return yes(doc.aspect === aspect ? doc : { ...doc, aspect });
+}
+
+/** The look of the whole film, over every shot. All of it at nothing is none. */
+export function setFinish(doc: VideoEditDoc, patch: Partial<VideoEditFinish>): VideoEditChange {
+  const now = doc.finish ?? VIDEO_EDIT_PLAIN_FINISH;
+  const next: VideoEditFinish = {
+    grain: within(patch.grain, 0, 100, now.grain), edges: within(patch.edges, 0, 100, now.edges), faded: within(patch.faded, 0, 100, now.faded), bars: patch.bars ?? now.bars,
+  };
+  return yes(lean({ ...doc, finish: next.grain + next.edges + next.faded === 0 && !next.bars ? undefined : next }));
+}
+
+/** How many pictures a second the film is cut by. */
+export function setRate(doc: VideoEditDoc, rate: VideoEditRate): VideoEditChange {
+  return yes(doc.rate === rate ? doc : { ...doc, rate });
 }
 
 export function renameEdit(doc: VideoEditDoc, name: string): VideoEditChange {

@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import type { VideoEditDoc } from '@/lib/video-edit-doc';
+import { VIDEO_EDIT_RATES, editTime, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { addLayer, addSound, addText, setJoin, setShot, setSound, setText, trimShot } from '@/lib/video-edit-ops';
 import {
   DUCKED_VOLUME,
   editClock,
+  filmPicture,
   fitPixelsPerSecond,
   layOutRow,
   layerOpacityAt,
+  pictureStep,
   planVideoEdit,
   screenAt,
   shotAt,
@@ -165,5 +167,23 @@ describe('the row of shots in pixels', () => {
 
   it('writes a clock to the tenth', () => {
     expect([editClock(0), editClock(7.44), editClock(59.96), editClock(125.3)]).toEqual(['0:00.0', '0:07.4', '1:00.0', '2:05.3']);
+  });
+});
+
+describe('the pictures of a film', () => {
+  it.each([...VIDEO_EDIT_RATES])('are stepped through one after another at %i a second, and none is counted twice', (rate) => {
+    let time = 0;
+    for (let picture = 1; picture <= rate * 4; picture++) {
+      expect(filmPicture(time, rate)).toBe(picture);
+      // As the arrow key does it. The player holds a moment to a thousandth of a second.
+      time = editTime(picture / rate);
+    }
+  });
+
+  it('change on every second one in a shot that is drawn on twos, wherever it begins', () => {
+    const doc = editOf(3.042, 5);
+    const [, placed] = planVideoEdit(made(setShot(doc, doc.shots[1].id, { drawn: 12 }))).shots;
+    expect(Array.from({ length: 8 }, (_, index) => pictureStep(placed, (73 + index) / 24))).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    expect(Array.from({ length: 8 }, (_, index) => pictureStep(placed, editTime((73 + index) / 24)))).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
   });
 });

@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { VIDEO_EDIT_LIMITS, createVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { addText } from '@/lib/video-edit-ops';
-import { createVideoEdit, deleteVideoEdit, listVideoEdits, readVideoEdit, saveVideoEdit } from '@/lib/video-edit-service';
+import {
+  createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit,
+} from '@/lib/video-edit-service';
 
 import { fakeLayoutSupabase as fakeSupabase } from './fixtures/layout-fake-supabase';
 import { creationId, editOf, made } from './video-edit-test-support';
@@ -81,8 +83,8 @@ describe('making an edit', () => {
 
   it('counts a number as the database writes it out: one of six characters can be 326 of them there', async () => {
     const { client, rpcCalls } = fakeSupabase();
-    let words: VideoEditDoc = editOf(...Array.from({ length: 50 }, () => 3));
-    for (let index = 0; index < 100; index++) words = made(addText(words, index, 'a'));
+    let words: VideoEditDoc = editOf(...Array.from({ length: 100 }, () => 1.6));
+    for (let index = 0; index < 150; index++) words = made(addText(words, index, 'a'));
     const tiny = 5e-324;
     const heavy = {
       ...words,
@@ -114,7 +116,7 @@ describe('saving an edit', () => {
   it('names the version its page saw, and answers the next one', async () => {
     const { service, caller, result } = save({ status: 'saved', doc_version: 5, ...TIMES }, { docVersion: 4, doc });
     expect(await result).toEqual({ ok: true, status: 200, body: { edit: { ...item, docVersion: 5 } } });
-    expect(service.rpcCalls).toEqual([{ name: 'save_video_edit', args: { p_user_id: USER, p_edit_id: EDIT, p_expected_version: 4, p_title: 'Rooftop chase', p_doc: doc, p_summary: SUMMARY } }]);
+    expect(service.rpcCalls).toEqual([{ name: 'save_video_edit', args: { p_user_id: USER, p_edit_id: EDIT, p_expected_version: 4, p_title: 'Rooftop chase', p_doc: doc, p_summary: SUMMARY, p_max_versions: VIDEO_EDIT_LIMITS.versions } }]);
     expect(caller.tableCalls).toHaveLength(0);
   });
 
@@ -146,5 +148,55 @@ describe('deleting an edit', () => {
     expect(some.tableCalls[0]!.filters).toEqual([['id', EDIT], ['user_id', USER]]);
     const none = fakeSupabase({ tables: { video_edits: () => ({ data: [] }) } });
     expect(await deleteVideoEdit({ serviceClient: none.client, userId: USER, editId: EDIT })).toMatchObject({ status: 404 });
+  });
+});
+
+describe('the versions of an edit', () => {
+  const VERSION = '00000000-0000-4000-9000-0000000000f1';
+  const kept = { id: VERSION, title: null, summary: SUMMARY, as_of: TIMES.updated_at };
+  const version = { id: VERSION, title: null, summary: SUMMARY, asOf: TIMES.updated_at };
+
+  it('are the caller’s own, newest first, without their documents', async () => {
+    const { client, tableCalls } = fakeSupabase({ tables: { video_edit_versions: () => ({ data: [kept] }) } });
+    expect(await listVideoEditVersions({ supabase: client, userId: USER, editId: EDIT })).toEqual({ ok: true, status: 200, body: { versions: [version], limit: VIDEO_EDIT_LIMITS.versions } });
+    expect(tableCalls[0]).toMatchObject({ filters: [['edit_id', EDIT], ['user_id', USER]], order: ['as_of', { ascending: false }], limit: VIDEO_EDIT_LIMITS.versions });
+    expect(tableCalls[0]!.columns).not.toMatch(/\bdoc\b/u);
+    expect(await listVideoEditVersions({ supabase: client, userId: USER, editId: 'mine' })).toMatchObject({ status: 404 });
+    expect(tableCalls).toHaveLength(1);
+  });
+
+  it('are read one at a time by the version, the edit and the account together', async () => {
+    const { client, tableCalls } = fakeSupabase({ tables: { video_edit_versions: () => ({ data: { ...kept, doc } }) } });
+    expect(await readVideoEditVersion({ supabase: client, userId: USER, editId: EDIT, versionId: VERSION })).toEqual({ ok: true, status: 200, body: { version: { ...version, doc } } });
+    expect(tableCalls[0]!.filters).toEqual([['id', VERSION], ['edit_id', EDIT], ['user_id', USER]]);
+    const none = fakeSupabase({ tables: { video_edit_versions: () => ({ data: [] }) } });
+    expect(await readVideoEditVersion({ supabase: none.client, userId: USER, editId: EDIT, versionId: VERSION })).toMatchObject({ status: 404 });
+  });
+
+  it('are put by through the function, by a name or without one', async () => {
+    const { client, rpcCalls } = fakeSupabase({ rpc: { keep_video_edit_version: (args) => ({ data: { status: 'kept', ...kept, title: args.p_title } }) } });
+    expect(await keepVideoEditVersion({ serviceClient: client, userId: USER, editId: EDIT, input: { title: '  Before the cut ' } })).toEqual({ ok: true, status: 201, body: { version: { ...version, title: 'Before the cut' } } });
+    expect(await keepVideoEditVersion({ serviceClient: client, userId: USER, editId: EDIT, input: {} })).toMatchObject({ ok: true, body: { version: { title: null } } });
+    expect(rpcCalls.map(({ args }) => args)).toEqual(['Before the cut', null].map((p_title) => ({ p_user_id: USER, p_edit_id: EDIT, p_title, p_max_versions: VIDEO_EDIT_LIMITS.versions })));
+    expect(await keepVideoEditVersion({ serviceClient: client, userId: USER, editId: EDIT, input: { title: 'x'.repeat(61) } })).toMatchObject({ status: 400 });
+    expect(rpcCalls).toHaveLength(2);
+  });
+
+  it('say when there is no room, no edit, or no answer', async () => {
+    const says = async (answer: unknown) => {
+      const { client } = fakeSupabase({ rpc: { keep_video_edit_version: () => answer as { data: unknown } } });
+      return keepVideoEditVersion({ serviceClient: client, userId: USER, editId: EDIT, input: {} });
+    };
+    expect(await says({ data: { status: 'limit', count: 20 } })).toMatchObject({ status: 409, body: { code: 'EDIT_VERSION_LIMIT_REACHED', limit: 20 } });
+    expect(await says({ data: { status: 'not_found' } })).toMatchObject({ status: 404 });
+    expect(await says({ data: null, error: { message: 'lost' } })).toMatchObject({ status: 500, body: { code: 'EDIT_STORAGE_FAILED' } });
+  });
+
+  it('are deleted by the version, the edit and the account together', async () => {
+    const some = fakeSupabase({ tables: { video_edit_versions: () => ({ data: [{ id: VERSION }] }) } });
+    expect(await deleteVideoEditVersion({ serviceClient: some.client, userId: USER, editId: EDIT, versionId: VERSION })).toMatchObject({ ok: true, body: { deleted: true } });
+    expect(some.tableCalls[0]).toMatchObject({ operation: 'delete', filters: [['id', VERSION], ['edit_id', EDIT], ['user_id', USER]] });
+    const none = fakeSupabase({ tables: { video_edit_versions: () => ({ data: [] }) } });
+    expect(await deleteVideoEditVersion({ serviceClient: none.client, userId: USER, editId: EDIT, versionId: VERSION })).toMatchObject({ status: 404 });
   });
 });

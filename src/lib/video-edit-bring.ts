@@ -79,8 +79,9 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
     if (where.for === 'replace' && visuals[0]) then((now) => replaceShot(now, where.shotId, visualOf(visuals[0])));
     if (where.for === 'over') for (const item of visuals) then((now) => addLayer(now, where.time, visualOf(item)));
     if (where.for === 'row' && visuals.length > 0) {
-      // The first clip gives the film its shape.
-      then((now) => addShots(now.shots.length === 0 ? { ...now, aspect: nearestAspect(visuals[0]) } : now, visuals.map(visualOf), where.index));
+      // The first clip gives the film its shape. A plain colour has none to give.
+      const shaped = visuals.find(({ source }) => source.kind !== 'card');
+      then((now) => addShots(now.shots.length === 0 && shaped ? { ...now, aspect: nearestAspect(shaped) } : now, visuals.map(visualOf), where.index));
     }
     const at = where.for === 'sound' || where.for === 'over' ? where.time : time;
     for (const { source, name, seconds } of sounds) then((now) => addSound(now, at, { role: seconds >= MUSIC_FROM_S ? 'music' : 'effect', source, name, seconds }));

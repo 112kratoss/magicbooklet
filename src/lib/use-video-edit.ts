@@ -4,10 +4,11 @@ import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 
 import type { LayoutSessionFetch } from './layout-session-fetch';
 import type { EditApi } from './video-edit-api';
-import type { VideoEditDoc, VideoEditSource } from './video-edit-doc';
+import { sourceKey, type VideoEditDoc, type VideoEditSource } from './video-edit-doc';
 import type { EditFiles } from './video-edit-files';
 import type { EditFilming, FilmState } from './video-edit-filming-run';
 import type { EditCreation, EditLibrary } from './video-edit-library';
+import type { EditFileOf } from './video-edit-media';
 import type { EditPlayer, EditPlayerState } from './video-edit-player';
 import type { EditSaves, EditSaveState } from './video-edit-saves';
 import type { EditSources, EditSourceState } from './video-edit-sources';
@@ -30,9 +31,17 @@ export interface EditRoom {
   requests: LayoutSessionFetch;
   /** The page's own family of letters, by the name its stylesheet gives it: what words are drawn in. */
   siteFamily: string;
+  /** A document from before its clips were read, with what has been read of them since: how long each is, and the film's rate. */
+  known(doc: VideoEditDoc): VideoEditDoc;
   /** The decoders and the encoder, fetched when something first needs them. */
   media: () => Promise<typeof import('./video-edit-media')>;
 }
+
+/** The files the page already holds, for whatever reads the edit. */
+export const fileOfRoom = ({ sources }: Pick<EditRoom, 'sources'>): EditFileOf => (source) => {
+  const state = sources.get(source);
+  return state.state === 'ready' ? { file: state.file, url: state.url, width: state.width, height: state.height } : null;
+};
 
 const EditRoomContext = createContext<EditRoom | null>(null);
 export const EditRoomProvider = EditRoomContext.Provider;
@@ -76,9 +85,10 @@ export function useEditSaveState(): EditSaveState {
 /** What is known of a source, and again whenever that changes. */
 export function useEditSource(source: VideoEditSource): EditSourceState {
   const { sources } = useEditRoom();
-  const subscribe = useMemo(() => (listener: () => void) => sources.subscribe((id) => {
-    if (id === source.id) listener();
-  }), [sources, source.id]);
+  const key = sourceKey(source);
+  const subscribe = useMemo(() => (listener: () => void) => sources.subscribe((changed) => {
+    if (changed === key) listener();
+  }), [sources, key]);
   return useSyncExternalStore(subscribe, () => sources.get(source), () => sources.get(source));
 }
 

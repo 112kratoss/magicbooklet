@@ -9,14 +9,13 @@ import { handOverFilm } from '@/lib/post-film-handover';
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { videoEditSeenSources } from '@/lib/video-edit-doc';
 import { EDIT_EXPORT_DEFAULTS, EDIT_EXPORT_RATES, EDIT_EXPORT_SIDES, editFileNameOf, planEditExport, type EditExportRate, type EditExportSettings, type EditExportSide } from '@/lib/video-edit-export-plan';
-import type { EditFileOf } from '@/lib/video-edit-media';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { useEditDoc, useEditPlan, useEditRoom, type EditRoom } from '@/lib/use-video-edit';
+import { fileOfRoom, useEditDoc, useEditPlan, useEditRoom } from '@/lib/use-video-edit';
 
 import { PROJECT_MAX_SHOTS } from '../../../ugc-mobile/lib/post-project-policy/post-project-policy';
 
 import EditDialog from './EditDialog';
-import { EditChoice, EditTrouble } from './EditFields';
+import { EditChoice, EditSwitch, EditTrouble } from './EditFields';
 import { EDIT_STACK_STYLE, PROGRESS_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.export;
@@ -26,19 +25,14 @@ type Making =
   | { state: 'making'; part: number }
   | { state: 'done'; file: File; url: string; silent: boolean };
 
-/** The files the page already holds, for whatever reads the edit. */
-export const fileOfRoom = ({ sources }: Pick<EditRoom, 'sources'>): EditFileOf => (source) => {
-  const state = sources.get(source);
-  return state.state === 'ready' ? { file: state.file, url: state.url, width: state.width, height: state.height } : null;
-};
-
 export default function EditExport({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const room = useEditRoom();
   const { id, sources, media, player, siteFamily, saves } = room;
   const doc = useEditDoc();
   const plan = useEditPlan();
-  const [settings, setSettings] = useState<EditExportSettings>(EDIT_EXPORT_DEFAULTS);
+  // As many pictures a second as the film is cut by, unless somebody says otherwise.
+  const [settings, setSettings] = useState<EditExportSettings>(() => ({ ...EDIT_EXPORT_DEFAULTS, fps: doc.rate ?? EDIT_EXPORT_DEFAULTS.fps }));
   const [making, setMaking] = useState<Making>({ state: 'choose', trouble: null });
   const stop = useRef<AbortController | null>(null);
   const url = useRef<string | null>(null);
@@ -112,6 +106,8 @@ export default function EditExport({ onClose }: { onClose: () => void }) {
           <>
             <EditChoice label={words.side} value={String(settings.side)} options={EDIT_EXPORT_SIDES.map((side) => ({ value: String(side), label: words.sides[side] }))} onChange={(side) => setSettings({ ...settings, side: Number(side) as EditExportSide })} />
             <EditChoice label={words.rate} value={String(settings.fps)} options={EDIT_EXPORT_RATES.map((fps) => ({ value: String(fps), label: String(fps) }))} onChange={(fps) => setSettings({ ...settings, fps: Number(fps) as EditExportRate })} />
+            {doc.texts.some((text) => text.caption) ? <EditSwitch label={words.captions} about={words.captionsAbout} value={settings.captions !== false} onChange={(captions) => setSettings({ ...settings, captions })} /> : null}
+            <EditSwitch label={words.loud} about={words.loudAbout} value={settings.loud !== false} onChange={(loud) => setSettings({ ...settings, loud })} />
             <Text variant="bodySm">{empty ? words.empty : `${size.width} × ${size.height} · ${words.about(plan.length, size.bytes)}`}</Text>
             <Text variant="bodySm">{words.here}</Text>
             {making.trouble ? <EditTrouble>{making.trouble}</EditTrouble> : null}

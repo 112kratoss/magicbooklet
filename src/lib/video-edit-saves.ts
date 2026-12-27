@@ -12,6 +12,12 @@ export type EditSaveState = 'saved' | 'unsaved' | 'saving' | 'retrying' | 'confl
 export interface EditSaves {
   getState(): EditSaveState;
   subscribe(listener: () => void): () => void;
+  /**
+   * `tell` puts a fact about the edit's files into it: how long a clip is, how many pictures a second it
+   * has. That is no change of anybody's, so it goes with the next one and is not sent by itself: an edit
+   * that is only opened, here and in another window, is the same edit in both.
+   */
+  learn(tell: () => void): void;
   /** Saves now what is not saved yet. `leaving`: the page is going, and nothing will wait for the answer. */
   flush(leaving?: boolean): Promise<void>;
   /** After a conflict: the other window's edit, or this one over it. */
@@ -30,6 +36,7 @@ export function createEditSaves({ api, studio, id, docVersion }: { api: EditApi;
   let running: Promise<void> | null = null;
   let failures = 0;
   let over = false;
+  let learning = false;
   const listeners = new Set<() => void>();
 
   const show = (next: EditSaveState) => {
@@ -88,6 +95,7 @@ export function createEditSaves({ api, studio, id, docVersion }: { api: EditApi;
   };
 
   const off = studio.subscribe(() => {
+    if (learning) return;
     if (studio.getState().doc === stored) {
       // Back where it was stored, by going back: nothing to send.
       if (state === 'unsaved' && !running) {
@@ -107,6 +115,13 @@ export function createEditSaves({ api, studio, id, docVersion }: { api: EditApi;
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    learn(tell) {
+      learning = studio.getState().doc === stored;
+      const all = learning;
+      tell();
+      learning = false;
+      if (all) stored = studio.getState().doc;
     },
     flush: (leaving) => send(leaving),
     async resolve(keep) {

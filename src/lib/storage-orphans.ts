@@ -309,6 +309,7 @@ export const ORPHAN_SKIPPED_TABLES: Readonly<Record<string, string>> = {
   user_interest_weights: TELEMETRY,
   // The video editor: an edit names creations by id. Its exported film is a file or a post, never kept here.
   video_edits: VIDEO_EDIT_DOCUMENT,
+  video_edit_versions: VIDEO_EDIT_DOCUMENT,
 };
 
 /**

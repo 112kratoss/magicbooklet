@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { VIDEO_EDIT_JOINS, VIDEO_EDIT_LIMITS, createVideoEditDoc, validateVideoEditDoc, videoEditSeconds, type VideoEditDoc } from '@/lib/video-edit-doc';
+import { VIDEO_EDIT_JOINS, VIDEO_EDIT_LIMITS, createVideoEditDoc, sourceKey, validateVideoEditDoc, videoEditSeconds, type VideoEditDoc } from '@/lib/video-edit-doc';
 import {
-  addFilmedShot, addLayer, addShots, addSound, addTake, addText, chooseTake, detachSound, dropTake, duplicateItem, duplicateShot, joinForAll, lookForAll, moveHung, moveShot,
-  refilmShot, removeItems, removeShots, renameEdit, replaceShot, setAspect, setJoin, setLayer, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt, textStyleForAll, trimItem, trimShot,
+  addFilmedShot, addLayer, addShots, addSound, addTake, addText, chooseTake, detachSound, drawnForAll, dropTake, duplicateItem, duplicateShot, fitForAll, holdAt, joinForAll, lookForAll, moveHung, moveShot,
+  reachSound, refilmShot, removeItems, removeShots, renameEdit, replaceShot, setAspect, setFinish, setJoin, setLayer, setRate, setShot, setSound, setText, settleSource, splitShotAt, splitSoundAt, textStyleForAll,
+  trimItem, trimShot, turnShot, turnSound,
   type VideoEditChange,
 } from '@/lib/video-edit-ops';
-import { planVideoEdit } from '@/lib/video-edit-time';
+import { addCaptions, cutOnBeats, dropLevel, dropPlace, levelPart, moveLevel, placeAt, putLevel, putPlace, setBeats, splitAtMoments, tapBeat } from '@/lib/video-edit-moments';
+import { framePlaceAt, layerPlaceAt, planVideoEdit, shotVolumeAt, soundTime, sourceTime } from '@/lib/video-edit-time';
 
 import { clip, creationId, editOf, made, picture } from './video-edit-test-support';
 
@@ -67,7 +69,7 @@ describe('the row of shots', () => {
     doc = made(trimShot(doc, doc.shots[1].id, { in: 1 }));
     expect(planVideoEdit(doc).texts[0].start).toBe(6);
     expect(lengths(made(trimShot(doc, doc.shots[1].id, { out: 99 })))).toEqual([5, 5]);
-    expect(lengths(made(trimShot(doc, doc.shots[1].id, { in: 99 })))).toEqual([5, 0.1]);
+    expect(lengths(made(trimShot(doc, doc.shots[1].id, { in: 99 })))).toEqual([5, 0.03]);
     expect(lengths(made(trimShot(doc, doc.shots[1].id, { in: -4 })))).toEqual([5, 6]);
     const still = made(addShots(createVideoEditDoc(), [picture(1)]));
     expect(lengths(made(trimShot(still, still.shots[0].id, { out: 12 })))).toEqual([12]);
@@ -90,7 +92,7 @@ describe('the row of shots', () => {
     const doc = editOf(5);
     const { id } = doc.shots[0];
     const wild = made(setShot(doc, id, { speed: 90, volume: 9, fadeIn: -1, frame: { zoom: 40, x: 3 }, look: { light: 900 } })).shots[0];
-    expect(wild).toMatchObject({ speed: 4, volume: 2, fadeIn: 0, frame: { zoom: 4, x: 1, y: 0 }, look: { light: 100, warmth: 0 } });
+    expect(wild).toMatchObject({ speed: 4, volume: 4, fadeIn: 0, frame: { zoom: 4, x: 1, y: 0 }, look: { light: 100, warmth: 0 } });
     expect(made(setShot(doc, id, { speed: Number.NaN })).shots[0].speed).toBe(1);
     const slowed = made(setShot(made(addText(doc, 4, 'late')), id, { speed: 0.5 }));
     expect(planVideoEdit(slowed).texts[0].start).toBe(8);
@@ -100,6 +102,311 @@ describe('the row of shots', () => {
     const doc = editOf(5, 6, 4);
     expect(made(lookForAll(doc, { light: 10, contrast: 0, colour: -40, warmth: 5 })).shots.every((shot) => shot.look.colour === -40)).toBe(true);
     expect(made(joinForAll(doc, { kind: 'fade', seconds: 0.5 })).shots.map((shot) => shot.join.kind)).toEqual(['cut', 'fade', 'fade']);
+  });
+});
+
+describe('holding a picture', () => {
+  const holding = () => {
+    let doc = editOf(5, 6);
+    doc = made(addText(doc, 1, 'before'));
+    doc = made(addText(doc, 3.5, 'after'));
+    doc = made(addSound(doc, 6, { ...music, role: 'voice', seconds: 1 }));
+    return { doc, still: made(holdAt(doc, 2.5, 1.5)) };
+  };
+
+  it('stops the film on the picture that is there, and moves along all that comes after', () => {
+    const { doc, still } = holding();
+    expect(still.shots.map(({ media, in: from, out, of }) => [media, from, out, of])).toEqual([['clip', 0, 2.5, undefined], ['picture', 0, 1.5, 2.5], ['clip', 2.5, 5, undefined], ['clip', 0, 6, undefined]]);
+    expect(videoEditSeconds(still)).toBe(videoEditSeconds(doc) + 1.5);
+    expect(planVideoEdit(still).texts.map(({ start }) => start)).toEqual([1, 5]);
+    expect(planVideoEdit(still).sounds[0].start).toBe(7.5);
+    const [, held] = planVideoEdit(still).shots;
+    for (const time of [2.5, 3, 3.9]) expect(sourceTime(held, time)).toBe(2.5);
+    expect(validateVideoEditDoc(still)).toEqual([]);
+  });
+
+  it('keeps the colour and the place in the shape, and stands before or after a shot it cannot cut', () => {
+    let doc = editOf(5, 6);
+    doc = made(setShot(doc, doc.shots[0].id, { look: { warmth: 40 }, frame: { zoom: 2, x: 0.5, move: 'in' } }));
+    const still = made(holdAt(doc, 2.5)).shots;
+    expect(still[1]).toMatchObject({ look: { warmth: 40 }, frame: { zoom: 2, x: 0.5, move: 'in', moveFrom: 0.5, moveTo: 0.5 } });
+    // The slow move goes on after it from where it stopped.
+    expect([still[0].frame, still[2].frame]).toMatchObject([{ moveFrom: 0, moveTo: 0.5 }, { moveFrom: 0.5, moveTo: 1 }]);
+    expect(made(holdAt(doc, 0)).shots.map(({ media }) => media)).toEqual(['picture', 'clip', 'clip']);
+    expect(made(holdAt(doc, 4.99)).shots.map(({ media, of }) => [media, of])).toEqual([['clip', undefined], ['picture', 4.99], ['clip', undefined]]);
+    const picture1 = made(addShots(createVideoEditDoc(), [picture(1)]));
+    expect(lengths(made(holdAt(picture1, 1, 2)))).toEqual([6]);
+    expect(holdAt(createVideoEditDoc(), 0)).toEqual({ ok: false, why: 'no_shots' });
+  });
+});
+
+describe('a shot whose speed changes on the way', () => {
+  it('is as long as it was, and slow where it says it is', () => {
+    let doc = editOf(8);
+    doc = made(setShot(doc, doc.shots[0].id, { ramp: 'dip' }));
+    const [placed] = planVideoEdit(doc).shots;
+    expect([placed.start, placed.end]).toEqual([0, 8]);
+    expect([0, 4, 8].map((time) => sourceTime(placed, time))).toEqual([0, 4, 8]);
+    expect(sourceTime(placed, 4.5) - sourceTime(placed, 3.5)).toBeLessThan(0.3);
+    expect(sourceTime(placed, 1) - sourceTime(placed, 0)).toBeGreaterThan(1.5);
+  });
+
+  it('plays on as it did when it is cut in two, or held in the middle', () => {
+    for (const ramp of ['launch', 'land', 'dip', 'rush'] as const) {
+      let doc = editOf(8);
+      doc = made(setShot(doc, doc.shots[0].id, { ramp }));
+      doc = made(addText(doc, 5, 'Here'));
+      const [whole] = planVideoEdit(doc).shots;
+      const cut = planVideoEdit(made(splitShotAt(doc, 3)));
+      expect(cut.length, ramp).toBeCloseTo(8, 2);
+      for (const time of [0.5, 1.7, 2.9]) expect(soundTime(cut.shots[0], time), ramp).toBeCloseTo(soundTime(whole, time), 1);
+      for (const time of [3.2, 5, 7.5]) expect(soundTime(cut.shots[1], time), ramp).toBeCloseTo(soundTime(whole, time), 1);
+      expect(cut.texts[0].start, ramp).toBeCloseTo(5, 2);
+      const held = planVideoEdit(made(holdAt(doc, 3, 1)));
+      expect(soundTime(held.shots[2], 6), ramp).toBeCloseTo(soundTime(whole, 5), 1);
+    }
+  });
+
+  it('keeps what lies on it on the same picture', () => {
+    let doc = made(addText(editOf(8), 2, 'Here'));
+    const seen = (now: VideoEditDoc) => soundTime(planVideoEdit(now).shots[0], planVideoEdit(now).texts[0].start);
+    expect(seen(doc)).toBe(2);
+    for (const patch of [{ ramp: 'dip' }, { speed: 0.5 }, { ramp: 'rush' }, { ramp: null }] as const) {
+      doc = made(setShot(doc, doc.shots[0].id, patch));
+      expect(seen(doc)).toBeCloseTo(2, 1);
+    }
+    expect(doc.shots[0]).not.toHaveProperty('ramp');
+  });
+});
+
+describe('a clip turned round', () => {
+  it('shows the same part from its other end, and turns back into what it was', () => {
+    let doc = editOf(8);
+    const { id } = doc.shots[0];
+    doc = made(trimShot(doc, id, { in: 1, out: 4 }));
+    doc = made(putLevel(doc, id, 1, 0.5));
+    const round = made(turnShot(doc, id));
+    expect(round.shots[0]).toMatchObject({ source: { back: true, id: creationId(1) }, in: 4, out: 7, levels: [{ at: 6, volume: 0.5 }] });
+    expect(made(turnShot(round, id))).toEqual(doc);
+    expect(validateVideoEditDoc(round)).toEqual([]);
+    // A new take is turned round too.
+    const taken = made(chooseTake(made(addTake(round, id, creationId(40))), id, creationId(40), 8));
+    expect(taken.shots[0].source).toEqual({ kind: 'creation', id: creationId(40), back: true });
+    const sound = made(addSound(doc, 0, { ...music, seconds: 6 }));
+    const back = made(turnSound(made(trimItem(sound, sound.sounds[0].id, { end: 2 })), sound.sounds[0].id));
+    expect(back.sounds[0]).toMatchObject({ source: { back: true }, in: 4, out: 6 });
+  });
+
+  it('keeps the same pictures of a clip that was turned round before its real length was known', () => {
+    let doc = editOf(5);
+    const { id } = doc.shots[0];
+    doc = made(putLevel(made(trimShot(doc, id, { in: 1, out: 4 })), id, 1, 0.5));
+    // Asked for at five seconds, it came back at eight: seconds 1 to 4 of it are 4 to 7 once it is turned round.
+    const round = made(turnShot(doc, id));
+    const key = sourceKey(round.shots[0].source);
+    const settled = settleSource(round, key, 8);
+    expect(settled.shots[0]).toMatchObject({ long: 8, in: 4, out: 7, levels: [{ at: 6, volume: 0.5 }] });
+    expect(made(turnShot(settled, id)).shots[0]).toMatchObject({ long: 8, in: 1, out: 4, levels: [{ at: 2, volume: 0.5 }] });
+    // What was used whole is used whole still.
+    const whole = editOf(5);
+    expect(settleSource(made(turnShot(whole, whole.shots[0].id)), key, 8).shots[0]).toMatchObject({ long: 8, in: 0, out: 8 });
+  });
+});
+
+describe('what a sound belongs to', () => {
+  const voice = { ...music, role: 'voice' as const, name: 'Line', seconds: 2 };
+  const hit = { ...music, role: 'effect' as const, name: 'Hit', seconds: 1 };
+
+  it('is the shot it begins in, and it moves with it; music goes by the film', () => {
+    let doc = editOf(5, 6, 4);
+    doc = made(addSound(doc, 6, voice));
+    doc = made(addSound(doc, 6, music));
+    expect(doc.sounds.map(({ shotId, at }) => [shotId, at])).toEqual([[doc.shots[1].id, 1], [undefined, 6]]);
+    const starts = (now: VideoEditDoc) => planVideoEdit(now).sounds.map(({ start }) => start);
+    expect(starts(made(moveShot(doc, doc.shots[1].id, 0)))).toEqual([1, 6]);
+    expect(starts(made(trimShot(doc, doc.shots[0].id, { out: 3 })))).toEqual([4, 6]);
+    expect(starts(made(addShots(doc, [clip(9, 2)], 0)))).toEqual([8, 6]);
+  });
+
+  it('is the shot after the cut for a sound that leads into it', () => {
+    let doc = made(addSound(editOf(5, 6), 4.8, hit));
+    expect(doc.sounds[0]).toMatchObject({ shotId: doc.shots[1].id, at: -0.2 });
+    doc = made(trimShot(doc, doc.shots[0].id, { out: 3 }));
+    expect(planVideoEdit(doc).sounds[0].start).toBe(2.8);
+    // It is the cut's: another part of the shot after it, or another pace, leaves it there.
+    doc = made(setShot(made(trimShot(doc, doc.shots[1].id, { in: 2 })), doc.shots[1].id, { speed: 2 }));
+    expect(planVideoEdit(doc).sounds[0].start).toBe(2.8);
+    expect(validateVideoEditDoc(made(trimShot(doc, doc.shots[0].id, { out: 0.1 })))).toEqual([]);
+    expect(planVideoEdit(made(trimShot(doc, doc.shots[0].id, { out: 0.1 }))).sounds[0].start).toBe(0);
+  });
+
+  it('can be let go, and taken up again where it stands', () => {
+    let doc = made(addSound(editOf(5, 6), 6, voice));
+    const { id } = doc.sounds[0];
+    doc = made(setSound(doc, id, { follows: false }));
+    expect(doc.sounds[0]).toMatchObject({ at: 6 });
+    expect(doc.sounds[0]).not.toHaveProperty('shotId');
+    doc = made(setSound(doc, id, { at: 2 }));
+    expect(planVideoEdit(doc).sounds[0].start).toBe(2);
+    doc = made(setSound(doc, id, { follows: true }));
+    expect(doc.sounds[0]).toMatchObject({ shotId: doc.shots[0].id, at: 2 });
+    doc = made(setSound(doc, id, { at: 7.5, volume: 0.5 }));
+    expect(doc.sounds[0]).toMatchObject({ shotId: doc.shots[1].id, at: 2.5, volume: 0.5 });
+  });
+
+  it('takes it away with its shot, but whole where it goes on past it', () => {
+    let doc = made(addSound(editOf(5, 6), 1, voice));
+    doc = made(addSound(doc, 4, voice));
+    const next = made(removeShots(doc, [doc.shots[0].id]));
+    expect(next.sounds.map(({ shotId, at, in: from, out }) => [shotId, at, from, out])).toEqual([[doc.shots[1].id, 0, 0, 2]]);
+  });
+
+  it('trims, splits and copies one that belongs to a shot, at its own pace', () => {
+    let doc = made(addSound(editOf(5, 6), 6, { ...voice, seconds: 4 }));
+    const { id } = doc.sounds[0];
+    doc = made(setSound(doc, id, { speed: 2, pitch: 3 }));
+    expect(planVideoEdit(doc).sounds[0]).toMatchObject({ start: 6, end: 8 });
+    const cut = made(splitSoundAt(doc, id, 7));
+    expect(cut.sounds.map(({ at, in: from, out }) => [at, from, out])).toEqual([[1, 0, 2], [2, 2, 4]]);
+    const trimmed = made(trimItem(doc, id, { start: 6.5 }));
+    expect(trimmed.sounds[0]).toMatchObject({ at: 1.5, in: 1, out: 4 });
+    expect(planVideoEdit(made(trimItem(trimmed, id, { end: 7 }))).sounds[0]).toMatchObject({ start: 6.5, end: 7 });
+    expect(planVideoEdit(made(duplicateItem(doc, id))).sounds[1]).toMatchObject({ start: 8, end: 10 });
+  });
+});
+
+describe('a clip’s sound before its picture, or after it', () => {
+  it('reaches as far as the clip does, and is heard there', () => {
+    let doc = editOf(5, 6);
+    const { id } = doc.shots[1];
+    doc = made(trimShot(doc, id, { in: 2, out: 5 }));
+    doc = made(reachSound(doc, id, { from: 4 }));
+    expect(doc.shots[1].lead).toBe(1);
+    let plan = planVideoEdit(doc);
+    expect([plan.shots[1].from, plan.shots[1].start]).toEqual([4, 5]);
+    expect(soundTime(plan.shots[1], 4)).toBe(1);
+    expect(shotVolumeAt(plan, plan.shots[1], 4.5)).toBe(1);
+    expect(made(reachSound(doc, id, { from: -9 })).shots[1].lead).toBe(2);
+    plan = planVideoEdit(made(reachSound(doc, id, { to: 7 })));
+    expect([plan.shots[1].to, shotVolumeAt(plan, plan.shots[1], 7.5)]).toEqual([7, 0]);
+    expect(made(reachSound(doc, id, { from: 5 })).shots[1]).not.toHaveProperty('lead');
+    expect(reachSound(made(addShots(doc, [picture(3)])), 'snone', {})).toEqual({ ok: false, why: 'gone' });
+  });
+
+  it('stays with the end of the shot it belongs to when the shot is cut', () => {
+    let doc = editOf(5, 6);
+    const { id } = doc.shots[1];
+    doc = made(trimShot(doc, id, { in: 2, out: 5 }));
+    doc = made(reachSound(doc, id, { from: 4.5 }));
+    const cut = made(splitShotAt(doc, 6.5)).shots;
+    expect([cut[1].lead, cut[2].lead]).toEqual([0.5, undefined]);
+  });
+});
+
+describe('volumes along a sound', () => {
+  it('are points it goes between evenly, kept on the same sound whatever is cut', () => {
+    let doc = editOf(5, 10);
+    const { id } = doc.shots[1];
+    doc = made(putLevel(doc, id, 7));
+    doc = made(putLevel(doc, id, 9, 0));
+    let plan = planVideoEdit(doc);
+    expect([6, 7, 8, 9, 12].map((time) => shotVolumeAt(plan, plan.shots[1], time))).toEqual([1, 1, 0.5, 0, 0]);
+    doc = made(trimShot(doc, id, { in: 1 }));
+    plan = planVideoEdit(doc);
+    expect([6, 7, 8].map((time) => shotVolumeAt(plan, plan.shots[1], time))).toEqual([1, 0.5, 0]);
+    const halves = planVideoEdit(made(splitShotAt(doc, 7)));
+    expect([6.5, 7.5].map((time, index) => shotVolumeAt(halves, halves.shots[index + 1], time))).toEqual([0.75, 0.25]);
+    expect(made(moveLevel(doc, id, 0, { time: 99, volume: 9 })).shots[1].levels).toEqual([{ at: 3.98, volume: 4 }, { at: 4, volume: 0 }]);
+    expect(made(dropLevel(made(dropLevel(doc, id, 0)), id, 0)).shots[1]).not.toHaveProperty('levels');
+    expect(putLevel(made(addShots(doc, [picture(3)])), 'snone', 1)).toEqual({ ok: false, why: 'gone' });
+  });
+
+  it('turn one part down and leave the rest alone', () => {
+    let doc = made(addSound(editOf(20), 0, music));
+    const { id } = doc.sounds[0];
+    doc = made(levelPart(doc, id, 5, 8, 0.2));
+    expect(doc.sounds[0].levels).toEqual([{ at: 4.88, volume: 1 }, { at: 5, volume: 0.2 }, { at: 8, volume: 0.2 }, { at: 8.12, volume: 1 }]);
+    doc = made(levelPart(doc, id, 6, 10, 0.5));
+    expect(doc.sounds[0].levels).toEqual([{ at: 4.88, volume: 1 }, { at: 5, volume: 0.2 }, { at: 5.88, volume: 0.2 }, { at: 6, volume: 0.5 }, { at: 10, volume: 0.5 }, { at: 10.12, volume: 1 }]);
+  });
+});
+
+describe('moving along the film', () => {
+  it('takes a thing on top from place to place, and trims with it', () => {
+    let doc = made(addLayer(editOf(10), 2, picture(9)));
+    const { id } = doc.layers[0];
+    doc = made(putPlace(doc, id, 2, { x: 0.2 }));
+    doc = made(putPlace(doc, id, 4, { x: 0.8, opacity: 0 }));
+    const at = (now: VideoEditDoc, time: number) => layerPlaceAt(planVideoEdit(now).layers[0], time);
+    expect([at(doc, 2).x, at(doc, 3).x, at(doc, 5).x]).toEqual([0.2, 0.5, 0.8]);
+    expect(at(doc, 3).opacity).toBeCloseTo(0.5);
+    const later = made(trimItem(doc, id, { start: 3 }));
+    expect(at(later, 3).x).toBeCloseTo(0.5);
+    expect(later.layers[0].places).toHaveLength(2);
+    expect(at(made(trimItem(doc, id, { start: 1 })), 4).x).toBeCloseTo(0.8);
+    // Changed where it moves, it is changed at that moment alone; let stand still, it stands as it is there.
+    expect(made(placeAt(doc, id, 6, { layer: { x: 0.1 } })).layers[0].places).toHaveLength(3);
+    expect(made(dropPlace(doc, id, 3)).layers[0]).toMatchObject({ x: 0.5 });
+    expect(made(dropPlace(doc, id, 3)).layers[0]).not.toHaveProperty('places');
+  });
+
+  it('takes a shot’s own place in the shape along with its clip', () => {
+    let doc = editOf(10);
+    const { id } = doc.shots[0];
+    doc = made(putPlace(doc, id, 2));
+    doc = made(putPlace(doc, id, 6, { zoom: 3 }));
+    const zoom = (now: VideoEditDoc, index: number, time: number) => framePlaceAt(planVideoEdit(now).shots[index], time).zoom;
+    expect([zoom(doc, 0, 1), zoom(doc, 0, 4), zoom(doc, 0, 8)]).toEqual([1, 2, 3]);
+    const cut = made(splitShotAt(doc, 4));
+    expect(zoom(cut, 1, 4)).toBeCloseTo(2);
+    expect(made(holdAt(doc, 4)).shots[1].frame.zoom).toBeCloseTo(2);
+    const text = made(addText(doc, 1, 'Hi'));
+    const moved = made(putPlace(made(putPlace(text, text.texts[0].id, 1)), text.texts[0].id, 3, { size: 0.3 }));
+    expect(moved.texts[0].places).toHaveLength(2);
+    expect(validateVideoEditDoc(moved)).toEqual([]);
+  });
+});
+
+describe('beats, and cuts at many moments at once', () => {
+  it('puts every cut on the beat nearest to it that its clip can reach', () => {
+    let doc = made(addSound(editOf(3.1, 2.8, 5), 0, { ...music, seconds: 60 }));
+    const { id } = doc.sounds[0];
+    expect(cutOnBeats(doc, id)).toEqual({ ok: false, why: 'no_beats' });
+    doc = made(trimShot(doc, doc.shots[0].id, { out: 2.6 }));
+    doc = made(setBeats(doc, id, Array.from({ length: 40 }, (_, index) => index * 0.5)));
+    const cuts = planVideoEdit(made(cutOnBeats(doc, id))).shots.map(({ start }) => start);
+    expect(cuts).toEqual([0, 2.5, 5]);
+    const tapped = made(tapBeat(doc, id, 1.23));
+    expect(tapped.sounds[0].beats).toHaveLength(41);
+    expect(made(tapBeat(tapped, id, 1.24)).sounds[0].beats).toHaveLength(40);
+  });
+
+  it('cuts a clip where it was cut already', () => {
+    const doc = editOf(5, 10);
+    const cut = made(splitAtMoments(doc, doc.shots[1].id, [2, 4.5, 9.99, 0]));
+    expect(cut.shots.map(({ in: from, out }) => [from, out])).toEqual([[0, 5], [0, 2], [2, 4.5], [4.5, 10]]);
+    expect(splitAtMoments(doc, doc.shots[0].id, [])).toEqual({ ok: false, why: 'too_short' });
+  });
+
+  it('puts captions on the shots they are said in, in the style of those that are there', () => {
+    let doc = made(addCaptions(editOf(5, 6), [{ start: 1, end: 2, words: 'One' }, { start: 6, end: 8, words: 'Two' }, { start: 30, end: 31, words: 'Late' }]));
+    expect(planVideoEdit(doc).texts.map(({ item, start, end }) => [item.words, item.caption, start, end])).toEqual([['One', true, 1, 2], ['Two', true, 6, 8]]);
+    doc = made(setText(doc, doc.texts[0].id, { ink: '#ff0000' }));
+    expect(made(addCaptions(doc, [{ start: 3, end: 4, words: 'Three' }])).texts[2].ink).toBe('#ff0000');
+    expect(addCaptions(doc, [])).toEqual({ ok: false, why: 'not_words' });
+    expect(made(setText(doc, doc.texts[0].id, { caption: false })).texts[0]).not.toHaveProperty('caption');
+  });
+});
+
+describe('the whole film', () => {
+  it('holds a look only while there is one, and a rate', () => {
+    let doc = made(setFinish(editOf(5), { grain: 30, bars: true }));
+    expect(doc.finish).toEqual({ grain: 30, edges: 0, faded: 0, bars: true });
+    doc = made(setFinish(doc, { grain: 0, bars: false }));
+    expect(doc).not.toHaveProperty('finish');
+    expect(made(setRate(doc, 24)).rate).toBe(24);
+    expect(made(fitForAll(editOf(5, 6), 'blur')).shots.map(({ frame }) => frame.fit)).toEqual(['blur', 'blur']);
+    expect(made(drawnForAll(made(addShots(doc, [picture(2)])), 12)).shots.map(({ drawn }) => drawn)).toEqual([12, undefined]);
   });
 });
 
@@ -212,9 +519,16 @@ describe('words, things on top and sounds', () => {
     doc = made(trimShot(doc, doc.shots[1].id, { in: 1 }));
     const lifted = made(detachSound(doc, doc.shots[1].id, 'Shot 2'));
     expect(lifted.shots[1].muted).toBe(true);
-    expect(lifted.sounds[0]).toMatchObject({ at: 5, in: 1, out: 6, name: 'Shot 2' });
-    const fast = made(setShot(doc, doc.shots[0].id, { speed: 2 }));
-    expect(detachSound(fast, fast.shots[0].id, 'x')).toEqual({ ok: false, why: 'sped' });
+    expect(lifted.sounds[0]).toMatchObject({ shotId: doc.shots[1].id, at: 0, in: 1, out: 6, name: 'Shot 2' });
+    expect(planVideoEdit(lifted).sounds[0]).toMatchObject({ start: 5, end: 10 });
+    // One that was sped up goes on at that pace; one that changes its pace on the way cannot.
+    const fast = made(setShot(doc, doc.shots[0].id, { speed: 2, pitch: -4, effect: 'hall' }));
+    const lift = made(detachSound(fast, fast.shots[0].id, 'x'));
+    expect(lift.sounds[0]).toMatchObject({ speed: 2, pitch: -4, effect: 'hall', in: 0, out: 5 });
+    expect(planVideoEdit(lift).sounds[0]).toMatchObject({ start: 0, end: 2.5 });
+    expect(lift.shots[0].pitch).toBeUndefined();
+    const ramped = made(setShot(doc, doc.shots[0].id, { ramp: 'dip' }));
+    expect(detachSound(ramped, ramped.shots[0].id, 'x')).toEqual({ ok: false, why: 'sped' });
   });
 
   it('copies and removes each kind', () => {
@@ -260,7 +574,7 @@ describe('one style for every text', () => {
 describe('any run of changes', () => {
   it('leaves a document the check accepts, whatever was done and in whatever order', () => {
     const tried = new Map<string, number>();
-    for (let seed = 1; seed <= 60; seed++) {
+    for (let seed = 1; seed <= 120; seed++) {
       const roll = dice(seed * 7919);
       const pick = <Item>(items: readonly Item[]): Item | undefined => items[Math.floor(roll() * items.length)];
       let doc = editOf(5, 8, 3.2);
@@ -290,6 +604,23 @@ describe('any run of changes', () => {
           ['hang', () => moveHung(doc, item, time)],
           ['trimItem', () => trimItem(doc, item, roll() < 0.5 ? { start: time } : { end: time })],
           ['copyItem', () => duplicateItem(doc, item)],
+          ['hold', () => holdAt(doc, time, roll() * 2)],
+          ['ramp', () => setShot(doc, shot, { ramp: pick(['launch', 'land', 'dip', 'rush', null] as const)!, drawn: pick([12, 8, null] as const)!, pitch: Math.floor(roll() * 9 - 4), look: { shadows: roll() * 300 - 150 } })],
+          ['round', () => turnShot(doc, shot)],
+          ['reach', () => reachSound(doc, shot, roll() < 0.5 ? { from: time } : { to: time })],
+          ['soundRound', () => turnSound(doc, item)],
+          ['sounds', () => setSound(doc, item, { follows: roll() < 0.5, at: roll() < 0.5 ? time : undefined, speed: roll() * 5, pitch: roll() * 30 - 15 })],
+          ['volume', () => putLevel(doc, roll() < 0.5 ? shot : item, time, roll() * 5)],
+          ['volumePart', () => levelPart(doc, roll() < 0.5 ? shot : item, time, time + roll() * 3, roll())],
+          ['volumeMove', () => moveLevel(doc, roll() < 0.5 ? shot : item, Math.floor(roll() * 3), { time, volume: roll() * 5 })],
+          ['place', () => putPlace(doc, roll() < 0.5 ? shot : item, time, { x: roll() * 4 - 2, zoom: roll() * 6, size: roll(), width: roll() * 3 })],
+          ['placeAway', () => dropPlace(doc, roll() < 0.5 ? shot : item, time, roll() < 0.5 ? 0 : undefined)],
+          ['beats', () => setBeats(doc, item, Array.from({ length: 30 }, () => roll() * 20))],
+          ['onBeats', () => cutOnBeats(doc, item)],
+          ['cuts', () => splitAtMoments(doc, shot, [roll() * 12, roll() * 12])],
+          ['captions', () => addCaptions(doc, [{ start: time, end: time + roll() * 3, words: 'Said' }])],
+          ['crop', () => setLayer(doc, item, { crop: { left: roll() * 1.4, right: roll() * 1.4 }, blend: pick(['screen', null] as const)!, fadeOut: roll() < 0.5 ? null : roll() * 3 })],
+          ['finish', () => setFinish(doc, { grain: roll() < 0.5 ? 0 : roll() * 200, bars: roll() < 0.5 })],
           ['cutSound', () => splitSoundAt(doc, item, time)],
           ['lift', () => detachSound(doc, shot, 'Sound')],
           ['removeItem', () => removeItems(doc, [item])],
@@ -306,6 +637,6 @@ describe('any run of changes', () => {
         doc = answer.doc;
       }
     }
-    expect([...tried.keys()].sort()).toHaveLength(22);
+    expect([...tried.keys()].sort()).toHaveLength(39);
   });
 });

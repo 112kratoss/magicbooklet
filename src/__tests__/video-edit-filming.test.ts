@@ -5,7 +5,7 @@ import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, neares
 import { createEditFilming, type FilmingDeps, type FilmSendAnswer } from '@/lib/video-edit-filming-run';
 import { validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { readEditCreation } from '@/lib/video-edit-library';
-import { addFilmedShot, addText, removeShots, setJoin, setShot, settleSource, trimShot } from '@/lib/video-edit-ops';
+import { addFilmedShot, addText, removeShots, setJoin, setShot, settleSource, trimShot, turnShot } from '@/lib/video-edit-ops';
 import type { EditSources, EditSourceState } from '@/lib/video-edit-sources';
 import { createEditStudio } from '@/lib/video-edit-studio';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
@@ -98,6 +98,21 @@ describe('the picture a new shot starts from', () => {
     expect(doc.aspect).toBe('16:9');
     expect(doc.shots[0]).toMatchObject({ in: 0, out: 5, speed: 1, frame: { zoom: 1 }, look: { warmth: 0 } });
     expect(validateVideoEditDoc(doc)).toEqual([]);
+  });
+
+  it('has nothing on it that lies over the whole film: it will lie over the new shot too', () => {
+    const doc = filmPictureDoc({ ...styled, finish: { grain: 60, edges: 0, faded: 0, bars: true } }, id, 'next', { width: 1280, height: 720 });
+    expect(doc.finish).toBeUndefined();
+    expect(validateVideoEditDoc(doc)).toEqual([]);
+  });
+
+  it('is the clip’s real beginning for another take of one that is played backwards', () => {
+    const turned = made(turnShot(styled, id));
+    expect(turned.shots[0].source.back).toBe(true);
+    const doc = filmPictureDoc(turned, id, 'take', { width: 1280, height: 720 });
+    expect(doc.shots[0]).toMatchObject({ source: { kind: 'creation', id: creationId(1) }, in: 0, out: 5 });
+    expect(doc.shots[0].source.back).toBeUndefined();
+    expect(filmPictureDoc(turned, id, 'next', { width: 1280, height: 720 }).shots[0].source.back).toBe(true);
   });
 });
 

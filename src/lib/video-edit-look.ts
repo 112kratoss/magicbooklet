@@ -7,13 +7,40 @@ import type { VideoEditLook } from './video-edit-doc';
 import { lookNumbers, type Size } from './video-edit-frame';
 
 const VERTEX = 'attribute vec2 p; varying vec2 v; void main() { v = vec2(p.x + 1.0, 1.0 - p.y) / 2.0; gl_Position = vec4(p, 0.0, 1.0); }';
-const FRAGMENT = `precision mediump float; varying vec2 v; uniform sampler2D s; uniform vec3 gain; uniform float contrast; uniform float colour;
+const FRAGMENT = `precision mediump float; varying vec2 v; uniform sampler2D s; uniform vec3 gain; uniform float contrast; uniform float colour; uniform vec3 parts; uniform vec3 from; uniform vec3 to; uniform float reach;
+const vec3 EYE = vec3(0.2126, 0.7152, 0.0722);
+vec3 hsv(vec3 c) {
+  vec4 p = mix(vec4(c.bg, -1.0, 2.0 / 3.0), vec4(c.gb, 0.0, -1.0 / 3.0), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 0.0001)), d / (q.x + 0.0001), q.x);
+}
+vec3 rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
 void main() {
   vec4 c = texture2D(s, v);
   vec3 a = c.a > 0.0 ? c.rgb / c.a : c.rgb;
   a = a * gain;
   a = (a - 0.5) * contrast + 0.5;
-  a = mix(vec3(dot(a, vec3(0.2126, 0.7152, 0.0722))), a, colour);
+  a = clamp(mix(vec3(dot(a, EYE)), a, colour), 0.0, 1.0);
+  float l = dot(a, EYE);
+  float dark = 1.0 - smoothstep(0.0, 0.5, l);
+  float light = smoothstep(0.5, 1.0, l);
+  float lift = (dark * parts.x + (1.0 - dark - light) * parts.y + light * parts.z) * 0.6;
+  a = lift > 0.0 ? a + lift * (1.0 - a) * (dark > 0.5 ? 0.55 : 0.8) : a * (1.0 + lift);
+  if (reach > 0.0) {
+    vec3 h = hsv(a);
+    float away = abs(fract(h.x - from.x + 0.5) - 0.5);
+    float there = (1.0 - smoothstep(reach * 0.55, reach, away)) * smoothstep(0.08, 0.22, h.y) * smoothstep(0.02, 0.1, h.z);
+    vec3 other = rgb(vec3(to.x, clamp(h.y * (to.y + 0.02) / (from.y + 0.02), 0.0, 1.0), h.z));
+    float was = dot(a, EYE);
+    float is = dot(other, EYE) + 0.001;
+    float brighter = clamp((to.z + 0.1) / (from.z + 0.1), 0.35, 2.2);
+    other = clamp(other * (was / is) * brighter, 0.0, 1.0);
+    a = mix(a, other, there);
+  }
   gl_FragColor = vec4(clamp(a, 0.0, 1.0) * c.a, c.a);
 }`;
 
@@ -26,7 +53,8 @@ export interface EditLookMaker {
   dispose(): void;
 }
 
-type Program = { gl: WebGLRenderingContext; gain: WebGLUniformLocation | null; contrast: WebGLUniformLocation | null; colour: WebGLUniformLocation | null };
+const PLACES = ['gain', 'contrast', 'colour', 'parts', 'from', 'to', 'reach'] as const;
+type Program = { gl: WebGLRenderingContext; at: Record<(typeof PLACES)[number], WebGLUniformLocation | null> };
 
 function program(canvas: HTMLCanvasElement): Program | null {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, preserveDrawingBuffer: true, alpha: true });
@@ -57,7 +85,7 @@ function program(canvas: HTMLCanvasElement): Program | null {
     gl.texParameteri(gl.TEXTURE_2D, name, value);
   }
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  return { gl, gain: gl.getUniformLocation(linked, 'gain'), contrast: gl.getUniformLocation(linked, 'contrast'), colour: gl.getUniformLocation(linked, 'colour') };
+  return { gl, at: Object.fromEntries(PLACES.map((name) => [name, gl.getUniformLocation(linked, name)])) as Program['at'] };
 }
 
 export function createEditLookMaker(): EditLookMaker {
@@ -74,6 +102,7 @@ export function createEditLookMaker(): EditLookMaker {
     canvas.width = size.width;
     canvas.height = size.height;
     const { gain, contrast, colour } = lookNumbers(look);
+    // The parts of the light and a single colour are beyond it.
     plain.filter = `brightness(${gain}) contrast(${contrast}) saturate(${colour})${look.warmth > 0 ? ` sepia(${(look.warmth / 100) * 0.35})` : ''}`;
     plain.drawImage(image, 0, 0, size.width, size.height);
     return canvas;
@@ -93,7 +122,7 @@ export function createEditLookMaker(): EditLookMaker {
         made = program(canvas);
       }
       if (!made || !canvas) return byFilter(image, size, look);
-      const { gl } = made;
+      const { gl, at } = made;
       if (canvas.width !== size.width || canvas.height !== size.height) {
         canvas.width = size.width;
         canvas.height = size.height;
@@ -101,9 +130,13 @@ export function createEditLookMaker(): EditLookMaker {
       }
       const numbers = lookNumbers(look);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      gl.uniform3f(made.gain, numbers.gain * numbers.red, numbers.gain, numbers.gain * numbers.blue);
-      gl.uniform1f(made.contrast, numbers.contrast);
-      gl.uniform1f(made.colour, numbers.colour);
+      gl.uniform3f(at.gain, numbers.gain * numbers.red, numbers.gain, numbers.gain * numbers.blue);
+      gl.uniform1f(at.contrast, numbers.contrast);
+      gl.uniform1f(at.colour, numbers.colour);
+      gl.uniform3f(at.parts, ...numbers.parts);
+      gl.uniform3f(at.from, ...numbers.from);
+      gl.uniform3f(at.to, ...numbers.to);
+      gl.uniform1f(at.reach, numbers.reach);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return canvas;
     },

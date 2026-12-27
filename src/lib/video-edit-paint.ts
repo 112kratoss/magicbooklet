@@ -2,10 +2,12 @@
  * Draws one moment of an edit on a canvas. The player and the export both draw through here, at their
  * own sizes, so the film that is watched is the film that is saved.
  */
-import type { VideoEditLayer, VideoEditShot, VideoEditText } from './video-edit-doc';
-import { faceFont, joinEffect, layOutWords, lookIsPlain, placeLayer, placeShot, wordsComing, type Placed, type Size, type WordBlock } from './video-edit-frame';
+import type { VideoEditFinish, VideoEditLayer, VideoEditShot, VideoEditText } from './video-edit-doc';
+import {
+  countedWords, cropped, faceFont, finishNumbers, joinEffect, layOutWords, lookIsPlain, placeLayer, placeSeen, placeShot, runsOf, strikeEffect, withoutStars, wordsComing, type JoinEffect, type Placed, type Size, type WordBlock,
+} from './video-edit-frame';
 import type { EditLookMaker } from './video-edit-look';
-import { itemsAt, layerOpacityAt, screenAt, type PlacedItem, type ShotOnScreen, type VideoEditPlan } from './video-edit-time';
+import { framePlaceAt, itemsAt, layerOpacityAt, layerPlaceAt, screenAt, textPlaceAt, type PlacedItem, type ShotOnScreen, type VideoEditPlan } from './video-edit-time';
 
 export interface EditPicture extends Size {
   image: TexImageSource & CanvasImageSource;
@@ -19,23 +21,29 @@ export interface EditPictures {
   held?: string | null;
 }
 
+/** How many times a picture is laid over itself where a camera is thrown round. */
+const SMEARS = 10;
+
 export interface EditPainter {
   /** Draws the moment, and says how much of what belongs in it had not arrived. */
   paint(context: CanvasRenderingContext2D, plan: VideoEditPlan, time: number, stage: Size, pictures: EditPictures): { missing: number };
   dispose(): void;
 }
 
-function drawPlaced(context: CanvasRenderingContext2D, image: CanvasImageSource, placed: Placed, round = 0): void {
+/** Draws a picture where it stands. With a part of it named, that part alone, where it lies in the whole. */
+function drawPlaced(context: CanvasRenderingContext2D, image: CanvasImageSource, placed: Placed, round = 0, seen?: Size & { x: number; y: number }): void {
+  const [x, y, width, height] = [-placed.width / 2, -placed.height / 2, placed.width, placed.height];
   context.save();
   context.translate(placed.x, placed.y);
   if (placed.turn !== 0) context.rotate(placed.turn);
   if (placed.flip) context.scale(-1, 1);
   if (round > 0) {
     context.beginPath();
-    context.roundRect(-placed.width / 2, -placed.height / 2, placed.width, placed.height, (round * Math.min(placed.width, placed.height)) / 2);
+    context.roundRect(x, y, width, height, (round * Math.min(width, height)) / 2);
     context.clip();
   }
-  context.drawImage(image, -placed.width / 2, -placed.height / 2, placed.width, placed.height);
+  if (seen) context.drawImage(image, seen.x, seen.y, seen.width, seen.height, x, y, width, height);
+  else context.drawImage(image, x, y, width, height);
   context.restore();
 }
 
@@ -44,16 +52,16 @@ export function placeWords(context: CanvasRenderingContext2D, text: VideoEditTex
   const pixels = text.size * Math.min(stage.width, stage.height);
   context.save();
   context.font = faceFont(text.face, pixels, siteFamily);
-  const block = layOutWords(text, stage, (words) => context.measureText(words).width);
+  const block = layOutWords(text, stage, (words) => context.measureText(text.accent ? withoutStars(words) : words).width);
   context.restore();
   return { ...block, x: text.x * stage.width, y: text.y * stage.height };
 }
 
 function drawWords(context: CanvasRenderingContext2D, placed: PlacedItem<VideoEditText>, time: number, stage: Size, siteFamily: string | undefined, held: boolean): void {
-  const text = placed.item;
-  const coming = wordsComing(held ? { arrive: 'none' } : text, time - placed.start, placed.end - time);
+  const text: VideoEditText = { ...placed.item, ...textPlaceAt(placed, time) };
+  const coming = wordsComing(held ? { arrive: 'none' } : text, time - placed.start, placed.end - time, text.words.split(/\s+/u).filter(Boolean).length);
   if (coming.opacity <= 0) return;
-  const block = placeWords(context, text, stage, siteFamily);
+  const block = placeWords(context, coming.count < 1 ? { ...text, words: countedWords(text.words, coming.count) } : text, stage, siteFamily);
   const pad = block.pixels * 0.32;
   context.save();
   context.globalAlpha = coming.opacity;
@@ -74,32 +82,118 @@ function drawWords(context: CanvasRenderingContext2D, placed: PlacedItem<VideoEd
     context.shadowBlur = block.pixels * 0.22;
     context.shadowOffsetY = block.pixels * 0.05;
   }
-  let letters = coming.letters;
+  let { letters, words } = coming;
+  let lit = false;
   for (const line of block.lines) {
-    if (letters <= 0) break;
-    const said = letters >= line.words.length ? line.words : line.words.slice(0, letters);
-    letters -= line.words.length;
+    if (letters <= 0 || words <= 0) break;
+    const parts: ReturnType<typeof runsOf> = text.accent ? runsOf(line.words, lit) : { runs: [{ words: line.words, lit: false }], lit: false };
+    lit = parts.lit;
+    // What is not out yet is left off the end, and the rest stands where it will.
+    let out = Math.min(letters, words === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : parts.runs.map((run) => run.words).join('').split(' ').slice(0, words).join(' ').length);
+    letters -= parts.runs.reduce((sum, run) => sum + run.words.length, 0);
+    words -= line.words.split(' ').filter(Boolean).length;
+    let x = line.x;
+    const said = parts.runs.flatMap((run) => {
+      if (out <= 0) return [];
+      const shown = run.words.slice(0, out);
+      out -= run.words.length;
+      const at = x;
+      x += context.measureText(run.words).width;
+      return [{ shown, at, ink: run.lit && text.accent ? text.accent : text.ink }];
+    });
     if (text.back === 'edge') {
       context.strokeStyle = text.backInk;
       context.lineWidth = block.pixels * 0.16;
-      context.strokeText(said, line.x, line.y);
+      for (const { shown, at } of said) context.strokeText(shown, at, line.y);
     }
-    context.fillStyle = text.ink;
-    context.fillText(said, line.x, line.y);
+    for (const { shown, at, ink } of said) {
+      context.fillStyle = ink;
+      context.fillText(shown, at, line.y);
+    }
   }
   context.restore();
 }
 
+/** One canvas that is kept from picture to picture, at the size it is asked for. */
+function keptCanvas(): (size: Size) => CanvasRenderingContext2D | null {
+  let canvas: HTMLCanvasElement | null = null;
+  return ({ width, height }) => {
+    canvas ??= document.createElement('canvas');
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    return canvas.getContext('2d');
+  };
+}
+
+const GRAIN = 256;
+
+/** Film grain: a few squares of noise, laid down somewhere else for each picture. The same picture always has the same. */
+function grainMaker(): (context: CanvasRenderingContext2D, time: number, stage: Size, much: number, cell: number) => void {
+  let tiles: HTMLCanvasElement[] | null = null;
+  const make = (): HTMLCanvasElement[] => [7, 11, 13].map((seed) => {
+    const tile = document.createElement('canvas');
+    Object.assign(tile, { width: GRAIN, height: GRAIN });
+    const context = tile.getContext('2d');
+    const picture = context?.createImageData(GRAIN, GRAIN);
+    if (!context || !picture) return tile;
+    let state = seed * 7_919;
+    const roll = () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 4_294_967_296;
+    };
+    for (let at = 0; at < picture.data.length; at += 4) {
+      // Three rolls together lie about the middle, as silver does.
+      const grey = 255 * ((roll() + roll() + roll()) / 3);
+      picture.data.set([grey, grey, grey, 255], at);
+    }
+    context.putImageData(picture, 0, 0);
+    return tile;
+  });
+  return (context, time, stage, much, cell) => {
+    tiles ??= make();
+    const picture = Math.floor(time * 24 + 1e-3);
+    const pattern = context.createPattern(tiles[picture % tiles.length], 'repeat');
+    if (!pattern) return;
+    const [x, y] = [(picture * 97) % GRAIN, (picture * 61) % GRAIN];
+    context.save();
+    context.globalCompositeOperation = 'overlay';
+    context.globalAlpha = much;
+    context.scale(cell, cell);
+    context.translate(-x, -y);
+    context.fillStyle = pattern;
+    context.fillRect(x, y, stage.width / cell, stage.height / cell);
+    context.restore();
+  };
+}
+
+/** The picture in black and white alone, or that turned about: what a blow is drawn as. */
+function drawInk(context: CanvasRenderingContext2D, ink: 'turned' | 'stark', stage: Size): void {
+  const lay = (how: GlobalCompositeOperation, colour: string) => {
+    context.globalCompositeOperation = how;
+    context.fillStyle = colour;
+    context.fillRect(0, 0, stage.width, stage.height);
+  };
+  context.save();
+  context.globalAlpha = 1;
+  lay('saturation', '#808080');
+  lay('color-dodge', '#8a8a8a');
+  lay('color-burn', '#6a6a6a');
+  if (ink === 'turned') lay('difference', '#ffffff');
+  context.restore();
+}
+
 export function createEditPainter(looks: EditLookMaker, siteFamily?: string): EditPainter {
-  // One shot drawn by itself, so a fade takes it whole with its bars; and a small copy that is blurred by being stretched.
-  let alone: HTMLCanvasElement | null = null;
-  let small: HTMLCanvasElement | null = null;
+  // Each shot of a join drawn by itself, so a fade takes it whole with its bars; and a small copy that is blurred by being stretched.
+  const alone = [keptCanvas(), keptCanvas()];
+  const smallCopy = keptCanvas();
+  const grain = grainMaker();
 
   const coloured = (picture: EditPicture, shot: VideoEditShot): CanvasImageSource => (
     lookIsPlain(shot.look) ? picture.image : looks.apply(picture.image, picture, shot.look) ?? picture.image
   );
 
-  const drawShot = (context: CanvasRenderingContext2D, on: ShotOnScreen, picture: EditPicture, stage: Size) => {
+  const drawShot = (context: CanvasRenderingContext2D, on: ShotOnScreen, picture: EditPicture, stage: Size, time: number) => {
     const { shot } = on.placed;
     const image = coloured(picture, shot);
     context.fillStyle = '#000000';
@@ -109,23 +203,60 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
     context.rect(0, 0, stage.width, stage.height);
     context.clip();
     if (shot.frame.fit === 'blur') {
-      small ??= document.createElement('canvas');
       const across = 28;
-      small.width = across;
-      small.height = Math.max(2, Math.round((across * stage.height) / stage.width));
-      const tiny = small.getContext('2d');
+      const small: Size = { width: across, height: Math.max(2, Math.round((across * stage.height) / stage.width)) };
+      const tiny = smallCopy(small);
       if (tiny) {
         tiny.imageSmoothingQuality = 'high';
         drawPlaced(tiny, image, placeShot({ ...shot.frame, zoom: 1.12, x: 0, y: 0, move: 'none' }, picture, small, 0, true));
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
-        context.drawImage(small, 0, 0, stage.width, stage.height);
+        context.drawImage(tiny.canvas, 0, 0, stage.width, stage.height);
         context.fillStyle = 'rgba(0, 0, 0, 0.34)';
         context.fillRect(0, 0, stage.width, stage.height);
       }
     }
-    drawPlaced(context, image, placeShot(shot.frame, picture, stage, on.part));
+    drawPlaced(context, image, placeShot({ ...shot.frame, ...framePlaceAt(on.placed, time) }, picture, stage, on.part));
     context.restore();
+  };
+
+  const drawFinish = (context: CanvasRenderingContext2D, finish: VideoEditFinish, time: number, stage: Size) => {
+    const { grain: much, cell, edges, black, white, bar } = finishNumbers(finish, stage);
+    const all = (how: GlobalCompositeOperation, fill: string | CanvasGradient) => {
+      context.globalCompositeOperation = how;
+      context.fillStyle = fill;
+      context.fillRect(0, 0, stage.width, stage.height);
+    };
+    context.save();
+    context.globalAlpha = 1;
+    if (black > 0) {
+      all('lighten', `rgb(${black}, ${black}, ${Math.round(black * 1.12)})`);
+      all('darken', `rgb(${white}, ${white}, ${Math.round(white * 0.985)})`);
+    }
+    if (edges > 0) {
+      const [x, y] = [stage.width / 2, stage.height / 2];
+      const far = Math.hypot(x, y);
+      const dark = context.createRadialGradient(x, y, far * 0.42, x, y, far);
+      dark.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      dark.addColorStop(0.55, `rgba(0, 0, 0, ${edges * 0.34})`);
+      dark.addColorStop(1, `rgba(0, 0, 0, ${edges})`);
+      all('source-over', dark);
+    }
+    context.globalCompositeOperation = 'source-over';
+    if (much > 0) grain(context, time, stage, much, cell);
+    if (bar > 0) {
+      context.fillStyle = '#000000';
+      context.fillRect(0, 0, stage.width, bar);
+      context.fillRect(0, stage.height - bar, stage.width, bar);
+    }
+    context.restore();
+  };
+
+  /** One of a join's two shots, moved, closer, fainter or cut as the join has it. */
+  const drawJoined = (context: CanvasRenderingContext2D, image: CanvasImageSource, effect: JoinEffect, stage: Size, by = 0) => {
+    const width = stage.width * effect.scale;
+    const height = stage.height * effect.scale;
+    context.drawImage(image, (stage.width - width) / 2 + (effect.x + by) * stage.width, (stage.height - height) / 2, width, height);
   };
 
   return {
@@ -140,6 +271,8 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
 
       const screen = screenAt(plan, time);
       const joining = screen.shots.length > 1 ? screen.shots[1] : null;
+      const strike = screen.strike && strikeEffect(screen.strike.kind, screen.strike.since, screen.strike.seconds);
+      const smeared: Array<{ image: HTMLCanvasElement; effect: JoinEffect }> = [];
       screen.shots.forEach((on, index) => {
         const picture = pictures.shot(on);
         if (!picture || picture.width < 1 || picture.height < 1) {
@@ -147,20 +280,26 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
           return;
         }
         if (!joining) {
-          drawShot(context, on, picture, stage);
+          context.save();
+          if (strike && strike.scale !== 1) {
+            context.translate(stage.width / 2 + strike.x * stage.height, stage.height / 2 + strike.y * stage.height);
+            context.scale(strike.scale, strike.scale);
+            context.translate(-stage.width / 2, -stage.height / 2);
+          }
+          drawShot(context, on, picture, stage, time);
+          context.restore();
           return;
         }
         const effect = joinEffect(joining.placed.shot.join.kind, index === 0 ? 'out' : 'in', joining.come);
         if (effect.opacity <= 0 || effect.reveal <= 0) return;
-        alone ??= document.createElement('canvas');
-        if (alone.width !== stage.width || alone.height !== stage.height) {
-          alone.width = stage.width;
-          alone.height = stage.height;
-        }
-        const by = alone.getContext('2d');
+        const by = alone[index](stage);
         if (!by) return;
         by.imageSmoothingQuality = 'high';
-        drawShot(by, on, picture, stage);
+        drawShot(by, on, picture, stage, time);
+        if (Math.abs(effect.smear) > 0.004) {
+          smeared.push({ image: by.canvas, effect });
+          return;
+        }
         context.save();
         context.globalAlpha = effect.opacity;
         if (effect.reveal < 1) {
@@ -168,11 +307,22 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
           context.rect(0, 0, stage.width * effect.reveal, stage.height);
           context.clip();
         }
-        const width = stage.width * effect.scale;
-        const height = stage.height * effect.scale;
-        context.drawImage(alone, (stage.width - width) / 2 + effect.x * stage.width, (stage.height - height) / 2, width, height);
+        drawJoined(context, by.canvas, effect, stage);
         context.restore();
       });
+      // Both shots together, laid over themselves a little further each time: each time a smaller share, so all count the same.
+      for (let turn = 0; turn < SMEARS && smeared.length > 0; turn++) {
+        context.globalAlpha = 1 / (turn + 1);
+        for (const { image, effect } of smeared) drawJoined(context, image, effect, stage, (effect.smear * turn) / (SMEARS - 1));
+      }
+      context.globalAlpha = 1;
+      if (strike?.ink) drawInk(context, strike.ink, stage);
+      if (strike && strike.white > 0) {
+        context.globalAlpha = strike.white;
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, stage.width, stage.height);
+        context.globalAlpha = 1;
+      }
       if (screen.dip) {
         context.globalAlpha = screen.dip.amount;
         context.fillStyle = screen.dip.ink;
@@ -180,15 +330,20 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
         context.globalAlpha = 1;
       }
 
+      if (plan.finish) drawFinish(context, plan.finish, time, stage);
+
       for (const placed of itemsAt(plan.layers, time)) {
         const picture = pictures.layer(placed, placed.item.media === 'picture' ? 0 : placed.item.in + (time - placed.start));
         if (!picture || picture.width < 1 || picture.height < 1) {
           missing += 1;
           continue;
         }
+        const place = layerPlaceAt(placed, time);
+        const { crop, blend, round } = placed.item;
         context.save();
-        context.globalAlpha = placed.item.id === pictures.held ? placed.item.opacity : layerOpacityAt(placed, time);
-        drawPlaced(context, picture.image, placeLayer(placed.item, picture, stage), placed.item.round);
+        context.globalAlpha = place.opacity * (placed.item.id === pictures.held ? 1 : layerOpacityAt(placed, time));
+        if (blend) context.globalCompositeOperation = blend;
+        drawPlaced(context, picture.image, placeSeen(placeLayer(place, picture, stage), picture, crop), round, crop && cropped(crop, picture));
         context.restore();
       }
       for (const placed of itemsAt(plan.texts, time)) drawWords(context, placed, time, stage, siteFamily, placed.item.id === pictures.held);
@@ -197,8 +352,6 @@ export function createEditPainter(looks: EditLookMaker, siteFamily?: string): Ed
     },
     dispose() {
       looks.dispose();
-      alone = null;
-      small = null;
     },
   };
 }

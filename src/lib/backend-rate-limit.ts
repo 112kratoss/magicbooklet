@@ -833,7 +833,7 @@ export const VIDEO_EDIT_SAVE_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
-/** Creating and deleting an edit. */
+/** Creating and deleting an edit, or a version of one. */
 export const VIDEO_EDIT_MUTATION_RATE_LIMIT = {
   scope: 'video-edit:mutate',
   limit: 60,

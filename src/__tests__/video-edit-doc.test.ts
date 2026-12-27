@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   VIDEO_EDIT_LIMITS,
+  cardInk,
+  cardSource,
   createVideoEditDoc,
   isVideoEditItemId,
   newVideoEditItemId,
+  sourceKey,
+  stockSource,
   summarizeVideoEditDoc,
   validateVideoEditDoc,
   videoEditSeenSources,
@@ -108,10 +112,54 @@ describe('an edit document', () => {
   });
 
   it('is far under its size with every place taken', () => {
-    let doc = editOf(...Array.from({ length: VIDEO_EDIT_LIMITS.shots }, () => 3));
+    let doc = editOf(...Array.from({ length: VIDEO_EDIT_LIMITS.shots }, () => 1));
     for (let index = 0; index < 60; index++) doc = made(addText(doc, index, 'Words that are about as long as a caption is'));
     expect(videoEditTextBytes(JSON.stringify(doc))).toBeLessThan(VIDEO_EDIT_LIMITS.docBytes / 2);
     expect(videoEditTextBytes('aé漢😀')).toBe(10);
+  });
+
+  it('takes an edit from before there was any of what may be left out', () => {
+    const old = full();
+    for (const field of ['ramp', 'levels', 'of', 'lead', 'places', 'pitch']) expect(Object.keys(old.shots[0])).not.toContain(field);
+    expect(Object.keys(old)).not.toContain('finish');
+    expect(validateVideoEditDoc(JSON.parse(JSON.stringify(old)))).toEqual([]);
+  });
+
+  it('checks what may be left out as closely as what may not', () => {
+    const doc = full();
+    const shot = (change: object) => pathsOf({ ...doc, shots: [{ ...doc.shots[0], ...change }, ...doc.shots.slice(1)] });
+    expect(shot({ ramp: 'dip', drawn: 12, pitch: -3, effect: 'hall', lead: -0.2, levels: [{ at: 0, volume: 1 }, { at: 2, volume: 0.2 }] })).toEqual([]);
+    expect(shot({ ramp: 'fast' })).toEqual(['shots[0].ramp']);
+    expect(shot({ drawn: 10 })).toEqual(['shots[0].drawn']);
+    expect(shot({ pitch: 1.5 })).toEqual(['shots[0].pitch']);
+    expect(shot({ levels: [{ at: 2, volume: 1 }, { at: 1, volume: 1 }] })).toEqual(['shots[0].levels']);
+    expect(shot({ levels: [] })).toEqual(['shots[0].levels']);
+    expect(shot({ places: [{ at: 0, zoom: 9, x: 0, y: 0 }] })).toEqual(['shots[0].places[0].zoom']);
+    expect(shot({ of: 2 })).toEqual(['shots[0].of']);
+    expect(shot({ rampFrom: 0.6, rampTo: 0.4, ramp: 'dip' })).toEqual(['shots[0].rampTo']);
+    expect(shot({ look: { ...doc.shots[0].look, swap: { from: '#0000ff', to: 'red', reach: 30 } } })).toEqual(['shots[0].look.swap.to']);
+    expect(pathsOf({ ...doc, layers: [{ ...doc.layers[0], crop: { left: 0.6, top: 0, right: 0.6, bottom: 0 } }] })).toEqual(['layers[0].crop']);
+    expect(pathsOf({ ...doc, sounds: [{ ...doc.sounds[0], at: -1 }] })).toEqual(['sounds[0].at']);
+    expect(pathsOf({ ...doc, sounds: [{ ...doc.sounds[0], shotId: 'snowhere' }] })).toEqual(['sounds[0].shotId']);
+    expect(pathsOf({ ...doc, finish: { grain: 120, edges: 0, faded: 0, bars: false } })).toEqual(['finish.grain']);
+    expect(pathsOf({ ...doc, rate: 25 })).toEqual(['rate']);
+  });
+
+  it('takes a plain colour as a shot and a sound of its own making as a sound, and neither where it does not belong', () => {
+    const doc = full();
+    const card = { ...doc.shots[0], id: 'scard', media: 'picture', source: cardSource('#1A1A1A'), in: 0, out: 2, long: 0, takes: [] };
+    expect(pathsOf({ ...doc, shots: [card, ...doc.shots] })).toEqual([]);
+    expect(cardInk(cardSource('#1A1A1A'))).toBe('#1a1a1a');
+    expect(pathsOf({ ...doc, shots: [{ ...card, media: 'clip', out: 2, long: 2 }, ...doc.shots] })).toEqual(['shots[0].media']);
+    expect(pathsOf({ ...doc, shots: [{ ...card, source: { kind: 'card', id: 'card-red' } }, ...doc.shots] })).toEqual(['shots[0].source.id']);
+    expect(pathsOf({ ...doc, sounds: [{ ...doc.sounds[0], source: stockSource('whoosh') }] })).toEqual([]);
+    expect(pathsOf({ ...doc, sounds: [{ ...doc.sounds[0], source: { kind: 'stock', id: 'stock-kazoo' } }] })).toEqual(['sounds[0].source.id']);
+    expect(pathsOf({ ...doc, layers: [{ ...doc.layers[0], source: cardSource('#ffffff') }] })).toEqual(['layers[0].source.kind']);
+  });
+
+  it('keeps what is read out of a clip apart from what is read out of it turned round', () => {
+    expect(sourceKey({ id: 'a' })).toBe('a');
+    expect(sourceKey({ id: 'a', back: true })).not.toBe('a');
   });
 
   it('takes a clip and a sound of the creator’s own by name', () => {

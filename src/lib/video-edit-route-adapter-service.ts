@@ -14,7 +14,9 @@ import {
 } from '@/lib/backend-rate-limit';
 import { authenticateRequest, createServiceClient, type AuthResult } from '@/lib/server-helpers';
 import { VIDEO_EDIT_LIMITS, videoEditTextBytes } from '@/lib/video-edit-doc';
-import { createVideoEdit, deleteVideoEdit, listVideoEdits, readVideoEdit, saveVideoEdit, type VideoEditServiceResult } from '@/lib/video-edit-service';
+import {
+  createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit, type VideoEditServiceResult,
+} from '@/lib/video-edit-service';
 
 /**
  * HTTP for `/api/edits`: who is asking, how often, what the body is, and the answer's status and
@@ -22,7 +24,10 @@ import { createVideoEdit, deleteVideoEdit, listVideoEdits, readVideoEdit, saveVi
  * registered account (`src/lib/route-identity-policy.ts`).
  */
 
-const DEFAULTS = { authenticateRequest, createServiceClient, enforceBackendRateLimit, createVideoEdit, deleteVideoEdit, listVideoEdits, readVideoEdit, saveVideoEdit };
+const DEFAULTS = {
+  authenticateRequest, createServiceClient, enforceBackendRateLimit,
+  createVideoEdit, deleteVideoEdit, deleteVideoEditVersion, keepVideoEditVersion, listVideoEditVersions, listVideoEdits, readVideoEdit, readVideoEditVersion, saveVideoEdit,
+};
 export type VideoEditRouteAdapterDependencies = Partial<typeof DEFAULTS>;
 type Resolved = typeof DEFAULTS;
 type RateLimit = { scope: string; limit: number; windowSeconds: number };
@@ -83,6 +88,7 @@ async function readBody(request: Request): Promise<Body> {
 }
 
 type EditContext = { params: Promise<{ id: string }> };
+type VersionContext = { params: Promise<{ id: string; versionId: string }> };
 type Options = { dependencies?: VideoEditRouteAdapterDependencies };
 
 /** `/api/edits`: the account's edits, and a new one. */
@@ -134,6 +140,44 @@ export function createVideoEditRouteHandlers({ dependencies }: Options = {}) {
       return handle(request, dependencies, VIDEO_EDIT_MUTATION_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
         const { id } = await context.params;
         return toResponse(await resolved.deleteVideoEdit({ serviceClient, userId: auth.userId, editId: id }));
+      });
+    },
+  };
+}
+
+/** `/api/edits/[id]/versions`: the versions of an edit that were kept, and one more of it as it is stored. */
+export function createVideoEditVersionCollectionRouteHandlers({ dependencies }: Options = {}) {
+  return {
+    GET(request: Request, context: EditContext) {
+      return handle(request, dependencies, null, async ({ auth }, resolved) => {
+        const { id } = await context.params;
+        return toResponse(await resolved.listVideoEditVersions({ supabase: auth.supabase, userId: auth.userId, editId: id }));
+      });
+    },
+    POST(request: Request, context: EditContext) {
+      return handle(request, dependencies, VIDEO_EDIT_MUTATION_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
+        const { id } = await context.params;
+        const body = await readBody(request);
+        if (!body.ok) return body.response;
+        return toResponse(await resolved.keepVideoEditVersion({ serviceClient, userId: auth.userId, editId: id, input: { title: body.value.title } }));
+      });
+    },
+  };
+}
+
+/** `/api/edits/[id]/versions/[versionId]`: one version with its document, and its delete. */
+export function createVideoEditVersionRouteHandlers({ dependencies }: Options = {}) {
+  return {
+    GET(request: Request, context: VersionContext) {
+      return handle(request, dependencies, null, async ({ auth }, resolved) => {
+        const { id, versionId } = await context.params;
+        return toResponse(await resolved.readVideoEditVersion({ supabase: auth.supabase, userId: auth.userId, editId: id, versionId }));
+      });
+    },
+    DELETE(request: Request, context: VersionContext) {
+      return handle(request, dependencies, VIDEO_EDIT_MUTATION_RATE_LIMIT, async ({ auth, serviceClient }, resolved) => {
+        const { id, versionId } = await context.params;
+        return toResponse(await resolved.deleteVideoEditVersion({ serviceClient, userId: auth.userId, editId: id, versionId }));
       });
     },
   };

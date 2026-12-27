@@ -1,7 +1,7 @@
 /** What a key does in the editor. Pure: the page asks, then acts. */
 
 export type EditCommand =
-  | 'toggle' | 'back' | 'on' | 'back-second' | 'on-second' | 'start' | 'end' | 'split' | 'words' | 'mute' | 'remove' | 'copy' | 'undo' | 'redo' | 'closer' | 'further' | 'keys' | 'none';
+  | 'toggle' | 'back' | 'on' | 'back-second' | 'on-second' | 'start' | 'end' | 'split' | 'hold' | 'loop' | 'beat' | 'words' | 'mute' | 'remove' | 'copy' | 'undo' | 'redo' | 'closer' | 'further' | 'keys' | 'none';
 
 export interface EditKey {
   key: string;
@@ -31,6 +31,9 @@ export function editCommandFor({ key, metaKey, ctrlKey, shiftKey, altKey }: Edit
     case 'Home': return 'start';
     case 'End': return 'end';
     case 's': return 'split';
+    case 'f': return 'hold';
+    case 'l': return 'loop';
+    case 'b': return 'beat';
     case 't': return 'words';
     case 'm': return 'mute';
     case 'Delete':

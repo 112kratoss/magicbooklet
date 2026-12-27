@@ -2,9 +2,9 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ChevronLeft, Download, Keyboard, Redo2, Undo2 } from 'lucide-react';
+import { ChevronLeft, Clapperboard, Download, History, Keyboard, Redo2, Undo2 } from 'lucide-react';
 
-import { Button, SegmentedControl, Text } from '@/components/DesignSystem';
+import { Button, Text } from '@/components/DesignSystem';
 import { videoEditAddress } from '@/lib/video-edit-address';
 import { VIDEO_EDIT_ASPECTS, VIDEO_EDIT_LIMITS, type VideoEditAspect } from '@/lib/video-edit-doc';
 import { renameEdit, setAspect } from '@/lib/video-edit-ops';
@@ -12,16 +12,17 @@ import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditRoom, useEditSaveState, useEditStudio } from '@/lib/use-video-edit';
 
 import { EditIconButton } from './EditFields';
-import { EDIT_NAME_STYLE, EDIT_WIDE_STYLE } from './edit-styles';
+import { EDIT_BAR_SELECT_STYLE, EDIT_NAME_STYLE, EDIT_WIDE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.bar;
-const SHAPES = (Object.keys(VIDEO_EDIT_ASPECTS) as VideoEditAspect[]).map((value) => ({ value, label: value }));
+const SHAPES = Object.keys(VIDEO_EDIT_ASPECTS) as VideoEditAspect[];
 
-export default function EditBar({ onExport, onKeys }: { onExport: () => void; onKeys: () => void }) {
+export default function EditBar({ onExport, onKeys, onVersions }: { onExport: () => void; onKeys: () => void; onVersions: () => void }) {
   const { studio } = useEditRoom();
   const doc = useEditDoc();
   const canUndo = useEditStudio((state) => state.canUndo);
   const canRedo = useEditStudio((state) => state.canRedo);
+  const nothing = useEditStudio((state) => state.selection === null);
   const save = useEditSaveState();
   const [typed, setTyped] = useState<string | null>(null);
   const troubled = save === 'conflict' || save === 'signed_out' || save === 'refused' || save === 'gone' || save === 'retrying';
@@ -58,8 +59,12 @@ export default function EditBar({ onExport, onKeys }: { onExport: () => void; on
       <div className="min-w-0 flex-1" />
       <EditIconButton icon={Undo2} label={words.undo} disabled={!canUndo} onClick={() => studio.undo()} />
       <EditIconButton icon={Redo2} label={words.redo} disabled={!canRedo} onClick={() => studio.redo()} />
+      <EditIconButton icon={History} label={words.versions} onClick={onVersions} />
       <EditIconButton icon={Keyboard} label={words.keys} onClick={onKeys} />
-      <SegmentedControl<VideoEditAspect> options={SHAPES} value={doc.aspect} onChange={(aspect) => void studio.change((now) => setAspect(now, aspect))} ariaLabel={words.shape} size="compact" fill={false} />
+      <EditIconButton icon={Clapperboard} label={words.film} pressed={nothing} onClick={() => studio.select(null)} />
+      <select aria-label={words.shape} title={words.shape} value={doc.aspect} className="ui-focus-ring" style={EDIT_BAR_SELECT_STYLE} onChange={(event) => void studio.change((now) => setAspect(now, event.currentTarget.value as VideoEditAspect))}>
+        {SHAPES.map((shape) => <option key={shape} value={shape}>{words.shapes[shape]}</option>)}
+      </select>
       <Button variant="secondary" icon={Download} iconPosition="start" onClick={onExport} className="mr-1">{words.export}</Button>
     </div>
   );

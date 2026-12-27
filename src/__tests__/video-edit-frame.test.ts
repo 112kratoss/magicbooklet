@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { VIDEO_EDIT_JOINS, VIDEO_EDIT_PLAIN_FRAME, VIDEO_EDIT_PLAIN_LOOK, validateVideoEditDoc, type VideoEditFrame } from '@/lib/video-edit-doc';
-import { MOVE_ZOOM, VIDEO_EDIT_LOOKS, faceFont, joinEffect, layOutWords, lookIsPlain, lookNumbers, placeLayer, placeShot, wordsComing } from '@/lib/video-edit-frame';
+import {
+  MOVE_ZOOM, VIDEO_EDIT_FINISHES, VIDEO_EDIT_LOOKS, countedWords, cropped, faceFont, finishNumbers, hueOf, joinEffect, layOutWords, lookIsPlain, lookNumbers, placeLayer, placeSeen, placeShot, runsOf, strikeEffect, wordsComing,
+} from '@/lib/video-edit-frame';
 
 import { editOf } from './video-edit-test-support';
 
@@ -65,12 +67,72 @@ describe('where a shot stands', () => {
 describe('a join', () => {
   it('starts on one shot and ends on the other, whatever its kind', () => {
     for (const kind of VIDEO_EDIT_JOINS) {
-      if (kind === 'cut' || kind === 'black' || kind === 'white') continue;
+      // These three are done to the picture itself, and the last four to the one after the cut.
+      if (['cut', 'black', 'white', 'flash', 'shake', 'impact'].includes(kind)) continue;
       const first = joinEffect(kind, 'in', 0);
       expect(first.opacity === 0 || first.x === 1 || first.reveal === 0, kind).toBe(true);
-      expect(joinEffect(kind, 'in', 1)).toEqual({ x: 0, scale: 1, opacity: 1, reveal: 1 });
+      expect(joinEffect(kind, 'in', 1)).toEqual({ x: 0, scale: 1, opacity: 1, reveal: 1, smear: 0 });
       expect(joinEffect(kind, 'out', 0)).toMatchObject({ x: expect.closeTo(0), opacity: 1 });
     }
+  });
+
+  it('smears a camera that is thrown round, most where it goes fastest, and never past a picture’s edge', () => {
+    for (const come of [0, 0.1, 0.3, 0.49, 0.5, 0.7, 0.95, 1]) {
+      const [out, into] = [joinEffect('whip', 'out', come), joinEffect('whip', 'in', come)];
+      if (come < 1) expect(into.x - out.x).toBeCloseTo(1);
+      // The two stand side by side over the whole width: a smear to the left shows what is right of it, and no nothing.
+      const [left, right] = [Math.min(out.x, out.x + out.smear), Math.max(into.x + 1, into.x + 1 + into.smear)];
+      expect(Math.max(out.x, out.x + out.smear), String(come)).toBeLessThanOrEqual(0.0001);
+      expect(right).toBeGreaterThanOrEqual(0.9999);
+      expect(left).toBeGreaterThan(-1.4);
+    }
+    expect(Math.abs(joinEffect('whip', 'in', 0.5).smear)).toBeGreaterThan(0.3);
+    expect(joinEffect('whip', 'in', 0).smear).toBeCloseTo(0);
+  });
+
+  it('strikes once and leaves the picture as it was', () => {
+    for (const kind of ['flash', 'shake', 'impact'] as const) {
+      expect(strikeEffect(kind, 0.4, 0.4), kind).toMatchObject({ scale: 1, white: 0, ink: null, x: expect.closeTo(0), y: expect.closeTo(0) });
+    }
+    expect(strikeEffect('flash', 0, 0.25).white).toBe(1);
+    expect(strikeEffect('impact', 0, 0.12).ink).toBe('turned');
+    expect(strikeEffect('impact', 0.08, 0.12).ink).toBe('stark');
+    // However it is thrown, it is close enough that no edge comes in: at the widest film too.
+    for (let since = 0; since < 0.45; since += 1 / 120) {
+      const { scale, x, y } = strikeEffect('shake', since, 0.45);
+      expect(Math.abs(x) / (21 / 9)).toBeLessThanOrEqual((scale - 1) / 2 + 1e-9);
+      expect(Math.abs(y)).toBeLessThanOrEqual((scale - 1) / 2 + 1e-9);
+    }
+    expect(strikeEffect('fade', 0, 1)).toEqual({ scale: 1, x: 0, y: 0, white: 0, ink: null });
+  });
+});
+
+describe('the look of the whole film', () => {
+  it('is as strong in a small picture of it as in the film itself', () => {
+    const film = VIDEO_EDIT_FINISHES.find(({ id }) => id === 'film')!.finish;
+    const [small, large] = [finishNumbers(film, { width: 960, height: 540 }), finishNumbers(film, { width: 1920, height: 1080 })];
+    expect(small).toMatchObject({ grain: large.grain, edges: large.edges, black: large.black, white: large.white });
+    expect(large.cell / small.cell).toBeCloseTo(2);
+    expect(finishNumbers(VIDEO_EDIT_FINISHES[0].finish, wide)).toMatchObject({ grain: 0, edges: 0, black: 0, white: 255, bar: 0 });
+  });
+
+  it('puts bars where a cinema film has them, and never over more than a little of a tall one', () => {
+    const bars = { grain: 0, edges: 0, faded: 0, bars: true };
+    expect(1080 - 2 * finishNumbers(bars, wide).bar).toBeCloseTo(1920 / 2.39, -1);
+    expect(finishNumbers(bars, tall).bar).toBe(Math.round((1920 * 0.26) / 2));
+  });
+});
+
+describe('a picture with its sides cut', () => {
+  it('is what is left of it, where it lies in the whole', () => {
+    expect(cropped(undefined, wide)).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
+    expect(cropped({ left: 0.25, top: 0, right: 0.25, bottom: 0.5 }, wide)).toEqual({ x: 480, y: 0, width: 960, height: 540 });
+    // What is left stays where it was, at the size it was, and turns round the middle of the whole.
+    const whole = { x: 500, y: 300, width: 400, height: 225, turn: 0, flip: false };
+    expect(placeSeen(whole, wide, undefined)).toBe(whole);
+    expect(placeSeen(whole, wide, { left: 0.5, top: 0, right: 0, bottom: 0 })).toEqual({ ...whole, x: 600, width: 200 });
+    const turned = placeSeen({ ...whole, turn: Math.PI / 2 }, wide, { left: 0.5, top: 0, right: 0, bottom: 0 });
+    expect([turned.x, turned.y, turned.width, turned.height].map(Math.round)).toEqual([500, 400, 200, 225]);
   });
 });
 
@@ -112,6 +174,27 @@ describe('words', () => {
     expect(Math.max(...[0.1, 0.15, 0.2, 0.25, 0.3].map((since) => wordsComing({ arrive: 'pop' }, since, 2).scale))).toBeGreaterThan(1);
   });
 
+  it('comes a word at a time, with the last of them there long enough to read', () => {
+    const at = (since: number, left: number, many: number) => wordsComing({ arrive: 'word' }, since, left, many).words;
+    expect([at(0, 2, 4), at(0.27, 1.73, 4), at(0.53, 1.47, 4)]).toEqual([1, 2, 3]);
+    // Ten words in one second are all out seven tenths of the way.
+    expect(at(0.7, 0.3, 10)).toBeGreaterThanOrEqual(10);
+  });
+
+  it('runs a number up to what it is, written as it is written', () => {
+    expect(wordsComing({ arrive: 'count' }, 0, 3).count).toBe(0);
+    expect(wordsComing({ arrive: 'count' }, 1.4, 1.6).count).toBe(1);
+    expect(countedWords('1,00,000 views', 1)).toBe('1,00,000 views');
+    expect(countedWords('1,00,000 views', 0)).toBe('0 views');
+    expect(countedWords('12,345 of 9.5%', 0.5)).toBe('10,802 of 8.3%');
+    expect(countedWords('no number', 0.5)).toBe('no number');
+  });
+
+  it('lights what stands between two stars, on into the next line', () => {
+    expect(runsOf('The *king', false)).toEqual({ runs: [{ words: 'The ', lit: false }, { words: 'king', lit: true }], lit: true });
+    expect(runsOf('wakes* now', true)).toEqual({ runs: [{ words: 'wakes', lit: true }, { words: ' now', lit: false }], lit: false });
+  });
+
   it('names the site’s own face as its page does', () => {
     expect(faceFont('heavy', 40, '"__geist_1"')).toBe('800 40px "__geist_1", "Helvetica Neue", Arial, sans-serif');
     expect(faceFont('display', 40)).toMatch(/^400 40px Impact/u);
@@ -121,7 +204,16 @@ describe('words', () => {
 describe('a shot’s colour', () => {
   it('is nothing at all when nothing is asked', () => {
     expect(lookIsPlain(VIDEO_EDIT_PLAIN_LOOK)).toBe(true);
-    expect(lookNumbers(VIDEO_EDIT_PLAIN_LOOK)).toEqual({ gain: 1, contrast: 1, colour: 1, red: 1, blue: 1 });
+    expect(lookNumbers(VIDEO_EDIT_PLAIN_LOOK)).toEqual({ gain: 1, contrast: 1, colour: 1, red: 1, blue: 1, parts: [0, 0, 0], from: [0, 0, 0], to: [0, 0, 0], reach: 0 });
+  });
+
+  it('changes one part of the light, or one colour, by itself', () => {
+    expect(lookIsPlain({ ...VIDEO_EDIT_PLAIN_LOOK, shadows: 20 })).toBe(false);
+    expect(lookNumbers({ ...VIDEO_EDIT_PLAIN_LOOK, shadows: 20, highlights: -50 }).parts).toEqual([0.2, 0, -0.5]);
+    expect(hueOf('#ff0000')).toEqual([0, 1, 1]);
+    expect(hueOf('#0000ff')[0]).toBeCloseTo(2 / 3);
+    expect(hueOf('#808080')[1]).toBe(0);
+    expect(lookNumbers({ ...VIDEO_EDIT_PLAIN_LOOK, swap: { from: '#0000ff', to: '#ff0000', reach: 36 } })).toMatchObject({ reach: 0.1, to: [0, 1, 1] });
   });
 
   it('has looks that a document may hold, each once', () => {

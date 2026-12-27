@@ -5,9 +5,9 @@ import { isAmbiguousWebStartFailure, requestWebGenerationStart, WebCatalogReques
 import { announceGenerationFollowedOnPage, announceGenerationLeftOnPage, announceGenerationSettledOnPage, announceGenerationStarted } from './generation-status-client';
 import { createLayoutSessionFetch, type LayoutSession } from './layout-session-fetch';
 import { uploadMediaToTemporaryStorage } from './temporary-media-upload';
-import { editPlanOf, type EditRoom } from './use-video-edit';
+import { editPlanOf, fileOfRoom, type EditRoom } from './use-video-edit';
 import { createEditApi } from './video-edit-api';
-import { VIDEO_EDIT_LIMITS, type VideoEditSource } from './video-edit-doc';
+import { VIDEO_EDIT_LIMITS, sourceKey } from './video-edit-doc';
 import { createEditFiles } from './video-edit-files';
 import { createEditFilming, type FilmSendAnswer } from './video-edit-filming-run';
 import { editLeaves } from './video-edit-leaving';
@@ -23,6 +23,8 @@ import { createEditStudio } from './video-edit-studio';
 import type { StoredVideoEdit } from './video-edits';
 
 export interface OpenRoom extends EditRoom {
+  /** Reads the edit's clips and follows its changes. Until then nothing happens in it: React may make a room and never show it. */
+  begin(): void;
   dispose(): void;
 }
 
@@ -66,22 +68,18 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   const api = createEditApi(requests.fetch);
   const library = createEditLibrary(requests.fetch);
   const files = createEditFiles(userId, VIDEO_EDIT_LIMITS.fileNameLength);
-  const sources = createEditSources({ library, files, onFilming: sayFilming });
+  const sources = createEditSources({ library, files, media, onFilming: sayFilming });
   const studio = createEditStudio(edit.doc);
   const siteFamily = getComputedStyle(document.body).fontFamily;
   const painter = createEditPainter(createEditLookMaker(), siteFamily);
   const player = createEditPlayer({ sources, painter });
   const strips = createEditStrips(sources, media);
   const saves = createEditSaves({ api, studio, id: edit.id, docVersion: edit.docVersion });
-  const fileOf = (source: VideoEditSource) => {
-    const state = sources.get(source);
-    return state.state === 'ready' ? state : null;
-  };
   let left = false;
   const filming = createEditFilming({
     studio,
     sources,
-    picture: async (doc, edge) => (await media()).edgePicture(doc, edge, fileOf),
+    picture: async (doc, edge) => (await media()).edgePicture(doc, edge, fileOfRoom({ sources })),
     upload: async (picture) => {
       const { signedUrl, storagePath } = await uploadMediaToTemporaryStorage(picture, { userId });
       return { url: signedUrl, storagePath };
@@ -102,32 +100,56 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
     newKey: () => createGenerationIdempotencyKey('video'),
   });
 
-  player.setDoc(edit.doc);
   let shown = edit.doc;
-  const offStudio = studio.subscribe(() => {
+  const follow = () => {
     const { doc, selection } = studio.getState();
     player.hold(selection?.kind === 'text' || selection?.kind === 'layer' ? selection.id : null);
     if (doc === shown) return;
     shown = doc;
     player.setDoc(doc);
-  });
-  const offSources = sources.subscribe((id) => {
-    const source = [...shown.shots, ...shown.layers, ...shown.sounds].find((item) => item.source.id === id)?.source;
+  };
+  /** A film is cut by as many pictures a second as its first clip was filmed at, until somebody says otherwise. */
+  let rating = false;
+  const rateBy = async (file: Blob) => {
+    if (rating || shown.rate) return;
+    rating = true;
+    const rate = await media().then(({ clipRate }) => clipRate(file)).catch(() => null);
+    rating = false;
+    if (rate && !left) saves.learn(() => studio.correct((doc) => (doc.rate ? doc : { ...doc, rate })));
+  };
+  const read = (key: string) => {
+    const source = [...shown.shots, ...shown.layers, ...shown.sounds].find((item) => sourceKey(item.source) === key)?.source;
     const state = source && sources.get(source);
-    if (state?.state === 'ready' && state.seconds > 0) studio.correct((doc) => settleSource(doc, id, state.seconds));
-  });
+    if (state?.state !== 'ready' || state.seconds <= 0) return;
+    saves.learn(() => studio.correct((doc) => settleSource(doc, key, state.seconds)));
+    const first = shown.shots.find(({ media: kind }) => kind === 'clip');
+    if (first && sourceKey(first.source) === key) void rateBy(state.file);
+  };
+  let offs: Array<() => void> = [];
 
   return {
     id: edit.id, studio, saves, player, sources, strips, library, files, filming, api, requests, siteFamily, media,
+    known(doc) {
+      const told = [...doc.shots, ...doc.layers, ...doc.sounds].reduce((now, { source }) => {
+        const state = sources.get(source);
+        return state.state === 'ready' && state.seconds > 0 ? settleSource(now, sourceKey(source), state.seconds) : now;
+      }, doc);
+      return told.rate || !shown.rate ? told : { ...told, rate: shown.rate };
+    },
+    begin() {
+      if (offs.length > 0) return;
+      offs = [studio.subscribe(follow), sources.subscribe(read)];
+      player.setDoc(shown);
+    },
     dispose() {
       left = true;
-      offStudio();
+      offs[0]?.();
       player.dispose();
       strips.dispose();
       // A shot that is on its way is paid for: what it starts from stays until it is in the edit, and stored.
       const stored = saves.flush(true).then(() => filming.settled()).then(() => saves.flush(true));
       editLeaves(edit.id, stored.finally(() => {
-        offSources();
+        offs[1]?.();
         saves.dispose();
         sources.dispose();
         painter.dispose();

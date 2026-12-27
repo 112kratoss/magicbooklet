@@ -7,7 +7,7 @@ import { requireRegisteredUser } from '@/lib/account-identity';
 import { BackendRateLimitError, VIDEO_EDIT_MUTATION_RATE_LIMIT, VIDEO_EDIT_SAVE_RATE_LIMIT } from '@/lib/backend-rate-limit';
 import { routeIdentityPolicy } from '@/lib/route-identity-policy';
 import { VIDEO_EDIT_LIMITS } from '@/lib/video-edit-doc';
-import { createVideoEditCollectionRouteHandlers, createVideoEditRouteHandlers } from '@/lib/video-edit-route-adapter-service';
+import { createVideoEditCollectionRouteHandlers, createVideoEditRouteHandlers, createVideoEditVersionCollectionRouteHandlers, createVideoEditVersionRouteHandlers } from '@/lib/video-edit-route-adapter-service';
 
 vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn() }));
 
@@ -15,6 +15,7 @@ vi.mock('@/lib/backend-logger', () => ({ logBackendError: vi.fn() }));
 
 const USER = '00000000-0000-4000-9000-000000000001';
 const EDIT = '00000000-0000-4000-9000-0000000000e1';
+const VERSION = '00000000-0000-4000-9000-0000000000f1';
 const userClient = { name: 'the caller’s client' };
 const serviceClient = { name: 'the service role’s client' };
 
@@ -29,10 +30,17 @@ function setup(overrides: Record<string, unknown> = {}) {
     listVideoEdits: answer({ edits: [] }),
     readVideoEdit: answer({ edit: { id: EDIT } }),
     saveVideoEdit: answer({ edit: { id: EDIT } }),
+    listVideoEditVersions: answer({ versions: [] }),
+    keepVideoEditVersion: answer({ version: { id: VERSION } }, 201),
+    readVideoEditVersion: answer({ version: { id: VERSION } }),
+    deleteVideoEditVersion: answer({ deleted: true }),
     ...overrides,
   };
   const given = { dependencies: dependencies as never };
-  return { dependencies, all: createVideoEditCollectionRouteHandlers(given), one: createVideoEditRouteHandlers(given) };
+  return {
+    dependencies, all: createVideoEditCollectionRouteHandlers(given), one: createVideoEditRouteHandlers(given),
+    versions: createVideoEditVersionCollectionRouteHandlers(given), version: createVideoEditVersionRouteHandlers(given),
+  };
 }
 const request = (method: string, body?: unknown, headers: Record<string, string> = {}) => new Request('https://magicbooklet.test/api/edits', {
   method, headers, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
@@ -41,7 +49,7 @@ const context = { params: Promise.resolve({ id: EDIT }) };
 
 describe('/api/edits', () => {
   it('is for registered accounts, at the proxy and again at the route', async () => {
-    for (const route of ['/api/edits', '/api/edits/[id]']) expect(routeIdentityPolicy(route), route).toBe('registered');
+    for (const route of ['/api/edits', '/api/edits/[id]', '/api/edits/[id]/versions', '/api/edits/[id]/versions/[versionId]']) expect(routeIdentityPolicy(route), route).toBe('registered');
     const { dependencies, all } = setup();
     const response = await all.GET(request('GET'));
     expect(dependencies.authenticateRequest).toHaveBeenCalledWith(expect.any(Request), { requireIdentity: requireRegisteredUser });
@@ -74,6 +82,21 @@ describe('/api/edits', () => {
     ]);
   });
 
+  it('reads versions as the caller, and keeps and deletes them as the service role', async () => {
+    const { dependencies, versions, version } = setup();
+    const one = { params: Promise.resolve({ id: EDIT, versionId: VERSION }) };
+    expect((await versions.GET(request('GET'), context)).headers.get('cache-control')).toMatch(/private, no-store/u);
+    await version.GET(request('GET'), one);
+    expect(dependencies.listVideoEditVersions).toHaveBeenCalledWith({ supabase: userClient, userId: USER, editId: EDIT });
+    expect(dependencies.readVideoEditVersion).toHaveBeenCalledWith({ supabase: userClient, userId: USER, editId: EDIT, versionId: VERSION });
+    expect(dependencies.enforceBackendRateLimit).not.toHaveBeenCalled();
+    expect((await versions.POST(request('POST', { title: 'First cut', user_id: 'x' }), context)).status).toBe(201);
+    expect(dependencies.keepVideoEditVersion).toHaveBeenCalledWith({ serviceClient, userId: USER, editId: EDIT, input: { title: 'First cut' } });
+    await version.DELETE(request('DELETE'), one);
+    expect(dependencies.deleteVideoEditVersion).toHaveBeenCalledWith({ serviceClient, userId: USER, editId: EDIT, versionId: VERSION });
+    expect(dependencies.enforceBackendRateLimit).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses a body that is no object, or larger than an edit, before anything is written', async () => {
     const { dependencies, one } = setup();
     for (const body of ['[1]', '"a"', '{', 'null']) expect((await one.PATCH(request('PATCH', body), context)).status).toBe(400);
@@ -92,8 +115,10 @@ describe('/api/edits', () => {
     expect(broken.dependencies.saveVideoEdit).not.toHaveBeenCalled();
   });
 
-  it('is two shells over the adapter', () => {
+  it('is shells over the adapter', () => {
     expect(readFileSync('src/app/api/edits/route.ts', 'utf8')).toContain('export const { GET, POST } = createVideoEditCollectionRouteHandlers();');
     expect(readFileSync('src/app/api/edits/[id]/route.ts', 'utf8')).toContain('export const { DELETE, GET, PATCH } = createVideoEditRouteHandlers();');
+    expect(readFileSync('src/app/api/edits/[id]/versions/route.ts', 'utf8')).toContain('export const { GET, POST } = createVideoEditVersionCollectionRouteHandlers();');
+    expect(readFileSync('src/app/api/edits/[id]/versions/[versionId]/route.ts', 'utf8')).toContain('export const { DELETE, GET } = createVideoEditVersionRouteHandlers();');
   });
 });

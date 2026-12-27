@@ -3,7 +3,9 @@
  * on a stage of any size, and what a shot's colour comes to in numbers. Pure, so the player's small
  * canvas and the export's full one are the same picture at two sizes.
  */
-import { VIDEO_EDIT_ASPECTS, type VideoEditAspect, type VideoEditFace, type VideoEditFrame, type VideoEditJoinKind, type VideoEditLayer, type VideoEditLook, type VideoEditText } from './video-edit-doc';
+import {
+  VIDEO_EDIT_ASPECTS, type VideoEditAspect, type VideoEditCrop, type VideoEditFace, type VideoEditFinish, type VideoEditFrame, type VideoEditJoinKind, type VideoEditLayer, type VideoEditLook, type VideoEditText,
+} from './video-edit-doc';
 
 export interface Size {
   width: number;
@@ -27,7 +29,8 @@ export function placeShot(frame: VideoEditFrame, natural: Size, stage: Size, par
   const seen: Size = across ? { width: natural.height, height: natural.width } : natural;
   const scales = [stage.width / Math.max(1, seen.width), stage.height / Math.max(1, seen.height)];
   const scale = cover ? Math.max(...scales) : Math.min(...scales);
-  const through = Math.min(1, Math.max(0, part));
+  const { moveFrom = 0, moveTo = 1 } = frame;
+  const through = moveFrom + (moveTo - moveFrom) * Math.min(1, Math.max(0, part));
   const closer = frame.move === 'none' ? 1 : frame.move === 'in' ? 1 + (MOVE_ZOOM - 1) * through : frame.move === 'out' ? MOVE_ZOOM - (MOVE_ZOOM - 1) * through : MOVE_ZOOM;
   const size: Size = { width: natural.width * scale * frame.zoom * closer, height: natural.height * scale * frame.zoom * closer };
   const drawn: Size = across ? { width: size.height, height: size.width } : size;
@@ -59,6 +62,22 @@ export function placeLayer(layer: Pick<VideoEditLayer, 'x' | 'y' | 'width' | 'tu
   };
 }
 
+/** What is left of a picture whose sides are cut: the part of it that is read, and how that part lies in the whole. */
+export function cropped(crop: VideoEditCrop | undefined, natural: Size): Size & { x: number; y: number } {
+  if (!crop) return { x: 0, y: 0, ...natural };
+  return { x: crop.left * natural.width, y: crop.top * natural.height, width: Math.max(1, (1 - crop.left - crop.right) * natural.width), height: Math.max(1, (1 - crop.top - crop.bottom) * natural.height) };
+}
+
+/** Where what is left of a cut picture stands: the rest of it stays where it was, so its middle may not be the middle of the whole. */
+export function placeSeen(whole: Placed, natural: Size, crop: VideoEditCrop | undefined): Placed {
+  if (!crop) return whole;
+  const seen = cropped(crop, natural);
+  const [across, down] = [whole.width / natural.width, whole.height / natural.height];
+  const [x, y] = [(seen.x + seen.width / 2) * across - whole.width / 2, (seen.y + seen.height / 2) * down - whole.height / 2];
+  const [along, over] = [Math.cos(whole.turn), Math.sin(whole.turn)];
+  return { ...whole, x: whole.x + x * along - y * over, y: whole.y + x * over + y * along, width: seen.width * across, height: seen.height * down };
+}
+
 const easeInOut = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 /** What a join does to one of its two shots: moved by a part of the stage, closer, fainter, or cut to a part of the width. */
@@ -68,8 +87,10 @@ export interface JoinEffect {
   opacity: number;
   /** The part of the stage's width it is drawn in, from the left. */
   reveal: number;
+  /** How far it is smeared sideways, as a camera thrown round smears what it sees: a part of the width, less than 0 to the left. */
+  smear: number;
 }
-const STILL: JoinEffect = { x: 0, scale: 1, opacity: 1, reveal: 1 };
+const STILL: JoinEffect = { x: 0, scale: 1, opacity: 1, reveal: 1, smear: 0 };
 
 /** `come` is how far the join has gone, 0 to 1; `side` is the shot going out or the one coming in. */
 export function joinEffect(kind: VideoEditJoinKind, side: 'out' | 'in', come: number): JoinEffect {
@@ -82,6 +103,11 @@ export function joinEffect(kind: VideoEditJoinKind, side: 'out' | 'in', come: nu
       return side === 'in' ? { ...STILL, x: 1 - eased } : STILL;
     case 'push':
       return { ...STILL, x: side === 'in' ? 1 - eased : -eased };
+    case 'whip': {
+      // To the side on which there is more to see, so no edge of the picture comes into it.
+      const smear = Math.sin(Math.PI * come) * Math.min(0.34, come < 0.5 ? 1 - eased : eased) * (come < 0.5 ? -1 : 1);
+      return { ...STILL, x: side === 'in' ? 1 - eased : -eased, smear };
+    }
     case 'wipe':
       return side === 'in' ? { ...STILL, reveal: eased } : STILL;
     case 'zoom':
@@ -91,7 +117,76 @@ export function joinEffect(kind: VideoEditJoinKind, side: 'out' | 'in', come: nu
   }
 }
 
+/** What a cut that strikes does to the picture after it: thrown about, white, or for a moment in black and white alone. */
+export interface StrikeEffect {
+  scale: number;
+  /** Parts of the stage's own height, so it is thrown as far in every shape. */
+  x: number;
+  y: number;
+  white: number;
+  ink: 'turned' | 'stark' | null;
+}
+
+export function strikeEffect(kind: VideoEditJoinKind, since: number, seconds: number): StrikeEffect {
+  const left = Math.max(0, 1 - since / Math.max(0.001, seconds));
+  const none: StrikeEffect = { scale: 1, x: 0, y: 0, white: 0, ink: null };
+  if (kind === 'flash') return { ...none, white: left ** 1.6 };
+  if (kind === 'impact') return { ...none, ink: left > 0.5 ? 'turned' : left > 0 ? 'stark' : null };
+  if (kind !== 'shake') return none;
+  const force = left * left;
+  return { ...none, scale: 1 + 0.075 * force, x: 0.02 * force * Math.sin(since * 2 * Math.PI * 17), y: 0.016 * force * Math.cos(since * 2 * Math.PI * 13 + 1) };
+}
+
+/** The whole film's look in the numbers it is drawn with, for a stage of any size. */
+export function finishNumbers(finish: VideoEditFinish, stage: Size): { grain: number; cell: number; edges: number; black: number; white: number; bar: number } {
+  return {
+    grain: (finish.grain / 100) * 0.62,
+    // Grain is as large in a small picture of the film as in the film itself.
+    cell: Math.max(0.35, Math.min(stage.width, stage.height) / 620),
+    edges: (finish.edges / 100) * 0.85,
+    black: Math.round((finish.faded / 100) * 52),
+    white: Math.round(255 - (finish.faded / 100) * 26),
+    bar: finish.bars ? Math.round((stage.height - Math.max(stage.width / 2.39, stage.height * 0.74)) / 2) : 0,
+  };
+}
+
+/** Looks for a whole film in one press. */
+export const VIDEO_EDIT_FINISHES: ReadonlyArray<{ id: string; finish: VideoEditFinish }> = [
+  { id: 'none', finish: { grain: 0, edges: 0, faded: 0, bars: false } },
+  { id: 'film', finish: { grain: 30, edges: 22, faded: 18, bars: false } },
+  { id: 'cinema', finish: { grain: 14, edges: 30, faded: 6, bars: true } },
+  { id: 'old', finish: { grain: 62, edges: 52, faded: 55, bars: false } },
+];
+
 /* ------------------------------------------------ words ------------------------------------------------ */
+
+/** Words without the stars that light some of them. */
+export const withoutStars = (words: string): string => words.replaceAll('*', '');
+
+/** A line in the pieces it is drawn in: what stands between two stars is lit, and may go on into the next line. */
+export function runsOf(line: string, lit: boolean): { runs: Array<{ words: string; lit: boolean }>; lit: boolean } {
+  let now = lit;
+  const runs = line.split('*').flatMap((words, index) => {
+    if (index > 0) now = !now;
+    return words ? [{ words, lit: now }] : [];
+  });
+  return { runs, lit: now };
+}
+
+/** Words whose numbers have gone `part` of the way from nothing to what they are, written as they are written. */
+export function countedWords(words: string, part: number): string {
+  if (part >= 1) return words;
+  const gone = 1 - (1 - Math.max(0, part)) ** 3;
+  return words.replace(/\d[\d,]*(?:\.\d+)?/gu, (written) => {
+    const [whole, after] = written.split('.');
+    const now = Number(written.replaceAll(',', '')) * gone;
+    const [digits, rest] = now.toFixed(after?.length ?? 0).split('.');
+    // Its commas stay where they stood, counted from the right: 1,00,000 is not 100,000.
+    const commas = [...whole].reverse().flatMap((letter, index, all) => (letter === ',' ? [all.slice(0, index).filter((other) => other !== ',').length] : []));
+    const spaced = [...digits].reverse().flatMap((digit, index) => (commas.includes(index) ? [',', digit] : [digit])).reverse().join('');
+    return rest === undefined ? spaced : `${spaced}.${rest}`;
+  });
+}
 
 /** Faces every Mac and Windows computer has, but for the site's own, which its page loads. */
 export const VIDEO_EDIT_FACE_FONTS: Record<VideoEditFace, { weight: number; family: string; tight: number }> = {
@@ -170,11 +265,28 @@ export function layOutWords(text: Pick<VideoEditText, 'words' | 'face' | 'size' 
   };
 }
 
-/** How words stand while they come and go: how faint, how far down, how large, and how many letters are out. */
-export function wordsComing(text: Pick<VideoEditText, 'arrive'>, since: number, left: number): { opacity: number; down: number; scale: number; letters: number } {
-  const all = { opacity: 1, down: 0, scale: 1, letters: Number.POSITIVE_INFINITY };
+/** How words stand while they come and go. */
+export interface WordsComing {
+  opacity: number;
+  down: number;
+  scale: number;
+  /** How many letters, or how many words, are out. */
+  letters: number;
+  words: number;
+  /** How far a number has run up to what it is. */
+  count: number;
+}
+
+const COUNT_S = 1.4;
+const LONGEST_WORD_GAP_S = 0.26;
+
+/** `many` is how many words there are, and `seconds` how long they stay: the last of them has some time to be read. */
+export function wordsComing(text: Pick<VideoEditText, 'arrive'>, since: number, left: number, many = 1): WordsComing {
+  const all: WordsComing = { opacity: 1, down: 0, scale: 1, letters: Number.POSITIVE_INFINITY, words: Number.POSITIVE_INFINITY, count: 1 };
   if (text.arrive === 'none') return all;
   if (text.arrive === 'type') return { ...all, letters: Math.floor(since / 0.045) + 1 };
+  if (text.arrive === 'word') return { ...all, words: Math.floor(since / Math.min(LONGEST_WORD_GAP_S, ((since + left) * 0.7) / Math.max(1, many)) + 1e-6) + 1 };
+  if (text.arrive === 'count') return { ...all, opacity: Math.min(1, since / 0.15), count: Math.min(1, since / Math.min(COUNT_S, (since + left) * 0.7)) };
   const come = Math.min(1, Math.max(0, since / 0.32));
   const go = Math.min(1, Math.max(0, left / 0.24));
   const eased = 1 - (1 - come) ** 3;
@@ -187,11 +299,36 @@ export function wordsComing(text: Pick<VideoEditText, 'arrive'>, since: number, 
 
 /* ------------------------------------------------ colour ------------------------------------------------ */
 
-export const lookIsPlain = (look: VideoEditLook): boolean => look.light === 0 && look.contrast === 0 && look.colour === 0 && look.warmth === 0;
+export const lookIsPlain = (look: VideoEditLook): boolean => (
+  look.light === 0 && look.contrast === 0 && look.colour === 0 && look.warmth === 0 && !look.shadows && !look.middle && !look.highlights && !look.swap
+);
+
+type Three = [number, number, number];
+const rgbOf = (hex: string): Three => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) as Three;
+
+/** A colour as its place on the wheel (0 to 1), how strong it is and how light. */
+export function hueOf(hex: string): Three {
+  const [red, green, blue] = rgbOf(hex);
+  const most = Math.max(red, green, blue);
+  const across = most - Math.min(red, green, blue);
+  if (across === 0) return [0, 0, most];
+  const hue = most === red ? ((green - blue) / across + 6) % 6 : most === green ? (blue - red) / across + 2 : (red - green) / across + 4;
+  return [hue / 6, across / most, most];
+}
 
 /** A shot's colour as multipliers: light, contrast about the middle, colour from its own grey, and red against blue. */
-export function lookNumbers(look: VideoEditLook): { gain: number; contrast: number; colour: number; red: number; blue: number } {
+export function lookNumbers(look: VideoEditLook): {
+  gain: number; contrast: number; colour: number; red: number; blue: number;
+  /** The dark, the middle and the light parts, each -1 to 1. */
+  parts: Three;
+  /** One colour made another: from which, to which, and how near one has to be. Reach 0 is none. */
+  from: Three; to: Three; reach: number;
+} {
   return {
+    parts: [look.shadows ?? 0, look.middle ?? 0, look.highlights ?? 0].map((value) => value / 100) as Three,
+    from: look.swap ? hueOf(look.swap.from) : [0, 0, 0],
+    to: look.swap ? hueOf(look.swap.to) : [0, 0, 0],
+    reach: look.swap ? look.swap.reach / 360 : 0,
     gain: 2 ** ((look.light / 100) * 1.2),
     contrast: look.contrast >= 0 ? 1 + (look.contrast / 100) * 0.9 : 1 + (look.contrast / 100) * 0.7,
     colour: look.colour >= 0 ? 1 + look.colour / 100 : 1 + look.colour / 100,

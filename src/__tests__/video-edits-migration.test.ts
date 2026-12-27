@@ -8,8 +8,10 @@ const file = readdirSync('supabase/migrations').find((name) => name.endsWith('_v
 const sql = readFileSync(`supabase/migrations/${file}`, 'utf8');
 const FUNCTIONS = {
   create_video_edit: 'uuid, uuid, text, jsonb, jsonb, integer',
-  save_video_edit: 'uuid, uuid, integer, text, jsonb, jsonb',
+  save_video_edit: 'uuid, uuid, integer, text, jsonb, jsonb, integer',
+  keep_video_edit_version: 'uuid, uuid, text, integer',
 } as const;
+const TABLES = ['video_edits', 'video_edit_versions'];
 
 // The video editor's storage. The database is the last line of what the server promises: a client
 // role reads its own edits and writes nothing, every write is a function only the service role may
@@ -25,25 +27,34 @@ describe('video edits migration', () => {
     expect(sql).toContain('on public.video_edits (user_id, updated_at desc)');
   });
 
+  it('ties a version to its edit and its account, so both take it with them', () => {
+    expect(sql).toContain('create table public.video_edit_versions (');
+    expect(sql).toContain('edit_id uuid not null references public.video_edits(id) on delete cascade');
+    expect(sql).toContain('on public.video_edit_versions (edit_id, as_of desc)');
+    expect(sql).toContain('on public.video_edit_versions (user_id)');
+  });
+
   it('lets the owner read and no client role write', () => {
-    expect(sql).toContain('alter table public.video_edits enable row level security');
-    expect(sql).toMatch(/create policy video_edits_owner_read\s+on public\.video_edits\s+for select\s+to authenticated\s+using \(\(select auth\.uid\(\)\) = user_id\)/u);
-    expect(sql).toMatch(/create policy authenticated_identity_active\s+on public\.video_edits\s+as restrictive\s+for all\s+to authenticated/u);
-    expect(sql).toContain('revoke all on public.video_edits from public, anon, authenticated, service_role;');
-    expect(sql).toContain('grant select on public.video_edits to authenticated;');
-    expect(sql).toContain('grant select, delete on public.video_edits to service_role;');
+    for (const table of TABLES) {
+      expect(sql).toContain(`alter table public.${table} enable row level security`);
+      expect(sql).toMatch(new RegExp(`create policy ${table}_owner_read\\s+on public\\.${table}\\s+for select\\s+to authenticated\\s+using \\(\\(select auth\\.uid\\(\\)\\) = user_id\\)`, 'u'));
+      expect(sql).toMatch(new RegExp(`create policy authenticated_identity_active\\s+on public\\.${table}\\s+as restrictive\\s+for all\\s+to authenticated`, 'u'));
+      expect(sql).toContain(`revoke all on public.${table} from public, anon, authenticated, service_role;`);
+      expect(sql).toContain(`grant select on public.${table} to authenticated;`);
+      expect(sql).toContain(`grant select, delete on public.${table} to service_role;`);
+    }
     expect(sql).not.toMatch(/create policy[^;]*\bfor (insert|update|delete)\b/u);
     expect(sql).not.toMatch(/grant [^;]*\bto (anon|public)\b/u);
     expect(sql).not.toMatch(/grant [^;]*(insert|update)[^;]* to (authenticated|service_role)/u);
   });
 
-  it('gives the two functions to the service role alone, with nothing on their search path', () => {
+  it('gives the three functions to the service role alone, with nothing on their search path', () => {
     for (const [name, signature] of Object.entries(FUNCTIONS)) {
       expect(sql).toMatch(new RegExp(`revoke all on function public\\.${name}\\(${signature}\\)\\s+from public, anon, authenticated;`, 'u'));
       expect(sql).toMatch(new RegExp(`grant execute on function public\\.${name}\\(${signature}\\)\\s+to service_role;`, 'u'));
     }
-    expect(sql.match(/security definer\nset search_path = ''/gu)).toHaveLength(2);
-    expect(sql.match(/^create function/gmu)).toHaveLength(2);
+    expect(sql.match(/security definer\nset search_path = ''/gu)).toHaveLength(3);
+    expect(sql.match(/^create function/gmu)).toHaveLength(3);
   });
 
   it('waits a moment for the lock it needs on sign-ins, and gives the setting back', () => {

@@ -15,15 +15,15 @@ import {
   type VideoEditIssue,
   type VideoEditSummary,
 } from '@/lib/video-edit-doc';
-import type { StoredVideoEdit, VideoEditApiErrorCode, VideoEditListItem } from '@/lib/video-edits';
+import type { StoredVideoEdit, VideoEditApiErrorCode, VideoEditListItem, VideoEditVersion } from '@/lib/video-edits';
 
 /**
- * Edits in storage: the list, one edit, a create, a save and a delete. The routes of `/api/edits`
- * are thin layers over these.
+ * Edits in storage: the list, one edit, a create, a save and a delete, and the versions of an edit
+ * that were kept. The routes of `/api/edits` are thin layers over these.
  *
  * Two clients, on purpose, as for layouts. Reads use the caller's own (`supabase`), so row-level
  * security decides what an account can see whatever this file asks for. Writes use the service role
- * and, but for a delete, only the two functions of the `video_edits` migration: a document is checked
+ * and, but for a delete, only the three functions of the `video_edits` migration: a document is checked
  * here first, and no client role can write the row past it.
  */
 
@@ -64,15 +64,16 @@ type EditRow = {
 };
 
 const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+const toSummary = (summary: EditRow['summary']): VideoEditSummary => ({
+  shots: count(summary?.shots),
+  seconds: count(summary?.seconds),
+  cover: isVideoEditRowId(summary?.cover) ? summary.cover : null,
+});
 const toListItem = (row: EditRow): VideoEditListItem => ({
   id: row.id,
   title: row.title,
   docVersion: row.doc_version,
-  summary: {
-    shots: count(row.summary?.shots),
-    seconds: count(row.summary?.seconds),
-    cover: isVideoEditRowId(row.summary?.cover) ? row.summary.cover : null,
-  },
+  summary: toSummary(row.summary),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -238,6 +239,7 @@ export async function saveVideoEdit({ supabase, serviceClient, userId, editId, i
     p_title: checked.doc.name,
     p_doc: checked.doc,
     p_summary: checked.summary,
+    p_max_versions: VIDEO_EDIT_LIMITS.versions,
   });
   const answer = data as FunctionAnswer | null;
   if (error || !answer) {
@@ -276,4 +278,78 @@ export async function deleteVideoEdit({ serviceClient, userId, editId }: { servi
     return failed('delete the edit');
   }
   return (data ?? []).length > 0 ? { ok: true, status: 200, body: { deleted: true } } : NOT_FOUND;
+}
+
+/* ------------------------------------------ earlier versions ------------------------------------------ */
+
+const VERSION_COLUMNS = 'id, title, summary, as_of';
+type VersionRow = { id: string; title: string | null; summary: EditRow['summary']; as_of: string; doc?: unknown };
+const toVersion = (row: VersionRow): VideoEditVersion => ({ id: row.id, title: row.title, summary: toSummary(row.summary), asOf: row.as_of });
+const VERSION_NOT_FOUND = refuse(404, 'EDIT_NOT_FOUND', 'Version not found.');
+
+/** The versions of an edit, newest first. Of an edit that is not the caller's there are none. */
+export async function listVideoEditVersions({ supabase, userId, editId }: { supabase: SupabaseClient; userId: string; editId: string }): Promise<VideoEditServiceResult<{ versions: VideoEditVersion[]; limit: number }>> {
+  if (!isVideoEditRowId(editId)) return NOT_FOUND;
+  const { data, error } = await supabase
+    .from('video_edit_versions')
+    .select(VERSION_COLUMNS)
+    .eq('edit_id', editId)
+    .eq('user_id', userId)
+    .order('as_of', { ascending: false })
+    .limit(VIDEO_EDIT_LIMITS.versions);
+  if (error) {
+    logBackendError('failed_to_list_video_edit_versions', { error });
+    return failed('load the versions');
+  }
+  return { ok: true, status: 200, body: { versions: ((data ?? []) as VersionRow[]).map(toVersion), limit: VIDEO_EDIT_LIMITS.versions } };
+}
+
+export async function readVideoEditVersion({ supabase, userId, editId, versionId }: { supabase: SupabaseClient; userId: string; editId: string; versionId: string }): Promise<VideoEditServiceResult<{ version: VideoEditVersion & { doc: VideoEditDoc } }>> {
+  if (!isVideoEditRowId(editId) || !isVideoEditRowId(versionId)) return VERSION_NOT_FOUND;
+  const { data, error } = await supabase
+    .from('video_edit_versions')
+    .select(`${VERSION_COLUMNS}, doc`)
+    .eq('id', versionId)
+    .eq('edit_id', editId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) {
+    logBackendError('failed_to_read_video_edit_version', { error });
+    return failed('load the version');
+  }
+  const row = data as VersionRow | null;
+  return row ? { ok: true, status: 200, body: { version: { ...toVersion(row), doc: row.doc as VideoEditDoc } } } : VERSION_NOT_FOUND;
+}
+
+/** Puts by the edit as it is stored now. Without a title it is one of those that go when newer ones come. */
+export async function keepVideoEditVersion({ serviceClient, userId, editId, input }: { serviceClient: SupabaseClient; userId: string; editId: string; input: { title?: unknown } }): Promise<VideoEditServiceResult<{ version: VideoEditVersion }>> {
+  if (!isVideoEditRowId(editId)) return NOT_FOUND;
+  const title = checkTitle(input.title);
+  if (!title.ok) return title.refusal;
+  const { data, error } = await serviceClient.rpc('keep_video_edit_version', {
+    p_user_id: userId,
+    p_edit_id: editId,
+    p_title: title.title ?? null,
+    p_max_versions: VIDEO_EDIT_LIMITS.versions,
+  });
+  const answer = data as FunctionAnswer | null;
+  if (answer?.status === 'not_found') return NOT_FOUND;
+  if (answer?.status === 'limit') {
+    return refuse(409, 'EDIT_VERSION_LIMIT_REACHED', `You can keep ${VIDEO_EDIT_LIMITS.versions} named versions of an edit. Delete one to keep another.`, { limit: VIDEO_EDIT_LIMITS.versions });
+  }
+  if (error || answer?.status !== 'kept' || typeof answer.id !== 'string') {
+    logBackendError('failed_to_keep_video_edit_version', { error, status: answer?.status });
+    return failed('keep the version');
+  }
+  return { ok: true, status: 201, body: { version: toVersion(answer as unknown as VersionRow) } };
+}
+
+export async function deleteVideoEditVersion({ serviceClient, userId, editId, versionId }: { serviceClient: SupabaseClient; userId: string; editId: string; versionId: string }): Promise<VideoEditServiceResult<{ deleted: true }>> {
+  if (!isVideoEditRowId(editId) || !isVideoEditRowId(versionId)) return VERSION_NOT_FOUND;
+  const { data, error } = await serviceClient.from('video_edit_versions').delete().eq('id', versionId).eq('edit_id', editId).eq('user_id', userId).select('id');
+  if (error) {
+    logBackendError('failed_to_delete_video_edit_version', { error });
+    return failed('delete the version');
+  }
+  return (data ?? []).length > 0 ? { ok: true, status: 200, body: { deleted: true } } : VERSION_NOT_FOUND;
 }

@@ -1,14 +1,44 @@
 'use client';
 
-import { useId, useState, type ReactNode } from 'react';
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 
 import { SegmentedControl, Text } from '@/components/DesignSystem';
 
-import { EDIT_BETWEEN_STYLE, EDIT_FIELD_STYLE, EDIT_STACK_STYLE, EDIT_SWITCH_KNOB_STYLE, EDIT_SWITCH_STYLE, EDIT_TIGHT_STACK_STYLE } from './edit-styles';
+import { EDIT_BETWEEN_STYLE, EDIT_FIELD_STYLE, EDIT_SMALL_ICON_STYLE, EDIT_STACK_STYLE, EDIT_SWITCH_KNOB_STYLE, EDIT_SWITCH_STYLE, EDIT_TIGHT_STACK_STYLE } from './edit-styles';
 
-/** The design system's icon button, for one that can be off or pressed in. */
-export function EditIconButton({ icon: Icon, label, onClick, disabled = false, pressed }: { icon: LucideIcon; label: string; onClick: () => void; disabled?: boolean; pressed?: boolean }) {
+export const percent = (value: number) => `${Math.round(value * 100)}%`;
+export const signed = (value: number) => (value > 0 ? `+${Math.round(value)}` : `${Math.round(value)}`);
+export const times = (value: number) => `${Math.round(value * 100) / 100}×`;
+export const optionsOf = <T extends string>(values: readonly T[], names: Record<T, string>) => values.map((value) => ({ value, label: names[value] }));
+
+export function PanelTitle({ title, about }: { title: string; about?: string }) {
+  return (
+    <div style={EDIT_BETWEEN_STYLE}>
+      <Text as="h2" variant="cardTitle">{title}</Text>
+      {about ? <Text as="span" variant="bodySm">{about}</Text> : null}
+    </div>
+  );
+}
+
+/** Work that takes a while, one piece at a time: the button that began it says so. It ends where it was asked for, whatever is chosen meanwhile. */
+export function useEditWork<Name extends string>(): { busy: Name | null; run: (name: Name, work: () => Promise<void>, failed: () => void) => void } {
+  const [busy, setBusy] = useState<Name | null>(null);
+  const going = useRef(false);
+  const run = useCallback((name: Name, work: () => Promise<void>, failed: () => void) => {
+    if (going.current) return;
+    going.current = true;
+    setBusy(name);
+    void work().catch(failed).finally(() => {
+      going.current = false;
+      setBusy(null);
+    });
+  }, []);
+  return { busy, run };
+}
+
+/** The design system's icon button, for one that can be off, pressed in, or in a narrow place. */
+export function EditIconButton({ icon: Icon, label, onClick, disabled = false, pressed, small = false }: { icon: LucideIcon; label: string; onClick: () => void; disabled?: boolean; pressed?: boolean; small?: boolean }) {
   return (
     <button
       type="button"
@@ -18,7 +48,7 @@ export function EditIconButton({ icon: Icon, label, onClick, disabled = false, p
       disabled={disabled}
       onClick={onClick}
       className="ui-icon-button ui-focus-ring shrink-0"
-      style={disabled ? { opacity: 0.4, cursor: 'default' } : pressed ? { color: 'var(--ui-primary)' } : undefined}
+      style={{ ...(small ? EDIT_SMALL_ICON_STYLE : {}), ...(disabled ? { opacity: 0.4, cursor: 'default' } : pressed ? { color: 'var(--ui-primary)' } : {}) }}
     >
       <Icon className="h-4 w-4" aria-hidden />
     </button>

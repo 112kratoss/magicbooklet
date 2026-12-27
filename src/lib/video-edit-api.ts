@@ -2,7 +2,7 @@
 import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 import type { VideoEditDoc } from './video-edit-doc';
-import type { StoredVideoEdit, VideoEditListItem } from './video-edits';
+import type { StoredVideoEdit, VideoEditListItem, VideoEditVersion } from './video-edits';
 
 export type EditApiAnswer<Body> =
   | { ok: true; body: Body }
@@ -17,6 +17,11 @@ export interface EditApi {
   save(id: string, docVersion: number, doc: VideoEditDoc, leaving?: boolean): Promise<EditApiAnswer<{ edit: VideoEditListItem }>>;
   rename(id: string, docVersion: number, title: string): Promise<EditApiAnswer<{ edit: VideoEditListItem }>>;
   remove(id: string): Promise<EditApiAnswer<{ deleted: true }>>;
+  versions(id: string): Promise<EditApiAnswer<{ versions: VideoEditVersion[]; limit: number }>>;
+  /** Puts by what is stored now, by a name or without one. */
+  keepVersion(id: string, title: string | null): Promise<EditApiAnswer<{ version: VideoEditVersion }>>;
+  readVersion(id: string, versionId: string): Promise<EditApiAnswer<{ version: VideoEditVersion & { doc: VideoEditDoc } }>>;
+  removeVersion(id: string, versionId: string): Promise<EditApiAnswer<{ deleted: true }>>;
 }
 
 /** What a browser will still send of a request once its page is gone. */
@@ -46,5 +51,9 @@ export function createEditApi(send: LayoutFetch): EditApi {
     },
     rename: (id, docVersion, title) => ask(one(id), json('PATCH', { docVersion, title })),
     remove: (id) => ask(one(id), { method: 'DELETE' }),
+    versions: (id) => ask(`${one(id)}/versions`),
+    keepVersion: (id, title) => ask(`${one(id)}/versions`, json('POST', title === null ? {} : { title })),
+    readVersion: (id, versionId) => ask(`${one(id)}/versions${one(versionId)}`),
+    removeVersion: (id, versionId) => ask(`${one(id)}/versions${one(versionId)}`, { method: 'DELETE' }),
   };
 }

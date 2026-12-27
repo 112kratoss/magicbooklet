@@ -157,10 +157,11 @@ export function TakeRow({ shot, onOpen }: { shot: VideoEditShot; onOpen: () => v
 /** The picture one of the two shots beside a gap has at that edge, drawn from the clip itself. */
 function EdgePicture({ shot, edge, label }: { shot: VideoEditShot; edge: 'first' | 'last'; label: string }) {
   const state = useEditSource(shot.source);
-  const at = edge === 'first' ? shot.in : Math.max(shot.in, shot.out - 0.04);
+  // A held picture is one moment of its clip, whichever edge it is looked at from.
+  const at = shot.of ?? (edge === 'first' ? shot.in : Math.max(shot.in, shot.out - 0.04));
   return (
     <div style={FILM_EDGE_STYLE} role="img" aria-label={label} title={label}>
-      {shot.media === 'clip' && state.state === 'ready' ? (
+      {(shot.media === 'clip' || shot.of !== undefined) && state.state === 'ready' ? (
         <video key={`${state.url}-${at}`} src={`${state.url}#t=${at.toFixed(3)}`} muted playsInline preload="auto" aria-hidden className="h-full w-full object-cover" />
       ) : state.state === 'ready' || state.poster ? (
         // eslint-disable-next-line @next/next/no-img-element -- a file held in this page, which no image service can read

@@ -244,6 +244,8 @@ const REGISTERED_ROUTES = [
   // The video editor: a creator's edits. Nothing here spends a credit; its shots are filmed through /api/generations.
   '/api/edits',
   '/api/edits/[id]',
+  '/api/edits/[id]/versions',
+  '/api/edits/[id]/versions/[versionId]',
   '/api/workflow-shares/[shareId]',
   '/api/workflow-shares/[shareId]/import',
   '/api/workflow-blueprint',

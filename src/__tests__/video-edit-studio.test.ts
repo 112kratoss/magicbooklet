@@ -164,6 +164,25 @@ describe('keeping it stored', () => {
     expect(sent()).toEqual([]);
   });
 
+  it('keeps a fact about its files for the next change: opened in two windows it is one edit in both', async () => {
+    const { studio, name, sent, saves } = open([saved(4)]);
+    const learn = () => saves.learn(() => studio.correct((doc) => settleSource(doc, creationId(1), 5.04)));
+    learn();
+    expect(studio.getState().doc.shots[0].long).toBe(5.04);
+    expect(saves.getState()).toBe('saved');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual([]);
+    name('Mine');
+    studio.undo();
+    expect(saves.getState()).toBe('saved');
+    name('Mine');
+    // One that is learned while a change waits goes with it.
+    saves.learn(() => studio.correct((doc) => settleSource(doc, creationId(2), 6.04)));
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(sent()).toEqual([[3, 'Mine']]);
+    expect(saves.getState()).toBe('saved');
+  });
+
   it('saves at once when the page is left', async () => {
     const { name, save, saves } = open([saved(4)]);
     name('A');

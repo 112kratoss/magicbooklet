@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ffmpegPath from 'ffmpeg-static';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
 import { VIDEO_EDIT_WORDS } from '../../src/lib/video-edit-words';
 
@@ -53,6 +54,19 @@ const seen = (page: Page, across: number, down: number) => page.locator('[data-e
   [...canvas.getContext('2d')!.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * y), 1, 1).data.slice(0, 3)]
 ), [across, down] as const);
 
+/** The same, once the clip was wound to where the film stands: the clock is there before the picture is. */
+async function seenStill(page: Page, across: number, down: number): Promise<number[]> {
+  await page.waitForTimeout(600);
+  let last = await seen(page, across, down);
+  await expect.poll(async () => {
+    await page.waitForTimeout(300);
+    const [before, now] = [last, await seen(page, across, down)];
+    last = now;
+    return now.join() === before.join();
+  }).toBe(true);
+  return last;
+}
+
 const clock = async (page: Page): Promise<number> => {
   const [minutes, seconds] = (await page.locator('[data-edit-clock]').innerText()).split(':').map(Number);
   return minutes * 60 + seconds;
@@ -83,6 +97,37 @@ test('joins the clips chosen in Studio into one film, plays it in time and keeps
   await expect.poll(() => stored().shots.length).toBe(1);
   await page.reload();
   await expect(shots(page)).toHaveCount(1, EDITOR_COLD_PAGE);
+});
+
+test('changes nothing by opening an edit, and steps through it one picture at a time', async ({ page }) => {
+  await openWith(page, FIRST);
+  await page.getByRole('button', { name: 'Frame rate' }).click();
+  // Another rate first: the one the clip was filmed at is the film's already, and choosing it is no change.
+  for (const rate of [60, 24]) {
+    await page.getByRole('radio', { name: String(rate), exact: true }).click();
+    await expect.poll(() => stored().rate).toBe(rate);
+  }
+  await expect(page.locator('[data-edit-save="saved"]')).toBeVisible();
+  const before = { saves: server.saves, docVersion: server.edits[0]!.docVersion };
+  await page.reload();
+  await expect(page.locator('[data-edit-shot][data-edit-state="ready"]')).toHaveCount(1, EDITOR_COLD_PAGE);
+  // Longer than a change waits before it is stored. What was read from the files is not a change: two
+  // windows with one edit would each store it, and refuse the other's.
+  await page.waitForTimeout(2_500);
+  expect({ saves: server.saves, docVersion: server.edits[0]!.docVersion }).toEqual(before);
+
+  // At 24 a second a picture does not begin on a whole thousandth of a second, which is what a moment is held to.
+  await page.getByRole('button', { name: 'Frame rate' }).click();
+  await page.getByRole('radio', { name: '24', exact: true }).click();
+  await page.getByRole('button', { name: VIDEO_EDIT_WORDS.stage.counted }).click();
+  const counted = page.locator('[data-edit-clock]');
+  await expect(counted).toHaveText('Picture 1');
+  for (let picture = 2; picture <= 9; picture++) {
+    await page.keyboard.press('ArrowRight');
+    await expect(counted).toHaveText(`Picture ${picture}`);
+  }
+  // The choice that was pressed did not take the arrows for itself.
+  await expect(page.getByRole('radio', { name: '24', exact: true })).toBeChecked();
 });
 
 test('adds from the library in the order chosen, each creation by its picture or its name', async ({ page }) => {
@@ -214,8 +259,8 @@ test('offers to trim a shot that holds its first picture, to where it moves', as
   await expect(offer).toBeVisible();
 });
 
-test('draws what each clip sounds like under it, and changes it there', async ({ page }, info) => {
-  // Two seconds of a tone, then two of nothing. The second clip has no track of sound at all.
+/** Makes the first clip four seconds of a moving picture: two with a tone, then two with nothing to hear. */
+function firstClipSounds(info: TestInfo): void {
   const from = info.outputPath('sounds.webm');
   const made = spawnSync(ffmpegPath as unknown as string, [
     '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=4', '-f', 'lavfi', '-i', 'aevalsrc=if(lt(t\\,2)\\,0.7*sin(2*PI*440*t)\\,0):s=48000:d=4',
@@ -223,6 +268,11 @@ test('draws what each clip sounds like under it, and changes it there', async ({
   ]);
   expect(made.status, String(made.stderr)).toBe(0);
   server.creations.find(({ id }) => id === FIRST)!.file = { from, type: 'video/webm' };
+}
+
+test('draws what each clip sounds like under it, and changes it there', async ({ page }, info) => {
+  // The second clip has no track of sound at all.
+  firstClipSounds(info);
   server.creations.find(({ id }) => id === SECOND)!.file = clip('feed-clip-8s.webm');
   await openWith(page, FIRST, SECOND, PICTURE);
   const sounds = page.locator('[data-edit-own-sound]');
@@ -266,6 +316,80 @@ test('draws what each clip sounds like under it, and changes it there', async ({
   await page.mouse.move(end.x + end.width, start.y + start.height / 2, { steps: 12 });
   await page.mouse.up();
   await expect.poll(() => stored().shots.map((shot) => (shot.source as { id: string }).id)).toEqual([SECOND, FIRST, PICTURE]);
+});
+
+test('holds a picture of a clip, and shapes a sound with points on its own strip', async ({ page }, info) => {
+  firstClipSounds(info);
+  await openWith(page, FIRST);
+  const own = page.locator('[data-edit-own-sound]').first();
+  await expect(own).toHaveAttribute('data-edit-own-sound', 'on', EDITOR_COLD_PAGE);
+  // Two points, the second pulled down to nothing: the sound fades between them.
+  const box = (await own.boundingBox())!;
+  for (const along of [0.25, 0.5]) await page.mouse.dblclick(box.x + box.width * along, box.y + box.height / 2);
+  const points = page.locator('[data-edit-level]');
+  await expect(points).toHaveCount(2);
+  const point = (await points.nth(1).boundingBox())!;
+  await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(point.x + point.width / 2, box.y + box.height + 20, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => (stored().shots[0]!.levels as Array<{ at: number; volume: number }> | undefined)?.map(({ at, volume }) => [Math.round(at), volume])).toEqual([[1, 1], [2, 0]]);
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(() => clock(page)).toBe(1);
+  const there = await seenStill(page, 0.5, 0.5);
+  await page.keyboard.press('f');
+  await expect(shots(page)).toHaveCount(3);
+  await expect.poll(() => stored().shots.map(({ media, of, in: from, out }) => (media === 'picture' ? ['held', Math.round(Number(of) * 10) / 10] : [from, out].map((at) => Math.round(Number(at)))))).toEqual([[0, 1], ['held', 1], [1, 4]]);
+  // Well into the held part, the film still shows the picture it was stopped at.
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+ArrowRight');
+  for (let picture = 0; picture < 12; picture++) await page.keyboard.press('ArrowRight');
+  const held = await seenStill(page, 0.5, 0.5);
+  expect(Math.max(...held.map((value, index) => Math.abs(value - there[index]))), `${there} and ${held}`).toBeLessThan(12);
+});
+
+test('keeps a version by name, opens it again, and takes that back', async ({ page }) => {
+  await openWith(page, FIRST, PICTURE);
+  const open = page.getByRole('button', { name: 'Earlier versions' });
+  await open.click();
+  const dialog = page.locator('[data-edit-dialog="versions"]');
+  await dialog.getByLabel('Name of the version').fill('With the picture');
+  await dialog.getByRole('button', { name: 'Keep this version' }).click();
+  await expect(page.locator('[data-edit-versions="1"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await shots(page).nth(1).click();
+  await page.keyboard.press('Delete');
+  await expect(shots(page)).toHaveCount(1);
+
+  await open.click();
+  await dialog.getByRole('button', { name: 'Open With the picture' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(shots(page)).toHaveCount(2);
+  // What there was is kept too, so nothing is lost by opening one.
+  expect(server.edits[0]!.versions.map(({ title, doc }) => [title, doc.shots.length])).toEqual([[null, 1], ['With the picture', 2]]);
+  await expect.poll(() => stored().shots.length).toBe(2);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(shots(page)).toHaveCount(1);
+});
+
+test('brings captions from a file, writes them to one, and lays a look over the whole film', async ({ page }) => {
+  await openWith(page, PICTURE);
+  await page.locator('[data-edit-captions]').setInputFiles({
+    name: 'lines.srt', mimeType: 'application/x-subrip', buffer: Buffer.from('1\n00:00:00,500 --> 00:00:01,500\nStand proud.\n\n2\n00:00:02,000 --> 00:00:03,000\nYou are strong.\n'),
+  });
+  await expect.poll(() => stored().texts.map(({ words, caption }) => [words, caption])).toEqual([['Stand proud.', true], ['You are strong.', true]]);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: VIDEO_EDIT_WORDS.film.saveCaptions }).click()]);
+  expect(download.suggestedFilename()).toBe('Untitled edit.srt');
+  expect(readFileSync(await download.path(), 'utf8')).toContain('00:00:02,000 --> 00:00:03,000\nYou are strong.');
+
+  const top = async () => (await seen(page, 0.5, 0.02)).reduce((sum, value) => sum + value, 0);
+  expect(await top()).toBeGreaterThan(100);
+  await page.getByLabel('Look', { exact: true }).selectOption('cinema');
+  await expect.poll(top).toBeLessThan(30);
+  await expect.poll(() => stored().finish).toMatchObject({ bars: true });
 });
 
 test('puts a shot in its edit although the edit was left while it was being sent', async ({ page }) => {
@@ -345,7 +469,7 @@ test('on a phone lists the edits and asks for a larger screen to make one', asyn
 test('makes the film in the browser, whole and in order, or says that this one cannot', async ({ page }, info) => {
   await openWith(page, PICTURE, FIRST);
   // A film starts in the shape of its first clip, and this one is square.
-  await page.getByRole('radio', { name: '16:9' }).click();
+  await page.getByLabel('Shape of the film').selectOption('16:9');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.locator('[data-edit-export]');
   await dialog.getByRole('radio', { name: '720p' }).click();

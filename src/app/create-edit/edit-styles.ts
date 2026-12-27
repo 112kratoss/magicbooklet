@@ -19,6 +19,8 @@ export const EDIT_TIGHT_STACK_STYLE: CSSProperties = { display: 'flex', flexDire
 export const EDIT_ROW_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: '0.5rem' };
 export const EDIT_BETWEEN_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' };
 export const EDIT_PAIR_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.5rem' };
+/** Two fields side by side: they stand on one line however many the names over them take. */
+export const EDIT_FIELD_PAIR_STYLE: CSSProperties = { ...EDIT_PAIR_STYLE, alignItems: 'end' };
 export const EDIT_TRIO_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' };
 
 export const EDIT_FIELD_STYLE: CSSProperties = {
@@ -32,6 +34,8 @@ export const EDIT_FIELD_STYLE: CSSProperties = {
   padding: '0 0.75rem',
   fontSize: '0.875rem',
 };
+/** A choice in the bar: as wide as what it says. */
+export const EDIT_BAR_SELECT_STYLE: CSSProperties = { ...EDIT_FIELD_STYLE, width: 'auto', height: '2.5rem', padding: '0 0.5rem' };
 export const EDIT_TEXT_AREA_STYLE: CSSProperties = { ...EDIT_FIELD_STYLE, height: 'auto', minHeight: '4.75rem', padding: '0.625rem 0.75rem', lineHeight: 1.45, resize: 'vertical' };
 /** The name in the bar: a field that looks like a heading until it is pointed at. */
 export const EDIT_NAME_STYLE: CSSProperties = {
@@ -58,7 +62,12 @@ export const EDIT_FILM_STYLE: CSSProperties = { position: 'absolute', left: '50%
 // The film is cut at its edge; the box around what is held is not, so its corner stays in reach.
 export const EDIT_CANVAS_STYLE: CSSProperties = { display: 'block', width: '100%', height: '100%', borderRadius: 'var(--ui-radius-sm)' };
 export const EDIT_TRANSPORT_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: '0.25rem', height: '3.5rem', padding: '0 0.75rem' };
-export const EDIT_CLOCK_STYLE: CSSProperties = { fontVariantNumeric: 'tabular-nums', minWidth: '7.5rem' };
+/** Both sides are as wide, so the buttons between them stand in the middle. */
+export const EDIT_TRANSPORT_SIDE_STYLE: CSSProperties = { flex: '0 1 11rem', minWidth: 0, display: 'flex', alignItems: 'center' };
+/** Beside a panel on a small laptop there is no room for more than the buttons themselves. */
+export const EDIT_TRANSPORT_TIGHT_SIDE_STYLE: CSSProperties = { ...EDIT_TRANSPORT_SIDE_STYLE, flex: '0 0 auto' };
+export const EDIT_SMALL_ICON_STYLE: CSSProperties = { width: '2.5rem', height: '2.5rem', minWidth: 0, minHeight: 0 };
+export const EDIT_CLOCK_STYLE: CSSProperties = { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', height: '2.75rem', padding: '0 0.25rem', borderRadius: 'var(--ui-radius-sm)' };
 export const EDIT_STAGE_NOTE_STYLE: CSSProperties = {
   position: 'absolute',
   left: '50%',
@@ -74,6 +83,12 @@ export const EDIT_STAGE_NOTE_STYLE: CSSProperties = {
 };
 export const EDIT_BOX_STYLE: CSSProperties = { position: 'absolute', border: '1.5px solid var(--ui-primary)', borderRadius: 'var(--ui-radius-sm)', cursor: 'move', touchAction: 'none' };
 export const EDIT_BOX_CORNER_STYLE: CSSProperties = { position: 'absolute', right: '-10px', bottom: '-10px', width: '20px', height: '20px', borderRadius: '999px', border: '2px solid var(--ui-bg-page)', backgroundColor: 'var(--ui-primary)', cursor: 'nwse-resize', touchAction: 'none' };
+
+/** The moments something goes through, as chips side by side. */
+export const ALONG_CHIPS_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: '0.375rem' };
+export const ALONG_CHIP_STYLE: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: '2px', height: '2rem', padding: '0 4px 0 10px', borderRadius: '999px', borderWidth: '1px', borderStyle: 'solid', backgroundColor: 'var(--ui-surface-inset)', fontSize: '0.8125rem', fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-primary)' };
+export const ALONG_DROP_STYLE: CSSProperties = { width: '24px', height: '24px', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ui-text-muted)' };
+export const ALONG_LEVEL_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: '3.25rem minmax(0, 1fr) 2.75rem 24px', alignItems: 'center', gap: '0.375rem', minHeight: '2rem' };
 
 export const EDIT_SWITCH_STYLE: CSSProperties = { width: '46px', height: '28px', padding: '4px', borderRadius: '999px', border: '1px solid var(--ui-border-default)', transition: 'background-color var(--ui-duration-fast) var(--ui-ease-standard)' };
 export const EDIT_SWITCH_KNOB_STYLE: CSSProperties = { display: 'block', width: '18px', height: '18px', borderRadius: '999px', backgroundColor: '#ffffff', transition: 'transform var(--ui-duration-fast) var(--ui-ease-standard)' };
@@ -184,6 +199,16 @@ export const LANE_BAR_STYLE: CSSProperties = {
 export const OWN_SOUND_STYLE: CSSProperties = { ...LANE_BAR_STYLE, top: `${ROW_HEIGHT + 4}px`, left: 0, padding: '0 6px', fontSize: '0.6875rem' };
 /** What is written on a wave stands on ground of its own. */
 export const OWN_SOUND_LABEL_STYLE: CSSProperties = { position: 'relative', display: 'flex', alignItems: 'center', gap: '4px', height: '100%', padding: '0 6px 0 2px', backgroundColor: 'var(--ui-surface-inset)' };
+/** A sound that reaches past its shot, under the strip of the shot beside it. */
+export const OWN_SOUND_REACH_STYLE: CSSProperties = { position: 'absolute', top: `${ROW_HEIGHT + 4 + LANE_HEIGHT - 4 - 8}px`, height: '8px', borderRadius: 'var(--ui-radius-pill)', backgroundColor: 'var(--ui-accent-workflow)', opacity: 0.85, pointerEvents: 'none', zIndex: 2 };
+/** The end of a clip's own sound, to be pulled by itself. */
+export const OWN_SOUND_HANDLE_STYLE: CSSProperties = { position: 'absolute', top: `${ROW_HEIGHT + 4}px`, height: `${LANE_HEIGHT - 4}px`, width: '14px', marginLeft: '-7px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'ew-resize', touchAction: 'none', zIndex: 4 };
+/** A volume along a sound, on its strip: small to look at, larger to take hold of. */
+export const LEVEL_DOT_STYLE: CSSProperties = { position: 'absolute', width: '20px', height: '20px', margin: '-10px 0 0 -10px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'grab', touchAction: 'none', zIndex: 4 };
+export const LEVEL_DOT_MARK_STYLE: CSSProperties = { width: '9px', height: '9px', borderRadius: '999px', backgroundColor: '#ffffff', border: '2px solid var(--ui-primary)' };
+/** The line from one of those volumes to the next. */
+export const LEVEL_LINE_STYLE: CSSProperties = { position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none', zIndex: 3 };
+
 /** How tall the shots stand with their sound under them. */
 export const ROW_HEIGHT_WITH_SOUND = ROW_HEIGHT + LANE_HEIGHT;
 /** A strip's colour says what it is, as the site's own accents do. */
@@ -203,6 +228,14 @@ export const PICK_CHOSEN_STYLE: CSSProperties = { ...PICK_TILE_STYLE, borderColo
 export const PICK_NUMBER_STYLE: CSSProperties = { position: 'absolute', top: '6px', right: '6px', minWidth: '24px', height: '24px', borderRadius: '999px', backgroundColor: 'var(--ui-primary)', color: 'var(--ui-primary-on)', fontSize: '0.75rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 6px' };
 export const PICK_NAME_STYLE: CSSProperties = { position: 'absolute', left: '6px', bottom: '6px', width: '22px', height: '22px', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(12, 12, 14, 0.72)', color: 'var(--ui-text-primary)' };
 export const PICK_SOUND_STYLE: CSSProperties = { position: 'relative', width: '100%', minHeight: '3.25rem', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0 3rem 0 1rem', borderRadius: 'var(--ui-radius-md)', borderWidth: '2px', borderStyle: 'solid', borderColor: 'transparent', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-primary)', fontSize: '0.875rem', textAlign: 'left' };
+export const PICK_CARDS_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: '0.5rem' };
+export const PICK_CARD_STYLE: CSSProperties = { display: 'block', width: '100%', aspectRatio: '16 / 9', borderRadius: 'var(--ui-radius-md)', border: '1px solid var(--ui-border-strong)' };
+export const PICK_STOCK_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.5rem' };
+export const PICK_LISTEN_STYLE: CSSProperties = { width: '2.75rem', height: '2.75rem', borderRadius: '999px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-primary)', flexShrink: 0 };
+export const FILM_PICTURES_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(168px, 1fr))', gap: '0.5rem' };
+export const FILM_PICTURE_STYLE: CSSProperties = { position: 'relative', width: '100%', borderRadius: 'var(--ui-radius-sm)', overflow: 'hidden', backgroundColor: 'var(--ui-surface-inset)' };
+export const FILM_PICTURE_TIME_STYLE: CSSProperties = { position: 'absolute', left: '4px', bottom: '4px', padding: '0 6px', borderRadius: 'var(--ui-radius-sm)', backgroundColor: 'rgba(12, 12, 14, 0.72)', color: 'var(--ui-text-primary)', fontSize: '0.6875rem', lineHeight: '16px', fontVariantNumeric: 'tabular-nums' };
+export const VERSION_ROW_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: '0.75rem', minHeight: '3.5rem', padding: '0.5rem 0.5rem 0.5rem 0.875rem', borderRadius: 'var(--ui-radius-md)', backgroundColor: 'var(--ui-surface-inset)' };
 export const EDIT_KEY_STYLE: CSSProperties = { padding: '2px 8px', borderRadius: '8px', border: '1px solid var(--ui-border-default)', backgroundColor: 'var(--ui-surface-inset)', color: 'var(--ui-text-secondary)', fontSize: '0.75rem', lineHeight: '1.25rem', whiteSpace: 'nowrap' };
 export const PROGRESS_STYLE: CSSProperties = { height: '8px', borderRadius: '999px', backgroundColor: 'var(--ui-surface-inset)', overflow: 'hidden' };
 

@@ -63,8 +63,16 @@ export interface StandInCreation {
   poster?: StandInFile | null;
 }
 type Json = Record<string, unknown>;
+export interface StoredVersion {
+  id: string;
+  title: string | null;
+  asOf: string;
+  doc: StoredEdit['doc'];
+}
 export interface StoredEdit {
   id: string;
+  /** The versions of it that were kept, newest first. */
+  versions: StoredVersion[];
   docVersion: number;
   updatedAt: string;
   createdAt: string;
@@ -103,25 +111,45 @@ const summaryOf = (doc: StoredEdit['doc']) => {
 
 export async function standInForEditor(page: Page, creations: StandInCreation[]): Promise<EditorStandIn> {
   const server: EditorStandIn = { edits: [], creations, runs: [], startWaits: null, startAnswers: [], uploads: [], saves: 0, price: () => 12, refusePrice: () => null, left: 13 };
+  let versionsMade = 0;
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const versionOf = ({ id, title, asOf, doc }: StoredVersion) => ({ id, title, asOf, summary: summaryOf(doc) });
+  /** The versions of an edit, as their routes answer: the same document is not kept twice, and takes the name it is given. */
+  const answerVersions = (route: Route, edit: StoredEdit, versionId: string | undefined, body: Json | null) => {
+    const method = route.request().method();
+    const version = edit.versions.find(({ id }) => id === versionId);
+    if (versionId && !version) return json(route, 404, { error: 'Version not found.', code: 'EDIT_NOT_FOUND' });
+    if (version && method === 'DELETE') {
+      edit.versions = edit.versions.filter((known) => known !== version);
+      return json(route, 200, { deleted: true });
+    }
+    if (version) return json(route, 200, { version: { ...versionOf(version), doc: version.doc } });
+    if (method === 'GET') return json(route, 200, { versions: edit.versions.map(versionOf), limit: 20 });
+    const title = typeof body?.title === 'string' ? body.title : null;
+    const newest = edit.versions[0];
+    if (newest && JSON.stringify(newest.doc) === JSON.stringify(edit.doc)) newest.title = title ?? newest.title;
+    else edit.versions.unshift({ id: editorCreationId(700 + ++versionsMade), title, asOf: new Date().toISOString(), doc: edit.doc });
+    return json(route, 201, { version: versionOf(edit.versions[0]!) });
+  };
   const listed = (edit: StoredEdit) => ({ id: edit.id, title: edit.doc.name, docVersion: edit.docVersion, summary: summaryOf(edit.doc), createdAt: edit.createdAt, updatedAt: edit.updatedAt });
 
   await page.route(/\/api\/edits(\/[^?]*)?(\?.*)?$/, async (route) => {
     const request = route.request();
-    const id = new URL(request.url()).pathname.split('/')[3] ?? null;
+    const [id = null, part, versionId] = new URL(request.url()).pathname.split('/').slice(3);
     const body = request.method() === 'GET' || request.method() === 'DELETE' ? null : (request.postDataJSON() as Json);
     if (!id && request.method() === 'GET') return json(route, 200, { edits: server.edits.map(listed), limit: 50 });
     if (!id) {
       const key = request.headers()['idempotency-key'];
       let edit = server.edits.find((known) => known.id === key);
       if (!edit) {
-        edit = { id: key, docVersion: 1, doc: body?.doc as StoredEdit['doc'], createdAt: now, updatedAt: now };
+        edit = { id: key, versions: [], docVersion: 1, doc: body?.doc as StoredEdit['doc'], createdAt: now, updatedAt: now };
         server.edits.unshift(edit);
       }
       return json(route, 201, { edit: { ...listed(edit), doc: edit.doc } });
     }
     const edit = server.edits.find((known) => known.id === id);
     if (!edit) return json(route, 404, { error: 'This edit was not found.', code: 'EDIT_NOT_FOUND' });
+    if (part === 'versions') return answerVersions(route, edit, versionId, body);
     if (request.method() === 'GET') return json(route, 200, { edit: { ...listed(edit), doc: edit.doc } });
     if (request.method() === 'DELETE') {
       server.edits = server.edits.filter((known) => known !== edit);

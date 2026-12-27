@@ -47,6 +47,8 @@ const NO_HAND_OVER: Record<string, string> = {
     'The video editor loads with `ssr: false` (EditEntry), and the form opens on a press.',
   'src/app/create-edit/EditPanel.tsx':
     'The video editor loads with `ssr: false` (EditEntry), and the words are drawn once a text is chosen.',
+  'src/app/create-edit/EditVersions.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the field is in a dialog that a press opens.',
   'src/app/create-layout/LayoutAssistantPanel.tsx':
     'Layout Studio loads with `ssr: false` (LayoutStudioEntry), and the panel opens on a press of the bar’s Assistant switch.',
   'src/app/create-layout/LayoutList.tsx':

@@ -3,7 +3,7 @@
  * each sound, which the row is drawn with, and whether a clip holds one picture at an end. Each is
  * made once and kept while the edit is open. One at a time, so they never hold up the film.
  */
-import type { VideoEditSource } from './video-edit-doc';
+import { sourceKey, type VideoEditSource } from './video-edit-doc';
 import type { EditSources } from './video-edit-sources';
 import type { StillEnds } from './video-edit-still';
 import type { EditSoundPeaks } from './video-edit-wave';
@@ -61,16 +61,16 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
 
   return {
     pictures(source) {
-      const known = strips.get(source.id);
+      const known = strips.get(sourceKey(source));
       if (known !== undefined) return known;
       const from = sources.get(source);
       if (from.state !== 'ready' || from.width === 0 || from.seconds === 0) return null;
-      strips.set(source.id, null);
+      strips.set(sourceKey(source), null);
       const { file, seconds } = from;
       const count = Math.min(48, Math.max(3, Math.ceil(seconds * 1.6)));
       later(async () => {
         const image = await (await media()).clipStrip(file, 0, seconds, count, HEIGHT);
-        if (image) strips.set(source.id, { image, count, pictureWidth: image.width / count, seconds });
+        if (image) strips.set(sourceKey(source), { image, count, pictureWidth: image.width / count, seconds });
       });
       return null;
     },
@@ -81,11 +81,12 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       const last = Math.ceil(seconds / MINUTE);
       const first = Math.min(last - 1, Math.max(0, Math.floor(start / MINUTE)));
       const after = Math.min(last, Math.max(first + 1, Math.ceil(end / MINUTE)));
-      const key = `${source.id}/${first}-${after}`;
+      const whole = sourceKey(source);
+      const key = `${whole}:${first}-${after}`;
       const known = peaks.get(key);
       if (known) return known;
-      const read = minutes.get(source.id) ?? new Map<number, readonly number[] | null>();
-      minutes.set(source.id, read);
+      const read = minutes.get(whole) ?? new Map<number, readonly number[] | null>();
+      minutes.set(whole, read);
       const spans = Array.from({ length: after - first }, (_, index) => {
         const minute = first + index;
         const [begins, ends] = [minute * MINUTE, Math.min(seconds, (minute + 1) * MINUTE)];
@@ -96,7 +97,7 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
         read.set(minute, null);
         later(async () => {
           read.set(minute, await (await media()).fileSoundPeaks(file, begins, ends, count));
-          for (const made of peaks.keys()) if (made.startsWith(`${source.id}/`)) peaks.delete(made);
+          for (const made of peaks.keys()) if (made.startsWith(`${whole}:`)) peaks.delete(made);
         });
       }
       if (!spans.some(({ minute }) => read.get(minute))) return null;
@@ -107,14 +108,14 @@ export function createEditStrips(sources: EditSources, media: () => Promise<Medi
       return made;
     },
     holds(source) {
-      const known = holds.get(source.id);
+      const known = holds.get(sourceKey(source));
       if (known !== undefined) return known;
       const from = sources.get(source);
       if (from.state !== 'ready' || from.width === 0 || from.seconds === 0) return null;
-      holds.set(source.id, null);
+      holds.set(sourceKey(source), null);
       const { file, seconds } = from;
       later(async () => {
-        holds.set(source.id, await (await media()).clipHolds(file, seconds));
+        holds.set(sourceKey(source), await (await media()).clipHolds(file, seconds));
       });
       return null;
     },

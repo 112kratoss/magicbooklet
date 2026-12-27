@@ -13,9 +13,11 @@ import { createEditApi } from '@/lib/video-edit-api';
 import type { BringFor } from '@/lib/video-edit-bring';
 import type { VideoEditShot } from '@/lib/video-edit-doc';
 import { editCommandFor, handLed, keyIsTheFields, watchHand, type EditCommand } from '@/lib/video-edit-keys';
-import { addText, duplicateItem, duplicateShot, removeItems, removeShots, setJoin, setLayer, setShot, splitShotAt, splitSoundAt } from '@/lib/video-edit-ops';
+import { tapBeat } from '@/lib/video-edit-moments';
+import { addText, duplicateItem, duplicateShot, holdAt, removeItems, removeShots, setJoin, setLayer, setShot, splitShotAt, splitSoundAt } from '@/lib/video-edit-ops';
 import { editsAreStored } from '@/lib/video-edit-leaving';
 import { openEditRoom, type OpenRoom } from '@/lib/video-edit-room';
+import { filmPicture } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import type { StoredVideoEdit } from '@/lib/video-edits';
 import { EditRoomProvider, editPlanOf, useEditPlan, useEditRoom, useEditSaveState, useEditSource, type EditRoom } from '@/lib/use-video-edit';
@@ -27,9 +29,11 @@ import { EditFilmDesk, filmPlace, useFilmDesk } from './EditFilm';
 import EditKeys from './EditKeys';
 import EditPanel from './EditPanel';
 import EditPicker, { bringFilesIn } from './EditPicker';
+import EditPictures from './EditPictures';
 import EditPlaceholder from './EditPlaceholder';
 import EditRow from './EditRow';
 import EditStage from './EditStage';
+import EditVersions from './EditVersions';
 import { EDIT_DROP_STYLE, EDIT_FRAME_STYLE, EDIT_STACK_STYLE, ROW_FILM_TILE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS;
@@ -106,6 +110,7 @@ function OpenEdit({ edit, session, roomy }: { edit: StoredVideoEdit; session: La
       room,
       hold() {
         holds += 1;
+        room.begin();
         return () => {
           holds -= 1;
           setTimeout(() => {
@@ -144,7 +149,7 @@ function OpenEdit({ edit, session, roomy }: { edit: StoredVideoEdit; session: La
   );
 }
 
-type Dialog = { is: 'picker'; where: BringFor } | { is: 'export' } | { is: 'keys' } | null;
+type Dialog = { is: 'picker'; where: BringFor } | { is: 'export' } | { is: 'keys' } | { is: 'pictures' } | { is: 'versions' } | null;
 
 function EditScreen({ room }: { room: OpenRoom }) {
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -191,8 +196,8 @@ function EditScreen({ room }: { room: OpenRoom }) {
         void bringFilesIn(room, { for: 'row', index: studio.getState().doc.shots.length }, Array.from(event.dataTransfer.files));
       }}
     >
-      <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={showKeys} />
-      <EditStage onAdd={() => add(0)} />
+      <EditBar onExport={() => setDialog({ is: 'export' })} onKeys={showKeys} onVersions={() => { player.pause(); setDialog({ is: 'versions' }); }} />
+      <EditStage onAdd={() => add(0)} onPictures={() => { player.pause(); setDialog({ is: 'pictures' }); }} />
       <EditPanel onAdd={add} onReplace={(shotId) => choose(() => ({ for: 'replace', shotId }))} />
       <EditRow
         onAdd={add}
@@ -204,6 +209,8 @@ function EditScreen({ room }: { room: OpenRoom }) {
       {dialog?.is === 'picker' ? <EditPicker where={dialog.where} onClose={close} /> : null}
       {dialog?.is === 'export' ? <EditExport onClose={close} /> : null}
       {dialog?.is === 'keys' ? <EditKeys onClose={close} /> : null}
+      {dialog?.is === 'pictures' ? <EditPictures onClose={close} /> : null}
+      {dialog?.is === 'versions' ? <EditVersions onClose={close} /> : null}
       {save === 'conflict' ? <Conflict /> : null}
     </div>
   );
@@ -261,26 +268,34 @@ function Conflict() {
   );
 }
 
-/** One picture of a film at thirty a second. */
-const PICTURE_S = 1 / 30;
-
 function runCommand({ studio, player }: EditRoom, command: EditCommand): void {
   const { doc, selection } = studio.getState();
   const { time, playing } = player.getState();
   const plan = editPlanOf(doc);
-  const step = (by: number) => {
+  const { rate = 30 } = doc;
+  const step = (to: number) => {
     player.pause();
-    player.seek(time + by);
+    player.seek(to);
   };
+  // Counted from the picture the playhead is on, so every step lands on the start of one.
+  const picture = filmPicture(time, rate) - 1;
   switch (command) {
     case 'toggle': return playing ? player.pause() : player.play();
-    case 'back': return step(-PICTURE_S);
-    case 'on': return step(PICTURE_S);
-    case 'back-second': return step(-1);
-    case 'on-second': return step(1);
+    case 'back': return step((picture - 1) / rate);
+    case 'on': return step((picture + 1) / rate);
+    case 'back-second': return step(picture / rate - 1);
+    case 'on-second': return step(picture / rate + 1);
     case 'start': return player.seek(0);
     case 'end': return player.seek(plan.length);
     case 'split': return void studio.change((now) => (selection?.kind === 'sound' ? splitSoundAt(now, selection.id, time) : splitShotAt(now, time)));
+    case 'hold': return void studio.change((now) => holdAt(now, time));
+    case 'loop': return void window.dispatchEvent(new CustomEvent('video-edit:loop'));
+    case 'beat': {
+      // The music that is chosen, or the music that is on.
+      const on = plan.sounds.filter(({ item, start, end }) => item.role === 'music' && time >= start && time < end);
+      const music = on.find(({ item }) => item.id === selection?.id) ?? on[0];
+      return music ? void studio.change((now) => tapBeat(now, music.item.id, time), { select: selection }) : undefined;
+    }
     case 'words': return void studio.change((now) => addText(now, time, words.text.first));
     case 'mute': {
       const shot = doc.shots.find(({ id }) => id === selection?.id);
@@ -313,17 +328,26 @@ function runCommand({ studio, player }: EditRoom, command: EditCommand): void {
 
 function useEditorKeys(room: EditRoom, showKeys: () => void): void {
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || keyIsTheFields(event.target, event.key, handLed())) return;
+    const onKey = (event: KeyboardEvent): boolean => {
+      if (event.defaultPrevented || event.isComposing || keyIsTheFields(event.target, event.key, handLed())) return false;
       const command = editCommandFor(event);
-      if (!command) return;
+      if (!command) return false;
       event.preventDefault();
       // The button pressed a moment ago would take the space bar for itself as it is let go.
       if (command === 'toggle' && event.target instanceof HTMLElement && event.target !== document.body) event.target.blur();
       if (command === 'keys') showKeys();
       else runCommand(room, command);
+      return true;
     };
+    // A choice that was pressed by hand would take the arrows and change itself. They step through the film, so they are heard here first.
+    const onChoice = (event: KeyboardEvent) => {
+      if (handLed() && event.target instanceof Element && event.target.closest('[role="radiogroup"]') && onKey(event)) event.stopPropagation();
+    };
+    window.addEventListener('keydown', onChoice, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onChoice, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [room, showKeys]);
 }

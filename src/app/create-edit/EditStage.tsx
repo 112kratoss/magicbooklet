@@ -1,37 +1,45 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { Maximize, Minimize, Pause, Play, Plus, RotateCw, SkipBack, SkipForward } from 'lucide-react';
+import { Camera, LayoutGrid, Maximize, Minimize, Pause, Play, Plus, Repeat, RotateCw, SkipBack, SkipForward } from 'lucide-react';
 
-import { Button, IconButton, Text } from '@/components/DesignSystem';
+import { Button, Text } from '@/components/DesignSystem';
+import { pushToast } from '@/components/feedback-state';
 import { VIDEO_EDIT_ASPECTS, type VideoEditLayer, type VideoEditText } from '@/lib/video-edit-doc';
-import { placeLayer } from '@/lib/video-edit-frame';
-import { setLayer, setText } from '@/lib/video-edit-ops';
+import { editFileNameOf } from '@/lib/video-edit-export-plan';
+import { placeLayer, placeSeen } from '@/lib/video-edit-frame';
+import { placeAt } from '@/lib/video-edit-moments';
+import { setText } from '@/lib/video-edit-ops';
 import { placeWords } from '@/lib/video-edit-paint';
-import { editClock, shotAt, type PlacedItem } from '@/lib/video-edit-time';
+import type { EditSelection } from '@/lib/video-edit-studio';
+import { editClock, filmPicture, layerPlaceAt, shotAt, textPlaceAt, type PlacedItem, type VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
+import { fileOfRoom, useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEditSource, useEditStudio } from '@/lib/use-video-edit';
 
 import { followPointer } from './edit-drag';
-import { EDIT_BOX_CORNER_STYLE, EDIT_BOX_STYLE, EDIT_CANVAS_STYLE, EDIT_CLOCK_STYLE, EDIT_FILM_STYLE, EDIT_STAGE_NOTE_STYLE, EDIT_STAGE_ROOM_STYLE, EDIT_STAGE_STYLE, EDIT_TRANSPORT_STYLE } from './edit-styles';
+import { EditIconButton, useEditWork } from './EditFields';
+import { saveFile } from './edit-save-file';
+import { EDIT_BOX_CORNER_STYLE, EDIT_BOX_STYLE, EDIT_CANVAS_STYLE, EDIT_CLOCK_STYLE, EDIT_FILM_STYLE, EDIT_STAGE_NOTE_STYLE, EDIT_STAGE_ROOM_STYLE, EDIT_STAGE_STYLE, EDIT_TRANSPORT_SIDE_STYLE, EDIT_TRANSPORT_STYLE, EDIT_TRANSPORT_TIGHT_SIDE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.stage;
+/** Narrower than this, in page pixels, the buttons under the film are smaller and carry no words. */
+const TIGHT = 580;
 
 /** Somewhere to measure words without drawing them. */
 let measuring: CanvasRenderingContext2D | null = null;
 const measureContext = () => (measuring ??= document.createElement('canvas').getContext('2d'));
 
-/** The size a film of this shape has in a room, in page pixels. */
-function useFilmSize(ratio: number): { room: RefObject<HTMLDivElement | null>; width: number; height: number } {
+/** The size a film of this shape has in a room, in page pixels, and how wide that room is. */
+function useFilmSize(ratio: number): { room: RefObject<HTMLDivElement | null>; width: number; height: number; across: number } {
   const room = useRef<HTMLDivElement | null>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [size, setSize] = useState({ width: 0, height: 0, across: 0 });
   useLayoutEffect(() => {
     const element = room.current;
     if (!element) return;
     const measure = () => {
       const { clientWidth, clientHeight } = element;
       const width = Math.min(clientWidth, clientHeight * ratio);
-      setSize({ width: Math.floor(width), height: Math.floor(width / ratio) });
+      setSize({ width: Math.floor(width), height: Math.floor(width / ratio), across: clientWidth });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -43,25 +51,39 @@ function useFilmSize(ratio: number): { room: RefObject<HTMLDivElement | null>; w
 
 /** The box around the words or the picture that is chosen: dragged it moves it, by its corner it makes it larger. */
 function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> | PlacedItem<VideoEditLayer>; width: number; height: number }) {
-  const { studio, siteFamily } = useEditRoom();
-  const { item } = placed;
+  const { studio, player, siteFamily } = useEditRoom();
+  // What moves along the film stands where it does at this moment, and is set down for this moment.
+  const time = useEditPlayer((state) => state.time);
+  const { item, start, end } = placed;
   const isText = 'words' in item;
   const source = useEditSource('source' in item ? item.source : { kind: 'file', id: item.id, name: '', type: 'image/png', bytes: 1 });
   let box: { x: number; y: number; width: number; height: number; turn: number };
+  // What is dragged is the whole of it, though its sides may be cut and the box stand round what is left.
+  let whole: { x: number; y: number };
+  let size: number;
   if (isText) {
     const context = measureContext();
     if (!context) return null;
-    const block = placeWords(context, item, { width, height }, siteFamily);
+    const stands = { ...item, ...textPlaceAt({ item, start, end }, time) };
+    const block = placeWords(context, stands, { width, height }, siteFamily);
+    size = stands.size;
     box = { x: block.x, y: block.y, width: block.width + 16, height: block.height + 8, turn: 0 };
+    whole = box;
   } else {
     if (source.state !== 'ready') return null;
-    const at = placeLayer(item, source, { width, height });
-    box = { x: at.x, y: at.y, width: at.width, height: at.height, turn: item.turn };
+    const stands = layerPlaceAt({ item, start, end }, time);
+    whole = placeLayer(stands, source, { width, height });
+    const seen = placeSeen(placeLayer(stands, source, { width, height }), source, item.crop);
+    size = stands.width;
+    box = { x: seen.x, y: seen.y, width: seen.width, height: seen.height, turn: stands.turn };
   }
-  const change = (patch: { x?: number; y?: number; size?: number; width?: number }) => studio.change(
-    (doc) => (isText ? setText(doc, item.id, patch) : setLayer(doc, item.id, { x: patch.x, y: patch.y, width: patch.width })),
-    { gesture: 'held-box' },
-  );
+  const place = (patch: { x?: number; y?: number; size?: number; width?: number }) => studio.change((doc) => {
+    if (!isText) return placeAt(doc, item.id, player.getState().time, { layer: { x: patch.x, y: patch.y, width: patch.width } });
+    // How wide its lines may be is the words' own, wherever they stand.
+    const { width: wide, ...where } = patch;
+    const put = placeAt(doc, item.id, player.getState().time, { text: where });
+    return put.ok && wide !== undefined ? setText(put.doc, item.id, { width: wide }) : put;
+  }, { gesture: 'held-box' });
   // Near the middle of the film it settles on the middle.
   const settle = (value: number) => (Math.abs(value - 0.5) < 0.012 ? 0.5 : value);
   return (
@@ -71,7 +93,7 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
       data-edit-held={item.id}
       onPointerDown={(event) => {
         event.stopPropagation();
-        followPointer(event, { move: (dx, dy) => change({ x: settle(item.x + dx / width), y: settle(item.y + dy / height) }), end: () => studio.settle(), slack: 2 });
+        followPointer(event, { move: (dx, dy) => place({ x: settle((whole.x + dx) / width), y: settle((whole.y + dy) / height) }), end: () => studio.settle(), slack: 2 });
       }}
     >
       <div
@@ -82,7 +104,7 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
           followPointer(event, {
             move: (dx, dy) => {
               const larger = Math.max(0.1, 1 + (dx / Math.max(20, box.width) + dy / Math.max(20, box.height)));
-              change(isText ? { size: item.size * larger, width: Math.min(1, item.width * Math.max(1, larger)) } : { width: item.width * larger });
+              place(isText ? { size: size * larger, width: Math.min(1, item.width * Math.max(1, larger)) } : { width: size * larger });
             },
             end: () => studio.settle(),
             slack: 2,
@@ -137,19 +159,68 @@ function ClipNote({ shotId }: { shotId: string }) {
   );
 }
 
-export default function EditStage({ onAdd }: { onAdd: () => void }) {
-  const { player } = useEditRoom();
+/** What is played over and over: what is chosen, a join with a little on either side of it, or the whole film. */
+function partToLoop(plan: VideoEditPlan, selection: EditSelection): { start: number; end: number } {
+  const shot = plan.shots.find((placed) => placed.shot.id === selection?.id);
+  if (shot && selection?.kind === 'join') return { start: Math.max(0, shot.start - 1), end: Math.min(plan.length, shot.start + shot.join + 1) };
+  return shot ?? [...plan.texts, ...plan.layers, ...plan.sounds].find((placed) => placed.item.id === selection?.id) ?? { start: 0, end: plan.length };
+}
+
+/** Where the film is and how long it is, by the clock or counted in its pictures: a press goes from one to the other. */
+function Clock({ time, length, rate, tight }: { time: number; length: number; rate: number; tight: boolean }) {
+  const [counted, setCounted] = useState(false);
+  const all = Math.round(length * rate);
+  return (
+    <button type="button" className="ui-focus-ring" style={EDIT_CLOCK_STYLE} title={counted ? words.timed : words.counted} aria-label={counted ? words.timed : words.counted} onClick={() => setCounted(!counted)}>
+      <Text as="span" variant="bodySm" className="text-[var(--ui-text-primary)]">
+        <span data-edit-clock={counted ? 'pictures' : 'time'}>{counted ? words.picture(Math.min(Math.max(1, all), filmPicture(time, rate))) : editClock(time)}</span>
+      </Text>
+      {tight ? null : <Text as="span" variant="bodySm"> / {counted ? all : editClock(length)}</Text>}
+    </button>
+  );
+}
+
+export default function EditStage({ onAdd, onPictures }: { onAdd: () => void; onPictures: () => void }) {
+  const room = useEditRoom();
+  const { player, studio, media } = room;
   const doc = useEditDoc();
   const plan = useEditPlan();
   const time = useEditPlayer((state) => state.time);
   const playing = useEditPlayer((state) => state.playing);
   const waiting = useEditPlayer((state) => state.waiting);
   const selection = useEditStudio((state) => state.selection);
-  const { studio } = useEditRoom();
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const whole = useRef<HTMLDivElement | null>(null);
-  const { room, width, height } = useFilmSize(VIDEO_EDIT_ASPECTS[doc.aspect]);
+  const { room: stageRoom, width, height, across } = useFilmSize(VIDEO_EDIT_ASPECTS[doc.aspect]);
+  const tight = across > 0 && across < TIGHT;
+  const side = tight ? EDIT_TRANSPORT_TIGHT_SIDE_STYLE : EDIT_TRANSPORT_SIDE_STYLE;
   const [isFull, setFull] = useState(false);
+  const [looping, setLooping] = useState(false);
+  const { busy, run } = useEditWork<'keep'>();
+  const { rate = 30 } = doc;
+
+  useEffect(() => {
+    player.loop(looping ? partToLoop(plan, selection) : null);
+  }, [player, looping, plan, selection]);
+  useEffect(() => {
+    // Turned on, it plays at once: that is what it was pressed for.
+    const turn = () => {
+      setLooping(!looping);
+      if (looping || player.getState().playing) return;
+      player.loop(partToLoop(plan, selection));
+      player.play();
+    };
+    window.addEventListener('video-edit:loop', turn);
+    return () => window.removeEventListener('video-edit:loop', turn);
+  }, [player, looping, plan, selection]);
+  const keep = () => run('keep', async () => {
+    player.pause();
+    const at = player.getState().time;
+    const picture = await (await media()).pictureAt(studio.getState().doc, at, fileOfRoom(room), room.siteFamily);
+    if (!picture) throw new Error('Nothing was drawn.');
+    saveFile(picture, editFileNameOf(`${studio.getState().doc.name} ${filmPicture(at, rate)}`, 'png'));
+    pushToast({ tone: 'success', message: words.kept });
+  }, () => pushToast({ tone: 'error', message: words.notKept }));
 
   useEffect(() => {
     player.attach(canvas.current);
@@ -172,7 +243,7 @@ export default function EditStage({ onAdd }: { onAdd: () => void }) {
   const held = !playing && selection ? onNow.find((placed) => placed.item.id === selection.id) : undefined;
   return (
     <section ref={whole} style={EDIT_STAGE_STYLE} aria-label={words.label} data-edit-stage>
-      <div ref={room} style={EDIT_STAGE_ROOM_STYLE}>
+      <div ref={stageRoom} style={EDIT_STAGE_ROOM_STYLE}>
         <div style={{ ...EDIT_FILM_STYLE, width, height, visibility: width > 0 ? 'visible' : 'hidden' }}>
           <canvas
             ref={canvas}
@@ -198,23 +269,26 @@ export default function EditStage({ onAdd }: { onAdd: () => void }) {
         {waiting && here ? <span className="sr-only" role="status">{words.waiting}</span> : null}
       </div>
       <div style={EDIT_TRANSPORT_STYLE}>
-        <div style={EDIT_CLOCK_STYLE}>
-          <Text as="span" variant="bodySm" className="text-[var(--ui-text-primary)]">
-            <span data-edit-clock>{editClock(time)}</span>
-          </Text>
-          <Text as="span" variant="bodySm"> / {editClock(plan.length)}</Text>
-        </div>
+        <div style={side}><Clock time={time} length={plan.length} rate={rate} tight={tight} /></div>
         <div className="flex flex-1 items-center justify-center gap-1">
-          <IconButton icon={SkipBack} label={words.toStart} onClick={() => player.seek(0)} />
-          <Button variant="secondary" icon={playing ? Pause : Play} iconPosition="start" disabled={empty} onClick={() => (playing ? player.pause() : player.play())} className="min-w-28">
-            {playing ? words.pause : words.play}
-          </Button>
-          <IconButton icon={SkipForward} label={words.next} onClick={() => player.seek(plan.shots.find((placed) => placed.start > time + 0.01)?.start ?? plan.length)} />
+          <EditIconButton icon={SkipBack} label={words.toStart} small={tight} onClick={() => player.seek(0)} />
+          {tight ? (
+            <EditIconButton icon={playing ? Pause : Play} label={playing ? words.pause : words.play} small disabled={empty} onClick={() => (playing ? player.pause() : player.play())} />
+          ) : (
+            <Button variant="secondary" icon={playing ? Pause : Play} iconPosition="start" disabled={empty} onClick={() => (playing ? player.pause() : player.play())} className="min-w-28">
+              {playing ? words.pause : words.play}
+            </Button>
+          )}
+          <EditIconButton icon={SkipForward} label={words.next} small={tight} onClick={() => player.seek(plan.shots.find((placed) => placed.start > time + 0.01)?.start ?? plan.length)} />
+          <EditIconButton icon={Repeat} label={words.loop} small={tight} pressed={looping} disabled={empty} onClick={() => window.dispatchEvent(new CustomEvent('video-edit:loop'))} />
         </div>
-        <div className="flex items-center justify-end" style={{ flex: '0 1 7.5rem', minWidth: '2.75rem' }}>
-          <IconButton
+        <div style={{ ...side, justifyContent: 'flex-end' }}>
+          <EditIconButton icon={Camera} label={words.keep} small={tight} disabled={empty || busy !== null} onClick={keep} />
+          <EditIconButton icon={LayoutGrid} label={words.all} small={tight} disabled={empty} onClick={onPictures} />
+          <EditIconButton
             icon={isFull ? Minimize : Maximize}
             label={isFull ? words.leaveFull : words.full}
+            small={tight}
             onClick={() => void (isFull ? document.exitFullscreen() : whole.current?.requestFullscreen?.())?.catch(() => {})}
           />
         </div>

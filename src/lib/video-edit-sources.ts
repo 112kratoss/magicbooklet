@@ -3,7 +3,7 @@
  * memory with its real length and size. A clip is downloaded whole and played from there, so moving
  * through the film is immediate and the export reads what was already fetched.
  */
-import type { VideoEditSource } from './video-edit-doc';
+import { cardInk, forwards, sourceKey, type VideoEditSource, type VideoEditStock } from './video-edit-doc';
 import type { EditFiles } from './video-edit-files';
 import type { EditCreation, EditLibrary } from './video-edit-library';
 
@@ -32,8 +32,10 @@ export interface EditSources {
   get(source: VideoEditSource): EditSourceState;
   /** What the library says of a creation, without fetching its file: a take that is not in use. Undefined until it has answered, null where there is none. */
   listed(id: string): EditCreation | null | undefined;
-  /** Called with a source's id whenever what is known of it changes. */
-  subscribe(listener: (id: string) => void): () => void;
+  /** The sound of a source at another pitch, as an address in this page. Null while it is being made, and where it cannot be. */
+  voice(source: VideoEditSource, pitch: number): string | null;
+  /** Called with a source's key (sourceKey) whenever what is known of it changes. */
+  subscribe(listener: (key: string) => void): () => void;
   /** Tries again: after a failure to load, or once a file was put back. */
   retry(source: VideoEditSource): void;
   /** Tells what is known already, from a list just read, so it is not asked for again. */
@@ -106,14 +108,37 @@ async function download(url: string, onPart: (part: number) => void, signal: Abo
   return new Blob(parts, { type });
 }
 
+type Media = Pick<typeof import('./video-edit-media'), 'turnedFile' | 'pitchedFile'>;
+
 export interface EditSourcesDeps {
   library: EditLibrary;
   files: EditFiles;
+  /** What makes a copy of a file that plays backwards, or at another pitch. */
+  media: () => Promise<Media>;
   /** Told of each creation still being filmed that this page is watching, how it ended, and when the page stops watching. */
   onFilming?: (id: string, state: 'following' | 'ready' | 'failed' | 'left') => void;
 }
 
-export function createEditSources({ library, files, onFilming = () => {} }: EditSourcesDeps): EditSources {
+/** Copies at another pitch that are kept: a slider goes past many on its way. */
+const VOICES_KEPT = 16;
+
+/** A plain colour as a picture, so everything that shows a picture shows it. */
+function cardState(ink: string): EditSourceReady {
+  const canvas = document.createElement('canvas');
+  Object.assign(canvas, { width: 64, height: 36 });
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = ink;
+    context.fillRect(0, 0, 64, 36);
+  }
+  const url = canvas.toDataURL('image/png');
+  return { state: 'ready', file: new Blob([]), url, poster: url, name: '', seconds: 0, width: 64, height: 36 };
+}
+
+export function createEditSources({ library, files, media, onFilming = () => {} }: EditSourcesDeps): EditSources {
+  const voices = new Map<string, string | null>();
+  /** The pitch last asked for of each source: the others a slider went past are not made. */
+  const pitches = new Map<string, number>();
   const states = new Map<string, EditSourceState>();
   const listeners = new Set<(id: string) => void>();
   const known = new Map<string, { creation: EditCreation | null; at: number }>();
@@ -250,7 +275,49 @@ export function createEditSources({ library, files, onFilming = () => {} }: Edit
     filmingAsk = Math.min(FILMING_ASK_MOST_MS, filmingAsk * 1.3);
   };
 
+  /** A copy that plays backwards is made once what it is a copy of is here. */
+  const beginTurned = (source: VideoEditSource) => {
+    const key = sourceKey(source);
+    const filmed = forwards(source);
+    const look = (): boolean => {
+      const from = get(filmed);
+      if (from.state !== 'ready') {
+        // What it is a copy of says how it stands: on its way, or gone.
+        set(key, from.state === 'loading' ? { ...from, part: from.part / 2 } : from);
+        return from.state === 'loading' || from.state === 'filming';
+      }
+      const { file, seconds, width, poster, name } = from;
+      set(key, { state: 'loading', poster, name, part: 0.5 });
+      waiting.push(async () => {
+        try {
+          const turned = await (await media()).turnedFile(file, seconds, width > 0 ? 'clip' : 'sound', (part) => set(key, { state: 'loading', poster, name, part: 0.5 + part / 2 }), stop.signal);
+          await open(key, turned, width > 0 ? 'video' : 'audio', poster, name);
+        } catch {
+          set(key, { state: 'broken', poster, name });
+        }
+      });
+      run();
+      return false;
+    };
+    if (!look()) return;
+    const listener = (changed: string) => {
+      if (changed === source.id && !look()) listeners.delete(listener);
+    };
+    listeners.add(listener);
+  };
+
   const begin = (source: VideoEditSource) => {
+    if (source.back) {
+      beginTurned(source);
+      return;
+    }
+    if (source.kind === 'card') return;
+    if (source.kind === 'stock') {
+      void import('./video-edit-stock').then(({ STOCK_RATE, makeStock }) => import('./video-edit-sound').then(({ wavOf }) => (
+        open(source.id, new Blob([wavOf(makeStock(source.id.slice('stock-'.length) as VideoEditStock), STOCK_RATE)], { type: 'audio/wav' }), 'audio', null, '')
+      ))).catch(() => set(source.id, { state: 'offline', ...NOTHING }));
+      return;
+    }
     if (source.kind === 'file') {
       set(source.id, { state: 'loading', poster: null, name: source.name, part: 0 });
       files.read(source).then(
@@ -267,18 +334,55 @@ export function createEditSources({ library, files, onFilming = () => {} }: Edit
     else ask(source.id);
   };
 
-  const get = (source: VideoEditSource): EditSourceState => {
-    const now = states.get(source.id);
+  function get(source: VideoEditSource): EditSourceState {
+    const key = sourceKey(source);
+    const now = states.get(key);
     if (now) return now;
     // Known to be on its way before anybody is told, so one render never starts it twice.
-    const first: EditSourceState = { state: 'loading', poster: creationOf(source.id)?.poster ?? null, name: source.kind === 'file' ? source.name : creationOf(source.id)?.name ?? '', part: 0 };
-    states.set(source.id, first);
+    const first: EditSourceState = source.kind === 'card'
+      ? cardState(cardInk(source))
+      : { state: 'loading', poster: creationOf(source.id)?.poster ?? null, name: source.kind === 'file' ? source.name : creationOf(source.id)?.name ?? '', part: 0 };
+    states.set(key, first);
     queueMicrotask(() => begin(source));
     return first;
-  };
+  }
 
   return {
     get,
+    voice(source, pitch) {
+      const from = get(source);
+      if (pitch === 0 || from.state !== 'ready' || from.seconds === 0) return null;
+      const key = sourceKey(source);
+      const name = `${key}@${pitch}`;
+      const known = voices.get(name);
+      if (known !== undefined) {
+        // The one used last is the one let go last.
+        voices.delete(name);
+        voices.set(name, known);
+        return known;
+      }
+      pitches.set(key, pitch);
+      voices.set(name, null);
+      waiting.push(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (pitches.get(key) !== pitch || stop.signal.aborted) {
+          voices.delete(name);
+          return;
+        }
+        const made = await media().then((parts) => parts.pitchedFile(from.file, from.seconds, pitch, stop.signal)).catch(() => null);
+        if (stop.signal.aborted) return;
+        if (made) voices.set(name, URL.createObjectURL(made));
+        for (const [old, url] of voices) {
+          if (voices.size <= VOICES_KEPT) break;
+          if (!url || old === name) continue;
+          URL.revokeObjectURL(url);
+          voices.delete(old);
+        }
+        tell(key);
+      });
+      run();
+      return null;
+    },
     listed(id) {
       const heard = known.get(id);
       if (heard) {
@@ -296,7 +400,7 @@ export function createEditSources({ library, files, onFilming = () => {} }: Edit
       return () => listeners.delete(listener);
     },
     retry(source) {
-      const now = states.get(source.id);
+      const now = states.get(sourceKey(source));
       if (now?.state === 'ready' || now?.state === 'loading') return;
       known.delete(source.id);
       begin(source);
@@ -307,10 +411,11 @@ export function createEditSources({ library, files, onFilming = () => {} }: Edit
     settled(source) {
       const now = get(source);
       if (now.state !== 'loading') return Promise.resolve(now);
+      const wanted = sourceKey(source);
       return new Promise((resolve) => {
-        const listener = (id: string) => {
-          if (id !== source.id) return;
-          const next = states.get(id);
+        const listener = (key: string) => {
+          if (key !== wanted) return;
+          const next = states.get(key);
           if (!next || next.state === 'loading') return;
           listeners.delete(listener);
           resolve(next);
@@ -324,6 +429,8 @@ export function createEditSources({ library, files, onFilming = () => {} }: Edit
       if (filmingTimer) clearTimeout(filmingTimer);
       document.removeEventListener('visibilitychange', watchFilming);
       for (const state of states.values()) if (state.state === 'ready') URL.revokeObjectURL(state.url);
+      for (const url of voices.values()) if (url) URL.revokeObjectURL(url);
+      voices.clear();
       states.clear();
       listeners.clear();
       waiting.length = 0;

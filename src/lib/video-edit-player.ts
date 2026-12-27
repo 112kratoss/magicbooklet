@@ -3,10 +3,11 @@
  * painter the export uses, and every sound through one mixer so it can be louder than it was filmed,
  * faded and brought down under a voice. No React: the page tells it the document and hears the time.
  */
-import { editTime, type VideoEditDoc, type VideoEditSource } from './video-edit-doc';
+import { editTime, type VideoEditDoc, type VideoEditSoundEffect, type VideoEditSource } from './video-edit-doc';
 import type { EditPainter, EditPicture } from './video-edit-paint';
 import type { EditSources } from './video-edit-sources';
-import { planVideoEdit, screenAt, shotAt, shotVolumeAt, soundVolumeAt, sourceTime, type PlacedShot, type VideoEditPlan } from './video-edit-time';
+import { pictureStep, pictureTime, planVideoEdit, screenAt, shotAt, shotVolumeAt, soundSourceTime, soundTime, soundVolumeAt, sourceTime, speedAt, type PlacedShot, type VideoEditPlan } from './video-edit-time';
+import { EFFECT_TAIL_S, effectNodes } from './video-edit-voice';
 
 export interface EditPlayerState {
   time: number;
@@ -24,6 +25,8 @@ export interface EditPlayer {
   resize(width: number, height: number): void;
   /** Plays from where it stands; with `until`, only as far as that moment. */
   play(until?: number): void;
+  /** Plays this part over and over, from the next time it plays. Null plays the film once. */
+  loop(part: { start: number; end: number } | null): void;
   pause(): void;
   seek(time: number): void;
   getState(): EditPlayerState;
@@ -35,6 +38,9 @@ type Media = {
   element: HTMLVideoElement | HTMLAudioElement;
   url: string;
   gain: GainNode | null;
+  /** What stands behind its volume: an effect's nodes, or nothing. */
+  effect: VideoEditSoundEffect | undefined;
+  behind: AudioNode | null;
   wanted: number;
 };
 
@@ -43,6 +49,13 @@ const AHEAD_S = 4;
 const BEHIND_S = 0.6;
 /** What is this far off is let run and leaned back into step; anything further is moved there. */
 const LEAN_S = 0.2;
+/** The slowest and the quickest a browser plays anything. */
+const SLOWEST = 0.0625;
+const QUICKEST = 16;
+/** Where a clip stands still it is put this far past the moment, so a moment on the edge of a picture is that picture. */
+const PAST_EDGE_S = 0.002;
+/** The pictures of a shot drawn fewer times a second are kept no larger than this. */
+const KEPT_ACROSS = 1280;
 
 export function createEditPlayer({ sources, painter }: { sources: EditSources; painter: EditPainter }): EditPlayer {
   let plan: VideoEditPlan = planVideoEdit({ v: 1, name: '', aspect: '16:9', shots: [], layers: [], texts: [], sounds: [] });
@@ -53,7 +66,11 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
   const listeners = new Set<() => void>();
   const media = new Map<string, Media>();
   const pictures = new Map<string, HTMLImageElement>();
+  /** The drawing a shot stands on, where it is drawn fewer times a second than it was filmed. */
+  const kept = new Map<string, { step: number; canvas: HTMLCanvasElement }>();
   let audio: AudioContext | null = null;
+  let mixer: AudioNode | null = null;
+  let over: { start: number; end: number } | null = null;
   let frame = 0;
   let last = 0;
   let turns = 0;
@@ -82,26 +99,33 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
   const close = (item: Media) => {
     item.element.pause();
     item.gain?.disconnect();
+    item.behind?.disconnect();
     item.element.removeAttribute('src');
     item.element.load();
   };
 
   /** The element that plays this item, made when it is first wanted. Null while its file is not here. */
-  const elementFor = (key: string, source: VideoEditSource, kind: 'video' | 'audio'): Media | null => {
+  const elementFor = (key: string, source: VideoEditSource, kind: 'video' | 'audio', effect?: VideoEditSoundEffect, pitch?: number): Media | null => {
     const from = sources.get(source);
     if (from.state !== 'ready') return null;
+    // At another pitch it is a copy that is heard; until that is made, it is heard as it was.
+    const url = (pitch ? sources.voice(source, pitch) : null) ?? from.url;
     const now = media.get(key);
-    if (now && now.url === from.url) {
+    if (now && now.url === url) {
       now.wanted = turns;
+      if (now.effect !== effect) {
+        now.effect = effect;
+        route(now);
+      }
       return now;
     }
     if (now) close(now);
     const element = document.createElement(kind);
     element.preload = 'auto';
     if (element instanceof HTMLVideoElement) element.playsInline = true;
-    element.src = from.url;
+    element.src = url;
     for (const event of ['seeked', 'loadeddata', 'canplay']) element.addEventListener(event, () => request());
-    const made: Media = { element, url: from.url, gain: null, wanted: turns };
+    const made: Media = { element, url, gain: null, effect, behind: null, wanted: turns };
     connect(made);
     media.set(key, made);
     return made;
@@ -112,10 +136,27 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
     try {
       item.gain = audio.createGain();
       item.gain.gain.value = 0;
-      audio.createMediaElementSource(item.element).connect(item.gain).connect(audio.destination);
+      audio.createMediaElementSource(item.element).connect(item.gain);
+      route(item);
     } catch {
       item.gain = null;
     }
+  }
+
+  /** Leads a sound from its volume to the mixer, through its effect where it has one. What rings on after it is quiet still rings. */
+  function route(item: Media): void {
+    if (!audio || !mixer || !item.gain) return;
+    item.gain.disconnect();
+    item.behind?.disconnect();
+    item.behind = null;
+    if (!item.effect) {
+      item.gain.connect(mixer);
+      return;
+    }
+    const { in: into, out } = effectNodes(audio, item.effect);
+    item.gain.connect(into);
+    out.connect(mixer);
+    item.behind = out;
   }
 
   const loudness = (item: Media, volume: number) => {
@@ -127,15 +168,18 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
   /** Puts an element where the film is, and has it play or wait there. Answers how far off it was. */
   const follow = (item: Media, at: number, speed: number, play: boolean, volume: number, lean: boolean): number => {
     const { element } = item;
-    const off = element.currentTime - at;
-    if (element.playbackRate !== speed) element.playbackRate = speed;
+    // In small steps: a browser starts its sound afresh at every new pace.
+    const pace = Math.min(QUICKEST, Math.max(SLOWEST, Math.round(speed * 25) / 25));
+    if (element.playbackRate !== pace) element.playbackRate = pace;
     loudness(item, play ? volume : 0);
     if (!play) {
+      const off = element.currentTime - at - PAST_EDGE_S;
       if (!element.paused) element.pause();
-      if (Math.abs(off) > 0.012 && !element.seeking) element.currentTime = at;
+      if (Math.abs(off) > 0.012 && !element.seeking) element.currentTime = at + PAST_EDGE_S;
       return off;
     }
-    if (Math.abs(off) > (lean ? LEAN_S * Math.max(1, speed) : 0.12) && !element.seeking) element.currentTime = at;
+    const off = element.currentTime - at;
+    if (Math.abs(off) > (lean ? LEAN_S * Math.max(0.3, speed) : 0.12) && !element.seeking) element.currentTime = at;
     if (element.paused) void element.play().catch(() => {});
     return off;
   };
@@ -155,13 +199,37 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
       return from.poster ? picture(from.poster) : null;
     };
     painter.paint(context, plan, time, stage, {
-      shot: ({ placed }) => visual(placed.shot.id, placed.shot.source, placed.shot.media === 'picture'),
+      shot: ({ placed }) => {
+        const { shot } = placed;
+        const seen = visual(shot.id, shot.source, shot.media === 'picture' && shot.of === undefined);
+        return shot.drawn && state.playing && seen ? drawnBy(placed, time, seen) : seen;
+      },
       layer: ({ item }) => visual(item.id, item.source, item.media === 'picture'),
       held: state.playing ? null : held,
     });
   };
 
-  const near = (placed: { start: number; end: number }, time: number) => placed.end > time - BEHIND_S && placed.start < time + AHEAD_S;
+  /** The drawing that is on: a new one only when its time has come, whatever the clip under it shows by then. */
+  const drawnBy = (placed: PlacedShot, time: number, seen: EditPicture): EditPicture => {
+    const step = pictureStep(placed, time);
+    let now = kept.get(placed.shot.id);
+    if (!now) {
+      now = { step: -1, canvas: document.createElement('canvas') };
+      kept.set(placed.shot.id, now);
+    }
+    const { canvas: on } = now;
+    if (now.step !== step) {
+      const less = Math.min(1, KEPT_ACROSS / Math.max(seen.width, seen.height));
+      const [width, height] = [Math.round(seen.width * less), Math.round(seen.height * less)];
+      if (on.width !== width || on.height !== height) Object.assign(on, { width, height });
+      on.getContext('2d')?.drawImage(seen.image, 0, 0, width, height);
+      now.step = step;
+    }
+    return { image: on, width: on.width, height: on.height };
+  };
+
+  const near = (placed: { start: number; end: number }, time: number, after = 0) => placed.end + after > time - BEHIND_S && placed.start < time + AHEAD_S;
+  const tailOf = (effect: VideoEditSoundEffect | undefined): number => (effect ? EFFECT_TAIL_S[effect] : 0);
 
   const step = (now: number) => {
     frame = 0;
@@ -174,13 +242,13 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
     // The clip under the playhead leads: the film waits for it, and leans towards where it really is.
     const here = shotAt(plan, time);
     let waiting = false;
-    if (playing && here && here.shot.media === 'clip') {
+    if (playing && here && (here.shot.media === 'clip' || here.shot.of !== undefined)) {
       const from = sources.get(here.shot.source);
-      const lead = elementFor(here.shot.id, here.shot.source, 'video');
+      const lead = elementFor(here.shot.id, here.shot.source, 'video', here.shot.pitch ? undefined : here.shot.effect);
       if (from.state === 'loading') waiting = true;
       else if (lead && (lead.element.readyState < 2 || lead.element.seeking)) waiting = true;
-      else if (lead && !lead.element.paused) {
-        const off = (lead.element.currentTime - sourceTime(here, time)) / here.shot.speed;
+      else if (lead && here.shot.of === undefined && !lead.element.paused) {
+        const off = (lead.element.currentTime - sourceTime(here, time)) / Math.max(0.25, speedAt(here, time));
         if (Math.abs(off) < LEAN_S) time += off * 0.12;
       }
     }
@@ -188,19 +256,34 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
     let ended = false;
     const stop = Math.min(plan.length, until ?? plan.length);
     if (playing && time >= stop) {
-      time = stop;
-      ended = true;
-    }
+      const again = over && until === null ? over : null;
+      time = again ? Math.min(again.start, stop) : stop;
+      ended = !again;
+    } else if (playing && over && until === null && time >= over.end) time = Math.min(over.start, plan.length);
     const run = playing && !waiting && !ended;
 
     const onScreen = new Set(screenAt(plan, time).shots.map((on) => on.placed));
     const lead = shotAt(plan, time);
     for (const placed of plan.shots) {
-      if (placed.shot.media === 'picture' || !(near(placed, time) || onScreen.has(placed))) continue;
-      const item = elementFor(placed.shot.id, placed.shot.source, 'video');
-      if (!item) continue;
-      const on = onScreen.has(placed);
-      follow(item, sourceTime(placed, on ? time : Math.max(placed.start, Math.min(placed.end, time))), placed.shot.speed, run && on, shotVolumeAt(plan, placed, time), placed === lead);
+      const { shot, from, to } = placed;
+      const still = shot.media === 'picture';
+      if ((still && shot.of === undefined) || !(near(placed, time) || onScreen.has(placed) || near({ start: from, end: to }, time, tailOf(shot.effect)))) continue;
+      const seen = onScreen.has(placed);
+      if (still) {
+        const item = elementFor(shot.id, shot.source, 'video');
+        if (item) follow(item, shot.of ?? 0, 1, false, 0, false);
+        continue;
+      }
+      // Its sound may begin before its picture and end after it: one clip plays both.
+      const heard = time >= from && time < to;
+      const at = run && (seen || heard) ? soundTime(placed, time) : seen ? pictureTime(placed, time) : soundTime(placed, Math.min(from, placed.start) > time ? Math.min(from, placed.start) : Math.min(Math.max(to, placed.end), time));
+      const speed = speedAt(placed, time);
+      const volume = shotVolumeAt(plan, placed, time);
+      const item = elementFor(shot.id, shot.source, 'video', shot.pitch ? undefined : shot.effect);
+      if (item) follow(item, Math.min(shot.long, Math.max(0, at)), speed, run && (seen || (heard && !shot.pitch)), shot.pitch ? 0 : volume, placed === lead);
+      if (!shot.pitch) continue;
+      const voice = elementFor(`${shot.id}/voice`, shot.source, 'audio', shot.effect, shot.pitch);
+      if (voice) follow(voice, Math.min(shot.long, Math.max(0, at)), speed, run && heard, volume, false);
     }
     for (const placed of plan.layers) {
       if (placed.item.media === 'picture' || !near(placed, time)) continue;
@@ -209,12 +292,13 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
       if (item) follow(item, placed.item.in + Math.min(placed.end - placed.start, Math.max(0, time - placed.start)), 1, run && on, placed.item.muted ? 0 : placed.item.volume, false);
     }
     for (const placed of plan.sounds) {
-      if (!near(placed, time)) continue;
-      const from = sources.get(placed.item.source);
+      const { item: sound, start, end } = placed;
+      if (!near(placed, time, tailOf(sound.effect))) continue;
+      const from = sources.get(sound.source);
       // A clip's sound on its own is played from the clip.
-      const item = elementFor(placed.item.id, placed.item.source, from.state === 'ready' && from.width > 0 ? 'video' : 'audio');
-      const on = time >= placed.start && time < placed.end;
-      if (item) follow(item, placed.item.in + Math.max(0, time - placed.start), 1, run && on, soundVolumeAt(plan, placed, time), false);
+      const item = elementFor(sound.id, sound.source, from.state === 'ready' && from.width > 0 && !sound.pitch ? 'video' : 'audio', sound.effect, sound.pitch);
+      const on = time >= start && time < end;
+      if (item) follow(item, soundSourceTime(placed, Math.min(end, Math.max(start, time))), sound.speed ?? 1, run && on, soundVolumeAt(plan, placed, time), false);
     }
     // What is no longer near is closed: a browser gives a page only so many clips at once.
     for (const [key, item] of media) {
@@ -222,6 +306,7 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
       close(item);
       media.delete(key);
     }
+    for (const id of kept.keys()) if (![...onScreen].some((placed) => placed.shot.id === id)) kept.delete(id);
 
     drawn(time);
     if (ended) tell({ time, playing: false, waiting: false });
@@ -265,12 +350,25 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
       // Made in the press itself: a browser starts no sound that a hand did not ask for.
       if (!audio && typeof AudioContext !== 'undefined') {
         audio = new AudioContext();
+        // Where many loud sounds meet, the export brings them down (limitSound); this does it while they play.
+        const most = audio.createDynamicsCompressor();
+        most.threshold.value = -2;
+        most.knee.value = 0;
+        most.ratio.value = 20;
+        most.attack.value = 0.002;
+        most.release.value = 0.08;
+        most.connect(audio.destination);
+        mixer = most;
         for (const item of media.values()) connect(item);
       }
       void audio?.resume();
       last = performance.now();
-      tell({ playing: true, time: state.time >= plan.length - 0.02 ? 0 : state.time });
+      const from = over && until === null && (state.time < over.start || state.time >= over.end - 0.02) ? over.start : state.time >= plan.length - 0.02 ? 0 : state.time;
+      tell({ playing: true, time: from });
       request();
+    },
+    loop(part) {
+      over = part && part.end - part.start > 0.05 ? part : null;
     },
     pause() {
       tell({ playing: false, waiting: false, time: Math.min(plan.length, editTime(state.time)) });
@@ -293,6 +391,7 @@ export function createEditPlayer({ sources, painter }: { sources: EditSources; p
       for (const item of media.values()) close(item);
       media.clear();
       pictures.clear();
+      kept.clear();
       listeners.clear();
       void audio?.close();
       audio = null;

@@ -13,10 +13,11 @@ describe('the editor’s keys', () => {
     }
     expect(press('ArrowRight', { shiftKey: true })).toBe('on-second');
     expect(press('?', { shiftKey: true })).toBe('keys');
+    expect([press('f'), press('L'), press('b')]).toEqual(['hold', 'loop', 'beat']);
   });
 
   it('leaves the browser’s alone', () => {
-    for (const key of ['s', 't', 'r', 'c', 'v', 'a']) expect(press(key, { metaKey: true })).toBeNull();
+    for (const key of ['s', 't', 'r', 'c', 'v', 'a', 'f', 'l', 'b']) expect(press(key, { metaKey: true })).toBeNull();
     expect(press('ArrowLeft', { altKey: true })).toBeNull();
     expect(press('Tab')).toBeNull();
   });
