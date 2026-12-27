@@ -70,12 +70,13 @@ export function voiceoverLanguageCode(model: VoiceoverModelId, typed: string): s
 }
 
 /**
- * Whether a model takes a language code. Multilingual v2 does not: Kie's page for it says only
+ * Whether a model is sent a language code. Multilingual v2 is not: Kie's page for it says only
  * Turbo v2.5 and Flash v2.5 enforce a language and that "for other models, an error will be
- * returned if language code is provided". It reads the language from the text.
+ * returned if language code is provided". It reads the language from the text. So does v4, whose
+ * page says to leave the code out for that.
  */
 export function voiceoverTakesLanguageCode(model: VoiceoverModelId): boolean {
-  return model !== 'text-to-speech-multilingual-v2';
+  return model !== 'text-to-speech-multilingual-v2' && model !== 'text-to-speech-v4';
 }
 
 export function buildVoiceoverProviderInput(
@@ -90,6 +91,17 @@ export function buildVoiceoverProviderInput(
       dialogue: settings.dialogueTurns,
       stability: dialogueStability(settings.stability),
       ...language,
+    };
+  }
+
+  // Its page takes no field it does not list, so nothing of the older voices' travels
+  // (docs/model-api-references/elevenlabs/text-to-speech-v4.md).
+  if (model === 'text-to-speech-v4') {
+    return {
+      text: settings.text,
+      voice: settings.voice.trim() || 'Sarah',
+      stability: within(settings.stability, 0, 1, 0.5),
+      similarity_boost: within(settings.similarityBoost, 0, 1, 0.75),
     };
   }
 

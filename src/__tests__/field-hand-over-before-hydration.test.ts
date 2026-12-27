@@ -45,6 +45,8 @@ const NO_HAND_OVER: Record<string, string> = {
     'The video editor loads with `ssr: false` (EditEntry): the server draws its placeholder, which has no field.',
   'src/app/create-edit/EditFilm.tsx':
     'The video editor loads with `ssr: false` (EditEntry), and the form opens on a press.',
+  'src/app/create-edit/EditMake.tsx':
+    'The video editor loads with `ssr: false` (EditEntry), and the form is in a dialog that a press opens.',
   'src/app/create-edit/EditPanel.tsx':
     'The video editor loads with `ssr: false` (EditEntry), and the words are drawn once a text is chosen.',
   'src/app/create-edit/EditVersions.tsx':

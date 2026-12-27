@@ -28,7 +28,8 @@ export default function EditDialog({ title, about, closeLabel, onClose, tall = f
   useModalQuestion({
     questionId: 1,
     dialogRef: panel,
-    initialFocus: () => panel.current,
+    // What a hand goes to first, where the dialog has such a thing.
+    initialFocus: () => panel.current?.querySelector<HTMLElement>('[data-edit-first]') ?? panel.current,
     focusables: () => getFocusableElements(panel.current),
     onCancel: () => onClose?.(),
   });

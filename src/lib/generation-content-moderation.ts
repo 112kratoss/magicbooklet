@@ -9,8 +9,8 @@
  * model reads meaning and pictures. The word gate runs first, so the requests it
  * already refuses never reach OpenAI.
  *
- * Where. On the provider body the start has built (`createKieTask`,
- * `submitOrQueueKieTask`), before admission and before Kie is called, so a refusal
+ * Where. On the provider body the start has built
+ * (`submitOrQueueKieTask`), before admission and before Kie is called, so a refusal
  * refunds the hold and costs nothing at the provider. The owner chose to refuse
  * before generation rather than refund after it ("if we began to refund after
  * generation its a loss for our side").

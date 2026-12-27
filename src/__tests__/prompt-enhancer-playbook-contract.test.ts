@@ -108,6 +108,12 @@ describe('prompt enhancer playbook contract', () => {
       // docs.kie.ai/market/bytedance/seedance-2-6-flash.md, read 2026-12-24: Seedance 2.6's body
       // field for field, at 720p and 1080p with 10 pictures, 5 clips and 5 tracks.
       'seedance-2-6-flash': 'seedance-2-5',
+      // docs.kie.ai/market/elevenlabs/text-to-speech-v4.md, read 2026-12-27: v3's inline audio tags
+      // in `text`, for one speaker or a dialogue.
+      'text-to-speech-v4': 'text-to-dialogue-v3',
+      // docs.kie.ai/suno-api/generate-sounds.md, read 2026-12-27: `prompt`, "Description of the
+      // sound (max 500 characters)", as Sound Effect V2's `text` was.
+      'suno-sounds': 'sound-effect-v2',
     });
   });
 

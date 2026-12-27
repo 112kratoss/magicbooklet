@@ -608,6 +608,9 @@ describe('generation prompt safety gate', () => {
       },
     })).toEqual(['shot one', 'shot two']);
     expect(collectProviderPrompts({ prompt: 'veo prompt', model: 'veo3' })).toEqual(['veo prompt']);
+    // What a voice speaks is asked for as much as a picture is.
+    expect(collectProviderPrompts({ model: 'elevenlabs/text-to-speech-v4', input: { text: 'a line', voice: 'Sarah' } })).toEqual(['a line']);
+    expect(collectProviderPrompts({ input: { dialogue: [{ text: 'one', voice: 'Adam' }, { text: 'two', voice: 'Lily' }] } })).toEqual(['one', 'two']);
     expect(collectProviderPrompts(null)).toEqual([]);
   });
 });

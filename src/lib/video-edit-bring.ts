@@ -6,7 +6,7 @@ import { VIDEO_EDIT_LIMITS, type VideoEditMedia, type VideoEditSource } from './
 import { editFileType, type EditFiles } from './video-edit-files';
 import { nearestAspect } from './video-edit-frame';
 import type { EditCreation } from './video-edit-library';
-import { addLayer, addShots, addSound, replaceShot, type NewVisual, type VideoEditChange } from './video-edit-ops';
+import { addLayer, addShots, addSound, replaceShot, replaceSound, type NewVisual, type VideoEditChange } from './video-edit-ops';
 import { readMediaFacts } from './video-edit-sources';
 import { selectionOf } from './video-edit-studio';
 import { editPlanOf, type EditRoom } from './use-video-edit';
@@ -15,9 +15,9 @@ export type BringFor =
   /** Into the row, before the shot that is `index`th now. */
   | { for: 'row'; index: number }
   | { for: 'replace'; shotId: string }
-  /** On top of the film, or under it as sound, at this moment. */
+  /** On top of the film, or under it as sound, at this moment. A sound may take the place of one that is there. */
   | { for: 'over'; time: number }
-  | { for: 'sound'; time: number }
+  | { for: 'sound'; time: number; insteadOf?: string }
   /** Beside the film, to look from one to the other. It is not in the edit. */
   | { for: 'compare'; show: (item: Brought & { media: VideoEditMedia }) => void };
 
@@ -92,7 +92,12 @@ export function placeBrought({ studio, player }: Pick<EditRoom, 'studio' | 'play
       then((now) => addShots(now.shots.length === 0 && shaped ? { ...now, aspect: nearestAspect(shaped) } : now, visuals.map(visualOf), where.index));
     }
     const at = where.for === 'sound' || where.for === 'over' ? where.time : time;
-    for (const { source, name, seconds } of sounds) then((now) => addSound(now, at, { role: seconds >= MUSIC_FROM_S ? 'music' : 'effect', source, name, seconds }));
+    const old = where.for === 'sound' ? doc.sounds.find(({ id }) => id === where.insteadOf) : undefined;
+    for (const { source, name, seconds } of sounds) {
+      // One of the editor's own is a noise, whatever it takes the place of.
+      const role = old && source.kind !== 'stock' ? old.role : seconds >= MUSIC_FROM_S ? 'music' : 'effect';
+      then((now) => (old ? replaceSound(now, old.id, { role, source, name, seconds }) : addSound(now, at, { role, source, name, seconds })));
+    }
     first = change.ok ? change.made[0] : undefined;
     return change;
   });

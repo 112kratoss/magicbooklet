@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Copy, Plus, Scissors, Trash2 } from 'lucide-react';
+import { Copy, Plus, RefreshCw, Scissors, Sparkles, Trash2 } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
@@ -23,7 +23,8 @@ import { filmPlace, FilmForm } from './EditFilm';
 import { EditChoice, EditColour, EditSeconds, EditSection, EditSelect, EditSlider, EditSwitch, optionsOf, PanelTitle, percent, times, useEditWork } from './EditFields';
 import EditFilmPanel from './EditFilmPanel';
 import { OwnSoundPanel, ShotPanel } from './EditShotPanel';
-import { EDIT_PAIR_STYLE, EDIT_PANEL_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE } from './edit-styles';
+import EditSourceNote from './EditSourceNote';
+import { EDIT_PAIR_STYLE, EDIT_PANEL_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CARD_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS;
 const L = VIDEO_EDIT_LIMITS;
@@ -167,6 +168,7 @@ function LayerPanel({ placed }: { placed: PlacedItem<VideoEditLayer> }) {
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="layer">
       <PanelTitle title={words.layer.title} about={words.seconds(item.out - item.in)} />
+      <EditSourceNote source={item.source} said={words.stage.states} style={FILM_CARD_STYLE} />
       <EditSlider label={words.layer.width} value={stands.width} min={0.05} max={1.5} step={0.01} show={percent} onChange={(width) => place({ width }, 'width')} onDone={done} />
       <EditSlider label={words.layer.across} value={stands.x} min={0} max={1} step={0.005} show={percent} onChange={(x) => place({ x }, 'x')} onDone={done} />
       <EditSlider label={words.layer.down} value={stands.y} min={0} max={1} step={0.005} show={percent} onChange={(y) => place({ y }, 'y')} onDone={done} />
@@ -234,7 +236,7 @@ function Beats({ item }: { item: VideoEditSound }) {
   );
 }
 
-function SoundPanel({ placed }: { placed: PlacedItem<VideoEditSound> }) {
+function SoundPanel({ placed, onReplace }: { placed: PlacedItem<VideoEditSound>; onReplace: (soundId: string) => void }) {
   const { studio, player } = useEditRoom();
   const { item, start, end } = placed;
   const set = (patch: SoundPatch, gesture?: string) => void studio.change((doc) => setSound(doc, item.id, patch), gesture ? { gesture: `${gesture}-${item.id}` } : {});
@@ -242,7 +244,12 @@ function SoundPanel({ placed }: { placed: PlacedItem<VideoEditSound> }) {
   return (
     <div style={EDIT_STACK_STYLE} data-edit-panel="sound">
       <PanelTitle title={words.sound.title} about={words.seconds(end - start)} />
-      <Text variant="bodySm" className="break-words">{item.name}</Text>
+      <EditSourceNote source={item.source} said={words.sound.states} style={FILM_CARD_STYLE} going={words.sound.going} />
+      <div>
+        <Text variant="bodySm" className="break-words text-[var(--ui-text-primary)]">{item.name}</Text>
+        {item.speaker ? <Text variant="bodySm">{words.sound.spokenBy(item.speaker)}</Text> : null}
+      </div>
+      <Button variant="secondary" icon={item.speaker ? Sparkles : RefreshCw} iconPosition="start" onClick={() => onReplace(item.id)}>{item.speaker ? words.sound.sayAgain : words.sound.replace}</Button>
       <EditChoice<VideoEditSoundRole> label={words.sound.role} value={item.role} options={optionsOf(VIDEO_EDIT_SOUND_ROLES, words.sound.roles)} onChange={(role) => set({ role })} />
       <EditSlider label={words.shot.volume} value={item.volume} min={0} max={L.volumeMax} step={0.01} show={percent} onChange={(volume) => set({ volume }, 'volume')} onDone={done} />
       <Levels id={item.id} />
@@ -266,7 +273,7 @@ function SoundPanel({ placed }: { placed: PlacedItem<VideoEditSound> }) {
 }
 
 /** Everything about what is chosen, or about the film while nothing is. */
-export default function EditPanel({ onAdd, onReplace }: { onAdd: (index: number) => void; onReplace: (shotId: string) => void }) {
+export default function EditPanel({ onAdd, onReplace, onReplaceSound }: { onAdd: (index: number) => void; onReplace: (shotId: string) => void; onReplaceSound: (soundId: string) => void }) {
   const plan = useEditPlan();
   const selection = useEditStudio((state) => state.selection);
   const id = selection?.id;
@@ -282,7 +289,7 @@ export default function EditPanel({ onAdd, onReplace }: { onAdd: (index: number)
           : shot ? <ShotPanel placed={shot} onReplace={onReplace} />
             : text ? <TextPanel placed={text} />
               : layer ? <LayerPanel placed={layer} />
-                : sound ? <SoundPanel placed={sound} />
+                : sound ? <SoundPanel placed={sound} onReplace={onReplaceSound} />
                   : <EditFilmPanel />}
     </aside>
   );

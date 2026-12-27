@@ -1,0 +1,101 @@
+/**
+ * Has a voice or a sound made and puts it in the edit: sent at the price that was shown, and on the row at
+ * once, still being made. How a start is paid for once, whatever answer comes, is video-edit-starts.ts.
+ */
+import { editSoundName, editSoundRoom, type EditSoundAsk, type EditSoundPrices, type EditVoiceName } from './video-edit-made-sounds';
+import { addSound, replaceSound, type NewSound, type VideoEditChange } from './video-edit-ops';
+import type { VideoEditDoc } from './video-edit-doc';
+import { NOBODY, createEditStarts, type EditStarts, type StartAnswer, type StartState, type StartTrouble } from './video-edit-starts';
+import type { EditStudio } from './video-edit-studio';
+
+/** Where a sound goes: at a moment of the film, or in the place of one that is there. */
+export interface SoundPlace {
+  time: number;
+  insteadOf?: string;
+}
+
+export interface MakingState extends StartState<SoundPlace, StartTrouble> {
+  /** Null while they are read, and `failed` where they did not come. */
+  prices: EditSoundPrices | 'failed' | null;
+}
+
+export interface EditMaking extends Pick<EditStarts<SoundPlace, unknown, StartTrouble>, 'subscribe' | 'again' | 'forget' | 'settled'> {
+  getState(): MakingState;
+  /** Resolves true once the sound is in the edit. */
+  make(place: SoundPlace, ask: EditSoundAsk, shownCredits: number): Promise<boolean>;
+  /** Reads what sounds cost, once for as long as the edit is open. `again` reads them anew. */
+  readPrices(again?: boolean): void;
+  /** What was typed and chosen for a place, kept while the edit is open: a dialog put away loses nothing. */
+  draftOf(place: SoundPlace): SoundDraft;
+  keepDraft(place: SoundPlace, draft: SoundDraft): void;
+}
+
+/** Null where nothing was typed or chosen yet. */
+export interface SoundDraft {
+  voice: string | null;
+  effect: string | null;
+  speaker: EditVoiceName | null;
+}
+const EMPTY_DRAFT: SoundDraft = { voice: null, effect: null, speaker: null };
+const draftKey = ({ insteadOf }: SoundPlace): string => insteadOf ?? 'new';
+
+export interface MakingDeps {
+  studio: EditStudio;
+  prices: () => Promise<EditSoundPrices | null>;
+  send: (ask: EditSoundAsk, shownCredits: number, key: string) => Promise<StartAnswer>;
+  started: (outcome: 'placed' | 'lost') => void;
+  newKey: () => string;
+}
+
+const soundOf = (ask: EditSoundAsk, creationId: string): NewSound => ({
+  role: ask.kind, source: { kind: 'creation', id: creationId }, name: editSoundName(ask), seconds: editSoundRoom(ask), ...(ask.kind === 'voice' ? { speaker: ask.voice } : {}),
+});
+
+/** Puts a sound where it was asked for: at its moment, where the one it was to replace was taken out meanwhile. */
+function placeSound(doc: VideoEditDoc, { time, insteadOf }: SoundPlace, sound: NewSound): VideoEditChange {
+  return insteadOf && doc.sounds.some(({ id }) => id === insteadOf) ? replaceSound(doc, insteadOf, sound) : addSound(doc, time, sound);
+}
+
+export function createEditMaking({ studio, prices: read, send, started, newKey }: MakingDeps): EditMaking {
+  const starts = createEditStarts<SoundPlace, { ask: EditSoundAsk; shownCredits: number }>({
+    send: ({ ask, shownCredits }, key) => send(ask, shownCredits, key),
+    put: (place, { ask }, creationId) => studio.change((doc) => placeSound(doc, place, soundOf(ask, creationId))),
+    started,
+    newKey,
+  });
+  let state: MakingState = { ...starts.getState(), prices: null };
+  let reading = false;
+  const drafts = new Map<string, SoundDraft>();
+  const listeners = new Set<() => void>();
+  const show = (prices: MakingState['prices']) => {
+    state = { ...starts.getState(), prices };
+    for (const listener of listeners) listener();
+  };
+  starts.subscribe(() => show(state.prices));
+
+  return {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    make: (place, ask, shownCredits) => starts.start(place, async () => {
+      const fits = placeSound(studio.getState().doc, place, soundOf(ask, NOBODY));
+      return fits.ok ? { run: { ask, shownCredits } } : { trouble: { why: 'room', refusal: fits.why } };
+    }),
+    again: starts.again,
+    settled: starts.settled,
+    forget: starts.forget,
+    readPrices(again = false) {
+      if (reading || (!again && state.prices !== null && state.prices !== 'failed')) return;
+      reading = true;
+      if (state.prices !== null) show(null);
+      void read().catch(() => null).then((prices) => {
+        reading = false;
+        show(prices ?? 'failed');
+      });
+    },
+    draftOf: (place) => drafts.get(draftKey(place)) ?? EMPTY_DRAFT,
+    keepDraft: (place, draft) => void drafts.set(draftKey(place), draft),
+  };
+}

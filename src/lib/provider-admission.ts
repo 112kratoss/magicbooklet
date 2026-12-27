@@ -11,7 +11,7 @@ import { isExternalServiceTimeoutError } from '@/lib/provider-fetch';
  * Per-user limiting (30 submissions per 10 minutes) never bounded the *account*:
  * a launch spike, a template fan-out, or fifty users acting at once all reach
  * Kie unthrottled. This module is the single gate every submission passes
- * through, and it lives in `createKieTask` rather than at the seven start call
+ * through, and it lives in `submitOrQueueKieTask` rather than at the start call
  * sites for the reason the money-bug fix landed in the shared settle helper —
  * a new start path should inherit the gate rather than have to remember it.
  */

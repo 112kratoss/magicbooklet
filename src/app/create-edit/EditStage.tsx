@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { Camera, Columns2, LayoutGrid, Maximize, Minimize, Pause, Play, Plus, Repeat, RotateCw, SkipBack, SkipForward } from 'lucide-react';
+import { Camera, Columns2, LayoutGrid, Maximize, Minimize, Pause, Play, Plus, Repeat, SkipBack, SkipForward } from 'lucide-react';
 
 import { Button, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
@@ -19,6 +19,7 @@ import { fileOfRoom, useEditDoc, useEditPlan, useEditPlayer, useEditRoom, useEdi
 import { followPointer } from './edit-drag';
 import { EditIconButton, useEditWork } from './EditFields';
 import EditReference, { type EditCompared } from './EditReference';
+import EditSourceNote from './EditSourceNote';
 import { saveFile } from './edit-save-file';
 import { EDIT_AREA_STYLE, EDIT_BOX_CORNER_STYLE, EDIT_BOX_STYLE, EDIT_CANVAS_STYLE, EDIT_CLOCK_STYLE, EDIT_FILM_STYLE, EDIT_STAGE_NOTE_STYLE, EDIT_STAGE_PAIR_STYLE, EDIT_STAGE_ROOM_BESIDE_STYLE, EDIT_STAGE_ROOM_STYLE, EDIT_STAGE_STYLE, EDIT_TRANSPORT_SIDE_STYLE, EDIT_TRANSPORT_STYLE, EDIT_TRANSPORT_TIGHT_SIDE_STYLE } from './edit-styles';
 
@@ -116,48 +117,10 @@ function HeldBox({ placed, width, height }: { placed: PlacedItem<VideoEditText> 
   );
 }
 
-/** What is wrong with the clip under the playhead, said over the film with what can be done about it. */
+/** What is wrong with the clip under the playhead, said over the film. */
 function ClipNote({ shotId }: { shotId: string }) {
-  const { sources, files } = useEditRoom();
   const shot = useEditStudio((state) => state.doc.shots.find((candidate) => candidate.id === shotId) ?? null);
-  const state = useEditSource(shot?.source ?? { kind: 'file', id: shotId, name: '', type: 'image/png', bytes: 1 });
-  const input = useRef<HTMLInputElement | null>(null);
-  const [other, setOther] = useState(false);
-  if (!shot || state.state === 'ready') return null;
-  const { source } = shot;
-  return (
-    <div style={EDIT_STAGE_NOTE_STYLE} role="status" data-edit-clip={state.state}>
-      <Text as="p" variant="bodySm" className="text-[var(--ui-text-primary)]">
-        {other ? words.notThatFile : words.states[state.state]}
-        {state.state === 'elsewhere' && state.name ? `: ${state.name}` : ''}
-        {state.state === 'loading' && state.part > 0 ? ` ${Math.round(state.part * 100)}%` : ''}
-      </Text>
-      {state.state === 'offline' ? <Button variant="secondary" icon={RotateCw} iconPosition="start" onClick={() => sources.retry(source)}>{words.retry}</Button> : null}
-      {state.state === 'elsewhere' && source.kind === 'file' ? (
-        <>
-          <Button variant="secondary" onClick={() => input.current?.click()}>{words.findFile}</Button>
-          <input
-            ref={input}
-            type="file"
-            hidden
-            accept={`${source.type.split('/')[0]}/*`}
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (!file) return;
-              // The same file, by its size: another would put another clip under this one's cuts.
-              if (file.size !== source.bytes) {
-                setOther(true);
-                return;
-              }
-              setOther(false);
-              void files.keepAs(source, file).then(() => sources.retry(source), () => sources.retry(source));
-            }}
-          />
-        </>
-      ) : null}
-    </div>
-  );
+  return shot ? <EditSourceNote source={shot.source} said={words.states} style={EDIT_STAGE_NOTE_STYLE} /> : null;
 }
 
 /** What is played over and over: what is chosen, a join with a little on either side of it, or the whole film. */

@@ -828,8 +828,12 @@ export interface NewSound {
   role: VideoEditSoundRole;
   source: VideoEditSource;
   name: string;
+  /** Who speaks it, where it was made here. */
+  speaker?: string;
   seconds: number;
 }
+
+const soundNameOf = (name: string): string => name.trim().slice(0, L.fileNameLength) || 'Sound';
 
 export function addSound(doc: VideoEditDoc, time: number, from: NewSound): VideoEditChange {
   if (doc.sounds.length >= L.sounds) return no('too_many');
@@ -841,10 +845,29 @@ export function addSound(doc: VideoEditDoc, time: number, from: NewSound): Video
   // Music goes by the film; a voice or a noise belongs to what is seen, and moves with it.
   const hung = from.role === 'music' ? null : hangSoundAt(doc, at);
   const sound: VideoEditSound = {
-    id: newVideoEditItemId('m'), role: from.role, source: from.source, name: from.name.trim().slice(0, L.fileNameLength) || 'Sound', long,
+    id: newVideoEditItemId('m'), role: from.role, source: from.source, name: soundNameOf(from.name), ...(from.speaker ? { speaker: from.speaker } : {}), long,
     ...(hung ?? { at }), in: 0, out: editTime(Math.max(L.shortestS, out)), volume: from.role === 'music' ? 0.6 : 1, fadeIn: 0, fadeOut: from.role === 'music' ? 1.5 : 0, duck: from.role === 'music',
   };
   return yes({ ...doc, sounds: [...doc.sounds, sound] }, sound.id);
+}
+
+/** Puts another sound where one stands: its place, its volume and what is done to it stay. What was marked along the old one goes with it. */
+export function replaceSound(doc: VideoEditDoc, id: string, from: NewSound): VideoEditChange {
+  const sound = doc.sounds.find((candidate) => candidate.id === id);
+  if (!sound) return no('gone');
+  const { role, source, speaker } = from;
+  const start = soundStart(doc, sound);
+  const long = editTime(clamp(from.seconds, L.shortestS, L.sourceS));
+  const speed = clamp(sound.speed ?? 1, L.speedMin, Math.max(L.speedMin, long / L.shortestS));
+  // Music stops with the film, as it does when it is added.
+  const ends = role === 'music' && doc.shots.length > 0 ? Math.max(start + L.shortestS, videoEditSeconds(doc)) : L.lengthS;
+  return yes({
+    ...doc,
+    sounds: swap(doc.sounds, lean({
+      ...sound, role, source, name: soundNameOf(from.name), speaker, long, in: 0, out: editTime(Math.max(L.shortestS, Math.min(long, (ends - start) * speed))),
+      speed: speed === 1 ? undefined : speed, duck: role === sound.role ? sound.duck : role === 'music', levels: undefined, beats: undefined,
+    })),
+  }, id);
 }
 
 export type SoundPatch = Partial<Pick<VideoEditSound, 'role' | 'volume' | 'fadeIn' | 'fadeOut' | 'duck' | 'name' | 'speed' | 'pitch'>> & {

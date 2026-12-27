@@ -267,6 +267,26 @@ function OwnSound({ tile, row, chosen, onPointerDown, onChoose, onReach }: Omit<
   );
 }
 
+/** What a strip is called, with how it stands where its file is not here: still being made, never made, or missing. */
+function SourcedName({ item, name }: { item: VideoEditLayer | VideoEditSound; name: string }) {
+  const { state } = useEditSource(item.source);
+  const making = state === 'filming';
+  const said = making ? words.making : state === 'failed' ? words.notMade : state === 'ready' || state === 'loading' ? null : words.notHere;
+  return (
+    <>
+      {making ? <span style={ROW_FILMING_STYLE} aria-hidden /> : null}
+      <span
+        className={making ? 'animate-pulse motion-reduce:animate-none' : undefined}
+        style={'role' in item ? { ...LANE_NAME_STYLE, ...LANE_NAME_ON_WAVE_STYLE } : LANE_NAME_STYLE}
+        data-edit-state={state}
+      >
+        {said ? <span style={{ color: making ? 'var(--ui-primary-strong)' : 'var(--ui-accent-danger)', fontWeight: 600 }}>{said}{' · '}</span> : null}
+        {name}
+      </span>
+    </>
+  );
+}
+
 type Hung = PlacedItem<VideoEditText> | PlacedItem<VideoEditLayer> | PlacedItem<VideoEditSound>;
 
 export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: {
@@ -487,7 +507,7 @@ export default function EditRow({ onAdd, onAddOver, onAddSound, continueTile }: 
               }}
             >
               {'role' in item ? <SoundShape placed={bar.item as PlacedItem<VideoEditSound>} x={bar.x} width={bar.width} row={row} /> : null}
-              <span style={kind === 'sound' ? { ...LANE_NAME_STYLE, ...LANE_NAME_ON_WAVE_STYLE } : LANE_NAME_STYLE}>{name}</span>
+              {'source' in item ? <SourcedName item={item} name={name} /> : <span style={LANE_NAME_STYLE}>{name}</span>}
             </button>
             {chosen && kind === 'sound' ? <LevelDots id={item.id} x={bar.x} width={bar.width} row={row} /> : null}
             {chosen ? (['start', 'end'] as const).map((edge) => (

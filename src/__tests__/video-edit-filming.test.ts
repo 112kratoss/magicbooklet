@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
 import { FILM_MODEL_FIRST, filmModels, filmPictureDoc, filmRun, filmSkip, nearestLength, type FilmAsk } from '@/lib/video-edit-filming';
-import { createEditFilming, type FilmingDeps, type FilmSendAnswer } from '@/lib/video-edit-filming-run';
+import { createEditFilming, type FilmingDeps } from '@/lib/video-edit-filming-run';
 import { VIDEO_EDIT_LIMITS, validateVideoEditDoc, type VideoEditDoc } from '@/lib/video-edit-doc';
 import { readEditCreation } from '@/lib/video-edit-library';
 import { addFilmedShot, addText, removeShots, setJoin, setShot, settleSource, trimShot, turnShot } from '@/lib/video-edit-ops';
 import type { EditSources, EditSourceState } from '@/lib/video-edit-sources';
+import type { StartAnswer } from '@/lib/video-edit-starts';
 import { createEditStudio } from '@/lib/video-edit-studio';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
 
@@ -127,7 +128,7 @@ describe('the picture a new shot starts from', () => {
 
 describe('filming a shot', () => {
   const ready: EditSourceState = { state: 'ready', file: new Blob(['x']), url: 'blob:x', poster: null, name: '', seconds: 5, width: 1280, height: 720 };
-  const room = (doc: VideoEditDoc, answers: FilmSendAnswer[], over: Partial<FilmingDeps> = {}) => {
+  const room = (doc: VideoEditDoc, answers: StartAnswer[], over: Partial<FilmingDeps> = {}) => {
     const studio = createEditStudio(doc);
     const send = vi.fn(async () => answers.shift()!);
     const started = vi.fn();
@@ -138,7 +139,7 @@ describe('filming a shot', () => {
     return { studio, filming, send, started, upload, picture };
   };
   const plain = <Run,>(run: Run): Run => run;
-  const yes = (n: number): FilmSendAnswer => ({ ok: true, creationId: creationId(n) });
+  const yes = (n: number): StartAnswer => ({ ok: true, creationId: creationId(n) });
 
   it('puts the missing shot between the two, chosen, while it is still being made', async () => {
     const doc = editOf(5, 6);
@@ -211,7 +212,7 @@ describe('filming a shot', () => {
 
   it('says when nothing is on its way any more, for a page that is left meanwhile', async () => {
     const doc = editOf(5);
-    let answer: (sent: FilmSendAnswer) => void = () => {};
+    let answer: (sent: StartAnswer) => void = () => {};
     const { studio, filming } = room(doc, [], { send: () => new Promise((resolve) => (answer = resolve)) });
     await expect(filming.settled()).resolves.toBeUndefined();
     void filming.film({ kind: 'next', shotId: doc.shots[0].id, nextId: null }, ask({ kind: 'next' }), plain);

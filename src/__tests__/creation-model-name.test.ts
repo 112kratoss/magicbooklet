@@ -15,7 +15,7 @@ describe('getCreationModelName', () => {
   // An audio run is stored under its provider's id, which is all Studio has to name it by.
   it('names an audio model by its provider’s id too', () => {
     for (const model of [VOICEOVER_MODELS, SOUND_EFFECT_MODELS].flatMap(named)) {
-      expect(model.apiModelId).toMatch(/^elevenlabs\//);
+      expect(model.apiModelId).toMatch(/^(?:elevenlabs|ai-music-api)\//);
       expect(getCreationModelName(model.apiModelId), model.apiModelId).toBe(model.displayName);
     }
   });

@@ -1,20 +1,23 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Monitor, Music, Play, Plus, Square } from 'lucide-react';
+import { Loader2, Monitor, Music, Play, Plus } from 'lucide-react';
 
 import { Button, SegmentedControl, Text } from '@/components/DesignSystem';
 import { pushToast } from '@/components/feedback-state';
 import { bringCreation, bringFile, placeBrought, type BringFailure, type BringFor, type Brought } from '@/lib/video-edit-bring';
-import { VIDEO_EDIT_STOCK, cardSource, stockSource, type VideoEditStock } from '@/lib/video-edit-doc';
+import { VIDEO_EDIT_STOCK, cardSource, stockSource, type VideoEditSound, type VideoEditStock } from '@/lib/video-edit-doc';
 import type { EditCreation, EditCreationKind } from '@/lib/video-edit-library';
+import { EDIT_VOICES } from '@/lib/video-edit-made-sounds';
+import type { SoundDraft, SoundPlace } from '@/lib/video-edit-sound-run';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
-import { useEditRoom, type EditRoom } from '@/lib/use-video-edit';
+import { useEditDoc, useEditListed, useEditMaking, useEditRoom, type EditRoom } from '@/lib/use-video-edit';
 
 import EditDialog from './EditDialog';
 import { EditPoster } from './EditPoster';
 import { EditColour } from './EditFields';
-import { EDIT_ROW_STYLE, EDIT_STACK_STYLE, PICK_CARD_STYLE, PICK_CARDS_STYLE, PICK_CHOSEN_STYLE, PICK_GRID_STYLE, PICK_LISTEN_STYLE, PICK_NAME_STYLE, PICK_NUMBER_STYLE, PICK_SOUND_STYLE, PICK_STOCK_STYLE, PICK_TILE_STYLE } from './edit-styles';
+import { EffectForm, ListenButton, MakeFoot, VoiceForm, useListen } from './EditMake';
+import { EDIT_ROW_STYLE, EDIT_STACK_STYLE, PICK_CARD_STYLE, PICK_CARDS_STYLE, PICK_CHOSEN_STYLE, PICK_GRID_STYLE, PICK_NAME_STYLE, PICK_NUMBER_STYLE, PICK_SOUND_STYLE, PICK_STOCK_STYLE, PICK_TILE_STYLE } from './edit-styles';
 
 const words = VIDEO_EDIT_WORDS.picker;
 
@@ -65,13 +68,46 @@ function CreationTile({ creation, order, many, onPress }: { creation: EditCreati
   );
 }
 
-/** The creator's own creations and files, to put in the edit: several into the row, one anywhere else. */
+/** What is written in the sound sheet: what was typed for this place before, or what the sound that stands there was made from. */
+function useSoundDraft(place: SoundPlace, old: VideoEditSound | undefined) {
+  const { making } = useEditRoom();
+  const from = useEditListed(old?.source.kind === 'creation' ? old.source.id : null);
+  const [draft, setDraft] = useState(() => making.draftOf(place));
+  const keep = (next: SoundDraft) => {
+    setDraft(next);
+    making.keepDraft(place, next);
+  };
+  const madeFrom = (kind: VideoEditSound['role']): string => (old?.role === kind ? from?.prompt ?? '' : '');
+  const speaker = EDIT_VOICES.find(({ name }) => name === (draft.speaker ?? old?.speaker))?.name ?? EDIT_VOICES[0].name;
+  return {
+    line: draft.voice ?? madeFrom('voice'),
+    sound: draft.effect ?? madeFrom('effect'),
+    speaker,
+    change: (patch: Partial<SoundDraft>) => {
+      keep({ ...draft, ...patch });
+      making.forget();
+    },
+    // The next line is spoken by the same voice until somebody says otherwise.
+    made: () => keep({ voice: null, effect: null, speaker: place.insteadOf ? null : speaker }),
+  };
+}
+
+/** The creator's own creations and files, to put in the edit: several into the row, one anywhere else. A sound can be made here too. */
 export default function EditPicker({ where, onClose }: { where: BringFor; onClose: () => void }) {
   const room = useEditRoom();
   const { library, sources } = room;
   const many = where.for === 'row';
-  const kinds: PickKind[] = where.for === 'sound' ? ['sound', 'clip', 'stock'] : where.for === 'over' || where.for === 'compare' ? ['clip', 'picture'] : ['clip', 'picture', 'card'];
-  const [kind, setKind] = useState<PickKind>(kinds[0]);
+  const kinds: PickKind[] = where.for === 'sound' ? ['voice', 'effect', 'sound', 'clip'] : where.for === 'over' || where.for === 'compare' ? ['clip', 'picture'] : ['clip', 'picture', 'card'];
+  const place: SoundPlace = where.for === 'sound' ? where : { time: 0 };
+  const old = useEditDoc().sounds.find(({ id }) => id === place.insteadOf);
+  const [kind, setKind] = useState<PickKind>(old ? (old.role === 'music' ? 'sound' : old.role) : kinds[0]);
+  const { line, sound, speaker, change, made } = useSoundDraft(place, old);
+  const { starting } = useEditMaking();
+  const [wordless, setWordless] = useState(false);
+  const say = (patch: Partial<SoundDraft>) => {
+    setWordless(false);
+    change(patch);
+  };
   const [chosen, setChosen] = useState<EditCreation[]>([]);
   const [adding, setAdding] = useState(false);
   const input = useRef<HTMLInputElement | null>(null);
@@ -91,16 +127,29 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
   const bring = (item: Brought) => {
     if (placeBrought(room, where, [item])) onClose();
   };
-  const title = where.for === 'row' ? words.clips : where.for === 'over' ? words.over : where.for === 'sound' ? words.sounds : where.for === 'compare' ? words.compare : words.replace;
+  const soundTitle = old?.role === 'voice' ? VIDEO_EDIT_WORDS.sound.sayAgain : old ? words.replaceSound : words.sounds;
+  const title = where.for === 'row' ? words.clips : where.for === 'over' ? words.over : where.for === 'sound' ? soundTitle : where.for === 'compare' ? words.compare : words.replace;
   return (
     <EditDialog
       name="picker"
       title={title}
-      about={kind === 'stock' ? words.stock : kind === 'card' ? words.card : words.about}
+      about={kind === 'voice' || kind === 'effect' || kind === 'card' ? words[kind] : words.about}
       closeLabel={words.close}
-      onClose={adding ? null : onClose}
+      // What a start on its way comes to is said here.
+      onClose={adding || starting ? null : onClose}
       tall
-      footer={(
+      footer={kind === 'voice' || kind === 'effect' ? (
+        <MakeFoot
+          key={kind}
+          ask={kind === 'voice' ? { kind, words: line, voice: speaker } : { kind, words: sound }}
+          place={place}
+          onWordless={() => setWordless(true)}
+          onMade={() => {
+            made();
+            onClose();
+          }}
+        />
+      ) : (
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <Button variant="secondary" icon={Monitor} iconPosition="start" disabled={adding} onClick={() => input.current?.click()}>{words.fromComputer}</Button>
@@ -124,54 +173,49 @@ export default function EditPicker({ where, onClose }: { where: BringFor; onClos
               }}
             />
           </div>
-          {/* An effect and a colour go in by one press of their own. */}
-          {(kind === 'stock' || kind === 'card') && chosen.length === 0 ? null : (
+          {/* A colour goes in by one press of its own. */}
+          {kind === 'card' && chosen.length === 0 ? null : (
             <Button variant="primary" disabled={chosen.length === 0} pending={adding} onClick={() => void add()}>{adding ? words.adding : words.add(chosen.length)}</Button>
           )}
         </>
       )}
     >
       <div className="mb-4">
-        <SegmentedControl<PickKind> role="tab" options={kinds.map((value) => ({ value, label: words.kinds[value] }))} value={kind} onChange={setKind} ariaLabel={title} fill={false} />
+        <SegmentedControl<PickKind>
+          role="tab"
+          options={kinds.map((value) => ({ value, label: words.kinds[value] }))}
+          value={kind}
+          onChange={(next) => {
+            setKind(next);
+            setWordless(false);
+          }}
+          ariaLabel={title}
+          fill={false}
+        />
       </div>
-      {kind === 'stock' ? <StockSounds onBring={bring} /> : kind === 'card' ? <PlainColours onBring={bring} /> : <CreationPages key={kind} kind={kind} library={library} chosen={chosen} many={many} onPress={press} />}
+      {kind === 'voice' ? (
+        <VoiceForm said={line} wordless={wordless} onSay={(voice) => say({ voice })} speaker={speaker} onSpeaker={(name) => say({ speaker: name })} />
+      ) : kind === 'effect' ? (
+        <div style={EDIT_STACK_STYLE}>
+          <EffectForm said={sound} wordless={wordless} onSay={(effect) => say({ effect })} />
+          <Text variant="label">{VIDEO_EDIT_WORDS.make.free}</Text>
+          <StockSounds onBring={bring} />
+        </div>
+      ) : kind === 'card' ? <PlainColours onBring={bring} /> : <CreationPages key={kind} kind={kind} library={library} chosen={chosen} many={many} onPress={press} />}
     </EditDialog>
   );
 }
 
-type PickKind = EditCreationKind | 'stock' | 'card';
+type PickKind = EditCreationKind | 'voice' | 'effect' | 'card';
 
 /** The sounds the editor makes itself: heard before they are taken, and put in with one press. */
 function StockSounds({ onBring }: { onBring: (item: Brought) => void }) {
   const { sources } = useEditRoom();
-  const [playing, setPlaying] = useState<VideoEditStock | null>(null);
-  const heard = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => () => heard.current?.pause(), []);
   const readyOf = async (name: VideoEditStock) => {
     const ready = await sources.settled(stockSource(name));
     return ready.state === 'ready' ? ready : null;
   };
-  const listen = async (name: VideoEditStock) => {
-    heard.current?.pause();
-    heard.current = null;
-    if (playing === name) {
-      setPlaying(null);
-      return;
-    }
-    setPlaying(name);
-    const ready = await readyOf(name);
-    if (!ready) {
-      setPlaying(null);
-      return;
-    }
-    const sound = new Audio(ready.url);
-    heard.current = sound;
-    const over = () => {
-      if (heard.current === sound) setPlaying(null);
-    };
-    sound.onended = over;
-    await sound.play().catch(over);
-  };
+  const { playing, listen } = useListen<VideoEditStock>(async (name) => (await readyOf(name))?.url ?? null);
   const add = async (name: VideoEditStock) => {
     const ready = await readyOf(name);
     if (ready) onBring({ media: 'sound', source: stockSource(name), name: VIDEO_EDIT_WORDS.sound.stock[name], seconds: ready.seconds, width: 0, height: 0 });
@@ -182,9 +226,7 @@ function StockSounds({ onBring }: { onBring: (item: Brought) => void }) {
         const label = VIDEO_EDIT_WORDS.sound.stock[name];
         return (
           <li key={name} style={EDIT_ROW_STYLE}>
-            <button type="button" className="ui-focus-ring" style={PICK_LISTEN_STYLE} aria-label={words.listen(label)} aria-pressed={playing === name} title={words.listen(label)} onClick={() => void listen(name)}>
-              {playing === name ? <Square className="h-4 w-4" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
-            </button>
+            <ListenButton name={label} playing={playing === name} onPress={() => void listen(name)} />
             <button type="button" className="ui-focus-ring" style={{ ...PICK_SOUND_STYLE, padding: '0 1rem', justifyContent: 'space-between' }} aria-label={words.addNamed(label)} data-edit-stock={name} onClick={() => void add(name)}>
               {label}
               <Plus className="h-4 w-4" aria-hidden />

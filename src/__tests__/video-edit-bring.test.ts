@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { placeBrought, type Brought } from '@/lib/video-edit-bring';
 import { VIDEO_EDIT_LIMITS, cardSource, createVideoEditDoc, stockSource, validateVideoEditDoc } from '@/lib/video-edit-doc';
 import { createEditFiles } from '@/lib/video-edit-files';
+import { setSound } from '@/lib/video-edit-ops';
 import type { EditPlayer } from '@/lib/video-edit-player';
 import { createEditStudio } from '@/lib/video-edit-studio';
 
@@ -48,6 +49,20 @@ describe('bringing something into an edit', () => {
     const { doc } = studio.getState();
     expect(doc.sounds).toMatchObject([{ role: 'effect', source: { kind: 'stock', id: 'stock-whoosh' }, shotId: doc.shots[1].id, at: 1 }]);
     expect(validateVideoEditDoc(doc)).toEqual([]);
+  });
+
+  it('puts a sound in the place of another as what that one was, and one of the editor’s own as a noise', () => {
+    const { studio, player } = roomOf(editOf(5, 5), 0);
+    placeBrought({ studio, player }, { for: 'sound', time: 6 }, [whoosh]);
+    const [{ id }] = studio.getState().doc.sounds;
+    studio.change((doc) => setSound(doc, id, { role: 'voice', volume: 0.7 }));
+    const recording: Brought = { media: 'sound', source: { kind: 'creation', id: creationId(9) }, name: 'My voice', seconds: 40, width: 0, height: 0 };
+    expect(placeBrought({ studio, player }, { for: 'sound', time: 0, insteadOf: id }, [recording])).toBe(true);
+    const { doc } = studio.getState();
+    expect(doc.sounds).toMatchObject([{ id, role: 'voice', name: 'My voice', volume: 0.7, shotId: doc.shots[1].id, at: 1 }]);
+    placeBrought({ studio, player }, { for: 'sound', time: 0, insteadOf: id }, [whoosh]);
+    expect(studio.getState().doc.sounds).toMatchObject([{ id, role: 'effect', source: { id: 'stock-whoosh' }, volume: 0.7 }]);
+    expect(validateVideoEditDoc(studio.getState().doc)).toEqual([]);
   });
 
   it('is shown beside the film where it is only to be compared with, and changes nothing in it', () => {

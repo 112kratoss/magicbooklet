@@ -2,6 +2,7 @@
 import type { LayoutFetch } from './layout-session-fetch';
 import { readJsonResponse } from './read-json-response';
 import type { VideoEditDoc } from './video-edit-doc';
+import type { EditSoundAsk, EditSoundPrices } from './video-edit-made-sounds';
 import type { StoredVideoEdit, VideoEditListItem, VideoEditVersion } from './video-edits';
 
 export type EditApiAnswer<Body> =
@@ -22,6 +23,9 @@ export interface EditApi {
   keepVersion(id: string, title: string | null): Promise<EditApiAnswer<{ version: VideoEditVersion }>>;
   readVersion(id: string, versionId: string): Promise<EditApiAnswer<{ version: VideoEditVersion & { doc: VideoEditDoc } }>>;
   removeVersion(id: string, versionId: string): Promise<EditApiAnswer<{ deleted: true }>>;
+  soundPrices(): Promise<EditApiAnswer<{ prices: EditSoundPrices }>>;
+  /** Has a voice or a sound made. It spends credits: `key` is made once for this press and sent again with every retry of it. */
+  startSound(ask: EditSoundAsk, shownCredits: number, key: string): Promise<EditApiAnswer<{ generationId: string; remainingCredits: number }>>;
 }
 
 /** What a browser will still send of a request once its page is gone. */
@@ -55,5 +59,7 @@ export function createEditApi(send: LayoutFetch): EditApi {
     keepVersion: (id, title) => ask(`${one(id)}/versions`, json('POST', title === null ? {} : { title })),
     readVersion: (id, versionId) => ask(`${one(id)}/versions${one(versionId)}`),
     removeVersion: (id, versionId) => ask(`${one(id)}/versions${one(versionId)}`, { method: 'DELETE' }),
+    soundPrices: () => ask('/sounds'),
+    startSound: (sound, expectedCostCredits, key) => ask('/sounds', json('POST', { ...sound, expectedCostCredits }, { 'Idempotency-Key': key })),
   };
 }

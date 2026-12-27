@@ -16,7 +16,7 @@
  * persist the *provider* id there and keep the app id in `workflow_settings`.
  *
  * This matters because provider telemetry is attributed with the app id at task
- * creation (`createKieTask` receives it explicitly) but was previously
+ * creation (`submitOrQueueKieTask` receives it explicitly) but was previously
  * attributed with `generation.model` at status-poll time. For video and motion
  * that splits one model's traffic across two keys, halving both denominators
  * and hiding a failing model — the exact blindness per-model rates exist to

@@ -104,7 +104,7 @@ function TooSmall() {
 
 function OpenEdit({ edit, session, roomy }: { edit: StoredVideoEdit; session: LayoutSession; roomy: boolean }) {
   const [held] = useState(() => {
-    const room = openEditRoom({ edit, session, onLost: () => pushToast({ tone: 'info', message: words.ai.lost }) });
+    const room = openEditRoom({ edit, session, onLost: (what) => pushToast({ tone: 'info', message: what === 'shot' ? words.ai.lost : words.make.lost }) });
     // Taken down a moment after the page lets go of it, unless it takes it up again: React mounts a component twice in development.
     let holds = 0;
     return {
@@ -205,7 +205,7 @@ function EditScreen({ room }: { room: OpenRoom }) {
         reference={reference}
         onCompare={() => (reference ? setReference(null) : choose(() => ({ for: 'compare', show: setReference })))}
       />
-      <EditPanel onAdd={add} onReplace={(shotId) => choose(() => ({ for: 'replace', shotId }))} />
+      <EditPanel onAdd={add} onReplace={(shotId) => choose(() => ({ for: 'replace', shotId }))} onReplaceSound={(insteadOf) => choose((time) => ({ for: 'sound', time, insteadOf }))} />
       <EditRow
         onAdd={add}
         onAddOver={() => choose((time) => ({ for: 'over', time }))}

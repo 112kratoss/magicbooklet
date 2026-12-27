@@ -3,6 +3,7 @@ import { VIDEO_EDIT_LIMITS } from './video-edit-doc';
 import type {
   VideoEditAirKind, VideoEditAlign, VideoEditAspect, VideoEditArrival, VideoEditBack, VideoEditBlend, VideoEditDrawn, VideoEditFace, VideoEditFit, VideoEditJoinKind, VideoEditMove, VideoEditPace, VideoEditRamp, VideoEditShake, VideoEditSoundEffect, VideoEditSoundRole, VideoEditStock,
 } from './video-edit-doc';
+import type { EditVoiceName } from './video-edit-made-sounds';
 import type { VideoEditRefusal } from './video-edit-ops';
 import type { EditSaveState } from './video-edit-saves';
 
@@ -160,6 +161,9 @@ export const VIDEO_EDIT_WORDS = {
     trimEnd: 'Trim the end',
     filming: 'Filming',
     failed: 'Not filmed',
+    making: 'Being made',
+    notMade: 'Not made',
+    notHere: 'Not here',
     muted: 'Muted',
     noSound: 'No sound',
     ownSound: (n: number, muted: boolean) => `Sound of shot ${n}${muted ? ', muted' : ''}`,
@@ -376,6 +380,14 @@ export const VIDEO_EDIT_WORDS = {
     onBeats: 'Put the cuts on the beat',
     onBeatsDone: 'Each cut is on the beat nearest to it.',
     clearBeats: 'Take the beats off',
+    spokenBy: (name: string) => `Spoken by ${name}`,
+    sayAgain: 'Change what it says',
+    replace: 'Replace this sound',
+    states: {
+      loading: 'Loading this sound…', filming: 'This sound is being made', failed: 'This sound was not made. Its credits are back.', gone: 'This sound is no longer in your library',
+      elsewhere: 'This file is on another computer', broken: 'This browser cannot play this file', offline: 'This sound did not load',
+    },
+    going: 'Keep editing, or close the page. It will be here when it is ready.',
     stock: {
       whoosh: 'Whoosh', swish: 'Swish', hit: 'Hit', boom: 'Boom', drop: 'Bass drop', riser: 'Riser', pop: 'Pop', click: 'Click', tick: 'Clock tick', ding: 'Ding', shutter: 'Camera shutter', glitch: 'Glitch', sword: 'Sword', heart: 'Heartbeat', wind: 'Wind', rain: 'Rain',
     } satisfies Record<VideoEditStock, string>,
@@ -486,16 +498,46 @@ export const VIDEO_EDIT_WORDS = {
     understood: 'OK',
   },
 
+  /** A voice or a sound the edit has made. */
+  make: {
+    voiceWhat: 'What is said?',
+    voiceExample: 'Somebody has to go first.',
+    how: 'How it is said',
+    howAbout: 'Put before the words it is for. You can write your own in square brackets, like [angry].',
+    ways: { whispers: 'Whispered', laughs: 'Laughing', sighs: 'Sighing', excitedly: 'Excited' },
+    who: 'Who says it?',
+    voices: {
+      Sarah: 'Calm and sure', George: 'A warm storyteller', Jessica: 'Bright and playful', Brian: 'Deep and soothing', Lily: 'Velvety, an actress', Harry: 'Fierce, a warrior', Alice: 'Clear, a teacher',
+      Daniel: 'A steady newsreader', Laura: 'Lively and quirky', Adam: 'Firm, takes charge', Matilda: 'Knowing and polished', Callum: 'A husky trickster', River: 'Relaxed and even', Bill: 'Old and wise',
+      Charlie: 'Deep and full of energy', Liam: 'Quick, made for reels', Will: 'An easygoing optimist', Chris: 'Charming, down to earth', Eric: 'Smooth, easy to trust', Roger: 'Casual and laid back',
+    } satisfies Record<EditVoiceName, string>,
+    speak: (cost: number) => `Speak it · ${credits(cost)}`,
+    needsLine: 'Write what is said first.',
+    effectWhat: 'Describe a sound',
+    effectExample: 'A heavy door slams in an empty stairwell.',
+    effectAbout: 'It takes about half a minute to make.',
+    make: (cost: number) => `Make it · ${credits(cost)}`,
+    needsSound: 'Say what the sound is first.',
+    free: 'Or take one of these. They cost nothing.',
+    trouble: {
+      unsure: 'No answer came for the last sound you asked for, so it may have started. Checking again does not start a second one.',
+      notStarted: 'That sound did not start, and nothing was charged.',
+    },
+    lost: 'The new sound is being made and will be in your library, but it could not be put in this edit.',
+  },
+
   picker: {
     clips: 'Add clips',
     over: 'Put something over the film',
     sounds: 'Add sound',
     replace: 'Replace this shot',
+    replaceSound: 'Replace this sound',
     compare: 'Compare the film with',
-    kinds: { clip: 'Clips', picture: 'Pictures', sound: 'Sounds', stock: 'Effects', card: 'Plain colour' },
+    kinds: { clip: 'Clips', picture: 'Pictures', voice: 'Voice', effect: 'Effects', sound: 'Sounds', card: 'Plain colour' },
     listen: (name: string) => `Listen to ${name}`,
     addNamed: (name: string) => `Add ${name}`,
-    stock: 'Short sounds the editor makes itself. They cost nothing.',
+    voice: 'Write a line and choose who speaks it.',
+    effect: 'Describe the sound you need, or take a ready one.',
     card: 'A plain colour, to put words on.',
     ownColour: 'Another colour',
     addColour: 'Add this colour',
@@ -544,6 +586,7 @@ export const VIDEO_EDIT_WORDS = {
     silent: 'This browser cannot write sound into a film, so this one has none. Use Chrome or Safari for the sound.',
     notAll: (count: number) => `${count} ${count === 1 ? 'shot is' : 'shots are'} not ready, and would be black. Wait for ${count === 1 ? 'it' : 'them'}, or take ${count === 1 ? 'it' : 'them'} out.`,
     notBeside: (count: number) => `${count} ${count === 1 ? 'thing' : 'things'} over the film or in its sound ${count === 1 ? 'is' : 'are'} not here, and would be missing. Put ${count === 1 ? 'it' : 'them'} back, or take ${count === 1 ? 'it' : 'them'} out.`,
+    stillMade: (count: number) => `${count} ${count === 1 ? 'sound is' : 'sounds are'} still being made, and would be missing. Wait for ${count === 1 ? 'it' : 'them'}, or take ${count === 1 ? 'it' : 'them'} out.`,
     empty: 'Add a clip first.',
     notPosted: 'The film did not reach the post page. Download it, then post it from there.',
   },

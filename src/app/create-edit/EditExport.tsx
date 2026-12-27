@@ -57,7 +57,8 @@ export default function EditExport({ onClose }: { onClose: () => void }) {
     const shots = notHere.slice(0, doc.shots.length).filter(Boolean).length;
     const beside = notHere.slice(doc.shots.length).filter(Boolean).length;
     if (shots > 0 || beside > 0) {
-      setMaking({ state: 'choose', trouble: shots > 0 ? words.notAll(shots) : words.notBeside(beside) });
+      const stillMade = settled.slice(doc.shots.length).filter(({ state }) => state === 'filming').length;
+      setMaking({ state: 'choose', trouble: shots > 0 ? words.notAll(shots) : stillMade > 0 ? words.stillMade(stillMade) : words.notBeside(beside) });
       return;
     }
     try {

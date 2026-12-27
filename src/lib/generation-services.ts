@@ -392,33 +392,6 @@ function prepareKieTask(
 }
 
 /**
- * Creates the provider task of a start that is never queued: a run step's, or
- * a sound or voiceover's, which only a workflow starts.
- *
- * F14: account-wide admission, immediately before the only outbound call that
- * creates provider work. Placed here rather than at the start call sites for
- * the same reason the money-bug fix went into the shared settle helper — a new
- * start path inherits the gate instead of having to remember it. A rejection
- * throws a 429 `GenerationServiceError`, which the caller's existing catch
- * refunds through the ordinary path; that is correct because no request was
- * sent, so the provider will never bill for it.
- */
-async function createKieTask(
-  body: Record<string, unknown>,
-  endpoint = KIE_CREATE_TASK_ENDPOINT,
-  options: { generationId?: string | null; modelId?: string | null } = {},
-) {
-  const task = prepareKieTask(body, endpoint, options);
-  await assertGenerationContentModerated(task);
-  await admitProviderSubmission({
-    generationId: options.generationId,
-    model: options.modelId,
-    mayQueue: false,
-  });
-  return postKieTask(task);
-}
-
-/**
  * Asks OpenAI's moderation model about the prompts and pictures of a prepared
  * task (`generation-content-moderation`), after the word gate and before the
  * provider admission. A refusal is the same 422 `prompt_blocked` the word gate
@@ -462,6 +435,11 @@ async function assertGenerationContentModerated(task: PreparedKieTask): Promise<
 
 /**
  * Sends a held start to the provider, or queues it when the limits are full.
+ *
+ * F14: account-wide admission, immediately before the only outbound call that
+ * creates provider work. Placed here rather than at the start call sites for
+ * the same reason the money-bug fix went into the shared settle helper: a new
+ * start path inherits the gate instead of having to remember it.
  *
  * Answers the id the run is followed by. Sent, that is the provider's task,
  * which the caller attaches to the generation as it always has. Queued (a
@@ -5547,6 +5525,10 @@ export async function startVoiceoverGeneration(params: {
   } else if (!trimmedText) {
     throw new Error('Voiceover generation requires a prompt input.');
   }
+  assertGenerationPromptsAllowed(
+    [trimmedText, ...normalizedDialogueTurns.map((turn) => turn.text)],
+    { model, hasMediaInputs: false },
+  );
 
   // One billing rule with the workflow canvas's audio quote (audio-generation-billing.ts).
   const cost = voiceoverStartCost(model, { text, dialogueTurns });
@@ -5598,11 +5580,10 @@ export async function startVoiceoverGeneration(params: {
       };
     }
 
-    predictionId = await createKieTask({
-      model: selectedModel.apiModelId,
-      input,
-    }, undefined, { generationId, modelId: model });
-    await markGenerationProviderStarted(creditSupabase, generationId, predictionId);
+    const submission = await submitOrQueueKieTask(generationId, { model: selectedModel.apiModelId, input }, undefined, { modelId: model });
+    predictionId = submission.runId;
+    // A queued run has no task to attach yet: whatever sends it attaches it.
+    if (!submission.queued) await markGenerationProviderStarted(creditSupabase, generationId, predictionId);
 
     return {
       predictionId,
@@ -5623,6 +5604,9 @@ export async function startVoiceoverGeneration(params: {
     throw error;
   }
 }
+
+/** The version of Suno a sound is made with: the newest, which follows a longer description closest by its page. */
+const SUNO_SOUNDS_VERSION = 'V6_1';
 
 export async function startSoundEffectGeneration(params: {
   supabase: SupabaseClient;
@@ -5655,7 +5639,11 @@ export async function startSoundEffectGeneration(params: {
     throw new Error(`Unsupported sound-effect model: ${model}`);
   }
 
+  assertGenerationPromptsAllowed([trimmedPrompt], { model, hasMediaInputs: false });
+
   const cost = soundEffectStartCost(model, duration);
+  // Suno is told what to make and says itself how long it is (docs/model-api-references/suno-sounds.md).
+  const lengthIsAsked = model !== 'suno-sounds';
   let generationId: string | null = null;
   let predictionId: string | null = null;
 
@@ -5665,16 +5653,12 @@ export async function startSoundEffectGeneration(params: {
       model: selectedModel.apiModelId,
       cost,
       client_request_key_hash: clientRequestKeyHash,
-      duration,
+      ...(lengthIsAsked ? { duration } : {}),
       prompt: trimmedPrompt,
       category: 'audio',
-      workflow_settings: {
-        model,
-        duration,
-        loop,
-        promptInfluence,
-        outputFormat,
-      },
+      workflow_settings: lengthIsAsked
+        ? { model, duration, loop, promptInfluence, outputFormat }
+        : { model, loop },
     });
     generationId = reservation.generationId;
     if (reservation.predictionId) {
@@ -5687,17 +5671,21 @@ export async function startSoundEffectGeneration(params: {
       };
     }
 
-    predictionId = await createKieTask({
+    const submission = await submitOrQueueKieTask(generationId, {
       model: selectedModel.apiModelId,
-      input: {
-        text: trimmedPrompt,
-        loop,
-        duration_seconds: duration,
-        prompt_influence: promptInfluence,
-        output_format: outputFormat,
-      },
-    }, undefined, { generationId, modelId: model });
-    await markGenerationProviderStarted(creditSupabase, generationId, predictionId);
+      input: lengthIsAsked
+        ? {
+            text: trimmedPrompt,
+            loop,
+            duration_seconds: duration,
+            prompt_influence: promptInfluence,
+            output_format: outputFormat,
+          }
+        : { prompt: trimmedPrompt, model: SUNO_SOUNDS_VERSION, sound_loop: loop },
+    }, undefined, { modelId: model });
+    predictionId = submission.runId;
+    // A queued run has no task to attach yet: whatever sends it attaches it.
+    if (!submission.queued) await markGenerationProviderStarted(creditSupabase, generationId, predictionId);
 
     return {
       predictionId,

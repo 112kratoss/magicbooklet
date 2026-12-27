@@ -11,6 +11,7 @@ import type { EditCreation, EditLibrary } from './video-edit-library';
 import type { EditFileOf } from './video-edit-media';
 import type { EditPlayer, EditPlayerState } from './video-edit-player';
 import type { EditSaves, EditSaveState } from './video-edit-saves';
+import type { EditMaking, MakingState } from './video-edit-sound-run';
 import type { EditSources, EditSourceState } from './video-edit-sources';
 import type { EditStrips } from './video-edit-strips';
 import type { EditStudio, EditStudioState } from './video-edit-studio';
@@ -27,6 +28,7 @@ export interface EditRoom {
   library: EditLibrary;
   files: EditFiles;
   filming: EditFilming;
+  making: EditMaking;
   api: EditApi;
   requests: LayoutSessionFetch;
   /** The page's own family of letters, by the name its stylesheet gives it: what words are drawn in. */
@@ -92,18 +94,24 @@ export function useEditSource(source: VideoEditSource): EditSourceState {
   return useSyncExternalStore(subscribe, () => sources.get(source), () => sources.get(source));
 }
 
-/** What the library says of a creation, without fetching its file. Undefined until it has answered. */
-export function useEditListed(id: string): EditCreation | null | undefined {
+/** What the library says of a creation, without fetching its file. Undefined until it has answered, and while there is none to ask of. */
+export function useEditListed(id: string | null): EditCreation | null | undefined {
   const { sources } = useEditRoom();
   const subscribe = useMemo(() => (listener: () => void) => sources.subscribe((changed) => {
     if (changed === id) listener();
   }), [sources, id]);
-  return useSyncExternalStore(subscribe, () => sources.listed(id), () => sources.listed(id));
+  const read = () => (id === null ? undefined : sources.listed(id));
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 export function useEditFilming(): FilmState {
   const { filming } = useEditRoom();
   return useSyncExternalStore(filming.subscribe, filming.getState, filming.getState);
+}
+
+export function useEditMaking(): MakingState {
+  const { making } = useEditRoom();
+  return useSyncExternalStore(making.subscribe, making.getState, making.getState);
 }
 
 /** Changes whenever a strip was made, so what is drawn from one is drawn again. */

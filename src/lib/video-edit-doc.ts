@@ -375,6 +375,8 @@ export interface VideoEditSound extends Voiced {
   role: VideoEditSoundRole;
   source: VideoEditSource;
   name: string;
+  /** Who speaks it, where its words were written here: one of EDIT_VOICES (video-edit-made-sounds.ts). */
+  speaker?: string;
   long: number;
   /** The shot it belongs to. Music has none. */
   shotId?: string;
@@ -617,6 +619,7 @@ const DOC = shape({
     role: oneOf(VIDEO_EDIT_SOUND_ROLES),
     source: sourceOf('creation', 'file', 'stock'),
     name: text(L.fileNameLength),
+    speaker: maybe(text(L.fileNameLength)),
     ...span,
     ...voiced,
     shotId: maybe(itemId),

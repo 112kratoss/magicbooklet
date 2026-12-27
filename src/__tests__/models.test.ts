@@ -608,6 +608,15 @@ describe('Model Pricing', () => {
             expect(getVoiceoverCost('text-to-speech-multilingual-v2', { text: 'a'.repeat(1000) })).toBe(12);
         });
 
+        // docs/model-api-references/elevenlabs/text-to-speech-v4.md: billed by the characters sent.
+        it('prices v4 by its characters, and a whole price stays whole', () => {
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(60) })).toBe(1);
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(90) })).toBe(2);
+            // 625 x 11.2 / 1000 is 7, which floating point may land a hair above.
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(625) })).toBe(7);
+            expect(getVoiceoverCost('text-to-speech-v4', { text: 'a'.repeat(626) })).toBe(8);
+        });
+
         it('dialogue sums turn text only', () => {
             expect(getVoiceoverCost('text-to-dialogue-v3', {
                 dialogueTurns: [
@@ -621,6 +630,11 @@ describe('Model Pricing', () => {
     describe('getSoundEffectCost', () => {
         it('rounds up per-minute SFX pricing', () => {
             expect(getSoundEffectCost('sound-effect-v2', 5)).toBe(2);
+        });
+
+        // docs/model-api-references/suno-sounds.md: 2.5 credits a request.
+        it('prices a Suno sound the same however long it is', () => {
+            expect([1, 5, 60].map((seconds) => getSoundEffectCost('suno-sounds', seconds))).toEqual([3, 3, 3]);
         });
     });
 });
@@ -649,6 +663,7 @@ describe('Model Type Checks', () => {
     it('identifies audio models correctly', () => {
         expect(isAudioModel('text-to-speech-turbo-2-5')).toBe(true);
         expect(isAudioModel('elevenlabs/text-to-dialogue-v3')).toBe(true);
+        expect(['text-to-speech-v4', 'elevenlabs/text-to-speech-v4', 'suno-sounds', 'ai-music-api/sounds'].every(isAudioModel)).toBe(true);
         expect(isAudioModel('kling-3.0/video')).toBe(false);
     });
 
@@ -659,6 +674,9 @@ describe('Model Type Checks', () => {
         expect(isVoiceoverModel('sound-effect-v2')).toBe(false);
         expect(isVoiceoverModel('elevenlabs/sound-effect-v2')).toBe(false);
 
+        expect(isVoiceoverModel('elevenlabs/text-to-speech-v4')).toBe(true);
+        expect(isVoiceoverModel('ai-music-api/sounds')).toBe(false);
+        expect(isSoundEffectModel('ai-music-api/sounds')).toBe(true);
         expect(isSoundEffectModel('sound-effect-v2')).toBe(true);
         expect(isSoundEffectModel('elevenlabs/sound-effect-v2')).toBe(true);
         expect(isSoundEffectModel('text-to-dialogue-v3')).toBe(false);
