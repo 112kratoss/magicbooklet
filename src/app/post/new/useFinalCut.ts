@@ -160,7 +160,7 @@ export function useFinalCut({ initial, userId }: { initial: SavedFinalCut | null
     ));
   }, []);
 
-  return { cut, saved, changed: cut !== saved, isReading, refusal, choose, retry, remove, restore, refuse };
+  return { cut, saved, changed: cut !== saved, isReading, refusal, say: setRefusal, choose, retry, remove, restore, refuse };
 }
 
 export type FinalCutHandle = ReturnType<typeof useFinalCut>;

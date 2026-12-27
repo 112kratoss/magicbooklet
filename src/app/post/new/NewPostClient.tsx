@@ -43,7 +43,7 @@ import {
   RECIPE_TITLE_TOO_SHORT_HINT,
   RECIPE_TITLE_TOO_SHORT_REFUSAL,
 } from '@/lib/marketplace-trust';
-import { takeHandedFilm } from '@/lib/post-film-handover';
+import { FILM_DID_NOT_COME, takeHandedFilm } from '@/lib/post-film-handover';
 import { TITLE_MAX_LENGTH } from '@/lib/post-limits';
 import {
   followCreationTitleSuggestion,
@@ -2379,18 +2379,23 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
     if (rejections.length > 0) setError({ section: 'post', message: rejections.join(' ') });
   };
 
-  // A film just made in the video editor comes with the page, as if it were chosen here.
+  // A film just made in the video editor comes with the page that was opened for it, as if it were chosen here.
   const filmTakenRef = useRef(false);
+  const filmOwnerId = session?.user?.id ?? null;
   useEffect(() => {
-    if (isEditMode || generationId || filmTakenRef.current) return;
-    const film = takeHandedFilm();
+    if (isEditMode || generationId || !filmOwnerId || filmTakenRef.current) return;
+    const film = takeHandedFilm(searchParams.get('film'), filmOwnerId);
     if (!film) return;
     filmTakenRef.current = true;
+    if (film === 'lost') {
+      setError({ section: 'post', message: FILM_DID_NOT_COME });
+      return;
+    }
     if (film.title) setTitle((current) => current || film.title.slice(0, TITLE_MAX_LENGTH));
     void appendMediaFiles([film.file]);
-    // Once, as the page opens.
+    // Once, as the page opens on its creator's account.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [filmOwnerId]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
