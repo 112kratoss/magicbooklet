@@ -659,6 +659,14 @@ describe('writing it again after a refusal', () => {
   const refusal = { level: 1, refusedStep: 'video', refusal: 'content_filter', redrawFrame: false } as const;
   const again = async (previous: MangaScene, change: Record<string, unknown> = {}) => write({ rewrite: { ...refusal, ...change, previous } as MangaWriteInput['rewrite'] }, REWRITE);
 
+  it('gives up everyday writers who hang long before a call of its own is over', async () => {
+    const { scene: previous } = await write();
+    const call = vi.fn<(...asked: unknown[]) => Promise<{ enhancedPrompt: string }>>(async () => ({ enhancedPrompt: REWRITE }));
+    const pages = { idea: '', ideaRefused: false, durationSeconds: 10, quality: '480p', givenFrameUrl: null, pictureUrls: ['https://s/1.png'], rewrite: { ...refusal, previous } } as const;
+    await writeMangaToAnimeScene({ ...pages, answerBy: Date.now() + 565_000 } as never, { call, read: vi.fn() } as never);
+    expect(call.mock.calls[0][2]).toMatchObject({ deadlineMs: 120_000, slowSecondAskAfterMs: 48_000 });
+  });
+
   it('changes the words and never reads the pages again', async () => {
     const { scene: previous } = await write();
     const { scene, asks } = await again(previous);
@@ -1160,11 +1168,13 @@ describe('the direction', () => {
             if (system !== MANGA_REVIEW_PROMPT && (asked += 1) <= failures) return Promise.reject(new Error('no answer from claude-opus-5.5'));
             return read(model, system);
           });
-          const everyday = vi.fn(async () => ({ enhancedPrompt: DIRECTION }));
+          const everyday = vi.fn<(...asked: unknown[]) => Promise<{ enhancedPrompt: string }>>(async () => ({ enhancedPrompt: DIRECTION }));
           const made = call10(await settled(), { read: flaky, call: everyday });
           await vi.advanceTimersByTimeAsync(1_000);
           expect((await made).brief).toContain('sprints over the bridge');
           expect(everyday).toHaveBeenCalledTimes(standIns);
+          // They cannot be heard as they write either: two that hang ended the call nine minutes on, asked again only at its end.
+          if (standIns) expect(everyday.mock.calls[0][2]).toMatchObject({ deadlineMs: 120_000, slowSecondAskAfterMs: 48_000 });
         }
       });
 

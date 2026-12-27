@@ -39,7 +39,7 @@ import 'server-only';
  * another's screen name would say "THE RAIN SWORDSWOMAN" aloud.
  */
 
-import { ADVANCED_WRITERS_STREAMED, callAdvancedPromptEnhancer, callPromptEnhancer } from '@/lib/prompt-enhancer';
+import { ADVANCED_WRITERS_STREAMED, callAdvancedPromptEnhancer, callPromptEnhancer, PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS } from '@/lib/prompt-enhancer';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import { cameraKeepingFacesAway, lookWithoutFace, marksWithoutFace, textKeepingFacesAway } from '@/lib/film-face-staging';
 import { facesRefusedLately, faceToTurnAwayFirst, withPeoplesNames, type RememberedFilm } from '@/lib/film-refusal-memory';
@@ -311,6 +311,8 @@ const OPUS_SILENT_FOR_MS = 150_000;
 const PANELS_ROOM_MS = 150_000;
 const REVIEW_ROOM_MS = 120_000;
 const READING_ROOM_MS = 300_000;
+/** And of the everyday writers, all their asks together, who took up to about 50 s. */
+const EVERYDAY_ROOM_MS = 120_000;
 /** A strong writer that failed is asked once more with this much time left; with less, the everyday writers are. */
 const ONCE_MORE_ROOM_MS = 90_000;
 /** A second look at a repair that lost an exchange is taken with this much time left. */
@@ -385,6 +387,11 @@ function patienceWith(model: AdvancedEnhanceWriterId): { silentForMs?: number } 
 /** How much of the time left an ask of this model may take: all of it for one that is heard as it writes, `most` for one that is not. */
 function waitedFor(model: AdvancedEnhanceWriterId, timeLeftMs: number, most: number): number {
   return ADVANCED_WRITERS_STREAMED.has(model) ? timeLeftMs : Math.min(timeLeftMs, most);
+}
+
+/** How long the everyday writers are given, and when the first of them is asked again after one that hangs. */
+function everydayRoom(timeLeftMs: number): { deadlineMs: number; slowSecondAskAfterMs: number } {
+  return { deadlineMs: Math.max(MIN_ASK_MS, Math.min(timeLeftMs, EVERYDAY_ROOM_MS)), slowSecondAskAfterMs: PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS };
 }
 
 /**
@@ -1274,7 +1281,7 @@ async function askStrong<T>(ask: StrongAsk<T>, { call, read }: MangaWriterDepend
   const askSecond = () => {
     second ??= call(system, user, {
       ...options,
-      deadlineMs: Math.max(MIN_ASK_MS, deadlineMs - (Date.now() - startedAt)),
+      ...everydayRoom(deadlineMs - (Date.now() - startedAt)),
       cancelSignal: letGo.signal,
     })
       .then(({ enhancedPrompt }) => parse(enhancedPrompt));
@@ -1623,7 +1630,7 @@ export async function readMangaScene(
   let told: { reading: MangaReading; moments: MangaMoment[] };
   try {
     if (kept) {
-      const answer = await call(buildMangaRewritePrompt(kept), 'Rewrite it.', { responseSchema: MANGA_REWRITE_SCHEMA, deadlineMs: firstBudget });
+      const answer = await call(buildMangaRewritePrompt(kept), 'Rewrite it.', { responseSchema: MANGA_REWRITE_SCHEMA, ...everydayRoom(firstBudget) });
       told = applyMangaRewrite(kept.previous, answer.enhancedPrompt);
     } else {
       const reading = await readPages(input, firstBudget, deps, (answer) => parseMangaReading(answer, input.pageUrls.length, {
