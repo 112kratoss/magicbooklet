@@ -20,7 +20,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo-image', () => ({ Image: (props: MockProps) => React.createElement('image', props) }));
 vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
 vi.mock('lucide-react-native', () => Object.fromEntries(
-  ['ArrowRight', 'ChevronDown', 'Clapperboard', 'ImagePlus', 'RefreshCw', 'Sparkles', 'X'].map((name) => [name, () => null]),
+  ['ArrowRight', 'ChevronDown', 'ChevronUp', 'Clapperboard', 'ImagePlus', 'RefreshCw', 'Sparkles', 'Square', 'SquareCheck', 'X'].map((name) => [name, () => null]),
 ));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
 vi.mock('@/components/keyboard-aware', () => ({
@@ -45,7 +45,7 @@ vi.mock('@/lib/auth', () => {
   const state = { api, user: { id: 'user-1' }, identityUserId: 'user-1', credits: 500, refreshProfile: async () => undefined, updateCredits: () => undefined };
   return { useAuth: () => state };
 });
-vi.mock('@/lib/haptics', () => ({ haptic: { light: vi.fn(), success: vi.fn() } }));
+vi.mock('@/lib/haptics', () => ({ haptic: { light: vi.fn(), select: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/media', () => media);
 vi.mock('@/lib/post-create-key', () => ({ createPostCreateKey: () => 'key-1' }));
 vi.mock('@/lib/pricing', () => ({ formatCreditAmount: (value: number) => String(value) }));

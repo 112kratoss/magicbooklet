@@ -109,6 +109,7 @@ import {
 import { cutMangaPanels } from '@/lib/manga-panel-cuts';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
+import type { StudioScriptTold } from '@/lib/studio-run-updates';
 import {
   mangaAnsweringLineRules,
   chooseMangaMoments,
@@ -243,6 +244,8 @@ export type MangaWriteInput = Readonly<{
   begun?: MangaScene;
   /** Absolute time (ms since epoch) the whole write must answer by. */
   answerBy: number;
+  /** Tells the person how far the write is (`AnimeStudioWriteInput.tell`). */
+  tell?: (words: string) => void;
 }>;
 
 export type MangaWriterDependencies = Readonly<{
@@ -914,6 +917,15 @@ function lineAsSaid(line: MangaLine, language: string): string {
   return `${speaker} ${how}, in ${language}: "${line.spoken.replace(/"/g, '\'')}"`;
 }
 
+/** What the pages told and what is said of it in the clip, for the person: none of how it is filmed. */
+export function mangaTold(scene: AnimeStudioScene): StudioScriptTold {
+  if (!isMangaScene(scene)) return { story: '', lines: [] };
+  return {
+    story: [scene.reading.gist, scene.reading.outcome].filter(Boolean).map((part) => asSentence(part!)).join(' '),
+    lines: scene.moments.flatMap(({ lines }) => lines.map(({ speaker, spoken }) => ({ speaker: speaker || 'A voice', words: spoken }))).filter(({ words }) => words.trim()),
+  };
+}
+
 /**
  * The film in plain words, for the brief's writer. It never speaks of a page, a panel or a comic
  * unless the film opens on the page: a video model draws what it is told about, borders and all.
@@ -1562,7 +1574,7 @@ export async function writeMangaScene(
  */
 async function finishMangaScene(
   scene: MangaScene,
-  { durationSeconds, answerBy }: Pick<MangaWriteInput, 'durationSeconds' | 'answerBy'>,
+  { durationSeconds, answerBy, tell }: Pick<MangaWriteInput, 'durationSeconds' | 'answerBy' | 'tell'>,
   dependencies: Partial<MangaWriterDependencies>,
   inParts: boolean,
 ): Promise<MangaScene> {
@@ -1585,6 +1597,7 @@ async function finishMangaScene(
   let directed = before;
   if (!directed || !scene.direction?.toReview) {
     const tries = (scene.direction?.tries ?? 0) + 1;
+    tell?.('Planning the shots, hit by hit.');
     const made = await directFilm(film, scene.scene, guard, answerBy, { before, reviewLater: inParts }, deps);
     directed = made.directed;
     if (inParts && directed.problems.length > 0 && made.asks < 2 && tries < MOST_DIRECTION_TRIES) {
@@ -1593,6 +1606,7 @@ async function finishMangaScene(
     if (directed.problems.length) logBackendWarning('manga_film_directed_with_problems', { problems: directed.problems });
     if (inParts && answerBy - deps.now() < Math.max(REVIEW_MS, Math.min(REVIEW_ROOM_MS, partMs / 4))) return { ...scene, direction: { text: directed.text, tries, toReview: true } };
   }
+  tell?.('Checking the shots against the pages.');
   const plan = await reviewFilm(film, scene.scene, directed.plan, guard, answerBy, deps);
   return { ...rest, filmed: castInAction(film, plan).map(({ screenName }) => screenName), brief: filmedBrief(film, plan) };
 }
@@ -1917,16 +1931,21 @@ export async function writeMangaToAnimeScene(
     rewrite: input.rewrite,
     ...(input.filmTries ? { filmTries: input.filmTries } : {}),
     answerBy: input.answerBy,
+    ...(input.tell ? { tell: input.tell } : {}),
   };
   // A first write reads the pages, looks at them closely, settles what was seen, directs the film and
   // checks it, each in a part of its own with time of its own where it needs one. A rewrite reads nothing
   // again: it is told, then directed. Told and directed in one, the strong director was cut off at its time
   // in two of two, and the everyday writers' film of six hits was sent (2026-12-26).
-  if (begun?.toLookCloser || begun?.toSettle) return lookCloser(begun, pages, dependencies);
+  if (begun?.toLookCloser || begun?.toSettle) {
+    input.tell?.(begun.toSettle ? 'Settling who is who and what happens.' : 'Looking closely at each panel and character.');
+    return lookCloser(begun, pages, dependencies);
+  }
   if (begun) {
     const scene = input.rewrite ? begun : withoutFacesRefusedLately(begun, input.filmTries ?? [], input.durationSeconds);
     return finishMangaScene(scene, pages, dependencies, true);
   }
+  if (!input.rewrite) input.tell?.(pages.pageUrls.length === 1 ? 'Reading your page.' : `Reading your ${pages.pageUrls.length} pages.`);
   const read = await readMangaScene({ ...pages, readingAlone: true }, dependencies);
   return input.rewrite ? read : { ...read, toLookCloser: true };
 }

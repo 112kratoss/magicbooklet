@@ -157,7 +157,9 @@ keeps `preview`. Make final (`/api/generations/:id/finish`) sends the draft's ta
 else, to `kling-4.5-preview/draft-to-video` as a creation of its own at the 1080p price. It is
 offered until 30 minutes before 14 days from the run's own start, which is never later than Kie's
 count from the draft's success. A 480p run is still a regular one: whether a draft looks the same is
-not known, so the default was left alone.
+not known, so the default was left alone. The studio templates (Anime Studio, In the hood, Manga to
+anime) are the exception since 2026-12-27: their 480p film goes out as `preview`, so the clip can be
+made final from the scene's own card (`videoSettings`, `src/lib/anime-studio-run-service.ts`).
 
 Not verified by a run: no draft has been made or converted from this account. What a draft looks
 like beside a regular 480p run, and how close the 1080p final stays to it, need one paid pair

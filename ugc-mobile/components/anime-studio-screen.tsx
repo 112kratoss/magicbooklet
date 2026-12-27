@@ -12,6 +12,7 @@ import {
   ANIME_STUDIO_NAME,
   ANIME_STUDIO_TAGLINE,
   ANIME_STUDIO_TEMPLATE_ID,
+  isAnimeStudioIdeaTooLong,
   normalizeAnimeStudioIdea,
 } from '@/lib/anime-studio-policy/anime-studio-policy';
 
@@ -37,7 +38,7 @@ export function AnimeStudioScreen() {
     template: ANIME_STUDIO_TEMPLATE_ID,
     name: ANIME_STUDIO_NAME,
     quote: { hasStartFrame: frames.start !== null },
-    ready: normalizeAnimeStudioIdea(idea).length > 0,
+    ready: normalizeAnimeStudioIdea(idea).length > 0 && !isAnimeStudioIdeaTooLong(idea),
     pictures: frames.start ? [frames.start, ...(frames.end ? [frames.end] : [])] : [],
     given: ([startFrame, endFrame]) => ({ idea, startFrame, endFrame }),
     clearBox,

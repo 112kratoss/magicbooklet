@@ -33,10 +33,11 @@ export const IN_THE_HOOD_RECIPE: StudioRecipe = {
   film: { modelId: ANIME_STUDIO_VIDEO_MODEL_ID },
   aspectRatios: IN_THE_HOOD_ASPECT_RATIOS,
   write: (input) => writeInTheHoodScene(input),
-  // Looking at a picture took the writer up to 54 seconds, and it gets two fifths of this.
+  // Looking at a picture took the writer up to 54 seconds, and it gets a little over half of this.
   writeBudgetMs: 150_000,
   words: {
     nothingGiven: IN_THE_HOOD_NOTHING_GIVEN,
+    writing: 'Working out who they are and what happens to them.',
     frameDropped: 'filmed it from a description alone, so the character may look a little different',
     failures: {
       refused: 'The model refused to make this one. Try a different character or picture. You were charged only for the writing, and for the first frame if one was drawn.',

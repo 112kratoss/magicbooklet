@@ -24,6 +24,7 @@ import {
   ANIME_STUDIO_NAME,
   ANIME_STUDIO_TAGLINE,
   ANIME_STUDIO_TEMPLATE_ID,
+  isAnimeStudioIdeaTooLong,
   normalizeAnimeStudioIdea,
 } from '../../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
@@ -40,7 +41,7 @@ function AnimeStudioPage() {
     template: ANIME_STUDIO_TEMPLATE_ID,
     returnUrl: '/templates/anime-studio',
     quote: { hasStartFrame: startPicture !== null },
-    ready: normalizeAnimeStudioIdea(idea).length > 0,
+    ready: normalizeAnimeStudioIdea(idea).length > 0 && !isAnimeStudioIdeaTooLong(idea),
     pictures: startPicture ? [startPicture.file, ...(endPicture ? [endPicture.file] : [])] : [],
     given: ([startFrame, endFrame]) => ({ idea, startFrame, endFrame }),
     onStarted: () => {

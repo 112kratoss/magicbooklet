@@ -4,7 +4,9 @@ import 'server-only';
  * Anime Studio's writer: the person's idea in, the scene, the first frame's prompt and the Kling
  * 4.5 Preview brief out (docs/plans/anime-studio-plan-2026-12-21.md).
  *
- * Two asks of the Enhance writers (Gemini 3.6 Flash, GPT 6.1 Terra as the hedge):
+ * Anime Studio itself has one writer, who hands over a finished script (`anime-studio-director.ts`).
+ * A template without one is written in two asks of the Enhance writers (Gemini 3.6 Flash, GPT 6.1
+ * Terra as the hedge):
  * 1. Casting, in a JSON schema: each character's names, the descriptive name they are filmed
  *    under, their look, whether they are a real person; the scene in those names; whether a frame
  *    is drawn and its prompt.
@@ -21,13 +23,32 @@ import {
   buildEnhancerSystemPrompt,
   buildPromptEnhancementArtifacts,
   applyPromptEnhancementSafeguardsWithMetadata,
+  callAdvancedPromptEnhancer,
   callPromptEnhancer,
   getPlannerResponseSchema,
   type EnhancerContext,
 } from '@/lib/prompt-enhancer';
+import {
+  ANIME_STUDIO_DIRECTOR,
+  DIRECTOR_SILENT_FOR_MS,
+  compileScript,
+  directorAnswerTokens,
+  DIRECTOR_SCHEMA,
+  directorPrompt,
+  EDIT_RULES,
+  readScript,
+  scriptAsAnswer,
+  scriptLines,
+  storyOf,
+  withKeptLines,
+  type AnimeStudioScript,
+  type DirectorPictures,
+} from '@/lib/anime-studio-director';
 import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import type { RememberedFilm } from '@/lib/film-refusal-memory';
 import { StudioPicturesRefusedError, studioAspectRatio, type StudioRecipe } from '@/lib/studio-recipe';
+import { scriptProgress } from '@/lib/studio-run-updates';
+import { readTypedPrompt, rewordTypedPrompt, sceneAsTyped, type TypedChange } from '@/lib/anime-studio-as-typed';
 import {
   ANIME_STUDIO_ASPECT_RATIO,
   ANIME_STUDIO_VIDEO_MODEL_ID,
@@ -52,6 +73,19 @@ export type AnimeStudioCastMember = Readonly<{
   faceAway?: true;
 }>;
 
+/** Something said out loud in the film. Its words go to the voice alone, never into the picture's text. */
+export type AnimeStudioLine = Readonly<{
+  /** The screen name of who says it. */
+  speaker: string;
+  /** Exactly what is said, in the script of its language: Japanese in kana. */
+  words: string;
+  /** The same in English, for whoever reads the scene. Never said. */
+  meaning: string;
+  delivery: string;
+  /** The moment of the scene it is said in. */
+  moment: string;
+}>;
+
 /** What keeps a character's names out of the texts, and their look, which tells a name from a word. */
 type NamedMember = Pick<AnimeStudioCastMember, 'sourceNames' | 'screenName' | 'droppedScreenName' | 'plainNames'> & Partial<Pick<AnimeStudioCastMember, 'look'>>;
 
@@ -61,6 +95,14 @@ export type AnimeStudioScene = Readonly<{
   /** Franchise, team and work names the idea brought in. Never sent to a model. */
   sourceWorks: readonly string[];
   scene: string;
+  /** The script it is filmed from, in a template with one writer, and what is said in it. */
+  script?: AnimeStudioScript;
+  lines?: readonly AnimeStudioLine[];
+  /**
+   * It is the person's own prompt, sent as they typed it but for these words of it, which the film
+   * model turned down (`anime-studio-as-typed.ts`).
+   */
+  asTyped?: Readonly<{ changes: readonly TypedChange[] }>;
   drawsFrame: boolean;
   framePrompt: string;
   brief: string;
@@ -113,20 +155,28 @@ export type AnimeStudioWriteInput = Readonly<{
   filmTries?: readonly RememberedFilm[];
   /** Absolute time (ms since epoch) the whole write must answer by. */
   answerBy: number;
+  /** Tells the person how far the write is (`studio-run-updates.ts`): never a name, and nothing of the brief. */
+  tell?: (words: string) => void;
 }>;
 
 export type AnimeStudioWriterDependencies = Readonly<{
   call: typeof callPromptEnhancer;
+  /** Asks the one strong writer of a template that has one. */
+  direct: typeof callAdvancedPromptEnhancer;
   now: () => number;
 }>;
 
 const DEFAULT_DEPENDENCIES: AnimeStudioWriterDependencies = {
   call: callPromptEnhancer,
+  direct: callAdvancedPromptEnhancer,
   now: () => Date.now(),
 };
 
-/** The casting ask's share of the time left; the brief, the longer write, gets the rest. */
-const CASTING_SHARE = 0.4;
+/**
+ * The most of the time left that the casting ask may take; the brief gets the rest, whatever it is.
+ * A plan of 20,000 characters took it 27 to 53 seconds and its brief 29 to 36 (2026-12-27), of 145.
+ */
+const CASTING_SHARE = 0.55;
 const MIN_ASK_MS = 15_000;
 /** A shorter text is no scene: "N/A", or a name alone. */
 const MIN_SCENE_LENGTH = 20;
@@ -169,18 +219,6 @@ export const ANIME_STUDIO_CASTING_SCHEMA: Record<string, unknown> = {
 function givenPictures(input: Pick<AnimeStudioWriteInput, 'givenFrameUrl' | 'givenEndFrameUrl'>): string[] {
   if (!input.givenFrameUrl) return [];
   return input.givenEndFrameUrl ? [input.givenFrameUrl, input.givenEndFrameUrl] : [input.givenFrameUrl];
-}
-
-/**
- * How much of a scene to ask for. The brief films what the scene holds, so a long clip needs more
- * beats than a fight's one exchange, and a shape to carry them.
- */
-function sceneLength(durationSeconds: number): { sentences: string; shape: string } {
-  if (durationSeconds < 30) return { sentences: 'four to seven', shape: '' };
-  return {
-    sentences: durationSeconds < 45 ? 'eight to twelve' : 'twelve to sixteen',
-    shape: ' A clip this long tells a small story: an opening, a build, a turn where the upper hand changes, a peak and an ending.',
-  };
 }
 
 /** How every template's writer names and describes a cast, so no name of theirs is ever filmed under. */
@@ -232,61 +270,7 @@ export function rewriteRules(rewrite: NonNullable<AnimeStudioWriteInput['rewrite
   ];
 }
 
-export function buildCastingSystemPrompt(
-  input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'givenFrameUrl' | 'givenEndFrameUrl' | 'ideaRefused' | 'rewrite'>,
-): string {
-  const length = sceneLength(input.durationSeconds);
-  const pictureCount = givenPictures(input).length;
-  const lines = [
-    'You write scenes for Anime Studio. A person types a short idea, often a matchup of famous characters ("one punch man vs luffy"), and you turn it into one anime scene that a video model will film.',
-    `The clip is ${input.durationSeconds} seconds long, 16:9, in a polished anime style: clean line art, cel shading, dynamic camera, impact frames, speed lines and particle effects.`,
-    'Answer with JSON in the given schema.',
-    '',
-    'cast: one entry per character in the scene.',
-    ...CAST_RULES,
-    '',
-    SOURCE_WORKS_RULE,
-    '',
-    `scene: ${length.sentences} sentences, present tense, the action beat by beat across the ${input.durationSeconds} seconds, naming characters only by screenName.${length.shape} Describe every special move by what it looks like, never by its name. No franchise, team or brand names, no logos, no on-screen text, no dialogue captions.`,
-    NO_SEXUAL_CONTENT_RULE,
-    '',
-    'drawsFrame: true when the scene opens on its characters (a face-off, a duel, most fights), so a first frame fixes their designs before filming. False when it opens on an empty establishing shot, a character appearing from nothing, or the place changes in the first second.',
-    'framePrompt: when drawsFrame is true, one paragraph for an image model: the opening moment of the scene, before any contact, as a 16:9 anime key visual, each character by screenName with their look, the place, the light and the mood. No names other than screenNames, no text in the picture. Empty when drawsFrame is false.',
-    'title: a short post title, at most 60 characters, in screen names or describing the scene, with no sourceName or sourceWork in it.',
-  ];
-
-  if (pictureCount === 1) {
-    lines.push(
-      '',
-      'The person attached the start frame: it is the opening picture, the cast\'s look and the place. Describe the cast as the frame shows them, set drawsFrame to false and framePrompt to "".',
-    );
-  } else if (pictureCount === 2) {
-    lines.push(
-      '',
-      'The person attached two pictures. The first is the start frame: the opening picture, the cast\'s look and the place. The second is the end frame: the picture the clip ends on. Describe the cast as the pictures show them, and write the scene as the way from the first to the second, ending on what the second shows. Set drawsFrame to false and framePrompt to "".',
-    );
-  }
-
-  if (input.ideaRefused) {
-    lines.push(
-      '',
-      'The idea asked for sexual content, which is never made. Write a version of the scene without any: keep the characters, the place and the energy, and make the action something else (a duel, a chase, a rivalry, a team-up).',
-    );
-  }
-
-  if (input.rewrite) {
-    const wordsAlone = pictureCount === 2
-      ? '- The film is made from words alone this time, without the pictures: put the place and the opening the first one shows, and the ending the second one shows, into the scene.'
-      : pictureCount === 1
-        ? '- The film is made from words alone this time, without the picture: put the place and the opening it shows into the scene.'
-        : null;
-    lines.push('', ...rewriteRules(input.rewrite, wordsAlone));
-  }
-
-  return lines.join('\n');
-}
-
-type CastingAnswer = Omit<AnimeStudioScene, 'brief'>;
+type CastingAnswer = Omit<AnimeStudioScene, 'brief' | 'lines'>;
 
 function stringOr(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value.trim() : fallback;
@@ -297,7 +281,8 @@ function stringList(value: unknown): string[] {
   return value.map((item) => stringOr(item)).filter((item) => item.length > 0);
 }
 
-function readCastingJson(text: string): Record<string, unknown> {
+/** A writer's answer as an object, throwing on one that is none. */
+export function readCastingJson(text: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
@@ -355,6 +340,9 @@ function castingOf(record: Readonly<Record<string, unknown>>, alwaysDraws = fals
     framePrompt,
   };
 }
+
+/** A script written without spaces, where a name has no word boundary to be found by. */
+const WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -450,7 +438,9 @@ export type BannedName = Readonly<{ name: string; replacement: string; caseSensi
  * "punch" in every fight (PR 1135's review). The casting ask lists each alias on its own instead
  * ("Saitama", "Luffy"). A one-word name is matched as written, capitalised or in capitals, so a
  * character called "Light" never takes the word "light" out of a brief. A name of several words
- * is matched in any case, so a franchise's name never slips through in lower case. An article
+ * is matched in any case, so a franchise's name never slips through in lower case, unless a look of
+ * the cast says it in small letters: "a straw hat" is what a pirate wears, and with "Straw Hat"
+ * listed he was filmed with himself strapped behind his neck (2026-12-27). An article
  * does not make a name several words: "The Kid" goes, "the kid" stays. A screen name
  * that was dropped is matched only as it stood, in capitals: THE STORM is a name, the storm is not.
  * A plain word is matched only as a name is spelled: "Giant Crab", never "a giant crab".
@@ -459,10 +449,13 @@ export function bannedNameReplacements(
   answer: Readonly<{ cast: readonly NamedMember[]; sourceWorks: readonly string[] }>,
 ): BannedName[] {
   const replacements = new Map<string, BannedName>();
+  const looks = answer.cast.map(({ look }) => look ?? '');
+  const isWorn = (name: string) => name !== name.toLowerCase()
+    && looks.some((look) => new RegExp(standingAlone(name.toLowerCase()), 'u').test(look));
   const add = (name: string, replacement: string, exact = false) => {
     const trimmed = name.trim();
     if (trimmed.length < 3) return;
-    const caseSensitive = exact || !/\s/.test(trimmed.replace(ARTICLE, ''));
+    const caseSensitive = exact || !/\s/.test(trimmed.replace(ARTICLE, '')) || isWorn(trimmed);
     // A dropped screen name must not stand in for a listed name of the same letters.
     const key = `${exact ? '=' : ''}${caseSensitive ? trimmed : trimmed.toLowerCase()}`;
     if (!replacements.has(key)) replacements.set(key, { name: trimmed, replacement, caseSensitive, ...(exact ? { exact } : {}) });
@@ -548,6 +541,21 @@ export function animeStudioEnhancerContext(
   };
 }
 
+/**
+ * The brief's plan without a map of the start frame's panels. A frame the run draws is one picture,
+ * and a writer told what is on it once called it a sheet of four: the film would have held it still
+ * for its first second and never shown it again (2026-12-27).
+ */
+function withoutSheetPanels(plan: string): string {
+  try {
+    const parsed: unknown = JSON.parse(plan);
+    if (!parsed || typeof parsed !== 'object' || !('sheetPanels' in parsed)) return plan;
+    return JSON.stringify({ ...parsed, sheetPanels: [] });
+  } catch {
+    return plan;
+  }
+}
+
 /** What one template asks of the writers; the rest of a write is the same for all of them. */
 export type StudioSceneAsk = Readonly<{
   /** The casting ask's instructions. Its answer is held to `ANIME_STUDIO_CASTING_SCHEMA`. */
@@ -587,6 +595,11 @@ export type StudioSceneAsk = Readonly<{
   scenes?: number;
   /** The film always opens on a frame drawn for it: a first write that brings none is asked again. */
   alwaysDraws?: boolean;
+  /**
+   * Asks for a finished script in place of the scene (`DIRECTOR_SCHEMA`), within this many ms. The brief is
+   * then put together from it in code, and no second writer is asked.
+   */
+  script?: (deadlineMs: number) => Promise<string>;
   /** How the template is filmed ("one take, no cuts"), told to the brief's writer under the scene. */
   direction?: string;
   /** The title of a scene whose writer gave none that can be kept. */
@@ -661,17 +674,82 @@ function withKeptLooks(cast: readonly AnimeStudioCastMember[], previous: readonl
   });
 }
 
-/** Writes (or rewrites) Anime Studio's scene and its brief. */
+/** A script's answer in the fields a casting answer has, so that one road leads from either to a scene. */
+function castingOfScript(answer: Record<string, unknown>): Record<string, unknown> {
+  const script = readScript(answer, (words) => words);
+  if (!script) throw new AnimeStudioWriterError('The script had no shots to film.');
+  return {
+    title: answer.step7Title,
+    cast: answer.step2Cast,
+    sourceWorks: answer.step2SourceWorks,
+    scene: storyOf(script),
+    framePrompt: answer.step6FramePrompt,
+  };
+}
+
+/** What the director is told, and after a refusal whoever edits the refused script. */
+export function animeStudioInstructions(
+  input: Pick<AnimeStudioWriteInput, 'durationSeconds' | 'givenFrameUrl' | 'givenEndFrameUrl' | 'ideaRefused' | 'rewrite'>,
+): string {
+  const pictures = givenPictures(input).length as DirectorPictures;
+  const instructions = directorPrompt({ durationSeconds: input.durationSeconds, pictures, ideaRefused: input.ideaRefused }, {
+    // It asks for more of a look than the studio's one sentence: what a changed form keeps.
+    names: CAST_RULES.filter((rule) => !rule.startsWith('- look: ')),
+    sourceWorks: SOURCE_WORKS_RULE,
+    nothingSexual: NO_SEXUAL_CONTENT_RULE,
+  });
+  if (!input.rewrite) return instructions;
+  const wordsAlone = pictures === 2
+    ? '- The film is made from words alone this time, without the pictures: put the place and the opening the first one shows, and the ending the second one shows, into the script.'
+    : pictures === 1
+      ? '- The film is made from words alone this time, without the picture: put the place and the opening it shows into the script.'
+      : null;
+  return [instructions, '', ...rewriteRules(input.rewrite, wordsAlone), ...(input.rewrite.previous.script ? ['', 'And of the script:', ...EDIT_RULES] : [])].join('\n');
+}
+
+/**
+ * Writes Anime Studio's film, or edits it after a refusal. A strong writer makes it up and is waited for as
+ * long as the pass lasts; an edit is a small thing, and the everyday writers do it.
+ */
 export async function writeAnimeStudioScene(
   input: AnimeStudioWriteInput,
   dependencies: Partial<AnimeStudioWriterDependencies> = {},
 ): Promise<AnimeStudioScene> {
+  const asks = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+  const { call, direct } = asks;
+  const { rewrite } = input;
+  // Refused for what it is, a prompt keeps all of itself but the words that have to go. One that reads as
+  // sexual, or shows somebody real, is a writer's to tell another way.
+  if (rewrite?.previous.asTyped && rewrite.refusal === 'content_filter') return rewordTypedPrompt({ ...input, rewrite }, asks);
+  if (!rewrite) {
+    const typed = await readTypedPrompt(input, asks);
+    if (typed.kind === 'whole') return sceneAsTyped(input.idea, typed.title);
+    if (typed.kind === 'otherLength') {
+      input.tell?.(`Your prompt is a film of ${typed.seconds} seconds and this clip is ${input.durationSeconds}. We are fitting it.`);
+    }
+    input.tell?.('Writing the story, the shots and the lines. This takes a few minutes.');
+  }
+  const pictures = givenPictures(input);
+  const instructions = animeStudioInstructions(input);
+  const previous = rewrite?.previous;
+  const request = [
+    `The idea, in the person's own words:\n${input.idea}`,
+    previous?.script ? `The refused script, as JSON:\n${JSON.stringify(scriptAsAnswer(previous.script, previous))}` : '',
+  ].filter(Boolean).join('\n\n');
   return writeStudioScene(input, {
-    castingPrompt: buildCastingSystemPrompt(input),
-    request: `Idea: ${input.idea}`,
-    pictures: givenPictures(input),
+    castingPrompt: instructions,
+    request,
+    pictures,
     aspectRatios: [ANIME_STUDIO_ASPECT_RATIO],
     fallbackTitle: 'Anime Studio scene',
+    alwaysDraws: true,
+    script: async (deadlineMs) => {
+      const options = { responseSchema: DIRECTOR_SCHEMA, deadlineMs, ...(pictures.length ? { imageUrls: pictures } : {}) };
+      const answer = input.rewrite
+        ? await call(instructions, request, options)
+        : await direct(ANIME_STUDIO_DIRECTOR, instructions, request, { ...options, silentForMs: DIRECTOR_SILENT_FOR_MS, answerTokens: directorAnswerTokens(input.durationSeconds), ...(input.tell ? { onText: scriptProgress(input.tell) } : {}) });
+      return answer.enhancedPrompt;
+    },
   }, dependencies);
 }
 
@@ -691,15 +769,18 @@ export async function writeStudioScene(
   const castingBudget = Math.max(MIN_ASK_MS, Math.floor((input.answerBy - now()) * CASTING_SHARE));
   let casting: CastingAnswer;
   let own: ReturnType<NonNullable<StudioSceneAsk['read']>> = {};
+  let record: Record<string, unknown>;
   try {
-    const answer = await call(ask.castingPrompt, ask.request, {
-      responseSchema: castingSchema(ask),
-      deadlineMs: castingBudget,
-      ...(ask.pictures.length ? { imageUrls: [...ask.pictures] } : {}),
-    });
-    const record = readCastingJson(answer.enhancedPrompt);
+    const answer = ask.script
+      ? await ask.script(Math.max(MIN_ASK_MS, input.answerBy - now()))
+      : (await call(ask.castingPrompt, ask.request, {
+        responseSchema: castingSchema(ask),
+        deadlineMs: castingBudget,
+        ...(ask.pictures.length ? { imageUrls: [...ask.pictures] } : {}),
+      })).enhancedPrompt;
+    record = readCastingJson(answer);
     if (ask.read) own = ask.read(record);
-    casting = castingOf(joinScenes(record, ask), ask.alwaysDraws);
+    casting = castingOf(ask.script ? castingOfScript(record) : joinScenes(record, ask), ask.alwaysDraws);
     // Filmed without its frame, such a run would lose the picture it was made from, and be charged.
     if (ask.alwaysDraws && !input.rewrite && !input.givenFrameUrl && !casting.drawsFrame) {
       throw new AnimeStudioWriterError('The casting answer had no first frame.');
@@ -728,6 +809,12 @@ export async function writeStudioScene(
   const replacements = bannedNameReplacements({ cast: [...named, ...formerCast], sourceWorks });
   const scene = stripBannedNames(casting.scene, replacements);
   const title = stripBannedNames(casting.title, replacements);
+  // A line that calls somebody by name is left out whole: without the name it may be half a sentence.
+  const names = [...named, ...formerCast].flatMap(({ sourceNames }) => sourceNames).concat(sourceWorks);
+  const answered = ask.script ? readScript(record, (words) => stripBannedNames(words, replacements)) : null;
+  const script = answered && previous?.script ? withKeptLines(answered, previous.script) : answered;
+  const lines = (script ? scriptLines(script) : [])
+    .filter(({ words }) => findBannedNames(words, replacements).length === 0 && !names.some((name) => WITHOUT_SPACES.test(name) && words.includes(name)));
   // Whatever a rewrite says of them, a flagged film is made again of the same people exactly (owner,
   // 2026-12-23): only somebody real, or a scene that was sexual, is ever told differently.
   const sameCast = input.rewrite?.refusal === 'content_filter' && leftOut !== true ? withKeptLooks(named, input.rewrite.previous.cast) : null;
@@ -767,24 +854,30 @@ export async function writeStudioScene(
   const sceneForBrief = [
     scene,
     cast.length ? `Cast: ${cast.map((member) => `${member.screenName}: ${member.look}`).join(' ')}` : '',
+    // The writer is never shown a frame the run draws, and must not guess what is on it.
+    drawsOwnFrame && framePrompt ? `The start frame is one drawn anime picture, not a sheet of several, and the first shot goes on from it at once. It shows: ${framePrompt}` : '',
     stripBannedNames(ask.direction ?? '', replacements),
   ].filter(Boolean).join('\n\n');
 
-  let brief: string;
-  try {
-    const systemPrompt = buildEnhancerSystemPrompt('video', ANIME_STUDIO_VIDEO_MODEL_ID, context, sceneForBrief);
-    const responseSchema = getPlannerResponseSchema(ANIME_STUDIO_VIDEO_MODEL_ID);
-    const answer = await call(systemPrompt, sceneForBrief, {
-      deadlineMs: Math.max(MIN_ASK_MS, input.answerBy - now()),
-      ...(responseSchema ? { responseSchema } : {}),
-      ...(context.frameImageUrls ? { imageUrls: context.frameImageUrls } : {}),
-    });
-    const artifacts = buildPromptEnhancementArtifacts('video', ANIME_STUDIO_VIDEO_MODEL_ID, answer.enhancedPrompt, context, sceneForBrief);
-    brief = applyPromptEnhancementSafeguardsWithMetadata(sceneForBrief, artifacts.compiledPrompt, context, ANIME_STUDIO_VIDEO_MODEL_ID).enhancedPrompt;
-  } catch (error) {
-    throw new AnimeStudioWriterError('The brief ask failed.', error);
-  }
-  brief = stripBannedNames(brief, replacements);
+  const askForBrief = async (): Promise<string> => {
+    try {
+      const systemPrompt = buildEnhancerSystemPrompt('video', ANIME_STUDIO_VIDEO_MODEL_ID, context, sceneForBrief);
+      const responseSchema = getPlannerResponseSchema(ANIME_STUDIO_VIDEO_MODEL_ID);
+      const answer = await call(systemPrompt, sceneForBrief, {
+        deadlineMs: Math.max(MIN_ASK_MS, input.answerBy - now()),
+        ...(responseSchema ? { responseSchema } : {}),
+        ...(context.frameImageUrls ? { imageUrls: context.frameImageUrls } : {}),
+      });
+      const plan = drawsOwnFrame ? withoutSheetPanels(answer.enhancedPrompt) : answer.enhancedPrompt;
+      const artifacts = buildPromptEnhancementArtifacts('video', ANIME_STUDIO_VIDEO_MODEL_ID, plan, context, sceneForBrief);
+      return applyPromptEnhancementSafeguardsWithMetadata(sceneForBrief, artifacts.compiledPrompt, context, ANIME_STUDIO_VIDEO_MODEL_ID).enhancedPrompt;
+    } catch (error) {
+      throw new AnimeStudioWriterError('The brief ask failed.', error);
+    }
+  };
+  if (!script) input.tell?.('The characters and the place are set. Planning the shots.');
+  const written = script ? compileScript(script, { durationSeconds: input.durationSeconds, cast, lines }) : await askForBrief();
+  const brief = stripBannedNames(written, replacements);
   if (!brief.trim()) throw new AnimeStudioWriterError('The brief came back empty.');
 
   return {
@@ -793,6 +886,7 @@ export async function writeStudioScene(
     cast,
     sourceWorks,
     scene,
+    ...(script ? { script, lines } : {}),
     drawsFrame: drawsOwnFrame,
     framePrompt,
     brief,

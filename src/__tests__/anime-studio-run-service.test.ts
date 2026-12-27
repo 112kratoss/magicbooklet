@@ -266,6 +266,8 @@ describe('the mobile contract (contracts/mobile-api-v1.json)', () => {
       .toEqual(errors.keyRequired);
     expect(await refusalOf(createAnimeStudioRun({ client: db.client, userId: USER, body: { idempotencyKey: key, idea: ' ' }, surface: 'app' }, { quote: async () => QUOTE })))
       .toEqual(errors.ideaRequired);
+    expect(await refusalOf(createAnimeStudioRun({ client: db.client, userId: USER, body: { idempotencyKey: key, idea: 'x'.repeat(20_001) }, surface: 'app' }, { quote: async () => QUOTE })))
+      .toEqual(errors.ideaTooLong);
     expect(await refusalOf(createAnimeStudioRun({ client: db.client, userId: USER, body: { idempotencyKey: key, idea: 'a duel', endFrame: END_FRAME }, surface: 'app' }, { quote: async () => QUOTE })))
       .toEqual(errors.startFrameRequired);
     expect(await refusalOf(createAnimeStudioRun(
@@ -296,6 +298,31 @@ describe('the mobile contract (contracts/mobile-api-v1.json)', () => {
   });
 });
 
+describe('a clip that can be made final', () => {
+  const filmed = async (film: Record<string, unknown>) => {
+    const db = fakeDatabase();
+    const run = await newRun(db);
+    const deps = passDeps(db);
+    await drive(db, run.id, deps);
+    settle(db, 'gen-image', { status: 'succeeded', output_url: 'https://x/frame.png', cost: 10 });
+    await drive(db, run.id, deps);
+    settle(db, 'gen-video', { model: 'kling-4.5-preview', created_at: '2026-12-27T06:00:00.000Z', ...film });
+    return (await toAnimeStudioRunDto(db.client, (await drive(db, run.id, deps))!, { signMedia: deps.signMedia as never })).video;
+  };
+  const done = { status: 'succeeded', output_url: 'https://x/clip.mp4', cost: 88 };
+
+  it('is said with its model and when it was filmed, once it is there', async () => {
+    expect(await filmed({ ...done, resolution: 'preview' })).toMatchObject({
+      generationId: 'gen-video', preview: { model: 'kling-4.5-preview', createdAt: '2026-12-27T06:00:00.000Z' },
+    });
+    expect(await filmed({ status: 'processing', resolution: 'preview' })).not.toHaveProperty('preview');
+  });
+
+  it('is never a 1080p clip, or one filmed at a plain 480p before this', async () => {
+    for (const resolution of ['1080p', '480p', null]) expect(await filmed({ ...done, resolution })).not.toHaveProperty('preview');
+  });
+});
+
 describe('driveAnimeStudioRun', () => {
   it('writes, charges the writer once, draws the frame, then films from it', async () => {
     const db = fakeDatabase();
@@ -320,7 +347,8 @@ describe('driveAnimeStudioRun', () => {
     const videoStart = deps.start.mock.calls[1][0] as { body: Record<string, unknown> };
     expect(videoStart.body).toMatchObject({
       kind: 'video', modelId: 'kling-4.5-preview', prompt: SCENE.brief, expectedCostCredits: 88,
-      settings: { aspectRatio: '16:9', resolution: '480p', duration: 10 },
+      // The 480p film is the model's Preview, which can be made final in 1080p.
+      settings: { aspectRatio: '16:9', resolution: 'preview', duration: 10 },
       inputs: [{ slot: 'startFrame', kind: 'image', url: 'https://x.supabase.co/storage/v1/object/public/media/u/frame.png', sourceGenerationId: 'gen-image' }],
     });
     expect(row).toMatchObject({ status: 'filming', video_generation_id: 'gen-video' });
@@ -606,13 +634,13 @@ describe('driveAnimeStudioRun', () => {
     let clock = Date.now();
     const late = passDeps(db2, {
       now: () => clock,
-      // A write that takes seventy seconds leaves too little of the pass for a start.
+      // A script that takes most of the pass leaves too little of it for a start.
       write: vi.fn(async () => {
-        clock += 70_000;
+        clock += 460_000;
         return SCENE;
       }),
     });
-    await driveAnimeStudioRun({ client: db2.client, runId: run2.id, lockedBy: 'late-pass', passEndsAt: clock + 120_000, force: true }, late as never);
+    await driveAnimeStudioRun({ client: db2.client, runId: run2.id, lockedBy: 'late-pass', passEndsAt: clock + 500_000, force: true }, late as never);
     // The write fits; the start after it does not, and waits for the next pass with no delay.
     expect(late.write).toHaveBeenCalledTimes(1);
     expect(late.start).not.toHaveBeenCalled();

@@ -116,6 +116,7 @@
 @source "../components/search/search-typeahead-rows.ts";
 @source "../components/search/use-search-starter.ts";
 @source "../components/search/use-search-typeahead.ts";
+@source "../components/SeedancePreviewFinishPanel.tsx";
 @source "../components/SignInAgreement.tsx";
 @source "../components/SignInWorkspaceCard.tsx";
 @source "../components/SkeletonLoader.tsx";
@@ -137,6 +138,7 @@
 @source "../components/templates/InTheHoodClient.tsx";
 @source "../components/templates/MangaToAnimeClient.tsx";
 @source "../components/templates/PresetPageClient.tsx";
+@source "../components/templates/StudioRunSteps.tsx";
 @source "../components/templates/StudioTemplatePage.tsx";
 @source "../components/templates/TemplateCatalogClient.tsx";
 @source "../components/templates/TemplateDetailClient.tsx";
@@ -165,6 +167,7 @@
 
 /* Home composes model badge gradients from data rather than JSX literals. */
 @source "../lib/client-generation-models.ts";
+@source "../lib/generation-model-client.ts";
 @source "../lib/models.ts";
 
 @theme {

@@ -14,8 +14,10 @@
  */
 
 import type { AnimeStudioScene, AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
+import type { StudioScriptTold } from '@/lib/studio-run-updates';
 import {
   ANIME_STUDIO_FAILURE_WORDS,
+  REFUSED_UNEDITED_WORDS,
   type AnimeStudioFailureReason,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
 
@@ -56,6 +58,8 @@ export type StudioRecipe = Readonly<{
    * `StudioPicturesRefusedError` for pictures it will not work from; any other error is tried again.
    */
   write: (input: AnimeStudioWriteInput) => Promise<AnimeStudioScene>;
+  /** What a written scene tells whoever opens its step, where that is not its story and its lines as they are kept. */
+  tells?: (scene: AnimeStudioScene) => StudioScriptTold;
   /**
    * How long one write may take, in ms, where the usual 110 s are too few (many pictures to read);
    * `answerBy` comes five seconds sooner. A write is begun only in a pass with this much time left,
@@ -73,6 +77,8 @@ export type StudioRecipe = Readonly<{
   words: Readonly<{
     /** Said to a start with too little to write from. */
     nothingGiven: string;
+    /** Said as its first write begins, where "Writing the scene." does not fit; null when its writer says it itself. */
+    writing?: string | null;
     /** Its own names for the stages of a first try, where the studio's do not fit. */
     stages?: Readonly<Partial<Record<'writing' | 'drawing' | 'filming', string>>>;
     /** The change note's part on a film made without its first frame, as it follows "We "; null to say nothing of it. */
@@ -97,7 +103,8 @@ export const STUDIO_FRAME_DELETED = 'input:frame-deleted' satisfies StudioPictur
 export type StudioRunFailureReason = AnimeStudioFailureReason | StudioPicturesRefusal;
 
 /** What the person reads when a run ends without a clip: the recipe's words, or the studio's. */
-export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: StudioRunFailureReason): string {
+export function studioFailureWords(recipe: Pick<StudioRecipe, 'words'>, reason: StudioRunFailureReason, editIfRefused = true): string {
+  if (reason === 'refused' && !editIfRefused) return REFUSED_UNEDITED_WORDS;
   if (reason === STUDIO_FRAME_DELETED) {
     return 'The picture this clip opens on was deleted before it was filmed. Start it again. You were charged only for what was made.';
   }

@@ -96,6 +96,7 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
   const pausedWords = `${name} is paused for now.`;
 
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
+  const [editIfRefused, setEditIfRefused] = useState(true);
   const [price, setPrice] = useState<number | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
@@ -239,7 +240,7 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
     let answer: { run?: unknown };
     try {
       answer = await api.startAnimeStudioRun(
-        animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, expectedCostCredits: price }),
+        animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, editIfRefused, expectedCostCredits: price }),
         idempotencyKey,
         ...naming(template),
       );
@@ -341,6 +342,8 @@ export function useStudioRun({ template, name, quote, ready, pictures, given, cl
     credits,
     settings,
     changeSettings,
+    editIfRefused,
+    setEditIfRefused,
     price,
     quoteError,
     askPriceAgain: () => setQuoteAttempt((count) => count + 1),

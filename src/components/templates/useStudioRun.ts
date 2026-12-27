@@ -68,6 +68,7 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
   const signedIn = Boolean(session?.user);
 
   const [settings, setSettings] = useState<AnimeStudioSettings>(ANIME_STUDIO_DEFAULT_SETTINGS);
+  const [editIfRefused, setEditIfRefused] = useState(true);
   const [price, setPrice] = useState<number | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
@@ -204,7 +205,7 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
       response = await fetch(studioPath('/api/anime-studio/runs', template), {
         method: 'POST',
         headers: await authHeaders({ 'Idempotency-Key': idempotencyKey }),
-        body: JSON.stringify(animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, expectedCostCredits: price })),
+        body: JSON.stringify(animeStudioStartBody({ ...given(uploaded), idempotencyKey, settings, editIfRefused, expectedCostCredits: price })),
       });
     } catch {
       setPending(true);
@@ -264,6 +265,8 @@ export function useStudioRun({ template, returnUrl, quote, ready, pictures, give
     signedIn,
     settings,
     changeSettings,
+    editIfRefused,
+    setEditIfRefused,
     price,
     /** Why there is no price, which keeps Make it from being pressed; null while one is on its way. */
     quoteError,

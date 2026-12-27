@@ -5,6 +5,7 @@ import { Pressable, View } from 'react-native';
 import { StudioBox, StudioPicture, StudioTemplateScreen } from '@/components/studio-template-screen';
 import { AppText, SecondaryButton } from '@/components/ui';
 import { showActionSheet } from '@/lib/action-sheet';
+import { isAnimeStudioIdeaTooLong } from '@/lib/anime-studio-policy/anime-studio-policy';
 import {
   addMangaPages,
   inPageNameOrder,
@@ -48,7 +49,7 @@ export function MangaToAnimeScreen() {
     template: MANGA_TO_ANIME_TEMPLATE_ID,
     name: MANGA_TO_ANIME_NAME,
     quote: { pictureCount: pages.length },
-    ready: pages.length > 0,
+    ready: pages.length > 0 && !isAnimeStudioIdeaTooLong(note),
     pictures: pages.map(({ page }) => page),
     given: (pictures) => ({ idea: note, pictures }),
     clearBox,

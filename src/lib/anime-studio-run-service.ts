@@ -73,19 +73,27 @@ import {
 } from '@/lib/studio-recipe';
 import { findStudioRecipe, studioTemplateIds } from '@/lib/studio-recipes';
 import { ANIME_STUDIO_RECIPE } from '@/lib/studio-recipe-anime-studio';
+import { IMAGE_MODELS, VIDEO_MODELS } from '@/lib/models';
+import { studioSteps, withStudioUpdate, type StudioMade } from '@/lib/studio-run-updates';
 import { canWakeStudioWriter, wakeStudioWriter } from '@/lib/studio-write-wake';
 import {
   ANIME_STUDIO_TEMPLATE_ID,
   animeStudioChangeNote,
   animeStudioStageLabel,
   isAnimeStudioRunActive,
+  animeStudioIdeaTooLongWords,
+  isAnimeStudioIdeaTooLong,
   normalizeAnimeStudioIdea,
   readAnimeStudioSettings,
+  readStudioUpdates,
+  studioRunClock,
   type AnimeStudioChanges,
   type AnimeStudioSettings,
   type AnimeStudioRunView,
   type AnimeStudioStatus,
+  type StudioUpdate,
 } from '../../ugc-mobile/lib/anime-studio-policy/anime-studio-policy';
+import { isPreviewModel, isPreviewRun, SEEDANCE_PREVIEW_RESOLUTION } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 const TABLE = 'anime_studio_runs';
 const ACTIVE_STATUSES = ['writing', 'drawing', 'filming'] as const;
@@ -104,6 +112,11 @@ const WAIT_MS = 45_000;
 const BUSY_RETRY_MS = 60_000;
 /** A start the provider keeps turning away is given up after this long. */
 const BUSY_GIVE_UP_MS = 30 * 60_000;
+/**
+ * A picture our own safety check could not read is asked about again for this long. One failed check ended a run
+ * whose script and frame were made and charged (2026-12-27); one it can never read is not waited on for long.
+ */
+const UNCHECKED_GIVE_UP_MS = 5 * 60_000;
 /** The least time a pass must have left to begin a start. */
 const START_BUDGET_MS = 60_000;
 const MAX_ACTIONS_PER_PASS = 8;
@@ -140,6 +153,8 @@ export type AnimeStudioRunRow = {
   /** The person's pictures to write and draw from, in their order; null when they gave none. */
   given_pictures: GivenPicture[] | null;
   idea_refused: boolean;
+  /** The person's tick box; a run from before it has it on. */
+  edit_if_refused?: boolean;
   status: AnimeStudioStatus;
   resume_status: AnimeStudioStatus | null;
   scene: AnimeStudioScene | null;
@@ -155,6 +170,8 @@ export type AnimeStudioRunRow = {
   changes: Partial<AnimeStudioChanges> | null;
   /** What became of each film it finished or had refused (`film-refusal-memory.ts`). */
   film_tries?: FilmTry[] | null;
+  /** What it has told the person so far (`studio-run-updates.ts`). */
+  updates?: readonly StudioUpdate[] | null;
   quoted_credits: number;
   quote: Partial<AnimeStudioQuote> | null;
   writer_charge: WriterCharge | null;
@@ -176,6 +193,8 @@ type GenerationRow = {
   cost: number | null;
   created_at?: string | null;
   completed_at?: string | null;
+  model?: string | null;
+  resolution?: string | null;
 };
 
 export class AnimeStudioRunError extends Error {
@@ -205,8 +224,14 @@ function frameSettings(frame: NonNullable<StudioRecipe['frame']>, aspectRatio: s
   return { aspectRatio, ...(frame.resolution ? { resolution: frame.resolution } : {}) };
 }
 
-function videoSettings(settings: AnimeStudioSettings, aspectRatio: string) {
-  return { aspectRatio, resolution: settings.quality, duration: settings.durationSeconds };
+/**
+ * A 480p film is asked for as the model's Preview where it has one: the same render at the same
+ * price, which can be made final in 1080p for two weeks. A plain 480p run never can
+ * (docs/model-api-references/kling-4-5-preview.md, "Draft mode").
+ */
+function videoSettings(modelId: string, settings: AnimeStudioSettings, aspectRatio: string) {
+  const resolution = settings.quality === '480p' && isPreviewModel(modelId) ? SEEDANCE_PREVIEW_RESOLUTION : settings.quality;
+  return { aspectRatio, resolution, duration: settings.durationSeconds };
 }
 
 /**
@@ -238,7 +263,7 @@ export async function quoteAnimeStudioRun(input: {
   const video = await dearest((aspectRatio) => ({
     kind: 'video',
     modelId: recipe.film.modelId,
-    settings: videoSettings(input.settings, aspectRatio),
+    settings: videoSettings(recipe.film.modelId, input.settings, aspectRatio),
     inputCounts: { images: 1 },
   }));
   const frame = drawn && await dearest((aspectRatio) => ({
@@ -288,6 +313,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 function readGiven(recipe: StudioRecipe, body: Record<string, unknown>, userId: string) {
   const { takes, words } = recipe;
   const idea = normalizeAnimeStudioIdea(body.idea);
+  if (isAnimeStudioIdeaTooLong(idea)) throw new AnimeStudioRunError(animeStudioIdeaTooLongWords(idea.length), 400, 'IDEA_TOO_LONG');
   const sent: unknown[] = Array.isArray(body.pictures) ? body.pictures : [];
   if (sent.length > takes.pictures.max) {
     throw new AnimeStudioRunError(
@@ -377,9 +403,12 @@ export async function createAnimeStudioRun(input: {
     given_end_frame: given.endFrame,
     given_pictures: given.pictures.length ? given.pictures : null,
     idea_refused: ideaRefused,
+    // An app from before the box sends nothing of it, and goes on being edited.
+    edit_if_refused: body.editIfRefused !== false,
     status: 'writing',
     quoted_credits: quote.total,
     quote,
+    updates: withStudioUpdate([], given.idea ? 'Got your idea.' : given.pictures.length > 1 ? 'Got your pictures.' : 'Got your picture.', Date.now()),
   }).select('*').single();
 
   if (error) {
@@ -413,10 +442,10 @@ async function readGenerations(client: SupabaseClient, ids: Array<string | null>
   const wanted = ids.filter((id): id is string => Boolean(id));
   if (!wanted.length) return new Map();
   const { data, error } = await client.from('generations')
-    .select('id, status, error_message, output_url, cost, created_at, completed_at')
+    .select('id, status, error_message, output_url, cost, created_at, completed_at, model, resolution:workflow_settings->>resolution')
     .in('id', wanted);
   if (error) throw error;
-  return new Map(((data ?? []) as GenerationRow[]).map((row) => [row.id, row]));
+  return new Map(((data ?? []) as unknown as GenerationRow[]).map((row) => [row.id, row]));
 }
 
 function tryOf(generation: GenerationRow | undefined, id: string | null): AnimeStudioTry | null {
@@ -450,6 +479,8 @@ export function toMachineState(row: AnimeStudioRunRow, generations: Map<string, 
     resendsUsed: row.resends_used,
     filmRefusals: readFilmTries(row.film_tries).filter(({ refused }) => refused).length,
     pendingRewrite: row.pending_rewrite,
+    editIfRefused: row.edit_if_refused !== false,
+    ideaRefused: row.idea_refused,
     ...(recipeOf(row).filmsWithoutRefusedFrame ? { filmsWithoutRefusedFrame: true } : {}),
     // Once the pictures are left out, what the film opens on was drawn from words.
     ...(filmsPhoto(row.scene) ? { photographed: true } : {}),
@@ -512,11 +543,26 @@ type PassContext = {
   passEndsAt: number;
 };
 
-async function savePatch(context: PassContext, row: AnimeStudioRunRow, patch: Partial<AnimeStudioRunRow>): Promise<AnimeStudioRunRow> {
+/** What a generation made and cost, as its step tells it; none of one that is not there or made nothing. */
+function madeOf(generation: GenerationRow | undefined): StudioMade | undefined {
+  if (generation?.status !== 'succeeded' || !generation.output_url) return undefined;
+  const { id, cost, model, created_at: from, completed_at: to } = generation;
+  const known = Object.entries({ ...IMAGE_MODELS, ...VIDEO_MODELS }).find(([modelId]) => modelId === model)?.[1];
+  return { generationId: id, credits: cost ?? 0, model: known?.displayName ?? null, took: from && to && Date.parse(to) > Date.parse(from) ? studioRunClock(from, to) : null };
+}
+
+async function savePatch(context: PassContext, row: AnimeStudioRunRow, patch: Partial<AnimeStudioRunRow>, generations?: Map<string, GenerationRow>): Promise<AnimeStudioRunRow> {
   if (!Object.keys(patch).length) return row;
+  const told = patch.updates ?? readStudioUpdates(row.updates);
+  const madeBy = (id: string | null) => madeOf(id ? generations?.get(id) : undefined);
+  const updates = studioSteps(row, patch, {
+    ...(patch.scene ? { script: recipeOf(row).tells?.(patch.scene) ?? { story: patch.scene.scene, lines: patch.scene.lines ?? [] } } : {}),
+    frame: madeBy(row.frame_generation_id),
+    film: madeBy(row.video_generation_id),
+  }).reduce((list, step) => withStudioUpdate(list, step, context.deps.now()), told);
   const { data, error } = await context.client.from(TABLE)
     // Each step done renews the lease: a pass may run longer than a dead one's is waited for.
-    .update({ ...patch, locked_at: new Date(context.deps.now()).toISOString(), updated_at: new Date(context.deps.now()).toISOString() })
+    .update({ ...patch, ...(updates !== told ? { updates } : {}), locked_at: new Date(context.deps.now()).toISOString(), updated_at: new Date(context.deps.now()).toISOString() })
     .eq('id', row.id)
     .eq('locked_by', context.lockedBy)
     .select('*')
@@ -570,6 +616,7 @@ function changesAfterWrite(row: AnimeStudioRunRow, scene: AnimeStudioScene): Ani
     frameDropped,
     endFrameDropped: frameDropped && Boolean(row.given_end_frame),
     ...facesAwayIn(scene),
+    ...(previous.reworded || scene.asTyped?.changes.length ? { reworded: true } : {}),
   };
 }
 
@@ -636,7 +683,30 @@ async function settleWriterCharge(context: PassContext, row: AnimeStudioRunRow, 
   }
 }
 
-async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Outcome> {
+/**
+ * A write tells the person how far it is while it is waited for. Each message is stored as it comes, one
+ * after another, and all of them again with the write's own step. One that cannot be stored costs the write nothing.
+ */
+async function telling(context: PassContext, row: AnimeStudioRunRow, write: (tell: (words: string) => void) => Promise<Outcome>): Promise<Outcome> {
+  let updates: readonly StudioUpdate[] = readStudioUpdates(row.updates);
+  const before = updates;
+  let storing: Promise<unknown> = Promise.resolve();
+  let done = false;
+  const outcome = await write((words) => {
+    const next = withStudioUpdate(updates, words, context.deps.now());
+    if (done || next === updates) return;
+    updates = next;
+    storing = storing.then(async () => {
+      const { error } = await context.client.from(TABLE).update({ updates: next }).eq('id', row.id).eq('locked_by', context.lockedBy);
+      if (error) throw error;
+    }).catch((error: unknown) => logBackendWarning('anime_studio_update_not_stored', { runId: row.id, error }));
+  });
+  done = true;
+  await storing;
+  return updates === before ? outcome : { ...outcome, patch: { ...outcome.patch, updates } };
+}
+
+async function doWrite(context: PassContext, row: AnimeStudioRunRow, tell: (words: string) => void): Promise<Outcome> {
   const now = context.deps.now();
   const recipe = recipeOf(row);
   // A write may take several parts: each but the last is stored `unfinished`, and is no scene of the run's yet.
@@ -693,6 +763,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     return url;
   };
 
+  if (firstWrite && !begun && recipe.words.writing !== null) tell(recipe.words.writing ?? 'Writing the scene.');
   let scene: AnimeStudioScene;
   try {
     const filmTries = recipe.keepsRefusedFacesAway ? await recentFilmTries(context) : [];
@@ -715,6 +786,7 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       ...(rewrite ? { runHasFrame: Boolean(current.given_frame) || current.draws_frame === true } : {}),
       // Writers that are waited for have all there is of the pass, and not only the least it began with.
       answerBy: (recipe.writesInCallsOfItsOwn ? context.passEndsAt : now + budgetMs) - 5_000,
+      tell,
     }));
   } catch (error) {
     if (error instanceof StudioPicturesRefusedError) {
@@ -735,7 +807,8 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
     return { patch: { write_try: tries }, continue: false, waitMs: WRITER_RETRY_MS };
   }
 
-  if (firstWrite && !scene.unfinished) await settleWriterCharge(context, current, 'succeeded', scene.brief);
+  // Nothing was written of a prompt that is filmed as it was typed, and nothing is charged for it.
+  if (firstWrite && !scene.unfinished) await settleWriterCharge(context, current, scene.asTyped ? 'refunded' : 'succeeded', scene.asTyped ? 'Filmed as it was typed' : scene.brief);
   // A photo of somebody real goes to each model once, and what began with them is not made with
   // anybody else (`rewriteAfterRefusal`). That goes by what the first write saw. A template that
   // looks at the pictures again may see them only now, or take them back: the run ends then too.
@@ -760,6 +833,8 @@ async function doWrite(context: PassContext, row: AnimeStudioRunRow): Promise<Ou
       pending_rewrite: null,
       rewrites_used: rewriting ? current.rewrites_used + 1 : current.rewrites_used,
       changes: changesAfterWrite(current, scene),
+      // Charged as this write began, which the row the step is told from was read before.
+      ...(rewriting ? {} : { writer_charge: current.writer_charge }),
       // A rewrite films again from scratch; a frame drawn again is a new try too.
       ...(rewriting ? { video_generation_id: null, video_try: current.video_try + 1 } : {}),
       ...(status === 'drawing' && current.frame_generation_id
@@ -821,7 +896,7 @@ function startBody(
     modelId: recipe.film.modelId,
     catalogRevision,
     prompt: scene.brief,
-    settings: videoSettings(settings, aspectRatio),
+    settings: videoSettings(recipe.film.modelId, settings, aspectRatio),
     inputs: frames.map((frame) => ({
       ...picture(frame.slot, frame),
       ...(frame.sourceGenerationId ? { sourceGenerationId: frame.sourceGenerationId } : {}),
@@ -942,9 +1017,10 @@ async function doStart(context: PassContext, row: AnimeStudioRunRow, step: Anime
         if (now - since > BUSY_GIVE_UP_MS) return { patch: failPatch(context, 'provider'), continue: false };
         return { patch: { busy_since: new Date(since).toISOString() }, continue: false, waitMs: BUSY_RETRY_MS };
       }
+      case 'unchecked':
       case 'busy': {
         const since = busySinceMs ?? now;
-        if (now - since > BUSY_GIVE_UP_MS) return { patch: failPatch(context, 'provider'), continue: false };
+        if (now - since > (sort === 'unchecked' ? UNCHECKED_GIVE_UP_MS : BUSY_GIVE_UP_MS)) return { patch: failPatch(context, 'provider'), continue: false };
         return { patch: { busy_since: new Date(since).toISOString() }, continue: false, waitMs: BUSY_RETRY_MS };
       }
       case 'credits':
@@ -973,7 +1049,7 @@ async function perform(context: PassContext, row: AnimeStudioRunRow, action: Ani
     case 'none':
       return { patch: {}, continue: false };
     case 'write':
-      return doWrite(context, row);
+      return telling(context, row, (tell) => doWrite(context, row, tell));
     case 'start':
       return doStart(context, row, action.step, generations);
     case 'wait':
@@ -1079,7 +1155,7 @@ export async function driveAnimeStudioRun(input: {
       }
       lastAction = action;
       const outcome = await perform(context, row, action, generations);
-      row = await savePatch(context, row, outcome.patch);
+      row = await savePatch(context, row, outcome.patch, generations);
       if (!outcome.continue || !isAnimeStudioRunActive(row.status)) {
         waitMs = outcome.waitMs ?? WAIT_MS;
         break;
@@ -1177,7 +1253,10 @@ export async function resumeAnimeStudioRun(client: SupabaseClient, userId: strin
   const run = await readAnimeStudioRun(client, userId, runId, template);
   if (!run || run.status !== 'needs_credits' || !run.resume_status || !findStudioRecipe(run.template)) return run;
   const { data, error } = await client.from(TABLE)
-    .update({ status: run.resume_status, resume_status: null, next_attempt_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .update({
+      status: run.resume_status, resume_status: null, next_attempt_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      updates: withStudioUpdate(readStudioUpdates(run.updates), 'Carrying on from where it stopped.', Date.now()),
+    })
     .eq('id', run.id)
     .eq('status', 'needs_credits')
     .select('*')
@@ -1205,19 +1284,29 @@ export async function toAnimeStudioRunDto(
 ): Promise<AnimeStudioRunDto> {
   const sign = dependencies.signMedia ?? resolveOwnedStoredMediaUrl;
   const recipe = recipeOf(row);
-  const generations = await readGenerations(client, [row.frame_generation_id, row.video_generation_id]);
+  const updates = readStudioUpdates(row.updates);
+  const generations = await readGenerations(client, [...new Set([row.frame_generation_id, row.video_generation_id, ...updates.map(({ media: made }) => made?.generationId ?? null)])]);
   const media = async (id: string | null) => {
     if (!id) return null;
     const generation = generations.get(id);
     const ready = generation?.status === 'succeeded' && generation.output_url;
     return { generationId: id, url: ready ? await sign(client, generation!.output_url!, row.user_id) : null };
   };
+  const film = row.video_generation_id ? generations.get(row.video_generation_id) : undefined;
+  const preview = film?.status === 'succeeded' && film.model && film.created_at && isPreviewRun(film)
+    ? { model: film.model, createdAt: film.created_at }
+    : null;
+  const video = await media(row.video_generation_id);
+  const frame = await media(row.draws_frame ? row.frame_generation_id : null);
+  // A step's picture or clip has the run's own address where it is the run's own, so it is loaded once.
+  const stepMedia = async (id: string) => [frame, video].find((made) => made?.generationId === id) ?? (await media(id))!;
   const changes: AnimeStudioChanges = {
     realPeopleReplaced: row.changes?.realPeopleReplaced ?? false,
     frameDropped: row.changes?.frameDropped ?? false,
     endFrameDropped: row.changes?.endFrameDropped ?? false,
     madeNonSexual: row.changes?.madeNonSexual ?? row.idea_refused,
     ...(row.changes?.facesAway ? { facesAway: row.changes.facesAway } : {}),
+    ...(row.changes?.reworded ? { reworded: true } : {}),
   };
   // A frame the studio drew for itself is nothing the person would miss: only one they gave is spoken of.
   const frameDropped = recipe.words.frameDropped === undefined && !row.given_frame ? null : recipe.words.frameDropped;
@@ -1238,10 +1327,13 @@ export async function toAnimeStudioRunDto(
     title: row.scene?.title ?? null,
     cast: (row.scene?.cast ?? []).map((member) => ({ screenName: member.screenName })),
     changeNote: row.status === 'succeeded' ? animeStudioChangeNote(changes, frameDropped) : null,
-    failureMessage: row.status === 'failed' ? studioFailureWords(recipe, row.failure_reason ?? 'provider') : null,
+    failureMessage: row.status === 'failed' ? studioFailureWords(recipe, row.failure_reason ?? 'provider', row.edit_if_refused !== false) : null,
     quotedCredits: row.quoted_credits,
-    frame: await media(row.draws_frame ? row.frame_generation_id : null),
-    video: await media(row.video_generation_id),
+    frame,
+    video: video && preview ? { ...video, preview } : video,
+    updates: await Promise.all(updates.map(async (update) => (
+      update.media ? { ...update, media: { kind: update.media.kind, ...await stepMedia(update.media.generationId) } } : update
+    ))),
     createdAt: row.created_at,
     finishedAt: row.finished_at,
   };

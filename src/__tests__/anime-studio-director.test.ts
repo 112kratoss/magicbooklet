@@ -1,0 +1,210 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('server-only', () => ({}));
+
+import { compileScript, DIRECTOR_SCHEMA, readScript, shotSeconds, spokenSeconds } from '@/lib/anime-studio-director';
+import { animeStudioInstructions, writeAnimeStudioScene, type AnimeStudioScene, type AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
+
+const START = 'https://example.supabase.co/storage/v1/object/sign/start.png?token=t';
+const END = 'https://example.supabase.co/storage/v1/object/sign/end.png?token=t';
+
+const shot = (over: Record<string, unknown> = {}) => ({
+  aBodies: 'Both on the sand.', bHits: ['fist onto palm'], camera: 'Close side view', event: 'THE RUBBER PIRATE swings at THE BALD HERO.', line: null, result: 'Sand flies', seconds: 1, ...over,
+});
+const line = (over: Record<string, unknown> = {}) => ({ speaker: 'the bald hero', words: 'まじなぐり！', meaning: 'Serious punch!', delivery: 'low, calm', callsMove: true, ...over });
+const SCRIPT = {
+  step1Story: { question: 'Can Luffy make Saitama use both hands?', beats: ['Luffy attacks first.', 'So Saitama yawns.'], turn: 'The punch comes back.', ending: 'The hat lands on the bald head.' },
+  step2Cast: [
+    { sourceNames: ['One Punch Man', 'Saitama'], screenName: 'the bald hero', look: 'Bald, yellow suit, white cape.', fights: 'One straight punch.', voice: 'Flat and bored.', realPerson: false },
+    { sourceNames: ['Monkey D. Luffy', 'Luffy'], screenName: 'THE RUBBER PIRATE', look: 'Red vest, blue shorts, a scar.', fights: 'Stretching whips.', voice: 'Raspy and loud.', realPerson: false },
+  ],
+  step2SourceWorks: ['One Piece'],
+  step3Look: { style: 'Thick ink', palette: 'Yellow on teal', place: 'A white beach', light: 'Hard noon sun' },
+  step4Language: 'Japanese',
+  step4Script: [
+    shot({ event: 'Luffy swings at THE BALD HERO.' }),
+    shot({ line: line(), seconds: 1.1 }),
+    shot({ seconds: 3 }),
+    shot({ bHits: [], camera: 'Close on the face', event: 'THE BALD HERO smiles under the hat.', seconds: 1.4 }),
+  ],
+  step5Sound: 'Dry cracks, then booms.',
+  step6FramePrompt: 'THE BALD HERO large on the right, Luffy lunging from the left.',
+  step7Notes: 'Fine.',
+  step7Title: 'THE BALD HERO vs THE RUBBER PIRATE',
+};
+
+const INPUT: AnimeStudioWriteInput = {
+  idea: 'one punch man vs luffy', durationSeconds: 15, quality: '480p', givenFrameUrl: null, ideaRefused: false, rewrite: null, answerBy: Date.now() + 500_000,
+};
+async function write(input: Partial<AnimeStudioWriteInput> = {}, answer: Record<string, unknown> = SCRIPT) {
+  const answered = async () => ({ enhancedPrompt: JSON.stringify(answer) });
+  const [direct, call] = [vi.fn(answered), vi.fn(answered)];
+  const scene = await writeAnimeStudioScene({ ...INPUT, ...input }, { direct: direct as never, call: call as never });
+  const [writer, system, request, options] = direct.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>] ?? [];
+  return { scene, direct, call, writer, system, request, options };
+}
+const refused = (previous: AnimeStudioScene, over: Record<string, unknown> = {}) => (
+  { level: 1 as const, refusedStep: 'video' as const, refusal: 'content_filter' as const, redrawFrame: false, previous, ...over });
+
+describe('the one writer of Anime Studio', () => {
+  it('is asked once, for the whole film, and is given all the time there is', async () => {
+    const { direct, call, writer, request, options } = await write({ answerBy: Date.now() + 500_000 });
+    expect(direct).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
+    expect(writer).toBe('claude-opus-5.5');
+    expect(request).toContain('one punch man vs luffy');
+    expect(options).toMatchObject({ responseSchema: DIRECTOR_SCHEMA, answerTokens: 40_000, silentForMs: 150_000 });
+    expect(options.deadlineMs).toBeGreaterThan(480_000);
+    expect((await write({ durationSeconds: 45 })).options.answerTokens).toBe(64_000);
+  });
+
+  it('has its script filmed as it was written, with every name taken out', async () => {
+    const { scene } = await write();
+    expect(scene.brief).toContain('THE RUBBER PIRATE swings at THE BALD HERO.');
+    expect(scene.brief).toContain('THE BALD HERO (low, calm): "まじなぐり！"');
+    expect(scene.brief).toContain('THE BALD HERO: Bald, yellow suit, white cape. One straight punch. Voice, speaking Japanese: Flat and bored.');
+    expect(scene.brief).toContain('Only THE BALD HERO and THE RUBBER PIRATE, both adults. Only the quoted words are spoken, each once, in clear Japanese.');
+    for (const text of [scene.brief, scene.scene, scene.framePrompt, scene.title, JSON.stringify(scene.script)]) expect(text).not.toMatch(/Luffy|Saitama|One Piece/);
+    expect(scene).toMatchObject({ drawsFrame: true, title: 'THE BALD HERO vs THE RUBBER PIRATE', lines: [{ speaker: 'THE BALD HERO', words: 'まじなぐり！' }] });
+  });
+
+  it('says nothing that calls somebody by name', async () => {
+    const calls = { ...SCRIPT, step4Script: [shot({ line: line({ words: 'Take this, Luffy!' }) }), shot()] };
+    const { scene } = await write({}, calls);
+    expect(scene.lines).toEqual([]);
+    expect(scene.brief).toContain('Nobody speaks a word.');
+    expect(scene.brief).not.toContain('Take this');
+  });
+
+  it('is asked again for a script with nothing to film, or no first picture', async () => {
+    await expect(write({}, { ...SCRIPT, step4Script: [shot()] })).rejects.toThrow('no shots');
+    await expect(write({}, { ...SCRIPT, step6FramePrompt: '' })).rejects.toThrow('no first frame');
+  });
+
+  it('starts and ends the film on the pictures the person gave, and draws none', async () => {
+    const { scene, options, system } = await write({ givenFrameUrl: START, givenEndFrameUrl: END }, { ...SCRIPT, step6FramePrompt: '' });
+    expect(options.imageUrls).toEqual([START, END]);
+    expect(system).toContain('It ends on the second');
+    expect(scene.drawsFrame).toBe(false);
+    expect((await write({ givenFrameUrl: START })).system).not.toContain('It ends on the second');
+  });
+});
+
+describe('what is said', () => {
+  const told = (over: Partial<AnimeStudioWriteInput> = {}) => animeStudioInstructions({ ...INPUT, ...over });
+
+  it('is Japanese unless the person asks for another language or writes the lines (owner, 2026-12-27)', () => {
+    expect(told()).toContain('Everything else is said in Japanese, as in the anime, whatever language the idea is typed in: another language only when the idea asks for one');
+    expect(told()).toContain('those the idea writes itself, word for word in the language it writes them in');
+  });
+
+  it('is spoken in the language the script names', async () => {
+    const english = { ...SCRIPT, step4Language: 'English', step4Script: [shot({ line: line({ words: 'This ends now!' }) }), shot()] };
+    expect((await write({}, english)).scene.brief).toContain('each once, in clear English.');
+  });
+
+  it('is given the voice\'s own time, out of the shots around it', () => {
+    expect(spokenSeconds('まじなぐり！')).toBeCloseTo(5 / 7);
+    expect(spokenSeconds('This ends now!')).toBeCloseTo(3 / 2.7);
+    const shots = readScript({ ...SCRIPT, step4Script: [shot(), shot({ line: line(), seconds: 0.5 }), shot({ seconds: 0.3 }), shot({ seconds: 4 })] }, (words) => words)!.shots;
+    const seconds = shotSeconds(shots, 6);
+    expect(seconds[1]).toBeCloseTo(0.95 + 5 / 7);
+    // A drawing of an impact keeps its length.
+    expect(seconds[2]).toBeCloseTo((0.3 * 6) / 5.8);
+    expect(seconds.reduce((sum, length) => sum + length, 0)).toBeCloseTo(6);
+    // More said than there is time for still ends with the film.
+    const crowded = shotSeconds(shots.map((one) => ({ ...one, line: { speaker: 'A', words: 'あ'.repeat(30), meaning: '', delivery: '', callsMove: false } })), 5);
+    expect(crowded.reduce((sum, length) => sum + length, 0)).toBeCloseTo(5);
+  });
+});
+
+describe('a script as a brief', () => {
+  const film = (shots: unknown[], durationSeconds = 15) => {
+    const script = readScript({ ...SCRIPT, step4Script: shots }, (words) => words)!;
+    return compileScript(script, { durationSeconds, cast: [], lines: [] });
+  };
+
+  it('runs its shots from the first second to the last', () => {
+    const times = [...film(SCRIPT.step4Script).matchAll(/^([\d.]+)-([\d.]+)s:/gm)].map(([, from, to]) => [Number(from), Number(to)]);
+    expect(times[0][0]).toBe(0);
+    expect(times.at(-1)?.[1]).toBe(15);
+    times.slice(1).forEach(([from], index) => expect(from).toBe(times[index][1]));
+  });
+
+  it('never outgrows what the film model takes', () => {
+    const long = film(Array.from({ length: 38 }, () => shot({ event: 'x'.repeat(300), result: 'y'.repeat(250) })), 45);
+    expect(long.length).toBeLessThanOrEqual(19_500);
+    expect(long).toContain('x'.repeat(300));
+    expect(long).not.toContain('yyy');
+    expect(film([shot(), shot()])).toContain('Sand flies');
+  });
+});
+
+describe('a refused film', () => {
+  it('has its script edited by the everyday writers, never thought through again', async () => {
+    const first = (await write()).scene;
+    const { direct, call } = await write({ runHasFrame: true, rewrite: refused(first) });
+    expect(direct).not.toHaveBeenCalled();
+    const [system, request, options] = call.mock.calls[0] as unknown as [string, string, { responseSchema: unknown }];
+    expect(system).toContain('This is an edit of a finished script');
+    expect(system).toContain('Nobody calls a technique by its name this time');
+    expect(system).toContain('never change, swap or leave out a face, a hairstyle, a marking, a garment or a colour');
+    expect(request).toContain('THE BALD HERO smiles under the hat.');
+    expect(request.slice(request.indexOf('The refused script'))).not.toMatch(/sourceNames|Saitama|One Piece/);
+    expect(options.responseSchema).toBe(DIRECTOR_SCHEMA);
+  });
+
+  it('keeps the looks it had, and its own picture', async () => {
+    const first = (await write()).scene;
+    const restyled = { ...SCRIPT, step2Cast: SCRIPT.step2Cast.map((member) => ({ ...member, look: 'Somebody else.' })), step6FramePrompt: '' };
+    const { scene } = await write({ runHasFrame: true, rewrite: refused(first) }, restyled);
+    expect(scene.cast.map(({ look }) => look)).toEqual(first.cast.map(({ look }) => look));
+    expect(scene.brief).not.toContain('Somebody else.');
+    expect(scene.drawsFrame).toBe(false);
+    // One whose picture was refused draws it again, from the words it had where the edit gives none.
+    const again = await write({ rewrite: refused(first, { refusedStep: 'frame', redrawFrame: true }) }, { ...SCRIPT, step6FramePrompt: '' });
+    expect(again.scene).toMatchObject({ drawsFrame: true, framePrompt: first.framePrompt });
+  });
+
+  it('keeps every line but a technique\'s name, whatever the edit left out', async () => {
+    const speaking = { ...SCRIPT, step4Script: [
+      shot({ line: line({ speaker: 'THE RUBBER PIRATE', words: 'かかってこい！', callsMove: false }) }), shot({ line: line() }), shot({ line: line({ words: 'らせんがん！' }) }), shot(),
+    ] };
+    const first = (await write({}, speaking)).scene;
+    const edited = { ...speaking, step4Script: [shot(), shot(), shot({ line: line({ words: 'これでおわりだ！', callsMove: false }) }), shot()] };
+    const { scene } = await write({ runHasFrame: true, rewrite: refused(first) }, edited);
+    expect(scene.lines?.map(({ words }) => words)).toEqual(['かかってこい！', 'これでおわりだ！']);
+    expect(scene.brief).toContain('"かかってこい！"');
+    expect(scene.brief).not.toMatch(/まじなぐり|らせんがん/);
+  });
+
+  it('tells what the person\'s pictures show when it is made without them', async () => {
+    const first = (await write({ givenFrameUrl: START })).scene;
+    const told = animeStudioInstructions({ ...INPUT, givenFrameUrl: START, rewrite: refused(first, { level: 2, filmWithoutFrame: true }) });
+    expect(told).toContain('made from words alone');
+    expect(told).toContain('second rewrite');
+  });
+
+  it('is still written again for a run whose scene has no script', async () => {
+    const { script: _script, ...older } = (await write()).scene;
+    const { call } = await write({ rewrite: refused(older) });
+    expect((call.mock.calls[0] as unknown as string[])[0]).not.toContain('This is an edit of a finished script');
+  });
+});
+
+describe('the instructions', () => {
+  it('hold a longer film to more of everything', () => {
+    const [short, long] = [5, 45].map((durationSeconds) => animeStudioInstructions({ ...INPUT, durationSeconds }));
+    expect(short).toContain('3 to 5 shots');
+    expect(long).toContain('26 to 38 shots');
+    expect(long).toContain('This film has at least 47.');
+  });
+
+  it('leave a quiet idea quiet', () => {
+    expect(animeStudioInstructions(INPUT)).toContain('nothing becomes a fight that nobody asked for');
+  });
+
+  it('never ask for the known characters to be drawn as anybody else', () => {
+    expect(animeStudioInstructions(INPUT)).toContain('Never an original design, a variation or a stand-in.');
+  });
+});
