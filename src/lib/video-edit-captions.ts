@@ -1,5 +1,5 @@
 /** Caption files, read and written: SubRip (.srt) and WebVTT (.vtt), as players, editors and sites pass them on. Pure. */
-import { VIDEO_EDIT_LIMITS } from './video-edit-doc';
+import { VIDEO_EDIT_LIMITS, plainVideoEditText } from './video-edit-doc';
 import type { CaptionCue } from './video-edit-moments';
 import type { VideoEditPlan } from './video-edit-time';
 
@@ -13,12 +13,14 @@ const secondsOf = (written: string): number | null => {
 };
 
 /** What a caption says: without the marks a file may dress it with, and no longer than words may be. */
-const plain = (lines: readonly string[]): string => lines
-  .map((line) => line.replace(/<[^>]*>|\{\\[^}]*\}/gu, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&').replace(/[\u0000-\u001f\u007f]/gu, ' ').trim())
-  .filter(Boolean)
-  .join('\n')
-  .slice(0, VIDEO_EDIT_LIMITS.wordsLength)
-  .trim();
+const plain = (lines: readonly string[]): string => plainVideoEditText(
+  lines
+    .map((line) => line.replace(/<[^>]*>|\{\\[^}]*\}/gu, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&').replace(/[\u0000-\u001f\u007f]/gu, ' ').trim())
+    .filter(Boolean)
+    .join('\n'),
+  VIDEO_EDIT_LIMITS.wordsLength,
+  true,
+).trim();
 
 /** The captions of a file in either way of writing them, in order. What is not one is passed over. */
 export function readCaptions(file: string): CaptionCue[] {
@@ -50,5 +52,7 @@ export const captionsOf = (plan: VideoEditPlan): CaptionCue[] => plan.texts
   .map(({ item, start, end }) => ({ start, end, words: item.accent ? item.words.replaceAll('*', '') : item.words }))
   .sort((a, b) => a.start - b.start);
 
-/** Captions as a file every player and site takes. */
-export const writeCaptions = (cues: readonly CaptionCue[]): string => cues.map(({ start, end, words }, index) => `${index + 1}\n${written(start)} --> ${written(end)}\n${words}\n`).join('\n');
+/** Captions as a file every player and site takes. A caption ends at the first empty line, so none may stand inside one. */
+export const writeCaptions = (cues: readonly CaptionCue[]): string => cues
+  .map(({ start, end, words }, index) => `${index + 1}\n${written(start)} --> ${written(end)}\n${words.replaceAll('-->', '→').split('\n').filter((line) => line.trim() !== '').join('\n')}\n`)
+  .join('\n');

@@ -25,8 +25,10 @@ export const VIDEO_EDIT_LIMITS = {
   texts: 300,
   sounds: 300,
   takes: 20,
-  /** Volumes along one sound, and places along one thing that moves. */
+  /** Places along one thing that moves. */
   points: 60,
+  /** Volumes along one sound: a clip in which a hundred lines were made louder holds this many. */
+  levels: 400,
   /** Beats in one piece of music. */
   beats: 2000,
   /**
@@ -41,6 +43,8 @@ export const VIDEO_EDIT_LIMITS = {
   pictureS: 599,
   /** The longest source: a creation, or a file from the creator's computer. */
   sourceS: 7200,
+  /** The longest file that is turned round or changed in pitch: the page holds a copy of all of it. */
+  copiedS: 900,
   speedMin: 0.1,
   speedMax: 4,
   /** Four times as loud as it was made, for what a model made too quiet. */
@@ -438,12 +442,30 @@ export function newVideoEditItemId(letter: 's' | 'l' | 't' | 'm', now: number = 
   return `${letter}${now.toString(36)}${made.toString(36).padStart(2, '0')}${tail}`.slice(0, 24);
 }
 
-/** Plain words of a length: no control characters but a line break where one is allowed. */
+/** Half of a character that is written with two: the database takes none (layout-doc-limits.ts). */
+const HALF = /\p{Surrogate}/u;
+
+/** Plain words of a length: no control characters but a line break where one is allowed, and no half of a character. */
 export function isVideoEditText(value: unknown, most: number, lines = false): value is string {
   if (typeof value !== 'string' || value.length < 1 || value.length > most) return false;
-  if (value.trim() === '') return false;
+  if (value.trim() === '' || HALF.test(value)) return false;
   return lines ? !/[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029]/u.test(value) : !/[\u0000-\u001f\u007f\u2028\u2029]/u.test(value);
 }
+
+/**
+ * Words made fit for an edit, wherever they come from: a tab or another control character (a PDF is full of
+ * them) is a space, and what is too long is cut between two characters and never through one. One that got
+ * past here would have every later save refused.
+ */
+export function plainVideoEditText(value: string, most: number, lines = false): string {
+  const broken = value.replace(/\r\n?|[\u2028\u2029]/gu, '\n');
+  const plain = (lines ? broken.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/gu, ' ') : broken.replace(/[\u0000-\u001f\u007f]/gu, ' ')).replace(/\p{Surrogate}/gu, '');
+  if (plain.length <= most) return plain;
+  const code = plain.charCodeAt(most - 1);
+  return plain.slice(0, code >= 0xd800 && code <= 0xdbff ? most - 1 : most);
+}
+/** The same for a name: one line, with nothing around it. Empty where nothing is left. */
+export const plainVideoEditName = (value: string, most: number): string => plainVideoEditText(value.trim(), most).trim();
 
 export interface VideoEditIssue {
   /** Where in the document: `shots[2].out`. */
@@ -535,7 +557,7 @@ const moment = number(0, L.sourceS);
 const voiced = {
   pitch: maybe(whole(-L.pitchMax, L.pitchMax)),
   effect: maybe(oneOf(VIDEO_EDIT_SOUND_EFFECTS)),
-  levels: maybe(list(shape({ at: moment, volume: number(0, L.volumeMax) }), L.points)),
+  levels: maybe(list(shape({ at: moment, volume: number(0, L.volumeMax) }), L.levels)),
 };
 const slider = number(-100, 100);
 const amount = number(0, 100);
@@ -623,7 +645,8 @@ const DOC = shape({
     ...span,
     ...voiced,
     shotId: maybe(itemId),
-    at: number(-L.fadeMaxS, L.lengthS),
+    // As long before its shot as the shot is into the film.
+    at: number(-L.lengthS, L.lengthS),
     volume: number(0, L.volumeMax),
     fadeIn: number(0, L.fadeMaxS),
     fadeOut: number(0, L.fadeMaxS),

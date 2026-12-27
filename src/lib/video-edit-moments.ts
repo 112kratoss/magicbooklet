@@ -10,6 +10,7 @@ import {
   editTime,
   isVideoEditText,
   joinOverlaps,
+  plainVideoEditText,
   type VideoEditDoc,
   type VideoEditFramePlace,
   type VideoEditLayerPlace,
@@ -17,7 +18,7 @@ import {
   type VideoEditText,
   type VideoEditTextPlace,
 } from './video-edit-doc';
-import { VIDEO_EDIT_CAPTION, addText, setLayer, setShot, setText, splitShotAt, trimShot, type FramePatch, type LayerPatch, type TextPatch } from './video-edit-ops';
+import { VIDEO_EDIT_CAPTION, addText, setLayer, setShot, setText, splitShotIn, trimShot, type FramePatch, type LayerPatch, type TextPatch } from './video-edit-ops';
 import { beatsOf, filmTimeOf, framePlaceAt, layerPlaceAt, levelAt, planVideoEdit, soundFilmTimeOf, soundSourceTime, soundTime, textPlaceAt } from './video-edit-time';
 
 const L = VIDEO_EDIT_LIMITS;
@@ -70,7 +71,7 @@ export function putLevel(doc: VideoEditDoc, id: string, time: number, volume?: n
   if (!heard) return no('gone');
   const at = heard.momentAt(time);
   const levels = put(heard.levels, { at, volume: within(volume, 0, L.volumeMax, Math.round(levelAt(heard.levels, at) * 1000) / 1000) });
-  return levels.length > L.points ? no('too_many') : yes(heard.save(levels), id);
+  return levels.length > L.levels ? no('too_many') : yes(heard.save(levels), id);
 }
 
 /** Moves one of the volumes along something, no further than the ones on either side of it. */
@@ -117,13 +118,17 @@ export function levelPart(doc: VideoEditDoc, id: string, from: number, to: numbe
     { at: last, volume: within(volume, 0, L.volumeMax, 1) },
     ...(after - last > APART_S ? [there(after)] : []),
   ].sort((a, b) => a.at - b.at);
-  return levels.length > L.points ? no('too_many') : yes(heard.save(levels), id);
+  return levels.length > L.levels ? no('too_many') : yes(heard.save(levels), id);
 }
 
-/** Makes lines louder, each by its own decibels: a voice by itself, and what a caption writes down by the shots it is said in. */
-export function raiseLines(doc: VideoEditDoc, lines: ReadonlyArray<{ id: string; start: number; end: number; short: number }>): VideoEditChange {
+/**
+ * Makes lines louder, each by its own decibels: a voice by itself, and what a caption writes down by the
+ * shots it is said in. `left` counts the lines that stay as they are, for want of room along their sound.
+ */
+export function raiseLines(doc: VideoEditDoc, lines: ReadonlyArray<{ id: string; start: number; end: number; short: number }>): { change: VideoEditChange; left: number } {
   const plan = planVideoEdit(doc);
   let next = doc;
+  let left = 0;
   for (const { id, start, end, short } of lines) {
     const louder = (volume: number) => Math.round(within(volume * 10 ** (short / 20), 0, L.volumeMax, volume) * 1000) / 1000;
     const voice = next.sounds.find((sound) => sound.id === id);
@@ -131,14 +136,17 @@ export function raiseLines(doc: VideoEditDoc, lines: ReadonlyArray<{ id: string;
       next = { ...next, sounds: swap(next.sounds, { ...voice, volume: louder(voice.volume) }) };
       continue;
     }
+    let full = false;
     for (const placed of plan.shots) {
       const [from, to] = [Math.max(start, placed.from), Math.min(end, placed.to)];
       if (placed.shot.media === 'picture' || placed.shot.muted || to - from < 0.1) continue;
       const change = levelPart(next, placed.shot.id, from, to, louder(levelAt(placed.shot.levels, soundTime(placed, (from + to) / 2))));
       if (change.ok) next = change.doc;
+      else full ||= change.why === 'too_many';
     }
+    if (full) left += 1;
   }
-  return next === doc ? no('gone') : yes(next);
+  return { change: next === doc ? no(left > 0 ? 'too_many' : 'gone') : yes(next), left };
 }
 
 /* ------------------------------------------------ places ------------------------------------------------ */
@@ -306,7 +314,7 @@ export function splitAtMoments(doc: VideoEditDoc, id: string, moments: readonly 
     const placed = planVideoEdit(next).shots.find((candidate) => candidate.shot.id === part);
     if (!placed) break;
     if (moment <= placed.shot.in || moment >= placed.shot.out) continue;
-    const change = splitShotAt(next, filmTimeOf(placed, moment));
+    const change = splitShotIn(next, part, moment);
     if (!change.ok) {
       if (change.why === 'too_many') return made.length > 0 ? yes(next, ...made) : change;
       continue;
@@ -333,7 +341,7 @@ export interface CaptionCue {
 export function addCaptions(doc: VideoEditDoc, cues: readonly CaptionCue[]): VideoEditChange {
   const { length } = planVideoEdit(doc);
   if (doc.shots.length === 0) return no('no_shots');
-  const said = cues.filter((cue) => cue.start < length && cue.end > cue.start && isVideoEditText(cue.words, L.wordsLength, true));
+  const said = cues.filter((cue) => cue.start < length && cue.end > cue.start && isVideoEditText(plainVideoEditText(cue.words, L.wordsLength, true), L.wordsLength, true));
   if (said.length === 0) return no('not_words');
   if (doc.texts.length + said.length > L.texts) return no('too_many');
   // Those that are there show how they are wanted.

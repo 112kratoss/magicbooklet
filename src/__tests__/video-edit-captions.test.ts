@@ -29,6 +29,11 @@ describe('a caption file', () => {
     expect(cue.words).toHaveLength(VIDEO_EDIT_LIMITS.wordsLength);
   });
 
+  it('is written so that no caption ends before it does: a player stops at the first empty line, and at another arrow', () => {
+    const file = writeCaptions([{ start: 1, end: 2, words: 'Wait.\n\n  \nRun!' }, { start: 3, end: 4, words: 'A --> B' }]);
+    expect(readCaptions(file).map(({ words }) => words)).toEqual(['Wait.\nRun!', 'A → B']);
+  });
+
   it('is written from the film’s captions alone, and read back as they were', () => {
     let doc = made(addCaptions(editOf(5, 5), [{ start: 1, end: 2, words: 'Stand proud.' }, { start: 6.5, end: 7.25, words: 'You are strong.' }]));
     doc = made(addText(doc, 3, 'EPISODE ONE'));

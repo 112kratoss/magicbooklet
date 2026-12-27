@@ -1,7 +1,7 @@
 /** What a change to an edit answers, and the few words every one of them is written with. */
 import { EDIT_TIME_GRAIN, VIDEO_EDIT_LIMITS, videoEditSeconds, type VideoEditDoc } from './video-edit-doc';
 
-export type VideoEditRefusal = 'too_many' | 'too_long' | 'too_short' | 'gone' | 'no_shots' | 'not_words' | 'sped' | 'no_beats';
+export type VideoEditRefusal = 'too_many' | 'too_long' | 'too_short' | 'joined' | 'gone' | 'no_shots' | 'not_words' | 'sped' | 'no_beats' | 'long_file';
 export type VideoEditChange = { ok: true; doc: VideoEditDoc; made: string[] } | { ok: false; why: VideoEditRefusal };
 
 export const no = (why: VideoEditRefusal): VideoEditChange => ({ ok: false, why });

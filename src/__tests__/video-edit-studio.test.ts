@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EditApi, EditApiAnswer } from '@/lib/video-edit-api';
 import type { VideoEditDoc } from '@/lib/video-edit-doc';
 import { addText, removeShots, renameEdit, setShot, settleSource, trimShot } from '@/lib/video-edit-ops';
-import { createEditSaves } from '@/lib/video-edit-saves';
+import { createEditSaves, editIsHeldBack } from '@/lib/video-edit-saves';
 import { createEditStudio } from '@/lib/video-edit-studio';
 
 import { creationId, editOf } from './video-edit-test-support';
@@ -35,6 +35,24 @@ describe('an open edit', () => {
     studio.undo();
     expect(studio.getState().doc.shots[0].out).toBe(5);
     expect(studio.getState().canUndo).toBe(false);
+  });
+
+  it('counts a drag from where it began: out and back leaves nothing behind', () => {
+    const studio = createEditStudio(editOf(5, 6));
+    studio.change((doc) => addText(doc, 6, 'Here'));
+    const { doc: before } = studio.getState();
+    const [, { id }] = before.shots;
+    const trimTo = (from: number) => studio.change((doc) => trimShot(doc, id, { in: from }), { gesture: 'trim' });
+    trimTo(3);
+    // What stood on a picture that is trimmed away waits at the start of what is left.
+    expect(studio.getState().doc.texts[0].at).toBe(0);
+    trimTo(0.5);
+    expect(studio.getState().doc.texts[0].at).toBe(0.5);
+    trimTo(0);
+    expect(studio.getState().doc).toBe(before);
+    studio.settle();
+    studio.undo();
+    expect(studio.getState().doc.texts).toEqual([]);
   });
 
   it('says what could not be done, twice when it was asked twice, and changes nothing', () => {
@@ -131,6 +149,109 @@ describe('keeping it stored', () => {
     expect(saves.getState()).toBe('saved');
   });
 
+  /** A server that keeps an edit as the real one does: a save names the version it was made from, and the last one said again is answered as stored. */
+  function server(lost: number[] = []) {
+    const studio = createEditStudio(editOf(5));
+    let version = 3;
+    let held = studio.getState().doc;
+    let calls = 0;
+    const save = vi.fn(async (_id: string, from: number, doc: VideoEditDoc) => {
+      calls += 1;
+      const again = from === version - 1 && JSON.stringify(doc) === JSON.stringify(held);
+      if (from !== version && !again) return refused(409);
+      if (!again) {
+        version += 1;
+        held = doc;
+      }
+      return lost.includes(calls) ? refused(0) : saved(version);
+    });
+    const saves = createEditSaves({ api: { save, read: vi.fn() } as unknown as EditApi, studio, id: 'e1', docVersion: 3 });
+    return { studio, saves, save, holds: () => held.name, name: (title: string) => studio.change((doc) => renameEdit(doc, title)) };
+  }
+
+  it.each([
+    ['one more change', (edit: ReturnType<typeof server>) => void edit.name('B'), 'B'],
+    ['going back', (edit: ReturnType<typeof server>) => edit.studio.undo(), 'Rooftop chase'],
+    ['nothing more', () => {}, 'A'],
+  ])('knows a save of its own whose answer was lost, after %s: it is nobody else’s', async (_, next, name) => {
+    const edit = server([1]);
+    edit.name('A');
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(edit.saves.getState()).toBe('retrying');
+    next(edit);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(edit.saves.getState()).toBe('saved');
+    expect(edit.holds()).toBe(name);
+  });
+
+  it('knows them also where one after the other was lost, and where the page goes in the middle of it', async () => {
+    const edit = server([1, 2, 3]);
+    for (const title of ['A', 'B', 'C', 'D']) {
+      edit.name(title);
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(edit.saves.getState(), title).not.toBe('conflict');
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([edit.saves.getState(), edit.holds()]).toEqual(['saved', 'D']);
+
+    const leaving = server([1]);
+    leaving.name('A');
+    await vi.advanceTimersByTimeAsync(1300);
+    leaving.name('B');
+    await expect(leaving.saves.flush(true)).resolves.toBe(true);
+    expect(leaving.holds()).toBe('B');
+  });
+
+  it('says that all is stored once the creator went back to what is stored, also after a save that did not go through', async () => {
+    const { studio, name, saves } = open([refused(503)]);
+    name('A');
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(saves.getState()).toBe('retrying');
+    // It may have been stored all the same, so what is on the screen is sent once more before that is said.
+    studio.undo();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(saves.getState()).toBe('saved');
+  });
+
+  it('says of a flush whether the server holds what is on the screen: also what changed while a save was under way', async () => {
+    let land: (answer: EditApiAnswer<never>) => void = () => {};
+    const { name, sent, saves } = open([new Promise((resolve) => { land = resolve; }), saved(5)]);
+    name('A');
+    await vi.advanceTimersByTimeAsync(1300);
+    name('B');
+    const whole = saves.flush();
+    land(saved(4));
+    await expect(whole).resolves.toBe(true);
+    expect(sent()).toEqual([[3, 'A'], [4, 'B']]);
+
+    for (const status of [0, 401, 409, 413, 422]) {
+      const held = open([refused(status), refused(status)]);
+      held.name('A');
+      await expect(held.saves.flush(), String(status)).resolves.toBe(false);
+    }
+  });
+
+  it('says which it is where the server will not take it: too large, or refused for another reason', async () => {
+    for (const [status, state] of [[413, 'too_large'], [422, 'refused'], [400, 'refused'], [404, 'gone'], [401, 'signed_out']] as const) {
+      const { name, saves } = open([refused(status)]);
+      name('A');
+      await vi.advanceTimersByTimeAsync(1300);
+      expect(saves.getState()).toBe(state);
+      expect(editIsHeldBack(saves.getState())).toBe(state !== 'gone');
+    }
+  });
+
+  it('tries a save that was refused again with the next change: it may be what was refused that is gone', async () => {
+    const { studio, name, saves, sent } = open([refused(422), saved(4)]);
+    name('A');
+    await vi.advanceTimersByTimeAsync(1300);
+    studio.undo();
+    name('B');
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(sent()).toEqual([[3, 'A'], [3, 'B']]);
+    expect(saves.getState()).toBe('saved');
+  });
+
   it('stops at a change made in another window until it is told which to keep', async () => {
     const theirs = { docVersion: 9, doc: { ...editOf(5, 6), name: 'Theirs' } };
     const mine = open([refused(409), saved(10)], theirs);
@@ -187,6 +308,6 @@ describe('keeping it stored', () => {
     const { name, save, saves } = open([saved(4)]);
     name('A');
     await saves.flush(true);
-    expect(save).toHaveBeenCalledWith('e1', 3, expect.objectContaining({ name: 'A' }), true);
+    expect(save).toHaveBeenCalledExactlyOnceWith('e1', 3, expect.objectContaining({ name: 'A' }));
   });
 });

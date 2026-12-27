@@ -7,6 +7,8 @@ import {
   createVideoEditDoc,
   isVideoEditItemId,
   newVideoEditItemId,
+  plainVideoEditName,
+  plainVideoEditText,
   sourceKey,
   stockSource,
   summarizeVideoEditDoc,
@@ -160,6 +162,27 @@ describe('an edit document', () => {
   it('keeps what is read out of a clip apart from what is read out of it turned round', () => {
     expect(sourceKey({ id: 'a' })).toBe('a');
     expect(sourceKey({ id: 'a', back: true })).not.toBe('a');
+  });
+
+  it('refuses half of a character, which the database would refuse at every save', () => {
+    const doc = made(addText(editOf(5), 1, 'Run 🎬'));
+    expect(validateVideoEditDoc(doc)).toEqual([]);
+    const half = '🎬'.slice(0, 1);
+    expect(pathsOf({ ...doc, texts: [{ ...doc.texts[0], words: `Run ${half}` }] })).toEqual(['texts[0].words']);
+    expect(pathsOf({ ...doc, name: half })).toEqual(['name']);
+  });
+
+  it('is given words it can hold wherever they come from: cut between two characters, and with no control character', () => {
+    for (const most of [59, 60, 61]) {
+      const cut = plainVideoEditText(`${'a'.repeat(59)}🎬🎬`, most);
+      expect(cut.isWellFormed(), String(most)).toBe(true);
+      expect(cut.length).toBeLessThanOrEqual(most);
+    }
+    expect(plainVideoEditText('One\ttwo\u0007\r\nthree\u2028four', 99, true)).toBe('One two \nthree\nfour');
+    expect(plainVideoEditText('One\ttwo\nthree', 99)).toBe('One two three');
+    expect(plainVideoEditText(`Ends in ${'🎬'.slice(0, 1)}`, 99)).toBe('Ends in ');
+    expect(plainVideoEditName('  King of Anime \n', 60)).toBe('King of Anime');
+    expect(plainVideoEditName('\u0000\t ', 60)).toBe('');
   });
 
   it('takes a clip and a sound of the creator’s own by name', () => {

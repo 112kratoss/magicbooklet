@@ -22,7 +22,9 @@ export interface EditStudio {
   subscribe(listener: () => void): () => void;
   /**
    * Makes a change. `gesture` names a drag or a slider being moved: every value on the way is one step
-   * back, not a hundred. `select` picks something once it is done; left out, what the change made is.
+   * back, not a hundred, and each is made from the edit as it was when the gesture began, so a hand that
+   * goes out and comes back leaves nothing behind. `select` picks something once it is done; left out,
+   * what the change made is.
    */
   change(make: (doc: VideoEditDoc) => VideoEditChange, options?: { gesture?: string; select?: EditSelection }): boolean;
   /** Ends the gesture, so the next with its name is a step of its own. */
@@ -37,6 +39,8 @@ export interface EditStudio {
 }
 
 const STEPS = 100;
+
+export const sameSelection = (one: EditSelection, other: EditSelection): boolean => one?.kind === other?.kind && one?.id === other?.id;
 
 /** What an id belongs to, by its first letter (newVideoEditItemId). */
 const KINDS: Record<string, 'shot' | 'text' | 'layer' | 'sound'> = { s: 'shot', t: 'text', l: 'layer', m: 'sound' };
@@ -60,6 +64,8 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
   let past: VideoEditDoc[] = [];
   let future: VideoEditDoc[] = [];
   let gesture: string | null = null;
+  /** The gesture that was told it cannot go on. A hand held against a limit is told once. */
+  let told: string | null = null;
   let refusals = 0;
   let state: EditStudioState = { doc: first, selection: null, canUndo: false, canRedo: false, refused: null };
   const listeners = new Set<() => void>();
@@ -78,8 +84,12 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
       return () => listeners.delete(listener);
     },
     change(make, options = {}) {
-      const change = make(state.doc);
+      const same = options.gesture !== undefined && options.gesture === gesture;
+      const from = same ? past[past.length - 1] : state.doc;
+      const change = make(from);
       if (!change.ok) {
+        if (options.gesture !== undefined && options.gesture === told) return false;
+        told = options.gesture ?? null;
         refusals += 1;
         show({ refused: { why: change.why, count: refusals } });
         return false;
@@ -88,7 +98,13 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
         if (options.select !== undefined) show({ selection: options.select });
         return true;
       }
-      const same = options.gesture !== undefined && options.gesture === gesture;
+      if (same && change.doc === from) {
+        // Back where the hand began: there is nothing to go back from.
+        past = past.slice(0, -1);
+        gesture = null;
+        show({ doc: from, selection: options.select });
+        return true;
+      }
       if (!same) past = [...past, state.doc].slice(-STEPS);
       future = [];
       gesture = options.gesture ?? null;
@@ -100,6 +116,7 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
     },
     settle() {
       gesture = null;
+      told = null;
     },
     correct(make) {
       const doc = make(state.doc);
@@ -116,7 +133,7 @@ export function createEditStudio(first: VideoEditDoc): EditStudio {
       show({ doc });
     },
     select(selection) {
-      if (selection?.id === state.selection?.id && selection?.kind === state.selection?.kind) return;
+      if (sameSelection(selection, state.selection)) return;
       gesture = null;
       show({ selection });
     },

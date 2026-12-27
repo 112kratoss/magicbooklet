@@ -147,7 +147,8 @@ describe('a shot whose speed changes on the way', () => {
     doc = made(setShot(doc, doc.shots[0].id, { ramp: 'dip' }));
     const [placed] = planVideoEdit(doc).shots;
     expect([placed.start, placed.end]).toEqual([0, 8]);
-    expect([0, 4, 8].map((time) => sourceTime(placed, time))).toEqual([0, 4, 8]);
+    // At its end it shows the last picture that is used, not the first that was cut away.
+    expect([0, 4, 8].map((time) => sourceTime(placed, time))).toEqual([0, 4, 7.996]);
     expect(sourceTime(placed, 4.5) - sourceTime(placed, 3.5)).toBeLessThan(0.3);
     expect(sourceTime(placed, 1) - sourceTime(placed, 0)).toBeGreaterThan(1.5);
   });
@@ -535,7 +536,9 @@ describe('lines that are hard to hear', () => {
     const voice = doc.sounds[0].id;
     doc = made(setSound(doc, voice, { role: 'voice' }));
     const before = doc.sounds[0].volume;
-    doc = made(raiseLines(doc, [{ id: voice, start: 6, end: 8, short: 6 }, { id: 'a-caption', start: 4, end: 6.5, short: 20 * Math.log10(2) }]));
+    const raised = raiseLines(doc, [{ id: voice, start: 6, end: 8, short: 6 }, { id: 'a-caption', start: 4, end: 6.5, short: 20 * Math.log10(2) }]);
+    expect(raised.left).toBe(0);
+    doc = made(raised.change);
     expect(doc.sounds[0].volume / before).toBeCloseTo(1.995, 2);
     const plan = planVideoEdit(doc);
     expect([1, 3.5, 4.5, 4.99].map((time) => shotVolumeAt(plan, plan.shots[0], time))).toEqual([1, 1, 2, 2]);
@@ -545,8 +548,22 @@ describe('lines that are hard to hear', () => {
 
   it('are never louder than a sound may be, and a film without them stays as it is', () => {
     const doc = editOf(5);
-    expect(made(raiseLines(doc, [{ id: 'a-caption', start: 1, end: 3, short: 40 }])).shots[0].levels?.map(({ volume }) => volume)).toEqual([1, 4, 4, 1]);
-    expect(raiseLines(doc, [])).toEqual({ ok: false, why: 'gone' });
+    expect(made(raiseLines(doc, [{ id: 'a-caption', start: 1, end: 3, short: 40 }]).change).shots[0].levels?.map(({ volume }) => volume)).toEqual([1, 4, 4, 1]);
+    expect(raiseLines(doc, [])).toEqual({ change: { ok: false, why: 'gone' }, left: 0 });
+  });
+
+  it('are all made louder in a clip of forty lines, and those a clip has no room for are counted', () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `caption-${index}`, start: index * 2 + 0.5, end: index * 2 + 1.5, short: 6 }));
+    const long = editOf(400);
+    const some = raiseLines(long, lines(40));
+    expect(some.left).toBe(0);
+    const plan = planVideoEdit(made(some.change));
+    for (let index = 0; index < 40; index++) expect(shotVolumeAt(plan, plan.shots[0], index * 2 + 1), `line ${index}`).toBeCloseTo(1.995, 2);
+    const many = raiseLines(long, lines(150));
+    expect(many.left).toBe(150 - VIDEO_EDIT_LIMITS.levels / 4);
+    expect(validateVideoEditDoc(made(many.change))).toEqual([]);
+    // Nothing more fits: said so, and not that something is gone.
+    expect(raiseLines(made(many.change), lines(150).slice(-3)).change).toEqual({ ok: false, why: 'too_many' });
   });
 });
 
