@@ -6417,6 +6417,52 @@ function sameReferenceDetails(held: ReferenceDetailsContent | null, live: Refere
 }
 
 /**
+ * The details sheet's name field, which shows what is typed until it is left.
+ *
+ * The draft keeps a name without its outer spaces, and never a subject without one, so a field that showed
+ * the draft's own took back the space after a word ("Dance loop" came out "Danceloop") and the last letter
+ * of a subject's name being replaced.
+ *
+ * It holds the text itself, under the overlay host, which draws the sheet a commit after the key that
+ * changed it: handed down from the sheet's owner, the name went back to what it was before every key, then
+ * to the new one, and Android's caret slipped a place at each key inside it (Pixel 9a emulator, 2026-12-28).
+ */
+function ReferenceNameField({
+  name,
+  label,
+  placeholder,
+  onRename,
+  onLeave,
+}: {
+  name: string;
+  /** What VoiceOver and TalkBack call the field. */
+  label: string;
+  placeholder: string;
+  onRename: (displayName: string) => void;
+  onLeave?: () => void;
+}) {
+  const theme = useAppTheme();
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <TextInput
+      accessibilityLabel={label}
+      value={typed ?? name}
+      onChangeText={(text) => {
+        setTyped(text);
+        onRename(text);
+      }}
+      onBlur={() => {
+        setTyped(null);
+        onLeave?.();
+      }}
+      placeholder={placeholder}
+      placeholderTextColor={theme.colors.faint}
+      style={{ minHeight: 52, borderRadius: appTheme.radii.md, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, color: theme.colors.text, paddingHorizontal: 14, fontSize: 14, fontWeight: '700' }}
+    />
+  );
+}
+
+/**
  * The sheet a reference tile opens: its preview, its name, and what can be done
  * with it.
  *
@@ -6509,10 +6555,6 @@ function ReferenceDetailsOverlay({
   useHardwareBack(visible, onClose);
   const [renameStatus, setRenameStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const renameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The name as it is typed, until the field is left. The draft keeps a name without its outer spaces,
-  // and never a subject without one, so a field that showed the draft's own took back the space after a
-  // word ("Dance loop" came out "Danceloop") and the last letter of a subject's name being replaced.
-  const [typedName, setTypedName] = useState<string | null>(null);
 
   // The keyboard goes with whatever had it. Opening over the prompt while it
   // is being typed in takes the keyboard from it, as a Modal's window did by
@@ -6532,7 +6574,6 @@ function ReferenceDetailsOverlay({
   const shownId = content?.media.id;
   useEffect(() => {
     setRenameStatus('idle');
-    setTypedName(null);
     if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
     return () => {
       if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
@@ -6551,18 +6592,20 @@ function ReferenceDetailsOverlay({
   const accessibleName = mediaAccessibleName(shown);
   const motion = sheetMotion(drag, presentation);
 
-  const leaveNameField = () => {
-    setTypedName(null);
-    if (renameStatus !== 'saving') return;
+  const markRenameSaved = () => {
     if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
     setRenameStatus('saved');
   };
 
   const handleRename = (displayName: string) => {
-    setTypedName(displayName);
     onRename(displayName);
-    setRenameStatus('saving');
     if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
+    // An emptied subject keeps the name it has until it is given another: nothing was saved.
+    if (content.noun === 'subject' && !displayName.trim()) {
+      setRenameStatus('idle');
+      return;
+    }
+    setRenameStatus('saving');
     renameTimerRef.current = setTimeout(() => setRenameStatus('saved'), 650);
   };
 
@@ -6616,14 +6659,13 @@ function ReferenceDetailsOverlay({
               )}
               <View style={{ gap: 7 }}>
                 <Text style={{ color: theme.colors.muted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' }}>{`${nounLabel} name`}</Text>
-                <TextInput
-                  accessibilityLabel={`${nounLabel} name for ${accessibleName}`}
-                  value={typedName ?? shown.displayName}
-                  onChangeText={handleRename}
-                  onBlur={leaveNameField}
+                <ReferenceNameField
+                  key={shown.id}
+                  name={shown.displayName}
+                  label={`${nounLabel} name for ${accessibleName}`}
                   placeholder={`${nounLabel} name`}
-                  placeholderTextColor={theme.colors.faint}
-                  style={{ minHeight: 52, borderRadius: appTheme.radii.md, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, color: theme.colors.text, paddingHorizontal: 14, fontSize: 14, fontWeight: '700' }}
+                  onRename={handleRename}
+                  onLeave={renameStatus === 'saving' ? markRenameSaved : undefined}
                 />
                 {renameStatus !== 'idle' ? (
                   <Text accessibilityLiveRegion="polite" style={{ color: renameStatus === 'saved' ? theme.colors.image : theme.colors.muted, fontSize: 11, fontWeight: '700' }}>
