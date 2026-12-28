@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
+import { copyEach } from '@/lib/copy-each';
 
 import {
   isRecipeFileInput,
@@ -482,6 +483,31 @@ async function findRecipeFileCandidates(
   return marked;
 }
 
+/**
+ * How many of a run's inputs are kept at once. The start answers only when all are, and one takes about
+ * 0.6 seconds for a picture and 0.9 for a clip (production, 2026-12-28): one after another, HappyWan's 70
+ * took most of a minute of the two the app waits for a start.
+ */
+export const GENERATION_INPUTS_AT_ONCE = 6;
+
+/**
+ * The candidates in lists that can be kept side by side, each in its own order. Those of one stored
+ * file share a list: keeping one leases the upload, and a second lease beside it is refused.
+ */
+function candidatesByStoredFile(
+  candidates: readonly PersistGenerationInputCandidate[],
+  userId: string,
+): Array<Array<readonly [number, PersistGenerationInputCandidate]>> {
+  const lists = new Map<string, Array<readonly [number, PersistGenerationInputCandidate]>>();
+  candidates.forEach((candidate, index) => {
+    // However its path is written.
+    const stored = normalizeStoragePath(candidate.sourceStoragePath, userId);
+    const key = stored ? `${stored.bucket}/${stored.filePath}` : candidate.sourceUrl ?? String(index);
+    lists.set(key, [...(lists.get(key) ?? []), [index, candidate]]);
+  });
+  return [...lists.values()];
+}
+
 export async function persistGenerationInputMedia(params: {
   supabase: SupabaseClient;
   generationId: string | null | undefined;
@@ -502,8 +528,8 @@ export async function persistGenerationInputMedia(params: {
   // Each failure below is logged where it happens, which says nothing about
   // the generation as a whole. These add up to whether its recipe was kept.
   let kept = 0;
-  const notKeptRoles: string[] = [];
-  for (const [index, candidate] of candidates.entries()) {
+  const notKept = new Map<number, string>();
+  const keep = async (index: number, candidate: PersistGenerationInputCandidate) => {
     let consumptionClaim: UploadConsumptionClaim | null = null;
     let createdInputPath: string | null = null;
     let durableInputPersisted = false;
@@ -517,8 +543,8 @@ export async function persistGenerationInputMedia(params: {
         params.downloadRemoteMedia,
       );
       if (!downloaded) {
-        notKeptRoles.push(candidate.role);
-        continue;
+        notKept.set(index, candidate.role);
+        return;
       }
       consumptionClaim = downloaded.consumptionClaim;
 
@@ -613,16 +639,20 @@ export async function persistGenerationInputMedia(params: {
         }
       }
       logBackendError('failed_to_persist_generation_input_media', { error: error });
-      if (!durableInputPersisted) notKeptRoles.push(candidate.role);
+      if (!durableInputPersisted) notKept.set(index, candidate.role);
     }
-  }
+  };
+  await copyEach(candidatesByStoredFile(candidates, userId), GENERATION_INPUTS_AT_ONCE, async (sameFile) => {
+    for (const [index, candidate] of sameFile) await keep(index, candidate);
+  });
 
-  if (notKeptRoles.length > 0) {
+  if (notKept.size > 0) {
     logBackendWarning('generation_input_media_capture_incomplete', {
       generationId,
       expected: candidates.length,
       kept,
-      notKeptRoles: notKeptRoles.join(','),
+      // In the inputs' order, whichever finished first.
+      notKeptRoles: [...notKept].sort(([a], [b]) => a - b).map(([, role]) => role).join(','),
     });
   }
 }

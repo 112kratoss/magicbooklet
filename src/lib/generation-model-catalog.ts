@@ -454,11 +454,11 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // last_frame_url needs the first. Its video edit is not offered.
   'gemini-omni-1.2-flash': { images: 6, videos: 0, audios: 0, startFrame: true, endFrame: true },
   // happywan/video (2026-12-12): Wan 3.0's fields with 50 reference_image_urls, 10 clips and 10
-  // tracks (each 2–45 s, 45 s in total per kind), exclusive with the frame pair. Wan 3.0's 10 /
-  // 5 / 5 are offered. Prime takes no clip: its clip seconds bill at a rate the catalog cannot
-  // express (docs/model-api-references/happywan.md).
-  'happywan': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
-  'happywan-prime': { images: 10, videos: 0, audios: 5, startFrame: true, endFrame: true },
+  // tracks (each 2–45 s, 45 s in total per kind), exclusive with the frame pair. All of them are
+  // offered since 2026-12-28 (Wan 3.0's 10 / 5 / 5 until then). Prime takes no clip: its clip
+  // seconds bill at a rate the catalog cannot express (docs/model-api-references/happywan.md).
+  'happywan': { images: 50, videos: 10, audios: 10, startFrame: true, endFrame: true },
+  'happywan-prime': { images: 50, videos: 0, audios: 10, startFrame: true, endFrame: true },
   // ltx/2-5-{fast,pro}-{text,image}-to-video (2026-12-12): text, or image-to-video's one
   // `image_url` as the start frame (docs/model-api-references/ltx-2-5.md).
   'ltx-2.5-fast': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },

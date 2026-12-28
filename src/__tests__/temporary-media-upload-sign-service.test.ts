@@ -22,8 +22,8 @@ function createClient({
     return {
           data: {
             allowed,
-            limit: 60,
-            remaining: allowed ? 59 : 0,
+            limit: 140,
+            remaining: allowed ? 139 : 0,
             retryAfterSeconds: allowed ? 0 : 44,
             resetAt: '2026-06-22T06:30:00.000Z',
           },
@@ -110,7 +110,7 @@ describe('createTemporaryMediaUploadIntent', () => {
     expect(client.rpc).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'temporary-media-upload:sign',
       p_subject_key: 'user-1',
-      p_limit: 60,
+      p_limit: 140,
       p_window_seconds: 600,
     });
     expect(client.from).toHaveBeenCalledWith('uploads');

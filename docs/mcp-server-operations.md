@@ -395,7 +395,7 @@ it the media goes alone. The rules the owner set (2026-11-09):
 - **Uploads.** `upload_input` stages a file the person supplies through the web's own staging path
   (sign, upload as a Blob, finalize, a signed read URL), so the byte reservations and the reclaim
   sweep apply as to any upload. It is counted before any byte is fetched
-  (`AGENT_UPLOAD_INPUT_RATE_LIMIT`, 30 per 10 minutes per account), so a loop of large or failing
+  (`AGENT_UPLOAD_INPUT_RATE_LIMIT`, 140 per 10 minutes per account), so a loop of large or failing
   downloads is stopped. By URL it fetches public https hosts only: the host is resolved and every
   address must be public unicast (no loopback, private, link-local, carrier-grade NAT, multicast
   or reserved range, IPv6 embeddings included), the connection is pinned to the checked addresses,
@@ -496,7 +496,8 @@ redirects to another host, which the fetch refuses. If the fetch refuses it, the
 in `agent_tool_calls` says which of those it was.
 
 **Limits.** `request_upload` counts against `AGENT_UPLOAD_INPUT_RATE_LIMIT` with `upload_input`
-(30 per 10 minutes per account, counted before anything is signed) and holds the declared size to
+(140 per 10 minutes per account, one full HappyWan run of 70 files from the agent's own machine,
+counted before anything is signed) and holds the declared size to
 the URL fetch's caps: 25 MB for a picture, 50 MB for a clip or a track. A post takes 1 to 5
 pictures or clips (`MAX_POST_MEDIA_ITEMS`); a track can be staged for a run but not posted, as in
 the composer.
@@ -1427,7 +1428,7 @@ Rate limits are the creator's own: the generation start's 30 per 10 minutes, the
 the library read's 400 (polls in `get_generation` and `get_post` count once per call), prompt
 enhancement's 60, the publish's 20 plus the agent cap of 60 public posts per UTC day, the post
 mutation's 60 for `delete_post` and for a text post or a post made from uploads (its create, and
-a change of its visibility), and `upload_input`'s own 30 per 10 minutes, which `request_upload`
+a change of its visibility), and `upload_input`'s own 140 per 10 minutes, which `request_upload`
 shares, before
 the upload sign, finalize and read-url limits. The layout tools have three of their own ("Layouts"). An agent that hits them is answered `RATE_LIMITED`
 with `retry_after_seconds`. The staging quota is not one of them: it answers `UPLOAD_BYTES_LIMIT`

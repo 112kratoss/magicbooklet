@@ -26,8 +26,8 @@ describe('generic upload finalizer route', () => {
     const serviceClient = { kind: 'service' } as unknown as SupabaseClient;
     const enforceBackendRateLimit = vi.fn(async () => ({
       allowed: true,
-      limit: 120,
-      remaining: 119,
+      limit: 280,
+      remaining: 279,
       retryAfterSeconds: 0,
       resetAt: '2026-08-19T12:00:00.000Z',
     }));
@@ -68,7 +68,7 @@ describe('generic upload finalizer route', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(enforceBackendRateLimit).toHaveBeenCalledWith(serviceClient, {
       scope: 'upload:finalize',
-      limit: 120,
+      limit: 280,
       windowSeconds: 600,
       key: 'user-1',
     });
@@ -88,7 +88,7 @@ describe('generic upload finalizer route', () => {
     const finalizeUploadRequest = vi.fn();
     const rateError = new BackendRateLimitError({
       allowed: false,
-      limit: 120,
+      limit: 280,
       remaining: 0,
       retryAfterSeconds: 30,
       resetAt: '2026-08-19T12:00:00.000Z',
@@ -127,8 +127,8 @@ describe('generic upload finalizer route', () => {
         createUserClient: () => ({}) as SupabaseClient,
         enforceBackendRateLimit: vi.fn(async () => ({
           allowed: true,
-          limit: 120,
-          remaining: 119,
+          limit: 280,
+          remaining: 279,
           retryAfterSeconds: 0,
           resetAt: '2026-08-19T12:00:00.000Z',
         })),

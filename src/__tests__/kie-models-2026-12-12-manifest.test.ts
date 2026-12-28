@@ -9,6 +9,7 @@ import {
   type GenerationModelQuoteInput,
 } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
+import { catalogBeforeHappyWan50, operationsBeforeHappyWan50 } from './fixtures/happywan-50-pictures-2026-12-28';
 import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
 
 /**
@@ -61,10 +62,10 @@ const VIDEOS = ['happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro'];
 // (ugc-mobile/lib/ai-data-consent.ts names it from consent version 3).
 const WEB_ONLY = ['ltx-2.5-fast', 'ltx-2.5-pro'];
 
-const catalog = catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
-const mobileCatalog = catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
+const catalog = catalogBeforeKieAdditions(catalogBeforeHappyWan50(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
+const mobileCatalog = catalogBeforeKieAdditions(catalogBeforeHappyWan50(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })));
 const operations = new Map(
-  operationsBeforeKieAdditions(buildCodeGenerationModelOperations()).map((operation) => [operation.modelId, operation]),
+  operationsBeforeKieAdditions(operationsBeforeHappyWan50(buildCodeGenerationModelOperations())).map((operation) => [operation.modelId, operation]),
 );
 
 function entryFor(modelId: string): ManifestEntry {

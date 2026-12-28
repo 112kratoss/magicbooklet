@@ -150,7 +150,7 @@ describe('workflow asset upload-sign route adapter service', () => {
           error: 'Too many workflow uploads. Try again shortly.',
           code: 'RATE_LIMITED',
           retryAfterSeconds: 37,
-          limit: 40,
+          limit: 140,
           remaining: 0,
           resetAt: '2026-06-23T13:00:00.000Z',
         })),
@@ -161,14 +161,14 @@ describe('workflow asset upload-sign route adapter service', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(response.headers.get('x-request-id')).toBe('workflow-upload-sign-limit-1');
     expect(response.headers.get('Retry-After')).toBe('37');
-    expect(response.headers.get('X-RateLimit-Limit')).toBe('40');
+    expect(response.headers.get('X-RateLimit-Limit')).toBe('140');
     expect(response.headers.get('X-RateLimit-Remaining')).toBe('0');
     expect(response.headers.get('X-RateLimit-Reset')).toBe('2026-06-23T13:00:00.000Z');
     await expect(response.json()).resolves.toMatchObject({
       error: 'Too many workflow uploads. Try again shortly.',
       code: 'RATE_LIMITED',
       retryAfterSeconds: 37,
-      limit: 40,
+      limit: 140,
       resetAt: '2026-06-23T13:00:00.000Z',
     });
   });
