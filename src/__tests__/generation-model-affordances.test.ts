@@ -62,8 +62,9 @@ describe('descriptor-driven affordances', () => {
       if (slot.kind !== 'image') delete slot.supportsNaming;
     }
     const affordances = getVideoInputAffordances(published, 'happywan', { referenceMode: 'elements' });
-    expect(affordances.referenceVideos).toMatchObject({ max: 5, takesNames: false });
-    expect(affordances.referenceAudios).toMatchObject({ max: 5, takesNames: false });
+    // It takes as many of each as it does with names.
+    expect(affordances.referenceVideos).toMatchObject({ max: published.inputs.videoReferences!.max, takesNames: false });
+    expect(affordances.referenceAudios).toMatchObject({ max: published.inputs.audioReferences!.max, takesNames: false });
   });
 
   it.each(videoModelIds)('%s: reference capacity is reachable from the default state', (modelId) => {
