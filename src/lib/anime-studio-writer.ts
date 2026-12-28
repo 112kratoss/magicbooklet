@@ -32,7 +32,8 @@ import {
 import {
   ANIME_STUDIO_DIRECTOR,
   compileScript,
-  directorAnswerTokens,
+  DIRECTOR_ANSWER_TOKENS,
+  DIRECTOR_EFFORT,
   DIRECTOR_ONCE_MORE_ROOM_MS,
   DIRECTOR_SCHEMA,
   directorPrompt,
@@ -851,7 +852,7 @@ export async function writeAnimeStudioScene(
         settleAfterMs: deadlineMs - SETTLE_FOR_SECOND_BEFORE_MS,
         onceMoreRoomMs: DIRECTOR_ONCE_MORE_ROOM_MS,
         event: 'anime_studio_script_by_second_writer',
-        strongly: { answerTokens: directorAnswerTokens(input.durationSeconds), ...(input.tell ? { onText: scriptProgress(input.tell) } : {}) },
+        strongly: { answerTokens: DIRECTOR_ANSWER_TOKENS, effort: DIRECTOR_EFFORT, ...(input.tell ? { onText: scriptProgress(input.tell) } : {}) },
         // An answer that is no script is no answer: it is asked for again, of whoever is next.
         parse: (answer) => {
           const written = readCastingJson(answer);

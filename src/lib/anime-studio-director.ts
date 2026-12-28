@@ -7,7 +7,7 @@ import 'server-only';
  * dialogue and all"). Its script goes to the film model as it stands: the brief is put together from it in
  * code, with no second writer to flatten it.
  *
- * Claude Opus 5.5 writes, not GPT-6.3 Astra: asked for two famous fighters, Astra put invented ones in their
+ * Claude Opus writes (5.5, and 5.6 since 2026-12-28), not GPT-6.3 Astra: asked for two famous fighters, Astra put invented ones in their
  * place (2026-12-26 and 27), and Opus kept them. Its scripts of 15 seconds took 96 to 157 seconds and held 23
  * to 29 hits, against about 6 of the two everyday asks it takes the place of. One was cut off at a deadline of
  * 270 seconds: the script is waited for, as long as a pass can (owner: "we should wait till the prompt is
@@ -19,9 +19,11 @@ import 'server-only';
 
 import type { AnimeStudioCastMember, AnimeStudioLine } from '@/lib/anime-studio-writer';
 import { BRIEF_SHEET_HOLD, BRIEF_SHEET_HOLD_SECONDS, BRIEF_SHEET_USE } from '@/lib/sectioned-brief-planner';
-import type { AdvancedEnhanceWriterId } from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
+import type { StrongWriterId } from '@/lib/prompt-enhancer';
 
-export const ANIME_STUDIO_DIRECTOR: AdvancedEnhanceWriterId = 'claude-opus-5.5';
+export const ANIME_STUDIO_DIRECTOR: StrongWriterId = 'claude-opus-5.6';
+/** With character files to write from, Opus 5.5, which cannot be told, thought for 56,000 tokens and cost four times a script's price (2026-12-28). */
+export const DIRECTOR_EFFORT = 'medium';
 /**
  * How it is waited for (`strong-writer.ts`): as long as it writes, and asked once more when it fails early. The
  * everyday writers are asked for the same script beside it once this little of the call is left, since a script of
@@ -31,10 +33,8 @@ export const SECOND_DIRECTOR_BEFORE_MS = 125_000;
 export const SETTLE_FOR_SECOND_BEFORE_MS = 5_000;
 export const DIRECTOR_ONCE_MORE_ROOM_MS = 300_000;
 
-/** Its answer's room, thinking included: 24,000 tokens ran out in the middle of a script of 45 seconds. */
-export function directorAnswerTokens(durationSeconds: number): number {
-  return durationSeconds <= 15 ? 40_000 : 64_000;
-}
+/** Its answer's room, thinking included, and so the most a script can cost: 24,000 tokens ran out in the middle of one of 45 seconds. */
+export const DIRECTOR_ANSWER_TOKENS = 40_000;
 
 type ScriptLine = Readonly<{ speaker: string; words: string; meaning: string; delivery: string; /** The words are a technique's own name, which a refused film goes without. */ callsMove: boolean }>;
 export type ScriptShot = Readonly<{

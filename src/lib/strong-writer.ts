@@ -12,10 +12,10 @@ import {
   callAdvancedPromptEnhancer,
   callPromptEnhancer,
   PROMPT_ENHANCER_BACKGROUND_SLOW_SECOND_ASK_MS,
+  type StrongWriterId,
 } from '@/lib/prompt-enhancer';
 import { AnsweredElsewhere } from '@/lib/provider-dependency-rules';
 import { StudioPicturesRefusedError } from '@/lib/studio-recipe';
-import type { AdvancedEnhanceWriterId } from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
 
 export const MIN_ASK_MS = 15_000;
 /** When a model that is heard as it writes is given up all the same: nothing more has come for this long. The longest wait for a first piece was 81 s. */
@@ -26,7 +26,7 @@ const EVERYDAY_ROOM_MS = 120_000;
 const ONCE_MORE_ROOM_MS = 90_000;
 
 /** How an ask of this model is waited for: one that can be streamed for as long as it keeps coming. */
-export function patienceWith(model: AdvancedEnhanceWriterId): { silentForMs?: number } {
+export function patienceWith(model: StrongWriterId): { silentForMs?: number } {
   return ADVANCED_WRITERS_STREAMED.has(model) ? { silentForMs: STRONG_SILENT_FOR_MS } : {};
 }
 
@@ -36,7 +36,7 @@ export function everydayRoom(timeLeftMs: number): { deadlineMs: number; slowSeco
 }
 
 export type StrongAsk<T> = Readonly<{
-  model: AdvancedEnhanceWriterId;
+  model: StrongWriterId;
   system: string;
   user: string;
   responseSchema: Record<string, unknown>;
@@ -56,7 +56,7 @@ export type StrongAsk<T> = Readonly<{
   /** With less time left than this, a strong model that failed is not asked once more. */
   onceMoreRoomMs?: number;
   /** What only the strong model is told: the room of its answer, and who hears it while it writes. */
-  strongly?: Readonly<Pick<Parameters<typeof callAdvancedPromptEnhancer>[3], 'answerTokens' | 'onText' | 'webSearch'>>;
+  strongly?: Readonly<Pick<Parameters<typeof callAdvancedPromptEnhancer>[3], 'answerTokens' | 'effort' | 'onText' | 'webSearch'>>;
   parse: (answer: string) => T;
 }>;
 
