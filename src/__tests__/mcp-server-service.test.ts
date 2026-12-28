@@ -1416,6 +1416,17 @@ describe('the agents\' daily spend cap', () => {
 });
 
 describe('get_generation', () => {
+  it('gives a run whose prompt was saved cut its whole prompt', async () => {
+    const { context } = harness({
+      listOwnerGenerationsForRoute: vi.fn(async () => ({
+        generations: [generation({ status: 'succeeded', prompt: 'A cat runs and', whole_prompt: 'A cat runs and jumps.' })],
+        pagination: { limit: 80, hasMore: false, nextCursor: null },
+      })) as never,
+    });
+    const result = await tool('get_generation').handle({ generation_id: GENERATION_ID }, context);
+    expect(structured(result)).toMatchObject({ prompt: 'A cat runs and jumps.' });
+  });
+
   function pollingList(statuses: string[]) {
     let statusReads = 0;
     return vi.fn(async ({ searchParams }: { searchParams: URLSearchParams }) => {

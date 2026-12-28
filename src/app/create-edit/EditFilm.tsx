@@ -20,7 +20,7 @@ import type { StartState, StartTrouble } from '@/lib/video-edit-starts';
 import type { PlacedShot, VideoEditPlan } from '@/lib/video-edit-time';
 import { VIDEO_EDIT_WORDS } from '@/lib/video-edit-words';
 import { useEditDoc, useEditFilming, useEditListed, useEditRoom, useEditSource } from '@/lib/use-video-edit';
-import { catalogRunQuoteInput } from '../../../ugc-mobile/lib/model-catalog/protocol';
+import { catalogRunQuoteInput, GENERATION_PROMPT_CEILING } from '../../../ugc-mobile/lib/model-catalog/protocol';
 
 import { EditIconButton, EditSelect, EditSwitch, EditTrouble } from './EditFields';
 import { EDIT_BETWEEN_STYLE, EDIT_PAIR_STYLE, EDIT_STACK_STYLE, EDIT_TEXT_AREA_STYLE, EDIT_TIGHT_STACK_STYLE, FILM_CARD_STYLE, FILM_CHIP_STYLE, FILM_EDGE_STYLE, FILM_NEW_STYLE, FILM_PRESS_STYLE, FILM_ROW_STYLE, FILM_TRIO_STYLE } from './edit-styles';
@@ -305,7 +305,7 @@ export function FilmForm({ place, shot, next, instead = null }: { place: FilmPla
           ref={field}
           value={said}
           rows={3}
-          maxLength={5_000}
+          maxLength={GENERATION_PROMPT_CEILING}
           placeholder={kind === 'gap' ? words.gapExample : kind === 'next' ? words.nextExample : undefined}
           aria-invalid={asked && wordless}
           className="ui-focus-ring"

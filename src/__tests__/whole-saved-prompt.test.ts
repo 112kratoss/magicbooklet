@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { compilePromptWithElements } from '@/lib/image-elements';
 import { kling4ProviderPrompt } from '@/lib/kling-4-prompt';
+import { museImageProviderPrompt } from '@/lib/muse-prompt';
 import { wholeSavedPrompt } from '@/lib/whole-saved-prompt';
 
 const HERO = [{ id: 'el-1', displayName: 'Hero', handle: '@hero', storagePath: null }];
@@ -48,8 +49,29 @@ describe('wholeSavedPrompt', () => {
     const sent = kling4ProviderPrompt(prompt, ['@hero']).prompt;
     expect(sent).toContain('@image_1 stops');
     expect(read(cut(prompt), sent, 'kling-4.0-image')).toBe(cut(prompt));
+    const muse = museImageProviderPrompt(prompt, ['@hero']).prompt;
+    expect(muse).toContain('@Image1 stops');
+    expect(read(cut(prompt), muse, 'muse-image-2.0')).toBe(cut(prompt));
     // With no picture named past the cut, there is nothing to misname.
     const plain = long('The door closes.');
     expect(read(cut(plain), plain, 'kling-4.0-image')).toBe(plain);
+  });
+
+  it('hands back no such name where the cut fell inside it', () => {
+    // The cut left "@", or "@i", of @hero, which is also how the name it was sent under starts.
+    for (const [handle, kept] of [['@hero', 1], ['@image_hero', 2], ['@image_hero', 7]] as const) {
+      const prompt = `${'x'.repeat(4999 - kept)} ${handle} stops at the door.`;
+      const sent = kling4ProviderPrompt(prompt, [handle]).prompt;
+      expect(cut(prompt).endsWith(handle.slice(0, kept))).toBe(true);
+      expect(sent.startsWith(cut(prompt))).toBe(true);
+      expect(read(cut(prompt), sent, 'kling-4.0-image')).toBe(cut(prompt));
+    }
+  });
+
+  it('leaves out a legend an older run saved in the prompt itself', () => {
+    const prompt = long('@hero stops at the door.');
+    const sent = compilePromptWithElements(prompt, HERO, 'image');
+    expect(cut(sent).startsWith('Reference elements:')).toBe(true);
+    expect(read(cut(sent), sent, 'nano-banana-2')).toBe(prompt);
   });
 });

@@ -12,24 +12,30 @@ const CUT_PROMPT_CHARACTERS = 5000;
  */
 const PLACE_NAMING_MODELS: ReadonlySet<string> = new Set(['kling-4.0-image', 'muse-image-2.0']);
 const PLACE_NAME = /@image_?\d/i;
+/** What the cut left of a name it fell inside: "@", "@he". */
+const NAME_BEGUN = /@\w*$/;
+
+/** The legend `compilePromptWithElements` writes above a prompt, which image runs before 2026-10-13 saved with it. */
+const LEGEND = /^Reference elements:\n[\s\S]*?\n\nPrompt:\n/;
 
 /**
  * A creation's prompt as its creator wrote it, for a row saved while the column was cut: the rest is
  * read from the prompt the run was sent, where the row kept that (`workflow_settings.compiledPrompt`),
- * without the "Reference elements" legend written above it. The saved prompt otherwise, as for a run
- * whose row kept no sent prompt (a Kling run without named pictures).
+ * without the "Reference elements" legend written above it. The saved prompt otherwise. A video run
+ * of the hand-written starts kept the sent prompt only when it had named pictures, whatever its
+ * model, so one without them stays cut.
  *
- * Only for the creator's own reuse. Nobody else is given more of a prompt than the column holds, and
- * a recipe's exact-prompt item is matched against the column (`holdsCreationPrompt`), so the column
- * stays what every other reader reads.
+ * Only for the creator, to make the creation again: nobody else is given more of a prompt than the
+ * column holds. And beside the column rather than in its place, since a recipe's exact-prompt item is
+ * matched against the column (`holdsCreationPrompt`).
  */
 export function wholeSavedPrompt(generation: {
-  prompt: string | null;
-  model: string | null;
-  workflowSettings: Record<string, unknown>;
+  prompt?: string | null;
+  model?: string | null;
+  workflowSettings: Record<string, unknown> | null;
 }): string {
   const saved = generation.prompt ?? '';
-  const sent = generation.workflowSettings.compiledPrompt;
+  const sent = generation.workflowSettings?.compiledPrompt;
   if (typeof sent !== 'string' || saved.length < CUT_PROMPT_CHARACTERS || [...saved].length !== CUT_PROMPT_CHARACTERS) {
     return saved;
   }
@@ -38,9 +44,11 @@ export function wholeSavedPrompt(generation: {
   const start = sent.indexOf(saved);
   if (start === -1) return saved;
   const whole = sent.slice(start);
-  // A picture named only past the cut would come back under its place's name, which no picture has.
-  if (generation.model && PLACE_NAMING_MODELS.has(generation.model) && PLACE_NAME.test(whole.slice(saved.length))) {
+  // A picture named only past the cut, or across it, would come back under its place's name, which
+  // no picture has.
+  const pastTheCut = whole.slice(saved.length - (NAME_BEGUN.exec(saved)?.[0].length ?? 0));
+  if (generation.model && PLACE_NAMING_MODELS.has(generation.model) && PLACE_NAME.test(pastTheCut)) {
     return saved;
   }
-  return whole;
+  return whole.replace(LEGEND, '');
 }

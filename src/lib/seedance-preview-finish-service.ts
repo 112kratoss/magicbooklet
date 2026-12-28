@@ -24,6 +24,7 @@ import {
   withGenerationStartIdempotency,
 } from '@/lib/generation-start-idempotency';
 import { loadUnifiedGenerationCatalog } from '@/lib/unified-generation-start-service';
+import { wholeSavedPrompt } from '@/lib/whole-saved-prompt';
 import {
   isPreviewModel,
   isSeedanceFinishResolution,
@@ -421,7 +422,8 @@ export async function startSeedancePreviewFinishForRoute({
         preview: {
           id: row.id,
           predictionId: row.prediction_id as string,
-          prompt: row.prompt,
+          // A preview whose prompt was saved cut gives its finish the whole one, where it kept it.
+          prompt: row.prompt && wholeSavedPrompt({ prompt: row.prompt, model: row.model, workflowSettings: settingsOf(row) }),
           duration: row.duration as number,
           workflowSettings: settingsOf(row),
           inputs: await previewInputCandidates(adminSupabase, row.id),

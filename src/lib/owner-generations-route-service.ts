@@ -23,6 +23,7 @@ import { buildMediaProxyUrl } from '@/lib/media-urls';
 import { resolveOwnedStoredMediaUrlMap } from '@/lib/owned-media-url-batch';
 import { toUsablePreviewSize } from '@/lib/preview-dimensions';
 import { isTemplateResultGeneration, TEMPLATE_RESULT_MODEL } from '@/lib/template-result';
+import { wholeSavedPrompt } from '@/lib/whole-saved-prompt';
 import { isPreviewRun } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export type OwnerGenerationsRouteClient = SupabaseClient;
@@ -936,6 +937,8 @@ export async function listOwnerGenerationsForRoute({
       }), resolveGenerationDisplayUrl(generation, resolvedMediaUrls))
       : null;
     const rest = projectGenerationForStudio(generation, Boolean(template));
+    // For making the creation again (whole-saved-prompt.ts): `prompt` stays what the row holds.
+    const wholePrompt = template ? '' : wholeSavedPrompt({ prompt: generation.prompt, model: generation.model, workflowSettings });
     const linkedPost = linkedPostMap.get(generation.id);
 
     const sourceUnavailable = Boolean(generation.source_unavailable_at);
@@ -950,6 +953,7 @@ export async function listOwnerGenerationsForRoute({
     }
     return {
       ...rest,
+      ...(wholePrompt && wholePrompt !== generation.prompt ? { whole_prompt: wholePrompt } : {}),
       origin: template ? 'template' : 'creation',
       template,
       category: canonicalCategory,

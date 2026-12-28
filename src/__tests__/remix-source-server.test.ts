@@ -339,11 +339,16 @@ describe('a prompt the start cut at 5,000 characters', () => {
     expect((await loadRemixSourceBundle(request(), 'gen-1')).generation.prompt).toBe(WORDS);
   });
 
-  it('stays as it was saved for anyone else, who is given no more than before', async () => {
+  it.each([
+    ['a public remixer', { basis: 'public', recipeEntitled: false, recipe: null }],
+    ['someone who bought its recipe', {
+      basis: 'unlocked',
+      recipeEntitled: true,
+      recipe: { id: 'bundle-verified', ownerUserId: 'creator-1', published: true, viewerHasPurchased: true },
+    }],
+  ])('stays as it was saved for %s, who is given no more than before', async (_who, access) => {
     cutRun();
-    mocks.resolveRemixAccess.mockResolvedValue({
-      allowed: true, basis: 'public', recipeEntitled: false, includeSharedInputMedia: false, post: EXPOSED_POST,
-    });
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: true, includeSharedInputMedia: false, post: EXPOSED_POST, ...access });
     const bundle = await loadRemixSourceBundle(request('post-verified'), 'gen-1');
     expect(bundle.generation.prompt).toBe(WORDS.slice(0, 5000).trim());
     expect(JSON.stringify(bundle)).not.toContain('The last shot holds');

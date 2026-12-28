@@ -58,7 +58,9 @@ URLs; [gpt-image-2-5.md](model-api-references/gpt-image-2-5.md) is the template.
   `ugc-mobile/lib/model-catalog/provider-prompt-limits.ts`, which both creators count against,
   above the shared 10,000 as well as below it (a model with no entry keeps the shared 10,000;
   nothing goes past `GENERATION_PROMPT_CEILING`, 20,480, and a model that documents more means
-  raising it, which its test says);
+  raising it, which its test says, with a new migration that raises the same number in
+  `start_generation`, or the end of a longer prompt is not saved:
+  `whole-prompt-saved-migration.test.ts` fails until both agree);
   reference clip and track minimums in `src/lib/provider-input-limits.ts`, and, for a model that
   takes tracks, the formats its page lists in `REFERENCE_TRACK_FORMATS` there (a track in any
   other is converted to WAV before the hold; its test fails for a track-taking model with no
