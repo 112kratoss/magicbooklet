@@ -1291,7 +1291,7 @@ const getGenerationTool = defineTool({
         : `Run ${generationId} is still ${summary.status ?? 'running'} after ${waitSeconds} seconds. Call get_generation again with wait_seconds ${MCP_GENERATION_WAIT_SUGGESTED_SECONDS}.`;
     const result = toolSuccess(text, {
       ...summary,
-      prompt: typeof item.prompt === 'string' ? item.prompt : null,
+      prompt: stringOrNull(item.whole_prompt) ?? stringOrNull(item.prompt),
       failure_reason: failureReason,
       outputs,
     });

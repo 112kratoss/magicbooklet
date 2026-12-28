@@ -92,6 +92,7 @@ import {
   collectSeedanceAssetCandidates,
   collectSubjectImageCandidates,
 } from '@/lib/generation-input-media';
+import { compilePromptWithElements } from '@/lib/image-elements';
 import { loadRemixSourceBundle, RemixSourceError } from '@/lib/remix-source-server';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { USER_SCOPED_STORAGE_BUCKETS } from '@/lib/storage-ownership';
@@ -297,6 +298,65 @@ describe('loadRemixSourceBundle access', () => {
       referenceImageUrls: ['https://cdn.example/private-face.png'],
     });
     expect(mocks.loadGenerationInputMediaMap).toHaveBeenCalled();
+  });
+});
+
+describe('a prompt the start cut at 5,000 characters', () => {
+  // What a start until 2026-12-28 left: the column's first 5,000 characters, beside the prompt as
+  // it was sent, whole, with the legend that names its pictures.
+  const WORDS = `${'Panel by panel, she turns to @hero and the camera follows. '.repeat(110)}The last shot holds on the empty street.`;
+  const SENT = compilePromptWithElements(
+    WORDS,
+    [{ id: 'el-1', displayName: 'Hero', handle: '@hero', storagePath: null }],
+    'video',
+  );
+  const OWNER = { allowed: true, basis: 'owner', recipeEntitled: true, includeSharedInputMedia: true, post: null };
+
+  function cutRun(overrides: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
+    mocks.generation = {
+      ...mocks.generation,
+      category: 'video',
+      model: 'happywan',
+      prompt: WORDS.slice(0, 5000),
+      workflow_settings: { model: 'happywan', compiledPrompt: SENT, ...settings },
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    expect(WORDS.length).toBeGreaterThan(6000);
+    expect(SENT.startsWith('Reference elements:')).toBe(true);
+    mocks.resolveRemixAccess.mockResolvedValue(OWNER);
+  });
+
+  it('comes back whole for its creator, in their own words without the legend', async () => {
+    cutRun();
+    expect((await loadRemixSourceBundle(request(), 'gen-1')).generation.prompt).toBe(WORDS);
+  });
+
+  it('comes back whole where it was sent as typed', async () => {
+    cutRun({}, { compiledPrompt: WORDS });
+    expect((await loadRemixSourceBundle(request(), 'gen-1')).generation.prompt).toBe(WORDS);
+  });
+
+  it.each([
+    ['a public remixer', { basis: 'public', recipeEntitled: false, recipe: null }],
+    ['someone who bought its recipe', {
+      basis: 'unlocked',
+      recipeEntitled: true,
+      recipe: { id: 'bundle-verified', ownerUserId: 'creator-1', published: true, viewerHasPurchased: true },
+    }],
+  ])('stays as it was saved for %s, who is given no more than before', async (_who, access) => {
+    cutRun();
+    mocks.resolveRemixAccess.mockResolvedValue({ allowed: true, includeSharedInputMedia: false, post: EXPOSED_POST, ...access });
+    const bundle = await loadRemixSourceBundle(request('post-verified'), 'gen-1');
+    expect(bundle.generation.prompt).toBe(WORDS.slice(0, 5000).trim());
+    expect(JSON.stringify(bundle)).not.toContain('The last shot holds');
+  });
+
+  it('stays as it was saved where nothing holds the rest', async () => {
+    cutRun({}, { compiledPrompt: undefined });
+    expect((await loadRemixSourceBundle(request(), 'gen-1')).generation.prompt).toBe(WORDS.slice(0, 5000).trim());
   });
 });
 

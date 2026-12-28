@@ -71,7 +71,7 @@ export function readEditCreation(row: Record<string, unknown>): EditCreation | n
     url: state === 'ready' ? url : null,
     copy: state === 'ready' && kind === 'clip' ? address(media.renditionUrl) : null,
     poster: state === 'gone' ? null : address(row.preview_url) ?? (kind === 'picture' ? url : null),
-    prompt: typeof row.prompt === 'string' ? row.prompt.trim() : '',
+    prompt: (typeof row.whole_prompt === 'string' ? row.whole_prompt : typeof row.prompt === 'string' ? row.prompt : '').trim(),
     model: text(row.model),
   };
 }

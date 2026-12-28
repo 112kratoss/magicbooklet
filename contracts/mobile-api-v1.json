@@ -221,6 +221,7 @@
       "path": "/api/generations",
       "auth": "required",
       "cacheControl": "private, no-store",
+      "note": "prompt is what the row holds, which a creation made before 2026-12-28 holds cut at 5,000 characters. whole_prompt is sent beside it only for such a creation whose run kept the prompt it was sent (src/lib/whole-saved-prompt.ts): read it to make the creation again, and prompt to match a recipe's exact-prompt item.",
       "response": {
         "generations": [
           {

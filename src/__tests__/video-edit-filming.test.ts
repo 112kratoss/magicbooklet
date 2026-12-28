@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildGenerationModelCatalog, quoteGenerationModel } from '@/lib/generation-model-catalog';
@@ -307,6 +308,13 @@ describe('filming a shot', () => {
   });
 });
 
+describe('the words a shot is asked for with', () => {
+  it('may be as long as a prompt box takes, as the prompt of the clip a new take opens on may be', () => {
+    const form = readFileSync('src/app/create-edit/EditFilm.tsx', 'utf8');
+    expect([...form.matchAll(/maxLength=\{([^}]+)\}/g)].map(([, limit]) => limit)).toEqual(['GENERATION_PROMPT_CEILING']);
+  });
+});
+
 describe('a creation as an edit sees it', () => {
   const row = (over: Record<string, unknown>) => readEditCreation({ id: creationId(1), category: 'video', status: 'succeeded', output_url: 'https://a/1.mp4', preview_url: 'https://a/1.jpg', title: null, prompt: 'A cat\n runs', model: 'kling-4.5-preview', ...over });
 
@@ -317,6 +325,10 @@ describe('a creation as an edit sees it', () => {
     expect(row({ status: 'failed', output_url: null })).toMatchObject({ state: 'failed' });
     expect(row({ moderation_removed_at: '2026-12-01' })).toMatchObject({ state: 'gone', url: null, poster: null });
     expect(row({ source_unavailable_at: '2026-12-01' })).toMatchObject({ state: 'gone' });
+  });
+
+  it('is asked for again with its whole prompt, where the library has more of it than was saved', () => {
+    expect(row({ prompt: 'A cat runs and', whole_prompt: 'A cat runs and jumps.' })).toMatchObject({ prompt: 'A cat runs and jumps.' });
   });
 
   it('has the smaller copy of a clip that every browser plays, where the library names one', () => {

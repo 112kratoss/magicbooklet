@@ -143,6 +143,8 @@ interface Generation {
     title?: string | null;
     description?: string | null;
     prompt?: string | null;
+    /** The whole of a prompt that was saved cut, where the run kept it: what Copy prompt copies. */
+    whole_prompt?: string;
     archived_at?: string | null;
     linked_post_id?: string | null;
     linked_post_title?: string | null;
@@ -3806,7 +3808,7 @@ export default function CreationsPage() {
                 }) : null}
                 alt={previewGen ? getPreviewTitle(previewGen) : 'Creation preview'}
                 title={previewGen ? getPreviewTitle(previewGen) : 'Creation preview'}
-                prompt={previewGen?.prompt ?? ''}
+                prompt={previewGen?.whole_prompt ?? previewGen?.prompt ?? ''}
                 body={previewGen?.description ?? ''}
                 inputMedia={previewGen?.input_media ?? []}
                 additionalMedia={previewGen ? getAdditionalPreviewMedia(previewGen) : []}

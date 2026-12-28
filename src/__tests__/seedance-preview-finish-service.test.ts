@@ -31,6 +31,7 @@ import {
   type SeedancePreviewRow,
 } from '@/lib/seedance-preview-finish-service';
 import { GenerationServiceError } from '@/lib/generation-services';
+import { compilePromptWithElements } from '@/lib/image-elements';
 import { withGenerationStartIdempotency } from '@/lib/generation-start-idempotency';
 
 /**
@@ -387,6 +388,20 @@ describe('starting a finish', () => {
       cost: 1255,
       modelId: 'seedance-2-5',
     });
+  });
+
+  it('saves the whole prompt of a preview whose own was saved cut, from the one it was sent', async () => {
+    const prompt = `${'The camera circles @tower in the storm. '.repeat(200)}The light goes out.`;
+    const sent = compilePromptWithElements(prompt, [{ id: 'el-1', displayName: 'Tower', handle: '@tower', storagePath: null }], 'video');
+    const row = preview({ prompt: prompt.slice(0, 5000) });
+    const { startFinish } = await start(
+      { resolution: '4k', expectedCostCredits: 1255 },
+      { ...row, workflow_settings: { ...row.workflow_settings, compiledPrompt: sent } },
+    );
+    expect(startFinish).toHaveBeenCalledWith(expect.objectContaining({ preview: expect.objectContaining({ prompt }) }));
+
+    const none = await start({ resolution: '4k', expectedCostCredits: 1255 }, preview({ prompt: null }));
+    expect(none.startFinish).toHaveBeenCalledWith(expect.objectContaining({ preview: expect.objectContaining({ prompt: null }) }));
   });
 
   it("sends a Kling 4.5 preview to Kling's own finish model, as a run of that model", async () => {
