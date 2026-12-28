@@ -111,9 +111,10 @@ import {
   readVerifiedInputDurations,
   REFERENCE_DURATION_CHANGED_CODE,
   takesNamedClips,
+  takesNamedTracks,
   validateCatalogCreationDraft,
   videoSettingsHiddenControlKeys,
-  withNamedClips,
+  withNamedClipsAndTracks,
   type RefusedRunPrice,
 } from '@/lib/generation-model-draft';
 import { creatorLinkModelStep } from '@/lib/creator-link-model-view-model';
@@ -159,7 +160,8 @@ import {
   videoDraftHandles,
   videoDraftReferenceMode,
   videoSubjects,
-  withCreatorClipHandle,
+  withCreatorMediaHandle,
+  withRemixSidesNamed,
 } from '@/lib/media-creation-view-model';
 import { REMIX_INPUT_SLOTS_NOTICE_LABEL, remixInputSlotAction, remixInputSlotTitle, type RemixInputSlot } from '@/lib/remix-input-slots/remix-input-slots';
 import { assetDurationSeconds, pickAudioDocument, pickMedia, pickMediaList, uploadPickedMedia, type UploadedMedia } from '@/lib/media';
@@ -566,11 +568,22 @@ function audioReferenceLimitOf(model: CreatorCatalogModel | null, draft: Creatio
 
 /**
  * Whether a video draft's clips answer to an @handle on this model (`takesNamedClips`), and on Kling 3.0
- * before its descriptor is in. A clip the creator adds or renames is named by one rule
- * (`withCreatorClipHandle`); the catalog normalization names any other clip (`withClipHandles`).
+ * before its descriptor is in. A clip or a track the creator adds or renames is named by one rule
+ * (`withCreatorMediaHandle`); the catalog normalization names any other (`withClipHandles`,
+ * `withTrackHandles`).
  */
 function clipsTakeHandles(model: CreatorCatalogModel | null, draft: VideoCreationDraft) {
   return model ? takesNamedClips(model) : draft.model === 'kling-3.0-video';
+}
+
+/** Whether a video draft's tracks answer to an @handle on this model (`takesNamedTracks`): on none before its descriptor is in. */
+function tracksTakeHandles(model: CreatorCatalogModel | null) {
+  return model !== null && takesNamedTracks(model);
+}
+
+/** Everything a video draft holds that words can name: its pictures, clips, tracks and subjects, whose handles are one set. */
+function nameableVideoMedia(draft: VideoCreationDraft): MediaDraft[] {
+  return [...draft.references, ...draft.referenceVideos, ...draft.referenceAudios, ...videoSubjects(draft).map(subjectAsReference)];
 }
 
 /**
@@ -592,7 +605,7 @@ function withVideoMentionReplaced(
   handle: string | null | undefined,
   replacement = '',
 ): Partial<Pick<VideoCreationDraft, 'prompt' | 'multiPrompts'>> {
-  if (!handle || !videoDraftTextNames(draft, handle)) return {};
+  if (!handle || handle === replacement || !videoDraftTextNames(draft, handle)) return {};
   const replaced = (text: string) => (promptContainsHandle(text, handle) ? replacePromptHandle(text, handle, replacement) : text);
   return {
     prompt: replaced(draft.prompt),
@@ -604,8 +617,8 @@ function withVideoMentionReplaced(
 }
 
 /**
- * A video draft with one of its references, clips, frames or subjects renamed, its @handle renamed in
- * the words that name it. Like `withoutVideoReference`, it is made from the draft it is handed, the
+ * A video draft with one of its references, clips, tracks, frames or subjects renamed, its @handle
+ * renamed in the words that name it. Like `withoutVideoReference`, it is made from the draft it is handed, the
  * draft as it is when the change is applied.
  */
 function withVideoReferenceRenamed(draft: VideoCreationDraft, id: string, displayName: string, model: CreatorCatalogModel | null): VideoCreationDraft {
@@ -619,22 +632,31 @@ function withVideoReferenceRenamed(draft: VideoCreationDraft, id: string, displa
       subjects: subjects.map((item) => (item.id === id ? renamedSubject : item)),
     };
   }
-  const reference = [...draft.references, ...draft.referenceVideos].find((media) => media.id === id);
+  const reference = [...draft.references, ...draft.referenceVideos, ...draft.referenceAudios].find((media) => media.id === id);
   if (reference) {
-    const nextName = renameMediaDraft(reference, displayName, clipsTakeHandles(model, draft));
-    // Two references renamed alike would otherwise answer to one @mention. A clip is named as one the
-    // creator adds: past the handles a clip waiting for its own may still take back.
-    const renamed = !nextName.handle
+    const nextName = renameMediaDraft(
+      reference,
+      displayName,
+      reference.kind === 'audio' ? tracksTakeHandles(model) : clipsTakeHandles(model, draft),
+    );
+    // Two references renamed alike would otherwise answer to one @mention. A clip or a track is named as
+    // one the creator adds: past the handles a clip waiting for its own may still take back. While the
+    // name is empty there is nothing to make a handle from, and the one held stays.
+    const renamed = !nextName.handle || !nextName.displayName
       ? nextName
-      : draft.referenceVideos.some((media) => media.id === id)
-        ? withCreatorClipHandle(draft, nextName)
-        : withUniqueReferenceHandle(nextName, [...draft.references, ...draft.referenceVideos, ...subjects.map(subjectAsReference)]
-          .filter((media) => media.id !== id));
-    const withRenamed = (items: MediaDraft[]) => items.map((media) => (media.id === id ? renamed : media));
-    const mention = withVideoMentionReplaced(draft, reference.handle, renamed.handle ?? '');
-    return draft.references.some((media) => media.id === id)
-      ? { ...draft, ...mention, references: withRenamed(draft.references) }
-      : { ...draft, ...mention, referenceVideos: withRenamed(draft.referenceVideos) };
+      : draft.references.some((media) => media.id === id)
+        ? withUniqueReferenceHandle(nextName, nameableVideoMedia(draft).filter((media) => media.id !== id))
+        : withCreatorMediaHandle(draft, nextName);
+    const withRenamed = (items: MediaDraft[]) => (items.some((media) => media.id === id)
+      ? items.map((media) => (media.id === id ? renamed : media))
+      : items);
+    return {
+      ...draft,
+      ...withVideoMentionReplaced(draft, reference.handle, renamed.handle ?? ''),
+      references: withRenamed(draft.references),
+      referenceVideos: withRenamed(draft.referenceVideos),
+      referenceAudios: withRenamed(draft.referenceAudios),
+    };
   }
   return {
     ...draft,
@@ -2088,11 +2110,12 @@ function IdentityCreationScreen({
           ? withRenewedRemixOriginal(recoverRemixReferences(current, restored.draft), original)
           : 'model' in edits
           ? { ...current, sourceGenerationId: restored.draft.sourceGenerationId }
-          : { ...restored.draft, ...edits, prompt: restoredPrompt };
-        // Set as it is merged, without the catalog's normalization: a clip it brings without a handle (one
-        // added on another model while the source loaded) is named here, as the screen shows what the run sends.
+          : withRemixSidesNamed({ ...restored.draft, ...edits, prompt: restoredPrompt } as CreationDraft, restored.draft, new Set(Object.keys(edits)));
+        // Set as it is merged, without the catalog's normalization: a clip or a track it brings without a
+        // handle (one added on another model while the source loaded) is named here, as the screen shows
+        // what the run sends.
         const mergedModel = getCatalogModel(restoredCatalog, unnamed.model);
-        const merged = mergedModel ? withNamedClips(unnamed as CreationDraft, mergedModel) : unnamed;
+        const merged = mergedModel ? withNamedClipsAndTracks(unnamed as CreationDraft, mergedModel) : unnamed;
         remixBaseline.current = { ...remixBaseline.current, [targetTool]: restored.draft };
         lastSavedFingerprint.current = JSON.stringify(remixBaseline.current);
         if (restored.draft.tool === 'image') setImageDraft(merged as ImageCreationDraft);
@@ -2272,7 +2295,7 @@ function IdentityCreationScreen({
     };
   };
   /**
-   * Adds a clip to the video run, named as a clip the creator adds is (withCreatorClipHandle) and
+   * Adds a clip to the video run, named as a clip the creator adds is (withCreatorMediaHandle) and
    * normalized for the model the draft is on by the time it lands, against the newest catalog. A
    * clip the rail holds already (the original, pressed twice) is not added again.
    */
@@ -2281,7 +2304,7 @@ function IdentityCreationScreen({
     setVideoDraft((draft) => {
       if (draft.referenceVideos.some((clip) => clip.id === media.id)) return draft;
       const model = source ? getCatalogModel(source, draft.model) : null;
-      const added = clipsTakeHandles(model, draft) ? withCreatorClipHandle(draft, media) : media;
+      const added = clipsTakeHandles(model, draft) ? withCreatorMediaHandle(draft, media) : media;
       return normalizeCatalogDraft({ ...draft, referenceVideos: [...draft.referenceVideos, added] }, source);
     });
     revealInRail(media.id);
@@ -2324,7 +2347,7 @@ function IdentityCreationScreen({
       } else {
         setVideoDraft((draft) => normalizeCatalogDraft({
           ...draft,
-          references: [...draft.references, ...withHandles(draft.references, [...draft.referenceVideos, ...videoSubjects(draft).map(subjectAsReference)])],
+          references: [...draft.references, ...withHandles(draft.references, nameableVideoMedia(draft))],
           referenceMode: 'elements',
         }));
       }
@@ -2611,13 +2634,16 @@ function IdentityCreationScreen({
       }
       // Named after its file, as a picture is, or by its place where the file's name says nothing
       // ("Track 2"), so the line that holds a run for a short track says which one: its tile shows the
-      // name. Normalized against the newest catalog, as a clip is: it lands after its upload and its read.
+      // name, and the prompt mentions it by the @handle made from it on a model that takes tracks by one.
+      // Normalized against the newest catalog, as a clip is: it lands after its upload and its read.
       const media = createMediaDraftFromUpload({ ...uploaded, durationSeconds: (await length) ?? uploaded.durationSeconds ?? null });
+      const source = latestCatalog.current;
       setVideoDraft((draft) => {
         const track = nameSaysNothing(media.displayName)
-          ? { ...media, displayName: placeName('Track', draft.referenceAudios.length + 1, draft.referenceAudios) }
+          ? { ...media, displayName: placeName('Track', draft.referenceAudios.length + 1, nameableVideoMedia(draft)) }
           : media;
-        return normalizeCatalogDraft({ ...draft, referenceAudios: [...draft.referenceAudios, track] }, latestCatalog.current);
+        const named = tracksTakeHandles(source ? getCatalogModel(source, draft.model) : null) ? withCreatorMediaHandle(draft, track) : track;
+        return normalizeCatalogDraft({ ...draft, referenceAudios: [...draft.referenceAudios, named] }, source);
       });
       revealInRail(media.id);
     } catch (error) {
@@ -2672,7 +2698,7 @@ function IdentityCreationScreen({
         : null));
       setVideoDraft((draft) => {
         const subjects = videoSubjects(draft);
-        const name = placeName('Subject', subjects.length + 1, [...draft.references, ...draft.referenceVideos, ...subjects.map(subjectAsReference)]);
+        const name = placeName('Subject', subjects.length + 1, nameableVideoMedia(draft));
         const subject = createSubjectDraft(uploaded, name, videoDraftHandles(draft));
         return normalizeCatalogDraft({ ...draft, subjects: [...subjects, subject] });
       });
@@ -2798,9 +2824,13 @@ function IdentityCreationScreen({
       if (tool === 'image') {
         setImageDraft((draft) => normalizeCatalogDraft(fillRemixInputSlot(draft, slot.id, arrived), source));
       } else if (tool === 'video') {
-        setVideoDraft((draft) => normalizeCatalogDraft(fillRemixInputSlot(draft, slot.id, arrived, {
-          namesClips: clipsTakeHandles(source ? getCatalogModel(source, draft.model) : null, draft),
-        }), source));
+        setVideoDraft((draft) => {
+          const model = source ? getCatalogModel(source, draft.model) : null;
+          return normalizeCatalogDraft(fillRemixInputSlot(draft, slot.id, arrived, {
+            namesClips: clipsTakeHandles(model, draft),
+            namesTracks: tracksTakeHandles(model),
+          }), source);
+        });
       } else {
         setMotionDraft((draft) => fillRemixInputSlot(draft, slot.id, arrived));
       }
@@ -4106,10 +4136,10 @@ function IdentityCreationScreen({
               if (!currentReference) return draft;
               const renamed = renameMediaDraft(currentReference, displayName);
               // Two references renamed alike would otherwise answer to one @mention.
-              const renamedReference = renamed.handle
+              const renamedReference = renamed.handle && renamed.displayName
                 ? withUniqueReferenceHandle(renamed, draft.references.filter((media) => media.id !== id))
                 : renamed;
-              const nextPrompt = currentReference.handle && promptContainsHandle(draft.prompt, currentReference.handle)
+              const nextPrompt = currentReference.handle && currentReference.handle !== renamedReference.handle && promptContainsHandle(draft.prompt, currentReference.handle)
                 ? replacePromptHandle(draft.prompt, currentReference.handle, renamedReference.handle ?? '')
                 : draft.prompt;
               return {
@@ -5273,6 +5303,7 @@ function VideoCreatorComposer({
     : [
       ...draft.references,
       ...draft.referenceVideos,
+      ...draft.referenceAudios,
       draft.startFrame,
       draft.endFrame,
     ].find((media): media is MediaDraft => Boolean(media && media.id === referenceId)) ?? null;
@@ -5280,7 +5311,7 @@ function VideoCreatorComposer({
   // reference: frames and subjects travel as links.
   const preparesSeedanceAssets = supportsReusable && model !== null && isSeedance2VideoModelId(model.id);
   const selectedPreparableReference = preparesSeedanceAssets && selectedReference && !selectedSubject
-    && [...draft.references, ...draft.referenceVideos].some((media) => media.id === selectedReference.id)
+    && [...draft.references, ...draft.referenceVideos, ...draft.referenceAudios].some((media) => media.id === selectedReference.id)
     ? selectedReference
     : null;
   // A plain derivation where ImagePromptComposer's is a useMemo. React Compiler keeps a manual
@@ -5295,6 +5326,7 @@ function VideoCreatorComposer({
   const mentionReferences = activeMention === null ? [] : [
     ...draft.references,
     ...draft.referenceVideos,
+    ...draft.referenceAudios,
     ...subjects.map(subjectAsReference),
   ].filter((media) => media.handle && runHandles.has(media.handle) && referenceMatchesMention(media, activeMention.query));
 
@@ -5334,7 +5366,7 @@ function VideoCreatorComposer({
         ? `${selectedSubject.displayName} and ${selectedSubject.handle} were removed from this draft.`
         : `${selectedSubject.displayName} was removed from this draft.`);
       onChange((current) => withoutVideoReference(current, id));
-    } else if ([...draft.references, ...draft.referenceVideos].some((media) => media.id === id)) {
+    } else if ([...draft.references, ...draft.referenceVideos, ...draft.referenceAudios].some((media) => media.id === id)) {
       removeReference(selectedReference);
     } else if (draft.startFrame?.id === id || draft.endFrame?.id === id) {
       onChange((current) => withoutVideoReference(current, id));
@@ -5518,14 +5550,16 @@ function VideoCreatorComposer({
               ))}
               {railAudios.map((media) => (
                 <View key={media.id} onLayout={reusableItemLayout(media.id)} style={{ width: 72, gap: 4 }}>
-                  <ReferenceMediaPreview media={media} size={72} />
-                  {/* Named as a picture's or a clip's tile is, so a held track can be found among several. */}
-                  <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: 11, fontWeight: '700', textAlign: 'center' }}>{media.displayName}</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${mediaAccessibleName(media)}`} onPress={() => onChange((current) => ({ ...current, referenceAudios: current.referenceAudios.filter((item) => item.id !== media.id) }))} style={({ pressed }) => ({ minHeight: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? appTheme.opacity.pressed : 1 })}>
+                  {/* Named, and opened, as a picture's or a clip's tile is: its details hold its name and its @handle. */}
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Open details for ${mediaAccessibleName(media)}`} onPress={() => setReferenceId(media.id)} style={({ pressed }) => ({ gap: 5, opacity: pressed ? appTheme.opacity.pressed : 1 })}>
+                    <ReferenceMediaPreview media={media} size={72} />
+                    <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: 11, fontWeight: '700', textAlign: 'center' }}>{media.displayName}</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${mediaAccessibleName(media)}`} onPress={() => removeReference(media)} style={({ pressed }) => ({ minHeight: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? appTheme.opacity.pressed : 1 })}>
                     <Text maxFontSizeMultiplier={appTheme.typeScale.control} style={{ color: theme.colors.danger, fontSize: 11, fontWeight: '800' }}>Remove</Text>
                   </Pressable>
                   {preparesSeedanceAssets ? (
-                    /* An audio tile opens no details sheet, so its Seedance asset is prepared from the tile. */
+                    /* From the tile as well as from the details sheet, as its Remove is. */
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`${seedanceAssetActionLabel(media.seedanceAsset ?? null, preparingAssetId === media.id)} for ${mediaAccessibleName(media)}`}
@@ -6383,6 +6417,52 @@ function sameReferenceDetails(held: ReferenceDetailsContent | null, live: Refere
 }
 
 /**
+ * The details sheet's name field, which shows what is typed until it is left.
+ *
+ * The draft keeps a name without its outer spaces, and never a subject without one, so a field that showed
+ * the draft's own took back the space after a word ("Dance loop" came out "Danceloop") and the last letter
+ * of a subject's name being replaced.
+ *
+ * It holds the text itself, under the overlay host, which draws the sheet a commit after the key that
+ * changed it: handed down from the sheet's owner, the name went back to what it was before every key, then
+ * to the new one, and Android's caret slipped a place at each key inside it (Pixel 9a emulator, 2026-12-28).
+ */
+function ReferenceNameField({
+  name,
+  label,
+  placeholder,
+  onRename,
+  onLeave,
+}: {
+  name: string;
+  /** What VoiceOver and TalkBack call the field. */
+  label: string;
+  placeholder: string;
+  onRename: (displayName: string) => void;
+  onLeave?: () => void;
+}) {
+  const theme = useAppTheme();
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <TextInput
+      accessibilityLabel={label}
+      value={typed ?? name}
+      onChangeText={(text) => {
+        setTyped(text);
+        onRename(text);
+      }}
+      onBlur={() => {
+        setTyped(null);
+        onLeave?.();
+      }}
+      placeholder={placeholder}
+      placeholderTextColor={theme.colors.faint}
+      style={{ minHeight: 52, borderRadius: appTheme.radii.md, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, color: theme.colors.text, paddingHorizontal: 14, fontSize: 14, fontWeight: '700' }}
+    />
+  );
+}
+
+/**
  * The sheet a reference tile opens: its preview, its name, and what can be done
  * with it.
  *
@@ -6519,8 +6599,13 @@ function ReferenceDetailsOverlay({
 
   const handleRename = (displayName: string) => {
     onRename(displayName);
-    setRenameStatus('saving');
     if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
+    // An emptied subject keeps the name it has until it is given another: nothing was saved.
+    if (content.noun === 'subject' && !displayName.trim()) {
+      setRenameStatus('idle');
+      return;
+    }
+    setRenameStatus('saving');
     renameTimerRef.current = setTimeout(() => setRenameStatus('saved'), 650);
   };
 
@@ -6563,20 +6648,24 @@ function ReferenceDetailsOverlay({
                 <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 9 }} testID="subject-details-gallery">
                   {content.gallery.map((image) => <ReferenceMediaPreview key={image.id} media={image} size={132} />)}
                 </ScrollView>
+              ) : shown.kind === 'audio' ? (
+                /* A track has no picture to show: its tile, larger than the rail's. */
+                <View style={{ alignItems: 'center' }}>
+                  <ReferenceMediaPreview media={shown} size={132} />
+                </View>
               ) : (
                 /* The whole reference, centred across the sheet: it is what the model is given, so none of it is cropped away. */
                 <MediaPreview url={shownUrl} kind={shown.kind === 'video' ? 'video' : 'image'} height={300} radius={appTheme.radii.lg} letterbox playerHeld={!arrived} />
               )}
               <View style={{ gap: 7 }}>
                 <Text style={{ color: theme.colors.muted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' }}>{`${nounLabel} name`}</Text>
-                <TextInput
-                  accessibilityLabel={`${nounLabel} name for ${accessibleName}`}
-                  value={shown.displayName}
-                  onChangeText={handleRename}
-                  onBlur={renameStatus === 'saving' ? markRenameSaved : undefined}
+                <ReferenceNameField
+                  key={shown.id}
+                  name={shown.displayName}
+                  label={`${nounLabel} name for ${accessibleName}`}
                   placeholder={`${nounLabel} name`}
-                  placeholderTextColor={theme.colors.faint}
-                  style={{ minHeight: 52, borderRadius: appTheme.radii.md, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, color: theme.colors.text, paddingHorizontal: 14, fontSize: 14, fontWeight: '700' }}
+                  onRename={handleRename}
+                  onLeave={renameStatus === 'saving' ? markRenameSaved : undefined}
                 />
                 {renameStatus !== 'idle' ? (
                   <Text accessibilityLiveRegion="polite" style={{ color: renameStatus === 'saved' ? theme.colors.image : theme.colors.muted, fontSize: 11, fontWeight: '700' }}>
@@ -8327,7 +8416,8 @@ function ReferenceMediaPreview({ media, size }: { media: MediaDraft; size?: numb
         }}
       >
         <AudioLines size={22} color={theme.colors.motion} />
-        <Text style={{ color: theme.colors.motion, fontSize: 11, fontWeight: '800' }}>Audio</Text>
+        {/* No room for the word beside an "@" suggestion. */}
+        {width >= 56 ? <Text style={{ color: theme.colors.motion, fontSize: 11, fontWeight: '800' }}>Audio</Text> : null}
       </View>
     );
   }

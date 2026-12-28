@@ -1,6 +1,7 @@
 import { loadNsfwPostIds, hasNsfwReveal } from '@/lib/nsfw-content-server';
 import 'server-only';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
+import { copyEach } from '@/lib/copy-each';
 import { heldItemsForReferenceCopies, referenceCopiesToMake, sendsUnheldCreationCopies } from '@/lib/recipe-copy-sent-items';
 
 import { unstable_cache } from 'next/cache';
@@ -710,8 +711,8 @@ export function withoutLockedCreationPromptItem(
   return { ...bundle, resources: { ...bundle.resources, items: settled } };
 }
 
-/** How many removed inputs a save may name: more than a creation keeps. */
-const MAX_LEFT_OUT_GENERATION_REFERENCES = 64;
+/** How many removed inputs a save may name: more than a creation keeps (`MAX_INPUT_ASSETS`). */
+const MAX_LEFT_OUT_GENERATION_REFERENCES = 80;
 
 /** The refusal of a save that names its removed inputs wrongly (`readLeftOutGenerationReferenceIds`). */
 export const LEFT_OUT_GENERATION_REFERENCES_ERROR = 'leaveOutGenerationReferenceIds must list saved input ids.';
@@ -719,7 +720,7 @@ export const LEFT_OUT_GENERATION_REFERENCES_ERROR = 'leaveOutGenerationReference
 /**
  * The saved inputs a publish or an edit says the creator took out of the creation's recipe with its
  * remove buttons (`leaveOutGenerationReferenceIds`, remix plan, phase 2): none when it names none,
- * and null, which the save refuses, when it sends anything but a list of at most 64 ids, each a
+ * and null, which the save refuses, when it sends anything but a list of at most 80 ids, each a
  * non-empty string of at most 64 characters.
  */
 export function readLeftOutGenerationReferenceIds(value: unknown): Set<string> | null {
@@ -1187,9 +1188,12 @@ async function copyGenerationReferenceFile(
   }
 }
 
+/** How many of a recipe's input files are copied at once: a save waits for them all, and the app waits 30 seconds for a publish. */
+export const RECIPE_FILES_AT_ONCE = 6;
+
 /**
  * The second half: the planned inputs' files copied into the recipe files
- * bucket, one after another, once every check of the save has passed and
+ * bucket, several at once, once every check of the save has passed and
  * right before it writes. An input planned without a source is in the recipe
  * already and is left as it is.
  */
@@ -1198,9 +1202,9 @@ export async function copyPlannedGenerationReferences(params: {
   references: readonly PlannedGenerationReference[];
 }): Promise<CopiedGenerationReferences> {
   const copied: CopiedGenerationReferences = { files: new Map(), failedItemIds: new Set() };
-  for (const { item, source, passOn } of params.references) {
+  await copyEach(params.references, RECIPE_FILES_AT_ONCE, async ({ item, source, passOn }) => {
     if (!source || !item.id || !item.storagePath) {
-      continue;
+      return;
     }
     // A passed-on file's copy is served only as long as what it came from is (`recipe_copy_sources`):
     // where that cannot be recorded, it is not made.
@@ -1210,7 +1214,7 @@ export async function copyPlannedGenerationReferences(params: {
       holderUserId: passOn.holderUserId,
     }))) {
       copied.failedItemIds.add(item.id);
-      continue;
+      return;
     }
     const result = await copyGenerationReferenceFile(
       params.supabase,
@@ -1220,10 +1224,10 @@ export async function copyPlannedGenerationReferences(params: {
     );
     if (result.outcome === 'failed') {
       copied.failedItemIds.add(item.id);
-      continue;
+      return;
     }
     copied.files.set(item.id, { contentType: result.contentType, sizeBytes: result.sizeBytes });
-  }
+  });
   return copied;
 }
 

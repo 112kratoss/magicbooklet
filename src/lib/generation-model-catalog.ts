@@ -20,6 +20,7 @@ import {
   type GenerationModelValidationRuleType,
 } from '@/lib/generation-model-runtime';
 import { referenceMediaSlotMinSeconds } from '@/lib/provider-input-limits';
+import { referenceMediaName } from '@/lib/reference-media-names';
 import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export const GENERATION_MODEL_CATALOG_SCHEMA_VERSION = 3;
@@ -454,11 +455,11 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // last_frame_url needs the first. Its video edit is not offered.
   'gemini-omni-1.2-flash': { images: 6, videos: 0, audios: 0, startFrame: true, endFrame: true },
   // happywan/video (2026-12-12): Wan 3.0's fields with 50 reference_image_urls, 10 clips and 10
-  // tracks (each 2–45 s, 45 s in total per kind), exclusive with the frame pair. Wan 3.0's 10 /
-  // 5 / 5 are offered. Prime takes no clip: its clip seconds bill at a rate the catalog cannot
-  // express (docs/model-api-references/happywan.md).
-  'happywan': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
-  'happywan-prime': { images: 10, videos: 0, audios: 5, startFrame: true, endFrame: true },
+  // tracks (each 2–45 s, 45 s in total per kind), exclusive with the frame pair. All of them are
+  // offered since 2026-12-28 (Wan 3.0's 10 / 5 / 5 until then). Prime takes no clip: its clip
+  // seconds bill at a rate the catalog cannot express (docs/model-api-references/happywan.md).
+  'happywan': { images: 50, videos: 10, audios: 10, startFrame: true, endFrame: true },
+  'happywan-prime': { images: 50, videos: 0, audios: 10, startFrame: true, endFrame: true },
   // ltx/2-5-{fast,pro}-{text,image}-to-video (2026-12-12): text, or image-to-video's one
   // `image_url` as the start frame (docs/model-api-references/ltx-2-5.md).
   'ltx-2.5-fast': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
@@ -634,7 +635,9 @@ function videoInputModes(
       label: isNamedVideoElementSlot ? 'Video elements' : 'Reference videos',
       min: 0,
       max: limits.videos,
-      ...(isNamedVideoElementSlot ? { supportsNaming: true } : {}),
+      // A named element is read by its own @name; any other clip by the model's word for it, which
+      // the start writes in the handle's place (reference-media-names.ts).
+      ...(isNamedVideoElementSlot || referenceMediaName(modelId, 'video', 1) ? { supportsNaming: true } : {}),
       // A combined-duration ceiling is only enforceable when every asset reports its
       // length — a client that stays silent would otherwise sum to zero and sail past
       // it. So the models that carry one demand the metadata, and the manifest
@@ -658,6 +661,7 @@ function videoInputModes(
       label: 'Reference audio',
       min: 0,
       max: limits.audios,
+      ...(referenceMediaName(modelId, 'audio', 1) ? { supportsNaming: true } : {}),
       durationMetadata: 'optional',
       ...(audioCapSeconds !== undefined ? { maxDurationSeconds: audioCapSeconds } : {}),
       ...slotMinDurationSeconds(modelId, 'video', 'audioReferences', 'audio'),

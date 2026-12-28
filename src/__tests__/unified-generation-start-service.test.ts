@@ -396,7 +396,7 @@ describe('unified generation start service', () => {
       settings: { duration: 12, resolution: '480p', referenceMode: 'elements' },
       inputs: [
         { slot: 'imageReferences', kind: 'image', url: 'https://signed.example.com/ali.png', label: 'Ali', handle: '@ali', storagePath: 'uploads/user-1/ali.png' },
-        { slot: 'videoReferences', kind: 'video', url: 'https://signed.example.com/dance.mp4', label: 'Dance clip', storagePath: 'uploads/user-1/dance.mp4', durationSeconds: 9 },
+        { slot: 'videoReferences', kind: 'video', url: 'https://signed.example.com/dance.mp4', label: 'Dance clip', handle: '@dance', storagePath: 'uploads/user-1/dance.mp4', durationSeconds: 9 },
         { slot: 'audioReferences', kind: 'audio', url: 'https://signed.example.com/beat.mp3', label: 'Beat', storagePath: 'uploads/user-1/beat.mp3', sourceGenerationId: 'generation-0' },
       ],
     });
@@ -436,7 +436,7 @@ describe('unified generation start service', () => {
 
     expect(startVideo).toHaveBeenCalledWith(expect.objectContaining({
       referenceVideoUrls: ['https://signed.example.com/dance.mp4'],
-      referenceVideos: [{ kind: 'video', label: 'Dance clip', storagePath: 'uploads/user-1/dance.mp4', sourceGenerationId: null, durationSeconds: 9 }],
+      referenceVideos: [{ kind: 'video', label: 'Dance clip', storagePath: 'uploads/user-1/dance.mp4', sourceGenerationId: null, durationSeconds: 9, handle: '@dance' }],
       referenceAudioUrls: ['https://signed.example.com/beat.mp3'],
       referenceAudios: [{ kind: 'audio', label: 'Beat', storagePath: 'uploads/user-1/beat.mp3', sourceGenerationId: 'generation-0', durationSeconds: null }],
     }));

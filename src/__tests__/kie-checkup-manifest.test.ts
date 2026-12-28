@@ -24,6 +24,7 @@ import { descriptorBeforeVeoQualityReferences } from './fixtures/veo-quality-ref
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
 import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-10-20-kie-checkup: the Kie check-up of 2026-10-20
@@ -86,7 +87,7 @@ const CHANGED = [
   'veo-3.1',
 ];
 
-const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(catalogBeforeKieAdditions(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }))));
+const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(catalogBeforeKieAdditions(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })))));
 const operations = operationsBeforeKieSync(operationsBeforeSeedancePreview(operationsBeforeKieAdditions(buildCodeGenerationModelOperations())));
 
 function entry(modelId: string): ManifestEntry {

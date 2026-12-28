@@ -182,6 +182,7 @@ function sanitizeElementReferences(value: unknown): EnhancerContext['elementRefe
     .map((reference) => {
       const { handle } = reference;
       const displayName = typeof reference.displayName === 'string' ? reference.displayName : handle.replace(/^@/, '');
+      if (reference.kind === 'video' || reference.kind === 'audio') return { handle, displayName, kind: reference.kind };
       const [imageUrl] = pictures < MAX_REFERENCE_PICTURES ? sanitizeFrameImageUrls([reference.imageUrl]) : [];
       pictures += imageUrl ? 1 : 0;
       return { handle, displayName, ...(imageUrl ? { imageUrl } : {}) };

@@ -230,9 +230,9 @@ const VIDEO_REFERENCE_IMAGE_CAPS: Record<string, number> = {
   'kling-4.0-flash': 10,
   // google/gemini-omni-flash-1-2: image_urls "max **6**".
   'gemini-omni-1.2-flash': 6,
-  // happywan/video: `reference_image_urls` takes 50; the app offers Wan 3.0's 10.
-  'happywan': 10,
-  'happywan-prime': 10,
+  // happywan/video and -prime: `reference_image_urls` takes 50.
+  'happywan': 50,
+  'happywan-prime': 50,
   // pixverse-v7/reference-to-video: `image_references` takes 30; muse/video-2-0:
   // `reference_images` takes 20. The app offers ten of each.
   'pixverse-v7': 10,

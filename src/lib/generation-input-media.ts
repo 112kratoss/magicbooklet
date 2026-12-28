@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
+import { copyEach } from '@/lib/copy-each';
 
 import {
   isRecipeFileInput,
@@ -183,6 +184,8 @@ const INPUT_MEDIA_WORKFLOW_KEYS = new Set([
   'referenceImageUrls',
   'referenceVideoUrls',
   'referenceAudioUrls',
+  'referenceVideoHandles',
+  'referenceAudioHandles',
   'klingVideoElements',
   'klingSubjects',
   'seedanceAssets',
@@ -482,6 +485,31 @@ async function findRecipeFileCandidates(
   return marked;
 }
 
+/**
+ * How many of a run's inputs are kept at once. The start answers only when all are, and one takes about
+ * 0.6 seconds for a picture and 0.9 for a clip (production, 2026-12-28): one after another, HappyWan's 70
+ * took most of a minute of the two the app waits for a start.
+ */
+export const GENERATION_INPUTS_AT_ONCE = 6;
+
+/**
+ * The candidates in lists that can be kept side by side, each in its own order. Those of one stored
+ * file share a list: keeping one leases the upload, and a second lease beside it is refused.
+ */
+function candidatesByStoredFile(
+  candidates: readonly PersistGenerationInputCandidate[],
+  userId: string,
+): Array<Array<readonly [number, PersistGenerationInputCandidate]>> {
+  const lists = new Map<string, Array<readonly [number, PersistGenerationInputCandidate]>>();
+  candidates.forEach((candidate, index) => {
+    // However its path is written.
+    const stored = normalizeStoragePath(candidate.sourceStoragePath, userId);
+    const key = stored ? `${stored.bucket}/${stored.filePath}` : candidate.sourceUrl ?? String(index);
+    lists.set(key, [...(lists.get(key) ?? []), [index, candidate]]);
+  });
+  return [...lists.values()];
+}
+
 export async function persistGenerationInputMedia(params: {
   supabase: SupabaseClient;
   generationId: string | null | undefined;
@@ -502,8 +530,8 @@ export async function persistGenerationInputMedia(params: {
   // Each failure below is logged where it happens, which says nothing about
   // the generation as a whole. These add up to whether its recipe was kept.
   let kept = 0;
-  const notKeptRoles: string[] = [];
-  for (const [index, candidate] of candidates.entries()) {
+  const notKept = new Map<number, string>();
+  const keep = async (index: number, candidate: PersistGenerationInputCandidate) => {
     let consumptionClaim: UploadConsumptionClaim | null = null;
     let createdInputPath: string | null = null;
     let durableInputPersisted = false;
@@ -517,8 +545,8 @@ export async function persistGenerationInputMedia(params: {
         params.downloadRemoteMedia,
       );
       if (!downloaded) {
-        notKeptRoles.push(candidate.role);
-        continue;
+        notKept.set(index, candidate.role);
+        return;
       }
       consumptionClaim = downloaded.consumptionClaim;
 
@@ -613,16 +641,20 @@ export async function persistGenerationInputMedia(params: {
         }
       }
       logBackendError('failed_to_persist_generation_input_media', { error: error });
-      if (!durableInputPersisted) notKeptRoles.push(candidate.role);
+      if (!durableInputPersisted) notKept.set(index, candidate.role);
     }
-  }
+  };
+  await copyEach(candidatesByStoredFile(candidates, userId), GENERATION_INPUTS_AT_ONCE, async (sameFile) => {
+    for (const [index, candidate] of sameFile) await keep(index, candidate);
+  });
 
-  if (notKeptRoles.length > 0) {
+  if (notKept.size > 0) {
     logBackendWarning('generation_input_media_capture_incomplete', {
       generationId,
       expected: candidates.length,
       kept,
-      notKeptRoles: notKeptRoles.join(','),
+      // In the inputs' order, whichever finished first.
+      notKeptRoles: [...notKept].sort(([a], [b]) => a - b).map(([, role]) => role).join(','),
     });
   }
 }
@@ -1154,6 +1186,12 @@ export async function buildLegacyGenerationInputMedia(params: {
   }
 
   const preparedSources = new Set<string>();
+  // The @handle the run's prompt mentions each clip and track by, kept by the file's place in the run.
+  const recordedHandle = (handles: unknown, index: number) => {
+    const handle = mentionHandle(Array.isArray(handles) ? handles[index] : null);
+    return handle ? { handle } : {};
+  };
+  const { referenceVideoHandles, referenceAudioHandles } = params.workflowSettings;
 
   for (const [index, asset] of (seedanceAssets?.videos ?? []).entries()) {
     const sourceUrl = getSeedanceSourceUrl(asset);
@@ -1166,7 +1204,7 @@ export async function buildLegacyGenerationInputMedia(params: {
       label: `Video reference ${index + 1}`,
       url: urlMode === 'signed' ? sourceUrl : null,
       sortOrder: sortOrder++,
-      metadata: { seedanceAsset: asset, sourceUrl },
+      metadata: { seedanceAsset: asset, sourceUrl, ...recordedHandle(referenceVideoHandles, index) },
     }));
   }
 
@@ -1181,14 +1219,14 @@ export async function buildLegacyGenerationInputMedia(params: {
       label: `Audio reference ${index + 1}`,
       url: urlMode === 'signed' ? sourceUrl : null,
       sortOrder: sortOrder++,
-      metadata: { seedanceAsset: asset, sourceUrl },
+      metadata: { seedanceAsset: asset, sourceUrl, ...recordedHandle(referenceAudioHandles, index) },
     }));
   }
 
   // A clip or track sent as a plain URL is recorded only as the link the
   // provider was given. A prepared asset is declared above from its own source,
   // and a provider handle names nothing that could have been kept.
-  const pushPlainReferences = async (value: unknown, mediaType: 'video' | 'audio') => {
+  const pushPlainReferences = async (value: unknown, handles: unknown, mediaType: 'video' | 'audio') => {
     for (const [index, source] of (Array.isArray(value) ? value : []).entries()) {
       if (typeof source !== 'string' || preparedSources.has(mediaSourceKey(source))) continue;
       const location = normalizeStoragePath(source);
@@ -1210,12 +1248,12 @@ export async function buildLegacyGenerationInputMedia(params: {
         url,
         storagePath,
         sortOrder: sortOrder++,
-        metadata: storagePath ? {} : { sourceUrl: source },
+        metadata: { ...(storagePath ? {} : { sourceUrl: source }), ...recordedHandle(handles, index) },
       }));
     }
   };
-  await pushPlainReferences(params.workflowSettings.referenceVideoUrls, 'video');
-  await pushPlainReferences(params.workflowSettings.referenceAudioUrls, 'audio');
+  await pushPlainReferences(params.workflowSettings.referenceVideoUrls, referenceVideoHandles, 'video');
+  await pushPlainReferences(params.workflowSettings.referenceAudioUrls, referenceAudioHandles, 'audio');
 
   // Legacy motion starts name these two inputs; the catalog path keeps them as slots.
   const motionInputs = motionInputDescriptors(params.workflowSettings);
@@ -1474,21 +1512,21 @@ export function referenceVideoRunPlaces(
   return places;
 }
 
+/** A handle a prompt can mention, or null for anything else. */
+export function mentionHandle(value: unknown): string | null {
+  return typeof value === 'string' && isValidElementHandle(value) ? value : null;
+}
+
 export function toRemixAssetDescriptor(
   item: GenerationInputMediaItem,
 ): RemixMediaAssetDescriptor & { url: string | null; durationSeconds?: number; handle?: string } {
   // A model that prices or caps a run by its reference seconds will not quote a
   // clip of unknown length, so a restored clip says how long it is when known.
   const durationSeconds = positiveSeconds(item.metadata?.durationSeconds);
-  // Kling 3.0 takes clips under handles its prompt mentions them by, and taking
-  // a clip away leaves the others theirs, so a handle rebuilt from a clip's name
-  // can miss the prompt: the kept one goes with the clip. A picture's goes with
-  // its element or its subject.
-  const handle = item.mediaType === 'video'
-    && typeof item.metadata?.handle === 'string'
-    && isValidElementHandle(item.metadata.handle)
-    ? item.metadata.handle
-    : null;
+  // A prompt mentions a clip or a track by its handle, and taking one away leaves
+  // the others theirs, so a handle rebuilt from a file's name can miss the prompt:
+  // the kept one goes with the file. A picture's goes with its element or its subject.
+  const handle = item.mediaType === 'image' ? null : mentionHandle(item.metadata?.handle);
   return {
     kind: item.mediaType,
     label: item.label,
@@ -1624,8 +1662,14 @@ export function collectSeedanceAssetCandidates(params: {
   return candidates;
 }
 
-/** What a caller knows about a reference clip or track it sends as a plain URL. */
-export type ReferenceMediaDescriptor = RemixMediaAssetDescriptor & { durationSeconds?: number | null };
+/**
+ * What a caller knows about a reference clip or track it sends as a plain URL. `handle` is the
+ * @handle the run's prompt mentions it by.
+ */
+export type ReferenceMediaDescriptor = RemixMediaAssetDescriptor & {
+  durationSeconds?: number | null;
+  handle?: string | null;
+};
 
 /**
  * The reference clips or tracks a video run sends as plain URLs, as inputs to
@@ -1657,6 +1701,12 @@ export function collectReferenceMediaCandidates(params: {
     if (!source || !isFetchableUrl(sourceUrl) || keptSources.has(mediaSourceKey(source))) return [];
     const descriptor = normalizeRemixMediaAssetDescriptor(params.descriptors?.[index], params.mediaType);
     const durationSeconds = descriptor ? positiveSeconds(params.descriptors?.[index]?.durationSeconds) : null;
+    const handle = descriptor ? mentionHandle(params.descriptors?.[index]?.handle) : null;
+    // Kept for the remix that restores this file: see toRemixAssetDescriptor.
+    const metadata = {
+      ...(durationSeconds === null ? {} : { durationSeconds }),
+      ...(handle === null ? {} : { handle }),
+    };
 
     return [{
       mediaType: params.mediaType,
@@ -1667,8 +1717,7 @@ export function collectReferenceMediaCandidates(params: {
       // names the caller's own object when it is a storage path or storage URL.
       sourceStoragePath: descriptor?.storagePath ?? source,
       sourceGenerationId: descriptor?.sourceGenerationId ?? null,
-      // Kept for the remix that restores this clip: see toRemixAssetDescriptor.
-      ...(durationSeconds === null ? {} : { metadata: { durationSeconds } }),
+      ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
     } satisfies PersistGenerationInputCandidate];
   });
 }

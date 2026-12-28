@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { AI_MODEL_MAKER_BY_MODEL_ID } from '@/lib/ai-data-recipients';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-12-25-muse-magi-mobile: Muse Video 2.0 (kie-models-20261219) and MAGI-2
@@ -57,8 +58,8 @@ const PREVIOUS: Record<string, Manifest> = {
 };
 const MODELS = Object.keys(PREVIOUS);
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
-const mobileCatalog = buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 });
+const catalog = catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
+const mobileCatalog = catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }));
 const operations = new Map(
   buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),
 );

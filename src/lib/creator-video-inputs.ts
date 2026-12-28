@@ -126,6 +126,8 @@ export type VideoInputNames = {
   end: string | null;
   /** The carried pictures, in their order: each one's @handle and name. */
   pictures: ReadonlyArray<{ handle: string; name: string }>;
+  /** The carried clips and tracks the prompt can name, which no frame takes: they go with the switch. */
+  media: ReadonlyArray<{ handle: string; name: string }>;
   /** The @handles the prompt mentions. */
   promptHandles: readonly string[];
 };
@@ -152,8 +154,8 @@ export type VideoInputSwitch = {
   /** Pictures (their place among the carried pictures) that come along as frames, and the frame each fills. */
   picturesToFrames: Array<{ index: number; frame: VideoFrame }>;
   /**
-   * The @handles of the carried pictures the prompt mentions, each with the name it reads as
-   * once the pictures go: the server refuses a prompt that mentions a reference the run lacks.
+   * The @handles of the carried references the prompt mentions, each with the name it reads as
+   * once they go: the server refuses a prompt that mentions a reference the run lacks.
    */
   promptNames: Array<[handle: string, name: string]>;
 };
@@ -182,7 +184,7 @@ function sidesSentence(names: VideoInputNames, sides: VideoInputSides): string {
     : `${names.model} takes ${frames} or ${references}, not both.`;
 }
 
-/** What the question says of the prompt's mentions of the pictures that go. */
+/** What the question says of the prompt's mentions of the references that go. */
 function promptNamesSentence(promptNames: ReadonlyArray<readonly [string, string]>): string | null {
   if (promptNames.length === 0) return null;
   if (promptNames.length === 1) return `In your prompt, ${promptNames[0][0]} becomes “${promptNames[0][1]}”.`;
@@ -198,7 +200,7 @@ function promptNamesSentence(promptNames: ReadonlyArray<readonly [string, string
  * frames along as pictures where the model has room for them; switching to frames brings the
  * first pictures along as the free frames (the start image first, then the end image where the
  * model takes one), clears the clips, tracks and other pictures, and has the prompt's mentions
- * of the pictures read as their names. Nothing that would be lost goes without a question.
+ * of them all read as their names. Nothing that would be lost goes without a question.
  */
 export function planVideoInputSwitch(
   sides: VideoInputSides,
@@ -251,12 +253,12 @@ export function planVideoInputSwitch(
   const moving = freeFrames.slice(0, held.pictures).map((frame, index) => ({ index, frame }));
   const handles = moving.map(({ index }) => names.pictures[index]?.handle ?? `picture ${index + 1}`);
   const left = held.pictures - moving.length + held.clips + held.tracks;
-  // Every carried picture goes, as a frame or cleared, and a mention of one would leave the
-  // prompt naming a reference the run does not send.
+  // Every carried reference goes, a picture as a frame or cleared, and a mention of one would
+  // leave the prompt naming a reference the run does not send.
   const mentioned = new Set(names.promptHandles);
-  const promptNames = names.pictures
-    .filter((picture) => mentioned.has(picture.handle))
-    .map((picture): [string, string] => [picture.handle, picture.name]);
+  const promptNames = [...names.pictures, ...names.media]
+    .filter((reference) => mentioned.has(reference.handle))
+    .map((reference): [string, string] => [reference.handle, reference.name]);
   const message = [
     sidesSentence(names, sides),
     moving.length === 1 ? `${handles[0]} can come with you as the ${moving[0].frame} image.` : null,

@@ -166,7 +166,9 @@ export function inspectPromptQuality({
     });
   }
 
-  if ((context?.elementReferences?.length ?? 0) > 0 && context?.elementReferences?.every((element) => !trimmedPrompt.includes(element.handle))) {
+  // Pictures alone: a clip or a track the prompt does not name is still "Video 1" or "Audio 1" to its model.
+  const namedPictures = (context?.elementReferences ?? []).filter((element) => !element.kind);
+  if (namedPictures.length > 0 && namedPictures.every((element) => !trimmedPrompt.includes(element.handle))) {
     warnings.push({
       code: 'references_not_mentioned',
       severity: 'info',

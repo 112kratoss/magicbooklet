@@ -13,8 +13,8 @@ function createClient({
   const rpc = vi.fn(async () => ({
     data: {
       allowed,
-      limit: 120,
-      remaining: allowed ? 119 : 0,
+      limit: 420,
+      remaining: allowed ? 419 : 0,
       retryAfterSeconds: allowed ? 0 : 31,
       resetAt: '2026-06-22T06:30:00.000Z',
     },
@@ -100,7 +100,7 @@ describe('createTemporaryMediaReadUrl', () => {
     expect(client.rpc).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'temporary-media-upload:read-url',
       p_subject_key: 'user-1',
-      p_limit: 120,
+      p_limit: 420,
       p_window_seconds: 600,
     });
     expect(client.from).toHaveBeenCalledWith('uploads');

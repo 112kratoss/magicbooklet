@@ -160,7 +160,7 @@ const promptBox = (page: Page) => page.getByRole('textbox', { name: 'Prompt' });
 const clips = (page: Page) => page.getByRole('list', { name: 'Reference videos' });
 const settingsChip = (page: Page) => page.getByRole('button', { name: /^Generation settings: / });
 const clipOrder = (page: Page) => clips(page).getByRole('listitem').evaluateAll((tiles) => tiles.map((tile) => (
-  `${tile.querySelector('p')?.textContent ?? ''}${tile.hasAttribute('data-layout-clip') ? '*' : ''}`
+  `${tile.querySelector<HTMLInputElement>('input[type="text"]')?.value ?? ''}${tile.hasAttribute('data-layout-clip') ? '*' : ''}`
 )));
 
 /**

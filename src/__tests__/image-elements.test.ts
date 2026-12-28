@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   removePromptHandle,
   assignElementHandles,
+  assignMediaReferenceHandles,
   assignRemixElementHandles,
   assignSubjectHandles,
   createElementHandleReplacementMap,
@@ -12,6 +13,7 @@ import {
   getMentionQueryAtCaret,
   insertHandleIntoPrompt,
   isValidElementHandle,
+  nameReferencesTogether,
   remixReferencesBesideOwn,
   replacePromptHandles,
 } from '@/lib/image-elements';
@@ -406,6 +408,41 @@ describe('assignSubjectHandles', () => {
   });
 });
 
+// A video run's clips and tracks are mentioned beside its pictures, so the three share one set of names.
+describe('assignMediaReferenceHandles', () => {
+  it('names a clip and a track after what the creator calls them, and by their place where they are called nothing', () => {
+    expect(assignMediaReferenceHandles('video', [
+      { displayName: 'Harbour walk', handle: null },
+      { displayName: '', handle: null },
+      { displayName: null },
+    ])).toEqual([
+      { displayName: 'Harbour walk', handle: '@harbour_walk' },
+      { displayName: 'Video reference 2', handle: '@video_reference_2' },
+      { displayName: 'Video reference 3', handle: '@video_reference_3' },
+    ]);
+    // A name with no letter a handle can hold still gives one.
+    expect(assignMediaReferenceHandles('audio', [{ displayName: '音楽', handle: null }]))
+      .toEqual([{ displayName: '音楽', handle: '@audio_reference_1' }]);
+  });
+
+  it('keeps the handle a clip has, whatever its place becomes', () => {
+    const [first, second] = assignMediaReferenceHandles('video', [{ displayName: 'Walk' }, { displayName: 'Dance' }]);
+    expect(handles(assignMediaReferenceHandles('video', [second, first]))).toEqual(['@dance', '@walk']);
+    expect(handles(assignMediaReferenceHandles('video', [second]))).toEqual(['@dance']);
+  });
+
+  it('steps a new handle past the ones the run’s other references hold', () => {
+    expect(handles(assignMediaReferenceHandles('video', [{ displayName: 'Hero' }, { displayName: 'Hero' }], ['@hero', '@walk'])))
+      .toEqual(['@hero_2', '@hero_3']);
+  });
+
+  it('gives a clip that comes back under another reference’s handle one of its own', () => {
+    // A saved draft or a remix beside a picture named meanwhile: one mention may not mean two files.
+    expect(assignMediaReferenceHandles('audio', [{ displayName: 'Song', handle: '@hero' }, { displayName: 'Voice', handle: '@voice' }], ['@hero']))
+      .toEqual([{ displayName: 'Song', handle: '@song' }, { displayName: 'Voice', handle: '@voice' }]);
+  });
+});
+
 describe('extractPromptHandles', () => {
   it('reads each handle a prompt mentions once, in the order they come', () => {
     expect(extractPromptHandles('@lead walks past @prop_2, then (@lead) turns.\n@rival waits'))
@@ -484,6 +521,50 @@ describe('remixReferencesBesideOwn', () => {
       assignSubjectHandles,
     );
     expect(handles(assignSubjectHandles(beside))).toEqual(['@subject_2', '@subject_1']);
+  });
+});
+
+// Where two sides' references meet on a video form, the pictures, clips and tracks are one set of names,
+// and the side whose words the form shows keeps the handles those words mention (2026-12-28 review).
+describe('nameReferencesTogether', () => {
+  type Named = { id: string; displayName?: string | null; handle?: string | null };
+  const dance = (id: string): Named => ({ id, displayName: 'Dance', handle: '@dance' });
+  /** Each list's ids and handles, the "own" references kept first or given way. */
+  const named = (lists: { pictures?: Named[]; clips?: Named[]; tracks?: Named[] }, ownFirst: boolean) => {
+    const { pictures, clips, tracks } = nameReferencesTogether<Named, Named, Named>(
+      { pictures: [], clips: [], tracks: [], ...lists },
+      (reference) => reference.id.startsWith('own') === ownFirst,
+    );
+    return [pictures, clips, tracks].map((list) => list.map(({ id, handle }) => [id, handle]));
+  };
+
+  it.each([
+    ['a clip’s from a picture', { pictures: [dance('theirs')], clips: [dance('own')] }, [[['theirs', '@dance_2']], [['own', '@dance']], []]],
+    ['a track’s from a picture and a clip', { pictures: [dance('theirs-1')], clips: [dance('theirs-2')], tracks: [dance('own')] }, [[['theirs-1', '@dance_2']], [['theirs-2', '@dance_3']], [['own', '@dance']]]],
+    ['a picture’s from a track', { pictures: [dance('own')], tracks: [dance('theirs')] }, [[['own', '@dance']], [], [['theirs', '@dance_2']]]],
+  ])('keeps the first side’s handle, %s', (_, lists, expected) => {
+    expect(named(lists, true)).toEqual(expected);
+  });
+
+  it('leaves the order of each card alone, and every handle that is not shared', () => {
+    const lists = {
+      pictures: [dance('theirs-1'), { id: 'own-1', displayName: 'Hero', handle: '@hero' }],
+      clips: [{ id: 'theirs-2', displayName: 'Walk', handle: '@stroll' }, dance('own-2')],
+    };
+    expect(named(lists, true)).toEqual([[['theirs-1', '@dance_2'], ['own-1', '@hero']], [['theirs-2', '@stroll'], ['own-2', '@dance']], []]);
+    expect(named(lists, false)).toEqual([[['theirs-1', '@dance'], ['own-1', '@hero']], [['theirs-2', '@stroll'], ['own-2', '@dance_2']], []]);
+  });
+
+  it('names what came without a handle past every kind’s, and by its place on its own card', () => {
+    expect(named({
+      pictures: [{ id: 'theirs-1', displayName: 'Dance', handle: null }],
+      clips: [dance('own-1'), { id: 'theirs-2', displayName: '踊り' }],
+      tracks: [{ id: 'own-2', displayName: 'Dance 2', handle: '@dance_2' }, { id: 'theirs-3', displayName: '', handle: 'not a handle' }],
+    }, false)).toEqual([
+      [['theirs-1', '@dance_3']],
+      [['own-1', '@dance'], ['theirs-2', '@video_reference_2']],
+      [['own-2', '@dance_2'], ['theirs-3', '@audio_reference_2']],
+    ]);
   });
 });
 

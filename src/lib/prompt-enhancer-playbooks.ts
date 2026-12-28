@@ -1266,7 +1266,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
     ],
     plannerNotes: [
       'For image-to-video output dynamics only, under 100 words, deleting every clause that restates the input image.',
-      'For reference runs address assets positionally ("image 1", "video 1") with one role each.',
+      'For reference runs address assets positionally ("image 1", "video 1") with one role each; one the creator named with an @handle goes by the @handle alone.',
     ],
     agent: {
       id: 'wan-27-film-director',
@@ -1444,7 +1444,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       'A line someone says goes in the dialogue of the shot it is said in, as the speaker, "says", the delivery in parentheses and the line in quotes — Maya says (laughing): "line" — one line per speaker, each speaker under one label and never a pronoun.',
       'Sound is a switch. With it on, sound effects and any music style go in audioCue. With it off, write nothing about sound.',
       'Something the creator said must not appear goes in exclusions as a short phrase ("no background music", "no subtitles"); never repeat there what the prompt already says should be there.',
-      'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each; frames and references never mix.',
+      'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each; one the creator named with an @handle goes by the @handle alone. Frames and references never mix.',
       'Describe a real person by look and role, never by name; keep lettering to a few short words, which render only approximately.',
     ],
     workflowRules: [
@@ -1459,7 +1459,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       label: 'Wan 3.0 film director',
       strategyRules: [
         'Deliver final-form precision, never padding.',
-        'Positional references (Image1, Video1, Audio1) are the only handle the model reads.',
+        'The model reads a reference by its place (Image1, Video1, Audio1). The app tells it the place of each @handle, so an @handle the creator wrote stays as it is, with no place beside it.',
       ],
       defaultSafeguards: [
         { code: 'positional_references', message: 'Address Wan 3.0 references as Image1, Video1 and Audio1.' },
@@ -1615,7 +1615,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       'Sound is a switch. With it on: each sound effect goes in audioCue in braces ({metal shutter rattling}, {a single bell chime}), and music is named by mood, genre, instruments and tempo. With it off, write nothing about sound.',
       'Words on the picture are possible: quote them exactly in straight quotes and say where they sit.',
       'Something the creator said must not appear goes in exclusions as a short phrase ("no subtitles", "no background music"); everything else is said as what should be there.',
-      'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each, saying what to take from each and what to ignore; frames and references never mix.',
+      'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each, saying what to take from each and what to ignore; one the creator named with an @handle goes by the @handle alone. Frames and references never mix.',
       'Keep names, outfits and props word for word the same from shot to shot, and say what triggers any change. Describe a real person by look and role, never by name.',
     ],
     workflowRules: [
@@ -1630,7 +1630,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       label: 'HappyWan film director',
       strategyRules: [
         'Deliver final-form precision, never padding: the model takes the prompt as written.',
-        'Positional references (Image1, Video1, Audio1) are the only handle the model reads.',
+        'The model reads a reference by its place (Image1, Video1, Audio1). The app tells it the place of each @handle, so an @handle the creator wrote stays as it is, with no place beside it.',
       ],
       defaultSafeguards: [
         { code: 'positional_references', message: 'Address HappyWan references as Image1, Video1 and Audio1.' },
@@ -1887,7 +1887,7 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       'Tie the camera to the subject and give the move an end point: "follows the robot at floor level", "pushes in to a close-up of the zipper pull". Keep every motion at a speed a camera operator could follow: very fast motion is where this model breaks a path or loses continuity, so choreograph a chase or a fight as clear separate moves.',
       'When sound is on, write audioCue as what the viewer hears, each sound with the action that makes it ("gravel crunching under her boots"), and the music by instruments and mood, or "no music". When sound is off, write nothing about sound.',
       'A spoken line goes in dialogue with a speaker the viewer can pick out by sight and how the voice sounds ("The woman in the yellow raincoat (warm, unhurried)"), in the language it is spoken in, one speaker at a time. Write the words exactly: translate a line yourself rather than asking for it in another language.',
-      'With reference pictures, clips or tracks, give each one job and say what to keep from it, never what it looks like: keep every @name the creator wrote exactly as written and add none; call a clip or a track by its kind and place, "Video 1", "Audio 1" ("take only the camera move from Video 1").',
+      'With reference pictures, clips or tracks, give each one job and say what to keep from it, never what it looks like: keep every @name the creator wrote exactly as written and add none; call a clip or a track they gave no @name by its kind and place, "Video 1", "Audio 1" ("take only the camera move from Video 1").',
       'With a start frame, open on one sentence that agrees with what the frame shows, then write only what moves, the camera and the sound. With an end frame too, write the change between the two in order, and hold the camera still where both share a framing.',
     ],
     workflowRules: [

@@ -11,6 +11,7 @@ import {
   normalizeElementDisplayName,
   normalizeSubmittedElementDescriptors,
   type ImageElementDescriptor,
+  replacePromptHandles,
 } from '@/lib/image-elements';
 import {
   GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS,
@@ -61,6 +62,7 @@ import {
   collectReferenceMediaCandidates,
   collectSeedanceAssetCandidates,
   collectSubjectImageCandidates,
+  mentionHandle,
   persistGenerationInputMedia,
   type PersistGenerationInputCandidate,
   type ReferenceMediaDescriptor,
@@ -69,6 +71,7 @@ import { importSharedGenerationInputMedia, resolveRemixResultMedia } from '@/lib
 import { kling45ReferencePrompt, kling4ProviderPrompt, kling4UndeclaredMentionRefusal } from '@/lib/kling-4-prompt';
 import { museImageMentionRefusal, museImageProviderPrompt, museProviderPrompt } from '@/lib/muse-prompt';
 import { pixverseV7ProviderPrompt } from '@/lib/pixverse-v7-prompt';
+import { referenceMediaPromptNames } from '@/lib/reference-media-names';
 import {
   createRecipeCopyReads,
   reuseRecipeFile,
@@ -3601,8 +3604,15 @@ export async function startVideoGeneration(params: {
   }
 
   const activePrompt = isMultiShot ? '' : trimmedPrompt;
+  // The clips and tracks the provider is sent as plain files, each with the name it reads that file
+  // by ("Video1") for the @handle the creator gave it (reference-media-names.ts).
+  const pictureHandles = normalizedElements.map((element) => element.handle);
+  const clipHandles = resolvedReferenceVideoUrls.map((_url, index) => mentionHandle(referenceVideos?.[index]?.handle));
+  const trackHandles = resolvedReferenceAudioUrls.map((_url, index) => mentionHandle(referenceAudios?.[index]?.handle));
+  const referenceMediaNames = referenceMediaPromptNames(model, { clips: clipHandles, tracks: trackHandles, taken: pictureHandles });
   const validPromptHandles = [
-    ...normalizedElements.map((element) => element.handle),
+    ...pictureHandles,
+    ...referenceMediaNames.keys(),
     ...resolvedKlingVideoElements.map((element) => element.handle),
     ...resolvedKlingSubjects.map((subject) => subject.handle),
   ];
@@ -3616,9 +3626,11 @@ export async function startVideoGeneration(params: {
     );
   }
 
+  // Named before the pictures' legend is written, so the legend's own lines are never rewritten.
+  const promptWithMediaNames = replacePromptHandles(trimmedPrompt, referenceMediaNames);
   const compiledPrompt = normalizedElements.length > 0
-    ? compilePromptWithElements(trimmedPrompt, normalizedElements, 'video')
-    : trimmedPrompt;
+    ? compilePromptWithElements(promptWithMediaNames, normalizedElements, 'video')
+    : promptWithMediaNames;
   if (isMultiShot && (model === 'kling-3.0-video' || model === 'kling-o3')) {
     const unknownShotHandles = normalizedMultiPrompts.flatMap((shot) =>
       findUnknownPromptHandles(shot.prompt, validPromptHandles)
@@ -4577,6 +4589,10 @@ export async function startVideoGeneration(params: {
         ...(resolvedReferenceAudioUrls.length > 0
           ? { referenceAudioUrls: resolvedReferenceAudioUrls }
           : {}),
+        // The @handle of each, by its place above: where the copies of the files fail, a remix is built
+        // from these settings, and the kept prompt still mentions them.
+        ...(clipHandles.some(Boolean) ? { referenceVideoHandles: clipHandles } : {}),
+        ...(trackHandles.some(Boolean) ? { referenceAudioHandles: trackHandles } : {}),
         ...(normalizedPreparedAudioIds.length > 0 ? { preparedAudioIds: normalizedPreparedAudioIds } : {}),
         ...(normalizedCharacterIds.length > 0 ? { characterIds: normalizedCharacterIds } : {}),
         ...(resolvedKlingVideoElements.length > 0
@@ -4611,7 +4627,8 @@ export async function startVideoGeneration(params: {
               promptMode: 'element-mentions-v1' as const,
               compiledPrompt,
             }
-          : {}),
+          // A clip's or a track's handle was written as the model's own name for it.
+          : compiledPrompt !== trimmedPrompt ? { compiledPrompt } : {}),
         ...((effectiveReferenceMode === 'frames' || takesStartFrameWithReferences) && normalizedStartFrame
           ? { startFrame: normalizedStartFrame }
           : {}),

@@ -1012,8 +1012,8 @@ export function getVideoElementSupport(
   if (modelId === 'gemini-omni-1.2-flash') return { enabled: true, maxElements: 6, maxNamed: 6, reason: null };
   // Wan 3.0's reference_image_urls takes 10 where Wan 2.7's reference mode stops at 5; Kling 4.0's image_urls takes 10, as its Flash tier's does.
   if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' || modelId === 'kling-4.0' || modelId === 'kling-4.0-flash') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
-  // HappyWan's reference_image_urls takes 50; the app offers Wan 3.0's 10.
-  if (modelId === 'happywan' || modelId === 'happywan-prime') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
+  // HappyWan's reference_image_urls takes 50.
+  if (modelId === 'happywan' || modelId === 'happywan-prime') return { enabled: true, maxElements: 50, maxNamed: 50, reason: null };
   // Vidu Q4's reference_image_urls takes 1 to 15.
   if (modelId === 'vidu-q4') return { enabled: true, maxElements: 15, maxNamed: 15, reason: null };
   // Kling 4.5 Preview's reference-to-video takes 1 to 9 image_urls.
@@ -1064,11 +1064,11 @@ export function getVideoReferenceSupport(modelId: VideoModelId): { videos: numbe
     case 'wan-3.0':
     case 'wan-3.0-prime':
       return { videos: 5, audios: 5 };
-    // happywan/video: Wan 3.0's 5 and 5 offered (45 s each kind in total); Prime takes no clip.
+    // happywan/video: 10 clips and 10 tracks (45 s each kind in total); Prime takes no clip.
     case 'happywan':
-      return { videos: 5, audios: 5 };
+      return { videos: 10, audios: 10 };
     case 'happywan-prime':
-      return { videos: 0, audios: 5 };
+      return { videos: 0, audios: 10 };
     // Kling's slot carries named video elements rather than plain reference clips, but
     // the canvas routes both through the reference-video handle.
     case 'kling-3.0-video':

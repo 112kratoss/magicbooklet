@@ -112,6 +112,7 @@ import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-se
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import {
   buildUnifiedGenerationQuoteInput,
+  MAX_INPUT_ASSETS,
   parseUnifiedGenerationRequest,
 } from '@/lib/unified-generation-start-service';
 
@@ -497,7 +498,7 @@ const INPUT_COUNTS = z.object({
   characters: z.int().min(0).optional(),
 }).describe('How many inputs of each kind the run will carry, so the quote prices them. Pictures counted here are read as references; for a run of a start frame (and an end frame) on a model whose get_model lists a referenceMode control, also send settings.referenceMode "frames".');
 const INPUT_METADATA = z.object({
-  reference_video_durations_seconds: z.array(z.number().nonnegative()).max(64).optional()
+  reference_video_durations_seconds: z.array(z.number().nonnegative()).max(MAX_INPUT_ASSETS).optional()
     .describe('The length of each reference clip in seconds, required for a slot get_model marks durationMetadata "required". It does not carry over to create_media, which takes each one as its input\'s duration_seconds. A COST_CHANGED answer with measured_inputs gives you the lengths to send.'),
 }).optional();
 const GENERATION_ID = z.uuid().describe('The generation_id create_media or list_creations gave.');
@@ -933,17 +934,37 @@ const CREATE_MEDIA_INPUT = z.object({
   asset_id: z.string().min(1).max(200).optional().describe('The id of a prepared voice or character, which has no URL. A picture, clip or track is sent by its url: with an asset_id alone it is refused.'),
   duration_seconds: z.number().nonnegative().optional().describe(INPUT_LENGTH_WORDS),
   label: z.string().max(200).optional(),
-  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects: @ and lowercase letters, digits or underscores, such as @red_coat.'),
+  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, where get_model marks the slot supportsNaming: a reference picture, clip or track, or a named subject. @ and lowercase letters, digits or underscores, such as @red_coat, and no two alike but a subject\'s own pictures. In a clip\'s or a track\'s place the model is sent the words it reads that file by.'),
   source_generation_id: z.uuid().optional().describe('The creation this input came from, when it is one of the creator\'s own outputs.'),
 });
+
+/** The slots whose inputs go without a name when their handle is not one a prompt can mention. */
+const HANDLE_CHECKED_SLOTS: ReadonlySet<string> = new Set(['imageReferences', 'videoReferences', 'audioReferences']);
+
+/**
+ * The handles a clip or a track shares with another reference of the run. One mention is written as the
+ * words the model reads one file by, so the run would go with the other never named, and nothing would say
+ * so. Pictures alone may share one, as photos of one person do: each stands in the legend under it.
+ */
+function handlesSharedByClipsAndTracks(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Set<string> {
+  const holders = new Map<string, string[]>();
+  for (const { slot, handle } of inputs) {
+    const name = handle?.trim() ?? '';
+    if (HANDLE_CHECKED_SLOTS.has(slot) && isValidElementHandle(name)) holders.set(name, [...(holders.get(name) ?? []), slot]);
+  }
+  return new Set([...holders].flatMap(([name, slots]) => (
+    slots.length > 1 && slots.some((slot) => slot !== 'imageReferences') ? [name] : []
+  )));
+}
 
 /**
  * The inputs a start would price and leave out, or send without the name the prompt calls them by,
  * told to the agent before anything is held. A handle is read as the start reads it, trimmed and an
- * empty one as none, and only a reference picture is held to its form: the start puts a subject's
- * right itself, and reads none on a frame.
+ * empty one as none, and only a reference picture, clip or track is held to its form: the start puts
+ * a subject's right itself, and reads none on a frame.
  */
 function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Record<string, string> {
+  const shared = handlesSharedByClipsAndTracks(inputs);
   return Object.fromEntries(inputs.flatMap((input, index): Array<[string, string]> => [
     ...(!input.url && ['image', 'video', 'audio'].includes(input.kind)
       ? [[`inputs.${index}.url`, 'A picture, clip or track is sent by its url, and this input has none.'] as [string, string]]
@@ -954,8 +975,11 @@ function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INP
     ...(input.slot === 'subjectImages' && !input.handle?.trim()
       ? [[`inputs.${index}.handle`, 'A subject\'s pictures are sent under its handle, the same on each, and this input has none.'] as [string, string]]
       : []),
-    ...(input.slot === 'imageReferences' && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
+    ...(HANDLE_CHECKED_SLOTS.has(input.slot) && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
       ? [[`inputs.${index}.handle`, 'A handle is @ and lowercase letters, digits or underscores, such as @red_coat.'] as [string, string]]
+      : []),
+    ...(HANDLE_CHECKED_SLOTS.has(input.slot) && shared.has(input.handle?.trim() ?? '')
+      ? [[`inputs.${index}.handle`, `More than one input has the handle ${input.handle!.trim()}, and the prompt names one file by it. Give each its own.`] as [string, string]]
       : []),
   ]));
 }
@@ -985,7 +1009,7 @@ const createMediaTool = defineTool({
       duration: z.number().positive().optional().describe('Seconds.'),
       settings: SETTINGS.optional(),
     })).max(20).optional().describe('A multi-shot story on models that support it; settings.duration must equal the shots\' total.'),
-    inputs: z.array(CREATE_MEDIA_INPUT).max(64).optional(),
+    inputs: z.array(CREATE_MEDIA_INPUT).max(MAX_INPUT_ASSETS).optional(),
     source_generation_id: z.uuid().optional().describe('The creation this run remixes, when it is one.'),
     expected_cost_credits: z.int().min(0).describe('The cost_credits quote_generation gave for this run. The run is refused, not charged more, if the price is higher now.'),
     idempotency_key: z.string().min(1).max(256).describe('Your own key for this run, a UUID you mint. Exactly the same call sent again with the same key returns the run started under it instead of starting another, so a retry after a timeout or a dropped connection must reuse it. The key is tied to the call it first came with: any other call under it is refused (IDEMPOTENCY_KEY_REUSED), a url signed again included. One you changed after its first call was refused or answered COST_CHANGED needs a new key; one whose answer never came is repeated unchanged, even with a url that has run out.'),
