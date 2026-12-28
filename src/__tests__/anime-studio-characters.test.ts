@@ -158,7 +158,23 @@ describe('a character file', () => {
   });
 });
 
+describe('what a file is asked for', () => {
+  it('is the outfit that stands for them, and names short enough to shout', () => {
+    // The first live look-up took one arc's costume for a swordsman, and names of 17 to 27 kana.
+    expect(CHARACTER_INSTRUCTIONS).toContain('not the costume of one arc');
+    expect(CHARACTER_INSTRUCTIONS).toContain('without the name of the style before it');
+  });
+});
+
 describe('the name of a technique', () => {
+  it('is found at the end of a longer one, which nobody has the breath for', () => {
+    const long = ['さんとうりゅうおうぎさんぜんせかい', 'さんとうりゅうれんごくおにぎり'].map(move);
+    expect(asItIsCalled('せんせんせかい！', long)).toBe('さんぜんせかい！');
+    expect(asItIsCalled('さんぜんせかい', long)).toBe('さんぜんせかい');
+    // A short cry is not taken for the end of a name.
+    expect(asItIsCalled('にぎれ！', long)).toBe('にぎれ！');
+  });
+
   const moves = ['さんぜんせかい', 'おにぎり', 'ちどり', 'きりん', 'あまてらす'].map(move);
   it.each([
     ['せんせんせかい', 'さんぜんせかい'], ['せんせんせかい！', 'さんぜんせかい！'], ['サンゼンセカイ！！', 'サンゼンセカイ！！'], ['ちどに', 'ちどり'],

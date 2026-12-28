@@ -74,11 +74,11 @@ export const CHARACTER_INSTRUCTIONS = [
   'Search the web for each of them, on pages about their appearance, their equipment and their techniques. Do not answer from memory what a page can tell you: memory puts the wrong sword in the teeth. Where pages disagree, their own series decides.',
   'Answer in English but for the words of a technique, as plain text with no links, sources or notes in it.',
   '- aSourceNames: every name they go by, each on its own: full name, first name, family name, aliases, titles.',
-  '- cVersion: the one version of them this film shows, and why. What the idea says of their age, time, form or clothes decides. Where it says nothing: the version most fans see first when they think of this character in a fight. One time and one outfit, never a mixture of two.',
+  '- cVersion: the one version of them this film shows, and why. What the idea says of their age, time, form or clothes decides. Where it says nothing: the outfit that stands for this character, the one on most covers, posters and figures, not the costume of one arc. One time and one outfit, never a mixture of two.',
   '- dLook: how to draw them in that version, at most ninety words, from top to toe: age and build, skin, hair (colour, shape, length, where it falls), eyes (colour, pattern, which one is scarred or shut), marks on the face and body, then every garment from the neck down with its colour, how it is worn, and the footwear. Left and right are their own. Only what is always there in that version. No name of anybody, and no emblem, letter or sign.',
   '- eHands: at most fifty words, as they stand in a fight: what the right hand holds, what the left hand holds, what the teeth hold, and where every other weapon is worn. Tell each weapon by the colour of its hilt and blade, never by its name. An arm or eye they do not have in that version is said here. "Both hands empty." is a good answer.',
   '- fForms: at most three changed forms the idea asks for or this fight would bring out. name: what fans call it. look: at most fifty words, part by part, what changes and what stays: skin, face, eyes, hair, clothes, what appears around them and of what colour.',
-  '- gMoves: at most eight of their best known techniques in that version. words: the exact name as it is shouted in the original, in hiragana and katakana alone, checked letter by letter ("さんぜんせかい", not "せんせんせかい"); long names as they are shouted. english: what it means. looks: what a viewer sees, at most twenty words, with no name in it. from: the hand, eye, weapon or foot it comes from.',
+  '- gMoves: at most eight of their best known techniques in that version. words: the exact name as it is shouted in the original, in hiragana and katakana alone, checked letter by letter ("さんぜんせかい", not "せんせんせかい"); without the name of the style before it, and at most twelve kana. english: what it means. looks: what a viewer sees, at most twenty words, with no name in it. from: the hand, eye, weapon or foot it comes from.',
   '- hFights: at most twenty words on how they move and win. iTemper: at most thirty words on what they want in a fight, what they are too proud, bored or stubborn to do, and how they speak to an opponent, with the word they use for "I". jVoice: age, pitch, texture and pace, with no actor\'s name.',
   '- kNever: at most four mistakes an artist or writer often makes with them in that version ("never a shirt under the coat", "never two eyes open").',
   '- lUnsure: every detail above that no page settled and you filled in yourself. An empty list only when there is none.',
@@ -176,15 +176,22 @@ function distance(one: readonly string[], other: readonly string[]): number {
   return row[row.length - 1] ?? one.length;
 }
 
+/** The fewest sounds that are looked for at the end of a longer name. */
+const LEAST_END = 5;
+
 /** The name of a technique as its file has it, where what was written is that name with a sound or two wrong. */
 export function asItIsCalled(words: string, moves: readonly CharacterMove[]): string {
   const said = sounds(words);
   if (said.length === 0) return words;
-  const near = moves.map((move) => ({ move, off: distance(said, sounds(move.words)), long: sounds(move.words).length }))
-    .filter(({ off, long }) => off > 0 && off <= Math.floor(Math.max(long, said.length) / 3))
-    .sort((a, b) => a.off - b.off);
-  if (near.length === 0 || moves.some((move) => distance(said, sounds(move.words)) === 0)) return words;
-  return near[0].move.words.replace(/[！!]+$/u, '') + (/[！!]+$/u.exec(words)?.[0] ?? '');
+  const names = moves.flatMap(({ words: name }) => {
+    const bare = name.replace(/[！!]+$/u, '');
+    // Only its end is shouted of a name that has its style's before it.
+    const end = [...bare].slice(-said.length).join('');
+    return said.length >= LEAST_END && end.length < bare.length ? [bare, end] : [bare];
+  }).map((name) => ({ name, off: distance(said, sounds(name)) })).sort((a, b) => a.off - b.off);
+  const [nearest] = names;
+  if (!nearest || nearest.off === 0 || nearest.off > Math.floor(Math.max(sounds(nearest.name).length, said.length) / 3)) return words;
+  return nearest.name + (/[！!]+$/u.exec(words)?.[0] ?? '');
 }
 
 const sentence = (words: string): string => (!words || /[.!?]$/.test(words) ? words : `${words}.`);
