@@ -69,6 +69,8 @@ type Walk = {
   adjustsInsets: boolean;
   /** Set once the field has met its area: the walk goes on up to check no scroll view holds the area. */
   area: number | null;
+  /** Set once something made the room for good (a lift, a keyboard-aware `Screen`): only an `Overlay` further up is still looked for. */
+  roomMade: boolean;
   trail: string[];
   /**
    * Declarations and components already followed on this way up, so one that draws itself is not
@@ -302,7 +304,9 @@ function sweep(name: string, source: string) {
       if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
         const tag = tagOf(node);
         if (tag === 'Overlay') hosted.add(swept);
-        if (current.area !== null) {
+        if (current.roomMade) {
+          if (ELSEWHERE.has(tag)) return { failures: [], resumes: [] };
+        } else if (current.area !== null) {
           // Above the field's area: only a scroll view holding it matters, up to a surface drawn elsewhere.
           if (ELSEWHERE.has(tag)) return { failures: [], resumes: [] };
           if (vertical(node) || (tag === 'Screen' && screenScrolls(node, false))) {
@@ -318,7 +322,9 @@ function sweep(name: string, source: string) {
           // Met: what is left to check is what holds the area.
           return follow(node, { ...current, area: lineOf(node), trail: [...current.trail, `area at line ${lineOf(node)}`], followed: new Set() }, boundary);
         } else {
-          if (tag === 'KeyboardLift' || (MAKES_ROOM.has(tag) && !functions.has(tag)) || (tag === 'Screen' && screenScrolls(node, true) && on(node, 'keyboardAware'))) return { failures: [], resumes: [] };
+          if (tag === 'KeyboardLift' || (MAKES_ROOM.has(tag) && !functions.has(tag)) || (tag === 'Screen' && screenScrolls(node, true) && on(node, 'keyboardAware'))) {
+            return follow(node, { ...current, roomMade: true, followed: new Set() }, boundary);
+          }
           if (ELSEWHERE.has(tag)) return fail(`drawn in the ${tag} at line ${lineOf(node)} with nothing inside it giving way`);
           if (vertical(node)) {
             current = { ...current, scrolls: true, adjustsInsets: current.adjustsInsets || adjustsInsets(node) };
@@ -333,6 +339,10 @@ function sweep(name: string, source: string) {
           if (slots.length === 0) {
             // Not read by name (a spread passes it on): only a surface drawn elsewhere, here or further in, can hide it.
             if (drawsElsewhere(component)) {
+              if (current.roomMade) {
+                hosted.add(swept);
+                return { failures: [], resumes: [] };
+              }
               return fail(`given to the ${tag} at line ${lineOf(node)} as \`${prop}\`, which it may draw in an Overlay or a Modal where the sweep cannot follow`);
             }
           } else {
@@ -362,7 +372,7 @@ function sweep(name: string, source: string) {
         if (current.followed.has(declaration)) return { failures: [], resumes: [] };
         const uses = usesOf(bound, declaration);
         if (uses.length === 0) {
-          return current.area !== null ? { failures: [], resumes: [] } : fail(`nothing gives way on the way up to ${bound}`);
+          return current.roomMade || current.area !== null ? { failures: [], resumes: [] } : fail(`nothing gives way on the way up to ${bound}`);
         }
         const next = { ...current, followed: new Set([...current.followed, declaration]) };
         const outcomes = uses.map((use) => follow(use, { ...next, trail: [...current.trail, `${bound} at line ${lineOf(use)}`] }, boundary));
@@ -375,14 +385,14 @@ function sweep(name: string, source: string) {
       node = node.parent;
     }
     if (node === boundary && boundary) return { failures: [], resumes: [current] };
-    return current.area !== null ? { failures: [], resumes: [] } : fail('nothing gives way on the way up to the file');
+    return current.roomMade || current.area !== null ? { failures: [], resumes: [] } : fail('nothing gives way on the way up to the file');
   }
 
   collect(file);
   return fields.map((field) => {
     swept = field;
-    const { failures } = follow(field, { scrolls: false, adjustsInsets: false, area: null, trail: [], followed: new Set() });
-    return { field: `${name}:${lineOf(field)} <${tagOf(field)}>`, owner: ownerOf(field), hosted: hosted.has(field), failures };
+    const { failures } = follow(field, { scrolls: false, adjustsInsets: false, area: null, roomMade: false, trail: [], followed: new Set() });
+    return { field: `${name}:${lineOf(field)} <${tagOf(field)}>`, tag: tagOf(field), owner: ownerOf(field), hosted: hosted.has(field), failures };
   });
 }
 
@@ -604,12 +614,16 @@ describe('keyboard avoidance coverage', () => {
   it('draws every field of a hosted sheet with one that keeps up with the overlay host', () => {
     // The host draws a sheet a commit after its owner, and React Native sets a plain field back to its old text
     // at every key meanwhile: Android's caret slipped a place at each key typed inside the text
-    // (`components/overlay-text-input.tsx`). `ComposerInput` draws that field, the name-and-handle card draws
-    // `ComposerInput`, and a reference's name is held by its own field, under the host.
-    const keepsUp = /<(?:OverlayTextInput|ComposerInput|PublicIdentityCard)>$/;
+    // (`components/overlay-text-input.tsx`). A component keeps up when every field it draws does, and a
+    // reference's name is held by its own field, under the host. One file is read at a time: a plain field in
+    // a panel of another file, not named in `FIELD`, is not seen from the sheet that draws it.
+    const drawnBy = new Map<string, string[]>();
+    for (const { tag, owner } of tree.flatMap(({ fields }) => fields)) drawnBy.set(owner, [...(drawnBy.get(owner) ?? []), tag]);
+    const keepsUp = (tag: string): boolean => tag === 'OverlayTextInput' || (drawnBy.get(tag)?.every(keepsUp) ?? false);
+    expect(['ComposerInput', 'PublicIdentityCard', 'TitleField', 'TextInput', 'AppTextInput'].filter(keepsUp)).toEqual(['ComposerInput', 'PublicIdentityCard', 'TitleField']);
     const holdsItsOwnText = new Set(['ReferenceNameField']);
     const plain = (fields: ReturnType<typeof sweep>) => fields
-      .filter(({ field, owner, hosted }) => hosted && !keepsUp.test(field) && !holdsItsOwnText.has(owner))
+      .filter(({ tag, owner, hosted }) => hosted && !keepsUp(tag) && !holdsItsOwnText.has(owner))
       .map(({ field }) => field);
 
     expect(tree.flatMap(({ fields }) => plain(fields))).toEqual([]);
@@ -624,12 +638,17 @@ describe('keyboard avoidance coverage', () => {
       'components/public-identity-sheet.tsx PublicIdentitySheet',
     ]);
 
-    // A plain field is found in the sheet's own JSX, through a component and through a variable, and a page's is left alone.
+    // A plain field is found in the sheet's own JSX, through a component and through a variable, whatever makes
+    // its room, and a page's is left alone.
     const found = (source: string) => plain(sweep('case.tsx', source));
     expect(found('function Sheet() { return <Overlay visible><KeyboardAvoidingArea><TextInput /></KeyboardAvoidingArea></Overlay>; }')).toEqual(['case.tsx:1 <TextInput>']);
     expect(found('function Body() { return <AppTextInput />; }\nfunction Sheet() { return <Overlay visible><Body /></Overlay>; }')).toEqual(['case.tsx:1 <AppTextInput>']);
     expect(found('function Sheet({ docked }) { const field = <TextInput />; if (docked) return field; return <Overlay visible>{field}</Overlay>; }')).toEqual(['case.tsx:1 <TextInput>']);
-    expect(found('function Page() { return <View><TextInput /><Overlay visible><OverlayTextInput /></Overlay></View>; }')).toEqual([]);
+    expect(found('function Sheet() { return <Overlay visible><KeyboardLift><TextInput /></KeyboardLift></Overlay>; }')).toEqual(['case.tsx:1 <TextInput>']);
+    expect(found('function Sheet() { return <Overlay visible><Screen keyboardAware><AppTextInput /></Screen></Overlay>; }')).toEqual(['case.tsx:1 <AppTextInput>']);
+    expect(found('function Bar({ children }) { return <KeyboardLift>{children}</KeyboardLift>; }\nfunction Sheet() { return <Overlay visible><Bar><TextInput /></Bar></Overlay>; }')).toEqual(['case.tsx:2 <TextInput>']);
+    expect(found('function Sheet(props) { return <Overlay visible {...props} />; }\nfunction Page() { return <Sheet><KeyboardLift><TextInput /></KeyboardLift></Sheet>; }')).toEqual(['case.tsx:2 <TextInput>']);
+    expect(found('function Page() { return <View><TextInput /><KeyboardLift><TextInput /></KeyboardLift><Overlay visible><OverlayTextInput /></Overlay></View>; }')).toEqual([]);
   });
 
   it('pairs the iOS opt-out with the native prop it defers to', () => {

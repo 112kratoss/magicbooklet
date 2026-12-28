@@ -1557,7 +1557,8 @@ describe('comments sheet', () => {
   // place back at each key inside them (emulator, 2026-12-28).
   it('is never set back to the words before a key, drawn by the overlay host as in the app', async () => {
     followingTextInput.on = true;
-    pages = [page([comment()])];
+    pages = [page([comment({ replyCount: 1 })])];
+    replyPages = [page([comment({ id: 'reply-1', parentId: 'comment-1', author: { id: 'creator-3', username: 'robin', displayName: 'Robin', avatarUrl: null } })])];
     let tree!: renderer.ReactTestRenderer;
     renderer.act(() => {
       tree = renderer.create(<OverlayHost>{sheetElement()}</OverlayHost>);
@@ -1568,12 +1569,15 @@ describe('comments sheet', () => {
     }
     expect(followingTextInput.setTo).toEqual([]);
 
-    // What the sheet writes itself still reaches the field: a reply's handle, and the empty box once it is sent.
+    // What the sheet writes itself still reaches the field: the empty box once a comment is sent, and a reply's handle.
     createPostComment.mockResolvedValue({ comment: comment({ id: 'comment-2', body: 'Nice' }), commentCount: 2 });
     await renderer.act(async () => { await pressable(tree.root, 'Post comment').props.onPress(); });
     expect(createPostComment).toHaveBeenCalledTimes(1);
     expect(composerInput(tree.root).props.value).toBe('');
-    expect(followingTextInput.setTo).toEqual(['']);
+    renderer.act(() => { pressable(tree.root, 'View 1 reply').props.onPress(); });
+    renderer.act(() => { pressable(tree.root, 'Reply to @robin').props.onPress(); });
+    expect(composerInput(tree.root).props.value).toBe('@robin ');
+    expect(followingTextInput.setTo).toEqual(['', '@robin ']);
   });
 
   it('labels the composer for the reply being written', () => {
