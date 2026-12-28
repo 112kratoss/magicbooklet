@@ -226,7 +226,7 @@ describe('HIG modality — sheets, alerts and the way out', () => {
     // the resource editor was lifted off the top of the screen, Close button
     // and all. A sheet with a field draws through `OverlayHost` instead. This
     // sees a field written inside the Modal's own JSX, not one a child draws.
-    const textEntry = /<(TextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput)\b/;
+    const textEntry = /<(TextInput|OverlayTextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput)\b/;
     const hosted = files.flatMap((entry) => [...entry.source.matchAll(/<Modal\b[\s\S]*?<\/Modal>/g)]
       .filter((block) => textEntry.test(block[0]))
       .map((block) => {
