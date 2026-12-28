@@ -6193,7 +6193,7 @@ async function askAdvancedWriterOnce(
   if (options.responseSchema) {
     const plan = parseStructuredOutput(answer.text);
     if (!plan || !meetsPlanSchema(plan, options.responseSchema)) {
-      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500), end: answer.text.slice(-120), outputTokens: outputTokensOf(data) });
+      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500), end: answer.text.slice(-120), written: outputTokensOf(data) });
       throw new PromptEnhancerProviderError(`Invalid response from Kie API: ${writer} gave no plan`, null, 'declined');
     }
   }
@@ -6201,7 +6201,7 @@ async function askAdvancedWriterOnce(
   // What the ask cost at Kie, where the answer says: the price of an Advanced Enhance was set from
   // list prices (2026-12-20), and these lines are what it is checked against.
   const creditsConsumed = isRecord(data) && typeof data.credits_consumed === 'number' ? data.credits_consumed : null;
-  logBackendInfo('promptenhancer_advanced_answered', { writer, afterMs: Date.now() - startedAtMs, creditsConsumed, outputTokens: outputTokensOf(data) });
+  logBackendInfo('promptenhancer_advanced_answered', { writer, afterMs: Date.now() - startedAtMs, creditsConsumed, written: outputTokensOf(data) });
   return { enhancedPrompt: answer.text };
 }
 
