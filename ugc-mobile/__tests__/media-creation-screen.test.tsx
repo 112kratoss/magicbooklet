@@ -136,6 +136,27 @@ function finishAnimations() {
   for (const done of animatedState.pending.splice(0)) done({ finished: true });
 }
 
+// React Native's TextInput draws itself again on every key, with the `value` it was last given, and sets
+// its field to that `value` when it is not what was typed. `follows` gives a case a field that does the
+// same, and `setTo` is every text one was set to.
+const textInputState = vi.hoisted(() => ({ follows: false, setTo: [] as string[] }));
+
+function FollowingTextInput(props: MockProps) {
+  const [typed, setTyped] = React.useState(props.value);
+  React.useLayoutEffect(() => {
+    if (props.value === typed) return;
+    textInputState.setTo.push(String(props.value));
+    setTyped(props.value);
+  }, [props.value, typed]);
+  return React.createElement('textinput', {
+    ...props,
+    onChangeText: (text: string) => {
+      setTyped(text);
+      (props.onChangeText as (text: string) => void)(text);
+    },
+  });
+}
+
 // Permission to send prompts and media to AI services is its own module's job
 // (`__tests__/ai-data-consent.test.ts`). Here it answers yes unless a case says
 // otherwise, and the cases check that the screen asks before anything is sent.
@@ -234,7 +255,7 @@ vi.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 0.5 },
   Switch: (props: MockProps) => React.createElement('switch', props),
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
-  TextInput: (props: MockProps) => React.createElement('textinput', props),
+  TextInput: (props: MockProps) => React.createElement(textInputState.follows ? FollowingTextInput : 'textinput', props),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
   useWindowDimensions: () => ({ width: windowState.width, height: windowState.height, scale: 1, fontScale: windowState.fontScale }),
 }));
@@ -338,6 +359,7 @@ import * as Haptics from 'expo-haptics';
 import { createDefaultCreationDraft } from '../lib/media-creation-view-model';
 import { normalizeCreationDraftForCatalog } from '../lib/generation-model-draft';
 import { MediaCreationScreen } from '../components/media-creation-screen';
+import { OverlayHost } from '../components/overlay-host';
 import { SkeletonBone } from '../components/skeleton';
 import { PUSH_OFFER_STORAGE_KEY, resetPushOffersForTests } from '../lib/push-prompt';
 import { readCreatorSession, resetCreatorSessionForTests } from '../lib/creator-session-diagnostics';
@@ -663,6 +685,8 @@ beforeEach(() => {
   windowState.width = 390;
   windowState.height = 844;
   announcementState.announce.mockReset();
+  textInputState.follows = false;
+  textInputState.setTo.length = 0;
 });
 
 function collectText(root: renderer.ReactTestInstance) {
@@ -702,6 +726,21 @@ function findPressableByLabelPrefix(root: renderer.ReactTestInstance, prefix: st
     && typeof node.props.accessibilityLabel === 'string'
     && node.props.accessibilityLabel.startsWith(prefix)
   ));
+}
+
+/** The name field of the open details sheet, a reference's or a subject's, whatever it is called by now. */
+function shownNameField(tree: renderer.ReactTestRenderer) {
+  return tree.root.find((node) => (
+    String(node.type) === 'textinput' && /^(?:Reference|Subject) name for /.test(String(node.props.accessibilityLabel))
+  ));
+}
+
+/** Types on the end of the name field a key at a time, as on a phone: each key goes after what the field shows by then. */
+function typeOnName(tree: renderer.ReactTestRenderer, keys: string) {
+  for (const key of keys) {
+    const { value, onChangeText } = shownNameField(tree).props;
+    renderer.act(() => { onChangeText(`${value}${key}`); });
+  }
 }
 
 /** The action sheets the test's screen asks for, in order; the app's host is not mounted here. */
@@ -3897,7 +3936,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
   describe('the Reference details sheet', () => {
     /** The image composer with one uploaded picture, "hero", and its details sheet open. */
-    async function openHeroDetails() {
+    async function openHeroDetails(hosted = (screen: React.ReactElement) => screen) {
       vi.mocked(pickMediaList).mockResolvedValue([
         { uri: 'file:///hero.png', fileName: 'hero.png', mimeType: 'image/png', fileSize: 2048 } as never,
       ]);
@@ -3913,7 +3952,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
       let tree: renderer.ReactTestRenderer | undefined;
       renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+        tree = renderer.create(hosted(<MediaCreationScreen initialTool="image" />));
       });
       await renderer.act(async () => {
         await findPressableByLabelPrefix(tree!.root, 'Add reference images').props.onPress();
@@ -4018,6 +4057,51 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
       renderer.act(() => finishAnimations());
       expect(collectText(tree.root)).not.toContain('Reference details');
+    });
+
+    // The draft keeps a name without its outer spaces, and the field drawn from the draft lost the space
+    // after a word as it was typed: "Dance loop" came out "Danceloop", and answered to @danceloop.
+    it('keeps the space between two words of a name as it is typed, and stores the name without its outer ones', async () => {
+      const tree = await openHeroDetails();
+      renderer.act(() => { shownNameField(tree).props.onChangeText(''); });
+      typeOnName(tree, 'Dance ');
+      expect(shownNameField(tree).props.value).toBe('Dance ');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Open details for Dance' })).toBeTruthy();
+
+      typeOnName(tree, 'loop ');
+      expect(shownNameField(tree).props.value).toBe('Dance loop ');
+      expect(collectText(tree.root)).toContain('Insert @dance_loop');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Open details for Dance loop' })).toBeTruthy();
+
+      // Left, the field shows the name the draft keeps.
+      renderer.act(() => { shownNameField(tree).props.onBlur(); });
+      expect(shownNameField(tree).props.value).toBe('Dance loop');
+    });
+
+    // The app's overlay host draws the sheet's rows a commit after the key that changed them. A name handed
+    // down from above reached the field that late: it went back to the name before every key, then to the new
+    // one, and Android's caret slipped a place back at each key inside a name (emulator, 2026-12-28).
+    it('is never set back to the name before a key, drawn by the overlay host as in the app', async () => {
+      textInputState.follows = true;
+      const tree = await openHeroDetails((screen) => <OverlayHost>{screen}</OverlayHost>);
+      for (const name of ['heo', 'hetro', 'hetro ']) {
+        renderer.act(() => { shownNameField(tree).props.onChangeText(name); });
+        expect(shownNameField(tree).props.value).toBe(name);
+      }
+      expect(textInputState.setTo).toEqual([]);
+
+      renderer.act(() => { shownNameField(tree).props.onBlur(); });
+      expect(textInputState.setTo).toEqual(['hetro']);
+    });
+
+    it('opens on the stored name after closing on a name still being typed', async () => {
+      const tree = await openHeroDetails();
+      typeOnName(tree, ' ');
+      expect(shownNameField(tree).props.value).toBe('hero ');
+      // Closed with the field never left: no blur reaches it here.
+      renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Close reference details' }).props.onPress(); });
+      renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Open details for hero' }).props.onPress(); });
+      expect(shownNameField(tree).props.value).toBe('hero');
     });
 
     /** The sheet's preview, and the panel whose first layout its slide waits for. */
@@ -9151,6 +9235,34 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
             'https://cdn.example.com/hero-side-renewed.png',
           ]);
           expect(generateButton(tree).props.disabled).toBe(false);
+        });
+
+        it('takes a new name of two words, typed over the old one, and its mention follows', async () => {
+          catalogState.catalog = parityCatalog([parityKlingO3()]);
+          memory.set(ordinaryKey, heroDraft({}));
+          const tree = await open(<MediaCreationScreen initialTool="video" />);
+          renderer.act(() => { labelled(tree.root, 'Open details for Hero, @hero').props.onPress(); });
+          for (const name of ['Her', 'He', 'H', '']) {
+            renderer.act(() => { shownNameField(tree).props.onChangeText(name); });
+            expect(shownNameField(tree).props.value).toBe(name);
+          }
+          // The draft keeps a subject's name until it is given another, so an empty field saves nothing.
+          expect(text(tree)).not.toContain('Saving…');
+          renderer.act(() => { shownNameField(tree).props.onBlur(); });
+          expect(shownNameField(tree).props.value).toBe('H');
+          expect(text(tree)).not.toContain('Saved to draft');
+
+          renderer.act(() => { shownNameField(tree).props.onChangeText(''); });
+          typeOnName(tree, 'Lead role');
+          expect(shownNameField(tree).props.value).toBe('Lead role');
+          expect(text(tree)).toContain('Saving…');
+          await settle();
+
+          expect(storedDrafts().video).toMatchObject({
+            prompt: expect.stringContaining('@lead_role'),
+            subjects: [expect.objectContaining({ displayName: 'Lead role', handle: '@lead_role' })],
+          });
+          expect(storedDrafts().video.prompt).not.toContain('@hero');
         });
 
         // A model without a subjects slot keeps a draft's subjects, as it keeps references: they wait apart
