@@ -22,8 +22,11 @@ import { BRIEF_SHEET_HOLD, BRIEF_SHEET_HOLD_SECONDS, BRIEF_SHEET_USE } from '@/l
 import type { StrongWriterId } from '@/lib/prompt-enhancer';
 
 export const ANIME_STUDIO_DIRECTOR: StrongWriterId = 'claude-opus-5.6';
-/** With character files to write from, Opus 5.5, which cannot be told, thought for 56,000 tokens and cost four times a script's price (2026-12-28). */
-export const DIRECTOR_EFFORT = 'medium';
+/**
+ * How hard it thinks. With character files to write from, medium took the whole room of an answer, and low a
+ * quarter of it, for as fast a fight with a few more small slips (2026-12-28). Opus 5.5 cannot be told.
+ */
+export const DIRECTOR_EFFORT = 'low';
 /**
  * How it is waited for (`strong-writer.ts`): as long as it writes, and asked once more when it fails early. The
  * everyday writers are asked for the same script beside it once this little of the call is left, since a script of

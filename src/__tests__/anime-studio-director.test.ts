@@ -53,7 +53,7 @@ describe('the one writer of Anime Studio', () => {
     expect(call).not.toHaveBeenCalled();
     expect(writer).toBe('claude-opus-5.6');
     expect(request).toContain('one punch man vs luffy');
-    expect(options).toMatchObject({ responseSchema: DIRECTOR_SCHEMA, answerTokens: 40_000, effort: 'medium', silentForMs: 150_000 });
+    expect(options).toMatchObject({ responseSchema: DIRECTOR_SCHEMA, answerTokens: 40_000, effort: 'low', silentForMs: 150_000 });
     expect(options.deadlineMs).toBeGreaterThan(480_000);
     // The most one script can cost, whatever it is of: one thought for 56,000 tokens on the model before.
     expect((await write({ durationSeconds: 45 })).options.answerTokens).toBe(40_000);
