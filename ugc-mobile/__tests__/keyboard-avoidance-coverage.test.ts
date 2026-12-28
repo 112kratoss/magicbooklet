@@ -280,8 +280,9 @@ function sweep(name: string, source: string) {
 
   type Outcome = { failures: string[]; resumes: Walk[] };
 
-  /** The field being followed, and the fields some way up takes into an `Overlay`. */
+  /** The field being followed, the components it is drawn through, and the fields some way up takes into an `Overlay`. */
   let swept: ts.Node | null = null;
+  let drawnThrough = new Set<string>();
   const hosted = new Set<ts.Node | null>();
 
   /**
@@ -362,6 +363,7 @@ function sweep(name: string, source: string) {
       }
       const bound = boundName(node);
       if (bound && (ts.isFunctionLike(node) || ts.isVariableDeclaration(node))) {
+        drawnThrough.add(bound);
         const declaration = ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)
           ? node
           : (() => {
@@ -391,8 +393,9 @@ function sweep(name: string, source: string) {
   collect(file);
   return fields.map((field) => {
     swept = field;
+    drawnThrough = new Set([ownerOf(field)]);
     const { failures } = follow(field, { scrolls: false, adjustsInsets: false, area: null, roomMade: false, trail: [], followed: new Set() });
-    return { field: `${name}:${lineOf(field)} <${tagOf(field)}>`, tag: tagOf(field), owner: ownerOf(field), hosted: hosted.has(field), failures };
+    return { field: `${name}:${lineOf(field)} <${tagOf(field)}>`, tag: tagOf(field), owner: ownerOf(field), drawnThrough, hosted: hosted.has(field), failures };
   });
 }
 
@@ -617,9 +620,17 @@ describe('keyboard avoidance coverage', () => {
     // (`components/overlay-text-input.tsx`). A component keeps up when every field it draws does, and a
     // reference's name is held by its own field, under the host. One file is read at a time: a plain field in
     // a panel of another file, not named in `FIELD`, is not seen from the sheet that draws it.
-    const drawnBy = new Map<string, string[]>();
-    for (const { tag, owner } of tree.flatMap(({ fields }) => fields)) drawnBy.set(owner, [...(drawnBy.get(owner) ?? []), tag]);
-    const keepsUp = (tag: string): boolean => tag === 'OverlayTextInput' || (drawnBy.get(tag)?.every(keepsUp) ?? false);
+    const keepsUpIn = (fields: ReturnType<typeof sweep>) => {
+      const drawnBy = new Map<string, string[]>();
+      for (const { tag, drawnThrough } of fields) {
+        for (const name of drawnThrough) drawnBy.set(name, [...(drawnBy.get(name) ?? []), tag]);
+      }
+      const keepsUp = (tag: string): boolean => tag === 'OverlayTextInput' || (drawnBy.get(tag)?.every(keepsUp) ?? false);
+      return keepsUp;
+    };
+    const card = (row: string) => keepsUpIn(sweep('case.tsx', `function Row() { return ${row}; }\nfunction Card() { return <View><OverlayTextInput /><Row /></View>; }`))('Card');
+    expect([card('<OverlayTextInput />'), card('<TextInput />')]).toEqual([true, false]);
+    const keepsUp = keepsUpIn(tree.flatMap(({ fields }) => fields));
     expect(['ComposerInput', 'PublicIdentityCard', 'TitleField', 'TextInput', 'AppTextInput'].filter(keepsUp)).toEqual(['ComposerInput', 'PublicIdentityCard', 'TitleField']);
     const holdsItsOwnText = new Set(['ReferenceNameField']);
     const plain = (fields: ReturnType<typeof sweep>) => fields
