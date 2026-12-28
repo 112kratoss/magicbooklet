@@ -43,8 +43,10 @@
  * URL it cannot download does; the URL is not tried after it.
  *
  * The endpoint is free (https://developers.openai.com/api/docs/guides/moderation):
- * 250 requests a minute and 5,000 a day on the free tier. A start makes one text
- * request and one per picture, at most `MAX_MODERATED_IMAGES`. A project's texts take
+ * 250 requests a minute and 5,000 a day on the free tier, 500 a minute and no daily
+ * limit on Build, which the account is on (2026-12-28). A start makes one text
+ * request and one per picture, two for one with transparency, for at most
+ * `MAX_MODERATED_IMAGES` pictures. A project's texts take
  * several (`MODERATED_CHARACTERS_PER_REQUEST`): its prompts pass 100,000 characters.
  */
 
@@ -53,6 +55,18 @@ import { moderationImageCopy } from '@/lib/moderation-image-copy';
 export const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
 export const OPENAI_MODERATION_MODEL = 'omni-moderation-latest';
 export const GENERATION_CONTENT_MODERATION_TIMEOUT_MS = 4_000;
+/**
+ * A picture's own, longer: prompts that go unanswered are let through, and a picture is not. Of
+ * fifty sent ten at a time, up to five took more than four seconds (2026-12-28).
+ */
+export const PICTURE_MODERATION_TIMEOUT_MS = 10_000;
+/** Picture requests on their way at once: fifty sent together were each slower for it. */
+export const MODERATION_IMAGE_REQUEST_CONCURRENCY = 10;
+/**
+ * How long until a picture whose request failed is asked about once more. One unanswered picture
+ * refuses the start, and fifty are fifty chances of a slow answer or a full minute's allowance.
+ */
+export const MODERATION_IMAGE_RETRY_DELAY_MS = 1_000;
 /**
  * The most pictures one start is checked for, so the most it can send: HappyWan's 50
  * (`generation-input-asset-cap.test.ts` holds this to every model's own cap).
@@ -110,6 +124,7 @@ type ModerationDependencies = {
   apiKey?: string | null;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  retryDelayMs?: number;
   /** The inline copies sent in a picture's place, or null to send its URL; null too once `deadline` passes. */
   imageCopy?: (url: string, deadline: AbortSignal) => Promise<string[] | null>;
 };
@@ -186,20 +201,37 @@ export function providerBodyHasMediaInputs(body: unknown, key = '', depth = 0): 
 
 type ModerationResult = { categories?: Record<string, boolean> };
 
-/** Runs `task` on each item, at most `limit` at a time, answering in the items' order. */
-function mapAtMost<T, R>(items: ReadonlyArray<T>, limit: number, task: (item: T) => Promise<R>): Array<Promise<R>> {
+class ModerationAnswerError extends Error {
+  constructor(readonly status: number) {
+    super(`OpenAI moderation answered ${status}`);
+  }
+
+  /** Whether asking again could be answered otherwise: a full minute's allowance or their fault, not a picture they cannot read. */
+  get mayPass(): boolean {
+    return this.status === 408 || this.status === 429 || this.status >= 500;
+  }
+}
+
+/** Runs what it is given, at most `limit` at a time, in the order it was given. */
+function atMost(limit: number): <R>(task: () => Promise<R>) => Promise<R> {
   let running = 0;
   const waiting: Array<() => void> = [];
-  return items.map(async (item) => {
+  return async (task) => {
     if (running >= limit) await new Promise<void>((resolve) => { waiting.push(resolve); });
     running += 1;
     try {
-      return await task(item);
+      return await task();
     } finally {
       running -= 1;
       waiting.shift()?.();
     }
-  });
+  };
+}
+
+/** Runs `task` on each item, at most `limit` at a time, answering in the items' order. */
+function mapAtMost<T, R>(items: ReadonlyArray<T>, limit: number, task: (item: T) => Promise<R>): Array<Promise<R>> {
+  const run = atMost(limit);
+  return items.map((item) => run(() => task(item)));
 }
 
 /** The texts in order, in lists one request each can answer in time. */
@@ -234,7 +266,7 @@ async function requestModeration(
     });
     const data = await response.json().catch(() => null) as { results?: ModerationResult[] } | null;
     if (!response.ok || !Array.isArray(data?.results)) {
-      throw new Error(`OpenAI moderation answered ${response.status}`);
+      throw new ModerationAnswerError(response.status);
     }
     return data.results;
   } finally {
@@ -245,7 +277,7 @@ async function requestModeration(
 /**
  * Asks OpenAI about the prompts (one result each, in one request unless they are more than it
  * answers in time) and each picture (one request each, or one per copy where copies could be
- * made), all at once. Any refusal wins, `sexual/minors` before `sexual`; otherwise a part that
+ * made, asked once more where it fails). Any refusal wins, `sexual/minors` before `sexual`; otherwise a part that
  * could not be checked makes the verdict `unchecked`, which the caller lets through.
  */
 export async function moderateGenerationContent(
@@ -274,12 +306,34 @@ export async function moderateGenerationContent(
   const makeCopies = deps.imageCopy ?? moderationImageCopy;
   const copyDeadline = AbortSignal.timeout(moderationImageCopyBudgetMs(checkedImageUrls.length));
   const imageCopies = (url: string) => makeCopies(url, copyDeadline).catch(() => null);
+  const runPicture = atMost(MODERATION_IMAGE_REQUEST_CONCURRENCY);
+  const retryDelayMs = deps.retryDelayMs ?? MODERATION_IMAGE_RETRY_DELAY_MS;
+  // One picture without an answer refuses the start, so the rest are not waited for: with OpenAI
+  // down, fifty pictures would take a minute to say so.
+  let pictureUnanswered = false;
+  const askAboutPicture = async (source: string): Promise<ModerationResult[]> => {
+    const ask = () => runPicture(async () => {
+      if (pictureUnanswered) throw new Error('not asked: another picture went unanswered');
+      return requestModeration(
+        [{ type: 'image_url', image_url: { url: source } }],
+        { ...request, timeoutMs: deps.timeoutMs ?? PICTURE_MODERATION_TIMEOUT_MS },
+      );
+    });
+    try {
+      return await ask().catch(async (error: unknown) => {
+        if (pictureUnanswered || (error instanceof ModerationAnswerError && !error.mayPass)) throw error;
+        await new Promise((resolve) => { setTimeout(resolve, retryDelayMs); });
+        return ask();
+      });
+    } catch (error) {
+      pictureUnanswered = true;
+      throw error;
+    }
+  };
   // One request for each copy of a picture (two for one with transparency), or for its URL.
   const checkPicture = async (copies: Promise<string[] | null>, url: string): Promise<ModerationResult[]> => {
     const sources = (await copies) ?? [url];
-    const answers = await Promise.all(sources.map((source) => (
-      requestModeration([{ type: 'image_url', image_url: { url: source } }], request)
-    )));
+    const answers = await Promise.all(sources.map(askAboutPicture));
     return answers.flat();
   };
   const [textParts, imageParts] = await Promise.all([

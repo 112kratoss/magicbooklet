@@ -1777,7 +1777,7 @@ describe('upload_input', () => {
       { ...AGENT_UPLOAD_INPUT_RATE_LIMIT, key: USER_ID },
       { ...AGENT_UPLOAD_INPUT_RATE_LIMIT, key: USER_ID },
     ]);
-    expect(AGENT_UPLOAD_INPUT_RATE_LIMIT).toEqual({ scope: 'agent:upload-input', limit: 30, windowSeconds: 10 * 60 });
+    expect(AGENT_UPLOAD_INPUT_RATE_LIMIT).toEqual({ scope: 'agent:upload-input', limit: 140, windowSeconds: 10 * 60 });
   });
 
   it('asks for a clip’s length with the input, which the server that posts only has no use for', async () => {

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AGENT_UPLOAD_INPUT_RATE_LIMIT,
   TEMPORARY_MEDIA_UPLOAD_READ_URL_RATE_LIMIT,
   TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT,
   UPLOAD_FINALIZE_RATE_LIMIT,
+  WORKFLOW_ASSET_UPLOAD_READ_URL_RATE_LIMIT,
+  WORKFLOW_ASSET_UPLOAD_SIGN_RATE_LIMIT,
 } from '@/lib/backend-rate-limit';
 import { MAX_MODERATED_IMAGES } from '@/lib/generation-content-moderation';
 import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
@@ -61,5 +64,15 @@ describe('the most files a run may carry', () => {
     expect(UPLOAD_FINALIZE_RATE_LIMIT.limit).toBeGreaterThanOrEqual(TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT.limit);
     // Each press of Generate asks for a fresh link to every file already staged.
     expect(TEMPORARY_MEDIA_UPLOAD_READ_URL_RATE_LIMIT.limit).toBeGreaterThanOrEqual(TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT.limit + most * 4);
+  });
+
+  it('can be uploaded on the canvas as in the creator', () => {
+    expect(WORKFLOW_ASSET_UPLOAD_SIGN_RATE_LIMIT.limit).toBe(TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT.limit);
+    expect(WORKFLOW_ASSET_UPLOAD_READ_URL_RATE_LIMIT.limit).toBe(TEMPORARY_MEDIA_UPLOAD_READ_URL_RATE_LIMIT.limit);
+  });
+
+  it('can be staged by an agent from its own machine, two calls a file', () => {
+    const most = Math.max(...inputs.map(({ files }) => files));
+    expect(AGENT_UPLOAD_INPUT_RATE_LIMIT.limit).toBeGreaterThanOrEqual(most * 2);
   });
 });

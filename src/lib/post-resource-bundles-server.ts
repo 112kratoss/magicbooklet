@@ -1,6 +1,7 @@
 import { loadNsfwPostIds, hasNsfwReveal } from '@/lib/nsfw-content-server';
 import 'server-only';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
+import { copyEach } from '@/lib/copy-each';
 import { heldItemsForReferenceCopies, referenceCopiesToMake, sendsUnheldCreationCopies } from '@/lib/recipe-copy-sent-items';
 
 import { unstable_cache } from 'next/cache';
@@ -1187,9 +1188,12 @@ async function copyGenerationReferenceFile(
   }
 }
 
+/** How many of a recipe's input files are copied at once: a save waits for them all, and the app waits 30 seconds for a publish. */
+export const RECIPE_FILES_AT_ONCE = 6;
+
 /**
  * The second half: the planned inputs' files copied into the recipe files
- * bucket, one after another, once every check of the save has passed and
+ * bucket, several at once, once every check of the save has passed and
  * right before it writes. An input planned without a source is in the recipe
  * already and is left as it is.
  */
@@ -1198,9 +1202,9 @@ export async function copyPlannedGenerationReferences(params: {
   references: readonly PlannedGenerationReference[];
 }): Promise<CopiedGenerationReferences> {
   const copied: CopiedGenerationReferences = { files: new Map(), failedItemIds: new Set() };
-  for (const { item, source, passOn } of params.references) {
+  await copyEach(params.references, RECIPE_FILES_AT_ONCE, async ({ item, source, passOn }) => {
     if (!source || !item.id || !item.storagePath) {
-      continue;
+      return;
     }
     // A passed-on file's copy is served only as long as what it came from is (`recipe_copy_sources`):
     // where that cannot be recorded, it is not made.
@@ -1210,7 +1214,7 @@ export async function copyPlannedGenerationReferences(params: {
       holderUserId: passOn.holderUserId,
     }))) {
       copied.failedItemIds.add(item.id);
-      continue;
+      return;
     }
     const result = await copyGenerationReferenceFile(
       params.supabase,
@@ -1220,10 +1224,10 @@ export async function copyPlannedGenerationReferences(params: {
     );
     if (result.outcome === 'failed') {
       copied.failedItemIds.add(item.id);
-      continue;
+      return;
     }
     copied.files.set(item.id, { contentType: result.contentType, sizeBytes: result.sizeBytes });
-  }
+  });
   return copied;
 }
 

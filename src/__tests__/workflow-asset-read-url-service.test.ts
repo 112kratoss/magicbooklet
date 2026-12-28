@@ -13,7 +13,7 @@ function createClient({
   const rpc = vi.fn(async () => ({
     data: {
       allowed,
-      limit: 80,
+      limit: 420,
       remaining: allowed ? 79 : 0,
       retryAfterSeconds: allowed ? 0 : 29,
       resetAt: '2026-06-22T06:30:00.000Z',
@@ -111,7 +111,7 @@ describe('createWorkflowAssetReadUrl', () => {
     expect(client.rpc).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'workflow-asset-upload:read-url',
       p_subject_key: 'user-1',
-      p_limit: 80,
+      p_limit: 420,
       p_window_seconds: 600,
     });
     expect(client.from).toHaveBeenCalledWith('generated_images');

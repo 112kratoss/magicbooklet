@@ -3955,6 +3955,37 @@ describe('generation references packaged for a publish', () => {
       }
     });
 
+    // 2026-12-28: the app waits 30 seconds for a publish, and a HappyWan run has up to 70 inputs.
+    it('copies a recipe’s files six at a time, and leaves out only those that failed', async () => {
+      const { copyPlannedGenerationReferences, RECIPE_FILES_AT_ONCE } = await import('@/lib/post-resource-bundles-server');
+      let running = 0;
+      let most = 0;
+      const copied = await copyPlannedGenerationReferences({
+        supabase: {
+          storage: {
+            from: () => ({
+              info: async () => ({ data: { size: 5, contentType: 'image/png' }, error: null }),
+              copy: async (from: string) => {
+                running += 1;
+                most = Math.max(most, running);
+                await new Promise((resolve) => setTimeout(resolve, 1));
+                running -= 1;
+                return from.endsWith('/7.png') ? { data: null, error: { message: 'gone' } } : { data: {}, error: null };
+              },
+              download: async () => ({ data: null, error: { message: 'gone' } }),
+            }),
+          },
+        } as never,
+        references: Array.from({ length: 70 }, (_, index) => ({
+          item: { id: `item-${index}`, storagePath: `user-1/copy/${index}.png`, contentType: 'image/png' },
+          source: { bucket: 'generation_inputs', filePath: `user-1/gen-1/${index}.png` },
+        })) as never,
+      });
+      expect(most).toBe(RECIPE_FILES_AT_ONCE);
+      expect(copied.files.size).toBe(69);
+      expect([...copied.failedItemIds]).toEqual(['item-7']);
+    });
+
     it('records where a passed-on copy came from before it is made, and makes none it cannot record', async () => {
       const { copyPlannedGenerationReferences } = await import('@/lib/post-resource-bundles-server');
       const events: string[] = [];

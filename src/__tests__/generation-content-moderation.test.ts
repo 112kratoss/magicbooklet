@@ -228,7 +228,7 @@ describe('moderateGenerationContent', () => {
     ));
     await expect(moderateGenerationContent(
       { prompts: [], imageUrls: ['https://storage.example.com/cutout.png'] },
-      { apiKey: 'sk', fetchImpl: oneFails, imageCopy },
+      { apiKey: 'sk', fetchImpl: oneFails, imageCopy, retryDelayMs: 0 },
     )).resolves.toEqual({ outcome: 'unchecked', reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 1 });
   });
 
@@ -259,6 +259,74 @@ describe('moderateGenerationContent', () => {
     await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl }))
       .resolves.toEqual({ outcome: 'allowed' });
     expect(fetchImpl).toHaveBeenCalledTimes(50);
+  });
+
+  // 2026-12-28: fifty sent together took up to 4.6 seconds against a timeout of 4, which refused the start.
+  it('asks about at most ten pictures at once', async () => {
+    let running = 0;
+    let most = 0;
+    const fetchImpl = vi.fn<FetchImpl>(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      running -= 1;
+      return answer([clean]);
+    });
+    const imageUrls = Array.from({ length: 50 }, (_, index) => `https://cdn.example.com/${index}.png`);
+    await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl, imageCopy: async () => null }))
+      .resolves.toEqual({ outcome: 'allowed' });
+    expect(fetchImpl).toHaveBeenCalledTimes(50);
+    expect(most).toBe(10);
+  });
+
+  it('asks once more about a picture that was not answered, and not about one OpenAI cannot read', async () => {
+    const imageUrls = Array.from({ length: 5 }, (_, index) => `https://cdn.example.com/${index}.png`);
+    const check = (first: () => Promise<Response>) => {
+      let failed = false;
+      const fetchImpl = vi.fn<FetchImpl>(async (_url, init) => {
+        if (failed || !String(init?.body).includes('/3.png')) return answer([clean]);
+        failed = true;
+        return first();
+      });
+      return { fetchImpl, verdict: moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl, imageCopy: async () => null, retryDelayMs: 0 }) };
+    };
+    for (const first of [async () => new Response('{}', { status: 429 }), async () => { throw new Error('aborted'); }]) {
+      const { fetchImpl, verdict } = check(first);
+      await expect(verdict).resolves.toEqual({ outcome: 'allowed' });
+      expect(fetchImpl).toHaveBeenCalledTimes(6);
+    }
+    const unreadable = check(async () => new Response('{}', { status: 400 }));
+    await expect(unreadable.verdict).resolves.toMatchObject({ outcome: 'unchecked', uncheckedImages: 1 });
+    expect(unreadable.fetchImpl).toHaveBeenCalledTimes(5);
+  });
+
+  it('waits longer for a picture than for the prompts, which are let through unanswered', async () => {
+    vi.useFakeTimers();
+    try {
+      // Answers after six seconds, unless the request is given up on first.
+      const slow = vi.fn<FetchImpl>((_url, init) => new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(answer([clean])), 6_000);
+        init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); });
+      }));
+      const deps = { apiKey: 'sk', fetchImpl: slow, imageCopy: async () => null };
+      const picture = moderateGenerationContent({ prompts: [], imageUrls: ['https://cdn.example.com/a.png'] }, deps);
+      const prompt = moderateGenerationContent({ prompts: ['x'], imageUrls: [] }, deps);
+      await vi.advanceTimersByTimeAsync(7_000);
+      await expect(picture).resolves.toEqual({ outcome: 'allowed' });
+      await expect(prompt).resolves.toMatchObject({ outcome: 'unchecked', textUnchecked: true });
+      expect(slow).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops asking once a picture has gone unanswered twice, since the start is refused then', async () => {
+    const fetchImpl = vi.fn<FetchImpl>(async () => new Response('{}', { status: 503 }));
+    const imageUrls = Array.from({ length: 50 }, (_, index) => `https://cdn.example.com/${index}.png`);
+    await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl, imageCopy: async () => null, retryDelayMs: 20 }))
+      .resolves.toEqual({ outcome: 'unchecked', reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 50 });
+    // Every one once at most, and the ten first asked again.
+    expect(fetchImpl.mock.calls.length).toBeLessThanOrEqual(60);
   });
 
   it('makes at most four copies at once', async () => {
