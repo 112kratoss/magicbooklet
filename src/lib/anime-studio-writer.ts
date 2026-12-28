@@ -52,6 +52,7 @@ import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import type { RememberedFilm } from '@/lib/film-refusal-memory';
 import { StudioPicturesRefusedError, studioAspectRatio, type StudioRecipe } from '@/lib/studio-recipe';
 import { askStrong } from '@/lib/strong-writer';
+import { FILE_RULES, heldToFiles, lookUpCharacters, sceneOfCharacters, type CharacterFile } from '@/lib/anime-studio-characters';
 import { scriptProgress } from '@/lib/studio-run-updates';
 import { readTypedPrompt, rewordTypedPrompt, sceneAsTyped, type TypedChange } from '@/lib/anime-studio-as-typed';
 import {
@@ -134,6 +135,8 @@ export type AnimeStudioScene = Readonly<{
    * (`AnimeStudioWriteInput.begun`). It has no brief yet, and nothing is made from it.
    */
   unfinished?: true;
+  /** What was looked up of its characters before it was written (`anime-studio-characters.ts`). It holds their names. */
+  characters?: readonly CharacterFile[];
   /** The shape this scene is made in (`StudioRecipe.aspectRatios`); not said of a template that makes 16:9 alone. */
   aspectRatio?: string;
 }>;
@@ -766,6 +769,37 @@ export function animeStudioInstructions(
   return [instructions, '', ...rewriteRules(input.rewrite, wordsAlone), ...(input.rewrite.previous.script ? ['', 'And of the script:', ...EDIT_RULES] : [])].join('\n');
 }
 
+/** The film of a prompt that is one already, sent as it was typed; null for an idea, which is written. */
+async function filmedAsTyped(input: AnimeStudioWriteInput, asks: AnimeStudioWriterDependencies): Promise<AnimeStudioScene | null> {
+  const typed = await readTypedPrompt(input, asks);
+  if (typed.kind === 'whole') return sceneAsTyped(input.idea, typed.title);
+  if (typed.kind === 'otherLength') {
+    input.tell?.(`Your prompt is a film of ${typed.seconds} seconds and this clip is ${input.durationSeconds}. We are fitting it.`);
+  }
+  return null;
+}
+
+/**
+ * Anime Studio's write, in its two parts: the characters are looked up, and the film is written from what was
+ * found. Each part has a server call of its own (`StudioRecipe.writesInCallsOfItsOwn`), so the look-up takes
+ * nothing of the script's time.
+ */
+export async function writeAnimeStudioFilm(
+  input: AnimeStudioWriteInput,
+  dependencies: Partial<AnimeStudioWriterDependencies> = {},
+): Promise<AnimeStudioScene> {
+  const asks = { ...DEFAULT_DEPENDENCIES, ...dependencies };
+  if (!input.rewrite && !input.begun) {
+    const whole = await filmedAsTyped(input, asks);
+    if (whole) return whole;
+    input.tell?.('Looking up the characters: how they look, what they carry and how they fight.');
+    return sceneOfCharacters(await lookUpCharacters({ idea: input.idea, deadlineMs: input.answerBy - asks.now() }, asks));
+  }
+  const scene = await writeAnimeStudioScene(input, dependencies);
+  const characters = input.rewrite ? input.rewrite.previous.characters : input.begun?.characters;
+  return characters?.length ? { ...scene, characters } : scene;
+}
+
 /**
  * Writes Anime Studio's film, or edits it after a refusal. A strong writer makes it up and is waited for as
  * long as the pass lasts; an edit is a small thing, and the everyday writers do it.
@@ -784,18 +818,17 @@ export async function writeAnimeStudioScene(
     if (reworded) return reworded;
   }
   if (!rewrite) {
-    const typed = await readTypedPrompt(input, asks);
-    if (typed.kind === 'whole') return sceneAsTyped(input.idea, typed.title);
-    if (typed.kind === 'otherLength') {
-      input.tell?.(`Your prompt is a film of ${typed.seconds} seconds and this clip is ${input.durationSeconds}. We are fitting it.`);
-    }
+    const whole = input.begun ? null : await filmedAsTyped(input, asks);
+    if (whole) return whole;
     input.tell?.('Writing the story, the shots and the lines. This takes a few minutes.');
   }
   const pictures = givenPictures(input);
-  const instructions = animeStudioInstructions(input);
+  const files = rewrite ? [] : input.begun?.characters ?? [];
+  const instructions = [animeStudioInstructions(input), ...(files.length ? ['', ...FILE_RULES] : [])].join('\n');
   const previous = rewrite?.previous;
   const request = [
     `The idea, in the person's own words:\n${input.idea}`,
+    files.length ? `The character files, as JSON:\n${JSON.stringify(files)}` : '',
     previous?.script ? `The refused script, as JSON:\n${JSON.stringify(scriptAsAnswer(previous.script, previous))}` : '',
   ].filter(Boolean).join('\n\n');
   return writeStudioScene(input, {
@@ -821,9 +854,10 @@ export async function writeAnimeStudioScene(
         strongly: { answerTokens: directorAnswerTokens(input.durationSeconds), ...(input.tell ? { onText: scriptProgress(input.tell) } : {}) },
         // An answer that is no script is no answer: it is asked for again, of whoever is next.
         parse: (answer) => {
-          const { drawsFrame } = castingOf(castingOfScript(readCastingJson(answer)), true);
+          const written = readCastingJson(answer);
+          const { drawsFrame } = castingOf(castingOfScript(written), true);
           if (!drawsFrame && !input.givenFrameUrl) throw new AnimeStudioWriterError('The casting answer had no first frame.');
-          return answer;
+          return files.length ? JSON.stringify(heldToFiles(written, files, pictures.length > 0)) : answer;
         },
       }, { call, read: direct });
     },

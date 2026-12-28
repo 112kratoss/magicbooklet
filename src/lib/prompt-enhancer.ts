@@ -5441,6 +5441,8 @@ export interface PromptEnhancerCallOptions {
   answerTokens?: number;
   /** Called with all of the answer there is so far, each time more of it comes, where it is streamed. */
   onText?: (soFar: string) => void;
+  /** The model may search the web before it answers: those on Kie's Responses endpoint alone (docs.kie.ai, read 2026-12-28). */
+  webSearch?: boolean;
 }
 
 type EnhancerContentBlock =
@@ -5593,6 +5595,7 @@ function buildResponsesRequestBody(
       format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema: options.responseSchema },
     };
   }
+  if (options?.webSearch) body.tools = [{ type: 'web_search' }];
 
   return JSON.stringify(body);
 }

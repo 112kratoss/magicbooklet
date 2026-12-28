@@ -56,7 +56,7 @@ export type StrongAsk<T> = Readonly<{
   /** With less time left than this, a strong model that failed is not asked once more. */
   onceMoreRoomMs?: number;
   /** What only the strong model is told: the room of its answer, and who hears it while it writes. */
-  strongly?: Readonly<Pick<Parameters<typeof callAdvancedPromptEnhancer>[3], 'answerTokens' | 'onText'>>;
+  strongly?: Readonly<Pick<Parameters<typeof callAdvancedPromptEnhancer>[3], 'answerTokens' | 'onText' | 'webSearch'>>;
   parse: (answer: string) => T;
 }>;
 

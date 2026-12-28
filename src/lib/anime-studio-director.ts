@@ -69,7 +69,7 @@ const list = (items: unknown) => ({ type: 'array', items });
 /** Named so that sorted by name they stand in the order they are thought of: real writers fill them in that order. */
 export const DIRECTOR_SCHEMA = record({
   step1Story: record({ question: TEXT, beats: list(TEXT), turn: TEXT, ending: TEXT }),
-  step2Cast: list(record({ sourceNames: list(TEXT), screenName: TEXT, look: TEXT, fights: TEXT, voice: TEXT, realPerson: { type: 'boolean' } })),
+  step2Cast: list(record({ sourceNames: list(TEXT), screenName: TEXT, look: TEXT, form: TEXT, fights: TEXT, voice: TEXT, realPerson: { type: 'boolean' } })),
   step2SourceWorks: list(TEXT),
   step3Look: record({ style: TEXT, palette: TEXT, place: TEXT, light: TEXT }),
   step3OneTake: { type: 'boolean' },
@@ -145,6 +145,7 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
     'They are exactly the characters the idea names, as fans know them, with their own hair, build, clothes, marks and colours. Never an original design, a variation or a stand-in. Only their names stay out of the film\'s text:',
     ...shared.names,
     '- look: one sentence to draw them from the same way every time, as they are when the film opens (what they lose on the way is told in the shots): hair, build, skin, clothes, colours, one or two marks that still read when they are tiny. For somebody who changes form, a second sentence says part by part what the form looks like: what the skin, the face and the eyes keep, and the colour of the hair and of each piece of clothing. The body stays a solid drawn body with a clear face and outline, never made of glow, smoke or cloud. For somebody armed or missing a limb, a last sentence says what each hand holds and where every other weapon is ("one sword in each hand, the third held by its hilt between his teeth"), and which arm is gone.',
+    '- form: "" for everybody without a character file.',
     '- fights: at most fifteen words on how this one moves, so that no two move alike.',
     '- voice: age, pitch, texture and temper, for a voice actor. No two sound alike.',
     `step2SourceWorks is asked for so. ${shared.sourceWorks}`,
@@ -411,7 +412,7 @@ export function scriptAsAnswer(
     step1Story: script.story,
     step2Cast: scene.cast.map(({ screenName, droppedScreenName, look }) => {
       const manner = script.manners.find((one) => one.screenName === screenName || one.screenName === droppedScreenName);
-      return { screenName, look, fights: manner?.fights ?? '', voice: manner?.voice ?? '' };
+      return { screenName, look, form: '', fights: manner?.fights ?? '', voice: manner?.voice ?? '' };
     }),
     step3Look: script.look,
     step3OneTake: script.oneTake === true,

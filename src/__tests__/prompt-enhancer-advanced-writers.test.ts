@@ -389,6 +389,13 @@ describe('an answer waited for as long as it keeps coming', () => {
     expect(sent[0].body.stream).toBe(false);
     expect([...ADVANCED_WRITERS_STREAMED]).toEqual(['claude-opus-5.5']);
   });
+
+  it('may search the web only where it is asked to, and only on the endpoint that can', async () => {
+    const sent = stubFetch(() => responsesAnswer(PLAN));
+    await callAdvancedPromptEnhancer('gpt-6.3-astra', 'system prompt', 'user prompt', { ...options, webSearch: true });
+    await callAdvancedPromptEnhancer('gpt-6.3-astra', 'system prompt', 'user prompt', options);
+    expect(sent.map(({ body }) => body.tools)).toEqual([[{ type: 'web_search' }], undefined]);
+  });
 });
 
 describe('a Messages answer', () => {
