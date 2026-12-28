@@ -281,9 +281,93 @@ describe('a refused film', () => {
 describe('the instructions', () => {
   it('hold a longer film to more of everything', () => {
     const [short, long] = [5, 45].map((durationSeconds) => animeStudioInstructions({ ...INPUT, durationSeconds }));
-    expect(short).toContain('3 to 5 shots');
-    expect(long).toContain('26 to 38 shots');
-    expect(long).toContain('This film has at least 47.');
+    expect(short).toContain('4 to 5 shots');
+    expect(long).toContain('30 to 38 shots');
+    expect(long).toContain('This film has at least 59.');
+  });
+
+  it('keep a fast body one solid body, never a ghost of itself', () => {
+    const told = animeStudioInstructions(INPUT);
+    // "How a fast body is smeared" came back as doubled outlines, and those as see-through fighters.
+    expect(told).not.toContain('smeared');
+    expect(told).toContain('one body, with only the arms and weapons that are theirs');
+    expect(told).toContain('Never a doubled outline, an after-image, a ghost');
+    // Somebody whose own power is to make copies still makes them.
+    expect(told).toContain('each copy is a solid body of its own');
+    expect(told).toContain('somebody whose own look or power it is');
+  });
+
+  it('hold no more hits in one unbroken shot than can be told apart', () => {
+    for (const durationSeconds of [5, 10, 15, 30, 45]) {
+      const told = animeStudioInstructions({ ...INPUT, durationSeconds });
+      expect(told).not.toContain('five or more hits');
+      expect(told).toContain('holds more than four hits');
+    }
+    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 15 })).toContain('One of them is a continuous take of 2 to 2.5 seconds that holds three or four hits.');
+    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 30 })).toContain('that hold three or four hits each.');
+  });
+
+  it('make up for the hits one shot may no longer hold with more shots', () => {
+    // Held to four hits a shot and to nothing else, the writer made a slower film instead of a faster cut.
+    const told = animeStudioInstructions({ ...INPUT, durationSeconds: 30 });
+    expect(told).toContain('22 to 28 shots');
+    expect(told).toContain('This film has at least 39.');
+    // What is asked for fits at any length, even in the fewest shots, with an ink drawing and a last picture that hold no hit.
+    for (const durationSeconds of [5, 10, 15, 30, 45]) {
+      const [, least, hits] = /(\d+) to \d+ shots[\s\S]*This film has at least (\d+)\./.exec(animeStudioInstructions({ ...INPUT, durationSeconds }))!.map(Number);
+      expect(hits).toBeLessThanOrEqual((least - 2) * 4);
+      expect(hits).toBeLessThanOrEqual((durationSeconds - 1.6) * 2);
+    }
+  });
+
+  it('show a shot that keeps the limit, and count a rush of blows as one', () => {
+    const told = animeStudioInstructions(INPUT);
+    expect(told).toContain('A good event, of two seconds and three hits,');
+    expect(told).not.toContain('his low sweep is jumped over');
+    expect(told).toContain('is told as one hit and counts as one');
+  });
+
+  it('tell a line the time the film gives it', () => {
+    const told = animeStudioInstructions(INPUT);
+    for (const [kana, words] of [[6, 'six kana'], [9, 'nine'], [12, 'twelve']] as const) {
+      const seconds = Number(new RegExp(`${words} (?:take )?(\\d\\.\\d)`).exec(told)![1]);
+      // As long as the brief makes a shot with that line, so that nothing is taken from the shots around it.
+      const [given] = shotSeconds([{ line: { words: 'あ'.repeat(kana) } as never, seconds: 0.5 }, { line: null, seconds: 20 }], 20);
+      expect(Math.abs(seconds - given)).toBeLessThan(0.1);
+    }
+  });
+
+  it('split a fight in one take into moments, which are no cuts', () => {
+    expect(animeStudioInstructions(INPUT)).toContain('A fight in one take has as many moments as it would have shots, and a moment is no cut');
+  });
+
+  it('leave a script that is only edited its own counts', async () => {
+    const first = (await write()).scene;
+    const told = animeStudioInstructions({ ...INPUT, rewrite: refused(first) });
+    expect(told).toContain('The counts and limits of shots and hits, and STEP 7, are for a new script');
+    expect(animeStudioInstructions(INPUT)).not.toContain('are for a new script');
+  });
+
+  it('call a fighter by one name, vary what meets what, and tear only what is worn', () => {
+    const told = animeStudioInstructions(INPUT);
+    expect(told).toContain('by their screenName, or by a pronoun where only one of them, or the two together, can be meant, and by nothing else');
+    expect(told).toContain('A copy is "a copy of" and the screenName');
+    expect(told).toContain('at most three times in the film');
+    expect(told).toContain('something their look says they wear or carry');
+  });
+
+  it('account for every hand and every weapon', () => {
+    const told = animeStudioInstructions(INPUT);
+    // In the look, which the film model is given.
+    expect(told.split('\n').find((rule) => rule.startsWith('- look:'))).toContain('what each hand holds and where every other weapon is');
+    expect(told).toContain('An arm that is missing strikes, holds and blocks nothing.');
+    expect(told).toContain('A hand that holds a weapon strikes with that weapon');
+    // A script put one sword in the teeth in the look and another in the shots, and threw a fist with both hands full.
+    expect(told).toContain('Each weapon stays where the look puts it, the same one in the same hand or in the teeth');
+    expect(told).toContain('Somebody with a weapon in every hand has no fist');
+    // One put away on screen is not put back by the check at the end.
+    expect(told).toContain('that every weapon is where its look puts it or where a shot has since moved it');
+    expect(told.split('\n').find((rule) => rule.startsWith('- bHits:'))).toContain('which hand, foot or weapon');
   });
 
   it('leave a quiet idea quiet', () => {
