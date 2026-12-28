@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { Check, Heart, MessageCircleOff, MoreHorizontal, Pin, SendHorizontal, ThumbsDown, ThumbsUp } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type React from 'react';
-import { AccessibilityInfo, type AccessibilityState, ActivityIndicator, Animated, Easing, FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, type AccessibilityState, ActivityIndicator, Animated, Easing, FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, Text, type TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NativeMenu } from '@/components/native-menu';
@@ -82,6 +82,7 @@ import { useHardwareBack } from '@/lib/use-hardware-back';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import { Overlay } from '@/components/overlay-host';
+import { OverlayTextInput } from '@/components/overlay-text-input';
 import { SheetGrabber, useSheetDismissDrag, useSheetPanelFrame } from '@/components/sheet-chrome';
 import { showConfirmDialog, showErrorDialog, showMessageDialog } from '@/lib/dialog';
 import { haptic } from '@/lib/haptics';
@@ -1235,7 +1236,7 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
         </View>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: appTheme.spacing.compact }}>
-        <TextInput
+        <OverlayTextInput
           ref={composerRef}
           accessibilityLabel={editing
             ? 'Edit your comment'

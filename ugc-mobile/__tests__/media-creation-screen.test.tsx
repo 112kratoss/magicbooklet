@@ -136,27 +136,6 @@ function finishAnimations() {
   for (const done of animatedState.pending.splice(0)) done({ finished: true });
 }
 
-// React Native's TextInput draws itself again on every key, with the `value` it was last given, and sets
-// its field to that `value` when it is not what was typed. `follows` gives a case a field that does the
-// same, and `setTo` is every text one was set to.
-const textInputState = vi.hoisted(() => ({ follows: false, setTo: [] as string[] }));
-
-function FollowingTextInput(props: MockProps) {
-  const [typed, setTyped] = React.useState(props.value);
-  React.useLayoutEffect(() => {
-    if (props.value === typed) return;
-    textInputState.setTo.push(String(props.value));
-    setTyped(props.value);
-  }, [props.value, typed]);
-  return React.createElement('textinput', {
-    ...props,
-    onChangeText: (text: string) => {
-      setTyped(text);
-      (props.onChangeText as (text: string) => void)(text);
-    },
-  });
-}
-
 // Permission to send prompts and media to AI services is its own module's job
 // (`__tests__/ai-data-consent.test.ts`). Here it answers yes unless a case says
 // otherwise, and the cases check that the screen asks before anything is sent.
@@ -255,7 +234,7 @@ vi.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 0.5 },
   Switch: (props: MockProps) => React.createElement('switch', props),
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
-  TextInput: (props: MockProps) => React.createElement(textInputState.follows ? FollowingTextInput : 'textinput', props),
+  TextInput: (props: MockProps) => React.createElement(followingTextInput.on ? FollowingTextInput : 'textinput', props),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
   useWindowDimensions: () => ({ width: windowState.width, height: windowState.height, scale: 1, fontScale: windowState.fontScale }),
 }));
@@ -391,6 +370,7 @@ import { KeyboardAvoidingArea } from '../components/keyboard-aware';
 import { createResultFrameOverCard, createResultMediaHeight, createResultMediaHeightOverCard, createResultMediaHeightOverMeasuredCard } from '../lib/create-pane-layout';
 import { startCreationCardDraft } from '../lib/creation-publish-card';
 import { PostVisibilitySheet } from '../components/post-visibility-sheet';
+import { FollowingTextInput, followingTextInput } from './mocks/following-text-input';
 import { screenFocus } from './mocks/screen-focus';
 import { buildPublishGenerationPostPayload } from '../lib/post-new-view-model';
 import type { GenerationListItem } from '../lib/types';
@@ -685,8 +665,7 @@ beforeEach(() => {
   windowState.width = 390;
   windowState.height = 844;
   announcementState.announce.mockReset();
-  textInputState.follows = false;
-  textInputState.setTo.length = 0;
+  followingTextInput.reset();
 });
 
 function collectText(root: renderer.ReactTestInstance) {
@@ -4082,16 +4061,16 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     // down from above reached the field that late: it went back to the name before every key, then to the new
     // one, and Android's caret slipped a place back at each key inside a name (emulator, 2026-12-28).
     it('is never set back to the name before a key, drawn by the overlay host as in the app', async () => {
-      textInputState.follows = true;
+      followingTextInput.on = true;
       const tree = await openHeroDetails((screen) => <OverlayHost>{screen}</OverlayHost>);
       for (const name of ['heo', 'hetro', 'hetro ']) {
         renderer.act(() => { shownNameField(tree).props.onChangeText(name); });
         expect(shownNameField(tree).props.value).toBe(name);
       }
-      expect(textInputState.setTo).toEqual([]);
+      expect(followingTextInput.setTo).toEqual([]);
 
       renderer.act(() => { shownNameField(tree).props.onBlur(); });
-      expect(textInputState.setTo).toEqual(['hetro']);
+      expect(followingTextInput.setTo).toEqual(['hetro']);
     });
 
     it('opens on the stored name after closing on a name still being typed', async () => {
@@ -4168,10 +4147,10 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
   describe('the model picker', () => {
     /** The image composer with its model picker open. */
-    function openPicker(options?: Parameters<typeof renderer.create>[1]) {
+    function openPicker(options?: Parameters<typeof renderer.create>[1], within = (screen: React.ReactElement) => screen) {
       let tree: renderer.ReactTestRenderer | undefined;
       renderer.act(() => {
-        tree = renderer.create(<MediaCreationScreen initialTool="image" />, options);
+        tree = renderer.create(within(<MediaCreationScreen initialTool="image" />), options);
       });
       // Nothing has been asked of the keyboard or the back key by the page alone.
       expect(keyboardState.dismiss).not.toHaveBeenCalled();
@@ -4216,6 +4195,22 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       // The search field and the way out stay put while the list scrolls under them.
       expect(above).not.toContain(list);
       expect(ancestors(closeButton(tree))).not.toContain(list);
+    });
+
+    // The search is held above the overlay host, which draws the sheet a commit after the key that changed it.
+    // The field went back to the search before every key, then to the new one, and Android's caret slipped a
+    // place back at each key inside it (emulator, 2026-12-28).
+    it('is never set back to the search before a key, drawn by the overlay host as in the app', () => {
+      followingTextInput.on = true;
+      const tree = openPicker(undefined, (screen) => <OverlayHost>{screen}</OverlayHost>);
+      const field = () => tree.root.find((node) => String(node.type) === 'textinput' && node.props.accessibilityLabel === 'Search model names');
+      for (const search of ['gok', 'grok']) {
+        renderer.act(() => { field().props.onChangeText(search); });
+        expect(field().props.value).toBe(search);
+      }
+      expect(followingTextInput.setTo).toEqual([]);
+      expect(collectText(tree.root)).toContain('Grok Imagine');
+      expect(collectText(tree.root)).not.toContain('GPT Image 2');
     });
 
     it('takes the keyboard from the page as it opens, and puts its own away as it closes', () => {

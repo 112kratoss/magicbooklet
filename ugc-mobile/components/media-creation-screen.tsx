@@ -23,6 +23,7 @@ import { KeyboardAvoidingArea, KeyboardInsetScrollView, useKeyboardHidden, useKe
 import { MediaPreview, StableMediaImage } from '@/components/media-preview';
 import { ModelList } from '@/components/model-list';
 import { Overlay } from '@/components/overlay-host';
+import { OverlayTextInput } from '@/components/overlay-text-input';
 import { CreationPublishCardAction, CreationPublishCardBody } from '@/components/creation-publish-card';
 import { PushOfferCard } from '@/components/push-offer-card';
 import { RemixSourceRow, remixSourcePostOf, type RemixSourceSeed } from '@/components/remix-source-row';
@@ -6963,7 +6964,7 @@ function SearchableModelPickerSheet({
             </View>
             <View style={{ minHeight: 52, borderRadius: appTheme.radii.pill, borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
               <Search size={18} color={theme.colors.muted} />
-              <TextInput accessibilityLabel="Search model names" value={query} onChangeText={search} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
+              <OverlayTextInput accessibilityLabel="Search model names" value={query} onChangeText={search} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
             </View>
             {/* `handled`: a press on a model answers with the keyboard up, and a touch on anything else in the list puts the keyboard away. */}
             <KeyboardInsetScrollView ref={listRef} testID="model-picker-list" {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>

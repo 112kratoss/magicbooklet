@@ -70,6 +70,9 @@ export function OverlayHost({ children }: { children: React.ReactNode }) {
  * own — it renders in place instead, so a suite can still find the surface it
  * is asserting on.
  *
+ * The host draws `children` a commit after the owner that hands them over, so a
+ * text field among them is an `OverlayTextInput`, which shows a key meanwhile.
+ *
  * A routine app update waits while one is up (`lib/update-prompt-holds.ts`),
  * all but the update's own sheet, which passes `holdsUpdatePrompt={false}`.
  */

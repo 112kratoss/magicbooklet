@@ -19,12 +19,12 @@ const ROOT = join(__dirname, '..');
 const SCANNED = ['app', 'components'];
 
 /**
- * Every `<TextInput … />` element in a source file (an `Animated.TextInput` too),
- * as its source text and line. A type argument (`useRef<TextInput>`) is not one.
+ * Every `<TextInput … />` element in a source file (an `Animated.TextInput` and an
+ * `OverlayTextInput` too), as its source text and line. A type argument (`useRef<TextInput>`) is not one.
  */
 export function textInputElements(source: string) {
   const elements: { text: string; line: number }[] = [];
-  const opening = /(?<![\w$.])<(?:Animated\.)?TextInput(?=[\s>])/g;
+  const opening = /(?<![\w$.])<(?:Animated\.|Overlay)?TextInput(?=[\s>])/g;
   let match: RegExpExecArray | null;
   while ((match = opening.exec(source))) {
     let depth = 0;
@@ -128,6 +128,7 @@ describe('one-line field text sits in the middle of its box', () => {
     expect(textInputElements(`const a = <TextInput value={x ? '{' : '}'} />; type T = TextInputProps;`)).toHaveLength(1);
     expect(textInputElements(`const r = useRef<TextInput>(null); let o: RefObject<TextInput | null>;`)).toHaveLength(0);
     expect(textInputElements(`<Animated.TextInput style={{ ...theme.type.bodySm }} />`)).toHaveLength(1);
+    expect(textInputElements(`<OverlayTextInput style={{ ...theme.type.bodySm }} />`)).toHaveLength(1);
     // Every way a type role reaches a one-line field.
     expect(centringFaults(`<TextInput style={{ ...theme.type.bodySm }} />`)).toHaveLength(1);
     expect(centringFaults(`<TextInput style={[appTheme.type.bodySm, { color }]} />`)).toHaveLength(1);

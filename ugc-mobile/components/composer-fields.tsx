@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
-import { TextInput, View, type TextInputProps } from 'react-native';
+import { View, type TextInput, type TextInputProps } from 'react-native';
 
+import { OverlayTextInput } from '@/components/overlay-text-input';
 import { AppText } from '@/components/ui';
 import { appTheme, fieldTypeStyle } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -10,7 +11,8 @@ import { useAppTheme } from '@/lib/theme-context';
  * the compact label row, the input and the error line under it. Shared with
  * the name-and-handle card (`public-identity-card.tsx`), which the composer
  * draws on step 2 and the sheet a list opens when a post is made public draws
- * on its own, so the two look like one form.
+ * on its own, so the two look like one form. The input is an `OverlayTextInput`
+ * because that sheet and the composer's item editor are drawn by the overlay host.
  */
 
 export function ComposerFieldShell({ children }: { children: ReactNode }) {
@@ -79,7 +81,7 @@ export function ComposerInput({
 } & Omit<TextInputProps, 'ref' | 'value' | 'onChangeText' | 'placeholder' | 'multiline' | 'editable' | 'style'>) {
   const theme = useAppTheme();
   return (
-    <TextInput
+    <OverlayTextInput
       {...inputProps}
       ref={inputRef}
       accessibilityLabel={accessibilityLabel ?? placeholder}
