@@ -1688,6 +1688,17 @@ describe('a remix’s empty input slots', () => {
     // Kling 3.0's do: the clip answers the box, as it does before the model is known.
     expect(kept({ clipsTakeHandles: true })).toEqual([]);
     expect(kept()).toEqual([]);
+
+    // Where the model reads a clip by its number, an empty box says it is one, as a clip the run sends does.
+    // Told only the handle, Enhance gave a dropped "@dance" back as an order to preserve the whole clip.
+    const empty = { ...held, referenceVideos: [] };
+    const box = (draft: VideoCreationDraft, remixSlots?: { clipsTakeHandles: boolean }) => (
+      buildPromptEnhancementRequest(draft, { remixSlots }).context?.elementReferences
+    );
+    expect(box(empty, { clipsTakeHandles: true })).toEqual([{ handle: '@dance', displayName: 'dance', kind: 'video' }]);
+    expect(box(empty, { clipsTakeHandles: false })).toEqual([{ handle: '@dance', displayName: 'dance' }]);
+    // Kling 3.0 reads its clips by their names, as it does pictures.
+    expect(box({ ...empty, model: 'kling-3.0-video' }, { clipsTakeHandles: true })).toEqual([{ handle: '@dance', displayName: 'dance' }]);
   });
 
   // The notice stayed for as long as any box was empty, a box nobody mentions included (2026-11-03).

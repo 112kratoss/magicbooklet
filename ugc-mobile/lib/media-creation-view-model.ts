@@ -2439,7 +2439,11 @@ function enhancerReferences(
   sent: VideoRunEnhancementInputs['elementReferences'],
   remixSlots: RemixSlotPlaceOptions = {},
 ) {
-  return withRemixSlotEnhancerReferences(sent, unfilledRemixInputSlots(draft, remixSlots), draft.prompt);
+  return withRemixSlotEnhancerReferences(sent, unfilledRemixInputSlots(draft, remixSlots), draft.prompt, {
+    // Not Kling 3.0's clips, which it reads by their own @names (`catalogRunEnhancementInputs`).
+    clips: remixSlots.clipsTakeHandles !== false && draft.model !== 'kling-3.0-video',
+    tracks: remixSlots.tracksTakeHandles !== false,
+  });
 }
 
 export function buildPromptEnhancementRequest(

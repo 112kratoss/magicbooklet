@@ -291,6 +291,19 @@ describe('remix input slots', () => {
     // What a client says of a reference it sends (a clip's kind) stays with it.
     expect(withRemixSlotEnhancerReferences([{ handle: '@walk', displayName: 'Walk', kind: 'video' }], [], prompt))
       .toEqual([{ handle: '@walk', displayName: 'Walk', kind: 'video' }]);
+    // A box says it is a clip or a track, as a client says it of one it sends, only where the chosen model
+    // reads that kind by its number: a dropped "@dance" came back as an order to preserve the whole clip
+    // (2026-12-28 review). Kling 3.0's clips are named elements, as pictures are.
+    const voice: RemixInputSlot = { id: 'slot-5', kind: 'audio', role: 'reference_audio', handle: '@voice', name: 'Reference audio 1' };
+    const told = (byNumber: { clips?: boolean; tracks?: boolean }) => (
+      withRemixSlotEnhancerReferences([], [product, dance, voice], '@product, @dance and @voice', byNumber)
+    );
+    expect(told({ clips: true, tracks: true })).toEqual([
+      { handle: '@product', displayName: 'product' },
+      { handle: '@dance', displayName: 'dance', kind: 'video' },
+      { handle: '@voice', displayName: 'voice', kind: 'audio' },
+    ]);
+    expect(told({ clips: false, tracks: true }).map((reference) => ('kind' in reference ? reference.kind : null))).toEqual([null, null, 'audio']);
     // A box the words do not mention has nothing to keep, and is no reference of the run.
     expect(withRemixSlotEnhancerReferences(sent, [product, dance], 'A bottle on @bottle_stand')).toEqual(sent);
     expect(withRemixSlotEnhancerReferences([], [backdrop], '@reference_image_2')).toEqual([]);

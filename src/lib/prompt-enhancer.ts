@@ -1454,7 +1454,7 @@ export function applyPromptEnhancementSafeguardsWithMetadata(
  * also written "Video 1"), and once where the writer set the two side by side ("Video1 (@dance)").
  */
 function withHandleForName(prompt: string, handle: string, name: string): string {
-  const named = `(?<![\\p{L}\\p{N}_@])${escapeRegExp(name).replace(/\s*(\d+)$/, '\\s?$1')}(?![\\p{L}\\p{N}_]|\\.\\d)`;
+  const named = `(?<![\\p{L}\\p{N}_@])${escapeRegExp(name).replace(/\s*(\d+)$/, '\\s?$1')}(?![\\p{L}\\p{N}_]|[.:]\\d)`;
   const mention = `(?<![\\p{L}\\p{N}_@])${escapeRegExp(handle)}(?![\\p{L}\\p{N}_])`;
   // On one line: a name that ends a line and one that opens the next are two mentions.
   const beside = (first: string, second: string) => (

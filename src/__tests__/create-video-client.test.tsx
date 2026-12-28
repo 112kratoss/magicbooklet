@@ -9948,6 +9948,22 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(promptEnhance()?.context?.referenceImageCount).toBe(1);
     });
 
+    // Told only the handle, Enhance took a clip's box for a picture's: a dropped "@dance" came back as
+    // an order to preserve the clip, and one named by its number too was sent as "Video1 (Video1)".
+    it.each([
+      ['HappyWan reads by its number', 'happywan', { kind: 'video' }],
+      ['Kling 3.0 reads by its name', 'kling-3.0-video', {}],
+    ])('tells Enhance what an empty box is for a clip %s', async (_how, model, kind) => {
+      stubRemix(slotRemix(model, 'She moves like @dance.', [
+        { id: 'slot-1', kind: 'video', role: 'reference_video', handle: '@dance', name: 'Reference video 1' },
+      ], { referenceMode: 'elements' }));
+      render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+      await screen.findByRole('button', { name: 'Add your video for @dance' });
+      await waitFor(() => expect(
+        (enhanceButtonPropsMock.mock.calls.at(-1)?.[0] as { context?: EnhancerContext } | undefined)?.context?.elementReferences
+      ).toEqual([{ handle: '@dance', displayName: 'dance', ...kind }]));
+    });
+
     it('sends the reference pictures up for an Enhance on a model that looks at them, and none on another', async () => {
       const enhanceContext = async (model: string) => {
         stubRemix(slotRemix(model, '@product spins on a turntable.', [

@@ -355,6 +355,9 @@ describe('prompt enhancer strategy', () => {
       expect(safeguarded('@mira moves like @walk to @song', '@mira moves as in Video2, not Video1, to Audio1; Video21 is no clip of hers.'))
         .toBe('@mira moves as in @walk, not Video1, to @song; Video21 is no clip of hers.');
       expect(safeguarded('She moves like Video1', 'She moves as in Video1.')).toBe('She moves as in Video1.');
+      // A shape is no clip's number: the creator was shown "a square @dance:1".
+      expect(safeguarded('She moves like @dance', 'A square video 1:1 where she moves as in Video1: slow, then fast.'))
+        .toBe('A square video 1:1 where she moves as in @dance: slow, then fast.');
     });
 
     it('follows the words each model reads its files by', () => {

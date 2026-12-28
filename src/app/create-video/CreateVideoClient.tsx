@@ -2691,7 +2691,7 @@ function VideoCreator({
     // boxes those words mention, placed or not, so a rewrite never takes a box's mention out
     // (2026-11-03). None at all leaves the field out, as it always did.
     const enhancerReferencesBeside = (references: Array<{ handle: string; displayName: string; kind?: 'video' | 'audio' }>, words: string) => {
-        const kept = withRemixSlotEnhancerReferences(references, openRemixSlots, words);
+        const kept = withRemixSlotEnhancerReferences(references, openRemixSlots, words, { clips: clipsTakeNames, tracks: tracksTakeNames });
         return kept.length > 0 ? kept : undefined;
     };
     const buildSinglePromptQualityContext = () => ({
@@ -2990,7 +2990,10 @@ function VideoCreator({
                 setPickedInputSide('frames');
             } else if (!edits.byHand('inputSide')) {
                 setPickedInputSide(
-                    remixSlotsInputSide(slots, { clipsBesideSides: formModelId === 'kling-3.0-video' })
+                    remixSlotsInputSide(slots, {
+                        clipsBesideSides: formModelId === 'kling-3.0-video',
+                        clipsTakeHandles: formAffordances.referenceVideos.takesNames,
+                    })
                     ?? (restoredVideoInputs?.referenceMode === 'elements' ? 'references' : 'frames'),
                 );
             }

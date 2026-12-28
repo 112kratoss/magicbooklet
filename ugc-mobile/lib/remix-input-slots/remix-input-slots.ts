@@ -443,18 +443,29 @@ export function remixSlotMentionsMessage(
  * box with nothing to answer (2026-11-03). A box the words do not mention has nothing to keep, and is
  * no reference the run has. A box once filled is its reference's, which the run sends under the same
  * handle. Each handle once, the run's first.
+ *
+ * A clip's or a track's box says it is one (`kind`) where the chosen model reads that kind by its number
+ * (`byNumber`), as each client says it of one it sends: the enhancer then writes the handle in the
+ * number's place, and never has all the file holds preserved (2026-12-28 review). Kling 3.0's clips are
+ * named elements, which it reads as it does pictures.
  */
 export function withRemixSlotEnhancerReferences<T extends { handle: string; displayName: string }>(
   references: readonly T[],
-  slots: readonly Pick<RemixInputSlot, 'handle' | 'name'>[],
+  slots: readonly Pick<RemixInputSlot, 'kind' | 'handle' | 'name'>[],
   prompt: string | null | undefined,
-): Array<T | { handle: string; displayName: string }> {
+  byNumber: { clips?: boolean; tracks?: boolean } = {},
+): Array<T | { handle: string; displayName: string; kind?: 'video' | 'audio' }> {
   const mentioned = promptHandles(prompt);
   const kept = new Set(references.map((reference) => reference.handle));
   const boxes = slots.flatMap((slot) => {
     if (!slot.handle || !mentioned.has(slot.handle) || kept.has(slot.handle)) return [];
     kept.add(slot.handle);
-    return [{ handle: slot.handle, displayName: remixSlotFillNaming(slot).displayName }];
+    const { kind } = slot;
+    return [{
+      handle: slot.handle,
+      displayName: remixSlotFillNaming(slot).displayName,
+      ...((kind === 'video' && byNumber.clips) || (kind === 'audio' && byNumber.tracks) ? { kind } : {}),
+    }];
   });
   return [...references, ...boxes];
 }
