@@ -6509,6 +6509,10 @@ function ReferenceDetailsOverlay({
   useHardwareBack(visible, onClose);
   const [renameStatus, setRenameStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const renameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The name as it is typed, until the field is left. The draft keeps a name without its outer spaces,
+  // and never a subject without one, so a field that showed the draft's own took back the space after a
+  // word ("Dance loop" came out "Danceloop") and the last letter of a subject's name being replaced.
+  const [typedName, setTypedName] = useState<string | null>(null);
 
   // The keyboard goes with whatever had it. Opening over the prompt while it
   // is being typed in takes the keyboard from it, as a Modal's window did by
@@ -6528,6 +6532,7 @@ function ReferenceDetailsOverlay({
   const shownId = content?.media.id;
   useEffect(() => {
     setRenameStatus('idle');
+    setTypedName(null);
     if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
     return () => {
       if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
@@ -6546,12 +6551,15 @@ function ReferenceDetailsOverlay({
   const accessibleName = mediaAccessibleName(shown);
   const motion = sheetMotion(drag, presentation);
 
-  const markRenameSaved = () => {
+  const leaveNameField = () => {
+    setTypedName(null);
+    if (renameStatus !== 'saving') return;
     if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
     setRenameStatus('saved');
   };
 
   const handleRename = (displayName: string) => {
+    setTypedName(displayName);
     onRename(displayName);
     setRenameStatus('saving');
     if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
@@ -6610,9 +6618,9 @@ function ReferenceDetailsOverlay({
                 <Text style={{ color: theme.colors.muted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' }}>{`${nounLabel} name`}</Text>
                 <TextInput
                   accessibilityLabel={`${nounLabel} name for ${accessibleName}`}
-                  value={shown.displayName}
+                  value={typedName ?? shown.displayName}
                   onChangeText={handleRename}
-                  onBlur={renameStatus === 'saving' ? markRenameSaved : undefined}
+                  onBlur={leaveNameField}
                   placeholder={`${nounLabel} name`}
                   placeholderTextColor={theme.colors.faint}
                   style={{ minHeight: 52, borderRadius: appTheme.radii.md, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.surfaceInset, color: theme.colors.text, paddingHorizontal: 14, fontSize: 14, fontWeight: '700' }}

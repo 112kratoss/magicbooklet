@@ -704,6 +704,21 @@ function findPressableByLabelPrefix(root: renderer.ReactTestInstance, prefix: st
   ));
 }
 
+/** The name field of the open details sheet, a reference's or a subject's, whatever it is called by now. */
+function shownNameField(tree: renderer.ReactTestRenderer) {
+  return tree.root.find((node) => (
+    String(node.type) === 'textinput' && /^(?:Reference|Subject) name for /.test(String(node.props.accessibilityLabel))
+  ));
+}
+
+/** Types on the end of the name field a key at a time, as on a phone: each key goes after what the field shows by then. */
+function typeOnName(tree: renderer.ReactTestRenderer, keys: string) {
+  for (const key of keys) {
+    const { value, onChangeText } = shownNameField(tree).props;
+    renderer.act(() => { onChangeText(`${value}${key}`); });
+  }
+}
+
 /** The action sheets the test's screen asks for, in order; the app's host is not mounted here. */
 function captureActionSheets() {
   const sheets: ActionSheetRequest[] = [];
@@ -4018,6 +4033,35 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
       renderer.act(() => finishAnimations());
       expect(collectText(tree.root)).not.toContain('Reference details');
+    });
+
+    // The draft keeps a name without its outer spaces, and the field drawn from the draft lost the space
+    // after a word as it was typed: "Dance loop" came out "Danceloop", and answered to @danceloop.
+    it('keeps the space between two words of a name as it is typed, and stores the name without its outer ones', async () => {
+      const tree = await openHeroDetails();
+      renderer.act(() => { shownNameField(tree).props.onChangeText(''); });
+      typeOnName(tree, 'Dance ');
+      expect(shownNameField(tree).props.value).toBe('Dance ');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Open details for Dance' })).toBeTruthy();
+
+      typeOnName(tree, 'loop ');
+      expect(shownNameField(tree).props.value).toBe('Dance loop ');
+      expect(collectText(tree.root)).toContain('Insert @dance_loop');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Open details for Dance loop' })).toBeTruthy();
+
+      // Left, the field shows the name the draft keeps.
+      renderer.act(() => { shownNameField(tree).props.onBlur(); });
+      expect(shownNameField(tree).props.value).toBe('Dance loop');
+    });
+
+    it('opens on the stored name after closing on a name still being typed', async () => {
+      const tree = await openHeroDetails();
+      typeOnName(tree, ' ');
+      expect(shownNameField(tree).props.value).toBe('hero ');
+      // Closed with the field never left: no blur reaches it here.
+      renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Close reference details' }).props.onPress(); });
+      renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Open details for hero' }).props.onPress(); });
+      expect(shownNameField(tree).props.value).toBe('hero');
     });
 
     /** The sheet's preview, and the panel whose first layout its slide waits for. */
@@ -9151,6 +9195,26 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
             'https://cdn.example.com/hero-side-renewed.png',
           ]);
           expect(generateButton(tree).props.disabled).toBe(false);
+        });
+
+        it('takes a new name of two words, typed over the old one, and its mention follows', async () => {
+          catalogState.catalog = parityCatalog([parityKlingO3()]);
+          memory.set(ordinaryKey, heroDraft({}));
+          const tree = await open(<MediaCreationScreen initialTool="video" />);
+          renderer.act(() => { labelled(tree.root, 'Open details for Hero, @hero').props.onPress(); });
+          for (const name of ['Her', 'He', 'H', '']) {
+            renderer.act(() => { shownNameField(tree).props.onChangeText(name); });
+            expect(shownNameField(tree).props.value).toBe(name);
+          }
+          typeOnName(tree, 'Lead role');
+          expect(shownNameField(tree).props.value).toBe('Lead role');
+          await settle();
+
+          expect(storedDrafts().video).toMatchObject({
+            prompt: expect.stringContaining('@lead_role'),
+            subjects: [expect.objectContaining({ displayName: 'Lead role', handle: '@lead_role' })],
+          });
+          expect(storedDrafts().video.prompt).not.toContain('@hero');
         });
 
         // A model without a subjects slot keeps a draft's subjects, as it keeps references: they wait apart
