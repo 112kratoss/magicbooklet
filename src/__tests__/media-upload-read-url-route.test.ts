@@ -7,8 +7,8 @@ const requireIdentityMock = vi.hoisted(() => vi.fn());
 const rpcMock = vi.fn(async () => ({
   data: {
     allowed: true,
-    limit: 120,
-    remaining: 119,
+    limit: 420,
+    remaining: 419,
     retryAfterSeconds: 0,
     resetAt: '2026-06-22T06:30:00.000Z',
   },
@@ -56,8 +56,8 @@ describe('/api/uploads/media/read-url route', () => {
     rpcMock.mockResolvedValue({
       data: {
         allowed: true,
-        limit: 120,
-        remaining: 119,
+        limit: 420,
+        remaining: 419,
         retryAfterSeconds: 0,
         resetAt: '2026-06-22T06:30:00.000Z',
       },
@@ -141,7 +141,7 @@ describe('/api/uploads/media/read-url route', () => {
     expect(rpcMock).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'temporary-media-upload:read-url',
       p_subject_key: 'user-1',
-      p_limit: 120,
+      p_limit: 420,
       p_window_seconds: 600,
     });
     expect(storageFromMock).toHaveBeenCalledWith('uploads');
@@ -212,7 +212,7 @@ describe('/api/uploads/media/read-url route', () => {
     rpcMock.mockResolvedValueOnce({
       data: {
         allowed: false,
-        limit: 120,
+        limit: 420,
         remaining: 0,
         retryAfterSeconds: 31,
         resetAt: '2026-06-22T06:30:00.000Z',

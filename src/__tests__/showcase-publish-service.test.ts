@@ -3822,7 +3822,7 @@ describe('a creation’s new post and its posting defaults', () => {
   });
 
   it('refuses removed inputs named wrongly', async () => {
-    for (const leaveOutGenerationReferenceIds of ['row-face', [42], Array.from({ length: 65 }, (_, index) => `row-${index}`)]) {
+    for (const leaveOutGenerationReferenceIds of ['row-face', [42], Array.from({ length: 81 }, (_, index) => `row-${index}`)]) {
       const { result } = await publish({ allowRemixes: true, leaveOutGenerationReferenceIds, resourceBundle: recipe('free') });
       expect(result).toEqual({ ok: false, status: 400, body: { error: 'leaveOutGenerationReferenceIds must list saved input ids.' } });
     }

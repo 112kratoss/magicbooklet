@@ -753,9 +753,11 @@ export const GENERATION_PRESET_QUOTE_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+// A run may carry 70 files (HappyWan: 50 pictures, 10 clips, 10 tracks), so two full sets fit in
+// ten minutes. The bytes a user may have staged at once are bounded apart (upload-byte-admission).
 export const TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT = {
   scope: 'temporary-media-upload:sign',
-  limit: 60,
+  limit: 140,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -763,13 +765,14 @@ export const TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT = {
 // idempotent client retries across every upload surface.
 export const UPLOAD_FINALIZE_RATE_LIMIT = {
   scope: 'upload:finalize',
-  limit: 120,
+  limit: 280,
   windowSeconds: 10 * 60,
 } as const;
 
+// One link for each upload, and one for each file already staged every time its run is sent again.
 export const TEMPORARY_MEDIA_UPLOAD_READ_URL_RATE_LIMIT = {
   scope: 'temporary-media-upload:read-url',
-  limit: 120,
+  limit: 420,
   windowSeconds: 10 * 60,
 } as const;
 

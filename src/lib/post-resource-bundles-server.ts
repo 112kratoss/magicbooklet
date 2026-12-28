@@ -710,8 +710,8 @@ export function withoutLockedCreationPromptItem(
   return { ...bundle, resources: { ...bundle.resources, items: settled } };
 }
 
-/** How many removed inputs a save may name: more than a creation keeps. */
-const MAX_LEFT_OUT_GENERATION_REFERENCES = 64;
+/** How many removed inputs a save may name: more than a creation keeps (`MAX_INPUT_ASSETS`). */
+const MAX_LEFT_OUT_GENERATION_REFERENCES = 80;
 
 /** The refusal of a save that names its removed inputs wrongly (`readLeftOutGenerationReferenceIds`). */
 export const LEFT_OUT_GENERATION_REFERENCES_ERROR = 'leaveOutGenerationReferenceIds must list saved input ids.';
@@ -719,7 +719,7 @@ export const LEFT_OUT_GENERATION_REFERENCES_ERROR = 'leaveOutGenerationReference
 /**
  * The saved inputs a publish or an edit says the creator took out of the creation's recipe with its
  * remove buttons (`leaveOutGenerationReferenceIds`, remix plan, phase 2): none when it names none,
- * and null, which the save refuses, when it sends anything but a list of at most 64 ids, each a
+ * and null, which the save refuses, when it sends anything but a list of at most 80 ids, each a
  * non-empty string of at most 64 characters.
  */
 export function readLeftOutGenerationReferenceIds(value: unknown): Set<string> | null {

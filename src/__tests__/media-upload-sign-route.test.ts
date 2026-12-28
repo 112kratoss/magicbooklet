@@ -61,8 +61,8 @@ describe('/api/uploads/media/sign route', () => {
       return {
         data: {
           allowed: mediaSignRateAllowed,
-          limit: 60,
-          remaining: mediaSignRateAllowed ? 59 : 0,
+          limit: 140,
+          remaining: mediaSignRateAllowed ? 139 : 0,
           retryAfterSeconds: mediaSignRateAllowed ? 0 : 44,
           resetAt: '2026-06-21T06:30:00.000Z',
         },
@@ -165,7 +165,7 @@ describe('/api/uploads/media/sign route', () => {
     expect(rpcMock).toHaveBeenCalledWith('check_backend_rate_limit', {
       p_scope: 'temporary-media-upload:sign',
       p_subject_key: 'user-1',
-      p_limit: 60,
+      p_limit: 140,
       p_window_seconds: 600,
     });
     expect(storageFromMock).toHaveBeenCalledWith('uploads');

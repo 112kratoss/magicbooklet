@@ -112,6 +112,7 @@ import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-se
 import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import {
   buildUnifiedGenerationQuoteInput,
+  MAX_INPUT_ASSETS,
   parseUnifiedGenerationRequest,
 } from '@/lib/unified-generation-start-service';
 
@@ -497,7 +498,7 @@ const INPUT_COUNTS = z.object({
   characters: z.int().min(0).optional(),
 }).describe('How many inputs of each kind the run will carry, so the quote prices them. Pictures counted here are read as references; for a run of a start frame (and an end frame) on a model whose get_model lists a referenceMode control, also send settings.referenceMode "frames".');
 const INPUT_METADATA = z.object({
-  reference_video_durations_seconds: z.array(z.number().nonnegative()).max(64).optional()
+  reference_video_durations_seconds: z.array(z.number().nonnegative()).max(MAX_INPUT_ASSETS).optional()
     .describe('The length of each reference clip in seconds, required for a slot get_model marks durationMetadata "required". It does not carry over to create_media, which takes each one as its input\'s duration_seconds. A COST_CHANGED answer with measured_inputs gives you the lengths to send.'),
 }).optional();
 const GENERATION_ID = z.uuid().describe('The generation_id create_media or list_creations gave.');
@@ -985,7 +986,7 @@ const createMediaTool = defineTool({
       duration: z.number().positive().optional().describe('Seconds.'),
       settings: SETTINGS.optional(),
     })).max(20).optional().describe('A multi-shot story on models that support it; settings.duration must equal the shots\' total.'),
-    inputs: z.array(CREATE_MEDIA_INPUT).max(64).optional(),
+    inputs: z.array(CREATE_MEDIA_INPUT).max(MAX_INPUT_ASSETS).optional(),
     source_generation_id: z.uuid().optional().describe('The creation this run remixes, when it is one.'),
     expected_cost_credits: z.int().min(0).describe('The cost_credits quote_generation gave for this run. The run is refused, not charged more, if the price is higher now.'),
     idempotency_key: z.string().min(1).max(256).describe('Your own key for this run, a UUID you mint. Exactly the same call sent again with the same key returns the run started under it instead of starting another, so a retry after a timeout or a dropped connection must reuse it. The key is tied to the call it first came with: any other call under it is refused (IDEMPOTENCY_KEY_REUSED), a url signed again included. One you changed after its first call was refused or answered COST_CHANGED needs a new key; one whose answer never came is repeated unchanged, even with a url that has run out.'),

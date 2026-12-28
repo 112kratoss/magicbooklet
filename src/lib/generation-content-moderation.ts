@@ -32,13 +32,13 @@
  * request goes ahead on the word gate alone and the miss is logged: failing closed
  * would stop every creation whenever OpenAI is down. A picture it could not check
  * is different, since no word gate reads pictures: the caller refuses the start,
- * so neither a slow file, a quota used up by refused starts nor a 33rd picture
- * gets one through.
+ * so neither a slow file, a quota used up by refused starts nor a picture past
+ * `MAX_MODERATED_IMAGES` gets one through.
  *
  * A picture goes to OpenAI as small copies the server makes of it
  * (`moderation-image-copy`), not by its URL: OpenAI could not download a
- * creator's own 2K PNGs (2026-12-12). A picture with no copy by
- * `MODERATION_IMAGE_COPY_BUDGET_MS` goes by its URL, as every picture did
+ * creator's own 2K PNGs (2026-12-12). A picture with no copy in time
+ * (`moderationImageCopyBudgetMs`) goes by its URL, as every picture did
  * before. A copy OpenAI cannot answer about leaves its picture unchecked, as a
  * URL it cannot download does; the URL is not tried after it.
  *
@@ -53,7 +53,11 @@ import { moderationImageCopy } from '@/lib/moderation-image-copy';
 export const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
 export const OPENAI_MODERATION_MODEL = 'omni-moderation-latest';
 export const GENERATION_CONTENT_MODERATION_TIMEOUT_MS = 4_000;
-export const MAX_MODERATED_IMAGES = 32;
+/**
+ * The most pictures one start is checked for, so the most it can send: HappyWan's 50
+ * (`generation-input-asset-cap.test.ts` holds this to every model's own cap).
+ */
+export const MAX_MODERATED_IMAGES = 50;
 /**
  * What one request asks about, so that it answers within the timeout: 8 texts of 32,500
  * characters took 2.2 seconds (2026-12-23). A longer text goes in a request of its own.
@@ -65,10 +69,22 @@ const TEXT_REQUEST_CONCURRENCY = 4;
 /** Copies made at once: each holds a picture of up to an upload's size while it is shrunk. */
 export const MODERATION_IMAGE_COPY_CONCURRENCY = 4;
 /**
- * All of a start's copies, from the start of the check: at most this long
- * before the pictures still without one go by URL, whatever their number.
+ * All of a start's copies, from the start of the check: at least this long
+ * before the pictures still without one go by URL.
  */
 export const MODERATION_IMAGE_COPY_BUDGET_MS = 6_000;
+/**
+ * What each picture adds once a start has more than the least above covers. Fifty 10 MB PNGs took
+ * 8 seconds on one core of an M-series Mac (2026-12-28), more than the six, and a server's core is
+ * slower: the last ones would have gone by URL, which OpenAI cannot download at that size, and the
+ * start been refused. Fifty have 20 seconds, well inside the app's two minutes for a start.
+ */
+export const MODERATION_IMAGE_COPY_BUDGET_PER_IMAGE_MS = 400;
+
+/** How long a start with this many pictures waits for their copies. */
+export function moderationImageCopyBudgetMs(imageCount: number): number {
+  return Math.max(MODERATION_IMAGE_COPY_BUDGET_MS, imageCount * MODERATION_IMAGE_COPY_BUDGET_PER_IMAGE_MS);
+}
 
 export type GenerationContentModerationVerdict =
   | { outcome: 'allowed' }
@@ -256,7 +272,7 @@ export async function moderateGenerationContent(
     timeoutMs: deps.timeoutMs ?? GENERATION_CONTENT_MODERATION_TIMEOUT_MS,
   };
   const makeCopies = deps.imageCopy ?? moderationImageCopy;
-  const copyDeadline = AbortSignal.timeout(MODERATION_IMAGE_COPY_BUDGET_MS);
+  const copyDeadline = AbortSignal.timeout(moderationImageCopyBudgetMs(checkedImageUrls.length));
   const imageCopies = (url: string) => makeCopies(url, copyDeadline).catch(() => null);
   // One request for each copy of a picture (two for one with transparency), or for its URL.
   const checkPicture = async (copies: Promise<string[] | null>, url: string): Promise<ModerationResult[]> => {

@@ -5,6 +5,7 @@ vi.mock('@/lib/moderation-image-copy', () => ({ moderationImageCopy: vi.fn(async
 
 import {
   MAX_MODERATED_IMAGES,
+  moderationImageCopyBudgetMs,
   MODERATED_CHARACTERS_PER_REQUEST,
   MODERATED_TEXTS_PER_REQUEST,
   OPENAI_MODERATION_ENDPOINT,
@@ -242,6 +243,22 @@ describe('moderateGenerationContent', () => {
     expect(deadlines).toHaveLength(6);
     expect(new Set(deadlines).size).toBe(1);
     expect(deadlines[0].aborted).toBe(false);
+  });
+
+  it('gives a start with many pictures longer for its copies, and none less than six seconds', () => {
+    // Fifty 10 MB PNGs took 8 seconds on one fast core: at a flat six the last went by URL.
+    expect(moderationImageCopyBudgetMs(1)).toBe(6_000);
+    expect(moderationImageCopyBudgetMs(15)).toBe(6_000);
+    expect(moderationImageCopyBudgetMs(30)).toBe(12_000);
+    expect(moderationImageCopyBudgetMs(MAX_MODERATED_IMAGES)).toBe(20_000);
+  });
+
+  it("checks every one of HappyWan's fifty pictures", async () => {
+    const fetchImpl = vi.fn<FetchImpl>(async () => answer([clean]));
+    const imageUrls = Array.from({ length: 50 }, (_, index) => `https://cdn.example.com/${index}.png`);
+    await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl }))
+      .resolves.toEqual({ outcome: 'allowed' });
+    expect(fetchImpl).toHaveBeenCalledTimes(50);
   });
 
   it('makes at most four copies at once', async () => {

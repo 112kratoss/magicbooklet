@@ -396,7 +396,7 @@ type StagedUpload = { storagePath: string; signedUrl: string; uploadedAt: number
  * A reference file staged for a run: the object uploaded for an earlier run, under a
  * fresh link, while it is younger than STAGED_UPLOAD_REUSE_MS, or a new upload. Every
  * press used to upload every reference again, each one a sign request against the
- * limit of 60 a user per 10 minutes. An object the sweep took anyway answers
+ * account's limit (`TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT`). An object the sweep took anyway answers
  * MEDIA_OBJECT_NOT_FOUND, and the file goes up again. `press`: the account it goes up
  * for, and the signal that stops it (another owner's form taking this one's place),
  * then or as it ends, so nothing keeps it.
