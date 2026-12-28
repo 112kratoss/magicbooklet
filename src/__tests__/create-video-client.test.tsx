@@ -1462,6 +1462,34 @@ describe('CreateVideoClient Kling video elements', () => {
           ]);
         });
 
+        // The saved references and the picks can share a handle across kinds, and only the kinds the store
+        // held were named again: a saved picture and a picked clip both answered to "@dance" (2026-12-28 review).
+        it.each([
+          ['the saved picture, which the saved words name', null, ['@dance', '@dance_2']],
+          ['the clip picked, which the words typed meanwhile name', 'She moves like @dance across the bridge', ['@dance_2', '@dance']],
+        ])('leaves a handle a saved picture and a picked clip would both hold to %s', async (_, typed, [pictures, clips]) => {
+          loadCreatorDraftMock.mockResolvedValue({ prompt: '@dance walks the pier', modelId: 'seedance-2-5' });
+          const answerSaved = holdSavedReferences();
+          const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
+          if (typed) fireEvent.change(promptField(), { target: { value: typed } });
+          await KINDS.clip.pick(view.container);
+          const nameField = screen.getByPlaceholderText('Rename clip');
+          fireEvent.change(nameField, { target: { value: 'Dance' } });
+          fireEvent.keyDown(nameField, { key: 'Enter' });
+          await screen.findByRole('button', { name: 'Insert @dance' });
+
+          await answerSaved({ pictures: [{ id: 'saved', displayName: 'Dance', handle: '@dance', file: picture('saved') }] });
+
+          await waitFor(() => expect(promptField()).toHaveValue(typed ?? '@dance walks the pier'));
+          const inserts = (kind: 'images' | 'videos') => within(screen.getByRole('list', { name: `Reference ${kind}` }))
+            .getAllByRole('button', { name: /^Insert @/ }).map((button) => button.getAttribute('aria-label'));
+          expect(inserts('images')).toEqual([`Insert ${pictures}`]);
+          expect(inserts('videos')).toEqual([`Insert ${clips}`]);
+          // Kept as they now read, so the next visit has them so too.
+          await waitFor(() => expect(setPersistedMediaRecordsMock.mock.calls.filter(([key]) => key === 'create-video:reference-videos:user-1').at(-1)?.[1].map((record) => record.handle)).toEqual([clips]));
+          expect(setPersistedImageElementRecordsMock.mock.calls.at(-1)?.[1].map((record) => record.handle) ?? ['@dance']).toEqual([pictures]);
+        });
+
         it('keeps a clip marked as the layout first and the only one, with its lines in the prompt', async () => {
           const answerSaved = holdSavedReferences();
           const view = render(<CreateVideoClient prefill={{ model: 'seedance-2-5' }} />);
@@ -2167,6 +2195,71 @@ describe('CreateVideoClient Kling video elements', () => {
         const kept = sent.find((input) => input.storagePath === original.storagePath);
         expect(kept?.handle).toMatch(/^@/);
         expect(kept?.handle).not.toBe('@video_reference_1');
+      });
+
+      // One prompt names pictures, clips and tracks from one set, so the side whose words the page shows
+      // keeps its handles whatever kind the other side's holder is (2026-12-28 review): settled a kind at a
+      // time, the original's picture took "@dance" from the clip the creator's words meant.
+      describe('where the original’s reference and one of another kind the creator added share a handle', () => {
+        const DANCING_PICTURE = { ...LEAD, displayName: 'Dance', handle: '@dance' };
+        const DANCING_CLIP = { ...CLIP, label: 'Dance', handle: '@dance' };
+        const promptField = () => screen.getByPlaceholderText(/^Describe the .+ scene in rich cinematic detail/);
+        const FIELDS = {
+          picture: ['input[type="file"][accept="image/*"][multiple]', 'Rename element', 'own.png', 'image/png'],
+          clip: ['input[type="file"][accept="video/*"]', 'Rename clip', 'own.mp4', 'video/mp4'],
+          track: ['input[type="file"][accept="audio/*"]', 'Rename track', 'own.mp3', 'audio/mpeg'],
+        } as const;
+
+        /** The remix, opened on MiniMax H3 with the creator's own file added and named Dance before it is answered. */
+        async function remixBesideOwn(
+          video: Partial<NonNullable<RemixSourceBundle['inputs']['video']>>,
+          { own, words }: { own: keyof typeof FIELDS; words?: string },
+        ) {
+          modelCatalogState.summaries = [{ id: 'minimax-h3', kind: 'video', displayName: 'MiniMax H3', description: 'Test clip-capable video model' }];
+          let release: () => void = () => undefined;
+          const bundle = remixOf('minimax-h3', { elements: [], ...video });
+          stubRemix({ ...bundle, generation: { ...bundle.generation, prompt: 'Follow @dance along the harbour' } }, { hold: new Promise<void>((resolve) => { release = resolve; }) });
+          const view = render(<CreateVideoClient prefill={{ remixId: 'gen-1', remixPostId: 'post-1' }} />);
+          await waitFor(() => expect(remixReads()).toHaveLength(1));
+
+          chooseModel(view.container, 'MiniMax H3');
+          await chooseInputs('References');
+          const [field, renameField, name, type] = FIELDS[own];
+          fireEvent.change(view.container.querySelector<HTMLInputElement>(field)!, { target: { files: [new File(['own'], name, { type })] } });
+          const nameField = await screen.findByPlaceholderText(renameField);
+          fireEvent.change(nameField, { target: { value: 'Dance' } });
+          fireEvent.keyDown(nameField, { key: 'Enter' });
+          await screen.findByRole('button', { name: 'Insert @dance' });
+          if (words) fireEvent.change(promptField(), { target: { value: words } });
+          await act(async () => release());
+          await waitFor(() => expect(screen.getAllByRole('button', { name: /^Insert @/ }).length).toBeGreaterThan(1));
+
+          fireEvent.click(generateButton());
+          await waitFor(() => expect(postedRun()).toBeDefined());
+          const sent = postedRun().inputs as Array<Record<string, unknown>>;
+          return {
+            prompt: postedRun().prompt,
+            handles: sent.map((input) => input.handle),
+            named: sent.filter((input) => input.handle === '@dance').map((input) => input.url),
+          };
+        }
+        const OWN = (name: string) => `https://signed.example.com/uploads/user-1/${name}`;
+
+        it('keeps it on the creator’s clip while their words stay, and names the original’s picture past it', async () => {
+          const words = 'She moves like @dance across the harbour';
+          const run = await remixBesideOwn({ elements: [DANCING_PICTURE] }, { own: 'clip', words });
+          expect(run).toEqual({ prompt: words, handles: ['@dance_2', '@dance'], named: [OWN('own.mp4')] });
+        });
+
+        it('keeps it on the original’s clip where its words come back, and names the creator’s picture past it', async () => {
+          const run = await remixBesideOwn({ referenceVideos: [DANCING_CLIP] }, { own: 'picture' });
+          expect(run).toEqual({ prompt: 'Follow @dance along the harbour', handles: ['@dance_2', '@dance'], named: [CLIP.url] });
+        });
+
+        it('keeps it on the original’s clip beside the creator’s track, which is read after it', async () => {
+          const run = await remixBesideOwn({ referenceVideos: [DANCING_CLIP] }, { own: 'track' });
+          expect(run).toEqual({ prompt: 'Follow @dance along the harbour', handles: ['@dance', '@dance_2'], named: [CLIP.url] });
+        });
       });
 
       const START = {
@@ -8363,7 +8456,11 @@ describe('CreateVideoClient Kling video elements', () => {
       expect(temporaryUploadMock).not.toHaveBeenCalled();
     });
 
-    it('restores an older run’s prepared clip by the link it was prepared from, not by its id', async () => {
+    it.each([
+      ['older run’s', undefined, '@video_reference_1'],
+      // Whose files were never copied, so the settings are all that say how its prompt names them.
+      ['run’s with its handles in its settings, a', ['@dance', '@lost'], '@dance'],
+    ])('restores an %s prepared clip by the link it was prepared from, not by its id', async (_whose, referenceVideoHandles, handle) => {
       const link = 'https://signed.example.com/uploads/owner-1/dance.mp4';
       stubRemix({
         generation: { id: 'gen-1', title: 'Dance', prompt: 'Swap the dancer for the reference', category: 'video', model: 'seedance-2-5' },
@@ -8372,6 +8469,7 @@ describe('CreateVideoClient Kling video elements', () => {
         workflowSettings: {
           model: 'seedance-2-5',
           referenceVideoUrls: ['asset-clip-9', 'asset-without-link'],
+          ...(referenceVideoHandles ? { referenceVideoHandles } : {}),
           seedanceAssets: {
             videos: [
               { assetId: 'asset-clip-9', assetType: 'Video', status: 'active', sourceUrl: link, error: null, lastCheckedAt: null },
@@ -8388,7 +8486,7 @@ describe('CreateVideoClient Kling video elements', () => {
       await waitFor(() => expect(postedStarts()).toHaveLength(1));
 
       const clips = postedStarts()[0].body.inputs.filter((input) => input.slot === 'videoReferences');
-      expect(clips).toEqual([expect.objectContaining({ url: link, assetId: 'asset-clip-9' })]);
+      expect(clips).toEqual([expect.objectContaining({ url: link, assetId: 'asset-clip-9', handle })]);
     });
 
     // The start charges its own price up to the one the creator was shown, and refuses a

@@ -9,6 +9,7 @@ import {
 
 import { logBackendError, logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
 import { extractPromptHandles } from '@/lib/image-elements';
+import { referenceMediaName } from '@/lib/reference-media-names';
 import {
   BRIEF_PLAN_JSON_SCHEMA,
   BRIEF_PLANNER_SYSTEM_PROMPT,
@@ -1391,7 +1392,7 @@ export function applyPromptEnhancementSafeguardsWithMetadata(
 
   if (context?.elementEnhancementMode !== 'append-only') {
     const appliedSafeguards: AppliedPromptEnhancementSafeguard[] = [];
-    let preservedPrompt = preserveNamedHandles(originalPrompt, enhancedPrompt, context);
+    let preservedPrompt = preserveNamedHandles(originalPrompt, enhancedPrompt, context, selectedModel);
     if (preservedPrompt !== enhancedPrompt) {
       appliedSafeguards.push({
         code: 'restored_named_handles',
@@ -1449,40 +1450,65 @@ export function applyPromptEnhancementSafeguardsWithMetadata(
 }
 
 /**
+ * The creator's @handle in place of a model's own name for the clip or track it was given to ("Video1",
+ * also written "Video 1"), and once where the writer set the two side by side ("Video1 (@dance)").
+ */
+function withHandleForName(prompt: string, handle: string, name: string): string {
+  const named = `(?<![\\p{L}\\p{N}_@])${escapeRegExp(name).replace(/\s*(\d+)$/, '\\s?$1')}(?![\\p{L}\\p{N}_]|\\.\\d)`;
+  const mention = `(?<![\\p{L}\\p{N}_@])${escapeRegExp(handle)}(?![\\p{L}\\p{N}_])`;
+  // On one line: a name that ends a line and one that opens the next are two mentions.
+  const beside = (first: string, second: string) => (
+    `${first}(?:[ \\t]*\\([ \\t]*${second}[ \\t]*\\)|[ \\t]*\\[[ \\t]*${second}[ \\t]*\\]|,[ \\t]*${second},|[ \\t]*(?:\\bis\\b|[:=/–—-])?[ \\t]*${second})`
+  );
+  return prompt.replace(new RegExp(`${beside(named, mention)}|${beside(mention, named)}|${named}`, 'giu'), () => handle);
+}
+
+/**
  * A handle the user mentioned is how a generation finds its reference: if the
  * enhancement dropped one, name it again rather than ship a prompt that lost
  * it. Mentions are read the way a generation reads them, so "@serum-style"
  * mentions "@serum" and the "@serum" of an address does not.
+ *
+ * A clip's or a track's mention is sent as the name `selectedModel` reads that file by, so where the
+ * writer used that name the handle stands instead: both were sent as "Video1 (Video1)". One dropped whole
+ * comes back with no more said of it than that it is a reference: what is kept of a picture's subject is
+ * not what a clip of dance steps is given for.
  */
 function preserveNamedHandles(
   originalPrompt: string,
   enhancedPrompt: string,
-  context?: EnhancerContext
+  context?: EnhancerContext,
+  selectedModel?: string
 ): string {
-  const declaredHandles = new Set(
-    (context?.elementReferences ?? [])
-      .map((element) => element.handle)
-      .filter((handle): handle is string => typeof handle === 'string' && handle.length > 0)
-  );
-
-  if (declaredHandles.size === 0) {
-    return enhancedPrompt;
-  }
-
+  const references = (context?.elementReferences ?? []).filter(({ handle }) => typeof handle === 'string' && handle.length > 0);
+  const declaredHandles = new Set(references.map(({ handle }) => handle));
   const originalHandles = extractPromptHandles(originalPrompt).filter((handle) => declaredHandles.has(handle));
   if (originalHandles.length === 0) {
     return enhancedPrompt;
   }
 
-  const enhancedHandles = new Set(extractPromptHandles(enhancedPrompt));
-  const missingHandles = originalHandles.filter((handle) => !enhancedHandles.has(handle));
-
-  if (missingHandles.length === 0) {
-    return enhancedPrompt;
+  let named = enhancedPrompt;
+  for (const kind of ['video', 'audio'] as const) {
+    references.filter((reference) => reference.kind === kind).forEach(({ handle }, index) => {
+      const name = selectedModel && originalHandles.includes(handle) ? referenceMediaName(selectedModel, kind, index + 1) : null;
+      if (name) named = withHandleForName(named, handle, name);
+    });
   }
 
-  const restoredHandles = missingHandles.join(', ');
-  return `${enhancedPrompt.trim()} Preserve the named reference elements ${restoredHandles} exactly as referenced.`;
+  const enhancedHandles = new Set(extractPromptHandles(named));
+  const missingHandles = originalHandles.filter((handle) => !enhancedHandles.has(handle));
+  if (missingHandles.length === 0) {
+    return named;
+  }
+
+  const media = new Set(references.flatMap(({ handle, kind }) => (kind ? [handle] : [])));
+  const elements = missingHandles.filter((handle) => !media.has(handle));
+  const files = missingHandles.filter((handle) => media.has(handle));
+  return [
+    named.trim(),
+    elements.length > 0 ? `Preserve the named reference elements ${elements.join(', ')} exactly as referenced.` : '',
+    files.length > 0 ? `Refer to ${listWithAnd(files)}.` : '',
+  ].filter(Boolean).join(' ');
 }
 
 /**

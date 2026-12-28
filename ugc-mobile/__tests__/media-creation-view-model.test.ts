@@ -37,6 +37,7 @@ import {
   VIDEO_MODELS,
   withClipHandles,
   withCreatorMediaHandle,
+  withRemixSidesNamed,
   withTrackHandles,
   type MediaDraft,
   type VideoCreationDraft,
@@ -169,19 +170,23 @@ describe('media creation view model', () => {
       displayName: 'Dance Loop',
       handle: undefined,
     });
-    expect(renameMediaDraft(imageReference(), '')).toMatchObject({
-      displayName: '',
-      handle: undefined,
-    });
   });
 
-  // Rename runs at every keystroke and an emptied name has no handle, so a clip that kept a handle
-  // only while it held one lost it for good on the way to a new name. Its slot says whether it has one.
-  it('gives a clip its handle back after its name was emptied, where its slot names clips', () => {
-    const emptied = renameMediaDraft({ ...videoReference(), handle: '@reference_motion' }, '', true);
-    expect(emptied).toMatchObject({ displayName: '', handle: undefined });
-    expect(renameMediaDraft(emptied, 'Dance Loop', true)).toMatchObject({ displayName: 'Dance Loop', handle: '@dance_loop' });
-    expect(renameMediaDraft(emptied, 'Dance Loop')).toMatchObject({ displayName: 'Dance Loop', handle: undefined });
+  // Rename runs at every keystroke, and a name is most often emptied on the way to a new one: a handle that
+  // went with it took the words' mentions along, and the new name brought neither back (2026-12-28 review).
+  it('keeps a reference’s handle while its name is empty, until a new name makes another', () => {
+    const waiting: MediaDraft = { ...videoReference(), handle: '@reference_motion', handleStandIn: true };
+    for (const media of [imageReference(), waiting, { ...audioReference(), handle: '@voice' }]) {
+      const emptied = renameMediaDraft(media, '  ', true);
+      expect(emptied).toEqual({ ...media, displayName: '' });
+      expect(renameMediaDraft(emptied, 'Dance Loop')).toMatchObject({ displayName: 'Dance Loop', handle: '@dance_loop' });
+    }
+    expect(renameMediaDraft(waiting, 'Dance Loop')).not.toHaveProperty('handleStandIn');
+    // One that never had a handle takes one where its slot names its kind.
+    const unnamed = renameMediaDraft(videoReference(), '');
+    expect(unnamed.handle).toBeUndefined();
+    expect(renameMediaDraft(unnamed, 'Dance Loop').handle).toBeUndefined();
+    expect(renameMediaDraft(unnamed, 'Dance Loop', true).handle).toBe('@dance_loop');
   });
 
   it('replaces a reference media in place while keeping its identity', () => {
@@ -1287,8 +1292,52 @@ describe('clip handles', () => {
       expect(renameMediaDraft(track('one'), 'Drop').handle).toBeUndefined();
       expect(renameMediaDraft(track('one'), 'Drop', true).handle).toBe('@drop');
       expect(renameMediaDraft(track('one', { handle: '@beat' }), 'Drop').handle).toBe('@drop');
-      expect(renameMediaDraft(track('one', { handle: '@beat' }), '').handle).toBeUndefined();
     });
+  });
+});
+
+// A remix's draft is the original's fields and those the creator changed while it was read, and one prompt
+// names its pictures, clips, tracks and subjects from one set. The app named clips past pictures whoever's
+// they were, so an original's picture took "@dance" from the clip the creator's words meant (2026-12-28 review).
+describe('a remix merged with what the creator added while its source was read', () => {
+  const picture = (id: string): MediaDraft => ({ ...imageReference(), id, displayName: 'Dance', handle: '@dance' });
+  const clip = (id: string, fields: Partial<MediaDraft> = {}): MediaDraft => ({ ...videoReference(), id, displayName: 'Dance', handle: '@dance', ...fields });
+  const draft = (fields: Partial<VideoCreationDraft>): VideoCreationDraft => ({ ...createDefaultCreationDraft('video'), prompt: 'Follow @dance along the harbour', ...fields });
+  const merge = (source: VideoCreationDraft, edits: Partial<VideoCreationDraft>) => {
+    const merged = withRemixSidesNamed({ ...source, ...edits }, source, new Set(Object.keys(edits)));
+    return {
+      pictures: merged.references.map((item) => [item.id, item.handle]),
+      clips: merged.referenceVideos.map((item) => [item.id, item.handle]),
+      tracks: merged.referenceAudios.map((item) => [item.id, item.handle]),
+      subjects: videoSubjects(merged).map((subject) => [subject.id, subject.handle, subject.images.map((image) => image.handle)]),
+    };
+  };
+
+  it('keeps the handle on the creator’s clip while their words stay, and names the original’s picture past it', () => {
+    expect(merge(draft({ references: [picture('theirs')] }), { referenceVideos: [clip('mine')], prompt: 'She moves like @dance' }))
+      .toEqual({ pictures: [['theirs', '@dance_2']], clips: [['mine', '@dance']], tracks: [], subjects: [] });
+  });
+
+  it('keeps it on the original’s clip where its words come back, and names the creator’s picture past it', () => {
+    expect(merge(draft({ referenceVideos: [clip('theirs')] }), { references: [picture('mine')] }))
+      .toEqual({ pictures: [['mine', '@dance_2']], clips: [['theirs', '@dance']], tracks: [], subjects: [] });
+  });
+
+  it('goes by the shots on a multi-shot run, and names a subject’s pictures with it', () => {
+    const shots = (prompt: string) => ({ isMultiShot: true, prompt: '', multiPrompts: [{ id: 's1', prompt, duration: 5 }] });
+    const theirs = { id: 'theirs', displayName: 'Dance', handle: '@dance', images: [picture('front'), picture('side')] };
+    expect(merge(draft({ ...shots('Follow @dance'), subjects: [theirs] }), { ...shots('She moves like @dance'), referenceVideos: [clip('mine')] }))
+      .toEqual({ pictures: [], clips: [['mine', '@dance']], tracks: [], subjects: [['theirs', '@dance_2', ['@dance_2', '@dance_2']]] });
+    // The words the run does not read say nothing about whose they are.
+    expect(merge(draft({ ...shots('Follow @dance'), references: [picture('theirs')] }), { prompt: 'She moves like @dance', referenceVideos: [clip('mine')] }).clips)
+      .toEqual([['mine', '@dance_2']]);
+  });
+
+  it('takes no handle the words mention, and is the same draft where nothing is shared', () => {
+    const source = draft({ references: [picture('theirs')] });
+    expect(merge(source, { referenceVideos: [clip('mine')], prompt: 'She moves like @dance, then @dance_2' }).pictures).toEqual([['theirs', '@dance_3']]);
+    const apart = { ...source, referenceVideos: [clip('mine', { displayName: 'Walk', handle: '@walk' })] };
+    expect(withRemixSidesNamed(apart, source, new Set(['referenceVideos']))).toBe(apart);
   });
 });
 

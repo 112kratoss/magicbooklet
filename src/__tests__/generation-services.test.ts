@@ -7527,7 +7527,7 @@ describe('generation services', () => {
     });
 
     it('counts the files as the model is sent them, and leaves the pictures their legend', async () => {
-      const { input, inputMediaRows } = await startRun('happywan', {
+      const { input, inputMediaRows, generations } = await startRun('happywan', {
         resolution: '720P',
         prompt: '@lead dances like @dance on @street, to @song.',
         elements: [{ id: 'imageReferences-1', displayName: 'Lead', handle: '@lead', storagePath: 'uploads/user-1/lead.png', sourceGenerationId: null }],
@@ -7547,6 +7547,17 @@ describe('generation services', () => {
         ['reference_video', '@dance'],
         ['reference_audio', '@song'],
       ]);
+      // And from the settings, by the same places, where the copy of its files failed.
+      expect(generations[0].workflow_settings).toMatchObject({
+        referenceVideoHandles: [null, '@street', '@dance'],
+        referenceAudioHandles: ['@song'],
+      });
+    });
+
+    it('keeps no handles for a run whose files have none', async () => {
+      const { generations } = await startRun('happywan', { resolution: '720P', prompt: 'Make it 2D anime.', referenceVideos: [clip('Dance', 'dance.mp4')] });
+      expect(generations[0].workflow_settings).not.toHaveProperty('referenceVideoHandles');
+      expect(generations[0].workflow_settings).not.toHaveProperty('referenceAudioHandles');
     });
 
     it('refuses a mention of a clip the run does not have, before anything is held', async () => {

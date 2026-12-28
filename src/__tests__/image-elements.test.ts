@@ -13,6 +13,7 @@ import {
   getMentionQueryAtCaret,
   insertHandleIntoPrompt,
   isValidElementHandle,
+  nameReferencesTogether,
   remixReferencesBesideOwn,
   replacePromptHandles,
 } from '@/lib/image-elements';
@@ -520,6 +521,50 @@ describe('remixReferencesBesideOwn', () => {
       assignSubjectHandles,
     );
     expect(handles(assignSubjectHandles(beside))).toEqual(['@subject_2', '@subject_1']);
+  });
+});
+
+// Where two sides' references meet on a video form, the pictures, clips and tracks are one set of names,
+// and the side whose words the form shows keeps the handles those words mention (2026-12-28 review).
+describe('nameReferencesTogether', () => {
+  type Named = { id: string; displayName?: string | null; handle?: string | null };
+  const dance = (id: string): Named => ({ id, displayName: 'Dance', handle: '@dance' });
+  /** Each list's ids and handles, the "own" references kept first or given way. */
+  const named = (lists: { pictures?: Named[]; clips?: Named[]; tracks?: Named[] }, ownFirst: boolean) => {
+    const { pictures, clips, tracks } = nameReferencesTogether<Named, Named, Named>(
+      { pictures: [], clips: [], tracks: [], ...lists },
+      (reference) => reference.id.startsWith('own') === ownFirst,
+    );
+    return [pictures, clips, tracks].map((list) => list.map(({ id, handle }) => [id, handle]));
+  };
+
+  it.each([
+    ['a clip’s from a picture', { pictures: [dance('theirs')], clips: [dance('own')] }, [[['theirs', '@dance_2']], [['own', '@dance']], []]],
+    ['a track’s from a picture and a clip', { pictures: [dance('theirs-1')], clips: [dance('theirs-2')], tracks: [dance('own')] }, [[['theirs-1', '@dance_2']], [['theirs-2', '@dance_3']], [['own', '@dance']]]],
+    ['a picture’s from a track', { pictures: [dance('own')], tracks: [dance('theirs')] }, [[['own', '@dance']], [], [['theirs', '@dance_2']]]],
+  ])('keeps the first side’s handle, %s', (_, lists, expected) => {
+    expect(named(lists, true)).toEqual(expected);
+  });
+
+  it('leaves the order of each card alone, and every handle that is not shared', () => {
+    const lists = {
+      pictures: [dance('theirs-1'), { id: 'own-1', displayName: 'Hero', handle: '@hero' }],
+      clips: [{ id: 'theirs-2', displayName: 'Walk', handle: '@stroll' }, dance('own-2')],
+    };
+    expect(named(lists, true)).toEqual([[['theirs-1', '@dance_2'], ['own-1', '@hero']], [['theirs-2', '@stroll'], ['own-2', '@dance']], []]);
+    expect(named(lists, false)).toEqual([[['theirs-1', '@dance'], ['own-1', '@hero']], [['theirs-2', '@stroll'], ['own-2', '@dance_2']], []]);
+  });
+
+  it('names what came without a handle past every kind’s, and by its place on its own card', () => {
+    expect(named({
+      pictures: [{ id: 'theirs-1', displayName: 'Dance', handle: null }],
+      clips: [dance('own-1'), { id: 'theirs-2', displayName: '踊り' }],
+      tracks: [{ id: 'own-2', displayName: 'Dance 2', handle: '@dance_2' }, { id: 'theirs-3', displayName: '', handle: 'not a handle' }],
+    }, false)).toEqual([
+      [['theirs-1', '@dance_3']],
+      [['own-1', '@dance'], ['theirs-2', '@video_reference_2']],
+      [['own-2', '@dance_2'], ['theirs-3', '@audio_reference_2']],
+    ]);
   });
 });
 

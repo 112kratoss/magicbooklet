@@ -941,12 +941,29 @@ const CREATE_MEDIA_INPUT = z.object({
 const HANDLE_CHECKED_SLOTS: ReadonlySet<string> = new Set(['imageReferences', 'videoReferences', 'audioReferences']);
 
 /**
+ * The handles a clip or a track shares with another reference of the run. One mention is written as the
+ * words the model reads one file by, so the run would go with the other never named, and nothing would say
+ * so. Pictures alone may share one, as photos of one person do: each stands in the legend under it.
+ */
+function handlesSharedByClipsAndTracks(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Set<string> {
+  const holders = new Map<string, string[]>();
+  for (const { slot, handle } of inputs) {
+    const name = handle?.trim() ?? '';
+    if (HANDLE_CHECKED_SLOTS.has(slot) && isValidElementHandle(name)) holders.set(name, [...(holders.get(name) ?? []), slot]);
+  }
+  return new Set([...holders].flatMap(([name, slots]) => (
+    slots.length > 1 && slots.some((slot) => slot !== 'imageReferences') ? [name] : []
+  )));
+}
+
+/**
  * The inputs a start would price and leave out, or send without the name the prompt calls them by,
  * told to the agent before anything is held. A handle is read as the start reads it, trimmed and an
  * empty one as none, and only a reference picture, clip or track is held to its form: the start puts
  * a subject's right itself, and reads none on a frame.
  */
 function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Record<string, string> {
+  const shared = handlesSharedByClipsAndTracks(inputs);
   return Object.fromEntries(inputs.flatMap((input, index): Array<[string, string]> => [
     ...(!input.url && ['image', 'video', 'audio'].includes(input.kind)
       ? [[`inputs.${index}.url`, 'A picture, clip or track is sent by its url, and this input has none.'] as [string, string]]
@@ -959,6 +976,9 @@ function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INP
       : []),
     ...(HANDLE_CHECKED_SLOTS.has(input.slot) && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
       ? [[`inputs.${index}.handle`, 'A handle is @ and lowercase letters, digits or underscores, such as @red_coat.'] as [string, string]]
+      : []),
+    ...(HANDLE_CHECKED_SLOTS.has(input.slot) && shared.has(input.handle?.trim() ?? '')
+      ? [[`inputs.${index}.handle`, `More than one input has the handle ${input.handle!.trim()}, and the prompt names one file by it. Give each its own.`] as [string, string]]
       : []),
   ]));
 }

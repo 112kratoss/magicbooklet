@@ -972,6 +972,50 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
     expect(sent.referenceAudios.map((track) => track.handle)).toEqual(['@beat']);
   });
 
+  // The prompt names a run's pictures, clips and tracks from one set, so a handle two of them carry meant
+  // the first of them, unsaid: "@dance" went as the picture's, and the clip it was given to was paid for
+  // and never named (2026-12-28 review).
+  it.each([
+    { label: 'a picture and a clip', handles: ['@dance', '@dance', '@beat'], refused: ['inputs.0.handle', 'inputs.1.handle'] },
+    { label: 'a clip and a track, one with spaces around it', handles: ['@mia', '@dance', ' @dance '], refused: ['inputs.1.handle', 'inputs.2.handle'] },
+    { label: 'all three', handles: ['@dance', '@dance', '@dance'], refused: ['inputs.0.handle', 'inputs.1.handle', 'inputs.2.handle'] },
+  ])('refuses, before anything starts, one handle on $label', async ({ handles: [picture, clip, track], refused }) => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog({ measuredSeconds: 4 });
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const result = await tool('create_media').handle({
+      ...museRun(0),
+      model_id: 'happywan',
+      settings: { duration: 5 },
+      prompt: 'She moves like @dance.',
+      expected_cost_credits: 9_000,
+      inputs: [
+        { slot: 'imageReferences', kind: 'image' as const, url: 'https://project.supabase.test/mia.png', handle: picture },
+        { slot: 'videoReferences', kind: 'video' as const, url: 'https://project.supabase.test/spin.mp4', duration_seconds: 4, handle: clip },
+        { slot: 'audioReferences', kind: 'audio' as const, url: 'https://project.supabase.test/beat.mp3', duration_seconds: 4, handle: track },
+      ],
+    }, context);
+    expect(toolFailureCode(result)).toBe('INVALID_REQUEST');
+    expect(Object.keys((structured(result).error as { field_errors: object }).field_errors)).toEqual(refused);
+    expect(text(result)).toContain('More than one input has the handle @dance');
+    expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  it('lets pictures share a handle, as photos of one person or of one subject do, and inputs without one be many', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog();
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const picture = (index: number, handle?: string) => ({ slot: 'subjectImages', kind: 'image' as const, url: `https://project.supabase.test/${index}.png`, handle });
+    const subjects = await tool('create_media').handle({
+      ...museRun(0), model_id: 'kling-o3', settings: { duration: 5, referenceMode: 'subjects' }, prompt: '@hero waits.', expected_cost_credits: 9_000,
+      inputs: [picture(0, '@hero'), picture(1, '@hero')],
+    }, context);
+    expect(text(subjects)).not.toContain('INVALID_REQUEST');
+    const unnamed = await tool('create_media').handle({ ...museRun(3), inputs: museRun(3).inputs.map((input) => ({ ...input, handle: ' ' })) }, context);
+    expect(text(unnamed)).not.toContain('INVALID_REQUEST');
+    const photos = await tool('create_media').handle({ ...museRun(3), inputs: museRun(3).inputs.map((input) => ({ ...input, handle: '@mia' })) }, context);
+    expect(text(photos)).not.toContain('INVALID_REQUEST');
+    expect(startVideo).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     { label: 'an empty handle', model: 'muse-video-2.0', inputs: [{ slot: 'imageReferences', handle: '' }, { slot: 'imageReferences', handle: '@mia' }] },
     { label: 'a handle with spaces around it', model: 'muse-video-2.0', inputs: [{ slot: 'imageReferences', handle: ' @mia ' }] },

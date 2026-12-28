@@ -245,6 +245,50 @@ export function remixReferencesBesideOwn<T extends { displayName?: string | null
   ];
 }
 
+/**
+ * Names a video form's pictures, clips and tracks in one go, each list in its card's order, where two
+ * sides' references meet on the form: a remix's or a saved draft's, and what the creator picked while it
+ * was read. One prompt mentions them all from one set of names, so a handle both sides hold is settled
+ * over the three kinds at once: `keepsFirst` marks the side whose words the form shows, and its reference
+ * keeps the handle those words name whatever kind the other holder is. Settled a kind at a time, pictures
+ * first, an original's picture took "@dance" from the clip the creator's own words meant (2026-12-28
+ * review). A reference that gives way, or came without a handle, takes one made from its name, past every
+ * handle the others hold.
+ */
+export function nameReferencesTogether<
+  P extends { displayName?: string | null; handle?: string | null },
+  C extends { displayName?: string | null; handle?: string | null },
+  T extends { displayName?: string | null; handle?: string | null },
+>(
+  lists: { pictures: readonly P[]; clips: readonly C[]; tracks: readonly T[] },
+  keepsFirst: (reference: P | C | T) => boolean
+) {
+  const all = [...lists.pictures, ...lists.clips, ...lists.tracks];
+  const holders = new Map<string, P | C | T>();
+  for (const reference of [...all.filter(keepsFirst), ...all.filter((candidate) => !keepsFirst(candidate))]) {
+    const { handle } = reference;
+    if (handle && isValidElementHandle(handle) && !holders.has(handle)) holders.set(handle, reference);
+  }
+
+  const taken = new Set(holders.keys());
+  const name = <R extends P | C | T>(references: readonly R[], standIns: HandleStandIns) => {
+    const named = assignElementHandles(
+      references.map((reference) => (
+        reference.handle && holders.get(reference.handle) !== reference ? { ...reference, handle: null } : reference
+      )),
+      taken,
+      standIns
+    );
+    for (const { handle } of named) taken.add(handle);
+    return named as Array<R & { displayName: string; handle: string }>;
+  };
+  return {
+    pictures: name(lists.pictures, ELEMENT_STAND_INS),
+    clips: name(lists.clips, MEDIA_REFERENCE_STAND_INS.video),
+    tracks: name(lists.tracks, MEDIA_REFERENCE_STAND_INS.audio),
+  };
+}
+
 /** Every handle any of a run's words mention (its prompt and each shot's), once each. */
 export function extractMentionedHandles(words: readonly unknown[]): string[] {
   return Array.from(new Set(words.flatMap((text) => extractPromptHandles(typeof text === 'string' ? text : ''))));

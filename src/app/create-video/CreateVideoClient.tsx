@@ -259,6 +259,7 @@ import {
     findUnknownPromptHandles,
     getMentionQueryAtCaret,
     insertHandleIntoPrompt,
+    nameReferencesTogether,
     remixReferencesBesideOwn,
     removePromptHandle,
     replacePromptHandles,
@@ -688,6 +689,9 @@ interface VideoWorkflowSettings {
     endFrame?: RemixMediaAssetDescriptor;
     referenceVideoUrls?: string[];
     referenceAudioUrls?: string[];
+    /** The @handle the prompt mentions each of those by, in the same order, null for one without. */
+    referenceVideoHandles?: Array<string | null>;
+    referenceAudioHandles?: Array<string | null>;
     preparedAudioIds?: string[];
     characterIds?: string[];
     klingVideoElements?: KlingVideoElementDescriptor[];
@@ -1715,12 +1719,7 @@ function VideoCreator({
     };
     /** The handles the form's clips and tracks hold, which a new picture is named past. */
     const mediaReferenceHandles = () => [...referenceVideosRef.current, ...referenceAudiosRef.current].map((reference) => reference.handle);
-    // Every clip and track gets its handle here, whichever way it came onto the form: named past the
-    // run's other references, whose handles the same prompt mentions (`assignMediaReferenceHandles`).
-    const commitReferenceVideos = (unnamedReferences: UnnamedMediaReference[]) => {
-        const nextReferences = assignMediaReferenceHandles('video', unnamedReferences, [
-            ...elementsRef.current, ...referenceAudiosRef.current,
-        ].map((reference) => reference.handle));
+    const showReferenceVideos = (nextReferences: SeedanceMediaReferenceDraft[]) => {
         // A layout clip that goes, however it goes (its mark taken off, the clip removed, the
         // references cleared for frames), takes the lines the app wrote for it out of the prompt:
         // they name a first clip the run no longer has. Lines the creator edited stay.
@@ -1733,14 +1732,37 @@ function VideoCreator({
         setReferenceVideos(nextReferences);
         return nextReferences;
     };
-    const commitReferenceAudios = (unnamedReferences: UnnamedMediaReference[]) => {
-        const nextReferences = assignMediaReferenceHandles('audio', unnamedReferences, [
-            ...elementsRef.current, ...referenceVideosRef.current,
-        ].map((reference) => reference.handle));
+    const showReferenceAudios = (nextReferences: SeedanceMediaReferenceDraft[]) => {
         noteHeldReferences(nextReferences);
         referenceAudiosRef.current = nextReferences;
         setReferenceAudios(nextReferences);
         return nextReferences;
+    };
+    // Every clip and track gets its handle here, whichever way it came onto the form: named past the
+    // run's other references, whose handles the same prompt mentions (`assignMediaReferenceHandles`).
+    const commitReferenceVideos = (unnamedReferences: UnnamedMediaReference[]) => (
+        showReferenceVideos(assignMediaReferenceHandles('video', unnamedReferences, [
+            ...elementsRef.current, ...referenceAudiosRef.current,
+        ].map((reference) => reference.handle)))
+    );
+    const commitReferenceAudios = (unnamedReferences: UnnamedMediaReference[]) => (
+        showReferenceAudios(assignMediaReferenceHandles('audio', unnamedReferences, [
+            ...elementsRef.current, ...referenceVideosRef.current,
+        ].map((reference) => reference.handle)))
+    );
+    /**
+     * The form's pictures, clips and tracks at once, where a remix or a saved draft comes back beside what
+     * the creator picked, each already under its handle (`nameReferencesTogether`). Committed one after
+     * another, a list was named past the others as they were before.
+     */
+    const commitReferences = (next: {
+        pictures: VideoElementDraft[];
+        clips: SeedanceMediaReferenceDraft[];
+        tracks: SeedanceMediaReferenceDraft[];
+    }) => {
+        commitElements(next.pictures);
+        showReferenceVideos(next.clips);
+        showReferenceAudios(next.tracks);
     };
     const commitKlingVideoElements = (nextElements: KlingVideoElementDraft[]) => {
         noteHeldReferences(nextElements);
@@ -1950,7 +1972,7 @@ function VideoCreator({
     };
     const persistSeedanceAssets = () => savedListWrites.write('seedanceAssets', writeSeedanceAssets);
     /** Clips put together, the layout first where one is marked: the mark made on this page over the one an earlier clip came with. */
-    const withLayoutFirst = (together: UnnamedMediaReference[], earlier: UnnamedMediaReference[], later: UnnamedMediaReference[]) => {
+    const withLayoutFirst = <Clip extends UnnamedMediaReference>(together: Clip[], earlier: UnnamedMediaReference[], later: UnnamedMediaReference[]) => {
         const layout = layoutClipOf(later) ?? layoutClipOf(earlier);
         return layout ? withLayoutClip(together, layout.id) : together;
     };
@@ -3014,21 +3036,23 @@ function VideoCreator({
                 VIDEO_MODELS[originalModelId].displayName,
             );
             if (capWarning) setRemixRestoreWarning((current) => joinRemixRestoreWarnings(current, capWarning));
-            const commitPictures = (originalPictures: VideoElementSeed[]) => commitElements(hydrateVideoElements(remixReferencesBesideOwn<VideoElementSeed>(
-                besideOwn(originalUnlessFramesHold(originalPictures), ownPictures, formAffordances.elements.maxTotal, 'reference image'),
-                ownPictures,
-                ownWordsStay,
-            )));
-            // The original's clips arrive with a layout run's first clip marked (`remixOriginalClips`),
-            // so the mark is here only if that clip came back and the form has a place for it.
-            const commitClips = (originalClips: SeedanceMediaReferenceSeed[]) => {
-                const originals = hydrateSeedanceMediaReferences('Video', besideOwn(originalUnlessFramesHold(originalClips), ownClips, formAffordances.referenceVideos.max, 'reference clip'));
-                // Named before the layout moves to the front: the side whose words the form shows keeps its
-                // handles, as with the pictures, whichever clip comes first.
-                const nameClips = (clips: UnnamedMediaReference[]) => assignMediaReferenceHandles('video', clips);
-                const named = nameClips(remixReferencesBesideOwn(originals, ownClips, ownWordsStay, nameClips));
-                const restoredClips = named.slice(0, originals.length);
-                const besideClips = named.slice(originals.length);
+            const commitBesideOwn = (original: {
+                pictures: VideoElementSeed[];
+                /** A layout run's first clip is marked (`remixOriginalClips`), so the mark is here only if that clip came back. */
+                clips: SeedanceMediaReferenceSeed[];
+                tracks: SeedanceMediaReferenceSeed[];
+            }) => {
+                const pictures = besideOwn(originalUnlessFramesHold(original.pictures), ownPictures, formAffordances.elements.maxTotal, 'reference image');
+                const clips = hydrateSeedanceMediaReferences('Video', besideOwn(originalUnlessFramesHold(original.clips), ownClips, formAffordances.referenceVideos.max, 'reference clip'));
+                const tracks = hydrateSeedanceMediaReferences('Audio', besideOwn(originalUnlessFramesHold(original.tracks), ownTracks, formAffordances.referenceAudios.max, 'reference track'));
+                // The original's come first on each card. The side whose words the form shows keeps its
+                // handles, over the three kinds at once and before the layout moves to the front.
+                const own = new Set<unknown>([...ownPictures, ...ownClips, ...ownTracks]);
+                const named = nameReferencesTogether<VideoElementSeed, UnnamedMediaReference, UnnamedMediaReference>({
+                    pictures: [...pictures, ...ownPictures],
+                    clips: [...clips, ...ownClips],
+                    tracks: [...tracks, ...ownTracks],
+                }, (reference) => own.has(reference) === ownWordsStay);
                 // A layout run's remix (2026-12-20 review): its layout is the layout again where the
                 // form took the run's prompt, which names it. Where that clip is not on the form (no
                 // link to come back by, no room beside the creator's own clips, a frame of theirs
@@ -3037,24 +3061,18 @@ function VideoCreator({
                 const formTakesPrompt = !formSettings.isMultiShot && !edits.prompt;
                 const remix = remixLayoutOutcome({
                     prompt: bundle.generation.prompt,
-                    restoredClips,
-                    ownClips: besideClips,
+                    restoredClips: named.clips.slice(0, clips.length),
+                    ownClips: named.clips.slice(clips.length),
                     formTakesPrompt,
                     modelId: formModelId,
                     carriesClips: formAffordances.referenceVideos.max > 0,
                 });
-                commitReferenceVideos(remix.clips);
+                commitReferences({ pictures: hydrateVideoElements(named.pictures), clips: remix.clips, tracks: named.tracks });
                 // Words the creator typed stay as they are, their marked clip's lines among them or
                 // deleted: a clip is marked here only on a model they picked, which the remix leaves,
                 // so any lines there are that model's already.
                 if (formTakesPrompt) setPrompt(remix.prompt);
             };
-            const commitTracks = (originalTracks: SeedanceMediaReferenceSeed[]) => commitReferenceAudios(remixReferencesBesideOwn<UnnamedMediaReference>(
-                hydrateSeedanceMediaReferences('Audio', besideOwn(originalUnlessFramesHold(originalTracks), ownTracks, formAffordances.referenceAudios.max, 'reference track')),
-                ownTracks,
-                ownWordsStay,
-                (tracks) => assignMediaReferenceHandles('audio', tracks),
-            ));
 
             // The run's frames come back as its frames, but where the Seedance 2 family's
             // restore below takes them for its pictures or leaves them out.
@@ -3099,7 +3117,6 @@ function VideoCreator({
                         }))
                     : [];
 
-                commitPictures([...restoredSeeds, ...legacyFrameSeeds]);
                 const restoredReferenceVideos = restoredVideoInputs?.referenceVideos ?? [];
                 const restoredReferenceAudios = restoredVideoInputs?.referenceAudios ?? [];
                 let unrestorableReferences = 0;
@@ -3132,6 +3149,7 @@ function VideoCreator({
                         // The run's own list, so each clip's place in it is its place in the run.
                         return { place: index, seed: url ? {
                             displayName: `Video reference ${index + 1}`,
+                            handle: settings?.referenceVideoHandles?.[index] ?? null,
                             file: null,
                             previewUrl: url,
                             providerUrl: url,
@@ -3160,6 +3178,7 @@ function VideoCreator({
                         if (!url) unrestorableReferences += 1;
                         return url ? [{
                             displayName: `Audio reference ${index + 1}`,
+                            handle: settings?.referenceAudioHandles?.[index] ?? null,
                             file: null,
                             previewUrl: '',
                             providerUrl: url,
@@ -3167,8 +3186,7 @@ function VideoCreator({
                             seedanceAsset: asset ?? undefined,
                         }] : [];
                     });
-                commitClips(referenceVideoSeeds);
-                commitTracks(referenceAudioSeeds);
+                commitBesideOwn({ pictures: [...restoredSeeds, ...legacyFrameSeeds], clips: referenceVideoSeeds, tracks: referenceAudioSeeds });
                 // The family takes no Kling video element: the creator's own stay, on standby.
                 commitKlingVideoElements(ownKlingClips);
                 if (unrestorableReferences > 0) {
@@ -3182,20 +3200,23 @@ function VideoCreator({
                 // gets none: the page shows no reference card there and sends
                 // none. (The descriptor leaves Kling O3 on in multi-shot for its
                 // named subjects.)
-                commitPictures(createRemixElementSeeds(
+                const pictures = createRemixElementSeeds(
                     restoredVideoInputs?.elements ?? [],
                     originalIsMultiShot ? 0 : restoredElementSupport.maxTotal
-                ).map((seed) => ({ ...seed, file: null })));
+                ).map((seed) => ({ ...seed, file: null }));
                 // Its clips and tracks come back where the model has a slot for
                 // them. Kling 3.0's clips are its video elements, restored below.
                 const mediaLimits = referenceMediaLimits(originalModelId);
-                commitClips(mediaLimits.videos > 0
-                    ? remixOriginalClips(
-                        (restoredVideoInputs?.referenceVideos ?? []).map((item) => ({ place: item.runPlace ?? null, seed: keptReferenceSeed(item) })),
-                        bundle.generation.prompt,
-                    )
-                    : []);
-                commitTracks(mediaLimits.audios > 0 ? keptReferenceSeeds(restoredVideoInputs?.referenceAudios) : []);
+                commitBesideOwn({
+                    pictures,
+                    clips: mediaLimits.videos > 0
+                        ? remixOriginalClips(
+                            (restoredVideoInputs?.referenceVideos ?? []).map((item) => ({ place: item.runPlace ?? null, seed: keptReferenceSeed(item) })),
+                            bundle.generation.prompt,
+                        )
+                        : [],
+                    tracks: mediaLimits.audios > 0 ? keptReferenceSeeds(restoredVideoInputs?.referenceAudios) : [],
+                });
                 const restoredReferenceVideos = restoredVideoInputs?.referenceVideos ?? [];
                 const storedKlingVideoElements = Array.isArray(settings?.klingVideoElements)
                     ? settings.klingVideoElements
@@ -3360,21 +3381,24 @@ function VideoCreator({
         // Words typed on the page stay over the saved draft's, which can still be on their way.
         const pageWordsStay = !savedWordsAreBackRef.current
             && (promptHoldsTyping(promptRef.current, prefillPrompt ?? '') || multiPrompts.some((shot) => shot.prompt.trim()));
-        if (savedElements.length > 0) {
-            commitElements(namedSavedBesidePicks(savedElements, elementsRef.current, {
-                limit: videoElementSupport.maxElements, pageWordsStay, assign: assignElementHandles,
-            }));
-        }
-        if (savedReferenceVideos.length > 0) {
+        const savedReferences = new Set<unknown>([...savedElements, ...savedReferenceVideos, ...savedReferenceAudios]);
+        if (savedReferences.size > 0) {
             const picked = referenceVideosRef.current;
-            commitReferenceVideos(withLayoutFirst(namedSavedBesidePicks<UnnamedMediaReference>(savedReferenceVideos, picked, {
-                limit: referenceVideoLimit, pageWordsStay, assign: (clips) => assignMediaReferenceHandles('video', clips),
-            }), savedReferenceVideos, picked));
-        }
-        if (savedReferenceAudios.length > 0) {
-            commitReferenceAudios(namedSavedBesidePicks<UnnamedMediaReference>(savedReferenceAudios, referenceAudiosRef.current, {
-                limit: referenceAudioLimit, pageWordsStay, assign: (tracks) => assignMediaReferenceHandles('audio', tracks),
-            }));
+            const named = nameReferencesTogether<VideoElementDraft, UnnamedMediaReference, UnnamedMediaReference>({
+                pictures: savedBesidePicks(savedElements, elementsRef.current, videoElementSupport.maxElements),
+                clips: savedBesidePicks<UnnamedMediaReference>(savedReferenceVideos, picked, referenceVideoLimit),
+                tracks: savedBesidePicks<UnnamedMediaReference>(savedReferenceAudios, referenceAudiosRef.current, referenceAudioLimit),
+            }, (reference) => savedReferences.has(reference) !== pageWordsStay);
+            commitReferences({ ...named, clips: withLayoutFirst(named.clips, savedReferenceVideos, picked) });
+            // A saved one that gave its handle up to a pick of another kind is written so: read back under
+            // the old one, it would share it with that pick on the next visit.
+            type Named = { id: string; handle?: string | null };
+            const gaveWay = (back: readonly Named[], page: readonly Named[]) => back.some(({ id, handle }) => (
+                Boolean(handle) && page.find((reference) => reference.id === id)?.handle !== handle
+            ));
+            behind.elements ||= gaveWay(savedElements, named.pictures);
+            behind.referenceVideos ||= gaveWay(savedReferenceVideos, named.clips);
+            behind.referenceAudios ||= gaveWay(savedReferenceAudios, named.tracks);
         }
         if (savedKlingVideoElements.length > 0) {
             commitKlingVideoElements(namedSavedBesidePicks(savedKlingVideoElements, klingVideoElementsRef.current, {

@@ -1028,18 +1028,19 @@ function hydrateVideoMultiPrompts(value: unknown): VideoShotDraft[] | null {
 }
 
 /**
- * A reference under a new name, with the @handle made from it, and none while the name is empty. A
- * picture always has one; a clip or a track has one while it holds one, or where `takesHandle` says the
- * model takes it by one. Rename runs at every keystroke, so a clip told only by the handle it held lost
- * it for good to a name emptied on the way to a new one.
+ * A reference under a new name, with the @handle made from it. A picture always has one; a clip or a
+ * track has one while it holds one, or where `takesHandle` says the model takes it by one. Rename runs at
+ * every keystroke, and a name is most often emptied on the way to a new one, so an empty name leaves the
+ * handle as it was: gone with the name, it took the words' mentions of it along for good.
  */
 export function renameMediaDraft(media: MediaDraft, displayName: string, takesHandle = false): MediaDraft {
   const nextDisplayName = displayName.trim();
+  if (!nextDisplayName) return { ...media, displayName: '' };
   const named = media.kind === 'image' || takesHandle || Boolean(media.handle);
   const renamed: MediaDraft = {
     ...media,
     displayName: nextDisplayName,
-    handle: named && nextDisplayName ? `@${toHandleBase(nextDisplayName)}` : undefined,
+    handle: named ? `@${toHandleBase(nextDisplayName)}` : undefined,
   };
   // A handle made from the name the creator gives is theirs, and no recovery replaces it.
   delete renamed.handleStandIn;
@@ -1123,6 +1124,42 @@ export function withTrackHandles(draft: VideoCreationDraft): MediaDraft[] {
     ...mediaHandles([...draft.references, ...draft.referenceVideos]),
     ...subjectHandles(draft),
   ]);
+}
+
+/** The words a run on this draft reads: a story's shots, or its one prompt. */
+function runWords(draft: VideoCreationDraft): string {
+  return draft.isMultiShot ? JSON.stringify(draft.multiPrompts.map((shot) => shot.prompt)) : draft.prompt;
+}
+
+/**
+ * A remix's draft as merged with what the creator changed while its source was read, with one reference
+ * under each handle. A field they changed (`changed`) is theirs whole and the rest are the source's, so its
+ * pictures, clips, tracks and subjects can be of either side, while one prompt names them all from one set.
+ * The side whose words the run reads keeps a handle both sides hold, whatever kind its reference is, and
+ * the other side's takes one made from its name, past every handle held or mentioned. Told by kind alone,
+ * the source's picture kept "@dance" from the clip the creator's own words meant (2026-12-28 review). The
+ * same draft comes back when nothing is shared, and for a tool with one kind of reference.
+ */
+export function withRemixSidesNamed<T extends CreationDraft>(merged: T, source: CreationDraft, changed: ReadonlySet<string>): T {
+  const draft: CreationDraft = merged;
+  if (draft.tool !== 'video' || source.tool !== 'video') return merged;
+  const creatorsWordsStay = runWords(draft) !== runWords(source);
+  const keeps = (field: string) => changed.has(field) === creatorsWordsStay;
+  const lists: Array<[field: string, items: ReadonlyArray<MediaDraft | SubjectDraft>]> = [
+    ['references', draft.references],
+    ['referenceVideos', draft.referenceVideos],
+    ['referenceAudios', draft.referenceAudios],
+    ['subjects', videoSubjects(draft)],
+  ];
+  const held = new Set(lists.flatMap(([field, items]) => (keeps(field) ? items.map((item) => item.handle) : [])));
+  const taken = new Set([...videoDraftHandles(draft), ...videoDraftMentionedHandles(draft)]);
+  const givesWay = (item: MediaDraft | SubjectDraft) => Boolean(item.handle) && held.has(item.handle);
+  const named = lists.flatMap(([field, items]) => (keeps(field) || !items.some(givesWay) ? [] : [[field, items.map((item) => {
+    if (!givesWay(item)) return item;
+    const handle = buildElementHandle(item.displayName, taken, 2);
+    return 'images' in item ? { ...item, handle, images: item.images.map((image) => ({ ...image, handle })) } : { ...item, handle };
+  })]]));
+  return named.length > 0 ? { ...merged, ...Object.fromEntries(named) } : merged;
 }
 
 /**

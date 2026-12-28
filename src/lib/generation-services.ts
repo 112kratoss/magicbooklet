@@ -62,6 +62,7 @@ import {
   collectReferenceMediaCandidates,
   collectSeedanceAssetCandidates,
   collectSubjectImageCandidates,
+  mentionHandle,
   persistGenerationInputMedia,
   type PersistGenerationInputCandidate,
   type ReferenceMediaDescriptor,
@@ -3606,11 +3607,9 @@ export async function startVideoGeneration(params: {
   // The clips and tracks the provider is sent as plain files, each with the name it reads that file
   // by ("Video1") for the @handle the creator gave it (reference-media-names.ts).
   const pictureHandles = normalizedElements.map((element) => element.handle);
-  const referenceMediaNames = referenceMediaPromptNames(model, {
-    clips: resolvedReferenceVideoUrls.map((_url, index) => referenceVideos?.[index]?.handle),
-    tracks: resolvedReferenceAudioUrls.map((_url, index) => referenceAudios?.[index]?.handle),
-    taken: pictureHandles,
-  });
+  const clipHandles = resolvedReferenceVideoUrls.map((_url, index) => mentionHandle(referenceVideos?.[index]?.handle));
+  const trackHandles = resolvedReferenceAudioUrls.map((_url, index) => mentionHandle(referenceAudios?.[index]?.handle));
+  const referenceMediaNames = referenceMediaPromptNames(model, { clips: clipHandles, tracks: trackHandles, taken: pictureHandles });
   const validPromptHandles = [
     ...pictureHandles,
     ...referenceMediaNames.keys(),
@@ -4590,6 +4589,10 @@ export async function startVideoGeneration(params: {
         ...(resolvedReferenceAudioUrls.length > 0
           ? { referenceAudioUrls: resolvedReferenceAudioUrls }
           : {}),
+        // The @handle of each, by its place above: where the copies of the files fail, a remix is built
+        // from these settings, and the kept prompt still mentions them.
+        ...(clipHandles.some(Boolean) ? { referenceVideoHandles: clipHandles } : {}),
+        ...(trackHandles.some(Boolean) ? { referenceAudioHandles: trackHandles } : {}),
         ...(normalizedPreparedAudioIds.length > 0 ? { preparedAudioIds: normalizedPreparedAudioIds } : {}),
         ...(normalizedCharacterIds.length > 0 ? { characterIds: normalizedCharacterIds } : {}),
         ...(resolvedKlingVideoElements.length > 0

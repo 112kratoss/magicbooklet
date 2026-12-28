@@ -161,6 +161,7 @@ import {
   videoDraftReferenceMode,
   videoSubjects,
   withCreatorMediaHandle,
+  withRemixSidesNamed,
 } from '@/lib/media-creation-view-model';
 import { REMIX_INPUT_SLOTS_NOTICE_LABEL, remixInputSlotAction, remixInputSlotTitle, type RemixInputSlot } from '@/lib/remix-input-slots/remix-input-slots';
 import { assetDurationSeconds, pickAudioDocument, pickMedia, pickMediaList, uploadPickedMedia, type UploadedMedia } from '@/lib/media';
@@ -604,7 +605,7 @@ function withVideoMentionReplaced(
   handle: string | null | undefined,
   replacement = '',
 ): Partial<Pick<VideoCreationDraft, 'prompt' | 'multiPrompts'>> {
-  if (!handle || !videoDraftTextNames(draft, handle)) return {};
+  if (!handle || handle === replacement || !videoDraftTextNames(draft, handle)) return {};
   const replaced = (text: string) => (promptContainsHandle(text, handle) ? replacePromptHandle(text, handle, replacement) : text);
   return {
     prompt: replaced(draft.prompt),
@@ -639,8 +640,9 @@ function withVideoReferenceRenamed(draft: VideoCreationDraft, id: string, displa
       reference.kind === 'audio' ? tracksTakeHandles(model) : clipsTakeHandles(model, draft),
     );
     // Two references renamed alike would otherwise answer to one @mention. A clip or a track is named as
-    // one the creator adds: past the handles a clip waiting for its own may still take back.
-    const renamed = !nextName.handle
+    // one the creator adds: past the handles a clip waiting for its own may still take back. While the
+    // name is empty there is nothing to make a handle from, and the one held stays.
+    const renamed = !nextName.handle || !nextName.displayName
       ? nextName
       : draft.references.some((media) => media.id === id)
         ? withUniqueReferenceHandle(nextName, nameableVideoMedia(draft).filter((media) => media.id !== id))
@@ -2108,7 +2110,7 @@ function IdentityCreationScreen({
           ? withRenewedRemixOriginal(recoverRemixReferences(current, restored.draft), original)
           : 'model' in edits
           ? { ...current, sourceGenerationId: restored.draft.sourceGenerationId }
-          : { ...restored.draft, ...edits, prompt: restoredPrompt };
+          : withRemixSidesNamed({ ...restored.draft, ...edits, prompt: restoredPrompt } as CreationDraft, restored.draft, new Set(Object.keys(edits)));
         // Set as it is merged, without the catalog's normalization: a clip or a track it brings without a
         // handle (one added on another model while the source loaded) is named here, as the screen shows
         // what the run sends.
@@ -4134,10 +4136,10 @@ function IdentityCreationScreen({
               if (!currentReference) return draft;
               const renamed = renameMediaDraft(currentReference, displayName);
               // Two references renamed alike would otherwise answer to one @mention.
-              const renamedReference = renamed.handle
+              const renamedReference = renamed.handle && renamed.displayName
                 ? withUniqueReferenceHandle(renamed, draft.references.filter((media) => media.id !== id))
                 : renamed;
-              const nextPrompt = currentReference.handle && promptContainsHandle(draft.prompt, currentReference.handle)
+              const nextPrompt = currentReference.handle && currentReference.handle !== renamedReference.handle && promptContainsHandle(draft.prompt, currentReference.handle)
                 ? replacePromptHandle(draft.prompt, currentReference.handle, renamedReference.handle ?? '')
                 : draft.prompt;
               return {

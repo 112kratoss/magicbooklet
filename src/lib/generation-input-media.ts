@@ -183,6 +183,8 @@ const INPUT_MEDIA_WORKFLOW_KEYS = new Set([
   'referenceImageUrls',
   'referenceVideoUrls',
   'referenceAudioUrls',
+  'referenceVideoHandles',
+  'referenceAudioHandles',
   'klingVideoElements',
   'klingSubjects',
   'seedanceAssets',
@@ -1154,6 +1156,12 @@ export async function buildLegacyGenerationInputMedia(params: {
   }
 
   const preparedSources = new Set<string>();
+  // The @handle the run's prompt mentions each clip and track by, kept by the file's place in the run.
+  const recordedHandle = (handles: unknown, index: number) => {
+    const handle = mentionHandle(Array.isArray(handles) ? handles[index] : null);
+    return handle ? { handle } : {};
+  };
+  const { referenceVideoHandles, referenceAudioHandles } = params.workflowSettings;
 
   for (const [index, asset] of (seedanceAssets?.videos ?? []).entries()) {
     const sourceUrl = getSeedanceSourceUrl(asset);
@@ -1166,7 +1174,7 @@ export async function buildLegacyGenerationInputMedia(params: {
       label: `Video reference ${index + 1}`,
       url: urlMode === 'signed' ? sourceUrl : null,
       sortOrder: sortOrder++,
-      metadata: { seedanceAsset: asset, sourceUrl },
+      metadata: { seedanceAsset: asset, sourceUrl, ...recordedHandle(referenceVideoHandles, index) },
     }));
   }
 
@@ -1181,14 +1189,14 @@ export async function buildLegacyGenerationInputMedia(params: {
       label: `Audio reference ${index + 1}`,
       url: urlMode === 'signed' ? sourceUrl : null,
       sortOrder: sortOrder++,
-      metadata: { seedanceAsset: asset, sourceUrl },
+      metadata: { seedanceAsset: asset, sourceUrl, ...recordedHandle(referenceAudioHandles, index) },
     }));
   }
 
   // A clip or track sent as a plain URL is recorded only as the link the
   // provider was given. A prepared asset is declared above from its own source,
   // and a provider handle names nothing that could have been kept.
-  const pushPlainReferences = async (value: unknown, mediaType: 'video' | 'audio') => {
+  const pushPlainReferences = async (value: unknown, handles: unknown, mediaType: 'video' | 'audio') => {
     for (const [index, source] of (Array.isArray(value) ? value : []).entries()) {
       if (typeof source !== 'string' || preparedSources.has(mediaSourceKey(source))) continue;
       const location = normalizeStoragePath(source);
@@ -1210,12 +1218,12 @@ export async function buildLegacyGenerationInputMedia(params: {
         url,
         storagePath,
         sortOrder: sortOrder++,
-        metadata: storagePath ? {} : { sourceUrl: source },
+        metadata: { ...(storagePath ? {} : { sourceUrl: source }), ...recordedHandle(handles, index) },
       }));
     }
   };
-  await pushPlainReferences(params.workflowSettings.referenceVideoUrls, 'video');
-  await pushPlainReferences(params.workflowSettings.referenceAudioUrls, 'audio');
+  await pushPlainReferences(params.workflowSettings.referenceVideoUrls, referenceVideoHandles, 'video');
+  await pushPlainReferences(params.workflowSettings.referenceAudioUrls, referenceAudioHandles, 'audio');
 
   // Legacy motion starts name these two inputs; the catalog path keeps them as slots.
   const motionInputs = motionInputDescriptors(params.workflowSettings);
@@ -1475,7 +1483,7 @@ export function referenceVideoRunPlaces(
 }
 
 /** A handle a prompt can mention, or null for anything else. */
-function mentionHandle(value: unknown): string | null {
+export function mentionHandle(value: unknown): string | null {
   return typeof value === 'string' && isValidElementHandle(value) ? value : null;
 }
 
