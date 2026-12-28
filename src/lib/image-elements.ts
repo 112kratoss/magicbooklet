@@ -81,6 +81,18 @@ const SUBJECT_STAND_INS: HandleStandIns = {
   handleBase: (place) => `subject_${place}`,
 };
 
+/** A reference clip or track with no name goes by what the creator calls a new one: "Video reference 2". */
+const MEDIA_REFERENCE_STAND_INS: Record<'video' | 'audio', HandleStandIns> = {
+  video: {
+    displayName: (place) => `Video reference ${place}`,
+    handleBase: (place) => `video_reference_${place}`,
+  },
+  audio: {
+    displayName: (place) => `Audio reference ${place}`,
+    handleBase: (place) => `audio_reference_${place}`,
+  },
+};
+
 /**
  * Gives each reference element on a creator card its @handle.
  *
@@ -185,6 +197,28 @@ export function assignSubjectHandles<T extends { displayName?: string | null; ha
   subjects: T[]
 ): Array<T & { displayName: string; handle: string }> {
   return assignElementHandles(subjects, [], SUBJECT_STAND_INS);
+}
+
+/**
+ * Gives a video run's reference clips, or its tracks, their @handles, by the rule of the element cards:
+ * built from the name when one is added and again when it is renamed, and kept through everything else.
+ *
+ * A prompt mentions a run's pictures, clips and tracks from one set of names, so a new handle is taken
+ * past those the other kinds hold (`othersHandles`), and one that comes back under a handle of theirs
+ * (a saved draft or a remix, beside what was picked meanwhile) gives way: no two references of a run
+ * answer to one mention.
+ */
+export function assignMediaReferenceHandles<T extends { displayName?: string | null; handle?: string | null }>(
+  kind: 'video' | 'audio',
+  references: readonly T[],
+  othersHandles: Iterable<string> = []
+): Array<T & { displayName: string; handle: string }> {
+  const taken = new Set(othersHandles);
+  return assignElementHandles(
+    references.map((reference) => (reference.handle && taken.has(reference.handle) ? { ...reference, handle: null } : reference)),
+    taken,
+    MEDIA_REFERENCE_STAND_INS[kind]
+  );
 }
 
 /**

@@ -332,16 +332,31 @@ describe('validating a manifest before it is staged', () => {
       prompt: 'Make it more seductive',
       boxes: [
         { key: 'photo', kind: 'image', slot: 'startFrame', handle: null, label: 'Your photo' },
-        { key: 'clip', kind: 'video', slot: 'videoReferences', handle: '@clip', label: 'Clip', sampleSeconds: 10 },
+        { key: 'clip', kind: 'video', slot: 'videoReferences', handle: null, label: 'Clip', sampleSeconds: 10 },
       ],
       availability: { web: true, mobile: true },
     }), { web: catalog });
     expect(result.issues).toEqual(expect.arrayContaining([
       expect.stringContaining('prompt gate'),
       expect.stringContaining('slot startFrame'),
-      expect.stringContaining('takes no @handle'),
       expect.stringContaining('No mobile catalog'),
     ]));
+    // A frame is the run's first picture by its place, and has no name.
+    const framed = validatePresetManifest(manifest({
+      model: { kind: 'video', id: 'seedance-2' },
+      settings: { aspectRatio: '9:16', resolution: '480p', referenceMode: 'frames' },
+      boxes: [{ key: 'photo', kind: 'image', slot: 'startFrame', handle: '@me', label: 'Your photo' }],
+      rules: {},
+    }), { web: catalog });
+    expect(framed.issues).toEqual([expect.stringContaining('slot startFrame takes no @handle')]);
+  });
+
+  it('takes a clip the hidden prompt names by its handle', () => {
+    const named = manifest({
+      prompt: 'Replace the dancer of @clip with the person of @me.',
+      boxes: (example.boxes as Record<string, unknown>[]).map((box) => (box.key === 'clip' ? { ...box, handle: '@clip' } : box)),
+    });
+    expect(validatePresetManifest(named, { web: catalog })).toEqual(validatePresetManifest(omni, { web: catalog }));
   });
 });
 

@@ -929,8 +929,24 @@ describe('reference clips and tracks sent as plain URLs', () => {
     // Nothing a prompt could not mention passes for a handle.
     expect(toRemixAssetDescriptor({ ...clip, metadata: { handle: 'reference video' } })).not.toHaveProperty('handle');
     expect(toRemixAssetDescriptor({ ...clip, metadata: {} })).not.toHaveProperty('handle');
+    // A track goes by its handle too.
+    expect(toRemixAssetDescriptor({ ...clip, mediaType: 'audio', metadata: { handle: '@song' } })).toHaveProperty('handle', '@song');
     // A picture's handle goes with its element or its subject.
     expect(toRemixAssetDescriptor({ ...clip, mediaType: 'image', metadata: { handle: '@lead' } })).not.toHaveProperty('handle');
+  });
+
+  it('keeps the handle a clip or a track went by, and nothing no prompt could mention', async () => {
+    const { collectReferenceMediaCandidates } = await import('@/lib/generation-input-media');
+    const kept = (mediaType: 'video' | 'audio', handle: string) => collectReferenceMediaCandidates({
+      mediaType,
+      sources: ['uploads/user-1/file'],
+      resolvedUrls: ['https://signed.example.com/file'],
+      descriptors: [{ kind: mediaType, label: 'File', storagePath: 'uploads/user-1/file', sourceGenerationId: null, durationSeconds: 4, handle }],
+    })[0].metadata;
+
+    expect(kept('video', '@dance')).toEqual({ durationSeconds: 4, handle: '@dance' });
+    expect(kept('audio', '@song')).toEqual({ durationSeconds: 4, handle: '@song' });
+    expect(kept('video', 'Dance clip')).toEqual({ durationSeconds: 4 });
   });
 
   it('reads the staged file from the reference itself when the caller described nothing', async () => {

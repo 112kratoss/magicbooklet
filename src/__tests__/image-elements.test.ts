@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   removePromptHandle,
   assignElementHandles,
+  assignMediaReferenceHandles,
   assignRemixElementHandles,
   assignSubjectHandles,
   createElementHandleReplacementMap,
@@ -403,6 +404,41 @@ describe('assignSubjectHandles', () => {
         { id: 'b', displayName: 'Hero' },
       ]))).toEqual(['@hero', '@hero_2']);
     });
+  });
+});
+
+// A video run's clips and tracks are mentioned beside its pictures, so the three share one set of names.
+describe('assignMediaReferenceHandles', () => {
+  it('names a clip and a track after what the creator calls them, and by their place where they are called nothing', () => {
+    expect(assignMediaReferenceHandles('video', [
+      { displayName: 'Harbour walk', handle: null },
+      { displayName: '', handle: null },
+      { displayName: null },
+    ])).toEqual([
+      { displayName: 'Harbour walk', handle: '@harbour_walk' },
+      { displayName: 'Video reference 2', handle: '@video_reference_2' },
+      { displayName: 'Video reference 3', handle: '@video_reference_3' },
+    ]);
+    // A name with no letter a handle can hold still gives one.
+    expect(assignMediaReferenceHandles('audio', [{ displayName: '音楽', handle: null }]))
+      .toEqual([{ displayName: '音楽', handle: '@audio_reference_1' }]);
+  });
+
+  it('keeps the handle a clip has, whatever its place becomes', () => {
+    const [first, second] = assignMediaReferenceHandles('video', [{ displayName: 'Walk' }, { displayName: 'Dance' }]);
+    expect(handles(assignMediaReferenceHandles('video', [second, first]))).toEqual(['@dance', '@walk']);
+    expect(handles(assignMediaReferenceHandles('video', [second]))).toEqual(['@dance']);
+  });
+
+  it('steps a new handle past the ones the run’s other references hold', () => {
+    expect(handles(assignMediaReferenceHandles('video', [{ displayName: 'Hero' }, { displayName: 'Hero' }], ['@hero', '@walk'])))
+      .toEqual(['@hero_2', '@hero_3']);
+  });
+
+  it('gives a clip that comes back under another reference’s handle one of its own', () => {
+    // A saved draft or a remix beside a picture named meanwhile: one mention may not mean two files.
+    expect(assignMediaReferenceHandles('audio', [{ displayName: 'Song', handle: '@hero' }, { displayName: 'Voice', handle: '@voice' }], ['@hero']))
+      .toEqual([{ displayName: 'Song', handle: '@song' }, { displayName: 'Voice', handle: '@voice' }]);
   });
 });
 

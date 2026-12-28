@@ -1334,44 +1334,16 @@ export function CreatorReferenceTile({
         {preview}
         <TileRemoveButton label={`Remove ${displayName}`} onRemove={onRemove} />
       </div>
-      {/* The name is a field, and a pencil says so while it is not being typed in: as plain
-          words it read as a label, and its hover border never shows on a touch screen. The
-          pencil lets a press through to the field under it. */}
-      <div className="relative">
-        <input
-          type="text"
-          value={nameDraft ?? displayName}
-          onChange={(event) => onNameChange(event.target.value)}
-          onBlur={onNameCommit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              onNameCommit();
-              event.currentTarget.blur();
-            }
-            if (event.key === 'Escape') {
-              onNameCancel();
-              event.currentTarget.blur();
-            }
-          }}
-          aria-label={`Name of ${displayName}`}
-          // A tile shows about a dozen characters of a long name; the rest on hover.
-          title={nameDraft ?? displayName}
-          placeholder={placeholder}
-          className={clsx(
-            'peer w-full min-w-0 rounded-ui-sm border border-transparent bg-transparent py-1 pl-1.5 pr-6 text-sm font-semibold text-[var(--ui-text-primary)] outline-none transition-colors hover:border-[var(--ui-border-default)] focus:bg-[var(--ui-surface-2)] focus:pr-1.5',
-            getAccentClasses(accent).fieldFocus
-          )}
-        />
-        <Pencil
-          aria-hidden
-          data-name-edit-mark
-          className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ui-text-faint)] transition-colors peer-hover:text-[var(--ui-text-secondary)] peer-focus:hidden"
-        />
-      </div>
-      <button type="button" onClick={onInsert} aria-label={`Insert ${handle}`} title={`Insert ${handle}`} className={CREATOR_HANDLE_INSERT_CLASS}>
-        <StudioElementHandle handle={handle} className={clsx('text-xs font-semibold', handleClassName)} />
-      </button>
+      <TileNameField
+        accent={accent}
+        displayName={displayName}
+        draft={nameDraft}
+        placeholder={placeholder}
+        onChange={onNameChange}
+        onCommit={onNameCommit}
+        onCancel={onNameCancel}
+      />
+      <TileHandleButton handle={handle} handleClassName={handleClassName} onInsert={onInsert} />
       {replace || onCopy ? (
         <div className="flex flex-wrap gap-1.5">
           {replace ? <CreatorReplaceButton {...replace} /> : null}
@@ -1384,6 +1356,66 @@ export function CreatorReferenceTile({
       ) : null}
       {note ? <p className="px-1.5 text-xs text-[var(--ui-text-faint)]">{note}</p> : null}
     </li>
+  );
+}
+
+/**
+ * A reference's name on its tile, as the field that renames it. A pencil says so while it is not being
+ * typed in: as plain words it read as a label, and its hover border never shows on a touch screen. The
+ * pencil lets a press through to the field under it.
+ */
+function TileNameField({ accent, displayName, draft, placeholder, onChange, onCommit, onCancel }: {
+  accent: UiAccent;
+  displayName: string;
+  /** The name as it is being typed, if it is. */
+  draft: string | undefined;
+  placeholder: string;
+  onChange: (value: string) => void;
+  onCommit: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        value={draft ?? displayName}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={onCommit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            onCommit();
+            event.currentTarget.blur();
+          }
+          if (event.key === 'Escape') {
+            onCancel();
+            event.currentTarget.blur();
+          }
+        }}
+        aria-label={`Name of ${displayName}`}
+        // A tile shows about a dozen characters of a long name; the rest on hover.
+        title={draft ?? displayName}
+        placeholder={placeholder}
+        className={clsx(
+          'peer w-full min-w-0 rounded-ui-sm border border-transparent bg-transparent py-1 pl-1.5 pr-6 text-sm font-semibold text-[var(--ui-text-primary)] outline-none transition-colors hover:border-[var(--ui-border-default)] focus:bg-[var(--ui-surface-2)] focus:pr-1.5',
+          getAccentClasses(accent).fieldFocus
+        )}
+      />
+      <Pencil
+        aria-hidden
+        data-name-edit-mark
+        className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ui-text-faint)] transition-colors peer-hover:text-[var(--ui-text-secondary)] peer-focus:hidden"
+      />
+    </div>
+  );
+}
+
+/** A reference's @handle on its tile, as the button that inserts it. */
+function TileHandleButton({ handle, handleClassName, onInsert }: { handle: string; handleClassName: string; onInsert: () => void }) {
+  return (
+    <button type="button" onClick={onInsert} aria-label={`Insert ${handle}`} title={`Insert ${handle}`} className={CREATOR_HANDLE_INSERT_CLASS}>
+      <StudioElementHandle handle={handle} className={clsx('text-xs font-semibold', handleClassName)} />
+    </button>
   );
 }
 
@@ -1407,8 +1439,8 @@ function TileRemoveButton({ label, onRemove }: { label: string; onRemove: () => 
 /**
  * Under a reference opened at full size, what the app's Reference details sheet holds: its
  * name, Insert its @handle, Replace its file (a reference with a handle keeps it, so the
- * prompt that mentions it stays right) and Remove. A clip or a track has no handle, so it has
- * no name field or Insert. The name is the tile's field: what is typed is kept on Enter or on
+ * prompt that mentions it stays right) and Remove. A clip on a model whose clips take no name
+ * has no name field or Insert. The name is the tile's field: what is typed is kept on Enter or on
  * leaving it, and Escape takes it back (and only that, while there is something to take back:
  * a second Escape closes the preview).
  */
@@ -1525,8 +1557,9 @@ const CREATOR_REFERENCE_DETAILS_LABEL_CLASS = 'text-[11px] font-extrabold upperc
  * A clip or a track as a tile in its row, as the app's rail draws them: a clip's frame on top
  * (which opens it) with Remove on it, or for a track its name with Remove beside it and its
  * player under; its name, the line under it (its length, red where the run holds it back, or
- * what the run makes of it), and Replace on one a remix brought back. A clip or a track has no
- * @handle, so the tile has no name field and no Insert. A clip a run can take as its layout
+ * what the run makes of it), and Replace on one a remix brought back. Where the prompt can
+ * name it (`naming`), its name is the field that renames it and its @handle stands under the
+ * line, the button that inserts it, as on a picture's tile. A clip a run can take as its layout
  * (`layout`, the video creator's) has a chip that marks it; marked, the tile is drawn in its
  * tool's accent with the role's name on its frame, and the chip takes the mark off.
  */
@@ -1534,6 +1567,7 @@ export function CreatorMediaReferenceTile({
   preview,
   player,
   displayName,
+  naming,
   line,
   lineHeld = false,
   onRemove,
@@ -1545,6 +1579,8 @@ export function CreatorMediaReferenceTile({
   /** A track's player, under its name. */
   player?: ReactNode;
   displayName: string;
+  /** Where the model takes the reference under a name: the field that renames it and its @handle. */
+  naming?: CreatorTileNaming;
   line?: ReactNode;
   /** The line says why the run holds the reference back. */
   lineHeld?: boolean;
@@ -1569,13 +1605,26 @@ export function CreatorMediaReferenceTile({
         </div>
       ) : null}
       <div className="flex min-w-0 items-start justify-between gap-1">
-        <div className="min-w-0 px-1.5 py-1">
-          {/* A tile shows about a dozen characters of a long name; the rest on hover. */}
-          <p className="truncate text-sm font-semibold text-[var(--ui-text-primary)]" title={displayName}>{displayName}</p>
-          {line ? <p className={clsx('mt-0.5 text-xs', lineHeld ? 'text-red-400' : 'text-[var(--ui-text-faint)]')}>{line}</p> : null}
+        <div className={clsx('min-w-0', naming ? 'flex-1' : 'px-1.5 py-1')}>
+          {naming ? (
+            <TileNameField
+              accent={naming.accent}
+              displayName={displayName}
+              draft={naming.draft}
+              placeholder={naming.placeholder}
+              onChange={naming.onChange}
+              onCommit={naming.onCommit}
+              onCancel={naming.onCancel}
+            />
+          ) : (
+            // A tile shows about a dozen characters of a long name; the rest on hover.
+            <p className="truncate text-sm font-semibold text-[var(--ui-text-primary)]" title={displayName}>{displayName}</p>
+          )}
+          {line ? <p className={clsx('mt-0.5 text-xs', naming && 'px-1.5', lineHeld ? 'text-red-400' : 'text-[var(--ui-text-faint)]')}>{line}</p> : null}
         </div>
         {preview ? null : <IconButton label={`Remove ${displayName}`} icon={X} onClick={onRemove} className="shrink-0" />}
       </div>
+      {naming ? <TileHandleButton handle={naming.handle} handleClassName={naming.handleClassName} onInsert={naming.onInsert} /> : null}
       {player}
       {replace || layout ? (
         <div className="flex flex-wrap gap-1.5">
@@ -1590,6 +1639,21 @@ export function CreatorMediaReferenceTile({
     </li>
   );
 }
+
+/** A clip's or a track's name on its tile, where the prompt can mention it: the field, and the @handle that inserts it. */
+export type CreatorTileNaming = {
+  accent: UiAccent;
+  /** The name as it is being typed, if it is. */
+  draft: string | undefined;
+  placeholder: string;
+  onChange: (value: string) => void;
+  /** The typed name becomes the reference's, and the handle and the prompt follow it. */
+  onCommit: () => void;
+  onCancel: () => void;
+  handle: string;
+  handleClassName: string;
+  onInsert: () => void;
+};
 
 /** A clip's layout role on its tile: the chip's words for what a press does now, and the mark. */
 export type CreatorTileLayoutRole = {

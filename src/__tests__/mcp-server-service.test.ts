@@ -777,7 +777,7 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
   }) as unknown as McpToolServices['createGenerationModelQuote'];
 
   /** The start route over the start's own parsing, pricing and dispatch; the provider call is the stand-in. */
-  function startFromCatalog() {
+  function startFromCatalog({ measuredSeconds = null }: { measuredSeconds?: number | null } = {}) {
     const startVideo = vi.fn(async () => ({ predictionId: 'provider-task', generationId: GENERATION_ID, remainingCredits: 40, cost: 60 }));
     const postUnifiedGenerationForRoute = (async (input: { request: Request; readRequestBody: () => Promise<unknown> }) => {
       try {
@@ -812,7 +812,7 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
             startVideo: startVideo as never,
             startMotion: vi.fn() as never,
             resolveInputSource: vi.fn(async (...call: [unknown, string]) => call[1]) as never,
-            probeInputDuration: vi.fn(async () => null),
+            probeInputDuration: vi.fn(async () => measuredSeconds),
           },
         );
         return { ok: true as const, body: payload };
@@ -940,6 +940,36 @@ describe('a run of reference pictures on a model that takes nothing else', () =>
       expect(text(misnamed), handle).toContain('inputs.1.handle: A handle is @ and lowercase letters');
     }
     expect(startVideo).not.toHaveBeenCalled();
+  });
+
+  // Pictures alone went by name until 2026-12-28; the start now writes each clip's and track's handle as
+  // the words the model reads it by. One no prompt can name would be dropped, and its mention sent as text.
+  it('names a clip and a track by their handles, and refuses one no prompt can name', async () => {
+    const { startVideo, postUnifiedGenerationForRoute } = startFromCatalog({ measuredSeconds: 4 });
+    const { context } = harness({ createGenerationModelQuote: quoteFromCatalog, postUnifiedGenerationForRoute });
+    const run = (spin: string, beat: string) => ({
+      ...museRun(0),
+      model_id: 'happywan',
+      settings: { duration: 5 },
+      prompt: '@spin lands on @beat.',
+      expected_cost_credits: 9_000,
+      inputs: [
+        { slot: 'videoReferences', kind: 'video' as const, url: 'https://project.supabase.test/spin.mp4', duration_seconds: 4, handle: spin },
+        { slot: 'audioReferences', kind: 'audio' as const, url: 'https://project.supabase.test/beat.mp3', duration_seconds: 4, handle: beat },
+      ],
+    });
+    for (const [index, misnamed] of [run('spin', '@beat'), run('@spin', '@Beat')].entries()) {
+      const refused = await tool('create_media').handle(misnamed, context);
+      expect(toolFailureCode(refused)).toBe('INVALID_REQUEST');
+      expect(text(refused)).toContain(`inputs.${index}.handle: A handle is @ and lowercase letters`);
+    }
+    expect(startVideo).not.toHaveBeenCalled();
+
+    const result = await tool('create_media').handle(run('@spin', '@beat'), context);
+    expect(text(result)).not.toContain('INVALID_REQUEST');
+    const [[sent]] = startVideo.mock.calls as unknown as [[{ referenceVideos: Array<{ handle?: string }>; referenceAudios: Array<{ handle?: string }> }]];
+    expect(sent.referenceVideos.map((clip) => clip.handle)).toEqual(['@spin']);
+    expect(sent.referenceAudios.map((track) => track.handle)).toEqual(['@beat']);
   });
 
   it.each([

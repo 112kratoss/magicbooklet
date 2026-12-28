@@ -15,6 +15,7 @@ import { descriptorBeforeKieCheckup, operationBeforeKieCheckup } from './fixture
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
 import { catalogBeforeKieRules, operationsBeforeKieRules } from './fixtures/kie-rules-2026-12-16';
 import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-10-08-kie-video-models: Gemini Omni 1.1 Flash, Wan 3.0, Wan 3.0 Prime, Grok
@@ -63,8 +64,8 @@ const base = read('2026-10-08-seedream-5-flash-qwen-2-1.json');
 
 const ADDED = ['gemini-omni-1.1-flash', 'grok-imagine-video-1.5', 'pixverse-v6', 'wan-3.0', 'wan-3.0-prime'];
 
-const catalog = catalogBeforeKieSync(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
-const mobileCatalog = catalogBeforeKieSync(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })));
+const catalog = catalogBeforeKieSync(catalogBeforeKieRules(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }))));
+const mobileCatalog = catalogBeforeKieSync(catalogBeforeKieRules(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }))));
 const operations = new Map(
   operationsBeforeKieSync(operationsBeforeKieRules(buildCodeGenerationModelOperations())).map((operation) => [operation.modelId, operation]),
 );

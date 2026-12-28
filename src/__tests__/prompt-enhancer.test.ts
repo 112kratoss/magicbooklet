@@ -312,6 +312,37 @@ describe('prompt enhancer strategy', () => {
     }
   });
 
+  it('says which @names are a clip’s and a track’s, and that each stands in place of the file’s number', () => {
+    const named = [
+      { handle: '@mira', displayName: 'Mira' },
+      { handle: '@dance', displayName: 'Dance', kind: 'video' as const },
+      { handle: '@song', displayName: 'Song', kind: 'audio' as const },
+    ];
+    const told = buildEnhancerSystemPrompt('video', 'happywan', { duration: 5, elementReferences: named }, '@mira does @dance to @song');
+    expect(told).toContain('- Named reference elements: @mira (Mira), @dance (Dance, a reference clip), @song (Song, a reference track)');
+    expect(told).toContain('write the @handle in place of its number ("Video 1", "Audio 1"), never both');
+
+    // A run of pictures alone reads as it did.
+    const pictures = buildEnhancerSystemPrompt('video', 'happywan', { duration: 5, elementReferences: named.slice(0, 1) }, '@mira dances');
+    expect(pictures).toContain('- Named reference elements: @mira (Mira)\n');
+    expect(pictures).not.toContain('in place of its number');
+  });
+
+  it('asks for a mention of an attached picture, and not of a clip or a track, which its number names', () => {
+    const codes = (elementReferences: Array<{ handle: string; displayName: string; kind?: 'video' | 'audio' }>, prompt: string) => (
+      inspectPromptQuality({ medium: 'video', selectedModel: 'happywan', prompt, context: { duration: 5, elementReferences } })
+        .warnings.map((warning) => warning.code)
+    );
+    const clip = { handle: '@dance', displayName: 'Dance', kind: 'video' as const };
+    const picture = { handle: '@mira', displayName: 'Mira' };
+
+    expect(codes([clip], 'She moves as in Video1, slow push in.')).not.toContain('references_not_mentioned');
+    expect(codes([picture], 'She walks the quay, slow push in.')).toContain('references_not_mentioned');
+    // The clip's mention does not stand in for the picture's.
+    expect(codes([picture, clip], 'She moves like @dance, slow push in.')).toContain('references_not_mentioned');
+    expect(codes([picture, clip], '@mira moves like @dance, slow push in.')).not.toContain('references_not_mentioned');
+  });
+
   it('only adds text rendering guidance when the image prompt asks for text', () => {
     const withText = buildEnhancerSystemPrompt(
       'image',

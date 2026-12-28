@@ -249,6 +249,7 @@ import {
 } from '@/lib/generation-status-client';
 import {
     assignElementHandles,
+    assignMediaReferenceHandles,
     assignRemixElementHandles,
     assignSubjectHandles,
     createElementHandleReplacementMap,
@@ -764,6 +765,11 @@ type VideoElementSeed = {
 type SeedanceMediaReferenceDraft = {
     id: string;
     displayName: string;
+    /**
+     * The @handle the prompt mentions it by, on a model whose clips or tracks take names
+     * (`takesNames`): the start writes the model's own word for it there ("Video1").
+     */
+    handle: string;
     file: File | null;
     previewUrl: string;
     providerUrl: string | null;
@@ -782,9 +788,16 @@ type SeedanceMediaReferenceDraft = {
     role?: 'layout' | null;
 };
 
+/**
+ * A clip or a track as its card will hold it, with no handle until the form gives it one that no
+ * other reference on it has (`commitReferenceVideos`, `commitReferenceAudios`).
+ */
+type UnnamedMediaReference = Omit<SeedanceMediaReferenceDraft, 'handle'> & { handle?: string | null };
+
 type SeedanceMediaReferenceSeed = {
     id?: string;
     displayName?: string;
+    handle?: string | null;
     file: File | null;
     previewUrl: string;
     providerUrl?: string | null;
@@ -1082,7 +1095,7 @@ function KlingSubjectsEditor({
                             action={slot.action}
                             accept="image/*"
                             multiple
-                            handleClassName="text-emerald-300"
+                            handleClassName={HANDLE_CLASSES.video}
                             disabled={disabled}
                             onFiles={(files) => onFillSlot?.(slot, files)}
                         />
@@ -1124,17 +1137,21 @@ type KlingVideoElementSeed = {
     staged?: StagedUpload | null;
 };
 
+/** A handle's colour by the kind of what it names, on its tile, in its details and in the "@" menu. */
+const HANDLE_CLASSES = { image: 'text-sky-300', video: 'text-emerald-300', audio: 'text-violet-300' } as const;
+
 type PromptMentionCandidate = {
     id: string;
     displayName: string;
     handle: string;
-    kind: 'image' | 'video';
-    /** What the "@" menu shows for it: the picture, the clip, or a subject's first picture. */
+    kind: 'image' | 'video' | 'audio';
+    /** What the "@" menu shows for it: the picture, the clip, or a subject's first picture. A track has none. */
     previewUrl: string | null;
 };
 
-function hydrateVideoElements(seeds: VideoElementSeed[]): VideoElementDraft[] {
-    return assignElementHandles(seeds).map((seed) => ({
+/** `othersHandles`: those the form's clips and tracks hold, which no new picture takes. */
+function hydrateVideoElements(seeds: VideoElementSeed[], othersHandles: Iterable<string> = []): VideoElementDraft[] {
+    return assignElementHandles(seeds, othersHandles).map((seed) => ({
         id: seed.id ?? createElementId(),
         displayName: seed.displayName,
         handle: seed.handle,
@@ -1157,10 +1174,11 @@ function hydrateVideoElements(seeds: VideoElementSeed[]): VideoElementDraft[] {
 function hydrateSeedanceMediaReferences(
     assetType: SeedanceAssetKind,
     seeds: SeedanceMediaReferenceSeed[]
-): SeedanceMediaReferenceDraft[] {
+): UnnamedMediaReference[] {
     return seeds.map((seed, index) => ({
         id: seed.id ?? createElementId(),
         displayName: seed.displayName ?? `${assetType} reference ${index + 1}`,
+        handle: seed.handle ?? null,
         file: seed.file,
         previewUrl: seed.previewUrl,
         providerUrl: seed.providerUrl ?? null,
@@ -1206,6 +1224,7 @@ function keptReferenceSeeds(kept: RemixResolvedAsset[] | undefined): SeedanceMed
 function keptReferenceSeed(item: RemixResolvedAsset): SeedanceMediaReferenceSeed | null {
     return item.url ? {
         displayName: item.label ?? undefined,
+        handle: item.handle ?? null,
         file: null,
         previewUrl: item.url,
         providerUrl: item.url,
@@ -1404,6 +1423,7 @@ function VideoCreator({
     const klingSubjectsRef = useRef<KlingSubjectDraft[]>([]);
     const elementNames = useNameDrafts();
     const klingVideoNames = useNameDrafts();
+    const mediaReferenceNames = useNameDrafts();
     const [startImageFile, setStartImageFile] = useState<File | null>(null);
     const [startImageUrl, setStartImageUrl] = useState<string | null>(null);
     const [startFrameDescriptor, setStartFrameDescriptor] = useState<RemixMediaAssetDescriptor | null>(null);
@@ -1693,7 +1713,14 @@ function VideoCreator({
         elementsRef.current = nextElements;
         setElements(nextElements);
     };
-    const commitReferenceVideos = (nextReferences: SeedanceMediaReferenceDraft[]) => {
+    /** The handles the form's clips and tracks hold, which a new picture is named past. */
+    const mediaReferenceHandles = () => [...referenceVideosRef.current, ...referenceAudiosRef.current].map((reference) => reference.handle);
+    // Every clip and track gets its handle here, whichever way it came onto the form: named past the
+    // run's other references, whose handles the same prompt mentions (`assignMediaReferenceHandles`).
+    const commitReferenceVideos = (unnamedReferences: UnnamedMediaReference[]) => {
+        const nextReferences = assignMediaReferenceHandles('video', unnamedReferences, [
+            ...elementsRef.current, ...referenceAudiosRef.current,
+        ].map((reference) => reference.handle));
         // A layout clip that goes, however it goes (its mark taken off, the clip removed, the
         // references cleared for frames), takes the lines the app wrote for it out of the prompt:
         // they name a first clip the run no longer has. Lines the creator edited stay.
@@ -1704,11 +1731,16 @@ function VideoCreator({
         noteHeldReferences(nextReferences);
         referenceVideosRef.current = nextReferences;
         setReferenceVideos(nextReferences);
+        return nextReferences;
     };
-    const commitReferenceAudios = (nextReferences: SeedanceMediaReferenceDraft[]) => {
+    const commitReferenceAudios = (unnamedReferences: UnnamedMediaReference[]) => {
+        const nextReferences = assignMediaReferenceHandles('audio', unnamedReferences, [
+            ...elementsRef.current, ...referenceVideosRef.current,
+        ].map((reference) => reference.handle));
         noteHeldReferences(nextReferences);
         referenceAudiosRef.current = nextReferences;
         setReferenceAudios(nextReferences);
+        return nextReferences;
     };
     const commitKlingVideoElements = (nextElements: KlingVideoElementDraft[]) => {
         noteHeldReferences(nextElements);
@@ -1760,6 +1792,7 @@ function VideoCreator({
                 .map((reference) => ({
                     id: reference.id,
                     displayName: reference.displayName,
+                    handle: reference.handle,
                     durationSeconds: reference.durationSeconds ?? null,
                     role: reference.role ?? null,
                     file: reference.file as File,
@@ -1782,6 +1815,7 @@ function VideoCreator({
                 .map((reference) => ({
                     id: reference.id,
                     displayName: reference.displayName,
+                    handle: reference.handle,
                     // A track's length prices some runs, and the server may correct it.
                     durationSeconds: reference.durationSeconds ?? null,
                     file: reference.file as File,
@@ -1915,15 +1949,15 @@ function VideoCreator({
         );
     };
     const persistSeedanceAssets = () => savedListWrites.write('seedanceAssets', writeSeedanceAssets);
-    /**
-     * Clips beside those the run holds, within what the model takes (`savedBesidePicks`), the layout first
-     * where one is marked: the mark made on this page over the one an earlier clip came with.
-     */
-    const clipsBeside = (earlier: SeedanceMediaReferenceDraft[], later: SeedanceMediaReferenceDraft[], limit: number) => {
-        const together = savedBesidePicks(earlier, later, limit);
+    /** Clips put together, the layout first where one is marked: the mark made on this page over the one an earlier clip came with. */
+    const withLayoutFirst = (together: UnnamedMediaReference[], earlier: UnnamedMediaReference[], later: UnnamedMediaReference[]) => {
         const layout = layoutClipOf(later) ?? layoutClipOf(earlier);
         return layout ? withLayoutClip(together, layout.id) : together;
     };
+    /** Clips beside those the run holds, within what the model takes (`savedBesidePicks`), the layout first. */
+    const clipsBeside = (earlier: UnnamedMediaReference[], later: UnnamedMediaReference[], limit: number) => (
+        withLayoutFirst(savedBesidePicks(earlier, later, limit), earlier, later)
+    );
     const updateMentionState = (nextPrompt: string, caretIndex?: number) => {
         const fallbackCaret = typeof caretIndex === 'number'
             ? caretIndex
@@ -1979,6 +2013,9 @@ function VideoCreator({
     const runElements = affordances.carries.images ? elements : NO_RUN_ELEMENTS;
     const runReferenceVideos = affordances.carries.videos ? referenceVideos : NO_RUN_REFERENCES;
     const runReferenceAudios = affordances.carries.audios ? referenceAudios : NO_RUN_REFERENCES;
+    // Whether the prompt can name the model's clips and tracks: its published slots say so.
+    const clipsTakeNames = affordances.referenceVideos.takesNames;
+    const tracksTakeNames = affordances.referenceAudios.takesNames;
     // Gemini Omni's prepared voices and characters are not among them. Their slot stands
     // beside either shape, and the one model that has it has no frame for them to lock.
     const hasReferenceAttachment = runElements.length > 0
@@ -2090,18 +2127,23 @@ function VideoCreator({
     // mention of it reads as any unknown one. One the model has no place for at all, on either side
     // with these settings (a switch to a model that takes none of its kind, or to a story, which
     // sends no reference picture), waits for a switch back, where it is drawn as it was left, and a
-    // mention of it says so (`unplacedRemixSlotsMessage`). So does a clip the prompt mentions by its
-    // handle on a model whose clips take none (any but Kling 3.0): a plain clip answers no mention, and
-    // its box held the run for one its fill could never answer (`remixInputSlotPlaced`, the app's rule).
+    // mention of it says so (`unplacedRemixSlotsMessage`). So does a clip or a track the prompt mentions
+    // by its handle on a model whose clips or tracks take none: it answers no mention there, and its box
+    // held the run for one its fill could never answer (`remixInputSlotPlaced`, the app's rule).
     // A box something the remixer holds already answers is no box to fill, by the rule the app reads
-    // too (`remixSlotAnsweringHandles`): a picture or a subject always, a clip where clips take handles
-    // (Kling 3.0's video elements; this page's other clips and its tracks carry none).
+    // too (`remixSlotAnsweringHandles`): a picture or a subject always, a clip or a track where the
+    // model takes them under handles (Kling 3.0's clips are its video elements).
+    const remixSlotHandles = {
+        clipsTakeHandles: isKlingVideoModel || clipsTakeNames,
+        tracksTakeHandles: tracksTakeNames,
+    };
     const openRemixSlots = openRemixInputSlots(remixSlots, remixSlotAnsweringHandles({
         pictures: elements.map((element) => element.handle),
         subjects: klingSubjectHandles,
-        clips: klingVideoElements.map((element) => element.handle),
-    }, { clipsTakeHandles: isKlingVideoModel }));
-    const remixSlotHasPlace = (slot: RemixInputSlot) => remixInputSlotPlaced(slot, null, { clipsTakeHandles: isKlingVideoModel });
+        clips: (isKlingVideoModel ? klingVideoElements : referenceVideos).map((clip) => clip.handle),
+        tracks: referenceAudios.map((track) => track.handle),
+    }, remixSlotHandles));
+    const remixSlotHasPlace = (slot: RemixInputSlot) => remixInputSlotPlaced(slot, null, remixSlotHandles);
     const remixSlotRoleOffered = (role: RemixInputSlotRole): boolean => {
         switch (role) {
             case 'reference_image':
@@ -2370,16 +2412,27 @@ function VideoCreator({
         selectedModel,
     );
     // A single-shot prompt may mention only what its run sends: the server refuses any
-    // other handle. A saved image the run leaves out is named as on standby, the rest as
-    // unknown.
+    // other handle. A saved picture, clip or track the run leaves out is named as on standby,
+    // the rest as unknown.
     const sentElements = activeReferenceMode === 'elements' ? runElements : NO_RUN_ELEMENTS;
-    const elementHandles = elements.map((element) => element.handle);
+    const sentNamedClips = activeReferenceMode === 'elements' && clipsTakeNames ? runReferenceVideos : NO_RUN_REFERENCES;
+    const sentNamedTracks = activeReferenceMode === 'elements' && tracksTakeNames ? runReferenceAudios : NO_RUN_REFERENCES;
+    // One the run does send, on a model that takes it under no name, answers no mention at all.
+    const heldReferenceHandles = [
+        ...elements,
+        ...(affordances.carries.videos && !clipsTakeNames ? NO_RUN_REFERENCES : referenceVideos),
+        ...(affordances.carries.audios && !tracksTakeNames ? NO_RUN_REFERENCES : referenceAudios),
+    ].map((reference) => reference.handle);
     const klingVideoHandles = isKlingVideoModel ? klingVideoElements.map((element) => element.handle) : [];
-    const sentPromptHandles = [...sentElements.map((element) => element.handle), ...klingVideoHandles, ...klingSubjectHandles];
+    const sentPromptHandles = [
+        ...[...sentElements, ...sentNamedClips, ...sentNamedTracks].map((reference) => reference.handle),
+        ...klingVideoHandles,
+        ...klingSubjectHandles,
+    ];
     const promptHandles = extractPromptHandles(prompt);
-    const knownElementMentions = promptHandles.filter((handle) => elementHandles.includes(handle));
+    const knownElementMentions = promptHandles.filter((handle) => heldReferenceHandles.includes(handle));
     const knownKlingVideoMentions = promptHandles.filter((handle) => klingVideoHandles.includes(handle));
-    const staleElementMentions = findUnknownPromptHandles(prompt, [...sentPromptHandles, ...elementHandles]);
+    const staleElementMentions = findUnknownPromptHandles(prompt, [...sentPromptHandles, ...heldReferenceHandles]);
     // A mention of an empty box's handle asks for the remixer's own in that box, or says the model has
     // no place for it, and holds the run (`runHeld`); any other unknown mention keeps its words, and
     // Generate refuses it, as the server refuses them all.
@@ -2492,6 +2545,20 @@ function VideoCreator({
             kind: 'image' as const,
             previewUrl: element.previewUrl || null,
         })),
+        ...sentNamedClips.map((clip) => ({
+            id: clip.id,
+            displayName: clip.displayName,
+            handle: clip.handle,
+            kind: 'video' as const,
+            previewUrl: clip.previewUrl || clip.providerUrl,
+        })),
+        ...sentNamedTracks.map((track) => ({
+            id: track.id,
+            displayName: track.displayName,
+            handle: track.handle,
+            kind: 'audio' as const,
+            previewUrl: null,
+        })),
         ...shotMentionCandidates,
     ];
     // "@" opens the panel only where the prompt can mention something: the references while the
@@ -2601,7 +2668,7 @@ function VideoCreator({
     // What an Enhance is told to keep beside the references its words may name: the remix's empty
     // boxes those words mention, placed or not, so a rewrite never takes a box's mention out
     // (2026-11-03). None at all leaves the field out, as it always did.
-    const enhancerReferencesBeside = (references: Array<{ handle: string; displayName: string }>, words: string) => {
+    const enhancerReferencesBeside = (references: Array<{ handle: string; displayName: string; kind?: 'video' | 'audio' }>, words: string) => {
         const kept = withRemixSlotEnhancerReferences(references, openRemixSlots, words);
         return kept.length > 0 ? kept : undefined;
     };
@@ -2619,20 +2686,16 @@ function VideoCreator({
         hasEndImage: activeReferenceMode === 'frames' && activeSupportsEndFrame && Boolean(endImageFile || endImageUrl),
         referenceImageCount: activeReferenceMode === 'elements' ? runElements.length : 0,
         hasReferenceVideo: hasReferenceVideoForRun,
-        elementReferences: enhancerReferencesBeside(activeReferenceMode === 'elements' || klingVideoElements.length > 0 || klingSubjectsActive
-            ? [
-                ...(activeReferenceMode === 'elements' ? runElements : []),
-                ...(isKlingVideoModel ? klingVideoElements : []),
-            ].map((element) => ({
-                handle: element.handle,
-                displayName: element.displayName,
-            })).concat(klingSubjectsActive
-                ? klingSubjects.map((subject, index) => ({
-                    handle: klingSubjectHandles[index],
-                    displayName: subject.displayName,
-                }))
-                : [])
-            : [], prompt),
+        elementReferences: enhancerReferencesBeside([
+            ...[...sentElements, ...(isKlingVideoModel ? klingVideoElements : [])]
+                .map(({ handle, displayName }) => ({ handle, displayName })),
+            // What each of these is goes with it: the prompt names a file its model reads by its number.
+            ...sentNamedClips.map(({ handle, displayName }) => ({ handle, displayName, kind: 'video' as const })),
+            ...sentNamedTracks.map(({ handle, displayName }) => ({ handle, displayName, kind: 'audio' as const })),
+            ...(klingSubjectsActive
+                ? klingSubjects.map((subject, index) => ({ handle: klingSubjectHandles[index], displayName: subject.displayName }))
+                : []),
+        ], prompt),
     });
     const buildShotPromptQualityContext = (shot: MultiShot, index: number) => ({
         modelId: selectedModel,
@@ -2959,7 +3022,13 @@ function VideoCreator({
             // The original's clips arrive with a layout run's first clip marked (`remixOriginalClips`),
             // so the mark is here only if that clip came back and the form has a place for it.
             const commitClips = (originalClips: SeedanceMediaReferenceSeed[]) => {
-                const restoredClips = hydrateSeedanceMediaReferences('Video', besideOwn(originalUnlessFramesHold(originalClips), ownClips, formAffordances.referenceVideos.max, 'reference clip'));
+                const originals = hydrateSeedanceMediaReferences('Video', besideOwn(originalUnlessFramesHold(originalClips), ownClips, formAffordances.referenceVideos.max, 'reference clip'));
+                // Named before the layout moves to the front: the side whose words the form shows keeps its
+                // handles, as with the pictures, whichever clip comes first.
+                const nameClips = (clips: UnnamedMediaReference[]) => assignMediaReferenceHandles('video', clips);
+                const named = nameClips(remixReferencesBesideOwn(originals, ownClips, ownWordsStay, nameClips));
+                const restoredClips = named.slice(0, originals.length);
+                const besideClips = named.slice(originals.length);
                 // A layout run's remix (2026-12-20 review): its layout is the layout again where the
                 // form took the run's prompt, which names it. Where that clip is not on the form (no
                 // link to come back by, no room beside the creator's own clips, a frame of theirs
@@ -2969,7 +3038,7 @@ function VideoCreator({
                 const remix = remixLayoutOutcome({
                     prompt: bundle.generation.prompt,
                     restoredClips,
-                    ownClips,
+                    ownClips: besideClips,
                     formTakesPrompt,
                     modelId: formModelId,
                     carriesClips: formAffordances.referenceVideos.max > 0,
@@ -2980,10 +3049,12 @@ function VideoCreator({
                 // so any lines there are that model's already.
                 if (formTakesPrompt) setPrompt(remix.prompt);
             };
-            const commitTracks = (originalTracks: SeedanceMediaReferenceSeed[]) => commitReferenceAudios([
-                ...hydrateSeedanceMediaReferences('Audio', besideOwn(originalUnlessFramesHold(originalTracks), ownTracks, formAffordances.referenceAudios.max, 'reference track')),
-                ...ownTracks,
-            ]);
+            const commitTracks = (originalTracks: SeedanceMediaReferenceSeed[]) => commitReferenceAudios(remixReferencesBesideOwn<UnnamedMediaReference>(
+                hydrateSeedanceMediaReferences('Audio', besideOwn(originalUnlessFramesHold(originalTracks), ownTracks, formAffordances.referenceAudios.max, 'reference track')),
+                ownTracks,
+                ownWordsStay,
+                (tracks) => assignMediaReferenceHandles('audio', tracks),
+            ));
 
             // The run's frames come back as its frames, but where the Seedance 2 family's
             // restore below takes them for its pictures or leaves them out.
@@ -3039,6 +3110,7 @@ function VideoCreator({
                     ? restoredReferenceVideos
                         .map((item, index) => ({ place: item.runPlace ?? null, seed: item.url ? {
                             displayName: item.label ?? `Video reference ${index + 1}`,
+                            handle: item.handle ?? null,
                             file: null,
                             previewUrl: item.url,
                             providerUrl: item.url,
@@ -3072,6 +3144,7 @@ function VideoCreator({
                     ? restoredReferenceAudios
                         .flatMap((item, index) => item.url ? [{
                             displayName: item.label ?? `Audio reference ${index + 1}`,
+                            handle: item.handle ?? null,
                             file: null,
                             previewUrl: item.url,
                             providerUrl: item.url,
@@ -3229,6 +3302,8 @@ function VideoCreator({
         const savedReferenceVideos = hydrateSeedanceMediaReferences('Video', saved.referenceVideos.flatMap((reference, index) => (isNew(reference) ? [{
             id: reference.id,
             displayName: reference.displayName,
+            // None on one saved before clips and tracks had handles: it takes the handle of its name.
+            handle: reference.handle,
             durationSeconds: reference.durationSeconds ?? null,
             role: reference.role ?? null,
             file: reference.file,
@@ -3239,6 +3314,7 @@ function VideoCreator({
         const savedReferenceAudios = hydrateSeedanceMediaReferences('Audio', saved.referenceAudios.flatMap((reference, index) => (isNew(reference) ? [{
             id: reference.id,
             displayName: reference.displayName,
+            handle: reference.handle,
             durationSeconds: reference.durationSeconds ?? null,
             file: reference.file,
             previewUrl: '',
@@ -3290,10 +3366,15 @@ function VideoCreator({
             }));
         }
         if (savedReferenceVideos.length > 0) {
-            commitReferenceVideos(clipsBeside(savedReferenceVideos, referenceVideosRef.current, referenceVideoLimit));
+            const picked = referenceVideosRef.current;
+            commitReferenceVideos(withLayoutFirst(namedSavedBesidePicks<UnnamedMediaReference>(savedReferenceVideos, picked, {
+                limit: referenceVideoLimit, pageWordsStay, assign: (clips) => assignMediaReferenceHandles('video', clips),
+            }), savedReferenceVideos, picked));
         }
         if (savedReferenceAudios.length > 0) {
-            commitReferenceAudios(savedBesidePicks(savedReferenceAudios, referenceAudiosRef.current, referenceAudioLimit));
+            commitReferenceAudios(namedSavedBesidePicks<UnnamedMediaReference>(savedReferenceAudios, referenceAudiosRef.current, {
+                limit: referenceAudioLimit, pageWordsStay, assign: (tracks) => assignMediaReferenceHandles('audio', tracks),
+            }));
         }
         if (savedKlingVideoElements.length > 0) {
             commitKlingVideoElements(namedSavedBesidePicks(savedKlingVideoElements, klingVideoElementsRef.current, {
@@ -3671,11 +3752,11 @@ function VideoCreator({
         ].filter(Boolean).join(' ') || null);
         if (filesToAdd.length === 0) return;
 
-        const newElements = hydrateVideoElements(filesToAdd.map((file, index) => (
+        const newElements = filesToAdd.map((file, index) => (
             uploadedPictureSeed(file, `Element ${currentElements.length + index + 1}`)
-        )));
+        ));
 
-        const nextElements = hydrateVideoElements([...currentElements, ...newElements]);
+        const nextElements = hydrateVideoElements([...currentElements, ...newElements], mediaReferenceHandles());
         commitElements(nextElements);
         await persistVideoElements(nextElements);
         await persistSeedanceAssets();
@@ -3737,14 +3818,12 @@ function VideoCreator({
     };
 
     /** Puts the run's clips or tracks on the form and saves them, with the Seedance assets of both kinds. */
-    const saveMediaReferences = async (kind: 'video' | 'audio', nextReferences: SeedanceMediaReferenceDraft[]) => {
+    const saveMediaReferences = async (kind: 'video' | 'audio', nextReferences: UnnamedMediaReference[]) => {
         if (kind === 'video') {
-            commitReferenceVideos(nextReferences);
-            await persistReferenceVideos(nextReferences);
+            await persistReferenceVideos(commitReferenceVideos(nextReferences));
             await persistSeedanceAssets();
         } else {
-            commitReferenceAudios(nextReferences);
-            await persistReferenceAudios(nextReferences);
+            await persistReferenceAudios(commitReferenceAudios(nextReferences));
             await persistSeedanceAssets();
         }
     };
@@ -3754,13 +3833,13 @@ function VideoCreator({
      */
     const appendMediaReferences = (kind: 'video' | 'audio', seeds: SeedanceMediaReferenceSeed[]) => saveMediaReferences(kind, kind === 'video'
         ? clipsBeside(referenceVideosRef.current, hydrateSeedanceMediaReferences('Video', seeds), referenceVideoLimitRef.current)
-        : savedBesidePicks(referenceAudiosRef.current, hydrateSeedanceMediaReferences('Audio', seeds), referenceAudioLimit));
+        : savedBesidePicks<UnnamedMediaReference>(referenceAudiosRef.current, hydrateSeedanceMediaReferences('Audio', seeds), referenceAudioLimit));
 
     /**
      * The run's length set from the layout clip's, once, with the line that says what was set. A
      * clip whose length could not be read leaves the length as it is, and the line says so.
      */
-    const followLayoutClipLength = (clip: SeedanceMediaReferenceDraft) => {
+    const followLayoutClipLength = (clip: Pick<SeedanceMediaReferenceDraft, 'id' | 'durationSeconds'>) => {
         const outcome = layoutLengthOutcome({ clipSeconds: clip.durationSeconds, lengths: lengthOptions, modelName: videoModel.displayName });
         if (outcome.duration !== null) {
             // The creator's own choice, as a length picked by hand: a remix still loading leaves it.
@@ -4067,10 +4146,8 @@ function VideoCreator({
             revokeObjectUrl(removedReference.previewUrl);
         }
 
-        const nextReferences = currentReferences.filter((reference) => reference.id !== referenceId);
-        commitReferenceVideos(nextReferences);
-        await persistReferenceVideos(nextReferences);
-        await persistSeedanceAssets();
+        mediaReferenceNames.dropDraft(referenceId);
+        await saveMediaReferences('video', currentReferences.filter((reference) => reference.id !== referenceId));
     };
 
     const handleRemoveKlingVideoElement = async (elementId: string) => {
@@ -4089,10 +4166,8 @@ function VideoCreator({
     };
 
     const handleRemoveReferenceAudio = async (referenceId: string) => {
-        const nextReferences = referenceAudiosRef.current.filter((reference) => reference.id !== referenceId);
-        commitReferenceAudios(nextReferences);
-        await persistReferenceAudios(nextReferences);
-        await persistSeedanceAssets();
+        mediaReferenceNames.dropDraft(referenceId);
+        await saveMediaReferences('audio', referenceAudiosRef.current.filter((reference) => reference.id !== referenceId));
     };
 
     // Remove, as the app's: asked first, since a file the creator picked cannot be brought back,
@@ -4191,6 +4266,7 @@ function VideoCreator({
             start: startImageFile?.name ?? null,
             end: endImageFile?.name ?? null,
             pictures: runElements.map((element) => ({ handle: element.handle, name: element.displayName })),
+            media: [...sentNamedClips, ...sentNamedTracks].map((reference) => ({ handle: reference.handle, name: reference.displayName })),
             promptHandles: extractPromptHandles(prompt),
         });
         if (!plan.question) {
@@ -4245,7 +4321,7 @@ function VideoCreator({
                 staged: file && staged?.file === file ? staged.staged : null,
             }];
         });
-        const nextElements = hydrateVideoElements([...elementsRef.current, ...seeds]);
+        const nextElements = hydrateVideoElements([...elementsRef.current, ...seeds], mediaReferenceHandles());
         commitElements(nextElements);
         const frames = [...plan.framesToReferences, ...plan.framesCleared];
         frames.forEach((frame) => setFrame(frame, null));
@@ -4284,7 +4360,7 @@ function VideoCreator({
             });
             if (element.file) savedFrames.push({ frame, file: element.file });
         }
-        // The prompt's mentions of the pictures read as their names: the run sends none of them.
+        // The prompt's mentions of the references read as their names: the run sends none of them.
         if (plan.promptNames.length > 0) {
             const names = new Map(plan.promptNames);
             setPrompt((current) => replacePromptHandles(current, names));
@@ -4301,11 +4377,17 @@ function VideoCreator({
         }
         const nextVideos = carries.videos ? [] : referenceVideosRef.current;
         if (carries.videos) {
-            referenceVideosRef.current.forEach((reference) => revokeObjectUrl(reference.previewUrl));
+            for (const reference of referenceVideosRef.current) {
+                revokeObjectUrl(reference.previewUrl);
+                mediaReferenceNames.dropDraft(reference.id);
+            }
             commitReferenceVideos(nextVideos);
         }
         const nextAudios = carries.audios ? [] : referenceAudiosRef.current;
-        if (carries.audios) commitReferenceAudios(nextAudios);
+        if (carries.audios) {
+            referenceAudiosRef.current.forEach((reference) => mediaReferenceNames.dropDraft(reference.id));
+            commitReferenceAudios(nextAudios);
+        }
         setPickedInputSide('frames');
         // The frames are written before the lists that held them, so a write that fails loses
         // nothing; only the lists that changed are written.
@@ -4369,13 +4451,14 @@ function VideoCreator({
         const [replaced] = hydrateSeedanceMediaReferences(kind === 'video' ? 'Video' : 'Audio', [{
             ...uploadedMediaSeed(kind, file, target.displayName, durationSeconds),
             id: target.id,
+            handle: target.handle,
             restoredFromRemix: target.restoredFromRemix,
             // The layout's replacement is the layout, and the run takes its length.
             role: target.role,
         }]);
         revokeObjectUrl(target.previewUrl);
         if (replaced.role === 'layout') followLayoutClipLength(replaced);
-        await saveMediaReferences(kind, current.map((reference) => (reference.id === referenceId ? replaced : reference)));
+        await saveMediaReferences(kind, current.map((reference): UnnamedMediaReference => (reference.id === referenceId ? replaced : reference)));
     };
 
     /** Replace on a named clip: a new clip under the same name and handle, measured as an added one is. */
@@ -4434,7 +4517,7 @@ function VideoCreator({
         const nextElements = hydrateVideoElements([
             ...currentElements,
             { ...uploadedPictureSeed(file, naming.displayName), handle: naming.handle },
-        ]);
+        ], mediaReferenceHandles());
         commitElements(nextElements);
         dropRemixSlot(slot.id);
         await persistVideoElements(nextElements);
@@ -4457,7 +4540,7 @@ function VideoCreator({
         setPickNotice(null);
         const naming = remixSlotFillNaming(slot);
         const seeds = await readPickSeeds((async () => [
-            uploadedMediaSeed(kind, file, naming.displayName, await readVideoDurationSeconds(file)),
+            { ...uploadedMediaSeed(kind, file, naming.displayName, await readVideoDurationSeconds(file)), handle: naming.handle },
         ])());
         if (!seeds) return;
         dropRemixSlot(slot.id);
@@ -4549,6 +4632,23 @@ function VideoCreator({
         setError(null);
     };
 
+    /**
+     * The prompt after a rename, at once, with the card: a switch or Generate pressed while the rename is
+     * being saved reads the two together (a tap on Frames blurs the name field, and the switch's question
+     * read the old handle in the prompt).
+     */
+    const promptFollowsHandles = (replacements: Map<string, string>) => {
+        if (replacements.size === 0) {
+            requestAnimationFrame(() => updateMentionState(prompt));
+            return;
+        }
+        setPrompt((currentPrompt) => {
+            const nextPrompt = replacePromptHandles(currentPrompt, replacements);
+            requestAnimationFrame(() => updateMentionState(nextPrompt));
+            return nextPrompt;
+        });
+    };
+
     const handleElementRename = async (elementId: string, nextDisplayName: string) => {
         const currentElements = elementsRef.current;
         const nextElements = hydrateVideoElements(
@@ -4557,24 +4657,26 @@ function VideoCreator({
                     // Without its handle, the element takes the handle of its new name.
                     ? { ...element, displayName: nextDisplayName, handle: null }
                     : element
-            ))
+            )),
+            mediaReferenceHandles(),
         );
-        const replacements = createElementHandleReplacementMap(currentElements, nextElements);
 
         commitElements(nextElements);
-        // The prompt follows the new handle at once, with the card: a switch or Generate pressed
-        // while the write below runs reads the two together (a tap on Frames blurs the name
-        // field, and the switch's question read the old handle in the prompt).
-        if (replacements.size > 0) {
-            setPrompt((currentPrompt) => {
-                const nextPrompt = replacePromptHandles(currentPrompt, replacements);
-                requestAnimationFrame(() => updateMentionState(nextPrompt));
-                return nextPrompt;
-            });
-        } else {
-            requestAnimationFrame(() => updateMentionState(prompt));
-        }
+        promptFollowsHandles(createElementHandleReplacementMap(currentElements, nextElements));
         await persistVideoElements(nextElements);
+    };
+
+    /** A clip's or a track's new name, as a picture's: it takes the handle of that name, and the prompt follows. */
+    const handleMediaReferenceRename = async (kind: 'video' | 'audio', referenceId: string, nextDisplayName: string) => {
+        const current = kind === 'video' ? referenceVideosRef.current : referenceAudiosRef.current;
+        const saved = saveMediaReferences(kind, current.map((reference): UnnamedMediaReference => (
+            reference.id === referenceId ? { ...reference, displayName: nextDisplayName, handle: null } : reference
+        )));
+        promptFollowsHandles(createElementHandleReplacementMap(
+            current,
+            kind === 'video' ? referenceVideosRef.current : referenceAudiosRef.current,
+        ));
+        await saved;
     };
 
     const handleKlingVideoElementRename = async (elementId: string, nextDisplayName: string) => {
@@ -4677,6 +4779,13 @@ function VideoCreator({
         }
 
         await handleKlingVideoElementRename(elementId, trimmed);
+    };
+
+    const commitMediaReferenceDraft = async (kind: 'video' | 'audio', referenceId: string) => {
+        const trimmed = mediaReferenceNames.takeDraft(referenceId)?.trim();
+        const current = (kind === 'video' ? referenceVideosRef : referenceAudiosRef).current.find((reference) => reference.id === referenceId);
+        if (!trimmed || !current || current.displayName === trimmed) return;
+        await handleMediaReferenceRename(kind, referenceId, trimmed);
     };
 
     const handlePromptChange = (value: string, caretIndex?: number) => {
@@ -5814,6 +5923,7 @@ function VideoCreator({
                         url: sourceUrl,
                         assetId: preparedAssetId(preparedReference.seedanceAsset),
                         label: preparedReference.displayName,
+                        ...(clipsTakeNames ? { handle: preparedReference.handle } : {}),
                         durationSeconds: input.durationSeconds,
                         storagePath: preparedReference.storagePath ?? null,
                         sourceGenerationId: preparedReference.sourceGenerationId ?? null,
@@ -5844,6 +5954,7 @@ function VideoCreator({
                         url: sourceUrl,
                         assetId: preparedAssetId(preparedReference.seedanceAsset),
                         label: preparedReference.displayName,
+                        ...(tracksTakeNames ? { handle: preparedReference.handle } : {}),
                         durationSeconds: input.durationSeconds,
                         storagePath: preparedReference.storagePath ?? null,
                         sourceGenerationId: preparedReference.sourceGenerationId ?? null,
@@ -6071,8 +6182,8 @@ function VideoCreator({
     const elementNotSentNote = (index: number) => (canUseVideoElements && modelCatalog.detailsReady && index >= videoElementSupport.maxElements
         ? `Not sent: ${videoModel.displayName} takes ${videoElementSupport.maxElements}`
         : undefined);
-    // The reference opened with its details: a picture and a named clip have a name and a handle,
-    // a clip has neither. Each has Replace and Remove; Remove asks with the preview put away, so
+    // The reference opened with its details: a picture has a name and a handle, and so has a clip
+    // where the model takes it under one. Each has Replace and Remove; Remove asks with the preview put away, so
     // the question is the one dialog up, and kept, the preview opens again.
     const removeFromDetails = (request: (id: string) => Promise<boolean>, target: NonNullable<typeof referenceDetails>) => {
         setReferenceDetails(null);
@@ -6104,7 +6215,7 @@ function VideoCreator({
                         }}
                         insert={{
                             handle: element.handle,
-                            handleClassName: 'text-sky-300',
+                            handleClassName: HANDLE_CLASSES.image,
                             onInsert: () => {
                                 setReferenceDetails(null);
                                 handleInsertElementHandle(element.handle);
@@ -6137,7 +6248,7 @@ function VideoCreator({
                         }}
                         insert={{
                             handle: element.handle,
-                            handleClassName: 'text-emerald-300',
+                            handleClassName: HANDLE_CLASSES.video,
                             onInsert: () => {
                                 setReferenceDetails(null);
                                 handleInsertKlingVideoHandle(element.handle);
@@ -6158,7 +6269,27 @@ function VideoCreator({
             footer: (
                 <CreatorReferenceDetails
                     accent="video"
-                    replace={{ accept: 'video/*', onFile: (file) => void replaceMediaReference('video', reference.id, file) }}
+                    name={clipsTakeNames ? {
+                        displayName: reference.displayName,
+                        draft: mediaReferenceNames.drafts[reference.id],
+                        placeholder: 'Reference name',
+                        onChange: (value) => mediaReferenceNames.setDraft(reference.id, value),
+                        onCommit: () => void commitMediaReferenceDraft('video', reference.id),
+                        onCancel: () => mediaReferenceNames.dropDraft(reference.id),
+                    } : undefined}
+                    insert={clipsTakeNames ? {
+                        handle: reference.handle,
+                        handleClassName: HANDLE_CLASSES.video,
+                        onInsert: () => {
+                            setReferenceDetails(null);
+                            handleInsertPromptHandle(reference.handle);
+                        },
+                    } : undefined}
+                    replace={{
+                        accept: 'video/*',
+                        keeps: clipsTakeNames ? reference.handle : undefined,
+                        onFile: (file) => void replaceMediaReference('video', reference.id, file),
+                    }}
                     onRemove={() => removeFromDetails(requestRemoveReferenceVideo, target)}
                     note={reference.id === layoutClip?.id ? (
                         <span className="flex flex-col gap-1.5">
@@ -6205,7 +6336,7 @@ function VideoCreator({
     } : null;
     const videoReferenceKind: CreatorReferenceKind | null = referenceVideoLimit > 0 ? {
         railLabel: 'Video',
-        hint: 'Short clips for motion and framing',
+        hint: clipsTakeNames ? 'Short clips for motion and framing, used by @handle' : 'Short clips for motion and framing',
         accept: 'video/*',
         count: referenceVideos.length,
         limit: referenceVideoLimit,
@@ -6213,7 +6344,7 @@ function VideoCreator({
     } : null;
     const audioReferenceKind: CreatorReferenceKind | null = referenceAudioLimit > 0 ? {
         railLabel: 'Audio',
-        hint: 'Clips for beat, voice or dialogue timing',
+        hint: tracksTakeNames ? 'Clips for beat, voice or dialogue timing, used by @handle' : 'Clips for beat, voice or dialogue timing',
         accept: 'audio/*',
         count: referenceAudios.length,
         limit: referenceAudioLimit,
@@ -6603,7 +6734,19 @@ function VideoCreator({
     const cardHeadingClass = 'text-xs font-bold text-[var(--ui-text-muted)]';
     const cardCountClass = 'text-xs font-bold tabular-nums text-[var(--ui-text-faint)]';
     const standbyCardClass = 'rounded-ui-2xl border border-amber-500/20 bg-amber-500/10 p-4';
-    const mentionHandleClass = (candidate: { kind: string }) => (candidate.kind === 'video' ? 'text-emerald-300' : 'text-sky-300');
+    const mentionHandleClass = (candidate: { kind: PromptMentionCandidate['kind'] }) => HANDLE_CLASSES[candidate.kind];
+    /** A clip's or a track's name on its tile, where the model takes it under one. */
+    const mediaReferenceNaming = (kind: 'video' | 'audio', reference: SeedanceMediaReferenceDraft) => ({
+        accent: 'video' as const,
+        draft: mediaReferenceNames.drafts[reference.id],
+        placeholder: kind === 'video' ? 'Rename clip' : 'Rename track',
+        onChange: (value: string) => mediaReferenceNames.setDraft(reference.id, value),
+        onCommit: () => void commitMediaReferenceDraft(kind, reference.id),
+        onCancel: () => mediaReferenceNames.dropDraft(reference.id),
+        handle: reference.handle,
+        handleClassName: HANDLE_CLASSES[kind],
+        onInsert: () => handleInsertPromptHandle(reference.handle),
+    });
 
     return (
         <div className="ui-page ui-page-ambient min-h-screen py-4 text-[var(--ui-text-primary)] sm:py-6 font-[family-name:var(--font-geist-sans)]">
@@ -6772,7 +6915,7 @@ function VideoCreator({
                                     helperText={
                                         promptHasLayoutLines
                                             ? LAYOUT_REFERENCE_WORDS.enhanceHint
-                                            : activeReferenceMode === 'elements' && runElements.length > 0
+                                            : sentElements.length + sentNamedClips.length + sentNamedTracks.length > 0
                                                 ? 'Reusable references keep their @handles. This enhances the scene while preserving those identities.'
                                                 : undefined
                                     }
@@ -6951,7 +7094,7 @@ function VideoCreator({
                                                             onNameCancel={() => elementNames.dropDraft(element.id)}
                                                             onRemove={() => void requestRemoveElement(element.id)}
                                                             handle={element.handle}
-                                                            handleClassName="text-sky-300"
+                                                            handleClassName={HANDLE_CLASSES.image}
                                                             onInsert={() => handleInsertElementHandle(element.handle)}
                                                             replace={{
                                                                 label: `Replace ${element.handle} with your own photo`,
@@ -6969,7 +7112,7 @@ function VideoCreator({
                                                             title={slot.title}
                                                             action={slot.action}
                                                             accept="image/*"
-                                                            handleClassName="text-sky-300"
+                                                            handleClassName={HANDLE_CLASSES.image}
                                                             onFiles={(files) => void fillPictureSlot(slot, files)}
                                                         />
                                                     ))}
@@ -6991,6 +7134,7 @@ function VideoCreator({
                                                                     />
                                                                 )}
                                                                 displayName={reference.displayName}
+                                                                naming={clipsTakeNames ? mediaReferenceNaming('video', reference) : undefined}
                                                                 line={length?.text ?? 'Duration unavailable'}
                                                                 lineHeld={Boolean(length?.held)}
                                                                 onRemove={() => void requestRemoveReferenceVideo(reference.id)}
@@ -7020,6 +7164,7 @@ function VideoCreator({
                                                             title={slot.title}
                                                             action={slot.action}
                                                             accept="video/*"
+                                                            handleClassName={HANDLE_CLASSES.video}
                                                             onFiles={(files) => void fillMediaSlot('video', slot, files)}
                                                         />
                                                     ))}
@@ -7047,6 +7192,7 @@ function VideoCreator({
                                                                 key={reference.id}
                                                                 player={src ? <RecoverableMediaAudio src={src} className="w-full" /> : null}
                                                                 displayName={reference.displayName}
+                                                                naming={tracksTakeNames ? mediaReferenceNaming('audio', reference) : undefined}
                                                                 // Only the Seedance 2 family prepares assets. On any other model the line says how long the
                                                                 // track is. A held track says it is under the minimum, in place of either.
                                                                 line={length?.held
@@ -7072,6 +7218,7 @@ function VideoCreator({
                                                             title={slot.title}
                                                             action={slot.action}
                                                             accept="audio/*"
+                                                            handleClassName={HANDLE_CLASSES.audio}
                                                             // A track has no frame: its tile is its name over its player.
                                                             frame="none"
                                                             onFiles={(files) => void fillMediaSlot('audio', slot, files)}
@@ -7140,7 +7287,7 @@ function VideoCreator({
                                                 onNameCancel={() => klingVideoNames.dropDraft(element.id)}
                                                 onRemove={() => void requestRemoveKlingVideoElement(element.id)}
                                                 handle={element.handle}
-                                                handleClassName="text-emerald-300"
+                                                handleClassName={HANDLE_CLASSES.video}
                                                 onInsert={() => handleInsertKlingVideoHandle(element.handle)}
                                                 replace={{
                                                     label: `Replace ${element.handle} with another clip`,
@@ -7168,7 +7315,7 @@ function VideoCreator({
                                                 action={slot.action}
                                                 accept="video/mp4,video/quicktime,.mp4,.mov"
                                                 frame="wide"
-                                                handleClassName="text-emerald-300"
+                                                handleClassName={HANDLE_CLASSES.video}
                                                 onFiles={(files) => void fillKlingClipSlot(slot, files)}
                                             />
                                         ))}

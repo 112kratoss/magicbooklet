@@ -81,6 +81,8 @@ export interface EnhancerContext {
   elementReferences?: Array<{
     handle: string;
     displayName: string;
+    /** Set where it is no picture: a reference clip or track, which the model reads by its number. */
+    kind?: 'video' | 'audio';
     /**
      * The picture itself, a public https URL. Read only for a model whose playbook looks at its
      * reference pictures (`seesReferencePictures`): its writer is shown them, so the prompt names
@@ -750,11 +752,15 @@ function buildContextBlock(context?: EnhancerContext): string | null {
   if (Array.isArray(context.elementReferences) && context.elementReferences.length > 0) {
     lines.push(
       `- Named reference elements: ${context.elementReferences
-        .map((element) => `${element.handle} (${element.displayName})`)
+        .map((element) => `${element.handle} (${element.displayName}${element.kind ? `, a reference ${element.kind === 'video' ? 'clip' : 'track'}` : ''})`)
         .join(', ')}`
     );
     lines.push('- If the user prompt uses any @handles, preserve those exact @handles verbatim in the enhanced prompt');
     lines.push('- Do not rename, remove, paraphrase, or invent @handles');
+    if (context.elementReferences.some((element) => element.kind)) {
+      // The start writes the number itself in the handle's place, so both would name the file twice.
+      lines.push('- Where the user names a clip or a track by its @handle, that is its name: write the @handle in place of its number ("Video 1", "Audio 1"), never both');
+    }
   }
   if (context.elementEnhancementMode === 'append-only') {
     lines.push('- Element enhancement mode: append-only');
@@ -1273,7 +1279,11 @@ export function contextWithoutReferencePictures(selectedModel: string, context?:
   }
   return {
     ...context,
-    elementReferences: context.elementReferences.map(({ handle, displayName }) => ({ handle, displayName })),
+    elementReferences: context.elementReferences.map((reference) => {
+      const unseen = { ...reference };
+      delete unseen.imageUrl;
+      return unseen;
+    }),
   };
 }
 

@@ -1474,21 +1474,21 @@ export function referenceVideoRunPlaces(
   return places;
 }
 
+/** A handle a prompt can mention, or null for anything else. */
+function mentionHandle(value: unknown): string | null {
+  return typeof value === 'string' && isValidElementHandle(value) ? value : null;
+}
+
 export function toRemixAssetDescriptor(
   item: GenerationInputMediaItem,
 ): RemixMediaAssetDescriptor & { url: string | null; durationSeconds?: number; handle?: string } {
   // A model that prices or caps a run by its reference seconds will not quote a
   // clip of unknown length, so a restored clip says how long it is when known.
   const durationSeconds = positiveSeconds(item.metadata?.durationSeconds);
-  // Kling 3.0 takes clips under handles its prompt mentions them by, and taking
-  // a clip away leaves the others theirs, so a handle rebuilt from a clip's name
-  // can miss the prompt: the kept one goes with the clip. A picture's goes with
-  // its element or its subject.
-  const handle = item.mediaType === 'video'
-    && typeof item.metadata?.handle === 'string'
-    && isValidElementHandle(item.metadata.handle)
-    ? item.metadata.handle
-    : null;
+  // A prompt mentions a clip or a track by its handle, and taking one away leaves
+  // the others theirs, so a handle rebuilt from a file's name can miss the prompt:
+  // the kept one goes with the file. A picture's goes with its element or its subject.
+  const handle = item.mediaType === 'image' ? null : mentionHandle(item.metadata?.handle);
   return {
     kind: item.mediaType,
     label: item.label,
@@ -1624,8 +1624,14 @@ export function collectSeedanceAssetCandidates(params: {
   return candidates;
 }
 
-/** What a caller knows about a reference clip or track it sends as a plain URL. */
-export type ReferenceMediaDescriptor = RemixMediaAssetDescriptor & { durationSeconds?: number | null };
+/**
+ * What a caller knows about a reference clip or track it sends as a plain URL. `handle` is the
+ * @handle the run's prompt mentions it by.
+ */
+export type ReferenceMediaDescriptor = RemixMediaAssetDescriptor & {
+  durationSeconds?: number | null;
+  handle?: string | null;
+};
 
 /**
  * The reference clips or tracks a video run sends as plain URLs, as inputs to
@@ -1657,6 +1663,12 @@ export function collectReferenceMediaCandidates(params: {
     if (!source || !isFetchableUrl(sourceUrl) || keptSources.has(mediaSourceKey(source))) return [];
     const descriptor = normalizeRemixMediaAssetDescriptor(params.descriptors?.[index], params.mediaType);
     const durationSeconds = descriptor ? positiveSeconds(params.descriptors?.[index]?.durationSeconds) : null;
+    const handle = descriptor ? mentionHandle(params.descriptors?.[index]?.handle) : null;
+    // Kept for the remix that restores this file: see toRemixAssetDescriptor.
+    const metadata = {
+      ...(durationSeconds === null ? {} : { durationSeconds }),
+      ...(handle === null ? {} : { handle }),
+    };
 
     return [{
       mediaType: params.mediaType,
@@ -1667,8 +1679,7 @@ export function collectReferenceMediaCandidates(params: {
       // names the caller's own object when it is a storage path or storage URL.
       sourceStoragePath: descriptor?.storagePath ?? source,
       sourceGenerationId: descriptor?.sourceGenerationId ?? null,
-      // Kept for the remix that restores this clip: see toRemixAssetDescriptor.
-      ...(durationSeconds === null ? {} : { metadata: { durationSeconds } }),
+      ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
     } satisfies PersistGenerationInputCandidate];
   });
 }

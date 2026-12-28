@@ -2086,7 +2086,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       authState.api.createSeedanceAsset.mockResolvedValue(assetAnswer('processing', 'Image'));
       const tree = await openEditor('seedance-2');
 
-      // From the details sheet, and from an audio tile, which has none.
+      // From the details sheet, and from an audio tile, which offers it too.
       renderer.act(() => { tree.root.findByProps({ accessibilityLabel: 'Open details for Girl' }).props.onPress(); });
       await press(tree, 'Prepare for Seedance for Girl');
       await press(tree, 'Prepare for Seedance for Voice');
@@ -10077,6 +10077,107 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         await settle();
 
         expect(storedTracks().map((track) => track.durationSeconds)).toEqual([3]);
+      });
+
+      // Pictures had an @handle on every model, clips on Kling 3.0 alone and tracks on none, though the
+      // models read all three by name. The catalog says which slots name theirs (reference-handles-20261228).
+      describe('on a model that takes clips and tracks by name', () => {
+        const seedanceNamed = () => {
+          const model = paritySeedanceVideo();
+          for (const slot of (model.inputModes ?? []).flatMap((mode) => mode.slots)) {
+            if (slot.kind === 'video' || slot.kind === 'audio') slot.supportsNaming = true;
+          }
+          return model;
+        };
+        const prompt = (tree: renderer.ReactTestRenderer) => tree.root.findByProps({ accessibilityLabel: 'Generation prompt' });
+        const openNamed = async (video: Record<string, unknown> = {}) => {
+          const opened = await openSeedance();
+          renderer.act(() => { opened.tree.unmount(); });
+          catalogState.catalog = parityCatalog([seedanceNamed()]);
+          memory.set(ordinaryKey, savedDrafts({ video: {
+            model: 'seedance-2',
+            catalogRevision: 'parity-rev',
+            prompt: 'A dancer moves to the beat',
+            references: [stagedMedia('hero')],
+            ...video,
+          } }));
+          return open(<MediaCreationScreen initialTool="video" />);
+        };
+
+        it('are given an @handle as they are added, offered after "@" and sent under it', async () => {
+          vi.mocked(readMediaFileLength).mockResolvedValue(4);
+          authState.api.startGeneration.mockReturnValue(new Promise(() => undefined));
+          const tree = await openNamed({ referenceVideos: [stagedMedia('turn', 'video', { displayName: 'Reference Video', handle: undefined })] });
+          const sheets = captureActionSheets();
+          renderer.act(() => { labelled(tree.root, 'Add References').props.onPress(); });
+          await renderer.act(async () => { await sheets.at(-1)!.actions.find((action) => action.label === 'Audio')!.onPress?.(); });
+          await settle();
+          expect(storedDrafts().video.referenceAudios).toEqual([expect.objectContaining({ displayName: 'beat', handle: '@beat' })]);
+
+          renderer.act(() => prompt(tree).props.onFocus());
+          renderer.act(() => prompt(tree).props.onChangeText('@'));
+          renderer.act(() => prompt(tree).props.onSelectionChange({ nativeEvent: { selection: { start: 1, end: 1 } } }));
+          const menu = tree.root.findByProps({ testID: 'reference-mention-suggestions' });
+          expect(labelsIn(menu)).toEqual([
+            'Insert @hero, Hero', 'Insert @reference_video, Reference Video', 'Insert @beat, beat',
+          ]);
+          // The word under a track's icon has no room beside a suggestion.
+          expect(collectText(menu)).not.toContain('Audio');
+          renderer.act(() => labelled(tree.root, 'Insert @beat, beat').props.onPress());
+          await typePrompt(tree, '@hero follows @reference_video to @beat');
+
+          await pressGenerate(tree);
+          const request = authState.api.startGeneration.mock.calls[0][0] as { prompt: string; inputs: Array<{ slot: string; handle: string }> };
+          expect(request.prompt).toBe('@hero follows @reference_video to @beat');
+          expect(request.inputs.map((input) => [input.slot, input.handle])).toEqual([
+            ['imageReferences', '@hero'], ['videoReferences', '@reference_video'], ['audioReferences', '@beat'],
+          ]);
+        });
+
+        it('are renamed and inserted from a track’s details, as a picture is, and leave the prompt with it', async () => {
+          const tree = await openNamed({
+            prompt: 'Cut on @voice, then @hero waves',
+            referenceAudios: [stagedMedia('voice', 'audio')],
+          });
+          renderer.act(() => { labelled(tree.root, 'Open details for Voice').props.onPress(); });
+          expect(text(tree)).toContain('Reference details');
+          expect(text(tree)).toContain('Insert @voice');
+          const nameField = () => tree.root.find((node) => (
+            String(node.type) === 'textinput' && String(node.props.accessibilityLabel).startsWith('Reference name for')
+          ));
+          for (const name of ['', 'H', 'Hero']) renderer.act(() => { nameField().props.onChangeText(name); });
+          await settle();
+
+          // Past the picture that answers to @hero, and nothing in the words means the picture's by it.
+          expect(storedDrafts().video).toMatchObject({
+            referenceAudios: [expect.objectContaining({ displayName: 'Hero', handle: '@hero_2' })],
+          });
+          expect(text(tree)).toContain('Insert @hero_2');
+          renderer.act(() => { findPressableByText(tree.root, 'Insert @hero_2').props.onPress(); });
+          await settle();
+          expect(storedDrafts().video.prompt).toContain('@hero_2');
+
+          const railRemove = () => tree.root.findByProps({ testID: 'video-reference-scroller' })
+            .find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Remove Hero');
+          renderer.act(() => { railRemove().props.onPress(); });
+          await settle();
+          expect(storedDrafts().video.referenceAudios).toEqual([]);
+          expect(storedDrafts().video.prompt).not.toContain('@hero_2');
+          expect(storedDrafts().video.prompt).toContain('@hero waves');
+          expect(text(tree)).toContain('Hero and @hero_2 were removed from this draft.');
+        });
+      });
+
+      it('have no @handle, and offer none, where the catalog does not say the model takes one', async () => {
+        vi.mocked(readMediaFileLength).mockResolvedValue(4);
+        const { tree, pickTrack } = await openSeedance();
+        await renderer.act(async () => { await pickTrack(); });
+        await settle();
+
+        expect(storedDrafts().video.referenceAudios[0]).not.toHaveProperty('handle');
+        renderer.act(() => { labelled(tree.root, 'Open details for beat').props.onPress(); });
+        expect(text(tree)).toContain('Reference details');
+        expect(text(tree)).not.toContain('Insert @');
       });
     });
 

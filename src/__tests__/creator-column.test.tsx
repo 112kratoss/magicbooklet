@@ -1384,6 +1384,47 @@ describe('a clip or track tile', () => {
     expect(screen.getByRole('button', { name: 'Remove Voice' })).toBeInTheDocument();
     expect(screen.getByLabelText('Audio preview')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Replace Voice with your own track' })).toBeInTheDocument();
+    // The model takes it under no name: words, no field and no handle.
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Insert/ })).toBeNull();
+  });
+
+  // As a picture's tile (owner, 2026-12-28: handles "for all").
+  it.each([
+    ['clip', { preview: <button type="button" aria-label="Preview Walk" /> }],
+    ['track', { player: <audio aria-label="Audio preview" /> }],
+  ])('renames a %s in its field, and inserts it by its handle', (_kind, media) => {
+    const calls = { onChange: vi.fn(), onCommit: vi.fn(), onCancel: vi.fn(), onInsert: vi.fn() };
+    const tile = (draft?: string) => (
+      <ul>
+        <CreatorMediaReferenceTile
+          {...media}
+          displayName="Walk"
+          line="4.0s"
+          onRemove={() => {}}
+          naming={{ accent: 'video', draft, placeholder: 'Rename', handle: '@walk', handleClassName: 'text-emerald-300', ...calls }}
+        />
+      </ul>
+    );
+    const view = render(tile());
+
+    const field = screen.getByRole('textbox', { name: 'Name of Walk' });
+    expect(field).toHaveValue('Walk');
+    fireEvent.change(field, { target: { value: 'Harbour' } });
+    expect(calls.onChange).toHaveBeenCalledWith('Harbour');
+    view.rerender(tile('Harbour'));
+    expect(field).toHaveValue('Harbour');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(calls.onCommit).toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(calls.onCancel).toHaveBeenCalledTimes(1);
+
+    const insert = screen.getByRole('button', { name: 'Insert @walk' });
+    expect(insert).toHaveTextContent('@walk');
+    fireEvent.click(insert);
+    expect(calls.onInsert).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('4.0s')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Walk' })).toBeInTheDocument();
   });
 });
 

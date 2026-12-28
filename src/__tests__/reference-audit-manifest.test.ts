@@ -21,6 +21,7 @@ import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-
 import { catalogBeforeKieRules, operationsBeforeKieRules } from './fixtures/kie-rules-2026-12-16';
 import { catalogBeforeKieSync, operationsBeforeKieSync } from './fixtures/kie-sync-2026-12-16';
 import { catalogBeforeSeedancePreview, operationsBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-09-04-reference-audit: the fixes from
@@ -47,7 +48,7 @@ const manifest = JSON.parse(fs.readFileSync(path.resolve(
 };
 
 // Models offered nowhere too: this release carried Seedance 1.5 Pro, which Kie has since retired.
-const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(catalogBeforeKieRules(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true }))));
+const catalog = catalogBeforeKieSync(catalogBeforeSeedancePreview(catalogBeforeKieRules(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2, includeUnavailable: true })))));
 const operations = new Map(
   operationsBeforeKieSync(operationsBeforeSeedancePreview(operationsBeforeKieRules(buildCodeGenerationModelOperations()))).map((operation) => [operation.modelId, operation]),
 );

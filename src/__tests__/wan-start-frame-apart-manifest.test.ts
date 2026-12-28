@@ -19,6 +19,7 @@ import {
 
 import { descriptorBeforeKieCheckup, operationBeforeKieCheckup } from './fixtures/kie-checkup-2026-10-20';
 import { descriptorBeforeSlotMinDurations } from './fixtures/slot-min-durations-2026-10-31';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-10-19-wan-start-frame-apart: wan/2-7-r2v takes `reference_image` and
@@ -67,7 +68,7 @@ const base = read('2026-10-08-pixverse-mobile.json');
 // Production's Wan 2.7 entry until this release: the last release that carried it.
 const previous = read('2026-09-04-reference-audit.json').entries.find((entry) => entry.modelId === 'wan-2.7')!;
 
-const catalog = buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 });
+const catalog = catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }));
 const operation = operationBeforeKieCheckup(
   buildCodeGenerationModelOperations().find((candidate) => candidate.modelId === 'wan-2.7')!,
 );

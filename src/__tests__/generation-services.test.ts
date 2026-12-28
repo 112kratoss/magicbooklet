@@ -7450,6 +7450,125 @@ describe('generation services', () => {
     });
   });
 
+  // A clip or a track goes by an @handle in the creators, as a picture does (owner, 2026-12-28).
+  // No provider knows it, so the prompt sent names the file as the model reads it.
+  describe('a reference clip or track that carries a handle', () => {
+    type VideoStart = Parameters<typeof import('@/lib/generation-services')['startVideoGeneration']>[0];
+    const DANCE = 'https://signed.example.com/uploads/user-1/dance.mp4';
+    const STREET = 'https://signed.example.com/uploads/user-1/street.mp4';
+    const SONG = 'https://signed.example.com/uploads/user-1/song.mp3';
+    const clip = (label: string, file: string, handle?: string) => (
+      { kind: 'video' as const, label, storagePath: `uploads/user-1/${file}`, sourceGenerationId: null, durationSeconds: 4, ...(handle ? { handle } : {}) }
+    );
+    const SONG_TRACK = { kind: 'audio' as const, label: 'Song', storagePath: 'uploads/user-1/song.mp3', sourceGenerationId: null, durationSeconds: 4, handle: '@song' };
+
+    async function startRun(model: VideoStart['model'], settings: Partial<VideoStart>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const requests: Array<{ input: Record<string, unknown> }> = [];
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (typeof init?.body === 'string') requests.push(JSON.parse(init.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: `task-named-clip-${requests.length}` } }) } as Response;
+      });
+      const client = createSupabaseMock();
+      await startVideoGeneration({
+        supabase: client.supabase,
+        creditSupabase: client.supabase,
+        userId: 'user-1',
+        prompt: 'Make @dance 2D anime.',
+        model,
+        duration: 5,
+        aspectRatio: '16:9',
+        referenceMode: 'elements',
+        referenceVideoUrls: [DANCE],
+        referenceVideos: [clip('Dance', 'dance.mp4', '@dance')],
+        ...settings,
+      });
+      return { input: requests[0]?.input, ...client };
+    }
+
+    it.each<[VideoStart['model'], string, string]>([
+      ['happywan', '720P', 'Make Video1 2D anime.'],
+      ['wan-3.0', '720P', 'Make Video1 2D anime.'],
+      ['wan-3.0-prime', '720P', 'Make Video1 2D anime.'],
+      ['seedance-2', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-fast', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-mini', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-5', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-6', '720p', 'Make Video 1 2D anime.'],
+      ['seedance-2-6-flash', '720p', 'Make Video 1 2D anime.'],
+      ['magi-2', '1080p', 'Make Video 1 2D anime.'],
+      ['minimax-h3', '768P', 'Make Video 1 2D anime.'],
+      ['wan-2.7', '1080p', 'Make video 1 2D anime.'],
+      ['gemini-omni-video', '720p', 'Make the reference video 2D anime.'],
+      ['gemini-omni-1.1-flash', '720p', 'Make the reference video 2D anime.'],
+    ])('tells %s which file it is in the words that model reads', async (model, resolution, prompt) => {
+      const { input, generations } = await startRun(model, { resolution, ...(model.startsWith('gemini') ? { duration: 4 } : {}) });
+      expect(input.prompt).toBe(prompt);
+      // The run keeps the words as they were typed, which a remix restores.
+      expect(generations[0].prompt).toBe('Make @dance 2D anime.');
+      expect(generations[0].workflow_settings).toMatchObject({ compiledPrompt: prompt });
+    });
+
+    it.each<[VideoStart['model'], string, string]>([
+      ['happywan-prime', '720P', 'She sings to Audio1.'],
+      ['happywan', '720P', 'She sings to Audio1.'],
+      ['seedance-2-5', '720p', 'She sings to Audio 1.'],
+      ['seedance-2-5-flash', '480p', 'She sings to Audio 1.'],
+    ])('names a track for %s, with or without a clip', async (model, resolution, prompt) => {
+      const { input } = await startRun(model, {
+        resolution,
+        prompt: 'She sings to @song.',
+        referenceVideoUrls: [],
+        referenceVideos: [],
+        referenceAudioUrls: [SONG],
+        referenceAudios: [SONG_TRACK],
+      });
+      expect(input.prompt).toBe(prompt);
+    });
+
+    it('counts the files as the model is sent them, and leaves the pictures their legend', async () => {
+      const { input, inputMediaRows } = await startRun('happywan', {
+        resolution: '720P',
+        prompt: '@lead dances like @dance on @street, to @song.',
+        elements: [{ id: 'imageReferences-1', displayName: 'Lead', handle: '@lead', storagePath: 'uploads/user-1/lead.png', sourceGenerationId: null }],
+        elementImageUrls: ['https://signed.example.com/uploads/user-1/lead.png'],
+        referenceVideoUrls: ['https://signed.example.com/uploads/user-1/plain.mp4', STREET, DANCE],
+        referenceVideos: [clip('Plain', 'plain.mp4'), clip('Street', 'street.mp4', '@street'), clip('Dance', 'dance.mp4', '@dance')],
+        referenceAudioUrls: [SONG],
+        referenceAudios: [SONG_TRACK],
+      });
+      expect(input.prompt).toContain('@lead = attached reference image 1 (Lead)');
+      expect(input.prompt).toContain('@lead dances like Video3 on Video2, to Audio1.');
+      // A remix hands each file back under the handle its words mention.
+      expect(inputMediaRows.map((row) => [row.role, (row.metadata as Record<string, unknown>).handle ?? null])).toEqual([
+        ['reference_image', '@lead'],
+        ['reference_video', null],
+        ['reference_video', '@street'],
+        ['reference_video', '@dance'],
+        ['reference_audio', '@song'],
+      ]);
+    });
+
+    it('refuses a mention of a clip the run does not have, before anything is held', async () => {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      const client = createSupabaseMock();
+      await expect(startVideoGeneration({
+        supabase: client.supabase,
+        creditSupabase: client.supabase,
+        userId: 'user-1',
+        prompt: 'Make @walk 2D anime.',
+        model: 'happywan',
+        duration: 5,
+        resolution: '720P',
+        aspectRatio: '16:9',
+        referenceMode: 'elements',
+        referenceVideoUrls: [DANCE],
+        referenceVideos: [clip('Dance', 'dance.mp4', '@dance')],
+      })).rejects.toMatchObject({ message: 'Unknown element mention: @walk', status: 400 });
+      expect(client.generations).toEqual([]);
+    });
+  });
+
   // The page and the app give every reference picture an @handle, and the unified start
   // hands the video start those pictures as `elements` with `elementImageUrls`, leaving
   // `imageUrls` empty. Four models read only `imageUrls`: the run described the picture
