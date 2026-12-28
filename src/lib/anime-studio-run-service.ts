@@ -1347,7 +1347,8 @@ export async function toAnimeStudioRunDto(
     drawsFrame: row.draws_frame,
     givenFrame: Boolean(row.given_frame),
     rewritesUsed: row.rewrites_used,
-    title: row.scene?.title ?? null,
+    // A write still under way has none yet, and both clients say the idea in its place.
+    title: row.scene?.title || null,
     cast: (row.scene?.cast ?? []).map((member) => ({ screenName: member.screenName })),
     changeNote: row.status === 'succeeded' ? animeStudioChangeNote(changes, frameDropped) : null,
     failureMessage: row.status === 'failed' ? studioFailureWords(recipe, row.failure_reason ?? 'provider', row.edit_if_refused !== false || filmsPhoto(row.scene)) : null,

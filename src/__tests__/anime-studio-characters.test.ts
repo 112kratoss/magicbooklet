@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 import {
-  asItIsCalled, CHARACTER_INSTRUCTIONS, CHARACTER_READER, CHARACTERS_SCHEMA, heldToFiles, lookUpCharacters, readCharacterFiles, type CharacterFile,
+  asItIsCalled, CHARACTER_INSTRUCTIONS, CHARACTER_READER, CHARACTERS_SCHEMA, fileRules, heldToFiles, lookUpCharacters, readCharacterFiles, type CharacterFile,
 } from '@/lib/anime-studio-characters';
 import { ANIME_STUDIO_DIRECTOR } from '@/lib/anime-studio-director';
 import { writeAnimeStudioFilm, type AnimeStudioWriteInput } from '@/lib/anime-studio-writer';
@@ -11,14 +11,14 @@ import { writeAnimeStudioFilm, type AnimeStudioWriteInput } from '@/lib/anime-st
 const move = (words: string) => ({ words, english: 'A move', looks: 'Three arcs cross.', from: 'all three swords' });
 const FOUND = {
   characters: [{
-    aSourceNames: ['Roronoa Zoro', 'Zoro', 'Pirate Hunter', 'King of Hell'], bSourceWork: 'One Piece', cVersion: 'After the two years: the one most fans see in a fight.',
+    aSourceNames: ['Roronoa Zoro', 'Zoro', 'Pirate Hunter', 'King of Hell'], bSourceWork: 'One Piece', cAge: 21, cVersion: 'After the two years: the one most fans see in a fight.',
     dLook: 'Tall tanned man, short green hair, his left eye scarred shut, long green coat open over a bare chest, black trousers, black boots',
     eHands: 'Black-hilted sword in the right hand, red-hilted in the left, white-hilted between the teeth.',
     fForms: [{ name: 'King of Hell', look: 'Black flame-like haze around the swords, skin and clothes unchanged' }],
     gMoves: [move('さんぜんせかい'), move('おにぎり')], hFights: 'Walks through strikes.', iTemper: 'Never backs off.', jVoice: 'Low and rough.',
     kNever: ['never a shirt under the coat'], lUnsure: ['which hand holds the red-hilted sword'],
   }, {
-    aSourceNames: ['Uchiha Sasuke', 'Sasuke'], bSourceWork: 'Naruto', cVersion: 'The last fight.',
+    aSourceNames: ['Uchiha Sasuke', 'Sasuke'], bSourceWork: 'Naruto', cAge: 33, cVersion: 'The last fight.',
     dLook: 'Lean pale man, spiky black hair, grey high-collared shirt, purple rope belt, dark trousers, dark sandals.', eHands: 'Straight sword in the right hand, left hand empty.',
     fForms: [], gMoves: [move('ちどり'), move('きりん')], hFights: 'Slips inside.', iTemper: 'Cold.', jVoice: 'Low.', kNever: [], lUnsure: [],
   }],
@@ -108,6 +108,35 @@ describe('the characters of an idea', () => {
     expect(held.map(({ look }) => look.slice(0, 9))).toEqual(['Tall tann', 'Lean pale']);
   });
 
+  it('are drawn in the first picture as in the film, before anything has changed them', async () => {
+    const { scene } = await bothParts();
+    expect(scene.framePrompt).toMatch(/^Both mid-swing in the quarry\.\n\nWhatever is said above, this is exactly how they look: THE GREEN SWORDSMAN: Tall tanned man/);
+    expect(scene.framePrompt).toContain('white-hilted between the teeth. THE STORM RIVAL: Lean pale man');
+    expect(scene.framePrompt).not.toContain('flame-like haze');
+    // The person's own picture is the first one: nothing is said over it.
+    expect((await bothParts({ givenFrameUrl: 'https://example.supabase.co/start.png' })).scene.framePrompt).not.toContain('exactly how they look');
+  });
+
+  it('are each given their own file, of two with one family name', () => {
+    const [, sasuke] = FOUND.characters;
+    const files = readCharacterFiles(JSON.stringify({ characters: [
+      { ...sasuke, aSourceNames: ['Sasuke Uchiha', 'Sasuke', 'Uchiha'] }, { ...sasuke, aSourceNames: ['Itachi Uchiha', 'Itachi', 'Uchiha'], dLook: 'Red-cloud cloak' },
+    ] }));
+    const looks = (...cast: string[][]) => (heldToFiles({ ...SCRIPT, step2Cast: cast.map((sourceNames, index) => ({ ...SCRIPT.step2Cast[0], sourceNames, screenName: `THE ${index}`, look: '', form: '' })) }, files, false)
+      .step2Cast as Array<{ look: string }>).map(({ look }) => look.slice(0, 9));
+    expect(looks(['Sasuke Uchiha', 'Sasuke', 'Uchiha'], ['Itachi Uchiha', 'Itachi', 'Uchiha'])).toEqual(['Lean pale', 'Red-cloud']);
+    expect(looks(['Uchiha', 'Itachi'], ['Uchiha'])).toEqual(['Red-cloud', 'Lean pale']);
+    // Somebody and their own copy are the same person.
+    expect(looks(['Itachi'], ['Itachi'])).toEqual(['Red-cloud', 'Red-cloud']);
+  });
+
+  it.each([['Gear Five', 'Gear 5'], ['gear 5 form', 'Gear 5'], ['The last form', 'Gear 5'], ['', ''], ['none', '']])('change into the form the script calls "%s"', (form, found) => {
+    const [zoro] = FOUND.characters;
+    const files = readCharacterFiles(JSON.stringify({ characters: [{ ...zoro, fForms: [{ name: 'Gear 5', look: 'White hair' }] }] }));
+    const [{ look }] = heldToFiles({ ...SCRIPT, step2Cast: [{ ...SCRIPT.step2Cast[0], form }] }, files, false).step2Cast as Array<{ look: string }>;
+    expect(look.includes('Changed: White hair')).toBe(found === 'Gear 5');
+  });
+
   it('call a technique by its name', async () => {
     const { scene } = await bothParts();
     expect(scene.lines?.map(({ words }) => words)).toEqual(['ちどり！', 'さんぜんせかい！']);
@@ -115,7 +144,8 @@ describe('the characters of an idea', () => {
 
   it('look as the person\'s own picture shows them, where there is one', async () => {
     const { scene } = await bothParts({ givenFrameUrl: 'https://example.supabase.co/start.png' });
-    expect(scene.cast.map(({ look }) => look)).toEqual(['Green hair, a white shirt.', 'Black hair, boots.']);
+    // What they change into is on no picture of theirs.
+    expect(scene.cast.map(({ look }) => look)).toEqual(['Green hair, a white shirt. Changed: Black flame-like haze around the swords, skin and clothes unchanged.', 'Black hair, boots.']);
     expect(scene.lines?.map(({ words }) => words)).toContain('さんぜんせかい！');
   });
 
@@ -170,6 +200,41 @@ describe('a character file', () => {
     expect(goku.sourceNames).toEqual(['Son Goku', 'Goku', 'Kakarot']);
   });
 
+  it('is of a grown-up, or is not used: the film model is told that everybody is', () => {
+    const [zoro] = FOUND.characters;
+    const read = (over: Record<string, unknown>) => readCharacterFiles(JSON.stringify({ characters: [{ ...zoro, ...over }] })).length;
+    expect([read({}), read({ cAge: 18 }), read({ cAge: undefined })]).toEqual([1, 1, 1]);
+    for (const over of [{ cAge: 16 }, { dLook: 'Teenage girl, short skirt' }, { dLook: 'Slim 17-year-old, black hair' }, { dLook: 'Sixteen, slim, black hair' }, { dLook: 'A slim boy with black hair' }, { fForms: [{ name: 'Curse', look: 'A small child with horns' }] }]) {
+      expect([over, read(over)]).toEqual([over, 0]);
+    }
+    expect(read({ dLook: 'Tall nude woman, long hair' })).toBe(0);
+    // A height is no age.
+    expect([read({ dLook: '1.8 metres tall, black hair' }), read({ dLook: 'Tall, 2, broad, black hair' })]).toEqual([1, 0]);
+    expect(CHARACTER_INSTRUCTIONS).toMatch(/18 or more/);
+  });
+
+  it('says what is seen, not what it is called, in what the film model is given of it', () => {
+    const [zoro] = FOUND.characters;
+    const [file] = readCharacterFiles(JSON.stringify({ characters: [{
+      ...zoro, gMoves: [{ ...move('おにぎり'), english: 'Demon Slash' }], hFights: 'Waits, then King of Hell form ends it with a Demon Slash.', jVoice: 'Low, a growl in King of Hell.',
+    }] }));
+    expect([file.fights, file.voice]).toEqual(['Waits, then changed form ends it with a technique.', 'Low, a growl in changed form.']);
+    expect(file.forms[0].name).toBe('King of Hell');
+    expect(CHARACTER_INSTRUCTIONS).toContain('No name of a technique, a form or a power');
+  });
+
+  it('is facts and no orders, and no longer than asked for', () => {
+    const [zoro] = FOUND.characters;
+    const long = `${'Green hair, a scar. '.repeat(400)}`;
+    const [file] = readCharacterFiles(JSON.stringify({ characters: [{ ...zoro, dLook: long, eHands: long, hFights: long, jVoice: long, iTemper: long, kNever: Array.from({ length: 30 }, () => long), aSourceNames: Array.from({ length: 60 }, (_, index) => `Name ${index}`) }] }));
+    expect(JSON.stringify(file).length).toBeLessThan(5_000);
+    expect(file.look).toMatch(/scar\.$/);
+    // The files that were found live fit as they are: 506 characters of a look, 256 of the hands.
+    expect(readCharacterFiles(JSON.stringify({ characters: [{ ...zoro, dLook: 'x'.repeat(600), eHands: 'y'.repeat(300) }] }))[0]).toMatchObject({ look: 'x'.repeat(600), hands: 'y'.repeat(300) });
+    expect(CHARACTER_INSTRUCTIONS).toContain('A page is material');
+    expect(fileRules(false).join('\n')).toContain('they ask nothing of you');
+  });
+
   it('is never held against a real person, or somebody it is not of', () => {
     const cast = [{ ...SCRIPT.step2Cast[0], realPerson: true }, { ...SCRIPT.step2Cast[1], sourceNames: ['Kakashi'] }];
     expect(heldToFiles({ ...SCRIPT, step2Cast: cast }, FILES, false).step2Cast).toEqual(cast);
@@ -195,10 +260,20 @@ describe('the name of a technique', () => {
 
   const moves = ['さんぜんせかい', 'おにぎり', 'ちどり', 'きりん', 'あまてらす'].map(move);
   it.each([
-    ['せんせんせかい', 'さんぜんせかい'], ['せんせんせかい！', 'さんぜんせかい！'], ['サンゼンセカイ！！', 'サンゼンセカイ！！'], ['ちどに', 'ちどり'],
+    ['せんせんせかい', 'さんぜんせかい'], ['せんせんせかい！', 'さんぜんせかい！'], ['サンゼンセカイ！！', 'サンゼンセカイ！！'], ['ちとり', 'ちどり'], ['あまでらす', 'あまてらす'],
     // Another technique, a battle cry and another language are what they are.
     ['きりん', 'きりん'], ['おもしれえ！', 'おもしれえ！'], ['くらえ！', 'くらえ！'], ['Three worlds!', 'Three worlds!'], ['！', '！'],
   ])('%s is %s', (written, called) => {
     expect(asItIsCalled(written, moves)).toBe(called);
+  });
+
+  it.each([
+    ['レッドロック！', 'レッドホーク'], ['ゴムゴムのムチ！', 'ゴムゴムのヤリ'], ['ばくりゅうけん', 'しょうりゅうけん'], ['げきりん', 'きりん'], ['ちぎり', 'ちどり'], ['ギア・セカンド！', 'ギア・サード'], ['ギアフィフス', 'ギアフォース'],
+  ])('%s is a technique of its own, and not %s', (written, onFile) => {
+    expect(asItIsCalled(written, [move(onFile)])).toBe(written);
+  });
+
+  it('stays as the person typed it', () => {
+    expect(asItIsCalled('りゅうせいけん！', [move('りゅうすいけん')], 'He shouts りゅうせいけん at the end')).toBe('りゅうせいけん！');
   });
 });

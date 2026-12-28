@@ -858,7 +858,7 @@ export async function writeAnimeStudioScene(
           const written = readCastingJson(answer);
           const { drawsFrame } = castingOf(castingOfScript(written), true);
           if (!drawsFrame && !input.givenFrameUrl) throw new AnimeStudioWriterError('The casting answer had no first frame.');
-          return files.length ? JSON.stringify(heldToFiles(written, files, pictures.length > 0)) : answer;
+          return files.length ? JSON.stringify(heldToFiles(written, files, pictures.length > 0, input.idea)) : answer;
         },
       }, { call, read: direct });
     },
