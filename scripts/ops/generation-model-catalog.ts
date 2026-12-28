@@ -1075,6 +1075,12 @@ function assertEntryPolicy(entry: CatalogManifestEntry, schemaVersion: number): 
     ) {
       throw new Error(`${entry.modelId} uses unsupported pricing rounding.`);
     }
+    if (
+      entry.pricingConfig.referenceSecondsReplaceOutput !== undefined
+      && typeof entry.pricingConfig.referenceSecondsReplaceOutput !== 'boolean'
+    ) {
+      throw new Error(`${entry.modelId} referenceSecondsReplaceOutput must be true or false.`);
+    }
     const rateGroups = requireRecord(entry.pricingConfig.rates, `${entry.modelId} pricing rates`);
     const noReference = requireRecord(
       rateGroups.noReference,
@@ -1150,7 +1156,12 @@ export function calculateManifestAcceptanceQuote(
     rates[selectedValue],
     `${entry.modelId} ${groupName}.${selectedValue}`,
   );
-  const raw = rate * (outputDuration + referenceDuration);
+  // The runtime's rule (evaluateReferenceAdjustment): a model whose output is its clip bills
+  // the clips' seconds alone once it has one.
+  const billedSeconds = referenceInputs.length > 0 && entry.pricingConfig.referenceSecondsReplaceOutput === true
+    ? referenceDuration
+    : outputDuration + referenceDuration;
+  const raw = rate * billedSeconds;
   return entry.pricingConfig.rounding === 'ceil'
     ? Math.ceil(raw)
     : entry.pricingConfig.rounding === 'floor'

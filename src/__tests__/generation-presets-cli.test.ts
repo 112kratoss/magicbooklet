@@ -41,7 +41,8 @@ describe('npm run ops:presets', () => {
       model: 'video:gemini-omni-video',
       promptCharacters: SECRET_PROMPT.length,
       issues: [],
-      prices: { web: { credits: 168, followsLength: false, sampleSeconds: null } },
+      // Gemini Omni Video's 10 s sample clip at 720p (release 2026-12-16-omni-edit-pricing).
+      prices: { web: { credits: 90, followsLength: true, sampleSeconds: 10 } },
     });
     expect(output).not.toContain(SECRET_PROMPT);
     expect(process.exitCode).toBeUndefined();

@@ -251,8 +251,10 @@ describe('a preset run, built on the server', () => {
   });
 
   it('prices each model family the way its start charges', () => {
-    expect(quote(presetVersionFromManifest(omni), 12)).toBe(168);
-    expect(quote(presetVersionFromManifest(omni), 25)).toBe(168);
+    // The clip's seconds × 9 at 720p, its whole length whatever the run's duration (release
+    // 2026-12-16-omni-edit-pricing; a flat 168 before).
+    expect(quote(presetVersionFromManifest(omni), 12)).toBe(108);
+    expect(quote(presetVersionFromManifest(omni), 25)).toBe(225);
     // (output + clip seconds) × 11.5 at 480p.
     expect(quote(presetVersionFromManifest(seedance), 10)).toBe(230);
     expect(quote(presetVersionFromManifest(seedance), 12)).toBe(276);
@@ -264,7 +266,7 @@ describe('a preset run, built on the server', () => {
     const version = { ...presetVersionFromManifest(omni), demo: { before: [{ kind: 'image' as const, path: 'x/v1/before-1.jpg', posterPath: null }], after: null } };
     const summary = presetPublicSummary(version, {
       descriptor: descriptor('gemini-omni-video'),
-      price: { credits: 168, followsLength: false, sampleSeconds: null },
+      price: { credits: 90, followsLength: true, sampleSeconds: 10 },
       publicMediaUrl: (path) => `https://cdn.test/${path}`,
       staged: false,
     });
@@ -313,8 +315,10 @@ describe('the price a page shows before it measures a clip', () => {
     expect(presetSamplePriceWith(stepped, steppedModel, 'rev-1', refusesLong)).toMatchObject({ credits: 168, followsLength: true });
   });
 
-  it('keeps the real catalog\'s flat and length-priced models as they are', () => {
-    expect(validatePresetManifest(omni, { web: catalog }).prices.web).toEqual({ credits: 168, followsLength: false, sampleSeconds: null });
+  it('keeps the real catalog\'s length-priced models as they are', () => {
+    // Gemini Omni Video is priced by its clip's seconds since release 2026-12-16-omni-edit-pricing
+    // (a flat 168 before): its 10 s sample at 720p is 90.
+    expect(validatePresetManifest(omni, { web: catalog }).prices.web).toEqual({ credits: 90, followsLength: true, sampleSeconds: 10 });
     expect(validatePresetManifest(seedance, { web: catalog }).prices.web).toEqual({ credits: 230, followsLength: true, sampleSeconds: 10 });
     expect(validatePresetManifest(motion, { web: catalog }).prices.web).toMatchObject({ followsLength: true });
   });
@@ -323,7 +327,7 @@ describe('the price a page shows before it measures a clip', () => {
 describe('validating a manifest before it is staged', () => {
   it('prices a valid manifest on each platform it names', () => {
     const result = validatePresetManifest(omni, { web: catalog });
-    expect(result).toEqual({ issues: [], prices: { web: { credits: 168, followsLength: false, sampleSeconds: null } } });
+    expect(result).toEqual({ issues: [], prices: { web: { credits: 90, followsLength: true, sampleSeconds: 10 } } });
     expect(validatePresetManifest(seedance, { web: catalog }).prices.web).toEqual({ credits: 230, followsLength: true, sampleSeconds: 10 });
   });
 
@@ -353,7 +357,7 @@ describe('a live template held to a new catalog release', () => {
 
   it('stays live on a release that still runs it', () => {
     expect(presetReleaseProblem(version, webOnly, release)).toBeNull();
-    expect(validatePresetVersion(version, ['web'], { web: catalog })).toEqual({ issues: [], prices: { web: { credits: 168, followsLength: false, sampleSeconds: null } } });
+    expect(validatePresetVersion(version, ['web'], { web: catalog })).toEqual({ issues: [], prices: { web: { credits: 90, followsLength: true, sampleSeconds: 10 } } });
   });
 
   it('stops when its model left the release', () => {
