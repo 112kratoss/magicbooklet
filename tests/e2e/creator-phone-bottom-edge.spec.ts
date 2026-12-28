@@ -40,6 +40,17 @@ function barAction(page: Page) {
   return creatorBar(page).getByRole('button', { name: /^(Sign up to generate|Generate)/ });
 }
 
+/**
+ * A panel's entrance has run. The fade is on the browser's clock and the move is stepped by the page,
+ * so on a busy machine a panel is opaque while it still moves: its place is final once it has no transform.
+ */
+async function expectSettled(panel: Locator) {
+  await expect.poll(() => panel.evaluate((element) => {
+    const { opacity, transform } = getComputedStyle(element);
+    return { opacity, transform };
+  }), 'the entrance has run').toEqual({ opacity: '1', transform: 'none' });
+}
+
 // On screen, and what the browser draws along its middle is the element itself, not anything over it.
 async function expectPressable(locator: Locator, name: string, { ratio = 1 } = {}) {
   await expect(locator, `${name} is on screen`).toBeInViewport({ ratio });
@@ -180,8 +191,7 @@ test.describe('signed in', () => {
     await trigger.click();
     const sheet = page.getByTestId('studio-model-picker');
     await expect(sheet).toBeVisible();
-    // Its entrance has run: it is where it settles.
-    await expect.poll(() => sheet.evaluate((element) => getComputedStyle(element).opacity)).toBe('1');
+    await expectSettled(sheet);
     const models = sheet.getByRole('option');
     await expect.poll(() => models.count(), { message: 'the picker lists models', timeout: 15_000 }).toBeGreaterThan(3);
     expect(await sheet.evaluate((element) => window.innerHeight - element.getBoundingClientRect().bottom), 'the sheet ends 1rem above the edge')
@@ -220,7 +230,7 @@ test.describe('signed in', () => {
     await chip.click();
     const panel = page.getByRole('dialog', { name: 'Generation settings' });
     await expect(panel).toBeFocused();
-    await expect.poll(() => panel.evaluate((element) => getComputedStyle(element).opacity)).toBe('1');
+    await expectSettled(panel);
     const headerBottom = await page.locator('.app-shell-header').evaluate((header) => header.getBoundingClientRect().bottom);
     const expectBetweenTheBars = async (when: string) => {
       // Polled: the panel fits again a frame after the bar changes height.

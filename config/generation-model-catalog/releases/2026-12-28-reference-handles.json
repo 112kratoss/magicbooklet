@@ -4,7 +4,7 @@
   "release": {
     "schemaVersion": 2,
     "revision": "reference-handles-20261228",
-    "basedOnRevision": "kie-additions-20261226",
+    "basedOnRevision": "happywan-50-pictures-20261228",
     "changeNote": "Reference clips and tracks take an @handle on every model that takes them, as pictures do",
     "createdBy": "catalog-operations"
   },
@@ -4623,14 +4623,14 @@
         },
         "inputs": {
           "imageReferences": {
-            "max": 10,
+            "max": 50,
             "supportsNaming": true
           },
           "videoReferences": {
-            "max": 5
+            "max": 10
           },
           "audioReferences": {
-            "max": 5
+            "max": 10
           },
           "preparedAudioReferences": null,
           "characterReferences": null,
@@ -4693,7 +4693,7 @@
                 "role": "reference",
                 "label": "Reference images",
                 "min": 0,
-                "max": 10,
+                "max": 50,
                 "supportsNaming": true
               },
               {
@@ -4702,7 +4702,7 @@
                 "role": "reference",
                 "label": "Reference videos",
                 "min": 0,
-                "max": 5,
+                "max": 10,
                 "supportsNaming": true,
                 "durationMetadata": "required",
                 "maxDurationSeconds": 45,
@@ -4714,7 +4714,7 @@
                 "role": "reference",
                 "label": "Reference audio",
                 "min": 0,
-                "max": 5,
+                "max": 10,
                 "supportsNaming": true,
                 "durationMetadata": "optional",
                 "maxDurationSeconds": 45,
@@ -4792,7 +4792,7 @@
           {
             "type": "max-slot-count",
             "slotKey": "images",
-            "max": 10,
+            "max": 50,
             "conditions": [
               {
                 "source": "setting",
@@ -4960,12 +4960,12 @@
         },
         "inputs": {
           "imageReferences": {
-            "max": 10,
+            "max": 50,
             "supportsNaming": true
           },
           "videoReferences": null,
           "audioReferences": {
-            "max": 5
+            "max": 10
           },
           "preparedAudioReferences": null,
           "characterReferences": null,
@@ -5028,7 +5028,7 @@
                 "role": "reference",
                 "label": "Reference images",
                 "min": 0,
-                "max": 10,
+                "max": 50,
                 "supportsNaming": true
               },
               {
@@ -5037,7 +5037,7 @@
                 "role": "reference",
                 "label": "Reference audio",
                 "min": 0,
-                "max": 5,
+                "max": 10,
                 "supportsNaming": true,
                 "durationMetadata": "optional",
                 "maxDurationSeconds": 45,
@@ -5107,7 +5107,7 @@
           {
             "type": "max-slot-count",
             "slotKey": "images",
-            "max": 10,
+            "max": 50,
             "conditions": [
               {
                 "source": "setting",

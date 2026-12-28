@@ -40,19 +40,19 @@ const RELEASES = path.resolve(process.cwd(), 'config/generation-model-catalog/re
 const read = (name: string) => JSON.parse(fs.readFileSync(path.join(RELEASES, name), 'utf8')) as Manifest;
 
 const manifest = read('2026-12-28-reference-handles.json');
-const base = read('2026-12-26-kie-additions.json');
-// Every model's row was last written by model-lists-20261225 but HappyWan Prime's, which the base release changed.
+const base = read('2026-12-28-happywan-50-pictures.json');
+// Every model's row was last written by model-lists-20261225 but the two HappyWan models', which the base release changed.
 const lists = read('2026-12-25-model-lists.json');
 const before = (modelId: string) => [base, lists].flatMap((release) => release.entries).find((entry) => entry.modelId === modelId)!;
 
 const modelIds = Object.keys(REFERENCE_HANDLE_SLOTS).sort();
 
 describe('reference-handles-20261228 release', () => {
-  it('chains onto the release production runs, and adds, drops and defaults nothing', () => {
+  it('chains onto the release published before it, and adds, drops and defaults nothing', () => {
     expect(manifest.release).toMatchObject({
-      revision: 'reference-handles-20261228', basedOnRevision: 'kie-additions-20261226', schemaVersion: 2,
+      revision: 'reference-handles-20261228', basedOnRevision: 'happywan-50-pictures-20261228', schemaVersion: 2,
     });
-    expect(base.release.revision).toBe('kie-additions-20261226');
+    expect(base.release.revision).toBe('happywan-50-pictures-20261228');
     expect(manifest.mode).toBe('clone-active');
     expect(manifest.addsModelIds).toBeUndefined();
     expect([...manifest.expectedModelIds].sort()).toEqual([...base.expectedModelIds, ...(base.addsModelIds ?? [])].sort());

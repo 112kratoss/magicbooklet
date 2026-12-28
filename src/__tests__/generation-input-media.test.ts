@@ -213,6 +213,82 @@ describe('generation input media persistence', () => {
       notKeptRoles: 'start_frame',
     }));
   });
+
+  // 2026-12-28: a start answers only when its inputs are kept, and HappyWan takes 70.
+  it('keeps a run’s inputs six at a time, each at its own place, and names those lost in their order', async () => {
+    const { GENERATION_INPUTS_AT_ONCE, persistGenerationInputMedia } = await import('@/lib/generation-input-media');
+    const { setBackendLogSink } = await import('@/lib/backend-logger');
+    const records: Array<Record<string, unknown>> = [];
+    const restoreSink = setBackendLogSink((record) => { records.push(record as never); });
+    let running = 0;
+    let most = 0;
+    const insert = vi.fn(async (_row: Record<string, unknown>) => ({ error: null }));
+    try {
+      await persistGenerationInputMedia({
+        supabase: {
+          storage: { from: () => ({ upload: async () => ({ error: null }) }) },
+          from: () => ({ insert }),
+        } as never,
+        generationId: 'gen-1',
+        userId: 'user-1',
+        candidates: Array.from({ length: 70 }, (_, index) => ({
+          mediaType: 'image' as const,
+          role: index === 2 ? 'start_frame' as const : index === 60 ? 'end_frame' as const : 'reference_image' as const,
+          sourceUrl: `https://provider.example.com/${index}.png`,
+        })),
+        downloadRemoteMedia: (async ({ url }: { url: string }) => {
+          running += 1;
+          most = Math.max(most, running);
+          // The one lost first is the last to say so.
+          await new Promise((resolve) => setTimeout(resolve, url.endsWith('/2.png') ? 40 : 1));
+          running -= 1;
+          if (/\/(2|60)\.png$/u.test(url)) throw new Error('expired');
+          return { blob: new Blob(['image'], { type: 'image/png' }), sourceName: 'reference.png' };
+        }) as never,
+      });
+    } finally {
+      restoreSink();
+    }
+
+    expect(most).toBe(GENERATION_INPUTS_AT_ONCE);
+    expect(insert.mock.calls.map(([row]) => row.sort_order).sort((a, b) => Number(a) - Number(b)))
+      .toEqual(Array.from({ length: 70 }, (_, index) => index).filter((index) => index !== 2 && index !== 60));
+    expect(records.find(({ msg }) => msg === 'generation_input_media_capture_incomplete'))
+      .toMatchObject({ expected: 70, kept: 68, notKeptRoles: 'start_frame,end_frame' });
+  });
+
+  it('keeps one file used twice one after the other: its lease is refused while it is held', async () => {
+    const { persistGenerationInputMedia } = await import('@/lib/generation-input-media');
+    const open = new Set<string>();
+    const overlaps: string[] = [];
+    const download = vi.fn(async (path: string) => {
+      if (open.has(path)) overlaps.push(path);
+      open.add(path);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      return { data: new Blob([path], { type: 'image/png' }), error: null };
+    });
+    const insert = vi.fn(async (row: { metadata: { sourceStoragePath: string } }) => {
+      open.delete(row.metadata.sourceStoragePath.replace(/^generation_inputs\//u, ''));
+      return { error: null };
+    });
+    const file = (name: string) => `generation_inputs/user-1/gen-0/${name}.png`;
+    await persistGenerationInputMedia({
+      supabase: {
+        storage: { from: () => ({ download, upload: async () => ({ error: null }) }) },
+        from: () => ({
+          insert,
+          select: () => ({ eq: () => ({ in: async () => ({ data: [], error: null }) }) }),
+        }),
+      } as never,
+      generationId: 'gen-1',
+      userId: 'user-1',
+      candidates: ['a', 'b', 'a', 'a'].map((name) => ({
+        mediaType: 'image' as const, role: 'reference_image' as const, sourceStoragePath: file(name),
+      })),
+    });
+    expect(insert).toHaveBeenCalledTimes(4);
+    expect(overlaps).toEqual([]);
+  });
 });
 
 // Owner, 2026-11-03: a run that used a file of someone else's recipe through its creator's unlock

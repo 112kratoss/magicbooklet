@@ -516,10 +516,12 @@ export const AGENT_LAYOUT_PICTURE_RATE_LIMIT = {
  * `upload_input` calls per account (the MCP server): checked before any byte is fetched, so a
  * loop of large or failing downloads is counted and stopped, where the sign step's own limit
  * (`TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT`) would see only the downloads that reached it.
+ * `request_upload` counts here too, so a file on the agent's own machine is two calls: this is one
+ * run of the most files a model takes (70).
  */
 export const AGENT_UPLOAD_INPUT_RATE_LIMIT = {
   scope: 'agent:upload-input',
-  limit: 30,
+  limit: 140,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -753,9 +755,13 @@ export const GENERATION_PRESET_QUOTE_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+// A run may carry 70 files (HappyWan: 50 pictures, 10 clips, 10 tracks), so this counts two full
+// sets in ten minutes. The bytes an account may have staged are bounded apart, at 1 GB
+// (upload-byte-admission), which large files reach first: the largest picture staged by
+// 2026-12-28 was 5.3 MB, and fifty of those are a quarter of it.
 export const TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT = {
   scope: 'temporary-media-upload:sign',
-  limit: 60,
+  limit: 140,
   windowSeconds: 10 * 60,
 } as const;
 
@@ -763,25 +769,27 @@ export const TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT = {
 // idempotent client retries across every upload surface.
 export const UPLOAD_FINALIZE_RATE_LIMIT = {
   scope: 'upload:finalize',
-  limit: 120,
+  limit: 280,
   windowSeconds: 10 * 60,
 } as const;
 
+// One link for each upload, and one for each file already staged every time its run is sent again.
 export const TEMPORARY_MEDIA_UPLOAD_READ_URL_RATE_LIMIT = {
   scope: 'temporary-media-upload:read-url',
-  limit: 120,
+  limit: 420,
   windowSeconds: 10 * 60,
 } as const;
 
+// A canvas step takes as many files as its model does, so these match the creator's own above.
 export const WORKFLOW_ASSET_UPLOAD_SIGN_RATE_LIMIT = {
   scope: 'workflow-asset-upload:sign',
-  limit: 40,
+  limit: 140,
   windowSeconds: 10 * 60,
 } as const;
 
 export const WORKFLOW_ASSET_UPLOAD_READ_URL_RATE_LIMIT = {
   scope: 'workflow-asset-upload:read-url',
-  limit: 80,
+  limit: 420,
   windowSeconds: 10 * 60,
 } as const;
 

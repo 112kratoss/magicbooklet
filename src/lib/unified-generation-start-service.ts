@@ -84,7 +84,11 @@ const INPUT_KINDS = new Set<CatalogGenerationInputKind>([
   'preparedVoice',
 ]);
 const SLOT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-const MAX_INPUT_ASSETS = 64;
+/**
+ * The most files one start may name. HappyWan takes the most of any model: 50 pictures, 10 clips
+ * and 10 tracks. `generation-input-asset-cap.test.ts` fails for a model that takes more than this.
+ */
+export const MAX_INPUT_ASSETS = 80;
 const MAX_SHOTS = 20;
 
 export class UnifiedGenerationRequestError extends Error {

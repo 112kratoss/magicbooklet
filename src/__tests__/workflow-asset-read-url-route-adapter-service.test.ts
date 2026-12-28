@@ -131,7 +131,7 @@ describe('workflow asset read-url route adapter service', () => {
           error: 'Too many workflow asset reads. Try again shortly.',
           code: 'RATE_LIMITED',
           retryAfterSeconds: 29,
-          limit: 80,
+          limit: 420,
           remaining: 0,
           resetAt: '2026-06-23T13:00:00.000Z',
         })),
@@ -142,14 +142,14 @@ describe('workflow asset read-url route adapter service', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(response.headers.get('x-request-id')).toBe('workflow-read-url-limit-1');
     expect(response.headers.get('Retry-After')).toBe('29');
-    expect(response.headers.get('X-RateLimit-Limit')).toBe('80');
+    expect(response.headers.get('X-RateLimit-Limit')).toBe('420');
     expect(response.headers.get('X-RateLimit-Remaining')).toBe('0');
     expect(response.headers.get('X-RateLimit-Reset')).toBe('2026-06-23T13:00:00.000Z');
     await expect(response.json()).resolves.toMatchObject({
       error: 'Too many workflow asset reads. Try again shortly.',
       code: 'RATE_LIMITED',
       retryAfterSeconds: 29,
-      limit: 80,
+      limit: 420,
       resetAt: '2026-06-23T13:00:00.000Z',
     });
   });

@@ -1744,7 +1744,7 @@ export const VIDEO_MODELS = {
     // pictures on pixverse-v7/reference-to-video as `image_references`, each `ref_name` the @name
     // the prompt mentions. One rate per second of output by resolution, sound on or off. Reference
     // clips and tracks are not offered yet: a clip adds its own seconds to the bill, and the app
-    // sends neither. Kie takes 30 pictures; the app offers ten, as for Wan 3.0 and HappyWan.
+    // sends neither. Kie takes 30 pictures; the app offers ten, as for Wan 3.0.
     'pixverse-v7': {
         id: 'pixverse-v7' as const,
         displayName: 'PixVerse V7',
@@ -2085,10 +2085,9 @@ export function getVideoElementSupport(
         return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
     }
 
-    // HappyWan's `reference_image_urls` takes 50 (docs/model-api-references/happywan.md); the app
-    // offers Wan 3.0's 10.
+    // HappyWan's `reference_image_urls` takes 50 (docs/model-api-references/happywan.md).
     if (modelId === 'happywan' || modelId === 'happywan-prime') {
-        return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
+        return { enabled: true, maxElements: 50, maxNamed: 50, reason: null };
     }
 
     // vidu-q4/reference-to-video: `reference_image_urls`, 1 to 15.

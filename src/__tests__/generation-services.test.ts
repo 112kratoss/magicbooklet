@@ -1533,6 +1533,47 @@ describe('generation services', () => {
       });
     });
 
+    it('sends HappyWan fifty pictures, ten clips and ten tracks in order, and refuses one more of a kind', async () => {
+      const files = (count: number, name: string) => (
+        Array.from({ length: count }, (_, index) => `https://cdn.example.com/${name}-${index + 1}`)
+      );
+      const run = (model: string, pictures: number, clips: number, tracks: number) => providerBodyFor({
+        model,
+        duration: 5,
+        resolution: '480P',
+        aspectRatio: '16:9',
+        referenceMode: 'elements',
+        prompt: '@page_1 opens the scene and @page_50 ends it.',
+        elements: files(pictures, 'page').map((_url, index) => ({
+          id: `element-${index + 1}`, displayName: `Page ${index + 1}`, handle: `@page_${index + 1}`, storagePath: null, sourceGenerationId: null,
+        })),
+        elementImageUrls: files(pictures, 'page'),
+        referenceVideoUrls: files(clips, 'clip'),
+        referenceAudioUrls: files(tracks, 'track'),
+      });
+
+      const body = await run('happywan', 50, 10, 10);
+      expect(body).toMatchObject({
+        model: 'happywan/video',
+        input: {
+          reference_image_urls: files(50, 'page'),
+          reference_video_urls: files(10, 'clip'),
+          reference_audio_urls: files(10, 'track'),
+        },
+      });
+      // The prompt says which place each picture it names has among the fifty.
+      expect((body!.input as { prompt: string }).prompt).toContain('@page_50 = attached reference image 50 (Page 50)');
+      expect(await run('happywan-prime', 50, 0, 10)).toMatchObject({
+        model: 'happywan/video-prime',
+        input: { reference_image_urls: files(50, 'page'), reference_audio_urls: files(10, 'track') },
+      });
+
+      await expect(run('happywan', 51, 0, 0)).rejects.toThrow();
+      await expect(run('happywan', 50, 11, 0)).rejects.toThrow('HappyWan supports up to 10 reference videos per run.');
+      await expect(run('happywan-prime', 50, 0, 11)).rejects.toThrow('HappyWan Prime supports up to 10 reference audio files per run.');
+      await expect(run('happywan-prime', 50, 1, 0)).rejects.toThrow('HappyWan Prime supports up to 0 reference videos per run.');
+    });
+
     it('sends LTX 2.5 text with a ratio, and a start frame to image-to-video with none', async () => {
       expect(await providerBodyFor({ model: 'ltx-2.5-fast', duration: 20, resolution: '1080p', aspectRatio: '9:16' })).toEqual({
         model: 'ltx/2-5-fast-text-to-video',
