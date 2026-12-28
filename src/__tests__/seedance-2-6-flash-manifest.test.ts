@@ -19,6 +19,7 @@ import {
   catalogRunQuoteInput,
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-12-21-seedance-2-6-flash: Seedance 2.6 (720p, 1080p, 4k) and Seedance 2.5 Flash
@@ -66,8 +67,8 @@ const ADDED = ['seedance-2-6', 'seedance-2-5-flash'] as const;
 type AddedId = (typeof ADDED)[number];
 
 const catalogs = {
-  web: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }),
-  mobile: buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }),
+  web: catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })),
+  mobile: catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })),
 };
 const operations = new Map(
   buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),

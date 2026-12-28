@@ -8,7 +8,8 @@ const CUT_PROMPT_CHARACTERS = 5000;
 /**
  * The image models whose saved `compiledPrompt` has each picture's @handle rewritten to the name of
  * its place (`kling4ProviderPrompt`, `museImageProviderPrompt`), where every other model's has the
- * creator's words as typed below a legend.
+ * creator's words as typed below a legend. (A video run that names a clip or a track has the model's
+ * own word there too, `reference-media-names.ts`, but no such run was saved while the column was cut.)
  */
 const PLACE_NAMING_MODELS: ReadonlySet<string> = new Set(['kling-4.0-image', 'muse-image-2.0']);
 const PLACE_NAME = /@image_?\d/i;

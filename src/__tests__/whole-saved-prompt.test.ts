@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { compilePromptWithElements } from '@/lib/image-elements';
+import { compilePromptWithElements, replacePromptHandles } from '@/lib/image-elements';
 import { kling4ProviderPrompt } from '@/lib/kling-4-prompt';
 import { museImageProviderPrompt } from '@/lib/muse-prompt';
+import { referenceMediaPromptNames } from '@/lib/reference-media-names';
 import { wholeSavedPrompt } from '@/lib/whole-saved-prompt';
 
 const HERO = [{ id: 'el-1', displayName: 'Hero', handle: '@hero', storagePath: null }];
@@ -66,6 +67,17 @@ describe('wholeSavedPrompt', () => {
       expect(sent.startsWith(cut(prompt))).toBe(true);
       expect(read(cut(prompt), sent, 'kling-4.0-image')).toBe(cut(prompt));
     }
+  });
+
+  it('hands back the prompt as typed where a clip was sent under its model’s own word', () => {
+    // As long as the cut to the character, so nothing but its words says it was saved whole.
+    const prompt = `Redraw @street_dance as anime. ${'x'.repeat(4969)}`;
+    expect([...prompt]).toHaveLength(5000);
+    const names = referenceMediaPromptNames('happywan', { clips: ['@street_dance'], tracks: [] });
+    const sent = replacePromptHandles(prompt, names);
+    expect(sent.startsWith('Redraw Video1 as anime.')).toBe(true);
+    expect(read(prompt, sent)).toBe(prompt);
+    expect(read(prompt, compilePromptWithElements(sent, HERO, 'video'))).toBe(prompt);
   });
 
   it('leaves out a legend an older run saved in the prompt itself', () => {

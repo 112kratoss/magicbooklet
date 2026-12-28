@@ -20,6 +20,7 @@ import {
   type GenerationModelValidationRuleType,
 } from '@/lib/generation-model-runtime';
 import { referenceMediaSlotMinSeconds } from '@/lib/provider-input-limits';
+import { referenceMediaName } from '@/lib/reference-media-names';
 import { SEEDANCE_PREVIEW_RESOLUTION, SEEDANCE_PREVIEW_WORDS } from '../../ugc-mobile/lib/seedance-preview/seedance-preview';
 
 export const GENERATION_MODEL_CATALOG_SCHEMA_VERSION = 3;
@@ -634,7 +635,9 @@ function videoInputModes(
       label: isNamedVideoElementSlot ? 'Video elements' : 'Reference videos',
       min: 0,
       max: limits.videos,
-      ...(isNamedVideoElementSlot ? { supportsNaming: true } : {}),
+      // A named element is read by its own @name; any other clip by the model's word for it, which
+      // the start writes in the handle's place (reference-media-names.ts).
+      ...(isNamedVideoElementSlot || referenceMediaName(modelId, 'video', 1) ? { supportsNaming: true } : {}),
       // A combined-duration ceiling is only enforceable when every asset reports its
       // length — a client that stays silent would otherwise sum to zero and sail past
       // it. So the models that carry one demand the metadata, and the manifest
@@ -658,6 +661,7 @@ function videoInputModes(
       label: 'Reference audio',
       min: 0,
       max: limits.audios,
+      ...(referenceMediaName(modelId, 'audio', 1) ? { supportsNaming: true } : {}),
       durationMetadata: 'optional',
       ...(audioCapSeconds !== undefined ? { maxDurationSeconds: audioCapSeconds } : {}),
       ...slotMinDurationSeconds(modelId, 'video', 'audioReferences', 'audio'),

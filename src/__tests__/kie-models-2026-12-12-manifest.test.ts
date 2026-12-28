@@ -11,6 +11,7 @@ import {
 import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
 import { catalogBeforeHappyWan50, operationsBeforeHappyWan50 } from './fixtures/happywan-50-pictures-2026-12-28';
 import { catalogBeforeKieAdditions, operationsBeforeKieAdditions } from './fixtures/kie-additions-2026-12-26';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-12-12-kie-models: Nano Banana 3 and Kling Image 4.0 (images), HappyWan, HappyWan
@@ -62,8 +63,9 @@ const VIDEOS = ['happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro'];
 // (ugc-mobile/lib/ai-data-consent.ts names it from consent version 3).
 const WEB_ONLY = ['ltx-2.5-fast', 'ltx-2.5-pro'];
 
-const catalog = catalogBeforeKieAdditions(catalogBeforeHappyWan50(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })));
-const mobileCatalog = catalogBeforeKieAdditions(catalogBeforeHappyWan50(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })));
+// Newest release first: each fixture undoes the build its own release made.
+const catalog = catalogBeforeKieAdditions(catalogBeforeHappyWan50(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }))));
+const mobileCatalog = catalogBeforeKieAdditions(catalogBeforeHappyWan50(catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }))));
 const operations = new Map(
   operationsBeforeKieAdditions(operationsBeforeHappyWan50(buildCodeGenerationModelOperations())).map((operation) => [operation.modelId, operation]),
 );

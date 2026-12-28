@@ -355,6 +355,25 @@ describe('saved remix clips without the handles their words mention', () => {
 
     expect(handles(recoverRemixReferences(current, restored))).toEqual([undefined]);
   });
+
+  // An app from before tracks had handles restored a run's track with none, and held the remix on the
+  // mention: "Unknown element mention: @drop". Opened again, the track takes the handle its source kept.
+  it('gives a track its handle back as it gives a clip its own', () => {
+    const track = (handle?: string): MediaDraft => ({
+      id: 'track-1', kind: 'audio', url: 'https://cdn.example.com/drop.mp3', storagePath: 'inputs/drop.mp3', fileName: 'drop.mp3', displayName: 'Audio reference 1', ...(handle ? { handle } : {}),
+    });
+    const saved = draft({ prompt: 'Cut on @drop', referenceAudios: [track()] });
+    expect(needsRemixReferenceRecovery(saved)).toBe(true);
+
+    const recovered = recoverRemixReferences(saved, draft({ referenceAudios: [track('@drop')] })) as VideoCreationDraft;
+
+    expect(recovered.referenceAudios.map((item) => item.handle)).toEqual(['@drop']);
+    expect(needsRemixReferenceRecovery(recovered)).toBe(false);
+    // Under a stand-in the catalog made as the draft landed, it takes its own back all the same.
+    const landed = { ...saved, referenceAudios: [{ ...track('@audio_reference_1'), handleStandIn: true }] };
+    expect((recoverRemixReferences(landed, draft({ referenceAudios: [track('@drop')] })) as VideoCreationDraft).referenceAudios)
+      .toEqual([track('@drop')]);
+  });
 });
 
 // The thumbnail's own retry, after a link fails to load: one piece of media is

@@ -759,6 +759,40 @@ describe('generation input media loading', () => {
     expect(createSignedUrl).toHaveBeenCalledTimes(1);
   });
 
+  // The run's prompt mentions its clips and tracks by their @handles. Kept beside the inputs alone, they went
+  // with a copy that failed, and a remix read from the settings named the clip after its place: "@dance"
+  // then answered to nothing (2026-12-28 review).
+  it('declares each clip and track under the handle the prompt mentions it by', async () => {
+    const { buildLegacyGenerationInputMedia, toRemixAssetDescriptor } = await import('@/lib/generation-input-media');
+
+    const result = await buildLegacyGenerationInputMedia({
+      supabase: { storage: { from: vi.fn() }, from: vi.fn() } as never,
+      generationId: 'gen-1',
+      ownerUserId: 'user-1',
+      category: 'video',
+      workflowSettings: {
+        referenceVideoUrls: ['https://cdn.example.com/dance.mp4', 'asset-video-2', 'https://cdn.example.com/unnamed.mp4'],
+        referenceVideoHandles: ['@dance', '@walk', null],
+        referenceAudioUrls: ['https://cdn.example.com/beat.mp3'],
+        referenceAudioHandles: ['not a handle'],
+        seedanceAssets: {
+          videos: [
+            { assetId: null, assetType: 'Video', status: 'idle', sourceUrl: null },
+            { assetId: 'asset-video-2', assetType: 'Video', status: 'active', sourceUrl: 'https://cdn.example.com/walk.mp4' },
+          ],
+        },
+      },
+      urlMode: 'none',
+    });
+
+    expect(result.map((item) => [item.metadata?.sourceUrl, toRemixAssetDescriptor(item).handle])).toEqual([
+      ['https://cdn.example.com/walk.mp4', '@walk'],
+      ['https://cdn.example.com/dance.mp4', '@dance'],
+      ['https://cdn.example.com/unnamed.mp4', undefined],
+      ['https://cdn.example.com/beat.mp3', undefined],
+    ]);
+  });
+
   // The asset flow names one clip twice: the prepared asset carries its source,
   // and the reference list carries the same link or the provider's handle for it.
   it('declares a prepared clip once, and a provider handle not at all', async () => {
@@ -1005,8 +1039,24 @@ describe('reference clips and tracks sent as plain URLs', () => {
     // Nothing a prompt could not mention passes for a handle.
     expect(toRemixAssetDescriptor({ ...clip, metadata: { handle: 'reference video' } })).not.toHaveProperty('handle');
     expect(toRemixAssetDescriptor({ ...clip, metadata: {} })).not.toHaveProperty('handle');
+    // A track goes by its handle too.
+    expect(toRemixAssetDescriptor({ ...clip, mediaType: 'audio', metadata: { handle: '@song' } })).toHaveProperty('handle', '@song');
     // A picture's handle goes with its element or its subject.
     expect(toRemixAssetDescriptor({ ...clip, mediaType: 'image', metadata: { handle: '@lead' } })).not.toHaveProperty('handle');
+  });
+
+  it('keeps the handle a clip or a track went by, and nothing no prompt could mention', async () => {
+    const { collectReferenceMediaCandidates } = await import('@/lib/generation-input-media');
+    const kept = (mediaType: 'video' | 'audio', handle: string) => collectReferenceMediaCandidates({
+      mediaType,
+      sources: ['uploads/user-1/file'],
+      resolvedUrls: ['https://signed.example.com/file'],
+      descriptors: [{ kind: mediaType, label: 'File', storagePath: 'uploads/user-1/file', sourceGenerationId: null, durationSeconds: 4, handle }],
+    })[0].metadata;
+
+    expect(kept('video', '@dance')).toEqual({ durationSeconds: 4, handle: '@dance' });
+    expect(kept('audio', '@song')).toEqual({ durationSeconds: 4, handle: '@song' });
+    expect(kept('video', 'Dance clip')).toEqual({ durationSeconds: 4 });
   });
 
   it('reads the staged file from the reference itself when the caller described nothing', async () => {
@@ -1338,12 +1388,15 @@ describe('the pictures of a Kling O3 named subject', () => {
     expect(findUncapturedInputMediaTypes(declared, [picture({}), picture({}), picture({})])).toEqual([]);
   });
 
-  it('takes the subjects out of the settings anyone but the owner is given', async () => {
+  it('takes the subjects and the files’ handles out of the settings anyone but the owner is given', async () => {
     const { sanitizeWorkflowSettingsForRemix } = await import('@/lib/generation-input-media');
     const settings = {
       model: 'kling-o3',
       duration: 5,
       klingSubjects: [{ handle: '@lead', displayName: 'Hero creator', images: [{ storagePath: 'uploads/user-1/hero-front.png' }] }],
+      // Made from the names of the creator's own files.
+      referenceVideoHandles: ['@anna_wedding'],
+      referenceAudioHandles: ['@voice_note'],
     };
 
     expect(sanitizeWorkflowSettingsForRemix(settings, 'without-inputs')).toEqual({ model: 'kling-o3', duration: 5 });

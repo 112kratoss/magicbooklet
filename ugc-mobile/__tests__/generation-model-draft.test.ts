@@ -35,6 +35,7 @@ import {
   hydrateCatalogCreationDraftFromRemixSource,
   multiShotTotalDuration,
   validateCatalogCreationDraft,
+  withNamedClipsAndTracks,
 } from '../lib/generation-model-draft';
 import {
   buildPromptEnhancementRequest,
@@ -783,6 +784,15 @@ const seedance2 = remoteVideoModel('seedance-2', {
   inputConstraints: [{ type: 'combined-duration', slotKeys: ['videoReferences'], max: 15, message: 'Reference videos may be at most 15 seconds in total.' }],
 });
 
+/** Seedance 2 once its release names its clips and tracks (reference-handles-20261228). */
+const seedance2Named: GenerationModelDescriptor = {
+  ...seedance2,
+  inputModes: seedance2.inputModes!.map((mode) => ({
+    ...mode,
+    slots: mode.slots.map((slot) => (slot.kind === 'video' || slot.kind === 'audio' ? { ...slot, supportsNaming: true } : slot)),
+  })),
+};
+
 function upload(fileName: string, kind: 'image' | 'video' | 'audio', extra: { durationSeconds?: number } = {}): MediaDraft {
   return createMediaDraftFromUpload({
     signedUrl: `https://cdn.example.com/${fileName}`,
@@ -947,7 +957,7 @@ describe('references kept across a model change', () => {
     expect((applyCatalogModelDefaults(onSeedance, kling30) as VideoCreationDraft).referenceVideos.map((item) => item.handle))
       .toEqual(['@spin', '@spin_2', '@loud_move']);
     // A clip that joins them without a handle of its own (carried over, restored) is named by the same rule,
-    // past the handles mentioned. One the creator adds may take a mentioned one: withCreatorClipHandle.
+    // past the handles mentioned. One the creator adds may take a mentioned one: withCreatorMediaHandle.
     const added = videoDraft(kling30, { ...renamed, prompt: 'Then @reference_video.', referenceVideos: [...renamed.referenceVideos, clip('new', 'Reference Video')] });
     expect(added.referenceVideos.map((item) => item.handle)).toEqual(['@spin', '@spin_2', '@loud_move', '@reference_video_2']);
     // Renamed, a made-up handle is the creator's.
@@ -972,6 +982,101 @@ describe('references kept across a model change', () => {
 // refused such a run (before any hold) only once Generate was pressed. The catalog publishes the
 // slot's shortest clip (`minDurationSeconds`, release kling-element-min-duration-20261030), and the
 // run waits on it in the start's own words, so the creator learns it before Generate.
+// Until 2026-12-28 only Kling 3.0's clips answered to an @handle, though a creator names a picture by one
+// on every model. The catalog now says which slots name their clips and tracks, and the server writes
+// each handle as the words the model reads the file by ("Video 1", src/lib/reference-media-names.ts).
+describe('clips and tracks a model takes by name', () => {
+  const clip = (name: string, extra: Partial<MediaDraft> = {}): MediaDraft => ({ ...upload(`${name}.mp4`, 'video', { durationSeconds: 4 }), ...extra });
+  const track = (name: string, extra: Partial<MediaDraft> = {}): MediaDraft => ({ ...upload(`${name}.mp3`, 'audio', { durationSeconds: 4 }), ...extra });
+  const handles = (media: readonly MediaDraft[]) => media.map((item) => [item.handle, item.handleStandIn]);
+
+  it('are named as the draft lands on it, sent under their handles, and may be named by its prompt', () => {
+    const unnamed = videoDraft(seedance2, { referenceVideos: [clip('dance')], referenceAudios: [track('beat'), track('voice')] });
+    expect([...unnamed.referenceVideos, ...unnamed.referenceAudios].map((item) => item.handle)).toEqual([undefined, undefined, undefined]);
+
+    const draft = { ...applyCatalogModelDefaults(unnamed, seedance2Named), prompt: '@dance spins to @beat, then @voice speaks' } as VideoCreationDraft;
+
+    expect(handles(draft.referenceVideos)).toEqual([['@dance', true]]);
+    expect(handles(draft.referenceAudios)).toEqual([['@beat', true], ['@voice', true]]);
+    expect(catalogDraftRunHandles(draft, seedance2Named)).toEqual(['@dance', '@beat', '@voice']);
+    expect(validateCatalogCreationDraft(draft, seedance2Named, ready)).toMatchObject({ errors: [], canGenerate: true });
+    // As the creator wrote it: the words each model reads its files by are the server's to write.
+    const run = buildUnifiedCatalogGenerationRequest(draft, seedance2Named, 'revision-1');
+    expect(run.prompt).toBe('@dance spins to @beat, then @voice speaks');
+    expect(run.inputs.map((input) => [input.slot, input.handle])).toEqual([
+      ['videoReferences', '@dance'],
+      ['audioReferences', '@beat'],
+      ['audioReferences', '@voice'],
+    ]);
+    // Named once, both lists stay as they are.
+    const again = applyCatalogModelDefaults(draft, seedance2Named) as VideoCreationDraft;
+    expect(again.referenceVideos).toBe(draft.referenceVideos);
+    expect(again.referenceAudios).toBe(draft.referenceAudios);
+    expect(withNamedClipsAndTracks(draft, seedance2Named)).toBe(draft);
+  });
+
+  it('are refused by name where the catalog does not say so, a clip or a track that kept its handle included', () => {
+    const draft = videoDraft(seedance2, {
+      prompt: '@dance spins to @beat',
+      referenceVideos: [clip('dance', { handle: '@dance' })],
+      referenceAudios: [track('beat', { handle: '@beat' })],
+    });
+
+    expect(catalogDraftRunHandles(draft, seedance2)).toEqual([]);
+    expect(validateCatalogCreationDraft(draft, seedance2, ready).errors).toEqual(['Unknown element mentions: @dance, @beat']);
+  });
+
+  it('share one set of handles with the pictures: a picture keeps one two answer to, then a clip, then a track', () => {
+    const draft = videoDraft(seedance2Named, {
+      references: [{ ...upload('beat.png', 'image'), handle: '@beat' }],
+      referenceVideos: [clip('beat', { handle: '@beat' }), clip('dance', { handle: '@dance' })],
+      referenceAudios: [track('dance', { handle: '@dance' }), track('beat', { handle: '@beat' }), track('hum', { handle: '@hum' })],
+    });
+
+    expect(handles(draft.referenceVideos)).toEqual([['@beat_2', true], ['@dance', undefined]]);
+    expect(handles(draft.referenceAudios)).toEqual([['@dance_2', true], ['@beat_3', true], ['@hum', undefined]]);
+  });
+
+  it('are named on their way into a run and a remix merged as it came, the tracks of a model that takes no clip too', () => {
+    const tracksOnly: GenerationModelDescriptor = {
+      ...seedance2Named,
+      inputModes: seedance2Named.inputModes!.map((mode) => ({ ...mode, slots: mode.slots.filter((slot) => slot.kind !== 'video') })),
+    };
+    const merged: VideoCreationDraft = { ...videoDraft(tracksOnly), referenceVideos: [clip('dance')], referenceAudios: [track('beat')] };
+
+    const named = withNamedClipsAndTracks(merged, tracksOnly);
+    // The clip is another model's: it waits as it is.
+    expect(named.referenceVideos).toBe(merged.referenceVideos);
+    expect(handles(named.referenceAudios)).toEqual([['@beat', true]]);
+    expect(buildUnifiedCatalogGenerationRequest(merged, tracksOnly, 'revision-1').inputs)
+      .toEqual([expect.objectContaining({ slot: 'audioReferences', handle: '@beat' })]);
+    expect(withNamedClipsAndTracks(merged, seedance2)).toBe(merged);
+  });
+
+  it('come back in a remix under the handles its prompt mentions them by', () => {
+    const source: RemixSourceBundle = {
+      generation: { id: 'gen-beat', title: 'Beat', prompt: '@dance moves to @drop', category: 'video', model: 'seedance-2' },
+      result: null,
+      inputs: { video: {
+        referenceMode: 'elements', startFrame: null, endFrame: null, elements: [],
+        referenceVideos: [{ kind: 'video', label: 'Reference Video', url: 'https://cdn.example.com/a.mp4', storagePath: 'inputs/a.mp4', durationSeconds: 4, handle: '@dance' }],
+        referenceAudios: [{ kind: 'audio', label: 'Reference audio', url: 'https://cdn.example.com/b.mp3', storagePath: 'inputs/b.mp3', durationSeconds: 4, handle: '@drop' }],
+      } },
+      workflowSettings: { model: 'seedance-2', referenceMode: 'elements', duration: 5 },
+      restoreIssues: [],
+    };
+    const catalog: GenerationModelCatalog = {
+      schemaVersion: 3, revision: 'revision-1', defaults: { image: null, video: 'seedance-2', motion: null }, models: [seedance2Named],
+    } as GenerationModelCatalog;
+
+    const { draft } = hydrateCatalogCreationDraftFromRemixSource(createDefaultCreationDraft('video'), source, catalog);
+
+    const video = draft as VideoCreationDraft;
+    expect(handles([...video.referenceVideos, ...video.referenceAudios])).toEqual([['@dance', undefined], ['@drop', undefined]]);
+    expect(validateCatalogCreationDraft(draft, seedance2Named, ready).errors).toEqual([]);
+  });
+});
+
 describe('a clip shorter than its slot takes', () => {
   const clip = (seconds: number | undefined, name = 'wave') => ({
     ...upload(`${name}.mp4`, 'video', seconds === undefined ? {} : { durationSeconds: seconds }),
@@ -1535,6 +1640,30 @@ describe('what the creator reads off the run it would send', () => {
       expect(catalogRunEnhancementInputs(clipped, kling30).elementReferences).toEqual([{ handle: '@turn', displayName: 'turn' }]);
     });
 
+    // The enhancer writes "Video 1" for a clip it knows only by number. Told which @names are clips and
+    // tracks, it writes the @name there, which the server turns into the model's own words.
+    it('says which names are a clip or a track, on a model that reads them by number', () => {
+      const draft = videoDraft(seedance2Named, {
+        prompt: '@look dances to @beat like @turn',
+        references: [upload('look.png', 'image')],
+        referenceVideos: [named(upload('turn.mp4', 'video', { durationSeconds: 3 }), '@turn')],
+        referenceAudios: [named(upload('beat.mp3', 'audio', { durationSeconds: 3 }), '@beat')],
+      });
+
+      expect(enhanced(draft, seedance2Named)).toMatchObject({
+        hasReferenceVideo: true,
+        referenceImageCount: 1,
+        elementReferences: [
+          { handle: '@look', displayName: 'look' },
+          { handle: '@turn', displayName: 'turn', kind: 'video' },
+          { handle: '@beat', displayName: 'beat', kind: 'audio' },
+        ],
+      });
+      expect(enhanced(draft, seedance2Named)?.elementReferences?.[0]).not.toHaveProperty('kind');
+      // Nor does it hear of them where they take no name.
+      expect(enhanced(draft, seedance2)?.elementReferences).toEqual([{ handle: '@look', displayName: 'look' }]);
+    });
+
     it('a Seedance 1.5 Pro frames run: clips kept from another model are not sent, so not described', () => {
       const draft = videoDraft(seedance15ProModel, {
         prompt: 'A walk at dusk',
@@ -1797,8 +1926,11 @@ describe('a remix’s empty input slots in a catalog run', () => {
     const onSeedance = applyCatalogModelDefaults(dance, seedance2, catalog.revision);
     expect(validateCatalogCreationDraft(onSeedance, seedance2, ready).errors)
       .toContain('Seedance 2 has no place for @dance. Switch back, or take @dance out of the prompt.');
-    // Seedance 2's clips take no handle, and its tracks, a named reference slot, do: as its run reads them.
-    expect(catalogRemixSlotPlacement(onSeedance, seedance2)).toMatchObject({ modelName: 'Seedance 2', clipsTakeHandles: false, tracksTakeHandles: true });
+    // Neither its clips nor its tracks take a handle until its catalog slots say they do, and then the box has its place.
+    expect(catalogRemixSlotPlacement(onSeedance, seedance2)).toMatchObject({ modelName: 'Seedance 2', clipsTakeHandles: false, tracksTakeHandles: false });
+    expect(catalogRemixSlotPlacement(onSeedance, seedance2Named)).toMatchObject({ clipsTakeHandles: true, tracksTakeHandles: true });
+    expect(placedRemixInputSlots(onSeedance, ...placementArguments(catalogRemixSlotPlacement(onSeedance, seedance2Named))).map((slot) => slot.id))
+      .toEqual(['slot-1', 'slot-2']);
     expect(placedRemixInputSlots(onSeedance, ...placementArguments(catalogRemixSlotPlacement(onSeedance, seedance2))).map((slot) => slot.id))
       .toEqual(['slot-1']);
     // A clip box the prompt does not name keeps its place among Seedance 2's clips.

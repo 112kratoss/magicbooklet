@@ -82,6 +82,15 @@ describe('the "@" menu', () => {
     expect(field()).toHaveAttribute('aria-activedescendant', options[0].id);
   });
 
+  it('draws a track, which has nothing to see, as a note', () => {
+    render(<Prompt references={[{ id: 'song', displayName: 'Song', handle: '@song', kind: 'audio', previewUrl: null }]} />);
+    type('Cut to @');
+
+    const option = within(menu()!).getByRole('option', { name: 'Insert @song, Song' });
+    expect(option.querySelector('img, video')).toBeNull();
+    expect(option.querySelector('svg')).toHaveClass('lucide-music-2');
+  });
+
   it('counts a handle typed out in full as the mention, not as one the prompt holds', () => {
     render(<Prompt />);
     type('Open on @ali');

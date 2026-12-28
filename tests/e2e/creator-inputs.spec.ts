@@ -308,6 +308,40 @@ test('going back to frames asks the mirror question and brings the first picture
   await expect(inputs(page)).toContainText('Seedance 2.5 starts from the first image and ends on the last one you set.');
 });
 
+// HappyWan reads a clip and a track by name as it reads a picture, but only pictures had an @handle, so a
+// prompt that named a clip was refused (owner, 2026-12-28: "why am i not able to use @handles for video refs ?").
+test('a clip and a track have @handles, offered after "@", inserted from their tiles and renamed on them', async ({ page, context }) => {
+  await signIn(context);
+  await answerApi(page);
+  await openCreator(page, 'model=happywan');
+  await inputs(page).getByText('References', { exact: true }).click();
+  await inputs(page).locator('input[type="file"][accept="image/*"][multiple]').setInputFiles(png('hero.png'));
+  await inputs(page).locator('input[type="file"][accept="video/*"][multiple]').setInputFiles(clip('dance.mp4', 'video/mp4', 'clip-5s.mp4'));
+  await inputs(page).locator('input[type="file"][accept="audio/*"][multiple]').setInputFiles(wav('beat.wav', 4));
+  for (const handle of ['@element_1', '@video_reference_1', '@audio_reference_1']) {
+    await expect(inputs(page).getByRole('button', { name: `Insert ${handle}` })).toBeVisible();
+  }
+
+  const prompt = page.getByRole('textbox', { name: 'Prompt' });
+  const options = page.locator('[data-mention-menu]').getByRole('option');
+  await prompt.fill('Redraw @');
+  await expect(options).toHaveCount(3);
+  await options.filter({ hasText: '@video_reference_1' }).click();
+  await expect(prompt).toHaveValue(/^Redraw @video_reference_1\b/);
+
+  // Renamed on its tile, a clip is named in the prompt by its new handle.
+  const clipName = inputs(page).getByRole('textbox', { name: 'Name of Video reference 1' });
+  await clipName.fill('Street dance');
+  await clipName.press('Enter');
+  await expect(prompt).toHaveValue(/^Redraw @street_dance\b/);
+
+  await prompt.fill('Redraw @street_dance as anime, cut to ');
+  await inputs(page).getByRole('button', { name: 'Insert @audio_reference_1' }).click();
+  await inputs(page).getByRole('button', { name: 'Insert @element_1' }).click();
+  await expect(prompt).toHaveValue('Redraw @street_dance as anime, cut to @audio_reference_1 @element_1');
+  await expect(page.getByText(/Unknown element mention/)).toHaveCount(0);
+});
+
 test('a remix’s reference is replaced in place, keeping its @handle', async ({ page, context }) => {
   const kept = (place: string) => `generation_inputs/owner-1/gen-1/${place}-reference_image.png`;
   const bundle = {

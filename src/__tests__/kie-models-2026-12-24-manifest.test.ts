@@ -19,6 +19,7 @@ import {
   catalogRunQuoteInput,
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-12-24-kie-models: Seedance 2.6 Flash (720p, 1080p; web and apps) and Sand AI's
@@ -70,8 +71,8 @@ const ADDED = ['seedance-2-6-flash', 'magi-2'] as const;
 type AddedId = (typeof ADDED)[number];
 
 const catalogs = {
-  web: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }),
-  mobile: buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }),
+  web: catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })),
+  mobile: catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })),
 };
 const operations = new Map(
   buildCodeGenerationModelOperations().map((operation) => [operation.modelId, operation]),

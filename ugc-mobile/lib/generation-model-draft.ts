@@ -27,6 +27,7 @@ import {
   type RemixSlotPlacement,
   videoSubjects,
   withClipHandles,
+  withTrackHandles,
   type CatalogDraftInputAsset,
   type CatalogDraftInputSlots,
   type CreationDraft,
@@ -587,13 +588,16 @@ export function catalogRunEnhancementInputs(
     const [asset] = sent((slot) => slot.role === role);
     return asset ? { url: asset.url ?? null } : null;
   };
-  const elementReferences = new Map<string, { displayName: string; imageUrl?: string }>();
-  const pictures = new Set(sent((slot) => slot.role === 'reference' && slot.kind === 'image'));
-  for (const asset of sent(namesReferences)) {
-    if (asset.handle && !elementReferences.has(asset.handle)) {
+  const elementReferences = new Map<string, Omit<VideoRunEnhancementInputs['elementReferences'][number], 'handle'>>();
+  for (const { slot, assets } of slots) {
+    if (!namesReferences(slot)) continue;
+    for (const asset of assets) {
+      if (!asset.handle || elementReferences.has(asset.handle)) continue;
       elementReferences.set(asset.handle, {
         displayName: asset.displayName ?? asset.handle.slice(1),
-        ...(pictures.has(asset) && asset.url ? { imageUrl: asset.url } : {}),
+        ...(slot.kind === 'image' && asset.url ? { imageUrl: asset.url } : {}),
+        // Not Kling 3.0's clips: they are elements, which it reads by their own @names as it does pictures.
+        ...((slot.kind === 'video' || slot.kind === 'audio') && slot.key !== CLIP_ELEMENTS_SLOT_KEY ? { kind: slot.kind } : {}),
       });
     }
   }
@@ -610,8 +614,8 @@ export function catalogRunEnhancementInputs(
  * What a video's Enhance request is built with on this model (`buildPromptEnhancementRequest`): what
  * its run sends (`catalogRunEnhancementInputs`), and whether the model's clips and tracks take a handle
  * (`catalogRemixSlotPlacement`), which decides the remix boxes Enhance is told to keep, as the web's is
- * told (2026-11-04 re-review). On Seedance 2 a clip held under a box's handle answers no mention, so
- * the box stays open and its handle is kept; read without the model, the clip closed it.
+ * told (2026-11-04 re-review). Where the model's clips take no handle, a clip held under a box's handle
+ * answers no mention, so the box stays open and its handle is kept; read without the model, the clip closed it.
  */
 export function catalogVideoEnhancementOptions(
   draft: VideoCreationDraft,
@@ -660,11 +664,7 @@ export function applyCatalogModelDefaults(
         : [],
       startFrame: model.inputs.startFrame ? draft.startFrame : null,
       endFrame: model.inputs.endFrame && !isMultiShot ? draft.endFrame : null,
-      // A clip goes with a Kling 3.0 run only under a handle: the server takes none without one
-      // (`videoElementInputs` in src/lib/unified-generation-start-service.ts), and Kling 3.0 reads no
-      // plain clip link. One uploaded on a model whose clips take none (Seedance 2 Mini, the video
-      // default) was quoted, shown and charged for, and left out of the run.
-      referenceVideos: takesNamedClips(model) ? withClipHandles(draft) : draft.referenceVideos,
+      ...namedClipsAndTracks(draft, model),
     } as VideoCreationDraft;
     const shaped = { ...normalized, referenceMode: catalogVideoRunReferenceMode(normalized, model) };
     return { ...shaped, catalogSettings: getCatalogDraftSettings(shaped, model) };
@@ -745,14 +745,18 @@ export function getCatalogCreationSectionSummary(draft: CreationDraft, model: Ge
   };
 }
 
+/** Kling 3.0's clips: elements its prompt names as it names a picture, where another model reads "Video 1". */
+const CLIP_ELEMENTS_SLOT_KEY = 'videoElements';
+
 /**
  * Whether a reference slot's inputs answer to the handles a prompt mentions: pictures wherever
- * they go, clips only where the slot names them (Kling 3.0's video elements). The server takes no
- * other clip under a handle (`videoElementInputs` in src/lib/unified-generation-start-service.ts),
- * and a clip kept from a Kling 3.0 run holds one wherever the draft moves.
+ * they go, clips and tracks only where the catalog says their slot names them. The server turns a
+ * clip's or a track's handle into the words its model reads it by ("Video 1", src/lib/reference-media-names.ts)
+ * from the release that says so on, and refuses one before it, while a clip or a track named on one
+ * model holds its handle wherever the draft moves.
  */
 function namesReferences(slot: CatalogInputSlot): boolean {
-  return slot.role === 'reference' && (slot.kind !== 'video' || Boolean(slot.supportsNaming));
+  return slot.role === 'reference' && ((slot.kind !== 'video' && slot.kind !== 'audio') || Boolean(slot.supportsNaming));
 }
 
 /** Whether a model takes tracks under the handles a prompt mentions them by: a track slot of its names them. */
@@ -768,14 +772,34 @@ export function takesNamedClips(model: GenerationModelDescriptor): boolean {
 }
 
 /**
- * The draft with every clip under a handle where this model takes clips only under one
- * (`withClipHandles`), and the same draft elsewhere. A remix restore merged into the screen's draft as it
- * came is named with this, as the run request names anything that reaches it unnamed.
+ * A video draft's clips and tracks, each kind under handles where this model takes it by one
+ * (`withClipHandles`, `withTrackHandles`), the clips first, since a track gives way to one. A clip goes
+ * with a Kling 3.0 run only under a handle: the server takes none without one (`videoElementInputs` in
+ * src/lib/unified-generation-start-service.ts), and Kling 3.0 reads no plain clip link. One uploaded on a
+ * model whose clips took none was quoted, shown and charged for, and left out of the run.
  */
-export function withNamedClips<T extends CreationDraft>(draft: T, model: GenerationModelDescriptor): T {
-  if (draft.tool !== 'video' || !takesNamedClips(model)) return draft;
-  const referenceVideos = withClipHandles(draft);
-  return referenceVideos === draft.referenceVideos ? draft : { ...draft, referenceVideos };
+function namedClipsAndTracks(
+  draft: VideoCreationDraft,
+  model: GenerationModelDescriptor,
+): Pick<VideoCreationDraft, 'referenceVideos' | 'referenceAudios'> {
+  const referenceVideos = takesNamedClips(model) ? withClipHandles(draft) : draft.referenceVideos;
+  return {
+    referenceVideos,
+    referenceAudios: takesNamedTracks(model) ? withTrackHandles({ ...draft, referenceVideos }) : draft.referenceAudios,
+  };
+}
+
+/**
+ * The draft with every clip and track under a handle where this model takes it by one
+ * (`namedClipsAndTracks`), and the same draft elsewhere. A remix restore merged into the screen's draft as
+ * it came is named with this, as the run request names anything that reaches it unnamed.
+ */
+export function withNamedClipsAndTracks<T extends CreationDraft>(draft: T, model: GenerationModelDescriptor): T {
+  if (draft.tool !== 'video') return draft;
+  const { referenceVideos, referenceAudios } = namedClipsAndTracks(draft, model);
+  return referenceVideos === draft.referenceVideos && referenceAudios === draft.referenceAudios
+    ? draft
+    : { ...draft, referenceVideos, referenceAudios };
 }
 
 /**
@@ -1290,10 +1314,10 @@ export function buildUnifiedCatalogGenerationRequest(
   model: GenerationModelDescriptor,
   catalogRevision: string,
 ): CatalogGenerationRequest {
-  // A clip that reached the run without a handle, past the normalization that names every clip (an
-  // upload that landed through a catalog without the model's details, a restore merged as it came),
-  // goes under one made the same way: the server leaves out a Kling 3.0 clip that has none.
-  const runDraft = catalogRunDraft(withNamedClips(draft, model), model);
+  // A clip or a track that reached the run without a handle, past the normalization that names every
+  // one (an upload that landed through a catalog without the model's details, a restore merged as it
+  // came), goes under one made the same way: the server leaves out a Kling 3.0 clip that has none.
+  const runDraft = catalogRunDraft(withNamedClipsAndTracks(draft, model), model);
   // The settings of the draft, as its quote is asked with them (buildCatalogQuoteRequest prices
   // this request), never the quote's answer read back: the server quotes the run again from
   // these and makes it with its own normalized result, so it runs the settings it priced. A

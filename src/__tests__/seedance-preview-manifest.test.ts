@@ -20,6 +20,7 @@ import {
   type CatalogRunInputFact,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { descriptorBeforeSeedancePreview, operationBeforeSeedancePreview } from './fixtures/seedance-preview-2026-12-16';
+import { catalogBeforeReferenceHandles } from './fixtures/reference-handles-2026-12-28';
 
 /**
  * Release 2026-12-16-seedance-preview (owner, 2026-12-16): Kie's draft mode for Seedance 2.5,
@@ -68,8 +69,8 @@ const MODEL_ID = 'seedance-2-5';
 const released = manifest.entries.find((entry) => entry.modelId === MODEL_ID)!;
 const before = base.entries.find((entry) => entry.modelId === MODEL_ID)!;
 const catalogs = {
-  web: buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 }),
-  mobile: buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 }),
+  web: catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'web', schemaVersion: 2 })),
+  mobile: catalogBeforeReferenceHandles(buildGenerationModelCatalog({ platform: 'mobile', schemaVersion: 2 })),
 };
 const codeOperation = buildCodeGenerationModelOperations().find((operation) => operation.modelId === MODEL_ID)!;
 

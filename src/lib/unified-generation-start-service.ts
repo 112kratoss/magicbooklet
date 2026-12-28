@@ -612,6 +612,8 @@ function referenceMediaDescriptor(asset: CatalogGenerationInputAsset): Reference
     sourceGenerationId: asset.sourceGenerationId ?? null,
     // Measured before the run was priced, where the model reads reference lengths.
     durationSeconds: asset.durationSeconds ?? null,
+    // The @handle the prompt mentions it by, which the video start writes as the model's own name.
+    ...(asset.handle ? { handle: asset.handle } : {}),
   };
 }
 

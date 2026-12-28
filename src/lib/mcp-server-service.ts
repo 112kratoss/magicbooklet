@@ -934,17 +934,37 @@ const CREATE_MEDIA_INPUT = z.object({
   asset_id: z.string().min(1).max(200).optional().describe('The id of a prepared voice or character, which has no URL. A picture, clip or track is sent by its url: with an asset_id alone it is refused.'),
   duration_seconds: z.number().nonnegative().optional().describe(INPUT_LENGTH_WORDS),
   label: z.string().max(200).optional(),
-  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects: @ and lowercase letters, digits or underscores, such as @red_coat.'),
+  handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, where get_model marks the slot supportsNaming: a reference picture, clip or track, or a named subject. @ and lowercase letters, digits or underscores, such as @red_coat, and no two alike but a subject\'s own pictures. In a clip\'s or a track\'s place the model is sent the words it reads that file by.'),
   source_generation_id: z.uuid().optional().describe('The creation this input came from, when it is one of the creator\'s own outputs.'),
 });
+
+/** The slots whose inputs go without a name when their handle is not one a prompt can mention. */
+const HANDLE_CHECKED_SLOTS: ReadonlySet<string> = new Set(['imageReferences', 'videoReferences', 'audioReferences']);
+
+/**
+ * The handles a clip or a track shares with another reference of the run. One mention is written as the
+ * words the model reads one file by, so the run would go with the other never named, and nothing would say
+ * so. Pictures alone may share one, as photos of one person do: each stands in the legend under it.
+ */
+function handlesSharedByClipsAndTracks(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Set<string> {
+  const holders = new Map<string, string[]>();
+  for (const { slot, handle } of inputs) {
+    const name = handle?.trim() ?? '';
+    if (HANDLE_CHECKED_SLOTS.has(slot) && isValidElementHandle(name)) holders.set(name, [...(holders.get(name) ?? []), slot]);
+  }
+  return new Set([...holders].flatMap(([name, slots]) => (
+    slots.length > 1 && slots.some((slot) => slot !== 'imageReferences') ? [name] : []
+  )));
+}
 
 /**
  * The inputs a start would price and leave out, or send without the name the prompt calls them by,
  * told to the agent before anything is held. A handle is read as the start reads it, trimmed and an
- * empty one as none, and only a reference picture is held to its form: the start puts a subject's
- * right itself, and reads none on a frame.
+ * empty one as none, and only a reference picture, clip or track is held to its form: the start puts
+ * a subject's right itself, and reads none on a frame.
  */
 function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INPUT>>): Record<string, string> {
+  const shared = handlesSharedByClipsAndTracks(inputs);
   return Object.fromEntries(inputs.flatMap((input, index): Array<[string, string]> => [
     ...(!input.url && ['image', 'video', 'audio'].includes(input.kind)
       ? [[`inputs.${index}.url`, 'A picture, clip or track is sent by its url, and this input has none.'] as [string, string]]
@@ -955,8 +975,11 @@ function unsendableInputs(inputs: ReadonlyArray<z.output<typeof CREATE_MEDIA_INP
     ...(input.slot === 'subjectImages' && !input.handle?.trim()
       ? [[`inputs.${index}.handle`, 'A subject\'s pictures are sent under its handle, the same on each, and this input has none.'] as [string, string]]
       : []),
-    ...(input.slot === 'imageReferences' && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
+    ...(HANDLE_CHECKED_SLOTS.has(input.slot) && input.handle?.trim() && !isValidElementHandle(input.handle.trim())
       ? [[`inputs.${index}.handle`, 'A handle is @ and lowercase letters, digits or underscores, such as @red_coat.'] as [string, string]]
+      : []),
+    ...(HANDLE_CHECKED_SLOTS.has(input.slot) && shared.has(input.handle?.trim() ?? '')
+      ? [[`inputs.${index}.handle`, `More than one input has the handle ${input.handle!.trim()}, and the prompt names one file by it. Give each its own.`] as [string, string]]
       : []),
   ]));
 }
