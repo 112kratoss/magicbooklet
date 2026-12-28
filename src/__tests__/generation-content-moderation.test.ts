@@ -5,13 +5,17 @@ vi.mock('@/lib/moderation-image-copy', () => ({ moderationImageCopy: vi.fn(async
 
 import {
   MAX_MODERATED_IMAGES,
-  moderationImageCopyBudgetMs,
   MODERATED_CHARACTERS_PER_REQUEST,
   MODERATED_TEXTS_PER_REQUEST,
+  MODERATION_IMAGE_REQUEST_CONCURRENCY,
+  MODERATION_IMAGE_RETRY_DELAY_MS,
   OPENAI_MODERATION_ENDPOINT,
   OPENAI_MODERATION_MODEL,
+  PICTURE_CHECKS_BUDGET_MS,
+  PICTURE_MODERATION_TIMEOUT_MS,
   collectProviderImageUrls,
   moderateGenerationContent,
+  moderationImageCopyBudgetMs,
   providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
 
@@ -320,13 +324,48 @@ describe('moderateGenerationContent', () => {
     }
   });
 
-  it('stops asking once a picture has gone unanswered twice, since the start is refused then', async () => {
-    const fetchImpl = vi.fn<FetchImpl>(async () => new Response('{}', { status: 503 }));
+  // The review of #1224: a retry behind the other pictures had fifty wait 70 seconds for an OpenAI that was down.
+  describe('when OpenAI is down or slow', () => {
     const imageUrls = Array.from({ length: 50 }, (_, index) => `https://cdn.example.com/${index}.png`);
-    await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl, imageCopy: async () => null, retryDelayMs: 20 }))
-      .resolves.toEqual({ outcome: 'unchecked', reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 50 });
-    // Every one once at most, and the ten first asked again.
-    expect(fetchImpl.mock.calls.length).toBeLessThanOrEqual(60);
+    // Two copies each, as for pictures with transparency: a hundred requests.
+    const imageCopy = async (url: string) => [`data:image/jpeg;base64,${url}#1`, `data:image/jpeg;base64,${url}#2`];
+    const answeringAfter = (ms: number) => vi.fn<FetchImpl>((_url, init) => new Promise<Response>((resolve, reject) => {
+      const timer = Number.isFinite(ms) ? setTimeout(() => resolve(answer([clean])), ms) : undefined;
+      init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); });
+    }));
+    const timed = async (fetchImpl: FetchImpl) => {
+      vi.useFakeTimers();
+      try {
+        const began = Date.now();
+        let took = -1;
+        const verdict = moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl, imageCopy })
+          .then((result) => { took = Date.now() - began; return result; });
+        await vi.advanceTimersByTimeAsync(300_000);
+        return { verdict: await verdict, took };
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+
+    it('refuses once the first pictures have gone unanswered twice, asking about no others', async () => {
+      const fetchImpl = answeringAfter(Infinity);
+      const { verdict, took } = await timed(fetchImpl);
+      expect(verdict).toEqual({ outcome: 'unchecked', reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 50 });
+      expect(took).toBe(2 * PICTURE_MODERATION_TIMEOUT_MS + MODERATION_IMAGE_RETRY_DELAY_MS);
+      expect(fetchImpl).toHaveBeenCalledTimes(2 * MODERATION_IMAGE_REQUEST_CONCURRENCY);
+    });
+
+    it('refuses at the end of the time all the pictures have, however each is answered', async () => {
+      const { verdict, took } = await timed(answeringAfter(9_000));
+      expect(verdict).toMatchObject({ outcome: 'unchecked', reason: 'picture check failed' });
+      expect(took).toBeLessThanOrEqual(PICTURE_CHECKS_BUDGET_MS + MODERATION_IMAGE_RETRY_DELAY_MS);
+    });
+
+    it('allows a hundred answered in two seconds each', async () => {
+      const { verdict, took } = await timed(answeringAfter(2_000));
+      expect(verdict).toEqual({ outcome: 'allowed' });
+      expect(took).toBe(20_000);
+    });
   });
 
   it('makes at most four copies at once', async () => {

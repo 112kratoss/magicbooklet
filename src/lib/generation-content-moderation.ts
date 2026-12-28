@@ -44,7 +44,7 @@
  *
  * The endpoint is free (https://developers.openai.com/api/docs/guides/moderation):
  * 250 requests a minute and 5,000 a day on the free tier, 500 a minute and no daily
- * limit on Build, which the account is on (2026-12-28). A start makes one text
+ * limit on Build, which the account's embeddings limit says it is on (2026-12-28). A start makes one text
  * request and one per picture, two for one with transparency, for at most
  * `MAX_MODERATED_IMAGES` pictures. A project's texts take
  * several (`MODERATED_CHARACTERS_PER_REQUEST`): its prompts pass 100,000 characters.
@@ -60,6 +60,11 @@ export const GENERATION_CONTENT_MODERATION_TIMEOUT_MS = 4_000;
  * fifty sent ten at a time, up to five took more than four seconds (2026-12-28).
  */
 export const PICTURE_MODERATION_TIMEOUT_MS = 10_000;
+/**
+ * How long all of a start's pictures have, their copies included. Fifty took 5 seconds (2026-12-28),
+ * and a start whose pictures OpenAI is not answering about is refused well inside the app's two minutes.
+ */
+export const PICTURE_CHECKS_BUDGET_MS = 30_000;
 /** Picture requests on their way at once: fifty sent together were each slower for it. */
 export const MODERATION_IMAGE_REQUEST_CONCURRENCY = 10;
 /**
@@ -308,28 +313,34 @@ export async function moderateGenerationContent(
   const imageCopies = (url: string) => makeCopies(url, copyDeadline).catch(() => null);
   const runPicture = atMost(MODERATION_IMAGE_REQUEST_CONCURRENCY);
   const retryDelayMs = deps.retryDelayMs ?? MODERATION_IMAGE_RETRY_DELAY_MS;
-  // One picture without an answer refuses the start, so the rest are not waited for: with OpenAI
-  // down, fifty pictures would take a minute to say so.
+  // One picture without an answer refuses the start, so the rest are not asked about.
   let pictureUnanswered = false;
-  const askAboutPicture = async (source: string): Promise<ModerationResult[]> => {
-    const ask = () => runPicture(async () => {
-      if (pictureUnanswered) throw new Error('not asked: another picture went unanswered');
-      return requestModeration(
-        [{ type: 'image_url', image_url: { url: source } }],
-        { ...request, timeoutMs: deps.timeoutMs ?? PICTURE_MODERATION_TIMEOUT_MS },
-      );
-    });
+  const picturesBy = Date.now() + PICTURE_CHECKS_BUDGET_MS;
+  const askOnce = (source: string) => {
+    const left = picturesBy - Date.now();
+    if (left <= 0) throw new Error('not asked: out of time');
+    return requestModeration(
+      [{ type: 'image_url', image_url: { url: source } }],
+      { ...request, timeoutMs: Math.min(deps.timeoutMs ?? PICTURE_MODERATION_TIMEOUT_MS, left) },
+    );
+  };
+  // The second ask keeps the first's place: behind the other pictures, it would come after each of
+  // them had waited for an OpenAI that is down.
+  const askAboutPicture = (source: string): Promise<ModerationResult[]> => runPicture(async () => {
+    if (pictureUnanswered) throw new Error('not asked: another picture went unanswered');
     try {
-      return await ask().catch(async (error: unknown) => {
-        if (pictureUnanswered || (error instanceof ModerationAnswerError && !error.mayPass)) throw error;
+      try {
+        return await askOnce(source);
+      } catch (error) {
+        if (error instanceof ModerationAnswerError && !error.mayPass) throw error;
         await new Promise((resolve) => { setTimeout(resolve, retryDelayMs); });
-        return ask();
-      });
+        return await askOnce(source);
+      }
     } catch (error) {
       pictureUnanswered = true;
       throw error;
     }
-  };
+  });
   // One request for each copy of a picture (two for one with transparency), or for its URL.
   const checkPicture = async (copies: Promise<string[] | null>, url: string): Promise<ModerationResult[]> => {
     const sources = (await copies) ?? [url];
