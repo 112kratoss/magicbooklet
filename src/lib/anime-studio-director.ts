@@ -93,16 +93,16 @@ export const DIRECTOR_SCHEMA = record({
 /** How much a film of this length holds. */
 function measures(seconds: number) {
   const lines = seconds <= 5 ? 1 : seconds <= 10 ? 2 : seconds <= 15 ? 3 : seconds < 45 ? 5 : 7;
-  const [least, most] = seconds <= 5 ? [3, 5] : seconds <= 10 ? [6, 9] : seconds <= 15 ? [9, 13] : seconds < 45 ? [18, 26] : [26, 38];
+  const [least, most] = seconds <= 5 ? [3, 5] : seconds <= 10 ? [6, 9] : seconds <= 15 ? [9, 13] : seconds < 45 ? [22, 28] : [30, 38];
   return {
     lines,
     least,
     most,
-    hits: Math.round((seconds - lines * 0.8) * (seconds > 15 ? 1.2 : 1.6)),
+    hits: Math.round((seconds - lines * 0.8) * (seconds > 15 ? 1.5 : 1.6)),
     beats: seconds <= 10 ? 'two or three' : seconds <= 15 ? 'three or four' : seconds < 45 ? 'five or six' : 'six to eight',
     takes: seconds <= 5 ? '' : seconds <= 15
-      ? ' One of them is a continuous take of 2.5 to 3.5 seconds that holds three or four hits.'
-      : ' Two or three of them are continuous takes of 2.5 to 3.5 seconds that hold three or four hits each.',
+      ? ' One of them is a continuous take of 2 to 2.5 seconds that holds three or four hits.'
+      : ' Two or three of them are continuous takes of 2 to 2.5 seconds that hold three or four hits each.',
   };
 }
 
@@ -162,22 +162,23 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
       : 'step3StartsOnSheet: true when the picture the film starts on is no moment of a film but a sheet: a character sheet, a storyboard, several pictures on one page. It is then shown for a second before shot 1, which is the first moment of the story, full screen, with the cast and the place as the sheet draws them.',
     '',
     'STEP 4, THE SCRIPT',
-    `${size.least} to ${size.most} shots, about ${seconds} seconds in all. Give each its length by feel and do no sums: they are scaled to the exact total. Most run 0.6 to 1.6 seconds, an ink drawing of an impact 0.2 to 0.4.${size.takes} Three shots of one length in a row are a slideshow. No shot, and no moment of an unbroken take, holds more than four hits, nor more than two in one second: past that the film model melts the bodies into each other. More hits are more shots.`,
+    `${size.least} to ${size.most} shots, about ${seconds} seconds in all. Give each its length by feel and do no sums: they are scaled to the exact total. Most run 0.6 to 1.6 seconds, an ink drawing of an impact 0.2 to 0.4.${size.takes} Three shots of one length in a row are a slideshow. No shot, and no moment of an unbroken take, holds more than four hits, nor more than two in one second: past that the film model melts the bodies into each other. A faster fight is more shots, never fewer hits.`,
     `Pace decides everything else. A fight is measured in hits: a strike that lands, is blocked, caught or dodged by a hair, or a body thrown, slammed or driven along the ground. This film has at least ${size.hits}. From the first shot to the finishing blow never more than 1.2 seconds pass without one, whatever else a shot is for: nobody stands, poses, stares, floats or waits, and nothing is shown for its own sake. Each of these happens inside the fight, with a body in motion:`,
     '- A line is shouted or thrown out in mid-move, a charge, a skid, a turn out of a guard, and the blow lands as it ends.',
     '- A transformation breaks out in the middle of an attack: hit, thrown or closing in, the body changes from feet to hair and that same movement becomes the next strike.',
     '- A wide view is of something huge that happens to them, 0.8 seconds or less, and even there each fighter stands at least a quarter of the frame high, never a dot. In every other shot the nearer fighter fills at least half the height of the frame, a view from overhead included. Never an empty place.',
     '- The one still moment allowed is a dead stop of 0.3 to 0.5 seconds before the finishing blow, in silence.',
-    'Both fighters act in every exchange: while one strikes, the other is already slipping, guarding, countering or falling. Both win exchanges, or there is no story. Hits differ in kind, never the same twice running: straight, hook, elbow, knee, roundhouse, spinning heel, a sweep jumped over, a grab and throw, a slam, a wall run, a double clash that hurls both apart, and each one\'s own powers. Most land on a body and show what they do to it: the jaw snaps, the back bends round the fist, the feet leave the ground.',
-    'Count the hands in every shot. An arm that is missing strikes, holds and blocks nothing. A hand that holds a weapon strikes with that weapon: it punches, grabs or gathers a power only once the film has shown the weapon sheathed, dropped, thrown or driven into the ground, and holds it again only once it is seen taken back. Until then the other blows are kicks, knees, shoulders and the head, or the free hand. A weapon held in the teeth stays there, and is named there in the shots that use it.',
+    'Both fighters act in every exchange: while one strikes, the other is already slipping, guarding, countering or falling. Both win exchanges, or there is no story. Hits differ in kind, never the same twice running: straight, hook, elbow, knee, roundhouse, spinning heel, a sweep jumped over, a grab and throw, a slam, a wall run, a double clash that hurls both apart, and each one\'s own powers. The same limb, weapon or power meets the same target at most three times in the film (a glowing palm on crossed swords is one such pair): after that it finds another way in, another part of the body, or something of the place. Most land on a body and show what they do to it: the jaw snaps, the back bends round the fist, the feet leave the ground.',
+    'Count the hands in every shot. An arm that is missing strikes, holds and blocks nothing. Each weapon stays where the look puts it, the same one in the same hand or in the teeth, until a shot shows it change places. A hand that holds a weapon strikes with that weapon: it punches, grabs or gathers a power only once the film has shown the weapon sheathed, dropped, thrown or driven into the ground, and holds it again only once it is seen taken back. Somebody with a weapon in every hand has no fist: until one is put away the other blows are kicks, knees, shoulders and the head. A weapon put away comes back out when the fight turns, and a power may run along the weapon as well as out of a bare hand. A weapon held in the teeth is named there in the shots that use it.',
     'Movement never breaks. Each shot starts where the last one left both bodies: same height, same direction, same side of the frame. Somebody punched into the air is still in the air when the next shot begins. One fighter keeps the left and the other the right, unless a throw changes it on screen.',
+    'In every part of a shot the fighters are told by their screenName, or he, she or his where only one of them can be meant, and by nothing else: the film model does not know who "the heir" or "the swordsman" is.',
     'For every shot:',
     '- aBodies: where each fighter is and which way each is moving as the shot begins, in at most twenty words. It is the end of the shot before.',
     '- bHits: every hit in it, in order: who, with which hand, foot or weapon, onto what, in at most twelve words each. Empty only in an ink drawing and in the last shot.',
     '- camera: at most eighteen words: how close, from what height and side, how it moves and where it stops. One idea to a shot. Never the same size and height twice running: jump from a knuckle to the whole beach, from straight overhead to the floor. A camera on a fast exchange races with it; a camera on one huge hit is locked.',
     '- event: at most forty words, present tense, whole moves in the order they happen, each fighter by screenName. Say what each does and what it does to the other. A named move is told by what it looks like, never by its name. Never small steps of a wrist, an eye or a breath, which come back as slow motion, and never the words slowly, floats, lingers, poses, holds or faces off.',
     '- line: what is said in it, or null.',
-    '- result: at most fifteen words: where both bodies are thrown or carried, and what broke. It stays broken, and what is torn off or lost stays off: from then on the shots say so ("bareheaded") until the story brings it back.',
+    '- result: at most fifteen words: where both bodies are thrown or carried, and what broke. Cloth that tears is something their look says they wear or carry. What broke stays broken, and what is torn off or lost stays off: from then on the shots say so ("bareheaded") until the story brings it back.',
     '- seconds.',
     'The biggest hit, and one more at most, is followed by an ink drawing told by its colours ("Black screen. White scratch lines of a fist sinking into cloth."), then by what it did to the world. The last shot, 1 to 1.6 seconds, is the picture of the ending: a face large in it until the film ends, the camera never pulling away from it, and something still moving fast around it.',
     'A good event reads like this one, from another film: "THE COOK\'s tray smashes THE WAITER\'s shoe aside, THE WAITER\'s heel spins into crossed forearms, his low sweep is jumped over, THE COOK\'s pan comes down on a raised shin and the clash throws both apart through the plates."',
@@ -197,7 +198,7 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
       ]),
     '',
     'STEP 7, YOUR OWN CHECK',
-    'Read the script as the person who asked for it. step7Notes: in at most sixty words, the weakest second of it and what you changed because of it. Then see to it that the hits are there, that no shot between the first and the finishing blow is without one, that every shot starts where the last one ended, that no hand does two things at once, that no shot holds more hits than it may, and that the story can be told by somebody who saw it without sound. Put right what fails before you answer.',
+    'Read the script as the person who asked for it. step7Notes: in at most sixty words, the weakest second of it and what you changed because of it. Then see to it that the hits are there, that no shot between the first and the finishing blow is without one, that every shot starts where the last one ended, that every weapon is where its look puts it, that every fist comes from an empty hand, that whatever tears is worn, that no shot holds more hits than it may, that nobody has a second name, that no pair of weapon and target comes back a fourth time, and that the story can be told by somebody who saw it without sound. Put right what fails before you answer.',
     'step7Title: at most sixty characters, in screen names.',
     '',
     `${shared.nothingSexual} No blood, wounds or gore: blows are flashes, shockwaves, debris and torn cloth. No names, logos, signs or lettering anywhere but in sourceNames and step2SourceWorks.`,

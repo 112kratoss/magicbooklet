@@ -282,8 +282,8 @@ describe('the instructions', () => {
   it('hold a longer film to more of everything', () => {
     const [short, long] = [5, 45].map((durationSeconds) => animeStudioInstructions({ ...INPUT, durationSeconds }));
     expect(short).toContain('3 to 5 shots');
-    expect(long).toContain('26 to 38 shots');
-    expect(long).toContain('This film has at least 47.');
+    expect(long).toContain('30 to 38 shots');
+    expect(long).toContain('This film has at least 59.');
   });
 
   it('keep a fast body one solid body, never a ghost of itself', () => {
@@ -302,8 +302,28 @@ describe('the instructions', () => {
       expect(told).not.toContain('five or more hits');
       expect(told).toContain('holds more than four hits');
     }
-    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 15 })).toContain('One of them is a continuous take of 2.5 to 3.5 seconds that holds three or four hits.');
+    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 15 })).toContain('One of them is a continuous take of 2 to 2.5 seconds that holds three or four hits.');
     expect(animeStudioInstructions({ ...INPUT, durationSeconds: 30 })).toContain('that hold three or four hits each.');
+  });
+
+  it('make up for the hits one shot may no longer hold with more shots', () => {
+    // Held to four hits a shot and to nothing else, the writer made a slower film instead of a faster cut.
+    const told = animeStudioInstructions({ ...INPUT, durationSeconds: 30 });
+    expect(told).toContain('22 to 28 shots');
+    expect(told).toContain('This film has at least 39.');
+    // What is asked for fits under the four a shot, at any length.
+    for (const durationSeconds of [5, 10, 15, 30, 45]) {
+      const [, least, hits] = /(\d+) to \d+ shots[\s\S]*This film has at least (\d+)\./.exec(animeStudioInstructions({ ...INPUT, durationSeconds }))!.map(Number);
+      expect(hits).toBeLessThanOrEqual(least * 3);
+      expect(hits).toBeLessThan(durationSeconds * 2);
+    }
+  });
+
+  it('call a fighter by one name, vary what meets what, and tear only what is worn', () => {
+    const told = animeStudioInstructions(INPUT);
+    expect(told).toContain('by their screenName, or he, she or his where only one of them can be meant, and by nothing else');
+    expect(told).toContain('at most three times in the film');
+    expect(told).toContain('something their look says they wear or carry');
   });
 
   it('account for every hand and every weapon', () => {
@@ -312,6 +332,9 @@ describe('the instructions', () => {
     expect(told.split('\n').find((rule) => rule.startsWith('- look:'))).toContain('what each hand holds and where every other weapon is');
     expect(told).toContain('An arm that is missing strikes, holds and blocks nothing.');
     expect(told).toContain('A hand that holds a weapon strikes with that weapon');
+    // A script put one sword in the teeth in the look and another in the shots, and threw a fist with both hands full.
+    expect(told).toContain('Each weapon stays where the look puts it, the same one in the same hand or in the teeth');
+    expect(told).toContain('Somebody with a weapon in every hand has no fist');
     expect(told.split('\n').find((rule) => rule.startsWith('- bHits:'))).toContain('which hand, foot or weapon');
   });
 
