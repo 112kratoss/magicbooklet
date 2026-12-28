@@ -11,7 +11,7 @@ import { writeAnimeStudioFilm, type AnimeStudioWriteInput } from '@/lib/anime-st
 const move = (words: string) => ({ words, english: 'A move', looks: 'Three arcs cross.', from: 'all three swords' });
 const FOUND = {
   characters: [{
-    aSourceNames: ['Roronoa Zoro', 'Zoro', 'Pirate Hunter'], bSourceWork: 'One Piece', cVersion: 'After the two years: the one most fans see in a fight.',
+    aSourceNames: ['Roronoa Zoro', 'Zoro', 'Pirate Hunter', 'King of Hell'], bSourceWork: 'One Piece', cVersion: 'After the two years: the one most fans see in a fight.',
     dLook: 'Tall tanned man, short green hair, his left eye scarred shut, long green coat open over a bare chest, black trousers, black boots',
     eHands: 'Black-hilted sword in the right hand, red-hilted in the left, white-hilted between the teeth.',
     fForms: [{ name: 'King of Hell', look: 'Black flame-like haze around the swords, skin and clothes unchanged' }],
@@ -85,6 +85,9 @@ describe('the characters of an idea', () => {
     expect(system).toContain('THE CHARACTER FILES');
     expect(user).toContain('never a shirt under the coat');
     expect(options.deadlineMs).toBeGreaterThan(500_000);
+    // Only what a story is made of: with all of it to weigh and to copy, no script came in nine minutes.
+    expect(system).toContain('look, fights and voice: ""');
+    expect(user).not.toMatch(/which hand holds the red-hilted sword|the one most fans see|jVoice|Low and rough|A move/);
   });
 
   it('look in the film as their file says, whatever the script made of them', async () => {
@@ -92,10 +95,17 @@ describe('the characters of an idea', () => {
     expect(scene.brief).toContain('long green coat open over a bare chest, black trousers, black boots. Black-hilted sword in the right hand, red-hilted in the left, white-hilted between the teeth. Changed: Black flame-like haze');
     expect(scene.brief).toContain('dark sandals. Straight sword in the right hand, left hand empty.');
     expect(scene.brief).not.toMatch(/white shirt|Black hair, boots/);
+    expect(scene.brief).toContain('Walks through strikes. Voice, speaking Japanese: Low and rough.');
     // Every name of the file is kept out, not only the ones that were typed.
     expect(`${scene.brief}${scene.framePrompt}${scene.title}`).not.toMatch(/Pirate Hunter|Zoro|Sasuke|One Piece|Naruto/);
     expect(scene.characters).toHaveLength(2);
     expect(scene.unfinished).toBeUndefined();
+  });
+
+  it('are found by whoever is left where the script wrote their names another way', () => {
+    const cast = SCRIPT.step2Cast.map((member) => ({ ...member, look: '', sourceNames: member.sourceNames[0] === 'Zoro' ? ['The swordsman'] : member.sourceNames }));
+    const held = heldToFiles({ ...SCRIPT, step2Cast: cast }, FILES, false).step2Cast as Array<{ look: string }>;
+    expect(held.map(({ look }) => look.slice(0, 9))).toEqual(['Tall tann', 'Lean pale']);
   });
 
   it('call a technique by its name', async () => {
@@ -150,6 +160,14 @@ describe('a character file', () => {
     expect(files).toHaveLength(1);
     expect(files[0].look).toBe('Green hair, a scar.');
     expect(() => readCharacterFiles('{"characters": "none"}')).toThrow();
+  });
+
+  it('has no name that is also a form\'s: taken out as a name, it would leave "enters his THE SWORDSMAN form"', () => {
+    expect(FILES[0].sourceNames).toEqual(['Roronoa Zoro', 'Zoro', 'Pirate Hunter']);
+    // Their own name stays one to keep out, whatever a form of theirs is called.
+    const [zoro] = FOUND.characters;
+    const [goku] = readCharacterFiles(JSON.stringify({ characters: [{ ...zoro, aSourceNames: ['Son Goku', 'Goku', 'Kakarot'], fForms: [{ name: 'Super Saiyan Son Goku', look: 'Gold hair.' }] }] }));
+    expect(goku.sourceNames).toEqual(['Son Goku', 'Goku', 'Kakarot']);
   });
 
   it('is never held against a real person, or somebody it is not of', () => {

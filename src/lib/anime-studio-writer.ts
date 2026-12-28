@@ -52,7 +52,7 @@ import type { AnimeStudioRewrite } from '@/lib/anime-studio-run-machine';
 import type { RememberedFilm } from '@/lib/film-refusal-memory';
 import { StudioPicturesRefusedError, studioAspectRatio, type StudioRecipe } from '@/lib/studio-recipe';
 import { askStrong } from '@/lib/strong-writer';
-import { FILE_RULES, heldToFiles, lookUpCharacters, sceneOfCharacters, type CharacterFile } from '@/lib/anime-studio-characters';
+import { fileRules, filesForDirector, heldToFiles, lookUpCharacters, sceneOfCharacters, type CharacterFile } from '@/lib/anime-studio-characters';
 import { scriptProgress } from '@/lib/studio-run-updates';
 import { readTypedPrompt, rewordTypedPrompt, sceneAsTyped, type TypedChange } from '@/lib/anime-studio-as-typed';
 import {
@@ -824,11 +824,11 @@ export async function writeAnimeStudioScene(
   }
   const pictures = givenPictures(input);
   const files = rewrite ? [] : input.begun?.characters ?? [];
-  const instructions = [animeStudioInstructions(input), ...(files.length ? ['', ...FILE_RULES] : [])].join('\n');
+  const instructions = [animeStudioInstructions(input), ...(files.length ? ['', ...fileRules(pictures.length > 0)] : [])].join('\n');
   const previous = rewrite?.previous;
   const request = [
     `The idea, in the person's own words:\n${input.idea}`,
-    files.length ? `The character files, as JSON:\n${JSON.stringify(files)}` : '',
+    files.length ? `The character files, as JSON:\n${filesForDirector(files)}` : '',
     previous?.script ? `The refused script, as JSON:\n${JSON.stringify(scriptAsAnswer(previous.script, previous))}` : '',
   ].filter(Boolean).join('\n\n');
   return writeStudioScene(input, {

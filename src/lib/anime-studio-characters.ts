@@ -78,7 +78,7 @@ export const CHARACTER_INSTRUCTIONS = [
   '- dLook: how to draw them in that version, at most ninety words, from top to toe: age and build, skin, hair (colour, shape, length, where it falls), eyes (colour, pattern, which one is scarred or shut), marks on the face and body, then every garment from the neck down with its colour, how it is worn, and the footwear. Left and right are their own. Only what is always there in that version. No name of anybody, and no emblem, letter or sign.',
   '- eHands: at most fifty words, as they stand in a fight: what the right hand holds, what the left hand holds, what the teeth hold, and where every other weapon is worn. Tell each weapon by the colour of its hilt and blade, never by its name. An arm or eye they do not have in that version is said here. "Both hands empty." is a good answer.',
   '- fForms: at most three changed forms the idea asks for or this fight would bring out. name: what fans call it. look: at most fifty words, part by part, what changes and what stays: skin, face, eyes, hair, clothes, what appears around them and of what colour.',
-  '- gMoves: at most eight of their best known techniques in that version. words: the exact name as it is shouted in the original, in hiragana and katakana alone, checked letter by letter ("さんぜんせかい", not "せんせんせかい"); without the name of the style before it, and at most twelve kana. english: what it means. looks: what a viewer sees, at most twenty words, with no name in it. from: the hand, eye, weapon or foot it comes from.',
+  '- gMoves: at most six of their best known techniques in that version. words: the exact name as it is shouted in the original, in hiragana and katakana alone, checked letter by letter ("さんぜんせかい", not "せんせんせかい"); without the name of the style before it, and at most twelve kana. english: what it means. looks: what a viewer sees, at most twenty words, with no name in it. from: the hand, eye, weapon or foot it comes from.',
   '- hFights: at most twenty words on how they move and win. iTemper: at most thirty words on what they want in a fight, what they are too proud, bored or stubborn to do, and how they speak to an opponent, with the word they use for "I". jVoice: age, pitch, texture and pace, with no actor\'s name.',
   '- kNever: at most four mistakes an artist or writer often makes with them in that version ("never a shirt under the coat", "never two eyes open").',
   '- lUnsure: every detail above that no page settled and you filled in yourself. An empty list only when there is none.',
@@ -92,12 +92,20 @@ const texts = (value: unknown): string[] => (Array.isArray(value) ? value.map(te
 const rows = (value: unknown): Array<Record<string, unknown>> => (Array.isArray(value)
   ? value.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object' && !Array.isArray(row)) : []);
 
+/** A title that is also a form's ("King of Hell") is no name to take out of the script; a word of their own name always is. */
+function withoutFormNames([own = '', ...others]: readonly string[], forms: readonly string[]): string[] {
+  const words = (name: string) => name.toLowerCase().split(/\s+/);
+  const isForm = (name: string) => words(name).length > 1 && !words(name).some((word) => words(own).includes(word))
+    && forms.some((form) => form.toLowerCase().includes(name.toLowerCase()));
+  return [own, ...others.filter((name) => !isForm(name))].filter(Boolean);
+}
+
 /** The files of an answer: only those that say who somebody is and how they look. */
 export function readCharacterFiles(answer: string): CharacterFile[] {
   const { characters } = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)) as Record<string, unknown>;
   if (!Array.isArray(characters)) throw new Error('The answer had no characters.');
   return rows(characters).map((row): CharacterFile => ({
-    sourceNames: texts(row.aSourceNames),
+    sourceNames: withoutFormNames(texts(row.aSourceNames), rows(row.fForms).map(({ name }) => text(name))),
     sourceWork: text(row.bSourceWork),
     version: text(row.cVersion),
     look: text(row.dLook),
@@ -143,14 +151,24 @@ export function sceneOfCharacters(characters: readonly CharacterFile[]): AnimeSt
   return { title: '', cast: [], sourceWorks: [], scene: '', drawsFrame: false, framePrompt: '', brief: '', characters, unfinished: true };
 }
 
+/** What the director is given of the files: what a story is made of. The rest is code's to fill in, or nobody's to read again. */
+export function filesForDirector(files: readonly CharacterFile[]): string {
+  return JSON.stringify(files.map(({ sourceNames, look, hands, forms, moves, fights, temper, never }) => ({
+    sourceNames, look, hands, forms, moves: moves.map(({ words, looks, from }) => ({ words, looks, from })), fights, temper, never,
+  })));
+}
+
 /** What the director is told of the files: over its own rules, which stand for whoever has none. */
-export const FILE_RULES: readonly string[] = [
+export const fileRules = (picturesShowThem: boolean): readonly string[] => [
   'THE CHARACTER FILES',
-  'The characters below the idea were looked up for you. A file is what is true of them, and stands over what you remember. Make the story out of it: what they want, how they win, what they are too proud to do.',
-  '- step2Cast has everybody who has a file, with the file\'s own aSourceNames. look: the file\'s look and hands, word for word: the film model is given them whatever you write, so every shot has to fit them, from the hair to the shoes. Somebody in sandals has no boot, and somebody with no coat has none to tear.',
-  '- form: the name of the one form of their file the film changes them into, exactly as the file has it, or "". Its look is given to the film model beside the first one.',
+  'The characters below the idea were looked up for you. The files are settled: do not weigh or check them, and spend your thought on the story, which you make out of what they want, how they win and what they are too proud to do.',
+  '- step2Cast has everybody who has a file, with the file\'s own sourceNames.',
+  picturesShowThem
+    ? '- look is as the attached picture shows them. fights and voice: "", which are filled in from the file.'
+    : '- look, fights and voice: "" for them. They are filled in from the file, so every shot has to fit it: somebody in sandals has no boot, and somebody with no coat has none to tear.',
+  '- form: the name of the one form of their file the film changes them into, exactly as the file has it, or "". Its look is given to the film model beside the first one. A shot never says a form\'s name, only what is seen.',
   '- A technique is one of their file\'s moves: it comes from the hand, eye or weapon the file names, it looks as the file says, and a line that calls it has the file\'s words, letter by letter.',
-  '- What a file says is never so, never is. What it is unsure of, keep out of the close shots.',
+  '- What a file says is never so, never is.',
 ];
 
 const plain = (name: string): string => name.normalize('NFKC').toLowerCase().replace(/[\s.\-_'’]/g, '');
@@ -200,8 +218,12 @@ const sentence = (words: string): string => (!words || /[.!?]$/.test(words) ? wo
 export function heldToFiles(answer: Record<string, unknown>, files: readonly CharacterFile[], picturesShowThem: boolean): Record<string, unknown> {
   if (files.length === 0) return answer;
   const filed = new Map<string, CharacterFile>();
-  const cast = rows(answer.step2Cast).map((member) => {
-    const file = member.realPerson === true ? undefined : fileOf(member.sourceNames, files);
+  const members = rows(answer.step2Cast);
+  const found = members.map((member) => (member.realPerson === true ? undefined : fileOf(member.sourceNames, files)));
+  // Somebody left without a look was written from a file, under names it does not have: one that nobody else has.
+  const left = files.filter((file) => !found.includes(file));
+  const cast = members.map((member, index) => {
+    const file = found[index] ?? (member.realPerson === true || text(member.look) ? undefined : left.shift());
     if (!file) return member;
     filed.set(text(member.screenName).toUpperCase(), file);
     const form = file.forms.find(({ name }) => plain(name) === plain(text(member.form)));
@@ -209,6 +231,8 @@ export function heldToFiles(answer: Record<string, unknown>, files: readonly Cha
       ...member,
       sourceNames: [...new Set([...texts(member.sourceNames), ...file.sourceNames])],
       // The person's own picture shows how they look, whatever a page says of them.
+      ...(file.fights ? { fights: file.fights } : {}),
+      ...(file.voice ? { voice: file.voice } : {}),
       ...(picturesShowThem ? {} : { look: [file.look, file.hands, form ? `Changed: ${form.look}` : ''].filter(Boolean).map(sentence).join(' ') }),
     };
   });
