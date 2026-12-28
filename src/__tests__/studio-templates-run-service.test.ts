@@ -867,6 +867,15 @@ describe('what a run tells the person while it is made', () => {
     Object.assign(recipes.direct, { words: { nothingGiven: 'Add a page.' } });
   });
 
+  it('is headed by the idea until it has a title of its own', async () => {
+    const db = fakeStudioDatabase();
+    await create(db, 'test-direct', { pictures: [PICTURE] });
+    const row = await drive(db, passDeps(db));
+    expect((await view(db, row)).title).toBe(SCENE.title);
+    // What the first part of a write leaves behind has none (`sceneOfCharacters`).
+    expect((await view(db, { ...row, scene: { ...SCENE, title: '', unfinished: true } } as AnimeStudioRunRow)).title).toBeNull();
+  });
+
   it('names no price for a write whose charge was given back (review of PR 1222)', async () => {
     const scripted = async () => {
       const db = fakeStudioDatabase();

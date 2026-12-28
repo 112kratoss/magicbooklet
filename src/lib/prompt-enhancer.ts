@@ -5477,6 +5477,10 @@ export interface PromptEnhancerCallOptions {
   answerTokens?: number;
   /** Called with all of the answer there is so far, each time more of it comes, where it is streamed. */
   onText?: (soFar: string) => void;
+  /** How hard the model thinks, where it can be told (`AdvancedWriterRoute.takesEffort`): its thinking is most of what an answer costs. */
+  effort?: 'low' | 'medium' | 'high';
+  /** The model may search the web before it answers: those on Kie's Responses endpoint alone (docs.kie.ai, read 2026-12-28). */
+  webSearch?: boolean;
 }
 
 type EnhancerContentBlock =
@@ -5629,6 +5633,7 @@ function buildResponsesRequestBody(
       format: { type: 'json_schema', name: 'prompt_plan', strict: true, schema: options.responseSchema },
     };
   }
+  if (options?.webSearch) body.tools = [{ type: 'web_search' }];
 
   return JSON.stringify(body);
 }
@@ -5945,7 +5950,12 @@ interface AdvancedWriterRoute {
   /** The model's id at Kie, sent in the body where the endpoint's path does not name it. */
   model: string;
   shape: AdvancedWriterShape;
+  /** It takes `output_config.effort` (docs.kie.ai/market/claude/claude-opus-5-6, read 2026-12-28), which Opus 5.5 does not name. */
+  takesEffort?: true;
 }
+
+/** The strong models the server asks: those a creator may choose for an Enhance, and those only templates use. */
+export type StrongWriterId = AdvancedEnhanceWriterId | 'claude-opus-5.6';
 
 /**
  * How each Advanced model is reached (docs.kie.ai, read 2026-12-20): GPT-6.3 Astra on the
@@ -5953,7 +5963,7 @@ interface AdvancedWriterRoute {
  * and Claude Opus 5.5 on Kie's Anthropic Messages endpoint. Kept on the server: the clients send
  * Magic Booklet's own ids (`ugc-mobile/lib/enhance-writers/`) and never learn a provider's.
  */
-const ADVANCED_WRITER_ROUTES: Record<AdvancedEnhanceWriterId, AdvancedWriterRoute> = {
+const ADVANCED_WRITER_ROUTES: Record<StrongWriterId, AdvancedWriterRoute> = {
   'gpt-6.3-astra': { endpoint: 'https://api.kie.ai/codex/v1/responses', model: 'gpt-6-3-astra', shape: 'responses' },
   'gemini-4-argon': {
     endpoint: 'https://api.kie.ai/gemini-4-argon-openai/v1/chat/completions',
@@ -5961,6 +5971,7 @@ const ADVANCED_WRITER_ROUTES: Record<AdvancedEnhanceWriterId, AdvancedWriterRout
     shape: 'chat',
   },
   'claude-opus-5.5': { endpoint: 'https://api.kie.ai/claude/v1/messages', model: 'claude-opus-5-5', shape: 'messages' },
+  'claude-opus-5.6': { endpoint: 'https://api.kie.ai/claude/v1/messages', model: 'claude-opus-5-6', shape: 'messages', takesEffort: true },
 };
 
 /**
@@ -5983,8 +5994,8 @@ export const PROMPT_ENHANCER_ADVANCED_FAST_RESERVE_MS = 60_000;
 const ADVANCED_MESSAGES_MAX_TOKENS = 24_000;
 
 /** The Advanced models whose answer can be had as it is written: those on Kie's Messages endpoint, checked 2026-12-27. */
-export const ADVANCED_WRITERS_STREAMED: ReadonlySet<AdvancedEnhanceWriterId> = new Set(
-  (Object.keys(ADVANCED_WRITER_ROUTES) as AdvancedEnhanceWriterId[]).filter((writer) => ADVANCED_WRITER_ROUTES[writer].shape === 'messages'),
+export const ADVANCED_WRITERS_STREAMED: ReadonlySet<StrongWriterId> = new Set(
+  (Object.keys(ADVANCED_WRITER_ROUTES) as StrongWriterId[]).filter((writer) => ADVANCED_WRITER_ROUTES[writer].shape === 'messages'),
 );
 
 /**
@@ -5994,7 +6005,7 @@ export const ADVANCED_WRITERS_STREAMED: ReadonlySet<AdvancedEnhanceWriterId> = n
  * advises, as URL image blocks.
  */
 function buildMessagesRequestBody(
-  model: string,
+  { model, takesEffort }: AdvancedWriterRoute,
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions,
@@ -6018,6 +6029,7 @@ function buildMessagesRequestBody(
     messages: [{ role: 'user', content }],
     max_tokens: options.answerTokens ?? ADVANCED_MESSAGES_MAX_TOKENS,
     thinkingFlag: true,
+    ...(takesEffort && options.effort ? { output_config: { effort: options.effort } } : {}),
     stream,
   });
 }
@@ -6055,7 +6067,7 @@ function advancedRequestBody(
     return buildResponsesRequestBody(route.model, 'medium', systemPrompt, userPrompt, options, includeSchema);
   }
   if (route.shape === 'chat') return buildGeminiRequestBody(systemPrompt, userPrompt, options, includeSchema, 'high');
-  return buildMessagesRequestBody(route.model, systemPrompt, userPrompt, options, stream);
+  return buildMessagesRequestBody(route, systemPrompt, userPrompt, options, stream);
 }
 
 /**
@@ -6129,7 +6141,7 @@ function readAdvancedAnswer(route: AdvancedWriterRoute, data: unknown): { text: 
  */
 async function askAdvancedWriter(
   apiKey: string,
-  writer: AdvancedEnhanceWriterId,
+  writer: StrongWriterId,
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions,
@@ -6160,7 +6172,7 @@ async function askAdvancedWriter(
 /** The ask itself; streamed where `heard` is given, which is then called for every piece of the answer. */
 async function askAdvancedWriterOnce(
   apiKey: string,
-  writer: AdvancedEnhanceWriterId,
+  writer: StrongWriterId,
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions,
@@ -6217,7 +6229,7 @@ async function askAdvancedWriterOnce(
   if (options.responseSchema) {
     const plan = parseStructuredOutput(answer.text);
     if (!plan || !meetsPlanSchema(plan, options.responseSchema)) {
-      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500), end: answer.text.slice(-120), outputTokens: outputTokensOf(data) });
+      logBackendError('promptenhancer_advanced_unreadable_plan', { writer, answer: answer.text.slice(0, 500), end: answer.text.slice(-120), written: outputTokensOf(data) });
       throw new PromptEnhancerProviderError(`Invalid response from Kie API: ${writer} gave no plan`, null, 'declined');
     }
   }
@@ -6225,7 +6237,7 @@ async function askAdvancedWriterOnce(
   // What the ask cost at Kie, where the answer says: the price of an Advanced Enhance was set from
   // list prices (2026-12-20), and these lines are what it is checked against.
   const creditsConsumed = isRecord(data) && typeof data.credits_consumed === 'number' ? data.credits_consumed : null;
-  logBackendInfo('promptenhancer_advanced_answered', { writer, afterMs: Date.now() - startedAtMs, creditsConsumed });
+  logBackendInfo('promptenhancer_advanced_answered', { writer, afterMs: Date.now() - startedAtMs, creditsConsumed, written: outputTokensOf(data) });
   return { enhancedPrompt: answer.text };
 }
 
@@ -6270,7 +6282,7 @@ function meetsPlanSchema(value: unknown, schema: Record<string, unknown>): boole
  * second one starts beside a slow first and gives way when that answers).
  */
 export async function callAdvancedPromptEnhancer(
-  writer: AdvancedEnhanceWriterId,
+  writer: StrongWriterId,
   systemPrompt: string,
   userPrompt: string,
   options: PromptEnhancerCallOptions,

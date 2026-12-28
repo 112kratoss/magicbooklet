@@ -51,11 +51,12 @@ describe('the one writer of Anime Studio', () => {
     const { direct, call, writer, request, options } = await write({ answerBy: Date.now() + 500_000 });
     expect(direct).toHaveBeenCalledTimes(1);
     expect(call).not.toHaveBeenCalled();
-    expect(writer).toBe('claude-opus-5.5');
+    expect(writer).toBe('claude-opus-5.6');
     expect(request).toContain('one punch man vs luffy');
-    expect(options).toMatchObject({ responseSchema: DIRECTOR_SCHEMA, answerTokens: 40_000, silentForMs: 150_000 });
+    expect(options).toMatchObject({ responseSchema: DIRECTOR_SCHEMA, answerTokens: 40_000, effort: 'low', silentForMs: 150_000 });
     expect(options.deadlineMs).toBeGreaterThan(480_000);
-    expect((await write({ durationSeconds: 45 })).options.answerTokens).toBe(64_000);
+    // The most one script can cost, whatever it is of: one thought for 56,000 tokens on the model before.
+    expect((await write({ durationSeconds: 45 })).options.answerTokens).toBe(40_000);
   });
 
   it('has its script filmed as it was written, with every name taken out', async () => {

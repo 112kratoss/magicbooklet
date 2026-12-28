@@ -387,7 +387,28 @@ describe('an answer waited for as long as it keeps coming', () => {
     const sent = stubFetch(() => responsesAnswer(PLAN));
     await callAdvancedPromptEnhancer('gpt-6.3-astra', 'system prompt', 'user prompt', { ...options, silentForMs: 150_000 });
     expect(sent[0].body.stream).toBe(false);
-    expect([...ADVANCED_WRITERS_STREAMED]).toEqual(['claude-opus-5.5']);
+    expect([...ADVANCED_WRITERS_STREAMED]).toEqual(['claude-opus-5.5', 'claude-opus-5.6']);
+  });
+
+  it('is told how hard to think where the model can be: Opus 5.6, and never 5.5', async () => {
+    const sent = stubFetch(() => Response.json({ content: [{ type: 'text', text: PLAN }], stop_reason: 'end_turn' }));
+    for (const writer of ['claude-opus-5.6', 'claude-opus-5.5'] as const) await callAdvancedPromptEnhancer(writer, 'system prompt', 'user prompt', { ...options, effort: 'medium' });
+    expect(sent.map(({ body }) => [body.model, body.output_config])).toEqual([['claude-opus-5-6', { effort: 'medium' }], ['claude-opus-5-5', undefined]]);
+  });
+
+  it('says in the log how much it wrote and thought, under a name the log does not take for a secret', async () => {
+    const said = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    stubFetch(() => Response.json({ content: [{ type: 'text', text: PLAN }], stop_reason: 'end_turn', usage: { output_tokens: 39_900 }, credits_consumed: 66.8 }));
+    await callAdvancedPromptEnhancer('claude-opus-5.6', 'system prompt', 'user prompt', options);
+    expect(JSON.stringify([...said.mock.calls, ...logged.mock.calls])).toMatch(/written[^0-9]{1,6}39900/);
+  });
+
+  it('may search the web only where it is asked to, and only on the endpoint that can', async () => {
+    const sent = stubFetch(() => responsesAnswer(PLAN));
+    await callAdvancedPromptEnhancer('gpt-6.3-astra', 'system prompt', 'user prompt', { ...options, webSearch: true });
+    await callAdvancedPromptEnhancer('gpt-6.3-astra', 'system prompt', 'user prompt', options);
+    expect(sent.map(({ body }) => body.tools)).toEqual([[{ type: 'web_search' }], undefined]);
   });
 });
 

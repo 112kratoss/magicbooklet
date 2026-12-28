@@ -7,7 +7,7 @@ import 'server-only';
  * dialogue and all"). Its script goes to the film model as it stands: the brief is put together from it in
  * code, with no second writer to flatten it.
  *
- * Claude Opus 5.5 writes, not GPT-6.3 Astra: asked for two famous fighters, Astra put invented ones in their
+ * Claude Opus writes (5.5, and 5.6 since 2026-12-28), not GPT-6.3 Astra: asked for two famous fighters, Astra put invented ones in their
  * place (2026-12-26 and 27), and Opus kept them. Its scripts of 15 seconds took 96 to 157 seconds and held 23
  * to 29 hits, against about 6 of the two everyday asks it takes the place of. One was cut off at a deadline of
  * 270 seconds: the script is waited for, as long as a pass can (owner: "we should wait till the prompt is
@@ -19,9 +19,14 @@ import 'server-only';
 
 import type { AnimeStudioCastMember, AnimeStudioLine } from '@/lib/anime-studio-writer';
 import { BRIEF_SHEET_HOLD, BRIEF_SHEET_HOLD_SECONDS, BRIEF_SHEET_USE } from '@/lib/sectioned-brief-planner';
-import type { AdvancedEnhanceWriterId } from '../../ugc-mobile/lib/enhance-writers/enhance-writers';
+import type { StrongWriterId } from '@/lib/prompt-enhancer';
 
-export const ANIME_STUDIO_DIRECTOR: AdvancedEnhanceWriterId = 'claude-opus-5.5';
+export const ANIME_STUDIO_DIRECTOR: StrongWriterId = 'claude-opus-5.6';
+/**
+ * How hard it thinks. With character files to write from, medium took the whole room of an answer, and low a
+ * quarter of it, for as fast a fight with a few more small slips (2026-12-28). Opus 5.5 cannot be told.
+ */
+export const DIRECTOR_EFFORT = 'low';
 /**
  * How it is waited for (`strong-writer.ts`): as long as it writes, and asked once more when it fails early. The
  * everyday writers are asked for the same script beside it once this little of the call is left, since a script of
@@ -31,10 +36,8 @@ export const SECOND_DIRECTOR_BEFORE_MS = 125_000;
 export const SETTLE_FOR_SECOND_BEFORE_MS = 5_000;
 export const DIRECTOR_ONCE_MORE_ROOM_MS = 300_000;
 
-/** Its answer's room, thinking included: 24,000 tokens ran out in the middle of a script of 45 seconds. */
-export function directorAnswerTokens(durationSeconds: number): number {
-  return durationSeconds <= 15 ? 40_000 : 64_000;
-}
+/** Its answer's room, thinking included, and so the most a script can cost: 24,000 tokens ran out in the middle of one of 45 seconds. */
+export const DIRECTOR_ANSWER_TOKENS = 40_000;
 
 type ScriptLine = Readonly<{ speaker: string; words: string; meaning: string; delivery: string; /** The words are a technique's own name, which a refused film goes without. */ callsMove: boolean }>;
 export type ScriptShot = Readonly<{
@@ -69,7 +72,7 @@ const list = (items: unknown) => ({ type: 'array', items });
 /** Named so that sorted by name they stand in the order they are thought of: real writers fill them in that order. */
 export const DIRECTOR_SCHEMA = record({
   step1Story: record({ question: TEXT, beats: list(TEXT), turn: TEXT, ending: TEXT }),
-  step2Cast: list(record({ sourceNames: list(TEXT), screenName: TEXT, look: TEXT, fights: TEXT, voice: TEXT, realPerson: { type: 'boolean' } })),
+  step2Cast: list(record({ sourceNames: list(TEXT), screenName: TEXT, look: TEXT, form: TEXT, fights: TEXT, voice: TEXT, realPerson: { type: 'boolean' } })),
   step2SourceWorks: list(TEXT),
   step3Look: record({ style: TEXT, palette: TEXT, place: TEXT, light: TEXT }),
   step3OneTake: { type: 'boolean' },
@@ -145,6 +148,7 @@ export function directorPrompt(input: Readonly<{ durationSeconds: number; pictur
     'They are exactly the characters the idea names, as fans know them, with their own hair, build, clothes, marks and colours. Never an original design, a variation or a stand-in. Only their names stay out of the film\'s text:',
     ...shared.names,
     '- look: one sentence to draw them from the same way every time, as they are when the film opens (what they lose on the way is told in the shots): hair, build, skin, clothes, colours, one or two marks that still read when they are tiny. For somebody who changes form, a second sentence says part by part what the form looks like: what the skin, the face and the eyes keep, and the colour of the hair and of each piece of clothing. The body stays a solid drawn body with a clear face and outline, never made of glow, smoke or cloud. For somebody armed or missing a limb, a last sentence says what each hand holds and where every other weapon is ("one sword in each hand, the third held by its hilt between his teeth"), and which arm is gone.',
+    '- form: "" for everybody without a character file.',
     '- fights: at most fifteen words on how this one moves, so that no two move alike.',
     '- voice: age, pitch, texture and temper, for a voice actor. No two sound alike.',
     `step2SourceWorks is asked for so. ${shared.sourceWorks}`,
@@ -411,7 +415,7 @@ export function scriptAsAnswer(
     step1Story: script.story,
     step2Cast: scene.cast.map(({ screenName, droppedScreenName, look }) => {
       const manner = script.manners.find((one) => one.screenName === screenName || one.screenName === droppedScreenName);
-      return { screenName, look, fights: manner?.fights ?? '', voice: manner?.voice ?? '' };
+      return { screenName, look, form: '', fights: manner?.fights ?? '', voice: manner?.voice ?? '' };
     }),
     step3Look: script.look,
     step3OneTake: script.oneTake === true,

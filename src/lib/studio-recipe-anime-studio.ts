@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { writeAnimeStudioScene } from '@/lib/anime-studio-writer';
+import { writeAnimeStudioFilm } from '@/lib/anime-studio-writer';
 import type { StudioRecipe } from '@/lib/studio-recipe';
 import {
   ANIME_STUDIO_ASPECT_RATIO,
@@ -23,7 +23,7 @@ export const ANIME_STUDIO_RECIPE: StudioRecipe = {
   writeBudgetMs: 150_000,
   writesInCallsOfItsOwn: true,
   // Read when called, so a test's stand-in for the writer is the one that runs.
-  write: (input) => writeAnimeStudioScene(input),
+  write: (input) => writeAnimeStudioFilm(input),
   words: {
     nothingGiven: 'Type an idea for the scene.',
     // Said by its writer, once it knows whether there is anything to write.
