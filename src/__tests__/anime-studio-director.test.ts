@@ -286,6 +286,35 @@ describe('the instructions', () => {
     expect(long).toContain('This film has at least 47.');
   });
 
+  it('keep a fast body one solid body, never a ghost of itself', () => {
+    const told = animeStudioInstructions(INPUT);
+    // "How a fast body is smeared" came back as doubled outlines, and those as see-through fighters.
+    expect(told).not.toContain('smeared');
+    expect(told).toContain('one body, with only the arms and weapons that are theirs');
+    expect(told).toContain('Never a doubled outline, an after-image, a ghost');
+    // Somebody whose own power is to make copies still makes them.
+    expect(told).toContain('each copy is then a solid body of its own');
+  });
+
+  it('hold no more hits in one unbroken shot than can be told apart', () => {
+    for (const durationSeconds of [5, 10, 15, 30, 45]) {
+      const told = animeStudioInstructions({ ...INPUT, durationSeconds });
+      expect(told).not.toContain('five or more hits');
+      expect(told).toContain('holds more than four hits');
+    }
+    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 15 })).toContain('One of them is a continuous take of 2.5 to 3.5 seconds that holds three or four hits.');
+    expect(animeStudioInstructions({ ...INPUT, durationSeconds: 30 })).toContain('that hold three or four hits each.');
+  });
+
+  it('account for every hand and every weapon', () => {
+    const told = animeStudioInstructions(INPUT);
+    // In the look, which the film model is given.
+    expect(told.split('\n').find((rule) => rule.startsWith('- look:'))).toContain('what each hand holds and where every other weapon is');
+    expect(told).toContain('An arm that is missing strikes, holds and blocks nothing.');
+    expect(told).toContain('A hand that holds a weapon strikes with that weapon');
+    expect(told.split('\n').find((rule) => rule.startsWith('- bHits:'))).toContain('which hand, foot or weapon');
+  });
+
   it('leave a quiet idea quiet', () => {
     expect(animeStudioInstructions(INPUT)).toContain('nothing becomes a fight that nobody asked for');
   });
