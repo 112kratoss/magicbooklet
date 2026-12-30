@@ -71,6 +71,16 @@ describe('an edit whose page is left with a change that is not stored', () => {
     expect(lost).toEqual(['changes']);
   });
 
+  it('is told of a later one, where the page stayed and nothing was stored in between', async () => {
+    const { room, lost } = open(() => Response.json({ error: 'too large' }, { status: 413 }));
+    await vi.advanceTimersByTimeAsync(1_300);
+    expect(room.saves.getState()).toBe('too_large');
+    room.leaveUnsaved();
+    room.studio.change((doc) => renameEdit(doc, 'Night run, again'));
+    await room.dispose();
+    expect(lost).toEqual(['changes']);
+  });
+
   it('is told nothing where it was stored after all', async () => {
     const { room, lost } = open(lineIsCut, saved(4));
     await vi.advanceTimersByTimeAsync(1_300);
