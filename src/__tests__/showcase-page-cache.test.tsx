@@ -169,6 +169,32 @@ describe('ShowcasePage cacheability', () => {
     }));
   });
 
+  // An image post's first tile was left to load beside the scripts: 3.2 s on
+  // Lighthouse's phone against a 2.5 s budget (2026-12-28).
+  it('inlines the first tile\'s picture for an image post as for a video', async () => {
+    const sourceUrl = 'https://project.supabase.co/storage/v1/object/public/showcase_media/posts/post-1/0/cover.preview.abcdef0123456789.webp';
+    const dataUrl = 'data:image/webp;base64,UklGRgAAAABXRUJQ';
+    getInlineShowcasePriorityPosterMock.mockResolvedValue(dataUrl);
+    getShowcaseFeedPageMock.mockResolvedValue({
+      items: [{
+        id: 'image-post',
+        postFormat: 'media',
+        mediaUrl: 'https://example.com/image.png',
+        mediaKind: 'image',
+        mediaItems: [{ id: 'image-cover', url: 'https://example.com/image.png', previewUrl: sourceUrl, mediaKind: 'image', sortOrder: 0 }],
+      }],
+      pageInfo: { hasMore: false, nextOffset: null, limit: 12, offset: 0 },
+    });
+    const { default: ShowcasePage } = await import('@/app/showcase/(feed)/page');
+
+    render(await ShowcasePage({ searchParams: Promise.resolve({}) }));
+
+    expect(getInlineShowcasePriorityPosterMock).toHaveBeenCalledWith(sourceUrl);
+    expect(showcaseClientPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      initialPriorityPoster: { postId: 'image-post', mediaId: 'image-cover', dataUrl },
+    }));
+  });
+
   it('skips feed-only text posts when selecting the priority video poster', async () => {
     getShowcaseFeedPageMock.mockResolvedValue({
       items: [
@@ -209,7 +235,7 @@ describe('ShowcasePage cacheability', () => {
       .toHaveAttribute('href', 'https://example.com/priority.webp');
   });
 
-  it('does not preload media outside the tileable bootstrap prefix', async () => {
+  it('preloads the first tile\'s picture alone when it cannot be inlined, never media outside the tileable bootstrap prefix', async () => {
     getShowcaseFeedPageMock.mockResolvedValue({
       items: [
         // Fill the whole tileable prefix with images, so the video sits past it.
@@ -250,7 +276,8 @@ describe('ShowcasePage cacheability', () => {
 
     render(await ShowcasePage({ searchParams: Promise.resolve({}) }));
 
-    expect(document.querySelector('link[rel="preload"][as="image"]')).toBeNull();
+    expect([...document.querySelectorAll('link[rel="preload"][as="image"]')].map((link) => link.getAttribute('href')))
+      .toEqual(['https://example.com/image-1-preview.webp']);
   });
 
   // Every first load carries the client's props in its flight data.

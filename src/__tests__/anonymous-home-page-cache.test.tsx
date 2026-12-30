@@ -344,36 +344,100 @@ describe('Anonymous home cacheability', () => {
     }));
   });
 
-  it('passes one bounded server-inlined preview to the first home feed card', async () => {
-    const previewUrl = 'https://project.supabase.co/storage/v1/object/sign/generated_images/user-1/generation-1/cover.preview.abcdef0123456789.webp?token=signed-token';
-    const imageItem = {
-      ...buildFeedItem('image-post'),
-      postFormat: 'media',
-      category: 'image',
-      mediaItems: [{
-        id: 'media-1',
-        url: 'https://project.supabase.co/storage/v1/object/public/showcase_media/source.webp',
-        previewUrl,
-        mediaKind: 'image',
-        contentType: 'image/webp',
-        originalName: 'source.webp',
-        sortOrder: 0,
-      }],
-    } as unknown as ShowcaseFeedItem;
-    mockFeed([imageItem]);
-    getInlineShowcasePriorityPosterMock.mockResolvedValue('data:image/webp;base64,UklGRgAAAABXRUJQ');
+  // The shelf opens the page, so on a phone its pictures are the largest paint.
+  // Until 2026-12-30 the page built in the first feed post's picture, which the
+  // shelf had pushed below the fold: phones got 54 KB they could not see, and the
+  // shelf's own pictures 4.4 s in (Lighthouse's phone; 1.4 s with one built in).
+  describe('the picture built into the page', () => {
+    const DATA_URL = 'data:image/webp;base64,UklGRgAAAABXRUJQ';
+    const shelfPictures = (html: string) => {
+      const container = document.createElement('div');
+      container.innerHTML = html;
+      return [...container.querySelectorAll('.home-shelf-track img')].map((image) => image.getAttribute('src'));
+    };
+
+    it('is the first shelf card\'s, and no feed post\'s', async () => {
+      const imageItem = {
+        ...buildFeedItem('image-post'),
+        postFormat: 'media',
+        category: 'image',
+        mediaItems: [{
+          id: 'media-1',
+          url: 'https://project.supabase.co/storage/v1/object/public/showcase_media/source.webp',
+          previewUrl: 'https://project.supabase.co/storage/v1/object/public/showcase_media/cover.preview.abcdef0123456789.webp',
+          mediaKind: 'image',
+          contentType: 'image/webp',
+          originalName: 'source.webp',
+          sortOrder: 0,
+        }],
+      } as unknown as ShowcaseFeedItem;
+      mockFeed([imageItem]);
+      getInlineShowcasePriorityPosterMock.mockResolvedValue(DATA_URL);
+      const { default: Home } = await import('@/app/page');
+
+      const html = await renderPageToHtml(<Home />);
+
+      // The two cards a phone shows, asked for together, and nothing of the feed's.
+      expect(getInlineShowcasePriorityPosterMock.mock.calls).toEqual([
+        ['https://cdn.example.test/boat/poster.webp'], ['https://cdn.example.test/serum/poster.webp'],
+      ]);
+      expect(shelfPictures(html)).toEqual([
+        DATA_URL,
+        'https://cdn.example.test/serum/poster.webp',
+        'https://cdn.example.test/dance/poster.webp',
+      ]);
+    });
+
+    // A phone shows two cards whole, the same size: either is the largest paint.
+    it('is the second card\'s where the first cannot be built in, and none after that', async () => {
+      getInlineShowcasePriorityPosterMock.mockImplementation(async (src: string) => (src.includes('serum') ? DATA_URL : null));
+      const { default: Home } = await import('@/app/page');
+
+      expect(shelfPictures(await renderPageToHtml(<Home />))).toEqual([
+        'https://cdn.example.test/boat/poster.webp',
+        DATA_URL,
+        'https://cdn.example.test/dance/poster.webp',
+      ]);
+
+      getInlineShowcasePriorityPosterMock.mockReset();
+      getInlineShowcasePriorityPosterMock.mockResolvedValue(null);
+      expect(shelfPictures(await renderPageToHtml(<Home />))).toHaveLength(3);
+      expect(getInlineShowcasePriorityPosterMock).toHaveBeenCalledTimes(2);
+    });
+
+    // A stale session on /home renders the page on request, and nothing stands around the shelf.
+    it('asks for the second without waiting for the first', async () => {
+      let answerFirst: (dataUrl: string | null) => void = () => {};
+      getInlineShowcasePriorityPosterMock.mockImplementation((src: string) => (src.includes('boat')
+        ? new Promise<string | null>((resolve) => { answerFirst = resolve; })
+        : Promise.resolve(DATA_URL)));
+      const { default: Home } = await import('@/app/page');
+
+      const page = renderPageToHtml(<Home />);
+      await vi.waitFor(() => expect(getInlineShowcasePriorityPosterMock).toHaveBeenCalledTimes(2));
+      answerFirst(null);
+
+      expect(shelfPictures(await page)[1]).toBe(DATA_URL);
+    });
+  });
+
+  // React writes a Suspense boundary's content after the page, and moves it in
+  // with a script, once the page is over 12.8 KB. The shelf landed that way a
+  // second in, above everything already drawn: a layout shift of 0.25, where
+  // 0.1 is the limit (production, 2026-12-30).
+  it('writes the shelf where it stands, whatever its size', async () => {
+    loadHomeShelfMock.mockResolvedValue(Array.from({ length: 24 }, (_, index) => shelfCreation(`card-${index}`)));
     const { default: Home } = await import('@/app/page');
 
-    await renderPageToHtml(<Home />);
+    const html = await renderPageToHtml(<Home />);
+    const container = document.createElement('div');
+    container.innerHTML = html;
 
-    expect(getInlineShowcasePriorityPosterMock).toHaveBeenCalledWith(previewUrl);
-    expect(feedClientPropsMock).toHaveBeenCalledWith(expect.objectContaining({
-      initialPriorityPreview: {
-        postId: 'image-post',
-        mediaId: 'media-1',
-        dataUrl: 'data:image/webp;base64,UklGRgAAAABXRUJQ',
-      },
-    }));
+    const shelf = container.querySelector('.home-shelf');
+    expect(shelf?.outerHTML.length).toBeGreaterThan(12_800);
+    expect(shelf?.closest('[hidden]')).toBeNull();
+    expect(shelf?.closest('.home-column')?.querySelector('h1')).not.toBeNull();
+    expect(html.indexOf('home-shelf-track')).toBeLessThan(html.indexOf('home-inline-strip'));
   });
 
   it('keeps the shelf, sign-in rail, and legal footer', async () => {

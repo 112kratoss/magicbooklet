@@ -40,7 +40,8 @@ function getFirstValue(value: string | string[] | undefined): string | undefined
     return Array.isArray(value) ? value[0] : value;
 }
 
-function getPriorityVideoPoster(feed: ShowcaseFeedPage): {
+/** The first tile's picture: the page's largest paint, whether a clip's still or an image. */
+function getPriorityPoster(feed: ShowcaseFeedPage): {
     postId: string;
     mediaId: string;
     sourceUrl: string;
@@ -59,7 +60,7 @@ function getPriorityVideoPoster(feed: ShowcaseFeedPage): {
     const cover = priorityItem.mediaItems
         ?.slice()
         .sort((left, right) => left.sortOrder - right.sortOrder)[0];
-    return cover?.mediaKind === 'video' && cover.previewUrl
+    return cover?.previewUrl
         ? {
             postId: priorityItem.id,
             mediaId: cover.id,
@@ -131,19 +132,19 @@ export default async function ShowcasePage({ searchParams }: ShowcasePageProps) 
     }));
     const sourceToolOptionsPromise = timing.measure('tools', () => listSourceToolsCatalog());
     const initialFeed = await initialFeedPromise;
-    const priorityVideoPoster = getPriorityVideoPoster(initialFeed);
+    const priorityPoster = getPriorityPoster(initialFeed);
     const [sourceToolOptions, inlinePosterDataUrl] = await Promise.all([
         sourceToolOptionsPromise,
-        priorityVideoPoster
-            ? timing.measure('poster', () => getInlineShowcasePriorityPoster(priorityVideoPoster.sourceUrl))
+        priorityPoster
+            ? timing.measure('poster', () => getInlineShowcasePriorityPoster(priorityPoster.sourceUrl))
             : Promise.resolve(null),
     ]);
     // Data readiness only: React rendering and stream completion follow later.
     timing.finish();
-    const initialPriorityPoster: ShowcasePriorityPosterData | null = priorityVideoPoster && inlinePosterDataUrl
+    const initialPriorityPoster: ShowcasePriorityPosterData | null = priorityPoster && inlinePosterDataUrl
         ? {
-            postId: priorityVideoPoster.postId,
-            mediaId: priorityVideoPoster.mediaId,
+            postId: priorityPoster.postId,
+            mediaId: priorityPoster.mediaId,
             dataUrl: inlinePosterDataUrl,
         }
         : null;
@@ -178,11 +179,11 @@ export default async function ShowcasePage({ searchParams }: ShowcasePageProps) 
                     ]}
                 />
             ) : null}
-            {priorityVideoPoster && !initialPriorityPoster ? (
+            {priorityPoster && !initialPriorityPoster ? (
                 <link
                     rel="preload"
                     as="image"
-                    href={priorityVideoPoster.preloadUrl}
+                    href={priorityPoster.preloadUrl}
                     fetchPriority="high"
                 />
             ) : null}

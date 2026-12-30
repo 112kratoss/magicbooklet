@@ -87,11 +87,6 @@ interface FeedPostCardProps {
     observeVideoTile?: (id: string, frame: Element) => () => void;
     /** Prioritizes the above-the-fold cover that can become the page LCP. */
     priorityMedia?: boolean;
-    /** Bounded server-inlined data URL for that priority cover. */
-    priorityPoster?: {
-        mediaId: string;
-        dataUrl: string;
-    } | null;
     /**
      * Where detail links say the viewer came from (and return to): Home's
      * lane, which the feed passes with its chip, by default Home itself.
@@ -174,7 +169,6 @@ function FeedPostCardView({
     cardIndex,
     laidOutInFull = false,
     priorityMedia = false,
-    priorityPoster = null,
     detailContext = DEFAULT_DETAIL_CONTEXT,
     onToggleExpanded,
     onToggleComments,
@@ -408,7 +402,6 @@ function FeedPostCardView({
                         fit="contain"
                         sizes="(min-width: 768px) 640px, 100vw"
                         priority={priorityMedia}
-                        priorityPoster={priorityPoster}
                         autoPlayVideo={autoPlayMedia || undefined}
                         // Home's feed player: the pointer shows the bar (seek,
                         // time, full screen) instead of starting the clip, and
