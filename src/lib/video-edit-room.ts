@@ -68,6 +68,13 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   const saves = createEditSaves({ api, studio, id: edit.id, docVersion: edit.docVersion });
   let left = false;
   let isLetGo = false;
+  // By the answer, not by how the save stands once the page goes: one that was still on its way when
+  // somebody left, unasked, may have failed while the next page was loading.
+  let isLeftUnsaved = false;
+  // It is about what was held back then. Where the page stayed, and that was stored, a later one is told of.
+  saves.subscribe(() => {
+    if (!editIsHeldBack(saves.getState())) isLeftUnsaved = false;
+  });
   const filming = createEditFilming({
     studio,
     sources,
@@ -157,19 +164,20 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
       offs = [studio.subscribe(follow), sources.subscribe(read)];
       player.setDoc(shown);
     },
+    leaveUnsaved() {
+      isLeftUnsaved = true;
+    },
     async dispose() {
       left = true;
       offs[0]?.();
       player.dispose();
       strips.dispose();
-      // Whoever was asked before leaving knows what is lost with it.
-      const wasAsked = editIsHeldBack(saves.getState());
       try {
         // What is on its way is paid for: what a shot starts from stays until it is in the edit, and stored.
         await saves.flush(true);
         await Promise.all([filming.settled(), making.settled()]);
         const isStored = await saves.flush(true);
-        if (!isStored && !wasAsked && !isLetGo && saves.getState() !== 'gone') onLost('changes');
+        if (!isStored && !isLeftUnsaved && !isLetGo && saves.getState() !== 'gone') onLost('changes');
       } finally {
         offs[1]?.();
         saves.dispose();
