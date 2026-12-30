@@ -9,6 +9,7 @@ import FeedbackViewport from '@/components/FeedbackViewport';
 import { resetFeedbackState } from '@/components/feedback-state';
 import { forgetStudioReturnedPost, rememberStudioReturnedPost } from '@/lib/creations-workspace-cache';
 import { isReturnMount } from '@/lib/list-return';
+import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 
 const navigationState = vi.hoisted(() => {
   const push = vi.fn();
@@ -3792,6 +3793,153 @@ describe('CreationsPage', () => {
 
     await waitFor(() => {
       expect(screen.getByAltText('Generated image')).toHaveAttribute('src', freshUrl);
+    });
+  });
+
+  // Owner, 2026-12-30: "check why the previews are not visible". The links a creation's details open
+  // their files by are signed for an hour, and Studio kept the details it had read for as long as
+  // its tab was open, so every "Inputs used" tile drew a broken image after that hour.
+  describe("a creation's details held past their links' hour", () => {
+    const minutes = (count: number) => count * 60 * 1000;
+    const openDetails = async () => {
+      fireEvent.click(within(await screen.findByTestId('creation-card-gen-inputs')).getByRole('button', { name: 'Details' }));
+      return screen.findByRole('dialog', { name: 'Inputs portrait' });
+    };
+    const closeDetails = (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close preview' }));
+      window.history.replaceState(null, '', '/creations');
+    };
+    const drawnInputLink = (dialog: HTMLElement) => within(dialog).getByAltText('Element 1').getAttribute('src');
+    /** The saved input as a read at `signedAtMs` answers it, its link good for an hour from then. */
+    const inputItem = (signedAtMs: number) => ({
+      id: 'input-1',
+      generationId: 'gen-inputs',
+      mediaType: 'image',
+      role: 'reference_image',
+      label: 'Element 1',
+      url: makeSignedStorageUrl(Math.floor(signedAtMs / 1000) + 3600, 'input'),
+      storagePath: 'generation_inputs/user-1/gen-inputs/00-reference_image.jpg',
+      sourceGenerationId: null,
+      sortOrder: 0,
+      metadata: {},
+    });
+    const summary = makeGeneration({ id: 'gen-inputs', title: 'Inputs portrait' });
+    /** The details as the server answers them: every read signs the input's link again. */
+    const details = () => ({
+      ...summary,
+      input_media: [inputItem(Date.now())],
+      paywallPrefill: null,
+    });
+    const stubDetails = () => stubStudioFetch((url) => {
+      if (url === GENERATIONS_PAGE_URL) return Promise.resolve(jsonResponse({ generations: [summary] }));
+      if (url === generationDetailUrl('gen-inputs')) return Promise.resolve(jsonResponse({ generations: [details()] }));
+      return null;
+    });
+    const detailReads = (fetchMock: ReturnType<typeof stubStudioFetch>) =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === generationDetailUrl('gen-inputs')).length;
+    const passTime = (ms: number) => {
+      const now = Date.now.bind(Date);
+      vi.spyOn(Date, 'now').mockImplementation(() => now() + ms);
+    };
+
+    beforeEach(() => {
+      vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+      window.history.replaceState(null, '', '/creations');
+    });
+
+    it('are read again, so the inputs draw', async () => {
+      const fetchMock = stubDetails();
+      render(<CreationsPage />);
+      const first = await openDetails();
+      const oldLink = drawnInputLink(first);
+      closeDetails(first);
+
+      passTime(minutes(68));
+      const again = await openDetails();
+
+      expect(isSignedMediaUrlExpiring(oldLink)).toBe(true);
+      expect(isSignedMediaUrlExpiring(drawnInputLink(again))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(2);
+    });
+
+    it('are read again after a reload, which draws them from the snapshot', async () => {
+      const fetchMock = stubDetails();
+      window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', JSON.stringify({
+        fetchedAt: Date.now(),
+        generations: [{
+          ...summary,
+          input_media: [inputItem(Date.now() - minutes(68))],
+          paywallPrefill: null,
+        }],
+        posts: [],
+        profile: null,
+      }));
+      render(<CreationsPage />);
+      await waitFor(() => expect(firstPageReads(fetchMock)).toBe(1));
+
+      const dialog = await openDetails();
+
+      expect(isSignedMediaUrlExpiring(drawnInputLink(dialog))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(1);
+    });
+
+    it('are read again when Forward opens them', async () => {
+      const fetchMock = stubDetails();
+      const view = render(<CreationsPage />);
+      // The router reads each address a render behind it.
+      const routerReads = (query: string) => {
+        navigationState.searchParams = new URLSearchParams(query);
+        view.rerender(<CreationsPage />);
+      };
+      const opened = await openDetails();
+      routerReads('generation=gen-inputs');
+      closeDetails(opened);
+      routerReads('');
+
+      passTime(minutes(68));
+      window.history.replaceState(null, '', '/creations?generation=gen-inputs');
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate', { state: { reelPushedFor: 'generation' } }));
+      });
+      routerReads('generation=gen-inputs');
+
+      const dialog = await screen.findByRole('dialog', { name: 'Inputs portrait' });
+      expect(isSignedMediaUrlExpiring(drawnInputLink(dialog))).toBe(false);
+      expect(detailReads(fetchMock)).toBe(2);
+    });
+
+    it('are not read again while their links still work', async () => {
+      const fetchMock = stubDetails();
+      render(<CreationsPage />);
+      closeDetails(await openDetails());
+
+      passTime(minutes(30));
+      await openDetails();
+
+      expect(detailReads(fetchMock)).toBe(1);
+    });
+
+    // The list sends a run's first output only, so its refresh has none of the others to give.
+    it("keep a run's other outputs through a refresh of the list", async () => {
+      const outputs = ['https://example.com/output.jpg', 'https://example.com/output-2.jpg'];
+      const fetchMock = stubStudioFetch((url) => (
+        url === GENERATIONS_PAGE_URL
+          ? Promise.resolve(jsonResponse({ generations: [{ ...summary, output_count: 2 }] }))
+          : null
+      ));
+      window.sessionStorage.setItem('magicbooklet:creations-cache:v1:user-1', JSON.stringify({
+        fetchedAt: Date.now(),
+        generations: [{ ...summary, output_count: 2, output_urls: outputs, input_media: [], paywallPrefill: null }],
+        posts: [],
+        profile: null,
+      }));
+      render(<CreationsPage />);
+      await waitFor(() => expect(firstPageReads(fetchMock)).toBe(1));
+      await act(flushPromises);
+
+      const dialog = await openDetails();
+
+      expect(within(dialog).getByAltText('Additional output 2')).toHaveAttribute('src', outputs[1]);
     });
   });
 

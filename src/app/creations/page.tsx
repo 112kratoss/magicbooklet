@@ -82,6 +82,7 @@ import { formatDurationShort, formatTimeAgoShort } from '@/lib/generation-timing
 import type { GenerationPaywallPrefill } from '@/lib/generation-paywall';
 import type { GenerationInputMediaItem } from '@/lib/generation-input-media';
 import { resolvePlaybackUrl } from '@/lib/media-descriptor';
+import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 import { buildMediaProxyUrl, getDisplayMediaUrl, getStoredMediaLocation } from '@/lib/media-urls';
 import { isAudioModel, isImageModel, isMotionModel } from '@/lib/client-generation-models';
 import { getCreationModelName } from '@/lib/creation-model-name';
@@ -609,8 +610,18 @@ function buildGenerationStatusRefreshUrl(generationIds: string[]): string {
     }).toString()}`;
 }
 
-function hasFullGenerationDetails(generation: Generation): boolean {
-    return generation.input_media !== undefined || generation.paywallPrefill !== undefined;
+/**
+ * Whether the details held for a creation can still be shown. The links they open its files by are
+ * signed for an hour, while a tab, and the snapshot a reload draws from, hold them for longer: once
+ * one has five minutes or less to live they are read again, or its tile draws a broken image.
+ */
+function hasUsableGenerationDetails(generation: Generation): boolean {
+    if (generation.input_media === undefined && generation.paywallPrefill === undefined) return false;
+    return ![
+        generation.output_url,
+        ...(generation.output_urls ?? []),
+        ...(generation.input_media ?? []).map((item) => item.url),
+    ].some((url) => isSignedMediaUrlExpiring(url));
 }
 
 /** Studio's address with a creation open in its preview, or with none; the rest of it kept. */
@@ -713,7 +724,9 @@ function mergeGenerationRefresh(
                 );
                 return preserveStableMediaUrl(matchingPreviousUrl, incomingUrl) ?? incomingUrl;
             })
-            : incomingGeneration.output_urls;
+            // The list sends a run's first output only: the others its details read stay, unless the
+            // files themselves are gone.
+            : incomingGeneration.source_unavailable_at ? undefined : previousGeneration.output_urls;
 
         return {
             ...incomingGeneration,
@@ -1553,7 +1566,7 @@ export default function CreationsPage() {
         generationId: string,
         generation?: Generation
     ): Promise<Generation> => {
-        if (generation && hasFullGenerationDetails(generation)) {
+        if (generation && hasUsableGenerationDetails(generation)) {
             return generation;
         }
 
@@ -1806,10 +1819,10 @@ export default function CreationsPage() {
                 replaceReelEntry(studioPreviewAddress(null));
                 return;
             }
-            // Forward onto a preview's entry: a creation the page holds opens at once; any other
-            // is read by the address's own effect, as a link's is.
+            // Forward onto a preview's entry: a creation whose details the page holds opens at once;
+            // any other is read by the address's own effect, as a link's is.
             const held = generationsRef.current.find((item) => item.id === generationId);
-            if (held && hasFullGenerationDetails(held)) {
+            if (held && hasUsableGenerationDetails(held)) {
                 requestedGenerationRef.current = generationId;
                 setPreviewGen(held);
             }
