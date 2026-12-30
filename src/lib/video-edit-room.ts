@@ -13,7 +13,7 @@ import { createEditLookMaker } from './video-edit-look';
 import { settleSources } from './video-edit-ops';
 import { createEditPainter } from './video-edit-paint';
 import { createEditPlayer } from './video-edit-player';
-import { createEditSaves } from './video-edit-saves';
+import { createEditSaves, editIsHeldBack } from './video-edit-saves';
 import { sendShot, sendSound } from './video-edit-send';
 import { createEditMaking } from './video-edit-sound-run';
 import { createEditSources } from './video-edit-sources';
@@ -25,8 +25,6 @@ import type { StoredVideoEdit } from './video-edits';
 export interface OpenRoom extends EditRoom {
   /** Reads the edit's clips and follows its changes. Until then nothing happens in it: React may make a room and never show it. */
   begin(): void;
-  /** Its creator was asked, and leaves without what is not saved: nothing is said of that again. */
-  leaveUnsaved(): void;
   /** Takes it down. Resolves once what was left of it to do is done: its last save, and a start that was on its way. */
   dispose(): Promise<void>;
   /** The edit is open anew: whatever is still to come of this room keeps its hands off it. */
@@ -73,6 +71,10 @@ export function openEditRoom({ edit, session, onLost }: { edit: StoredVideoEdit;
   // By the answer, not by how the save stands once the page goes: one that was still on its way when
   // somebody left, unasked, may have failed while the next page was loading.
   let isLeftUnsaved = false;
+  // It is about what was held back then. Where the page stayed, and that was stored, a later one is told of.
+  saves.subscribe(() => {
+    if (!editIsHeldBack(saves.getState())) isLeftUnsaved = false;
+  });
   const filming = createEditFilming({
     studio,
     sources,

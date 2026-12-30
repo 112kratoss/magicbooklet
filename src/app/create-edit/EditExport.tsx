@@ -143,9 +143,12 @@ export default function EditExport({ userId, onClose, onHasFilm, leave }: {
   const post = async (file: File) => {
     setPosting(true);
     // The film goes along. What of the edit cannot be stored is told first: that would stay behind and be gone.
-    if (!(await saves.flush()) && !(await askToConfirm(VIDEO_EDIT_WORDS.leave.unsaved))) {
-      setPosting(false);
-      return;
+    if (!(await saves.flush())) {
+      if (!(await askToConfirm(VIDEO_EDIT_WORDS.leave.unsaved))) {
+        setPosting(false);
+        return;
+      }
+      room.leaveUnsaved();
     }
     const film = handOverFilm({ file, title: doc.name === VIDEO_EDIT_WORDS.list.untitled ? '' : doc.name }, userId);
     const back = encodeURIComponent(videoEditAddress({ id }));

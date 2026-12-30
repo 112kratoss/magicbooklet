@@ -59,6 +59,18 @@ describe('an edit whose page is left with a change that is not stored', () => {
     expect(lost).toEqual([]);
   });
 
+  it('is told of a later one, where they were asked but the page stayed and what it held was stored', async () => {
+    const { room, lost } = open(lineIsCut, saved(4), lineIsCut);
+    await vi.advanceTimersByTimeAsync(1_300);
+    expect(room.saves.getState()).toBe('retrying');
+    room.leaveUnsaved();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(room.saves.getState()).toBe('saved');
+    room.studio.change((doc) => renameEdit(doc, 'Night run, again'));
+    await room.dispose();
+    expect(lost).toEqual(['changes']);
+  });
+
   it('is told nothing where it was stored after all', async () => {
     const { room, lost } = open(lineIsCut, saved(4));
     await vi.advanceTimersByTimeAsync(1_300);
